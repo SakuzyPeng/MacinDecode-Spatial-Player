@@ -40,7 +40,7 @@ use super::{
 /// reconstruction in its own tests; matching that is the cheap side of the
 /// trade, since a thread stack is reserved address space rather than committed
 /// memory.
-const DECODE_STACK_BYTES: usize = 16 * 1024 * 1024;
+pub(super) const DECODE_STACK_BYTES: usize = 16 * 1024 * 1024;
 const MAX_MP4_EDIT_ENTRIES: usize = 8;
 const COMMAND_POLL_INTERVAL: Duration = Duration::from_millis(20);
 

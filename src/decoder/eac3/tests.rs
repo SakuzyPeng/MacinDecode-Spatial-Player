@@ -42,7 +42,7 @@ fn consume(
     }
 }
 
-fn check_seek(player: &mut DecoderController, reference: &DecodedSceneBlock, target: u64) {
+fn wait_seekable(player: &mut DecoderController, target: u64) {
     let deadline = Instant::now() + Duration::from_secs(10);
     while !player
         .snapshot()
@@ -57,34 +57,154 @@ fn check_seek(player: &mut DecoderController, reference: &DecodedSceneBlock, tar
         );
         thread::sleep(Duration::from_millis(1));
     }
+}
+
+fn assert_same_block(block: &DecodedSceneBlock, reference: &DecodedSceneBlock) {
+    assert_eq!(block.start_frame(), reference.start_frame());
+    assert_eq!(block.sample_rate(), reference.sample_rate());
+    assert_eq!(block.duration_frames(), reference.duration_frames());
+    assert_eq!(block.metadata_updates(), reference.metadata_updates());
+    assert_eq!(block.objects().len(), reference.objects().len());
+    assert_eq!(block.lfes().len(), reference.lfes().len());
+    for (a, b) in block.objects().iter().zip(reference.objects()) {
+        assert_eq!(a.element_id(), b.element_id());
+        assert_eq!(a.initial_state(), b.initial_state());
+        assert_eq!(a.samples(), b.samples());
+    }
+    for (a, b) in block.lfes().iter().zip(reference.lfes()) {
+        assert_eq!(a.element_id(), b.element_id());
+        assert_eq!(a.initial_state(), b.initial_state());
+        assert_eq!(a.samples(), b.samples());
+    }
+}
+
+fn check_seek(player: &mut DecoderController, reference: &DecodedSceneBlock, target: u64) {
+    wait_seekable(player, target);
     let epoch = player.playback_epoch();
     player.seek(target).unwrap();
     assert!(player.playback_epoch() > epoch);
     let mut seen = false;
     consume(player, |block| {
-        assert_eq!(block.start_frame(), reference.start_frame());
-        assert_eq!(block.duration_frames(), reference.duration_frames());
-        assert_eq!(block.metadata_updates(), reference.metadata_updates());
-        assert_eq!(block.objects().len(), reference.objects().len());
-        assert_eq!(block.lfes().len(), reference.lfes().len());
-        let offset = u32::try_from(i64::try_from(target).unwrap() - block.start_frame()).unwrap();
-        for (a, b) in block.objects().iter().zip(reference.objects()) {
-            assert_eq!(a.element_id(), b.element_id());
-            assert_eq!(a.samples(), b.samples());
-            assert_eq!(
-                element_state_at(&block, a.element_id(), a.initial_state(), offset),
-                element_state_at(reference, b.element_id(), b.initial_state(), offset)
-            );
-        }
-        for (a, b) in block.lfes().iter().zip(reference.lfes()) {
-            assert_eq!(a.initial_state(), b.initial_state());
-            assert_eq!(a.samples(), b.samples());
-        }
+        assert_same_block(&block, reference);
         seen = true;
         false
     })
     .unwrap();
     assert!(seen);
+}
+
+fn compare_suffix(
+    player: &mut DecoderController,
+    reference: &[DecodedSceneBlock],
+    target: u64,
+) -> u64 {
+    let mut expected = reference.iter().filter(|b| {
+        b.start_frame() + i64::from(b.duration_frames()) > i64::try_from(target).unwrap()
+    });
+    consume(player, |block| {
+        assert_same_block(&block, expected.next().expect("extra PCM after seek"));
+        true
+    })
+    .unwrap();
+    assert!(expected.next().is_none(), "incomplete PCM after seek");
+    let metrics = player.snapshot().metrics().unwrap();
+    assert_eq!(metrics.target_frame(), target);
+    metrics.decoded_access_units()
+}
+
+#[test]
+fn joc_seeks_restore_sparse_matrices_and_crossing_ramps_or_use_local_preroll() {
+    let path = fixture("seek-history.ec3");
+    let mut linear = DecoderController::new();
+    linear.ensure_open(&path);
+    let mut reference = Vec::new();
+    consume(&mut linear, |block| {
+        reference.push(block);
+        true
+    })
+    .unwrap();
+    assert_eq!(reference.len(), 96);
+    let au = input::AU_SAMPLES;
+    assert!(
+        reference[72]
+            .objects()
+            .iter()
+            .any(|o| o.samples().iter().any(|&s| s != 0.0))
+    );
+
+    let mut cold = DecoderController::new();
+    cold.ensure_open(&path);
+    let target = 94 * au + 11;
+    wait_seekable(&mut cold, target);
+    cold.seek(72 * au).unwrap();
+    cold.seek(target).unwrap();
+    // Even with an empty cache the final full-refresh interval is directly seekable.
+    assert!(compare_suffix(&mut cold, &reference, target) <= 5);
+
+    for target in [72 * au + 101, 86 * au + 793] {
+        linear.seek(target).unwrap();
+        // The checkpoint at AU 64 carries state older than the local preroll.
+        let decoded = compare_suffix(&mut linear, &reference, target);
+        assert!(decoded < 48, "replayed {decoded} AUs");
+    }
+    // A safe start may be followed immediately by frames that inherit matrices.
+    let target = 5 * au + 17;
+    check_seek(&mut linear, &reference[5], target);
+    let end = 96 * au;
+    linear.seek(end).unwrap();
+    assert_eq!(compare_suffix(&mut linear, &reference, end), 0);
+    assert!(
+        linear
+            .snapshot()
+            .metrics()
+            .unwrap()
+            .scene_signature()
+            .is_some()
+    );
+    check_seek(&mut linear, &reference[86], 86 * au);
+}
+
+#[test]
+fn channel_seeks_use_raw_byte_offsets_and_edited_mp4_presentation_times() {
+    let temp = tempfile::tempdir().unwrap();
+    let raw = temp.path().join("variable-size.ec3");
+    let stereo = std::fs::read(fixture("48000-2ch.ec3")).unwrap();
+    let mut sequence = std::fs::read(fixture("non-joc-addbsi.ec3")).unwrap();
+    sequence.extend(stereo);
+    std::fs::write(&raw, sequence.repeat(12)).unwrap();
+
+    let mp4 = temp.path().join("primed.m4a");
+    let mut bytes = std::fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/audio/atmos-assist-source.m4a"),
+    )
+    .unwrap();
+    for (tag, offset) in [(b"elst", 12), (b"tkhd", 24), (b"mvhd", 20)] {
+        let pos = bytes.windows(4).position(|b| b == tag).unwrap() + offset;
+        bytes[pos..pos + 4].copy_from_slice(&3_200_u32.to_be_bytes());
+    }
+    let media_time = bytes.windows(4).position(|b| b == b"elst").unwrap() + 16;
+    bytes[media_time..media_time + 4].copy_from_slice(&48_017_u32.to_be_bytes());
+    std::fs::write(&mp4, bytes).unwrap();
+
+    for (path, target) in [
+        (raw, 106 * input::AU_SAMPLES + 51),
+        (mp4, 3_200 * 48 - 2_000),
+    ] {
+        let mut player = DecoderController::new();
+        player.ensure_open(&path);
+        let mut tail = Vec::new();
+        consume(&mut player, |b| {
+            if b.start_frame() + i64::from(b.duration_frames()) > i64::try_from(target).unwrap() {
+                tail.push(b);
+            }
+            true
+        })
+        .unwrap();
+        assert!(!tail.is_empty());
+        wait_seekable(&mut player, target);
+        player.seek(target).unwrap();
+        assert!(compare_suffix(&mut player, &tail, target) <= 4);
+    }
 }
 
 #[test]

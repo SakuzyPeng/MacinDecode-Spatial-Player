@@ -42,6 +42,7 @@ static REFERENCE_SCREEN: LazyLock<ReferenceScreen> = LazyLock::new(|| {
     }
 });
 
+#[derive(Clone)]
 struct Pending {
     frame: u64,
     presentation: i64,
@@ -50,6 +51,7 @@ struct Pending {
     calibration: DecodedAccessUnitPcm,
 }
 
+#[derive(Clone)]
 pub(super) struct Objects {
     decoder: PayloadDecoder,
     timeline: ReconstructionOutputTimeline,
@@ -60,6 +62,8 @@ pub(super) struct Objects {
     continuity: SceneContinuity,
     profile: Option<BindingCodecProfile>,
     previous_sequence: Option<u16>,
+    next_frame: u64,
+    pub(super) full_refresh: bool,
     pub(super) count: usize,
 }
 
@@ -77,8 +81,14 @@ impl Objects {
             continuity: SceneContinuity::default(),
             profile: None,
             previous_sequence: None,
+            next_frame: 0,
+            full_refresh: false,
             count: 0,
         }
+    }
+
+    pub(super) fn binding(&self) -> Option<(BindingCodecProfile, usize)> {
+        self.profile.map(|profile| (profile, self.count))
     }
 
     pub(super) fn push(
@@ -86,7 +96,6 @@ impl Objects {
         parsed: &ParsedJocAccessUnit,
         mut base: DecodedAccessUnitPcm,
         i0_lfe: Option<&[f64]>,
-        index: u64,
         presentation: i64,
     ) -> Result<Vec<DecodedSceneBlock>> {
         if base.sample_rate != 48_000 {
@@ -97,6 +106,7 @@ impl Objects {
             return Err("OpenJOC binding profile changed".into());
         }
         let joc = ParsedJocProof::parse(&metadata.joc)?;
+        let all_matrices = joc.parsed().objects.iter().all(|row| row.present);
         base.validate_joc_downmix_topology(joc.parsed().header.downmix_index)?;
         validate_complexity_index(metadata.complexity_index, oamd.parsed().prefix.object_count)?;
         let sequence = joc.parsed().sequence_count;
@@ -120,6 +130,9 @@ impl Objects {
         } else {
             Vec::new()
         };
+        // OpenJOC's logical frame numbers belong to this reconstruction session.
+        // The container keeps the absolute AU number for seeking and diagnostics.
+        let index = self.next_frame;
         let frame = self.decoder.decode_frame_with_parsed_payloads_to_frame(
             JocFrameInput {
                 sample_rate: base.sample_rate,
@@ -154,6 +167,16 @@ impl Objects {
         let range = frame.sample_range;
         let events =
             metadata_updates_for_frame(&frame.oamd, range.start_sample, Some(*REFERENCE_SCREEN))?;
+        // A present JOC row transmits its complete carry-forward matrix. One
+        // full OAMD update per bound ID, settled by the end of the frame,
+        // also replaces any inherited object state or ramp.
+        self.full_refresh = all_matrices
+            && events.len() == ids.len() + 1
+            && events.iter().enumerate().all(|(id, event)| {
+                event.object_id as usize == id
+                    && event.start_sample == range.start_sample
+                    && base.samples >= event.ramp_duration
+            });
         if opening {
             binding.bind_scene_objects(&frame.decoded.reconstruction_basis, &events)?;
         }
@@ -182,6 +205,7 @@ impl Objects {
             calibration: base,
         });
         blocks.extend(self.output(ready)?);
+        self.next_frame += 1;
         Ok(blocks)
     }
 

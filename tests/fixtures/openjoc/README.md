@@ -24,3 +24,11 @@ counts are 1 and 2. The source audio and object population are identical.
 1536-sample packets (the screen transition followed by a copy of the last
 packet). The second packet supplies real QMF lookahead for the clip. The
 third is outside its decoding window.
+
+`seek-history.ec3` derives from the Apache-2.0 idx2 control. It carries 96
+consecutive sequence counts and variable-size I0+D0 access units with reduced
+stuffing and updated CRCs. Object 1 moves left and right on alternating AUs.
+AUs 5–74 inherit all 15 JOC matrices. AUs 75–89 transmit full matrices and
+2048-sample OAMD ramps that overlap the following update. Other AUs carry
+full matrices and 1536-sample ramps. This exercises both checkpoint restore
+and independently warmed seeks against a continuous decode of the same PCM.

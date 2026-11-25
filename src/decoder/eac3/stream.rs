@@ -1,5 +1,6 @@
-//! File lifecycle on the existing decoder worker. Replaying from the first AU
-//! reconstructs the TDAC, QMF and OAMD history at an arbitrary seek target.
+//! File lifecycle and sample-exact seeking on the existing decoder worker.
+use super::input::AU_SAMPLES;
+use super::seek::{SeekIndex, Start};
 use super::{Engine, EngineConfig, Info, Input, Mode};
 use crate::decoder::metadata::{remaining_ramps, state_at_updates};
 use crate::decoder::worker::{
@@ -10,7 +11,7 @@ use crate::decoder::{
     SharedSceneQueue, WorkerCommand, WorkerEvent, WorkerEventKind,
 };
 use crate::media::MediaSource;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -18,12 +19,53 @@ use std::sync::{
 };
 use std::thread;
 
+struct Worker<'a> {
+    key: PlaybackKey,
+    commands: &'a Receiver<WorkerCommand>,
+    events: &'a Sender<WorkerEvent>,
+    queue: &'a SharedSceneQueue,
+}
+
+impl Worker<'_> {
+    fn enqueue(
+        &self,
+        path: &Path,
+        block: DecodedSceneBlock,
+        metrics: &mut DecodeMetrics,
+    ) -> Result<RunControl, String> {
+        enqueue_block(
+            self.key,
+            Some(path),
+            block,
+            metrics,
+            self.commands,
+            self.events,
+            self.queue,
+        )
+    }
+
+    fn end(&self, path: &Path, metrics: &DecodeMetrics) -> RunControl {
+        self.queue.mark_end_of_stream(self.key);
+        send_progress(
+            self.key,
+            Some(path),
+            DecodePhase::EndOfStream,
+            metrics,
+            self.events,
+        );
+        RunControl::Complete
+    }
+}
+
 pub(in crate::decoder) struct Stream {
     pub(in crate::decoder) path: PathBuf,
-    input: Input,
+    input: Arc<Input>,
     info: Info,
     config: EngineConfig,
     first: Option<(Engine, Vec<DecodedSceneBlock>)>,
+    seeks: Arc<SeekIndex>,
+    signature: Option<SceneSignature>,
+    presentation_end: Option<i64>,
     cancel: Arc<AtomicBool>,
 }
 
@@ -33,53 +75,52 @@ impl Stream {
         media: &MediaSource,
         events: &Sender<WorkerEvent>,
     ) -> Result<Self, String> {
-        let input = Input::new(media.open()?)?;
+        let input = Arc::new(Input::new(media.open()?)?);
         let mut cursor = input.cursor()?;
         let (au, pts) = cursor.next(0)?.ok_or("Empty E-AC-3 track")?;
         let (engine, info, blocks) = Engine::start(&au, pts, cursor.joc_hint())
             .map_err(|e| format!("AU 0 at {pts} samples: {e}"))?;
         let cancel = Arc::new(AtomicBool::new(false));
+        let seeks = Arc::new(SeekIndex::new(&cancel));
         let duration = cursor.duration();
+        let presentation_end = duration
+            .map(i64::try_from)
+            .transpose()
+            .map_err(|e| e.to_string())?;
         drop(cursor);
         if let Some(duration) = duration {
             publish_index(events, key, Ok(duration));
         } else {
-            let file = input.file.clone();
+            let input = Arc::clone(&input);
             let cancel = cancel.clone();
             let events = events.clone();
             let rate = info.rate;
             thread::Builder::new()
                 .name("ec3-duration".into())
                 .spawn(move || {
-                    let index = (|| {
-                        let input = Input::new(file)?;
-                        let mut cursor = input.cursor()?;
-                        let mut frames = 0u64;
-                        while !cancel.load(Ordering::Relaxed) {
-                            let Some((packet, _)) = cursor.next(frames)? else {
-                                return Ok(frames);
-                            };
-                            if packet.unit.sample_rate != rate {
-                                return Err("E-AC-3 sample rate changes during track".into());
-                            }
-                            frames = frames
-                                .checked_add(u64::from(packet.unit.samples))
-                                .ok_or("E-AC-3 duration overflow")?;
-                        }
-                        Err("Cancelled".into())
-                    })();
+                    let index = input.index_raw(rate, || cancel.load(Ordering::Relaxed));
                     if !cancel.load(Ordering::Relaxed) {
                         publish_index(&events, key, index);
                     }
                 })
                 .map_err(|e| e.to_string())?;
         }
+        if !engine.can_restart_here() {
+            seeks.index_objects(
+                &input,
+                &engine.config,
+                input_end(presentation_end, info.mode),
+            );
+        }
         Ok(Self {
             path: media.path().to_owned(),
             input,
             info,
             config: engine.config.clone(),
+            signature: blocks.first().map(SceneSignature::from_block),
+            presentation_end,
             first: Some((engine, blocks)),
+            seeks,
             cancel,
         })
     }
@@ -92,8 +133,17 @@ impl Stream {
         events: &Sender<WorkerEvent>,
         queue: &SharedSceneQueue,
     ) -> RunControl {
-        match self.decode(key, target, commands, events, queue) {
+        let worker = Worker {
+            key,
+            commands,
+            events,
+            queue,
+        };
+        match self.decode(target, &worker) {
             Ok(control) => control,
+            Err(_) if queue.snapshot(key).is_none() => {
+                pending_command(commands).unwrap_or(RunControl::Complete)
+            }
             Err(error) => {
                 send_failure(key, Some(&self.path), error, events);
                 RunControl::Complete
@@ -121,6 +171,12 @@ impl Stream {
             target,
         );
         metrics.openjoc_mode = Some(self.info.label().into());
+        if let Some(signature) = &self.signature {
+            metrics.object_count = signature.object_element_ids().len();
+            metrics.has_lfe = !signature.lfe_element_ids().is_empty();
+            metrics.state_complete = true;
+            metrics.scene_signature = Some(signature.clone());
+        }
         // The controller has already published Seeking with the retained metrics.
         // Keep that state through preroll until the target block is queued.
         if target == 0 {
@@ -135,40 +191,66 @@ impl Stream {
         metrics
     }
 
-    fn decode(
-        &mut self,
-        key: PlaybackKey,
-        target: u64,
-        commands: &Receiver<WorkerCommand>,
-        events: &Sender<WorkerEvent>,
-        queue: &SharedSceneQueue,
-    ) -> Result<RunControl, String> {
-        let mut cursor = self.input.cursor()?;
-        let duration = cursor.duration();
-        let presentation_end = duration
-            .map(i64::try_from)
-            .transpose()
-            .map_err(|e| e.to_string())?;
-        // QMF output lags its causal input. Preserve the real lookahead for
-        // samples inside an edit, then flush only the retained interval.
-        let lookahead = if self.info.mode == Mode::Objects {
-            i64::try_from(openjoc_api::QMF_LATENCY_SAMPLES).expect("fixed QMF latency fits i64")
-        } else {
-            0
-        };
-        let input_end = presentation_end.map(|end| end.saturating_add(lookahead));
-        let mut metrics = self.initial_progress(key, target, events, duration);
-        let (mut session, mut initial_blocks) = match self.first.take() {
-            Some((engine, blocks)) => (Some(engine), Some(blocks)),
-            None => (Some(Engine::fresh(self.config.clone())), None),
-        };
-        let mut clock = 0u64;
+    fn decode(&mut self, target: u64, worker: &Worker<'_>) -> Result<RunControl, String> {
+        let input = Arc::clone(&self.input);
+        let cursor = input.cursor()?;
+        let duration = cursor.duration().or_else(|| input.raw_duration());
+        let mut metrics = self.initial_progress(worker.key, target, worker.events, duration);
+        let at_end = duration == Some(target);
+        if at_end && metrics.scene_signature.is_some() {
+            metrics.decoded_frames = target;
+            return Ok(worker.end(&self.path, &metrics));
+        }
         let target = i64::try_from(target).map_err(|e| e.to_string())?;
+        let end = input_end(self.presentation_end, self.info.mode);
+        let mut interrupt = None;
+        let prepared = self.seeks.start(
+            &input,
+            cursor,
+            &self.config,
+            if at_end { 0 } else { target },
+            end,
+            &mut || {
+                interrupt = pending_command(worker.commands);
+                interrupt.is_some() || worker.queue.snapshot(worker.key).is_none()
+            },
+        );
+        if let Some(control) = interrupt {
+            return Ok(control);
+        }
+        self.decode_packets(prepared?, metrics, target, end, worker)
+    }
+
+    fn decode_packets(
+        &mut self,
+        start: Start<'_>,
+        mut metrics: DecodeMetrics,
+        target: i64,
+        input_end: Option<i64>,
+        worker: &Worker<'_>,
+    ) -> Result<RunControl, String> {
+        let Start {
+            mut cursor,
+            mut unit,
+            engine,
+            preroll_units,
+        } = start;
+        metrics.decoded_access_units = preroll_units;
+        let (mut session, mut initial_blocks) = if let Some(engine) = engine {
+            (Some(engine), None)
+        } else if let Some((engine, blocks)) = self.first.take() {
+            (Some(engine), Some(blocks))
+        } else {
+            (Some(Engine::fresh(self.config.clone())), None)
+        };
+        let mut clock = unit
+            .checked_mul(AU_SAMPLES)
+            .ok_or("E-AC-3 clock overflow")?;
         loop {
-            if let Some(cmd) = pending_command(commands) {
+            if let Some(cmd) = pending_command(worker.commands) {
                 return Ok(cmd);
             }
-            let index = metrics.decoded_access_units;
+            let index = unit;
             let diagnostic = |e: &str, at: i64| {
                 let millis = i128::from(at) * 1000 / i128::from(self.info.rate);
                 format!("AU {index} at {at} samples ({millis} ms): {e}")
@@ -185,13 +267,16 @@ impl Stream {
                     session
                         .as_mut()
                         .expect("session is only drained at EOF")
-                        .decode(&packet, index, start)
+                        .decode(&packet, start)
                         .map_err(|e| diagnostic(&e.to_string(), start))?
                 };
                 clock = clock
                     .checked_add(u64::from(length))
                     .ok_or("E-AC-3 clock overflow")?;
                 metrics.decoded_access_units += 1;
+                unit += 1;
+                self.seeks
+                    .record(unit, session.as_ref().expect("live decoder"), true);
                 blocks
             } else {
                 session
@@ -203,10 +288,21 @@ impl Stream {
                     })?
             };
             for mut block in blocks {
+                if self.signature.is_none() {
+                    self.signature = Some(SceneSignature::from_block(&block));
+                }
+                if metrics.duration_frames == Some(metrics.target_frame) {
+                    update_metrics(&mut metrics, &block);
+                    metrics.decoded_frames = metrics.target_frame;
+                    return Ok(worker.end(&self.path, &metrics));
+                }
                 if !trim_before(&mut block, cursor.visible_start()) {
                     continue;
                 }
-                if presentation_end.is_some_and(|end| !block.truncate_at(end)) {
+                if self
+                    .presentation_end
+                    .is_some_and(|end| !block.truncate_at(end))
+                {
                     continue;
                 }
                 update_metrics(&mut metrics, &block);
@@ -217,32 +313,27 @@ impl Stream {
                 {
                     continue;
                 }
-                let control = enqueue_block(
-                    key,
-                    Some(&self.path),
-                    block,
-                    &mut metrics,
-                    commands,
-                    events,
-                    queue,
-                )?;
+                let control = worker.enqueue(&self.path, block, &mut metrics)?;
                 if !matches!(control, RunControl::Complete) {
                     return Ok(control);
                 }
             }
-            if eof || duration == Some(metrics.decoded_frames) {
-                queue.mark_end_of_stream(key);
-                send_progress(
-                    key,
-                    Some(&self.path),
-                    DecodePhase::EndOfStream,
-                    &metrics,
-                    events,
-                );
-                return Ok(RunControl::Complete);
+            if eof || metrics.duration_frames == Some(metrics.decoded_frames) {
+                return Ok(worker.end(&self.path, &metrics));
             }
         }
     }
+}
+
+fn input_end(end: Option<i64>, mode: Mode) -> Option<i64> {
+    // QMF output lags its causal input. Read the real lookahead for samples
+    // inside an edit, then flush only the retained interval.
+    let lookahead = if mode == Mode::Objects {
+        i64::try_from(openjoc_api::QMF_LATENCY_SAMPLES).expect("fixed QMF latency fits i64")
+    } else {
+        0
+    };
+    end.map(|end| end.saturating_add(lookahead))
 }
 
 fn update_metrics(metrics: &mut DecodeMetrics, block: &DecodedSceneBlock) {

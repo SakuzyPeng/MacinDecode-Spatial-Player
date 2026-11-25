@@ -2,6 +2,7 @@
 mod channels;
 mod input;
 mod objects;
+mod seek;
 pub(super) mod stream;
 
 use super::DecodedSceneBlock;
@@ -84,6 +85,7 @@ pub(crate) fn inspect(
     })
 }
 
+#[derive(Clone)]
 pub(super) struct Engine {
     core: JocAccessUnitPcmDecoder,
     objects: Option<Box<objects::Objects>>,
@@ -95,6 +97,7 @@ struct EngineConfig {
     mode: Mode,
     layout: (Vec<ChannelLocation>, Option<ChannelLocation>),
     rate: u32,
+    binding: Option<(openjoc_scene::BindingCodecProfile, usize)>,
 }
 
 fn encoded_layout(au: &Au) -> Result<String> {
@@ -112,6 +115,12 @@ fn encoded_layout(au: &Au) -> Result<String> {
 const POLICY: InternalBasePolicy = InternalBasePolicy::DynamicRange(DynamicRangeControl::Line);
 
 impl Engine {
+    fn can_restart_here(&self) -> bool {
+        self.objects
+            .as_ref()
+            .is_none_or(|objects| objects.full_refresh && objects.binding() == self.config.binding)
+    }
+
     fn fresh(config: EngineConfig) -> Self {
         let objects = (config.mode == Mode::Objects).then(|| Box::new(objects::Objects::new()));
         Self {
@@ -144,25 +153,7 @@ impl Engine {
         }
         if matches!(parsed, Ok(None)) && !signalled {
             let pcm = core.decode_with_policy(&au.bytes, &au.frames, au.unit, &DITHER, POLICY)?;
-            let output = programme_layout_name(&pcm.channel_locations, pcm.lfe_location);
-            let layout = (pcm.channel_locations.clone(), pcm.lfe_location);
-            let blocks = vec![channels::block(pcm, start)?];
-            let mode = Mode::Channels;
-            return Ok((
-                Self {
-                    core,
-                    objects: None,
-                    config: EngineConfig { mode, layout, rate },
-                },
-                Info {
-                    mode,
-                    rate,
-                    encoded: encoded?,
-                    output,
-                    fallback: None,
-                },
-                blocks,
-            ));
+            return Self::channel_start(core, pcm, start, encoded?, None);
         }
         let candidate = (|| -> Result<_> {
             let parsed = parsed?.ok_or("JOC signalled but object payload is missing")?;
@@ -177,7 +168,6 @@ impl Engine {
                 &parsed,
                 planes.joc_input_pcm,
                 planes.compatibility_pcm.lfe.as_deref(),
-                0,
                 start,
             )?;
             Ok((decoder, blocks, layout))
@@ -186,11 +176,17 @@ impl Engine {
             Ok((decoder, blocks, layout)) => {
                 let mode = Mode::Objects;
                 let output = format!("{} objects + LFE", decoder.count);
+                let binding = decoder.binding();
                 Ok((
                     Self {
                         core,
                         objects: Some(decoder),
-                        config: EngineConfig { mode, layout, rate },
+                        config: EngineConfig {
+                            mode,
+                            layout,
+                            rate,
+                            binding,
+                        },
                     },
                     Info {
                         mode,
@@ -207,35 +203,55 @@ impl Engine {
                 // advance the I0 transform history twice.
                 let mut core = JocAccessUnitPcmDecoder::new();
                 let pcm = decode_i0(&mut core, au)?;
-                let layout = (pcm.channel_locations.clone(), pcm.lfe_location);
-                let output = programme_layout_name(&layout.0, layout.1);
-                let mode = Mode::Compatibility;
-                let blocks = vec![channels::block(pcm, start)?];
-                Ok((
-                    Self {
-                        core,
-                        objects: None,
-                        config: EngineConfig { mode, layout, rate },
-                    },
-                    Info {
-                        mode,
-                        rate,
-                        encoded: encoded.unwrap_or_else(|e| format!("Unknown ({e})")),
-                        output,
-                        fallback: Some(reason.to_string()),
-                    },
-                    blocks,
-                ))
+                Self::channel_start(
+                    core,
+                    pcm,
+                    start,
+                    encoded.unwrap_or_else(|e| format!("Unknown ({e})")),
+                    Some(reason.to_string()),
+                )
             }
         }
     }
 
-    pub(super) fn decode(
-        &mut self,
-        au: &Au,
-        index: u64,
+    fn channel_start(
+        core: JocAccessUnitPcmDecoder,
+        pcm: DecodedAccessUnitPcm,
         start: i64,
-    ) -> Result<Vec<DecodedSceneBlock>> {
+        encoded: String,
+        fallback: Option<String>,
+    ) -> Result<(Self, Info, Vec<DecodedSceneBlock>)> {
+        let mode = if fallback.is_some() {
+            Mode::Compatibility
+        } else {
+            Mode::Channels
+        };
+        let rate = pcm.sample_rate;
+        let output = programme_layout_name(&pcm.channel_locations, pcm.lfe_location);
+        let layout = (pcm.channel_locations.clone(), pcm.lfe_location);
+        Ok((
+            Self {
+                core,
+                objects: None,
+                config: EngineConfig {
+                    mode,
+                    rate,
+                    layout,
+                    binding: None,
+                },
+            },
+            Info {
+                mode,
+                rate,
+                encoded,
+                output,
+                fallback,
+            },
+            vec![channels::block(pcm, start)?],
+        ))
+    }
+
+    pub(super) fn decode(&mut self, au: &Au, start: i64) -> Result<Vec<DecodedSceneBlock>> {
         if au.unit.sample_rate != self.config.rate {
             return Err("E-AC-3 sample rate changed".into());
         }
@@ -250,7 +266,6 @@ impl Engine {
                 &payload,
                 planes.joc_input_pcm,
                 planes.compatibility_pcm.lfe.as_deref(),
-                index,
                 start,
             );
         }

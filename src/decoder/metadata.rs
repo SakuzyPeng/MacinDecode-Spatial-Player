@@ -18,7 +18,7 @@ struct EndState {
 }
 
 #[cfg(any(feature = "decode", test))]
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct SceneContinuity {
     end: Option<i64>,
     generation: u32,

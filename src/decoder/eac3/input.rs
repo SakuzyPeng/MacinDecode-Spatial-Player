@@ -10,13 +10,44 @@ use openjoc_container::{RawEac3AccessUnit, RawEac3AccessUnitReader, cmaf::parse_
 use openjoc_eac3::{
     GENERAL_MAX_ACCESS_UNIT_BYTES, MAX_SYNCFRAME_BYTES, group_access_units, index_syncframes,
 };
-use std::io::BufReader;
-use std::sync::Arc;
+use std::io::{BufReader, Seek, SeekFrom};
+use std::sync::{Arc, OnceLock};
+
+// Both OpenJOC readers group short syncframes into complete six-block AUs.
+pub(super) const AU_SAMPLES: u64 = 6 * 256;
 
 type Reader = BufReader<MediaCursor>;
 pub(super) struct Input {
     pub(super) file: Arc<OpenedMedia>,
     metadata: Option<Arc<Mp4MetadataBytes>>,
+    raw_index: OnceLock<RawIndex>,
+}
+
+// Offsets refer to the first I0 byte of an AU, independent of the raw
+// reader's lookahead or BufReader's physical file position.
+struct RawIndex {
+    stride: u64,
+    offsets: Vec<u64>,
+    duration: u64,
+}
+
+impl RawIndex {
+    fn record(&mut self, unit: u64, offset: u64) {
+        if !unit.is_multiple_of(self.stride) {
+            return;
+        }
+        if self.offsets.len() == 8192 {
+            let mut keep = false;
+            self.offsets.retain(|_| {
+                keep = !keep;
+                keep
+            });
+            self.stride *= 2;
+        }
+        if unit.is_multiple_of(self.stride) {
+            self.offsets.push(offset);
+        }
+    }
 }
 
 impl Input {
@@ -26,7 +57,97 @@ impl Input {
         } else {
             Some(file.mp4_metadata()?)
         };
-        Ok(Self { file, metadata })
+        Ok(Self {
+            file,
+            metadata,
+            raw_index: OnceLock::new(),
+        })
+    }
+
+    pub(super) fn raw_duration(&self) -> Option<u64> {
+        self.raw_index.get().map(|index| index.duration)
+    }
+
+    pub(super) fn index_raw(&self, rate: u32, cancelled: impl Fn() -> bool) -> Result<u64, String> {
+        let mut cursor = self.cursor()?;
+        let mut index = RawIndex {
+            stride: 32,
+            offsets: Vec::new(),
+            duration: 0,
+        };
+        let mut offset = 0_u64;
+        while !cancelled() {
+            let Some((packet, _)) = cursor.next(index.duration)? else {
+                index.record(index.duration / AU_SAMPLES, offset);
+                let duration = index.duration;
+                let _ = self.raw_index.set(index);
+                return Ok(duration);
+            };
+            if packet.unit.sample_rate != rate || u64::from(packet.unit.samples) != AU_SAMPLES {
+                return Err("E-AC-3 timing changes during track".into());
+            }
+            index.record(index.duration / AU_SAMPLES, offset);
+            offset = offset
+                .checked_add(packet.bytes.len() as u64)
+                .ok_or("Raw E-AC-3 offset overflow")?;
+            index.duration = index
+                .duration
+                .checked_add(AU_SAMPLES)
+                .ok_or("E-AC-3 duration overflow")?;
+        }
+        Err("Cancelled".into())
+    }
+
+    /// Position a fresh reader without decoding any skipped PCM.
+    pub(super) fn cursor_at(
+        &self,
+        unit: u64,
+        cancelled: &mut impl FnMut() -> bool,
+    ) -> Result<Cursor<'_>, String> {
+        let mut cursor = self.cursor()?;
+        if unit == 0 {
+            return Ok(cursor);
+        }
+        match &mut cursor {
+            Cursor::Raw(reader) => {
+                let index = self
+                    .raw_index
+                    .get()
+                    .ok_or("Raw E-AC-3 index is not ready")?;
+                let slot = usize::try_from(unit / index.stride).map_err(|e| e.to_string())?;
+                let offset = index
+                    .offsets
+                    .get(slot)
+                    .ok_or("Raw E-AC-3 seek outside index")?;
+                let mut source = self.file.reader();
+                source
+                    .seek(SeekFrom::Start(*offset))
+                    .map_err(|e| e.to_string())?;
+                *reader = RawEac3AccessUnitReader::new(source, MAX_SYNCFRAME_BYTES);
+                for _ in 0..unit % index.stride {
+                    if cancelled() {
+                        return Err("Cancelled".into());
+                    }
+                    reader
+                        .next_access_unit()
+                        .map_err(|e| e.to_string())?
+                        .ok_or("Early E-AC-3 EOF")?;
+                }
+            }
+            Cursor::Mp4 { samples, .. } => {
+                for i in 0..unit {
+                    if i % 1024 == 0 && cancelled() {
+                        return Err("Cancelled".into());
+                    }
+                    samples
+                        .next()
+                        .transpose()
+                        .map_err(|e| e.to_string())?
+                        .ok_or("Early E-AC-3 MP4 EOF")?;
+                }
+            }
+        }
+        Ok(cursor)
     }
 
     pub(super) fn cursor(&self) -> Result<Cursor<'_>, String> {
@@ -123,6 +244,41 @@ pub(super) enum Cursor<'a> {
 }
 
 impl Cursor<'_> {
+    /// First packet contributing samples after the target, in decode order.
+    /// Walk only MP4 descriptors, applying the same composition/edit timing
+    /// as playback. A leading empty edit or overlapping PTS can move the AU.
+    pub(super) fn target_unit(
+        &self,
+        target: i64,
+        cancelled: &mut impl FnMut() -> bool,
+    ) -> Result<u64, String> {
+        let Self::Mp4 {
+            samples,
+            timescale,
+            rate,
+            shift,
+            visible_start,
+            ..
+        } = self
+        else {
+            return Ok(target.cast_unsigned() / AU_SAMPLES);
+        };
+        let target = target.max(*visible_start);
+        let mut count = 0;
+        for info in samples.clone() {
+            if count % 1024 == 0 && cancelled() {
+                return Err("Cancelled".into());
+            }
+            let info = info.map_err(|e| e.to_string())?;
+            let start = presentation_start(info.composition_time, *timescale, *rate, *shift)?;
+            if start.saturating_add(AU_SAMPLES.cast_signed()) > target {
+                return Ok(count);
+            }
+            count += 1;
+        }
+        Ok(count)
+    }
+
     pub(super) fn duration(&self) -> Option<u64> {
         match self {
             Self::Raw(_) => None,
@@ -174,10 +330,7 @@ impl Cursor<'_> {
                 let Some(info) = samples.next().transpose().map_err(|e| e.to_string())? else {
                     return Ok(None);
                 };
-                let start = rescale_i64_round(info.composition_time, *timescale, *rate)
-                    .map_err(|e| e.to_string())?
-                    .checked_add(*shift)
-                    .ok_or("E-AC-3 MP4 timestamp overflow")?;
+                let start = presentation_start(info.composition_time, *timescale, *rate, *shift)?;
                 if input_end.is_some_and(|end| start >= end) {
                     return Ok(None);
                 }
@@ -206,6 +359,41 @@ impl Cursor<'_> {
                     start,
                 )))
             }
+        }
+    }
+}
+
+fn presentation_start(
+    composition_time: i64,
+    timescale: u32,
+    rate: u32,
+    shift: i64,
+) -> Result<i64, String> {
+    rescale_i64_round(composition_time, timescale, rate)
+        .map_err(|e| e.to_string())?
+        .checked_add(shift)
+        .ok_or_else(|| "E-AC-3 MP4 timestamp overflow".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RawIndex;
+
+    #[test]
+    fn thinning_preserves_the_byte_offset_of_each_retained_raw_au() {
+        let mut index = RawIndex {
+            stride: 32,
+            offsets: Vec::new(),
+            duration: 0,
+        };
+        for unit in 0..600_000 {
+            index.record(unit, unit * 1_700 + unit / 3);
+        }
+        assert!(index.stride > 32);
+        assert!(index.offsets.len() <= 8192);
+        for (slot, &offset) in index.offsets.iter().enumerate() {
+            let unit = slot as u64 * index.stride;
+            assert_eq!(offset, unit * 1_700 + unit / 3);
         }
     }
 }
