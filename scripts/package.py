@@ -125,6 +125,17 @@ def license_report(destination):
                      for used in item["used_by"] if used["crate"].get("repository") == "https://github.com/chyinan/OpenJOC"}
     require({"openjoc-api", "openjoc-eac3", "openjoc-joc", "openjoc-scene", "openjoc-oamd",
              "openjoc-emdf", "openjoc-container"} <= openjoc_users, "Missing OpenJOC Apache-2.0 notices or source")
+    # Cargo lists the crate's SPDX licenses. The copyright and attribution for
+    # the tables it compiles are shipped separately in its source repository.
+    apac = next(used["crate"] for item in data["licenses"] for used in item["used_by"]
+                if used["crate"]["name"] == "apac-core")
+    apac_root = Path(apac["manifest_path"]).parents[2]
+    source = "https://github.com/SakuzyPeng/MacinDecode-APAC-Core/tree/" + apac["source"].rsplit("#", 1)[1]
+    files = ["LICENSE", "THIRD_PARTY.md", "LICENSES/Apache-2.0.txt", "LICENSES/libxaac-LICENSE.txt"]
+    notices = [f"{name}\n\n{(apac_root / name).read_text(encoding='utf-8')}" for name in files]
+    cleaned.append({"id": "apac-table-notices", "name": "APAC code and table notices",
+                    "text": source + "\n\n" + "\n\n".join(notices),
+                    "used_by": [{"crate": {"name": "apac-core", "version": apac["version"], "repository": source}}]})
     cleaned.append({"id": "SQLite-public-domain", "name": "SQLite public domain dedication",
                     "text": "SQLite is in the public domain.\nhttps://sqlite.org/copyright.html\n\n"
                             "The author disclaims copyright to this source code. In place of a legal notice, here is a blessing:\n"

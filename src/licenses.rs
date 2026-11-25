@@ -50,7 +50,7 @@ pub fn load() -> Vec<License> {
                     let count = license["used_by"].as_array().map_or(0, Vec::len);
                     let name = license["name"].as_str().unwrap_or("License");
                     let heading = if count > 1 {
-                        format!("{name} · {first} (+{})", count - 1)
+                        format!("{name} · {count} dependencies")
                     } else {
                         format!("{name} · {first}")
                     };
@@ -120,7 +120,7 @@ impl Window {
                             eframe::egui::CollapsingHeader::new(&license.heading)
                                 .id_salt(index)
                                 .show(ui, |ui| {
-                                    ui.label(&license.used_by);
+                                    ui.label(format!("Used by: {}", license.used_by));
                                     ui.add(
                                         eframe::egui::Label::new(&license.text)
                                             .selectable(true)
