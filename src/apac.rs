@@ -233,39 +233,33 @@ impl Layout {
     }
 }
 
-#[derive(Debug)]
-pub(crate) struct Report {
-    pub summary: [String; 3],
-    pub fields: Vec<(String, String)>,
-}
-impl Report {
-    pub(crate) fn read(source: Source) -> Result<Self, String> {
-        let media = apac_container::Media::open(source).map_err(|error| error.to_string())?;
-        let track = media.track();
-        let layout = Layout::from_core(&track.layout, track.channels);
-        let layout_name = layout.as_ref().map_or_else(
-            |_| {
-                track
-                    .layout
-                    .name
-                    .clone()
-                    .unwrap_or_else(|| format!("{:#010x}", track.layout.tag))
-            },
-            |layout| layout.name.to_owned(),
-        );
-        let channels = layout.as_ref().map_or_else(
-            |_| "See layout metadata".into(),
-            |layout| {
-                layout
-                    .channels
-                    .iter()
-                    .map(|ch| ch.name)
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            },
-        );
-        let playback = layout.map_or_else(|error| error, |_| "Discrete channel playback".into());
-        let fields = vec![
+pub(crate) fn inspect(source: Source) -> Result<crate::inspection::FieldReport, String> {
+    let media = apac_container::Media::open(source).map_err(|error| error.to_string())?;
+    let track = media.track();
+    let layout = Layout::from_core(&track.layout, track.channels);
+    let layout_name = layout.as_ref().map_or_else(
+        |_| {
+            track
+                .layout
+                .name
+                .clone()
+                .unwrap_or_else(|| format!("{:#010x}", track.layout.tag))
+        },
+        |layout| layout.name.to_owned(),
+    );
+    let channels = layout.as_ref().map_or_else(
+        |_| "See layout metadata".into(),
+        |layout| {
+            layout
+                .channels
+                .iter()
+                .map(|ch| ch.name)
+                .collect::<Vec<_>>()
+                .join(" ")
+        },
+    );
+    let playback = layout.map_or_else(|error| error, |_| "Discrete channel playback".into());
+    let fields = vec![
             ("Codec".into(), "Apple Positional Audio Codec (APAC)".into()),
             ("Container".into(), media.container().to_uppercase()),
             ("Sample rate".into(), format!("{} Hz", track.sample_rate)),
@@ -279,22 +273,12 @@ impl Report {
             ("22.2 LFE".into(), "CICP_13 LFE2 / LFE3 → renderer LFE1 / LFE2; 22.2 Direct preserves both; equal-power copy duplicates only a lone audible LFE; two audible LFEs pass through independently".into()),
             ("Metadata processing".into(), "DRC, loudness and scene/renderer metadata are not applied".into()),
         ];
-        Ok(Self {
-            summary: [
-                format!("APAC · {} Hz", track.sample_rate),
-                format!("{layout_name} · {} ch", track.channels),
-                "Not applied".into(),
-            ],
-            fields,
-        })
-    }
-
-    pub(crate) fn render_text(&self) -> String {
-        use std::fmt::Write as _;
-        let mut text = String::new();
-        for (key, value) in &self.fields {
-            writeln!(text, "{key}: {value}").expect("writing a String");
-        }
-        text
-    }
+    Ok(crate::inspection::FieldReport {
+        summary: [
+            format!("APAC · {} Hz", track.sample_rate),
+            format!("{layout_name} · {} ch", track.channels),
+            "Not applied".into(),
+        ],
+        fields,
+    })
 }

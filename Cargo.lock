@@ -1807,6 +1807,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "hdf5-pure"
+version = "0.47.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "18a2ed6aa54b01776adf71049f7f776284c22d6febe772155ac040105ffbd126"
+dependencies = [
+ "byteorder",
+ "flate2",
+]
+
+[[package]]
 name = "hermit-abi"
 version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2210,6 +2220,13 @@ dependencies = [
  "macindecode-ac4-scene",
  "macindecode-macinrender",
  "macindecode-windows-spatial-audio",
+ "openjoc-api",
+ "openjoc-container",
+ "openjoc-eac3",
+ "openjoc-emdf",
+ "openjoc-joc",
+ "openjoc-oamd",
+ "openjoc-scene",
  "pollster 0.4.0",
  "posebridge-core",
  "rfd",
@@ -3019,6 +3036,110 @@ name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
+
+[[package]]
+name = "openjoc-api"
+version = "0.20.2"
+source = "git+https://github.com/chyinan/OpenJOC.git?rev=b586b25f21cc0d84306e8c01bf8e270da88dfc64#b586b25f21cc0d84306e8c01bf8e270da88dfc64"
+dependencies = [
+ "openjoc-eac3",
+ "openjoc-emdf",
+ "openjoc-joc",
+ "openjoc-oamd",
+ "openjoc-render",
+ "openjoc-scene",
+ "openjoc-sofa",
+ "sha2",
+]
+
+[[package]]
+name = "openjoc-bitio"
+version = "0.20.2"
+source = "git+https://github.com/chyinan/OpenJOC.git?rev=b586b25f21cc0d84306e8c01bf8e270da88dfc64#b586b25f21cc0d84306e8c01bf8e270da88dfc64"
+
+[[package]]
+name = "openjoc-container"
+version = "0.20.2"
+source = "git+https://github.com/chyinan/OpenJOC.git?rev=b586b25f21cc0d84306e8c01bf8e270da88dfc64#b586b25f21cc0d84306e8c01bf8e270da88dfc64"
+dependencies = [
+ "openjoc-eac3",
+]
+
+[[package]]
+name = "openjoc-eac3"
+version = "0.20.2"
+source = "git+https://github.com/chyinan/OpenJOC.git?rev=b586b25f21cc0d84306e8c01bf8e270da88dfc64#b586b25f21cc0d84306e8c01bf8e270da88dfc64"
+dependencies = [
+ "openjoc-bitio",
+ "openjoc-emdf",
+ "serde",
+]
+
+[[package]]
+name = "openjoc-emdf"
+version = "0.20.2"
+source = "git+https://github.com/chyinan/OpenJOC.git?rev=b586b25f21cc0d84306e8c01bf8e270da88dfc64#b586b25f21cc0d84306e8c01bf8e270da88dfc64"
+dependencies = [
+ "openjoc-bitio",
+]
+
+[[package]]
+name = "openjoc-joc"
+version = "0.20.2"
+source = "git+https://github.com/chyinan/OpenJOC.git?rev=b586b25f21cc0d84306e8c01bf8e270da88dfc64#b586b25f21cc0d84306e8c01bf8e270da88dfc64"
+dependencies = [
+ "num-complex",
+ "openjoc-bitio",
+ "openjoc-qmf",
+ "serde",
+]
+
+[[package]]
+name = "openjoc-oamd"
+version = "0.20.2"
+source = "git+https://github.com/chyinan/OpenJOC.git?rev=b586b25f21cc0d84306e8c01bf8e270da88dfc64#b586b25f21cc0d84306e8c01bf8e270da88dfc64"
+dependencies = [
+ "openjoc-bitio",
+ "serde",
+ "sha2",
+]
+
+[[package]]
+name = "openjoc-qmf"
+version = "0.20.2"
+source = "git+https://github.com/chyinan/OpenJOC.git?rev=b586b25f21cc0d84306e8c01bf8e270da88dfc64#b586b25f21cc0d84306e8c01bf8e270da88dfc64"
+dependencies = [
+ "num-complex",
+]
+
+[[package]]
+name = "openjoc-render"
+version = "0.20.2"
+source = "git+https://github.com/chyinan/OpenJOC.git?rev=b586b25f21cc0d84306e8c01bf8e270da88dfc64#b586b25f21cc0d84306e8c01bf8e270da88dfc64"
+dependencies = [
+ "rustfft",
+]
+
+[[package]]
+name = "openjoc-scene"
+version = "0.20.2"
+source = "git+https://github.com/chyinan/OpenJOC.git?rev=b586b25f21cc0d84306e8c01bf8e270da88dfc64#b586b25f21cc0d84306e8c01bf8e270da88dfc64"
+dependencies = [
+ "openjoc-joc",
+ "openjoc-oamd",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "openjoc-sofa"
+version = "0.20.2"
+source = "git+https://github.com/chyinan/OpenJOC.git?rev=b586b25f21cc0d84306e8c01bf8e270da88dfc64#b586b25f21cc0d84306e8c01bf8e270da88dfc64"
+dependencies = [
+ "hdf5-pure",
+ "openjoc-render",
+ "sha2",
+]
 
 [[package]]
 name = "orbclient"

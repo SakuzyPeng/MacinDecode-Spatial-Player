@@ -202,7 +202,7 @@ fn caf_worker_matches_core_pcm_and_frame_exact_seeks_for_all_layouts() {
         let media = MediaSource::new(&path);
         let opened = media.open().unwrap();
         assert_eq!(opened.codec().unwrap(), crate::media::MediaCodec::Apac);
-        let report = crate::apac::Report::read(Source::new(&opened, Arc::new(|| false))).unwrap();
+        let report = crate::apac::inspect(Source::new(&opened, Arc::new(|| false))).unwrap();
         assert!(report.summary[0].contains("APAC"));
         let mut controller = DecoderController::new();
         controller.ensure_open(&path);

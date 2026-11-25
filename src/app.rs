@@ -928,7 +928,7 @@ impl PlayerApp {
             output,
             output_revision: 0,
             backend: SpatialBackendKind::Automatic,
-            status: StatusLine::idle("Add or drop AC-4 / APAC media files"),
+            status: StatusLine::idle("Add or drop AC-4 / APAC / E-AC-3 media files"),
             timeline_preview: 0.0,
             timeline_dragging: false,
             playback_restore_pending: false,
@@ -3450,6 +3450,22 @@ impl PlayerApp {
                         .layout(Layout::left_to_right(Align::Center)),
                     |ui| {
                         ui.colored_label(self.status.color(), "●");
+                        #[cfg(feature = "openjoc")]
+                        if let Some(mode) = self
+                            .decoder
+                            .snapshot()
+                            .metrics()
+                            .and_then(DecodeMetrics::openjoc_mode)
+                        {
+                            ui.add(
+                                egui::Label::new(format!(
+                                    "{} · {mode}",
+                                    crate::decoder::eac3::LABEL
+                                ))
+                                .selectable(false),
+                            )
+                            .on_hover_text("Experimental third-party E-AC-3 decoder");
+                        }
                         ui.label(RichText::new(&self.status.text).color(theme::MUTED));
                     },
                 );
@@ -5027,8 +5043,8 @@ fn decoder_status_line(decoder: &DecoderSnapshot) -> StatusLine {
                 .detail()
                 .unwrap_or("The Windows decode worker is unavailable"),
         ),
-        DecodePhase::Idle => StatusLine::idle("Add or select an AC-4 / APAC media file"),
-        DecodePhase::Opening => StatusLine::idle(format!("Opening {source} with MacinDecode Core")),
+        DecodePhase::Idle => StatusLine::idle("Add or select an AC-4 / APAC / E-AC-3 media file"),
+        DecodePhase::Opening => StatusLine::idle(format!("Opening {source}")),
         DecodePhase::Seeking => {
             let target = decoder.metrics().map_or(0, DecodeMetrics::target_frame);
             StatusLine::idle(format!("Seeking {source} to frame {target}"))
@@ -5038,13 +5054,13 @@ fn decoder_status_line(decoder: &DecoderSnapshot) -> StatusLine {
                 .metrics()
                 .map_or(0, DecodeMetrics::buffered_milliseconds);
             StatusLine::idle(format!(
-                "MacinDecode Core buffered {buffered} / {PREBUFFER_MILLISECONDS} ms"
+                "Decoder buffered {buffered} / {PREBUFFER_MILLISECONDS} ms"
             ))
         }
         DecodePhase::Ready => {
             let metrics = decoder.metrics().expect("ready decode state has metrics");
             StatusLine::ready(format!(
-                "MacinDecode Core ready: {} objects + {} LFE, {} ms buffered{}",
+                "Decoder ready: {} objects + {} LFE, {} ms buffered{}",
                 metrics.object_count(),
                 metrics.lfe_count(),
                 metrics.buffered_milliseconds(),
@@ -5062,7 +5078,7 @@ fn decoder_status_line(decoder: &DecoderSnapshot) -> StatusLine {
             ))
         }
         DecodePhase::Failed => StatusLine::warning(format!(
-            "MacinDecode Core failed for {source}: {}. Press Play to retry from the beginning.",
+            "Decode failed for {source}: {}. Press Play to retry from the beginning.",
             decoder.detail().unwrap_or("unknown decode error")
         )),
     }
@@ -5571,7 +5587,7 @@ fn draw_drop_overlay(context: &egui::Context) {
     painter.text(
         rect.center(),
         egui::Align2::CENTER_CENTER,
-        "Drop AC-4 / APAC media files",
+        "Drop AC-4 / APAC / E-AC-3 media files",
         egui::FontId::proportional(22.0),
         theme::TEXT,
     );

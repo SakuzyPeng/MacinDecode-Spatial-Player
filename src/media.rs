@@ -10,11 +10,17 @@ use std::time::SystemTime;
 
 use macindecode_ac4_mp4::reader::{MAX_METADATA_BYTES, Mp4MetadataBytes, read_mp4_metadata};
 
+pub(crate) mod ec3;
+#[cfg(not(feature = "openjoc"))]
+pub(crate) const EC3_DISABLED: &str =
+    "E-AC-3 playback requires the experimental third-party OpenJOC feature";
+
 pub const READER_BUFFER_BYTES: usize = 256 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MediaCodec {
     Ac4,
+    Eac3,
     Apac,
 }
 
@@ -87,6 +93,7 @@ pub struct OpenedMedia {
     file: Mutex<File>,
     stamp: FileStamp,
     raw: bool,
+    raw_ec3: bool,
     caf: bool,
     codec: OnceLock<Result<MediaCodec, String>>,
     metadata: OnceLock<Result<Arc<Mp4MetadataBytes>, String>>,
@@ -115,14 +122,29 @@ impl OpenedMedia {
                 "Media file is empty",
             ));
         }
-        let mut prefix = [0u8; 4];
-        let count = usize::try_from(stamp.length.min(4)).expect("four-byte prefix");
+        let mut prefix = [0u8; 8];
+        let count = usize::try_from(stamp.length.min(8)).expect("eight-byte prefix");
         file.read_exact(&mut prefix[..count])?;
+        let raw_ec3 = count >= 6
+            && prefix[..2] == [0x0b, 0x77]
+            && match prefix[5] >> 3 {
+                11..=16 => true,
+                #[cfg(feature = "openjoc")]
+                6 | 8 => ec3::legacy_carrier(&mut file, &prefix[..count], stamp.length)?,
+                _ => false,
+            };
+        if count >= 2 && prefix[..2] == [0x0b, 0x77] && !raw_ec3 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Standalone AC-3 or unsupported syncframe",
+            ));
+        }
         let opened = Self {
             file: Mutex::new(file),
             stamp,
             raw: count >= 2 && matches!(&prefix[..2], [0xac, 0x40 | 0x41]),
-            caf: count == 4 && &prefix == b"caff",
+            raw_ec3,
+            caf: count >= 4 && &prefix[..4] == b"caff",
             codec: OnceLock::new(),
             metadata: OnceLock::new(),
         };
@@ -140,13 +162,21 @@ impl OpenedMedia {
         self.raw
     }
 
+    #[cfg(feature = "openjoc")]
+    pub(crate) const fn is_raw_ec3(&self) -> bool {
+        self.raw_ec3
+    }
+
     /// Route by file contents, never the extension. Keep malformed AC-4 errors
-    /// on the AC-4 path; only the absence of an AC-4 track selects APAC.
+    /// on the AC-4 path; only the absence of an AC-4 track permits another codec.
     pub fn codec(self: &Arc<Self>) -> Result<MediaCodec, String> {
         self.codec
             .get_or_init(|| {
                 if self.raw {
                     return Ok(MediaCodec::Ac4);
+                }
+                if self.raw_ec3 {
+                    return Ok(MediaCodec::Eac3);
                 }
                 if self.caf {
                     return Ok(MediaCodec::Apac);
@@ -154,7 +184,13 @@ impl OpenedMedia {
                 let metadata = self.mp4_metadata()?;
                 match macindecode_ac4_mp4::Ac4Mp4Metadata::parse(&metadata.bytes) {
                     Ok(_) => Ok(MediaCodec::Ac4),
-                    Err(macindecode_ac4_mp4::Ac4Mp4Error::NoAc4Track) => Ok(MediaCodec::Apac),
+                    Err(macindecode_ac4_mp4::Ac4Mp4Error::NoAc4Track) => {
+                        Ok(if ec3::track(&metadata.bytes)?.is_some() {
+                            MediaCodec::Eac3
+                        } else {
+                            MediaCodec::Apac
+                        })
+                    }
                     Err(error) => Err(error.to_string()),
                 }
             })

@@ -85,7 +85,7 @@ pub fn check(directory: &Arc<DataDirectory>) -> Result<(), String> {
     #[cfg(not(macinrender_output))]
     let native_renderers: Vec<serde_json::Value> = Vec::new();
     let report = serde_json::json!({"ok":true, "version":env!("CARGO_PKG_VERSION"), "embedded_licenses":crate::licenses::EMBEDDED,
-        "decode":cfg!(feature="decode"), "macinrender":cfg!(macinrender_output), "sqlite":rusqlite::version(), "native_renderers":native_renderers});
+        "decode":cfg!(feature="decode"), "openjoc":cfg!(feature="openjoc"), "macinrender":cfg!(macinrender_output), "sqlite":rusqlite::version(), "native_renderers":native_renderers});
     std::fs::write(
         directory.path.join("install-check.json"),
         report.to_string(),

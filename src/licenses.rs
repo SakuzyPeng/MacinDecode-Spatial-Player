@@ -95,6 +95,11 @@ impl Window {
             .show(context, |ui| {
                 ui.heading("MacinDecode Spatial Player");
                 ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
+                #[cfg(feature = "openjoc")]
+                ui.hyperlink_to(
+                    format!("{} · Apache-2.0", crate::decoder::eac3::LABEL),
+                    "https://github.com/chyinan/OpenJOC",
+                );
                 if !EMBEDDED {
                     ui.label("Development build: the installer build embeds the complete notices.");
                 }

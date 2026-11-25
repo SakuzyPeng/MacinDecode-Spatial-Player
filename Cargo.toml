@@ -24,6 +24,13 @@ ebur128 = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev 
 rayon-core = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "c87e18b5383607bac778af2d92bbb0585b252741" }
 
 [dependencies]
+openjoc-api = { git = "https://github.com/chyinan/OpenJOC.git", rev = "b586b25f21cc0d84306e8c01bf8e270da88dfc64", default-features = false, optional = true }
+openjoc-eac3 = { git = "https://github.com/chyinan/OpenJOC.git", rev = "b586b25f21cc0d84306e8c01bf8e270da88dfc64", default-features = false, optional = true }
+openjoc-joc = { git = "https://github.com/chyinan/OpenJOC.git", rev = "b586b25f21cc0d84306e8c01bf8e270da88dfc64", default-features = false, optional = true }
+openjoc-scene = { git = "https://github.com/chyinan/OpenJOC.git", rev = "b586b25f21cc0d84306e8c01bf8e270da88dfc64", default-features = false, optional = true }
+openjoc-oamd = { git = "https://github.com/chyinan/OpenJOC.git", rev = "b586b25f21cc0d84306e8c01bf8e270da88dfc64", default-features = false, optional = true }
+openjoc-emdf = { git = "https://github.com/chyinan/OpenJOC.git", rev = "b586b25f21cc0d84306e8c01bf8e270da88dfc64", default-features = false, optional = true }
+openjoc-container = { git = "https://github.com/chyinan/OpenJOC.git", rev = "b586b25f21cc0d84306e8c01bf8e270da88dfc64", default-features = false, optional = true }
 eframe = { version = "=0.36.1", default-features = false, features = [
     "accesskit",
     "default_fonts",
@@ -73,7 +80,8 @@ pollster = "0.4"
 ebur128 = "0.1.10"
 
 [features]
-default = ["decode", "macinrender", "posebridge"]
+default = ["decode", "macinrender", "posebridge", "openjoc"]
+openjoc = ["decode", "dep:openjoc-api", "dep:openjoc-eac3", "dep:openjoc-joc", "dep:openjoc-scene", "dep:openjoc-oamd", "dep:openjoc-emdf", "dep:openjoc-container"]
 posebridge = ["dep:posebridge-core"]
 macinrender = ["decode", "dep:macindecode-macinrender"]
 # Decoding is the point of the app, so it is on by default and a build without

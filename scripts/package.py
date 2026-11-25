@@ -121,6 +121,10 @@ def license_report(destination):
     require(cleaned and all(item["text"] and item["used_by"] for item in cleaned), "Incomplete license report")
     names = {used["crate"]["name"] for item in cleaned for used in item["used_by"]}
     require({"eframe", "epaint_default_fonts", "rusqlite", "macindecode-ac4-inspect", "apac-core", "apac-container", "apac-cac", "posebridge-core", "btleplug", "serialport"} <= names, "Missing dependency notices")
+    openjoc_users = {used["crate"]["name"] for item in cleaned if item["id"] == "Apache-2.0"
+                     for used in item["used_by"] if used["crate"].get("repository") == "https://github.com/chyinan/OpenJOC"}
+    require({"openjoc-api", "openjoc-eac3", "openjoc-joc", "openjoc-scene", "openjoc-oamd",
+             "openjoc-emdf", "openjoc-container"} <= openjoc_users, "Missing OpenJOC Apache-2.0 notices or source")
     cleaned.append({"id": "SQLite-public-domain", "name": "SQLite public domain dedication",
                     "text": "SQLite is in the public domain.\nhttps://sqlite.org/copyright.html\n\n"
                             "The author disclaims copyright to this source code. In place of a legal notice, here is a blessing:\n"

@@ -65,7 +65,7 @@ pub(super) fn spawn(queue: SharedSceneQueue) -> Result<WorkerHandle, String> {
 }
 
 #[derive(Debug)]
-enum RunControl {
+pub(super) enum RunControl {
     Complete,
     Command(WorkerCommand),
     Shutdown,
@@ -149,6 +149,8 @@ fn decoder_worker(
                         loaded = loaded.filter(|held| match held {
                             LoadedSource::Media(open) => reuse_cached && open.path == media.path(),
                             LoadedSource::Apac(open) => reuse_cached && open.path == media.path(),
+                            #[cfg(feature = "openjoc")]
+                            LoadedSource::Eac3(open) => reuse_cached && open.path == media.path(),
                             LoadedSource::Demo(_) => false,
                         });
                         if let Some(LoadedSource::Media(open)) = loaded.as_mut() {
@@ -331,6 +333,10 @@ impl SharedMediaIndex {
                     DecodeContainer::IsoBmff => build_mp4_index(&source, &worker_cancel),
                     DecodeContainer::RawAc4 => build_raw_index(&source, &worker_cancel),
                     // The demo carries its own timeline and needs no index.
+                    #[cfg(feature = "openjoc")]
+                    DecodeContainer::RawEac3 | DecodeContainer::Eac3Mp4 => {
+                        Err("E-AC-3 uses the OpenJOC worker".into())
+                    }
                     DecodeContainer::Generated => Err("The demo has no seek index".to_owned()),
                     DecodeContainer::ApacCaf | DecodeContainer::ApacMp4 => {
                         Err("APAC uses its own checkpoint index".to_owned())
@@ -570,6 +576,8 @@ fn build_raw_index(
 enum LoadedSource {
     Media(Box<LoadedMedia>),
     Apac(Box<apac::Stream>),
+    #[cfg(feature = "openjoc")]
+    Eac3(Box<super::eac3::stream::Stream>),
     Demo(DemoStream),
 }
 
@@ -581,6 +589,18 @@ impl LoadedSource {
         queue: &SharedSceneQueue,
     ) -> Result<Self, String> {
         match source.open()?.codec()? {
+            crate::media::MediaCodec::Eac3 => {
+                #[cfg(feature = "openjoc")]
+                {
+                    super::eac3::stream::Stream::open(key, source, events)
+                        .map(|s| Self::Eac3(Box::new(s)))
+                        .map_err(|e| format!("{}: {e}", super::eac3::LABEL))
+                }
+                #[cfg(not(feature = "openjoc"))]
+                {
+                    Err(crate::media::EC3_DISABLED.into())
+                }
+            }
             crate::media::MediaCodec::Ac4 => {
                 LoadedMedia::open(key, source, events).map(|media| Self::Media(Box::new(media)))
             }
@@ -599,6 +619,10 @@ impl LoadedSource {
         queue: &SharedSceneQueue,
     ) -> RunControl {
         match self {
+            #[cfg(feature = "openjoc")]
+            Self::Eac3(media) => {
+                media.decode_from(key, target_frame, command_receiver, event_sender, queue)
+            }
             Self::Apac(media) => {
                 media.decode_from(key, target_frame, command_receiver, event_sender, queue)
             }
@@ -970,6 +994,10 @@ impl LoadedMedia {
         match self.container {
             // A synthesised Scene is never a LoadedMedia: it has no packets to
             // walk, so it takes the DemoStream arm of LoadedSource instead.
+            #[cfg(feature = "openjoc")]
+            DecodeContainer::RawEac3 | DecodeContainer::Eac3Mp4 => {
+                return Err("E-AC-3 uses the OpenJOC worker".into());
+            }
             DecodeContainer::Generated | DecodeContainer::ApacCaf | DecodeContainer::ApacMp4 => {
                 return Err("The demo carries no packet stream".to_owned());
             }
@@ -1176,7 +1204,7 @@ fn decode_access_unit(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn enqueue_block(
+pub(super) fn enqueue_block(
     key: PlaybackKey,
     path: Option<&Path>,
     mut block: DecodedSceneBlock,
@@ -1232,7 +1260,7 @@ fn finish(
     Ok(RunControl::Complete)
 }
 
-fn initial_metrics(
+pub(super) fn initial_metrics(
     container: DecodeContainer,
     sample_rate: u32,
     duration_frames: Option<u64>,
@@ -1242,6 +1270,7 @@ fn initial_metrics(
 ) -> DecodeMetrics {
     DecodeMetrics {
         container,
+        openjoc_mode: None,
         sample_rate,
         presentation_index: 0,
         presentation_id: None,
@@ -1391,7 +1420,7 @@ fn own_tracking(policy: macindecode_ac4_scene::HeadphonePolicyState) -> super::C
     }
 }
 
-fn pending_command(receiver: &Receiver<WorkerCommand>) -> Option<RunControl> {
+pub(super) fn pending_command(receiver: &Receiver<WorkerCommand>) -> Option<RunControl> {
     match receiver.try_recv() {
         Ok(WorkerCommand::Shutdown) | Err(TryRecvError::Disconnected) => Some(RunControl::Shutdown),
         Ok(command) => Some(RunControl::Command(command)),
@@ -1399,7 +1428,7 @@ fn pending_command(receiver: &Receiver<WorkerCommand>) -> Option<RunControl> {
     }
 }
 
-fn send_progress(
+pub(super) fn send_progress(
     key: PlaybackKey,
     path: Option<&Path>,
     phase: DecodePhase,
@@ -1418,7 +1447,7 @@ fn send_progress(
     });
 }
 
-fn send_failure(
+pub(super) fn send_failure(
     key: PlaybackKey,
     path: Option<&Path>,
     error: String,

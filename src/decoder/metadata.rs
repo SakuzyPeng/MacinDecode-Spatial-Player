@@ -1,8 +1,8 @@
 //! Player-owned metadata timing. Each decoded frame becomes a self-contained
 //! snapshot with continuation events before it enters the shared Scene FIFO.
-#[cfg(macinrender_output)]
+#[cfg(any(macinrender_output, feature = "openjoc"))]
 use super::SceneLfePcm;
-#[cfg(any(macinrender_output, test))]
+#[cfg(any(macinrender_output, feature = "openjoc", test))]
 use super::SceneObjectPcm;
 use super::{
     DecodedSceneBlock, FIELD_ACTIVE, FIELD_GAIN, FIELD_HEAD_TRACKING, FIELD_POSITION,
@@ -271,7 +271,7 @@ fn timeline_at(
 
 /// Resume each running field after a clipped prefix. A later tracking-only
 /// event must not hide an earlier position/gain target.
-#[cfg(macinrender_output)]
+#[cfg(any(macinrender_output, feature = "openjoc"))]
 pub(crate) fn remaining_ramps(
     block: &DecodedSceneBlock,
     id: u64,

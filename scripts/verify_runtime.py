@@ -215,7 +215,8 @@ def run_smoke(binary, data_root):
     native_modules = observe(binary, "--check-install", data_root, env, data_root / "native.log")
     check = json.loads((data_root / "install-check.json").read_text())
     require(check["ok"] and check["embedded_licenses"], "Installed executable lacks storage or embedded notices")
-    require(check.get("decode") and check.get("macinrender"), "Installer must contain the full decoder and renderer")
+    require(check.get("decode") and check.get("openjoc") and check.get("macinrender"),
+            "Installer must contain the AC-4/APAC decoder, experimental OpenJOC, and renderer")
     renderers = check.get("native_renderers", [])
     require({renderer["name"] for renderer in renderers} == {"vbap", "binaural", "triple-balance-7.1.4", "triple-balance-9.1.6", "triple-balance-22.2"}
             and all(renderer["presented_frames"] == 4800 for renderer in renderers), "Native rendering did not consume the test scene")

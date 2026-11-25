@@ -2,8 +2,8 @@
 
 [简体中文](README.md) · **English**
 
-A desktop app for **opening, inspecting and playing Dolby AC-4 and APAC spatial audio files**. It brings its
-own AC-4 and APAC decoders — no system or third-party media decoder is involved — and sends the decoded audio
+A desktop app for **opening, inspecting and playing AC-4, APAC and E-AC-3 spatial audio files**. It brings its
+own AC-4 and APAC decoders and includes OpenJOC as an experimental third-party E-AC-3 decoder. It sends decoded audio
 objects to system spatial audio or to a software binaural renderer, while drawing those objects live
 in a 3D scene in the middle of the window.
 
@@ -13,8 +13,8 @@ AC-4. Your playlists and settings come along on first launch — see
 
 ![Illustrative spatial scene: orange audio objects orbit the listener, leaving fading position trails.](assets/readme/spatial-orbit.svg)
 
-> This is not a general-purpose music player: it handles AC-4 / APAC `.m4a` and `.mp4`,
-> raw `.ac4`, and APAC `.caf`, and does not play MP3, AAC or FLAC.
+> This is not a general-purpose music player: it handles AC-4 / APAC / E-AC-3 `.m4a` and `.mp4`,
+> raw `.ac4`, `.ec3` and `.eac3`, and APAC `.caf`, and does not play MP3, AAC or FLAC.
 
 This page covers installing, getting started and building. **For what everything in the window is
 telling you and what each setting does, see the [user manual](docs/MANUAL.en.md)**
@@ -55,10 +55,12 @@ Default builds include embedded PoseBridge BLE/USB head tracking and device cont
   real time and never passes through the decoder, so it exercises the output path but says nothing
   about decoding; see [the manual](docs/MANUAL.en.md#the-built-in-demo).
 
-Supported files: AC-4 / APAC `.m4a` and `.mp4`, raw `.ac4`, and APAC `.caf`. AC-4 focuses on **Full A-JOC**.
+Supported files include ordinary MP4/M4A with AC-4, APAC or E-AC-3, raw AC-4, raw E-AC-3 and APAC CAF. AC-4 focuses on **Full A-JOC**.
 APAC supports mono, stereo, 5.1, 7.1, 7.1.4, 9.1.6 and 22.2 with frame-exact seeking; HOA playback is not yet supported.
 With macOS **System spatial audio → SAF VBAP → 22.2**, equal-power copy duplicates only a lone audible LFE; two audible LFEs pass through separately at their original levels.
 See [APAC multichannel playback](docs/MANUAL.en.md#apac-multichannel-playback).
+
+**Experimental third-party E-AC-3 playback** uses [OpenJOC](https://github.com/chyinan/OpenJOC). Playback status and track details show the selected mode. Supported 48 kHz JOC tracks play as reconstructed objects with separate LFE. Ordinary E-AC-3 plays as channels. If the first access unit cannot bind JOC objects, the entire track plays its independent I0 presentation (usually 5.1), with the reason shown in Details. A later decoder failure reports the access unit and time. Seeking rebuilds filter and object history from the start, so long jumps can take time.
 
 Choose SAF VBAP or Triple Balance under **Speakers → Speaker renderer** in system spatial mode. Triple Balance supports 7.1.4, 9.1.6 and 22.2; see the [input and LFE limits](docs/MANUAL.en.md#speaker-renderer).
 
@@ -361,6 +363,7 @@ repositories, each pinned in `Cargo.toml` and `crates/macinrender/Cargo.toml`:
 | Component | What it does |
 | --- | --- |
 | [MacinDecode-AC4-Core](https://github.com/SakuzyPeng/MacinDecode-AC4-Core) | AC-4 bitstream inspection and decoding, the MP4 container |
+| [OpenJOC](https://github.com/chyinan/OpenJOC) | Experimental third-party E-AC-3 / JOC decoder (Apache-2.0) |
 | [MacinDecode-APAC-Core](https://github.com/SakuzyPeng/MacinDecode-APAC-Core) | APAC decoding, CAF / MP4 containers, frame-exact seeking |
 | [MacinRender-ADM-Core](https://github.com/SakuzyPeng/MacinRender-ADM-Core) | SAF VBAP, Triple Balance, SAF HRTF binaural rendering and device output |
 | [PoseBridge](https://github.com/SakuzyPeng/PoseBridge) | BLE/USB head-tracking sensors |

@@ -2,7 +2,7 @@ use std::ffi::OsStr;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-pub const SUPPORTED_EXTENSIONS: [&str; 4] = ["m4a", "mp4", "ac4", "caf"];
+pub const SUPPORTED_EXTENSIONS: [&str; 6] = ["m4a", "mp4", "ac4", "caf", "ec3", "eac3"];
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SelectedSource {
@@ -45,7 +45,7 @@ impl fmt::Display for SourceSelectionError {
         match self {
             Self::MissingFileName => formatter.write_str("The selected path has no file name"),
             Self::UnsupportedExtension => {
-                formatter.write_str("Select an .m4a, .mp4, .ac4, or .caf file")
+                formatter.write_str("Select an .m4a, .mp4, .ac4, .caf, .ec3, or .eac3 file")
             }
         }
     }

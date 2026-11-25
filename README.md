@@ -2,8 +2,7 @@
 
 **简体中文** · [English](README.en.md)
 
-一个用来**打开、查看和播放 Dolby AC-4 与 APAC 空间音频文件**的桌面应用。它自带 AC-4 和 APAC 解码器，
-不调用系统或第三方媒体解码器；解码出的音频对象既可以送到系统空间音频或耳机双耳渲染，
+一个用来**打开、查看和播放 AC-4、APAC 与 E-AC-3 空间音频文件**的桌面应用。AC-4 和 APAC 使用项目自有解码器，E-AC-3 使用随包启用的实验性第三方解码器 OpenJOC。解码出的音频对象可以送到系统空间音频或耳机双耳渲染，
 也会实时画在窗口中央的三维场景里。
 
 本项目原名 **MacinDecode AC-4 Player**；支持 APAC 之后不再只播 AC-4，因此改名。旧版的播放列表和设置会在
@@ -11,7 +10,7 @@
 
 ![空间视图示意：橙色音频对象围绕听者盘旋，留下渐淡的位置轨迹。](assets/readme/spatial-orbit.svg)
 
-> 它不是通用音乐播放器：处理 AC-4 / APAC 的 `.m4a`、`.mp4`，裸 `.ac4` 以及 APAC `.caf`，不播放 MP3、AAC、FLAC。
+> 它不是通用音乐播放器：处理 AC-4 / APAC / E-AC-3 的 `.m4a`、`.mp4`，裸 `.ac4`、`.ec3`、`.eac3` 和 APAC `.caf`，不播放 MP3、AAC、FLAC。
 
 本文只讲安装、上手和构建。**窗口里每样东西读的是什么、每个设置项做什么，见[用户手册](docs/MANUAL.md)**（[English](docs/MANUAL.en.md)）。
 
@@ -45,9 +44,11 @@
   它是实时合成的，不经过解码器，所以能验证输出链路但验证不了解码；详见
   [用户手册](docs/MANUAL.md#内置演示曲目)。
 
-支持 AC-4 / APAC `.m4a`、`.mp4`、裸 `.ac4` 和 APAC `.caf`。AC-4 主要面向 **Full A-JOC**。
+支持 AC-4 / APAC / E-AC-3 的普通 MP4/M4A、裸 AC-4、裸 E-AC-3 和 APAC CAF。AC-4 主要面向 **Full A-JOC**。
 APAC 支持单声道、立体声、5.1、7.1、7.1.4、9.1.6、22.2，以及按帧精确跳转；HOA 暂不播放。
 22.2 保留两路独立 LFE。在 macOS 的 **系统空间音频 → SAF VBAP → 22.2** 下，等功率复制仅在一路有信号时生效，两路都有信号时各自原电平直通；详见[操作手册](docs/MANUAL.md#apac-多声道)。
+
+**E-AC-3（实验性第三方）** 使用 [OpenJOC](https://github.com/chyinan/OpenJOC)。播放状态和轨道详情显示实际模式。支持绑定的 48 kHz JOC 播放重建对象和独立 LFE；普通 E-AC-3 播放声道 PCM。若首个访问单元的 JOC 对象无法绑定，整轨使用独立子流 I0（通常为 5.1），详情会给出原因。中途解码失败会显示访问单元和时间。跳转从开头预卷以恢复对象与滤波器历史，长距离跳转可能耗时。
 
 系统空间音频可在 **Speakers → Speaker renderer** 选择 SAF VBAP 或 Triple Balance；后者支持 7.1.4、9.1.6、22.2，LFE 与输入范围见[扬声器渲染算法](docs/MANUAL.md#扬声器渲染算法)。
 
@@ -305,6 +306,7 @@ python3 scripts/package.py --target aarch64-apple-darwin
 | 组件 | 负责 |
 | --- | --- |
 | [MacinDecode-AC4-Core](https://github.com/SakuzyPeng/MacinDecode-AC4-Core) | AC-4 比特流检查与解码、MP4 容器 |
+| [OpenJOC](https://github.com/chyinan/OpenJOC) | E-AC-3 / JOC 实验性第三方解码器（Apache-2.0） |
 | [MacinDecode-APAC-Core](https://github.com/SakuzyPeng/MacinDecode-APAC-Core) | APAC 解码、CAF / MP4 容器与帧精确跳转 |
 | [MacinRender-ADM-Core](https://github.com/SakuzyPeng/MacinRender-ADM-Core) | SAF VBAP、Triple Balance、SAF HRTF 双耳渲染与设备输出 |
 | [PoseBridge](https://github.com/SakuzyPeng/PoseBridge) | BLE／USB 头追传感器 |

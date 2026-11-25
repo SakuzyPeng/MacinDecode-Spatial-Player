@@ -21,9 +21,27 @@ pub struct InspectionSnapshot {
 }
 
 #[derive(Debug)]
+pub struct FieldReport {
+    pub summary: [String; 3],
+    pub fields: Vec<(String, String)>,
+}
+impl FieldReport {
+    pub(crate) fn render_text(&self) -> String {
+        use std::fmt::Write as _;
+        let mut text = String::new();
+        for (key, value) in &self.fields {
+            writeln!(text, "{key}: {value}").expect("writing a String");
+        }
+        text
+    }
+}
+
+#[derive(Debug)]
 pub enum InspectionReport {
     Ac4(Box<InspectReport>),
-    Apac(crate::apac::Report),
+    Apac(FieldReport),
+    #[cfg(feature = "openjoc")]
+    Eac3(FieldReport),
 }
 
 impl InspectionSnapshot {
@@ -77,7 +95,8 @@ impl InspectionController {
         let (request_sender, request_receiver) = mpsc::channel();
         let (result_sender, result_receiver) = mpsc::channel();
         let worker = thread::Builder::new()
-            .name("ac4-inspection".to_owned())
+            .name("media-inspection".to_owned())
+            .stack_size(16 * 1024 * 1024)
             .spawn(move || inspection_worker(&request_receiver, &result_sender));
 
         match worker {
@@ -266,9 +285,23 @@ fn inspection_worker(
         }
         let path = request.source.path().to_path_buf();
         let result = request.source.open().and_then(|source| {
+            if source.codec()? == MediaCodec::Eac3 {
+                #[cfg(feature = "openjoc")]
+                {
+                    let report = crate::decoder::eac3::inspect(source)?;
+                    return Ok(InspectionSnapshot {
+                        full_text: report.render_text(),
+                        report: InspectionReport::Eac3(report),
+                    });
+                }
+                #[cfg(not(feature = "openjoc"))]
+                {
+                    return Err(crate::media::EC3_DISABLED.into());
+                }
+            }
             if source.codec()? == MediaCodec::Apac {
                 let cancel = Arc::clone(&request.cancel);
-                let report = crate::apac::Report::read(crate::apac::Source::new(
+                let report = crate::apac::inspect(crate::apac::Source::new(
                     &source,
                     Arc::new(move || cancel.load(Ordering::Acquire)),
                 ))?;

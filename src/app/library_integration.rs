@@ -247,8 +247,11 @@ impl PlayerApp {
             return;
         }
         let mut dialog = rfd::AsyncFileDialog::new()
-            .set_title("Add AC-4 / APAC media to playlist")
-            .add_filter("AC-4 / APAC media", &crate::model::SUPPORTED_EXTENSIONS);
+            .set_title("Add AC-4 / APAC / E-AC-3 media to playlist")
+            .add_filter(
+                "AC-4 / APAC / E-AC-3 media",
+                &crate::model::SUPPORTED_EXTENSIONS,
+            );
         if !self.preferences.last_directory.as_os_str().is_empty() {
             dialog = dialog.set_directory(&self.preferences.last_directory);
         }
@@ -301,9 +304,9 @@ impl PlayerApp {
                         target: PickTarget::Relocate(id),
                         future: Box::pin(async move {
                             rfd::AsyncFileDialog::new()
-                                .set_title("Locate AC-4 / APAC media")
+                                .set_title("Locate AC-4 / APAC / E-AC-3 media")
                                 .add_filter(
-                                    "AC-4 / APAC media",
+                                    "AC-4 / APAC / E-AC-3 media",
                                     &crate::model::SUPPORTED_EXTENSIONS,
                                 )
                                 .pick_file()
@@ -544,6 +547,15 @@ impl PlayerApp {
                     .mutate(Mutation::MediaError(cursor.entry.media, Some(error)));
                 self.failed_candidates.insert(cursor.entry.id);
             }
+        }
+        if self
+            .decoder
+            .snapshot()
+            .metrics()
+            .and_then(crate::decoder::DecodeMetrics::openjoc_mode)
+            .is_some()
+        {
+            self.automatic_candidate = false;
         }
         if self.automatic_candidate && self.playback_intent {
             if let Some((list, entry)) = self.neighbor_entry(PlaylistStep::Next)

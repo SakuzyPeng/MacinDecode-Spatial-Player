@@ -59,10 +59,21 @@ fn draw_pending_card(ui: &mut egui::Ui) -> Option<BitstreamAction> {
 
 fn draw_ready_card(ui: &mut egui::Ui, snapshot: &InspectionSnapshot) -> Option<BitstreamAction> {
     let InspectionReport::Ac4(report) = &snapshot.report else {
-        let InspectionReport::Apac(report) = &snapshot.report else {
-            unreachable!()
-        };
-        summary_rows(ui, report.summary.iter().map(String::as_str));
+        match &snapshot.report {
+            InspectionReport::Apac(report) => {
+                summary_rows(ui, report.summary.iter().map(String::as_str));
+            }
+            #[cfg(feature = "openjoc")]
+            InspectionReport::Eac3(report) => {
+                for (key, value) in ["Decoder", "Encoded layout", "Playback"]
+                    .into_iter()
+                    .zip(&report.summary)
+                {
+                    compact_key_value(ui, key, value);
+                }
+            }
+            InspectionReport::Ac4(_) => unreachable!(),
+        }
         ui.separator();
         return ui
             .with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -274,15 +285,9 @@ pub fn draw_details(
             match state {
                 Some(InspectionState::Ready(snapshot)) => match &snapshot.report {
                     InspectionReport::Ac4(report) => draw_report(ui, report),
-                    InspectionReport::Apac(report) => {
-                        egui::ScrollArea::vertical().show(ui, |ui| {
-                            for (name, value) in &report.fields {
-                                ui.label(RichText::new(name).strong());
-                                ui.label(value);
-                                ui.add_space(8.0);
-                            }
-                        });
-                    }
+                    InspectionReport::Apac(report) => draw_fields(ui, report),
+                    #[cfg(feature = "openjoc")]
+                    InspectionReport::Eac3(report) => draw_fields(ui, report),
                 },
                 Some(InspectionState::Failed(error)) => {
                     action = draw_details_error(ui, error);
@@ -291,6 +296,16 @@ pub fn draw_details(
             }
         });
     action
+}
+
+fn draw_fields(ui: &mut egui::Ui, report: &crate::inspection::FieldReport) {
+    egui::ScrollArea::vertical().show(ui, |ui| {
+        for (name, value) in &report.fields {
+            ui.label(RichText::new(name).strong());
+            ui.label(value);
+            ui.add_space(8.0);
+        }
+    });
 }
 
 fn details_header(ui: &mut egui::Ui, source: &SelectedSource, state: Option<&InspectionState>) {

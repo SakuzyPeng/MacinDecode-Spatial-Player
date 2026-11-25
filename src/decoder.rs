@@ -15,6 +15,8 @@ use crate::media::MediaSource;
 
 #[cfg_attr(not(feature = "decode"), allow(dead_code))]
 pub(crate) mod demo;
+#[cfg(feature = "openjoc")]
+pub(crate) mod eac3;
 #[cfg_attr(not(feature = "decode"), allow(dead_code))]
 pub(crate) mod metadata;
 mod tracking;
@@ -36,6 +38,10 @@ pub const MAX_BUFFER_SECONDS: u64 = 2;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DecodeContainer {
     RawAc4,
+    #[cfg(feature = "openjoc")]
+    RawEac3,
+    #[cfg(feature = "openjoc")]
+    Eac3Mp4,
     IsoBmff,
     ApacCaf,
     ApacMp4,
@@ -51,6 +57,10 @@ pub enum DecodeContainer {
 impl DecodeContainer {
     pub const fn label(self) -> &'static str {
         match self {
+            #[cfg(feature = "openjoc")]
+            Self::RawEac3 => "raw E-AC-3",
+            #[cfg(feature = "openjoc")]
+            Self::Eac3Mp4 => "E-AC-3 / MP4",
             Self::RawAc4 => "raw AC-4",
             Self::IsoBmff => "ISO BMFF",
             Self::ApacCaf => "APAC / CAF",
@@ -174,6 +184,7 @@ impl SceneSignature {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecodeMetrics {
     pub(super) container: DecodeContainer,
+    pub(super) openjoc_mode: Option<Arc<str>>,
     pub(super) sample_rate: u32,
     pub(super) presentation_index: u32,
     pub(super) presentation_id: Option<u32>,
@@ -195,6 +206,10 @@ pub struct DecodeMetrics {
 }
 
 impl DecodeMetrics {
+    pub fn openjoc_mode(&self) -> Option<&str> {
+        self.openjoc_mode.as_deref()
+    }
+
     pub const fn container(&self) -> DecodeContainer {
         self.container
     }
@@ -1136,6 +1151,17 @@ impl DecoderController {
                         continue;
                     }
                     let mut snapshot = *snapshot;
+                    // A stream failure after OpenJOC mode selection must keep its
+                    // playback identity and stop an automatically advanced item.
+                    if snapshot.phase == DecodePhase::Failed
+                        && self
+                            .snapshot
+                            .metrics()
+                            .and_then(DecodeMetrics::openjoc_mode)
+                            .is_some()
+                    {
+                        snapshot.metrics.clone_from(&self.snapshot.metrics);
+                    }
                     inherit_scene_identity(&self.snapshot, &mut snapshot);
                     apply_index_state(&self.index_state, &mut snapshot);
                     self.snapshot = snapshot;
@@ -1259,6 +1285,9 @@ impl DecoderController {
     /// # Errors
     /// Returns the same source/index/range errors as `seek`.
     pub fn validate_seek(&self, target_frame: u64) -> Result<(), String> {
+        if self.snapshot.phase() == DecodePhase::Failed {
+            return Err("Retry the failed stream before seeking".into());
+        }
         if self.active_source.is_none() {
             return Err("No active media is loaded".into());
         }
@@ -1422,6 +1451,7 @@ mod tests {
     fn indexed_metrics() -> DecodeMetrics {
         DecodeMetrics {
             container: DecodeContainer::RawAc4,
+            openjoc_mode: None,
             sample_rate: 48_000,
             presentation_index: 0,
             presentation_id: None,
