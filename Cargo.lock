@@ -3068,11 +3068,12 @@ dependencies = [
 [[package]]
 name = "openjoc-eac3"
 version = "0.20.2"
-source = "git+https://github.com/chyinan/OpenJOC.git?rev=b586b25f21cc0d84306e8c01bf8e270da88dfc64#b586b25f21cc0d84306e8c01bf8e270da88dfc64"
 dependencies = [
  "openjoc-bitio",
  "openjoc-emdf",
  "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]

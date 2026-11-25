@@ -7,7 +7,7 @@ license = "MIT"
 publish = false
 
 [workspace]
-members = ["crates/windows-spatial-audio", "crates/macinrender"]
+members = ["crates/windows-spatial-audio", "crates/macinrender", "vendor/openjoc-eac3"]
 default-members = [".", "crates/windows-spatial-audio"]
 resolver = "3"
 
@@ -22,6 +22,9 @@ rustfft = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev 
 realfft = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "c87e18b5383607bac778af2d92bbb0585b252741" }
 ebur128 = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "c87e18b5383607bac778af2d92bbb0585b252741" }
 rayon-core = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "c87e18b5383607bac778af2d92bbb0585b252741" }
+
+[patch."https://github.com/chyinan/OpenJOC.git"]
+openjoc-eac3 = { path = "vendor/openjoc-eac3" }
 
 [dependencies]
 openjoc-api = { git = "https://github.com/chyinan/OpenJOC.git", rev = "b586b25f21cc0d84306e8c01bf8e270da88dfc64", default-features = false, optional = true }

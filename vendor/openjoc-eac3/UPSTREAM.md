@@ -1,0 +1,1 @@
+The player builds this copy of [OpenJOC’s E-AC-3 codec at b586b25](https://github.com/chyinan/OpenJOC/tree/b586b25f21cc0d84306e8c01bf8e270da88dfc64/crates/openjoc-eac3). It includes the upstream codec sources, tests and Apache-2.0 license. The manifest resolves its sibling crates at the same revision. Cargo applies the local codec to both the player and the other OpenJOC crates.
