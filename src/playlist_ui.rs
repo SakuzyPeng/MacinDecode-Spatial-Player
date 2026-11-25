@@ -120,7 +120,12 @@ pub fn contents(
             }
             if list.entries.is_empty() {
                 ui.label("Playlist is empty");
-                ui.label(RichText::new("Add or drop AC-4 / APAC media files").color(theme::MUTED));
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(crate::model::ADD_OR_DROP_HINT).color(theme::MUTED),
+                    )
+                    .wrap(),
+                );
                 return;
             }
             let stride = 34.0 + ui.spacing().item_spacing.y;

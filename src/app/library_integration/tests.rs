@@ -95,6 +95,23 @@ fn painted_text(output: &egui::FullOutput) -> Vec<(String, egui::Rect, egui::Rec
     text
 }
 
+#[cfg(feature = "openjoc")]
+#[test]
+fn empty_playlist_displays_the_eac3_drop_hint_inside_the_sidebar() {
+    let directory = tempfile::tempdir().unwrap();
+    let (mut app, context) = open(directory.path());
+    settle(&mut app, &context);
+    let _ = ui_frame(&mut app, &context, 0.0, vec![]);
+    let labels = painted_text(&ui_frame(&mut app, &context, 0.1, vec![]));
+    let (_, _, sidebar) = labels
+        .iter()
+        .find(|(s, _, _)| s == "Playlist is empty")
+        .unwrap();
+    assert!(labels.iter().any(|(s, bounds, clip)| {
+        clip == sidebar && s.contains("E-AC-3") && sidebar.expand(1.0).contains_rect(*bounds)
+    }));
+}
+
 fn ui_frame(
     app: &mut PlayerApp,
     context: &egui::Context,

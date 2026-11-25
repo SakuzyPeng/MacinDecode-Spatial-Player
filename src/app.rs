@@ -928,7 +928,7 @@ impl PlayerApp {
             output,
             output_revision: 0,
             backend: SpatialBackendKind::Automatic,
-            status: StatusLine::idle("Add or drop AC-4 / APAC / E-AC-3 media files"),
+            status: StatusLine::idle(crate::model::ADD_OR_DROP_HINT),
             timeline_preview: 0.0,
             timeline_dragging: false,
             playback_restore_pending: false,

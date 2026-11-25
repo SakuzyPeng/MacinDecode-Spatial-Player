@@ -3,6 +3,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 pub const SUPPORTED_EXTENSIONS: [&str; 6] = ["m4a", "mp4", "ac4", "caf", "ec3", "eac3"];
+pub(crate) const ADD_OR_DROP_HINT: &str = "Add or drop AC-4 / APAC / E-AC-3 media files";
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SelectedSource {
