@@ -2,6 +2,7 @@
 /dist/
 /.ci-inputs/
 /.ci-tools/
+/.playwright-mcp/
 __pycache__/
 /.local-test-media/
 /assets/fonts/NotoSansCJKsc-Regular.otf

@@ -50,7 +50,7 @@ APAC 支持单声道、立体声、5.1、7.1、7.1.4、9.1.6、22.2，以及按�
 
 **E-AC-3（实验性第三方）** 使用 [OpenJOC](https://github.com/chyinan/OpenJOC)。播放状态和轨道详情显示实际模式。支持绑定的 48 kHz JOC 播放重建对象和独立 LFE；普通 E-AC-3 播放声道 PCM。若首个访问单元的 JOC 对象无法绑定，整轨使用独立子流 I0（通常为 5.1），详情会给出原因。中途解码失败会显示访问单元和时间。跳转从开头预卷以恢复对象与滤波器历史，长距离跳转可能耗时。
 
-系统空间音频可在 **Speakers → Speaker renderer** 选择 SAF VBAP 或 Triple Balance；后者支持 7.1.4、9.1.6、22.2，LFE 与输入范围见[扬声器渲染算法](docs/MANUAL.md#扬声器渲染算法)。
+系统空间音频可在 **Speakers → Speaker renderer** 中选择 SAF VBAP 或 Triple Balance。两种渲染器都可在 **Speaker layout** 中选择 7.1.4、9.1.6 或 22.2。LFE 与输入限制见[扬声器渲染算法](docs/MANUAL.md#扬声器渲染算法)。
 
 ## 获取应用
 
@@ -306,7 +306,7 @@ python3 scripts/package.py --target aarch64-apple-darwin
 | 组件 | 负责 |
 | --- | --- |
 | [MacinDecode-AC4-Core](https://github.com/SakuzyPeng/MacinDecode-AC4-Core) | AC-4 比特流检查与解码、MP4 容器 |
-| [OpenJOC](https://github.com/chyinan/OpenJOC) | E-AC-3 / JOC 实验性第三方解码器（Apache-2.0） |
+| [OpenJOC](https://github.com/chyinan/OpenJOC) | E-AC-3 / JOC 实验性第三方解码器（Apache-2.0），包含[本项目的 E-AC-3 解码修正](vendor/openjoc-eac3/UPSTREAM.md) |
 | [MacinDecode-APAC-Core](https://github.com/SakuzyPeng/MacinDecode-APAC-Core) | APAC 解码、CAF / MP4 容器与帧精确跳转 |
 | [MacinRender-ADM-Core](https://github.com/SakuzyPeng/MacinRender-ADM-Core) | SAF VBAP、Triple Balance、SAF HRTF 双耳渲染与设备输出 |
 | [PoseBridge](https://github.com/SakuzyPeng/PoseBridge) | BLE／USB 头追传感器 |

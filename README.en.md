@@ -62,7 +62,7 @@ See [APAC multichannel playback](docs/MANUAL.en.md#apac-multichannel-playback).
 
 **Experimental third-party E-AC-3 playback** uses [OpenJOC](https://github.com/chyinan/OpenJOC). Playback status and track details show the selected mode. Supported 48 kHz JOC tracks play as reconstructed objects with separate LFE. Ordinary E-AC-3 plays as channels. If the first access unit cannot bind JOC objects, the entire track plays its independent I0 presentation (usually 5.1), with the reason shown in Details. A later decoder failure reports the access unit and time. Seeking rebuilds filter and object history from the start, so long jumps can take time.
 
-Choose SAF VBAP or Triple Balance under **Speakers → Speaker renderer** in system spatial mode. Triple Balance supports 7.1.4, 9.1.6 and 22.2; see the [input and LFE limits](docs/MANUAL.en.md#speaker-renderer).
+Choose SAF VBAP or Triple Balance under **Speakers → Speaker renderer** in system spatial mode. With either renderer, use **Speaker layout** to select 7.1.4, 9.1.6 or 22.2. See the [input and LFE limits](docs/MANUAL.en.md#speaker-renderer).
 
 ## Getting the app
 
@@ -363,7 +363,7 @@ repositories, each pinned in `Cargo.toml` and `crates/macinrender/Cargo.toml`:
 | Component | What it does |
 | --- | --- |
 | [MacinDecode-AC4-Core](https://github.com/SakuzyPeng/MacinDecode-AC4-Core) | AC-4 bitstream inspection and decoding, the MP4 container |
-| [OpenJOC](https://github.com/chyinan/OpenJOC) | Experimental third-party E-AC-3 / JOC decoder (Apache-2.0) |
+| [OpenJOC](https://github.com/chyinan/OpenJOC) | Experimental third-party E-AC-3 / JOC decoder (Apache-2.0), with [local E-AC-3 codec fixes](vendor/openjoc-eac3/UPSTREAM.md) |
 | [MacinDecode-APAC-Core](https://github.com/SakuzyPeng/MacinDecode-APAC-Core) | APAC decoding, CAF / MP4 containers, frame-exact seeking |
 | [MacinRender-ADM-Core](https://github.com/SakuzyPeng/MacinRender-ADM-Core) | SAF VBAP, Triple Balance, SAF HRTF binaural rendering and device output |
 | [PoseBridge](https://github.com/SakuzyPeng/PoseBridge) | BLE/USB head-tracking sensors |
