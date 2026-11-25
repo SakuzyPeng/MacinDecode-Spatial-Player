@@ -11,6 +11,8 @@ extern crate mradm_capi as _;
 mod api;
 #[cfg(target_os = "macos")]
 pub mod atmos;
+#[cfg(native_macinrender)]
+mod builtin_room;
 #[cfg(all(test, native_macinrender, unix))]
 mod hptf_tests;
 pub mod motion;
@@ -68,7 +70,7 @@ pub struct RendererSettings {
 /// and the screens.
 #[derive(Debug, Clone)]
 pub struct RoomSettings {
-    /// The room package's `room.json`.
+    /// The room package's `room.json`; empty selects the built-in reference room.
     pub manifest: String,
     /// A SOFA file, a prepared HRIR package or a collection; empty listens
     /// through the HRIR the room package binds.
@@ -95,6 +97,8 @@ impl Eq for RoomSettings {}
 pub struct RoomPackage {
     api: Api,
     handle: NonNull<c_void>,
+    #[cfg(native_macinrender)]
+    _staged: Option<tempfile::TempDir>,
 }
 
 // SAFETY: the native handle owns immutable package data in an Arc and has no
@@ -104,6 +108,21 @@ unsafe impl Send for RoomPackage {}
 impl RoomPackage {
     pub fn load(path: &str) -> Result<Self, String> {
         let api = Api::load()?;
+        #[cfg(native_macinrender)]
+        let staged = path
+            .is_empty()
+            .then(builtin_room::stage)
+            .transpose()
+            .map_err(|error| format!("Cannot prepare the built-in room: {error}"))?;
+        #[cfg(native_macinrender)]
+        let staged_manifest = staged.as_ref().map(|dir| dir.path().join("room.json"));
+        #[cfg(native_macinrender)]
+        let path = match staged_manifest.as_deref() {
+            Some(manifest) => manifest
+                .to_str()
+                .ok_or("Room package requires a Unicode temporary path")?,
+            None => path,
+        };
         let manifest = string(path)?;
         // SAFETY: this context is private to this call.
         let context = unsafe { (api.adm_create_context)() };
@@ -121,7 +140,12 @@ impl RoomPackage {
         // SAFETY: the returned room's lifetime is independent of the context.
         unsafe { (api.adm_destroy_context)(context) };
         if let Some(handle) = NonNull::new(handle) {
-            return Ok(Self { api, handle });
+            return Ok(Self {
+                api,
+                handle,
+                #[cfg(native_macinrender)]
+                _staged: staged,
+            });
         }
         let error = error
             .filter(|error| !error.is_empty())

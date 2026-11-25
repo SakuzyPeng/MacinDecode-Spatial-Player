@@ -218,8 +218,9 @@ def run_smoke(binary, data_root):
     require(check.get("decode") and check.get("openjoc") and check.get("macinrender"),
             "Installer must contain the AC-4/APAC decoder, experimental OpenJOC, and renderer")
     renderers = check.get("native_renderers", [])
-    require({renderer["name"] for renderer in renderers} == {"vbap", "binaural", "triple-balance-7.1.4", "triple-balance-9.1.6", "triple-balance-22.2"}
-            and all(renderer["presented_frames"] == 4800 for renderer in renderers), "Native rendering did not consume the test scene")
+    require({renderer["name"] for renderer in renderers} == {"vbap", "binaural", "room-binaural", "triple-balance-7.1.4", "triple-balance-9.1.6", "triple-balance-22.2"}
+            and all((renderer["presented_frames"] >= 4800 if renderer["name"] == "room-binaural" else renderer["presented_frames"] == 4800)
+                    for renderer in renderers), "Native rendering did not consume the test scene")
     graphics_modules = observe(binary, "--smoke-test", data_root, env, data_root / "window.log")
     report = json.loads((data_root / "smoke-report.json").read_text())
     require(report["ok"] and report["rendered_frames"] >= 2, f"Window did not initialize: {report}")

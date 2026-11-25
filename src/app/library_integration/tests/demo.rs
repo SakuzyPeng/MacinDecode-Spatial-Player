@@ -263,3 +263,33 @@ fn the_first_room_package_switches_a_running_demo_from_saf_to_room() {
     );
     assert_eq!(app.output.settings().room, manifest.to_str().unwrap());
 }
+
+#[cfg(macinrender_output)]
+#[test]
+fn selecting_room_in_the_hrtf_page_uses_the_builtin_without_a_picker() {
+    let directory = tempfile::tempdir().unwrap();
+    let (mut app, context) = open(directory.path());
+    crate::theme::install(&context);
+    settle(&mut app, &context);
+    let mut settings = app.output.settings().clone();
+    settings.mode = crate::backend::SpatialBackendKind::SafBinaural;
+    app.output.install_settings(settings);
+    app.output_page = crate::app::OutputPage::Hrtf;
+    app.output_settings_open = true;
+
+    let _ = ui_frame(&mut app, &context, 0.0, vec![]);
+    let page = ui_frame(&mut app, &context, 0.1, vec![]);
+    let _ = click_widget(&mut app, &context, widget(&page, "SAF HRTF"), 0.2);
+    let popup = ui_frame(&mut app, &context, 0.4, vec![]);
+    let _ = click_widget(&mut app, &context, widget(&popup, "Room"), 0.5);
+    let room = ui_frame(&mut app, &context, 0.7, vec![]);
+    assert!(app.room_picker.is_none());
+    assert!(app.output.settings().room_selected());
+    assert!(app.output.settings().room.is_empty());
+    assert!(app.room_view().is_some());
+    assert!(
+        painted_text(&room)
+            .iter()
+            .any(|(text, _, _)| text == "HRIR: Built-in KEMAR")
+    );
+}

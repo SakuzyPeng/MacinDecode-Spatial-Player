@@ -1,3 +1,6 @@
 # Room manifests are identified by the SHA-256 of their exact bytes, so the
-# fixture must reach every platform as MacinRender published it.
-/tests/fixtures/room-*.json -text
+# package must reach every platform as MacinRender published it.
+/assets/rooms/**/*.json -text
+/assets/rooms/**/*.f64 binary
+/assets/rooms/**/*.f32 binary
+/assets/rooms/**/*.u32 binary

@@ -130,8 +130,8 @@ pub struct OutputSettings {
     pub atmos_label_assist: bool,
     pub binaural_renderer: BinauralRenderer,
     pub sofa: String,
-    /// The room package (`room.json`) the room renderer models; empty is none
-    /// chosen, which the renderer cannot play.
+    /// The room package (`room.json`) the room renderer models; empty uses the built-in
+    /// 48 kHz reference room and its default KEMAR HRIR.
     pub room: String,
     /// A SOFA file or a prepared HRIR package (`hrir.json`) for the room
     /// renderer; empty uses the HRIR the room package binds. The renderer
@@ -283,13 +283,6 @@ impl OutputSettings {
             RoomScale::Fixed => Some(self.room_metres_per_unit),
         }
     }
-    /// Why these settings cannot start an output, when the reason is already
-    /// known from the settings alone. The output paths ask before creating a
-    /// session, so the refusal arrives as an ordinary output error.
-    pub fn playback_blocker(&self) -> Option<&'static str> {
-        (self.room_selected() && self.room.is_empty())
-            .then_some("Choose a room package for room binaural playback")
-    }
     pub fn validated(mut self) -> Self {
         self.posebridge.validate();
         if self.head_source == HeadSource::PoseBridge && !cfg!(posebridge_input) {
@@ -350,6 +343,7 @@ impl OutputSettings {
                 && (self.binaural_renderer != other.binaural_renderer
                     || (self.binaural_renderer == BinauralRenderer::Room
                         && (self.room_hrir != other.room_hrir
+                            || (self.room_hrir.is_empty() && self.room.is_empty() != other.room.is_empty())
                             || self.room_screen != other.room_screen
                             || self.room_fixed_scale().map(f64::to_bits)
                                 != other.room_fixed_scale().map(f64::to_bits)))))
@@ -374,8 +368,9 @@ impl OutputSettings {
                 String::new()
             },
             split_lfe: self.split_lfe,
-            room: (self.room_selected() && !self.room.is_empty()).then(|| {
-                macindecode_macinrender::RoomSettings {
+            room: self
+                .room_selected()
+                .then(|| macindecode_macinrender::RoomSettings {
                     manifest: self.room.clone(),
                     hrir: self.room_hrir.clone(),
                     metres_per_unit: self.room_fixed_scale(),
@@ -383,8 +378,7 @@ impl OutputSettings {
                         .room_screen
                         .maps()
                         .then(|| self.room_screen.config_json()),
-                }
-            }),
+                }),
         }
     }
 }
@@ -476,26 +470,20 @@ mod tests {
         speakers_saf.room_metres_per_unit = 3.0;
         assert!(!speakers.needs_rebuild(&speakers_saf));
         assert!(!speakers.room_selected());
-        assert_eq!(speakers.playback_blocker(), None);
     }
 
     #[test]
-    fn room_playback_needs_a_room_and_hands_the_renderer_what_it_fixes() {
+    fn room_playback_uses_the_builtin_or_the_selected_package() {
         let mut settings = OutputSettings {
             mode: SpatialBackendKind::SafBinaural,
             ..OutputSettings::default()
         };
-        assert_eq!(settings.playback_blocker(), None);
         settings.binaural_renderer = BinauralRenderer::Room;
-        assert!(
-            settings
-                .playback_blocker()
-                .is_some_and(|reason| reason.contains("room package"))
-        );
         #[cfg(macinrender_output)]
-        assert_eq!(settings.renderer().room, None);
+        assert!(settings.renderer().room.unwrap().manifest.is_empty());
+        let builtin = settings.clone();
         settings.room = "rooms/studio-a/room.json".into();
-        assert_eq!(settings.playback_blocker(), None);
+        assert!(builtin.needs_rebuild(&settings));
         #[cfg(macinrender_output)]
         {
             let room = settings.renderer().room.expect("a room session");

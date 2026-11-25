@@ -62,7 +62,7 @@ Audio settings 的内容按**播放模式**分页，页签由 `OutputPage::of` �
 软件双耳的 `HRTF` 页顶部是 `Binaural renderer`：SAF HRTF（默认）或 Room，与系统空间音频的
 `Speaker renderer` 同构——两者向同一个立体声设备写同样的两声道，所以是模式内的选择而不是新模式，
 设备、头追和 `Headphones` 页沿用软件双耳。偏好字段为 `binaural_renderer`（`saf-hrtf` / `room`），
-旧设置缺省为 SAF HRTF。首次选择 Room 会打开文件选择器，播放器在选定房间包后才提交渲染器和路径。Room 另存 `room`（房间包清单）、`room_hrir`（个人 HRIR 包清单，空为房间包
+旧设置缺省为 SAF HRTF。首次选择 Room 使用内置 48 kHz 参考房间和 KEMAR。Room 另存 `room`（自选房间清单，空为内置房间）、`room_hrir`（个人 HRIR 包清单，空为房间包
 默认绑定）、`room_scale`（`automatic` / `fixed`，缺省自动）和 `room_metres_per_unit`（固定比例的值，
 0.01–100，默认 1.5；加载时钳入范围，非有限值回到默认；自动时保留，改回固定即恢复），对应上游
 C ABI 的 `adm_room_config_t`：自动即 `metres_per_unit = 0`（1.49 起，也是上游默认），以听者为原点，
@@ -71,6 +71,11 @@ C ABI 的 `adm_room_config_t`：自动即 `metres_per_unit = 0`（1.49 起，也
 
 `room_hrir` 接受 SOFA 或已准备的 HRIR 清单：上游 `c03af5f` 起，`hrir_manifest` 为 SOFA 时由渲染器在
 创建会话时原生准备。
+
+内置房间的清单及数值组件源自 ADM Core 的 `reference-7x6x3.2-corrected-v1`（MIT）。
+默认 HRIR 使用同一版本 Core 的 SAF KEMAR 数据（Genelec Aural ID，836 个方向，48 kHz，每耳 256 个采样点）。
+`python3 scripts/prepare-room-kemar.py <ADM Core 源码目录>` 使用上游准备程序生成插值网格和延时表。
+构建时从依赖中嵌入原始 FIR，原生加载器准备房间时将资源写入临时目录，完成后释放。
 
 房间信息卡（`room_package.rs`）只读 `mradm.room` v1 清单的明文几何字段（`dimensions`、`listener`、
 `reference_distance`、`minimum_distance`、`boundary_clearance`），按路径缓存，重新选择同一房间包即重读；
@@ -85,7 +90,7 @@ C ABI 的 `adm_room_config_t`：自动即 `metres_per_unit = 0`（1.49 起，也
 卡片只负责认出是哪一份：显示 `room.json` 原始字节的 SHA-256，并与 `room_package::KNOWN_PRESETS`
 比对，逐字节一致即标为上游发布的预设。清单记录每个组件的大小与 SHA-256，渲染器加载时逐一核对，所以清单
 哈希即可代表整个房间包；上游让清单在各平台保持 LF，保证同一份字节。上游新增预设时把清单哈希加进该表；
-未列出的包只是不被认出，不会被拒绝。测试夹具 `tests/fixtures/room-reference-7x6x3.2-corrected-v1.json`
+未列出的包只是不被认出，不会被拒绝。内置参考房间的 `assets/rooms/reference-7x6x3.2-corrected-v1/room.json`
 是上游清单的原样副本，`.gitattributes` 禁止对它做换行转换。
 
 ### 3D 场景的房间视图
@@ -146,7 +151,7 @@ AC-4 Scene 的 `screen_factor` 按 Core 的 ADM 导出规则转换成 `screenRef
 
 ### 播放
 
-`OutputSettings::renderer` 在选中 Room 且已选房间包时给 `native::RendererSettings` 带上
+`OutputSettings::renderer` 在选中 Room 时给 `native::RendererSettings` 带上
 `native::RoomSettings`（清单、HRIR、`metres_per_unit`（自动为 `None`）、屏幕 JSON（`maps()` 为假时为
 `None`））。crate 据此选渲染器 8（`ADM_RENDERER_ROOM_BINAURAL`），`sofa` 留空，HRIR 经
 `adm_room_config_t.hrir_manifest` 传入；会话经 `adm_create_scene_stream_with_room_quality` 创建，房间包用

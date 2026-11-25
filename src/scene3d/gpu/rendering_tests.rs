@@ -317,7 +317,7 @@ fn room_switch_keeps_footprints_visible_and_opens_the_dashed_edges_smoothly() {
 
     let (device, queue) = device_and_queue();
     let geometry = crate::room_package::RoomGeometry::parse(include_str!(
-        "../../../tests/fixtures/room-reference-7x6x3.2-corrected-v1.json"
+        "../../../assets/rooms/reference-7x6x3.2-corrected-v1/room.json"
     ))
     .unwrap();
     let room = RoomView::new(&geometry, Some(1.0));

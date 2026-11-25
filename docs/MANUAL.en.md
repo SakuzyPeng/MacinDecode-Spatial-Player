@@ -359,7 +359,7 @@ live and do not interrupt decoding of the current track.
 
 First, where the sound actually goes:
 
-![Three playback paths. Windows object passthrough hands dynamic objects to the system; system spatial audio renders a speaker bed first and hands that over; SAF binaural does HRTF, headphone compensation and limiting inside the player before producing two channels.](../assets/readme/playback-paths.svg)
+![Three playback paths. Windows object passthrough hands dynamic objects to the system; system spatial audio renders a speaker bed first and hands that over; Software binaural does HRTF, headphone compensation and limiting inside the player before producing two channels.](../assets/readme/playback-paths.svg)
 
 The picture settles something that otherwise takes several sentences: **the first two paths hand off
 to the operating system before two channels exist**, so anything that acts on the final two channels
@@ -372,9 +372,9 @@ to the operating system before two channels exist**, so anything that acts on th
 | **Automatic** (default) | all | Object passthrough on Windows, system spatial audio on macOS |
 | **Windows object passthrough** | Windows | Hands AC-4's dynamic objects (for APAC, its fixed-position channels) straight to Windows Spatial Audio; a spatial sound format must be enabled in Windows first |
 | **System spatial audio** | macOS / Windows | Renders a 7.1.4 / 9.1.6 / 22.2 speaker bed and hands it to the system spatializer. 7.1.4 and SAF VBAP (Apple geometry) by default; [Triple Balance](#speaker-renderer) is the alternative |
-| **SAF binaural** | macOS / Windows | Software binaural rendering over any ordinary stereo headphones; built-in KEMAR, or your own SOFA file |
+| **Software binaural** | macOS / Windows | SAF HRTF or Room over stereo headphones. Room includes a 48 kHz reference listening room and KEMAR, with optional personal SOFA |
 
-**Not sure which to pick?** To check that a file plays at all, switch to **SAF binaural**: it only
+**Not sure which to pick?** To check that a file plays at all, switch to **Software binaural**: it only
 needs ordinary headphones, and depends on neither a system setting nor how many object slots a device
 can offer.
 
@@ -389,7 +389,7 @@ pages there are**:
 | Mode | Pages |
 | --- | --- |
 | System spatial audio | `Speakers` / `Head` |
-| SAF binaural | `HRTF` / `Headphones` / `Head` |
+| Software binaural | `HRTF` / `Headphones` / `Head` |
 | Windows object passthrough | `Head` |
 
 Paging is not only about making each page shorter — the row stays above the content, so no amount of
@@ -439,10 +439,10 @@ is compatible, preserving all measurement directions and the interpolation resol
 room, rendered to two channels through personal HRIRs with 3DoF head rotation, always at 48 kHz and
 in the renderer's realtime tier. It resamples nothing, so it plays 48 kHz programmes only; any other
 rate is refused with a suggestion to use SAF HRTF. The room's reverberation plays out after the
-programme ends. Choosing Room for the first time opens the room package picker. You can scroll
+programme ends. Choosing Room for the first time uses the built-in 7 × 6 × 3.2 m reference room and KEMAR. You can scroll
 the HRTF page to reach the geometry and screen controls.
 
-- **Room** — the room package's `room.json`. Room and HRIR packages are a manifest plus component
+- **Room** — use **Choose room package…** to load a custom `room.json` or **Use built-in room** to return to the reference room. Room and HRIR packages are a manifest plus component
   files beside it, so they are picked where they lie rather than copied into the data directory; the
   page names them as folder/manifest, with the full path on hover.
 - **HRIR** — an optional personal SOFA file or prepared HRIR package (`hrir.json`); without one the
@@ -452,7 +452,7 @@ the HRTF page to reach the geometry and screen controls.
   kept the room's boundary clearance away from it, so sources stay inside and unit distance differs
   by direction. **Fixed** uses one scale in every direction, 0.01–100 m, 1.5 m by default; the value
   is kept while Automatic is chosen, so choosing Fixed again returns to it.
-- **Room geometry** — a card shown once a room package is chosen, read straight from the
+- **Room geometry** — a card for the current room, read straight from the
   dimensions, listening position and distances in its `room.json`.
   - **Package** and **SHA-256** — whether this is a preset MacinRender publishes, recognised by
     the SHA-256 of `room.json`'s exact bytes. The manifest pins the hash of every component and the
@@ -496,7 +496,7 @@ crossfade starts. Changing the HRIR, scene unit or screens prepares a new output
 
 ### Headphone compensation (HpTF)
 
-Takes the headphone's own response out of binaural monitoring. **Available in SAF binaural only** —
+Takes the headphone's own response out of binaural monitoring. **Available in Software binaural only** —
 and [the diagram above](#playback-modes) is the reason: system spatial audio and Windows object
 passthrough hand a multichannel bed to the operating system, so the final two channels are never
 formed on the player's side at all.
@@ -585,7 +585,7 @@ One arc breathes and one is rigid — **the one that breathes is the change your
 
 | Mode | Orientation from |
 | --- | --- |
-| SAF binaural | AirPods head tracking (macOS, in a proper `.app` carrying the motion usage description) or PoseBridge BLE/USB, or manual |
+| Software binaural | AirPods head tracking (macOS, in a proper `.app` carrying the motion usage description) or PoseBridge BLE/USB, or manual |
 | Windows object passthrough | PoseBridge BLE/USB or manual |
 | System spatial audio | The operating system |
 

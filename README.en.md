@@ -133,16 +133,16 @@ a cube, the four marks on a meter row — is in the
 Switch under **Audio settings**. Picking the wrong one costs nothing — mode changes are applied
 live and do not interrupt decoding of the current track.
 
-![Three playback paths. Windows object passthrough hands dynamic objects to Windows Spatial Audio; system spatial audio renders a speaker bed first and hands that over; SAF binaural does HRTF, headphone compensation and limiting inside the player before producing two channels.](assets/readme/playback-paths.svg)
+![Three playback paths. Windows object passthrough hands dynamic objects to Windows Spatial Audio; system spatial audio renders a speaker bed first and hands that over; Software binaural does HRTF, headphone compensation and limiting inside the player before producing two channels.](assets/readme/playback-paths.svg)
 
 | Mode | Available on | What it does |
 | --- | --- | --- |
 | **Automatic** (default) | all | Object passthrough on Windows, system spatial audio on macOS |
 | **Windows object passthrough** | Windows | Hands AC-4's dynamic objects (for APAC, its fixed-position channels) straight to Windows Spatial Audio; a spatial sound format must be enabled in Windows first |
 | **System spatial audio** | macOS / Windows | Renders a 7.1.4 / 9.1.6 / 22.2 speaker bed and hands it to the system spatializer. 7.1.4 and SAF VBAP (Apple geometry) by default; Triple Balance is the alternative |
-| **SAF binaural** | macOS / Windows | Software binaural rendering over any ordinary stereo headphones; built-in KEMAR, or your own SOFA file |
+| **Software binaural** | macOS / Windows | SAF HRTF or Room over stereo headphones. Room includes a 48 kHz reference listening room and KEMAR, with optional personal SOFA |
 
-**Not sure which to pick?** To check that a file plays at all, switch to **SAF binaural**: it only
+**Not sure which to pick?** To check that a file plays at all, switch to **Software binaural**: it only
 needs ordinary headphones, and depends on neither a system setting nor how many object slots a device
 can offer. Windows object passthrough does have hard device requirements — see
 [the next section](#what-windows-spatial-audio-needs).
@@ -196,7 +196,7 @@ is short of.
 Check the status line and the diagnostics window first. A decode failure means this file's AC-4
 flavor or APAC layout (HOA, for instance) is not supported yet; an unavailable output usually means the playback mode does not match
 the device. Windows object passthrough needs a device with enough dynamic-object slots (see above).
-To check the file itself first, switch to **SAF binaural** — it only needs ordinary headphones.
+To check the file itself first, switch to **Software binaural** — it only needs ordinary headphones.
 
 **Why is the timeline greyed out?**
 A seek index is built in the background as soon as a file is opened, and dragging is disabled until

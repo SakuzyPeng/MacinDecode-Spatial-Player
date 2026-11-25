@@ -419,7 +419,7 @@ mod tests {
 
     #[test]
     fn the_published_reference_manifest_is_recognised_byte_for_byte() {
-        let published = include_str!("../tests/fixtures/room-reference-7x6x3.2-corrected-v1.json");
+        let published = include_str!("../assets/rooms/reference-7x6x3.2-corrected-v1/room.json");
         let room = RoomGeometry::parse(published).unwrap();
         assert_eq!(room.known_preset(), Some("reference-7x6x3.2-corrected-v1"));
         let bits = |values: [f64; 3]| values.map(f64::to_bits);

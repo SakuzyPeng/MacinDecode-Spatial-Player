@@ -104,16 +104,16 @@ Windows 更新时直接运行新的 MSI 即可，无需先卸载；相同版本�
 
 在 **Audio settings** 里切换。选错了也不要紧——切换是热生效的，不会中断当前这首歌的解码。
 
-![三条播放链路：Windows 对象直通把动态对象交给系统空间声音；系统空间音频先渲染成多声道床再交给系统；SAF 双耳在播放器内部完成 HRTF、耳机补偿和限幅，最后才输出两声道。](assets/readme/playback-paths.svg)
+![三条播放链路：Windows 对象直通把动态对象交给系统空间声音；系统空间音频先渲染成多声道床再交给系统；软件双耳在播放器内部完成 HRTF、耳机补偿和限幅，最后才输出两声道。](assets/readme/playback-paths.svg)
 
 | 模式 | 可用平台 | 说明 |
 | --- | --- | --- |
 | **Automatic**（默认） | 全部 | Windows 用对象直通，macOS 用系统空间音频 |
 | **Windows object passthrough** | Windows | 把 AC-4 的动态对象（APAC 则是各个固定位置的声道）原样交给 Windows 空间声音，需要先在系统里启用空间声音格式 |
 | **System spatial audio** | macOS / Windows | 先渲染成 7.1.4 / 9.1.6 / 22.2 多声道床，再交给系统的空间音频。默认 7.1.4、SAF VBAP（Apple 几何），可改用 Triple Balance |
-| **SAF binaural** | macOS / Windows | 软件双耳渲染，任何普通立体声耳机都能用；内置 KEMAR，也可以选自己的 SOFA 文件 |
+| **Software binaural** | macOS / Windows | 普通立体声耳机可选 SAF HRTF 或 Room。Room 自带 48 kHz 参考监听室和 KEMAR，也可选择个人 SOFA |
 
-**不确定选哪个？** 想先确认文件本身能播，切到 **SAF binaural**——它只需要一副普通耳机，不依赖系统设置，
+**不确定选哪个？** 想先确认文件本身能播，切到 **Software binaural**——它只需要一副普通耳机，不依赖系统设置，
 也不依赖设备能提供多少对象槽位。Windows 对象直通对设备有硬性要求，见[下一节](#windows-空间音频的前提)。
 
 床布局、扬声器渲染算法与 22.2 的 LFE 处理、macOS 控制中心的杜比全景声标签、自定义 HRTF（SOFA）、耳机补偿（HpTF）的
@@ -157,7 +157,7 @@ Bass / Tilt 与逐段核对、逐对象头追与听者朝向，都在
 **为什么没有声音？**
 先看状态栏和诊断窗口：如果显示解码失败，说明这个文件的 AC-4 形式或 APAC 布局（例如 HOA）暂不支持；如果显示输出不可用，
 多半是播放模式与设备不匹配。Windows 对象直通要求设备提供足够的动态对象槽位（见上一节）；
-想先确认文件本身能播，可以切到 **SAF binaural**，它只需要一副普通耳机。
+想先确认文件本身能播，可以切到 **Software binaural**，它只需要一副普通耳机。
 
 **进度条为什么是灰的？**
 打开文件后，后台会并行建立跳转索引，索引完成之前不能拖动——这不影响播放，第一次播放不用等它。

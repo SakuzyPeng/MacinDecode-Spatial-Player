@@ -434,8 +434,8 @@ def build_playback_paths():
              SYSTEM_FILL, SYSTEM_EDGE),
         ], "Selected output",
          "The bed leaves as many channels; the final two are formed outside the player."),
-        (334, "SAF BINAURAL", [
-            (200, 158, "SAF HRTF", "KEMAR or your SOFA", PLAYER_FILL, PLAYER_EDGE),
+        (334, "SOFTWARE BINAURAL", [
+            (200, 158, "SAF HRTF or Room", "KEMAR or your SOFA", PLAYER_FILL, PLAYER_EDGE),
             (374, 158, "HpTF", "AutoEq · Bass · Tilt", PLAYER_FILL, PLAYER_EDGE),
             (548, 156, "Output limiter", "peak ceiling", PLAYER_FILL, PLAYER_EDGE),
         ], "Any stereo device",
@@ -468,7 +468,7 @@ def build_playback_paths():
         "One AC-4 decoder feeds three output paths. Windows object passthrough "
         "hands dynamic objects and a static LFE to Windows Spatial Audio. System "
         "spatial audio renders a VBAP speaker bed on Apple geometry and hands it "
-        "to the system spatializer. SAF binaural renders HRTF, applies headphone "
+        "to the system spatializer. Software binaural renders HRTF, applies headphone "
         "compensation and an output limiter, and reaches any stereo device. The "
         "first two paths leave the player before two channels exist, which is "
         "why headphone compensation is available in the binaural path only.",

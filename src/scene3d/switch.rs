@@ -206,7 +206,7 @@ mod tests {
 
     fn room() -> RoomView {
         let room = crate::room_package::RoomGeometry::parse(include_str!(
-            "../../tests/fixtures/room-reference-7x6x3.2-corrected-v1.json"
+            "../../assets/rooms/reference-7x6x3.2-corrected-v1/room.json"
         ))
         .unwrap();
         RoomView::new(&room, Some(1.5))

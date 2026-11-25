@@ -128,10 +128,15 @@ fn check_renderers() -> Result<Vec<serde_json::Value>, String> {
         Config, Frame, ObjectState, OutputKind, Phase, Plane, RendererSettings, Session,
     };
     let mut reports = Vec::new();
-    for (name, binaural, speaker_renderer, layout) in RENDERER_CHECKS {
-        let started = Instant::now();
-        let mut session = Session::new(&Config {
-            renderer: RendererSettings {
+    let builtin = crate::backend::OutputSettings {
+        mode: crate::backend::SpatialBackendKind::SafBinaural,
+        binaural_renderer: crate::backend::BinauralRenderer::Room,
+        ..Default::default()
+    };
+    let renderers = RENDERER_CHECKS.map(|(name, binaural, speaker_renderer, layout)| {
+        (
+            name,
+            RendererSettings {
                 speaker_renderer,
                 binaural,
                 layout: layout.into(),
@@ -139,6 +144,16 @@ fn check_renderers() -> Result<Vec<serde_json::Value>, String> {
                 split_lfe: true,
                 room: None,
             },
+        )
+    });
+    for (name, renderer) in renderers
+        .into_iter()
+        .chain([("room-binaural", builtin.renderer())])
+    {
+        let has_tail = renderer.room.is_some();
+        let started = Instant::now();
+        let mut session = Session::new(&Config {
+            renderer,
             output: OutputKind::Null,
             device_id: String::new(),
             input_rate: 48_000,
@@ -196,7 +211,9 @@ fn check_renderers() -> Result<Vec<serde_json::Value>, String> {
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
             let status = control.status()?;
-            if status.phase == Phase::Ended && status.presented == 4800 {
+            if status.phase == Phase::Ended
+                && (status.presented == 4800 || (has_tail && status.presented > 4800))
+            {
                 reports.push(serde_json::json!({"name":name, "presented_frames":status.presented, "elapsed_ms":started.elapsed().as_millis()}));
                 break;
             }

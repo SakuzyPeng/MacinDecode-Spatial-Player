@@ -80,7 +80,6 @@ impl PlayerApp {
         settings: &mut OutputSettings,
         context: &egui::Context,
     ) {
-        let previous = settings.binaural_renderer;
         ui.horizontal(|ui| {
             ui.label("Binaural renderer");
             egui::ComboBox::from_id_salt("binaural-renderer")
@@ -95,13 +94,6 @@ impl PlayerApp {
                     }
                 });
         });
-        if previous != BinauralRenderer::Room
-            && settings.binaural_renderer == BinauralRenderer::Room
-            && settings.room.is_empty()
-        {
-            self.pick_room_package(RoomPackage::Room, "", context);
-            settings.binaural_renderer = previous;
-        }
         match settings.binaural_renderer {
             BinauralRenderer::SafHrtf => self.draw_hrtf_page(ui, settings, context),
             BinauralRenderer::Room => self.draw_room_controls(ui, settings, context),
@@ -115,7 +107,7 @@ impl PlayerApp {
         context: &egui::Context,
     ) {
         let room = ui.label(if settings.room.is_empty() {
-            "Room: none chosen".to_owned()
+            "Room: Built-in reference room (48 kHz)".to_owned()
         } else {
             format!("Room: {}", package_label(&settings.room))
         });
@@ -126,13 +118,20 @@ impl PlayerApp {
             if ui.button("Choose room package…").clicked() {
                 self.pick_room_package(RoomPackage::Room, &settings.room, context);
             }
+            if !settings.room.is_empty() && ui.button("Use built-in room").clicked() {
+                settings.room.clear();
+            }
         });
 
-        let hrir = ui.label(if settings.room_hrir.is_empty() {
-            "HRIR: room package default".to_owned()
-        } else {
-            format!("HRIR: {}", package_label(&settings.room_hrir))
-        });
+        let hrir = ui.label(
+            if settings.room_hrir.is_empty() && settings.room.is_empty() {
+                "HRIR: Built-in KEMAR".to_owned()
+            } else if settings.room_hrir.is_empty() {
+                "HRIR: room package default".to_owned()
+            } else {
+                format!("HRIR: {}", package_label(&settings.room_hrir))
+            },
+        );
         if settings.room_hrir.is_empty() {
             hrir.on_hover_text(
                 "The HRIR the room package binds. Choose a SOFA file or a prepared HRIR package to listen through your own.",
@@ -197,9 +196,6 @@ impl PlayerApp {
             theme::MUTED,
             "Renders at 48 kHz around a fixed listening position. A new room takes over during playback; the HRIR and the scene unit apply to a new output.",
         );
-        if let Some(blocker) = settings.playback_blocker() {
-            ui.colored_label(theme::WARNING, blocker);
-        }
         egui::CollapsingHeader::new(if settings.room_screen.maps() {
             "Screen mapping · on"
         } else {
@@ -299,9 +295,6 @@ impl PlayerApp {
     /// What the chosen room is, held against the listening-room geometry
     /// recommendations, and how the current scene unit sits inside it.
     pub(super) fn draw_room_geometry(&mut self, ui: &mut egui::Ui, settings: &OutputSettings) {
-        if settings.room.is_empty() {
-            return;
-        }
         let geometry = room_geometry(&mut self.room_geometry, &settings.room);
         egui::CollapsingHeader::new("Room geometry")
             .id_salt("room-geometry")
@@ -343,7 +336,14 @@ pub(super) fn room_geometry<'a>(
     // Read once per path: the page is drawn every frame, the file is not
     // edited that often.
     if slot.as_ref().is_none_or(|(read, _)| read != path) {
-        *slot = Some((path.to_owned(), RoomGeometry::read(Path::new(path))));
+        let geometry = if path.is_empty() {
+            RoomGeometry::parse(include_str!(
+                "../../assets/rooms/reference-7x6x3.2-corrected-v1/room.json"
+            ))
+        } else {
+            RoomGeometry::read(Path::new(path))
+        };
+        *slot = Some((path.to_owned(), geometry));
     }
     &slot.as_ref().expect("filled above").1
 }
@@ -354,7 +354,7 @@ pub(super) fn room_view_of(
     enabled: bool,
     slot: &mut RoomGeometrySlot,
 ) -> Option<RoomView> {
-    if !enabled || !settings.room_selected() || settings.room.is_empty() {
+    if !enabled || !settings.room_selected() {
         return None;
     }
     room_geometry(slot, &settings.room)
@@ -743,7 +743,7 @@ mod tests {
         let manifest = dir.path().join("room.json");
         std::fs::write(
             &manifest,
-            include_str!("../../tests/fixtures/room-reference-7x6x3.2-corrected-v1.json"),
+            include_str!("../../assets/rooms/reference-7x6x3.2-corrected-v1/room.json"),
         )
         .unwrap();
         let room = OutputSettings {
@@ -760,6 +760,11 @@ mod tests {
         let k = crate::scene3d::params::ROOM_WIDTH / 7.0;
         assert!((view.place([0.0, 1.0, 0.0], false, false)[1] - 1.85 * k).abs() < 1e-5);
 
+        let builtin = OutputSettings {
+            room: String::new(),
+            ..room.clone()
+        };
+        assert!(room_view_of(&builtin, true, &mut slot).is_some());
         assert!(room_view_of(&room, false, &mut slot).is_none());
         let saf = OutputSettings {
             binaural_renderer: BinauralRenderer::SafHrtf,

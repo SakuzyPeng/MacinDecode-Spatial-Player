@@ -280,7 +280,7 @@ Steve（4 像素宽手臂）或 Alex（3 像素宽手臂）；如果你的编辑
 
 先看一眼声音到底走哪条路：
 
-![三条播放链路：Windows 对象直通把动态对象交给系统；系统空间音频先渲染成多声道床再交给系统；SAF 双耳在播放器内部完成 HRTF、耳机补偿和限幅，最后才输出两声道。](../assets/readme/playback-paths.svg)
+![三条播放链路：Windows 对象直通把动态对象交给系统；系统空间音频先渲染成多声道床再交给系统；软件双耳在播放器内部完成 HRTF、耳机补偿和限幅，最后才输出两声道。](../assets/readme/playback-paths.svg)
 
 这张图解释了一件否则要绕好几句话的事：**前两条链路在"还没有两个声道"的时候就把数据交给了操作系统**，
 所以任何作用在最终两声道上的处理——[耳机补偿](#耳机补偿hptf)就是——只可能出现在第三条链路里。
@@ -292,9 +292,9 @@ Steve（4 像素宽手臂）或 Alex（3 像素宽手臂）；如果你的编辑
 | **Automatic**（默认） | 全部 | Windows 用对象直通，macOS 用系统空间音频 |
 | **Windows object passthrough** | Windows | 把 AC-4 的动态对象（APAC 则是各个固定位置的声道）原样交给 Windows 空间声音，需要先在系统里启用空间声音格式 |
 | **System spatial audio** | macOS / Windows | 先渲染成 7.1.4 / 9.1.6 / 22.2 多声道床，再交给系统的空间音频。默认 7.1.4、SAF VBAP（Apple 几何），可改用 [Triple Balance](#扬声器渲染算法) |
-| **SAF binaural** | macOS / Windows | 软件双耳渲染，任何普通立体声耳机都能用；内置 KEMAR，也可以选自己的 SOFA 文件 |
+| **Software binaural** | macOS / Windows | 普通立体声耳机可选 SAF HRTF 或 Room。Room 自带 48 kHz 参考监听室和 KEMAR，也可选择个人 SOFA |
 
-**不确定选哪个？** 想先确认文件本身能播，切到 **SAF binaural**——它只需要一副普通耳机，不依赖系统设置，
+**不确定选哪个？** 想先确认文件本身能播，切到 **Software binaural**——它只需要一副普通耳机，不依赖系统设置，
 也不依赖设备能提供多少对象槽位。
 
 Windows 对象直通对设备有硬性要求，见 README 的
@@ -307,7 +307,7 @@ Windows 对象直通对设备有硬性要求，见 README 的
 | 模式 | 页签 |
 | --- | --- |
 | System spatial audio | `Speakers` / `Head` |
-| SAF binaural | `HRTF` / `Headphones` / `Head` |
+| Software binaural | `HRTF` / `Headphones` / `Head` |
 | Windows object passthrough | `Head` |
 
 分页的目的不只是让每页短一点——页签固定在内容之上，所以再长的一页也推不走换页的入口。
@@ -351,7 +351,7 @@ Triple Balance 已支持三个布局，后台验证完成后可选。LFE 使用�
 用渲染器的实时档。它不做重采样，只播放 48 kHz 节目；其他采样率会直接报错并建议改用 SAF HRTF。
 节目结束后房间的混响尾声会继续播完。选中后页面换成三项：
 
-- **Room**：房间包的 `room.json`。房间包和 HRIR 包都是“清单 + 旁边的组件文件”，所以原地选择、
+- **Room**：默认使用内置 7 × 6 × 3.2 米参考监听室和 KEMAR。点 **Choose room package…** 可选择其他房间的 `room.json`，点 **Use built-in room** 可切回。房间包和 HRIR 包都是“清单 + 旁边的组件文件”，所以原地选择、
   不复制进数据目录；列表里按“文件夹/清单”显示，悬停看完整路径。
 - **HRIR**：可选的个人 SOFA 文件或已准备的 HRIR 包 `hrir.json`，不选则用房间包自带的绑定。
   SOFA 由渲染器在创建会话时自行准备。
@@ -359,7 +359,7 @@ Triple Balance 已支持三个布局，后台验证完成后可选。LFE 使用�
   前后、左右、上下各轴分别映射：正负 1 正好到达那个方向的墙（留出房间的边界距离），所以声源总在房间里，
   各方向的单位距离各不相同。**Fixed** 则所有方向用同一个比例，0.01–100 m，默认 1.5 m；切回 Automatic
   时保留这个值，再选 Fixed 就回到它。
-- **Room geometry**：选了房间包后显示的信息卡，直接读 `room.json` 里的尺寸、监听点和距离参数。
+- **Room geometry**：当前房间的信息卡，直接读 `room.json` 里的尺寸、监听点和距离参数。
   - **Package** 与 **SHA-256**：按 `room.json` 原始字节的 SHA-256 认出这是不是上游发布的某个预设
     （逐字节一致才算）；清单记录了每个组件的哈希，渲染器加载时会核对，所以这一个哈希就代表整个房间包。
     哈希可一键复制，用来和上游 `SHA256SUMS` 对照。
@@ -386,14 +386,14 @@ Triple Balance 已支持三个布局，后台验证完成后可选。LFE 使用�
   编辑先停在草稿里，点 **Apply** 才生效、**Revert** 放弃；**Copy as JSON** 复制
   `mradm.screen-config` v1，可直接给 `mradm --screen-config` 用。
 
-首次选择 Room 会打开房间包选择器。HRTF 页可以纵向滚动，查看完整的几何及屏幕设置。
+首次选择 Room 即启用内置参考监听室。HRTF 页可以纵向滚动，查看完整的几何及屏幕设置。
 
 换房在后台准备，播放中交叉淡化。渲染器确认应用之前，播放和偏好保留原房间。暂停时提出的换房可以在恢复播放后生效。
 跳转或节目结束可能取消尚未开始交叉淡化的换房。修改 HRIR、Scene unit 或屏幕会重新准备输出。
 
 ### 耳机补偿（HpTF）
 
-把耳机自身的频响从双耳监听里补掉。**仅在 SAF binaural 下可用**——原因看[上面那张图](#播放模式)：
+把耳机自身的频响从双耳监听里补掉。**仅在 Software binaural 下可用**——原因看[上面那张图](#播放模式)：
 系统空间音频和 Windows 对象直通把多声道床交给操作系统，最终两声道根本不在播放器这一侧生成。
 
 补偿加在输出限幅之前，所以被抬高的频段仍受峰值保护；换档位走短交叉淡化，不中断播放。
@@ -463,7 +463,7 @@ profile 之上还有两个旋钮：
 
 | 模式 | 朝向来源 |
 | --- | --- |
-| SAF binaural | AirPods 头部追踪（macOS，需要带运动权限声明的正式 `.app`）、PoseBridge BLE/USB 或手动 |
+| Software binaural | AirPods 头部追踪（macOS，需要带运动权限声明的正式 `.app`）、PoseBridge BLE/USB 或手动 |
 | Windows object passthrough | PoseBridge BLE/USB 或手动 |
 | System spatial audio | 由系统负责 |
 

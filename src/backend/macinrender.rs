@@ -39,9 +39,6 @@ impl PreparedSession {
         sample_rate: u32,
         device: &OutputDeviceSelection,
     ) -> Result<Self, String> {
-        if let Some(blocker) = settings.playback_blocker() {
-            return Err(blocker.into());
-        }
         let config = native_config(settings, sample_rate, device);
         let session = create_session(&config)?;
         Ok(Self {
@@ -119,10 +116,11 @@ fn session_renderer(renderer: &native::RendererSettings) -> native::RendererSett
 
 /// What a room session fixes when it is created: everything but the room
 /// package, which a running session switches. `None` renders no room.
-fn room_session(renderer: &native::RendererSettings) -> Option<native::RoomSettings> {
+fn room_session(renderer: &native::RendererSettings) -> Option<(bool, native::RoomSettings)> {
     let mut room = renderer.room.clone().filter(|_| renderer.binaural)?;
+    let builtin_hrir = room.manifest.is_empty() && room.hrir.is_empty();
     room.manifest.clear();
-    Some(room)
+    Some((builtin_hrir, room))
 }
 
 fn create_session(config: &native::Config) -> Result<native::Session, String> {
@@ -157,9 +155,6 @@ pub(super) fn validate_source(
     settings: &OutputSettings,
     config: &OutputStreamConfig,
 ) -> Result<(), String> {
-    if let Some(blocker) = settings.playback_blocker() {
-        return Err(blocker.into());
-    }
     let renderer = settings.renderer();
     if renderer.room.is_some() && config.sample_rate != 48_000 {
         // The room renders at its package's rate and resamples nothing; every
@@ -413,8 +408,7 @@ impl Runtime {
         let format = native_config(settings, config.sample_rate, &config.output_device);
         // The room package itself follows the settings through `switch`, the
         // way the SOFA does; what the room session fixed has to match.
-        if settings.playback_blocker().is_some()
-            || room_session(&self.format.renderer) != room_session(&format.renderer)
+        if room_session(&self.format.renderer) != room_session(&format.renderer)
             || self.format.input_rate != format.input_rate
             || self.format.output != format.output
             || self.format.device_id != format.device_id
@@ -1822,11 +1816,7 @@ mod tests {
             binaural_renderer: super::super::BinauralRenderer::Room,
             ..Default::default()
         };
-        assert!(
-            validate_source(&settings, &config(48_000))
-                .unwrap_err()
-                .contains("room package")
-        );
+        assert!(validate_source(&settings, &config(48_000)).is_ok());
         settings.room = "rooms/studio-a/room.json".into();
         assert!(validate_source(&settings, &config(48_000)).is_ok());
         assert!(

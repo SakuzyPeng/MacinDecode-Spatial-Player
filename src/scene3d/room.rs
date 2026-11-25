@@ -575,7 +575,7 @@ mod tests {
 
     fn reference() -> RoomGeometry {
         RoomGeometry::parse(include_str!(
-            "../../tests/fixtures/room-reference-7x6x3.2-corrected-v1.json"
+            "../../assets/rooms/reference-7x6x3.2-corrected-v1/room.json"
         ))
         .unwrap()
     }

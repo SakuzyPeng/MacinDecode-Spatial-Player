@@ -1,0 +1,52 @@
+{
+  "schema": "mradm.hrir",
+  "version": 1,
+  "kind": "delay-aligned-v1",
+  "sample_rate": 48000,
+  "fractional_taps": 81,
+  "guard_samples": 96,
+  "output_taps": 448,
+  "assets": {
+    "impulses": {
+      "file": "hrir.f32",
+      "dtype": "<f4",
+      "shape": [
+        836,
+        2,
+        256
+      ],
+      "bytes": 1712128,
+      "sha256": "bd56382c7d8fd8f932a202c55de68d80e6bdd76bb10f4e60246898f1b1d768c7"
+    },
+    "directions": {
+      "file": "hrir-directions.f64",
+      "dtype": "<f8",
+      "shape": [
+        836,
+        3
+      ],
+      "bytes": 20064,
+      "sha256": "484be16ed3f61cb53b52a6485835e21e5b374a267426125617fd91c9868c3e63"
+    },
+    "faces": {
+      "file": "hrir-faces.u32",
+      "dtype": "<u4",
+      "shape": [
+        1668,
+        3
+      ],
+      "bytes": 20016,
+      "sha256": "4ec50be42644ee9f4c6864602b42a494b6065b4989a0dea57258ce371c72fc98"
+    },
+    "delays": {
+      "file": "hrir-delays.f64",
+      "dtype": "<f8",
+      "shape": [
+        836,
+        2
+      ],
+      "bytes": 13376,
+      "sha256": "55d9589a4a5e92838a3a2ca13fe18475834cc1f2b693e5df15f52cf016c734fd"
+    }
+  }
+}

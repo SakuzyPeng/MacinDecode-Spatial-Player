@@ -13,7 +13,7 @@ Decode adapter ────────────── Spatial output backend
   ├── AC-4: MacinDecode scene API   ├── Windows Spatial Audio
   ├── APAC: apac-container Playback └── MacinRender Scene + device output
   └── built-in demo (synthesised)         ├── SAF VBAP / Triple Balance → system spatial audio
-                                          └── SAF binaural → stereo device
+                                          └── Software binaural → stereo device
 ```
 
 GUI、播放协调器和解码适配器均留在 Rust 进程内，直接依赖 `macindecode-ac4-mp4`、`macindecode-ac4-scene`

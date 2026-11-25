@@ -1264,7 +1264,7 @@ fn the_room_card_reads_the_chosen_manifest_and_follows_the_scene_unit() {
     // The published manifest itself is recognised.
     std::fs::write(
         &manifest,
-        include_bytes!("../../../tests/fixtures/room-reference-7x6x3.2-corrected-v1.json"),
+        include_bytes!("../../../assets/rooms/reference-7x6x3.2-corrected-v1/room.json"),
     )
     .unwrap();
     app.room_geometry = None;
@@ -1349,7 +1349,7 @@ fn a_nameplate_follows_its_cube_into_the_room_and_the_lfe_has_none_there() {
     use crate::scene3d::{params, room::RoomView, scene::SceneObject, switch::InRoom};
 
     let room = crate::room_package::RoomGeometry::parse(include_str!(
-        "../../../tests/fixtures/room-reference-7x6x3.2-corrected-v1.json"
+        "../../../assets/rooms/reference-7x6x3.2-corrected-v1/room.json"
     ))
     .unwrap();
     let room = RoomView::new(&room, Some(1.5));
