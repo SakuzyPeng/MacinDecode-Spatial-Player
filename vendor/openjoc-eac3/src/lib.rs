@@ -1,3 +1,4 @@
+// Modified by MacinDecode Spatial Player to distinguish general additional BSI from JOC.
 // pattern: Functional Core
 
 //! Clean-room AC-3 / Enhanced AC-3 frontend from ETSI TS 102 366.
@@ -2822,6 +2823,11 @@ pub fn extract_joc_addbsi_access_unit(
         let Some(addbsi) = bsi.addbsi else {
             continue;
         };
+        // Additional BSI also carries non-JOC data. Only a type-A extension
+        // declares the JOC-specific length and complexity fields.
+        if addbsi.first().is_none_or(|flags| flags & 1 == 0) {
+            continue;
+        }
         return parse_joc_addbsi(&addbsi).map(Some);
     }
     Ok(None)

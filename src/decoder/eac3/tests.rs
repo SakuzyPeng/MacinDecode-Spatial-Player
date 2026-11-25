@@ -209,7 +209,7 @@ fn bound_synthetic_joc_drains_the_qmf_tail_and_seeks_sample_exactly() {
 }
 
 #[test]
-fn unbound_bed_uses_i0_in_the_mp4_reader_and_inspector() {
+fn unbound_bed_plays_the_full_i0_presentation() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/audio/atmos-assist-source.m4a");
     let source = MediaSource::new(&path).open().unwrap();
     assert_eq!(source.codec().unwrap(), MediaCodec::Eac3);
@@ -218,12 +218,123 @@ fn unbound_bed_uses_i0_in_the_mp4_reader_and_inspector() {
     assert!(report.render_text().contains("declared 12"));
     let mut player = DecoderController::new();
     player.ensure_open(&path);
+    let mut end = 0;
+    let mut channel_energy = [0.0_f64; 5];
     consume(&mut player, |block| {
+        assert_eq!(block.start_frame(), end);
         assert_eq!(block.objects().len(), 5);
         assert_eq!(block.lfes().len(), 1);
-        false
+        end += i64::from(block.duration_frames());
+        for (energy, object) in channel_energy.iter_mut().zip(block.objects()) {
+            *energy += object
+                .samples()
+                .iter()
+                .map(|&s| f64::from(s).powi(2))
+                .sum::<f64>();
+        }
+        true
     })
     .unwrap();
+    assert_eq!(end, 1_440_768);
+    // Whole-track RMS of the independent FFmpeg decode, in Scene speaker order.
+    for (energy, expected) in channel_energy
+        .into_iter()
+        .zip([0.009_903, 0.008_567, 0.006_501, 0.011_313, 0.010_402])
+    {
+        let rms = (energy / 1_440_768.0).sqrt();
+        assert!((rms - expected).abs() < 0.000_05, "{rms} vs {expected}");
+    }
+}
+
+#[test]
+fn ordinary_addbsi_preserves_the_channel_pcm() {
+    let mut player = DecoderController::new();
+    let mut first_block = |name| {
+        player.ensure_open(&fixture(name));
+        let mut first = None;
+        consume(&mut player, |block| {
+            first.get_or_insert(block);
+            true
+        })
+        .unwrap();
+        first.unwrap()
+    };
+    let original = first_block("48000-2ch.ec3");
+    let extended = first_block("non-joc-addbsi.ec3");
+    assert_eq!(original.objects().len(), extended.objects().len());
+    for (a, b) in original.objects().iter().zip(extended.objects()) {
+        assert_eq!(a.element_id(), b.element_id());
+        assert_eq!(a.initial_state(), b.initial_state());
+        assert_eq!(a.samples(), b.samples());
+    }
+    assert_eq!(
+        player.snapshot().metrics().unwrap().openjoc_mode(),
+        Some("E-AC-3 channels · 2.0")
+    );
+}
+
+#[test]
+fn room_to_screen_transition_keeps_objects_and_replays_their_positions() {
+    let mut player = DecoderController::new();
+    player.ensure_open(&fixture("screen-transition.ec3"));
+    let mut blocks = Vec::new();
+    consume(&mut player, |block| {
+        blocks.push(block);
+        true
+    })
+    .unwrap();
+    let [room, screen] = &blocks[..] else {
+        panic!("expected two object frames")
+    };
+    let state = |block: &DecodedSceneBlock| {
+        let object = block
+            .objects()
+            .iter()
+            .find(|object| object.element_id() == 1)
+            .unwrap();
+        element_state_at(block, 1, object.initial_state(), 0).unwrap()
+    };
+    assert!(!state(room).screen_reference());
+    assert!(state(screen).screen_reference());
+    let (a, b) = (
+        state(room).position().unwrap(),
+        state(screen).position().unwrap(),
+    );
+    assert!(a.x() < b.x() && b.x() < 0.0);
+    assert!((a.y() - b.y()).abs() < 1e-6);
+    assert!(a.z() > b.z() && b.z() > 0.0);
+    check_seek(&mut player, screen, 1536);
+}
+
+#[test]
+fn channel_mp4_edit_ends_before_the_next_packet_is_read() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/audio/atmos-assist-source.m4a");
+    let mut bytes = std::fs::read(path).unwrap();
+    // The seed has one version-0 edit, a 1 kHz movie clock and 1536-byte AUs.
+    for (tag, offset) in [(b"elst", 12), (b"tkhd", 24), (b"mvhd", 20)] {
+        let pos = bytes.windows(4).position(|b| b == tag).unwrap() + offset;
+        assert_eq!(bytes[pos..pos + 4], 30_016_u32.to_be_bytes());
+        bytes[pos..pos + 4].copy_from_slice(&32_u32.to_be_bytes());
+    }
+    let second = bytes.windows(4).position(|b| b == b"mdat").unwrap() + 4 + 1536;
+    assert_eq!(bytes[second..second + 2], [0x0b, 0x77]);
+    bytes[second..second + 2].fill(0);
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("first-au.m4a");
+    std::fs::write(&path, bytes).unwrap();
+    let mut player = DecoderController::new();
+    player.ensure_open(&path);
+    let mut frames = 0;
+    consume(&mut player, |block| {
+        frames += block.duration_frames();
+        true
+    })
+    .unwrap();
+    assert_eq!(frames, 1536);
+    assert_eq!(
+        player.snapshot().metrics().unwrap().decoded_access_units(),
+        1
+    );
 }
 
 // A local, media-free manifest drives the same controller used by the UI.
@@ -338,38 +449,42 @@ fn a_joc_sequence_reset_flushes_the_preceding_epoch() {
 
 #[test]
 fn mp4_empty_edit_and_priming_select_the_same_object_pcm_and_state_as_raw() {
-    let mut player = DecoderController::new();
-    player.ensure_open(&fixture("idx2.ec3"));
-    let mut original = None;
-    consume(&mut player, |block| {
-        original = Some(block);
-        false
-    })
-    .unwrap();
-    let original = original.unwrap();
-    player.ensure_open(&fixture("edited-joc.m4a"));
-    let mut count = 0;
-    consume(&mut player, |block| {
-        count += 1;
-        assert_eq!((block.start_frame(), block.duration_frames()), (96, 1000));
-        for (object, raw) in block.objects().iter().zip(original.objects()) {
-            assert_eq!(object.element_id(), raw.element_id());
-            assert_eq!(object.samples(), &raw.samples()[200..1200]);
+    for (raw, mp4, needed_aus) in [
+        ("idx2.ec3", "edited-joc.m4a", 1),
+        ("screen-transition.ec3", "edited-screen-joc.m4a", 2),
+    ] {
+        let mut player = DecoderController::new();
+        player.ensure_open(&fixture(raw));
+        let mut original = None;
+        consume(&mut player, |block| {
+            original = Some(block);
+            false
+        })
+        .unwrap();
+        let original = original.unwrap();
+        player.ensure_open(&fixture(mp4));
+        let mut count = 0;
+        consume(&mut player, |block| {
+            count += 1;
+            assert_eq!((block.start_frame(), block.duration_frames()), (96, 1000));
+            for (object, raw) in block.objects().iter().zip(original.objects()) {
+                assert_eq!(object.element_id(), raw.element_id());
+                assert_eq!(object.samples(), &raw.samples()[200..1200]);
+                assert_eq!(
+                    element_state_at(&block, object.element_id(), object.initial_state(), 0),
+                    element_state_at(&original, raw.element_id(), raw.initial_state(), 200)
+                );
+            }
             assert_eq!(
-                element_state_at(&block, object.element_id(), object.initial_state(), 0),
-                element_state_at(&original, raw.element_id(), raw.initial_state(), 200)
+                block.lfes()[0].samples(),
+                &original.lfes()[0].samples()[200..1200]
             );
-        }
-        assert_eq!(
-            block.lfes()[0].samples(),
-            &original.lfes()[0].samples()[200..1200]
-        );
-        true
-    })
-    .unwrap();
-    assert_eq!(count, 1);
-    assert_eq!(
-        player.snapshot().metrics().unwrap().duration_frames(),
-        Some(1096)
-    );
+            true
+        })
+        .unwrap();
+        assert_eq!(count, 1);
+        let metrics = player.snapshot().metrics().unwrap();
+        assert_eq!(metrics.duration_frames(), Some(1096));
+        assert_eq!(metrics.decoded_access_units(), needed_aus);
+    }
 }

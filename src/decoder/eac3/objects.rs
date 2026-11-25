@@ -2,6 +2,7 @@
 //! The QMF output arrives later than its metadata. Retain the controls and
 //! dialnorm of the *logical* AU until the upstream timeline releases that AU.
 use super::{Result, samples};
+use crate::backend::{ScreenCoordinates, ScreenGeometry};
 use crate::decoder::{
     DecodedSceneBlock, FIELD_ACTIVE, FIELD_GAIN, FIELD_POSITION, FIELD_SCREEN_FACTOR, SceneLfePcm,
     SceneMetadataUpdate, SceneObjectPcm, SpatialObjectState, SpatialPosition,
@@ -12,12 +13,34 @@ use openjoc_eac3::{
 };
 use openjoc_emdf::JocValidationProfile;
 use openjoc_joc::{AlignedReconstructionOutput, ParsedJocProof, ReconstructionOutputTimeline};
-use openjoc_oamd::{OAMD_PAYLOAD_ID, OamdDecoderConfig, OamdParseProfile, ParsedOamdProof};
+use openjoc_oamd::{
+    OAMD_PAYLOAD_ID, OamdDecoderConfig, OamdParseProfile, ParsedOamdProof, Position3,
+    ReferenceScreen,
+};
 use openjoc_scene::{
     BindingCodecProfile, JocFrameInput, MetadataUpdate, PayloadDecoder, PayloadDecoderConfig,
     Position, metadata_updates_for_frame,
 };
 use std::collections::{BTreeMap, VecDeque};
+use std::sync::LazyLock;
+
+// Resolve content against the player's standard authoring screen. The output
+// renderer can then map screen-referenced positions to the playback screen.
+static REFERENCE_SCREEN: LazyLock<ReferenceScreen> = LazyLock::new(|| {
+    let screen = ScreenGeometry::default().converted(ScreenCoordinates::Cartesian);
+    let [x, y, z] = screen.centre;
+    let height = screen.width / screen.aspect_ratio;
+    // OAMD room X and Y span 0..1 (Y increases toward the back), Z spans -1..1.
+    ReferenceScreen {
+        bottom_left: Position3 {
+            x: (1.0 + x - screen.width / 2.0) / 2.0,
+            y: (1.0 - y) / 2.0,
+            z: z - height / 2.0,
+        },
+        width: screen.width / 2.0,
+        height,
+    }
+});
 
 struct Pending {
     frame: u64,
@@ -44,7 +67,7 @@ impl Objects {
     pub(super) fn new() -> Self {
         Self {
             decoder: PayloadDecoder::streaming(PayloadDecoderConfig {
-                reference_screen: None,
+                reference_screen: Some(*REFERENCE_SCREEN),
                 oamd: OamdDecoderConfig::default(),
             }),
             timeline: ReconstructionOutputTimeline::new(),
@@ -129,7 +152,8 @@ impl Objects {
         self.previous_sequence = Some(sequence);
         self.count = ids.len();
         let range = frame.sample_range;
-        let events = metadata_updates_for_frame(&frame.oamd, range.start_sample, None)?;
+        let events =
+            metadata_updates_for_frame(&frame.oamd, range.start_sample, Some(*REFERENCE_SCREEN))?;
         if opening {
             binding.bind_scene_objects(&frame.decoded.reconstruction_basis, &events)?;
         }

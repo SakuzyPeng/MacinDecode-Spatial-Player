@@ -1,6 +1,6 @@
 //! File lifecycle on the existing decoder worker. Replaying from the first AU
 //! reconstructs the TDAC, QMF and OAMD history at an arbitrary seek target.
-use super::{Engine, EngineConfig, Info, Input};
+use super::{Engine, EngineConfig, Info, Input, Mode};
 use crate::decoder::metadata::{remaining_ramps, state_at_updates};
 use crate::decoder::worker::{
     RunControl, enqueue_block, initial_metrics, pending_command, send_failure, send_progress,
@@ -145,6 +145,18 @@ impl Stream {
     ) -> Result<RunControl, String> {
         let mut cursor = self.input.cursor()?;
         let duration = cursor.duration();
+        let presentation_end = duration
+            .map(i64::try_from)
+            .transpose()
+            .map_err(|e| e.to_string())?;
+        // QMF output lags its causal input. Preserve the real lookahead for
+        // samples inside an edit, then flush only the retained interval.
+        let lookahead = if self.info.mode == Mode::Objects {
+            i64::try_from(openjoc_api::QMF_LATENCY_SAMPLES).expect("fixed QMF latency fits i64")
+        } else {
+            0
+        };
+        let input_end = presentation_end.map(|end| end.saturating_add(lookahead));
         let mut metrics = self.initial_progress(key, target, events, duration);
         let (mut session, mut initial_blocks) = match self.first.take() {
             Some((engine, blocks)) => (Some(engine), Some(blocks)),
@@ -162,7 +174,7 @@ impl Stream {
                 format!("AU {index} at {at} samples ({millis} ms): {e}")
             };
             let next = cursor
-                .next(clock)
+                .next_before(clock, input_end)
                 .map_err(|e| diagnostic(&e, i64::try_from(clock).unwrap_or(i64::MAX)))?;
             let eof = next.is_none();
             let blocks = if let Some((packet, start)) = next {
@@ -194,9 +206,7 @@ impl Stream {
                 if !trim_before(&mut block, cursor.visible_start()) {
                     continue;
                 }
-                if let Some(end) = duration
-                    && !block.truncate_at(i64::try_from(end).map_err(|e| e.to_string())?)
-                {
+                if presentation_end.is_some_and(|end| !block.truncate_at(end)) {
                     continue;
                 }
                 update_metrics(&mut metrics, &block);
@@ -220,7 +230,7 @@ impl Stream {
                     return Ok(control);
                 }
             }
-            if eof {
+            if eof || duration == Some(metrics.decoded_frames) {
                 queue.mark_end_of_stream(key);
                 send_progress(
                     key,

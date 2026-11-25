@@ -145,6 +145,14 @@ impl Cursor<'_> {
         &mut self,
         codec_start: u64,
     ) -> Result<Option<(RawEac3AccessUnit, i64)>, String> {
+        self.next_before(codec_start, None)
+    }
+
+    pub(super) fn next_before(
+        &mut self,
+        codec_start: u64,
+        input_end: Option<i64>,
+    ) -> Result<Option<(RawEac3AccessUnit, i64)>, String> {
         match self {
             Self::Raw(reader) => {
                 let start = i64::try_from(codec_start).map_err(|e| e.to_string())?;
@@ -166,6 +174,13 @@ impl Cursor<'_> {
                 let Some(info) = samples.next().transpose().map_err(|e| e.to_string())? else {
                     return Ok(None);
                 };
+                let start = rescale_i64_round(info.composition_time, *timescale, *rate)
+                    .map_err(|e| e.to_string())?
+                    .checked_add(*shift)
+                    .ok_or("E-AC-3 MP4 timestamp overflow")?;
+                if input_end.is_some_and(|end| start >= end) {
+                    return Ok(None);
+                }
                 if info.sample_description_index != *description {
                     return Err("E-AC-3 sample description changed".into());
                 }
@@ -182,10 +197,6 @@ impl Cursor<'_> {
                 if unit.sample_rate != *rate {
                     return Err("MP4 and E-AC-3 sample rates disagree".into());
                 }
-                let start = rescale_i64_round(info.composition_time, *timescale, *rate)
-                    .map_err(|e| e.to_string())?
-                    .checked_add(*shift)
-                    .ok_or("E-AC-3 MP4 timestamp overflow")?;
                 Ok(Some((
                     RawEac3AccessUnit {
                         bytes,
