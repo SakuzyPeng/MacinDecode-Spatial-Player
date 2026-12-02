@@ -7,7 +7,7 @@ license = "MIT"
 publish = false
 
 [workspace]
-members = ["crates/windows-spatial-audio", "crates/macinrender", "vendor/openjoc-eac3"]
+members = ["crates/windows-spatial-audio", "crates/macinrender", "vendor/openjoc-api", "vendor/openjoc-eac3"]
 default-members = [".", "crates/windows-spatial-audio"]
 resolver = "3"
 
@@ -27,7 +27,9 @@ rayon-core = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", r
 openjoc-eac3 = { path = "vendor/openjoc-eac3" }
 
 [dependencies]
-openjoc-api = { git = "https://github.com/chyinan/OpenJOC.git", rev = "b586b25f21cc0d84306e8c01bf8e270da88dfc64", default-features = false, optional = true }
+# Only the binding classifier and QMF latency are needed. The upstream session
+# API also pulls in openjoc-render, which enables RustFFT's default features.
+openjoc-api = { path = "vendor/openjoc-api", optional = true }
 openjoc-eac3 = { git = "https://github.com/chyinan/OpenJOC.git", rev = "b586b25f21cc0d84306e8c01bf8e270da88dfc64", default-features = false, optional = true }
 openjoc-joc = { git = "https://github.com/chyinan/OpenJOC.git", rev = "b586b25f21cc0d84306e8c01bf8e270da88dfc64", default-features = false, optional = true }
 openjoc-scene = { git = "https://github.com/chyinan/OpenJOC.git", rev = "b586b25f21cc0d84306e8c01bf8e270da88dfc64", default-features = false, optional = true }

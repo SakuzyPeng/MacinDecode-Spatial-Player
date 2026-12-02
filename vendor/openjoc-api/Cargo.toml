@@ -1,0 +1,15 @@
+[package]
+name = "openjoc-api"
+version = "0.20.2"
+description = "OpenJOC binding classifier and QMF latency used by the player"
+edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/chyinan/OpenJOC"
+rust-version = "1.89"
+
+[dependencies]
+openjoc-eac3 = { path = "../openjoc-eac3" }
+openjoc-emdf = { git = "https://github.com/chyinan/OpenJOC.git", rev = "b586b25f21cc0d84306e8c01bf8e270da88dfc64" }
+openjoc-joc = { git = "https://github.com/chyinan/OpenJOC.git", rev = "b586b25f21cc0d84306e8c01bf8e270da88dfc64" }
+openjoc-oamd = { git = "https://github.com/chyinan/OpenJOC.git", rev = "b586b25f21cc0d84306e8c01bf8e270da88dfc64" }
+openjoc-scene = { git = "https://github.com/chyinan/OpenJOC.git", rev = "b586b25f21cc0d84306e8c01bf8e270da88dfc64" }
