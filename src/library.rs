@@ -1,5 +1,6 @@
 //! A single database owner. UI messages contain identities and immutable snapshots,
 //! never a SQLite connection or a media file handle.
+mod folder;
 mod store;
 
 use std::path::PathBuf;
@@ -41,6 +42,7 @@ enum Command {
         playing: Option<PlaylistId>,
     },
     Mutate(Mutation),
+    OpenContainingFolder(PathBuf),
     Browse(PlaylistId, SavedBrowse),
     Session(SessionState),
     Preferences(Box<AppPreferences>),
@@ -146,6 +148,9 @@ impl LibraryController {
     }
     pub fn mutate(&mut self, mutation: Mutation) {
         self.send(Command::Mutate(mutation));
+    }
+    pub fn open_containing_folder(&mut self, path: PathBuf) {
+        self.send(Command::OpenContainingFolder(path));
     }
     pub fn save_browse(&mut self, id: PlaylistId, state: SavedBrowse) {
         self.send(Command::Browse(id, state));
@@ -374,6 +379,15 @@ fn run(
         }
         let result = (|| -> store::Result<bool> {
             match command {
+                Command::OpenContainingFolder(path) => {
+                    if let Err(error) = folder::open_containing_folder(&path) {
+                        emit(Event::Message(format!(
+                            "Cannot open the folder for {}: {error}",
+                            path.display()
+                        )));
+                    }
+                    Ok(false)
+                }
                 Command::FileIndex(kind, files) => {
                     store
                         .as_ref()
@@ -453,6 +467,7 @@ fn run(
                             Ok(false)
                         }
                         Command::Preferences(_)
+                        | Command::OpenContainingFolder(_)
                         | Command::FileIndex(..)
                         | Command::Retry
                         | Command::Shutdown => {

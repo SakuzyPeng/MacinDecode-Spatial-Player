@@ -534,6 +534,68 @@ fn actual_widgets_select_on_single_click_play_on_double_click_and_create_lists()
 }
 
 #[test]
+fn open_containing_folder_targets_the_right_clicked_item_in_a_multiselection() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, context) = open(dir.path());
+    settle(&mut app, &context);
+    let id = app.library.desired_browse.unwrap();
+    // An absent directory exercises the failure message without opening a
+    // desktop window during the test.
+    let paths = ["first.ac4", "右, side.ec3"].map(|file| dir.path().join("offline").join(file));
+    app.library.mutate(Mutation::Add(id, paths.to_vec()));
+    settle(&mut app, &context);
+    let list = app.library.browse.clone().unwrap();
+    let (first, second) = (list.entries[0].id, list.entries[1].id);
+    app.browse.select(&list, second, false, false);
+    app.browse.select(&list, first, true, false);
+    let selected = app.browse.selected.clone();
+    assert_eq!(selected.len(), 2);
+    assert_eq!(app.browse.saved.focus, Some(first));
+
+    let _ = ui_frame(&mut app, &context, 0.0, vec![]);
+    let page = ui_frame(&mut app, &context, 0.1, vec![]);
+    let position = |page: &egui::FullOutput, label: &str| {
+        painted_text(page)
+            .into_iter()
+            .find(|(text, rect, clip)| text.contains(label) && clip.contains(rect.center()))
+            .unwrap_or_else(|| panic!("missing {label}"))
+            .1
+            .center()
+    };
+    let pos = position(&page, "右, side.ec3");
+    for (time, pressed) in [(0.2, true), (0.3, false)] {
+        ui_frame(
+            &mut app,
+            &context,
+            time,
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Secondary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+    }
+    let menu = ui_frame(&mut app, &context, 0.4, vec![]);
+    click_widget(
+        &mut app,
+        &context,
+        position(&menu, "Open containing folder"),
+        0.5,
+    );
+    until(&mut app, &context, |app| {
+        app.library.message.contains("Cannot open the folder for")
+    });
+    assert!(app.library.message.contains("右, side.ec3"));
+    assert_eq!(app.browse.selected, selected);
+    assert_eq!(app.browse.saved.focus, Some(first));
+    assert!(app.cursor.is_none());
+}
+
+#[test]
 fn enter_plays_the_focused_song_after_pointer_leaves_the_list() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, context) = open(dir.path());

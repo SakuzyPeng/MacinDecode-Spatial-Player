@@ -67,6 +67,7 @@ serde = { version = "1", features = ["derive"] }
 rusqlite = { version = "0.39", features = ["bundled", "backup"] }
 tempfile = "3"
 sha2 = "0.10"
+opener = { version = "=0.9.0", features = ["reveal"] }
 
 [build-dependencies]
 embed-resource = "=3.0.11"

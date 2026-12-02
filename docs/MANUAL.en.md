@@ -41,7 +41,7 @@ Four regions, all in fixed positions:
 
 - **The sidebar**, left — playlists and files. Pick a list at the top (`+` creates one, `⋯` manages
   them); the items below belong to it. **Single-click** an item to inspect it, **double-click** (or
-  press Enter, or right-click → Play) to start playback.
+  press Enter, or right-click → Play) to start playback. Choose **Open containing folder** from the item’s context menu to locate it in your file manager.
 - **The centre** — the 3D scene, where every object's position is drawn live.
 - **The top right** — **Demo** plays the built-in demo track (see [below](#the-built-in-demo)),
   **About** shows the version and the third-party licences, and two settings buttons follow.

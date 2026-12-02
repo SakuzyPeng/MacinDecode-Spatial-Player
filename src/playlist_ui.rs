@@ -7,6 +7,7 @@ use crate::playlist::{
 use crate::theme;
 use eframe::egui::{self, RichText};
 use std::collections::HashSet;
+use std::path::PathBuf;
 
 pub enum Action {
     Switch(PlaylistId),
@@ -15,6 +16,7 @@ pub enum Action {
     Remove,
     Retry(EntryId),
     Relocate(MediaId),
+    OpenContainingFolder(PathBuf),
     MoveSelection(bool),
     Drop {
         entries: HashSet<EntryId>,
@@ -212,6 +214,11 @@ pub fn contents(
                         }
                         if ui.button("Retry media").clicked() {
                             actions.push(Action::Retry(entry.id));
+                            ui.close();
+                        }
+                        if ui.button("Open containing folder").clicked() {
+                            actions
+                                .push(Action::OpenContainingFolder(entry.source.path().to_owned()));
                             ui.close();
                         }
                         if ui.button("Locate file…").clicked() {

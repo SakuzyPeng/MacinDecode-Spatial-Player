@@ -298,6 +298,7 @@ impl PlayerApp {
                     }
                 }
             }
+            Action::OpenContainingFolder(path) => self.library.open_containing_folder(path),
             Action::Relocate(id) => {
                 if self.file_picker.is_none() {
                     self.file_picker = Some(FilePick {
