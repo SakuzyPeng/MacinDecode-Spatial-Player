@@ -25,18 +25,6 @@ pub(super) fn stage() -> io::Result<tempfile::TempDir> {
         room_file!("propagation-phases.f32"),
         room_file!("late-directions.f64"),
         room_file!("late.f32"),
-        room_file!("hrir.json"),
-        room_file!("hrir-directions.f64"),
-        room_file!("hrir-faces.u32"),
-        room_file!("hrir-delays.f64"),
-        // Same FIR samples that SAF HRTF uses, in the room loader's M×2×N order.
-        (
-            "hrir.f32",
-            include_bytes!(concat!(
-                env!("MACINRENDER_CORE_SOURCE"),
-                "/rust/crates/mradm-dsp/assets/kemar_hrirs.f32le"
-            )),
-        ),
     ];
     for (name, bytes) in files {
         fs::write(directory.path().join(name), bytes)?;

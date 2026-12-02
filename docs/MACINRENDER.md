@@ -23,7 +23,7 @@ Triple Balance 要求完整的 7.1.2 bed。播放器在原生边界为 LFE 增�
   SAF 的等功率模式由播放器按块生成两路目的 PCM，Core 使用 Direct，避免再次合成或复制。单路源补齐一个不与源 ID 冲突的输出 LFE ID，不进入源场景和电平表。
   检测在增益/静音之后按音频块执行（阈值 `1e-12`），不在逐采样过零点改变增益。Windows 对象直通只有一个 LFE 槽位：单路有信号时原电平通过，两路都有信号时按 `(LFE1 + LFE2) / sqrt(2)` 合成。
   更换 LFE 路由会准备新的输出并沿用当前播放位置，避免已排队 PCM 跨越两种归一化策略。
-- 软件双耳：SAF HRTF，默认内置 KEMAR，可选择用户 SOFA；渲染器另可选 [Room](#房间双耳)。
+- 软件双耳：SAF HRTF，默认内置 SADIE II D1，可选择用户 SOFA；渲染器另可选 [Room](#房间双耳)。
 - 系统模式跟随系统默认输出。Windows 的固定床超出静态槽位的位置采用所选后端的几何；
   静态槽位的最终角度由 Windows 的空间化器决定。
 - 软件朝向在 Mac 优先使用 AirPods，缺失或权限不可用时使用手动朝向；Windows 使用手动朝向。
@@ -62,7 +62,7 @@ Audio settings 的内容按**播放模式**分页，页签由 `OutputPage::of` �
 软件双耳的 `HRTF` 页顶部是 `Binaural renderer`：SAF HRTF（默认）或 Room，与系统空间音频的
 `Speaker renderer` 同构——两者向同一个立体声设备写同样的两声道，所以是模式内的选择而不是新模式，
 设备、头追和 `Headphones` 页沿用软件双耳。偏好字段为 `binaural_renderer`（`saf-hrtf` / `room`），
-旧设置缺省为 SAF HRTF。首次选择 Room 使用内置 48 kHz 参考房间和 KEMAR。Room 另存 `room`（自选房间清单，空为内置房间）、`room_hrir`（个人 HRIR 包清单，空为房间包
+旧设置缺省为 SAF HRTF。首次选择 Room 使用内置 48 kHz 参考房间和 SADIE II D1。Room 另存 `room`（自选房间清单，空为内置房间）、`room_hrir`（个人 HRIR 包清单，空为房间包
 默认绑定）、`room_scale`（`automatic` / `fixed`，缺省自动）和 `room_metres_per_unit`（固定比例的值，
 0.01–100，默认 1.5；加载时钳入范围，非有限值回到默认；自动时保留，改回固定即恢复），对应上游
 C ABI 的 `adm_room_config_t`：自动即 `metres_per_unit = 0`（1.49 起，也是上游默认），以听者为原点，
@@ -73,9 +73,8 @@ C ABI 的 `adm_room_config_t`：自动即 `metres_per_unit = 0`（1.49 起，也
 创建会话时原生准备。
 
 内置房间的清单及数值组件源自 ADM Core 的 `reference-7x6x3.2-corrected-v1`（MIT）。
-默认 HRIR 使用同一版本 Core 的 SAF KEMAR 数据（Genelec Aural ID，836 个方向，48 kHz，每耳 256 个采样点）。
-`python3 scripts/prepare-room-kemar.py <ADM Core 源码目录>` 使用上游准备程序生成插值网格和延时表。
-构建时从依赖中嵌入原始 FIR，原生加载器准备房间时将资源写入临时目录，完成后释放。
+SAF HRTF 和内置房间共用约克大学 SADIE II D1（Neumann KU100）48 kHz SOFA，含 8,802 个测量方向，每耳 256 个采样点。
+程序嵌入无损压缩的官方 SOFA，首次使用时解压一次，播放期间复用同一路径。自选房间保留自己的 HRIR 绑定，个人 SOFA 或 HRIR 可覆盖默认值。
 
 房间信息卡（`room_package.rs`）只读 `mradm.room` v1 清单的明文几何字段（`dimensions`、`listener`、
 `reference_distance`、`minimum_distance`、`boundary_clearance`），按路径缓存，重新选择同一房间包即重读；
@@ -330,7 +329,7 @@ preamp 和 `max_response_db`——都是能从运行中的级联读回来的事�
 SADIE D1 KU100 这类做过扩散场均衡的 HRTF，应配扩散场目标的 profile：方向无关成分两边对消，留下的才是
 携带定位的方向相关部分。AutoEq 仓库发布的预设目标是 Harman over-ear 2018，并且显式加了 6 dB 低音搁架
 （其命令行是 `--target=..._wo_bass --bass-boost=6`），用在这条链路上等于额外叠一道低音抬升和高频下倾——
-听感上更讨好，但不是 HRTF 假定的参考。内置 KEMAR 的均衡状态上游未作说明，默认路径上的配对关系因此没有保证。
+听感上更讨好，但不是 HRTF 假定的参考。
 
 解析与系数设计在调用线程同步完成，坏文件直接报错，不打扰音频线程；播放器为此使用独立的
 `hptf-preparation` 线程，通过 v1.39 的 `adm_scene_output_set_hptf_ex` 准备补偿。

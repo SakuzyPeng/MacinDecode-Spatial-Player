@@ -125,7 +125,7 @@ impl PlayerApp {
 
         let hrir = ui.label(
             if settings.room_hrir.is_empty() && settings.room.is_empty() {
-                "HRIR: Built-in KEMAR".to_owned()
+                "HRIR: Built-in SADIE II D1".to_owned()
             } else if settings.room_hrir.is_empty() {
                 "HRIR: room package default".to_owned()
             } else {

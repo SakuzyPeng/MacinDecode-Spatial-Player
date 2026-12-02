@@ -7,6 +7,7 @@ fn start_demo(app: &mut PlayerApp, context: &egui::Context) {
     {
         let mut settings = app.output.settings().clone();
         settings.null_output = true;
+        crate::backend::TEST_SOFA.clone_into(&mut settings.sofa);
         settings.mode = crate::backend::SpatialBackendKind::SafBinaural;
         settings.head_source = crate::head_tracking::HeadSource::Off;
         app.output.install_settings(settings);
@@ -290,6 +291,6 @@ fn selecting_room_in_the_hrtf_page_uses_the_builtin_without_a_picker() {
     assert!(
         painted_text(&room)
             .iter()
-            .any(|(text, _, _)| text == "HRIR: Built-in KEMAR")
+            .any(|(text, _, _)| text == "HRIR: Built-in SADIE II D1")
     );
 }

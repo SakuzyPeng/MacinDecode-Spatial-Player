@@ -378,6 +378,7 @@ fn the_ear_without_a_profile_displays_its_adjusted_and_trimmed_response() {
     app.output.install_settings(OutputSettings {
         null_output: true,
         mode: SpatialBackendKind::SafBinaural,
+        sofa: crate::backend::TEST_SOFA.into(),
         head_source: HeadSource::Off,
         hptf: left.to_owned(),
         hptf_separate_ears: true,
@@ -465,7 +466,7 @@ fn audio_page_round_trips_preserve_choices_until_a_tab_is_clicked() {
     settings.mode = SpatialBackendKind::SafBinaural;
     app.output.install_settings(settings);
     let output = ui_frame(&mut app, &context, 6.0, vec![]);
-    let _ = widget(&output, "HRTF: built-in KEMAR");
+    let _ = widget(&output, "HRTF: built-in SADIE II D1");
     assert_eq!(app.output_page, OutputPage::Speakers);
 }
 

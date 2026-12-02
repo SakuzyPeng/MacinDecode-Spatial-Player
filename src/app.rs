@@ -1996,7 +1996,7 @@ impl PlayerApp {
         context: &egui::Context,
     ) {
         ui.label(if settings.sofa.is_empty() {
-            "HRTF: built-in KEMAR".to_owned()
+            "HRTF: built-in SADIE II D1".to_owned()
         } else {
             format!(
                 "HRTF: {}",
@@ -2016,7 +2016,7 @@ impl PlayerApp {
                 ));
                 context.request_repaint();
             }
-            if ui.button("Use KEMAR").clicked() {
+            if ui.button("Use SADIE II D1").clicked() {
                 settings.sofa.clear();
             }
             if ui.button("Refresh SOFA folder").clicked() {

@@ -1,0 +1,11 @@
+SADIE II Database — Subject D1 (Neumann KU100)
+Copyright 2018, University of York. Licensed under the Apache License, Version 2.0.
+
+Cal Armstrong, Lewis Thresh and Gavin Kearney, The Audio Lab, University of York.
+Database release 2-2: https://doi.org/10.5281/zenodo.12092466
+Associated publication: https://doi.org/10.3390/app8112029
+
+The built-in SAF HRTF and reference room use the 48 kHz HRIR from D1_HRIR_SOFA.zip.
+The original D1_48K_24bit_256tap_FIR_SOFA.sofa is distributed with lossless gzip
+compression. Its uncompressed SHA-256 is
+9af7cb19531e52fb7ae8ec92621e6ab62b1d5fe584b3742be36699a0ddb0ccd4.

@@ -292,7 +292,7 @@ Steve（4 像素宽手臂）或 Alex（3 像素宽手臂）；如果你的编辑
 | **Automatic**（默认） | 全部 | Windows 用对象直通，macOS 用系统空间音频 |
 | **Windows object passthrough** | Windows | 把 AC-4 的动态对象（APAC 则是各个固定位置的声道）原样交给 Windows 空间声音，需要先在系统里启用空间声音格式 |
 | **System spatial audio** | macOS / Windows | 先渲染成 7.1.4 / 9.1.6 / 22.2 多声道床，再交给系统的空间音频。默认 7.1.4、SAF VBAP（Apple 几何），可改用 [Triple Balance](#扬声器渲染算法) |
-| **Software binaural** | macOS / Windows | SAF HRTF 和 Room 默认使用 KEMAR，均可选择个人 SOFA。Room 自带 48 kHz 参考监听室，可选原生 48/96 kHz 校准房间用于 APAC 固定音箱监听 |
+| **Software binaural** | macOS / Windows | SAF HRTF 和 Room 默认使用 SADIE II D1，均可选择个人 SOFA。Room 自带 48 kHz 参考监听室，可选原生 48/96 kHz 校准房间用于 APAC 固定音箱监听 |
 
 **不确定选哪个？** 想先确认文件本身能播，切到 **Software binaural**——它只需要一副普通耳机，不依赖系统设置，
 也不依赖设备能提供多少对象槽位。
@@ -332,7 +332,7 @@ Triple Balance 已支持三个布局，后台验证完成后可选。LFE 使用�
 
 ### 软件双耳与 HRTF
 
-内置 KEMAR 直接可用。要换成自己的 HRTF，在 `HRTF` 页选择一份 SOFA 文件——它会被复制到数据目录的
+内置 SADIE II D1 直接可用。要换成自己的 HRTF，在 `HRTF` 页选择一份 SOFA 文件——它会被复制到数据目录的
 `sofa/` 中统一管理，下次可直接从列表选择。
 
 列表里两种状态：**available** 表示文件可选择，**in use** 表示当前双耳渲染器已成功启用该文件。
@@ -350,7 +350,7 @@ Triple Balance 已支持三个布局，后台验证完成后可选。LFE 使用�
 的原生房间渲染：在一个建模房间的固定听音位置上，用个人 HRIR 加 3DoF 头部转动形成双耳信号，按房间的原生采样率使用实时档。内置房间为 48 kHz，自选房间支持与节目匹配的 48 或 96 kHz。选择带逐箱校准的房间和自动坐标映射，APAC 的 7.1.4、9.1.6、22.2 声道会馈送到实测虚拟音箱。
 节目结束后房间的混响尾声会继续播完。选中后页面换成三项：
 
-- **Room**：默认使用内置 7 × 6 × 3.2 米参考监听室和 KEMAR。点 **Choose room package…** 可选择其他房间的 `room.json`，点 **Use built-in room** 可切回。房间包和 HRIR 包都是“清单 + 旁边的组件文件”，所以原地选择、
+- **Room**：默认使用内置 7 × 6 × 3.2 米参考监听室和 SADIE II D1。点 **Choose room package…** 可选择其他房间的 `room.json`，点 **Use built-in room** 可切回。房间包和 HRIR 包都是“清单 + 旁边的组件文件”，所以原地选择、
   不复制进数据目录；列表里按“文件夹/清单”显示，悬停看完整路径。
 - **HRIR**：可选的个人 SOFA 文件或已准备的 HRIR 包 `hrir.json`，不选则用房间包自带的绑定。
   SOFA 由渲染器在创建会话时自行准备。

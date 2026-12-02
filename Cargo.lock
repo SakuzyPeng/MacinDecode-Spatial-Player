@@ -2270,9 +2270,11 @@ name = "macindecode-macinrender"
 version = "0.1.0"
 dependencies = [
  "cc",
+ "flate2",
  "mradm-capi",
  "mradm-islands-sys",
  "serde_json",
+ "sha2",
  "tempfile",
 ]
 

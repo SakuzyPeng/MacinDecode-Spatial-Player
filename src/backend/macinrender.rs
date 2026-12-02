@@ -2121,6 +2121,7 @@ mod tests {
         let settings = OutputSettings {
             null_output: true,
             mode: SpatialBackendKind::SafBinaural,
+            sofa: crate::backend::TEST_SOFA.into(),
             head_source: crate::head_tracking::HeadSource::Manual,
             ..Default::default()
         };
@@ -2351,6 +2352,7 @@ mod tests {
         let settings = OutputSettings {
             null_output: true,
             mode: SpatialBackendKind::SafBinaural,
+            sofa: crate::backend::TEST_SOFA.into(),
             ..Default::default()
         };
         let mirror = Arc::new(SceneViewMirror::new());

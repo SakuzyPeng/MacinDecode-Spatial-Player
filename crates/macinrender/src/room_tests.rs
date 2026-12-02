@@ -213,3 +213,51 @@ fn room_screen_mapping_moves_only_the_referenced_source() {
     assert!((mapped - 45.0).abs() < 1e-4, "{mapped}");
     assert!((fixed - 29.0).abs() < 1e-4, "{fixed}");
 }
+
+#[test]
+fn both_binaural_defaults_pass_the_same_sadie_sofa_and_respect_overrides() {
+    use sha2::{Digest, Sha256};
+
+    let builtin = BuiltinSofa::shared();
+    let expected = builtin.path().unwrap();
+    let mut sofa_file = std::fs::File::open(expected.to_str().unwrap()).unwrap();
+    let mut digest = Sha256::new();
+    std::io::copy(&mut sofa_file, &mut digest).unwrap();
+    assert_eq!(
+        format!("{:x}", digest.finalize()),
+        "9af7cb19531e52fb7ae8ec92621e6ab62b1d5fe584b3742be36699a0ddb0ccd4"
+    );
+    let mut saf = room(None);
+    let mut room = saf.room.take().unwrap();
+    room.manifest.clear();
+    let package = RoomPackage::load("").unwrap();
+
+    let saf_binding = |settings: &RendererSettings| {
+        settings
+            .with_raw(&builtin, |raw| {
+                // SAFETY: with_raw keeps its C strings alive through the callback.
+                unsafe { CStr::from_ptr(raw.sofa) }.to_owned()
+            })
+            .unwrap()
+    };
+    let room_binding = |settings: &RoomSettings| {
+        package
+            .with_config(settings, &builtin, |raw| {
+                // SAFETY: a non-null HRIR lives through the with_config callback.
+                (!raw.hrir.is_null()).then(|| unsafe { CStr::from_ptr(raw.hrir) }.to_owned())
+            })
+            .unwrap()
+    };
+    assert_eq!(saf_binding(&saf), expected);
+    assert_eq!(room_binding(&room).as_ref(), Some(&expected));
+    saf.sofa = "my-head.sofa".into();
+    room.hrir = "personal/hrir.json".into();
+    assert_eq!(saf_binding(&saf).as_bytes(), b"my-head.sofa");
+    assert_eq!(
+        room_binding(&room).unwrap().as_bytes(),
+        b"personal/hrir.json"
+    );
+    room.manifest = fixture("synthetic");
+    room.hrir.clear();
+    assert_eq!(room_binding(&room), None);
+}

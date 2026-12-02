@@ -39,6 +39,8 @@ fn main() {
 }
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(macinrender_output)]
+    let _builtin_sofa = macindecode_macinrender::BuiltinSofa::shared();
     let options = install_check::Options::parse()?;
     let directory = match options.directory.clone().map_or_else(
         preferences::DataDirectory::acquire,

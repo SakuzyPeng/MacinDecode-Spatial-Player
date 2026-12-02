@@ -9,6 +9,8 @@
 extern crate mradm_capi as _;
 
 mod api;
+mod builtin_sofa;
+pub use builtin_sofa::BuiltinSofa;
 #[cfg(target_os = "macos")]
 pub mod atmos;
 #[cfg(native_macinrender)]
@@ -161,18 +163,21 @@ impl RoomPackage {
     fn with_config<T>(
         &self,
         settings: &RoomSettings,
+        builtin: &BuiltinSofa,
         action: impl FnOnce(&raw::RoomConfig) -> T,
     ) -> Result<T, String> {
-        let hrir = string(&settings.hrir)?;
+        let hrir = if settings.hrir.is_empty() && settings.manifest.is_empty() {
+            Some(builtin.path()?)
+        } else if settings.hrir.is_empty() {
+            None
+        } else {
+            Some(string(&settings.hrir)?)
+        };
         Ok(action(&raw::RoomConfig {
             size: size::<raw::RoomConfig>(),
             reserved: 0,
             room: self.handle.as_ptr(),
-            hrir: if settings.hrir.is_empty() {
-                std::ptr::null()
-            } else {
-                hrir.as_ptr()
-            },
+            hrir: hrir.as_ref().map_or(std::ptr::null(), |path| path.as_ptr()),
             metres_per_unit: settings.metres_per_unit.unwrap_or(0.0),
         }))
     }
@@ -322,18 +327,24 @@ impl RendererSettings {
         }
     }
 
-    fn with_raw<T>(&self, action: impl FnOnce(&raw::RendererConfig) -> T) -> Result<T, String> {
+    fn with_raw<T>(
+        &self,
+        builtin: &BuiltinSofa,
+        action: impl FnOnce(&raw::RendererConfig) -> T,
+    ) -> Result<T, String> {
         let layout = string(if self.binaural {
             "binaural"
         } else {
             &self.layout
         })?;
         // The room takes its HRIR through its own configuration.
-        let sofa = string(if self.room().is_some() {
-            ""
+        let sofa = if self.room().is_some() {
+            string("")?
+        } else if self.binaural && self.sofa.is_empty() {
+            builtin.path()?
         } else {
-            &self.sofa
-        })?;
+            string(&self.sofa)?
+        };
         Ok(action(&raw::RendererConfig {
             size: size::<raw::RendererConfig>(),
             renderer: if self.room().is_some() {
@@ -605,6 +616,7 @@ pub struct Status {
 }
 
 struct Shared {
+    builtin: Arc<BuiltinSofa>,
     api: Api,
     context: *mut c_void,
     stream: *mut c_void,
@@ -637,6 +649,7 @@ impl Shared {
             return Err("Cannot create MacinRender context".into());
         }
         let mut owned = Shared {
+            builtin: BuiltinSofa::shared(),
             api,
             context,
             stream: std::ptr::null_mut(),
@@ -649,7 +662,7 @@ impl Shared {
             None => None,
         };
         let mut stream = std::ptr::null_mut();
-        let code = settings.with_raw(|rendering| {
+        let code = settings.with_raw(&owned.builtin, |rendering| {
             let raw = raw::StreamConfig {
                 size: size::<raw::StreamConfig>(),
                 rendering: *rendering,
@@ -666,7 +679,7 @@ impl Shared {
                 Some(room) => {
                     let package = RoomPackage::load(&room.manifest)?;
                     owned.initial_room_manifest = Some(package.manifest_json());
-                    package.with_config(room, |config| unsafe {
+                    package.with_config(room, &owned.builtin, |config| unsafe {
                         (owned.api.adm_create_scene_stream_with_room_quality)(
                             context,
                             &raw const raw,
@@ -1133,7 +1146,7 @@ impl Control {
     pub fn switch_renderer(&self, settings: &RendererSettings) -> Result<(), String> {
         let s = &self.inner;
         let mut error = std::ptr::null_mut();
-        let code = settings.with_raw(|raw| {
+        let code = settings.with_raw(&s.builtin, |raw| {
             // SAFETY: the Arc retains the stream. This entrypoint owns its error
             // string, and native preparation runs concurrently with the producer.
             unsafe { (s.api.adm_scene_stream_switch_backend_ex)(s.stream, raw, &raw mut error) }
@@ -1159,7 +1172,7 @@ impl Control {
         let s = &self.inner;
         let mut request = 0;
         let mut error = std::ptr::null_mut();
-        let code = package.with_config(room, |config| {
+        let code = package.with_config(room, &s.builtin, |config| {
             // SAFETY: the Arc retains the stream. The request retains the
             // package it needs and transfers ownership of any error string.
             unsafe {
@@ -1567,6 +1580,12 @@ pub fn output_devices() -> Result<Vec<(String, String, bool)>, String> {
 #[cfg(all(test, native_macinrender))]
 mod tests {
     use super::*;
+    // Small enough to fit the prepared-state cache during an HRTF switch.
+    const CACHEABLE_SOFA: &str = concat!(
+        env!("MACINRENDER_CORE_SOURCE"),
+        "/tests/fixtures/sofa/simple.sofa"
+    );
+
     #[test]
     fn scene_capability_probe_opens_no_output_and_checks_the_requested_layout() {
         let mut renderer = RendererSettings {
@@ -1843,7 +1862,7 @@ mod tests {
             speaker_renderer: SpeakerRenderer::SafVbap,
             binaural: true,
             layout: "4+7+0".into(),
-            sofa: String::new(),
+            sofa: CACHEABLE_SOFA.into(),
             split_lfe: true,
             room: None,
         };
@@ -1933,7 +1952,7 @@ mod tests {
         control.switch_renderer(&cached_settings).unwrap();
         assert!(
             cached.elapsed() < Duration::from_millis(500),
-            "KEMAR interpolation tables were rebuilt"
+            "The cached SOFA interpolation tables were rebuilt"
         );
         check_takeover_continuity(&control, underruns);
         stop.store(true, Ordering::Relaxed);

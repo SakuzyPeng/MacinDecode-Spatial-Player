@@ -37,7 +37,19 @@ pub fn load() -> Vec<License> {
     let data: serde_json::Value =
         serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/licenses.json")))
             .expect("Embedded license report must be valid JSON");
-    std::iter::once(demo_score())
+    let sadie = License {
+        name: "Apache License 2.0".into(),
+        heading: "Apache License 2.0 · SADIE II D1 HRIR".into(),
+        used_by: "SADIE II D1 · University of York".into(),
+        text: concat!(
+            include_str!("../assets/hrtf/NOTICE.txt"),
+            "\n",
+            include_str!("../assets/hrtf/LICENSE-APACHE.txt")
+        )
+        .into(),
+    };
+    [demo_score(), sadie]
+        .into_iter()
         .chain(
             data["licenses"]
                 .as_array()

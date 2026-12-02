@@ -21,6 +21,14 @@ pub use settings::{
     RoomScale, SpeakerLayout, SpeakerRenderer,
 };
 
+// Transport and meter tests time the running stream. A small native SOFA keeps
+// their deadlines independent of preparing the full D1 in a debug build.
+#[cfg(all(test, macinrender_output))]
+pub(crate) const TEST_SOFA: &str = concat!(
+    env!("MACINRENDER_CORE_SOURCE"),
+    "/tests/fixtures/sofa/simple.sofa"
+);
+
 #[cfg(feature = "decode")]
 #[cfg_attr(
     windows_spatial_output,

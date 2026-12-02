@@ -873,6 +873,7 @@ mod tests {
         output.install_settings(OutputSettings {
             null_output: true,
             mode: SpatialBackendKind::SafBinaural,
+            sofa: crate::backend::TEST_SOFA.into(),
             ..Default::default()
         });
         output.playing = true;
@@ -957,6 +958,7 @@ mod tests {
         output.install_settings(OutputSettings {
             null_output: true,
             mode: SpatialBackendKind::SafBinaural,
+            sofa: crate::backend::TEST_SOFA.into(),
             ..Default::default()
         });
         output.playing = true;
@@ -1344,7 +1346,11 @@ mod tests {
             );
             eprintln!(
                 "{}: first {first:?}; seeks/replays {times:?}; track change {track:?}",
-                if profile.is_empty() { "KEMAR" } else { "SOFA" }
+                if profile.is_empty() {
+                    "SADIE II D1"
+                } else {
+                    "SOFA"
+                }
             );
         }
     }
@@ -1535,6 +1541,7 @@ mod tests {
         output.install_settings(OutputSettings {
             null_output: true,
             mode: SpatialBackendKind::SafBinaural,
+            sofa: crate::backend::TEST_SOFA.into(),
             ..Default::default()
         });
         let key = PlaybackKey::new(41, 1);
@@ -1633,6 +1640,7 @@ mod tests {
         let before = output.snapshot().playhead_frames();
         let desired = OutputSettings {
             mode: SpatialBackendKind::SafBinaural,
+            sofa: crate::backend::TEST_SOFA.into(),
             ..original.clone()
         };
         let call = Instant::now();

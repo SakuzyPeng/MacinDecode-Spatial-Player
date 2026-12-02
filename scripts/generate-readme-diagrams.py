@@ -435,7 +435,7 @@ def build_playback_paths():
         ], "Selected output",
          "The bed leaves as many channels; the final two are formed outside the player."),
         (334, "SOFTWARE BINAURAL", [
-            (200, 158, "SAF HRTF or Room", "KEMAR or your SOFA", PLAYER_FILL, PLAYER_EDGE),
+            (200, 158, "SAF HRTF or Room", "SADIE II D1 or your SOFA", PLAYER_FILL, PLAYER_EDGE),
             (374, 158, "HpTF", "AutoEq · Bass · Tilt", PLAYER_FILL, PLAYER_EDGE),
             (548, 156, "Output limiter", "peak ceiling", PLAYER_FILL, PLAYER_EDGE),
         ], "Any stereo device",
