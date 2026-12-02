@@ -39,8 +39,7 @@ pub(crate) struct Partial {
 
 /// Where a mode has fallen far enough to stop evaluating it.
 ///
-/// `ln(10^(36/20))` is 36 dB down, which is [`crate::scene3d::params::OBJECT_SILENT_GAIN`]
-/// -- the one floor the nameplate, the footprint and the meter bank all share.
+/// `ln(10^(36/20))` sets the demo voice's −36 dB envelope cutoff.
 /// Past it the scene already reads the object as silent, so carrying the tail
 /// further would cost arithmetic to produce something nothing displays.
 const SILENCE_TAUS: f32 = 4.145;

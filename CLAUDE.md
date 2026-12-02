@@ -359,8 +359,8 @@ K-weighted, because a converter does not clip according to a model of hearing. I
 between the scene's fast 30 ms dBFS and BS.1770 momentary LUFS-M over the whole 400 ms ring, and the
 switch changes what the bar and the number both measure rather than relabelling one value — the
 momentary reading carries no ballistics, since an attack and a release would make it a different
-quantity that merely resembled the standard's. Both units keep **one silence floor**,
-`OBJECT_SILENT_GAIN`, shared with the nameplate and the footprint: the bank gets no longer scale of
+quantity that merely resembled the standard's. Silence detection uses the post-gain sample peak. Both units keep one visual floor,
+`METER_FLOOR_GAIN`, shared with the nameplate and the footprint: the bank gets no longer scale of
 its own, because `app::the_nameplate_strip_and_the_footprint_share_one_decibel_floor` exists to stop
 two readings of one object from contradicting each other.
 

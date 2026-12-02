@@ -1661,8 +1661,8 @@ fn every_meter_row_fits_inside_the_bank_and_reads_out_what_it_measured() {
     settle(&mut app, &context);
     app.meter_bank_open = true;
 
-    // A full bank, with one object at full scale, one twelve decibels down,
-    // one that clipped, and the rest silent.
+    // Include the quiet levels seen in object mixes and a three-digit dB
+    // value below the visual scale, alongside a clip and digital silence.
     let key = app.decoder.playback_key();
     let bin = crate::scene_view::loudness_bin_frames(48_000);
     let objects: Vec<_> = (0..crate::scene_view::MAX_VIEW_OBJECTS)
@@ -1670,6 +1670,9 @@ fn every_meter_row_fits_inside_the_bank_and_reads_out_what_it_measured() {
             let mean_square = match slot {
                 0 => 1.0,
                 1 => 0.063_095_734,
+                2 => 10_f64.powf(-4.2),
+                3 => 1.0 / f64::from(bin),
+                4 => 1e-12,
                 _ => 0.0,
             };
             crate::scene_view::ObjectView {
@@ -1679,7 +1682,13 @@ fn every_meter_row_fits_inside_the_bank_and_reads_out_what_it_measured() {
                 energy: crate::scene_view::ObjectEnergy {
                     sum_squares: mean_square * f64::from(bin),
                     frames: bin,
-                    peak: if slot == 3 { 1.0 } else { 0.0 },
+                    peak: match slot {
+                        0 | 3 => 1.0,
+                        1 => 0.3,
+                        2 => 0.035,
+                        4 => 1e-6,
+                        _ => 0.0,
+                    },
                 },
                 ..Default::default()
             }
@@ -1714,7 +1723,7 @@ fn every_meter_row_fits_inside_the_bank_and_reads_out_what_it_measured() {
                 "no row {number}"
             );
         }
-        for expected in ["0.0", "12.0", "∞"] {
+        for expected in ["0.0", "12.0", "42.0", "120.0", "∞"] {
             assert!(
                 text.iter().any(|(value, ..)| value == expected),
                 "no readout {expected}"

@@ -86,16 +86,15 @@ pub const OBJECT_LABEL_SURFACE_OFFSET: f32 = 0.0015;
 /// it stays legible while zooming rather than scaling into a heavy world line.
 pub const OBJECT_LABEL_STROKE_POINTS: f32 = 1.15;
 
-/// Linear gain below which a positioned object reads as present but silent.
-/// -36 dB, the floor the mockup settled on for gain-driven appearance.
-pub const OBJECT_SILENT_GAIN: f32 = 0.015_848_932;
+/// Lower end of the visual level scale (−60 dB). Signal detection uses PCM peaks.
+pub const METER_FLOOR_GAIN: f32 = 0.001;
 
 /// How far a silent object is pushed toward `STAGE`. Fading toward the ground
 /// is the same mechanism air perspective uses, so a silent object recedes the
 /// way a distant one does instead of introducing a second visual language.
 pub const OBJECT_SILENT_FADE: f32 = 0.55;
 
-/// Footprint edge at the silence floor, as a multiple of [`OBJECT_EDGE`]. The
+/// Footprint edge at the bottom of the graphical scale, as a multiple of [`OBJECT_EDGE`]. The
 /// footprint carries gain by growing, which is why it is not a fixed size.
 ///
 /// Gain rides on the floor rather than on anything wrapped around the cube. An
@@ -110,11 +109,7 @@ pub const OBJECT_SILENT_FADE: f32 = 0.55;
 /// whole lower thirty decibels against the floor, where most of the interesting
 /// range lives.
 ///
-/// **The floor is [`OBJECT_SILENT_GAIN`], deliberately not a second constant.**
-/// The mockup's table listed a `-36 dB` gain floor, which is the same number
-/// this already is. Sharing it means the footprint bottoming out and the cube
-/// fading to its silent colour happen at exactly the same gain by construction
-/// — one threshold, two channels, and no way for them to drift apart later.
+/// The meter bank and footprint both use [`METER_FLOOR_GAIN`].
 ///
 /// The minimum stays clearly visible: the footprint is also the depth cue that
 /// places an airborne object on the grid at a grazing view, so a silent object
@@ -188,8 +183,8 @@ pub const CLIP_HOLD_SECONDS: f32 = 2.0;
 /// units. Clear of the face label without floating free of the object.
 pub const NAMEPLATE_OFFSET: f32 = 0.055;
 
-/// Characters the nameplate's readout reserves: sign, two integer digits, the
-/// point, one decimal — `-00.0`, the widest value the scale can produce.
+/// Characters the nameplate's readout reserves: sign, three integer digits, the
+/// point, one decimal — `-000.0`, the widest value the scale can produce.
 ///
 /// The plate is sized from this rather than from the value it currently shows,
 /// and the two cells inside it are fixed: the sign owns the first, the digits
@@ -198,7 +193,7 @@ pub const NAMEPLATE_OFFSET: f32 = 0.055;
 /// every object, and right-aligning the whole string instead would pin the
 /// decimal point but leave the sign hopping a cell whenever the level crossed
 /// -10 dB. Neither is a scale.
-pub const NAMEPLATE_CELLS: usize = 5;
+pub const NAMEPLATE_CELLS: usize = 6;
 /// Readout size in screen points. Fixed, so the plate does not grow with zoom.
 pub const NAMEPLATE_TEXT_POINTS: f32 = 11.0;
 /// Horizontal padding inside the plate, in screen points.
@@ -206,8 +201,7 @@ pub const NAMEPLATE_PAD_POINTS: f32 = 6.0;
 /// Height of the level strip along the plate's bottom edge, in screen points.
 pub const NAMEPLATE_STRIP_POINTS: f32 = 3.0;
 
-/// The opacity a nameplate rests at once its object has fallen below the
-/// silence floor.
+/// The opacity of a nameplate that reads zero signal (−∞).
 ///
 /// A plate reading `-∞` is the least informative thing on the stage: it is
 /// correct, it never changes, and at full strength it competes with the objects
@@ -219,8 +213,7 @@ pub const NAMEPLATE_STRIP_POINTS: f32 = 3.0;
 /// takes on no boundary it did not already have at that level.
 pub const NAMEPLATE_SILENT_ALPHA: f32 = 0.32;
 
-/// How long an object must stay below the silence floor before it starts
-/// fading out of the scene, in seconds.
+/// Seconds of zero post-gain sample peaks before a measured object starts fading.
 ///
 /// Long enough to cross the things that are *supposed* to be quiet — the gap
 /// between phrases, a pause in dialogue, the decay tail of a percussive hit —
@@ -275,7 +268,7 @@ pub const FLOOR_TRAIL_WEIGHT: f32 = 0.45;
 /// trail does not read as a second row of objects.
 pub const TRAIL_MARK_SCALE: f32 = 0.30;
 
-/// Breadcrumb size at the silence floor and at unity, as multiples of
+/// Breadcrumb size at the graphical floor and at unity, as multiples of
 /// [`TRAIL_MARK_SCALE`], when measured loudness is shown.
 ///
 /// This is the one place the trail carries something other than time, and it is

@@ -90,6 +90,10 @@ pub struct ObjectEnergy {
 }
 
 impl ObjectEnergy {
+    pub fn mean_square(self) -> f64 {
+        self.sum_squares / f64::from(self.frames.max(1))
+    }
+
     /// Fold `other` into this window. A consumer that walks a publication in
     /// several spans accumulates them this way rather than publishing each.
     #[cfg_attr(
@@ -324,19 +328,22 @@ impl SceneViewFrame {
     /// filling, which is how a caller tells "quiet" from "not yet measured".
     #[must_use]
     pub fn mean_square(&self, slot: usize, window_frames: u32) -> (f64, u32) {
-        let mut sum = 0.0_f64;
-        let mut frames = 0_u32;
+        let energy = self.window_energy(slot, window_frames);
+        (energy.mean_square(), energy.frames)
+    }
+
+    /// Post-gain sample peak and K-weighted energy over the same measured bins.
+    pub fn window_energy(&self, slot: usize, window_frames: u32) -> ObjectEnergy {
+        let mut energy = ObjectEnergy::default();
         for bin in self.loudness_bins(slot).iter().rev() {
-            if frames >= window_frames {
+            if energy.frames >= window_frames {
                 break;
             }
-            sum += bin.sum_squares;
-            frames = frames.saturating_add(bin.frames);
+            energy.sum_squares += bin.sum_squares;
+            energy.frames = energy.frames.saturating_add(bin.frames);
+            energy.peak = energy.peak.max(bin.peak);
         }
-        if frames == 0 {
-            return (0.0, 0);
-        }
-        (sum / f64::from(frames), frames)
+        energy
     }
 
     /// Largest absolute sample `slot` produced over the whole ring, gain

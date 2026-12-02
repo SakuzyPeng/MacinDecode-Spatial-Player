@@ -242,7 +242,7 @@ affect the readouts.
 
 ![Three stages of a persistently silent object: sounding, then the readout turns to minus infinity and the plate dims, then after about two seconds the cube fades to a ghost while the gain ring stays on the floor.](../assets/readme/silent-objects.svg)
 
-An object with no signal for about two seconds fades out of the scene: its nameplate goes from that
+The silence timer runs while the post-gain sample peak in the selected meter window is zero. The graphical scale ends at −60 dB. Quieter signals still show a numeric level. After about two seconds of silence an object fades out of the scene: its nameplate goes from that
 dim to nothing, and its cube recedes to a ghost. **Its gain ring stays on the floor.**
 
 That is deliberate, and it is the most important thing about this switch: **"full gain, empty track"
@@ -289,7 +289,7 @@ to a model of hearing.
 
 The bank and the scene are **not smaller copies of each other**: the bank answers which objects are
 sounding and by how much, the scene answers where they are. Both share one decibel scale and one
-silence floor, so the same object cannot read two contradictory ways.
+criterion for silence.
 
 In shorter windows, scroll vertically through the rows; the bank header and the transport stay in
 place.

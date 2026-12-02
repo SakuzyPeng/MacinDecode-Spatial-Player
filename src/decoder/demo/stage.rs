@@ -301,7 +301,7 @@ pub(crate) fn arrange(sample_rate: u32, timbres: &[Timbre]) -> Arrangement {
     // How long a slot is held before it may be handed on. This is the -20 dB
     // guard the generator sizes the pool with, not the -36 dB floor the
     // synthesiser stops evaluating at: the first is where truncating a tail
-    // stops being audible, the second is where the scene stops drawing it.
+    // stops being audible, the second is where synthesis stops.
     // Sizing the pool with one and holding slots by the other is how a pool
     // that the arithmetic says fits runs out anyway.
     let hold_of = |timbre: usize, onset: i64| -> i64 {

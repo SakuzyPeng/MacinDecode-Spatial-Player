@@ -211,7 +211,7 @@ struct ObjectMeters {
     /// this one exactly as measured and lets the fast meter above be the one
     /// that moves.
     momentary: [f32; crate::scene_view::METER_SLOTS],
-    /// How long each slot has been continuously below the silence floor, in
+    /// How long each measured window has contained only zero PCM samples, in
     /// seconds. Reset to zero the instant a level comes back, because coming
     /// back is what the view exists to show: only the disappearance is allowed
     /// to take time.
@@ -378,7 +378,8 @@ impl ObjectMeters {
             // meter where it is rather than releasing from a reading that was
             // never taken.
             let mut level = self.level[slot];
-            let target = root_mean_square(frame.mean_square(slot, window)).unwrap_or(level);
+            let fast_window = frame.window_energy(slot, window);
+            let target = root_mean_square(fast_window).unwrap_or(level);
             let tau = if target > level {
                 scene3d::params::METER_ATTACK_MILLISECONDS
             } else {
@@ -387,19 +388,27 @@ impl ObjectMeters {
             // The same one-pole form the head tracker eases with.
             let alpha = 1.0 - (-elapsed * 1000.0 / tau).exp();
             level += (target - level) * alpha.clamp(0.0, 1.0);
+            if fast_window.frames > 0
+                && target == 0.0
+                && fast_window.peak == 0.0
+                && level < scene3d::params::METER_FLOOR_GAIN
+            {
+                level = 0.0;
+            }
             self.level[slot] = level;
 
             // The momentary reading takes the whole ring and no ballistics, so
             // "not measured yet" is the only state it has to hold through.
-            if let Some(momentary) = root_mean_square(frame.mean_square(slot, momentary_window)) {
+            let long_window = frame.window_energy(slot, momentary_window);
+            if let Some(momentary) = root_mean_square(long_window) {
                 self.momentary[slot] = momentary;
             }
             let momentary = self.momentary[slot];
-            for (lane, reading) in [level, momentary].into_iter().enumerate() {
-                if reading < scene3d::params::OBJECT_SILENT_GAIN {
-                    self.silent_for[lane][slot] += elapsed;
-                } else {
+            for (lane, measured) in [fast_window, long_window].into_iter().enumerate() {
+                if measured.peak > 0.0 {
                     self.silent_for[lane][slot] = 0.0;
+                } else if measured.frames > 0 {
+                    self.silent_for[lane][slot] += elapsed;
                 }
             }
             self.peaks[MeterReadout::Fast.lane()][slot].advance(level, elapsed);
@@ -485,7 +494,7 @@ impl ObjectMeters {
 /// so the two readings of the same object agree.
 fn loudness_fraction(loudness: f32) -> f32 {
     let quiet =
-        (loudness.max(0.0).log10() / scene3d::params::OBJECT_SILENT_GAIN.log10()).clamp(0.0, 1.0);
+        (loudness.max(0.0).log10() / scene3d::params::METER_FLOOR_GAIN.log10()).clamp(0.0, 1.0);
     1.0 - quiet
 }
 
@@ -552,11 +561,10 @@ fn meter_row_tooltip(
     clipped: bool,
     readout: MeterReadout,
 ) -> String {
-    let floor = scene3d::params::OBJECT_SILENT_GAIN;
     let (peak_sign, peak_magnitude) =
-        decibel_cells((peak >= floor).then(|| readout_decibels(peak, readout)));
+        decibel_cells((peak > 0.0).then(|| readout_decibels(peak, readout)));
     let (gain_sign, gain_magnitude) = decibel_cells(
-        (object.gain >= floor).then(|| readout_decibels(object.gain, MeterReadout::Fast)),
+        (object.gain > 0.0).then(|| readout_decibels(object.gain, MeterReadout::Fast)),
     );
     format!(
         "Object {} · element {}\npeak {}{} {} · gain {}{} dB{}",
@@ -582,7 +590,7 @@ fn readout_decibels(level: f32, readout: MeterReadout) -> f32 {
 
 /// The two cells a decibel readout occupies: a sign and a magnitude.
 ///
-/// `None` is the silence floor, which has no finite reading. The nameplate and
+/// `None` represents a zero level (−∞). The nameplate and
 /// the meter bank both lay the result out the same way — the sign owns one
 /// cell, the magnitude is right-aligned against the last — so the same level
 /// reads character for character the same in both places, and a reader
@@ -629,15 +637,15 @@ fn fade(colour: Color32, alpha: f32) -> Color32 {
 /// Frames the fast meter averages before the ballistics see them.
 /// A mean square from the mirror as a linear RMS, or `None` when the window
 /// carried no audio at all — which is not the same as measuring silence.
-fn root_mean_square((mean_square, frames): (f64, u32)) -> Option<f32> {
-    if frames == 0 {
+fn root_mean_square(energy: crate::scene_view::ObjectEnergy) -> Option<f32> {
+    if energy.frames == 0 {
         return None;
     }
     #[allow(
         clippy::cast_possible_truncation,
-        reason = "a mean square is a display value; f32 carries it well past the -36 dB floor"
+        reason = "a mean square is a display value; f32 carries it well past the meter scale"
     )]
-    let rms = mean_square.sqrt() as f32;
+    let rms = energy.mean_square().sqrt() as f32;
     Some(rms)
 }
 
@@ -2553,7 +2561,7 @@ impl PlayerApp {
                 egui::vec2(ui.available_width(), ROW_HEIGHT),
                 egui::Sense::hover(),
             );
-            let silent = level < scene3d::params::OBJECT_SILENT_GAIN;
+            let silent = level == 0.0;
             let value_right = rect.right();
             let decibels = readout_decibels(level, readout);
             let (sign, magnitude) = decibel_cells((!silent).then_some(decibels));
@@ -3143,7 +3151,7 @@ impl PlayerApp {
             // once the fade has carried it all the way out, is not laid out at
             // all. The count above the stage is where that object is accounted
             // for from then on.
-            let silent = object.loudness < scene3d::params::OBJECT_SILENT_GAIN;
+            let silent = object.loudness == 0.0;
             let alpha = plate_alpha(silent, object.presence);
             if alpha <= 0.0 {
                 continue;
@@ -5242,7 +5250,7 @@ fn draw_tracking_counts(
             })
             .response
             .on_hover_text(
-                "Objects whose measured level has stayed below the silence floor long enough to fade out of the scene. Counts only the objects the view can draw; excludes LFE. Their gain rings stay on the floor.",
+                "Objects with sustained zero post-gain samples in the selected meter window. Counts only the objects the view can draw; excludes LFE. Their gain rings stay on the floor.",
             );
         }
     });
@@ -6094,6 +6102,56 @@ Filter 10: ON WAT Fc 500 Hz Gain 1 dB Q 1
     }
 
     #[test]
+    fn quiet_pcm_stays_visible_and_only_measured_silence_fades() {
+        let mirror = crate::scene_view::SceneViewMirror::new();
+        let key = crate::decoder::PlaybackKey::new(1, 1);
+        let mut meters = ObjectMeters::default();
+        let start = Instant::now();
+        let bin = crate::scene_view::loudness_bin_frames(48_000);
+        let level = 0.008_f32; // About −42 dB, as in the reported JOC track.
+        let quiet = measured(f64::from(level).powi(2), bin, 0.035);
+        let very_quiet = measured(1e-12, bin, 1e-6);
+        let zero = measured(0.0, bin, 0.0);
+        let missing = measured(0.0, 0, 0.0);
+        for step in 0..310_u32 {
+            mirror.write(
+                key,
+                [quiet, zero, very_quiet, missing],
+                i64::from(step * bin),
+                48_000,
+            );
+            meters.advance(
+                &mirror.read(key).unwrap(),
+                key,
+                48_000,
+                start + Duration::from_millis(u64::from(step) * 10),
+            );
+        }
+        for readout in [MeterReadout::Fast, MeterReadout::Momentary] {
+            assert_eq!(meters.faded_out(4, readout), 1);
+            assert!(meters.presence(1, readout).abs() < f32::EPSILON);
+            assert!(meters.bank_row(2, readout).0 > 0.0);
+            assert!((meters.bank_row(0, readout).0 - level).abs() < 1e-5);
+        }
+        assert!(loudness_fraction(level) > 0.0);
+
+        mirror.write(
+            key,
+            [quiet, very_quiet, zero, missing],
+            i64::from(310 * bin),
+            48_000,
+        );
+        meters.advance(
+            &mirror.read(key).unwrap(),
+            key,
+            48_000,
+            start + Duration::from_millis(3100),
+        );
+        assert_eq!(meters.faded_out(4, MeterReadout::Fast), 0);
+        assert_eq!(meters.faded_out(4, MeterReadout::Momentary), 0);
+    }
+
+    #[test]
     fn a_peak_marker_rises_at_once_holds_still_and_then_falls_at_a_fixed_rate() {
         let mut peak = PeakHold::default();
         peak.advance(0.5, 0.1);
@@ -6180,7 +6238,7 @@ Filter 10: ON WAT Fc 500 Hz Gain 1 dB Q 1
         // still holds most of what came before.
         for step in 0..bins {
             let at = i64::from(step) * i64::from(bin);
-            mirror.write(key, [measured(1.0, bin, 0.0)], at, 48_000);
+            mirror.write(key, [measured(1.0, bin, 1.0)], at, 48_000);
         }
         for step in bins..bins + 4 {
             let at = i64::from(step) * i64::from(bin);
@@ -6199,7 +6257,7 @@ Filter 10: ON WAT Fc 500 Hz Gain 1 dB Q 1
         let (fast, ..) = meters.bank_row(0, MeterReadout::Fast);
         let (momentary, ..) = meters.bank_row(0, MeterReadout::Momentary);
         assert!(
-            fast < scene3d::params::OBJECT_SILENT_GAIN,
+            fast < scene3d::params::METER_FLOOR_GAIN,
             "the fast meter should have released onto the silence, read {fast}"
         );
         let decibels = readout_decibels(momentary, MeterReadout::Momentary);
@@ -6229,7 +6287,7 @@ Filter 10: ON WAT Fc 500 Hz Gain 1 dB Q 1
         // scale, in either unit, needs more room than was reserved.
         for readout in [MeterReadout::Fast, MeterReadout::Momentary] {
             for step in 0..=40_u8 {
-                let level = scene3d::params::OBJECT_SILENT_GAIN.powf(f32::from(step) / 40.0);
+                let level = 10_f32.powf(-f32::from(step));
                 let (sign, magnitude) = decibel_cells(Some(readout_decibels(level, readout)));
                 assert!(
                     sign == "−" || sign == " ",
@@ -6264,13 +6322,13 @@ Filter 10: ON WAT Fc 500 Hz Gain 1 dB Q 1
         // drift, a strip can sit empty under a footprint core that is not, and
         // the picture contradicts itself.
         assert!(loudness_fraction(0.0).abs() < f32::EPSILON);
-        assert!(loudness_fraction(scene3d::params::OBJECT_SILENT_GAIN).abs() < f32::EPSILON);
+        assert!(loudness_fraction(scene3d::params::METER_FLOOR_GAIN).abs() < f32::EPSILON);
         assert!((loudness_fraction(1.0) - 1.0).abs() < f32::EPSILON);
         assert!((loudness_fraction(4.0) - 1.0).abs() < f32::EPSILON);
         // Monotonic in between, so a louder object never reads shorter.
         let mut previous = 0.0;
         for step in 0..=20_u8 {
-            let gain = scene3d::params::OBJECT_SILENT_GAIN.powf(1.0 - f32::from(step) / 20.0);
+            let gain = scene3d::params::METER_FLOOR_GAIN.powf(1.0 - f32::from(step) / 20.0);
             let fraction = loudness_fraction(gain);
             assert!(
                 fraction >= previous,

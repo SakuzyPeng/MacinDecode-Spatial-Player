@@ -42,9 +42,9 @@ SURFACE, BACKGROUND, HOVER = "#fffefa", "#fbf7f0", "#f1e9dc"
 ACCENT_SOFT, WARNING = "#f4e2d1", "#b0483a"
 
 # --- Transcribed from src/scene3d/params.rs and src/app.rs ---------------
-# The silence floor, as decibels. OBJECT_SILENT_GAIN is 10^-1.8, and
+# Lower edge of the visual meter scale. METER_FLOOR_GAIN is 0.001, and
 # app::loudness_fraction maps the scale linearly in decibels from it to zero.
-SILENT_DECIBELS = -36.0
+METER_FLOOR_DB = -60.0
 # app::MeterReadout::Momentary: offset from K-weighted mean square to LUFS.
 MOMENTARY_OFFSET = -0.691
 FOOTPRINT_MIN_SCALE, FOOTPRINT_MAX_SCALE = 0.45, 1.60
@@ -106,7 +106,7 @@ DEVICE_FILL, DEVICE_EDGE = SURFACE, blend(MUTED, STAGE, 0.35)
 
 def fraction(decibels):
     """A decibel reading's place on the scale, as app::loudness_fraction."""
-    return min(1.0, max(0.0, 1.0 + decibels / -SILENT_DECIBELS))
+    return min(1.0, max(0.0, 1.0 + decibels / -METER_FLOOR_DB))
 
 
 def footprint_scale(decibels):
@@ -529,9 +529,8 @@ def build_object_footprint():
         (306, 266, "Gained, empty", -3.0, -33.0, "−33.0 dBFS", True,
          ["A wide ring around a small core:", "positioned, gained, and almost",
           "nothing in the track."]),
-        (588, 268, "Silent", -3.0, -40.0, "−∞", False,
-         ["Below −36.0 dB the core bottoms", "out, and the readout has nothing",
-          "finite to report."]),
+        (588, 268, "Silent", -3.0, float("-inf"), "−∞", False,
+         ["The measured samples are zero.", "The gain ring stays visible."]),
     ]
     for x, box_width, title, gain_db, level_db, readout, warn, lines in cases:
         body.append(rect(x, 336, box_width, 172, fill=SURFACE, stroke=BORDER,
@@ -547,7 +546,7 @@ def build_object_footprint():
                                ring_highlight=warn))
         body.append(caption(x + 18, 462, lines, size=10.5, fill=MUTED))
     body.append(text(22, height - 18,
-                     "One decibel scale for both, with −36.0 dB at the floor",
+                     "One decibel scale for both, with −60 dB at the floor",
                      size=11, fill=TEXT))
     body.append(text(width - 22, height - 18,
                      "The core can never exceed the ring", size=11, fill=MUTED,
@@ -560,7 +559,7 @@ def build_object_footprint():
         "a sounding object whose ring and core are close together, an object "
         "with a wide ring around a small core because it was positioned and "
         "gained but carries almost no signal, and a silent object whose core "
-        "has bottomed out at the -36 dB floor while its readout shows minus "
+        "has bottomed out at the -60 dB floor while its readout shows minus "
         "infinity. This example uses dBFS; the unit button also changes nameplates, "
         "footprint levels and trails to LUFS-M, including LFE channel zero.", body)
 
@@ -573,9 +572,9 @@ def build_silent_objects():
     panels = [
         (24, "Sounding", -4.0, -18.3, ("−", "18.3"), 1.0, False,
          ["The plate reads the level, the core", "answers the ring."]),
-        (310, "Signal stops", -4.0, -40.0, ("−", "∞"), NAMEPLATE_SILENT_ALPHA, False,
+        (310, "Signal stops", -4.0, float("-inf"), ("−", "∞"), NAMEPLATE_SILENT_ALPHA, False,
          ["The readout turns to −∞ and the plate", "steps back to a dim that stays readable."]),
-        (596, f"After {fmt(SILENCE_HOLD_SECONDS)} s", -4.0, -40.0, None, 0.0, True,
+        (596, f"After {fmt(SILENCE_HOLD_SECONDS)} s", -4.0, float("-inf"), None, 0.0, True,
          ["The plate is gone; the cube is faint.", "but the gain ring is still on the floor."]),
     ]
     for x, title, gain_db, level_db, plate, plate_opacity, faded, lines in panels:
@@ -689,7 +688,7 @@ def build_meter_row():
             (1, -6.0, -5.0, -4.0, False, ("−", "6.7"), False),
             (2, -2.0, -1.0, -0.2, True, ("−", "2.7"), False),
             (3, -31.0, -3.0, -29.0, False, ("−", "31.7"), True),
-            (4, -40.0, -8.0, -38.0, False, ("−", "∞"), False)]
+            (4, -40.0, -8.0, -38.0, False, ("−", "40.7"), False)]
     for index, (number, row_level, row_gain, row_peak, clip, readout,
                 flagged) in enumerate(rows):
         y = 258 + index * 18

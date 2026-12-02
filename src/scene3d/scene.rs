@@ -848,7 +848,7 @@ fn silence_fade(presence: f32) -> f32 {
 /// recession air perspective uses, so silence does not need a second language.
 fn object_colour(object: &SceneObject<'_>, view: &ViewContext) -> Rgb {
     let accent = Rgb::from_color32(theme::ACCENT);
-    if object.gain >= params::OBJECT_SILENT_GAIN {
+    if object.gain >= params::METER_FLOOR_GAIN {
         accent
     } else {
         accent.lerp(view.stage, params::OBJECT_SILENT_FADE)
@@ -865,14 +865,14 @@ fn trail_loudness_scale(loudness: Option<f32>) -> f32 {
     let Some(loudness) = loudness else {
         return 1.0;
     };
-    let quiet = (loudness.max(0.0).log10() / params::OBJECT_SILENT_GAIN.log10()).clamp(0.0, 1.0);
+    let quiet = (loudness.max(0.0).log10() / params::METER_FLOOR_GAIN.log10()).clamp(0.0, 1.0);
     params::TRAIL_LOUD_MAX_SCALE
         + (params::TRAIL_LOUD_MIN_SCALE - params::TRAIL_LOUD_MAX_SCALE) * quiet
 }
 
 /// The footprint's edge for a gain, as a multiple of [`params::OBJECT_EDGE`].
 ///
-/// Read in decibels between [`params::OBJECT_SILENT_GAIN`] and unity, because a
+/// Read in decibels between [`params::METER_FLOOR_GAIN`] and unity, because a
 /// linear reading crushes the lower thirty decibels flat against the floor.
 /// Sharing that floor with [`object_colour`] is what keeps the footprint
 /// bottoming out and the cube fading to its silent colour at the same gain.
@@ -881,7 +881,7 @@ fn trail_loudness_scale(loudness: Option<f32>) -> f32 {
 /// takes `log10` to negative infinity and clamps, and a NaN is absorbed by
 /// `max`, which returns whichever operand is not NaN.
 fn footprint_scale(gain: f32) -> f32 {
-    let quiet = (gain.max(0.0).log10() / params::OBJECT_SILENT_GAIN.log10()).clamp(0.0, 1.0);
+    let quiet = (gain.max(0.0).log10() / params::METER_FLOOR_GAIN.log10()).clamp(0.0, 1.0);
     params::FOOTPRINT_MAX_SCALE
         + (params::FOOTPRINT_MIN_SCALE - params::FOOTPRINT_MAX_SCALE) * quiet
 }
@@ -1734,7 +1734,7 @@ mod tests {
             high - low
         };
 
-        let quiet = built(&[sounding_at_gain(params::OBJECT_SILENT_GAIN)]);
+        let quiet = built(&[sounding_at_gain(params::METER_FLOOR_GAIN)]);
         let loud = built(&[sounding_at_gain(1.0)]);
 
         assert!(
@@ -1755,8 +1755,7 @@ mod tests {
             "unity gain must reach the full width"
         );
         assert!(
-            (footprint_scale(params::OBJECT_SILENT_GAIN) - params::FOOTPRINT_MIN_SCALE).abs()
-                < 1e-5,
+            (footprint_scale(params::METER_FLOOR_GAIN) - params::FOOTPRINT_MIN_SCALE).abs() < 1e-5,
             "the silence floor must sit at the minimum width"
         );
         assert!(
@@ -1764,9 +1763,9 @@ mod tests {
             "gain past unity clamps rather than spreading across the neighbours"
         );
 
-        let mut previous = footprint_scale(params::OBJECT_SILENT_GAIN);
+        let mut previous = footprint_scale(params::METER_FLOOR_GAIN);
         for step in 1_u8..=32 {
-            let gain = params::OBJECT_SILENT_GAIN.powf(1.0 - f32::from(step) / 32.0);
+            let gain = params::METER_FLOOR_GAIN.powf(1.0 - f32::from(step) / 32.0);
             let scale = footprint_scale(gain);
             assert!(scale >= previous, "not monotonic at gain {gain}: {scale}");
             previous = scale;
@@ -1775,7 +1774,7 @@ mod tests {
         // Read in decibels, not in linear gain: half way up the decibel range
         // lands half way up the width, where a linear reading would still be
         // pinned against the floor.
-        let midpoint = params::OBJECT_SILENT_GAIN.sqrt();
+        let midpoint = params::METER_FLOOR_GAIN.sqrt();
         let expected = f32::midpoint(params::FOOTPRINT_MIN_SCALE, params::FOOTPRINT_MAX_SCALE);
         assert!(
             (footprint_scale(midpoint) - expected).abs() < 1e-5,
@@ -1797,7 +1796,7 @@ mod tests {
             stage: Rgb::from_color32(theme::STAGE),
         };
         let accent = Rgb::from_color32(theme::ACCENT);
-        let floor = params::OBJECT_SILENT_GAIN;
+        let floor = params::METER_FLOOR_GAIN;
 
         assert_eq!(object_colour(&sounding_at_gain(floor), &view), accent);
         assert!(
@@ -1935,7 +1934,7 @@ mod tests {
         let empty = built(&[]);
         let loud = built(&[sounding([0.3, 0.4, -0.2])]);
         let silent = built(&[SceneObject {
-            gain: params::OBJECT_SILENT_GAIN / 2.0,
+            gain: params::METER_FLOOR_GAIN / 2.0,
             ..sounding([0.3, 0.4, -0.2])
         }]);
 
