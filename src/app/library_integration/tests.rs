@@ -144,6 +144,9 @@ fn ui_frame(
             app.draw_header(ui);
             app.draw_source_sidebar(ui);
             app.draw_transport(ui);
+            if app.scene_renderer_ready {
+                app.draw_scene(ui, None);
+            }
             app.draw_visual_settings(context);
             app.draw_output_settings(context);
             #[cfg(posebridge_input)]
@@ -1366,6 +1369,57 @@ fn pending_audio_settings_do_not_replace_committed_preferences() {
     assert_eq!(restored.preferences.output, old);
     assert!((restored.volume - 0.42).abs() < f32::EPSILON);
     assert!(restored.muted);
+}
+
+#[test]
+fn the_scene_button_seats_and_stands_the_idle_listener() {
+    let directory = tempfile::tempdir().unwrap();
+    let (mut app, context) = open(directory.path());
+    settle(&mut app, &context);
+    app.scene_renderer_ready = true;
+    let settings = app.output.settings().clone();
+    let button = |output: &egui::FullOutput, label: &str| {
+        painted_text(output)
+            .into_iter()
+            .find(|(text, rect, clip)| text == label && clip.contains(rect.center()))
+            .unwrap_or_else(|| panic!("missing scene button {label}"))
+            .1
+            .center()
+    };
+    let _ = ui_frame(&mut app, &context, 0.0, vec![]);
+    let first = ui_frame(&mut app, &context, 0.1, vec![]);
+    let standing = bytemuck::cast_slice::<_, u8>(&app.scene_mesh.solid).to_owned();
+    assert!(!standing.is_empty());
+    let _ = click_widget(&mut app, &context, button(&first, "Sit down"), 0.2);
+    let _ = ui_frame(&mut app, &context, 0.4, vec![]);
+    let mid = bytemuck::cast_slice::<_, u8>(&app.scene_mesh.solid).to_owned();
+    for step in 5..=16 {
+        let _ = ui_frame(&mut app, &context, f64::from(step) / 10.0, vec![]);
+    }
+    let settled = ui_frame(&mut app, &context, 1.7, vec![]);
+    let seated = bytemuck::cast_slice::<_, u8>(&app.scene_mesh.solid);
+    assert!(
+        seated.len() > standing.len(),
+        "the seated listener needs a chair"
+    );
+    // The chair is drawn before the figure. Its growth alone must not pass
+    // for an animation of the listener's limbs.
+    assert!(!seated.ends_with(&standing));
+    assert!(
+        mid != standing && mid != seated,
+        "sitting must have an intermediate pose"
+    );
+    let _ = click_widget(&mut app, &context, button(&settled, "Stand up"), 1.8);
+    for step in 19..=31 {
+        let _ = ui_frame(&mut app, &context, f64::from(step) / 10.0, vec![]);
+    }
+    assert_eq!(
+        bytemuck::cast_slice::<_, u8>(&app.scene_mesh.solid),
+        standing
+    );
+    assert!(!app.listener_seated);
+    assert!(app.room_view().is_none());
+    assert_eq!(app.output.settings(), &settings);
 }
 
 #[test]

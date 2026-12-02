@@ -131,6 +131,8 @@ Below that crossover a footprint is **invisible** in `ORTHO` + `TOP`. Perspectiv
 by parallax — by more the further the object sits from the view axis — and the footprints come back.
 So when something is missing from a straight-down view, try the projection toggle first.
 
+Click **Sit down** beside **Object scene** to bring up the chair and seat the listener. Click **Stand up** to reverse the animation. Both work while playback is paused.
+
 **At most 22 objects are drawn at once.** Past that, the bottom left says how many were left out —
 left out of the picture, not out of the audio.
 

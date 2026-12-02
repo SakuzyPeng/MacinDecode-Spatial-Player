@@ -16,13 +16,10 @@
 //! choosing this model — head tracking becomes two floats, and the body does not
 //! move.
 //!
-//! **Two poses, one set of joints.** The ordinary scene's listener stands. The
-//! room view's sits, in Minecraft's own riding pose — the one anyone who has
-//! played reads as sitting — because that pose only turns whole limbs about
-//! their joints: no limb is cut, so a skin maps onto it unchanged. [`Pose`] is
-//! the one description of those joints, and both this figure and
-//! [`super::skin`] go through it, so a skin cannot sit differently from the
-//! plain figure.
+//! The listener starts standing in the ordinary scene. Its posture button and
+//! the room view both use Minecraft's riding pose, which rotates each limb at
+//! its joint. The plain figure and [`super::skin`] share those rotations
+//! through [`Pose`].
 
 use super::params;
 
@@ -93,8 +90,8 @@ pub enum Pose {
     /// points forward that turns it about its own length, by 4.5°, and is left
     /// out.
     Seated,
-    /// Part of the way from standing to seated, while the room view's switch
-    /// sits the listener down: every joint turned by that share of its angle.
+    /// Part of the way from standing to seated, with every joint turned by
+    /// that share of its angle.
     Sitting(f32),
 }
 

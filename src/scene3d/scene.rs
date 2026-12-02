@@ -78,6 +78,8 @@ pub struct SceneInput<'a> {
     pub has_lfe: bool,
     pub lfe_count: usize,
     pub figure: Figure,
+    /// Progress of the listener's manual sit/stand animation, from standing to seated.
+    pub seating: f32,
     pub skin: Option<&'a super::skin::Skin>,
     /// The room renderer's modelled room. With one, the frame is drawn in it
     /// at its own proportions instead of in the panner's box: objects where
@@ -151,12 +153,14 @@ pub fn build(
         stage: Rgb::from_color32(theme::STAGE),
     };
 
+    let stages =
+        Stages::at(input.room.map_or(0.0, |room| room.progress)).with_seating(input.seating);
     let stance = if let Some(inside) = input.room {
-        add_switching_room(mesh, inside, &view)
+        add_switching_room(mesh, inside, stages, &view)
     } else {
         add_panner_box(mesh, PANNER_BOX, &view);
         add_floor_grid(mesh, |point| point, 0.0, &view);
-        Stance::standing(FLOOR_Y)
+        add_listener_seat(mesh, Stance::standing(FLOOR_Y), FLOOR_Y, stages, &view)
     };
     if let Some(skin) = input.skin {
         skin.draw(mesh, input.figure, stance, &view);
@@ -290,9 +294,13 @@ fn faded(colour: Rgb, fade: f32, view: &ViewContext) -> Rgb {
 
 /// The room view, as far into it as the switch has gone, and the listener's
 /// stance there. Settled, it is the room view and nothing else.
-fn add_switching_room(mesh: &mut MeshBuilder, inside: InRoom<'_>, view: &ViewContext) -> Stance {
+fn add_switching_room(
+    mesh: &mut MeshBuilder,
+    inside: InRoom<'_>,
+    stages: Stages,
+    view: &ViewContext,
+) -> Stance {
     let room = inside.view;
-    let stages = inside.stages();
     let floor = floor_of(Some(inside));
     if stages.morph < 1.0 {
         // The ruler goes with the floor onto the room's, fading as it goes, so
@@ -316,15 +324,26 @@ fn add_switching_room(mesh: &mut MeshBuilder, inside: InRoom<'_>, view: &ViewCon
         add_room_view(mesh, room, floor, stages.rise, view);
     }
     add_switching_box(mesh, room, stages, view);
-    let seated = room.stance();
-    if stages.seat > 0.0 {
-        for part in seated.seat(room.floor_y()) {
-            let (centre, size) = grown(part.centre, part.size, stages.seat, room.floor_y());
-            mesh.add_oriented_box(centre, size, part.axes, seat_colour(), view);
-        }
-    }
     let standing = Stance::standing(FLOOR_Y);
-    let standing = Stance::standing_at(floor, mix(standing.unit, seated.unit, stages.morph));
+    let standing = Stance::standing_at(floor, mix(standing.unit, room.stance().unit, stages.morph));
+    add_listener_seat(mesh, standing, floor, stages, view)
+}
+
+fn add_listener_seat(
+    mesh: &mut MeshBuilder,
+    standing: Stance,
+    floor: f32,
+    stages: Stages,
+    view: &ViewContext,
+) -> Stance {
+    if stages.seat <= 0.0 {
+        return standing;
+    }
+    let seated = Stance::seated(standing.unit);
+    for part in seated.seat(floor) {
+        let (centre, size) = grown(part.centre, part.size, stages.seat, floor);
+        mesh.add_oriented_box(centre, size, part.axes, seat_colour(), view);
+    }
     Stance::sitting(standing, seated, stages.sit, floor)
 }
 

@@ -160,6 +160,8 @@ pub struct PlayerApp {
     /// Listener pose. Head tracking will drive the two angles; until then the
     /// listener faces the room's front.
     figure: scene3d::figure::Figure,
+    /// The listener's chosen posture in the ordinary object scene.
+    listener_seated: bool,
     /// Reused across frames so rebuilding the scene does not reallocate.
     scene_mesh: scene3d::mesh::MeshBuilder,
     /// False when eframe is not on the wgpu backend. The stage then draws
@@ -983,6 +985,7 @@ impl PlayerApp {
             meter_readout: MeterReadout::default(),
             object_meters: ObjectMeters::default(),
             figure: scene3d::figure::Figure::default(),
+            listener_seated: false,
             scene_mesh: scene3d::mesh::MeshBuilder::default(),
             scene_renderer_ready,
             // Assume the window is showing until a `logic` without a preceding
@@ -2813,6 +2816,7 @@ impl PlayerApp {
     ) {
         let decoder = self.decoder.snapshot().clone();
         let context = root.ctx().clone();
+        let target_room = self.room_view();
         let mut head_command = None;
         egui::CentralPanel::default()
             .frame(
@@ -2828,6 +2832,17 @@ impl PlayerApp {
                     // should not move when the format text changes width.
                     ui.add_space(10.0);
                     head_command = self.draw_head_puck(ui);
+                    if self.scene_renderer_ready && target_room.is_none() {
+                        let action = if self.listener_seated {
+                            "Stand up"
+                        } else {
+                            "Sit down"
+                        };
+                        if ui.button(action).clicked() {
+                            self.listener_seated = !self.listener_seated;
+                            ui.ctx().request_repaint();
+                        }
+                    }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let warning = mirror_frame.is_some_and(|frame| {
                             let tracking = frame.tracking();
@@ -2873,7 +2888,7 @@ impl PlayerApp {
                 metric_strip(ui, &decoder);
 
                 ui.add_space(16.0);
-                self.draw_stage(ui, &decoder, mirror_frame);
+                self.draw_stage(ui, &decoder, mirror_frame, target_room);
             });
         if let Some(command) = head_command {
             self.apply_head_command(command, &context);
@@ -2944,11 +2959,11 @@ impl PlayerApp {
         ui: &mut egui::Ui,
         decoder: &DecoderSnapshot,
         mirror_frame: Option<&crate::scene_view::SceneViewFrame>,
+        target_room: Option<scene3d::room::RoomView>,
     ) {
         let now = Instant::now();
         let pose = self.output.head_snapshot().pose;
-        let target = self.room_view();
-        let room_view = self.room_switch.follow(target, pose, now);
+        let room_view = self.room_switch.follow(target_room, pose, now);
         if self.room_switch.moving(now) {
             ui.ctx().request_repaint();
         }
@@ -3083,6 +3098,11 @@ impl PlayerApp {
                         has_lfe: decoder.metrics().is_some_and(DecodeMetrics::has_lfe),
                         lfe_count: decoder.metrics().map_or(0, DecodeMetrics::lfe_count),
                         figure: self.figure,
+                        seating: ui.ctx().animate_bool_with_time(
+                            egui::Id::new("listener-seated"),
+                            self.listener_seated,
+                            scene3d::switch::Stages::SEATING_SECONDS,
+                        ),
                         skin: self.skins.active.as_ref(),
                         room,
                     },

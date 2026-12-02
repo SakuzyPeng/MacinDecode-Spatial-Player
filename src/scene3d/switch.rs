@@ -72,6 +72,9 @@ pub struct Stages {
 }
 
 impl Stages {
+    const SEAT_START: f32 = 0.55;
+    pub const SEATING_SECONDS: f32 = (1.0 - Self::SEAT_START) * params::ROOM_SWITCH_SECONDS;
+
     /// Where the stages are at `progress`. They overlap a little, so the
     /// switch reads as one movement rather than four, but each starts only
     /// once the one it depends on is mostly done: the room rises around the
@@ -82,8 +85,20 @@ impl Stages {
         Self {
             morph: stage(progress, 0.0, 0.40),
             rise: stage(progress, 0.30, 0.70),
-            seat: stage(progress, 0.55, 0.85),
+            seat: stage(progress, Self::SEAT_START, 0.85),
             sit: stage(progress, 0.65, 1.0),
+        }
+    }
+
+    /// Play just the chair and listener stages from the scene's posture button.
+    /// An entering room can carry the same movement on from the chosen pose.
+    #[must_use]
+    pub fn with_seating(self, progress: f32) -> Self {
+        let manual = Self::at(mix(Self::SEAT_START, 1.0, progress));
+        Self {
+            seat: self.seat.max(manual.seat),
+            sit: self.sit.max(manual.sit),
+            ..self
         }
     }
 }
