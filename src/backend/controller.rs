@@ -1683,20 +1683,22 @@ mod tests {
             .prepare_settings(desired.clone(), 48_000, 41, 1)
             .unwrap();
         assert!(call.elapsed() < Duration::from_millis(100));
-        let hold_until = Instant::now() + Duration::from_millis(200);
-        while Instant::now() < hold_until {
+        let prepared = loop {
             output.poll();
             assert_eq!(output.settings(), &original);
             assert!(output.is_configured_for_playback(41, 1));
-            thread::sleep(Duration::from_millis(5));
-        }
-        assert!(output.snapshot().playhead_frames() >= before + 4800);
-        let prepared = loop {
-            output.poll();
-            if let Some(result) = output.take_prepared_settings(41, 1) {
+            assert_ne!(output.snapshot().phase(), OutputPhase::Failed);
+            // Keep the old output active until it has played another 100 ms of audio.
+            if output.snapshot().playhead_frames() >= before + 4800
+                && let Some(result) = output.take_prepared_settings(41, 1)
+            {
                 break result.unwrap();
             }
-            assert!(Instant::now() < deadline);
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for playback and prepared output (started at {before}): {:?}",
+                output.snapshot()
+            );
             thread::sleep(Duration::from_millis(5));
         };
         let target = output.snapshot().playhead_frames();
