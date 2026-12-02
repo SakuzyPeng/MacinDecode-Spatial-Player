@@ -3426,7 +3426,9 @@ impl PlayerApp {
                     (
                         metrics.duration_frames(),
                         metrics.sample_rate(),
-                        metrics.seekable_from_frame().is_some(),
+                        metrics
+                            .seekable_from_frame()
+                            .is_some_and(|first| metrics.can_seek_to(first)),
                     )
                 });
         let (action, timeline) = egui::Panel::bottom("transport")
@@ -5168,8 +5170,10 @@ fn seek_index_suffix(decoder: &DecoderSnapshot) -> String {
     let Some(metrics) = decoder.metrics() else {
         return String::new();
     };
-    if metrics.is_indexing() {
+    if metrics.waiting_for_seek_index() {
         " · indexing seek map".to_owned()
+    } else if metrics.is_indexing() {
+        " · preparing seek checkpoints".to_owned()
     } else {
         metrics
             .index_error()

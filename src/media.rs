@@ -204,13 +204,14 @@ impl OpenedMedia {
 
     #[must_use]
     pub fn reader(self: &Arc<Self>) -> BufReader<MediaCursor> {
-        BufReader::with_capacity(
-            READER_BUFFER_BYTES,
-            MediaCursor {
-                source: Arc::clone(self),
-                position: 0,
-            },
-        )
+        BufReader::with_capacity(READER_BUFFER_BYTES, self.cursor())
+    }
+
+    pub(crate) fn cursor(self: &Arc<Self>) -> MediaCursor {
+        MediaCursor {
+            source: Arc::clone(self),
+            position: 0,
+        }
     }
 
     pub fn mp4_metadata(self: &Arc<Self>) -> Result<Arc<Mp4MetadataBytes>, String> {

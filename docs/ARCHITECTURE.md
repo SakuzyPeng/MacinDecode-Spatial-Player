@@ -53,7 +53,7 @@ crate `mradm-capi` 实现，也由 Cargo 链进同一个依赖图，但播放器
   起点状态与 ramp 更新，Core 类型不会越过该适配边界；同一个 worker 还持有第二条臂
   `decoder::demo`——实时合成的内置演示曲目，喂同一条 FIFO、同一个 key，见[内置演示曲目](#内置演示曲目)；
 - `media::MediaSource` 为当前选择延迟打开一次文件，并通过 `OnceLock` 共享文件句柄和 `moov`；
-  inspection、index 和 decode 各自使用独立游标与 256 KiB 缓冲，只有实际定位读盘共享短锁。
+  inspection、index 和 decode 各自使用独立游标，只有实际定位读盘共享短锁。顺序读取使用 256 KiB 缓冲，APAC 容器按指定偏移和长度直接读取样本表与音频包。
   文件 I/O 全部在工作线程上执行。换源创建新句柄，seek 与重播沿用原句柄；纯检查构建在报告完成后释放句柄。
   初始顺序解码不等待扫描结束，独立 worker 并行建立 Full random-access 索引；
 - Scene FIFO 最多保存 2 秒 PCM，300 ms 即可进入 ready。切换来源递增 request ID，seek、重播和
@@ -433,7 +433,7 @@ fixture。
 
 `media::OpenedMedia::codec` 按内容识别裸 AC-4、CAF 或 MP4；MP4 存在 AC-4 轨道时保留原处理，仅在没有 AC-4 轨道时交给 APAC 容器验证。`inspection::InspectionReport` 分别保存 AC-4 报告和 APAC 元数据，避免伪造 AC-4 字段。
 
-`decoder::worker::apac` 使用 `apac_container::Media/Playback`，复用请求内文件句柄、变更检测、取消、播放 key 和两秒 Scene FIFO。后台 Indexer 的检查点间隔由包数确定，单批最多约 256 点，暂停时也不会增长为整文件 PCM。Core 负责有效帧裁剪与精确 seek；旧 key 的读取和结果不能进入新队列。
+`decoder::worker::apac` 使用 `apac_container::Media/Playback`，复用请求内文件句柄、变更检测、取消、播放 key 和两秒 Scene FIFO。读出有效帧数即可定位。后台 Indexer 按包数设置间隔，每生成一个检查点就交给解码线程，全文件约有 256 个检查点或更少。跳转时 Core 从已有解码状态或检查点推进到目标帧，负责有效帧裁剪。换源或再次定位会取消旧 key 的读取。
 
 离散布局以完整 layout tag 和数值语义校验，不靠声道数量猜测；16 路 HOA 与 9.1.6 分开。普通声道按 Apple 几何成为固定位置元素，22.2 的两路 LFE 按语义目的地顺序保持独立。Scene signature 比较全部 LFE ID，metadata continuity、裁剪、渲染提交和电平历史均覆盖两路。`Session::configure_lfes` 使用 C ABI 的 LFE1/LFE2 标签；Direct 保留两路；SAF 22.2 的等功率复制仅在一路有信号时各以 `1/sqrt(2)` 复制，两路都有信号时各自原电平直通。播放器按块解析源控制并生成两路目的 PCM，原生配置始终为 Direct；单 LFE 源补齐不冲突的输出 ID，不进入源签名和表头。只有单 LFE 输出才按有信号路数归一化合成。`backend::lfe` 保存这两种路由算术和 Windows 量子组装，解码 PCM 不修改，电平表仍分别测量两路源。路由模式改变重建输出，避免归一化后的排队 PCM 被不同路由再次处理。HOA 未接入本轮播放。
 

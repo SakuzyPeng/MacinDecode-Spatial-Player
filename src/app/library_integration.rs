@@ -598,7 +598,7 @@ impl PlayerApp {
             context.request_repaint_after(Duration::from_millis(50));
             return true;
         };
-        if metrics.is_indexing() {
+        if metrics.waiting_for_seek_index() {
             context.request_repaint_after(Duration::from_millis(50));
             return true;
         }

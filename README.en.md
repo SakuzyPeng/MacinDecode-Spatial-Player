@@ -199,9 +199,10 @@ the device. Windows object passthrough needs a device with enough dynamic-object
 To check the file itself first, switch to **Software binaural** — it only needs ordinary headphones.
 
 **Why is the timeline greyed out?**
-A seek index is built in the background as soon as a file is opened, and dragging is disabled until
-it lands — playback itself never waits for it, and the status line says indexing is in progress. A
-few files have no safe seek points at all, in which case the timeline stays disabled.
+For APAC, you can drag as soon as the duration appears. The player builds checkpoints in the
+background. The first jump beyond those checkpoints may take a moment to produce audio.
+For AC-4, playback can start during indexing. The timeline becomes available once the scan
+finishes and finds a safe seek point.
 
 **Why did dragging the timeline do nothing?**
 Dragging only previews; the seek happens when you release, and your play/pause state is preserved.

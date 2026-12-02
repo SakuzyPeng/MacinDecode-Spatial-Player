@@ -231,8 +231,9 @@ can never reach the live stream. Any new asynchronous path must carry and check 
 
 `SharedSceneQueue` holds at most `MAX_BUFFER_SECONDS` (2 s) of decoded per-channel frames;
 `PREBUFFER_MILLISECONDS` (300 ms) is enough to reach Ready. Compressed packets are read on demand
-through a retained file handle with per-worker 256 KiB buffers. MP4 metadata is shared and capped at
-64 MiB; the sparse seek index holds at most `MAX_SEEK_POINTS` (8192) safe points. Seek and replay
+through a retained file handle. Sequential readers use 256 KiB buffers. APAC reads each table
+entry and packet directly at its requested offset. MP4 metadata is shared and capped at 64 MiB.
+The sparse AC-4 seek index holds at most `MAX_SEEK_POINTS` (8192) safe points. Seek and replay
 reuse the handle without reopening the path. Detectable in-place file changes stop playback; the file
 must then be removed and added again.
 
@@ -389,13 +390,17 @@ explicit close releases the session.
 
 ### Seek
 
-MP4/M4A requires *both* a container sync sample and Core `RandomAccess::Full`; raw `.ac4` requires
-sync-frame ranges plus `RandomAccess::Full`. A background `ac4-seek-index` worker builds the index in
+AC-4 in MP4/M4A requires *both* a container sync sample and Core `RandomAccess::Full`. Raw `.ac4`
+requires sync-frame ranges plus `RandomAccess::Full`. A background `ac4-seek-index` worker builds the index in
 parallel with initial decode, so first playback never waits — the timeline stays disabled and the
 status shows indexing until it lands. A candidate rejected by Core's audio layer falls back to the
 previous Full candidate within the same epoch, but only before target PCM has been produced. Replay
 and seeks to time zero decode from the first access unit to keep MP4 priming, rather than jumping to
 a later sync sample.
+
+APAC in CAF or MP4/M4A accepts seeks as soon as the valid frame count is known. The background
+scanner publishes each checkpoint as it is built. Core advances from the current decoder state
+or a checkpoint to produce PCM at the requested frame.
 
 ### Persistence
 
@@ -404,8 +409,8 @@ a later sync sample.
 file, fsync and atomic replace with a `.bak`, plus the data-directory lock that keeps one writer per
 directory. Browse focus, playback source and list membership are modelled separately — browsing list
 B must not disturb playback from list A. Preference and browse changes coalesce over 500 ms; the
-playback checkpoint saves every 5 s plus on pause, track change and exit. Startup restore waits for
-the seek index and must not overwrite a stored checkpoint with the zero position of a fresh start.
+playback checkpoint saves every 5 s plus on pause, track change and exit. Startup restore waits
+until the decoder knows the seek range and preserves the stored checkpoint in the meantime.
 Never migrate a database version without going through the SQLite backup API first.
 
 The data directory follows the app ID. `preferences::migration` copies the pre-rename directory once,

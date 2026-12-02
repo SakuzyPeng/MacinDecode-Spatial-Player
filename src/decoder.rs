@@ -286,6 +286,16 @@ impl DecodeMetrics {
         self.indexing
     }
 
+    /// APAC can already seek from its initial decoder state. Its background
+    /// checkpoints only shorten the preroll needed to reach the target.
+    pub const fn waiting_for_seek_index(&self) -> bool {
+        self.indexing
+            && !matches!(
+                self.container,
+                DecodeContainer::ApacCaf | DecodeContainer::ApacMp4
+            )
+    }
+
     pub fn index_error(&self) -> Option<&str> {
         self.index_error.as_deref()
     }
@@ -295,7 +305,7 @@ impl DecodeMetrics {
     }
 
     pub fn can_seek_to(&self, target_frame: u64) -> bool {
-        if self.indexing || self.index_error.is_some() {
+        if self.waiting_for_seek_index() || self.index_error.is_some() {
             return false;
         }
         let Some(duration) = self.duration_frames else {
@@ -900,10 +910,6 @@ impl SharedSceneQueue {
             Ok(_) | Err(_) => {}
         }
     }
-
-    fn wake_all(&self) {
-        self.state.1.notify_all();
-    }
 }
 
 #[derive(Debug, Clone)]
@@ -1295,7 +1301,7 @@ impl DecoderController {
             .snapshot
             .metrics()
             .ok_or_else(|| "Media indexing has not completed yet".to_owned())?;
-        if metrics.is_indexing() {
+        if metrics.waiting_for_seek_index() {
             return Err("Media indexing has not completed yet".to_owned());
         }
         if let Some(error) = metrics.index_error() {
@@ -1419,10 +1425,13 @@ impl Default for DecoderController {
 
 impl Drop for DecoderController {
     fn drop(&mut self) {
+        // A cold APAC seek can still be reading preroll inside Core, between
+        // command polls. Invalidate its input just as a replacement seek does.
+        self.advance_request();
+        self.queue.reset(self.playback_key());
         if let Some(sender) = self.command_sender.take() {
             let _ = sender.send(WorkerCommand::Shutdown);
         }
-        self.queue.wake_all();
         if let Some(join_handle) = self.join_handle.take() {
             let _ = join_handle.join();
         }
@@ -1584,6 +1593,32 @@ mod tests {
             controller.try_pop_scene_block().unwrap().duration_frames(),
             4800
         );
+    }
+
+    #[cfg(feature = "decode")]
+    #[test]
+    fn apac_seek_preflight_accepts_the_full_timeline_while_indexing() {
+        let mut controller = DecoderController::new();
+        let path = PathBuf::from("fixture");
+        controller.active_source = Some(PlaybackSource::Media(MediaSource::new(&path)));
+        for container in [DecodeContainer::ApacCaf, DecodeContainer::ApacMp4] {
+            let metrics = DecodeMetrics {
+                container,
+                seekable_from_frame: Some(0),
+                ..indexed_metrics()
+            };
+            controller.snapshot =
+                DecoderSnapshot::progress(DecodePhase::Buffering, Some(path.clone()), metrics);
+            apply_index_state(&ControllerIndexState::Building, &mut controller.snapshot);
+            let metrics = controller.snapshot().metrics().unwrap();
+            assert!(metrics.is_indexing());
+            assert!(!metrics.waiting_for_seek_index());
+            let end = metrics.duration_frames().unwrap();
+            for target in [0, end / 2, end] {
+                controller.validate_seek(target).unwrap();
+            }
+            assert!(controller.validate_seek(end + 1).is_err());
+        }
     }
 
     #[cfg(feature = "decode")]

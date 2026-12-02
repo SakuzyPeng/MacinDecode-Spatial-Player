@@ -2,7 +2,7 @@
     clippy::cast_possible_truncation,
     clippy::cast_precision_loss,
     clippy::cast_sign_loss,
-    reason = "synthetic fixtures have at most 24 channels and 6144 frames"
+    reason = "the synthetic fixtures have small, known channel and frame counts"
 )]
 use super::*;
 use crate::decoder::DecoderController;
@@ -109,8 +109,7 @@ fn drain(controller: &mut DecoderController, channels: usize) -> (Vec<f32>, Opti
             assert_eq!(block.objects().len() + block.lfes().len(), channels);
             pcm.extend(interleave(&block, channels));
         }
-        // Decoding and checkpoint indexing finish independently. Callers seek
-        // immediately after draining, so EOS alone is not enough to proceed.
+        // Also check the independent background scan on these valid fixtures.
         if controller.snapshot().phase() == DecodePhase::EndOfStream
             && let Some(metrics) = controller.snapshot().metrics()
             && !metrics.is_indexing()
@@ -259,5 +258,50 @@ fn apac_mp4_is_detected_and_decoded_and_cancellation_interrupts_input() {
     assert_eq!(
         controller.snapshot().metrics().unwrap().container(),
         DecodeContainer::ApacMp4
+    );
+}
+
+#[test]
+fn seek_uses_partial_checkpoints_and_returns_exact_pcm_before_index_completion() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("partial-index.caf");
+    let fixture = &fixtures()[0];
+    let cookie = hex(fixture["cookie"].as_str().unwrap());
+    let packet = hex(fixture["first"].as_str().unwrap());
+    std::fs::write(&path, caf(&cookie, &packet, 180)).unwrap();
+    let media = MediaSource::new(&path);
+
+    let key = PlaybackKey::new(1, 0);
+    let queue = SharedSceneQueue::new();
+    queue.reset(key);
+    let (events, _progress) = mpsc::channel();
+    let mut stream = Stream::open(key, &media, &events, &queue).unwrap();
+    // Give the playback only the first batch, regardless of scanner speed.
+    let (batches, partial_index) = mpsc::channel();
+    let index = std::mem::replace(&mut stream.index, partial_index);
+    let first = index.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert!(!first.is_complete());
+    assert!(!first.is_empty());
+    batches.send(first).unwrap();
+
+    let target = stream.playback.frames() - 137;
+    let (_commands, pending) = mpsc::channel();
+    assert!(matches!(
+        stream.decode_from(key, target, &pending, &events, &queue),
+        RunControl::Complete
+    ));
+    assert!(!stream.playback.index_complete());
+    assert!(stream.playback.stats().restored_checkpoints > 0);
+    let block = queue.try_pop(key).unwrap();
+    assert_eq!(block.start_frame(), i64::try_from(target).unwrap());
+    let channels = stream.layout.channels.len();
+    let mut reference = apac_core::Decoder::from_cookie(&cookie).unwrap();
+    for _ in 0..179 {
+        reference.decode_vec(&packet).unwrap();
+    }
+    let last = reference.decode_vec(&packet).unwrap();
+    assert_eq!(
+        bits(&interleave(&block, channels)),
+        bits(&last[(1024 - 200 - 137) * channels..(1024 - 200) * channels])
     );
 }

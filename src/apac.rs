@@ -1,6 +1,6 @@
 //! APAC container input and the qualified Core Audio discrete channel orders.
 //! Speaker angles follow the Apple geometry used by the output renderer.
-use std::io::{self, BufReader, Read, Seek, SeekFrom};
+use std::io::{self, Read, Seek, SeekFrom};
 use std::sync::Arc;
 
 use apac_core::model::ChannelLayout;
@@ -8,7 +8,7 @@ use apac_core::model::ChannelLayout;
 use crate::media::{MediaCursor, OpenedMedia};
 
 pub(crate) struct Source {
-    reader: BufReader<MediaCursor>,
+    reader: MediaCursor,
     bytes: u64,
     cancelled: Arc<dyn Fn() -> bool + Send + Sync>,
 }
@@ -19,7 +19,9 @@ impl Source {
         cancelled: Arc<dyn Fn() -> bool + Send + Sync>,
     ) -> Self {
         Self {
-            reader: media.reader(),
+            // Core seeks before each table entry and packet. A BufReader
+            // would discard its 256 KiB read-ahead on each of those seeks.
+            reader: media.cursor(),
             bytes: media.file_len(),
             cancelled,
         }

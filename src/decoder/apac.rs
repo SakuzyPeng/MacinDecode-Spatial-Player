@@ -53,8 +53,8 @@ impl Stream {
             DecodeContainer::ApacMp4
         };
         let layout = Layout::from_core(&media.track().layout, media.track().channels)?;
-        // The background indexer holds one bounded batch. Pick its interval
-        // from the packet count so even a paused, hours-long file stays small.
+        // Bound the total checkpoints and batches, including those waiting
+        // for a paused decoder to merge them on its next seek or read.
         let interval = media.track().packet_count.div_ceil(256).max(64);
         let playback = Playback::open_with(
             media,
@@ -83,28 +83,27 @@ impl Stream {
             .name("apac-seek-index".into())
             .stack_size(DECODE_STACK_BYTES)
             .spawn(move || {
-                let result = loop {
+                // Core records a checkpoint just before reading its packet.
+                // Include that packet so the first nonzero checkpoint can be
+                // used as soon as it exists, then publish at each interval.
+                let mut budget = interval + 1;
+                let error = loop {
                     if worker_cancel.load(Ordering::Acquire) {
                         return;
                     }
-                    match indexer.run(16) {
-                        Ok(false) => {}
-                        Ok(true) => break Ok(indexer.take_batch()),
-                        Err(error) => break Err(error.to_string()),
+                    let result = indexer.run(budget);
+                    if send.send(indexer.take_batch()).is_err() {
+                        return;
+                    }
+                    match result {
+                        Ok(false) => budget = interval,
+                        Ok(true) => break None,
+                        Err(error) => break Some(error.to_string()),
                     }
                 };
                 if worker_cancel.load(Ordering::Acquire) {
                     return;
                 }
-                let error = match result {
-                    Ok(batch) => {
-                        if send.send(batch).is_err() {
-                            return;
-                        }
-                        None
-                    }
-                    Err(error) => Some(error),
-                };
                 let _ = worker_events.send(WorkerEvent {
                     kind: WorkerEventKind::IndexFinished {
                         request_id: key.request_id(),
@@ -184,6 +183,15 @@ impl Stream {
         metrics.state_complete = true;
         metrics.scene_signature = Some(SceneSignature::from_block(&empty));
         metrics.decoded_frames = target;
+        if target == 0 {
+            send_progress(
+                key,
+                Some(&self.path),
+                DecodePhase::Buffering,
+                &metrics,
+                events,
+            );
+        }
         let mut pcm = vec![0.0; 1024 * self.layout.channels.len()];
         loop {
             if let Some(control) = pending_command(commands) {
