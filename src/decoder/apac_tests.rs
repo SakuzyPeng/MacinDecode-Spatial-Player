@@ -147,6 +147,27 @@ fn discrete_channel_routing_preserves_every_sample_and_both_lfes() {
             .collect();
         let block = scene_block(layout, 48_000, 17, &pcm).unwrap();
         assert_eq!(interleave(&block, channels as usize), pcm);
+        let signature = SceneSignature::from_block(&block);
+        if matches!(channels, 12 | 16 | 24) {
+            let array = signature.apac_array.expect("qualified fixed speaker array");
+            let labels = array.labels();
+            assert_eq!(labels.len(), channels as usize);
+            assert_eq!(labels[3], c"LFE1");
+            if channels == 24 {
+                assert_eq!(labels[9], c"LFE2");
+            }
+            for object in block.objects() {
+                let index = usize::try_from(object.element_id() - 1).unwrap();
+                assert!(!labels[index].to_bytes().starts_with(b"LFE"));
+                let p = object.initial_state().unwrap().position().unwrap();
+                assert_eq!(
+                    Some([p.x(), p.y(), p.z()]),
+                    array.layout().channels[index].destination.position()
+                );
+            }
+        } else {
+            assert!(signature.apac_array.is_none());
+        }
         assert_eq!(
             block.lfes().len(),
             if channels == 24 {

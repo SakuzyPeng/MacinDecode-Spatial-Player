@@ -372,7 +372,7 @@ to the operating system before two channels exist**, so anything that acts on th
 | **Automatic** (default) | all | Object passthrough on Windows, system spatial audio on macOS |
 | **Windows object passthrough** | Windows | Hands AC-4's dynamic objects (for APAC, its fixed-position channels) straight to Windows Spatial Audio; a spatial sound format must be enabled in Windows first |
 | **System spatial audio** | macOS / Windows | Renders a 7.1.4 / 9.1.6 / 22.2 speaker bed and hands it to the system spatializer. 7.1.4 and SAF VBAP (Apple geometry) by default; [Triple Balance](#speaker-renderer) is the alternative |
-| **Software binaural** | macOS / Windows | SAF HRTF or Room over stereo headphones. Room includes a 48 kHz reference listening room and KEMAR, with optional personal SOFA |
+| **Software binaural** | macOS / Windows | SAF HRTF and Room use KEMAR by default and accept a personal SOFA. Room includes a 48 kHz reference room and accepts native 48/96 kHz calibrated rooms for APAC speaker monitoring. |
 
 **Not sure which to pick?** To check that a file plays at all, switch to **Software binaural**: it only
 needs ordinary headphones, and depends on neither a system setting nor how many object slots a device
@@ -435,9 +435,7 @@ is compatible, preserving all measurement directions and the interpolation resol
 
 **Binaural renderer** at the top of the `HRTF` page chooses between SAF HRTF (the default) and
 **Room**. Room is MacinRender's native room renderer: a fixed listening position inside a modelled
-room, rendered to two channels through personal HRIRs with 3DoF head rotation, always at 48 kHz and
-in the renderer's realtime tier. It resamples nothing, so it plays 48 kHz programmes only; any other
-rate is refused with a suggestion to use SAF HRTF. The room's reverberation plays out after the
+room, rendered to two channels through personal HRIRs with 3DoF head rotation, in the renderer's realtime tier at the native room rate. The built-in room uses 48 kHz. External rooms support matching 48 or 96 kHz programmes. A calibrated room with automatic mapping sends the 7.1.4, 9.1.6 or 22.2 APAC feeds to its measured virtual speakers. The room's reverberation plays out after the
 programme ends. Choosing Room for the first time uses the built-in 7 × 6 × 3.2 m reference room and KEMAR. You can scroll
 the HRTF page to reach the geometry and screen controls.
 

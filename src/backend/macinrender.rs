@@ -151,16 +151,49 @@ fn renderer_lfes(
     Ok(ids)
 }
 
+fn configure_generation(
+    session: &mut native::Session,
+    epoch: u64,
+    signature: &SceneSignature,
+    renderer: &native::RendererSettings,
+) -> Result<(), String> {
+    let generation = u64::from(signature.configuration_generation());
+    let lfes = renderer_lfes(signature, renderer)?;
+    if renderer.room.is_some()
+        && let Some(array) = signature.apac_array
+    {
+        let speakers = array
+            .layout()
+            .channels
+            .iter()
+            .zip(array.labels())
+            .enumerate()
+            .filter_map(|(i, (ch, label))| {
+                ch.destination
+                    .position()
+                    .map(|position| native::FixedSpeaker {
+                        id: i as u64 + 1,
+                        label,
+                        position,
+                    })
+            })
+            .collect::<Vec<_>>();
+        return session.configure_elements(epoch, generation, &[], &lfes, &speakers);
+    }
+    session.configure_lfes(epoch, generation, signature.object_element_ids(), &lfes)
+}
+
 pub(super) fn validate_source(
     settings: &OutputSettings,
     config: &OutputStreamConfig,
 ) -> Result<(), String> {
     let renderer = settings.renderer();
-    if renderer.room.is_some() && config.sample_rate != 48_000 {
-        // The room renders at its package's rate and resamples nothing; every
-        // room the player can output to plays through a 48 kHz stream.
+    if let Some(room) = &renderer.room
+        && config.sample_rate != 48_000
+        && (config.sample_rate != 96_000 || room.manifest.is_empty())
+    {
         return Err(format!(
-            "The room renderer plays 48 kHz programmes; this one is {} Hz. Use SAF HRTF for it",
+            "Select a matching native 48 kHz or 96 kHz room for {} Hz input",
             config.sample_rate
         ));
     }
@@ -1135,12 +1168,7 @@ fn run(
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(control.clone());
     let mut signature = config.scene_signature.clone();
-    session.configure_lfes(
-        epoch,
-        u64::from(signature.configuration_generation()),
-        signature.object_element_ids(),
-        &renderer_lfes(&signature, &native_config.renderer)?,
-    )?;
+    configure_generation(&mut session, epoch, &signature, &native_config.renderer)?;
     let mut pending = None::<DecodedSceneBlock>;
     let mut history = VecDeque::<MetadataFrame>::new();
     let mut history_bytes = 0;
@@ -1189,12 +1217,7 @@ fn run(
                     .map_err(|_| "Scene target exceeds signed time")?;
                 signature = config.scene_signature.clone();
                 let reset = session.reset(epoch, target).and_then(|()| {
-                    session.configure_lfes(
-                        epoch,
-                        u64::from(signature.configuration_generation()),
-                        signature.object_element_ids(),
-                        &renderer_lfes(&signature, &native_config.renderer)?,
-                    )
+                    configure_generation(&mut session, epoch, &signature, &native_config.renderer)
                 });
                 if let Err(error) = reset {
                     shared
@@ -1302,9 +1325,11 @@ fn run(
         if status.phase == native::Phase::Failed {
             return Err(control.failure_message());
         }
-        let media_offset =
-            u64::try_from(u128::from(status.presented) * u128::from(config.sample_rate) / 48_000)
-                .unwrap_or(u64::MAX);
+        let media_offset = u64::try_from(
+            u128::from(status.presented) * u128::from(config.sample_rate)
+                / u128::from(native_config.renderer.output_rate(config.sample_rate)),
+        )
+        .unwrap_or(u64::MAX);
         let playhead = config.start_frame.saturating_add(media_offset);
         let playhead = if ended {
             playhead.min(u64::try_from(next_sample).unwrap_or(config.start_frame))
@@ -1476,12 +1501,7 @@ fn run(
                     if block.sample_rate() != config.sample_rate {
                         return Err("Scene sample rate changed during playback".into());
                     }
-                    session.configure_lfes(
-                        epoch,
-                        u64::from(actual.configuration_generation()),
-                        actual.object_element_ids(),
-                        &renderer_lfes(&actual, &native_config.renderer)?,
-                    )?;
+                    configure_generation(&mut session, epoch, &actual, &native_config.renderer)?;
                     // A new configuration generation can remap which element
                     // owns which slot, and a filter's memory belongs to the
                     // audio it has been fed. Start them clean, as the mirror
@@ -1817,7 +1837,10 @@ mod tests {
             ..Default::default()
         };
         assert!(validate_source(&settings, &config(48_000)).is_ok());
+        assert!(validate_source(&settings, &config(96_000)).is_err());
         settings.room = "rooms/studio-a/room.json".into();
+        assert!(validate_source(&settings, &config(96_000)).is_ok());
+        assert_eq!(settings.renderer().output_rate(96_000), 96_000);
         assert!(validate_source(&settings, &config(48_000)).is_ok());
         assert!(
             validate_source(&settings, &config(44_100))
@@ -2449,6 +2472,103 @@ mod tests {
                 break;
             }
             assert!(Instant::now() < deadline, "empty epoch did not end");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a 9.1.6 APAC file, a calibrated room and an HRIR; uses the timed null device"]
+    fn native_apac_room_monitor_uses_the_measured_wide_speaker() {
+        use crate::decoder::{DecodePhase, DecoderController};
+        let source = std::env::var_os("MACINDECODE_APAC_TEST_MEDIA").unwrap();
+        let room = std::env::var("MACINDECODE_TEST_CALIBRATED_ROOM").unwrap();
+        let hrir = std::env::var("MACINDECODE_TEST_ROOM_HRIR").unwrap();
+        let mut decoder = DecoderController::new();
+        decoder.ensure_open(std::path::Path::new(&source));
+        let seconds = std::env::var("MACINDECODE_AC4_TEST_SECONDS")
+            .ok()
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(1)
+            .clamp(1, 60);
+        let deadline = Instant::now() + Duration::from_secs(120 + seconds);
+        loop {
+            decoder.poll();
+            let status = decoder.snapshot();
+            assert_ne!(status.phase(), DecodePhase::Failed, "{status:?}");
+            if matches!(
+                status.phase(),
+                DecodePhase::Ready | DecodePhase::EndOfStream
+            ) {
+                break;
+            }
+            assert!(Instant::now() < deadline, "decoder did not become ready");
+            thread::sleep(Duration::from_millis(5));
+        }
+        let metrics = decoder.snapshot().metrics().unwrap();
+        let signature = metrics.scene_signature().unwrap().clone();
+        assert_eq!(
+            signature.apac_array,
+            Some(crate::apac::FixedLayout::NineOneSix)
+        );
+        let rate = metrics.sample_rate();
+        let config = OutputStreamConfig::new(
+            decoder.request_id(),
+            decoder.playback_epoch(),
+            metrics.target_frame(),
+            rate,
+            signature,
+            OutputDeviceSelection::SystemDefault,
+        )
+        .unwrap();
+        let geometry = RoomGeometry::read(std::path::Path::new(&room)).unwrap();
+        let settings = OutputSettings {
+            mode: SpatialBackendKind::SafBinaural,
+            binaural_renderer: super::super::BinauralRenderer::Room,
+            null_output: true,
+            room,
+            room_hrir: hrir,
+            ..Default::default()
+        };
+        assert!(settings.renderer().room.unwrap().metres_per_unit.is_none());
+        let runtime = Runtime::spawn(
+            config,
+            settings,
+            decoder.scene_reader(),
+            Arc::new(SceneViewMirror::new()),
+            true,
+            0.,
+        )
+        .unwrap();
+        loop {
+            decoder.poll();
+            let status = runtime.snapshot();
+            assert_ne!(status.phase, OutputPhase::Failed, "{:?}", status.error);
+            if status.playhead_frames >= u64::from(rate) * seconds {
+                let control = runtime.shared.control.lock().unwrap();
+                let wide = control.as_ref().unwrap().room_source(9).unwrap().unwrap();
+                let az = 70_f64.to_radians();
+                let front =
+                    geometry.dimensions[0] - geometry.boundary_clearance - geometry.listener[0];
+                let left =
+                    geometry.dimensions[1] - geometry.boundary_clearance - geometry.listener[1];
+                let expected = [
+                    geometry.listener[0] + front * az.cos(),
+                    geometry.listener[1] + left * az.sin(),
+                    geometry.listener[2],
+                ];
+                for (actual, want) in wide.position.into_iter().zip(expected) {
+                    assert!((actual - want).abs() < 1e-5, "{wide:?}");
+                }
+                println!(
+                    "Presented {} media frames; calibrated Lw at {:?}",
+                    status.playhead_frames, wide.position
+                );
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "native output stalled: {status:?}"
+            );
             thread::sleep(Duration::from_millis(5));
         }
     }

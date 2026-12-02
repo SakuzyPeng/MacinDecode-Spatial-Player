@@ -86,16 +86,60 @@ const fn lfe(name: &'static str) -> Channel {
     }
 }
 
+/// Fixed full-range buses in the validated APAC channel order. Core's 7.1.4
+/// WAVE order puts rear before side; APAC puts side before rear.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FixedLayout {
+    SevenOneFour,
+    NineOneSix,
+    TwentyTwoTwo,
+}
+
+impl FixedLayout {
+    pub(crate) fn labels(self) -> &'static [&'static std::ffi::CStr] {
+        match self {
+            Self::SevenOneFour => &[
+                c"M+030", c"M-030", c"M+000", c"LFE1", c"M+090", c"M-090", c"M+135", c"M-135",
+                c"U+045", c"U-045", c"U+135", c"U-135",
+            ],
+            Self::NineOneSix => &[
+                c"M+030", c"M-030", c"M+000", c"LFE1", c"M+110", c"M-110", c"M+150", c"M-150",
+                c"M+070", c"M-070", c"U+070", c"U-070", c"U+110", c"U-110", c"U+150", c"U-150",
+            ],
+            Self::TwentyTwoTwo => &[
+                c"M+060", c"M-060", c"M+000", c"LFE1", c"M+135", c"M-135", c"M+030", c"M-030",
+                c"M+180", c"LFE2", c"M+090", c"M-090", c"U+045", c"U-045", c"U+000", c"T+000",
+                c"U+135", c"U-135", c"U+090", c"U-090", c"U+180", c"B+000", c"B+045", c"B-045",
+            ],
+        }
+    }
+
+    pub(crate) fn layout(self) -> Layout {
+        let count = match self {
+            Self::SevenOneFour => 12,
+            Self::NineOneSix => 16,
+            Self::TwentyTwoTwo => 24,
+        };
+        Layout::discrete(count).expect("known APAC speaker layout")
+    }
+}
+
+impl Destination {
+    pub(crate) fn position(self) -> Option<[f32; 3]> {
+        let Self::Speaker { azimuth, elevation } = self else {
+            return None;
+        };
+        let (az, el) = (azimuth.to_radians(), elevation.to_radians());
+        Some([-az.sin() * el.cos(), az.cos() * el.cos(), el.sin()])
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Layout {
     pub name: &'static str,
     pub channels: &'static [Channel],
 }
 impl Layout {
-    #[allow(
-        clippy::too_many_lines,
-        reason = "qualified discrete channel orders are kept together for auditing"
-    )]
     pub(crate) fn from_core(layout: &ChannelLayout, count: u32) -> Result<Self, String> {
         if layout.ambisonic_order.is_some() || matches!(layout.tag >> 16, 190 | 191) {
             return Err("APAC HOA playback needs an ambisonic renderer; this player currently supports discrete channels".into());
@@ -108,6 +152,23 @@ impl Layout {
                 layout.tag
             ));
         }
+        Self::discrete(count)
+    }
+
+    pub(crate) fn fixed_array(self) -> Option<FixedLayout> {
+        match self.name {
+            "7.1.4" => Some(FixedLayout::SevenOneFour),
+            "9.1.6" => Some(FixedLayout::NineOneSix),
+            "22.2" => Some(FixedLayout::TwentyTwoTwo),
+            _ => None,
+        }
+    }
+
+    #[allow(
+        clippy::too_many_lines,
+        reason = "qualified discrete channel orders are kept together for auditing"
+    )]
+    fn discrete(count: u32) -> Result<Self, String> {
         let (name, channels): (_, &[_]) = match count {
             1 => const { ("Mono", &[speaker("Mono", 0.0, 0.0)] as &[Channel]) },
             2 => {

@@ -1,7 +1,7 @@
 //! APAC playback stays on the existing decode worker and bounded Scene FIFO.
 use apac_container::{IndexBatch, Media, Playback, PlaybackOptions};
 
-use crate::apac::{Destination, Layout, Source};
+use crate::apac::{Layout, Source};
 
 use super::{
     DECODE_STACK_BYTES, RunControl, enqueue_block, initial_metrics, lock_recover, pending_command,
@@ -269,16 +269,9 @@ fn scene_block(
             .map(|frame| frame[channel])
             .collect();
         let id = channel as u64 + 1;
-        match description.destination {
-            Destination::Speaker { azimuth, elevation } => {
-                let (azimuth, elevation) = (azimuth.to_radians(), elevation.to_radians());
-                // ADM x points right, y forwards, z upwards. Apple positive
-                // azimuth is left, so the horizontal sine has the opposite sign.
-                let position = SpatialPosition::new(
-                    -azimuth.sin() * elevation.cos(),
-                    azimuth.cos() * elevation.cos(),
-                    elevation.sin(),
-                );
+        match description.destination.position() {
+            Some([x, y, z]) => {
+                let position = SpatialPosition::new(x, y, z);
                 objects.push(SceneObjectPcm::new(
                     id,
                     Some(SpatialObjectState::new(
@@ -290,17 +283,18 @@ fn scene_block(
                     samples,
                 ));
             }
-            Destination::Lfe => lfes.push(SceneLfePcm::new(
+            None => lfes.push(SceneLfePcm::new(
                 id,
                 Some(SpatialObjectState::new(true, None, Some(1.0), true)),
                 samples,
             )),
         }
     }
-    Ok(
+    let mut block =
         DecodedSceneBlock::new(rate, start, frames, 0, 0, None, true, objects, None, vec![])
-            .with_lfes(lfes),
-    )
+            .with_lfes(lfes);
+    block.apac_array = layout.fixed_array();
+    Ok(block)
 }
 
 #[cfg(test)]

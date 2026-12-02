@@ -16,12 +16,12 @@ resolver = "3"
 # code would link the crates.io originals. Keep the revision aligned with
 # `mradm-capi` in crates/macinrender/Cargo.toml.
 [patch.crates-io]
-sofar = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "c87e18b5383607bac778af2d92bbb0585b252741" }
-rubato = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "c87e18b5383607bac778af2d92bbb0585b252741" }
-rustfft = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "c87e18b5383607bac778af2d92bbb0585b252741" }
-realfft = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "c87e18b5383607bac778af2d92bbb0585b252741" }
-ebur128 = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "c87e18b5383607bac778af2d92bbb0585b252741" }
-rayon-core = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "c87e18b5383607bac778af2d92bbb0585b252741" }
+sofar = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "8d2ca2922817957566ec3adc9299ce4d4c04e35d" }
+rubato = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "8d2ca2922817957566ec3adc9299ce4d4c04e35d" }
+rustfft = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "8d2ca2922817957566ec3adc9299ce4d4c04e35d" }
+realfft = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "8d2ca2922817957566ec3adc9299ce4d4c04e35d" }
+ebur128 = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "8d2ca2922817957566ec3adc9299ce4d4c04e35d" }
+rayon-core = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "8d2ca2922817957566ec3adc9299ce4d4c04e35d" }
 
 [patch."https://github.com/chyinan/OpenJOC.git"]
 openjoc-eac3 = { path = "vendor/openjoc-eac3" }

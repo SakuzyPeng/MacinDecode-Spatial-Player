@@ -62,7 +62,31 @@ struct Manifest {
     reference_distance: f64,
     minimum_distance: f64,
     boundary_clearance: f64,
-    absorption: [[f64; BANDS]; 6],
+    absorption: Option<[[f64; BANDS]; 6]>,
+    surface_model: Option<SurfaceModel>,
+    speaker_calibration: Option<CalibrationInfo>,
+    #[serde(default)]
+    sample_rate: u32,
+}
+
+#[derive(Deserialize)]
+struct SurfaceModel {
+    materials: Vec<Material>,
+    faces: [Face; 6],
+}
+#[derive(Deserialize)]
+struct Material {
+    id: String,
+    absorption: [f64; BANDS],
+}
+#[derive(Deserialize)]
+struct Face {
+    material: String,
+    regions: Vec<serde::de::IgnoredAny>,
+}
+#[derive(Deserialize)]
+struct CalibrationInfo {
+    layouts: std::collections::BTreeMap<String, Vec<serde::de::IgnoredAny>>,
 }
 
 /// Frequency bands the room model's absorption is given in.
@@ -132,6 +156,9 @@ pub struct RoomGeometry {
     /// [`Surface::ALL`] order. A parameter of the hybrid room model, not a
     /// building material.
     pub absorption: [[f64; BANDS]; 6],
+    pub treatment_regions: usize,
+    pub calibrated_layouts: Vec<String>,
+    pub sample_rate: u32,
     /// Lower-case hex SHA-256 of the manifest's bytes.
     pub manifest_sha256: String,
 }
@@ -174,7 +201,13 @@ impl RoomGeometry {
                 manifest.schema
             ));
         }
-        if manifest.version != 1 {
+        if manifest.version
+            != if manifest.speaker_calibration.is_some() {
+                2
+            } else {
+                1
+            }
+        {
             return Err(format!(
                 "Room manifest version {} is not supported",
                 manifest.version
@@ -200,8 +233,23 @@ impl RoomGeometry {
         {
             return Err("The room's distances must be positive".into());
         }
-        if manifest
-            .absorption
+        let (absorption, treatment_regions) = match (manifest.absorption, manifest.surface_model) {
+            (Some(walls), None) => (walls, 0),
+            (None, Some(model)) => {
+                let mut base = [[0.; BANDS]; 6];
+                for (row, face) in base.iter_mut().zip(&model.faces) {
+                    *row = model
+                        .materials
+                        .iter()
+                        .find(|m| m.id == face.material)
+                        .ok_or("Room surface references an unknown material")?
+                        .absorption;
+                }
+                (base, model.faces.iter().map(|f| f.regions.len()).sum())
+            }
+            _ => return Err("Expected one room absorption model".into()),
+        };
+        if absorption
             .iter()
             .flatten()
             .any(|value| !(0.0..=1.0).contains(value))
@@ -228,7 +276,13 @@ impl RoomGeometry {
             reference_distance: manifest.reference_distance,
             minimum_distance: manifest.minimum_distance,
             boundary_clearance: manifest.boundary_clearance,
-            absorption: manifest.absorption,
+            absorption,
+            treatment_regions,
+            sample_rate: manifest.sample_rate,
+            calibrated_layouts: manifest
+                .speaker_calibration
+                .map(|c| c.layouts.into_keys().collect())
+                .unwrap_or_default(),
             manifest_sha256: format!("{:x}", Sha256::digest(text.as_bytes())),
         })
     }
@@ -433,6 +487,20 @@ mod tests {
         assert_ne!(edited.manifest_sha256, room.manifest_sha256);
         // Nor does a room that merely shares the id.
         assert_eq!(RoomGeometry::parse(REFERENCE).unwrap().known_preset(), None);
+    }
+
+    #[test]
+    fn calibrated_zoned_room_exposes_layouts_and_treatment_count() {
+        let mut doc: serde_json::Value = serde_json::from_str(REFERENCE).unwrap();
+        let absorption = doc.as_object_mut().unwrap().remove("absorption").unwrap();
+        doc["version"] = 2.into();
+        doc["surface_model"] = serde_json::json!({"materials":[{"id":"base","absorption":absorption[0]}],
+            "faces":(0..6).map(|_|serde_json::json!({"material":"base","regions":[{"material":"base"}]})).collect::<Vec<_>>()});
+        doc["speaker_calibration"] = serde_json::json!({"version":1,"layouts":{"9.1.6":[]}});
+        let room = RoomGeometry::parse(&doc.to_string()).unwrap();
+        assert_eq!(room.calibrated_layouts, ["9.1.6"]);
+        assert_eq!(room.treatment_regions, 6);
+        assert_eq!(room.sample_rate, 48000);
     }
 
     #[test]

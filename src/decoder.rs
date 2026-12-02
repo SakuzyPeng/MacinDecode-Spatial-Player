@@ -118,6 +118,7 @@ pub struct SceneSignature {
     presentation_id: Option<u32>,
     object_element_ids: Vec<u64>,
     lfe_element_ids: Vec<u64>,
+    pub(crate) apac_array: Option<crate::apac::FixedLayout>,
 }
 
 impl SceneSignature {
@@ -135,6 +136,7 @@ impl SceneSignature {
             presentation_id,
             object_element_ids,
             lfe_element_ids: lfe_element_id.into_iter().collect(),
+            apac_array: None,
         }
     }
 
@@ -152,6 +154,7 @@ impl SceneSignature {
             object_element_ids,
             None,
         );
+        signature.apac_array = block.apac_array;
         signature.lfe_element_ids = block.lfes().iter().map(SceneLfePcm::element_id).collect();
         signature
     }
@@ -632,6 +635,7 @@ impl SceneMetadataUpdate {
 
 #[derive(Debug)]
 pub struct DecodedSceneBlock {
+    apac_array: Option<crate::apac::FixedLayout>,
     sample_rate: u32,
     start_frame: i64,
     duration_frames: u32,
@@ -685,6 +689,7 @@ impl DecodedSceneBlock {
             presentation_id,
             state_complete,
             objects,
+            apac_array: None,
             lfes: lfe.into_iter().collect(),
             metadata_updates,
         }

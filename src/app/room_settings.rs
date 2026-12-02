@@ -194,7 +194,7 @@ impl PlayerApp {
 
         ui.colored_label(
             theme::MUTED,
-            "Renders at 48 kHz around a fixed listening position. A new room takes over during playback; the HRIR and the scene unit apply to a new output.",
+            "Renders at the selected room’s native sample rate around a fixed listening position. A new room takes over during playback; the HRIR and the scene unit apply to a new output.",
         );
         egui::CollapsingHeader::new(if settings.room_screen.maps() {
             "Screen mapping · on"
@@ -528,7 +528,9 @@ fn draw_room_facts(ui: &mut egui::Ui, room: &RoomGeometry) {
             ));
             ui.end_row();
             ui.label("Absorption");
-            ui.label(if room.uniform_absorption() {
+            ui.label(if room.treatment_regions>0 {
+                format!("{} local treatment regions",room.treatment_regions)
+            } else if room.uniform_absorption() {
                 format!("{:.2} on every surface and band", room.absorption[0][0])
             } else {
                 Surface::ALL
@@ -541,6 +543,11 @@ fn draw_room_facts(ui: &mut egui::Ui, room: &RoomGeometry) {
                 "The share of early-reflection energy each surface absorbs in the room model, averaged over its eight bands. A parameter of the hybrid model, not a building material.",
             );
             ui.end_row();
+            if !room.calibrated_layouts.is_empty() {
+                ui.label("Speaker calibration");
+                ui.label(format!("{} · {} kHz",room.calibrated_layouts.join(" / "),room.sample_rate/1000));
+                ui.end_row();
+            }
             ui.label("Nominal Tm");
             ui.label(format!(
                 "{nominal:.3} s ({:.3}–{:.3} s)",

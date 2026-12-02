@@ -8,7 +8,7 @@ Player 将 AC-4 Core 的 Scene 或 APAC 离散多声道 转换为 renderer-nativ
 `Audio settings → Speakers → Speaker renderer` 分别选择 SAF VBAP（默认）或 Triple Balance。
 VBAP 沿用 Apple 几何；Triple Balance 发送 C ABI 的 `ADM_RENDERER_TRIPLE_BALANCE = 7`，渲染和设备输出均使用标准房间几何。该选择只影响系统空间音频，软件双耳继续使用 SAF HRTF，Windows 对象直通保持原通路。旧设置缺少 `speaker_renderer` 时保持 VBAP；算法或几何改变会准备新输出并恢复当前播放位置。
 
-当前固定 Core `c87e18b` / C ABI 1.50（`abi_probe.c` 与运行时版本检查都要求不低于 1.50）。1.45 新增的 Triple Balance **D mode** 只用于 48 kHz 离线渲染，播放器的实时 Scene 流不使用。后台以 null 输出实际提交对象、LFE 和静音补齐床，检查 worker 完成后才启用对应布局，不以创建成功代替可播放。探测不打开音频设备，失败显示结构化 backend diagnostic。
+当前固定 Core `8d2ca29` / C ABI 1.50（`abi_probe.c` 与运行时版本检查都要求不低于 1.50）。1.45 新增的 Triple Balance **D mode** 只用于 48 kHz 离线渲染，播放器的实时 Scene 流不使用。后台以 null 输出实际提交对象、LFE 和静音补齐床，检查 worker 完成后才启用对应布局，不以创建成功代替可播放。探测不打开音频设备，失败显示结构化 backend diagnostic。
 
 Triple Balance 要求完整的 7.1.2 bed。播放器在原生边界为 LFE 增加九路永久静音的 bed 通道；普通对象照常提交，虚拟声道不占用播放器的源对象和表头。静音通道使用避开源 ID 的独立 ID，随 generation 重建，PCM 标为无信号，状态关闭且增益为零。源解码数据和场景元数据不修改。
 
@@ -159,9 +159,7 @@ AC-4 Scene 的 `screen_factor` 按 Core 的 ADM 导出规则转换成 `screenRef
 
 - **档位固定为 realtime**（`room-realtime-v2`，ADR 0020）：原生 SIMD FFT 与错开的反射网格，上游的设备长测
   就在这一档。exact 档留给需要跨平台逐位一致的离线渲染；档位随会话固定，播放器不提供选择。
-- **只接受 48 kHz 节目。** 房间按房间包的采样率渲染、不做重采样（44.1 kHz 输入会被渲染器拒绝），输出流固定
-  48 kHz，所以 `validate_source` 在 Room 下对其他采样率直接给出可读的错误，建议改用 SAF HRTF。
-  96 kHz 房间包同样被渲染器拒绝。
+- Room 的处理时钟和 presented frames 跟随匹配的 48/96 kHz 房间与节目，内置房间为 48 kHz。APAC 解码在验证容器布局后随 Scene generation 保留固定音箱身份。ROOM 把 7.1.4、9.1.6、22.2 的全频输入声明为带原生位置和对应标签的 DirectSpeakers，LFE 按语义次序传入。使用自动坐标与校准房间时，Core 将这些输入映射到实测音箱并应用延时、电平及 LFE FIR。动态内容继续走 Objects。
 - **运行中换房。** 读取房间包和校验组件在独立线程和独立 C ABI context 中进行。音频生产线程接收
   已验证的包，向当前播放 epoch 提交请求。播放器在 `applied_revision` 确认后保存新路径并更新房间视图，
   暂停时仍可显示准备失败。跳转或节目结束取消尚未生效的请求时，界面报告取消并保留已应用的设置。

@@ -300,6 +300,16 @@ impl RoomSource {
 }
 
 impl RendererSettings {
+    /// Processing clock used by the native Scene output and its presented-frame counter.
+    #[must_use]
+    pub fn output_rate(&self, input_rate: u32) -> u32 {
+        if self.binaural && self.room.is_some() {
+            input_rate
+        } else {
+            48_000
+        }
+    }
+
     fn room(&self) -> Option<&RoomSettings> {
         self.room.as_ref().filter(|_| self.binaural)
     }
@@ -644,7 +654,7 @@ impl Shared {
                 size: size::<raw::StreamConfig>(),
                 rendering: *rendering,
                 input_rate: sample_rate,
-                output_rate: 48_000,
+                output_rate: settings.output_rate(sample_rate),
                 ..Default::default()
             };
             match settings.room() {
@@ -784,6 +794,13 @@ pub fn probe_player_renderer(settings: &RendererSettings, sample_rate: u32) -> R
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct FixedSpeaker {
+    pub id: u64,
+    pub label: &'static std::ffi::CStr,
+    pub position: [f32; 3],
+}
+
 pub struct Session {
     inner: Arc<Shared>,
     speaker_renderer: SpeakerRenderer,
@@ -872,6 +889,18 @@ impl Session {
         objects: &[u64],
         lfes: &[u64],
     ) -> Result<(), String> {
+        self.configure_elements(epoch, generation, objects, lfes, &[])
+    }
+
+    /// Configures fixed APAC speaker feeds with their semantic identities and nominal directions.
+    pub fn configure_elements(
+        &mut self,
+        epoch: u64,
+        generation: u64,
+        objects: &[u64],
+        lfes: &[u64],
+        speakers: &[FixedSpeaker],
+    ) -> Result<(), String> {
         if lfes.len() > 2 {
             return Err("The renderer supports at most two LFE destinations".into());
         }
@@ -889,6 +918,17 @@ impl Session {
                 ..Default::default()
             })
             .collect();
+        elements.extend(speakers.iter().map(|s| raw::Element {
+            size: size::<raw::Element>(),
+            role: 1,
+            id: s.id,
+            label: s.label.as_ptr(),
+            has_position: 1,
+            x: s.position[0],
+            y: s.position[1],
+            z: s.position[2],
+            ..Default::default()
+        }));
         for (&id, label) in lfes.iter().zip([c"LFE1", c"LFE2"]) {
             elements.push(raw::Element {
                 size: size::<raw::Element>(),
