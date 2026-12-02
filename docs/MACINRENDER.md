@@ -280,17 +280,12 @@ C ABI 1.50 的 `adm_scene_output_set_hptf_stereo_ex`（左右各一个文件）�
 但仍承受**两耳共同**的 `AUTO_TRIM` 衰减；两耳配置不同时旧的单耳 `get_hptf_info` 返回 UNSUPPORTED。
 所以播放器读状态**一律**走双耳查询，`HptfStatus` 按耳给出 `left` / `right`，`applied_revision` 只有一个。
 
-设置里 `hptf` 是共用或左耳的 profile，`hptf_separate_ears` 打开时使用右耳的 `hptf_right`。
-该字段缺失时，第一次分耳沿用共用配置。空字符串表示主动关闭右耳的 profile，切换回共用模式时也会记住这个选择。
-`HptfSettings::right` 为 `None` 时走原来的单耳入口，所以不分耳的路径与改动前完全相同。
+设置文件 v2 在 `output.headphones` 下用 `shared` 和 `pair` 分别保存文件路径及 Bass、Tilt、自动衰减。分耳配置的两个文件齐备后作为一次修订下发，两耳使用相同的调整和自动衰减量。
+`bypassed` 作用于两耳。旁路及未配齐时，输出使用空级联、零调整和关闭的自动衰减。快速切换会在准备线程完成当前请求后应用最新选择。
+`separate_ears` 决定编辑和播放哪一套。旧设置的 `hptf` 和 `hptf_right` 按保存时的模式迁移；分耳设置缺少独立的共享文件时，共享方案留空。
 
-Bass 与 Tilt 两耳共用。旋钮离开零点时，两耳各自在基础响应上叠加派生段，再一起经 stereo parameters 下发。
-没有文件的一耳以 0 dB 为基础，响应图也绘制这一耳的调整和自动衰减。
-
-失败恢复按整对进行：`restore_accepted_hptf` 把左右路径、是否分耳、auto trim 和旋钮一起退回最后一次被接受的请求。
-如果从共用切换到分耳时准备失败，回到共用模式后会清除这次被拒绝的右耳路径，下次分耳可从共用配置开始。
-`active_hptf` 返回 `[左, 右]`（共用时同一路径两次），目录列表里两份都标 **in use**；面板按耳画两条曲线
-（左用强调色、右用 `SUCCESS` 绿），解析对账、运行对账与读数都逐耳进行。
+准备失败时，控制器恢复上次被接受的完整 HpTF 设置，包括旁路状态和两个方案，避免把一侧的文件写入另一套配置。新输出尚无已接受的配置时保持旁路，文件选择保留供修正。
+`active_hptf` 对照运行中的修订号返回正在生效的左右路径。共享模式下两者相同。
 
 「Save as profile…」在分耳时每耳各写一份（来源相同则只写一份、两耳共用），文件导入改为
 `Catalog::refresh(Vec<PathBuf>)` 按序导入多份，`hptf_targets` 记下每份对应哪只耳朵；选中与旋钮归零仍是同一次 settings 变更。

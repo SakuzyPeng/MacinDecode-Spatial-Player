@@ -7,6 +7,8 @@
 - Linux：`${XDG_DATA_HOME:-~/.local/share}/com.macinrender.macindecode-spatial-player/`
 - 开发隔离：`MACINDECODE_PLAYER_DATA_DIR` 或命令行 `--data-dir PATH`。
 
+设置文件 v2 将 HpTF 的共享方案、分耳方案和双耳旁路状态保存在 `preferences.output.headphones`。加载 v1 后，下一次保存会写入 v2，并按原有流程备份旧文件。
+
 ## 从旧应用 ID 迁移
 
 改名前应用 ID 是 `com.macinrender.macindecode-ac4-player`，数据目录跟着它走。`preferences::migration`

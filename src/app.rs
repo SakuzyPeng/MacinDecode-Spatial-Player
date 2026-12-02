@@ -1752,8 +1752,8 @@ impl PlayerApp {
                         }
                     }
                     if saved {
-                        settings.hptf_bass_db = 0.0;
-                        settings.hptf_tilt_db = 0.0;
+                        settings.headphones.tuning_mut().bass_db = 0.0;
+                        settings.headphones.tuning_mut().tilt_db = 0.0;
                     }
                     self.change_output_settings(settings, context);
                 } else {
@@ -1867,6 +1867,16 @@ impl PlayerApp {
                         self.output_page = candidate;
                     }
                 }
+                if settings.hptf_applicable() {
+                    ui.separator();
+                    let can_bypass = self.pending_output_change.is_none()
+                        && !self.output.renderer_change_pending();
+                    ui.add_enabled(
+                        can_bypass,
+                        egui::Checkbox::new(&mut settings.headphones.bypassed, "Bypass HpTF"),
+                    )
+                    .on_hover_text("Compare both ears with and without headphone compensation.");
+                }
             });
         }
         page
@@ -1906,7 +1916,7 @@ impl PlayerApp {
                         }
                         if self.output.room_switch_pending() && !self.playback_intent {
                             ui.label("Room change pending. Resume playback to apply it.");
-                        } else if self.output.settings_pending() {
+                        } else if self.output.renderer_change_pending() {
                             ui.label("Preparing audio settings…");
                         }
                         ui.add_enabled_ui(editable, |ui| match page {
@@ -2059,7 +2069,7 @@ impl PlayerApp {
     /// Which ear the profile list chooses for: the left one, which is also
     /// both ears' while they share a profile, or whichever the listener picked.
     fn hptf_edited(&self, settings: &OutputSettings) -> Ear {
-        if settings.hptf_separate_ears {
+        if settings.headphones.separate_ears {
             self.hptf_ear
         } else {
             Ear::Left
@@ -2076,23 +2086,25 @@ impl PlayerApp {
         settings: &mut OutputSettings,
         context: &egui::Context,
     ) -> Option<String> {
-        let mut separate = settings.hptf_separate_ears;
-        if ui
-            .checkbox(&mut separate, "Separate ears")
-            .on_hover_text(
-                "Give each ear its own profile, such as one measured on each side. Bass, Tilt and the trim stay common to both ears.",
-            )
-            .changed()
-        {
-            settings.set_hptf_separate_ears(separate);
-        }
+        ui.horizontal_wrapped(|ui| {
+            ui.selectable_value(
+                &mut settings.headphones.separate_ears,
+                false,
+                "Shared profile",
+            );
+            ui.selectable_value(
+                &mut settings.headphones.separate_ears,
+                true,
+                "Separate ears",
+            );
+        });
         let edited = self.hptf_edited(settings);
         // Name the file and nothing else. A ParametricEQ profile carries no
         // target or measurement provenance, so the player cannot tell what a
         // given one equalises towards and must not imply that it knows.
         let provenance = "An AutoEq ParametricEQ profile, applied to the headphone feed exactly as written. Which target it equalises towards is decided by whoever generated it and is not recorded in the file; pair it with the reference field your SOFA was equalised to.";
-        if settings.hptf_separate_ears {
-            ui.horizontal(|ui| {
+        if settings.headphones.separate_ears {
+            ui.horizontal_wrapped(|ui| {
                 for ear in Ear::BOTH {
                     let path = ear.profile(settings);
                     ui.selectable_value(
@@ -2108,14 +2120,17 @@ impl PlayerApp {
                 }
             });
         } else {
-            ui.label(if settings.hptf.is_empty() {
+            ui.label(if settings.headphones.shared.profile.is_empty() {
                 "Profile: none".to_owned()
             } else {
-                format!("Profile: {}", profile_name(&settings.hptf))
+                format!(
+                    "Profile: {}",
+                    profile_name(&settings.headphones.shared.profile)
+                )
             })
             .on_hover_text(provenance);
         }
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui.button("Choose AutoEq profile…").clicked() {
                 self.hptf_picker = Some(Box::pin(
                     rfd::AsyncFileDialog::new()
@@ -2124,17 +2139,6 @@ impl PlayerApp {
                         .pick_file(),
                 ));
                 context.request_repaint();
-            }
-            if ui
-                .button("Turn off")
-                .on_hover_text(if settings.hptf_separate_ears {
-                    "Leave this ear without a profile of its own."
-                } else {
-                    "Stop compensating the headphones."
-                })
-                .clicked()
-            {
-                edited.profile_mut(settings).clear();
             }
             if ui.button("Refresh profile folder").clicked() {
                 // The curves are read from the files this
@@ -2148,6 +2152,9 @@ impl PlayerApp {
         });
         ui.label(self.hptf.root.display().to_string());
         ui.label(&self.hptf.message);
+        if settings.headphones.separate_ears && !settings.headphones.ready() {
+            ui.label("Choose both ear profiles to apply headphone compensation.");
+        }
         let active = self.output.active_hptf();
         let (clicked, hovered) = draw_catalog_files(
             ui,
@@ -2185,14 +2192,12 @@ impl PlayerApp {
     ) {
         let adjustment = settings.hptf_adjustment();
         let readouts = self.output.hptf_readout();
-        let separate = settings.hptf_separate_ears;
-        let ears = settings.hptf_ears();
-        let chosen = settings.hptf_chosen();
+        let separate = settings.headphones.separate_ears;
+        let ears = settings.headphones.ears();
         // Running means these profiles *and* these knobs: a
         // slider that has moved but not yet reached the
         // audio must not be called applied.
-        let running = self.output.active_hptf() == Some(ears)
-            && self.output.active_hptf_adjustment() == adjustment;
+        let running = self.output.hptf_is_applied(settings);
         // The renderer designs at the rate its output runs;
         // 48 kHz is what a Scene output is created with, so
         // that is the curve to draw before one exists.
@@ -2211,13 +2216,13 @@ impl PlayerApp {
         let ghost_path = hptf_ghost(hovered, edited.profile(settings));
         let left = hptf_curve(
             &mut self.hptf_drawing,
-            chosen.then_some(ears[0]),
+            (!ears[0].is_empty()).then_some(ears[0]),
             rate,
             adjustment,
         );
         let right = hptf_curve(
             &mut self.hptf_drawing_right,
-            (separate && chosen).then_some(ears[1]),
+            (separate && !ears[1].is_empty()).then_some(ears[1]),
             rate,
             adjustment,
         );
@@ -2259,7 +2264,9 @@ impl PlayerApp {
         if any_curve {
             ui.label(if running {
                 "Applied response"
-            } else if settings.hptf_auto_trim {
+            } else if settings.headphones.bypassed {
+                "Profile response · HpTF bypassed"
+            } else if settings.headphones.tuning().auto_trim {
                 "Profile response · before automatic trim"
             } else {
                 "Profile response"
@@ -2336,10 +2343,10 @@ impl PlayerApp {
                     ui,
                     &readouts[ear as usize],
                     adjustment,
-                    separate.then(|| (ear, ears[ear as usize].is_empty())),
+                    separate.then_some(ear),
                 );
             }
-        } else if chosen {
+        } else if settings.headphones.ready() && !settings.headphones.bypassed {
             ui.label("Selected; not yet running.");
         }
         if save_requested {
@@ -2358,29 +2365,24 @@ impl PlayerApp {
 
     /// The profiles Save as profile… writes, and the ears each one is for:
     /// one while the ears share a profile or the same file, one per ear
-    /// otherwise, each with the knobs baked in. An ear without a profile
-    /// takes the knobs as a profile of their own, because it was running them.
+    /// otherwise, each with the current setup's knobs baked in.
     fn stage_tuned_hptf(
         &self,
         settings: &OutputSettings,
         adjustment: crate::hptf_profile::Adjustment,
     ) -> Result<StagedSave, String> {
-        let [left, right] = settings.hptf_ears();
+        let [left, right] = settings.headphones.ears();
         let tuned = |drawing: Option<&HptfDrawing>, path: &str| {
-            if path.is_empty() {
-                crate::hptf_profile::Profile::default().with(adjustment)
-            } else {
-                drawing
-                    .filter(|drawing| drawing.path == path)
-                    .ok_or_else(|| "the profile has not been read yet".to_owned())
-                    .and_then(|drawing| drawing.profile.clone())
-                    .and_then(|base| base.with(adjustment))
-            }
+            drawing
+                .filter(|drawing| drawing.path == path)
+                .ok_or_else(|| "the profile has not been read yet".to_owned())
+                .and_then(|drawing| drawing.profile.clone())
+                .and_then(|base| base.with(adjustment))
         };
         let left_tuned = tuned(self.hptf_drawing.as_ref(), left)?;
-        if !settings.hptf_separate_ears || left == right {
+        if !settings.headphones.separate_ears || left == right {
             let (directory, files) = stage_tuned_profiles(&[(&left_tuned, left)], adjustment)?;
-            let ears = if settings.hptf_separate_ears {
+            let ears = if settings.headphones.separate_ears {
                 Ear::BOTH.to_vec()
             } else {
                 vec![Ear::Left]
@@ -4126,8 +4128,10 @@ enum StatusKind {
 /// controls do not. Reports whether the listener asked for what they add to
 /// be written out as a profile of its own.
 fn draw_hptf_knobs(ui: &mut egui::Ui, settings: &mut OutputSettings) -> bool {
+    let ready = settings.headphones.ready();
+    let tuning = settings.headphones.tuning_mut();
     ui.checkbox(
-        &mut settings.hptf_auto_trim,
+        &mut tuning.auto_trim,
         "Trim further if the curve still peaks above 0 dB",
     )
     .on_hover_text(
@@ -4138,10 +4142,10 @@ fn draw_hptf_knobs(ui: &mut egui::Ui, settings: &mut OutputSettings) -> bool {
     // decision in an inspection tool; two named,
     // checkable controls do not.
     let mut save_requested = false;
-    ui.add_enabled_ui(settings.hptf_chosen(), |ui| {
+    ui.add_enabled_ui(ready, |ui| {
         ui.add(
             egui::Slider::new(
-                &mut settings.hptf_bass_db,
+                &mut tuning.bass_db,
                 -crate::hptf_profile::BASS_LIMIT_DB
                     ..=crate::hptf_profile::BASS_LIMIT_DB,
             )
@@ -4154,7 +4158,7 @@ fn draw_hptf_knobs(ui: &mut egui::Ui, settings: &mut OutputSettings) -> bool {
         );
         ui.add(
             egui::Slider::new(
-                &mut settings.hptf_tilt_db,
+                &mut tuning.tilt_db,
                 -crate::hptf_profile::TILT_LIMIT_DB
                     ..=crate::hptf_profile::TILT_LIMIT_DB,
             )
@@ -4167,14 +4171,14 @@ fn draw_hptf_knobs(ui: &mut egui::Ui, settings: &mut OutputSettings) -> bool {
             crate::hptf_profile::TILT_PIVOT_HZ
         ));
         let moved =
-            settings.hptf_bass_db != 0.0 || settings.hptf_tilt_db != 0.0;
+            tuning.bass_db != 0.0 || tuning.tilt_db != 0.0;
         ui.horizontal(|ui| {
             if ui
                 .add_enabled(moved, egui::Button::new("Reset"))
                 .clicked()
             {
-                settings.hptf_bass_db = 0.0;
-                settings.hptf_tilt_db = 0.0;
+                tuning.bass_db = 0.0;
+                tuning.tilt_db = 0.0;
             }
             if ui
                 .add_enabled(moved, egui::Button::new("Save as profile…"))
@@ -4226,24 +4230,21 @@ fn draw_ghost_legend(
 /// What the renderer reports about the profile it is running — the only
 /// numbers on the page that are its rather than ours.
 ///
-/// `ear` names the ear while each has its own, and says whether that ear has
-/// no profile of its own — it may still be running the knobs and the trim.
+/// `ear` names the ear when each uses its own profile.
 fn draw_hptf_readout(
     ui: &mut egui::Ui,
     hptf: &crate::backend::HptfReadout,
     adjustment: crate::hptf_profile::Adjustment,
-    ear: Option<(Ear, bool)>,
+    ear: Option<Ear>,
 ) {
     // Count the adjustment apart from the file, so
     // that the file and the listener never have to
     // be told apart afterwards.
     let added = u32::try_from(adjustment.bands().len()).unwrap_or_default();
-    let prefix = ear.map_or_else(String::new, |(ear, _)| format!("{} · ", ear.label()));
+    let prefix = ear.map_or_else(String::new, |ear| format!("{} · ", ear.label()));
     let text = format!(
         "{prefix}In use · {} · preamp {:+.1} dB{}",
-        if ear.is_some_and(|(_, bare)| bare) && added == 0 {
-            "no profile".to_owned()
-        } else if added == 0 {
+        if added == 0 {
             format!("{} bands", hptf.bands)
         } else {
             format!(
@@ -4259,7 +4260,7 @@ fn draw_hptf_readout(
         }
     );
     match ear {
-        Some((ear, _)) => ui.colored_label(ear.colour(), text),
+        Some(ear) => ui.colored_label(ear.colour(), text),
         None => ui.label(text),
     };
     if hptf.max_response_db > 0.0 {
@@ -4274,7 +4275,7 @@ fn draw_hptf_readout(
 }
 
 /// Write tuned profiles into a staging directory for the catalog to import,
-/// with its original base name and adjustment (or "Adjustment" for a bare ear).
+/// with its original base name and adjustment.
 ///
 /// The provenance goes in a comment both parsers skip. The knobs stop being
 /// separate here, and that line is the only thing that will still say so.
@@ -4631,19 +4632,18 @@ impl Ear {
         }
     }
 
-    /// The setting that holds this ear's profile. The left one's is also both
-    /// ears' while they share one.
     fn profile(self, settings: &OutputSettings) -> &str {
-        match self {
-            Self::Left => &settings.hptf,
-            Self::Right => settings.hptf_right.as_deref().unwrap_or_default(),
-        }
+        settings.headphones.ears()[self as usize]
     }
 
     fn profile_mut(self, settings: &mut OutputSettings) -> &mut String {
+        let headphones = &mut settings.headphones;
+        if !headphones.separate_ears {
+            return &mut headphones.shared.profile;
+        }
         match self {
-            Self::Left => &mut settings.hptf,
-            Self::Right => settings.hptf_right.get_or_insert_with(String::new),
+            Self::Left => &mut headphones.pair.left,
+            Self::Right => &mut headphones.pair.right,
         }
     }
 }
@@ -4736,8 +4736,7 @@ fn adjusted_profile_name(path: &str, adjustment: crate::hptf_profile::Adjustment
 }
 
 /// The drawing for `path` at `rate`, kept in `slot` and re-read from disk only
-/// when one of them changes. `None` clears the slot. An empty path draws the
-/// response of an ear without a profile, including the shared adjustment.
+/// when one of them changes. `None` clears the slot.
 ///
 /// A biquad's response depends on the rate it was designed at, so the rate is
 /// half of the key: the same file at two rates is two curves. The cross-check
@@ -4758,18 +4757,14 @@ fn hptf_curve<'a>(
         .as_ref()
         .is_none_or(|drawing| drawing.path != path || drawing.rate != rate)
     {
-        let text = (!path.is_empty()).then(|| std::fs::read_to_string(path));
-        let ours = match &text {
-            Some(Ok(text)) => crate::hptf_profile::Profile::parse(text),
-            Some(Err(error)) => Err(error.to_string()),
-            None => Ok(crate::hptf_profile::Profile::default()),
-        };
+        let text = std::fs::read_to_string(path).map_err(|error| error.to_string());
+        let ours = text
+            .as_deref()
+            .map_err(Clone::clone)
+            .and_then(crate::hptf_profile::Profile::parse);
         // Two independent readings of one documented format. All four outcomes
         // say something; only "both read it the same way" says nothing.
-        let renderer = text
-            .as_ref()
-            .and_then(|text| text.as_ref().ok())
-            .and_then(|text| crate::backend::hptf_parse(text));
+        let renderer = text.as_deref().ok().and_then(crate::backend::hptf_parse);
         let disagreement = match (&ours, &renderer) {
             (Ok(ours), Some(Ok(renderer))) => ours.disagreement(renderer),
             (Ok(_), Some(Err(error))) => {

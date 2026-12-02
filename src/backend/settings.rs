@@ -1,3 +1,4 @@
+use super::HeadphoneCompensation;
 use super::screen::ScreenSettings;
 use super::{OutputDeviceSelection, SpatialBackendKind};
 use crate::head_tracking::HeadSource;
@@ -143,23 +144,7 @@ pub struct OutputSettings {
     pub room_metres_per_unit: f64,
     /// Screen mapping for screen-referenced objects; room renderer only.
     pub room_screen: ScreenSettings,
-    /// `AutoEq` `ParametricEQ.txt` headphone compensation; empty is off. While
-    /// the ears are separate, the left ear's.
-    pub hptf: String,
-    /// Each ear its own profile: `hptf` the left one, `hptf_right` the right.
-    pub hptf_separate_ears: bool,
-    /// The remembered right ear profile. An empty string explicitly turns
-    /// that ear off. No remembered choice starts from the shared profile.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub hptf_right: Option<String>,
-    /// The renderer trims both ears by the same amount, so this stays one
-    /// switch however many profiles there are.
-    pub hptf_auto_trim: bool,
-    /// The listener's own two knobs on top of that profile, in decibels and in
-    /// decibels per octave. Both at rest means the profile reaches the renderer
-    /// exactly as its file reads.
-    pub hptf_bass_db: f32,
-    pub hptf_tilt_db: f32,
+    pub headphones: HeadphoneCompensation,
     pub native_device: OutputDeviceSelection,
     pub stereo_device: OutputDeviceSelection,
     pub head_source: HeadSource,
@@ -182,12 +167,7 @@ impl Default for OutputSettings {
             room_scale: RoomScale::default(),
             room_metres_per_unit: ROOM_METRES_PER_UNIT_DEFAULT,
             room_screen: ScreenSettings::default(),
-            hptf: String::new(),
-            hptf_separate_ears: false,
-            hptf_right: None,
-            hptf_auto_trim: false,
-            hptf_bass_db: 0.0,
-            hptf_tilt_db: 0.0,
+            headphones: HeadphoneCompensation::default(),
             native_device: OutputDeviceSelection::SystemDefault,
             stereo_device: OutputDeviceSelection::SystemDefault,
             head_source: HeadSource::Automatic,
@@ -220,54 +200,27 @@ impl OutputSettings {
         self.mode.resolved() == SpatialBackendKind::SafBinaural
     }
     #[cfg(macinrender_output)]
-    pub fn hptf(&self) -> macindecode_macinrender::HptfSettings {
-        let applicable = self.hptf_applicable();
-        macindecode_macinrender::HptfSettings {
-            profile: if applicable {
-                self.hptf.clone()
-            } else {
-                String::new()
+    pub fn hptf_request(&self) -> super::HptfRequest {
+        if !self.hptf_applicable() || self.headphones.bypassed || !self.headphones.ready() {
+            return super::HptfRequest::default();
+        }
+        let [left, right] = self.headphones.ears();
+        super::HptfRequest {
+            settings: macindecode_macinrender::HptfSettings {
+                profile: left.to_owned(),
+                right: self.headphones.separate_ears.then(|| right.to_owned()),
+                auto_trim: self.headphones.tuning().auto_trim,
             },
-            right: (applicable && self.hptf_separate_ears).then(|| self.hptf_ears()[1].to_owned()),
-            auto_trim: self.hptf_auto_trim,
+            adjustment: self.hptf_adjustment(),
         }
     }
-    pub fn set_hptf_separate_ears(&mut self, separate: bool) {
-        if separate && !self.hptf_separate_ears {
-            self.hptf_right.get_or_insert_with(|| self.hptf.clone());
-        }
-        self.hptf_separate_ears = separate;
-    }
-    /// The profiles the ears take, left then right: the same one twice unless
-    /// the ears are separate. Empty is no profile for that ear.
-    pub fn hptf_ears(&self) -> [&str; 2] {
-        if self.hptf_separate_ears {
-            [&self.hptf, self.hptf_right.as_deref().unwrap_or_default()]
-        } else {
-            [&self.hptf; 2]
-        }
-    }
-    /// Whether either ear has a profile chosen, which is what the knobs need
-    /// something to sit on.
-    pub fn hptf_chosen(&self) -> bool {
-        self.hptf_ears().iter().any(|path| !path.is_empty())
-    }
-    /// The adjustment as the profile code understands it, already clamped and
-    /// already silent on an output with no headphone feed to adjust.
-    #[cfg_attr(
-        not(macinrender_output),
-        allow(
-            dead_code,
-            reason = "only the renderer-backed build forms a headphone feed to adjust"
-        )
-    )]
+
+    /// The selected tuning is also used to preview or save a setup while bypassed.
     pub fn hptf_adjustment(&self) -> crate::hptf_profile::Adjustment {
-        if !self.hptf_applicable() || !self.hptf_chosen() {
-            return crate::hptf_profile::Adjustment::default();
-        }
+        let tuning = self.headphones.tuning();
         crate::hptf_profile::Adjustment {
-            bass_db: f64::from(self.hptf_bass_db),
-            tilt_db_per_octave: f64::from(self.hptf_tilt_db),
+            bass_db: f64::from(tuning.bass_db),
+            tilt_db_per_octave: f64::from(tuning.tilt_db),
         }
         .clamped()
     }
@@ -294,10 +247,8 @@ impl OutputSettings {
         if self.sofa.contains('\0') {
             self.sofa.clear();
         }
-        for path in [&mut self.hptf, &mut self.room, &mut self.room_hrir]
-            .into_iter()
-            .chain(self.hptf_right.iter_mut())
-        {
+        self.headphones.validate();
+        for path in [&mut self.room, &mut self.room_hrir] {
             if path.contains('\0') {
                 path.clear();
             }
@@ -311,13 +262,6 @@ impl OutputSettings {
             ROOM_METRES_PER_UNIT_DEFAULT
         };
         self.room_screen = self.room_screen.validated();
-        // A stored file is not a trusted one: a knob that came back as NaN would
-        // reach the biquad design as NaN, and `clamped` cannot fix that.
-        for knob in [&mut self.hptf_bass_db, &mut self.hptf_tilt_db] {
-            if !knob.is_finite() {
-                *knob = 0.0;
-            }
-        }
         if self.head_source == HeadSource::AirPods && !cfg!(target_os = "macos") {
             self.head_source = HeadSource::Manual;
         }
@@ -544,74 +488,80 @@ mod tests {
     }
 
     #[test]
-    fn headphone_compensation_is_off_by_default_and_hot_swaps_without_a_rebuild() {
-        // Settings written before this feature existed carry neither field, and
-        // must come back as no compensation using the profile's own preamp.
+    fn headphone_setups_round_trip_independently_and_hot_swap() {
         let before: OutputSettings = serde_json::from_str("{}").unwrap();
-        assert!(before.hptf.is_empty());
-        assert!(!before.hptf_auto_trim);
-
-        let mut after = before.clone();
-        after.hptf = "Sony MDR-MV1 ParametricEQ.txt".into();
-        after.hptf_auto_trim = true;
-        // The renderer blends a new profile into the running feed, so neither
-        // choosing one nor changing the preamp policy may rebuild the output.
-        assert!(!before.needs_rebuild(&after));
-        assert!(!after.needs_rebuild(&before));
-
-        let saved = serde_json::to_string(&after).unwrap();
-        let reloaded: OutputSettings = serde_json::from_str(&saved).unwrap();
-        assert_eq!(reloaded.hptf, after.hptf);
-        assert!(reloaded.hptf_auto_trim);
-
-        let mut broken = after.clone();
-        broken.hptf.push('\0');
-        assert!(broken.validated().hptf.is_empty());
+        assert!(!before.headphones.ready());
+        let mut settings = before.clone();
+        let h = &mut settings.headphones;
+        h.shared.profile = "shared.txt".into();
+        h.shared.tuning.auto_trim = true;
+        h.shared.tuning.bass_db = 2.5;
+        h.separate_ears = true;
+        assert_eq!(h.ears(), ["", ""]);
+        h.pair.left = "left.txt".into();
+        assert!(!h.ready());
+        h.pair.right = "right.txt".into();
+        h.pair.tuning.tilt_db = -1.0;
+        assert!(h.ready());
+        h.bypassed = true;
+        let saved = serde_json::to_string(&settings).unwrap();
+        let mut restored: OutputSettings = serde_json::from_str(&saved).unwrap();
+        assert_eq!(restored, settings);
+        assert!(!before.needs_rebuild(&restored));
+        restored.headphones.separate_ears = false;
+        assert_eq!(restored.headphones.ears(), ["shared.txt"; 2]);
+        assert_eq!(
+            restored.headphones.tuning(),
+            &settings.headphones.shared.tuning
+        );
+        restored.headphones.separate_ears = true;
+        assert_eq!(restored.headphones.ears(), ["left.txt", "right.txt"]);
+        assert_eq!(
+            restored.headphones.tuning(),
+            &settings.headphones.pair.tuning
+        );
+        restored.headphones.pair.right.push('\0');
+        restored.headphones.shared.profile.push('\0');
+        let h = restored.validated().headphones;
+        assert!(h.shared.profile.is_empty() && !h.ready());
     }
 
+    #[cfg(macinrender_output)]
     #[test]
-    fn separate_ears_are_off_by_default_and_keep_the_right_profile_while_off() {
-        let before: OutputSettings = serde_json::from_str(r#"{"hptf":"both.txt"}"#).unwrap();
-        assert!(!before.hptf_separate_ears);
-        assert!(before.hptf_right.is_none());
-        assert_eq!(before.hptf_ears(), ["both.txt"; 2]);
-
-        let mut separate = before.clone();
-        separate.set_hptf_separate_ears(true);
-        assert_eq!(separate.hptf_ears(), ["both.txt"; 2]);
-        separate.hptf_right = Some("right.txt".into());
-        assert_eq!(separate.hptf_ears(), ["both.txt", "right.txt"]);
-        // Choosing a profile per ear blends into the running feed like any
-        // other profile change.
-        assert!(!before.needs_rebuild(&separate));
-        // Turning separation off keeps the right ear's choice for next time,
-        // without it reaching either ear meanwhile.
-        let mut joined = separate.clone();
-        joined.set_hptf_separate_ears(false);
-        assert_eq!(joined.hptf_right.as_deref(), Some("right.txt"));
-        assert_eq!(joined.hptf_ears(), ["both.txt"; 2]);
-
-        // An ear may go without a profile; the knobs still have one to sit on.
-        let mut one_ear = separate.clone();
-        one_ear.hptf.clear();
-        assert!(one_ear.hptf_chosen());
-        one_ear.hptf_right = Some(String::new());
-        assert!(!one_ear.hptf_chosen());
-
-        let reloaded: OutputSettings = serde_json::from_str(
-            r#"{"hptf":"both.txt","hptf_separate_ears":true,"hptf_right":"right.txt"}"#,
-        )
-        .unwrap();
-        assert_eq!(reloaded.hptf_ears(), separate.hptf_ears());
-        joined.hptf_right = Some(String::new());
-        let saved = serde_json::to_string(&joined).unwrap();
-        let mut reloaded: OutputSettings = serde_json::from_str(&saved).unwrap();
-        reloaded.set_hptf_separate_ears(true);
-        assert_eq!(reloaded.hptf_ears(), ["both.txt", ""]);
-
-        let mut broken = separate;
-        broken.hptf_right = Some("right.txt\0".into());
-        assert_eq!(broken.validated().hptf_right.as_deref(), Some(""));
+    fn bypass_and_incomplete_pairs_send_no_profiles_adjustment_or_trim() {
+        let mut settings = OutputSettings {
+            mode: SpatialBackendKind::SafBinaural,
+            ..Default::default()
+        };
+        settings.headphones.shared.profile = "shared".into();
+        settings.headphones.pair.left = "left".into();
+        settings.headphones.pair.right = "right".into();
+        for separate in [false, true] {
+            settings.headphones.separate_ears = separate;
+            settings.headphones.tuning_mut().auto_trim = true;
+            settings.headphones.tuning_mut().bass_db = 3.0;
+            let enabled = settings.hptf_request();
+            assert!(enabled.settings.auto_trim);
+            assert!(!enabled.settings.is_off() && !enabled.adjustment.is_flat());
+            settings.headphones.bypassed = true;
+            assert_eq!(
+                settings.hptf_request(),
+                super::super::HptfRequest::default()
+            );
+            settings.headphones.bypassed = false;
+            assert_eq!(settings.hptf_request(), enabled);
+        }
+        settings.headphones.pair.right.clear();
+        assert_eq!(
+            settings.hptf_request(),
+            super::super::HptfRequest::default()
+        );
+        settings.headphones.pair.right = "right".into();
+        settings.headphones.pair.left.clear();
+        assert_eq!(
+            settings.hptf_request(),
+            super::super::HptfRequest::default()
+        );
     }
 
     #[test]

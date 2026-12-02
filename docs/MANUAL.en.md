@@ -518,20 +518,11 @@ listening to.
 
 #### One profile per ear
 
-Tick **Separate ears** to give each ear its own profile. The first time, both ears start with the
-shared profile. Select an ear above the profile list to choose its file. **Turn off** clears the
-profile for the selected ear.
+Select **Bypass HpTF** on any Software binaural audio settings page to bypass compensation for both ears. Click it again to hear the selected setup, including its Bass, Tilt and automatic trim, while playback continues.
 
-Both curves are drawn, the left ear in orange and the right in green, and each ear is checked and read
-back on its own. Three things stay common to both ears: **Bass**, **Tilt** and the automatic trim.
-The knobs are your preference rather than a difference between the two sides of the headphones, so
-an ear without a profile still takes them; and the renderer trims both ears by the same amount, so
-one boosted ear never makes the two sides differ in level.
+**Shared profile** uses one file for both ears. In **Separate ears**, select **Left** or **Right** and choose a file for each ear. Compensation starts for both ears once the pair is complete. Each setup remembers its own files, Bass, Tilt and automatic trim. Within the separate setup, both ears share its adjustments and trim amount.
 
-If a profile fails to load, the panel restores the pair that is still playing. Unticking the box
-returns both ears to the left ear's profile and remembers the right ear's choice, including
-**Turn off**. If re-enabling separate ears fails to load a remembered file, tick the box again to
-start from the shared profile.
+When upgrading from a saved separate-ear setup, the player restores its left and right files. Choose a shared file independently. If loading fails, the player restores the last accepted setup. You can edit the files while bypassed and switch compensation back on to listen.
 
 #### Checked band for band
 

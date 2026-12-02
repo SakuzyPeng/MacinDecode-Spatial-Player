@@ -14,10 +14,9 @@ use std::time::Instant;
 fn current_player_saf_pose_underrun_probe() {
     let media = std::env::var_os("MACINDECODE_UNDERRUN_MEDIA").expect("media path");
     let prefs_path = std::env::var_os("MACINDECODE_UNDERRUN_SETTINGS").expect("settings path");
-    let document: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(prefs_path).unwrap()).unwrap();
-    let mut settings: OutputSettings =
-        serde_json::from_value(document["preferences"]["output"].clone()).unwrap();
+    let mut settings = crate::preferences::read_document(std::path::Path::new(&prefs_path))
+        .unwrap()
+        .output;
     settings.mode = SpatialBackendKind::SafBinaural;
     settings.null_output = false;
     let head = std::env::var("MACINDECODE_UNDERRUN_HEAD").unwrap_or_else(|_| "posebridge".into());
@@ -28,9 +27,7 @@ fn current_player_saf_pose_underrun_probe() {
     }
     let bypass_hptf = std::env::var_os("MACINDECODE_UNDERRUN_NO_HPTF").is_some();
     if bypass_hptf {
-        settings.hptf.clear();
-        settings.hptf_right = None;
-        settings.hptf_separate_ears = false;
+        settings.headphones.bypassed = true;
     }
     let mut decoder = DecoderController::new();
     decoder.ensure_open(std::path::Path::new(&media));
@@ -59,7 +56,7 @@ fn current_player_saf_pose_underrun_probe() {
     println!(
         "{}",
         json!({"event":"configuration","media":media.to_string_lossy(),
-        "head":head,"sofa":settings.sofa,"hptf":settings.hptf,"hptf_ears":settings.hptf_ears(),
+        "head":head,"sofa":settings.sofa,"hptf_bypassed":settings.headphones.bypassed,"hptf_ears":settings.headphones.ears(),
         "rate":metrics.sample_rate(),"objects":metrics.object_count(),"lfes":metrics.lfe_count(),
         "optimized":!cfg!(debug_assertions),"device":settings.stereo_device,
         "full_track":full_track,"duration_frames":metrics.duration_frames()})
@@ -73,10 +70,7 @@ fn current_player_saf_pose_underrun_probe() {
         settings.stereo_device.clone(),
     )
     .unwrap();
-    let hptf = crate::backend::HptfRequest {
-        settings: settings.hptf(),
-        adjustment: settings.hptf_adjustment(),
-    };
+    let hptf = settings.hptf_request();
     let tracker = HeadTracker::new();
     tracker.configure_bridge(&settings.posebridge);
     let runtime = Runtime::spawn(

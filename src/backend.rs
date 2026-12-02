@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 #[cfg(all(target_os = "macos", macinrender_output))]
 mod atmos;
 mod controller;
+mod headphones;
+pub(crate) use headphones::HeadphoneCompensation;
 #[cfg(any(feature = "decode", test))]
 mod lfe;
 #[cfg(macinrender_output)]
@@ -234,7 +236,7 @@ pub struct HptfReadout {
 /// followed by the derived ones, so what the file asked for and what the
 /// listener asked for never have to be told apart afterwards.
 #[cfg(macinrender_output)]
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct HptfRequest {
     pub settings: macindecode_macinrender::HptfSettings,
     pub adjustment: crate::hptf_profile::Adjustment,

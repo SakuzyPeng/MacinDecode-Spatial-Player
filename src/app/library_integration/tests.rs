@@ -305,61 +305,64 @@ fn posebridge_device_window_requires_the_selected_head_source() {
 
 #[test]
 #[cfg(macinrender_output)]
-fn separating_the_ears_starts_from_the_shared_profile_and_edits_one_ear() {
-    use crate::app::{Ear, OutputPage};
-    use crate::backend::{OutputSettings, SpatialBackendKind};
+fn headphone_mode_switches_and_bypass_preserve_all_three_profile_choices() {
+    use crate::app::OutputPage;
+    use crate::backend::SpatialBackendKind;
 
     let dir = tempfile::tempdir().unwrap();
     let (mut app, context) = open(dir.path());
     crate::theme::install(&context);
+    let root = app.hptf.root.clone();
+    for name in ["both.txt", "left.txt", "right.txt"] {
+        std::fs::write(root.join(name), "Preamp: -2 dB\n").unwrap();
+    }
+    settle(&mut app, &context);
+    app.hptf.refresh(Vec::new(), &context);
+    settle_file_catalogs(&mut app, &context);
+    let mut settings = app.output.settings().clone();
+    settings.mode = SpatialBackendKind::SafBinaural;
+    app.output.install_settings(settings);
     app.output_settings_open = true;
     app.output_page = OutputPage::Headphones;
-    let profile = dir.path().join("both.txt");
-    std::fs::write(&profile, "Preamp: -2 dB\n").unwrap();
-    let profile = profile.to_str().unwrap().to_owned();
-    app.output.install_settings(OutputSettings {
-        null_output: true,
-        mode: SpatialBackendKind::SafBinaural,
-        head_source: crate::head_tracking::HeadSource::Manual,
-        hptf: profile.clone(),
-        ..Default::default()
-    });
     let _ = ui_frame(&mut app, &context, 0.0, vec![]);
-    let output = ui_frame(&mut app, &context, 0.1, vec![]);
-    let widget = |output: &egui::FullOutput, label: &str| {
-        painted_text(output)
+    let mut time = 0.2;
+    let mut click = |app: &mut PlayerApp, label: &str| {
+        let output = ui_frame(app, &context, time, vec![]);
+        let pos = painted_text(&output)
             .into_iter()
-            .find(|(text, _, _)| text == label)
-            .unwrap_or_else(|| panic!("missing widget {label}"))
+            .find(|(text, rect, clip)| text == label && clip.contains(rect.center()))
+            .unwrap_or_else(|| panic!("missing {label}: {:?}", painted_text(&output)))
             .1
-            .center()
+            .center();
+        click_widget(app, &context, pos, time + 0.1);
+        time += 0.4;
     };
-    let _ = click_widget(&mut app, &context, widget(&output, "Separate ears"), 1.0);
-    let settings = app.output.settings();
-    assert!(settings.hptf_separate_ears);
-    // Separating changes nothing that can be heard: both ears keep the file.
-    assert_eq!(settings.hptf_ears(), [profile.as_str(); 2]);
-
-    let output = ui_frame(&mut app, &context, 2.0, vec![]);
-    let _ = click_widget(&mut app, &context, widget(&output, "Right: both.txt"), 3.0);
-    assert_eq!(app.hptf_ear, Ear::Right);
-    let output = ui_frame(&mut app, &context, 4.0, vec![]);
-    let _ = click_widget(&mut app, &context, widget(&output, "Turn off"), 5.0);
-    assert_eq!(app.output.settings().hptf_ears(), [profile.as_str(), ""]);
-    let output = ui_frame(&mut app, &context, 6.0, vec![]);
-    let _ = widget(&output, "Right: none");
-
-    let _ = click_widget(&mut app, &context, widget(&output, "Separate ears"), 7.0);
-    assert_eq!(app.output.settings().hptf_ears(), [profile.as_str(); 2]);
-    let output = ui_frame(&mut app, &context, 8.0, vec![]);
-    let _ = click_widget(&mut app, &context, widget(&output, "Separate ears"), 9.0);
-    assert!(app.output.settings().hptf_separate_ears);
-    assert_eq!(app.output.settings().hptf_ears(), [profile.as_str(), ""]);
+    click(&mut app, "both.txt · available");
+    click(&mut app, "Separate ears");
+    assert_eq!(app.output.settings().headphones.ears(), ["", ""]);
+    click(&mut app, "left.txt · available");
+    assert!(app.output.settings().hptf_request().settings.is_off());
+    click(&mut app, "Right: none");
+    click(&mut app, "right.txt · available");
+    let selected = app.output.settings().headphones.clone();
+    assert_eq!(Path::new(&selected.pair.left), root.join("left.txt"));
+    assert_eq!(Path::new(&selected.pair.right), root.join("right.txt"));
+    click(&mut app, "Bypass HpTF");
+    assert!(app.output.settings().hptf_request().settings.is_off());
+    click(&mut app, "Bypass HpTF");
+    assert_eq!(app.output.settings().headphones, selected);
+    click(&mut app, "Shared profile");
+    assert_eq!(
+        Path::new(app.output.settings().headphones.ears()[0]),
+        root.join("both.txt")
+    );
+    click(&mut app, "Separate ears");
+    assert_eq!(app.output.settings().headphones, selected);
 }
 
 #[test]
 #[cfg(macinrender_output)]
-fn the_ear_without_a_profile_displays_its_adjusted_and_trimmed_response() {
+fn the_pair_applies_both_profiles_and_their_common_trim_together() {
     use crate::app::OutputPage;
     use crate::backend::{OutputSettings, SpatialBackendKind};
     use crate::head_tracking::HeadSource;
@@ -375,21 +378,28 @@ fn the_ear_without_a_profile_displays_its_adjusted_and_trimmed_response() {
     )
     .unwrap();
     let left = left.to_str().unwrap();
-    app.output.install_settings(OutputSettings {
+    let right = dir.path().join("flat.txt");
+    std::fs::write(&right, "Preamp: 0 dB\n").unwrap();
+    let right = right.to_str().unwrap();
+    let mut settings = OutputSettings {
         null_output: true,
         mode: SpatialBackendKind::SafBinaural,
         sofa: crate::backend::TEST_SOFA.into(),
         head_source: HeadSource::Off,
-        hptf: left.to_owned(),
-        hptf_separate_ears: true,
-        hptf_right: Some(String::new()),
-        hptf_bass_db: 3.0,
-        hptf_auto_trim: true,
         ..Default::default()
-    });
+    };
+    settings.headphones.separate_ears = true;
+    settings.headphones.pair.left = left.into();
+    settings.headphones.pair.tuning.bass_db = 3.0;
+    settings.headphones.pair.tuning.auto_trim = true;
+    app.output.install_settings(settings.clone());
     app.activate_demo(true);
+    until(&mut app, &context, |app| app.output.snapshot().is_playing());
+    assert!(app.output.hptf_readout().iter().all(|ear| !ear.enabled));
+    settings.headphones.pair.right = right.into();
+    app.change_output_settings(settings, &context);
     until(&mut app, &context, |app| {
-        app.output.active_hptf() == Some([left, ""])
+        app.output.active_hptf() == Some([left, right])
     });
     app.output_settings_open = true;
     app.output_page = OutputPage::Headphones;
@@ -1136,6 +1146,7 @@ fn the_room_settings_can_scroll_to_apply_at_the_default_window_size() {
     };
     let _ = ui_frame(&mut app, &context, 0.0, vec![]);
     let output = ui_frame(&mut app, &context, 0.2, vec![]);
+    let bypass = visible(&output, "Bypass HpTF").unwrap();
     let pointer = visible(&output, "Room geometry")
         .or_else(|| visible(&output, "Binaural renderer"))
         .unwrap();
@@ -1175,6 +1186,10 @@ fn the_room_settings_can_scroll_to_apply_at_the_default_window_size() {
     };
     click_widget(&mut app, &context, apply, time + 0.1);
     assert_eq!(app.output.settings().room_screen, draft);
+    let scrolled = ui_frame(&mut app, &context, time + 0.3, vec![]);
+    assert_eq!(visible(&scrolled, "Bypass HpTF"), Some(bypass));
+    click_widget(&mut app, &context, bypass, time + 0.5);
+    assert!(app.output.settings().headphones.bypassed);
 }
 
 #[test]
@@ -1885,14 +1900,14 @@ fn real_playback_browse_pause_and_restart_restore_the_output_position() {
     assert_eq!(restored.output.snapshot().playhead_frames(), frame);
 }
 
-fn settle_hptf_catalog(app: &mut PlayerApp, context: &egui::Context) {
+fn settle_file_catalogs(app: &mut PlayerApp, context: &egui::Context) {
     // The managed folders are driven from `logic`, which no harness pass
     // reaches, so turn that one crank explicitly.
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         app.tick(context, false);
         app.poll_file_catalogs(context);
-        if app.hptf.started && !app.hptf.busy() {
+        if app.hptf.started && app.sofa.started && !app.hptf.busy() && !app.sofa.busy() {
             break;
         }
         assert!(
@@ -1913,19 +1928,19 @@ fn saving_a_tuned_profile_selects_it_and_puts_the_knobs_back() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, context) = open(dir.path());
     settle(&mut app, &context);
-    settle_hptf_catalog(&mut app, &context);
+    settle_file_catalogs(&mut app, &context);
 
     let adjustment = Adjustment {
         bass_db: 2.5,
         tilt_db_per_octave: -1.0,
     };
     let mut settings = app.output.settings().clone();
-    settings.hptf_bass_db = 2.5;
-    settings.hptf_tilt_db = -1.0;
+    settings.headphones.shared.tuning.bass_db = 2.5;
+    settings.headphones.shared.tuning.tilt_db = -1.0;
     app.change_output_settings(settings, &context);
     // Without this the assertions below would pass on a test that never turned
     // a knob in the first place.
-    assert!((app.output.settings().hptf_bass_db - 2.5).abs() < f32::EPSILON);
+    assert!((app.output.settings().headphones.shared.tuning.bass_db - 2.5).abs() < f32::EPSILON);
 
     // Staged the way the Save button stages it: the adjustment already in the
     // bands, under the name the folder will keep.
@@ -1939,11 +1954,18 @@ fn saving_a_tuned_profile_selects_it_and_puts_the_knobs_back() {
     std::fs::write(&file, tuned.to_parametric_eq()).unwrap();
     app.hptf_saving = Some(staging);
     app.hptf.refresh(vec![file], &context);
-    settle_hptf_catalog(&mut app, &context);
+    settle_file_catalogs(&mut app, &context);
 
     let settings = app.output.settings().clone();
-    assert!(settings.hptf.ends_with(name), "{}", settings.hptf);
-    assert!(settings.hptf_bass_db == 0.0 && settings.hptf_tilt_db == 0.0);
+    assert!(
+        settings.headphones.shared.profile.ends_with(name),
+        "{}",
+        settings.headphones.shared.profile
+    );
+    assert!(
+        settings.headphones.shared.tuning.bass_db == 0.0
+            && settings.headphones.shared.tuning.tilt_db == 0.0
+    );
     assert!(
         app.hptf_saving.is_none(),
         "the staging copy is released once the import has read it"
@@ -1951,7 +1973,9 @@ fn saving_a_tuned_profile_selects_it_and_puts_the_knobs_back() {
 
     // What landed in hptf/ is the cascade that was staged, and it carries the
     // file's one band plus the adjustment's four.
-    let landed = Profile::parse(&std::fs::read_to_string(&settings.hptf).unwrap()).unwrap();
+    let landed =
+        Profile::parse(&std::fs::read_to_string(&settings.headphones.shared.profile).unwrap())
+            .unwrap();
     assert_eq!(tuned.disagreement(&landed), None);
     assert_eq!(
         landed.bands(),
@@ -1970,7 +1994,7 @@ fn saving_with_separate_ears_writes_one_profile_per_ear() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, context) = open(dir.path());
     settle(&mut app, &context);
-    settle_hptf_catalog(&mut app, &context);
+    settle_file_catalogs(&mut app, &context);
 
     let write = |name: &str, text: &str| {
         let path = app.hptf.root.join(name);
@@ -1987,10 +2011,10 @@ fn saving_with_separate_ears_writes_one_profile_per_ear() {
         tilt_db_per_octave: 0.0,
     };
     let mut settings = app.output.settings().clone();
-    settings.hptf.clone_from(&left);
-    settings.hptf_separate_ears = true;
-    settings.hptf_right = Some(right.clone());
-    settings.hptf_bass_db = 2.5;
+    settings.headphones.pair.left.clone_from(&left);
+    settings.headphones.separate_ears = true;
+    settings.headphones.pair.right.clone_from(&right);
+    settings.headphones.pair.tuning.bass_db = 2.5;
     app.change_output_settings(settings.clone(), &context);
     crate::app::hptf_curve(&mut app.hptf_drawing, Some(&left), 48_000, adjustment);
     crate::app::hptf_curve(
@@ -2006,11 +2030,11 @@ fn saving_with_separate_ears_writes_one_profile_per_ear() {
     app.hptf_saving = Some(staged.directory);
     app.hptf_targets = staged.targets;
     app.hptf.refresh(staged.files, &context);
-    settle_hptf_catalog(&mut app, &context);
+    settle_file_catalogs(&mut app, &context);
 
     let saved = app.output.settings().clone();
-    assert!(saved.hptf_separate_ears);
-    let [left_saved, right_saved] = saved.hptf_ears();
+    assert!(saved.headphones.separate_ears);
+    let [left_saved, right_saved] = saved.headphones.ears();
     assert!(
         left_saved.ends_with("EQ (bass +2.5 dB).txt"),
         "{left_saved}"
@@ -2024,7 +2048,9 @@ fn saving_with_separate_ears_writes_one_profile_per_ear() {
             .starts_with("eq (bass +2.5 dB)"),
         "{right_saved}"
     );
-    assert!(saved.hptf_bass_db == 0.0 && saved.hptf_tilt_db == 0.0);
+    assert!(
+        saved.headphones.pair.tuning.bass_db == 0.0 && saved.headphones.pair.tuning.tilt_db == 0.0
+    );
     assert!(app.hptf_targets.is_empty() && app.hptf_saving.is_none());
     for (landed, text) in [(left_saved, left_text), (right_saved, right_text)] {
         let expected = Profile::parse(text).unwrap().with(adjustment).unwrap();
@@ -2034,9 +2060,9 @@ fn saving_with_separate_ears_writes_one_profile_per_ear() {
 
     // One file on both ears is saved once, for both.
     let mut settings = saved;
-    settings.hptf.clone_from(&left);
-    settings.hptf_right = Some(left.clone());
-    settings.hptf_bass_db = 1.0;
+    settings.headphones.pair.left.clone_from(&left);
+    settings.headphones.pair.right.clone_from(&left);
+    settings.headphones.pair.tuning.bass_db = 1.0;
     app.change_output_settings(settings.clone(), &context);
     let adjustment = Adjustment {
         bass_db: 1.0,
@@ -2048,14 +2074,18 @@ fn saving_with_separate_ears_writes_one_profile_per_ear() {
     app.hptf_saving = Some(staged.directory);
     app.hptf_targets = staged.targets;
     app.hptf.refresh(staged.files, &context);
-    settle_hptf_catalog(&mut app, &context);
+    settle_file_catalogs(&mut app, &context);
     let saved = app.output.settings();
     assert!(
-        saved.hptf.ends_with("EQ (bass +1.0 dB).txt"),
+        saved
+            .headphones
+            .pair
+            .left
+            .ends_with("EQ (bass +1.0 dB).txt"),
         "{}",
-        saved.hptf
+        saved.headphones.pair.left
     );
-    assert_eq!(saved.hptf_right.as_deref(), Some(saved.hptf.as_str()));
+    assert_eq!(saved.headphones.pair.right, saved.headphones.pair.left);
 
     app.flush_persistence();
     app.library.shutdown();
@@ -2066,14 +2096,14 @@ fn failed_profile_save_releases_staging_and_preserves_later_import_adjustments()
     let dir = tempfile::tempdir().unwrap();
     let (mut app, context) = open(dir.path());
     settle(&mut app, &context);
-    settle_hptf_catalog(&mut app, &context);
+    settle_file_catalogs(&mut app, &context);
 
     let current = dir.path().join("current.txt");
     std::fs::write(&current, "Preamp: -2 dB\n").unwrap();
     let mut original = app.output.settings().clone();
-    original.hptf = current.to_str().unwrap().to_owned();
-    original.hptf_bass_db = 2.5;
-    original.hptf_tilt_db = -1.0;
+    original.headphones.shared.profile = current.to_str().unwrap().to_owned();
+    original.headphones.shared.tuning.bass_db = 2.5;
+    original.headphones.shared.tuning.tilt_db = -1.0;
     app.change_output_settings(original.clone(), &context);
     assert_eq!(app.output.settings(), &original);
 
@@ -2087,7 +2117,7 @@ fn failed_profile_save_releases_staging_and_preserves_later_import_adjustments()
     std::fs::write(&saved, "Preamp: -3 dB\n").unwrap();
     app.hptf_saving = Some(staging);
     app.hptf.refresh(vec![saved], &context);
-    settle_hptf_catalog(&mut app, &context);
+    settle_file_catalogs(&mut app, &context);
 
     assert!(app.hptf.message.contains("regular"), "{}", app.hptf.message);
     assert!(app.hptf_saving.is_none());
@@ -2104,12 +2134,12 @@ fn failed_profile_save_releases_staging_and_preserves_later_import_adjustments()
     let plain = dir.path().join("ordinary-import.txt");
     std::fs::write(&plain, "Preamp: -1 dB\n").unwrap();
     app.hptf.refresh(vec![plain], &context);
-    settle_hptf_catalog(&mut app, &context);
+    settle_file_catalogs(&mut app, &context);
 
     let imported = app.hptf.root.join("ordinary-import.txt");
     assert!(imported.is_file());
     let mut expected = original;
-    expected.hptf = imported.to_str().unwrap().to_owned();
+    expected.headphones.shared.profile = imported.to_str().unwrap().to_owned();
     assert_eq!(app.output.settings(), &expected);
     app.flush_persistence();
     app.library.shutdown();

@@ -13,7 +13,7 @@ use crate::scene3d::camera::{Camera, CameraState};
 mod migration;
 
 pub const APP_ID: &str = "com.macinrender.macindecode-spatial-player";
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 pub struct DataDirectory {
     pub path: PathBuf,
@@ -133,9 +133,8 @@ impl AppPreferences {
     /// directory at their copies in this one.
     pub fn relocated(mut self, directory: &DataDirectory) -> Self {
         if let Some(legacy) = &directory.legacy {
-            for path in [&mut self.output.sofa, &mut self.output.hptf]
-                .into_iter()
-                .chain(self.output.hptf_right.iter_mut())
+            for path in
+                std::iter::once(&mut self.output.sofa).chain(self.output.headphones.paths_mut())
             {
                 migration::relocate(path, legacy, &directory.path);
             }
@@ -237,7 +236,7 @@ impl PreferencesStore {
     }
 }
 
-fn read_document(path: &Path) -> Result<AppPreferences, String> {
+pub(crate) fn read_document(path: &Path) -> Result<AppPreferences, String> {
     let bytes = fs::read(path).map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
     let value: serde_json::Value =
         serde_json::from_slice(&bytes).map_err(|e| format!("Invalid preferences: {e}"))?;
@@ -245,11 +244,23 @@ fn read_document(path: &Path) -> Result<AppPreferences, String> {
         .get("version")
         .and_then(serde_json::Value::as_u64)
         .ok_or("Invalid preferences: missing version")?;
-    if version != u64::from(VERSION) {
+    if version != 1 && version != u64::from(VERSION) {
         return Err(format!("Unsupported preferences version {version}"));
     }
-    let document: Document =
-        serde_json::from_value(value).map_err(|e| format!("Invalid preferences: {e}"))?;
+    let invalid = |error| format!("Invalid preferences: {error}");
+    let legacy_headphones = if version == 1 {
+        value
+            .pointer("/preferences/output")
+            .map(crate::backend::HeadphoneCompensation::from_v1)
+            .transpose()
+            .map_err(invalid)?
+    } else {
+        None
+    };
+    let mut document: Document = serde_json::from_value(value).map_err(invalid)?;
+    if let Some(headphones) = legacy_headphones {
+        document.preferences.output.headphones = headphones;
+    }
     Ok(document.preferences.validated())
 }
 
@@ -276,7 +287,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (mut store, prefs, _) = PreferencesStore::load(dir.path(), AppPreferences::default());
         store.save(&prefs).unwrap();
-        let future = br#"{"version":2,"preferences":{"output":{"mode":"FutureRenderer"}}}"#;
+        let future = br#"{"version":3,"preferences":{"output":{"mode":"FutureRenderer"}}}"#;
         std::fs::write(dir.path().join("settings.json"), future).unwrap();
         let (mut store, prefs, warning) =
             PreferencesStore::load(dir.path(), AppPreferences::default());
@@ -291,6 +302,45 @@ mod tests {
             future
         );
     }
+    #[test]
+    fn legacy_shared_and_separate_profiles_migrate_in_their_known_roles() {
+        use serde_json::json;
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.json");
+        let migrate = |output: serde_json::Value| {
+            fs::write(
+                &file,
+                json!({"version":1, "preferences":{"output":output}}).to_string(),
+            )
+            .unwrap();
+            read_document(&file).unwrap().output.headphones
+        };
+        let shared = migrate(json!({"hptf":"both", "hptf_bass_db":2.5}));
+        assert_eq!(shared.ears(), ["both"; 2]);
+        assert!(shared.pair.left.is_empty());
+        assert!((shared.shared.tuning.bass_db - 2.5).abs() < f32::EPSILON);
+        let remembered = migrate(json!({"hptf":"both", "hptf_right":"right"}));
+        assert_eq!(remembered.ears(), ["both"; 2]);
+        assert_eq!(remembered.pair.left, "both");
+        assert_eq!(remembered.pair.right, "right");
+        let incomplete =
+            migrate(json!({"hptf":"left", "hptf_separate_ears":true, "hptf_right":""}));
+        assert_eq!(incomplete.ears(), ["left", ""]);
+        assert!(!incomplete.ready());
+        let split = migrate(
+            json!({"hptf":"left", "hptf_right":"right", "hptf_separate_ears":true, "hptf_auto_trim":true}),
+        );
+        assert_eq!(split.ears(), ["left", "right"]);
+        assert!(split.pair.tuning.auto_trim && split.shared.profile.is_empty());
+        let (mut store, prefs, warning) =
+            PreferencesStore::load(dir.path(), AppPreferences::default());
+        assert!(warning.is_none());
+        store.save(&prefs).unwrap();
+        assert_eq!(read_document(&file).unwrap(), prefs);
+        let saved: serde_json::Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+        assert_eq!(saved["version"], VERSION);
+    }
+
     #[test]
     fn migration_backup_and_corruption_recovery_preserve_original() {
         let dir = tempfile::tempdir().unwrap();
@@ -343,24 +393,25 @@ mod tests {
             .join("personal.sofa")
             .to_string_lossy()
             .into_owned();
-        prefs.output.hptf = external.to_string_lossy().into_owned();
-        prefs.output.hptf_right = Some(
-            legacy
-                .join("hptf")
-                .join("right.txt")
-                .to_string_lossy()
-                .into_owned(),
-        );
+        prefs.output.headphones.shared.profile = external.to_string_lossy().into_owned();
+        prefs.output.headphones.pair.right =
+            legacy.join("hptf/right.txt").to_string_lossy().into_owned();
+        prefs.output.headphones.pair.left =
+            legacy.join("hptf/left.txt").to_string_lossy().into_owned();
         let prefs = prefs.relocated(&directory);
         assert_eq!(
-            Path::new(prefs.output.hptf_right.as_deref().unwrap()),
+            Path::new(&prefs.output.headphones.pair.right),
             current.join("hptf").join("right.txt")
         );
         assert_eq!(
             Path::new(&prefs.output.sofa),
             current.join("sofa").join("personal.sofa")
         );
-        assert_eq!(Path::new(&prefs.output.hptf), external);
+        assert_eq!(Path::new(&prefs.output.headphones.shared.profile), external);
+        assert_eq!(
+            Path::new(&prefs.output.headphones.pair.left),
+            current.join("hptf/left.txt")
+        );
     }
     #[test]
     fn second_instance_cannot_acquire_same_directory() {

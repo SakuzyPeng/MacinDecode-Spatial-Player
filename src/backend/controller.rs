@@ -25,6 +25,13 @@ struct Preparation {
     result: Receiver<Result<PreparedSettings, String>>,
 }
 
+#[cfg(macinrender_output)]
+struct HptfRevision {
+    request: super::HptfRequest,
+    selection: super::headphones::HeadphoneCompensation,
+    revision: u64,
+}
+
 pub struct SpatialOutputController {
     #[cfg(all(target_os = "macos", macinrender_output))]
     atmos: super::atmos::AtmosController,
@@ -54,9 +61,9 @@ pub struct SpatialOutputController {
     /// Separate the last accepted profile from the request still being prepared.
     /// Both belong to the current native output and reset with it.
     #[cfg(macinrender_output)]
-    hptf_accepted: Option<(super::HptfRequest, u64)>,
+    hptf_accepted: Option<HptfRevision>,
     #[cfg(macinrender_output)]
-    hptf_pending: Option<(super::HptfRequest, u64)>,
+    hptf_pending: Option<HptfRevision>,
     #[cfg(macinrender_output)]
     hptf_revision: u64,
     hptf_error: Option<String>,
@@ -178,23 +185,33 @@ impl SpatialOutputController {
         let Some(runtime) = &self.runtime else {
             return;
         };
-        let wanted = super::HptfRequest {
-            settings: self.settings.hptf(),
-            adjustment: self.settings.hptf_adjustment(),
-        };
-        if self.hptf_pending.is_some()
-            || self
-                .hptf_accepted
-                .as_ref()
-                .is_some_and(|(accepted, _)| accepted == &wanted)
-            || (self.hptf_accepted.is_none() && wanted.settings.is_off())
-        {
+        if self.hptf_pending.is_some() {
+            return;
+        }
+        let wanted = self.settings.hptf_request();
+        if let Some(accepted) = &mut self.hptf_accepted {
+            if accepted.request == wanted {
+                // Edits made while bypassed also belong to the saved setup.
+                accepted.selection.clone_from(&self.settings.headphones);
+                return;
+            }
+        } else if wanted.settings.is_off() {
+            self.hptf_accepted = Some(HptfRevision {
+                request: wanted,
+                selection: self.settings.headphones.clone(),
+                revision: 0,
+            });
             return;
         }
         self.hptf_revision += 1;
         runtime.set_hptf(wanted.clone(), self.hptf_revision);
-        self.hptf_pending = Some((wanted, self.hptf_revision));
+        self.hptf_pending = Some(HptfRevision {
+            request: wanted,
+            selection: self.settings.headphones.clone(),
+            revision: self.hptf_revision,
+        });
     }
+
     /// The profiles the current output is actually running, left ear then
     /// right — the same one twice while the ears share it — on the same terms
     /// as [`Self::active_sofa`]: selected is not applied, and a swap only
@@ -210,41 +227,33 @@ impl SpatialOutputController {
         #[cfg(macinrender_output)]
         if let Some(runtime) = &self.runtime
             && self.settings.hptf_applicable()
-            && let Some((accepted, revision)) = &self.hptf_accepted
+            && let Some(accepted) = &self.hptf_accepted
         {
             let status = runtime.hptf_status();
-            if status.enabled() && status.applied_revision == *revision {
-                let left = accepted.settings.profile.as_str();
-                return Some([left, accepted.settings.right.as_deref().unwrap_or(left)]);
+            if status.enabled() && status.applied_revision == accepted.revision {
+                let left = accepted.request.settings.profile.as_str();
+                return Some([
+                    left,
+                    accepted.request.settings.right.as_deref().unwrap_or(left),
+                ]);
             }
         }
         None
     }
-    /// The adjustment the running cascade was built with, on the same terms as
-    /// [`Self::active_hptf`].
-    ///
-    /// A knob is a setting like any other, so it takes a round trip to reach the
-    /// audio. Without this the panel would call a curve applied the instant a
-    /// slider moved, and compare it against a readout still describing the
-    /// cascade before it.
-    #[cfg_attr(
-        not(macinrender_output),
-        allow(
-            clippy::unused_self,
-            reason = "no native headphone feed exists in inspection builds"
-        )
-    )]
-    pub fn active_hptf_adjustment(&self) -> crate::hptf_profile::Adjustment {
+    /// Match the selected profiles, tuning and trim to the acknowledged revision.
+    #[cfg_attr(not(macinrender_output), allow(clippy::unused_self))]
+    pub fn hptf_is_applied(&self, settings: &OutputSettings) -> bool {
         #[cfg(macinrender_output)]
-        if let Some(runtime) = &self.runtime
-            && let Some((accepted, revision)) = &self.hptf_accepted
-        {
-            let status = runtime.hptf_status();
-            if status.enabled() && status.applied_revision == *revision {
-                return accepted.adjustment;
-            }
+        if let Some(accepted) = &self.hptf_accepted {
+            return !settings.headphones.bypassed
+                && settings.headphones.ready()
+                && self.active_hptf() == Some(settings.headphones.ears())
+                && accepted.request.adjustment == settings.hptf_adjustment()
+                && accepted.request.settings.auto_trim == settings.headphones.tuning().auto_trim;
         }
-        crate::hptf_profile::Adjustment::default()
+        #[cfg(not(macinrender_output))]
+        let _ = settings;
+        false
     }
     #[cfg_attr(
         not(macinrender_output),
@@ -285,8 +294,16 @@ impl SpatialOutputController {
     /// A same-format renderer change is committed only after native preparation succeeds.
     pub fn hot_settings(&mut self, settings: OutputSettings) {
         if self.settings_pending() {
-            self.update_result = Some(Err("A renderer update is already being prepared".into()));
-            return;
+            // A pending filter request can finish while the user toggles bypass
+            // again or a profile import completes. Keep the newest selection;
+            // sync_hptf submits it when the pending revision returns.
+            let mut headphone_edit = self.settings.clone();
+            headphone_edit.headphones.clone_from(&settings.headphones);
+            if self.renderer_change_pending() || headphone_edit != settings {
+                self.update_result =
+                    Some(Err("A renderer update is already being prepared".into()));
+                return;
+            }
         }
         #[cfg(macinrender_output)]
         if self.uses_macinrender()
@@ -406,8 +423,17 @@ impl SpatialOutputController {
     )]
     pub fn settings_pending(&self) -> bool {
         #[cfg(macinrender_output)]
+        if self.hptf_pending.is_some() {
+            return true;
+        }
+        self.renderer_change_pending()
+    }
+
+    #[cfg_attr(not(macinrender_output), allow(clippy::unused_self))]
+    pub fn renderer_change_pending(&self) -> bool {
+        #[cfg(macinrender_output)]
         {
-            self.pending_hot.is_some() || self.preparation.is_some() || self.hptf_pending.is_some()
+            self.pending_hot.is_some() || self.preparation.is_some()
         }
         #[cfg(not(macinrender_output))]
         {
@@ -579,39 +605,6 @@ impl SpatialOutputController {
         }
     }
 
-    /// Put the settings back to the compensation the output last accepted.
-    #[cfg(macinrender_output)]
-    fn restore_accepted_hptf(&mut self, rejected_right: Option<&str>) {
-        // Put the knobs back with the profile: a rejected cascade is
-        // rejected as a whole, and leaving a knob where it caused the
-        // refusal would make the next sync try the same thing again.
-        let previous = self.hptf_accepted.as_ref().map(|(request, _)| request);
-        self.settings.hptf =
-            previous.map_or_else(String::new, |request| request.settings.profile.clone());
-        let previous_right = previous.and_then(|request| request.settings.right.clone());
-        if previous.is_some() {
-            self.settings.hptf_separate_ears = previous_right.is_some();
-        }
-        if let Some(right) = previous_right {
-            self.settings.hptf_right = Some(right);
-        } else if rejected_right.is_some_and(|right| !right.is_empty()) {
-            // A failed remembered file would reject every attempt to enable
-            // separate ears. Let the next attempt start from the shared profile.
-            self.settings.hptf_right = None;
-        }
-        self.settings.hptf_auto_trim = previous.is_some_and(|request| request.settings.auto_trim);
-        #[allow(
-            clippy::cast_possible_truncation,
-            reason = "the knobs are stored as the widget's f32 and \
-                      only widened to design the bands"
-        )]
-        {
-            self.settings.hptf_bass_db =
-                previous.map_or(0.0, |request| request.adjustment.bass_db as f32);
-            self.settings.hptf_tilt_db =
-                previous.map_or(0.0, |request| request.adjustment.tilt_db_per_octave as f32);
-        }
-    }
     pub fn poll(&mut self) {
         self.legacy.poll();
         #[cfg(macinrender_output)]
@@ -646,24 +639,23 @@ impl SpatialOutputController {
                 && self
                     .hptf_pending
                     .as_ref()
-                    .is_some_and(|(_, pending)| *pending == revision)
+                    .is_some_and(|pending| pending.revision == revision)
             {
-                let (wanted, _) = self.hptf_pending.take().expect("matched request");
-                self.hptf_error = match result {
-                    Ok(true) => {
-                        self.hptf_accepted = Some((wanted.clone(), revision));
-                        None
+                let pending = self.hptf_pending.take().expect("matched request");
+                match result {
+                    Ok(true) => self.hptf_accepted = Some(pending),
+                    rejected if self.settings.hptf_request() == pending.request => {
+                        self.hptf_error = Some(rejected.err().unwrap_or_else(|| {
+                            "This output has no headphone feed for a profile to apply to".to_owned()
+                        }));
+                        if let Some(accepted) = &self.hptf_accepted {
+                            self.settings.headphones.clone_from(&accepted.selection);
+                        } else {
+                            // A new output starts dry. Keep the files available to repair.
+                            self.settings.headphones.bypassed = true;
+                        }
                     }
-                    Ok(false) => Some(
-                        "This output has no headphone feed for a profile to apply to".to_owned(),
-                    ),
-                    Err(error) => Some(error),
-                };
-                if self.hptf_error.is_some()
-                    && self.settings.hptf() == wanted.settings
-                    && self.settings.hptf_adjustment() == wanted.adjustment
-                {
-                    self.restore_accepted_hptf(wanted.settings.right.as_deref());
+                    _ => {} // The rejected request has already been superseded.
                 }
                 // A newer desired setting may have arrived while this request ran.
                 self.sync_hptf();
@@ -879,7 +871,7 @@ mod tests {
         output.playing = true;
         output.ensure_configured(&output_config(signature), reader);
         let mut settings = output.settings().clone();
-        settings.hptf = good.to_str().unwrap().to_owned();
+        settings.headphones.shared.profile = good.to_str().unwrap().to_owned();
         output.hot_settings(settings.clone());
         let deadline = Instant::now() + Duration::from_secs(10);
         while output.active_hptf().is_none() {
@@ -893,7 +885,7 @@ mod tests {
         }
         let good_path = good.to_str().unwrap();
         assert_eq!(output.active_hptf(), Some([good_path; 2]));
-        settings.hptf = bad.to_str().unwrap().to_owned();
+        settings.headphones.shared.profile = bad.to_str().unwrap().to_owned();
         output.hot_settings(settings);
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
@@ -913,13 +905,16 @@ mod tests {
             Some([good_path; 2]),
             "old EQ is still audible but has lost its active identity"
         );
-        assert_eq!(output.settings().hptf, good.to_str().unwrap());
+        assert_eq!(
+            output.settings().headphones.shared.profile,
+            good.to_str().unwrap()
+        );
         assert!(!output.settings_pending());
         // Correct the rejected file and choose it again: failure must not
         // suppress a retry through the idempotence guard.
         std::fs::write(&bad, b"Preamp: -6 dB\n").unwrap();
         let mut settings = output.settings().clone();
-        settings.hptf = bad.to_str().unwrap().to_owned();
+        settings.headphones.shared.profile = bad.to_str().unwrap().to_owned();
         output.hot_settings(settings);
         let deadline = Instant::now() + Duration::from_secs(5);
         let bad_path = bad.to_str().unwrap();
@@ -932,6 +927,31 @@ mod tests {
             thread::sleep(Duration::from_millis(5));
         }
         assert!((output.hptf_readout()[0].preamp_db + 6.0).abs() < f32::EPSILON);
+    }
+
+    fn set_bypass(output: &mut SpatialOutputController, bypassed: bool) {
+        let mut settings = output.settings().clone();
+        settings.headphones.bypassed = bypassed;
+        output.hot_settings(settings);
+    }
+
+    fn wait_for_hptf(output: &mut SpatialOutputController, ears: Option<[&str; 2]>) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            output.poll();
+            if !output.settings_pending()
+                && output.active_hptf() == ears
+                && (ears.is_some() || output.hptf_readout().iter().all(|ear| !ear.enabled))
+            {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "expected {ears:?}: {:?}",
+                output.take_hptf_error()
+            );
+            thread::sleep(Duration::from_millis(5));
+        }
     }
 
     #[test]
@@ -963,32 +983,21 @@ mod tests {
         });
         output.playing = true;
         output.ensure_configured(&output_config(signature), reader);
-        let wait_for = |output: &mut SpatialOutputController, ears: [&str; 2]| {
-            let deadline = Instant::now() + Duration::from_secs(10);
-            while output.settings_pending() || output.active_hptf() != Some(ears) {
-                output.poll();
-                assert!(
-                    Instant::now() < deadline,
-                    "{ears:?} did not activate: {:?}",
-                    output.take_hptf_error()
-                );
-                thread::sleep(Duration::from_millis(5));
-            }
-        };
         let (shared, right, broken) = (
             shared.to_str().unwrap(),
             right.to_str().unwrap(),
             broken.to_str().unwrap(),
         );
         let mut settings = output.settings().clone();
-        settings.hptf = shared.to_owned();
-        settings.hptf_right = Some(broken.to_owned());
+        settings.headphones.shared.profile = shared.to_owned();
+        settings.headphones.pair.left = shared.into();
+        settings.headphones.pair.right = broken.into();
         output.hot_settings(settings.clone());
-        wait_for(&mut output, [shared; 2]);
+        wait_for_hptf(&mut output, Some([shared; 2]));
 
         // The remembered file disappears while both ears use the shared profile.
         std::fs::remove_file(broken).unwrap();
-        settings.set_hptf_separate_ears(true);
+        settings.headphones.separate_ears = true;
         output.hot_settings(settings);
         let deadline = Instant::now() + Duration::from_secs(5);
         while output.take_hptf_error().is_none() {
@@ -996,21 +1005,47 @@ mod tests {
             assert!(Instant::now() < deadline, "the broken pair did not fail");
             thread::sleep(Duration::from_millis(5));
         }
-        assert!(!output.settings().hptf_separate_ears);
-        assert_eq!(output.settings().hptf, shared);
+        assert!(!output.settings().headphones.separate_ears);
+        assert_eq!(output.settings().headphones.shared.profile, shared);
         assert_eq!(output.active_hptf(), Some([shared; 2]));
 
+        // Edit the independent pair while the whole feed is bypassed.
+        set_bypass(&mut output, true);
+        wait_for_hptf(&mut output, None);
         let mut settings = output.settings().clone();
-        assert!(settings.hptf_right.is_none());
-        settings.set_hptf_separate_ears(true);
+        assert_eq!(settings.headphones.pair.right, broken);
+        settings.headphones.separate_ears = true;
         output.hot_settings(settings);
-        wait_for(&mut output, [shared; 2]);
-        assert!(output.settings().hptf_separate_ears);
+        // A refused re-enable restores bypass and both stored setups.
+        set_bypass(&mut output, false);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while output.take_hptf_error().is_none() {
+            output.poll();
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(output.settings().headphones.bypassed);
+        assert_eq!(output.settings().headphones.ears(), [shared, broken]);
+        let mut settings = output.settings().clone();
+        settings.headphones.pair.right = right.into();
+        output.hot_settings(settings);
+        set_bypass(&mut output, false);
+        wait_for_hptf(&mut output, Some([shared, right]));
 
-        let mut settings = output.settings().clone();
-        settings.hptf_right = Some(right.to_owned());
-        output.hot_settings(settings);
-        wait_for(&mut output, [shared, right]);
+        // Back-to-back A/B clicks retain the latest intent on the same output.
+        let slot = output.runtime.as_ref().unwrap().control_slot();
+        set_bypass(&mut output, true);
+        set_bypass(&mut output, false);
+        wait_for_hptf(&mut output, Some([shared, right]));
+        set_bypass(&mut output, true);
+        wait_for_hptf(&mut output, None);
+        assert_eq!(output.settings().headphones.ears(), [shared, right]);
+        set_bypass(&mut output, false);
+        wait_for_hptf(&mut output, Some([shared, right]));
+        assert!(Arc::ptr_eq(
+            &slot,
+            &output.runtime.as_ref().unwrap().control_slot()
+        ));
         let [left_ear, right_ear] = output.hptf_readout();
         assert_eq!((left_ear.bands, right_ear.bands), (0, 1));
         assert!((left_ear.preamp_db + 3.0).abs() < 1e-4);
