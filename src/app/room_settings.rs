@@ -4,19 +4,22 @@
 //! stereo device, so they share the binaural mode and its HRTF page the way
 //! SAF VBAP and Triple Balance share the Speakers page. What differs is what
 //! each one is handed: a SOFA dataset for SAF, and for the room a room package,
-//! an optional prepared HRIR package and a scale. Neither package is a single
-//! file — each manifest names component files beside it — so they are picked
-//! where they lie rather than imported into a managed folder.
+//! an optional personal HRIR and a scale. Room imports keep their referenced
+//! components together in the player's rooms directory.
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use super::{Arc, Context, DialogWake, PlayerApp, Poll, Waker, egui, theme};
 use crate::backend::{
     BinauralRenderer, OutputSettings, ROOM_METRES_PER_UNIT_DEFAULT, ROOM_METRES_PER_UNIT_RANGE,
     RoomScale, ScreenCoordinates, ScreenGeometry,
 };
+use crate::room_package::storage;
 use crate::room_package::{REVERBERATION_TOLERANCE, RoomGeometry, Surface};
 use crate::scene3d::room::RoomView;
 
@@ -35,12 +38,98 @@ pub(super) struct RoomPicker {
     pub(super) future: Pin<Box<dyn Future<Output = Option<PathBuf>>>>,
 }
 
+pub(super) struct RoomFolder {
+    root: PathBuf,
+    worker: Option<JoinHandle<Result<PathBuf, String>>>,
+    cancelled: Arc<AtomicBool>,
+    message: String,
+}
+
+impl RoomFolder {
+    pub(super) fn new(root: PathBuf) -> Self {
+        Self {
+            root,
+            worker: None,
+            cancelled: Arc::default(),
+            message: String::new(),
+        }
+    }
+
+    pub(super) fn busy(&self) -> bool {
+        self.worker.is_some()
+    }
+
+    fn import(&mut self, source: PathBuf) -> Result<(), String> {
+        if self.busy() {
+            return Err("A room import is already running".into());
+        }
+        self.message.clear();
+        let root = self.root.clone();
+        let cancelled = self.cancelled.clone();
+        self.worker = Some(
+            thread::Builder::new()
+                .name("room-import".into())
+                .spawn(move || {
+                    storage::import(&root, &source, &cancelled)
+                        .map_err(|error| format!("Cannot import {}: {error}", source.display()))
+                })
+                .map_err(|e| e.to_string())?,
+        );
+        self.message = "Importing room package…".into();
+        Ok(())
+    }
+
+    fn poll(&mut self, context: &egui::Context) -> Option<Result<PathBuf, String>> {
+        if !self.worker.as_ref()?.is_finished() {
+            context.request_repaint_after(Duration::from_millis(50));
+            return None;
+        }
+        let result = self
+            .worker
+            .take()?
+            .join()
+            .unwrap_or_else(|_| Err("Room import stopped unexpectedly".into()));
+        self.message = result.as_ref().map_or_else(
+            |_| String::new(),
+            |path| format!("Imported {}", package_label(&path.to_string_lossy())),
+        );
+        Some(result)
+    }
+
+    pub(super) fn shutdown(&mut self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+impl Drop for RoomFolder {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
 impl PlayerApp {
     pub(super) fn poll_room_picker(&mut self, context: &egui::Context) {
+        if let Some(result) = self.rooms.poll(context) {
+            match result {
+                Ok(path)
+                    if self.output.settings().binaural_renderer == BinauralRenderer::Room
+                        && BinauralRenderer::Room.unavailable_reason().is_none() =>
+                {
+                    self.set_room_package(RoomPackage::Room, &path, context);
+                }
+                Ok(_) => {}
+                Err(error) => self.audio_settings_error = Some(error),
+            }
+        }
         let Some(picker) = self.room_picker.as_mut() else {
             return;
         };
-        if BinauralRenderer::Room.unavailable_reason().is_some() {
+        if picker.package == RoomPackage::Hrir
+            && BinauralRenderer::Room.unavailable_reason().is_some()
+        {
             self.room_picker = None;
             return;
         }
@@ -57,20 +146,26 @@ impl PlayerApp {
         let Some(path) = path else {
             return;
         };
+        if package == RoomPackage::Room {
+            self.audio_settings_error = self.rooms.import(path).err();
+            context.request_repaint();
+        } else {
+            self.set_room_package(package, &path, context);
+        }
+    }
+
+    fn set_room_package(&mut self, package: RoomPackage, path: &Path, context: &egui::Context) {
         let Some(path) = path.to_str() else {
             self.audio_settings_error =
                 Some("This renderer requires a Unicode package path".into());
             return;
         };
-        if package == RoomPackage::Room {
-            // Choosing the same package again is how an edited one is re-read.
-            self.room_geometry = None;
-        }
         let mut settings = self.output.settings().clone();
         match package {
             RoomPackage::Room => {
+                // Choosing the same package again is how an edited one is re-read.
+                self.room_geometry = None;
                 path.clone_into(&mut settings.room);
-                settings.binaural_renderer = BinauralRenderer::Room;
             }
             RoomPackage::Hrir => path.clone_into(&mut settings.room_hrir),
         }
@@ -107,8 +202,30 @@ impl PlayerApp {
                 });
         });
         match settings.binaural_renderer {
-            BinauralRenderer::SafHrtf => self.draw_hrtf_page(ui, settings, context),
+            BinauralRenderer::SafHrtf => {
+                self.draw_hrtf_page(ui, settings, context);
+                ui.collapsing("Room packages", |ui| self.draw_room_folder(ui, context));
+            }
             BinauralRenderer::Room => self.draw_room_controls(ui, settings, context),
+        }
+    }
+
+    fn draw_room_folder(&mut self, ui: &mut egui::Ui, context: &egui::Context) {
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("Import room package…").clicked() {
+                self.pick_room_package(RoomPackage::Room, "", context);
+            }
+            if ui
+                .button("Open rooms folder")
+                .on_hover_text(self.rooms.root.display().to_string())
+                .clicked()
+                && let Err(error) = opener::open(&self.rooms.root)
+            {
+                self.audio_settings_error = Some(format!("Cannot open the rooms folder: {error}"));
+            }
+        });
+        if !self.rooms.message.is_empty() {
+            ui.label(&self.rooms.message);
         }
     }
 
@@ -126,14 +243,10 @@ impl PlayerApp {
         if !settings.room.is_empty() {
             room.on_hover_text(&settings.room);
         }
-        ui.horizontal_wrapped(|ui| {
-            if ui.button("Choose room package…").clicked() {
-                self.pick_room_package(RoomPackage::Room, &settings.room, context);
-            }
-            if !settings.room.is_empty() && ui.button("Use built-in room").clicked() {
-                settings.room.clear();
-            }
-        });
+        self.draw_room_folder(ui, context);
+        if !settings.room.is_empty() && ui.button("Use built-in room").clicked() {
+            settings.room.clear();
+        }
 
         let hrir = ui.label(
             if settings.room_hrir.is_empty() && settings.room.is_empty() {
@@ -322,12 +435,14 @@ impl PlayerApp {
     fn pick_room_package(&mut self, package: RoomPackage, current: &str, context: &egui::Context) {
         let mut dialog = rfd::AsyncFileDialog::new();
         dialog = match package {
-            RoomPackage::Room => dialog.add_filter("Room package", &["json"]),
+            RoomPackage::Room => dialog
+                .set_directory(&self.rooms.root)
+                .add_filter("Room package", &["json"]),
             // The renderer prepares a SOFA itself when the session is created.
             RoomPackage::Hrir => dialog.add_filter("SOFA or HRIR package", &["sofa", "json"]),
         };
-        // Packages sit side by side, so the next one is usually next door.
-        if let Some(folder) = Path::new(current).parent().and_then(Path::parent)
+        if package == RoomPackage::Hrir
+            && let Some(folder) = Path::new(current).parent().and_then(Path::parent)
             && folder.is_dir()
         {
             dialog = dialog.set_directory(folder);

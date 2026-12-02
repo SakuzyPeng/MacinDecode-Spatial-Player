@@ -1064,6 +1064,44 @@ fn pending_room_and_hrir_pickers_leave_output_settings_intact_while_room_is_unav
     }
 }
 
+#[cfg(macinrender_output)]
+#[test]
+fn hrtf_page_imports_a_playable_room_without_switching_renderers() {
+    use crate::app::room_settings::{RoomPackage, RoomPicker};
+    use crate::backend::{BinauralRenderer, OutputSettings, SpatialBackendKind};
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, context) = open(dir.path());
+    settle(&mut app, &context);
+    let before = app.output.settings().clone();
+    let source =
+        Path::new(env!("MACINRENDER_CORE_SOURCE")).join("tests/fixtures/room/synthetic/room.json");
+    app.room_picker = Some(RoomPicker {
+        package: RoomPackage::Room,
+        future: Box::pin(async move { Some(source) }),
+    });
+    until(&mut app, &context, |app| {
+        app.room_picker.is_none() && !app.rooms.busy()
+    });
+    assert!(
+        app.audio_settings_error.is_none(),
+        "{:?}",
+        app.audio_settings_error
+    );
+    assert_eq!(app.output.settings(), &before);
+    let folders: Vec<_> = std::fs::read_dir(dir.path().join("rooms"))
+        .unwrap()
+        .collect();
+    assert_eq!(folders.len(), 1);
+    let copied = folders[0].as_ref().unwrap().path().join("room.json");
+    let room = OutputSettings {
+        mode: SpatialBackendKind::SafBinaural,
+        binaural_renderer: BinauralRenderer::Room,
+        room: copied.to_str().unwrap().into(),
+        ..Default::default()
+    };
+    macindecode_macinrender::probe_player_renderer(&room.renderer(), 48_000).unwrap();
+}
+
 #[test]
 fn screen_edits_reach_the_settings_only_when_applied_and_valid() {
     use crate::backend::{OutputSettings, ScreenSettings};

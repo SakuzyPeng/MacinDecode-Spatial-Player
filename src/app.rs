@@ -99,6 +99,7 @@ pub struct PlayerApp {
     sofa_picker: Option<Pin<Box<dyn Future<Output = Option<rfd::FileHandle>>>>>,
     hptf_picker: Option<Pin<Box<dyn Future<Output = Option<rfd::FileHandle>>>>>,
     room_picker: Option<room_settings::RoomPicker>,
+    rooms: room_settings::RoomFolder,
     room_geometry: room_settings::RoomGeometrySlot,
     /// Draw the room renderer's room when it forms the headphone feed.
     room_view_enabled: bool,
@@ -906,6 +907,9 @@ impl PlayerApp {
             directory.path.join(crate::file_catalog::HPTF.slug),
         );
         let skins = crate::skin_library::Catalog::new(directory.path.join("skins"));
+        let rooms = room_settings::RoomFolder::new(
+            directory.path.join(crate::room_package::storage::DIRECTORY),
+        );
         let library = LibraryController::new(directory, preferences.clone(), context.clone());
         Self {
             library,
@@ -963,6 +967,7 @@ impl PlayerApp {
             bridge_ui: crate::posebridge::ui::Panel::default(),
             hptf_picker: None,
             room_picker: None,
+            rooms,
             room_screen_draft: None,
             room_geometry: None,
             room_view_enabled: true,
@@ -1899,7 +1904,8 @@ impl PlayerApp {
             || self.sofa.busy()
             || self.hptf_picker.is_some()
             || self.hptf.busy()
-            || self.room_picker.is_some();
+            || self.room_picker.is_some()
+            || self.rooms.busy();
         let editable = !busy && !self.output.settings_pending();
         egui::Window::new("Audio settings")
             .open(&mut open)
@@ -4089,6 +4095,7 @@ impl eframe::App for PlayerApp {
     fn on_exit(&mut self) {
         self.sofa.shutdown();
         self.hptf.shutdown();
+        self.rooms.shutdown();
         self.flush_persistence();
         self.library.shutdown();
         if let Some(error) = &self.library.error {

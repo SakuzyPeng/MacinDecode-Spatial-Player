@@ -304,10 +304,15 @@ fn room_is_visible_and_disabled_in_audio_and_visual_settings() {
             .iter()
             .any(|(text, _, _)| text == "Choose SOFA…")
     );
+    let _ = click_widget(&mut app, &context, widget(&page, "Room packages"), 0.8);
+    let packages = ui_frame(&mut app, &context, 1.0, vec![]);
+    for label in ["Import room package…", "Open rooms folder"] {
+        assert!(!disabled(&packages, label), "{label}");
+    }
 
     app.output_settings_open = false;
     app.visual_settings_open = true;
-    let _ = ui_frame(&mut app, &context, 0.8, vec![]);
-    let visual = ui_frame(&mut app, &context, 1.0, vec![]);
+    let _ = ui_frame(&mut app, &context, 1.1, vec![]);
+    let visual = ui_frame(&mut app, &context, 1.3, vec![]);
     assert!(disabled(&visual, "Draw the modelled room"));
 }

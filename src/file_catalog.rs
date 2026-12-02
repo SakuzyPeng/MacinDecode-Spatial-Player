@@ -174,13 +174,13 @@ impl Drop for Catalog {
     }
 }
 
-fn check(cancelled: &AtomicBool) -> Result<()> {
+pub(crate) fn check(cancelled: &AtomicBool) -> Result<()> {
     if cancelled.load(Ordering::Relaxed) {
         return Err("Managed folder operation cancelled".into());
     }
     Ok(())
 }
-fn copy_hash(
+pub(crate) fn copy_hash(
     input: &mut impl Read,
     output: &mut impl Write,
     cancelled: &AtomicBool,

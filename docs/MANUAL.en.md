@@ -442,11 +442,15 @@ room, rendered to two channels through personal HRIRs with 3DoF head rotation, i
 programme ends. Choosing Room for the first time uses the built-in 7 × 6 × 3.2 m reference room and SADIE II D1. You can scroll
 the HRTF page to reach the geometry and screen controls.
 
-- **Room** — use **Choose room package…** to load a custom `room.json` or **Use built-in room** to return to the reference room. Room and HRIR packages are a manifest plus component
-  files beside it, so they are picked where they lie rather than copied into the data directory; the
-  page names them as folder/manifest, with the full path on hover.
+- **Room** — expand **Room packages** on the HRTF page to manage packages even while the Room renderer is temporarily unavailable.
+  Choose **Import room package…** and select the room's `room.json`. The manifest, its components and
+  any bundled default HRIR are copied together into a subfolder of `rooms/`. Use **Open rooms folder**
+  to find it. You can move the original files after import. Importing the same package reuses its copy.
+  Older selections still use their original paths until you import them. When Room playback is available,
+  select a managed `room.json` to switch rooms or use **Use built-in room** to return to the reference room.
 - **HRIR** — an optional personal SOFA file or prepared HRIR package (`hrir.json`); without one the
-  room package's own binding is used. The renderer prepares a SOFA itself when the session is created.
+  room package's own binding is used. Separately selected HRIRs are read from their original paths.
+  The renderer prepares a SOFA itself when the session is created.
 - **Scene unit** — how Scene distance becomes metres in the room. **Automatic** (the default, and the
   renderer's own) maps each axis on its own from the listener: ±1 reaches the wall in that direction,
   kept the room's boundary clearance away from it, so sources stay inside and unit distance differs

@@ -58,6 +58,8 @@ impl DataDirectory {
             fs::create_dir_all(path.join(kind.slug))
                 .map_err(|e| format!("Cannot create the {} directory: {e}", kind.noun))?;
         }
+        fs::create_dir_all(path.join(crate::room_package::storage::DIRECTORY))
+            .map_err(|e| format!("Cannot create the rooms directory: {e}"))?;
         Ok(Arc::new(Self {
             path,
             legacy,
@@ -141,6 +143,12 @@ impl AppPreferences {
             {
                 migration::relocate(path, legacy, &directory.path);
             }
+            let rooms = crate::room_package::storage::DIRECTORY;
+            migration::relocate(
+                &mut self.output.room,
+                &legacy.join(rooms),
+                &directory.path.join(rooms),
+            );
         }
         self
     }
@@ -397,11 +405,21 @@ mod tests {
             .to_string_lossy()
             .into_owned();
         prefs.output.headphones.shared.profile = external.to_string_lossy().into_owned();
+        let room = Path::new("rooms").join("studio").join("room.json");
+        prefs.output.room = legacy.join(&room).to_string_lossy().into_owned();
         prefs.output.headphones.pair.right =
             legacy.join("hptf/right.txt").to_string_lossy().into_owned();
         prefs.output.headphones.pair.left =
             legacy.join("hptf/left.txt").to_string_lossy().into_owned();
         let prefs = prefs.relocated(&directory);
+        assert_eq!(Path::new(&prefs.output.room), current.join(&room));
+        let mut external_room = prefs.clone();
+        let original = dir.path().join("Downloads").join("room.json");
+        external_room.output.room = original.to_string_lossy().into_owned();
+        assert_eq!(
+            Path::new(&external_room.relocated(&directory).output.room),
+            original
+        );
         assert_eq!(
             Path::new(&prefs.output.headphones.pair.right),
             current.join("hptf").join("right.txt")

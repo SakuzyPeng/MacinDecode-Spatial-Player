@@ -21,6 +21,8 @@ use std::path::Path;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
+pub mod storage;
+
 /// A manifest is a few kilobytes of JSON; anything near this is not one.
 const MAX_MANIFEST_BYTES: u64 = 1 << 20;
 
@@ -180,16 +182,20 @@ pub struct Reach {
     pub metres: f64,
 }
 
+fn manifest_text(path: &Path) -> Result<String, String> {
+    let mut text = String::new();
+    std::fs::File::open(path)
+        .and_then(|file| file.take(MAX_MANIFEST_BYTES + 1).read_to_string(&mut text))
+        .map_err(|error| format!("Cannot read {}: {error}", path.display()))?;
+    if text.len() as u64 > MAX_MANIFEST_BYTES {
+        return Err("This file is too large to be a room manifest".into());
+    }
+    Ok(text)
+}
+
 impl RoomGeometry {
     pub fn read(path: &Path) -> Result<Self, String> {
-        let mut text = String::new();
-        std::fs::File::open(path)
-            .and_then(|file| file.take(MAX_MANIFEST_BYTES + 1).read_to_string(&mut text))
-            .map_err(|error| error.to_string())?;
-        if text.len() as u64 > MAX_MANIFEST_BYTES {
-            return Err("This file is too large to be a room manifest".into());
-        }
-        Self::parse(&text)
+        Self::parse(&manifest_text(path)?)
     }
 
     pub fn parse(text: &str) -> Result<Self, String> {

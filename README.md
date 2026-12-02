@@ -177,7 +177,7 @@ AC-4 可以边建索引边播放。扫描结束并找到安全跳转点后，进
 - Windows：`%APPDATA%\com.macinrender.macindecode-spatial-player\data\`
 - Linux：`${XDG_DATA_HOME:-~/.local/share}/com.macinrender.macindecode-spatial-player/`
 
-里面是播放列表数据库（`library.sqlite3`）、设置（`settings.json`）、窗口状态（`app.ron`）、SOFA 文件（`sofa/`）、耳机补偿曲线（`hptf/`）和已导入皮肤（`skins/`）。
+里面是播放列表数据库（`library.sqlite3`）、设置（`settings.json`）、窗口状态（`app.ron`）、SOFA 文件（`sofa/`）、耳机补偿曲线（`hptf/`）、房间包（`rooms/`，每个包一个子目录）和已导入皮肤（`skins/`）。
 删掉整个目录就能恢复初始状态。加 `--data-dir <路径>` 启动可以使用独立的数据目录。
 从 MacinDecode AC-4 Player 升级时，旧目录（名字里是 `macindecode-ac4-player`）会被复制到这里，见[从旧版升级](#从-macindecode-ac-4-player-升级)。
 
