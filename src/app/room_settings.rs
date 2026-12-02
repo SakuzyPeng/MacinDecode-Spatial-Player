@@ -114,7 +114,7 @@ impl PlayerApp {
         if !settings.room.is_empty() {
             room.on_hover_text(&settings.room);
         }
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui.button("Choose room package…").clicked() {
                 self.pick_room_package(RoomPackage::Room, &settings.room, context);
             }
@@ -139,7 +139,7 @@ impl PlayerApp {
         } else {
             hrir.on_hover_text(&settings.room_hrir);
         }
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui.button("Choose HRIR…").clicked() {
                 self.pick_room_package(RoomPackage::Hrir, &settings.room_hrir, context);
             }
@@ -154,7 +154,7 @@ impl PlayerApp {
             }
         });
 
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label("Scene unit");
             egui::ComboBox::from_id_salt("room-scale")
                 .selected_text(settings.room_scale.label())
@@ -484,6 +484,7 @@ fn draw_room_facts(ui: &mut egui::Ui, room: &RoomGeometry) {
     let nominal = room.nominal_reverberation();
     egui::Grid::new("room-geometry-facts")
         .num_columns(2)
+        .max_col_width(ui.available_width() * 0.68)
         .show(ui, |ui| {
             ui.label("Room");
             ui.label(if room.name.is_empty() {

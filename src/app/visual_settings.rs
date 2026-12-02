@@ -63,34 +63,30 @@ impl PlayerApp {
         let mut open = true;
         egui::Window::new("Visual settings")
             .open(&mut open)
-            .resizable(false)
-            .default_width(360.0)
-            .default_height(560.0)
+            .resizable(true)
+            .min_size([255.0, 180.0])
+            .default_size([385.0, 560.0])
+            .vscroll(true)
             .show(context, |ui| {
-                ui.set_max_width(360.0);
-                egui::ScrollArea::vertical()
-                    .max_height((context.content_rect().height() - 120.0).max(180.0))
-                    .show(ui, |ui| {
-                        self.draw_skin_settings(ui, context);
-                        ui.separator();
-                        ui.strong("Audio objects");
-                        ui.checkbox(&mut self.object_numbers_visible, "Element numbers (IDs)")
-                            .on_hover_text("Show numbers on scene objects and the LFE.");
-                        ui.checkbox(&mut self.object_loudness_visible, "Object loudness (LVL)")
-                            .on_hover_text("Show measured levels above objects, in their footprints and along their trails.");
-                        ui.separator();
-                        ui.checkbox(&mut self.fade_silent_objects, "Fade persistently silent objects");
-                        ui.label(RichText::new("Quiet objects fade after about two seconds and return when sound resumes.").small().color(theme::MUTED));
-                        ui.separator();
-                        ui.checkbox(&mut self.meter_bank_open, "Meter bank (side panel)")
-                            .on_hover_text("A row per object beside the scene: level, metadata gain, peak and clipping.");
-                        ui.label(RichText::new("Off by default because it takes width from the scene; the measurement runs either way.").small().color(theme::MUTED));
-                        ui.separator();
-                        ui.strong("Room renderer");
-                        ui.checkbox(&mut self.room_view_enabled, "Draw the modelled room")
-                            .on_hover_text("While the room renderer forms the headphone feed, draw its room at real proportions instead of the panner's box.");
-                        ui.label(RichText::new("The listener sits at the listening position, and objects sit where the room makes them sound. Off shows the panner's box.").small().color(theme::MUTED));
-                    });
+                self.draw_skin_settings(ui, context);
+                ui.separator();
+                ui.strong("Audio objects");
+                ui.checkbox(&mut self.object_numbers_visible, "Element numbers (IDs)")
+                    .on_hover_text("Show numbers on scene objects and the LFE.");
+                ui.checkbox(&mut self.object_loudness_visible, "Object loudness (LVL)")
+                    .on_hover_text("Show measured levels above objects, in their footprints and along their trails.");
+                ui.separator();
+                ui.checkbox(&mut self.fade_silent_objects, "Fade persistently silent objects");
+                ui.label(RichText::new("Quiet objects fade after about two seconds and return when sound resumes.").small().color(theme::MUTED));
+                ui.separator();
+                ui.checkbox(&mut self.meter_bank_open, "Meter bank (side panel)")
+                    .on_hover_text("A row per object beside the scene: level, metadata gain, peak and clipping.");
+                ui.label(RichText::new("Off by default because it takes width from the scene; the measurement runs either way.").small().color(theme::MUTED));
+                ui.separator();
+                ui.strong("Room renderer");
+                ui.checkbox(&mut self.room_view_enabled, "Draw the modelled room")
+                    .on_hover_text("While the room renderer forms the headphone feed, draw its room at real proportions instead of the panner's box.");
+                ui.label(RichText::new("The listener sits at the listening position, and objects sit where the room makes them sound. Off shows the panner's box.").small().color(theme::MUTED));
             });
         self.visual_settings_open = open;
     }
@@ -111,7 +107,7 @@ impl PlayerApp {
             let mut choice = None;
             egui::ComboBox::from_id_salt("listener_skin")
                 .selected_text(selected_name)
-                .width(330.0)
+                .width(ui.available_width())
                 .show_ui(ui, |ui| {
                     if ui
                         .selectable_label(saved.selected.is_none(), "Default figure")
@@ -192,7 +188,7 @@ impl PlayerApp {
         ui.add_enabled_ui(!skin.legacy(), |ui| {
             egui::ComboBox::from_id_salt("listener_skin_body")
                 .selected_text(entry.model.map_or_else(|| auto.clone(), |model| model.label().to_owned()))
-                .width(330.0)
+                .width(ui.available_width())
                 .show_ui(ui, |ui| {
                     if ui.selectable_value(&mut entry.model, None, &auto).clicked() {
                         ui.close();

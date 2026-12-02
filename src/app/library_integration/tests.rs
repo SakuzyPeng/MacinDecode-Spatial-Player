@@ -2113,3 +2113,69 @@ fn failed_profile_save_releases_staging_and_preserves_later_import_adjustments()
     app.flush_persistence();
     app.library.shutdown();
 }
+
+#[test]
+fn audio_and_visual_settings_resize_in_both_dimensions_and_reopen_at_the_chosen_size() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, context) = open(dir.path());
+    settle(&mut app, &context);
+    crate::theme::install(&context);
+    let mut settings = app.output.settings().clone();
+    settings.mode = crate::backend::SpatialBackendKind::SafBinaural;
+    settings.binaural_renderer = crate::backend::BinauralRenderer::Room;
+    settings.room_hrir = "profiles/personal-listener-48k.sofa".into();
+    app.output.install_settings(settings);
+    app.output_page = crate::app::OutputPage::Hrtf;
+    let mut time = 0.0;
+    let mut frame = |app: &mut PlayerApp, events: Vec<egui::Event>| {
+        time += 0.1;
+        ui_frame(app, &context, time, events)
+    };
+    for title in ["Audio settings", "Visual settings"] {
+        let audio = title == "Audio settings";
+        app.output_settings_open = audio;
+        app.visual_settings_open = !audio;
+        frame(&mut app, vec![]);
+        frame(&mut app, vec![]);
+        let rect = || {
+            context.memory(|memory| {
+                memory
+                    .area_rect(egui::Id::new(egui::IntoAtoms::into_atoms(title).text()))
+                    .unwrap()
+            })
+        };
+        let original = rect().size();
+        for delta in [egui::vec2(-55.0, -80.0), egui::vec2(95.0, 105.0)] {
+            let before = rect();
+            let from = before.right_bottom() - egui::vec2(2.0, 2.0);
+            let to = from + delta;
+            let button = |pos, pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            frame(
+                &mut app,
+                vec![egui::Event::PointerMoved(from), button(from, true)],
+            );
+            frame(&mut app, vec![egui::Event::PointerMoved(to)]);
+            frame(&mut app, vec![button(to, false)]);
+            frame(&mut app, vec![]);
+            let change = rect().size() - before.size();
+            assert!(
+                (change - delta).length() < 8.0,
+                "{title}: drag {delta:?}, size changed by {change:?}"
+            );
+        }
+        let resized = rect().size();
+        assert!(resized.x > original.x && resized.y > original.y);
+        app.output_settings_open = false;
+        app.visual_settings_open = false;
+        frame(&mut app, vec![]);
+        app.output_settings_open = audio;
+        app.visual_settings_open = !audio;
+        frame(&mut app, vec![]);
+        assert!((rect().size() - resized).length() < 2.0);
+    }
+}

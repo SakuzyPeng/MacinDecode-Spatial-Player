@@ -392,8 +392,7 @@ pages there are**:
 | Software binaural | `HRTF` / `Headphones` / `Head` |
 | Windows object passthrough | `Head` |
 
-Paging is not only about making each page shorter — the row stays above the content, so no amount of
-page can push the way out of that page off the screen.
+Drag an edge or corner of Audio settings or Visual settings to resize it. The audio page tabs stay in view while the page scrolls.
 
 ### System spatial audio
 

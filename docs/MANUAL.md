@@ -310,7 +310,7 @@ Windows 对象直通对设备有硬性要求，见 README 的
 | Software binaural | `HRTF` / `Headphones` / `Head` |
 | Windows object passthrough | `Head` |
 
-分页的目的不只是让每页短一点——页签固定在内容之上，所以再长的一页也推不走换页的入口。
+拖动 Audio settings 或 Visual settings 的边框或右下角可调整大小。音频设置的页签固定在上方，下面的内容可单独滚动。
 
 ### 系统空间音频
 

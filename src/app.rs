@@ -1833,6 +1833,45 @@ impl PlayerApp {
         );
     }
 
+    fn draw_audio_settings_header(
+        &mut self,
+        ui: &mut egui::Ui,
+        settings: &mut OutputSettings,
+        editable: bool,
+    ) -> OutputPage {
+        ui.add_enabled_ui(editable, |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Playback mode");
+                egui::ComboBox::from_id_salt("spatial-output-mode")
+                    .selected_text(settings.mode.label())
+                    .show_ui(ui, |ui| {
+                        for mode in SpatialBackendKind::ALL {
+                            ui.add_enabled_ui(mode.supported(), |ui| {
+                                ui.selectable_value(&mut settings.mode, mode, mode.label());
+                            });
+                        }
+                    });
+            });
+        });
+        let mode = settings.mode.resolved();
+        let pages = OutputPage::of(mode);
+        let mut page = self.output_page.resolve(mode);
+        if pages.len() > 1 {
+            ui.separator();
+            ui.horizontal_wrapped(|ui| {
+                for &candidate in pages {
+                    if ui
+                        .selectable_value(&mut page, candidate, candidate.label())
+                        .clicked()
+                    {
+                        self.output_page = candidate;
+                    }
+                }
+            });
+        }
+        page
+    }
+
     fn draw_output_settings(&mut self, context: &egui::Context) {
         if !self.output_settings_open {
             return;
@@ -1842,69 +1881,35 @@ impl PlayerApp {
         let head = self.output.head_snapshot();
         let mut manual = None;
         let mut recenter = false;
+        let busy = self.pending_output_change.is_some()
+            || self.sofa_picker.is_some()
+            || self.sofa.busy()
+            || self.hptf_picker.is_some()
+            || self.hptf.busy()
+            || self.room_picker.is_some();
+        let editable = !busy && !self.output.settings_pending();
         egui::Window::new("Audio settings")
             .open(&mut open)
-            .resizable(false)
-            .vscroll(true)
-            .default_width(390.0)
+            .resizable(true)
+            .min_size([300.0, 200.0])
+            .default_size([460.0, 530.0])
             .show(context, |ui| {
-                if let Some(error) = &self.audio_settings_error {
-                    ui.colored_label(theme::WARNING, error);
-                }
-                if self.output.room_switch_pending() && !self.playback_intent {
-                    ui.label("Room change pending. Resume playback to apply it.");
-                } else if self.output.settings_pending() {
-                    ui.label("Preparing audio settings…");
-                }
-                ui.add_enabled_ui(
-                    !self.output.settings_pending()
-                        && self.pending_output_change.is_none()
-                        && self.sofa_picker.is_none()
-                        && !self.sofa.busy()
-                        && self.hptf_picker.is_none()
-                        && !self.hptf.busy()
-                        && self.room_picker.is_none(),
-                    |ui| {
-                        // Not one of the pages: the mode decides which pages
-                        // exist, so it sits above the bar where no page can
-                        // push it off the screen.
-                        ui.horizontal(|ui| {
-                            ui.label("Playback mode");
-                            egui::ComboBox::from_id_salt("spatial-output-mode")
-                                .selected_text(settings.mode.label())
-                                .show_ui(ui, |ui| {
-                                    for mode in SpatialBackendKind::ALL {
-                                        ui.add_enabled_ui(mode.supported(), |ui| {
-                                            ui.selectable_value(
-                                                &mut settings.mode,
-                                                mode,
-                                                mode.label(),
-                                            );
-                                        });
-                                    }
-                                });
-                        });
-                        let mode = settings.mode.resolved();
-                        let pages = OutputPage::of(mode);
-                        let mut page = self.output_page.resolve(mode);
-                        // A lone page needs no bar to choose it.
-                        if pages.len() > 1 {
-                            ui.separator();
-                            ui.horizontal(|ui| {
-                                for &candidate in pages {
-                                    if ui
-                                        .selectable_value(&mut page, candidate, candidate.label())
-                                        .clicked()
-                                    {
-                                        // A fallback only changes what is drawn; an
-                                        // explicit tab choice changes what is remembered.
-                                        self.output_page = page;
-                                    }
-                                }
-                            });
+                let page = self.draw_audio_settings_header(ui, &mut settings, editable);
+                let mode = settings.mode.resolved();
+                ui.separator();
+                egui::ScrollArea::vertical()
+                    .id_salt(("audio-settings-page", mode.label(), page.label()))
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        if let Some(error) = &self.audio_settings_error {
+                            ui.colored_label(theme::WARNING, error);
                         }
-                        ui.separator();
-                        match page {
+                        if self.output.room_switch_pending() && !self.playback_intent {
+                            ui.label("Room change pending. Resume playback to apply it.");
+                        } else if self.output.settings_pending() {
+                            ui.label("Preparing audio settings…");
+                        }
+                        ui.add_enabled_ui(editable, |ui| match page {
                             OutputPage::Speakers => self.draw_speaker_settings(ui, &mut settings),
                             OutputPage::Hrtf => {
                                 self.draw_binaural_page(ui, &mut settings, context);
@@ -1926,9 +1931,8 @@ impl PlayerApp {
                                     );
                                 }
                             }
-                        }
-                    },
-                );
+                        });
+                    });
             });
         self.output_settings_open = open;
         self.change_output_settings(settings, context);
