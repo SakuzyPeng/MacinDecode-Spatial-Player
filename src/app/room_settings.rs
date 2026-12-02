@@ -40,6 +40,10 @@ impl PlayerApp {
         let Some(picker) = self.room_picker.as_mut() else {
             return;
         };
+        if BinauralRenderer::Room.unavailable_reason().is_some() {
+            self.room_picker = None;
+            return;
+        }
         let waker = Waker::from(Arc::new(DialogWake(context.clone())));
         let Poll::Ready(path) = picker
             .future
@@ -86,11 +90,19 @@ impl PlayerApp {
                 .selected_text(settings.binaural_renderer.label())
                 .show_ui(ui, |ui| {
                     for renderer in BinauralRenderer::ALL {
-                        ui.selectable_value(
-                            &mut settings.binaural_renderer,
-                            renderer,
-                            renderer.label(),
-                        );
+                        if let Some(reason) = renderer.unavailable_reason() {
+                            ui.add_enabled(
+                                false,
+                                egui::Button::selectable(false, renderer.label()),
+                            )
+                            .on_disabled_hover_text(reason);
+                        } else {
+                            ui.selectable_value(
+                                &mut settings.binaural_renderer,
+                                renderer,
+                                renderer.label(),
+                            );
+                        }
                     }
                 });
         });

@@ -38,6 +38,15 @@ pub enum BinauralRenderer {
 }
 impl BinauralRenderer {
     pub const ALL: [Self; 2] = [Self::SafHrtf, Self::Room];
+
+    /// A paused renderer stays in the picker so its availability is visible.
+    pub const fn unavailable_reason(self) -> Option<&'static str> {
+        match self {
+            Self::SafHrtf => None,
+            Self::Room => Some("Room is temporarily unavailable."),
+        }
+    }
+
     pub const fn label(self) -> &'static str {
         match self {
             Self::SafHrtf => "SAF HRTF",

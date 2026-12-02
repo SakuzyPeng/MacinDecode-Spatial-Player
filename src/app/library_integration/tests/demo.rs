@@ -236,40 +236,52 @@ fn demo_stop_preserves_saved_file_cursor() {
 
 #[cfg(macinrender_output)]
 #[test]
-fn the_first_room_package_switches_a_running_demo_from_saf_to_room() {
-    use crate::app::room_settings::{RoomPackage, RoomPicker};
-    use crate::backend::BinauralRenderer;
+fn a_saved_room_plays_through_saf_and_keeps_its_room_configuration() {
+    use crate::backend::{BinauralRenderer, SpatialBackendKind};
 
     let directory = tempfile::tempdir().unwrap();
+    let saved = serde_json::json!({"version": 2, "preferences": {"output": {
+        "mode": "SafBinaural",
+        "binaural_renderer": "room",
+        "room": "studio/room.json",
+        "room_hrir": "personal/hrir.json",
+        "room_scale": "fixed",
+        "room_metres_per_unit": 2.5
+    }}});
+    std::fs::write(directory.path().join("settings.json"), saved.to_string()).unwrap();
     let (mut app, context) = open(directory.path());
     settle(&mut app, &context);
+    let settings = app.output.settings();
+    assert_eq!(settings.mode, SpatialBackendKind::SafBinaural);
+    assert_eq!(settings.binaural_renderer, BinauralRenderer::SafHrtf);
+    assert_eq!(settings.room, "studio/room.json");
+    assert_eq!(settings.room_hrir, "personal/hrir.json");
+    assert_eq!(settings.room_fixed_scale(), Some(2.5));
     start_demo(&mut app, &context);
-    assert!(app.output.settings().room.is_empty());
-    let manifest =
-        Path::new(env!("MACINRENDER_CORE_SOURCE")).join("tests/fixtures/room/synthetic/room.json");
-    let picked = manifest.clone();
-    app.room_picker = Some(RoomPicker {
-        package: RoomPackage::Room,
-        future: Box::pin(async move { Some(picked) }),
-    });
-    until(&mut app, &context, |app| {
-        app.output.settings().binaural_renderer == BinauralRenderer::Room
-            && app.output.snapshot().is_playing()
-            && app.output.initial_room().is_some()
-    });
-    assert!(
-        app.audio_settings_error.is_none(),
-        "{:?}",
-        app.audio_settings_error
-    );
-    assert_eq!(app.output.settings().room, manifest.to_str().unwrap());
+    assert!(app.output.active_sofa().is_some());
+    assert!(app.output.initial_room().is_none());
+    assert!(app.room_view().is_none());
 }
 
 #[cfg(macinrender_output)]
 #[test]
-fn selecting_room_in_the_hrtf_page_uses_the_builtin_without_a_picker() {
+fn room_is_visible_and_disabled_in_audio_and_visual_settings() {
+    let disabled = |frame: &egui::FullOutput, label: &str| {
+        frame
+            .platform_output
+            .accesskit_update
+            .as_ref()
+            .unwrap()
+            .nodes
+            .iter()
+            .find(|(_, node)| node.label() == Some(label))
+            .unwrap_or_else(|| panic!("missing control {label}"))
+            .1
+            .is_disabled()
+    };
     let directory = tempfile::tempdir().unwrap();
     let (mut app, context) = open(directory.path());
+    context.enable_accesskit();
     crate::theme::install(&context);
     settle(&mut app, &context);
     let mut settings = app.output.settings().clone();
@@ -282,15 +294,20 @@ fn selecting_room_in_the_hrtf_page_uses_the_builtin_without_a_picker() {
     let page = ui_frame(&mut app, &context, 0.1, vec![]);
     let _ = click_widget(&mut app, &context, widget(&page, "SAF HRTF"), 0.2);
     let popup = ui_frame(&mut app, &context, 0.4, vec![]);
+    assert!(disabled(&popup, "Room"));
     let _ = click_widget(&mut app, &context, widget(&popup, "Room"), 0.5);
-    let room = ui_frame(&mut app, &context, 0.7, vec![]);
+    let page = ui_frame(&mut app, &context, 0.7, vec![]);
     assert!(app.room_picker.is_none());
-    assert!(app.output.settings().room_selected());
-    assert!(app.output.settings().room.is_empty());
-    assert!(app.room_view().is_some());
+    assert!(!app.output.settings().room_selected());
     assert!(
-        painted_text(&room)
+        painted_text(&page)
             .iter()
-            .any(|(text, _, _)| text == "HRIR: Built-in SADIE II D1")
+            .any(|(text, _, _)| text == "Choose SOFA…")
     );
+
+    app.output_settings_open = false;
+    app.visual_settings_open = true;
+    let _ = ui_frame(&mut app, &context, 0.8, vec![]);
+    let visual = ui_frame(&mut app, &context, 1.0, vec![]);
+    assert!(disabled(&visual, "Draw the modelled room"));
 }

@@ -23,7 +23,7 @@ Triple Balance 要求完整的 7.1.2 bed。播放器在原生边界为 LFE 增�
   SAF 的等功率模式由播放器按块生成两路目的 PCM，Core 使用 Direct，避免再次合成或复制。单路源补齐一个不与源 ID 冲突的输出 LFE ID，不进入源场景和电平表。
   检测在增益/静音之后按音频块执行（阈值 `1e-12`），不在逐采样过零点改变增益。Windows 对象直通只有一个 LFE 槽位：单路有信号时原电平通过，两路都有信号时按 `(LFE1 + LFE2) / sqrt(2)` 合成。
   更换 LFE 路由会准备新的输出并沿用当前播放位置，避免已排队 PCM 跨越两种归一化策略。
-- 软件双耳：SAF HRTF，默认内置 SADIE II D1，可选择用户 SOFA；渲染器另可选 [Room](#房间双耳)。
+- 软件双耳使用 SAF HRTF，默认内置 SADIE II D1，可选择用户 SOFA。[Room 暂时停用](#房间双耳)。
 - 系统模式跟随系统默认输出。Windows 的固定床超出静态槽位的位置采用所选后端的几何；
   静态槽位的最终角度由 Windows 的空间化器决定。
 - 软件朝向在 Mac 优先使用 AirPods，缺失或权限不可用时使用手动朝向；Windows 使用手动朝向。
@@ -59,7 +59,7 @@ Audio settings 的内容按**播放模式**分页，页签由 `OutputPage::of` �
 
 ## 房间双耳
 
-软件双耳的 `HRTF` 页顶部是 `Binaural renderer`：SAF HRTF（默认）或 Room，与系统空间音频的
+软件双耳的 `HRTF` 页顶部是 `Binaural renderer`：SAF HRTF（默认）或 Room（暂时置灰），与系统空间音频的
 `Speaker renderer` 同构——两者向同一个立体声设备写同样的两声道，所以是模式内的选择而不是新模式，
 设备、头追和 `Headphones` 页沿用软件双耳。偏好字段为 `binaural_renderer`（`saf-hrtf` / `room`），
 旧设置缺省为 SAF HRTF。首次选择 Room 使用内置 48 kHz 参考房间和 SADIE II D1。Room 另存 `room`（自选房间清单，空为内置房间）、`room_hrir`（个人 HRIR 包清单，空为房间包
