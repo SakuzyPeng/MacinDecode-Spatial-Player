@@ -402,6 +402,7 @@ Triple Balance 已支持三个布局，后台验证完成后可选。LFE 使用�
 先到 [AutoEq 网站](https://autoeq.app/) 搜索自己的耳机型号，下载参数均衡器（Parametric EQ）文本配置，
 再在 `Headphones` 页载入。播放器支持 AutoEq 的 `ParametricEQ.txt` 格式。
 选中的文件会复制到数据目录的 `hptf/` 中统一管理，和 SOFA 一样按 **available** / **in use** 列出。
+SOFA 和 HpTF 列表里的 **missing** 表示文件已找不到。点行内的 **Forget** 可清除一条记录，点 **Clear missing** 可一次清除当前列表中的所有缺失记录。
 
 设置里会画出响应曲线，含 preamp 和实际生效的额外衰减，顶线为满刻度——可以直接看出它把哪些频段抬了多少、
 还剩多少余量。曲线仍然高于 0 dBFS 时，可以让播放器再压一点。

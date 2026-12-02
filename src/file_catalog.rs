@@ -50,6 +50,10 @@ pub struct Entry {
     pub status: String,
 }
 impl Entry {
+    pub fn is_missing(&self) -> bool {
+        self.status == "missing"
+    }
+
     pub fn selectable(&self) -> bool {
         self.status == "unverified"
     }
@@ -92,6 +96,27 @@ impl Catalog {
     pub fn busy(&self) -> bool {
         self.worker.is_some()
     }
+    /// Forget a missing relative path, or all missing entries when no path is given.
+    pub fn forget_missing(&mut self, path: Option<&Path>) -> bool {
+        if self.busy() {
+            return false; // The scan owns a snapshot of the previous index.
+        }
+        let before = self.files.len();
+        self.files
+            .retain(|entry| !entry.is_missing() || path.is_some_and(|path| path != entry.path));
+        if self.files.len() == before {
+            return false;
+        }
+        self.update_count();
+        true
+    }
+
+    fn update_count(&mut self) {
+        let count = self.files.len();
+        let unit = if count == 1 { "entry" } else { "entries" };
+        self.message = format!("{count} {} {unit}", self.kind.noun);
+    }
+
     /// Rescan the folder, importing `imports` into it first, in order. The
     /// imported copies come back from [`Self::poll`] in the same order.
     pub fn refresh(&mut self, imports: Vec<PathBuf>, context: &eframe::egui::Context) {
@@ -127,7 +152,7 @@ impl Catalog {
         match result {
             Ok((entries, imported)) => {
                 self.files.clone_from(&entries);
-                self.message = format!("{} {} entries", entries.len(), self.kind.noun);
+                self.update_count();
                 Some((entries, imported))
             }
             Err(error) => {
@@ -389,6 +414,31 @@ mod tests {
                 .to_string_lossy()
                 .starts_with(".sofa-import-")
         }));
+    }
+
+    #[test]
+    fn forgetting_only_changes_missing_records_in_an_idle_catalog() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut catalog = Catalog::new(HPTF, dir.path().to_owned());
+        let entry = |path: &str, status: &str| Entry {
+            path: path.into(),
+            sha256: None,
+            status: status.into(),
+        };
+        catalog.files = vec![
+            entry("ok.txt", "unverified"),
+            entry("locked.txt", "unreadable"),
+            entry("gone.txt", "missing"),
+        ];
+        assert!(!catalog.forget_missing(Some(Path::new("ok.txt"))));
+        assert!(!catalog.forget_missing(Some(Path::new("locked.txt"))));
+        assert!(catalog.forget_missing(None));
+        assert_eq!(catalog.files.len(), 2);
+        assert!(!catalog.forget_missing(None));
+        catalog.files.push(entry("gone.txt", "missing"));
+        catalog.refresh(Vec::new(), &eframe::egui::Context::default());
+        assert!(!catalog.forget_missing(None));
+        assert_eq!(catalog.files.len(), 3);
     }
 
     #[test]

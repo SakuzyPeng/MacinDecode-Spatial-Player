@@ -2034,15 +2034,16 @@ impl PlayerApp {
             }
         });
         ui.label(self.sofa.root.display().to_string());
-        ui.label(&self.sofa.message);
-        let (clicked, _) = draw_catalog_files(
+        let (action, _) = draw_catalog_files(
             ui,
             &self.sofa,
             self.output.active_sofa().as_slice(),
             Path::new(&settings.sofa),
             &mut self.sofa_shown,
         );
-        if let Some(full_path) = clicked {
+        if let Some(full_path) =
+            action.and_then(|action| action.apply(&mut self.sofa, &mut self.library))
+        {
             if let Some(path) = full_path.to_str() {
                 path.clone_into(&mut settings.sofa);
             } else {
@@ -2151,12 +2152,11 @@ impl PlayerApp {
             }
         });
         ui.label(self.hptf.root.display().to_string());
-        ui.label(&self.hptf.message);
         if settings.headphones.separate_ears && !settings.headphones.ready() {
             ui.label("Choose both ear profiles to apply headphone compensation.");
         }
         let active = self.output.active_hptf();
-        let (clicked, hovered) = draw_catalog_files(
+        let (action, hovered) = draw_catalog_files(
             ui,
             &self.hptf,
             active.as_ref().map_or(&[], |ears| ears.as_slice()),
@@ -2164,7 +2164,9 @@ impl PlayerApp {
             &mut self.hptf_shown,
         );
         let hovered = hovered.and_then(|path| path.to_str().map(str::to_owned));
-        if let Some(full_path) = clicked {
+        if let Some(full_path) =
+            action.and_then(|action| action.apply(&mut self.hptf, &mut self.library))
+        {
             if let Some(path) = full_path.to_str() {
                 path.clone_into(edited.profile_mut(settings));
             } else {
@@ -4533,8 +4535,30 @@ fn draw_head_page(
 /// there is more below.
 const CATALOG_ROWS_SHOWN: f32 = 4.0;
 
-/// Draw one managed folder as a bounded list, and report the file that was
-/// clicked and the one under the pointer.
+enum CatalogAction {
+    Select(PathBuf),
+    ForgetMissing(Option<PathBuf>),
+}
+
+impl CatalogAction {
+    fn apply(
+        self,
+        catalog: &mut crate::file_catalog::Catalog,
+        library: &mut crate::library::LibraryController,
+    ) -> Option<PathBuf> {
+        match self {
+            Self::Select(path) => Some(path),
+            Self::ForgetMissing(path) => {
+                if catalog.forget_missing(path.as_deref()) {
+                    library.save_file_index(catalog.kind, catalog.files.clone());
+                }
+                None
+            }
+        }
+    }
+}
+
+/// Draw a managed folder and report the requested action and the file under the pointer.
 ///
 /// `shown` is the row this list last scrolled to, and it is what keeps
 /// bringing the selection into view a one-shot rather than a scroll position
@@ -4547,10 +4571,31 @@ fn draw_catalog_files(
     in_use: &[&str],
     selected: &Path,
     shown: &mut Option<PathBuf>,
-) -> (Option<PathBuf>, Option<PathBuf>) {
+) -> (Option<CatalogAction>, Option<PathBuf>) {
     let row = ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
     let bring_into_view = shown.as_deref() != Some(selected);
-    let (mut clicked, mut hovered, mut present) = (None, None, false);
+    let (mut action, mut hovered, mut present) = (None, None, false);
+    let missing = catalog
+        .files
+        .iter()
+        .filter(|entry| entry.is_missing())
+        .count();
+    if !catalog.message.is_empty() || missing > 0 {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(&catalog.message);
+            if missing > 0
+                && ui
+                    .add_enabled(
+                        !catalog.busy(),
+                        egui::Button::new(format!("Clear missing ({missing})")).small(),
+                    )
+                    .on_hover_text("Remove all missing records from this catalog.")
+                    .clicked()
+            {
+                action = Some(CatalogAction::ForgetMissing(None));
+            }
+        });
+    }
     egui::ScrollArea::vertical()
         .id_salt(("catalog-files", catalog.kind.slug))
         .max_height(row * CATALOG_ROWS_SHOWN)
@@ -4560,13 +4605,26 @@ fn draw_catalog_files(
                 let full_path = catalog.root.join(&file.path);
                 let is_selected = selected == full_path;
                 let active = in_use.iter().any(|path| Path::new(path) == full_path);
-                let response = ui.add_enabled(
-                    file.selectable(),
-                    egui::Button::selectable(
-                        is_selected,
-                        format!("{} · {}", file.path.display(), file.display_status(active)),
-                    ),
+                let row = egui::Button::selectable(
+                    is_selected,
+                    format!("{} · {}", file.path.display(), file.display_status(active)),
                 );
+                let response = if file.is_missing() {
+                    ui.horizontal_wrapped(|ui| {
+                        let label = ui.add_enabled(false, row);
+                        if ui
+                            .add_enabled(!catalog.busy(), egui::Button::new("Forget").small())
+                            .on_hover_text(format!("Remove {} from this list", file.path.display()))
+                            .clicked()
+                        {
+                            action = Some(CatalogAction::ForgetMissing(Some(file.path.clone())));
+                        }
+                        label
+                    })
+                    .inner
+                } else {
+                    ui.add_enabled(file.selectable(), row)
+                };
                 // Only a row that can be chosen can be asked about; one still
                 // importing has no settled file to read.
                 if file.selectable() && response.hovered() {
@@ -4581,12 +4639,12 @@ fn draw_catalog_files(
                     }
                 }
                 if response.clicked() {
-                    clicked = Some(full_path);
+                    action = Some(CatalogAction::Select(full_path));
                 }
             }
         });
     *shown = present.then(|| selected.to_path_buf());
-    (clicked, hovered)
+    (action, hovered)
 }
 
 /// Centre and height of the geometry under a nameplate. An LFE cabinet has

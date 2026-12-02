@@ -507,6 +507,7 @@ Find your headphone model on the [AutoEq website](https://autoeq.app/) and downl
 text profile, then load it on the `Headphones` page. The player accepts AutoEq's `ParametricEQ.txt`
 format. The file you pick is copied into the `hptf/` folder in the data directory and listed with the
 same **available** / **in use** states as a SOFA.
+In either list, click **Forget** beside a missing file to remove its entry, or **Clear missing** to clear all missing entries in that list.
 
 The settings window plots the profile's response with the preamp and any applied automatic trim
 folded in, so full scale is the top rule and you can see what it lifts and how much headroom is left.

@@ -1918,6 +1918,90 @@ fn settle_file_catalogs(app: &mut PlayerApp, context: &egui::Context) {
     }
 }
 
+#[cfg(macinrender_output)]
+#[test]
+fn missing_catalog_rows_can_be_forgotten_individually_or_together_across_restarts() {
+    use crate::app::OutputPage;
+    use crate::backend::SpatialBackendKind;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, context) = open(dir.path());
+    let hptf = app.hptf.root.clone();
+    let sofa = app.sofa.root.clone();
+    for name in ["a.txt", "b.txt", "c.txt", "live.txt"] {
+        std::fs::write(hptf.join(name), "Preamp: -2 dB\n").unwrap();
+    }
+    std::fs::write(sofa.join("old.sofa"), b"catalog fixture").unwrap();
+    settle_file_catalogs(&mut app, &context);
+    for name in ["a.txt", "b.txt", "c.txt"] {
+        std::fs::remove_file(hptf.join(name)).unwrap();
+    }
+    std::fs::remove_file(sofa.join("old.sofa")).unwrap();
+    app.hptf.refresh(Vec::new(), &context);
+    app.sofa.refresh(Vec::new(), &context);
+    settle_file_catalogs(&mut app, &context);
+
+    let mut settings = app.output.settings().clone();
+    settings.mode = SpatialBackendKind::SafBinaural;
+    settings.headphones.shared.profile = hptf.join("a.txt").to_str().unwrap().to_owned();
+    settings.headphones.pair.left = hptf.join("b.txt").to_str().unwrap().to_owned();
+    app.output.install_settings(settings.clone());
+    app.output_settings_open = true;
+    app.output_page = OutputPage::Headphones;
+    let click = |app: &mut PlayerApp, context: &egui::Context, label: &str, time| {
+        let _ = ui_frame(app, context, time, vec![]);
+        let page = ui_frame(app, context, time + 0.1, vec![]);
+        let pos = painted_text(&page)
+            .into_iter()
+            .find(|(text, rect, clip)| text == label && clip.contains(rect.center()))
+            .unwrap_or_else(|| panic!("missing control: {label}"))
+            .1
+            .center();
+        click_widget(app, context, pos, time + 0.2);
+    };
+
+    click(&mut app, &context, "Forget", 0.0);
+    let paths: Vec<_> = app
+        .hptf
+        .files
+        .iter()
+        .map(|entry| entry.path.as_path())
+        .collect();
+    assert_eq!(paths, ["b.txt", "c.txt", "live.txt"].map(Path::new));
+    click(&mut app, &context, "Clear missing (2)", 1.0);
+    assert_eq!(app.hptf.files.len(), 1);
+    assert_eq!(app.hptf.message, "1 AutoEq profile entry");
+    assert!(app.sofa.files[0].is_missing());
+    assert_eq!(app.output.settings(), &settings);
+    app.flush_persistence();
+    app.library.shutdown();
+    drop(app);
+
+    let (mut app, context) = open(dir.path());
+    settle_file_catalogs(&mut app, &context);
+    assert_eq!(app.hptf.files.len(), 1);
+    assert_eq!(app.hptf.files[0].path, Path::new("live.txt"));
+    assert_eq!(
+        std::fs::read(hptf.join("live.txt")).unwrap(),
+        b"Preamp: -2 dB\n"
+    );
+    assert_eq!(app.output.settings().headphones, settings.headphones);
+    assert!(app.sofa.files[0].is_missing());
+    app.output_settings_open = true;
+    app.output_page = OutputPage::Hrtf;
+    click(&mut app, &context, "Clear missing (1)", 0.0);
+    assert!(app.sofa.files.is_empty());
+    std::fs::write(hptf.join("a.txt"), "Preamp: -3 dB\n").unwrap();
+    app.hptf.refresh(Vec::new(), &context);
+    settle_file_catalogs(&mut app, &context);
+    assert!(
+        app.hptf
+            .files
+            .iter()
+            .any(|entry| entry.path == Path::new("a.txt") && entry.selectable())
+    );
+}
+
 /// Saving a tuned profile has one invariant worth a test: selecting the new
 /// file and putting the knobs back are *one* settings change. Split them and a
 /// frame of the new profile — which already has the adjustment in its bands —
