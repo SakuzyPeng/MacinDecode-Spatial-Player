@@ -209,7 +209,7 @@ checksum = "940b3a0ca603d1eade50a4846a2afffd5ef57a9feac2c0e2ec2e14f9ead76000"
 [[package]]
 name = "apac-cac"
 version = "0.2.0"
-source = "git+https://github.com/SakuzyPeng/MacinDecode-APAC-Core.git?rev=90c025b61c10d91296f9244915771ba4ac45251c#90c025b61c10d91296f9244915771ba4ac45251c"
+source = "git+https://github.com/SakuzyPeng/MacinDecode-APAC-Core.git?rev=bd3896677620edce48de2b889f263dcb294079fc#bd3896677620edce48de2b889f263dcb294079fc"
 dependencies = [
  "serde",
  "serde_json",
@@ -218,7 +218,7 @@ dependencies = [
 [[package]]
 name = "apac-container"
 version = "0.2.0"
-source = "git+https://github.com/SakuzyPeng/MacinDecode-APAC-Core.git?rev=90c025b61c10d91296f9244915771ba4ac45251c#90c025b61c10d91296f9244915771ba4ac45251c"
+source = "git+https://github.com/SakuzyPeng/MacinDecode-APAC-Core.git?rev=bd3896677620edce48de2b889f263dcb294079fc#bd3896677620edce48de2b889f263dcb294079fc"
 dependencies = [
  "apac-core",
  "sha2",
@@ -227,7 +227,7 @@ dependencies = [
 [[package]]
 name = "apac-core"
 version = "0.2.0"
-source = "git+https://github.com/SakuzyPeng/MacinDecode-APAC-Core.git?rev=90c025b61c10d91296f9244915771ba4ac45251c#90c025b61c10d91296f9244915771ba4ac45251c"
+source = "git+https://github.com/SakuzyPeng/MacinDecode-APAC-Core.git?rev=bd3896677620edce48de2b889f263dcb294079fc#bd3896677620edce48de2b889f263dcb294079fc"
 dependencies = [
  "apac-cac",
  "libm",
@@ -909,7 +909,7 @@ dependencies = [
 [[package]]
 name = "cpal"
 version = "0.18.2"
-source = "git+https://github.com/SakuzyPeng/MacinRender-ADM-Core.git?rev=8d2ca2922817957566ec3adc9299ce4d4c04e35d#8d2ca2922817957566ec3adc9299ce4d4c04e35d"
+source = "git+https://github.com/SakuzyPeng/MacinRender-ADM-Core.git?rev=475efcb94a0952d872daa7fea815aa506ce4d277#475efcb94a0952d872daa7fea815aa506ce4d277"
 dependencies = [
  "alsa",
  "alsa-sys",
@@ -1145,7 +1145,7 @@ checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
 [[package]]
 name = "ebur128"
 version = "0.1.10"
-source = "git+https://github.com/SakuzyPeng/MacinRender-ADM-Core.git?rev=8d2ca2922817957566ec3adc9299ce4d4c04e35d#8d2ca2922817957566ec3adc9299ce4d4c04e35d"
+source = "git+https://github.com/SakuzyPeng/MacinRender-ADM-Core.git?rev=475efcb94a0952d872daa7fea815aa506ce4d277#475efcb94a0952d872daa7fea815aa506ce4d277"
 dependencies = [
  "bitflags 1.3.2",
  "dasp_frame",
@@ -2335,12 +2335,12 @@ source = "git+https://github.com/SakuzyPeng/MacinFormat-ADM-Core?rev=158b1760e22
 [[package]]
 name = "macindecode-ac4-bitstream"
 version = "0.2.0"
-source = "git+https://github.com/SakuzyPeng/MacinDecode-AC4-Core.git?rev=69685c0cf5ddbd2bf38fa0568ae35f0bc4aa980f#69685c0cf5ddbd2bf38fa0568ae35f0bc4aa980f"
+source = "git+https://github.com/SakuzyPeng/MacinDecode-AC4-Core.git?rev=862f894c0716afd7757b91ce400fc307fe00a6e4#862f894c0716afd7757b91ce400fc307fe00a6e4"
 
 [[package]]
 name = "macindecode-ac4-decode"
 version = "0.2.0"
-source = "git+https://github.com/SakuzyPeng/MacinDecode-AC4-Core.git?rev=69685c0cf5ddbd2bf38fa0568ae35f0bc4aa980f#69685c0cf5ddbd2bf38fa0568ae35f0bc4aa980f"
+source = "git+https://github.com/SakuzyPeng/MacinDecode-AC4-Core.git?rev=862f894c0716afd7757b91ce400fc307fe00a6e4#862f894c0716afd7757b91ce400fc307fe00a6e4"
 dependencies = [
  "libm",
  "macindecode-ac4-bitstream",
@@ -2349,7 +2349,7 @@ dependencies = [
 [[package]]
 name = "macindecode-ac4-inspect"
 version = "0.2.0"
-source = "git+https://github.com/SakuzyPeng/MacinDecode-AC4-Core.git?rev=69685c0cf5ddbd2bf38fa0568ae35f0bc4aa980f#69685c0cf5ddbd2bf38fa0568ae35f0bc4aa980f"
+source = "git+https://github.com/SakuzyPeng/MacinDecode-AC4-Core.git?rev=862f894c0716afd7757b91ce400fc307fe00a6e4#862f894c0716afd7757b91ce400fc307fe00a6e4"
 dependencies = [
  "macindecode-ac4-bitstream",
  "macindecode-ac4-metadata",
@@ -2361,7 +2361,7 @@ dependencies = [
 [[package]]
 name = "macindecode-ac4-metadata"
 version = "0.2.0"
-source = "git+https://github.com/SakuzyPeng/MacinDecode-AC4-Core.git?rev=69685c0cf5ddbd2bf38fa0568ae35f0bc4aa980f#69685c0cf5ddbd2bf38fa0568ae35f0bc4aa980f"
+source = "git+https://github.com/SakuzyPeng/MacinDecode-AC4-Core.git?rev=862f894c0716afd7757b91ce400fc307fe00a6e4#862f894c0716afd7757b91ce400fc307fe00a6e4"
 dependencies = [
  "macindecode-ac4-bitstream",
  "macindecode-ac4-decode",
@@ -2370,7 +2370,7 @@ dependencies = [
 [[package]]
 name = "macindecode-ac4-mp4"
 version = "0.2.0"
-source = "git+https://github.com/SakuzyPeng/MacinDecode-AC4-Core.git?rev=69685c0cf5ddbd2bf38fa0568ae35f0bc4aa980f#69685c0cf5ddbd2bf38fa0568ae35f0bc4aa980f"
+source = "git+https://github.com/SakuzyPeng/MacinDecode-AC4-Core.git?rev=862f894c0716afd7757b91ce400fc307fe00a6e4#862f894c0716afd7757b91ce400fc307fe00a6e4"
 dependencies = [
  "macindecode-ac4-bitstream",
 ]
@@ -2378,7 +2378,7 @@ dependencies = [
 [[package]]
 name = "macindecode-ac4-scene"
 version = "0.2.0"
-source = "git+https://github.com/SakuzyPeng/MacinDecode-AC4-Core.git?rev=69685c0cf5ddbd2bf38fa0568ae35f0bc4aa980f#69685c0cf5ddbd2bf38fa0568ae35f0bc4aa980f"
+source = "git+https://github.com/SakuzyPeng/MacinDecode-AC4-Core.git?rev=862f894c0716afd7757b91ce400fc307fe00a6e4#862f894c0716afd7757b91ce400fc307fe00a6e4"
 dependencies = [
  "macindecode-ac4-bitstream",
  "macindecode-ac4-decode",
@@ -2528,7 +2528,7 @@ dependencies = [
 [[package]]
 name = "mradm-capi"
 version = "0.1.0"
-source = "git+https://github.com/SakuzyPeng/MacinRender-ADM-Core.git?rev=8d2ca2922817957566ec3adc9299ce4d4c04e35d#8d2ca2922817957566ec3adc9299ce4d4c04e35d"
+source = "git+https://github.com/SakuzyPeng/MacinRender-ADM-Core.git?rev=475efcb94a0952d872daa7fea815aa506ce4d277#475efcb94a0952d872daa7fea815aa506ce4d277"
 dependencies = [
  "macin-adm",
  "mradm-cli",
@@ -2545,7 +2545,7 @@ dependencies = [
 [[package]]
 name = "mradm-cli"
 version = "0.1.0"
-source = "git+https://github.com/SakuzyPeng/MacinRender-ADM-Core.git?rev=8d2ca2922817957566ec3adc9299ce4d4c04e35d#8d2ca2922817957566ec3adc9299ce4d4c04e35d"
+source = "git+https://github.com/SakuzyPeng/MacinRender-ADM-Core.git?rev=475efcb94a0952d872daa7fea815aa506ce4d277#475efcb94a0952d872daa7fea815aa506ce4d277"
 dependencies = [
  "clap",
  "mradm-dsp",
@@ -2556,7 +2556,7 @@ dependencies = [
 [[package]]
 name = "mradm-dsp"
 version = "0.1.0"
-source = "git+https://github.com/SakuzyPeng/MacinRender-ADM-Core.git?rev=8d2ca2922817957566ec3adc9299ce4d4c04e35d#8d2ca2922817957566ec3adc9299ce4d4c04e35d"
+source = "git+https://github.com/SakuzyPeng/MacinRender-ADM-Core.git?rev=475efcb94a0952d872daa7fea815aa506ce4d277#475efcb94a0952d872daa7fea815aa506ce4d277"
 dependencies = [
  "ebur128",
  "libm",
@@ -2574,7 +2574,7 @@ dependencies = [
 [[package]]
 name = "mradm-ear"
 version = "0.1.0"
-source = "git+https://github.com/SakuzyPeng/MacinRender-ADM-Core.git?rev=8d2ca2922817957566ec3adc9299ce4d4c04e35d#8d2ca2922817957566ec3adc9299ce4d4c04e35d"
+source = "git+https://github.com/SakuzyPeng/MacinRender-ADM-Core.git?rev=475efcb94a0952d872daa7fea815aa506ce4d277#475efcb94a0952d872daa7fea815aa506ce4d277"
 dependencies = [
  "libm",
  "nalgebra",
@@ -2584,7 +2584,7 @@ dependencies = [
 [[package]]
 name = "mradm-engine"
 version = "0.1.0"
-source = "git+https://github.com/SakuzyPeng/MacinRender-ADM-Core.git?rev=8d2ca2922817957566ec3adc9299ce4d4c04e35d#8d2ca2922817957566ec3adc9299ce4d4c04e35d"
+source = "git+https://github.com/SakuzyPeng/MacinRender-ADM-Core.git?rev=475efcb94a0952d872daa7fea815aa506ce4d277#475efcb94a0952d872daa7fea815aa506ce4d277"
 dependencies = [
  "macin-adm",
  "mradm-dsp",
@@ -2597,7 +2597,7 @@ dependencies = [
 [[package]]
 name = "mradm-ffi"
 version = "0.1.0"
-source = "git+https://github.com/SakuzyPeng/MacinRender-ADM-Core.git?rev=8d2ca2922817957566ec3adc9299ce4d4c04e35d#8d2ca2922817957566ec3adc9299ce4d4c04e35d"
+source = "git+https://github.com/SakuzyPeng/MacinRender-ADM-Core.git?rev=475efcb94a0952d872daa7fea815aa506ce4d277#475efcb94a0952d872daa7fea815aa506ce4d277"
 dependencies = [
  "cpal",
  "libc",
@@ -2621,7 +2621,7 @@ dependencies = [
 [[package]]
 name = "mradm-islands-sys"
 version = "0.1.0"
-source = "git+https://github.com/SakuzyPeng/MacinRender-ADM-Core.git?rev=8d2ca2922817957566ec3adc9299ce4d4c04e35d#8d2ca2922817957566ec3adc9299ce4d4c04e35d"
+source = "git+https://github.com/SakuzyPeng/MacinRender-ADM-Core.git?rev=475efcb94a0952d872daa7fea815aa506ce4d277#475efcb94a0952d872daa7fea815aa506ce4d277"
 dependencies = [
  "cmake",
 ]
@@ -2629,17 +2629,17 @@ dependencies = [
 [[package]]
 name = "mradm-json"
 version = "0.1.0"
-source = "git+https://github.com/SakuzyPeng/MacinRender-ADM-Core.git?rev=8d2ca2922817957566ec3adc9299ce4d4c04e35d#8d2ca2922817957566ec3adc9299ce4d4c04e35d"
+source = "git+https://github.com/SakuzyPeng/MacinRender-ADM-Core.git?rev=475efcb94a0952d872daa7fea815aa506ce4d277#475efcb94a0952d872daa7fea815aa506ce4d277"
 
 [[package]]
 name = "mradm-math"
 version = "0.1.0"
-source = "git+https://github.com/SakuzyPeng/MacinRender-ADM-Core.git?rev=8d2ca2922817957566ec3adc9299ce4d4c04e35d#8d2ca2922817957566ec3adc9299ce4d4c04e35d"
+source = "git+https://github.com/SakuzyPeng/MacinRender-ADM-Core.git?rev=475efcb94a0952d872daa7fea815aa506ce4d277#475efcb94a0952d872daa7fea815aa506ce4d277"
 
 [[package]]
 name = "mradm-osc"
 version = "0.1.0"
-source = "git+https://github.com/SakuzyPeng/MacinRender-ADM-Core.git?rev=8d2ca2922817957566ec3adc9299ce4d4c04e35d#8d2ca2922817957566ec3adc9299ce4d4c04e35d"
+source = "git+https://github.com/SakuzyPeng/MacinRender-ADM-Core.git?rev=475efcb94a0952d872daa7fea815aa506ce4d277#475efcb94a0952d872daa7fea815aa506ce4d277"
 dependencies = [
  "mradm-dsp",
  "mradm-json",
@@ -2649,7 +2649,7 @@ dependencies = [
 [[package]]
 name = "mradm-render"
 version = "0.1.0"
-source = "git+https://github.com/SakuzyPeng/MacinRender-ADM-Core.git?rev=8d2ca2922817957566ec3adc9299ce4d4c04e35d#8d2ca2922817957566ec3adc9299ce4d4c04e35d"
+source = "git+https://github.com/SakuzyPeng/MacinRender-ADM-Core.git?rev=475efcb94a0952d872daa7fea815aa506ce4d277#475efcb94a0952d872daa7fea815aa506ce4d277"
 dependencies = [
  "macin-adm",
  "mradm-dsp",
@@ -2663,7 +2663,7 @@ dependencies = [
 [[package]]
 name = "mradm-scene"
 version = "0.1.0"
-source = "git+https://github.com/SakuzyPeng/MacinRender-ADM-Core.git?rev=8d2ca2922817957566ec3adc9299ce4d4c04e35d#8d2ca2922817957566ec3adc9299ce4d4c04e35d"
+source = "git+https://github.com/SakuzyPeng/MacinRender-ADM-Core.git?rev=475efcb94a0952d872daa7fea815aa506ce4d277#475efcb94a0952d872daa7fea815aa506ce4d277"
 dependencies = [
  "macin-adm",
  "mradm-dsp",
@@ -2674,7 +2674,7 @@ dependencies = [
 [[package]]
 name = "mradm-wav"
 version = "0.1.0"
-source = "git+https://github.com/SakuzyPeng/MacinRender-ADM-Core.git?rev=8d2ca2922817957566ec3adc9299ce4d4c04e35d#8d2ca2922817957566ec3adc9299ce4d4c04e35d"
+source = "git+https://github.com/SakuzyPeng/MacinRender-ADM-Core.git?rev=475efcb94a0952d872daa7fea815aa506ce4d277#475efcb94a0952d872daa7fea815aa506ce4d277"
 dependencies = [
  "macin-bwf",
 ]
@@ -3297,7 +3297,7 @@ dependencies = [
 
 [[package]]
 name = "openjoc-api"
-version = "0.20.2"
+version = "0.21.0"
 dependencies = [
  "openjoc-eac3",
  "openjoc-emdf",
@@ -3308,20 +3308,20 @@ dependencies = [
 
 [[package]]
 name = "openjoc-bitio"
-version = "0.20.2"
-source = "git+https://github.com/chyinan/OpenJOC.git?rev=b586b25f21cc0d84306e8c01bf8e270da88dfc64#b586b25f21cc0d84306e8c01bf8e270da88dfc64"
+version = "0.21.0"
+source = "git+https://github.com/chyinan/OpenJOC.git?rev=a4ed13b8f48d7350bb100d1903f895944d4f862f#a4ed13b8f48d7350bb100d1903f895944d4f862f"
 
 [[package]]
 name = "openjoc-container"
-version = "0.20.2"
-source = "git+https://github.com/chyinan/OpenJOC.git?rev=b586b25f21cc0d84306e8c01bf8e270da88dfc64#b586b25f21cc0d84306e8c01bf8e270da88dfc64"
+version = "0.21.0"
+source = "git+https://github.com/chyinan/OpenJOC.git?rev=a4ed13b8f48d7350bb100d1903f895944d4f862f#a4ed13b8f48d7350bb100d1903f895944d4f862f"
 dependencies = [
  "openjoc-eac3",
 ]
 
 [[package]]
 name = "openjoc-eac3"
-version = "0.20.2"
+version = "0.21.0"
 dependencies = [
  "openjoc-bitio",
  "openjoc-emdf",
@@ -3332,16 +3332,16 @@ dependencies = [
 
 [[package]]
 name = "openjoc-emdf"
-version = "0.20.2"
-source = "git+https://github.com/chyinan/OpenJOC.git?rev=b586b25f21cc0d84306e8c01bf8e270da88dfc64#b586b25f21cc0d84306e8c01bf8e270da88dfc64"
+version = "0.21.0"
+source = "git+https://github.com/chyinan/OpenJOC.git?rev=a4ed13b8f48d7350bb100d1903f895944d4f862f#a4ed13b8f48d7350bb100d1903f895944d4f862f"
 dependencies = [
  "openjoc-bitio",
 ]
 
 [[package]]
 name = "openjoc-joc"
-version = "0.20.2"
-source = "git+https://github.com/chyinan/OpenJOC.git?rev=b586b25f21cc0d84306e8c01bf8e270da88dfc64#b586b25f21cc0d84306e8c01bf8e270da88dfc64"
+version = "0.21.0"
+source = "git+https://github.com/chyinan/OpenJOC.git?rev=a4ed13b8f48d7350bb100d1903f895944d4f862f#a4ed13b8f48d7350bb100d1903f895944d4f862f"
 dependencies = [
  "num-complex",
  "openjoc-bitio",
@@ -3351,8 +3351,8 @@ dependencies = [
 
 [[package]]
 name = "openjoc-oamd"
-version = "0.20.2"
-source = "git+https://github.com/chyinan/OpenJOC.git?rev=b586b25f21cc0d84306e8c01bf8e270da88dfc64#b586b25f21cc0d84306e8c01bf8e270da88dfc64"
+version = "0.21.0"
+source = "git+https://github.com/chyinan/OpenJOC.git?rev=a4ed13b8f48d7350bb100d1903f895944d4f862f#a4ed13b8f48d7350bb100d1903f895944d4f862f"
 dependencies = [
  "openjoc-bitio",
  "serde",
@@ -3361,16 +3361,16 @@ dependencies = [
 
 [[package]]
 name = "openjoc-qmf"
-version = "0.20.2"
-source = "git+https://github.com/chyinan/OpenJOC.git?rev=b586b25f21cc0d84306e8c01bf8e270da88dfc64#b586b25f21cc0d84306e8c01bf8e270da88dfc64"
+version = "0.21.0"
+source = "git+https://github.com/chyinan/OpenJOC.git?rev=a4ed13b8f48d7350bb100d1903f895944d4f862f#a4ed13b8f48d7350bb100d1903f895944d4f862f"
 dependencies = [
  "num-complex",
 ]
 
 [[package]]
 name = "openjoc-scene"
-version = "0.20.2"
-source = "git+https://github.com/chyinan/OpenJOC.git?rev=b586b25f21cc0d84306e8c01bf8e270da88dfc64#b586b25f21cc0d84306e8c01bf8e270da88dfc64"
+version = "0.21.0"
+source = "git+https://github.com/chyinan/OpenJOC.git?rev=a4ed13b8f48d7350bb100d1903f895944d4f862f#a4ed13b8f48d7350bb100d1903f895944d4f862f"
 dependencies = [
  "openjoc-joc",
  "openjoc-oamd",
@@ -3618,8 +3618,8 @@ dependencies = [
 
 [[package]]
 name = "posebridge-core"
-version = "0.6.0"
-source = "git+https://github.com/SakuzyPeng/PoseBridge.git?rev=4ecfb6ea6e2b0e7b0705e4475f979129ebb1dc68#4ecfb6ea6e2b0e7b0705e4475f979129ebb1dc68"
+version = "0.7.0"
+source = "git+https://github.com/SakuzyPeng/PoseBridge.git?rev=bfac1ecaa2a41ae8229b06253d0afde31d0b3f4a#bfac1ecaa2a41ae8229b06253d0afde31d0b3f4a"
 dependencies = [
  "btleplug",
  "futures-util",
@@ -3804,7 +3804,7 @@ dependencies = [
 [[package]]
 name = "rayon-core"
 version = "1.13.0"
-source = "git+https://github.com/SakuzyPeng/MacinRender-ADM-Core.git?rev=8d2ca2922817957566ec3adc9299ce4d4c04e35d#8d2ca2922817957566ec3adc9299ce4d4c04e35d"
+source = "git+https://github.com/SakuzyPeng/MacinRender-ADM-Core.git?rev=475efcb94a0952d872daa7fea815aa506ce4d277#475efcb94a0952d872daa7fea815aa506ce4d277"
 dependencies = [
  "crossbeam-deque",
  "crossbeam-utils",
@@ -3824,7 +3824,7 @@ dependencies = [
 [[package]]
 name = "realfft"
 version = "3.5.0"
-source = "git+https://github.com/SakuzyPeng/MacinRender-ADM-Core.git?rev=8d2ca2922817957566ec3adc9299ce4d4c04e35d#8d2ca2922817957566ec3adc9299ce4d4c04e35d"
+source = "git+https://github.com/SakuzyPeng/MacinRender-ADM-Core.git?rev=475efcb94a0952d872daa7fea815aa506ce4d277#475efcb94a0952d872daa7fea815aa506ce4d277"
 dependencies = [
  "libm",
  "rustfft",
@@ -3934,7 +3934,7 @@ dependencies = [
 [[package]]
 name = "rubato"
 version = "5.0.1"
-source = "git+https://github.com/SakuzyPeng/MacinRender-ADM-Core.git?rev=8d2ca2922817957566ec3adc9299ce4d4c04e35d#8d2ca2922817957566ec3adc9299ce4d4c04e35d"
+source = "git+https://github.com/SakuzyPeng/MacinRender-ADM-Core.git?rev=475efcb94a0952d872daa7fea815aa506ce4d277#475efcb94a0952d872daa7fea815aa506ce4d277"
 dependencies = [
  "audioadapter",
  "audioadapter-buffers",
@@ -3983,7 +3983,7 @@ dependencies = [
 [[package]]
 name = "rustfft"
 version = "6.4.1"
-source = "git+https://github.com/SakuzyPeng/MacinRender-ADM-Core.git?rev=8d2ca2922817957566ec3adc9299ce4d4c04e35d#8d2ca2922817957566ec3adc9299ce4d4c04e35d"
+source = "git+https://github.com/SakuzyPeng/MacinRender-ADM-Core.git?rev=475efcb94a0952d872daa7fea815aa506ce4d277#475efcb94a0952d872daa7fea815aa506ce4d277"
 dependencies = [
  "libm",
  "num-complex",
@@ -4353,7 +4353,7 @@ dependencies = [
 [[package]]
 name = "sofar"
 version = "0.3.0"
-source = "git+https://github.com/SakuzyPeng/MacinRender-ADM-Core.git?rev=8d2ca2922817957566ec3adc9299ce4d4c04e35d#8d2ca2922817957566ec3adc9299ce4d4c04e35d"
+source = "git+https://github.com/SakuzyPeng/MacinRender-ADM-Core.git?rev=475efcb94a0952d872daa7fea815aa506ce4d277#475efcb94a0952d872daa7fea815aa506ce4d277"
 dependencies = [
  "arrayvec",
  "bitflags 2.13.1",

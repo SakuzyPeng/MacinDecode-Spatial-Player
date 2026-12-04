@@ -1,6 +1,6 @@
 [package]
 name = "openjoc-api"
-version = "0.20.2"
+version = "0.21.0"
 description = "OpenJOC binding classifier and QMF latency used by the player"
 edition = "2024"
 license = "Apache-2.0"
@@ -9,7 +9,7 @@ rust-version = "1.89"
 
 [dependencies]
 openjoc-eac3 = { path = "../openjoc-eac3" }
-openjoc-emdf = { git = "https://github.com/chyinan/OpenJOC.git", rev = "b586b25f21cc0d84306e8c01bf8e270da88dfc64" }
-openjoc-joc = { git = "https://github.com/chyinan/OpenJOC.git", rev = "b586b25f21cc0d84306e8c01bf8e270da88dfc64" }
-openjoc-oamd = { git = "https://github.com/chyinan/OpenJOC.git", rev = "b586b25f21cc0d84306e8c01bf8e270da88dfc64" }
-openjoc-scene = { git = "https://github.com/chyinan/OpenJOC.git", rev = "b586b25f21cc0d84306e8c01bf8e270da88dfc64" }
+openjoc-emdf = { git = "https://github.com/chyinan/OpenJOC.git", rev = "a4ed13b8f48d7350bb100d1903f895944d4f862f" }
+openjoc-joc = { git = "https://github.com/chyinan/OpenJOC.git", rev = "a4ed13b8f48d7350bb100d1903f895944d4f862f" }
+openjoc-oamd = { git = "https://github.com/chyinan/OpenJOC.git", rev = "a4ed13b8f48d7350bb100d1903f895944d4f862f" }
+openjoc-scene = { git = "https://github.com/chyinan/OpenJOC.git", rev = "a4ed13b8f48d7350bb100d1903f895944d4f862f" }

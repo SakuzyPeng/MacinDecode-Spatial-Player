@@ -16,12 +16,12 @@ resolver = "3"
 # code would link the crates.io originals. Keep the revision aligned with
 # `mradm-capi` in crates/macinrender/Cargo.toml.
 [patch.crates-io]
-sofar = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "8d2ca2922817957566ec3adc9299ce4d4c04e35d" }
-rubato = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "8d2ca2922817957566ec3adc9299ce4d4c04e35d" }
-rustfft = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "8d2ca2922817957566ec3adc9299ce4d4c04e35d" }
-realfft = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "8d2ca2922817957566ec3adc9299ce4d4c04e35d" }
-ebur128 = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "8d2ca2922817957566ec3adc9299ce4d4c04e35d" }
-rayon-core = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "8d2ca2922817957566ec3adc9299ce4d4c04e35d" }
+sofar = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "475efcb94a0952d872daa7fea815aa506ce4d277" }
+rubato = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "475efcb94a0952d872daa7fea815aa506ce4d277" }
+rustfft = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "475efcb94a0952d872daa7fea815aa506ce4d277" }
+realfft = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "475efcb94a0952d872daa7fea815aa506ce4d277" }
+ebur128 = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "475efcb94a0952d872daa7fea815aa506ce4d277" }
+rayon-core = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "475efcb94a0952d872daa7fea815aa506ce4d277" }
 
 [patch."https://github.com/chyinan/OpenJOC.git"]
 openjoc-eac3 = { path = "vendor/openjoc-eac3" }
@@ -30,12 +30,12 @@ openjoc-eac3 = { path = "vendor/openjoc-eac3" }
 # Only the binding classifier and QMF latency are needed. The upstream session
 # API also pulls in openjoc-render, which enables RustFFT's default features.
 openjoc-api = { path = "vendor/openjoc-api", optional = true }
-openjoc-eac3 = { git = "https://github.com/chyinan/OpenJOC.git", rev = "b586b25f21cc0d84306e8c01bf8e270da88dfc64", default-features = false, optional = true }
-openjoc-joc = { git = "https://github.com/chyinan/OpenJOC.git", rev = "b586b25f21cc0d84306e8c01bf8e270da88dfc64", default-features = false, optional = true }
-openjoc-scene = { git = "https://github.com/chyinan/OpenJOC.git", rev = "b586b25f21cc0d84306e8c01bf8e270da88dfc64", default-features = false, optional = true }
-openjoc-oamd = { git = "https://github.com/chyinan/OpenJOC.git", rev = "b586b25f21cc0d84306e8c01bf8e270da88dfc64", default-features = false, optional = true }
-openjoc-emdf = { git = "https://github.com/chyinan/OpenJOC.git", rev = "b586b25f21cc0d84306e8c01bf8e270da88dfc64", default-features = false, optional = true }
-openjoc-container = { git = "https://github.com/chyinan/OpenJOC.git", rev = "b586b25f21cc0d84306e8c01bf8e270da88dfc64", default-features = false, optional = true }
+openjoc-eac3 = { git = "https://github.com/chyinan/OpenJOC.git", rev = "a4ed13b8f48d7350bb100d1903f895944d4f862f", default-features = false, optional = true }
+openjoc-joc = { git = "https://github.com/chyinan/OpenJOC.git", rev = "a4ed13b8f48d7350bb100d1903f895944d4f862f", default-features = false, optional = true }
+openjoc-scene = { git = "https://github.com/chyinan/OpenJOC.git", rev = "a4ed13b8f48d7350bb100d1903f895944d4f862f", default-features = false, optional = true }
+openjoc-oamd = { git = "https://github.com/chyinan/OpenJOC.git", rev = "a4ed13b8f48d7350bb100d1903f895944d4f862f", default-features = false, optional = true }
+openjoc-emdf = { git = "https://github.com/chyinan/OpenJOC.git", rev = "a4ed13b8f48d7350bb100d1903f895944d4f862f", default-features = false, optional = true }
+openjoc-container = { git = "https://github.com/chyinan/OpenJOC.git", rev = "a4ed13b8f48d7350bb100d1903f895944d4f862f", default-features = false, optional = true }
 eframe = { version = "=0.36.1", default-features = false, features = [
     "accesskit",
     "default_fonts",
@@ -47,18 +47,18 @@ eframe = { version = "=0.36.1", default-features = false, features = [
 # Already in the tree via wgpu, so taking it as a direct dependency costs no
 # extra compilation. Used only for the scene vertex cast in `scene3d::gpu`.
 bytemuck = { version = "1", features = ["derive"] }
-apac-core = { git = "https://github.com/SakuzyPeng/MacinDecode-APAC-Core.git", rev = "90c025b61c10d91296f9244915771ba4ac45251c" }
-apac-container = { git = "https://github.com/SakuzyPeng/MacinDecode-APAC-Core.git", rev = "90c025b61c10d91296f9244915771ba4ac45251c" }
+apac-core = { git = "https://github.com/SakuzyPeng/MacinDecode-APAC-Core.git", rev = "bd3896677620edce48de2b889f263dcb294079fc" }
+apac-container = { git = "https://github.com/SakuzyPeng/MacinDecode-APAC-Core.git", rev = "bd3896677620edce48de2b889f263dcb294079fc" }
 image = { version = "0.25", default-features = false, features = ["png"] }
-macindecode-ac4-inspect = { git = "https://github.com/SakuzyPeng/MacinDecode-AC4-Core.git", rev = "69685c0cf5ddbd2bf38fa0568ae35f0bc4aa980f" }
+macindecode-ac4-inspect = { git = "https://github.com/SakuzyPeng/MacinDecode-AC4-Core.git", rev = "862f894c0716afd7757b91ce400fc307fe00a6e4" }
 # Core decode. Not platform-gated: these crates carry no `target_os` of their
 # own and Core's release CI builds `audio-decode` for Linux, macOS and Windows
 # alike. What is Windows-only is *playback*, which lives in the native crate
 # below. The feature exists because the build needs the locally generated ETSI
 # spec tables (see README), not because a platform cannot decode.
-macindecode-ac4-bitstream = { git = "https://github.com/SakuzyPeng/MacinDecode-AC4-Core.git", rev = "69685c0cf5ddbd2bf38fa0568ae35f0bc4aa980f", optional = true }
-macindecode-ac4-mp4 = { git = "https://github.com/SakuzyPeng/MacinDecode-AC4-Core.git", rev = "69685c0cf5ddbd2bf38fa0568ae35f0bc4aa980f", features = ["std"] }
-macindecode-ac4-scene = { git = "https://github.com/SakuzyPeng/MacinDecode-AC4-Core.git", rev = "69685c0cf5ddbd2bf38fa0568ae35f0bc4aa980f", features = ["audio-decode"], optional = true }
+macindecode-ac4-bitstream = { git = "https://github.com/SakuzyPeng/MacinDecode-AC4-Core.git", rev = "862f894c0716afd7757b91ce400fc307fe00a6e4", optional = true }
+macindecode-ac4-mp4 = { git = "https://github.com/SakuzyPeng/MacinDecode-AC4-Core.git", rev = "862f894c0716afd7757b91ce400fc307fe00a6e4", features = ["std"] }
+macindecode-ac4-scene = { git = "https://github.com/SakuzyPeng/MacinDecode-AC4-Core.git", rev = "862f894c0716afd7757b91ce400fc307fe00a6e4", features = ["audio-decode"], optional = true }
 rfd = { version = "=0.17.2", default-features = false, features = [
     "common-controls-v6",
     "wayland",
@@ -105,7 +105,7 @@ macindecode-windows-spatial-audio = { path = "crates/windows-spatial-audio" }
 
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 macindecode-macinrender = { path = "crates/macinrender", optional = true }
-posebridge-core = { git = "https://github.com/SakuzyPeng/PoseBridge.git", rev = "4ecfb6ea6e2b0e7b0705e4475f979129ebb1dc68", optional = true }
+posebridge-core = { git = "https://github.com/SakuzyPeng/PoseBridge.git", rev = "bfac1ecaa2a41ae8229b06253d0afde31d0b3f4a", optional = true }
 
 [lints.rust]
 unsafe_code = "forbid"

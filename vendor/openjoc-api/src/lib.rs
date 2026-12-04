@@ -1,5 +1,5 @@
 //! The player's subset of the Apache-2.0 OpenJOC API. The classifier and latency
-//! constant are copied from the [pinned upstream source](https://github.com/chyinan/OpenJOC/blob/b586b25f21cc0d84306e8c01bf8e270da88dfc64/crates/openjoc-api/src/lib.rs).
+//! constant are copied from the [pinned upstream source](https://github.com/chyinan/OpenJOC/blob/a4ed13b8f48d7350bb100d1903f895944d4f862f/crates/openjoc-api/src/lib.rs).
 //! Keep them in sync when updating the OpenJOC decoder.
 
 use openjoc_eac3::JocMetadataFrame;

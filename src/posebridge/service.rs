@@ -303,6 +303,7 @@ pub fn configuration(device: &Device, acquisition: bool) -> Result<pb::Config, S
         },
         mounting: acquisition.then_some(mounting),
         osc: None,
+        dolby_osc: None,
     };
     config.validate().map_err(|e| e.to_string())?;
     Ok(config)

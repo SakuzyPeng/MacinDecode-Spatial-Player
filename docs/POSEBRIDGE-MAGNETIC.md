@@ -1,7 +1,7 @@
 # 磁校准引导与覆盖网格
 
 本文是磁校准引导的设计契约：流程怎么走、覆盖网格怎么画、中心和指示怎么算、从 PoseBridge 的磁场会话里拿什么。
-播放器钉在 PoseBridge 0.6（`4ecfb6e`），`service.rs` 已接上它的独立磁场会话；覆盖网格的算术在
+播放器钉在 PoseBridge 0.7（`bfac1ec`），`service.rs` 已接上它的独立磁场会话；覆盖网格的算术在
 `src/posebridge/coverage.rs`，会话读数的分轮在 `src/posebridge/magnetic.rs`，设备窗口的 **Magnetic** 页在
 `src/posebridge/ui/calibration.rs`，都带单元测试。
 
