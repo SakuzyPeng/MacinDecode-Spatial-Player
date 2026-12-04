@@ -115,10 +115,7 @@ impl PlayerApp {
     pub(super) fn poll_room_picker(&mut self, context: &egui::Context) {
         if let Some(result) = self.rooms.poll(context) {
             match result {
-                Ok(path)
-                    if self.output.settings().binaural_renderer == BinauralRenderer::Room
-                        && BinauralRenderer::Room.unavailable_reason().is_none() =>
-                {
+                Ok(path) if self.output.settings().binaural_renderer == BinauralRenderer::Room => {
                     self.set_room_package(RoomPackage::Room, &path, context);
                 }
                 Ok(_) => {}
@@ -128,12 +125,6 @@ impl PlayerApp {
         let Some(picker) = self.room_picker.as_mut() else {
             return;
         };
-        if picker.package == RoomPackage::Hrir
-            && BinauralRenderer::Room.unavailable_reason().is_some()
-        {
-            self.room_picker = None;
-            return;
-        }
         let waker = Waker::from(Arc::new(DialogWake(context.clone())));
         let Poll::Ready(path) = picker
             .future
@@ -186,19 +177,11 @@ impl PlayerApp {
                 .selected_text(settings.binaural_renderer.label())
                 .show_ui(ui, |ui| {
                     for renderer in BinauralRenderer::ALL {
-                        if let Some(reason) = renderer.unavailable_reason() {
-                            ui.add_enabled(
-                                false,
-                                egui::Button::selectable(false, renderer.label()),
-                            )
-                            .on_disabled_hover_text(reason);
-                        } else {
-                            ui.selectable_value(
-                                &mut settings.binaural_renderer,
-                                renderer,
-                                renderer.label(),
-                            );
-                        }
+                        ui.selectable_value(
+                            &mut settings.binaural_renderer,
+                            renderer,
+                            renderer.label(),
+                        );
                     }
                 });
         });

@@ -248,8 +248,7 @@ Steve（4 像素宽手臂）或 Alex（3 像素宽手臂）；如果你的编辑
 
 ### 房间视图
 
-**Draw the modelled room** 随 Room 暂时置灰，当前三维场景使用声像器方盒。
-房间视图启用时，三维场景按真实比例绘制[房间双耳](#房间双耳)渲染器使用的监听室。
+选择 [Room 双耳渲染器](#房间双耳)后，**Visual settings → Draw the modelled room** 按真实比例显示当前监听室。
 
 - **墙是切开的。** 挡在相机和房间之间的墙、天花板只画棱，其余的面画完整，所以从任何角度都能看到里面。
 - **装修只读吸声系数。** 墙面是 0.6 m 间距的竖向面板，每块宽度等于该面的平均吸声系数乘以间距，参考房间
@@ -294,7 +293,7 @@ Steve（4 像素宽手臂）或 Alex（3 像素宽手臂）；如果你的编辑
 | **Automatic**（默认） | 全部 | Windows 用对象直通，macOS 用系统空间音频 |
 | **Windows object passthrough** | Windows | 把 AC-4 的动态对象（APAC 则是各个固定位置的声道）原样交给 Windows 空间声音，需要先在系统里启用空间声音格式 |
 | **System spatial audio** | macOS / Windows | 先渲染成 7.1.4 / 9.1.6 / 22.2 多声道床，再交给系统的空间音频。默认 7.1.4、SAF VBAP（Apple 几何），可改用 [Triple Balance](#扬声器渲染算法) |
-| **Software binaural** | macOS / Windows | SAF HRTF 默认使用 SADIE II D1，也可选择个人 SOFA。Room 渲染器暂时停用。 |
+| **Software binaural** | macOS / Windows | SAF HRTF 默认使用 SADIE II D1，也可选择个人 SOFA。Room 使用内置平衡参考监听室 v1，也可导入自选房间包。 |
 
 **不确定选哪个？** 想先确认文件本身能播，切到 **Software binaural**——它只需要一副普通耳机，不依赖系统设置，
 也不依赖设备能提供多少对象槽位。
@@ -348,12 +347,12 @@ Triple Balance 已支持三个布局，后台验证完成后可选。LFE 使用�
 
 #### 房间双耳
 
-`HRTF` 页顶部的 **Room** 选项暂时置灰。先前选了 Room 的用户会自动使用 SAF HRTF，原有房间参数会保留。在这页展开 **Room packages** 仍可导入房间，点 **Open rooms folder** 可打开存放它们的目录。
+在软件双耳模式的 `HRTF` 页，从 **Binaural renderer** 选择 **Room**。使用 SAF HRTF 时，可展开 **Room packages** 管理房间包。
 
 Room 是 MacinRender 的原生房间渲染器，在建模房间的固定听音位置上，用个人 HRIR 加 3DoF 头部转动形成双耳信号，按房间的原生采样率渲染。**Room quality** 默认是 **Light**，采用较短的滤波器和较少的早反射，可切换到保留完整滤波器的 **Realtime**。内置房间为 48 kHz，自选房间支持与节目匹配的 48 或 96 kHz。选择带逐箱校准的房间和自动坐标映射，APAC 的 7.1.4、9.1.6、22.2 声道会馈送到实测虚拟音箱。
 节目结束后房间的混响尾声会继续播完。选中 Room 后可在页面调整以下设置。
 
-- **Room** 默认使用内置的 48 kHz 平衡参考监听室 v1（7 × 6 × 3.2 米）和 SADIE II D1。点 **Import room package…** 选择房间的 `room.json`。播放器把清单、组件和包内附带的默认 HRIR 一起存入数据目录的 `rooms/`，每个包占一个子目录。以后可以移动原文件夹，重复导入相同的包会复用已有副本。旧版本保存的外部路径仍有效，重新导入即可建立副本。Room 播放可用时，选择托管目录里的 `room.json` 可切换房间，**Use built-in room** 可切回内置房间。
+- **Room** 默认使用内置的 48 kHz 平衡参考监听室 v1（7 × 6 × 3.2 米）和 SADIE II D1。点 **Import room package…** 选择房间的 `room.json`。播放器把清单、组件和包内附带的默认 HRIR 一起存入数据目录的 `rooms/`，每个包占一个子目录。以后可以移动原文件夹，重复导入相同的包会复用已有副本。旧版本保存的外部路径仍有效，重新导入即可建立副本。选择托管目录里的 `room.json` 可切换房间，**Use built-in room** 可切回内置房间。
 - **HRIR**：可选的个人 SOFA 文件或已准备的 HRIR 包 `hrir.json`，不选则用房间包自带的绑定。
   单独选择的 HRIR 从原路径读取。SOFA 由渲染器在创建会话时自行准备。
 - **Scene unit**：Scene 距离怎样换成房间里的米。**Automatic**（默认，即渲染器自己的缺省）以听者为原点，

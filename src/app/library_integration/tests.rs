@@ -1037,31 +1037,28 @@ fn pending_restore_keeps_async_settings_dialogs_moving() {
     assert!(app.sofa_picker.is_none());
 }
 
+#[cfg(macinrender_output)]
 #[test]
-fn pending_room_and_hrir_pickers_leave_output_settings_intact_while_room_is_unavailable() {
+fn a_room_hrir_picker_applies_to_the_selected_room() {
     use crate::app::room_settings::{RoomPackage, RoomPicker};
+    use crate::backend::{BinauralRenderer, SpatialBackendKind};
     let dir = tempfile::tempdir().unwrap();
     let (mut app, context) = open(dir.path());
     settle(&mut app, &context);
-    let before = app.output.settings().clone();
-    for (package, path) in [
-        (
-            RoomPackage::Room,
-            dir.path().join("studio-a").join("room.json"),
-        ),
-        (
-            RoomPackage::Hrir,
-            dir.path().join("personal").join("hrir.json"),
-        ),
-    ] {
-        app.room_picker = Some(RoomPicker {
-            package,
-            future: Box::pin(async move { Some(path) }),
-        });
-        app.tick(&context, false);
-        assert!(app.room_picker.is_none());
-        assert_eq!(app.output.settings(), &before);
-    }
+    let mut settings = app.output.settings().clone();
+    settings.mode = SpatialBackendKind::SafBinaural;
+    settings.binaural_renderer = BinauralRenderer::Room;
+    app.output.install_settings(settings.clone());
+
+    let path = dir.path().join("personal").join("hrir.json");
+    settings.room_hrir = path.to_str().unwrap().into();
+    app.room_picker = Some(RoomPicker {
+        package: RoomPackage::Hrir,
+        future: Box::pin(async move { Some(path) }),
+    });
+    app.tick(&context, false);
+    assert!(app.room_picker.is_none());
+    assert_eq!(app.output.settings(), &settings);
 }
 
 #[cfg(macinrender_output)]

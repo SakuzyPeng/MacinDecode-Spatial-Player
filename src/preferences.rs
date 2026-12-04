@@ -7,7 +7,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::app::MeterReadout;
-use crate::backend::{BinauralRenderer, OutputSettings};
+use crate::backend::OutputSettings;
 use crate::scene3d::camera::{Camera, CameraState};
 
 mod migration;
@@ -115,9 +115,6 @@ impl Default for AppPreferences {
 impl AppPreferences {
     pub fn validated(mut self) -> Self {
         self.output = self.output.validated();
-        if self.output.binaural_renderer.unavailable_reason().is_some() {
-            self.output.binaural_renderer = BinauralRenderer::default();
-        }
         self.volume = if self.volume.is_finite() {
             self.volume.clamp(0.0, 1.0)
         } else {

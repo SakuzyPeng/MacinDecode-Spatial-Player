@@ -1,5 +1,4 @@
 use super::{Arc, Context, DialogWake, PlayerApp, Poll, RichText, Waker, egui, theme};
-use crate::backend::BinauralRenderer;
 use crate::scene3d::skin::BodyType;
 
 impl PlayerApp {
@@ -85,14 +84,9 @@ impl PlayerApp {
                 ui.label(RichText::new("Off by default because it takes width from the scene; the measurement runs either way.").small().color(theme::MUTED));
                 ui.separator();
                 ui.strong("Room renderer");
-                let unavailable = BinauralRenderer::Room.unavailable_reason();
-                ui.add_enabled(
-                    unavailable.is_none(),
-                    egui::Checkbox::new(&mut self.room_view_enabled, "Draw the modelled room"),
-                )
-                .on_hover_text("While the room renderer forms the headphone feed, draw its room at real proportions instead of the panner's box.");
-                let description = unavailable.unwrap_or("The listener sits at the listening position, and objects sit where the room makes them sound. Off shows the panner's box.");
-                ui.label(RichText::new(description).small().color(theme::MUTED));
+                ui.checkbox(&mut self.room_view_enabled, "Draw the modelled room")
+                    .on_hover_text("While the room renderer forms the headphone feed, draw its room at real proportions instead of the panner's box.");
+                ui.label(RichText::new("The listener sits at the listening position, and objects sit where the room makes them sound. Off shows the panner's box.").small().color(theme::MUTED));
             });
         self.visual_settings_open = open;
     }

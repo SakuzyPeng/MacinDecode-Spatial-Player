@@ -130,7 +130,7 @@ impl SpatialBackendKind {
             Self::Automatic => "Windows object passthrough / macOS system spatial audio",
             Self::WindowsSpatialAudio => "Dynamic objects plus one static LFE",
             Self::SystemSpatial => "Apple-geometry speaker bed through the system spatializer",
-            Self::SafBinaural => "Stereo headphone output rendered by the player",
+            Self::SafBinaural => "Stereo headphone output with SAF HRTF or Room",
         }
     }
 

@@ -236,15 +236,13 @@ fn demo_stop_preserves_saved_file_cursor() {
 
 #[cfg(macinrender_output)]
 #[test]
-fn a_saved_room_plays_through_saf_and_keeps_its_room_configuration() {
-    use crate::backend::{BinauralRenderer, SpatialBackendKind};
+fn a_saved_room_restores_and_plays_the_builtin_balanced_room_in_light() {
+    use crate::backend::{BinauralRenderer, RoomQuality, SpatialBackendKind};
 
     let directory = tempfile::tempdir().unwrap();
     let saved = serde_json::json!({"version": 2, "preferences": {"output": {
         "mode": "SafBinaural",
         "binaural_renderer": "room",
-        "room": "studio/room.json",
-        "room_hrir": "personal/hrir.json",
         "room_scale": "fixed",
         "room_metres_per_unit": 2.5
     }}});
@@ -253,19 +251,19 @@ fn a_saved_room_plays_through_saf_and_keeps_its_room_configuration() {
     settle(&mut app, &context);
     let settings = app.output.settings();
     assert_eq!(settings.mode, SpatialBackendKind::SafBinaural);
-    assert_eq!(settings.binaural_renderer, BinauralRenderer::SafHrtf);
-    assert_eq!(settings.room, "studio/room.json");
-    assert_eq!(settings.room_hrir, "personal/hrir.json");
+    assert_eq!(settings.binaural_renderer, BinauralRenderer::Room);
+    assert_eq!(settings.room_quality, RoomQuality::Light);
+    assert!(settings.room.is_empty() && settings.room_hrir.is_empty());
     assert_eq!(settings.room_fixed_scale(), Some(2.5));
     start_demo(&mut app, &context);
-    assert!(app.output.active_sofa().is_some());
-    assert!(app.output.initial_room().is_none());
-    assert!(app.room_view().is_none());
+    let room = app.output.initial_room().unwrap();
+    assert_eq!(room.id, "reference-7x6x3.2-v1-audition-48000");
+    assert!(app.room_view().is_some());
 }
 
 #[cfg(macinrender_output)]
 #[test]
-fn room_is_visible_and_disabled_in_audio_and_visual_settings() {
+fn room_is_selectable_and_uses_the_builtin_without_a_picker() {
     let disabled = |frame: &egui::FullOutput, label: &str| {
         frame
             .platform_output
@@ -294,25 +292,22 @@ fn room_is_visible_and_disabled_in_audio_and_visual_settings() {
     let page = ui_frame(&mut app, &context, 0.1, vec![]);
     let _ = click_widget(&mut app, &context, widget(&page, "SAF HRTF"), 0.2);
     let popup = ui_frame(&mut app, &context, 0.4, vec![]);
-    assert!(disabled(&popup, "Room"));
+    assert!(!disabled(&popup, "Room"));
     let _ = click_widget(&mut app, &context, widget(&popup, "Room"), 0.5);
     let page = ui_frame(&mut app, &context, 0.7, vec![]);
     assert!(app.room_picker.is_none());
-    assert!(!app.output.settings().room_selected());
+    assert!(app.output.settings().room_selected());
+    assert!(app.output.settings().room.is_empty());
+    assert!(app.room_view().is_some());
     assert!(
         painted_text(&page)
             .iter()
-            .any(|(text, _, _)| text == "Choose SOFA…")
+            .any(|(text, _, _)| text == "HRIR: Built-in SADIE II D1")
     );
-    let _ = click_widget(&mut app, &context, widget(&page, "Room packages"), 0.8);
-    let packages = ui_frame(&mut app, &context, 1.0, vec![]);
-    for label in ["Import room package…", "Open rooms folder"] {
-        assert!(!disabled(&packages, label), "{label}");
-    }
 
     app.output_settings_open = false;
     app.visual_settings_open = true;
     let _ = ui_frame(&mut app, &context, 1.1, vec![]);
     let visual = ui_frame(&mut app, &context, 1.3, vec![]);
-    assert!(disabled(&visual, "Draw the modelled room"));
+    assert!(!disabled(&visual, "Draw the modelled room"));
 }

@@ -311,8 +311,7 @@ restarts. Choose **Default figure** to restore the original listener.
 
 ### The room view
 
-While Room is unavailable, **Draw the modelled room** is greyed out and the 3D scene uses the panner's box.
-When enabled, this view draws the listening room used by the [room binaural renderer](#room-binaural) to scale.
+When the [Room binaural renderer](#room-binaural) is selected, **Visual settings → Draw the modelled room** shows the listening room to scale.
 
 - **The walls are cut away.** The walls and ceiling between the camera and the room are drawn as
   edges only, and the far surfaces whole, so the inside is visible from any angle.
@@ -373,7 +372,7 @@ to the operating system before two channels exist**, so anything that acts on th
 | **Automatic** (default) | all | Object passthrough on Windows, system spatial audio on macOS |
 | **Windows object passthrough** | Windows | Hands AC-4's dynamic objects (for APAC, its fixed-position channels) straight to Windows Spatial Audio; a spatial sound format must be enabled in Windows first |
 | **System spatial audio** | macOS / Windows | Renders a 7.1.4 / 9.1.6 / 22.2 speaker bed and hands it to the system spatializer. 7.1.4 and SAF VBAP (Apple geometry) by default; [Triple Balance](#speaker-renderer) is the alternative |
-| **Software binaural** | macOS / Windows | SAF HRTF uses SADIE II D1 by default and accepts a personal SOFA. The Room renderer is temporarily unavailable. |
+| **Software binaural** | macOS / Windows | SAF HRTF uses SADIE II D1 by default and accepts a personal SOFA. Room uses the built-in Balanced reference listening room v1 and accepts imported room packages. |
 
 **Not sure which to pick?** To check that a file plays at all, switch to **Software binaural**: it only
 needs ordinary headphones, and depends on neither a system setting nor how many object slots a device
@@ -434,8 +433,7 @@ is compatible, preserving all measurement directions and the interpolation resol
 
 #### Room binaural
 
-**Room** is temporarily greyed out on the `HRTF` page. If you previously selected Room, the player
-uses SAF HRTF and keeps your room settings.
+In software binaural mode, open the `HRTF` page and choose **Room** under **Binaural renderer**.
 
 Room is MacinRender's native room renderer: a fixed listening position inside a modelled
 room, rendered to two channels through personal HRIRs with 3DoF head rotation at the room's native sample rate.
@@ -444,12 +442,12 @@ The built-in room uses 48 kHz. External rooms support matching 48 or 96 kHz prog
 programme ends. Choosing Room for the first time uses the built-in 48 kHz Balanced reference listening room v1 (7 × 6 × 3.2 m) and SADIE II D1. You can scroll
 the HRTF page to reach the geometry and screen controls.
 
-- **Room** — expand **Room packages** on the HRTF page to manage packages even while the Room renderer is temporarily unavailable.
+- **Room** — in SAF HRTF, expand **Room packages** on the HRTF page to manage packages.
   Choose **Import room package…** and select the room's `room.json`. The manifest, its components and
   any bundled default HRIR are copied together into a subfolder of `rooms/`. Use **Open rooms folder**
   to find it. You can move the original files after import. Importing the same package reuses its copy.
-  Older selections still use their original paths until you import them. When Room playback is available,
-  select a managed `room.json` to switch rooms or use **Use built-in room** to return to the built-in room.
+  Older selections still use their original paths until you import them. Select a managed `room.json`
+  to switch rooms or use **Use built-in room** to return to the built-in room.
 - **HRIR** — an optional personal SOFA file or prepared HRIR package (`hrir.json`); without one the
   room package's own binding is used. Separately selected HRIRs are read from their original paths.
   The renderer prepares a SOFA itself when the session is created.
