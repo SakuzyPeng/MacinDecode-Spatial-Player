@@ -1,6 +1,5 @@
-//! Import the files the renderer resolves relative to a room manifest. A manifest
-//! can sit in Downloads alongside unrelated files, and its default HRIR can have
-//! assets of its own which are not covered by the room manifest's hash.
+//! Import the files the renderer resolves relative to a room or HRIR manifest.
+//! Copy only the resources the selected package references.
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -15,6 +14,7 @@ use crate::file_catalog::{check, copy_hash};
 
 pub const DIRECTORY: &str = "rooms";
 const MANIFEST: &str = "room.json";
+const DISTANCE_INDEX: &str = "distance_index.json";
 /// Core's upper bound for a room array or a SOFA file.
 const MAX_ASSET_BYTES: u64 = 256 << 20;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -77,6 +77,23 @@ fn resource_path(root: &Path, relative: &Path) -> io::Result<PathBuf> {
         }
     }
     Ok(path)
+}
+
+fn is_sofa(path: &Path) -> Result<bool> {
+    if !fs::metadata(path)?.is_file() {
+        return Err(format!("Invalid HRIR file: {}", path.display()).into());
+    }
+    Ok(BufReader::new(File::open(path)?)
+        .fill_buf()?
+        .starts_with(b"\x89HDF\r\n\x1a\n"))
+}
+
+fn collection_review(manifest: &Value) -> Option<&'static str> {
+    match manifest["schema"].as_str() {
+        Some("mradm.hrtf-collection") => Some("provenance/source_nearfield_quality_report.json"),
+        Some("mradm.sofa-bank") => Some("quality_report.json"),
+        _ => None,
+    }
 }
 
 impl Package {
@@ -173,31 +190,34 @@ impl Package {
             return Ok(());
         };
         let relative = if path.is_dir() {
-            name.join("distance_index.json")
+            name.join(DISTANCE_INDEX)
         } else {
             name.to_owned()
         };
         let source = resource_path(root, &relative)?;
-        if !fs::metadata(&source)?.is_file() {
-            return Err(format!("Invalid HRIR file: {}", source.display()).into());
-        }
-        if BufReader::new(File::open(&source)?)
-            .fill_buf()?
-            .starts_with(b"\x89HDF\r\n\x1a\n")
-        {
+        if is_sofa(&source)? {
             return self.unpinned(&relative, source, MAX_ASSET_BYTES, cancelled);
         }
         let text = manifest_text(&source)?;
         self.text(&relative, source, &text)?;
         let hrir: Value = serde_json::from_str(&text)?;
         let base = relative.parent().unwrap_or(Path::new(""));
-        let review = match hrir["schema"].as_str() {
-            Some("mradm.hrir") => return self.assets(root, base, &hrir),
-            Some("mradm.hrtf-collection") => "provenance/source_nearfield_quality_report.json",
-            Some("mradm.sofa-bank") => "quality_report.json",
-            _ => return Err("Unrecognised default HRIR package".into()),
-        };
-        for layer in hrir["layers"]
+        if hrir["schema"] == "mradm.hrir" {
+            return self.assets(root, base, &hrir);
+        }
+        let review = collection_review(&hrir).ok_or("Unrecognised default HRIR package")?;
+        self.distance_collection(root, base, &hrir, review, cancelled)
+    }
+
+    fn distance_collection(
+        &mut self,
+        root: &Path,
+        base: &Path,
+        manifest: &Value,
+        review: &str,
+        cancelled: &AtomicBool,
+    ) -> Result<()> {
+        for layer in manifest["layers"]
             .as_array()
             .ok_or("Missing HRIR distance layers")?
         {
@@ -242,13 +262,79 @@ impl Package {
         }
         Ok(())
     }
+
+    fn publish(
+        &self,
+        root: &Path,
+        source: &Path,
+        manifest: &str,
+        name: &str,
+        cancelled: &AtomicBool,
+    ) -> Result<PathBuf> {
+        let root = std::path::absolute(root)?;
+        let parent = source.parent().ok_or("Missing package directory")?;
+        // Accept an intact managed package under a folder the user has renamed.
+        let canonical_root = fs::canonicalize(&root)?;
+        if source.file_name().is_some_and(|file| file == manifest)
+            && parent
+                .parent()
+                .is_some_and(|p| fs::canonicalize(p).is_ok_and(|p| p == canonical_root))
+            && self.matches(parent, cancelled)
+        {
+            return Ok(std::path::absolute(source)?);
+        }
+        let slug: String = name
+            .chars()
+            .take(48)
+            .map(|c| {
+                if c.is_alphanumeric() || c == '_' {
+                    c
+                } else {
+                    '-'
+                }
+            })
+            .collect();
+        let checksum = &self.files[Path::new(manifest)].sha256;
+        let stem = format!("{}-{}", slug.trim_matches('-'), &checksum[..12]);
+        for index in 1_u32.. {
+            check(cancelled)?;
+            let destination = if index == 1 {
+                root.join(&stem)
+            } else {
+                root.join(format!("{stem}-{index}"))
+            };
+            match fs::symlink_metadata(&destination) {
+                Ok(_) if self.matches(&destination, cancelled) => {
+                    self.verify_sources(cancelled)?;
+                    return Ok(destination.join(manifest));
+                }
+                Ok(_) => continue,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e.into()),
+            }
+            let stage = tempfile::Builder::new()
+                .prefix(".room-import-")
+                .tempdir_in(&root)?;
+            self.write(stage.path(), cancelled)?;
+            check(cancelled)?;
+            match fs::rename(stage.path(), &destination) {
+                Ok(()) => return Ok(destination.join(manifest)),
+                // Another import may have published the package since the lookup.
+                Err(_) if self.matches(&destination, cancelled) => {
+                    return Ok(destination.join(manifest));
+                }
+                Err(e) if fs::symlink_metadata(&destination).is_err() => return Err(e.into()),
+                Err(_) => {}
+            }
+        }
+        Err("Too many packages with the same name".into())
+    }
 }
 
 pub fn import(root: &Path, source: &Path, cancelled: &AtomicBool) -> Result<PathBuf> {
     if !fs::symlink_metadata(root)?.is_dir() || !fs::symlink_metadata(source)?.is_file() {
         return Err("Select a regular room manifest and directory".into());
     }
-    let root = std::path::absolute(root)?;
     let parent = source.parent().ok_or("Missing room package directory")?;
     let text = manifest_text(source)?;
     let geometry = RoomGeometry::parse(&text)?;
@@ -266,66 +352,34 @@ pub fn import(root: &Path, source: &Path, cancelled: &AtomicBool) -> Result<Path
         }
     }
     package.default_hrir(parent, relative_path(&manifest["default_hrir"])?, cancelled)?;
+    package.publish(root, source, MANIFEST, &geometry.id, cancelled)
+}
 
-    // A user may rename a managed folder in Finder or Explorer and pick it again.
-    let canonical_root = fs::canonicalize(&root)?;
-    if source.file_name().is_some_and(|name| name == MANIFEST)
-        && parent
-            .parent()
-            .is_some_and(|p| fs::canonicalize(p).is_ok_and(|p| p == canonical_root))
-        && package.matches(parent, cancelled)
-    {
-        return Ok(std::path::absolute(source)?);
+/// Returns the managed index for a distance collection. Single SOFA files
+/// and prepared HRIRs keep their existing direct selection behavior.
+pub fn import_hrir(root: &Path, source: &Path, cancelled: &AtomicBool) -> Result<Option<PathBuf>> {
+    if fs::metadata(source)?.len() > MAX_MANIFEST_BYTES || is_sofa(source)? {
+        return Ok(None);
     }
-    let slug: String = geometry
-        .id
-        .chars()
-        .take(48)
-        .map(|c| {
-            if c.is_alphanumeric() || c == '_' {
-                c
-            } else {
-                '-'
-            }
-        })
-        .collect();
-    let stem = format!(
-        "{}-{}",
-        slug.trim_matches('-'),
-        &geometry.manifest_sha256[..12]
-    );
-    for index in 1_u32.. {
-        check(cancelled)?;
-        let destination = if index == 1 {
-            root.join(&stem)
-        } else {
-            root.join(format!("{stem}-{index}"))
-        };
-        match fs::symlink_metadata(&destination) {
-            Ok(_) if package.matches(&destination, cancelled) => {
-                package.verify_sources(cancelled)?;
-                return Ok(destination.join(MANIFEST));
-            }
-            Ok(_) => continue,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e.into()),
-        }
-        let stage = tempfile::Builder::new()
-            .prefix(".room-import-")
-            .tempdir_in(&root)?;
-        package.write(stage.path(), cancelled)?;
-        check(cancelled)?;
-        match fs::rename(stage.path(), &destination) {
-            Ok(()) => return Ok(destination.join(MANIFEST)),
-            // Another import may have published the same package since the lookup.
-            Err(_) if package.matches(&destination, cancelled) => {
-                return Ok(destination.join(MANIFEST));
-            }
-            Err(e) if fs::symlink_metadata(&destination).is_err() => return Err(e.into()),
-            Err(_) => {}
-        }
+    let text = manifest_text(source)?;
+    let manifest: Value = serde_json::from_str(&text)?;
+    let Some(review) = collection_review(&manifest) else {
+        return Ok(None);
+    };
+    if !fs::symlink_metadata(root)?.is_dir() || !fs::symlink_metadata(source)?.is_file() {
+        return Err("Select a regular HRIR index and directory".into());
     }
-    Err("Too many room packages with the same name".into())
+    let parent = source.parent().ok_or("Missing HRIR collection directory")?;
+    let name = parent
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("HRIR");
+    let mut package = Package::default();
+    package.text(Path::new(DISTANCE_INDEX), source.to_owned(), &text)?;
+    package.distance_collection(parent, Path::new(""), &manifest, review, cancelled)?;
+    package
+        .publish(root, source, DISTANCE_INDEX, name, cancelled)
+        .map(Some)
 }
 
 #[cfg(test)]

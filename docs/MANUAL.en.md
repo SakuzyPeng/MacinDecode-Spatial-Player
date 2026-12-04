@@ -448,9 +448,10 @@ the HRTF page to reach the geometry and screen controls.
   to find it. You can move the original files after import. Importing the same package reuses its copy.
   Older selections still use their original paths until you import them. Select a managed `room.json`
   to switch rooms or use **Use built-in room** to return to the built-in room.
-- **HRIR** — an optional personal SOFA file or prepared HRIR package (`hrir.json`); without one the
-  room package's own binding is used. Separately selected HRIRs are read from their original paths.
-  The renderer prepares a SOFA itself when the session is created.
+- In **Choose HRIR…**, select the collection's `distance_index.json` to import multi-distance SOFA. The player copies the
+  index and its distance layers into a subfolder of `rooms/` in the background and uses the managed copy. Selecting the
+  same collection again reuses its copy. Reselect an existing external index to import it. Single SOFA files and prepared
+  `hrir.json` packages are read from the selected path. **Use room default** restores the room's HRIR.
 - **Scene unit** — how Scene distance becomes metres in the room. **Automatic** (the default, and the
   renderer's own) maps each axis on its own from the listener: ±1 reaches the wall in that direction,
   kept the room's boundary clearance away from it, so sources stay inside and unit distance differs

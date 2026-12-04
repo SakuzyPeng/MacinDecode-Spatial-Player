@@ -1051,14 +1051,85 @@ fn a_room_hrir_picker_applies_to_the_selected_room() {
     app.output.install_settings(settings.clone());
 
     let path = dir.path().join("personal").join("hrir.json");
+    std::fs::create_dir(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, r#"{"schema":"mradm.hrir"}"#).unwrap();
     settings.room_hrir = path.to_str().unwrap().into();
     app.room_picker = Some(RoomPicker {
         package: RoomPackage::Hrir,
         future: Box::pin(async move { Some(path) }),
     });
-    app.tick(&context, false);
-    assert!(app.room_picker.is_none());
+    until(&mut app, &context, |app| {
+        app.room_picker.is_none() && !app.rooms.busy()
+    });
     assert_eq!(app.output.settings(), &settings);
+}
+
+#[cfg(macinrender_output)]
+#[test]
+fn the_room_uses_managed_distance_collections_after_the_original_is_removed() {
+    use crate::app::room_settings::{RoomPackage, RoomPicker};
+    use crate::backend::{BinauralRenderer, SpatialBackendKind};
+
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, context) = open(dir.path());
+    settle(&mut app, &context);
+    let mut settings = app.output.settings().clone();
+    settings.mode = SpatialBackendKind::SafBinaural;
+    settings.binaural_renderer = BinauralRenderer::Room;
+    app.output.install_settings(settings);
+    let managed_root = dir.path().join("rooms");
+    let choose = |app: &mut PlayerApp, source: PathBuf| {
+        app.room_picker = Some(RoomPicker {
+            package: RoomPackage::Hrir,
+            future: Box::pin(async move { Some(source) }),
+        });
+        until(app, &context, |app| {
+            app.room_picker.is_none() && !app.rooms.busy()
+        });
+    };
+
+    for (fixture, folders) in [("distance", 1), ("distance-96", 2)] {
+        let fixture = Path::new(env!("MACINRENDER_CORE_SOURCE"))
+            .join("tests/fixtures/sofa")
+            .join(fixture);
+        let source = tempfile::tempdir().unwrap();
+        let index = source.path().join("distance_index.json");
+        let near = source.path().join("near.sofa");
+        for name in ["distance_index.json", "near.sofa", "far.sofa"] {
+            std::fs::copy(fixture.join(name), source.path().join(name)).unwrap();
+        }
+        std::fs::write(source.path().join("unrelated.sofa"), b"unrelated").unwrap();
+
+        let before = app.output.settings().room_hrir.clone();
+        std::fs::write(&near, b"damaged").unwrap();
+        choose(&mut app, index.clone());
+        assert!(app.audio_settings_error.is_some());
+        assert_eq!(app.output.settings().room_hrir, before);
+        assert_eq!(
+            std::fs::read_dir(&managed_root).unwrap().count(),
+            folders - 1
+        );
+        std::fs::copy(fixture.join("near.sofa"), near).unwrap();
+
+        choose(&mut app, index.clone());
+        assert!(
+            app.audio_settings_error.is_none(),
+            "{:?}",
+            app.audio_settings_error
+        );
+        let managed = PathBuf::from(&app.output.settings().room_hrir);
+        assert_eq!(
+            managed.parent().unwrap().parent(),
+            Some(managed_root.as_path())
+        );
+        choose(&mut app, index);
+        assert_eq!(Path::new(&app.output.settings().room_hrir), managed);
+        assert_eq!(std::fs::read_dir(&managed_root).unwrap().count(), folders);
+        source.close().unwrap();
+        assert!(!managed.with_file_name("unrelated.sofa").exists());
+        macindecode_macinrender::probe_player_renderer(&app.output.settings().renderer(), 48_000)
+            .unwrap();
+    }
 }
 
 #[cfg(macinrender_output)]

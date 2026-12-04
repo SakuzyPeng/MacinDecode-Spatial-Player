@@ -141,11 +141,9 @@ impl AppPreferences {
                 migration::relocate(path, legacy, &directory.path);
             }
             let rooms = crate::room_package::storage::DIRECTORY;
-            migration::relocate(
-                &mut self.output.room,
-                &legacy.join(rooms),
-                &directory.path.join(rooms),
-            );
+            for path in [&mut self.output.room, &mut self.output.room_hrir] {
+                migration::relocate(path, &legacy.join(rooms), &directory.path.join(rooms));
+            }
         }
         self
     }
@@ -403,13 +401,16 @@ mod tests {
             .into_owned();
         prefs.output.headphones.shared.profile = external.to_string_lossy().into_owned();
         let room = Path::new("rooms").join("studio").join("room.json");
+        let distance = Path::new("rooms").join("bank").join("distance_index.json");
         prefs.output.room = legacy.join(&room).to_string_lossy().into_owned();
+        prefs.output.room_hrir = legacy.join(&distance).to_string_lossy().into_owned();
         prefs.output.headphones.pair.right =
             legacy.join("hptf/right.txt").to_string_lossy().into_owned();
         prefs.output.headphones.pair.left =
             legacy.join("hptf/left.txt").to_string_lossy().into_owned();
         let prefs = prefs.relocated(&directory);
         assert_eq!(Path::new(&prefs.output.room), current.join(&room));
+        assert_eq!(Path::new(&prefs.output.room_hrir), current.join(&distance));
         let mut external_room = prefs.clone();
         let original = dir.path().join("Downloads").join("room.json");
         external_room.output.room = original.to_string_lossy().into_owned();

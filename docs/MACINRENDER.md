@@ -66,7 +66,7 @@ Audio settings 的内容按**播放模式**分页，页签由 `OutputPage::of` �
 默认绑定）、`room_scale`（`automatic` / `fixed`，缺省自动）和 `room_metres_per_unit`（固定比例的值，
 0.01–100，默认 1.5；加载时钳入范围，非有限值回到默认；自动时保留，改回固定即恢复），对应上游
 C ABI 的 `adm_room_config_t`：自动即 `metres_per_unit = 0`（1.49 起，也是上游默认），以听者为原点，
-各轴正负 1 分别映射到该方向墙面减去 `boundary_clearance`（见上游 `ROOM_COORDINATE_MAPPING.md`）。房间包经后台导入到 `rooms/` 的独立子目录，渲染器从该目录读取清单及组件。单独选择的个人 HRIR 沿用原路径。
+各轴正负 1 分别映射到该方向墙面减去 `boundary_clearance`（见上游 `ROOM_COORDINATE_MAPPING.md`）。房间包和单独选择的多距离 HRIR 集合在后台复制到 `rooms/` 的独立子目录。渲染器从托管索引加载各距离层。
 
 `room_hrir` 接受 SOFA 或已准备的 HRIR 清单：上游 `c03af5f` 起，`hrir_manifest` 为 SOFA 时由渲染器在
 创建会话时原生准备。

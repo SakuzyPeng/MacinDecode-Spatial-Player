@@ -4,8 +4,8 @@
 //! stereo device, so they share the binaural mode and its HRTF page the way
 //! SAF VBAP and Triple Balance share the Speakers page. What differs is what
 //! each one is handed: a SOFA dataset for SAF, and for the room a room package,
-//! an optional personal HRIR and a scale. Room imports keep their referenced
-//! components together in the player's rooms directory.
+//! an optional personal HRIR and a scale. Room packages and selected
+//! multi-distance HRIR collections are copied into the player's rooms directory.
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -39,9 +39,15 @@ pub(super) struct RoomPicker {
     pub(super) future: Pin<Box<dyn Future<Output = Option<PathBuf>>>>,
 }
 
+struct RoomSelection {
+    package: RoomPackage,
+    path: PathBuf,
+    imported: bool,
+}
+
 pub(super) struct RoomFolder {
     root: PathBuf,
-    worker: Option<JoinHandle<Result<PathBuf, String>>>,
+    worker: Option<JoinHandle<Result<RoomSelection, String>>>,
     cancelled: Arc<AtomicBool>,
     message: String,
 }
@@ -60,7 +66,7 @@ impl RoomFolder {
         self.worker.is_some()
     }
 
-    fn import(&mut self, source: PathBuf) -> Result<(), String> {
+    fn import(&mut self, package: RoomPackage, source: PathBuf) -> Result<(), String> {
         if self.busy() {
             return Err("A room import is already running".into());
         }
@@ -71,16 +77,28 @@ impl RoomFolder {
             thread::Builder::new()
                 .name("room-import".into())
                 .spawn(move || {
-                    storage::import(&root, &source, &cancelled)
-                        .map_err(|error| format!("Cannot import {}: {error}", source.display()))
+                    let managed = match package {
+                        RoomPackage::Room => storage::import(&root, &source, &cancelled).map(Some),
+                        RoomPackage::Hrir => storage::import_hrir(&root, &source, &cancelled),
+                    }
+                    .map_err(|error| format!("Cannot open {}: {error}", source.display()))?;
+                    Ok(RoomSelection {
+                        package,
+                        imported: managed.is_some(),
+                        path: managed.unwrap_or(source),
+                    })
                 })
                 .map_err(|e| e.to_string())?,
         );
-        self.message = "Importing room package…".into();
+        self.message = match package {
+            RoomPackage::Room => "Importing room package…",
+            RoomPackage::Hrir => "Preparing HRIR selection…",
+        }
+        .into();
         Ok(())
     }
 
-    fn poll(&mut self, context: &egui::Context) -> Option<Result<PathBuf, String>> {
+    fn poll(&mut self, context: &egui::Context) -> Option<Result<RoomSelection, String>> {
         if !self.worker.as_ref()?.is_finished() {
             context.request_repaint_after(Duration::from_millis(50));
             return None;
@@ -90,10 +108,17 @@ impl RoomFolder {
             .take()?
             .join()
             .unwrap_or_else(|_| Err("Room import stopped unexpectedly".into()));
-        self.message = result.as_ref().map_or_else(
-            |_| String::new(),
-            |path| format!("Imported {}", package_label(&path.to_string_lossy())),
-        );
+        self.message = result
+            .as_ref()
+            .ok()
+            .filter(|selection| selection.imported)
+            .map(|selection| {
+                format!(
+                    "Imported {}",
+                    package_label(&selection.path.to_string_lossy())
+                )
+            })
+            .unwrap_or_default();
         Some(result)
     }
 
@@ -115,8 +140,11 @@ impl PlayerApp {
     pub(super) fn poll_room_picker(&mut self, context: &egui::Context) {
         if let Some(result) = self.rooms.poll(context) {
             match result {
-                Ok(path) if self.output.settings().binaural_renderer == BinauralRenderer::Room => {
-                    self.set_room_package(RoomPackage::Room, &path, context);
+                Ok(selection)
+                    if selection.package == RoomPackage::Hrir
+                        || self.output.settings().binaural_renderer == BinauralRenderer::Room =>
+                {
+                    self.set_room_package(selection.package, &selection.path, context);
                 }
                 Ok(_) => {}
                 Err(error) => self.audio_settings_error = Some(error),
@@ -138,12 +166,8 @@ impl PlayerApp {
         let Some(path) = path else {
             return;
         };
-        if package == RoomPackage::Room {
-            self.audio_settings_error = self.rooms.import(path).err();
-            context.request_repaint();
-        } else {
-            self.set_room_package(package, &path, context);
-        }
+        self.audio_settings_error = self.rooms.import(package, path).err();
+        context.request_repaint();
     }
 
     fn set_room_package(&mut self, package: RoomPackage, path: &Path, context: &egui::Context) {
@@ -261,7 +285,7 @@ impl PlayerApp {
         );
         if settings.room_hrir.is_empty() {
             hrir.on_hover_text(
-                "The HRIR the room package binds. Choose a SOFA file or a prepared HRIR package to listen through your own.",
+                "Choose a SOFA file, a prepared HRIR, or a multi-distance index. Distance collections are copied into the rooms folder.",
             );
         } else {
             hrir.on_hover_text(&settings.room_hrir);
@@ -441,7 +465,9 @@ impl PlayerApp {
                 .set_directory(&self.rooms.root)
                 .add_filter("Room package", &["json"]),
             // The renderer prepares a SOFA itself when the session is created.
-            RoomPackage::Hrir => dialog.add_filter("SOFA or HRIR package", &["sofa", "json"]),
+            RoomPackage::Hrir => dialog
+                .set_directory(&self.rooms.root)
+                .add_filter("SOFA, HRIR or multi-distance index", &["sofa", "json"]),
         };
         if package == RoomPackage::Hrir
             && let Some(folder) = Path::new(current).parent().and_then(Path::parent)
