@@ -256,8 +256,14 @@ pub fn import(root: &Path, source: &Path, cancelled: &AtomicBool) -> Result<Path
     let mut package = Package::default();
     package.text(Path::new(MANIFEST), source.to_owned(), &text)?;
     package.assets(parent, Path::new(""), &manifest)?;
-    if let Some(fir) = manifest["speaker_calibration"].get("lfe_fir") {
+    let calibration = &manifest["speaker_calibration"];
+    if let Some(fir) = calibration.get("lfe_fir") {
         package.asset(parent, Path::new(""), fir, "file")?;
+    }
+    if let Some(spatial_lfe) = calibration.get("spatial_lfe") {
+        for channel in ["LFE1", "LFE2"] {
+            package.asset(parent, Path::new(""), &spatial_lfe[channel]["fir"], "file")?;
+        }
     }
     package.default_hrir(parent, relative_path(&manifest["default_hrir"])?, cancelled)?;
 

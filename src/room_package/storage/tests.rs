@@ -65,6 +65,48 @@ fn imports_room_calibration_and_bound_hrir_and_reuses_only_identical_packages() 
 }
 
 #[test]
+fn imports_both_spatial_subwoofer_filters_and_requires_intact_sources() {
+    let source = tempfile::tempdir().unwrap();
+    let managed_dir = tempfile::tempdir().unwrap();
+    let mut room = room(source.path());
+    room["version"] = json!(2);
+    room["speaker_calibration"] = json!({
+        "version": 2,
+        "layouts": {"22.2": []},
+        "lfe_fir": asset("lfe.f64", b"mono"),
+        "spatial_lfe": {
+            "LFE1": {"fir": asset("lfe1.f64", b"left")},
+            "LFE2": {"fir": asset("lfe2.f64", b"right")}
+        },
+    });
+    let manifest = source.path().join(MANIFEST);
+    fs::write(&manifest, room.to_string()).unwrap();
+    fs::write(source.path().join("lfe.f64"), b"mono").unwrap();
+    fs::write(source.path().join("lfe1.f64"), b"left").unwrap();
+    let right = source.path().join("lfe2.f64");
+    let import = || super::import(managed_dir.path(), &manifest, &AtomicBool::new(false));
+    assert!(import().is_err());
+    fs::write(&right, b"wrong").unwrap();
+    assert!(import().is_err());
+    assert_eq!(fs::read_dir(managed_dir.path()).unwrap().count(), 0);
+    fs::write(&right, b"right").unwrap();
+    let managed = import().unwrap();
+    source.close().unwrap();
+    assert_eq!(
+        fs::read(managed.with_file_name("lfe.f64")).unwrap(),
+        b"mono"
+    );
+    assert_eq!(
+        fs::read(managed.with_file_name("lfe1.f64")).unwrap(),
+        b"left"
+    );
+    assert_eq!(
+        fs::read(managed.with_file_name("lfe2.f64")).unwrap(),
+        b"right"
+    );
+}
+
+#[test]
 fn default_sofa_banks_keep_their_relative_layout_and_review() {
     let source = tempfile::tempdir().unwrap();
     let managed_dir = tempfile::tempdir().unwrap();
