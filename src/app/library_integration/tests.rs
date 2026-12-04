@@ -1365,18 +1365,19 @@ fn the_room_card_reads_the_chosen_manifest_and_follows_the_scene_unit() {
     assert!(has(&text, "×"));
 
     // The published manifest itself is recognised.
-    std::fs::write(
-        &manifest,
-        include_bytes!("../../../assets/rooms/reference-7x6x3.2-corrected-v1/room.json"),
-    )
-    .unwrap();
+    std::fs::write(&manifest, crate::room_package::BUILTIN_MANIFEST).unwrap();
     app.room_geometry = None;
     let text = frame(&mut app, &context, &settings);
     assert!(has(
         &text,
-        "✓ Published preset reference-7x6x3.2-corrected-v1"
+        "✓ Published preset reference-7x6x3.2-v1-audition-48000"
     ));
-    assert!(has(&text, "40495a7c441c77d4…"));
+    assert!(has(&text, "f727c031ff5f33c0…"));
+
+    settings.room.clear();
+    let text = frame(&mut app, &context, &settings);
+    assert!(has(&text, "Balanced reference listening room v1"));
+    assert!(has(&text, "f727c031ff5f33c0…"));
 
     // A file that is not a room says so instead of drawing a card.
     let other = dir.path().join("hrir.json");
@@ -1502,10 +1503,8 @@ fn the_object_visual_switches_survive_a_restart() {
 fn a_nameplate_follows_its_cube_into_the_room_and_the_lfe_has_none_there() {
     use crate::scene3d::{params, room::RoomView, scene::SceneObject, switch::InRoom};
 
-    let room = crate::room_package::RoomGeometry::parse(include_str!(
-        "../../../assets/rooms/reference-7x6x3.2-corrected-v1/room.json"
-    ))
-    .unwrap();
+    let room =
+        crate::room_package::RoomGeometry::parse(crate::room_package::BUILTIN_MANIFEST).unwrap();
     let room = RoomView::new(&room, Some(1.5));
     let object = SceneObject {
         position: [0.5, -1.0, 0.5],

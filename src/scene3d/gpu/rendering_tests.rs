@@ -316,10 +316,8 @@ fn room_switch_keeps_footprints_visible_and_opens_the_dashed_edges_smoothly() {
     use crate::scene3d::{camera::Preset, room::RoomView, switch::InRoom};
 
     let (device, queue) = device_and_queue();
-    let geometry = crate::room_package::RoomGeometry::parse(include_str!(
-        "../../../assets/rooms/reference-7x6x3.2-corrected-v1/room.json"
-    ))
-    .unwrap();
+    let geometry =
+        crate::room_package::RoomGeometry::parse(crate::room_package::BUILTIN_MANIFEST).unwrap();
     let room = RoomView::new(&geometry, Some(1.0));
     let rect = Rect::from_min_max(pos2(12.0, 10.0), pos2(150.0, 120.0));
     let build = |camera: &Camera, progress, objects: &[SceneObject<'_>]| {

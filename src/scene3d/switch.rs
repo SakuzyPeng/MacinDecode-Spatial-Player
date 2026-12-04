@@ -220,10 +220,8 @@ mod tests {
     use super::*;
 
     fn room() -> RoomView {
-        let room = crate::room_package::RoomGeometry::parse(include_str!(
-            "../../assets/rooms/reference-7x6x3.2-corrected-v1/room.json"
-        ))
-        .unwrap();
+        let room = crate::room_package::RoomGeometry::parse(crate::room_package::BUILTIN_MANIFEST)
+            .unwrap();
         RoomView::new(&room, Some(1.5))
     }
 

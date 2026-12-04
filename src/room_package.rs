@@ -23,6 +23,9 @@ use sha2::{Digest, Sha256};
 
 pub mod storage;
 
+pub const BUILTIN_MANIFEST: &str =
+    include_str!("../assets/rooms/reference-7x6x3.2-v1-audition-48000/room.json");
+
 /// A manifest is a few kilobytes of JSON; anything near this is not one.
 const MAX_MANIFEST_BYTES: u64 = 1 << 20;
 
@@ -43,10 +46,16 @@ const CENTRE_LINE_TOLERANCE: f64 = 0.01;
 /// names the whole package. Upstream keeps manifests LF on every platform for
 /// exactly this. Add a preset here when upstream publishes one; a package that
 /// is not listed is simply not recognised, never refused.
-const KNOWN_PRESETS: [(&str, &str); 1] = [(
-    "40495a7c441c77d4b430e7b97278a42ee53786707ecb585a91fafe6ce596bdec",
-    "reference-7x6x3.2-corrected-v1",
-)];
+const KNOWN_PRESETS: [(&str, &str); 2] = [
+    (
+        "40495a7c441c77d4b430e7b97278a42ee53786707ecb585a91fafe6ce596bdec",
+        "reference-7x6x3.2-corrected-v1",
+    ),
+    (
+        "f727c031ff5f33c06473a81f3147d01d19cf6b65c71f1dd65ae3ceda1235f314",
+        "reference-7x6x3.2-v1-audition-48000",
+    ),
+];
 
 /// The elevations the Scene-unit fit is reported at: the ear-level ring, the
 /// upper layers of 7.1.4 / 9.1.6 / 22.2, straight up, and 22.2's lower layer.
@@ -479,9 +488,14 @@ mod tests {
 
     #[test]
     fn the_published_reference_manifest_is_recognised_byte_for_byte() {
-        let published = include_str!("../assets/rooms/reference-7x6x3.2-corrected-v1/room.json");
+        let published = BUILTIN_MANIFEST;
         let room = RoomGeometry::parse(published).unwrap();
-        assert_eq!(room.known_preset(), Some("reference-7x6x3.2-corrected-v1"));
+        assert_eq!(
+            room.known_preset(),
+            Some("reference-7x6x3.2-v1-audition-48000")
+        );
+        assert_eq!(room.calibrated_layouts, ["22.2", "7.1.4", "9.1.6"]);
+        assert_eq!(room.sample_rate, 48_000);
         let bits = |values: [f64; 3]| values.map(f64::to_bits);
         assert_eq!(bits(room.dimensions), bits([7.0, 6.0, 3.2]));
         assert_eq!(bits(room.listener), bits([3.4, 3.0, 1.2]));
@@ -492,7 +506,8 @@ mod tests {
         assert_eq!(bits(edited.dimensions), bits(room.dimensions));
         assert_ne!(edited.manifest_sha256, room.manifest_sha256);
         // Nor does a room that merely shares the id.
-        assert_eq!(RoomGeometry::parse(REFERENCE).unwrap().known_preset(), None);
+        let impostor = REFERENCE.replace("reference-7x6x3.2-corrected-v1", &room.id);
+        assert_eq!(RoomGeometry::parse(&impostor).unwrap().known_preset(), None);
     }
 
     #[test]

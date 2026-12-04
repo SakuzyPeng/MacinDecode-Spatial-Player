@@ -50,6 +50,13 @@ fn a_room_session_plays_the_player_s_objects_and_lfe() {
     assert!(!error.is_empty());
 }
 
+#[test]
+fn the_builtin_balanced_room_plays_in_light_with_its_default_sofa() {
+    let mut renderer = room(None);
+    renderer.room.as_mut().unwrap().manifest.clear();
+    probe_player_renderer(&renderer, 48_000).unwrap();
+}
+
 fn object_frame(start: i64, duration: u32) -> Frame<'static> {
     const OBJECT: ObjectState = ObjectState {
         active: true,
@@ -240,6 +247,8 @@ fn both_binaural_defaults_pass_the_same_sadie_sofa_and_respect_overrides() {
     let mut room = saf.room.take().unwrap();
     room.manifest.clear();
     let package = RoomPackage::load("").unwrap();
+    let manifest: serde_json::Value = serde_json::from_str(&package.manifest_json()).unwrap();
+    assert_eq!(manifest["id"], "reference-7x6x3.2-v1-audition-48000");
 
     let saf_binding = |settings: &RendererSettings| {
         settings

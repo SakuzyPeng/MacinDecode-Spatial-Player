@@ -1,0 +1,497 @@
+{
+  "schema": "mradm.room",
+  "version": 2,
+  "kind": "hybrid-shoebox-v1",
+  "id": "reference-7x6x3.2-v1-audition-48000",
+  "name": "Balanced reference listening room v1 (30 ms predelay, -9 dB late, 48 kHz)",
+  "sample_rate": 48000,
+  "dimensions": [
+    7.0,
+    6.0,
+    3.2
+  ],
+  "listener": [
+    3.4,
+    3.0,
+    1.2
+  ],
+  "speed_of_sound": 344.02,
+  "reference_distance": 2.1,
+  "minimum_distance": 0.25,
+  "boundary_clearance": 0.15,
+  "reflection_order": 4,
+  "absorption": [
+    [
+      0.94,
+      0.94,
+      0.94,
+      0.94,
+      0.94,
+      0.94,
+      0.94,
+      0.94
+    ],
+    [
+      0.94,
+      0.94,
+      0.94,
+      0.94,
+      0.94,
+      0.94,
+      0.94,
+      0.94
+    ],
+    [
+      0.94,
+      0.94,
+      0.94,
+      0.94,
+      0.94,
+      0.94,
+      0.94,
+      0.94
+    ],
+    [
+      0.94,
+      0.94,
+      0.94,
+      0.94,
+      0.94,
+      0.94,
+      0.94,
+      0.94
+    ],
+    [
+      0.94,
+      0.94,
+      0.94,
+      0.94,
+      0.94,
+      0.94,
+      0.94,
+      0.94
+    ],
+    [
+      0.94,
+      0.94,
+      0.94,
+      0.94,
+      0.94,
+      0.94,
+      0.94,
+      0.94
+    ]
+  ],
+  "source_directivity": "cosine2-listener",
+  "early_fade_seconds": [
+    0.015,
+    0.025
+  ],
+  "late_predelay_seconds": 0.03,
+  "late_energy": 0.027061885996663353,
+  "alignment_guard_samples": 40,
+  "band_filter_offset": 256,
+  "default_hrir": "hrir.json",
+  "generator": "mradm-reference-v1-audition-v1",
+  "assets": {
+    "bands": {
+      "file": "bands.f64",
+      "dtype": "<f8",
+      "shape": [
+        8,
+        512
+      ],
+      "sha256": "1ea7e9e5a95033e65c013dca43bddb6bc92693ea5fc913fafed0b010f767a5be",
+      "bytes": 32768
+    },
+    "late": {
+      "file": "late.f32",
+      "dtype": "<f4",
+      "shape": [
+        32,
+        48000
+      ],
+      "bytes": 6144000,
+      "sha256": "f8fff84e54fcf16b27b272e5d91eacfc5755ef1a3426baffe650f35bf38a6d99"
+    },
+    "late_directions": {
+      "file": "late-directions.f64",
+      "dtype": "<f8",
+      "shape": [
+        32,
+        3
+      ],
+      "sha256": "404c306cea642631a44512ec51fbae50dc64e9e95da97b42837739474930e8c7",
+      "bytes": 768
+    },
+    "eq": {
+      "file": "eq.f64",
+      "dtype": "<f8",
+      "shape": [
+        1
+      ],
+      "bytes": 8,
+      "sha256": "6c3c396ed6b5c36dcae172271f462051b1266b851e92df3deea8ac65478fd712"
+    },
+    "propagation_phases": {
+      "file": "propagation-phases.f32",
+      "dtype": "<f4",
+      "shape": [
+        1025,
+        81
+      ],
+      "sha256": "689da737f9168cb0eba5f2e664198b12feae370f07fd47c4d9ec5dc70ca0a9ec",
+      "bytes": 332100
+    }
+  },
+  "validation_scope": "Offline audition candidate with 30 ms nominal late predelay relative to direct sound, late send gain 9 dB below the official v1 reference, unity EQ, orthogonal direction balance, and native speaker and spatial LFE calibration.",
+  "generation": {
+    "template_manifest_sha256": "40495a7c441c77d4b430e7b97278a42ee53786707ecb585a91fafe6ce596bdec",
+    "requested_late_predelay_seconds": 0.03,
+    "common_guard_samples": 0,
+    "late_gain_db": -9.0,
+    "late_postprocess": {
+      "settings": "d7e8ac427ec52b3cd27d3ce6fb347ac65f7f400f51392623c5d62c9a710af6ff",
+      "tool": "3d6537da3f52ed2f834d6d2bfd2791d453721cdc572986e0942aae0b5b260c74"
+    },
+    "late_direction_balance": {
+      "input_late_sha256": "5ef3459641797f90a59c31db23c927b24c13a0989a5484281d287d1306674148",
+      "tool_sha256": "6873b785a872c5f3e3d33b2b48cc1aad6680f5ceaf7cb32a1bd6351d86fa878d"
+    }
+  },
+  "speaker_calibration": {
+    "version": 2,
+    "layouts": {
+      "7.1.4": [
+        {
+          "delay_frames": 20,
+          "gain_db": -0.28097490887378207
+        },
+        {
+          "delay_frames": 20,
+          "gain_db": -0.28097490762005073
+        },
+        {
+          "delay_frames": 0,
+          "gain_db": 0.0
+        },
+        {
+          "delay_frames": 172,
+          "gain_db": -0.001260924301426769
+        },
+        {
+          "delay_frames": 55,
+          "gain_db": -0.8727577207877557
+        },
+        {
+          "delay_frames": 55,
+          "gain_db": -0.8727577207759314
+        },
+        {
+          "delay_frames": 84,
+          "gain_db": -1.4489740336532737
+        },
+        {
+          "delay_frames": 84,
+          "gain_db": -1.4489740346622173
+        },
+        {
+          "delay_frames": 78,
+          "gain_db": -1.4045377471483294
+        },
+        {
+          "delay_frames": 78,
+          "gain_db": -1.4045377491598408
+        },
+        {
+          "delay_frames": 90,
+          "gain_db": -1.6360125567160084
+        },
+        {
+          "delay_frames": 90,
+          "gain_db": -1.6360125523901101
+        }
+      ],
+      "9.1.6": [
+        {
+          "delay_frames": 20,
+          "gain_db": -0.28097490887378207
+        },
+        {
+          "delay_frames": 20,
+          "gain_db": -0.28097490762005073
+        },
+        {
+          "delay_frames": 0,
+          "gain_db": 0.0
+        },
+        {
+          "delay_frames": 172,
+          "gain_db": -0.001260924301426769
+        },
+        {
+          "delay_frames": 77,
+          "gain_db": -1.3148284428332873
+        },
+        {
+          "delay_frames": 77,
+          "gain_db": -1.3148284420270384
+        },
+        {
+          "delay_frames": 41,
+          "gain_db": -0.6236138062649279
+        },
+        {
+          "delay_frames": 41,
+          "gain_db": -0.6236138090497554
+        },
+        {
+          "delay_frames": 73,
+          "gain_db": -1.2265409551309165
+        },
+        {
+          "delay_frames": 73,
+          "gain_db": -1.2265409626558603
+        },
+        {
+          "delay_frames": 140,
+          "gain_db": -2.7756858501521013
+        },
+        {
+          "delay_frames": 140,
+          "gain_db": -2.77568585107071
+        },
+        {
+          "delay_frames": 142,
+          "gain_db": -2.825306468398165
+        },
+        {
+          "delay_frames": 142,
+          "gain_db": -2.825306468421565
+        },
+        {
+          "delay_frames": 121,
+          "gain_db": -2.3016539918127883
+        },
+        {
+          "delay_frames": 121,
+          "gain_db": -2.3016539914115564
+        }
+      ],
+      "22.2": [
+        {
+          "delay_frames": 61,
+          "gain_db": -0.9815125859910703
+        },
+        {
+          "delay_frames": 61,
+          "gain_db": -0.9815125856894635
+        },
+        {
+          "delay_frames": 0,
+          "gain_db": 0.0
+        },
+        {
+          "delay_frames": 167,
+          "gain_db": -0.002576333705597733
+        },
+        {
+          "delay_frames": 55,
+          "gain_db": -0.8727577207877557
+        },
+        {
+          "delay_frames": 55,
+          "gain_db": -0.8727577207759314
+        },
+        {
+          "delay_frames": 20,
+          "gain_db": -0.28097490887378207
+        },
+        {
+          "delay_frames": 20,
+          "gain_db": -0.28097490762005073
+        },
+        {
+          "delay_frames": 28,
+          "gain_db": -0.39687709252249803
+        },
+        {
+          "delay_frames": 167,
+          "gain_db": -0.002576333773303574
+        },
+        {
+          "delay_frames": 84,
+          "gain_db": -1.4489740336532737
+        },
+        {
+          "delay_frames": 84,
+          "gain_db": -1.4489740346622173
+        },
+        {
+          "delay_frames": 78,
+          "gain_db": -1.4045377471483294
+        },
+        {
+          "delay_frames": 78,
+          "gain_db": -1.4045377491598408
+        },
+        {
+          "delay_frames": 45,
+          "gain_db": -0.7681030821097017
+        },
+        {
+          "delay_frames": 223,
+          "gain_db": -5.082982588761382
+        },
+        {
+          "delay_frames": 90,
+          "gain_db": -1.6360125567160084
+        },
+        {
+          "delay_frames": 90,
+          "gain_db": -1.6360125523901101
+        },
+        {
+          "delay_frames": 114,
+          "gain_db": -2.0895504822629096
+        },
+        {
+          "delay_frames": 114,
+          "gain_db": -2.089550482597172
+        },
+        {
+          "delay_frames": 68,
+          "gain_db": -1.1943356238360945
+        },
+        {
+          "delay_frames": 58,
+          "gain_db": -1.1044887472139626
+        },
+        {
+          "delay_frames": 92,
+          "gain_db": -1.8215669876694163
+        },
+        {
+          "delay_frames": 92,
+          "gain_db": -1.8215669875494322
+        }
+      ]
+    },
+    "lfe_fir": {
+      "file": "speaker-lfe.f64",
+      "bytes": 384000,
+      "dtype": "<f8",
+      "shape": [
+        48000
+      ],
+      "sha256": "876df740722db0427eb91b44fc511aa0c8428e6ddd1a29327fd89197e4a17ea5"
+    },
+    "measured_manifest_sha256": "8a6f195180d6f3b76c927865a812b0499aa40cd8fd506908657c5b0512c09078",
+    "spatial_lfe": {
+      "LFE1": {
+        "azimuth": 45.0,
+        "elevation": -30.0,
+        "distance_metres": 2.0999989969749344,
+        "fir": {
+          "file": "speaker-lfe1.f64",
+          "dtype": "<f8",
+          "shape": [
+            48000
+          ],
+          "bytes": 384000,
+          "sha256": "fc4cafed42fe6e7bd6a6bf42fa30340b5801075ed8c2a8cd6b642812d0509e4f"
+        }
+      },
+      "LFE2": {
+        "azimuth": -45.0,
+        "elevation": -30.0,
+        "distance_metres": 2.0999989969749344,
+        "fir": {
+          "file": "speaker-lfe2.f64",
+          "dtype": "<f8",
+          "shape": [
+            48000
+          ],
+          "bytes": 384000,
+          "sha256": "2120c5e51ea3583de6c48dc0efa84cce8a7541f26e0753c7646d6438a847b131"
+        }
+      }
+    },
+    "spatial_lfe_measurement": {
+      "receiver": "ideal omni at listener",
+      "reference": "M+000",
+      "target_db": 10,
+      "centres_hz": [
+        20.0,
+        25.0,
+        31.5,
+        40.0,
+        50.0,
+        63.0,
+        80.0,
+        100.0,
+        125.0
+      ],
+      "aggregate_band_hz": [
+        20,
+        120
+      ],
+      "probe_sha256": "9a838924931aecaa4c0a467c2e638062096b7f9e6a9adbd73bd9f2f84f7f5af1",
+      "LFE1": {
+        "relative_levels_db": [
+          9.994872385567087,
+          10.002675993204189,
+          9.992125938950702,
+          10.000200467053318,
+          9.992873706161301,
+          10.002488028100597,
+          9.995223307029185,
+          9.993592908241716,
+          10.000070689974258,
+          10.0
+        ],
+        "phase_agreement_40_100_hz": 0.9975499481394898,
+        "geometric_delay_frames": 188,
+        "shelf_control_db": [
+          6.823545027965531,
+          5.983773674796526,
+          7.244535733476244,
+          7.013289967927988,
+          6.518174762106373,
+          5.0452103474232395,
+          5.890128453859113,
+          6.0459229275890065,
+          4.0042080435741125
+        ]
+      },
+      "LFE2": {
+        "relative_levels_db": [
+          9.9948723854904,
+          10.00267599273979,
+          9.992125939037162,
+          10.000200466800031,
+          9.992873705955642,
+          10.00248802804891,
+          9.995223306293811,
+          9.993592908540059,
+          10.000070689784922,
+          10.0
+        ],
+        "phase_agreement_40_100_hz": 0.997549948084505,
+        "geometric_delay_frames": 188,
+        "shelf_control_db": [
+          6.823545058014576,
+          5.983773735885471,
+          7.244535764222351,
+          7.013289971633619,
+          6.5181747403951205,
+          5.045210321346237,
+          5.890128497417096,
+          6.045922883365789,
+          4.0042080323740885
+        ]
+      }
+    },
+    "spatial_lfe_source_sha256": "1d2f398199ccbb869efe77fd35a9bceb97cbe5c9fe8769925a6ed9daa4875110"
+  }
+}

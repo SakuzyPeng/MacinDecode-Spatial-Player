@@ -574,10 +574,7 @@ mod tests {
     use super::*;
 
     fn reference() -> RoomGeometry {
-        RoomGeometry::parse(include_str!(
-            "../../assets/rooms/reference-7x6x3.2-corrected-v1/room.json"
-        ))
-        .unwrap()
+        RoomGeometry::parse(crate::room_package::BUILTIN_MANIFEST).unwrap()
     }
 
     fn view(metres_per_unit: f64) -> RoomView {

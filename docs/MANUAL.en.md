@@ -441,7 +441,7 @@ Room is MacinRender's native room renderer: a fixed listening position inside a 
 room, rendered to two channels through personal HRIRs with 3DoF head rotation at the room's native sample rate.
 **Room quality** defaults to **Light**, which uses shorter filters and fewer early reflections. **Realtime** retains the full filters.
 The built-in room uses 48 kHz. External rooms support matching 48 or 96 kHz programmes. A calibrated room with automatic mapping sends the 7.1.4, 9.1.6 or 22.2 APAC feeds to its measured virtual speakers. The room's reverberation plays out after the
-programme ends. Choosing Room for the first time uses the built-in 7 × 6 × 3.2 m reference room and SADIE II D1. You can scroll
+programme ends. Choosing Room for the first time uses the built-in 48 kHz Balanced reference listening room v1 (7 × 6 × 3.2 m) and SADIE II D1. You can scroll
 the HRTF page to reach the geometry and screen controls.
 
 - **Room** — expand **Room packages** on the HRTF page to manage packages even while the Room renderer is temporarily unavailable.
@@ -449,7 +449,7 @@ the HRTF page to reach the geometry and screen controls.
   any bundled default HRIR are copied together into a subfolder of `rooms/`. Use **Open rooms folder**
   to find it. You can move the original files after import. Importing the same package reuses its copy.
   Older selections still use their original paths until you import them. When Room playback is available,
-  select a managed `room.json` to switch rooms or use **Use built-in room** to return to the reference room.
+  select a managed `room.json` to switch rooms or use **Use built-in room** to return to the built-in room.
 - **HRIR** — an optional personal SOFA file or prepared HRIR package (`hrir.json`); without one the
   room package's own binding is used. Separately selected HRIRs are read from their original paths.
   The renderer prepares a SOFA itself when the session is created.

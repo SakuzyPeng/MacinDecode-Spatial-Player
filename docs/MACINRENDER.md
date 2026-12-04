@@ -62,7 +62,7 @@ Audio settings 的内容按**播放模式**分页，页签由 `OutputPage::of` �
 软件双耳的 `HRTF` 页顶部是 `Binaural renderer`：SAF HRTF（默认）或 Room（暂时置灰），与系统空间音频的
 `Speaker renderer` 同构——两者向同一个立体声设备写同样的两声道，所以是模式内的选择而不是新模式，
 设备、头追和 `Headphones` 页沿用软件双耳。偏好字段为 `binaural_renderer`（`saf-hrtf` / `room`），
-旧设置缺省为 SAF HRTF。首次选择 Room 使用内置 48 kHz 参考房间和 SADIE II D1。Room 另存 `room`（自选房间清单，空为内置房间）、`room_hrir`（个人 HRIR 包清单，空为房间包
+旧设置缺省为 SAF HRTF。首次选择 Room 使用内置 48 kHz 平衡参考监听室 v1 和 SADIE II D1。Room 另存 `room`（自选房间清单，空为内置房间）、`room_hrir`（个人 HRIR 包清单，空为房间包
 默认绑定）、`room_scale`（`automatic` / `fixed`，缺省自动）和 `room_metres_per_unit`（固定比例的值，
 0.01–100，默认 1.5；加载时钳入范围，非有限值回到默认；自动时保留，改回固定即恢复），对应上游
 C ABI 的 `adm_room_config_t`：自动即 `metres_per_unit = 0`（1.49 起，也是上游默认），以听者为原点，
@@ -71,11 +71,13 @@ C ABI 的 `adm_room_config_t`：自动即 `metres_per_unit = 0`（1.49 起，也
 `room_hrir` 接受 SOFA 或已准备的 HRIR 清单：上游 `c03af5f` 起，`hrir_manifest` 为 SOFA 时由渲染器在
 创建会话时原生准备。
 
-内置房间的清单及数值组件源自 ADM Core 的 `reference-7x6x3.2-corrected-v1`（MIT）。
+内置房间取自 ADM Core 的 `resources/rooms/candidates/reference-v1-audition/48000`（MIT）。
+标称晚场预延迟为 30 ms，晚场发送比校正参考监听室低 9 dB。包内附带 7.1.4、9.1.6 和 22.2 的虚拟音箱校准，
+包括 22.2 的两个独立低音箱滤波器。
 SAF HRTF 和内置房间共用约克大学 SADIE II D1（Neumann KU100）48 kHz SOFA，含 8,802 个测量方向，每耳 256 个采样点。
 程序嵌入无损压缩的官方 SOFA，首次使用时解压一次，播放期间复用同一路径。自选房间保留自己的 HRIR 绑定，个人 SOFA 或 HRIR 可覆盖默认值。
 
-房间信息卡（`room_package.rs`）只读 `mradm.room` v1 清单的明文几何字段（`dimensions`、`listener`、
+房间信息卡（`room_package.rs`）读取 `mradm.room` v1/v2 清单的明文几何字段（`dimensions`、`listener`、
 `reference_distance`、`minimum_distance`、`boundary_clearance`），按路径缓存，重新选择同一房间包即重读；
 清单上限 1 MiB，房间各边沿用 Core 的 1–50 m 范围，坐标为 x 前后、y 左右、z 上。判定只覆盖 BS.1116-3 / EBU Tech 3276 的几何
 建议（面积、比例、整数比、左右对称），名义 Tm 只作为目标值显示。衰减和早反射属于上游
@@ -88,7 +90,7 @@ SAF HRTF 和内置房间共用约克大学 SADIE II D1（Neumann KU100）48 kHz 
 卡片只负责认出是哪一份：显示 `room.json` 原始字节的 SHA-256，并与 `room_package::KNOWN_PRESETS`
 比对，逐字节一致即标为上游发布的预设。清单记录每个组件的大小与 SHA-256，渲染器加载时逐一核对，所以清单
 哈希即可代表整个房间包；上游让清单在各平台保持 LF，保证同一份字节。上游新增预设时把清单哈希加进该表；
-未列出的包只是不被认出，不会被拒绝。内置参考房间的 `assets/rooms/reference-7x6x3.2-corrected-v1/room.json`
+未列出的包只是不被认出，不会被拒绝。内置参考房间的 `assets/rooms/reference-7x6x3.2-v1-audition-48000/room.json`
 是上游清单的原样副本，`.gitattributes` 禁止对它做换行转换。
 
 ### 3D 场景的房间视图
@@ -107,7 +109,7 @@ SAF HRTF 和内置房间共用约克大学 SADIE II D1（Neumann KU100）48 kHz 
   沿自身射线停在第一面墙的 `boundary_clearance` 之内。
   屏幕参考对象也应用极坐标边缘变换。头部锁定对象先按会话创建时的房间在头部坐标系里完成放置，再随头部转到画面中。
   位于听者正中的声源按初始方向放在正前方。
-- **LFE 不画。** 房间渲染里 LFE 走公共核，没有位置。
+- **LFE 只参与渲染。** 场景视图省略 LFE 标记。内置房间的 22.2 校准为左右低音箱分别应用位置与滤波器。
 - **切开的墙。** 朝向相机的面（内法线与指向眼睛的方向点积不大于零）只画棱，其余面画全。
 - **装修只读吸声系数。** 墙面按 0.6 m 间距排竖向模块，每块宽度为该面 8 个频带的平均吸声系数乘以间距；
   天花板同样排方形面板；地面不排，作为米制标尺。没有门、窗、扩散体或低频陷阱，因为模型里没有。

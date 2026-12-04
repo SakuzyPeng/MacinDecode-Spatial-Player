@@ -19,8 +19,9 @@ use crate::backend::{
     BinauralRenderer, OutputSettings, ROOM_METRES_PER_UNIT_DEFAULT, ROOM_METRES_PER_UNIT_RANGE,
     RoomQuality, RoomScale, ScreenCoordinates, ScreenGeometry,
 };
-use crate::room_package::storage;
-use crate::room_package::{REVERBERATION_TOLERANCE, RoomGeometry, Surface};
+use crate::room_package::{
+    BUILTIN_MANIFEST, REVERBERATION_TOLERANCE, RoomGeometry, Surface, storage,
+};
 use crate::scene3d::room::RoomView;
 
 /// A room manifest read once for the page, keyed by its path.
@@ -236,7 +237,7 @@ impl PlayerApp {
         context: &egui::Context,
     ) {
         let room = ui.label(if settings.room.is_empty() {
-            "Room: Built-in reference room (48 kHz)".to_owned()
+            "Room: Built-in balanced reference listening room v1 (48 kHz)".to_owned()
         } else {
             format!("Room: {}", package_label(&settings.room))
         });
@@ -482,9 +483,7 @@ pub(super) fn room_geometry<'a>(
     // edited that often.
     if slot.as_ref().is_none_or(|(read, _)| read != path) {
         let geometry = if path.is_empty() {
-            RoomGeometry::parse(include_str!(
-                "../../assets/rooms/reference-7x6x3.2-corrected-v1/room.json"
-            ))
+            RoomGeometry::parse(BUILTIN_MANIFEST)
         } else {
             RoomGeometry::read(Path::new(path))
         };
@@ -894,11 +893,7 @@ mod tests {
     fn the_room_view_needs_the_room_renderer_a_readable_package_and_the_switch() {
         let dir = tempfile::tempdir().unwrap();
         let manifest = dir.path().join("room.json");
-        std::fs::write(
-            &manifest,
-            include_str!("../../assets/rooms/reference-7x6x3.2-corrected-v1/room.json"),
-        )
-        .unwrap();
+        std::fs::write(&manifest, crate::room_package::BUILTIN_MANIFEST).unwrap();
         let room = OutputSettings {
             mode: SpatialBackendKind::SafBinaural,
             binaural_renderer: BinauralRenderer::Room,

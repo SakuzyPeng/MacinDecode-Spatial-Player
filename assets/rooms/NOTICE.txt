@@ -1,5 +1,5 @@
-Reference listening room (reference-7x6x3.2-corrected-v1)
-Source: MacinRender-ADM-Core, resources/rooms, revision c87e18b.
+Balanced reference listening room v1 (reference-7x6x3.2-v1-audition-48000)
+Source: MacinRender-ADM-Core, resources/rooms/candidates/reference-v1-audition/48000, revision 475efcb9.
 
 MIT License
 

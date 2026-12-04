@@ -160,7 +160,7 @@ pub struct OutputSettings {
     pub binaural_renderer: BinauralRenderer,
     pub sofa: String,
     /// The room package (`room.json`) the room renderer models; empty uses the built-in
-    /// 48 kHz reference room and its default SADIE II D1 HRIR.
+    /// 48 kHz balanced reference room v1 and its default SADIE II D1 HRIR.
     pub room: String,
     /// A SOFA file or a prepared HRIR package (`hrir.json`) for the room
     /// renderer; empty uses the HRIR the room package binds. The renderer

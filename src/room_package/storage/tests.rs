@@ -6,10 +6,9 @@ fn asset(name: &str, data: &[u8]) -> Value {
 }
 
 fn room(dir: &Path) -> Value {
-    let mut room: Value = serde_json::from_str(include_str!(
-        "../../../assets/rooms/reference-7x6x3.2-corrected-v1/room.json"
-    ))
-    .unwrap();
+    let mut room: Value = serde_json::from_str(crate::room_package::BUILTIN_MANIFEST).unwrap();
+    room["version"] = json!(1);
+    room.as_object_mut().unwrap().remove("speaker_calibration");
     room["assets"] = json!({"bands": asset("bands.f64", b"bands")});
     fs::write(dir.join("bands.f64"), b"bands").unwrap();
     room
