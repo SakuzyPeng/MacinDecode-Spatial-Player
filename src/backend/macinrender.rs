@@ -1885,6 +1885,7 @@ mod tests {
                 room: Some(native::RoomSettings {
                     manifest: manifest.to_str().unwrap().to_owned(),
                     hrir: String::new(),
+                    quality: native::RoomQuality::Light,
                     metres_per_unit,
                     screens: None,
                 }),

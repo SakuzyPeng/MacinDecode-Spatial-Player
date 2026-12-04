@@ -55,6 +55,25 @@ impl BinauralRenderer {
     }
 }
 
+/// Processing policy selected when a room session is created.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RoomQuality {
+    Realtime,
+    #[default]
+    Light,
+}
+impl RoomQuality {
+    pub const ALL: [Self; 2] = [Self::Light, Self::Realtime];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Realtime => "Realtime",
+            Self::Light => "Light",
+        }
+    }
+}
+
 /// How Scene distance becomes metres in the modelled room.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum RoomScale {
@@ -147,6 +166,7 @@ pub struct OutputSettings {
     /// renderer; empty uses the HRIR the room package binds. The renderer
     /// prepares a SOFA itself when the session is created.
     pub room_hrir: String,
+    pub room_quality: RoomQuality,
     pub room_scale: RoomScale,
     /// The fixed scale, kept while the scale is automatic so that choosing
     /// a fixed one again returns to it.
@@ -173,6 +193,7 @@ impl Default for OutputSettings {
             sofa: String::new(),
             room: String::new(),
             room_hrir: String::new(),
+            room_quality: RoomQuality::default(),
             room_scale: RoomScale::default(),
             room_metres_per_unit: ROOM_METRES_PER_UNIT_DEFAULT,
             room_screen: ScreenSettings::default(),
@@ -290,12 +311,12 @@ impl OutputSettings {
                     || self.speaker_renderer != other.speaker_renderer
                     || (self.layout == SpeakerLayout::TwentyTwoTwo
                         && self.split_lfe != other.split_lfe)))
-            // A room session fixes its HRIR, its scale and its screens when it
-            // is created; only the room itself can change under a running one.
+            // Quality, HRIR, scale, and screens are fixed at room session creation.
             || (self.mode.resolved() == SpatialBackendKind::SafBinaural
                 && (self.binaural_renderer != other.binaural_renderer
                     || (self.binaural_renderer == BinauralRenderer::Room
-                        && (self.room_hrir != other.room_hrir
+                        && (self.room_quality != other.room_quality
+                            || self.room_hrir != other.room_hrir
                             || (self.room_hrir.is_empty() && self.room.is_empty() != other.room.is_empty())
                             || self.room_screen != other.room_screen
                             || self.room_fixed_scale().map(f64::to_bits)
@@ -326,6 +347,10 @@ impl OutputSettings {
                 .then(|| macindecode_macinrender::RoomSettings {
                     manifest: self.room.clone(),
                     hrir: self.room_hrir.clone(),
+                    quality: match self.room_quality {
+                        RoomQuality::Realtime => macindecode_macinrender::RoomQuality::Realtime,
+                        RoomQuality::Light => macindecode_macinrender::RoomQuality::Light,
+                    },
                     metres_per_unit: self.room_fixed_scale(),
                     screens: self
                         .room_screen
@@ -369,6 +394,7 @@ mod tests {
         // Settings written before the room renderer existed keep SAF HRTF.
         let old: OutputSettings = serde_json::from_str("{}").unwrap();
         assert_eq!(old.binaural_renderer, BinauralRenderer::SafHrtf);
+        assert_eq!(old.room_quality, RoomQuality::Light);
         assert!(old.room.is_empty() && old.room_hrir.is_empty());
         // The scale starts automatic, the renderer's own default, and keeps
         // the fixed value for when a fixed scale is chosen.
@@ -397,7 +423,19 @@ mod tests {
         let mut other_room = room.clone();
         other_room.room = "rooms/studio-b/room.json".into();
         assert!(!room.needs_rebuild(&other_room));
-        // The HRIR and the scale are fixed when the session is created.
+        // Quality, HRIR, and scale are fixed when the session is created.
+        let realtime = OutputSettings {
+            room_quality: RoomQuality::Realtime,
+            ..room.clone()
+        };
+        let reloaded: OutputSettings =
+            serde_json::from_str(&serde_json::to_string(&realtime).unwrap()).unwrap();
+        assert_eq!(reloaded.room_quality, RoomQuality::Realtime);
+        assert!(room.needs_rebuild(&realtime) && realtime.needs_rebuild(&room));
+        assert!(!saf.needs_rebuild(&OutputSettings {
+            room_quality: RoomQuality::Realtime,
+            ..saf.clone()
+        }));
         let mut hrir = room.clone();
         hrir.room_hrir = "hrir/personal/hrir.json".into();
         assert!(room.needs_rebuild(&hrir));
@@ -442,11 +480,14 @@ mod tests {
             let room = settings.renderer().room.expect("a room session");
             assert_eq!(room.manifest, "rooms/studio-a/room.json");
             assert!(room.hrir.is_empty());
+            assert_eq!(room.quality, macindecode_macinrender::RoomQuality::Light);
             assert_eq!(room.metres_per_unit, None);
             assert_eq!(room.screens, None);
             settings.room_scale = RoomScale::Fixed;
             settings.room_screen.reproduction_enabled = true;
+            settings.room_quality = RoomQuality::Realtime;
             let room = settings.renderer().room.expect("a room session");
+            assert_eq!(room.quality, macindecode_macinrender::RoomQuality::Realtime);
             assert_eq!(room.metres_per_unit, Some(ROOM_METRES_PER_UNIT_DEFAULT));
             assert_eq!(
                 room.screens,

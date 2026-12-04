@@ -3,11 +3,13 @@
 #include "adm/c_api.h"
 #include "mr_headmotion.h"
 
-#if ADM_API_VERSION < 15000
-#error MacinDecode requires MacinRender C ABI v1.50 or later
+#if ADM_API_VERSION < 15100
+#error MacinDecode requires MacinRender C ABI v1.51 or later
 #endif
 
 _Static_assert(ADM_RENDERER_TRIPLE_BALANCE == 7, "Triple Balance renderer value changed");
+_Static_assert(ADM_ROOM_QUALITY_REALTIME == 1, "Realtime room quality value changed");
+_Static_assert(ADM_ROOM_QUALITY_LIGHT == 2, "Light room quality value changed");
 
 size_t macinrender_abi_size(uint32_t type) {
     switch (type) {

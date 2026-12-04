@@ -67,9 +67,8 @@ pub struct RendererSettings {
 
 /// What a room session is created with (`adm_room_config_t` and the screens).
 ///
-/// The renderer fixes everything here but the room package itself when the
-/// session is created: switching to another room keeps the HRIR, the scale
-/// and the screens.
+/// The renderer fixes the quality, HRIR, scale, and screens when the session
+/// is created. A running session can switch the room package.
 #[derive(Debug, Clone)]
 pub struct RoomSettings {
     /// The room package's `room.json`; empty selects the built-in reference room.
@@ -77,6 +76,7 @@ pub struct RoomSettings {
     /// A SOFA file, a prepared HRIR package or a collection; empty listens
     /// through the HRIR the room package binds.
     pub hrir: String,
+    pub quality: RoomQuality,
     /// Metres per unit of Scene distance; `None` maps each axis of the room
     /// from the listener to its walls, which is the renderer's own default.
     pub metres_per_unit: Option<f64>,
@@ -88,6 +88,7 @@ impl PartialEq for RoomSettings {
     fn eq(&self, other: &Self) -> bool {
         self.manifest == other.manifest
             && self.hrir == other.hrir
+            && self.quality == other.quality
             && self.metres_per_unit.map(f64::to_bits) == other.metres_per_unit.map(f64::to_bits)
             && self.screens == other.screens
     }
@@ -190,11 +191,13 @@ impl Drop for RoomPackage {
     }
 }
 
-/// `ADM_ROOM_QUALITY_REALTIME`: native SIMD FFTs and a staggered reflection
-/// grid (`room-realtime-v2`). The exact tier keeps the cross-platform bit
-/// contract offline rendering needs; playback needs the deadline instead,
-/// and it is the tier the renderer's device soak tests run.
-const ROOM_QUALITY_REALTIME: i32 = 1;
+/// The realtime room policies in MacinRender C ABI 1.51.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(i32)]
+pub enum RoomQuality {
+    Realtime = 1,
+    Light = 2,
+}
 
 /// Where a room change stands (`mradm.room-status` v1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -622,6 +625,7 @@ struct Shared {
     stream: *mut c_void,
     output: *mut c_void,
     initial_room_manifest: Option<String>,
+    room_quality: Option<RoomQuality>,
     gate: Mutex<()>,
 }
 // SAFETY: the native Scene/output APIs support concurrent producer/control calls.
@@ -655,6 +659,7 @@ impl Shared {
             stream: std::ptr::null_mut(),
             output: std::ptr::null_mut(),
             initial_room_manifest: None,
+            room_quality: settings.room().map(|room| room.quality),
             gate: Mutex::new(()),
         };
         let screens = match settings.room().and_then(|room| room.screens.as_deref()) {
@@ -684,7 +689,7 @@ impl Shared {
                             context,
                             &raw const raw,
                             config,
-                            ROOM_QUALITY_REALTIME,
+                            room.quality as i32,
                             screens
                                 .as_ref()
                                 .map_or(std::ptr::null(), |json| json.as_ptr()),
@@ -1170,6 +1175,11 @@ impl Control {
     /// until the room status reports that it applied or failed.
     pub fn request_room(&self, room: &RoomSettings, package: &RoomPackage) -> Result<u64, String> {
         let s = &self.inner;
+        if s.room_quality
+            .is_some_and(|quality| quality != room.quality)
+        {
+            return Err("Changing room quality requires a new session".into());
+        }
         let mut request = 0;
         let mut error = std::ptr::null_mut();
         let code = package.with_config(room, &s.builtin, |config| {

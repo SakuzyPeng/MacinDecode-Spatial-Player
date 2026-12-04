@@ -1,6 +1,6 @@
 # MacinRender 播放集成
 
-Player 将 AC-4 Core 的 Scene 或 APAC 离散多声道 转换为 renderer-native Scene，经 MacinRender C ABI v1.50
+Player 将 AC-4 Core 的 Scene 或 APAC 离散多声道 转换为 renderer-native Scene，经 MacinRender C ABI v1.51
 进行空间渲染及设备输出。Core 类型和平台指针均不进入 GUI；FFI 封装集中在独立 crate。
 
 ## 扬声器渲染后端
@@ -8,7 +8,7 @@ Player 将 AC-4 Core 的 Scene 或 APAC 离散多声道 转换为 renderer-nativ
 `Audio settings → Speakers → Speaker renderer` 分别选择 SAF VBAP（默认）或 Triple Balance。
 VBAP 沿用 Apple 几何；Triple Balance 发送 C ABI 的 `ADM_RENDERER_TRIPLE_BALANCE = 7`，渲染和设备输出均使用标准房间几何。该选择只影响系统空间音频，软件双耳继续使用 SAF HRTF，Windows 对象直通保持原通路。旧设置缺少 `speaker_renderer` 时保持 VBAP；算法或几何改变会准备新输出并恢复当前播放位置。
 
-当前固定 Core `8d2ca29` / C ABI 1.50（`abi_probe.c` 与运行时版本检查都要求不低于 1.50）。1.45 新增的 Triple Balance **D mode** 只用于 48 kHz 离线渲染，播放器的实时 Scene 流不使用。后台以 null 输出实际提交对象、LFE 和静音补齐床，检查 worker 完成后才启用对应布局，不以创建成功代替可播放。探测不打开音频设备，失败显示结构化 backend diagnostic。
+当前固定 Core `475efcb` / C ABI 1.51（`abi_probe.c` 与运行时版本检查都要求不低于 1.51）。1.45 新增的 Triple Balance **D mode** 只用于 48 kHz 离线渲染，播放器的实时 Scene 流不使用。后台以 null 输出实际提交对象、LFE 和静音补齐床，检查 worker 完成后才启用对应布局，不以创建成功代替可播放。探测不打开音频设备，失败显示结构化 backend diagnostic。
 
 Triple Balance 要求完整的 7.1.2 bed。播放器在原生边界为 LFE 增加九路永久静音的 bed 通道；普通对象照常提交，虚拟声道不占用播放器的源对象和表头。静音通道使用避开源 ID 的独立 ID，随 generation 重建，PCM 标为无信号，状态关闭且增益为零。源解码数据和场景元数据不修改。
 
@@ -150,18 +150,19 @@ AC-4 Scene 的 `screen_factor` 按 Core 的 ADM 导出规则转换成 `screenRef
 ### 播放
 
 `OutputSettings::renderer` 在选中 Room 时给 `native::RendererSettings` 带上
-`native::RoomSettings`（清单、HRIR、`metres_per_unit`（自动为 `None`）、屏幕 JSON（`maps()` 为假时为
+`native::RoomSettings`（清单、档位、HRIR、`metres_per_unit`（自动为 `None`）、屏幕 JSON（`maps()` 为假时为
 `None`））。crate 据此选渲染器 8（`ADM_RENDERER_ROOM_BINAURAL`），`sofa` 留空，HRIR 经
 `adm_room_config_t.hrir_manifest` 传入；会话经 `adm_create_scene_stream_with_room_quality` 创建，房间包用
-`adm_room_load` 载入、调用返回即释放（上游的流与切换请求各自持有所需的包）。C ABI 下限为 1.50（左右独立 HpTF）。
+`adm_room_load` 载入、调用返回即释放（上游的流与切换请求各自持有所需的包）。Light 档需要 C ABI 1.51。
 
-- **档位固定为 realtime**（`room-realtime-v2`，ADR 0020）：原生 SIMD FFT 与错开的反射网格，上游的设备长测
-  就在这一档。exact 档留给需要跨平台逐位一致的离线渲染；档位随会话固定，播放器不提供选择。
+- **Room quality** 支持 Light（默认，`room-light-v1`）和 Realtime（`room-realtime-v2`）。
+  Light 使用较短的滤波器、二阶早反射和单晚场以减少计算量。Realtime 保留完整滤波器和多锚点晚场。
+  切换档位会准备新的播放会话。
 - Room 的处理时钟和 presented frames 跟随匹配的 48/96 kHz 房间与节目，内置房间为 48 kHz。APAC 解码在验证容器布局后随 Scene generation 保留固定音箱身份。ROOM 把 7.1.4、9.1.6、22.2 的全频输入声明为带原生位置和对应标签的 DirectSpeakers，LFE 按语义次序传入。使用自动坐标与校准房间时，Core 将这些输入映射到实测音箱并应用延时、电平及 LFE FIR。动态内容继续走 Objects。
 - **运行中换房。** 读取房间包和校验组件在独立线程和独立 C ABI context 中进行。音频生产线程接收
   已验证的包，向当前播放 epoch 提交请求。播放器在 `applied_revision` 确认后保存新路径并更新房间视图，
   暂停时仍可显示准备失败。跳转或节目结束取消尚未生效的请求时，界面报告取消并保留已应用的设置。
-  Core 在跳转时保留已经开始交叉淡化的房间，播放器也会接受该应用版本。换房沿用会话创建时的 HRIR、比例和屏幕。
+  Core 在跳转时保留已经开始交叉淡化的房间，播放器也会接受该应用版本。换房沿用会话创建时的档位、HRIR、比例和屏幕。
 - **会话复用。** `replace_source` 换曲时比较会话固定的部分（`room_session`：去掉清单后的 `RoomSettings`），
   房间包本身跟随 `switch`，与 SOFA 相同。
 - **尾声。** 房间的混响在节目结束后继续播放，`presented` 会超过节目长度（合成房间约 4441 帧），播放头仍封顶在
@@ -508,8 +509,8 @@ MSVC 运行库（`msvc-runtime:`）必须是 `MultiThreaded`：上游按目标�
 
 Core 的一致性 CI 把锁定提交的 PCM 用例（离线矩阵，Scene 双耳 / VBAP / Triple Balance / 设备 DSP，
 44.1–96 kHz 重采样）设为 macOS arm64、Linux x64、Windows x64 逐位相同的门禁，依据是 ADR 0015–0018。
-每种分块方式分别比较，跨分块的位相等不是契约。外部 SOFA、Apple 系统渲染器、真实设备以及房间的
-`REALTIME` 质量档（ADR 0020）不在范围内。
+每种分块方式分别比较，跨分块的位相等不是契约。外部 SOFA、Apple 系统渲染器和真实设备另行验证。
+房间 Realtime 和 Light 的处理契约见 ADR 0020。
 播放器把 Core 的 Rust 链进自己的依赖图，因此要自己守住这些前提，`scripts/test_render_determinism.py`
 对两个打包目标逐项检查：
 
@@ -518,7 +519,7 @@ Core 的一致性 CI 把锁定提交的 PCM 用例（离线矩阵，Scene 双耳
   crates.io 原版；准备好 `MACINRENDER_SOURCE_DIR` 时，测试还与上游 `rust/Cargo.toml` 的补丁列表比对；
 - 这六个 crate 都取自 Core 的同一提交；
 - `rustfft` 的特性恰为 `avx`、`mradm-scalar-default`、`neon`、`sse`：SIMD 内核照常编译，但
-  `mradm-scalar-default` 让默认规划器保持标量，只有房间实时档位显式请求原生规划器；`realfft` 与
+  `mradm-scalar-default` 让默认规划器保持标量，房间 Realtime 和 Light 显式请求原生规划器；`realfft` 与
   `rubato` 不启用任何特性；
 - `nalgebra` 启用 `libm-force`，OM spreader 的 SVD 不走平台 C 库；
 - `.cargo/config.toml` 不设 `target-cpu` 或 `+fma` / `+avx`。

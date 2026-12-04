@@ -17,7 +17,7 @@ use std::time::Duration;
 use super::{Arc, Context, DialogWake, PlayerApp, Poll, Waker, egui, theme};
 use crate::backend::{
     BinauralRenderer, OutputSettings, ROOM_METRES_PER_UNIT_DEFAULT, ROOM_METRES_PER_UNIT_RANGE,
-    RoomScale, ScreenCoordinates, ScreenGeometry,
+    RoomQuality, RoomScale, ScreenCoordinates, ScreenGeometry,
 };
 use crate::room_package::storage;
 use crate::room_package::{REVERBERATION_TOLERANCE, RoomGeometry, Surface};
@@ -248,6 +248,24 @@ impl PlayerApp {
             settings.room.clear();
         }
 
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Room quality");
+            egui::ComboBox::from_id_salt("room-quality")
+                .selected_text(settings.room_quality.label())
+                .show_ui(ui, |ui| {
+                    for quality in RoomQuality::ALL {
+                        ui.selectable_value(&mut settings.room_quality, quality, quality.label());
+                    }
+                })
+                .response
+                .on_hover_text(match settings.room_quality {
+                    RoomQuality::Realtime => "Full room filters with staggered reflection updates.",
+                    RoomQuality::Light => {
+                        "Reduces CPU use with shorter filters and fewer early reflections."
+                    }
+                });
+        });
+
         let hrir = ui.label(
             if settings.room_hrir.is_empty() && settings.room.is_empty() {
                 "HRIR: Built-in SADIE II D1".to_owned()
@@ -319,7 +337,7 @@ impl PlayerApp {
 
         ui.colored_label(
             theme::MUTED,
-            "Renders at the selected room’s native sample rate around a fixed listening position. A new room takes over during playback; the HRIR and the scene unit apply to a new output.",
+            "Renders at the selected room’s native sample rate around a fixed listening position. Switching rooms can happen during playback. Quality, HRIR, and scene unit changes prepare a new output.",
         );
         egui::CollapsingHeader::new(if settings.room_screen.maps() {
             "Screen mapping · on"

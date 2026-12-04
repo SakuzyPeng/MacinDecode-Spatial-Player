@@ -28,6 +28,7 @@ fn room(metres_per_unit: Option<f64>) -> RendererSettings {
         room: Some(RoomSettings {
             manifest: fixture("synthetic"),
             hrir: String::new(),
+            quality: RoomQuality::Light,
             metres_per_unit,
             screens: None,
         }),
@@ -36,8 +37,13 @@ fn room(metres_per_unit: Option<f64>) -> RendererSettings {
 
 #[test]
 fn a_room_session_plays_the_player_s_objects_and_lfe() {
-    for scale in [None, Some(1.5)] {
-        probe_player_renderer(&room(scale), 48_000).unwrap();
+    for (quality, scale) in [
+        (RoomQuality::Light, None),
+        (RoomQuality::Realtime, Some(1.5)),
+    ] {
+        let mut renderer = room(scale);
+        renderer.room.as_mut().unwrap().quality = quality;
+        probe_player_renderer(&renderer, 48_000).unwrap();
     }
     // The room renders at its package's rate and resamples nothing.
     let error = probe_player_renderer(&room(None), 44_100).unwrap_err();
@@ -87,6 +93,9 @@ fn a_paused_room_accepts_a_request_and_keeps_its_scale() {
     assert_ne!(status.applied_revision, revision, "{status:?}");
 
     let settings = room(Some(1.5)).room.unwrap();
+    assert!(control.request_room(&settings, &package).is_err());
+    let mut settings = room(None).room.unwrap();
+    settings.quality = RoomQuality::Realtime;
     assert!(control.request_room(&settings, &package).is_err());
 }
 
