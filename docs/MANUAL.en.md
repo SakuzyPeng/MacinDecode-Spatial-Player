@@ -452,6 +452,7 @@ the HRTF page to reach the geometry and screen controls.
   index and its distance layers into a subfolder of `rooms/` in the background and uses the managed copy. Selecting the
   same collection again reuses its copy. Reselect an existing external index to import it. Single SOFA files and prepared
   `hrir.json` packages are read from the selected path. **Use room default** restores the room's HRIR.
+  While SAF HRTF is playing, you can also change or clear the Room HRIR under **Room packages** before switching renderers.
 - **Scene unit** — how Scene distance becomes metres in the room. **Automatic** (the default, and the
   renderer's own) maps each axis on its own from the listener: ±1 reaches the wall in that direction,
   kept the room's boundary clearance away from it, so sources stay inside and unit distance differs

@@ -356,6 +356,7 @@ Room 是 MacinRender 的原生房间渲染器，在建模房间的固定听音�
 - 在 **Choose HRIR…** 中选择多距离 SOFA 集合的 `distance_index.json`。播放器会在后台把索引和各距离层复制到
   数据目录的 `rooms/` 子目录，并使用托管副本。重复导入同一集合会复用已有副本。已选过外部集合时，重新选择索引即可导入。
   单个 SOFA 和已准备的 `hrir.json` 从选定路径读取。**Use room default** 恢复房间包的 HRIR。
+  使用 SAF HRTF 播放时也可以展开 **Room packages**，先更换或清除 Room 的个人 HRIR，再切换渲染器。
 - **Scene unit**：Scene 距离怎样换成房间里的米。**Automatic**（默认，即渲染器自己的缺省）以听者为原点，
   前后、左右、上下各轴分别映射：正负 1 正好到达那个方向的墙（留出房间的边界距离），所以声源总在房间里，
   各方向的单位距离各不相同。**Fixed** 则所有方向用同一个比例，0.01–100 m，默认 1.5 m；切回 Automatic

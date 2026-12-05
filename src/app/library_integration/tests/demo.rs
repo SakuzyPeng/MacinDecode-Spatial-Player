@@ -263,6 +263,53 @@ fn a_saved_room_restores_and_plays_the_builtin_balanced_room_in_light() {
 
 #[cfg(macinrender_output)]
 #[test]
+fn a_missing_room_hrir_can_be_reset_during_saf_playback() {
+    use crate::backend::BinauralRenderer;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, context) = open(dir.path());
+    settle(&mut app, &context);
+    let mut settings = app.output.settings().clone();
+    settings.room = Path::new(env!("MACINRENDER_CORE_SOURCE"))
+        .join("tests/fixtures/room/synthetic/room.json")
+        .to_str()
+        .unwrap()
+        .into();
+    settings.room_hrir = dir.path().join("missing.sofa").to_str().unwrap().into();
+    app.output.install_settings(settings);
+    start_demo(&mut app, &context);
+    until(&mut app, &context, |a| {
+        a.output.snapshot().playhead_frames() > 0
+    });
+    let mut room = app.output.settings().clone();
+    room.binaural_renderer = BinauralRenderer::Room;
+    app.change_output_settings(room, &context);
+    until(&mut app, &context, |a| a.audio_settings_error.is_some());
+
+    app.output_settings_open = true;
+    app.output_page = crate::app::OutputPage::Hrtf;
+    let _ = ui_frame(&mut app, &context, 0.0, vec![]);
+    let page = ui_frame(&mut app, &context, 0.1, vec![]);
+    let _ = click_widget(&mut app, &context, widget(&page, "Room packages"), 0.2);
+    let page = ui_frame(&mut app, &context, 0.5, vec![]);
+    let _ = click_widget(&mut app, &context, widget(&page, "Use room default"), 0.6);
+    assert!(app.output.settings().room_hrir.is_empty());
+    assert_eq!(
+        app.output.settings().binaural_renderer,
+        BinauralRenderer::SafHrtf
+    );
+    assert!(app.output.snapshot().is_playing());
+
+    let mut room = app.output.settings().clone();
+    room.binaural_renderer = BinauralRenderer::Room;
+    app.change_output_settings(room, &context);
+    until(&mut app, &context, |a| {
+        a.output.settings().room_selected() && a.output.snapshot().is_playing()
+    });
+}
+
+#[cfg(macinrender_output)]
+#[test]
 fn room_is_selectable_and_uses_the_builtin_without_a_picker() {
     let disabled = |frame: &egui::FullOutput, label: &str| {
         frame

@@ -212,7 +212,10 @@ impl PlayerApp {
         match settings.binaural_renderer {
             BinauralRenderer::SafHrtf => {
                 self.draw_hrtf_page(ui, settings, context);
-                ui.collapsing("Room packages", |ui| self.draw_room_folder(ui, context));
+                ui.collapsing("Room packages", |ui| {
+                    self.draw_room_folder(ui, context);
+                    self.draw_room_hrir(ui, settings, context);
+                });
             }
             BinauralRenderer::Room => self.draw_room_controls(ui, settings, context),
         }
