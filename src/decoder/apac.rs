@@ -177,7 +177,7 @@ impl Stream {
             target,
         );
         // Publish topology even for an inclusive endpoint seek with no PCM.
-        let empty = scene_block(self.layout, self.sample_rate, target, &[])?;
+        let empty = self.layout.scene_block(self.sample_rate, target, &[])?;
         metrics.object_count = empty.objects().len();
         metrics.has_lfe = !empty.lfes().is_empty();
         metrics.state_complete = true;
@@ -217,8 +217,7 @@ impl Stream {
                 );
                 return Ok(RunControl::Complete);
             }
-            let block = scene_block(
-                self.layout,
+            let block = self.layout.scene_block(
                 self.sample_rate,
                 start,
                 &pcm[..frames * self.layout.channels.len()],
@@ -249,52 +248,54 @@ impl Drop for Stream {
     }
 }
 
-fn scene_block(
-    layout: Layout,
-    rate: u32,
-    start: u64,
-    pcm: &[f32],
-) -> Result<DecodedSceneBlock, String> {
-    let channels = layout.channels.len();
-    if !pcm.len().is_multiple_of(channels) || pcm.iter().any(|sample| !sample.is_finite()) {
-        return Err("APAC produced invalid interleaved PCM".into());
-    }
-    let frames = u32::try_from(pcm.len() / channels).map_err(|_| "APAC block is too long")?;
-    let start = i64::try_from(start).map_err(|_| "APAC timestamp exceeds i64")?;
-    let mut objects = Vec::new();
-    let mut lfes = Vec::new();
-    for (channel, description) in layout.channels.iter().enumerate() {
-        let samples = pcm
-            .chunks_exact(channels)
-            .map(|frame| frame[channel])
-            .collect();
-        let id = channel as u64 + 1;
-        match description.destination.position() {
-            Some([x, y, z]) => {
-                let position = SpatialPosition::new(x, y, z);
-                objects.push(SceneObjectPcm::new(
-                    id,
-                    Some(SpatialObjectState::new(
-                        true,
-                        Some(position),
-                        Some(1.0),
-                        true,
-                    )),
-                    samples,
-                ));
-            }
-            None => lfes.push(SceneLfePcm::new(
-                id,
-                Some(SpatialObjectState::new(true, None, Some(1.0), true)),
-                samples,
-            )),
+impl Layout {
+    pub(crate) fn scene_block(
+        self,
+        rate: u32,
+        start: u64,
+        pcm: &[f32],
+    ) -> Result<DecodedSceneBlock, String> {
+        let channels = self.channels.len();
+        if !pcm.len().is_multiple_of(channels) || pcm.iter().any(|sample| !sample.is_finite()) {
+            return Err("APAC produced invalid interleaved PCM".into());
         }
+        let frames = u32::try_from(pcm.len() / channels).map_err(|_| "APAC block is too long")?;
+        let start = i64::try_from(start).map_err(|_| "APAC timestamp exceeds i64")?;
+        let mut objects = Vec::new();
+        let mut lfes = Vec::new();
+        for (channel, description) in self.channels.iter().enumerate() {
+            let samples = pcm
+                .chunks_exact(channels)
+                .map(|frame| frame[channel])
+                .collect();
+            let id = channel as u64 + 1;
+            match description.destination.position() {
+                Some([x, y, z]) => {
+                    let position = SpatialPosition::new(x, y, z);
+                    objects.push(SceneObjectPcm::new(
+                        id,
+                        Some(SpatialObjectState::new(
+                            true,
+                            Some(position),
+                            Some(1.0),
+                            true,
+                        )),
+                        samples,
+                    ));
+                }
+                None => lfes.push(SceneLfePcm::new(
+                    id,
+                    Some(SpatialObjectState::new(true, None, Some(1.0), true)),
+                    samples,
+                )),
+            }
+        }
+        let mut block =
+            DecodedSceneBlock::new(rate, start, frames, 0, 0, None, true, objects, None, vec![])
+                .with_lfes(lfes);
+        block.apac_array = self.fixed_array();
+        Ok(block)
     }
-    let mut block =
-        DecodedSceneBlock::new(rate, start, frames, 0, 0, None, true, objects, None, vec![])
-            .with_lfes(lfes);
-    block.apac_array = layout.fixed_array();
-    Ok(block)
 }
 
 #[cfg(test)]

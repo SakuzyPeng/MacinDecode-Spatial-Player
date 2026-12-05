@@ -104,6 +104,22 @@ fn adaptive_lfe_copy(renderer: &native::RendererSettings) -> bool {
         && renderer.speaker_renderer == native::SpeakerRenderer::SafVbap
 }
 
+fn independent_lfe_destinations(
+    renderer: &native::RendererSettings,
+    source: Option<crate::apac::FixedLayout>,
+    room_spatial_lfe: bool,
+) -> bool {
+    if !renderer.binaural {
+        return renderer.layout == "9+10+3";
+    }
+    room_spatial_lfe
+        && source == Some(crate::apac::FixedLayout::TwentyTwoTwo)
+        && renderer
+            .room
+            .as_ref()
+            .is_some_and(|room| room.metres_per_unit.is_none())
+}
+
 fn session_renderer(renderer: &native::RendererSettings) -> native::RendererSettings {
     let mut native = renderer.clone();
     if adaptive_lfe_copy(renderer) {
@@ -230,15 +246,19 @@ struct SourceState {
 enum RoomSwitchStage {
     Loading {
         settings: native::RoomSettings,
-        result: mpsc::Receiver<Result<native::RoomPackage, String>>,
+        result: mpsc::Receiver<Result<(native::RoomPackage, bool), String>>,
     },
-    Requested(u64),
+    Requested {
+        revision: u64,
+        spatial_lfe: bool,
+    },
 }
 
 struct RoomSwitch {
     epoch: u64,
     stage: RoomSwitchStage,
     next_poll: Instant,
+    spatial_lfe_transition: bool,
 }
 
 impl RoomSwitch {
@@ -248,37 +268,51 @@ impl RoomSwitch {
         thread::Builder::new()
             .name("room-loading".into())
             .spawn(move || {
-                let _ = send.send(native::RoomPackage::load(&path));
+                let result = native::RoomPackage::load(&path).map(|package| {
+                    let spatial_lfe = RoomGeometry::parse(&package.manifest_json())
+                        .is_ok_and(|room| room.spatial_lfe);
+                    (package, spatial_lfe)
+                });
+                let _ = send.send(result);
             })
             .map_err(|error| error.to_string())?;
         Ok(Self {
             epoch,
             stage: RoomSwitchStage::Loading { settings, result },
             next_poll: Instant::now(),
+            spatial_lfe_transition: false,
         })
     }
 
-    fn poll(&mut self, control: &native::Control, epoch: u64) -> Option<Result<(), String>> {
+    fn poll(&mut self, control: &native::Control, epoch: u64) -> Option<Result<bool, String>> {
         let cancelled = || Err("Playback changed before the room could be applied".into());
         let now = Instant::now();
         if self.epoch == epoch && now < self.next_poll {
             return None;
         }
         self.next_poll = now + Duration::from_millis(25);
-        let revision = match &self.stage {
-            RoomSwitchStage::Requested(revision) => *revision,
+        let (revision, spatial_lfe) = match &self.stage {
+            RoomSwitchStage::Requested {
+                revision,
+                spatial_lfe,
+            } => (*revision, *spatial_lfe),
             RoomSwitchStage::Loading { settings, result } => {
                 if self.epoch != epoch {
                     return Some(cancelled());
                 }
                 match result.try_recv() {
-                    Ok(Ok(package)) => match control.request_room(settings, &package) {
-                        Ok(revision) => {
-                            self.stage = RoomSwitchStage::Requested(revision);
-                            revision
+                    Ok(Ok((package, spatial_lfe))) => {
+                        match control.request_room(settings, &package) {
+                            Ok(revision) => {
+                                self.stage = RoomSwitchStage::Requested {
+                                    revision,
+                                    spatial_lfe,
+                                };
+                                (revision, spatial_lfe)
+                            }
+                            Err(error) => return Some(Err(error)),
                         }
-                        Err(error) => return Some(Err(error)),
-                    },
+                    }
                     Ok(Err(error)) => return Some(Err(error)),
                     Err(mpsc::TryRecvError::Empty) => return None,
                     Err(mpsc::TryRecvError::Disconnected) => {
@@ -295,11 +329,18 @@ impl RoomSwitch {
         // A seek can commit an incoming room whose crossfade already began.
         // Check the applied revision before treating an epoch change as cancellation.
         if status.applied_revision == revision {
-            return Some(Ok(()));
+            return Some(Ok(spatial_lfe));
         }
         if status.requested_revision != revision || self.epoch != epoch {
             return Some(cancelled());
         }
+        // Both rooms consume the same input during a crossfade. Keep separate
+        // feeds at unity while either audible room has independent subwoofers.
+        self.spatial_lfe_transition = spatial_lfe
+            && matches!(
+                status.state,
+                native::RoomState::Transitioning | native::RoomState::Draining
+            );
         match status.state {
             native::RoomState::Failed => Some(Err(if status.message.is_empty() {
                 "The room could not be prepared".into()
@@ -838,8 +879,9 @@ fn submit_block(
     block: &DecodedSceneBlock,
     offset: u32,
     renderer: &native::RendererSettings,
+    room_spatial_lfe: bool,
 ) -> Result<bool, String> {
-    with_scene_frame(epoch, block, offset, renderer, |frame| {
+    with_scene_frame(epoch, block, offset, renderer, room_spatial_lfe, |frame| {
         session.submit(frame)
     })
 }
@@ -849,6 +891,7 @@ fn with_scene_frame<T>(
     block: &DecodedSceneBlock,
     offset: u32,
     renderer: &native::RendererSettings,
+    room_spatial_lfe: bool,
     submit: impl FnOnce(&native::Frame<'_>) -> Result<T, String>,
 ) -> Result<T, String> {
     let screen_mapping = renderer
@@ -877,7 +920,8 @@ fn with_scene_frame<T>(
             )
         })
         .collect();
-    let lfes = renderer_lfes(&SceneSignature::from_block(block), renderer)?;
+    let signature = SceneSignature::from_block(block);
+    let lfes = renderer_lfes(&signature, renderer)?;
     let routed = if adaptive_lfe_copy(renderer) && !lfes.is_empty() {
         Some(Vec::from(super::lfe::copy_or_direct(block, offset)))
     } else if renderer.speaker_renderer == native::SpeakerRenderer::TripleBalance
@@ -887,8 +931,9 @@ fn with_scene_frame<T>(
     } else {
         None
     };
-    let normalize_lfes = renderer.binaural || renderer.layout != "9+10+3";
-    let gain = if normalize_lfes && routed.is_none() {
+    let gain = if routed.is_none()
+        && !independent_lfe_destinations(renderer, signature.apac_array, room_spatial_lfe)
+    {
         super::lfe::normalization(block, offset)
     } else {
         1.0
@@ -1150,10 +1195,12 @@ fn run(
     if shared.stop.load(Ordering::Relaxed) {
         return Ok(());
     }
+    let mut room_spatial_lfe = false;
     if let Some(room) = session
         .initial_room_manifest()
         .and_then(|text| RoomGeometry::parse(text).ok())
     {
+        room_spatial_lfe = room.spatial_lfe;
         *shared
             .initial_room
             .lock()
@@ -1266,7 +1313,7 @@ fn run(
             .and_then(|request| request.poll(&control, epoch))
         {
             room_switch = None;
-            shared.finish_switch(result);
+            shared.finish_switch(result.map(|spatial_lfe| room_spatial_lfe = spatial_lfe));
         }
         if !shared.hptf_busy.load(Ordering::Acquire)
             && let Some((request, revision)) = shared
@@ -1545,6 +1592,10 @@ fn run(
                         block,
                         offset,
                         &native_config.renderer,
+                        room_spatial_lfe
+                            || room_switch
+                                .as_ref()
+                                .is_some_and(|r| r.spatial_lfe_transition),
                     )? {
                         let metadata = MetadataFrame::new(block, offset, &mut loudness, bin_frames);
                         history_bytes += metadata.bytes();
@@ -1964,6 +2015,67 @@ mod tests {
     }
 
     #[test]
+    fn room_preserves_both_spatial_subwoofers_and_normalizes_the_shared_bus() {
+        use crate::apac::FixedLayout;
+        use crate::backend::{BinauralRenderer, RoomScale};
+        let pair = RoomGeometry::parse(crate::room_package::BUILTIN_MANIFEST)
+            .unwrap()
+            .spatial_lfe;
+        assert!(pair);
+        for (spatial_lfe, scale, renderer, right, gain) in [
+            (pair, RoomScale::Automatic, BinauralRenderer::Room, 0., 1.),
+            (pair, RoomScale::Automatic, BinauralRenderer::Room, 0.25, 1.),
+            (
+                false,
+                RoomScale::Automatic,
+                BinauralRenderer::Room,
+                0.25,
+                std::f32::consts::FRAC_1_SQRT_2,
+            ),
+            (
+                pair,
+                RoomScale::Fixed,
+                BinauralRenderer::Room,
+                0.25,
+                std::f32::consts::FRAC_1_SQRT_2,
+            ),
+            (
+                false,
+                RoomScale::Automatic,
+                BinauralRenderer::SafHrtf,
+                0.25,
+                std::f32::consts::FRAC_1_SQRT_2,
+            ),
+        ] {
+            let mut pcm = [0.; 24];
+            pcm[3] = 0.5;
+            pcm[9] = right;
+            let block = FixedLayout::TwentyTwoTwo
+                .layout()
+                .scene_block(48_000, 0, &pcm)
+                .unwrap();
+            let settings = OutputSettings {
+                mode: SpatialBackendKind::SafBinaural,
+                binaural_renderer: renderer,
+                room_scale: scale,
+                ..Default::default()
+            };
+            with_scene_frame(1, &block, 0, &settings.renderer(), spatial_lfe, |frame| {
+                for (index, id) in [(3, 4), (9, 10)] {
+                    let plane = frame
+                        .planes
+                        .iter()
+                        .find(|plane| plane.element == id)
+                        .unwrap();
+                    assert_eq!(plane.samples, [pcm[index] * gain]);
+                }
+                Ok(())
+            })
+            .unwrap();
+        }
+    }
+
+    #[test]
     fn equal_power_scene_submission_preserves_two_audible_lfes() {
         use crate::decoder::{FIELD_GAIN, SceneLfePcm};
         let active = SpatialObjectState::new(true, None, Some(1.0), true);
@@ -2000,7 +2112,7 @@ mod tests {
             !session_renderer(&renderer).split_lfe,
             "native routing must not sum the two outputs again"
         );
-        with_scene_frame(1, &frame, 0, &renderer, |submitted| {
+        with_scene_frame(1, &frame, 0, &renderer, false, |submitted| {
             assert_eq!(submitted.planes.len(), 2);
             assert_eq!(submitted.planes[0].element, 8);
             assert_eq!(submitted.planes[1].element, 9);
@@ -2022,7 +2134,7 @@ mod tests {
             Ok(())
         })
         .unwrap();
-        with_scene_frame(1, &frame, 4, &renderer, |submitted| {
+        with_scene_frame(1, &frame, 4, &renderer, false, |submitted| {
             let expected = [0.125 * std::f32::consts::FRAC_1_SQRT_2; 4];
             assert_eq!(submitted.planes[0].samples, expected);
             assert_eq!(submitted.planes[1].samples, expected);
@@ -2060,7 +2172,7 @@ mod tests {
             renderer_lfes(&signature, &renderer).unwrap(),
             [u64::MAX - 1, u64::MAX - 2]
         );
-        with_scene_frame(1, &frame, 0, &renderer, |submitted| {
+        with_scene_frame(1, &frame, 0, &renderer, false, |submitted| {
             assert_eq!(submitted.planes.len(), 3);
             for plane in &submitted.planes[1..] {
                 assert_eq!(plane.samples, [0.25 * std::f32::consts::FRAC_1_SQRT_2; 8]);
@@ -2234,7 +2346,7 @@ mod tests {
             ..Default::default()
         };
         let mut renderer = settings.renderer();
-        with_scene_frame(1, &block, 8, &renderer, |frame| {
+        with_scene_frame(1, &block, 8, &renderer, false, |frame| {
             assert_eq!(frame.initial[0].1.screen_reference, Some(true));
             assert_eq!(frame.updates.len(), 1);
             assert_eq!(frame.updates[0].changed, native::FIELD_SCREEN_REFERENCE);
@@ -2245,7 +2357,7 @@ mod tests {
         .unwrap();
 
         renderer.room = None;
-        with_scene_frame(1, &block, 8, &renderer, |frame| {
+        with_scene_frame(1, &block, 8, &renderer, false, |frame| {
             assert_eq!(frame.initial[0].1.screen_reference, None);
             assert!(frame.updates.is_empty());
             Ok(())

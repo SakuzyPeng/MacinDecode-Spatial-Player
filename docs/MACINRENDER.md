@@ -74,6 +74,7 @@ C ABI 的 `adm_room_config_t`：自动即 `metres_per_unit = 0`（1.49 起，也
 内置房间取自 ADM Core 的 `resources/rooms/candidates/reference-v1-audition/48000`（MIT）。
 标称晚场预延迟为 30 ms，晚场发送比校正参考监听室低 9 dB。包内附带 7.1.4、9.1.6 和 22.2 的虚拟音箱校准，
 包括 22.2 的两个独立低音箱滤波器。
+在自动坐标映射下，APAC 22.2 的两个 LFE 按各自输入电平送入这两个滤波器。单低音总线仍按有信号的输入路数归一化。
 SAF HRTF 和内置房间共用约克大学 SADIE II D1（Neumann KU100）48 kHz SOFA，含 8,802 个测量方向，每耳 256 个采样点。
 程序嵌入无损压缩的官方 SOFA，首次使用时解压一次，播放期间复用同一路径。自选房间保留自己的 HRIR 绑定，个人 SOFA 或 HRIR 可覆盖默认值。
 

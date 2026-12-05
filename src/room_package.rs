@@ -98,6 +98,7 @@ struct Face {
 #[derive(Deserialize)]
 struct CalibrationInfo {
     layouts: std::collections::BTreeMap<String, Vec<serde::de::IgnoredAny>>,
+    spatial_lfe: Option<serde::de::IgnoredAny>,
 }
 
 /// Frequency bands the room model's absorption is given in.
@@ -169,6 +170,7 @@ pub struct RoomGeometry {
     pub absorption: [[f64; BANDS]; 6],
     pub treatment_regions: usize,
     pub calibrated_layouts: Vec<String>,
+    pub spatial_lfe: bool,
     pub sample_rate: u32,
     /// Lower-case hex SHA-256 of the manifest's bytes.
     pub manifest_sha256: String,
@@ -294,6 +296,10 @@ impl RoomGeometry {
             absorption,
             treatment_regions,
             sample_rate: manifest.sample_rate,
+            spatial_lfe: manifest
+                .speaker_calibration
+                .as_ref()
+                .is_some_and(|c| c.spatial_lfe.is_some()),
             calibrated_layouts: manifest
                 .speaker_calibration
                 .map(|c| c.layouts.into_keys().collect())

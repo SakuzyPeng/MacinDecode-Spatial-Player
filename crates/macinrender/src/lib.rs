@@ -156,7 +156,9 @@ impl RoomPackage {
         Err(format!("Cannot load the room package {path}: {error}"))
     }
 
-    fn manifest_json(&self) -> String {
+    /// The manifest bytes verified and retained by this native package.
+    #[must_use]
+    pub fn manifest_json(&self) -> String {
         // SAFETY: the manifest is borrowed from the live room handle.
         copy_text(unsafe { (self.api.adm_room_manifest_json)(self.handle.as_ptr()) })
     }

@@ -145,7 +145,7 @@ fn discrete_channel_routing_preserves_every_sample_and_both_lfes() {
                 }
             })
             .collect();
-        let block = scene_block(layout, 48_000, 17, &pcm).unwrap();
+        let block = layout.scene_block(48_000, 17, &pcm).unwrap();
         assert_eq!(interleave(&block, channels as usize), pcm);
         let signature = SceneSignature::from_block(&block);
         if matches!(channels, 12 | 16 | 24) {
