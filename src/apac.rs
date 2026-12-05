@@ -89,12 +89,17 @@ const fn lfe(name: &'static str) -> Channel {
 /// Fixed full-range buses in the validated APAC channel order. Core's 7.1.4
 /// WAVE order puts rear before side; APAC puts side before rear.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    not(feature = "decode"),
+    allow(dead_code, reason = "only decoded APAC carries a fixed array")
+)]
 pub(crate) enum FixedLayout {
     SevenOneFour,
     NineOneSix,
     TwentyTwoTwo,
 }
 
+#[cfg(any(macinrender_output, all(test, feature = "decode")))]
 impl FixedLayout {
     pub(crate) fn labels(self) -> &'static [&'static std::ffi::CStr] {
         match self {
@@ -124,6 +129,7 @@ impl FixedLayout {
     }
 }
 
+#[cfg(feature = "decode")]
 impl Destination {
     pub(crate) fn position(self) -> Option<[f32; 3]> {
         let Self::Speaker { azimuth, elevation } = self else {
@@ -154,6 +160,7 @@ impl Layout {
         Self::discrete(count)
     }
 
+    #[cfg(feature = "decode")]
     pub(crate) fn fixed_array(self) -> Option<FixedLayout> {
         match self.name {
             "7.1.4" => Some(FixedLayout::SevenOneFour),

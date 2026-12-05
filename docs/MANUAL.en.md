@@ -332,8 +332,9 @@ When the [Room binaural renderer](#room-binaural) is selected, **Visual settings
   along its own direction, and the scene draws it there; its nameplate, drop
   line, footprint and trail follow. A head-locked source keeps its head-relative distance when
   the listener turns.
-- **No LFE.** The room renderer gives the LFE no position, so there is no LFE cabinet here and no
-  nameplate for it.
+- With automatic mapping, a calibrated room shows fixed APAC speakers at the positions used by the
+  renderer. The room view omits LFE cabinets and nameplates, including the two independently
+  rendered subwoofers in a calibrated 22.2 room.
 
 **The two views switch over about 1.6 seconds**, whenever the room renderer is chosen or left or
 this switch is turned, so you can follow which object went where:

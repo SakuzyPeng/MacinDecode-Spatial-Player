@@ -3025,6 +3025,7 @@ impl PlayerApp {
             for (slot, object) in mirrored.objects().iter().enumerate() {
                 objects[slot] = scene3d::scene::SceneObject {
                     display_number: object_display_number(slot),
+                    element_id: object.element_id,
                     lfe_slot: None,
                     position: object.position,
                     active: object.active,

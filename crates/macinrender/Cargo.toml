@@ -18,6 +18,8 @@ tempfile = "3"
 # codecs through CMake. Linking the rlib keeps one std under ThinLTO. Keep the
 # revision aligned with the workspace `[patch.crates-io]`.
 mradm-capi = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "475efcb94a0952d872daa7fea815aa506ce4d277" }
+# The room renderer's own nominal input-speaker catalogue, used by its scene view.
+mradm-scene = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "475efcb94a0952d872daa7fea815aa506ce4d277" }
 # Named directly only for its `links` metadata: the islands' link manifest.
 mradm-islands-sys = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "475efcb94a0952d872daa7fea815aa506ce4d277" }
 

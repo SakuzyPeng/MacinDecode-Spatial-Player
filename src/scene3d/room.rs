@@ -86,6 +86,36 @@ struct RoomBounds {
     minimum_distance: f64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct SpeakerDirection {
+    input: [f32; 3],
+    calibrated: [f32; 3],
+}
+
+#[cfg(macinrender_output)]
+fn speaker_directions(array: crate::apac::FixedLayout) -> &'static [Option<SpeakerDirection>] {
+    use std::sync::OnceLock;
+    static DIRECTIONS: [OnceLock<Vec<Option<SpeakerDirection>>>; 3] =
+        [const { OnceLock::new() }; 3];
+    DIRECTIONS[array as usize].get_or_init(|| {
+        let layout = array.layout();
+        let listener = |[x, y, z]: [f32; 3]| [x, z, -y];
+        layout
+            .channels
+            .iter()
+            .zip(array.labels())
+            .map(|(channel, label)| {
+                let input = channel.destination.position()?;
+                let [az, el] = macindecode_macinrender::room_speaker_angles(layout.name, label)?;
+                Some(SpeakerDirection {
+                    input: listener(input),
+                    calibrated: listener(crate::decoder::speaker_direction(az, el)),
+                })
+            })
+            .collect()
+    })
+}
+
 impl From<&RoomGeometry> for RoomBounds {
     fn from(room: &RoomGeometry) -> Self {
         Self {
@@ -156,6 +186,7 @@ pub struct RoomView {
     coverage: [f64; 6],
     /// Metres per Scene unit. Automatic scale maps each axis to its walls.
     metres_per_unit: Option<f64>,
+    speakers: &'static [Option<SpeakerDirection>],
     /// World units per metre.
     scale: f64,
 }
@@ -170,8 +201,50 @@ impl RoomView {
             screen: None,
             coverage: Surface::ALL.map(|surface| room.mean_absorption(surface)),
             metres_per_unit,
+            speakers: &[],
             scale: f64::from(params::ROOM_WIDTH) / front.max(side),
         }
+    }
+
+    #[cfg(macinrender_output)]
+    pub fn with_apac_speakers(
+        mut self,
+        room: &RoomGeometry,
+        array: crate::apac::FixedLayout,
+    ) -> Self {
+        if self.metres_per_unit.is_none()
+            && room
+                .calibrated_layouts
+                .iter()
+                .any(|name| name == array.layout().name)
+        {
+            self.speakers = speaker_directions(array);
+        }
+        self
+    }
+
+    /// Fixed APAC elements are numbered in file order starting at one. Only
+    /// their nominal, scene-relative positions bind to the calibrated speakers.
+    pub fn place_element(
+        &self,
+        id: u64,
+        mut position: [f32; 3],
+        head_locked: bool,
+        screen_reference: bool,
+    ) -> [f32; 3] {
+        if !head_locked
+            && !screen_reference
+            && let Some(index) = id.checked_sub(1).and_then(|i| usize::try_from(i).ok())
+            && let Some(Some(speaker)) = self.speakers.get(index)
+            && speaker
+                .input
+                .iter()
+                .zip(position)
+                .all(|(a, b)| (a - b).abs() <= 1e-4)
+        {
+            position = speaker.calibrated;
+        }
+        self.place(position, head_locked, screen_reference)
     }
 
     pub fn with_placement(
@@ -579,6 +652,35 @@ mod tests {
 
     fn view(metres_per_unit: f64) -> RoomView {
         RoomView::new(&reference(), Some(metres_per_unit))
+    }
+
+    #[cfg(macinrender_output)]
+    #[test]
+    fn only_calibrated_automatic_speakers_use_the_nominal_room_direction() {
+        let array = crate::apac::FixedLayout::NineOneSix;
+        let [x, y, z] = array.layout().channels[8].destination.position().unwrap();
+        let input = [x, z, -y];
+        let mut geometry = reference();
+        for (fixed, calibrated) in [(Some(1.5), true), (None, false), (None, true)] {
+            geometry.calibrated_layouts = if calibrated {
+                vec!["9.1.6".into()]
+            } else {
+                Vec::new()
+            };
+            let view = RoomView::new(&geometry, fixed).with_apac_speakers(&geometry, array);
+            let original = view.place(input, false, false);
+            let speaker = view.place_element(9, input, false, false);
+            assert_eq!(!close(speaker, original), calibrated && fixed.is_none());
+            assert!(close(view.place_element(1, input, false, false), original));
+            assert!(close(
+                view.place_element(9, input, true, false),
+                view.place(input, true, false)
+            ));
+            assert!(close(
+                view.place_element(9, input, false, true),
+                view.place(input, false, true)
+            ));
+        }
     }
 
     fn close(a: [f32; 3], b: [f32; 3]) -> bool {

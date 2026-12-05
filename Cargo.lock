@@ -2393,6 +2393,7 @@ dependencies = [
  "flate2",
  "mradm-capi",
  "mradm-islands-sys",
+ "mradm-scene",
  "serde_json",
  "sha2",
  "tempfile",

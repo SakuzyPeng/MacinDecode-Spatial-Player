@@ -483,7 +483,18 @@ impl PlayerApp {
     /// view is switched on.
     pub(super) fn room_view(&mut self) -> Option<RoomView> {
         let settings = self.output.settings();
-        let room = room_view_of(settings, self.room_view_enabled, &mut self.room_geometry)?;
+        let array = self
+            .decoder
+            .snapshot()
+            .metrics()
+            .and_then(crate::decoder::DecodeMetrics::scene_signature)
+            .and_then(|signature| signature.apac_array);
+        let room = room_view_of(
+            settings,
+            self.room_view_enabled,
+            &mut self.room_geometry,
+            array,
+        )?;
         let initial_room = self.output.initial_room();
         Some(room.with_placement(
             initial_room.as_deref(),
@@ -555,14 +566,20 @@ pub(super) fn room_view_of(
     settings: &OutputSettings,
     enabled: bool,
     slot: &mut RoomGeometrySlot,
+    array: Option<crate::apac::FixedLayout>,
 ) -> Option<RoomView> {
     if !enabled || !settings.room_selected() {
         return None;
     }
-    room_geometry(slot, &settings.room)
-        .as_ref()
-        .ok()
-        .map(|room| RoomView::new(room, settings.room_fixed_scale()))
+    let geometry = room_geometry(slot, &settings.room).as_ref().ok()?;
+    let view = RoomView::new(geometry, settings.room_fixed_scale());
+    #[cfg(macinrender_output)]
+    if let Some(array) = array {
+        return Some(view.with_apac_speakers(geometry, array));
+    }
+    #[cfg(not(macinrender_output))]
+    let _ = array;
+    Some(view)
 }
 
 fn mark(ui: &mut egui::Ui, met: bool) {
@@ -961,7 +978,7 @@ mod tests {
             ..OutputSettings::default()
         };
         let mut slot: RoomGeometrySlot = None;
-        let view = room_view_of(&room, true, &mut slot).expect("a room to draw");
+        let view = room_view_of(&room, true, &mut slot, None).expect("a room to draw");
         // Built at the settings' own scene unit: overhead meets the ceiling.
         let k = crate::scene3d::params::ROOM_WIDTH / 7.0;
         assert!((view.place([0.0, 1.0, 0.0], false, false)[1] - 1.85 * k).abs() < 1e-5);
@@ -970,23 +987,23 @@ mod tests {
             room: String::new(),
             ..room.clone()
         };
-        assert!(room_view_of(&builtin, true, &mut slot).is_some());
-        assert!(room_view_of(&room, false, &mut slot).is_none());
+        assert!(room_view_of(&builtin, true, &mut slot, None).is_some());
+        assert!(room_view_of(&room, false, &mut slot, None).is_none());
         let saf = OutputSettings {
             binaural_renderer: BinauralRenderer::SafHrtf,
             ..room.clone()
         };
-        assert!(room_view_of(&saf, true, &mut slot).is_none());
+        assert!(room_view_of(&saf, true, &mut slot, None).is_none());
         let speakers = OutputSettings {
             mode: SpatialBackendKind::SystemSpatial,
             ..room.clone()
         };
-        assert!(room_view_of(&speakers, true, &mut slot).is_none());
+        assert!(room_view_of(&speakers, true, &mut slot, None).is_none());
         let missing = OutputSettings {
             room: dir.path().join("gone.json").to_str().unwrap().into(),
             ..room
         };
-        assert!(room_view_of(&missing, true, &mut slot).is_none());
+        assert!(room_view_of(&missing, true, &mut slot, None).is_none());
     }
 
     #[test]

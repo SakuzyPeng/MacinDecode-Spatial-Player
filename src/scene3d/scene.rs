@@ -33,6 +33,7 @@ pub struct SceneObject<'a> {
     /// One-based visible scene number. Core's stable element ID remains in the
     /// audio/view pipeline for identity tracking but is deliberately not shown.
     pub display_number: u64,
+    pub element_id: u64,
     /// A nameplate-only LFE cabinet: destination index and cabinet count.
     pub lfe_slot: Option<(usize, usize)>,
     pub position: [f32; 3],
@@ -83,8 +84,8 @@ pub struct SceneInput<'a> {
     pub skin: Option<&'a super::skin::Skin>,
     /// The room renderer's modelled room. With one, the frame is drawn in it
     /// at its own proportions instead of in the panner's box: objects where
-    /// the room makes them sound, the listener seated, and no LFE, which the
-    /// room renderer gives no place. Its progress is how far the switch from
+    /// the room makes them sound, the listener seated, and LFE cabinets
+    /// hidden. Its progress is how far the switch from
     /// the box into it has gone; see [`super::switch`].
     pub room: Option<InRoom<'a>>,
 }
@@ -110,7 +111,12 @@ pub fn object_position(
     else {
         return object_world_position(position);
     };
-    let placed = room.place(position, object.head_locked, object.screen_reference);
+    let placed = room.place_element(
+        object.element_id,
+        position,
+        object.head_locked,
+        object.screen_reference,
+    );
     let morph = Stages::at(progress).morph;
     if morph >= 1.0 {
         return placed;
@@ -167,7 +173,7 @@ pub fn build(
     } else {
         add_figure(mesh, input.figure, stance, &view);
     }
-    // The room renderer gives the LFE no position, so only the panner's box
+    // The room view omits LFE cabinets, so only the panner's box
     // has a slot for it, and the switch into the room shrinks it away.
     for index in 0..input.lfe_count.max(1) {
         if let Some(cabinet) = LfeCabinet::for_slot(index, input.lfe_count, input.room) {
@@ -1089,6 +1095,7 @@ mod tests {
     fn sounding(position: [f32; 3]) -> SceneObject<'static> {
         SceneObject {
             display_number: 1,
+            element_id: 1,
             lfe_slot: None,
             position,
             active: true,

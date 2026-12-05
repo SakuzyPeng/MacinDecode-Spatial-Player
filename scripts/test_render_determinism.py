@@ -70,7 +70,7 @@ class RenderDeterminismTests(unittest.TestCase):
             with self.subTest(target=target, package="nalgebra"):
                 self.assertTrue(all("libm-force" in features.split(",")
                                     for _, features in packages["nalgebra"]))
-            for name in ("mradm-capi", "mradm-islands-sys"):
+            for name in ("mradm-capi", "mradm-islands-sys", "mradm-scene"):
                 with self.subTest(target=target, package=name):
                     self.assertIn(name, packages)
                     self.assertTrue(all(CORE + pin in source for source, _ in packages[name]))

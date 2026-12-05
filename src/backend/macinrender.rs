@@ -2015,6 +2015,92 @@ mod tests {
     }
 
     #[test]
+    fn calibrated_room_view_places_each_apac_speaker_at_its_rendered_position() {
+        use crate::apac::FixedLayout;
+        use crate::scene3d::{
+            room::RoomView,
+            scene::{SceneObject, object_position},
+            switch::InRoom,
+        };
+
+        let geometry = RoomGeometry::parse(crate::room_package::BUILTIN_MANIFEST).unwrap();
+        let settings = OutputSettings {
+            mode: SpatialBackendKind::SafBinaural,
+            binaural_renderer: super::super::BinauralRenderer::Room,
+            room_hrir: super::super::TEST_SOFA.into(),
+            null_output: true,
+            ..Default::default()
+        };
+        let renderer = settings.renderer();
+        let mut session = create_session(&native_config(
+            &settings,
+            48_000,
+            &OutputDeviceSelection::SystemDefault,
+        ))
+        .unwrap();
+        let control = session.control();
+        for (epoch, array) in [
+            (1, FixedLayout::SevenOneFour),
+            (2, FixedLayout::NineOneSix),
+            (3, FixedLayout::TwentyTwoTwo),
+        ] {
+            let layout = array.layout();
+            let pcm = vec![0.001; layout.channels.len() * 1024];
+            let block = layout.scene_block(48_000, 0, &pcm).unwrap();
+            session.reset(epoch, 0).unwrap();
+            configure_generation(
+                &mut session,
+                epoch,
+                &SceneSignature::from_block(&block),
+                &renderer,
+            )
+            .unwrap();
+            control.play(true).unwrap();
+            assert!(
+                submit_block(
+                    &mut session,
+                    epoch,
+                    &block,
+                    0,
+                    &renderer,
+                    geometry.spatial_lfe
+                )
+                .unwrap()
+            );
+            session.end(epoch, 1024).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(20);
+            loop {
+                let phase = control.status().unwrap().phase;
+                if phase == native::Phase::Ended {
+                    break;
+                }
+                assert_ne!(phase, native::Phase::Failed);
+                assert!(
+                    Instant::now() < deadline,
+                    "{array:?} did not finish rendering"
+                );
+                thread::sleep(Duration::from_millis(5));
+            }
+            let view = RoomView::new(&geometry, None).with_apac_speakers(&geometry, array);
+            for speaker in block.objects() {
+                let (_, position, _) = unclamped_listener_render_state(speaker.initial_state());
+                let id = speaker.element_id();
+                let object = SceneObject {
+                    element_id: id,
+                    position,
+                    ..Default::default()
+                };
+                let drawn = object_position(&object, position, Some(InRoom::settled(&view)));
+                let heard = view.world(control.room_source(id).unwrap().unwrap().position);
+                assert!(
+                    drawn.iter().zip(heard).all(|(a, b)| (a - b).abs() < 1e-5),
+                    "{array:?} speaker {id}: {drawn:?} vs {heard:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn room_preserves_both_spatial_subwoofers_and_normalizes_the_shared_bus() {
         use crate::apac::FixedLayout;
         use crate::backend::{BinauralRenderer, RoomScale};

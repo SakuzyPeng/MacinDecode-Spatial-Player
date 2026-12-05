@@ -821,6 +821,17 @@ pub struct FixedSpeaker {
     pub position: [f32; 3],
 }
 
+/// Nominal azimuth and elevation used when Room binds this fixed speaker.
+#[cfg(native_macinrender)]
+#[must_use]
+pub fn room_speaker_angles(layout: &str, label: &CStr) -> Option<[f32; 2]> {
+    let channel = mradm_scene::input::find_input_layout(layout)?
+        .channels
+        .iter()
+        .find(|ch| !ch.is_lfe && ch.speaker_label.as_bytes() == label.to_bytes())?;
+    Some([channel.azimuth, channel.elevation])
+}
+
 pub struct Session {
     inner: Arc<Shared>,
     speaker_renderer: SpeakerRenderer,
