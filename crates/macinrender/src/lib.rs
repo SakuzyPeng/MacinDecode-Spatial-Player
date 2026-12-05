@@ -191,7 +191,7 @@ impl Drop for RoomPackage {
     }
 }
 
-/// The realtime room policies in MacinRender C ABI 1.51.
+/// The realtime room policies in `MacinRender` C ABI 1.51.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(i32)]
 pub enum RoomQuality {

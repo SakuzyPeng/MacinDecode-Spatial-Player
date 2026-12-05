@@ -274,36 +274,7 @@ impl PlayerApp {
                 });
         });
 
-        let hrir = ui.label(
-            if settings.room_hrir.is_empty() && settings.room.is_empty() {
-                "HRIR: Built-in SADIE II D1".to_owned()
-            } else if settings.room_hrir.is_empty() {
-                "HRIR: room package default".to_owned()
-            } else {
-                format!("HRIR: {}", package_label(&settings.room_hrir))
-            },
-        );
-        if settings.room_hrir.is_empty() {
-            hrir.on_hover_text(
-                "Choose a SOFA file, a prepared HRIR, or a multi-distance index. Distance collections are copied into the rooms folder.",
-            );
-        } else {
-            hrir.on_hover_text(&settings.room_hrir);
-        }
-        ui.horizontal_wrapped(|ui| {
-            if ui.button("Choose HRIR…").clicked() {
-                self.pick_room_package(RoomPackage::Hrir, &settings.room_hrir, context);
-            }
-            if ui
-                .add_enabled(
-                    !settings.room_hrir.is_empty(),
-                    egui::Button::new("Use room default"),
-                )
-                .clicked()
-            {
-                settings.room_hrir.clear();
-            }
-        });
+        self.draw_room_hrir(ui, settings, context);
 
         ui.horizontal_wrapped(|ui| {
             ui.label("Scene unit");
@@ -354,6 +325,44 @@ impl PlayerApp {
         })
         .id_salt("room-screen-mapping")
         .show(ui, |ui| self.draw_room_screens(ui, settings));
+    }
+
+    fn draw_room_hrir(
+        &mut self,
+        ui: &mut egui::Ui,
+        settings: &mut OutputSettings,
+        context: &egui::Context,
+    ) {
+        let hrir = ui.label(
+            if settings.room_hrir.is_empty() && settings.room.is_empty() {
+                "HRIR: Built-in SADIE II D1".to_owned()
+            } else if settings.room_hrir.is_empty() {
+                "HRIR: room package default".to_owned()
+            } else {
+                format!("HRIR: {}", package_label(&settings.room_hrir))
+            },
+        );
+        if settings.room_hrir.is_empty() {
+            hrir.on_hover_text(
+                "Choose a SOFA file, a prepared HRIR, or a multi-distance index. Distance collections are copied into the rooms folder.",
+            );
+        } else {
+            hrir.on_hover_text(&settings.room_hrir);
+        }
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("Choose HRIR…").clicked() {
+                self.pick_room_package(RoomPackage::Hrir, &settings.room_hrir, context);
+            }
+            if ui
+                .add_enabled(
+                    !settings.room_hrir.is_empty(),
+                    egui::Button::new("Use room default"),
+                )
+                .clicked()
+            {
+                settings.room_hrir.clear();
+            }
+        });
     }
 
     /// The two screens, edited as a draft and applied as one change.

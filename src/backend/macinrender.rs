@@ -1876,22 +1876,20 @@ mod tests {
             ([0.5, 0.5, -0.5], true),
         ];
         for metres_per_unit in [None, Some(1.5), Some(4.0)] {
-            let renderer = native::RendererSettings {
-                binaural: true,
-                speaker_renderer: native::SpeakerRenderer::SafVbap,
-                layout: "4+7+0".into(),
-                sofa: String::new(),
-                split_lfe: false,
-                room: Some(native::RoomSettings {
-                    manifest: manifest.to_str().unwrap().to_owned(),
-                    hrir: String::new(),
-                    quality: native::RoomQuality::Light,
-                    metres_per_unit,
-                    screens: None,
-                }),
+            let settings = OutputSettings {
+                mode: SpatialBackendKind::SafBinaural,
+                binaural_renderer: super::super::BinauralRenderer::Room,
+                room: manifest.to_str().unwrap().to_owned(),
+                room_scale: if metres_per_unit.is_some() {
+                    super::super::RoomScale::Fixed
+                } else {
+                    super::super::RoomScale::Automatic
+                },
+                room_metres_per_unit: metres_per_unit.unwrap_or_default(),
+                ..Default::default()
             };
             let mut session = native::Session::new(&native::Config {
-                renderer,
+                renderer: settings.renderer(),
                 output: native::OutputKind::Null,
                 device_id: String::new(),
                 input_rate: 48_000,
