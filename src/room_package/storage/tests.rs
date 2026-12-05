@@ -117,15 +117,18 @@ fn default_sofa_banks_keep_their_relative_layout_and_review() {
     fs::create_dir_all(bank.join("near")).unwrap();
     let mut layer = asset("unused", b"sofa");
     layer["path"] = json!("near/hrir.sofa");
+    let mut far = layer.clone();
+    far["path"] = json!("far.sofa");
     fs::write(
         bank.join("distance_index.json"),
         json!({
-            "schema": "mradm.sofa-bank", "layers": [{"files": {"HRIR_DFEQ100": layer}}]
+            "schema": "mradm.sofa-bank", "layers": [{"files": {"HRIR_DFEQ100": layer}}, {"files": {"HRIR_DFEQ100": far}}]
         })
         .to_string(),
     )
     .unwrap();
     fs::write(bank.join("near/hrir.sofa"), b"sofa").unwrap();
+    fs::write(bank.join("far.sofa"), b"sofa").unwrap();
     fs::write(bank.join("quality_report.json"), b"{}").unwrap();
     let copied = super::import(managed_dir.path(), &manifest, &AtomicBool::new(false)).unwrap();
     source.close().unwrap();
@@ -133,6 +136,27 @@ fn default_sofa_banks_keep_their_relative_layout_and_review() {
     assert!(bank.join("distance_index.json").is_file());
     assert_eq!(fs::read(bank.join("near/hrir.sofa")).unwrap(), b"sofa");
     assert_eq!(fs::read(bank.join("quality_report.json")).unwrap(), b"{}");
+}
+
+#[test]
+fn collection_limits_are_checked_before_staging() {
+    let source = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let index = source.path().join(DISTANCE_INDEX);
+    fs::write(source.path().join("layer.sofa"), []).unwrap();
+    let layer = json!({"files":{"HRIR_DFEQ100":{"path":"layer.sofa","bytes":MAX_ASSET_BYTES,"sha256":"unused"}}});
+    for (count, error) in [(1, "2–64"), (65, "2–64"), (5, "1 GiB")] {
+        fs::write(
+            &index,
+            json!({"schema":"mradm.sofa-bank","layers":vec![&layer; count]}).to_string(),
+        )
+        .unwrap();
+        let result = import_hrir(root.path(), &index, &AtomicBool::new(false), |_| {
+            panic!("already invalid")
+        });
+        assert!(result.unwrap_err().to_string().contains(error));
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
+    }
 }
 
 #[test]

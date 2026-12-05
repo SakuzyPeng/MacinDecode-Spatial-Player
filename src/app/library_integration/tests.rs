@@ -1050,9 +1050,8 @@ fn a_room_hrir_picker_applies_to_the_selected_room() {
     settings.binaural_renderer = BinauralRenderer::Room;
     app.output.install_settings(settings.clone());
 
-    let path = dir.path().join("personal").join("hrir.json");
-    std::fs::create_dir(path.parent().unwrap()).unwrap();
-    std::fs::write(&path, r#"{"schema":"mradm.hrir"}"#).unwrap();
+    let path =
+        Path::new(env!("MACINRENDER_CORE_SOURCE")).join("tests/fixtures/room/synthetic/hrir.json");
     settings.room_hrir = path.to_str().unwrap().into();
     app.room_picker = Some(RoomPicker {
         package: RoomPackage::Hrir,
@@ -1062,6 +1061,55 @@ fn a_room_hrir_picker_applies_to_the_selected_room() {
         app.room_picker.is_none() && !app.rooms.busy()
     });
     assert_eq!(app.output.settings(), &settings);
+}
+
+#[cfg(macinrender_output)]
+#[test]
+fn invalid_hrirs_leave_the_working_binding_and_rooms_folder_intact() {
+    use crate::app::room_settings::{RoomPackage, RoomPicker};
+    use crate::backend::{BinauralRenderer, SpatialBackendKind};
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, context) = open(dir.path());
+    settle(&mut app, &context);
+    let mut settings = app.output.settings().clone();
+    settings.mode = SpatialBackendKind::SafBinaural;
+    settings.binaural_renderer = BinauralRenderer::Room;
+    settings.room_hrir = crate::backend::TEST_SOFA.to_owned();
+    app.output.install_settings(settings.clone());
+    let fixture = Path::new(env!("MACINRENDER_CORE_SOURCE")).join("tests/fixtures/sofa/distance");
+    let source = tempfile::tempdir().unwrap();
+    for file in ["near.sofa", "far.sofa"] {
+        std::fs::copy(fixture.join(file), source.path().join(file)).unwrap();
+    }
+    let index = std::fs::read(fixture.join("distance_index.json")).unwrap();
+    let mut invalid_geometry: serde_json::Value = serde_json::from_slice(&index).unwrap();
+    invalid_geometry["layers"][0]["radius_m"] = serde_json::json!(5);
+    let mut oversized = index;
+    oversized.resize((1 << 20) + 1, b' ');
+    for bytes in [
+        oversized,
+        crate::room_package::BUILTIN_MANIFEST.as_bytes().to_vec(),
+        br#"{"schema":"mradm.hrtf-collection","layers":[]}"#.to_vec(),
+        serde_json::to_vec(&invalid_geometry).unwrap(),
+        br#"{"schema":"mradm.hrir"}"#.to_vec(),
+        b"\x89HDF\r\n\x1a\n".to_vec(),
+    ] {
+        let path = source.path().join("selection");
+        std::fs::write(&path, bytes).unwrap();
+        app.room_picker = Some(RoomPicker {
+            package: RoomPackage::Hrir,
+            future: Box::pin(async move { Some(path) }),
+        });
+        until(&mut app, &context, |a| {
+            a.room_picker.is_none() && !a.rooms.busy()
+        });
+        assert!(app.audio_settings_error.is_some());
+        assert_eq!(app.output.settings(), &settings);
+        assert_eq!(
+            std::fs::read_dir(dir.path().join("rooms")).unwrap().count(),
+            0
+        );
+    }
 }
 
 #[cfg(macinrender_output)]

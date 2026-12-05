@@ -17,6 +17,7 @@ const MANIFEST: &str = "room.json";
 const DISTANCE_INDEX: &str = "distance_index.json";
 /// Core's upper bound for a room array or a SOFA file.
 const MAX_ASSET_BYTES: u64 = 256 << 20;
+const MAX_COLLECTION_BYTES: u64 = 1 << 30;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 #[derive(PartialEq, Eq)]
@@ -106,7 +107,7 @@ impl Package {
         Ok(())
     }
 
-    fn asset(&mut self, root: &Path, base: &Path, value: &Value, key: &str) -> Result<()> {
+    fn asset(&mut self, root: &Path, base: &Path, value: &Value, key: &str) -> Result<u64> {
         let relative = base.join(relative_path(&value[key])?);
         let source = resource_path(root, &relative)
             .map_err(|e| format!("Cannot read {}: {e}", root.join(&relative).display()))?;
@@ -124,7 +125,8 @@ impl Package {
                 bytes,
                 sha256: hash.to_ascii_lowercase(),
             },
-        )
+        )?;
+        Ok(bytes)
     }
 
     fn assets(&mut self, root: &Path, base: &Path, manifest: &Value) -> Result<()> {
@@ -217,11 +219,16 @@ impl Package {
         review: &str,
         cancelled: &AtomicBool,
     ) -> Result<()> {
-        for layer in manifest["layers"]
+        let layers = manifest["layers"]
             .as_array()
-            .ok_or("Missing HRIR distance layers")?
-        {
-            self.asset(root, base, &layer["files"]["HRIR_DFEQ100"], "path")?;
+            .filter(|layers| (2..=64).contains(&layers.len()))
+            .ok_or("An HRIR distance collection must contain 2–64 layers")?;
+        let mut bytes = 0;
+        for layer in layers {
+            bytes += self.asset(root, base, &layer["files"]["HRIR_DFEQ100"], "path")?;
+            if bytes > MAX_COLLECTION_BYTES {
+                return Err("HRIR distance layers exceed the 1 GiB collection limit".into());
+            }
         }
         let review = base.join(review);
         if let Some(source) = self.optional_path(root, &review)? {
@@ -270,6 +277,7 @@ impl Package {
         manifest: &str,
         name: &str,
         cancelled: &AtomicBool,
+        validate: impl Fn(&Path) -> std::result::Result<(), String>,
     ) -> Result<PathBuf> {
         let root = std::path::absolute(root)?;
         let parent = source.parent().ok_or("Missing package directory")?;
@@ -281,6 +289,7 @@ impl Package {
                 .is_some_and(|p| fs::canonicalize(p).is_ok_and(|p| p == canonical_root))
             && self.matches(parent, cancelled)
         {
+            validate(source)?;
             return Ok(std::path::absolute(source)?);
         }
         let slug: String = name
@@ -306,6 +315,7 @@ impl Package {
             match fs::symlink_metadata(&destination) {
                 Ok(_) if self.matches(&destination, cancelled) => {
                     self.verify_sources(cancelled)?;
+                    validate(&destination.join(manifest))?;
                     return Ok(destination.join(manifest));
                 }
                 Ok(_) => continue,
@@ -316,6 +326,8 @@ impl Package {
                 .prefix(".room-import-")
                 .tempdir_in(&root)?;
             self.write(stage.path(), cancelled)?;
+            check(cancelled)?;
+            validate(&stage.path().join(manifest))?;
             check(cancelled)?;
             match fs::rename(stage.path(), &destination) {
                 Ok(()) => return Ok(destination.join(manifest)),
@@ -352,22 +364,38 @@ pub fn import(root: &Path, source: &Path, cancelled: &AtomicBool) -> Result<Path
         }
     }
     package.default_hrir(parent, relative_path(&manifest["default_hrir"])?, cancelled)?;
-    package.publish(root, source, MANIFEST, &geometry.id, cancelled)
+    package.publish(root, source, MANIFEST, &geometry.id, cancelled, |_| Ok(()))
 }
 
 /// Returns the managed index for a distance collection. Single SOFA files
 /// and prepared HRIRs keep their existing direct selection behavior.
-pub fn import_hrir(root: &Path, source: &Path, cancelled: &AtomicBool) -> Result<Option<PathBuf>> {
-    if fs::metadata(source)?.len() > MAX_MANIFEST_BYTES || is_sofa(source)? {
+pub fn import_hrir(
+    root: &Path,
+    source: &Path,
+    cancelled: &AtomicBool,
+    validate: impl Fn(&Path) -> std::result::Result<(), String>,
+) -> Result<Option<PathBuf>> {
+    check(cancelled)?;
+    let metadata = fs::symlink_metadata(source)?;
+    if !metadata.is_file() || metadata.len() > MAX_ASSET_BYTES {
+        return Err("Select a regular HRIR file of at most 256 MiB".into());
+    }
+    if is_sofa(source)? {
+        validate(source)?;
         return Ok(None);
+    }
+    if metadata.len() > MAX_MANIFEST_BYTES {
+        return Err("HRIR manifest exceeds 1 MiB".into());
     }
     let text = manifest_text(source)?;
     let manifest: Value = serde_json::from_str(&text)?;
-    let Some(review) = collection_review(&manifest) else {
+    if manifest["schema"] == "mradm.hrir" {
+        validate(source)?;
         return Ok(None);
-    };
-    if !fs::symlink_metadata(root)?.is_dir() || !fs::symlink_metadata(source)?.is_file() {
-        return Err("Select a regular HRIR index and directory".into());
+    }
+    let review = collection_review(&manifest).ok_or("Unrecognised HRIR manifest schema")?;
+    if !fs::symlink_metadata(root)?.is_dir() {
+        return Err("Invalid HRIR import directory".into());
     }
     let parent = source.parent().ok_or("Missing HRIR collection directory")?;
     let name = parent
@@ -378,7 +406,7 @@ pub fn import_hrir(root: &Path, source: &Path, cancelled: &AtomicBool) -> Result
     package.text(Path::new(DISTANCE_INDEX), source.to_owned(), &text)?;
     package.distance_collection(parent, Path::new(""), &manifest, review, cancelled)?;
     package
-        .publish(root, source, DISTANCE_INDEX, name, cancelled)
+        .publish(root, source, DISTANCE_INDEX, name, cancelled, validate)
         .map(Some)
 }
 

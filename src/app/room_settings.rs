@@ -66,7 +66,12 @@ impl RoomFolder {
         self.worker.is_some()
     }
 
-    fn import(&mut self, package: RoomPackage, source: PathBuf) -> Result<(), String> {
+    fn import(
+        &mut self,
+        package: RoomPackage,
+        source: PathBuf,
+        settings: OutputSettings,
+    ) -> Result<(), String> {
         if self.busy() {
             return Err("A room import is already running".into());
         }
@@ -79,7 +84,11 @@ impl RoomFolder {
                 .spawn(move || {
                     let managed = match package {
                         RoomPackage::Room => storage::import(&root, &source, &cancelled).map(Some),
-                        RoomPackage::Hrir => storage::import_hrir(&root, &source, &cancelled),
+                        RoomPackage::Hrir => {
+                            storage::import_hrir(&root, &source, &cancelled, |path| {
+                                validate_room_hrir(&settings, path)
+                            })
+                        }
                     }
                     .map_err(|error| format!("Cannot open {}: {error}", source.display()))?;
                     Ok(RoomSelection {
@@ -136,6 +145,31 @@ impl Drop for RoomFolder {
     }
 }
 
+/// Check the binding at the chosen room's native rate, on the import worker.
+#[cfg(macinrender_output)]
+fn validate_room_hrir(settings: &OutputSettings, path: &Path) -> Result<(), String> {
+    let rate = if settings.room.is_empty() {
+        48_000
+    } else {
+        RoomGeometry::read(Path::new(&settings.room))?.sample_rate
+    };
+    let candidate = OutputSettings {
+        mode: crate::backend::SpatialBackendKind::SafBinaural,
+        binaural_renderer: BinauralRenderer::Room,
+        room_hrir: path
+            .to_str()
+            .ok_or("This renderer requires a Unicode HRIR path")?
+            .to_owned(),
+        ..settings.clone()
+    };
+    macindecode_macinrender::probe_renderer(&candidate.renderer(), rate)
+}
+
+#[cfg(not(macinrender_output))]
+fn validate_room_hrir(_: &OutputSettings, _: &Path) -> Result<(), String> {
+    Err("Room rendering is unavailable in this build".into())
+}
+
 impl PlayerApp {
     pub(super) fn poll_room_picker(&mut self, context: &egui::Context) {
         if let Some(result) = self.rooms.poll(context) {
@@ -166,7 +200,10 @@ impl PlayerApp {
         let Some(path) = path else {
             return;
         };
-        self.audio_settings_error = self.rooms.import(package, path).err();
+        self.audio_settings_error = self
+            .rooms
+            .import(package, path, self.output.settings().clone())
+            .err();
         context.request_repaint();
     }
 
