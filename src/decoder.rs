@@ -437,6 +437,12 @@ pub struct SpatialPosition {
     z: f32,
 }
 
+/// ADM Cartesian direction for a fixed speaker, with positive azimuth to the left.
+pub(crate) fn speaker_direction(azimuth: f32, elevation: f32) -> [f32; 3] {
+    let (az, el) = (azimuth.to_radians(), elevation.to_radians());
+    [-az.sin() * el.cos(), az.cos() * el.cos(), el.sin()]
+}
+
 impl SpatialPosition {
     pub(super) const fn new(x: f32, y: f32, z: f32) -> Self {
         Self { x, y, z }

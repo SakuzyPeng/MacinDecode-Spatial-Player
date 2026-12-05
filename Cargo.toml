@@ -57,6 +57,8 @@ macindecode-ac4-inspect = { git = "https://github.com/SakuzyPeng/MacinDecode-AC4
 # below. The feature exists because the build needs the locally generated ETSI
 # spec tables (see README), not because a platform cannot decode.
 macindecode-ac4-bitstream = { git = "https://github.com/SakuzyPeng/MacinDecode-AC4-Core.git", rev = "862f894c0716afd7757b91ce400fc307fe00a6e4", optional = true }
+macindecode-ac4-decode = { git = "https://github.com/SakuzyPeng/MacinDecode-AC4-Core.git", rev = "862f894c0716afd7757b91ce400fc307fe00a6e4", features = ["audio-decode"], optional = true }
+macindecode-ac4-metadata = { git = "https://github.com/SakuzyPeng/MacinDecode-AC4-Core.git", rev = "862f894c0716afd7757b91ce400fc307fe00a6e4", optional = true }
 macindecode-ac4-mp4 = { git = "https://github.com/SakuzyPeng/MacinDecode-AC4-Core.git", rev = "862f894c0716afd7757b91ce400fc307fe00a6e4", features = ["std"] }
 macindecode-ac4-scene = { git = "https://github.com/SakuzyPeng/MacinDecode-AC4-Core.git", rev = "862f894c0716afd7757b91ce400fc307fe00a6e4", features = ["audio-decode"], optional = true }
 rfd = { version = "=0.17.2", default-features = false, features = [
@@ -97,6 +99,8 @@ macinrender = ["decode", "dep:macindecode-macinrender"]
 decode = [
     "apac-core/cac",
     "dep:macindecode-ac4-bitstream",
+    "dep:macindecode-ac4-decode",
+    "dep:macindecode-ac4-metadata",
     "dep:macindecode-ac4-scene",
 ]
 

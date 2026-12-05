@@ -129,8 +129,7 @@ impl Destination {
         let Self::Speaker { azimuth, elevation } = self else {
             return None;
         };
-        let (az, el) = (azimuth.to_radians(), elevation.to_radians());
-        Some([-az.sin() * el.cos(), az.cos() * el.cos(), el.sin()])
+        Some(crate::decoder::speaker_direction(azimuth, elevation))
     }
 }
 

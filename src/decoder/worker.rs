@@ -20,6 +20,8 @@ use macindecode_ac4_scene::{
 };
 
 use super::demo::DemoProgram;
+#[path = "ac4_bed.rs"]
+mod ac4_bed;
 #[path = "apac.rs"]
 mod apac;
 use super::{
@@ -529,8 +531,10 @@ fn build_raw_index(
             .next()
             .ok_or("Missing raw sync frame")?
             .map_err(|error| error.to_string())?;
-        let toc = Ac4Toc::parse(sync_frame.raw_frame).map_err(|error| error.to_string())?;
-        let current_rate = toc
+        let topology =
+            Ac4Topology::parse(sync_frame.raw_frame).map_err(|error| error.to_string())?;
+        let current_rate = topology
+            .toc
             .base_sampling_frequency_hz()
             .ok_or("Raw AC-4 declares no supported sample rate")?;
         if sample_rate
@@ -539,14 +543,8 @@ fn build_raw_index(
         {
             return Err("Raw AC-4 changes sample rate midstream".to_owned());
         }
-        let frame_len = toc
-            .codec_frame_len_base(1)
-            .ok_or("Cannot derive raw AC-4 frame length")?;
-        if Ac4Topology::parse(sync_frame.raw_frame)
-            .map_err(|error| error.to_string())?
-            .random_access()
-            == RandomAccess::Full
-        {
+        let frame_len = ac4_bed::raw_frame_samples(&topology)?;
+        if topology.random_access() == RandomAccess::Full {
             points.push(SeekPoint {
                 offset,
                 index,
@@ -1059,8 +1057,9 @@ impl LoadedMedia {
                         .next()
                         .ok_or("Missing raw sync frame")?
                         .map_err(|error| error.to_string())?;
-                    let toc = Ac4Toc::parse(frame.raw_frame).map_err(|error| error.to_string())?;
-                    if toc.base_sampling_frequency_hz() != Some(self.sample_rate) {
+                    let topology =
+                        Ac4Topology::parse(frame.raw_frame).map_err(|error| error.to_string())?;
+                    if topology.toc.base_sampling_frequency_hz() != Some(self.sample_rate) {
                         return Err("Raw AC-4 changes sample rate midstream".to_owned());
                     }
                     let context = AccessUnitContext::new(index)
@@ -1083,9 +1082,7 @@ impl LoadedMedia {
                     if !matches!(control, RunControl::Complete) {
                         return Ok(control);
                     }
-                    let frame_len = toc
-                        .codec_frame_len_base(1)
-                        .ok_or("Cannot derive raw AC-4 frame length")?;
+                    let frame_len = ac4_bed::raw_frame_samples(&topology)?;
                     frame_start = frame_start
                         .checked_add(i64::from(frame_len))
                         .ok_or("Raw AC-4 timeline overflow")?;
@@ -1308,39 +1305,7 @@ fn own_scene_frame(frame: Ac4SceneFrame<'_>) -> Result<DecodedSceneBlock, String
         return Err("Scene frame has an invalid PCM duration or sample rate".to_owned());
     }
 
-    let mut objects = Vec::with_capacity(frame.objects().len());
-    for object in frame.objects() {
-        let pcm = object.pcm();
-        if pcm.planes().len() != 1 || pcm.samples_per_plane() != expected_samples {
-            return Err("Scene object is not mono planar PCM".to_owned());
-        }
-        let plane = pcm
-            .planes()
-            .first()
-            .ok_or_else(|| "Scene object PCM has no plane".to_owned())?;
-        validate_samples(plane.samples(), expected_samples)?;
-        objects.push(SceneObjectPcm::new(
-            object.element_id().get(),
-            object.initial_state().map(own_state),
-            plane.samples().to_vec(),
-        ));
-    }
-
-    let mut lfe = None;
-    for bed in frame.beds() {
-        for component in bed.components() {
-            if lfe.is_some() {
-                return Err("Scene contains more than one native LFE component".to_owned());
-            }
-            validate_samples(component.plane().samples(), expected_samples)?;
-            lfe = Some(SceneLfePcm::new(
-                bed.element_id().get(),
-                bed.initial_state().map(own_state),
-                component.plane().samples().to_vec(),
-            ));
-        }
-    }
-
+    let (objects, lfe) = own_scene_planes(frame, expected_samples)?;
     if objects.is_empty() && lfe.is_none() {
         return Err("Scene frame contains no renderable PCM elements".to_owned());
     }
@@ -1372,6 +1337,70 @@ fn own_scene_frame(frame: Ac4SceneFrame<'_>) -> Result<DecodedSceneBlock, String
         lfe,
         metadata_updates,
     ))
+}
+
+fn own_scene_planes(
+    frame: Ac4SceneFrame<'_>,
+    expected_samples: usize,
+) -> Result<(Vec<SceneObjectPcm>, Option<SceneLfePcm>), String> {
+    use macindecode_ac4_scene::{BedKind, ScenePath};
+    if frame.presentation().path() == ScenePath::ChannelBased {
+        let [bed] = frame.beds() else {
+            return Err("Expected one native AC-4 channel bed".into());
+        };
+        if bed.kind() != BedKind::NativeChannels
+            || !frame.objects().is_empty()
+            || !frame.metadata_updates().is_empty()
+        {
+            return Err("Unsupported mixed native AC-4 channel and object scene".into());
+        }
+        return ac4_bed::channels(
+            bed.components()
+                .iter()
+                .map(|c| (c.speaker(), c.plane().samples())),
+            expected_samples,
+        );
+    }
+    let mut objects = Vec::with_capacity(frame.objects().len());
+    for object in frame.objects() {
+        let pcm = object.pcm();
+        if pcm.planes().len() != 1 || pcm.samples_per_plane() != expected_samples {
+            return Err("Scene object is not mono planar PCM".to_owned());
+        }
+        let plane = pcm
+            .planes()
+            .first()
+            .ok_or_else(|| "Scene object PCM has no plane".to_owned())?;
+        validate_samples(plane.samples(), expected_samples)?;
+        objects.push(SceneObjectPcm::new(
+            object.element_id().get(),
+            object.initial_state().map(own_state),
+            plane.samples().to_vec(),
+        ));
+    }
+
+    let mut lfe = None;
+    for bed in frame.beds() {
+        if !matches!(bed.kind(), BedKind::AjocLfe | BedKind::AjocCoreLfe) {
+            return Err(format!("Unsupported AC-4 bed {:?}", bed.kind()));
+        }
+        for component in bed.components() {
+            if component.speaker() != macindecode_ac4_scene::SpeakerLabel::Lfe {
+                return Err("Unexpected full-range component in an A-JOC LFE bed".into());
+            }
+            if lfe.is_some() {
+                return Err("Scene contains more than one native LFE component".to_owned());
+            }
+            validate_samples(component.plane().samples(), expected_samples)?;
+            lfe = Some(SceneLfePcm::new(
+                bed.element_id().get(),
+                bed.initial_state().map(own_state),
+                component.plane().samples().to_vec(),
+            ));
+        }
+    }
+
+    Ok((objects, lfe))
 }
 
 fn validate_samples(samples: &[f32], expected_samples: usize) -> Result<(), String> {

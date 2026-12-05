@@ -55,7 +55,7 @@ Default builds include embedded PoseBridge BLE/USB head tracking and device cont
   real time and never passes through the decoder, so it exercises the output path but says nothing
   about decoding; see [the manual](docs/MANUAL.en.md#the-built-in-demo).
 
-Supported files include ordinary MP4/M4A with AC-4, APAC or E-AC-3, raw AC-4, raw E-AC-3 and APAC CAF. AC-4 focuses on **Full A-JOC**.
+Supported files include ordinary MP4/M4A with AC-4, APAC or E-AC-3, raw AC-4, raw E-AC-3 and APAC CAF. AC-4 playback supports **Full A-JOC** objects, native stereo, 5.1 and 5.1.4 beds supported by Core, and the compatible stereo mix of IMS.
 APAC supports mono, stereo, 5.1, 7.1, 7.1.4, 9.1.6 and 22.2 with frame-exact seeking; HOA playback is not yet supported.
 With macOS **System spatial audio → SAF VBAP → 22.2**, equal-power copy duplicates only a lone audible LFE; two audible LFEs pass through separately at their original levels.
 See [APAC multichannel playback](docs/MANUAL.en.md#apac-multichannel-playback).
@@ -241,7 +241,7 @@ current track — the app keeps using the file handle it already opened.
 
 - **No automatic loudness processing:** no loudness normalization, dynamic range control, dialogue
   enhancement or extra downmixing.
-- The current focus is **Full A-JOC**; other AC-4 coding flavors may not play.
+- AC-4 playback depends on Core supporting the presentation’s coding tools and layout. IMS plays its compatible stereo mix.
 - **APAC HOA does not play yet**, though it can be inspected.
 - **APAC BWE2 is not decoded yet**: APAC Core v0.2.0's default build has no BWE2 numerical restoration
   (the LSF tables it needs are not distributed with the source), so a file with active BWE2 frames fails
