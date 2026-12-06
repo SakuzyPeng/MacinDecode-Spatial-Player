@@ -23,7 +23,7 @@ fn seek_demo(app: &mut PlayerApp, frame: u64) {
     app.playback_restore_pending = true;
 }
 
-#[cfg(all(feature = "decode", any(macinrender_output, not(spatial_output))))]
+#[cfg(feature = "decode")]
 fn widget(output: &egui::FullOutput, label: &str) -> egui::Pos2 {
     painted_text(output)
         .into_iter()
@@ -31,6 +31,45 @@ fn widget(output: &egui::FullOutput, label: &str) -> egui::Pos2 {
         .unwrap_or_else(|| panic!("missing widget {label}"))
         .1
         .center()
+}
+
+#[cfg(feature = "decode")]
+#[test]
+fn demo_button_toggles_without_moving_header_controls() {
+    use egui::accesskit::Toggled;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, context) = open(dir.path());
+    context.enable_accesskit();
+    settle(&mut app, &context);
+    let _ = ui_frame(&mut app, &context, 0.0, vec![]);
+    let mut initial_bounds = None;
+    for (time, active) in [(0.1, false), (1.1, true), (2.1, false)] {
+        let frame = ui_frame(&mut app, &context, time, vec![]);
+        let nodes = &frame
+            .platform_output
+            .accesskit_update
+            .as_ref()
+            .unwrap()
+            .nodes;
+        let button = |label| {
+            &nodes
+                .iter()
+                .find(|(_, node)| node.label() == Some(label))
+                .unwrap()
+                .1
+        };
+        let demo = button("Demo");
+        assert_eq!(app.demo, active);
+        assert_eq!(demo.toggled(), Some(Toggled::from(active)));
+        let bounds = ["Demo", "About", "Visual settings", "Audio settings"]
+            .map(|label| button(label).bounds().unwrap());
+        assert_eq!(initial_bounds.get_or_insert(bounds), &bounds);
+        if time < 2.0 {
+            let center = widget(&frame, "Demo");
+            click_widget(&mut app, &context, center, time + 0.1);
+        }
+    }
 }
 
 #[test]

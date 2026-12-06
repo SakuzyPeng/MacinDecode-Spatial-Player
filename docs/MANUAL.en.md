@@ -58,8 +58,8 @@ Opening the **meter bank** takes a strip from the right of the scene; see
 
 The **Demo** button in the top right plays a piece the application carries with it. It needs no
 file, so the 3D scene, the meter bank, HRTF switching and head tracking are all demonstrable the
-moment you install — AC-4 and APAC spatial material is hard to come by otherwise. Press it again (it reads
-**Stop demo**) to stop. The demo defaults to **Repeat one**; choose **Play once** in the bottom
+moment you install — AC-4 and APAC spatial material is hard to come by otherwise. The button stays highlighted while the demo is selected.
+Press it again to stop. The demo defaults to **Repeat one**; choose **Play once** in the bottom
 playback-mode control to stop after one run. Pause, resume, seeking and replay after the end use
 the ordinary transport controls. The demo's mode does not change any playlist's mode.
 

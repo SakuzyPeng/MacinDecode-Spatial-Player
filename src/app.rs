@@ -1515,7 +1515,8 @@ impl PlayerApp {
                         let popup_style = ui.style().clone();
                         ui_kit::control_row(ui);
                         if ui.button("About").clicked() { self.about.open = !self.about.open; }
-                        if ui.add_enabled(self.library.ready && cfg!(feature = "decode"), egui::Button::new(if self.demo { "Stop demo" } else { "Demo" })).clicked() {
+                        let demo_button = egui::Button::new("Demo").selected(self.demo);
+                        if ui.add_enabled(self.library.ready && cfg!(feature = "decode"), demo_button).clicked() {
                             self.activate_demo(!self.demo);
                         }
                         if ui.button("Visual settings").clicked() {
