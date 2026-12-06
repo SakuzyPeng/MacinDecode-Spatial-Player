@@ -344,38 +344,28 @@ fn room_field_controls_apply_and_reset_on_the_running_demo() {
         for _ in 0..10 {
             let page = ui_frame(app, &context, time, vec![]);
             time += 0.15;
-            if let Some((_, rect, _)) = painted_text(&page)
-                .into_iter()
-                .find(|(text, rect, clip)| text == label && clip.contains(rect.center()))
-            {
-                let _ = click_widget(app, &context, rect.center(), time);
-                time += 0.15;
-                return;
-            }
-            if let Some(pos) = page
-                .platform_output
-                .accesskit_update
-                .as_ref()
-                .and_then(|update| {
-                    update.nodes.iter().find_map(|(_, node)| {
-                        (node.label() == Some(label))
-                            .then(|| node.bounds())
-                            .flatten()
-                            .map(|b| {
-                                #[allow(clippy::cast_possible_truncation)]
-                                egui::pos2(
-                                    f64::midpoint(b.x0, b.x1) as f32,
-                                    f64::midpoint(b.y0, b.y1) as f32,
-                                )
-                            })
-                            .filter(|pos| {
-                                painted_text(&page)
-                                    .into_iter()
-                                    .any(|(_, _, clip)| clip.contains(*pos))
-                            })
-                    })
-                })
-            {
+            let text = painted_text(&page);
+            let visible = text
+                .iter()
+                .find(|(name, rect, clip)| name == label && clip.contains(rect.center()))
+                .map(|(_, rect, _)| rect.center());
+            let position = visible.or_else(|| {
+                let nodes = &page.platform_output.accesskit_update.as_ref()?.nodes;
+                let (_, node) = nodes.iter().find(|(_, node)| node.label() == Some(label))?;
+                if matches!(label, "Enable early reflections" | "Enable late field") {
+                    assert_eq!(node.toggled(), Some(egui::accesskit::Toggled::True));
+                }
+                let b = node.bounds()?;
+                #[allow(clippy::cast_possible_truncation)]
+                let pos = egui::pos2(
+                    f64::midpoint(b.x0, b.x1) as f32,
+                    f64::midpoint(b.y0, b.y1) as f32,
+                );
+                text.iter()
+                    .any(|(_, _, clip)| clip.contains(pos))
+                    .then_some(pos)
+            });
+            if let Some(pos) = position {
                 let _ = click_widget(app, &context, pos, time);
                 time += 0.15;
                 return;
@@ -396,8 +386,8 @@ fn room_field_controls_apply_and_reset_on_the_running_demo() {
         }
         panic!("Room control is unreachable: {label}");
     };
-    press(&mut app, "Mute early");
-    press(&mut app, "Mute late");
+    press(&mut app, "Enable early reflections");
+    press(&mut app, "Enable late field");
     assert_eq!(app.output.settings().room_levels, RoomLevels::default());
     press(&mut app, "Apply levels");
     assert!(app.output.room_switch_pending());

@@ -72,78 +72,57 @@ fn draw_pending_card(ui: &mut egui::Ui) -> Option<BitstreamAction> {
 fn draw_ready_card(ui: &mut egui::Ui, snapshot: &InspectionSnapshot) -> Option<BitstreamAction> {
     let codec_badge = report_codec_badge(&snapshot.report);
 
-    let InspectionReport::Ac4(report) = &snapshot.report else {
-        match &snapshot.report {
-            InspectionReport::Apac(report) => {
-                summary_rows(ui, report.summary.iter().map(String::as_str));
-            }
-            #[cfg(feature = "openjoc")]
-            InspectionReport::Eac3(report) => {
-                for (key, value) in ["Decoder", "Encoded layout", "Playback"]
-                    .into_iter()
-                    .zip(&report.summary)
-                {
-                    compact_key_value(ui, key, value);
-                }
-            }
-            InspectionReport::Ac4(_) => unreachable!(),
+    match &snapshot.report {
+        InspectionReport::Apac(report) => {
+            summary_rows(ui, report.summary.iter().map(String::as_str));
         }
-        ui_kit::hairline(ui);
-        let mut action = None;
-        ui.horizontal(|ui| {
-            ui_kit::badge(ui, &codec_badge, BadgeTone::Accent);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui
-                    .add_sized(
-                        [74.0, 24.0],
-                        egui::Button::new(RichText::new("Details…").size(11.5).color(theme::TEXT))
-                            .fill(theme::SURFACE)
-                            .stroke(Stroke::new(1.0, ui_kit::BORDER_STRONG))
-                            .corner_radius(egui::CornerRadius::ZERO),
-                    )
-                    .clicked()
-                {
-                    action = Some(BitstreamAction::OpenDetails);
-                }
-            });
-        });
-        return action;
-    };
-    let presentation = report.presentations.first();
-    let values = [
-        bit_rate_and_core_text(report),
-        content_summary_text(report),
-        presentation.map_or_else(
-            || "Not present".to_owned(),
-            |presentation| {
-                format!(
-                    "{} · {}",
-                    field_summary_text(&presentation.loudness.loudness),
-                    field_summary_text(&presentation.loudness.maximum_true_peak)
-                )
-            },
-        ),
-    ];
-    summary_rows(ui, values.iter().map(String::as_str));
+        #[cfg(feature = "openjoc")]
+        InspectionReport::Eac3(report) => {
+            for (key, value) in ["Decoder", "Encoded layout", "Playback"]
+                .into_iter()
+                .zip(&report.summary)
+            {
+                compact_key_value(ui, key, value);
+            }
+        }
+        InspectionReport::Ac4(report) => {
+            let presentation = report.presentations.first();
+            let values = [
+                bit_rate_and_core_text(report),
+                content_summary_text(report),
+                presentation.map_or_else(
+                    || "Not present".to_owned(),
+                    |presentation| {
+                        format!(
+                            "{} · {}",
+                            field_summary_text(&presentation.loudness.loudness),
+                            field_summary_text(&presentation.loudness.maximum_true_peak)
+                        )
+                    },
+                ),
+            ];
+            summary_rows(ui, values.iter().map(String::as_str));
+            let presentation_count = report.presentations.len();
+            let substream_count = report.audio_substreams.len();
+            let issue_count = report.issues.len();
+            ui.label(
+                RichText::new(format!(
+                    "{presentation_count} P · {substream_count} SS · {issue_count} issues"
+                ))
+                .size(10.5)
+                .monospace()
+                .color(if issue_count == 0 {
+                    theme::MUTED
+                } else {
+                    theme::WARNING
+                }),
+            );
+        }
+    }
     ui_kit::hairline(ui);
-
     let mut action = None;
     ui.horizontal(|ui| {
-        let presentation_count = report.presentations.len();
-        let substream_count = report.audio_substreams.len();
-        let issue_count = report.issues.len();
-        ui.label(
-            RichText::new(format!(
-                "{presentation_count} P · {substream_count} SS · {issue_count} issues"
-            ))
-            .size(10.5)
-            .monospace()
-            .color(if issue_count == 0 {
-                theme::MUTED
-            } else {
-                theme::WARNING
-            }),
-        );
+        ui_kit::badge(ui, &codec_badge, BadgeTone::Accent);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if ui
                 .add_sized(

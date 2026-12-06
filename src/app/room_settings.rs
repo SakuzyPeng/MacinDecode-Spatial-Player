@@ -525,7 +525,7 @@ impl PlayerApp {
                     &mut cols[0],
                     "Early reflections",
                     "Per bounce & early scatter",
-                    "Mute early",
+                    "Enable early reflections",
                     &mut draft.early,
                     "Per reflection, relative to the room materials, up to full reflection. Also scales the room’s early scatter.",
                 );
@@ -533,7 +533,7 @@ impl PlayerApp {
                     &mut cols[1],
                     "Late field",
                     "Reverberant tail energy",
-                    "Mute late",
+                    "Enable late field",
                     &mut draft.late,
                     "Reverberant tail level relative to the room package.",
                 );
