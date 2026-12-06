@@ -1391,122 +1391,115 @@ fn draw_per_channel_matrix(ui: &mut egui::Ui, draft: &mut RoomLevels) {
         .unwrap_or_default();
 
     ui.horizontal_wrapped(|ui| {
-        let arrow = if state.open { "▾" } else { "▸" };
-        if ui
-            .add(
-                egui::Button::new(
-                    egui::RichText::new(format!("{arrow} Per-channel Early / Late"))
-                        .size(12.0)
-                        .strong()
-                        .color(theme::INK),
-                )
-                .frame(false),
-            )
-            .clicked()
-        {
-            state.open = !state.open;
-        }
-        ui.label(
-            egui::RichText::new("Bed speakers by BS.2051 label · dynamic objects follow global")
-                .size(11.0)
-                .color(theme::MUTED),
+        ui.spacing_mut().icon_width = 20.0;
+        ui.spacing_mut().icon_width_inner = 14.0;
+        ui.checkbox(
+            &mut state.open,
+            egui::RichText::new("Per-channel Early / Late")
+                .size(12.0)
+                .strong()
+                .color(theme::INK),
         );
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.checkbox(&mut state.link_lr, "Link L/R pairs")
-                .on_hover_text(
-                    "Adjusting a left or right speaker automatically mirrors its symmetric pair.",
-                );
-        });
+        ui.checkbox(&mut state.link_lr, "Link L/R pairs")
+            .on_hover_text(
+                "Adjusting a left or right speaker automatically mirrors its symmetric pair.",
+            );
     });
+    ui.label(
+        egui::RichText::new("Bed speakers by BS.2051 label · dynamic objects follow global")
+            .size(11.0)
+            .color(theme::MUTED),
+    );
 
     if state.open {
         ui.add_space(6.0);
-        ui.horizontal_wrapped(|ui| {
-            ui.label(
-                egui::RichText::new("Layout")
-                    .size(11.0)
-                    .strong()
-                    .color(theme::MUTED),
-            );
-            if ui_kit::segmented(
-                ui,
-                &mut state.layout,
-                &[
-                    (RoomMatrixLayout::FiveOne, "5.1 (5 ch)"),
-                    (RoomMatrixLayout::SevenOneFour, "7.1.4 (11 ch)"),
-                    (RoomMatrixLayout::NineOneSix, "9.1.6 (15 ch)"),
-                    (RoomMatrixLayout::TwentyTwoTwo, "22.2 (22 ch)"),
-                ],
-            ) {
-                state.layer = RoomMatrixLayer::All;
-            }
-            ui.with_layout(
-                egui::Layout::right_to_left(egui::Align::Center),
-                |ui| match state.layout {
-                    RoomMatrixLayout::FiveOne => {}
-                    RoomMatrixLayout::SevenOneFour | RoomMatrixLayout::NineOneSix => {
-                        ui_kit::segmented(
-                            ui,
-                            &mut state.layer,
-                            &[
-                                (RoomMatrixLayer::All, "All"),
-                                (RoomMatrixLayer::Mid, "Mid"),
-                                (RoomMatrixLayer::Upper, "Upper"),
-                            ],
-                        );
-                    }
-                    RoomMatrixLayout::TwentyTwoTwo => {
-                        ui_kit::segmented(
-                            ui,
-                            &mut state.layer,
-                            &[
-                                (RoomMatrixLayer::All, "All"),
-                                (RoomMatrixLayer::Mid, "Mid"),
-                                (RoomMatrixLayer::Upper, "Upper"),
-                                (RoomMatrixLayer::Bottom, "Bottom"),
-                            ],
-                        );
-                    }
-                },
-            );
-        });
-
+        let tab_size = egui::vec2(104.0, ui.spacing().interact_size.y.max(32.0));
+        if ui_kit::segmented_sized(
+            ui,
+            &mut state.layout,
+            &[
+                (RoomMatrixLayout::FiveOne, "5.1 (5 ch)"),
+                (RoomMatrixLayout::SevenOneFour, "7.1.4 (11 ch)"),
+                (RoomMatrixLayout::NineOneSix, "9.1.6 (15 ch)"),
+                (RoomMatrixLayout::TwentyTwoTwo, "22.2 (22 ch)"),
+            ],
+            tab_size,
+        ) {
+            state.layer = RoomMatrixLayer::All;
+        }
+        let layers = [
+            (RoomMatrixLayer::All, "All"),
+            (RoomMatrixLayer::Mid, "Mid"),
+            (RoomMatrixLayer::Upper, "Upper"),
+            (RoomMatrixLayer::Bottom, "Bottom"),
+        ];
+        let layer_count = match state.layout {
+            RoomMatrixLayout::FiveOne => 0,
+            RoomMatrixLayout::SevenOneFour | RoomMatrixLayout::NineOneSix => 3,
+            RoomMatrixLayout::TwentyTwoTwo => 4,
+        };
+        if layer_count > 0 {
+            ui_kit::segmented_sized(ui, &mut state.layer, &layers[..layer_count], tab_size);
+        }
         ui.add_space(6.0);
         ui_kit::stage_box(ui, |ui| {
-            egui::ScrollArea::vertical()
+            const VISIBLE_ROWS: f32 = 8.0;
+            const ROW_GAP: f32 = 4.0;
+            ui.spacing_mut().button_padding = egui::vec2(4.0, 2.0);
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let value_width = ui
+                .painter()
+                .layout_no_wrap(
+                    "−30 dB".into(),
+                    egui::TextStyle::Monospace.resolve(ui.style()),
+                    theme::TEXT,
+                )
+                .size()
+                .x
+                .ceil()
+                + 2.0 * ui.spacing().button_padding.x;
+            let row_height = ui.spacing().interact_size.y;
+            ui.spacing_mut().interact_size.x = value_width.max(48.0);
+            // Reserve the header and eight data rows even when the outer page
+            // initially offers only its remaining space below the fold.
+            let height = row_height + VISIBLE_ROWS * (row_height + ROW_GAP);
+            let scroll = egui::ScrollArea::vertical()
                 .id_salt((
                     "room-ch-matrix-scroll",
                     state.layout as u8,
                     state.layer as u8,
                 ))
-                .max_height(240.0)
+                .min_scrolled_height(height)
+                .max_height(height)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
                     egui::Grid::new("room-per-channel-grid")
                         .num_columns(4)
                         .striped(true)
-                        .spacing([10.0, 4.0])
+                        .min_row_height(row_height)
+                        .min_col_width(0.0)
+                        .spacing([6.0, ROW_GAP])
                         .show(ui, |ui| {
                             ui.label(
-                                egui::RichText::new("Speaker (BS.2051)")
+                                egui::RichText::new("Speaker")
                                     .size(11.0)
                                     .strong()
                                     .color(theme::MUTED),
                             );
                             ui.label(
-                                egui::RichText::new("Early (On/Off · Trim)")
+                                egui::RichText::new("Early")
                                     .size(11.0)
                                     .strong()
                                     .color(theme::MUTED),
                             );
                             ui.label(
-                                egui::RichText::new("Late (On/Off · Trim)")
+                                egui::RichText::new("Late")
                                     .size(11.0)
                                     .strong()
                                     .color(theme::MUTED),
                             );
                             ui.label(
-                                egui::RichText::new("Rst")
+                                egui::RichText::new("Reset")
                                     .size(11.0)
                                     .strong()
                                     .color(theme::MUTED),
@@ -1543,7 +1536,7 @@ fn draw_per_channel_matrix(ui: &mut egui::Ui, draft: &mut RoomLevels) {
 
                                 ui.horizontal(|ui| {
                                     let mut early_on = !ov.early.muted;
-                                    if ui_kit::field_on_off(ui, true, &mut early_on).changed() {
+                                    if ui_kit::field_on_off(ui, &mut early_on).changed() {
                                         ov.early.muted = !early_on;
                                     }
                                     ui.add_enabled(
@@ -1557,7 +1550,7 @@ fn draw_per_channel_matrix(ui: &mut egui::Ui, draft: &mut RoomLevels) {
 
                                 ui.horizontal(|ui| {
                                     let mut late_on = !ov.late.muted;
-                                    if ui_kit::field_on_off(ui, true, &mut late_on).changed() {
+                                    if ui_kit::field_on_off(ui, &mut late_on).changed() {
                                         ov.late.muted = !late_on;
                                     }
                                     ui.add_enabled(
@@ -1570,7 +1563,10 @@ fn draw_per_channel_matrix(ui: &mut egui::Ui, draft: &mut RoomLevels) {
                                 });
 
                                 if ui
-                                    .add_enabled(overridden, egui::Button::new("×").small())
+                                    .add_enabled(
+                                        overridden,
+                                        egui::Button::new("×").min_size(ui.spacing().interact_size),
+                                    )
                                     .on_hover_text("Reset speaker to unity")
                                     .clicked()
                                 {
@@ -1590,6 +1586,14 @@ fn draw_per_channel_matrix(ui: &mut egui::Ui, draft: &mut RoomLevels) {
                             }
                         });
                 });
+            // egui leaves the wheel delta for the parent at either boundary.
+            // Keep that remainder here while the pointer is over a scrollable matrix.
+            if scroll.content_size.y > scroll.inner_rect.height().ceil()
+                && ui.is_enabled()
+                && ui.ui_contains_pointer()
+            {
+                ui.input_mut(|input| input.smooth_scroll_delta.y = 0.0);
+            }
         });
 
         ui.add_space(4.0);
@@ -2048,3 +2052,6 @@ mod tests {
         assert_eq!(package_label("room.json"), "room.json");
     }
 }
+
+#[cfg(test)]
+mod matrix_tests;

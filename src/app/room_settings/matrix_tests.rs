@@ -1,0 +1,226 @@
+//! Exercise the matrix inside a scrolled settings page, using real widget hit boxes.
+use super::*;
+
+struct Page {
+    ctx: egui::Context,
+    draft: RoomLevels,
+    time: f64,
+}
+
+impl Page {
+    fn new() -> Self {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        ctx.enable_accesskit();
+        Self {
+            ctx,
+            draft: RoomLevels::default(),
+            time: 0.0,
+        }
+    }
+
+    fn frame(&mut self, events: Vec<egui::Event>) -> (egui::FullOutput, f32) {
+        self.time += 0.1;
+        let mut offset = 0.;
+        let mut output = self.ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(366., 660.),
+                )),
+                time: Some(self.time),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                let mut outer = egui::ScrollArea::vertical().id_salt("matrix-test-page");
+                if self.time <= 0.1 {
+                    outer = outer.vertical_scroll_offset(444.);
+                }
+                offset = outer
+                    .show(ui, |ui| {
+                        ui.add_space(450.);
+                        draw_per_channel_matrix(ui, &mut self.draft);
+                        ui.add_space(1000.);
+                    })
+                    .state
+                    .offset
+                    .y;
+            },
+        );
+        output.textures_delta.clear();
+        (output, offset)
+    }
+
+    fn click(&mut self, pos: egui::Pos2) {
+        for pressed in [true, false] {
+            self.frame(vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]);
+        }
+    }
+
+    fn wheel(&mut self, pos: egui::Pos2, delta: f32) -> f32 {
+        self.frame(vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0., delta),
+                modifiers: egui::Modifiers::NONE,
+                phase: egui::TouchPhase::Move,
+            },
+        ])
+        .1
+    }
+
+    fn open(&mut self) -> egui::FullOutput {
+        let (closed, _) = self.frame(vec![]);
+        let checkbox = node(&closed, "Per-channel Early / Late");
+        assert_eq!(checkbox.toggled(), Some(egui::accesskit::Toggled::False));
+        let rect = bounds(checkbox);
+        self.click(egui::pos2(rect.left() + 10., rect.center().y));
+        self.frame(vec![]);
+        let (open, _) = self.frame(vec![]);
+        assert_eq!(
+            node(&open, "Per-channel Early / Late").toggled(),
+            Some(egui::accesskit::Toggled::True)
+        );
+        open
+    }
+}
+
+fn node<'a>(output: &'a egui::FullOutput, label: &str) -> &'a egui::accesskit::Node {
+    &output
+        .platform_output
+        .accesskit_update
+        .as_ref()
+        .unwrap()
+        .nodes
+        .iter()
+        .find(|(_, n)| n.label() == Some(label))
+        .unwrap_or_else(|| panic!("missing {label}"))
+        .1
+}
+
+#[allow(clippy::cast_possible_truncation)]
+fn bounds(node: &egui::accesskit::Node) -> egui::Rect {
+    let b = node.bounds().unwrap();
+    egui::Rect::from_min_max(
+        egui::pos2(b.x0 as f32, b.y0 as f32),
+        egui::pos2(b.x1 as f32, b.y1 as f32),
+    )
+}
+
+fn first_toggle(output: &egui::FullOutput) -> egui::Rect {
+    output
+        .platform_output
+        .accesskit_update
+        .as_ref()
+        .unwrap()
+        .nodes
+        .iter()
+        .filter(|(_, n)| n.label() == Some("ON"))
+        .map(|(_, n)| bounds(n))
+        .min_by(|a, b| {
+            a.top()
+                .total_cmp(&b.top())
+                .then_with(|| a.left().total_cmp(&b.left()))
+        })
+        .unwrap()
+}
+
+fn visible_speakers(output: &egui::FullOutput) -> Vec<String> {
+    output
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Text(t)
+                if (t.galley.job.text.starts_with("M+")
+                    || t.galley.job.text.starts_with("M-")
+                    || t.galley.job.text.starts_with("U+")
+                    || t.galley.job.text.starts_with("U-"))
+                    && s.clip_rect.contains_rect(t.visual_bounding_rect()) =>
+            {
+                Some(t.galley.job.text.clone())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn matrix_shows_eight_rows_and_has_consistent_control_sizes() {
+    let mut page = Page::new();
+    let open = page.open();
+    assert!(
+        visible_speakers(&open).len() >= 8,
+        "{:?}",
+        visible_speakers(&open)
+    );
+    let tab_size = bounds(node(&open, "All")).size();
+    for name in [
+        "5.1 (5 ch)",
+        "7.1.4 (11 ch)",
+        "9.1.6 (15 ch)",
+        "22.2 (22 ch)",
+        "Mid",
+        "Upper",
+    ] {
+        assert_eq!(bounds(node(&open, name)).size(), tab_size);
+    }
+    let toggle = first_toggle(&open);
+    assert_eq!(bounds(node(&open, "×")).size(), toggle.size());
+    let (_, trim) = open
+        .platform_output
+        .accesskit_update
+        .as_ref()
+        .unwrap()
+        .nodes
+        .iter()
+        .find(|(_, n)| n.role() == egui::accesskit::Role::SpinButton)
+        .unwrap();
+    assert_eq!(bounds(trim).size(), toggle.size());
+    page.click(toggle.center());
+    assert_eq!(
+        bounds(node(&page.frame(vec![]).0, "OFF")).size(),
+        toggle.size()
+    );
+    assert!(page.draft.channel("M+030").early.muted && page.draft.channel("M-030").early.muted);
+    page.click(bounds(node(&open, "Per-channel Early / Late")).center());
+    let closed = page.frame(vec![]).0;
+    assert_eq!(
+        node(&closed, "Per-channel Early / Late").toggled(),
+        Some(egui::accesskit::Toggled::False)
+    );
+    assert!(visible_speakers(&closed).is_empty());
+    assert!(page.draft.channel("M+030").early.muted);
+}
+
+#[test]
+fn matrix_wheel_stops_at_both_edges_and_the_page_scrolls_outside() {
+    let mut page = Page::new();
+    let open = page.open();
+    let inside = first_toggle(&open).center();
+    let outside = bounds(node(&open, "Per-channel Early / Late")).center();
+    let (_, outer) = page.frame(vec![]);
+    assert!(outer > 0.);
+    for delta in [-120., 120.] {
+        for _ in 0..16 {
+            assert!((page.wheel(inside, delta) - outer).abs() < 0.01);
+        }
+        let speakers = visible_speakers(&page.frame(vec![]).0);
+        assert!(
+            speakers
+                .iter()
+                .any(|s| s == if delta < 0. { "U-135" } else { "M+030" }),
+            "{speakers:?}"
+        );
+    }
+    assert!(page.wheel(outside, -120.) > outer);
+}

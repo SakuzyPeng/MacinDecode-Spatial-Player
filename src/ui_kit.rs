@@ -259,15 +259,13 @@ pub fn toggle_switch_with_label(ui: &mut Ui, on: &mut bool, label: &str) -> Resp
 }
 
 /// Sharp `ON / OFF` rectangular button for compact per-field toggles.
-#[allow(dead_code)]
-pub fn field_on_off(ui: &mut Ui, enabled: bool, on: &mut bool) -> Response {
+pub fn field_on_off(ui: &mut Ui, on: &mut bool) -> Response {
     let (label, fill, border, fg) = if *on {
         ("ON", SUCCESS_SOFT, theme::SUCCESS, SUCCESS_TEXT)
     } else {
         ("OFF", WARNING_SOFT, theme::WARNING, theme::WARNING)
     };
-    let mut response = ui.add_enabled(
-        enabled,
+    let mut response = ui.add(
         egui::Button::new(
             RichText::new(label)
                 .size(11.0)
@@ -278,7 +276,7 @@ pub fn field_on_off(ui: &mut Ui, enabled: bool, on: &mut bool) -> Response {
         .fill(fill)
         .stroke(Stroke::new(1.0, border))
         .corner_radius(CornerRadius::ZERO)
-        .min_size(egui::vec2(38.0, 22.0)),
+        .min_size(ui.spacing().interact_size),
     );
     if response.clicked() {
         *on = !*on;
@@ -289,6 +287,15 @@ pub fn field_on_off(ui: &mut Ui, enabled: bool, on: &mut bool) -> Response {
 
 /// Sharp segmented control (`STAGE` container, active button with `ACCENT` border).
 pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, current: &mut T, items: &[(T, &str)]) -> bool {
+    segmented_sized(ui, current, items, egui::vec2(0.0, 26.0))
+}
+
+pub fn segmented_sized<T: PartialEq + Copy>(
+    ui: &mut Ui,
+    current: &mut T,
+    items: &[(T, &str)],
+    size: Vec2,
+) -> bool {
     let mut changed = false;
     egui::Frame::NONE
         .fill(theme::STAGE)
@@ -319,7 +326,7 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, current: &mut T, items: &[(T,
                             .fill(fill)
                             .stroke(stroke)
                             .corner_radius(CornerRadius::ZERO)
-                            .min_size(egui::vec2(0.0, 26.0)),
+                            .min_size(size),
                     );
                     if btn.clicked() && !active {
                         *current = value;
