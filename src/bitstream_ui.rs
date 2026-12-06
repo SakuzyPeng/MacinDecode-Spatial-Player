@@ -19,7 +19,7 @@ pub enum BitstreamAction {
     Retry,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct DetailsFilterState {
     query: String,
     hide_absent: bool,
@@ -441,9 +441,9 @@ fn draw_kpi_strip(ui: &mut egui::Ui, report: &InspectionReport) {
         }
         InspectionReport::Apac(apac) => {
             ui.columns(3, |cols| {
-                ui_kit::kpi_tile(&mut cols[0], "Bit rate / Core", &apac.summary[0], "APAC");
+                ui_kit::kpi_tile(&mut cols[0], "Codec / Sample rate", &apac.summary[0], "");
                 ui_kit::kpi_tile(&mut cols[1], "Content", &apac.summary[1], "Channel array");
-                ui_kit::kpi_tile(&mut cols[2], "Stream", &apac.summary[2], "");
+                ui_kit::kpi_tile(&mut cols[2], "Metadata processing", &apac.summary[2], "");
             });
         }
         #[cfg(feature = "openjoc")]
@@ -470,19 +470,9 @@ fn draw_ready_details(ui: &mut egui::Ui, report: &InspectionReport) {
         .data_mut(|d| d.get_temp::<DetailsFilterState>(filter_id))
         .unwrap_or_default();
 
-    let mut expand_all = false;
-    let mut collapse_all = false;
-
-    let mut all_rows = match report {
-        InspectionReport::Ac4(ac4) => collect_report_rows(ui.ctx(), ac4, &filter),
-        InspectionReport::Apac(apac) => {
-            collect_field_report_rows(ui.ctx(), "APAC Stream", apac, &filter)
-        }
-        #[cfg(feature = "openjoc")]
-        InspectionReport::Eac3(eac3) => {
-            collect_field_report_rows(ui.ctx(), "E-AC-3 JOC Stream", eac3, &filter)
-        }
-    };
+    let mut set_all_open = None;
+    let previous_filter = filter.clone();
+    let mut all_rows = collect_details(ui.ctx(), report, &filter, None);
     let field_count = all_rows
         .iter()
         .filter(|row| matches!(row, DetailTableRow::Field { .. }))
@@ -503,10 +493,10 @@ fn draw_ready_details(ui: &mut egui::Ui, report: &InspectionReport) {
                 ui.checkbox(&mut filter.hide_absent, "Hide absent");
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui.add(egui::Button::new("Collapse all").small()).clicked() {
-                        collapse_all = true;
+                        set_all_open = Some(false);
                     }
                     if ui.add(egui::Button::new("Expand all").small()).clicked() {
-                        expand_all = true;
+                        set_all_open = Some(true);
                     }
                     ui_kit::badge(ui, &format!("{field_count} fields"), BadgeTone::Neutral);
                 });
@@ -514,36 +504,9 @@ fn draw_ready_details(ui: &mut egui::Ui, report: &InspectionReport) {
         });
     ui_kit::hairline(ui);
 
-    if expand_all || collapse_all {
-        let target = expand_all;
-        for row in &all_rows {
-            if let DetailTableRow::Section {
-                state_id,
-                default_open,
-                ..
-            } = row
-            {
-                let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(
-                    ui.ctx(),
-                    *state_id,
-                    *default_open,
-                );
-                state.set_open(target);
-                state.store(ui.ctx());
-            }
-        }
-        all_rows = match report {
-            InspectionReport::Ac4(ac4) => collect_report_rows(ui.ctx(), ac4, &filter),
-            InspectionReport::Apac(apac) => {
-                collect_field_report_rows(ui.ctx(), "APAC Stream", apac, &filter)
-            }
-            #[cfg(feature = "openjoc")]
-            InspectionReport::Eac3(eac3) => {
-                collect_field_report_rows(ui.ctx(), "E-AC-3 JOC Stream", eac3, &filter)
-            }
-        };
+    if set_all_open.is_some() || filter != previous_filter {
+        all_rows = collect_details(ui.ctx(), report, &filter, set_all_open);
     }
-
     ui.ctx().data_mut(|d| d.insert_temp(filter_id, filter));
 
     ui.scope(|ui| {
@@ -638,10 +601,15 @@ struct DetailTable {
     alternate: bool,
     query: String,
     hide_absent: bool,
+    set_all_open: Option<bool>,
 }
 
 impl DetailTable {
-    fn new(context: &egui::Context, filter: &DetailsFilterState) -> Self {
+    fn new(
+        context: &egui::Context,
+        filter: &DetailsFilterState,
+        set_all_open: Option<bool>,
+    ) -> Self {
         Self {
             context: context.clone(),
             rows: Vec::new(),
@@ -649,6 +617,7 @@ impl DetailTable {
             alternate: false,
             query: filter.query.trim().to_lowercase(),
             hide_absent: filter.hide_absent,
+            set_all_open,
         }
     }
 
@@ -662,13 +631,16 @@ impl DetailTable {
     ) {
         let title = title.into();
         let filtering = !self.query.is_empty();
-        let stored_open = egui::collapsing_header::CollapsingState::load_with_default_open(
+        let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(
             &self.context,
             state_id,
             default_open,
-        )
-        .is_open();
-        let open = filtering || stored_open;
+        );
+        if let Some(target) = self.set_all_open {
+            state.set_open(target);
+            state.store(&self.context);
+        }
+        let open = filtering || state.is_open();
         let header_index = self.rows.len();
         self.rows.push(DetailTableRow::Section {
             title,
@@ -678,11 +650,16 @@ impl DetailTable {
             depth,
         });
 
-        if open {
+        if open || self.set_all_open.is_some() {
             let previous_depth = self.field_depth;
             self.field_depth = depth + 1;
             let before_children = self.rows.len();
+            let previous_alternate = self.alternate;
             contents(self);
+            if !open {
+                self.alternate = previous_alternate;
+                self.rows.truncate(before_children);
+            }
             self.field_depth = previous_depth;
             // When searching, omit sections that had zero matching rows.
             if filtering && self.rows.len() == before_children {
@@ -692,14 +669,19 @@ impl DetailTable {
     }
 
     fn field(&mut self, label: impl Into<String>, value: impl Into<String>) {
-        self.field_toned(label, value, ValueTone::Normal);
+        let value = value.into();
+        let tone = if value == "Not present" {
+            ValueTone::Absent
+        } else {
+            ValueTone::Normal
+        };
+        self.field_toned(label, value, tone);
     }
 
     fn field_toned(&mut self, label: impl Into<String>, value: impl Into<String>, tone: ValueTone) {
         let label = label.into();
         let value = value.into();
-        let is_absent = tone == ValueTone::Absent || value == "Not present";
-        if self.hide_absent && is_absent {
+        if self.hide_absent && tone == ValueTone::Absent {
             return;
         }
         if !self.query.is_empty()
@@ -708,25 +690,38 @@ impl DetailTable {
         {
             return;
         }
-        let final_tone = if is_absent { ValueTone::Absent } else { tone };
         self.rows.push(DetailTableRow::Field {
             label,
             value,
             depth: self.field_depth,
             alternate: self.alternate,
-            tone: final_tone,
+            tone,
         });
         self.alternate = !self.alternate;
     }
 }
 
-fn collect_field_report_rows(
+fn collect_details(
     context: &egui::Context,
-    section_title: &str,
-    report: &FieldReport,
+    report: &InspectionReport,
     filter: &DetailsFilterState,
+    set_all_open: Option<bool>,
 ) -> Vec<DetailTableRow> {
-    let mut table = DetailTable::new(context, filter);
+    let mut table = DetailTable::new(context, filter, set_all_open);
+    match report {
+        InspectionReport::Ac4(report) => collect_report_rows(&mut table, report),
+        InspectionReport::Apac(report) => {
+            collect_field_report_rows(&mut table, "APAC Stream", report);
+        }
+        #[cfg(feature = "openjoc")]
+        InspectionReport::Eac3(report) => {
+            collect_field_report_rows(&mut table, "E-AC-3 JOC Stream", report);
+        }
+    }
+    table.rows
+}
+
+fn collect_field_report_rows(table: &mut DetailTable, section_title: &str, report: &FieldReport) {
     table.group(
         section_title,
         egui::Id::new(("details-field-report", section_title)),
@@ -738,15 +733,9 @@ fn collect_field_report_rows(
             }
         },
     );
-    table.rows
 }
 
-fn collect_report_rows(
-    context: &egui::Context,
-    report: &InspectReport,
-    filter: &DetailsFilterState,
-) -> Vec<DetailTableRow> {
-    let mut table = DetailTable::new(context, filter);
+fn collect_report_rows(table: &mut DetailTable, report: &InspectReport) {
     table.group("Audio", egui::Id::new("details-audio"), true, 0, |table| {
         draw_audio(table, report);
     });
@@ -778,7 +767,6 @@ fn collect_report_rows(
         0,
         |table| draw_issues(table, report),
     );
-    table.rows
 }
 
 fn draw_audio(table: &mut DetailTable, report: &InspectReport) {
@@ -1210,11 +1198,11 @@ fn draw_field_row(
     alternate: bool,
     tone: ValueTone,
 ) {
-    let (rect, response) = ui.allocate_exact_size(
+    let (rect, _) = ui.allocate_exact_size(
         egui::vec2(ui.available_width(), DETAIL_ROW_HEIGHT),
         egui::Sense::hover(),
     );
-    let hovered = response.hovered();
+    let hovered = ui.rect_contains_pointer(rect);
     let fill = if hovered {
         theme::HOVER
     } else if alternate {
@@ -1330,7 +1318,9 @@ fn detail_fields(table: &mut DetailTable, fields: &[(&str, &ReportedField)]) {
                     ValueTone::Normal
                 }
             }
-            _ => ValueTone::Absent,
+            FieldStatus::NotPresent => ValueTone::Absent,
+            FieldStatus::Unknown | FieldStatus::Unsupported => ValueTone::Warning,
+            FieldStatus::NotApplicable => ValueTone::Normal,
         };
         table.field_toned(*label, field_text(field, true), tone);
     }
@@ -1339,6 +1329,102 @@ fn detail_fields(table: &mut DetailTable, fields: &[(&str, &ReportedField)]) {
 #[cfg(test)]
 mod tests {
     use super::{compact_content_summary, detail_field_width, object_core_layout, object_profile};
+
+    #[test]
+    fn the_copy_button_stays_clickable_under_the_pointer() {
+        use super::*;
+        let ctx = egui::Context::default();
+        let pos = egui::pos2(475.0, 20.0);
+        let mut copied = Vec::new();
+        for frame in 0..9 {
+            let mut events = vec![egui::Event::PointerMoved(pos)];
+            if frame == 6 || frame == 7 {
+                events.push(egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: frame == 6,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(500.0, 180.0),
+                    )),
+                    time: Some(f64::from(frame) / 10.0),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        draw_field_row(ui, "Rate", "48000 Hz", 0, false, ValueTone::Normal);
+                    });
+                },
+            );
+            output.textures_delta.clear();
+            for command in output.platform_output.commands {
+                if let egui::OutputCommand::CopyText(text) = command {
+                    copied.push(text);
+                }
+            }
+        }
+        assert_eq!(copied, ["48000 Hz"]);
+    }
+
+    #[test]
+    fn bulk_disclosure_reaches_sections_beneath_closed_parents() {
+        use super::*;
+        let context = egui::Context::default();
+        let draw = |target| {
+            let mut table = DetailTable::new(&context, &DetailsFilterState::default(), target);
+            table.group("Parent", egui::Id::new("parent"), false, 0, |table| {
+                table.group("Child", egui::Id::new("child"), false, 1, |table| {
+                    table.field("Detail", "value");
+                });
+            });
+            table.rows
+        };
+        assert_eq!(draw(None).len(), 1);
+        assert_eq!(draw(Some(true)).len(), 3);
+        assert_eq!(draw(None).len(), 3);
+        assert_eq!(draw(Some(false)).len(), 1);
+        assert!(
+            !egui::collapsing_header::CollapsingState::load(&context, egui::Id::new("child"))
+                .unwrap()
+                .is_open()
+        );
+    }
+
+    #[test]
+    fn hide_absent_keeps_unavailable_field_diagnostics() {
+        use super::*;
+        let mut table = DetailTable::new(
+            &egui::Context::default(),
+            &DetailsFilterState {
+                hide_absent: true,
+                ..Default::default()
+            },
+            None,
+        );
+        for status in [
+            FieldStatus::NotPresent,
+            FieldStatus::Unknown,
+            FieldStatus::Unsupported,
+            FieldStatus::NotApplicable,
+        ] {
+            let field = ReportedField {
+                status,
+                value: None,
+                unit: None,
+                raw_code: None,
+                reason: Some("unreadable".into()),
+            };
+            let before = table.rows.len();
+            detail_fields(&mut table, &[("Test", &field)]);
+            assert_eq!(table.rows.len() > before, status != FieldStatus::NotPresent);
+        }
+    }
 
     #[test]
     fn detail_field_column_tracks_the_window_width_with_sensible_limits() {
