@@ -469,8 +469,8 @@ fn compiled_capabilities() -> [(&'static str, bool); 5] {
         ("AC-4 Decode", cfg!(feature = "decode")),
         ("APAC / CAC", cfg!(feature = "decode")),
         ("E-AC-3 JOC · OpenJOC", cfg!(feature = "openjoc")),
-        ("MacinRender Room", cfg!(feature = "macinrender")),
-        ("PoseBridge IMU", cfg!(feature = "posebridge")),
+        ("MacinRender Room", cfg!(macinrender_output)),
+        ("PoseBridge IMU", cfg!(posebridge_input)),
     ]
 }
 
