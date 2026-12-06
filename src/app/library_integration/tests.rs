@@ -412,7 +412,7 @@ fn hovering_headphone_choices_keeps_rows_and_following_controls_in_place() {
                     }
                     scroll_offset = scroll
                         .show(ui, |ui| {
-                            app.draw_headphones_page(ui, &mut settings, &context);
+                            app.draw_headphones_page(ui, &mut settings, &context, true);
                             ui.label("After response");
                             ui.add_space(900.);
                         })
@@ -459,6 +459,78 @@ fn hovering_headphone_choices_keeps_rows_and_following_controls_in_place() {
                 assert_eq!(bounds, idle, "selected={selected}, pointer={pointer:?}");
             }
         }
+    }
+}
+
+#[test]
+fn hptf_mode_filter_and_tuning_keep_the_controls_in_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, context) = open(dir.path());
+    crate::theme::install(&context);
+    settle(&mut app, &context);
+    let long = format!("{}.txt", "long-headphone-name-".repeat(5));
+    for name in ["one.txt", "two.txt", "three.txt", "four.txt", long.as_str()] {
+        std::fs::write(app.hptf.root.join(name), "Preamp: -2 dB\n").unwrap();
+    }
+    app.hptf.refresh(Vec::new(), &context);
+    settle_file_catalogs(&mut app, &context);
+    let mut settings = app.output.settings().clone();
+    let profile = app.hptf.root.join(long).to_str().unwrap().to_owned();
+    let mut previous = None;
+    for (separate, right, filter, gain, bypass) in [
+        (false, false, "", 0., false),
+        (true, false, "", 0., false),
+        (true, true, "two", -1.5, false),
+        (true, true, "no matches", 1.5, true),
+        (false, false, "", 0., true),
+    ] {
+        settings.headphones.shared.profile.clone_from(&profile);
+        settings.headphones.pair.left.clone_from(&profile);
+        if right {
+            settings.headphones.pair.right.clone_from(&profile);
+        }
+        settings.headphones.separate_ears = separate;
+        settings.headphones.bypassed = bypass;
+        settings.headphones.tuning_mut().bass_db = gain;
+        settings.headphones.tuning_mut().tilt_db = gain;
+        filter.clone_into(&mut app.hptf_filter);
+        let mut output = context.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(398., 1400.),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                app.draw_headphones_page(ui, &mut settings, &context, true);
+                ui.label("After response");
+            },
+        );
+        output.textures_delta.clear();
+        let text = painted_text(&output);
+        let anchors = [
+            "Choose AutoEq profile…",
+            "Trim further if the curve still peaks above 0 dB",
+            "Bass",
+            "Tilt",
+            "Profile response",
+            "After response",
+        ]
+        .map(|label| {
+            text.iter()
+                .find(|(name, ..)| name == label)
+                .unwrap_or_else(|| panic!("missing {label}"))
+                .1
+                .min
+        });
+        if let Some(before) = previous {
+            assert_eq!(
+                anchors, before,
+                "separate={separate}, filter={filter}, gain={gain}"
+            );
+        }
+        previous = Some(anchors);
     }
 }
 
@@ -537,6 +609,108 @@ fn headphone_mode_switches_and_bypass_preserve_all_three_profile_choices() {
     );
     click(&mut app, "Separate ears");
     assert_eq!(app.output.settings().headphones, selected);
+}
+
+#[cfg(macinrender_output)]
+#[test]
+fn live_hptf_updates_keep_the_page_enabled_and_accept_the_next_edit() {
+    use crate::backend::SpatialBackendKind;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, context) = open(dir.path());
+    crate::theme::install(&context);
+    context.enable_accesskit();
+    settle(&mut app, &context);
+    let profile = app.hptf.root.join("headphone.txt");
+    std::fs::write(&profile, "Preamp: 2 dB\n").unwrap();
+    app.hptf.refresh(Vec::new(), &context);
+    settle_file_catalogs(&mut app, &context);
+    let mut settings = app.output.settings().clone();
+    settings.null_output = true;
+    settings.mode = SpatialBackendKind::SafBinaural;
+    settings.sofa = crate::backend::TEST_SOFA.into();
+    settings.headphones.shared.profile = profile.to_str().unwrap().into();
+    settings.headphones.shared.tuning.auto_trim = true;
+    app.output.install_settings(settings.clone());
+    app.activate_demo(true);
+    until(&mut app, &context, |a| {
+        a.output.hptf_is_applied(a.output.settings())
+    });
+    app.settings_open = true;
+    app.settings_section = SettingsSection::Headphones;
+    app.settings_size = egui::vec2(820., 1000.);
+    let _ = ui_frame(&mut app, &context, 0., vec![]);
+
+    let bounds = |page: &egui::FullOutput, label: &str| {
+        painted_text(page)
+            .into_iter()
+            .find(|(name, r, clip)| name == label && clip.contains(r.center()))
+            .unwrap_or_else(|| panic!("missing {label}"))
+            .1
+    };
+    let start = ui_frame(&mut app, &context, 0.2, vec![]);
+    let peak_y = |page: &egui::FullOutput| {
+        page.shapes
+            .iter()
+            .find_map(|item| match &item.shape {
+                egui::Shape::Circle(dot)
+                    if dot.fill == crate::theme::ACCENT && (dot.radius - 2.5).abs() < 0.01 =>
+                {
+                    Some(dot.center.y)
+                }
+                _ => None,
+            })
+            .expect("selected profile peak")
+    };
+    let plot_title = bounds(&start, "Profile response");
+    let trim = "Trim further if the curve still peaks above 0 dB";
+    let trim_box = bounds(&start, trim);
+    settings.headphones.shared.tuning.bass_db = 4.;
+    app.change_output_settings(settings, &context);
+    assert!(app.output.settings_pending() && !app.output.renderer_change_pending());
+    let pending = ui_frame(&mut app, &context, 0.4, vec![]);
+    assert_eq!(bounds(&pending, trim), trim_box);
+    assert!((peak_y(&pending) - peak_y(&start)).abs() < 1.0);
+    assert_eq!(bounds(&pending, "Profile response"), plot_title);
+    let disabled = |page: &egui::FullOutput, label: &str| {
+        page.platform_output
+            .accesskit_update
+            .as_ref()
+            .unwrap()
+            .nodes
+            .iter()
+            .find(|(_, node)| node.label() == Some(label))
+            .unwrap_or_else(|| panic!("missing {label}"))
+            .1
+            .is_disabled()
+    };
+    for label in [trim, "Choose AutoEq profile…", "Reset"] {
+        assert!(
+            !disabled(&pending, label),
+            "{label} disabled during a filter update"
+        );
+    }
+    let reset = bounds(&pending, "Reset").center();
+    click_widget(&mut app, &context, reset, 0.6);
+    assert_eq!(
+        app.output.settings().headphones.tuning().bass_db.to_bits(),
+        0_f32.to_bits()
+    );
+    until(&mut app, &context, |a| {
+        !a.output.settings_pending() && a.output.hptf_is_applied(a.output.settings())
+    });
+    assert_eq!(
+        bounds(
+            &ui_frame(&mut app, &context, 1., vec![]),
+            "Profile response"
+        ),
+        plot_title
+    );
+
+    app.hptf.refresh(Vec::new(), &context);
+    let scanning = ui_frame(&mut app, &context, 1.2, vec![]);
+    assert!(!disabled(&scanning, trim));
+    assert!(disabled(&scanning, "Refresh profile folder"));
 }
 
 #[test]

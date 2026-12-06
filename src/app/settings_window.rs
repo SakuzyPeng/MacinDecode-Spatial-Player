@@ -314,10 +314,9 @@ impl PlayerApp {
             || self.sofa_picker.is_some()
             || self.sofa.busy()
             || self.hptf_picker.is_some()
-            || self.hptf.busy()
+            || self.hptf.importing()
             || self.room_picker.is_some()
             || self.rooms.busy();
-        let editable = !busy && !self.output.settings_pending();
 
         let id = Self::settings_viewport_id();
         let mut builder = egui::ViewportBuilder::default()
@@ -342,7 +341,7 @@ impl PlayerApp {
                 root,
                 &mut settings,
                 &head,
-                editable,
+                busy,
                 context,
                 &mut manual,
                 &mut recenter,
@@ -368,11 +367,12 @@ impl PlayerApp {
         root: &mut egui::Ui,
         settings: &mut OutputSettings,
         head: &crate::head_tracking::HeadSnapshot,
-        editable: bool,
+        busy: bool,
         context: &egui::Context,
         manual: &mut Option<[f32; 3]>,
         recenter: &mut bool,
     ) {
+        let editable = !busy && !self.hptf.busy() && !self.output.settings_pending();
         let active_engine = ActiveEngine::of(settings);
 
         egui::Panel::left("settings-sidebar")
@@ -650,9 +650,9 @@ impl PlayerApp {
                                 ui.add_space(8.0);
                                 ui_kit::hairline(ui);
                                 ui.add_space(10.0);
-                                ui.add_enabled_ui(editable, |ui| {
-                                    self.draw_headphones_page(ui, settings, context);
-                                });
+                                // Headphone-only edits can supersede an in-flight filter revision.
+                                let can_edit_profiles = !busy && !self.output.renderer_change_pending();
+                                self.draw_headphones_page(ui, settings, context, can_edit_profiles);
                             }
                             SettingsSection::Head => {
                                 let mode = settings.mode.resolved();

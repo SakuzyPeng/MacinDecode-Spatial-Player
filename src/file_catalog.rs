@@ -67,13 +67,18 @@ impl Entry {
     }
 }
 
+struct CatalogWorker {
+    handle: JoinHandle<()>,
+    importing: bool,
+}
+
 pub struct Catalog {
     pub kind: Kind,
     pub root: PathBuf,
     pub files: Vec<Entry>,
     pub message: String,
     pub started: bool,
-    worker: Option<JoinHandle<()>>,
+    worker: Option<CatalogWorker>,
     receiver: mpsc::Receiver<Result<(Vec<Entry>, Vec<PathBuf>)>>,
     sender: mpsc::Sender<Result<(Vec<Entry>, Vec<PathBuf>)>>,
     cancelled: Arc<AtomicBool>,
@@ -96,6 +101,11 @@ impl Catalog {
     pub fn busy(&self) -> bool {
         self.worker.is_some()
     }
+    /// An import selects its result on completion. A rescan only updates the index.
+    pub fn importing(&self) -> bool {
+        self.worker.as_ref().is_some_and(|worker| worker.importing)
+    }
+
     /// Forget a missing relative path, or all missing entries when no path is given.
     pub fn forget_missing(&mut self, path: Option<&Path>) -> bool {
         if self.busy() {
@@ -133,6 +143,7 @@ impl Catalog {
             self.cancelled.clone(),
             context.clone(),
         );
+        let importing = !imports.is_empty();
         match std::thread::Builder::new()
             .name(format!("{}-catalog", kind.slug))
             .spawn(move || {
@@ -140,14 +151,14 @@ impl Catalog {
                 let _ = sender.send(result);
                 context.request_repaint();
             }) {
-            Ok(worker) => self.worker = Some(worker),
+            Ok(handle) => self.worker = Some(CatalogWorker { handle, importing }),
             Err(error) => self.message = error.to_string(),
         }
     }
     pub fn poll(&mut self) -> Option<(Vec<Entry>, Vec<PathBuf>)> {
         let result = self.receiver.try_recv().ok()?;
         if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
+            let _ = worker.handle.join();
         }
         match result {
             Ok((entries, imported)) => {
@@ -164,7 +175,7 @@ impl Catalog {
     pub fn shutdown(&mut self) {
         self.cancelled.store(true, Ordering::Relaxed);
         if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
+            let _ = worker.handle.join();
         }
     }
 }

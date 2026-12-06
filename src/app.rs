@@ -1998,10 +1998,16 @@ impl PlayerApp {
         ui: &mut egui::Ui,
         settings: &mut OutputSettings,
         context: &egui::Context,
+        editable: bool,
     ) {
-        let hovered = self.draw_hptf_chooser(ui, settings, context);
-        ui.add_space(6.0);
-        let save_requested = ui_kit::card(ui, |ui| draw_hptf_knobs(ui, settings));
+        let (hovered, save_requested) = ui
+            .add_enabled_ui(editable, |ui| {
+                let hovered = self.draw_hptf_chooser(ui, settings, context);
+                ui.add_space(6.0);
+                let save = ui_kit::card(ui, |ui| draw_hptf_knobs(ui, settings, !self.hptf.busy()));
+                (hovered, save)
+            })
+            .inner;
         ui.add_space(6.0);
         ui_kit::card(ui, |ui| {
             self.draw_hptf_response(ui, settings, hovered.as_ref(), save_requested, context);
@@ -2015,6 +2021,57 @@ impl PlayerApp {
             self.hptf_ear
         } else {
             Ear::Left
+        }
+    }
+
+    fn draw_hptf_ear_selector(&mut self, ui: &mut egui::Ui, settings: &OutputSettings) {
+        // Name the file and nothing else. A ParametricEQ profile carries no
+        // target or measurement provenance, so the player cannot tell what a
+        // given one equalises towards and must not imply that it knows.
+        let provenance = "An AutoEq ParametricEQ profile, applied to the headphone feed exactly as written. Which target it equalises towards is decided by whoever generated it and is not recorded in the file; pair it with the reference field your SOFA was equalised to.";
+        let row_height = ui
+            .spacing()
+            .interact_size
+            .y
+            .max(
+                ui.text_style_height(&egui::TextStyle::Button)
+                    + 2.0 * ui.spacing().button_padding.y,
+            )
+            .ceil();
+        if settings.headphones.separate_ears {
+            ui.columns(2, |cols| {
+                for (ui, ear) in cols.iter_mut().zip(Ear::BOTH) {
+                    let path = ear.profile(settings);
+                    let name = format!("{}: {}", ear.label(), profile_or_none(path));
+                    let choice = egui::Button::selectable(
+                        self.hptf_ear == ear,
+                        RichText::new(&name).color(ear.text_colour()),
+                    )
+                    .truncate();
+                    if ui
+                        .add_sized([ui.available_width(), row_height], choice)
+                        .on_hover_text(format!(
+                            "{name}\nChoose the {} ear's profile from the list below. {provenance}",
+                            ear.label().to_lowercase()
+                        ))
+                        .clicked()
+                    {
+                        self.hptf_ear = ear;
+                    }
+                }
+            });
+        } else {
+            let name = format!(
+                "Profile: {}",
+                profile_or_none(&settings.headphones.shared.profile)
+            );
+            ui.add_sized(
+                [ui.available_width(), row_height],
+                egui::Label::new(RichText::new(&name).strong())
+                    .halign(Align::Min)
+                    .truncate(),
+            )
+            .on_hover_text(format!("{name}\n{provenance}"));
         }
     }
 
@@ -2041,42 +2098,15 @@ impl PlayerApp {
                         &[(false, "Shared profile"), (true, "Separate ears")],
                     );
                 });
-                // Name the file and nothing else. A ParametricEQ profile carries no
-                // target or measurement provenance, so the player cannot tell what a
-                // given one equalises towards and must not imply that it knows.
-                let provenance = "An AutoEq ParametricEQ profile, applied to the headphone feed exactly as written. Which target it equalises towards is decided by whoever generated it and is not recorded in the file; pair it with the reference field your SOFA was equalised to.";
-                if settings.headphones.separate_ears {
-                    ui.horizontal_wrapped(|ui| {
-                        for ear in Ear::BOTH {
-                            let path = ear.profile(settings);
-                            ui.selectable_value(
-                                &mut self.hptf_ear,
-                                ear,
-                                RichText::new(format!("{}: {}", ear.label(), profile_or_none(path)))
-                                    .color(ear.text_colour()),
-                            )
-                            .on_hover_text(format!(
-                                "Choose the {} ear's profile from the list below. {provenance}",
-                                ear.label().to_lowercase()
-                            ));
-                        }
-                    });
-                } else {
-                    ui.label(
-                        RichText::new(if settings.headphones.shared.profile.is_empty() {
-                            "Profile: none".to_owned()
-                        } else {
-                            format!(
-                                "Profile: {}",
-                                profile_name(&settings.headphones.shared.profile)
-                            )
-                        })
-                        .strong(),
-                    )
-                    .on_hover_text(provenance);
-                }
+                self.draw_hptf_ear_selector(ui, settings);
                 ui.horizontal_wrapped(|ui| {
-                    if ui.button("Choose AutoEq profile…").clicked() {
+                    if ui
+                        .add_enabled(
+                            !self.hptf.busy(),
+                            egui::Button::new("Choose AutoEq profile…"),
+                        )
+                        .clicked()
+                    {
                         self.hptf_picker = Some(Box::pin(
                             rfd::AsyncFileDialog::new()
                                 .set_directory(&self.hptf.root)
@@ -2085,7 +2115,13 @@ impl PlayerApp {
                         ));
                         context.request_repaint();
                     }
-                    if ui.button("Refresh profile folder").clicked() {
+                    if ui
+                        .add_enabled(
+                            !self.hptf.busy(),
+                            egui::Button::new("Refresh profile folder"),
+                        )
+                        .clicked()
+                    {
                         // The curves are read from the files this
                         // re-reads, so drop them with it rather than
                         // let an edited profile keep its old picture.
@@ -2104,12 +2140,6 @@ impl PlayerApp {
                             Some(format!("Cannot open the HpTF folder: {error}"));
                     }
                 });
-                if settings.headphones.separate_ears && !settings.headphones.ready() {
-                    ui.colored_label(
-                        theme::MUTED,
-                        "Choose both ear profiles to apply headphone compensation.",
-                    );
-                }
             });
         if self.hptf.files.len() > 4 || !self.hptf_filter.is_empty() {
             ui.add_space(4.0);
@@ -2178,12 +2208,6 @@ impl PlayerApp {
             .map(|readout| readout.rate)
             .find(|&rate| rate != 0)
             .unwrap_or(48_000);
-        // The renderer trims both ears by one amount.
-        let trim = if running {
-            readouts[0].auto_trim_db
-        } else {
-            0.0
-        };
         let edited = self.hptf_edited(settings);
         let ghost_path = hptf_ghost(
             hovered.and_then(|file| file.path.to_str()),
@@ -2215,10 +2239,28 @@ impl PlayerApp {
             rate,
             crate::hptf_profile::Adjustment::default(),
         );
-        // The drawn lines are what the output does, so they take
-        // the renderer's extra trim — but only while it is these
-        // profiles that are running. A ghost never is one, so a
-        // ghost is drawn the way its own file reads.
+        // During a live redesign, preview the new pair's common attenuation.
+        // Dropping it to zero until each acknowledgement makes the plot pulse
+        // between trimmed and untrimmed levels on every slider movement.
+        let preview_trim = if !running
+            && readouts.iter().any(|ear| ear.enabled)
+            && settings.hptf_applicable()
+            && settings.headphones.ready()
+            && !settings.headphones.bypassed
+            && settings.headphones.tuning().auto_trim
+        {
+            drawings.iter().try_fold(0.0_f32, |trim, (_, drawing)| {
+                let curve = drawing.as_ref()?.running().as_ref().ok()?;
+                Some(trim.min(-curve.max_response_db))
+            })
+        } else {
+            None
+        };
+        let trim = if running {
+            readouts[0].auto_trim_db
+        } else {
+            preview_trim.unwrap_or(0.0)
+        };
         let traces: Vec<HptfTrace<'_>> = drawings
             .iter()
             .map(|&(ear, drawing)| HptfTrace {
@@ -2236,41 +2278,53 @@ impl PlayerApp {
         let ghost_curve = ghost.and_then(|drawing| drawing.curve.as_ref().ok());
         let any_curve = traces.iter().any(|trace| trace.curve.is_some());
         let any_reference = traces.iter().any(|trace| trace.reference.is_some());
-        if any_curve {
-            ui.label(if running {
-                "Applied response"
-            } else if settings.headphones.bypassed {
-                "Profile response · HpTF bypassed"
-            } else if settings.headphones.tuning().auto_trim {
-                "Profile response · before automatic trim"
-            } else {
-                "Profile response"
-            });
-        }
+        ui.horizontal(|ui| {
+            ui.label("Profile response");
+            if any_reference {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new("Dashed: profile alone")
+                            .size(11.5)
+                            .color(theme::MUTED),
+                    )
+                    .truncate(),
+                )
+                .on_hover_text("The dashed curve excludes the Bass and Tilt adjustments.");
+            }
+        });
         let main_axis = traces
             .iter()
             .flat_map(|trace| [trace.curve.as_ref(), trace.reference])
             .flatten()
             .fold(HPTF_DEFAULT_AXIS, extend_hptf_axis);
-        if any_curve || any_reference {
-            draw_hptf_curve(ui, &traces, ghost_curve, main_axis);
-        }
-        if separate && any_curve {
-            ui.horizontal_wrapped(|ui| {
-                for (ear, path) in Ear::BOTH.into_iter().zip(ears) {
-                    ui.colored_label(
-                        ear.text_colour(),
-                        format!("{} · {}", ear.label(), profile_or_none(path)),
-                    );
-                }
-            });
-        }
-        if any_reference {
-            ui.colored_label(
-                theme::MUTED,
-                "Dashed: the profile alone, without the adjustment.",
-            );
-        }
+        draw_hptf_curve(
+            ui,
+            &traces,
+            ghost_curve.filter(|_| any_curve || any_reference),
+            main_axis,
+        );
+        ui.scope(|ui| {
+            ui.set_min_height(ui.text_style_height(&egui::TextStyle::Body));
+            if separate {
+                ui.columns(2, |cols| {
+                    for ((ui, ear), path) in cols.iter_mut().zip(Ear::BOTH).zip(ears) {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(format!(
+                                    "{} · {}",
+                                    ear.label(),
+                                    profile_or_none(path)
+                                ))
+                                .color(ear.text_colour()),
+                            )
+                            .truncate(),
+                        );
+                    }
+                });
+            } else if any_curve {
+                ui.add(egui::Label::new(profile_name(ears[0])).truncate());
+            }
+        });
         if let (Some(path), Some(file)) = (ghost_path, hovered) {
             let edited_drawn = traces
                 .get(if separate { edited as usize } else { 0 })
@@ -2281,7 +2335,7 @@ impl PlayerApp {
                     ghost,
                     path,
                     edited_drawn.then_some(edited.profile(settings)),
-                    running && trim != 0.0,
+                    trim != 0.0,
                 );
                 if let Some(curve) = ghost_curve {
                     let full_axis = extend_hptf_axis(main_axis, curve);
@@ -2330,18 +2384,38 @@ impl PlayerApp {
                 ui.colored_label(theme::WARNING, named(ear, note));
             }
         }
-        if running {
-            for &(ear, _) in &drawings {
-                draw_hptf_readout(
-                    ui,
-                    &readouts[ear as usize],
-                    adjustment,
-                    separate.then_some(ear),
-                );
+        // Reserve one readout per ear even while the audio thread is accepting
+        // a newer revision. The scroll area must not shrink between acknowledgements.
+        ui.scope(|ui| {
+            let line = ui.text_style_height(&egui::TextStyle::Body);
+            let gap = ui.spacing().item_spacing.y;
+            ui.set_min_height(2.0 * line + gap);
+            if running {
+                for &(ear, _) in &drawings {
+                    draw_hptf_readout(
+                        ui,
+                        &readouts[ear as usize],
+                        adjustment,
+                        separate.then_some(ear),
+                    );
+                }
+            } else {
+                let status = if !settings.headphones.ready() && separate {
+                    "Choose both ear profiles to apply headphone compensation."
+                } else if settings.headphones.bypassed {
+                    "Compensation bypassed."
+                } else if preview_trim.is_some() {
+                    "Preview · estimated automatic trim."
+                } else if settings.headphones.ready() && settings.headphones.tuning().auto_trim {
+                    "Selected · response before automatic trim."
+                } else if settings.headphones.ready() {
+                    "Selected; not yet running."
+                } else {
+                    "Choose an AutoEq profile from the list."
+                };
+                ui.add(egui::Label::new(status).truncate());
             }
-        } else if settings.headphones.ready() && !settings.headphones.bypassed {
-            ui.label("Selected; not yet running.");
-        }
+        });
         if save_requested {
             match self.stage_tuned_hptf(settings, adjustment) {
                 Ok(staged) => {
@@ -4142,7 +4216,7 @@ enum StatusKind {
 /// against every other decision in an inspection tool; two named, checkable
 /// controls do not. Reports whether the listener asked for what they add to
 /// be written out as a profile of its own.
-fn draw_hptf_knobs(ui: &mut egui::Ui, settings: &mut OutputSettings) -> bool {
+fn draw_hptf_knobs(ui: &mut egui::Ui, settings: &mut OutputSettings, can_save: bool) -> bool {
     let ready = settings.headphones.ready();
     let tuning = settings.headphones.tuning_mut();
     ui.checkbox(
@@ -4157,6 +4231,12 @@ fn draw_hptf_knobs(ui: &mut egui::Ui, settings: &mut OutputSettings) -> bool {
         // egui paints the whole slider rail with the inactive widget fill.
         ui.visuals_mut().widgets.inactive.bg_fill = theme::MUTED;
         ui.spacing_mut().slider_rail_height = 4.0;
+        // Reserve the widest signed readout so crossing zero cannot move either label.
+        let readout_width = ui.painter().layout_no_wrap("−2.00 dB/oct".into(),
+            egui::TextStyle::Monospace.resolve(ui.style()), theme::TEXT).size().x.ceil()
+            + 2.0 * ui.spacing().button_padding.x;
+        ui.spacing_mut().interact_size.x = readout_width;
+        ui.spacing_mut().slider_width = ui.spacing().slider_width.min((ui.available_width() - readout_width - 58.0).max(60.0));
         ui.add(
             egui::Slider::new(
                 &mut tuning.bass_db,
@@ -4195,7 +4275,7 @@ fn draw_hptf_knobs(ui: &mut egui::Ui, settings: &mut OutputSettings) -> bool {
                 tuning.tilt_db = 0.0;
             }
             if ui
-                .add_enabled(moved, egui::Button::new("Save as profile…"))
+                .add_enabled(can_save && moved, egui::Button::new("Save as profile…"))
                 .on_hover_text(
                     "Writes the profile with the adjustment baked in into the hptf/ folder, selects it and returns the knobs to rest — one per ear while the ears are separate. A setting worth keeping becomes an ordinary, portable profile rather than a number in settings.json.",
                 )
@@ -4257,7 +4337,7 @@ fn draw_hptf_readout(
     let added = u32::try_from(adjustment.bands().len()).unwrap_or_default();
     let prefix = ear.map_or_else(String::new, |ear| format!("{} · ", ear.label()));
     let text = format!(
-        "{prefix}In use · {} · preamp {:+.1} dB{}",
+        "In use · {} · preamp {:+.1} dB{}",
         if added == 0 {
             format!("{} bands", hptf.bands)
         } else {
@@ -4273,19 +4353,18 @@ fn draw_hptf_readout(
             format!(" · trimmed {:+.1} dB", hptf.auto_trim_db)
         }
     );
-    match ear {
-        Some(ear) => ui.colored_label(ear.colour(), text),
-        None => ui.label(text),
-    };
-    if hptf.max_response_db > 0.0 {
-        ui.colored_label(
-            theme::WARNING,
+    let (text, colour) = if hptf.max_response_db > 0.0 {
+        (
             format!(
-                "{prefix}Peaks {:+.1} dB above full scale; the output ceiling will pull it back.",
+                "Peaks {:+.1} dB above full scale; the output ceiling will pull it back. {text}",
                 hptf.max_response_db
             ),
-        );
-    }
+            theme::WARNING,
+        )
+    } else {
+        (text, ear.map_or(theme::TEXT, Ear::text_colour))
+    };
+    ui.add(egui::Label::new(RichText::new(format!("{prefix}{text}")).color(colour)).truncate());
 }
 
 /// Write tuned profiles into a staging directory for the catalog to import,
@@ -4659,6 +4738,9 @@ fn draw_catalog_files(
         .max_height(row * CATALOG_ROWS_SHOWN)
         .auto_shrink([false, true])
         .show(ui, |ui| {
+            if !filter_lower.is_empty() && catalog.files.len() > 4 {
+                ui.set_min_height(row * CATALOG_ROWS_SHOWN);
+            }
             for file in &catalog.files {
                 let display_name = file.path.display().to_string();
                 if !filter_lower.is_empty() && !display_name.to_lowercase().contains(&filter_lower)
@@ -4990,6 +5072,21 @@ fn draw_hptf_curve(
         Stroke::new(1.0, theme::BORDER),
         egui::StrokeKind::Inside,
     );
+
+    if ghost.is_none()
+        && traces
+            .iter()
+            .all(|trace| trace.curve.is_none() && trace.reference.is_none())
+    {
+        painter.text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            "No profile response",
+            egui::FontId::proportional(12.0),
+            theme::MUTED,
+        );
+        return;
+    }
 
     let plot = egui::Rect::from_min_max(rect.min, egui::pos2(rect.max.x, rect.max.y - LABELS));
     let y = |db: f32| plot.top() + (top - db) / (top - bottom) * plot.height();
@@ -5739,7 +5836,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
-                    ui_kit::card(ui, |ui| draw_hptf_knobs(ui, &mut settings));
+                    ui_kit::card(ui, |ui| draw_hptf_knobs(ui, &mut settings, true));
                 },
             );
             output.textures_delta.clear();
