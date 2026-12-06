@@ -186,6 +186,27 @@ fn matrix_shows_eight_rows_and_has_consistent_control_sizes() {
         .find(|(_, n)| n.role() == egui::accesskit::Role::SpinButton)
         .unwrap();
     assert_eq!(bounds(trim).size(), toggle.size());
+    let painted = crate::ui_kit::tests::painted_frame_at(&open, toggle.center());
+    let mut peers = 0;
+    for (_, widget) in &open
+        .platform_output
+        .accesskit_update
+        .as_ref()
+        .unwrap()
+        .nodes
+    {
+        let rect = widget.bounds().map(|_| bounds(widget));
+        if let Some(rect) = rect
+            && (rect.center().y - toggle.center().y).abs() < 0.5
+            && (widget.role() == egui::accesskit::Role::SpinButton || widget.label() == Some("×"))
+        {
+            let frame = crate::ui_kit::tests::painted_frame_at(&open, rect.center());
+            assert_eq!(frame.size(), painted.size());
+            assert!((frame.top() - painted.top()).abs() <= 0.5);
+            peers += 1;
+        }
+    }
+    assert_eq!(peers, 3);
     page.click(toggle.center());
     assert_eq!(
         bounds(node(&page.frame(vec![]).0, "OFF")).size(),

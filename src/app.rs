@@ -1510,6 +1510,8 @@ impl PlayerApp {
                         );
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let popup_style = ui.style().clone();
+                        ui_kit::control_row(ui);
                         if ui.button("About").clicked() { self.about.open = !self.about.open; }
                         if ui.add_enabled(self.library.ready && cfg!(feature = "decode"), egui::Button::new(if self.demo { "Stop demo" } else { "Demo" })).clicked() {
                             self.activate_demo(!self.demo);
@@ -1520,12 +1522,15 @@ impl PlayerApp {
                         if ui.button("Audio settings").clicked() {
                             self.toggle_settings(false, ui.ctx());
                         }
-                        ui.add_enabled_ui(!system_output, |ui| {
+                        let device_width = if compact_header { 160.0 } else { 220.0 };
+                        ui.allocate_ui_with_layout(egui::vec2(device_width, ui_kit::CONTROL_HEIGHT), Layout::left_to_right(Align::Center), |ui| {
+                        if system_output { ui.disable(); }
                         egui::ComboBox::from_id_salt("output-device")
                             .selected_text(preferred_label)
-                            .width(if compact_header { 160.0 } else { 220.0 })
+                            .width(device_width)
                             .truncate()
                             .show_ui(ui, |ui| {
+                                ui.set_style(popup_style);
                                 let default_response = ui
                                     .add_enabled_ui(default_eligible, |ui| {
                                         ui.selectable_value(

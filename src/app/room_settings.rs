@@ -239,7 +239,7 @@ impl PlayerApp {
         ui_kit::card(ui, |ui| {
             ui.horizontal(|ui| {
                 let builtin = settings.room.is_empty();
-                ui_kit::badge(
+                ui_kit::control_badge(
                     ui,
                     if builtin {
                         "Built-in · 48 kHz"
@@ -271,6 +271,7 @@ impl PlayerApp {
                 }
             });
             ui.horizontal_wrapped(|ui| {
+                ui_kit::control_row(ui);
                 if ui.button("Import room package…").clicked() {
                     self.pick_room_package(RoomPackage::Room, "", context);
                 }
@@ -602,15 +603,13 @@ impl PlayerApp {
                     .strong()
                     .color(theme::INK),
             );
-            let label = ui.add(
-                egui::Label::new(egui::RichText::new(name).size(12.0).color(theme::TEXT))
-                    .truncate(),
-            );
+            let label = ui_kit::control_badge(ui, &name, BadgeTone::Neutral);
             if !settings.room_hrir.is_empty() {
                 label.on_hover_text(&settings.room_hrir);
             }
         });
         ui.horizontal_wrapped(|ui| {
+            ui_kit::control_row(ui);
             if ui.button("Choose HRIR…").clicked() {
                 self.pick_room_package(RoomPackage::Hrir, &settings.room_hrir, context);
             }
@@ -920,41 +919,63 @@ fn draw_global_field_box(
     help: &str,
 ) {
     ui_kit::stage_box(ui, |ui| {
-        let label_id = ui
-            .horizontal(|ui| {
-                let title_resp = ui
-                    .label(
-                        egui::RichText::new(title)
-                            .size(12.0)
-                            .strong()
-                            .color(theme::INK),
-                    )
-                    .on_hover_text(help);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let mut enabled = !level.muted;
-                    if ui_kit::toggle_switch_with_label(ui, &mut enabled, toggle_a11y_label)
-                        .changed()
-                    {
-                        level.muted = !enabled;
-                    }
-                    ui_kit::badge(
-                        ui,
-                        if level.muted { "OFF" } else { "ON" },
-                        if level.muted {
-                            BadgeTone::Warning
-                        } else {
-                            BadgeTone::Success
-                        },
-                    );
-                });
-                title_resp.id
+        let title_label = |ui: &mut egui::Ui| {
+            ui.label(
+                egui::RichText::new(title)
+                    .size(12.0)
+                    .strong()
+                    .color(theme::INK),
+            )
+            .on_hover_text(help)
+            .id
+        };
+        let controls = |ui: &mut egui::Ui| {
+            let mut enabled = !level.muted;
+            if ui_kit::toggle_switch_sized(
+                ui,
+                &mut enabled,
+                toggle_a11y_label,
+                egui::vec2(ui_kit::COMPACT_CONTROL_WIDTH, ui_kit::CONTROL_HEIGHT),
+            )
+            .changed()
+            {
+                level.muted = !enabled;
+            }
+            ui_kit::control_badge(
+                ui,
+                if level.muted { "OFF" } else { "ON" },
+                if level.muted {
+                    BadgeTone::Warning
+                } else {
+                    BadgeTone::Success
+                },
+            );
+        };
+        let label_id = if ui.available_width() >= 224.0 {
+            ui.horizontal(|ui| {
+                let id = title_label(ui);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), controls);
+                id
             })
-            .inner;
+            .inner
+        } else {
+            let id = title_label(ui);
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), controls)
+            });
+            id
+        };
         ui.label(egui::RichText::new(subtitle).size(10.5).color(theme::MUTED));
         ui.add_space(6.0);
         ui_kit::hairline(ui);
         ui.add_space(6.0);
         ui.horizontal(|ui| {
+            ui.spacing_mut().slider_width = ui.spacing().slider_width.min(
+                (ui.available_width()
+                    - ui_kit::COMPACT_CONTROL_WIDTH
+                    - ui.spacing().item_spacing.x)
+                    .max(32.0),
+            );
             ui.add_enabled(
                 !level.muted,
                 egui::Slider::new(&mut level.db, RoomFieldLevel::RANGE)
@@ -1445,6 +1466,7 @@ fn draw_per_channel_matrix(ui: &mut egui::Ui, draft: &mut RoomLevels) {
         ui_kit::stage_box(ui, |ui| {
             const VISIBLE_ROWS: f32 = 8.0;
             const ROW_GAP: f32 = 4.0;
+            ui_kit::control_row(ui);
             ui.spacing_mut().button_padding = egui::vec2(4.0, 2.0);
             ui.spacing_mut().item_spacing.x = 4.0;
             let value_width = ui
@@ -1459,7 +1481,7 @@ fn draw_per_channel_matrix(ui: &mut egui::Ui, draft: &mut RoomLevels) {
                 .ceil()
                 + 2.0 * ui.spacing().button_padding.x;
             let row_height = ui.spacing().interact_size.y;
-            ui.spacing_mut().interact_size.x = value_width.max(48.0);
+            ui.spacing_mut().interact_size.x = value_width.max(ui_kit::COMPACT_CONTROL_WIDTH);
             // Reserve the header and eight data rows even when the outer page
             // initially offers only its remaining space below the fold.
             let height = row_height + VISIBLE_ROWS * (row_height + ROW_GAP);

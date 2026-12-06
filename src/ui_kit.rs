@@ -104,13 +104,73 @@ pub fn banner<R>(ui: &mut Ui, tone: BannerTone, contents: impl FnOnce(&mut Ui) -
         .inner
 }
 
-pub fn badge(ui: &mut Ui, text: &str, tone: BadgeTone) {
-    let (fill, stroke, fg) = match tone {
+fn badge_colours(tone: BadgeTone) -> (Color32, Color32, Color32) {
+    match tone {
         BadgeTone::Neutral => (theme::STAGE, theme::BORDER, theme::MUTED),
         BadgeTone::Accent => (theme::ACCENT_SOFT, theme::ACCENT, theme::INK),
         BadgeTone::Success => (SUCCESS_SOFT, theme::SUCCESS, SUCCESS_TEXT),
         BadgeTone::Warning => (WARNING_SOFT, theme::WARNING, theme::WARNING),
-    };
+    }
+}
+
+pub const CONTROL_HEIGHT: f32 = 32.0;
+pub const COMPACT_CONTROL_WIDTH: f32 = 52.0;
+
+/// Applied locally so compact lists and toolbar popups keep their own metrics.
+pub fn control_row(ui: &mut Ui) {
+    ui.spacing_mut().interact_size.y = CONTROL_HEIGHT;
+    ui.spacing_mut().button_padding.y = 3.0;
+    let widgets = &mut ui.visuals_mut().widgets;
+    for state in [
+        &mut widgets.inactive,
+        &mut widgets.hovered,
+        &mut widgets.active,
+        &mut widgets.open,
+    ] {
+        state.expansion = 0.;
+    }
+}
+
+/// A passive value aligned with a form control, including its painted border.
+pub fn control_badge(ui: &mut Ui, text: &str, tone: BadgeTone) -> Response {
+    let (fill, stroke, fg) = badge_colours(tone);
+    let padding = 8.0;
+    let galley = egui::WidgetText::from(RichText::new(text).size(11.5).strong().color(fg))
+        .into_galley(
+            ui,
+            Some(egui::TextWrapMode::Truncate),
+            (ui.available_width() - 2.0 * padding).max(1.0),
+            egui::TextStyle::Body,
+        );
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(
+            (galley.size().x + 2.0 * padding).max(COMPACT_CONTROL_WIDTH),
+            CONTROL_HEIGHT,
+        ),
+        Sense::hover(),
+    );
+    ui.painter().rect(
+        rect,
+        CornerRadius::ZERO,
+        fill,
+        Stroke::new(1., stroke),
+        StrokeKind::Inside,
+    );
+    ui.painter().galley(
+        egui::pos2(
+            rect.center().x - galley.size().x / 2.,
+            rect.center().y - galley.size().y / 2.,
+        ),
+        galley,
+        fg,
+    );
+    response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, ui.is_enabled(), text));
+    response
+}
+
+pub fn badge(ui: &mut Ui, text: &str, tone: BadgeTone) {
+    let (fill, stroke, fg) = badge_colours(tone);
     egui::Frame::NONE
         .fill(fill)
         .stroke(Stroke::new(1.0, stroke))
@@ -217,7 +277,10 @@ pub fn toggle_switch(ui: &mut Ui, on: &mut bool) -> Response {
 
 /// Sharp `0 px` mechanical toggle switch with an explicit AccessKit label.
 pub fn toggle_switch_with_label(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
-    let desired = egui::vec2(40.0, 22.0);
+    toggle_switch_sized(ui, on, label, egui::vec2(40.0, 22.0))
+}
+
+pub fn toggle_switch_sized(ui: &mut Ui, on: &mut bool, label: &str, desired: Vec2) -> Response {
     let (rect, mut response) = ui.allocate_exact_size(desired, Sense::click());
     if response.clicked() {
         *on = !*on;
@@ -246,7 +309,7 @@ pub fn toggle_switch_with_label(ui: &mut Ui, on: &mut bool, label: &str) -> Resp
             Stroke::new(1.0, border),
             StrokeKind::Inside,
         );
-        let knob_size = 16.0;
+        let knob_size = rect.height() - 6.0;
         let x = egui::lerp(
             (rect.left() + 3.0)..=(rect.right() - 3.0 - knob_size),
             how_on,
@@ -496,8 +559,26 @@ pub fn draw_head_3d(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    pub(crate) fn painted_frame_at(output: &egui::FullOutput, point: Pos2) -> Rect {
+        output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Rect(shape)
+                    if shape.stroke.width > 0.0
+                        && shape.rect.contains(point)
+                        && clipped.clip_rect.contains(point) =>
+                {
+                    Some(shape.rect)
+                }
+                _ => None,
+            })
+            .min_by(|a, b| a.area().total_cmp(&b.area()))
+            .expect("visible control frame")
+    }
 
     #[test]
     fn double_click_recenters_without_requesting_a_manual_pose() {

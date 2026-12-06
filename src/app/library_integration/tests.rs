@@ -1673,6 +1673,114 @@ fn screen_edits_reach_the_settings_only_when_applied_and_valid() {
 }
 
 #[test]
+fn toolbar_device_and_actions_paint_on_the_same_row() {
+    use crate::ui_kit::tests::painted_frame_at;
+    let directory = tempfile::tempdir().unwrap();
+    let (mut app, context) = open(directory.path());
+    crate::theme::install(&context);
+    context.enable_accesskit();
+    for width in [920., 1180.] {
+        let mut output = context.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, 760.),
+                )),
+                ..Default::default()
+            },
+            |ui| app.draw_header(ui),
+        );
+        output.textures_delta.clear();
+        let combo = output
+            .platform_output
+            .accesskit_update
+            .as_ref()
+            .unwrap()
+            .nodes
+            .iter()
+            .find(|(_, n)| n.role() == egui::accesskit::Role::ComboBox)
+            .unwrap()
+            .1
+            .bounds()
+            .unwrap();
+        #[allow(clippy::cast_possible_truncation)]
+        let device = painted_frame_at(
+            &output,
+            egui::pos2(
+                combo.x0.midpoint(combo.x1) as f32,
+                combo.y0.midpoint(combo.y1) as f32,
+            ),
+        );
+        let text = painted_text(&output);
+        for label in ["Audio settings", "Visual settings", "About"] {
+            let pos = text.iter().find(|(s, ..)| s == label).unwrap().1.center();
+            let button = painted_frame_at(&output, pos);
+            assert!(
+                (button.top() - device.top()).abs() <= 0.5
+                    && (button.bottom() - device.bottom()).abs() <= 0.5,
+                "{width} {label}: {button:?} / {device:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn room_value_badges_actions_and_switches_have_equal_painted_heights() {
+    use crate::ui_kit::{CONTROL_HEIGHT, tests::painted_frame_at};
+    let directory = tempfile::tempdir().unwrap();
+    let (mut app, context) = open(directory.path());
+    crate::theme::install(&context);
+    let mut settings = crate::backend::OutputSettings::default();
+    for width in [368., 560., 900.] {
+        let mut output = context.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, 1600.),
+                )),
+                ..Default::default()
+            },
+            |ui| app.draw_room_controls(ui, &mut settings, &context),
+        );
+        output.textures_delta.clear();
+        let text = painted_text(&output);
+        for label in [
+            "Built-in · 48 kHz",
+            "Import room package…",
+            "Open rooms folder",
+            "Built-in SADIE II D1",
+            "Choose HRIR…",
+            "Use room default",
+        ] {
+            let pos = text.iter().find(|(s, ..)| s == label).unwrap().1.center();
+            let frame = painted_frame_at(&output, pos);
+            assert!(
+                (frame.height() - CONTROL_HEIGHT).abs() <= 0.5,
+                "{width} {label}: {frame:?}"
+            );
+        }
+        let on: Vec<_> = text.iter().filter(|(s, ..)| s == "ON").collect();
+        assert_eq!(on.len(), 2);
+        for (_, pos, _) in on {
+            let badge = painted_frame_at(&output, pos.center());
+            let switch = painted_frame_at(
+                &output,
+                egui::pos2(
+                    badge.right() + context.global_style().spacing.item_spacing.x + 2.,
+                    badge.center().y,
+                ),
+            );
+            assert_eq!(
+                badge.size(),
+                switch.size(),
+                "{width} {badge:?} / {switch:?}"
+            );
+            assert!((badge.top() - switch.top()).abs() <= 0.5);
+        }
+    }
+}
+
+#[test]
 fn room_and_hrir_names_have_separate_space_from_their_actions() {
     let directory = tempfile::tempdir().unwrap();
     let (mut app, context) = open(directory.path());
