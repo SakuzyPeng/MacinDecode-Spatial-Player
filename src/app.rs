@@ -2701,8 +2701,12 @@ impl PlayerApp {
             } else {
                 0.0
             };
-        let footer_height =
-            ui.spacing().interact_size.y + ui.spacing().item_spacing.y + status_height + 2.0;
+        let button_height =
+            ui.text_style_height(&egui::TextStyle::Button) + 2.0 * ui.spacing().button_padding.y;
+        let footer_height = button_height.max(ui.spacing().interact_size.y)
+            + ui.spacing().item_spacing.y
+            + status_height
+            + 2.0;
         let footer = egui::Rect::from_min_max(
             egui::pos2(
                 bounds.left(),
