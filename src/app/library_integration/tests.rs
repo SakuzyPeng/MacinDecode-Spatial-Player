@@ -1211,6 +1211,70 @@ fn large_library_ui_render_capacity() {
 }
 
 #[test]
+fn playlist_header_buttons_toggle_the_management_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    settle(&mut app, &ctx);
+    let _ = ui_frame(&mut app, &ctx, 0.0, vec![]);
+    let header = painted_text(&ui_frame(&mut app, &ctx, 0.1, vec![]));
+    let button = |label| header.iter().find(|(s, ..)| s == label).unwrap().1.center();
+    for (index, (label, open)) in [
+        ("+", true),
+        ("+", false),
+        ("⋯", true),
+        ("⋯", false),
+        ("⋯", true),
+        ("+", true),
+        ("+", false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let time = f64::from(u32::try_from(index).unwrap()) + 1.0;
+        click_widget(&mut app, &ctx, button(label), time);
+        let frame = ui_frame(&mut app, &ctx, time + 0.5, vec![]);
+        assert_eq!(
+            painted_text(&frame)
+                .iter()
+                .any(|(s, ..)| s == "Manage playlists"),
+            open,
+            "{index}: {label}"
+        );
+    }
+}
+
+#[cfg(feature = "openjoc")]
+#[test]
+fn bitstream_details_button_toggles_the_details_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    settle(&mut app, &ctx);
+    let list = app.library.desired_browse.unwrap();
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/audio/atmos-assist-source.m4a");
+    app.library.mutate(Mutation::Add(list, vec![path.clone()]));
+    settle(&mut app, &ctx);
+    app.browse.saved.focus = Some(app.library.browse.as_ref().unwrap().entries[0].id);
+    until(&mut app, &ctx, |a| {
+        matches!(
+            a.inspection.state(&path),
+            Some(crate::inspection::InspectionState::Ready(_))
+        )
+    });
+    let _ = ui_frame(&mut app, &ctx, 0.0, vec![]);
+    let frame = ui_frame(&mut app, &ctx, 0.1, vec![]);
+    let details = painted_text(&frame)
+        .into_iter()
+        .find(|(s, ..)| s == "Details…")
+        .unwrap()
+        .1
+        .center();
+    for (time, open) in [(1.0, true), (2.0, false)] {
+        click_widget(&mut app, &ctx, details, time);
+        assert_eq!(app.bitstream_details_open, open);
+    }
+}
+
+#[test]
 fn sidebar_titles_and_status_fit_at_default_and_minimum_window_sizes() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, context) = open(dir.path());

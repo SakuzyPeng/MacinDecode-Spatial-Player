@@ -28,13 +28,47 @@ pub enum Action {
     },
     Mutate(Mutation),
 }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ManagementEntry {
+    New,
+    Manage,
+}
+
 #[derive(Default)]
 pub struct State {
-    pub manage_open: bool,
+    opened_from: Option<ManagementEntry>,
+    open_position: Option<egui::Pos2>,
     name: String,
     editing: Option<PlaylistId>,
     deleting: Option<PlaylistId>,
 }
+
+const MANAGEMENT_TITLE: &str = "Manage playlists";
+
+impl State {
+    fn toggle_management(&mut self, entry: ManagementEntry, ui: &egui::Ui) {
+        if self.opened_from == Some(entry) {
+            self.opened_from = None;
+            return;
+        }
+        if self.opened_from.is_none() {
+            // Keep a dragged window's position unless it would cover its own launchers.
+            let previous = ui
+                .ctx()
+                .memory(|m| m.area_rect(egui::Id::new(Some(MANAGEMENT_TITLE))));
+            if previous.is_none_or(|rect| rect.intersects(ui.max_rect())) {
+                self.open_position = Some(ui.clip_rect().right_top() + ui.spacing().item_spacing);
+            }
+        }
+        self.opened_from = Some(entry);
+        if entry == ManagementEntry::New {
+            self.editing = None;
+            self.name = "New playlist".into();
+        }
+    }
+}
+
 #[derive(Clone)]
 struct DragEntries {
     playlist: PlaylistId,
@@ -80,12 +114,10 @@ pub fn header(
             },
         );
         if ui.button("+").on_hover_text("New playlist").clicked() {
-            state.manage_open = true;
-            state.editing = None;
-            state.name = "New playlist".into();
+            state.toggle_management(ManagementEntry::New, ui);
         }
         if ui.button("⋯").on_hover_text("Manage playlists").clicked() {
-            state.manage_open = true;
+            state.toggle_management(ManagementEntry::Manage, ui);
         }
     });
     action
@@ -359,11 +391,16 @@ pub fn management(
     state: &mut State,
 ) -> Vec<Action> {
     let mut actions = Vec::new();
-    if !state.manage_open {
+    if state.opened_from.is_none() {
         return actions;
     }
     let mut open = true;
-    egui::Window::new("Manage playlists")
+    let mut window = egui::Window::new(MANAGEMENT_TITLE);
+    if let Some(position) = state.open_position.take() {
+        window = window.current_pos(position);
+    }
+    window
+        .id(egui::Id::new(Some(MANAGEMENT_TITLE)))
         .open(&mut open)
         .default_width(520.0)
         .show(context, |ui| {
@@ -448,9 +485,9 @@ pub fn management(
                                         |ui| {
                                             ui.horizontal_wrapped(|ui| {
                                                 ui.colored_label(
-                                                    crate::theme::WARNING,
-                                                    "Delete this playlist? Media files will be kept.",
-                                                );
+                                                crate::theme::WARNING,
+                                                "Delete this playlist? Media files will be kept.",
+                                            );
                                                 if crate::ui_kit::danger_button(
                                                     ui,
                                                     "Delete playlist",
@@ -511,6 +548,8 @@ pub fn management(
                 }
             });
         });
-    state.manage_open = open;
+    if !open {
+        state.opened_from = None;
+    }
     actions
 }

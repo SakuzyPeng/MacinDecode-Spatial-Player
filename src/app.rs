@@ -1401,7 +1401,9 @@ impl PlayerApp {
 
     fn handle_bitstream_action(&mut self, action: Option<BitstreamAction>) {
         match action {
-            Some(BitstreamAction::OpenDetails) => self.bitstream_details_open = true,
+            Some(BitstreamAction::ToggleDetails) => {
+                self.bitstream_details_open = !self.bitstream_details_open;
+            }
             Some(BitstreamAction::Retry) => {
                 if let Some(path) = self.selected_path().map(Path::to_path_buf) {
                     self.inspection.retry(&path);

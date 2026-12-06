@@ -15,7 +15,7 @@ use crate::ui_kit::{self, BadgeTone};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BitstreamAction {
-    OpenDetails,
+    ToggleDetails,
     Retry,
 }
 
@@ -134,7 +134,7 @@ fn draw_ready_card(ui: &mut egui::Ui, snapshot: &InspectionSnapshot) -> Option<B
                 )
                 .clicked()
             {
-                action = Some(BitstreamAction::OpenDetails);
+                action = Some(BitstreamAction::ToggleDetails);
             }
         });
     });
