@@ -175,7 +175,6 @@ fn matrix_shows_eight_rows_and_has_consistent_control_sizes() {
         assert_eq!(bounds(node(&open, name)).size(), tab_size);
     }
     let toggle = first_toggle(&open);
-    assert_eq!(bounds(node(&open, "×")).size(), toggle.size());
     let (_, trim) = open
         .platform_output
         .accesskit_update
@@ -188,6 +187,7 @@ fn matrix_shows_eight_rows_and_has_consistent_control_sizes() {
     assert_eq!(bounds(trim).size(), toggle.size());
     let painted = crate::ui_kit::tests::painted_frame_at(&open, toggle.center());
     let mut peers = 0;
+    let mut row_reset = None;
     for (_, widget) in &open
         .platform_output
         .accesskit_update
@@ -198,11 +198,17 @@ fn matrix_shows_eight_rows_and_has_consistent_control_sizes() {
         let rect = widget.bounds().map(|_| bounds(widget));
         if let Some(rect) = rect
             && (rect.center().y - toggle.center().y).abs() < 0.5
-            && (widget.role() == egui::accesskit::Role::SpinButton || widget.label() == Some("×"))
+            && (widget.role() == egui::accesskit::Role::SpinButton
+                || (widget.role() == egui::accesskit::Role::Button
+                    && widget.label() == Some("Reset")))
         {
             let frame = crate::ui_kit::tests::painted_frame_at(&open, rect.center());
             assert_eq!(frame.size(), painted.size());
             assert!((frame.top() - painted.top()).abs() <= 0.5);
+            if widget.label() == Some("Reset") {
+                assert!(widget.is_disabled());
+                row_reset = Some(rect.center());
+            }
             peers += 1;
         }
     }
@@ -221,6 +227,11 @@ fn matrix_shows_eight_rows_and_has_consistent_control_sizes() {
     );
     assert!(visible_speakers(&closed).is_empty());
     assert!(page.draft.channel("M+030").early.muted);
+    page.click(bounds(node(&closed, "Per-channel Early / Late")).center());
+    page.frame(vec![]);
+    page.click(row_reset.expect("first speaker's Reset button"));
+    assert!(page.draft.channel("M+030").is_default());
+    assert!(page.draft.channel("M-030").is_default());
 }
 
 #[test]

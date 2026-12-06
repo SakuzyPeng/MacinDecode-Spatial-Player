@@ -1589,7 +1589,8 @@ fn draw_per_channel_matrix(ui: &mut egui::Ui, draft: &mut RoomLevels) {
                                 if ui
                                     .add_enabled(
                                         overridden,
-                                        egui::Button::new("×").min_size(ui.spacing().interact_size),
+                                        egui::Button::new(egui::RichText::new("Reset").size(11.5))
+                                            .min_size(ui.spacing().interact_size),
                                     )
                                     .on_hover_text("Reset speaker to unity")
                                     .clicked()
