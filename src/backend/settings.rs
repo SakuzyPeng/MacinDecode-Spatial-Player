@@ -66,6 +66,29 @@ impl RoomQuality {
     }
 }
 
+/// Whole dB relative to the selected package. Muting remembers the slider setting.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RoomFieldLevel {
+    pub db: i32,
+    pub muted: bool,
+}
+
+impl RoomFieldLevel {
+    pub const RANGE: std::ops::RangeInclusive<i32> = -30..=6;
+
+    pub fn effective_db(self) -> Option<i32> {
+        (!self.muted).then_some(self.db)
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RoomLevels {
+    pub early: RoomFieldLevel,
+    pub late: RoomFieldLevel,
+}
+
 /// How Scene distance becomes metres in the modelled room.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum RoomScale {
@@ -159,6 +182,7 @@ pub struct OutputSettings {
     /// prepares a SOFA itself when the session is created.
     pub room_hrir: String,
     pub room_quality: RoomQuality,
+    pub room_levels: RoomLevels,
     pub room_scale: RoomScale,
     /// The fixed scale, kept while the scale is automatic so that choosing
     /// a fixed one again returns to it.
@@ -186,6 +210,7 @@ impl Default for OutputSettings {
             room: String::new(),
             room_hrir: String::new(),
             room_quality: RoomQuality::default(),
+            room_levels: RoomLevels::default(),
             room_scale: RoomScale::default(),
             room_metres_per_unit: ROOM_METRES_PER_UNIT_DEFAULT,
             room_screen: ScreenSettings::default(),
@@ -259,6 +284,11 @@ impl OutputSettings {
         }
     }
     pub fn validated(mut self) -> Self {
+        for level in [&mut self.room_levels.early, &mut self.room_levels.late] {
+            level.db = level
+                .db
+                .clamp(*RoomFieldLevel::RANGE.start(), *RoomFieldLevel::RANGE.end());
+        }
         self.posebridge.validate();
         if self.head_source == HeadSource::PoseBridge && !cfg!(posebridge_input) {
             self.head_source = HeadSource::Manual;
@@ -296,6 +326,12 @@ impl OutputSettings {
         }
         self
     }
+    pub fn room_sound_changed(&self, other: &Self) -> bool {
+        self.room != other.room
+            || self.room_levels.early.effective_db() != other.room_levels.early.effective_db()
+            || self.room_levels.late.effective_db() != other.room_levels.late.effective_db()
+    }
+
     pub fn needs_rebuild(&self, other: &Self) -> bool {
         self.mode.resolved() != other.mode.resolved()
             || (self.mode.resolved() == SpatialBackendKind::SystemSpatial
@@ -339,6 +375,8 @@ impl OutputSettings {
                 .then(|| macindecode_macinrender::RoomSettings {
                     manifest: self.room.clone(),
                     hrir: self.room_hrir.clone(),
+                    early_db: self.room_levels.early.effective_db(),
+                    late_db: self.room_levels.late.effective_db(),
                     quality: match self.room_quality {
                         RoomQuality::Realtime => macindecode_macinrender::RoomQuality::Realtime,
                         RoomQuality::Light => macindecode_macinrender::RoomQuality::Light,
@@ -387,6 +425,7 @@ mod tests {
         let old: OutputSettings = serde_json::from_str("{}").unwrap();
         assert_eq!(old.binaural_renderer, BinauralRenderer::SafHrtf);
         assert_eq!(old.room_quality, RoomQuality::Light);
+        assert_eq!(old.room_levels, RoomLevels::default());
         assert!(old.room.is_empty() && old.room_hrir.is_empty());
         // The scale starts automatic, the renderer's own default, and keeps
         // the fixed value for when a fixed scale is chosen.
@@ -453,6 +492,40 @@ mod tests {
         speakers_saf.room_metres_per_unit = 3.0;
         assert!(!speakers.needs_rebuild(&speakers_saf));
         assert!(!speakers.room_selected());
+    }
+
+    #[test]
+    fn field_levels_survive_reload_and_only_audible_changes_switch_rooms() {
+        let mut room = OutputSettings {
+            mode: SpatialBackendKind::SafBinaural,
+            binaural_renderer: BinauralRenderer::Room,
+            ..Default::default()
+        };
+        let original = room.clone();
+        room.room_levels.early = RoomFieldLevel {
+            db: -3,
+            muted: true,
+        };
+        room.room_levels.late.db = 4;
+        let saved = serde_json::to_string(&room).unwrap();
+        let restored: OutputSettings = serde_json::from_str(&saved).unwrap();
+        assert_eq!(restored, room);
+        assert_eq!(restored.validated().room_levels, room.room_levels);
+        assert!(original.room_sound_changed(&room));
+        assert!(!original.needs_rebuild(&room));
+        #[cfg(macinrender_output)]
+        {
+            let native = room.renderer().room.unwrap();
+            assert_eq!((native.early_db, native.late_db), (None, Some(4)));
+        }
+        let mut edited = room.clone();
+        edited.room_levels.early.db = -8;
+        assert!(!edited.room_sound_changed(&room));
+        edited.room_levels.early.db = -300;
+        edited.room_levels.late.db = 100;
+        let checked = edited.validated();
+        assert_eq!(checked.room_levels.early.db, -30);
+        assert_eq!(checked.room_levels.late.db, 6);
     }
 
     #[test]

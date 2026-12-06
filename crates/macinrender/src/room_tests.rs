@@ -5,6 +5,8 @@ use super::*;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+mod field_levels;
+
 fn fixture(name: &str) -> String {
     let path: PathBuf = [
         env!("MACINRENDER_CORE_SOURCE"),
@@ -28,6 +30,8 @@ fn room(metres_per_unit: Option<f64>) -> RendererSettings {
         room: Some(RoomSettings {
             manifest: fixture("synthetic"),
             hrir: String::new(),
+            early_db: Some(0),
+            late_db: Some(0),
             quality: RoomQuality::Light,
             metres_per_unit,
             screens: None,
@@ -55,6 +59,20 @@ fn the_builtin_balanced_room_plays_in_light_with_its_default_sofa() {
     let mut renderer = room(None);
     renderer.room.as_mut().unwrap().manifest.clear();
     probe_player_renderer(&renderer, 48_000).unwrap();
+    let settings = renderer.room.as_mut().unwrap();
+    settings.early_db = None;
+    settings.late_db = None;
+    probe_player_renderer(&renderer, 48_000).unwrap();
+}
+
+#[test]
+fn a_tuned_96khz_room_uses_its_original_hrir_directory() {
+    let mut renderer = room(None);
+    let settings = renderer.room.as_mut().unwrap();
+    settings.manifest = fixture("synthetic-96k");
+    settings.early_db = Some(-3);
+    settings.late_db = Some(4);
+    probe_player_renderer(&renderer, 96_000).unwrap();
 }
 
 fn object_frame(start: i64, duration: u32) -> Frame<'static> {
@@ -260,7 +278,7 @@ fn both_binaural_defaults_pass_the_same_sadie_sofa_and_respect_overrides() {
     };
     let room_binding = |settings: &RoomSettings| {
         package
-            .with_config(settings, &builtin, |raw| {
+            .with_config(settings, &builtin, None, |raw| {
                 // SAFETY: a non-null HRIR lives through the with_config callback.
                 (!raw.hrir.is_null()).then(|| unsafe { CStr::from_ptr(raw.hrir) }.to_owned())
             })

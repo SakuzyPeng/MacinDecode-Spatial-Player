@@ -453,7 +453,7 @@ impl SpatialOutputController {
     pub fn room_switch_pending(&self) -> bool {
         #[cfg(macinrender_output)]
         if let Some(settings) = &self.pending_hot {
-            return settings.room_selected() && self.settings.room != settings.room;
+            return settings.room_selected() && self.settings.room_sound_changed(settings);
         }
         false
     }

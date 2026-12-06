@@ -17,7 +17,7 @@ use std::time::Duration;
 use super::{Arc, Context, DialogWake, PlayerApp, Poll, Waker, egui, theme};
 use crate::backend::{
     BinauralRenderer, OutputSettings, ROOM_METRES_PER_UNIT_DEFAULT, ROOM_METRES_PER_UNIT_RANGE,
-    RoomQuality, RoomScale, ScreenCoordinates, ScreenGeometry,
+    RoomFieldLevel, RoomLevels, RoomQuality, RoomScale, ScreenCoordinates, ScreenGeometry,
 };
 use crate::room_package::{
     BUILTIN_MANIFEST, REVERBERATION_TOLERANCE, RoomGeometry, Surface, storage,
@@ -315,6 +315,7 @@ impl PlayerApp {
         });
 
         self.draw_room_hrir(ui, settings, context);
+        self.draw_room_levels(ui, settings);
 
         ui.horizontal_wrapped(|ui| {
             ui.label("Scene unit");
@@ -365,6 +366,60 @@ impl PlayerApp {
         })
         .id_salt("room-screen-mapping")
         .show(ui, |ui| self.draw_room_screens(ui, settings));
+    }
+
+    fn draw_room_levels(&mut self, ui: &mut egui::Ui, settings: &mut OutputSettings) {
+        let mut draft = self.room_levels_draft.unwrap_or(settings.room_levels);
+        for (label, mute, level, help) in [
+            (
+                "Early reflections (per bounce)",
+                "Mute early",
+                &mut draft.early,
+                "Per reflection, relative to the room materials, up to full reflection. Also scales the room’s early scatter.",
+            ),
+            (
+                "Late field",
+                "Mute late",
+                &mut draft.late,
+                "Reverberant tail level relative to the room package.",
+            ),
+        ] {
+            let label = ui
+                .horizontal_wrapped(|ui| {
+                    let label = ui.label(label).on_hover_text(help);
+                    ui.checkbox(&mut level.muted, mute);
+                    label.id
+                })
+                .inner;
+            ui.add_enabled(
+                !level.muted,
+                egui::Slider::new(&mut level.db, RoomFieldLevel::RANGE).suffix(" dB"),
+            )
+            .labelled_by(label)
+            .on_hover_text(help);
+        }
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(
+                    draft != settings.room_levels,
+                    egui::Button::new("Apply levels"),
+                )
+                .clicked()
+            {
+                settings.room_levels = draft;
+            }
+            if ui
+                .add_enabled(
+                    draft != RoomLevels::default() || settings.room_levels != RoomLevels::default(),
+                    egui::Button::new("Reset levels"),
+                )
+                .clicked()
+            {
+                draft = RoomLevels::default();
+                settings.room_levels = draft;
+            }
+        });
+        self.room_levels_draft = (draft != settings.room_levels).then_some(draft);
     }
 
     fn draw_room_hrir(

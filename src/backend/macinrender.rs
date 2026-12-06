@@ -130,12 +130,14 @@ fn session_renderer(renderer: &native::RendererSettings) -> native::RendererSett
     native
 }
 
-/// What a room session fixes when it is created: everything but the room
-/// package, which a running session switches. `None` renders no room.
+/// The running session can switch its package and reflection levels. Keep
+/// the initial listener binding, quality, scale and screens in its reuse key.
 fn room_session(renderer: &native::RendererSettings) -> Option<(bool, native::RoomSettings)> {
     let mut room = renderer.room.clone().filter(|_| renderer.binaural)?;
     let builtin_hrir = room.manifest.is_empty() && room.hrir.is_empty();
     room.manifest.clear();
+    room.early_db = Some(0);
+    room.late_db = Some(0);
     Some((builtin_hrir, room))
 }
 
@@ -264,11 +266,11 @@ struct RoomSwitch {
 impl RoomSwitch {
     fn start(settings: native::RoomSettings, epoch: u64) -> Result<Self, String> {
         let (send, result) = mpsc::channel();
-        let path = settings.manifest.clone();
+        let requested = settings.clone();
         thread::Builder::new()
             .name("room-loading".into())
             .spawn(move || {
-                let result = native::RoomPackage::load(&path).map(|package| {
+                let result = native::RoomPackage::load_for(&requested).map(|package| {
                     let spatial_lfe = RoomGeometry::parse(&package.manifest_json())
                         .is_ok_and(|room| room.spatial_lfe);
                     (package, spatial_lfe)

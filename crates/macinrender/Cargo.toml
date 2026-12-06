@@ -11,6 +11,7 @@ links = "macinrender"
 flate2 = "1"
 serde_json = "1"
 tempfile = "3"
+sha2 = "0.10"
 
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 # ADM Core is a Rust library since its 6.6 build migration: `mradm-capi` implements
@@ -18,6 +19,8 @@ tempfile = "3"
 # codecs through CMake. Linking the rlib keeps one std under ThinLTO. Keep the
 # revision aligned with the workspace `[patch.crates-io]`.
 mradm-capi = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "725a00fe7972ffee50d059b39f6d615bab2fe618" }
+# Authenticate the original room and its arrays when preparing a playback variant.
+mradm-dsp = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "725a00fe7972ffee50d059b39f6d615bab2fe618", default-features = false }
 # The room renderer's own nominal input-speaker catalogue, used by its scene view.
 mradm-scene = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "725a00fe7972ffee50d059b39f6d615bab2fe618" }
 # Named directly only for its `links` metadata: the islands' link manifest.
@@ -25,9 +28,6 @@ mradm-islands-sys = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.
 
 [build-dependencies]
 cc = "1"
-
-[dev-dependencies]
-sha2 = "0.10"
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

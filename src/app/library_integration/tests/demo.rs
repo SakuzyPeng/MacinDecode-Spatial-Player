@@ -310,6 +310,80 @@ fn a_missing_room_hrir_can_be_reset_during_saf_playback() {
 
 #[cfg(macinrender_output)]
 #[test]
+fn room_field_controls_apply_and_reset_on_the_running_demo() {
+    use crate::backend::{BinauralRenderer, RoomLevels};
+
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, context) = open(dir.path());
+    settle(&mut app, &context);
+    let mut settings = app.output.settings().clone();
+    settings.binaural_renderer = BinauralRenderer::Room;
+    settings.room = Path::new(env!("MACINRENDER_CORE_SOURCE"))
+        .join("tests/fixtures/room/synthetic/room.json")
+        .to_str()
+        .unwrap()
+        .into();
+    app.output.install_settings(settings);
+    start_demo(&mut app, &context);
+    until(&mut app, &context, |a| {
+        a.output.snapshot().playhead_frames() > 0
+    });
+    let epoch = app.decoder.playback_epoch();
+    app.output_settings_open = true;
+    app.output_page = crate::app::OutputPage::Hrtf;
+    let _ = ui_frame(&mut app, &context, 0.0, vec![]);
+    let first = ui_frame(&mut app, &context, 0.2, vec![]);
+    let pointer = widget(&first, "Binaural renderer");
+    let mut time = 0.3;
+    let mut press = |app: &mut PlayerApp, label: &str| {
+        for _ in 0..10 {
+            let page = ui_frame(app, &context, time, vec![]);
+            time += 0.15;
+            if let Some((_, rect, _)) = painted_text(&page)
+                .into_iter()
+                .find(|(text, rect, clip)| text == label && clip.contains(rect.center()))
+            {
+                let _ = click_widget(app, &context, rect.center(), time);
+                time += 0.15;
+                return;
+            }
+            let scroll = egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0., -65.),
+                modifiers: egui::Modifiers::NONE,
+                phase: egui::TouchPhase::Move,
+            };
+            let _ = ui_frame(
+                app,
+                &context,
+                time,
+                vec![egui::Event::PointerMoved(pointer), scroll],
+            );
+            time += 0.2;
+        }
+        panic!("Room control is unreachable: {label}");
+    };
+    press(&mut app, "Mute early");
+    press(&mut app, "Mute late");
+    assert_eq!(app.output.settings().room_levels, RoomLevels::default());
+    press(&mut app, "Apply levels");
+    assert!(app.output.room_switch_pending());
+    until(&mut app, &context, |a| !a.output.settings_pending());
+    let applied = app.output.settings().room_levels;
+    assert!(
+        applied.early.muted && applied.late.muted,
+        "{:?}",
+        app.audio_settings_error
+    );
+    press(&mut app, "Reset levels");
+    until(&mut app, &context, |a| !a.output.settings_pending());
+    assert_eq!(app.output.settings().room_levels, RoomLevels::default());
+    assert_eq!(app.decoder.playback_epoch(), epoch);
+    assert!(app.output.snapshot().is_playing());
+}
+
+#[cfg(macinrender_output)]
+#[test]
 fn room_is_selectable_and_uses_the_builtin_without_a_picker() {
     let disabled = |frame: &egui::FullOutput, label: &str| {
         frame

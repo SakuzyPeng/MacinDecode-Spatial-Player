@@ -161,13 +161,13 @@ AC-4 Scene 的 `screen_factor` 按 Core 的 ADM 导出规则转换成 `screenRef
 - **Room quality** 支持 Light acoustics (lower load)（默认，`light`）和 Full acoustics (higher load)（`realtime`）。
   Light 使用较短的滤波器、二阶早反射和单晚场以减少计算量。Realtime 保留完整滤波器和多锚点晚场。
   切换档位会准备新的播放会话。
+- **早反射与晚场电平**是可热切换的房间参数。晚场增益通过 C ABI 1.52 的 `late_level_db` 传入，完全静音时将播放用清单的 `late_energy` 置零。早反射按各频带剩余反射能量乘以 `10^(dB/10)`，每次反射最多保留全部入射能量。空间包的 `early_scatter` FIR 按振幅增益缩放，早场静音时写为零。后台从原始包准备临时清单，校验原资产并保留原 HRIR 绑定，两项 0 dB 时直接使用原始清单。
 - Room 的处理时钟和 presented frames 跟随匹配的 48/96 kHz 房间与节目，内置房间为 48 kHz。APAC 解码在验证容器布局后随 Scene generation 保留固定音箱身份。ROOM 把 7.1.4、9.1.6、22.2 的全频输入声明为带原生位置和对应标签的 DirectSpeakers，LFE 按语义次序传入。使用自动坐标与校准房间时，Core 将这些输入映射到实测音箱并应用延时、电平及 LFE FIR。动态内容继续走 Objects。
 - **运行中换房。** 读取房间包和校验组件在独立线程和独立 C ABI context 中进行。音频生产线程接收
   已验证的包，向当前播放 epoch 提交请求。播放器在 `applied_revision` 确认后保存新路径并更新房间视图，
   暂停时仍可显示准备失败。跳转或节目结束取消尚未生效的请求时，界面报告取消并保留已应用的设置。
   Core 在跳转时保留已经开始交叉淡化的房间，播放器也会接受该应用版本。换房沿用会话创建时的档位、HRIR、比例和屏幕。
-- **会话复用。** `replace_source` 换曲时比较会话固定的部分（`room_session`：去掉清单后的 `RoomSettings`），
-  房间包本身跟随 `switch`，与 SOFA 相同。
+- **会话复用。** `replace_source` 换曲时比较会话固定的 HRIR 绑定、档位、比例和屏幕。房间包和早晚场电平通过 `switch` 更新。
 - **尾声。** 房间的混响在节目结束后继续播放，`presented` 会超过节目长度（合成房间约 4441 帧），播放头仍封顶在
   节目末尾。`probe_player_renderer` 对房间会话接受 `presented > 64`。
 - **测试。** crate 的 `room_tests` 与 `backend::controller` 的房间用例用上游 checkout 里的合成房间

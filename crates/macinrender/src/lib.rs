@@ -26,6 +26,8 @@ pub mod motion;
 )]
 mod native_link;
 mod raw;
+#[cfg(native_macinrender)]
+mod room_levels;
 #[cfg(all(test, native_macinrender))]
 mod room_tests;
 
@@ -68,7 +70,7 @@ pub struct RendererSettings {
 /// What a room session is created with (`adm_room_config_t` and the screens).
 ///
 /// The renderer fixes the quality, HRIR, scale, and screens when the session
-/// is created. A running session can switch the room package.
+/// is created. A running session can switch its room package and field levels.
 #[derive(Debug, Clone)]
 pub struct RoomSettings {
     /// The room package's `room.json`; empty selects the built-in reference room.
@@ -77,6 +79,10 @@ pub struct RoomSettings {
     /// through the HRIR the room package binds.
     pub hrir: String,
     pub quality: RoomQuality,
+    /// Per-bounce specular trim and early scatter trim. None mutes both.
+    pub early_db: Option<i32>,
+    /// Native late-field trim. None mutes the package's late energy.
+    pub late_db: Option<i32>,
     /// Metres per unit of Scene distance; `None` maps each axis of the room
     /// from the listener to its walls, which is the renderer's own default.
     pub metres_per_unit: Option<f64>,
@@ -89,6 +95,8 @@ impl PartialEq for RoomSettings {
         self.manifest == other.manifest
             && self.hrir == other.hrir
             && self.quality == other.quality
+            && self.early_db == other.early_db
+            && self.late_db == other.late_db
             && self.metres_per_unit.map(f64::to_bits) == other.metres_per_unit.map(f64::to_bits)
             && self.screens == other.screens
     }
@@ -100,8 +108,9 @@ impl Eq for RoomSettings {}
 pub struct RoomPackage {
     api: Api,
     handle: NonNull<c_void>,
-    #[cfg(native_macinrender)]
-    _staged: Option<tempfile::TempDir>,
+    early_db: Option<i32>,
+    late_muted: bool,
+    source_hrir: Option<CString>,
 }
 
 // SAFETY: the native handle owns immutable package data in an Arc and has no
@@ -110,22 +119,38 @@ unsafe impl Send for RoomPackage {}
 
 impl RoomPackage {
     pub fn load(path: &str) -> Result<Self, String> {
+        Self::load_with_levels(path, Some(0), false)
+    }
+
+    pub fn load_for(settings: &RoomSettings) -> Result<Self, String> {
+        if [settings.early_db, settings.late_db]
+            .into_iter()
+            .flatten()
+            .any(|db| !(-30..=6).contains(&db))
+        {
+            return Err("Room field levels must be between -30 and +6 dB".into());
+        }
+        Self::load_with_levels(
+            &settings.manifest,
+            settings.early_db,
+            settings.late_db.is_none(),
+        )
+    }
+
+    fn load_with_levels(
+        path: &str,
+        early_db: Option<i32>,
+        late_muted: bool,
+    ) -> Result<Self, String> {
         let api = Api::load()?;
         #[cfg(native_macinrender)]
-        let staged = path
-            .is_empty()
-            .then(builtin_room::stage)
-            .transpose()
-            .map_err(|error| format!("Cannot prepare the built-in room: {error}"))?;
+        let prepared = room_levels::playback_manifest(path, early_db, late_muted)
+            .map_err(|error| format!("Cannot prepare the room package: {error}"))?;
         #[cfg(native_macinrender)]
-        let staged_manifest = staged.as_ref().map(|dir| dir.path().join("room.json"));
-        #[cfg(native_macinrender)]
-        let path = match staged_manifest.as_deref() {
-            Some(manifest) => manifest
-                .to_str()
-                .ok_or("Room package requires a Unicode temporary path")?,
-            None => path,
-        };
+        let path = prepared
+            .path
+            .to_str()
+            .ok_or("Room package requires a Unicode path")?;
         let manifest = string(path)?;
         // SAFETY: this context is private to this call.
         let context = unsafe { (api.adm_create_context)() };
@@ -146,8 +171,12 @@ impl RoomPackage {
             return Ok(Self {
                 api,
                 handle,
+                early_db,
+                late_muted,
                 #[cfg(native_macinrender)]
-                _staged: staged,
+                source_hrir: prepared.source_hrir,
+                #[cfg(not(native_macinrender))]
+                source_hrir: None,
             });
         }
         let error = error
@@ -167,8 +196,12 @@ impl RoomPackage {
         &self,
         settings: &RoomSettings,
         builtin: &BuiltinSofa,
+        default_hrir: Option<&CStr>,
         action: impl FnOnce(&raw::RoomConfig) -> T,
     ) -> Result<T, String> {
+        if self.early_db != settings.early_db || self.late_muted != settings.late_db.is_none() {
+            return Err("Room package was prepared for different field levels".into());
+        }
         let hrir = if settings.hrir.is_empty() && settings.manifest.is_empty() {
             Some(builtin.path()?)
         } else if settings.hrir.is_empty() {
@@ -180,9 +213,12 @@ impl RoomPackage {
             size: size::<raw::RoomConfig>(),
             reserved: 0,
             room: self.handle.as_ptr(),
-            hrir: hrir.as_ref().map_or(std::ptr::null(), |path| path.as_ptr()),
+            hrir: hrir
+                .as_deref()
+                .or(default_hrir)
+                .map_or(std::ptr::null(), CStr::as_ptr),
             metres_per_unit: settings.metres_per_unit.unwrap_or(0.0),
-            late_level_db: 0.0,
+            late_level_db: f64::from(settings.late_db.unwrap_or(0)),
         }))
     }
 }
@@ -685,20 +721,25 @@ impl Shared {
                 }),
                 // SAFETY: as above; the stream retains the room package it was handed.
                 Some(room) => {
-                    let package = RoomPackage::load(&room.manifest)?;
+                    let package = RoomPackage::load_for(room)?;
                     owned.initial_room_manifest = Some(package.manifest_json());
-                    package.with_config(room, &owned.builtin, |config| unsafe {
-                        (owned.api.adm_create_scene_stream_with_room_quality)(
-                            context,
-                            &raw const raw,
-                            config,
-                            room.quality as i32,
-                            screens
-                                .as_ref()
-                                .map_or(std::ptr::null(), |json| json.as_ptr()),
-                            &raw mut stream,
-                        )
-                    })
+                    package.with_config(
+                        room,
+                        &owned.builtin,
+                        package.source_hrir.as_deref(),
+                        |config| unsafe {
+                            (owned.api.adm_create_scene_stream_with_room_quality)(
+                                context,
+                                &raw const raw,
+                                config,
+                                room.quality as i32,
+                                screens
+                                    .as_ref()
+                                    .map_or(std::ptr::null(), |json| json.as_ptr()),
+                                &raw mut stream,
+                            )
+                        },
+                    )
                 }
             }
         })??;
@@ -1196,7 +1237,7 @@ impl Control {
         }
         let mut request = 0;
         let mut error = std::ptr::null_mut();
-        let code = package.with_config(room, &s.builtin, |config| {
+        let code = package.with_config(room, &s.builtin, None, |config| {
             // SAFETY: the Arc retains the stream. The request retains the
             // package it needs and transfers ownership of any error string.
             unsafe {

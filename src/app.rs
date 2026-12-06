@@ -107,6 +107,7 @@ pub struct PlayerApp {
     room_switch: scene3d::switch::RoomSwitch,
     /// Screen edits not yet applied; `None` when the page shows the settings.
     room_screen_draft: Option<crate::backend::ScreenSettings>,
+    room_levels_draft: Option<crate::backend::RoomLevels>,
     /// The drawn profile, read once per path and design rate: both ears', or
     /// the left one's while the ears are separate.
     hptf_drawing: Option<HptfDrawing>,
@@ -969,6 +970,7 @@ impl PlayerApp {
             room_picker: None,
             rooms,
             room_screen_draft: None,
+            room_levels_draft: None,
             room_geometry: None,
             room_view_enabled: true,
             room_switch: scene3d::switch::RoomSwitch::default(),
@@ -1618,7 +1620,7 @@ impl PlayerApp {
         self.audio_settings_error = None;
         let room_change_after_end = previous.room_selected()
             && settings.room_selected()
-            && previous.room != settings.room
+            && previous.room_sound_changed(&settings)
             && self.output.snapshot().phase() == OutputPhase::Ended;
         if (previous.needs_rebuild(&settings) || room_change_after_end)
             && self.output.is_configured_for_playback(

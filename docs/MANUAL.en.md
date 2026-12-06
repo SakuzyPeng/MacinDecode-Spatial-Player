@@ -454,6 +454,11 @@ the HRTF page to reach the geometry and screen controls.
   same collection again reuses its copy. Reselect an existing external index to import it. Single SOFA files and prepared
   `hrir.json` packages are read from the selected path. **Use room default** restores the room's HRIR.
   While SAF HRTF is playing, you can also change or clear the Room HRIR under **Room packages** before switching renderers.
+- **Early reflections (per bounce)** and **Late field** each cover −30 to +6 dB relative to the room package.
+  Early gain applies at each wall bounce (up to full reflection) and once to the spatial room’s early scatter.
+  Late gain adjusts the reverberant tail. **Mute early** and **Mute late** silence each field independently.
+  Muting both leaves the spatialized direct sound. **Apply levels** crossfades to the new settings during playback.
+  **Reset levels** restores both to 0 dB and clears both mutes. The player remembers the applied levels across rooms and restarts.
 - **Scene unit** — how Scene distance becomes metres in the room. **Automatic** (the default, and the
   renderer's own) maps each axis on its own from the listener: ±1 reaches the wall in that direction,
   kept the room's boundary clearance away from it, so sources stay inside and unit distance differs
