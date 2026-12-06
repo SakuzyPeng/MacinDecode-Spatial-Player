@@ -291,6 +291,26 @@ impl SpatialOutputController {
         #[cfg(all(target_os = "macos", macinrender_output))]
         self.poll_atmos();
     }
+    /// A synchronous failure leaves the decoder FIFO untouched. Once the output
+    /// configuration changes, the same playback epoch can start from that FIFO.
+    #[cfg(macinrender_output)]
+    pub fn clear_failed_start_for(&mut self, settings: &OutputSettings) -> bool {
+        let Some(config) = &self.config else {
+            return false;
+        };
+        if self.runtime.is_some() || self.snapshot.phase != OutputPhase::Failed {
+            return false;
+        }
+        let speakers = &config.scene_signature.bed_speakers;
+        if !self.settings.needs_rebuild(settings)
+            && self.settings.renderer_for(speakers) == settings.renderer_for(speakers)
+        {
+            return false;
+        }
+        self.reset();
+        true
+    }
+
     /// A same-format renderer change is committed only after native preparation succeeds.
     pub fn hot_settings(&mut self, settings: OutputSettings) {
         if self.settings_pending() {
@@ -1206,6 +1226,48 @@ mod tests {
             OutputDeviceSelection::SystemDefault,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn correcting_a_room_after_a_failed_start_retries_the_same_epoch() {
+        let fixture = std::path::Path::new(env!("MACINRENDER_CORE_SOURCE"))
+            .join("tests/fixtures/room/synthetic-96k");
+        let mut output = SpatialOutputController::new();
+        let mut settings = OutputSettings {
+            null_output: true,
+            mode: SpatialBackendKind::SafBinaural,
+            binaural_renderer: super::super::BinauralRenderer::Room,
+            room_hrir: fixture.join("hrir.json").to_str().unwrap().into(),
+            ..Default::default()
+        };
+        output.install_settings(settings.clone());
+        let (_queue, reader) = scene_queue_pair(PlaybackKey::new(41, 1));
+        let mut config = output_config(SceneSignature::from_block(&tone(0)));
+        config.sample_rate = 96_000;
+        output.ensure_configured(&config, reader.clone());
+        assert_eq!(output.snapshot().phase(), OutputPhase::Failed);
+        assert!(output.runtime.is_none());
+        assert!(!output.clear_failed_start_for(&settings));
+
+        settings.room = fixture.join("room.json").to_str().unwrap().into();
+        assert!(!output.settings().needs_rebuild(&settings));
+        assert!(output.clear_failed_start_for(&settings));
+        assert!(!output.is_configured_for_playback(41, 1));
+        output.hot_settings(settings);
+        output.ensure_configured(&config, reader);
+        assert!(output.is_configured_for_playback(41, 1));
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while output.snapshot().phase() != OutputPhase::Ready {
+            output.poll();
+            assert_ne!(
+                output.snapshot().phase(),
+                OutputPhase::Failed,
+                "{:?}",
+                output.snapshot()
+            );
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(2));
+        }
     }
 
     #[test]

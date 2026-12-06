@@ -1652,6 +1652,10 @@ impl PlayerApp {
             context.request_repaint();
             return;
         }
+        #[cfg(macinrender_output)]
+        if self.output.clear_failed_start_for(&settings) {
+            self.playback_restore_pending = true;
+        }
         let room_change_after_end = previous.room_selected()
             && settings.room_selected()
             && previous.room_sound_changed(&settings)
