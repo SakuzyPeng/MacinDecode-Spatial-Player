@@ -3877,10 +3877,7 @@ fn transport_progress(
                 .halign(Align::RIGHT),
             );
             ui.add_enabled_ui(seekable && duration > 0, |ui| {
-                ui.spacing_mut().interact_size.y = 18.0;
-                ui.spacing_mut().slider_width = progress_width;
-                let response =
-                    ui.add(egui::Slider::new(timeline_preview, 0.0..=1.0).show_value(false));
+                let response = transport_slider(ui, timeline_preview, progress_width);
                 interaction.dragging = response.dragged() || response.is_pointer_button_down_on();
                 if response.drag_stopped() || response.clicked() {
                     interaction.seek_target = Some(normalized_frame(*timeline_preview, duration));
@@ -3932,6 +3929,21 @@ fn format_timestamp(frames: u64, sample_rate: u32) -> String {
     }
 }
 
+/// Both transport sliders live on the same paper-coloured panel. Give the
+/// unfilled rail and the portion up to the handle their own visible colours.
+fn transport_slider(ui: &mut egui::Ui, value: &mut f32, width: f32) -> egui::Response {
+    ui.spacing_mut().interact_size.y = 18.0;
+    ui.spacing_mut().slider_width = width;
+    ui.spacing_mut().slider_rail_height = 4.0;
+    ui.visuals_mut().widgets.inactive.bg_fill = theme::MUTED;
+    ui.visuals_mut().selection.bg_fill = theme::ACCENT;
+    ui.add(
+        egui::Slider::new(value, 0.0..=1.0)
+            .show_value(false)
+            .trailing_fill(true),
+    )
+}
+
 fn volume_control(ui: &mut egui::Ui, rect: egui::Rect, volume: &mut f32, muted: &mut bool) {
     ui.scope_builder(
         egui::UiBuilder::new()
@@ -3950,9 +3962,7 @@ fn volume_control(ui: &mut egui::Ui, rect: egui::Rect, volume: &mut f32, muted: 
             }
 
             let slider_width = (rect.width() - 28.0 - ui.spacing().item_spacing.x).max(56.0);
-            ui.spacing_mut().interact_size.y = 18.0;
-            ui.spacing_mut().slider_width = slider_width;
-            let response = ui.add(egui::Slider::new(volume, 0.0..=1.0).show_value(false));
+            let response = transport_slider(ui, volume, slider_width);
             if response.changed() {
                 *muted = *volume <= f32::EPSILON;
             }
@@ -5827,6 +5837,83 @@ fn draw_drop_overlay(context: &egui::Context) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn transport_rails_show_position_at_rest_and_respond_to_dragging() {
+        let context = egui::Context::default();
+        theme::install(&context);
+        let mut progress = 0.25;
+        let mut volume = 0.5;
+        let mut muted = false;
+        let mut frame = |events, seekable| {
+            let mut seek = None;
+            let mut output = context.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(920., 200.),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    seek = transport_progress(ui, &mut progress, 170., Some(1000), 100, seekable)
+                        .seek_target;
+                    volume_control(
+                        ui,
+                        egui::Rect::from_min_size(egui::pos2(750., 40.), egui::vec2(150., 28.)),
+                        &mut volume,
+                        &mut muted,
+                    );
+                },
+            );
+            output.textures_delta.clear();
+            (output, seek)
+        };
+        let (idle, _) = frame(vec![], true);
+        let tracks = |colour| {
+            idle.shapes
+                .iter()
+                .filter_map(|item| match &item.shape {
+                    egui::Shape::Rect(shape)
+                        if shape.fill == colour
+                            && (shape.rect.height() - 4.0).abs() < f32::EPSILON =>
+                    {
+                        Some(shape.rect)
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let rails = tracks(theme::MUTED);
+        let fills = tracks(theme::ACCENT);
+        assert_eq!((rails.len(), fills.len()), (2, 2));
+        for (rail, fill) in rails.iter().zip(&fills) {
+            assert!(rail.contains_rect(*fill) && fill.width() > 0. && fill.width() < rail.width());
+        }
+        let mut drag = |index: usize, seekable: bool| {
+            let rail = rails[index];
+            let start = egui::pos2(fills[index].right(), rail.center().y);
+            let end = egui::pos2(rail.right(), start.y);
+            let button = |pos, pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            frame(vec![egui::Event::PointerMoved(start)], seekable);
+            frame(
+                vec![egui::Event::PointerMoved(start), button(start, true)],
+                seekable,
+            );
+            frame(vec![egui::Event::PointerMoved(end)], seekable);
+            frame(vec![button(end, false)], seekable).1
+        };
+        assert_eq!(drag(0, false), None);
+        assert_eq!(drag(0, true), Some(1000));
+        drag(1, true);
+        assert!((volume - 1.0).abs() < f32::EPSILON && !muted);
+    }
 
     #[test]
     fn headphone_adjustment_rails_are_visible_at_rest_and_accept_drags() {
