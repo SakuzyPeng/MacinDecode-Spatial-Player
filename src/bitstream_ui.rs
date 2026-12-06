@@ -462,6 +462,7 @@ fn draw_kpi_strip(ui: &mut egui::Ui, report: &InspectionReport) {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn draw_ready_details(ui: &mut egui::Ui, report: &InspectionReport) {
     let filter_id = egui::Id::new("bitstream-details-filter-state");
     let mut filter = ui

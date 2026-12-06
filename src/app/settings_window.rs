@@ -21,6 +21,7 @@ pub(super) enum SettingsSection {
     SafHrtf,
     Room,
     Speakers,
+    WindowsPassthrough,
     Headphones,
     Head,
     Visual,
@@ -32,6 +33,7 @@ enum ActiveEngine {
     SafHrtf,
     Room,
     Speakers,
+    WindowsPassthrough,
 }
 
 #[cfg(not(test))]
@@ -42,7 +44,8 @@ impl ActiveEngine {
                 BinauralRenderer::SafHrtf => Self::SafHrtf,
                 BinauralRenderer::Room => Self::Room,
             },
-            _ => Self::Speakers,
+            SpatialBackendKind::WindowsSpatialAudio => Self::WindowsPassthrough,
+            SpatialBackendKind::SystemSpatial | SpatialBackendKind::Automatic => Self::Speakers,
         }
     }
 
@@ -51,6 +54,7 @@ impl ActiveEngine {
             Self::SafHrtf => "SAF HRTF",
             Self::Room => "Room Renderer",
             Self::Speakers => "Speakers / System",
+            Self::WindowsPassthrough => "Windows Object Passthrough",
         }
     }
 
@@ -59,6 +63,15 @@ impl ActiveEngine {
             Self::SafHrtf => SettingsSection::SafHrtf,
             Self::Room => SettingsSection::Room,
             Self::Speakers => SettingsSection::Speakers,
+            Self::WindowsPassthrough => SettingsSection::WindowsPassthrough,
+        }
+    }
+
+    fn supported(self) -> bool {
+        match self {
+            Self::SafHrtf | Self::Room => SpatialBackendKind::SafBinaural.supported(),
+            Self::Speakers => SpatialBackendKind::SystemSpatial.supported(),
+            Self::WindowsPassthrough => SpatialBackendKind::WindowsSpatialAudio.supported(),
         }
     }
 
@@ -75,7 +88,10 @@ impl ActiveEngine {
             Self::Speakers => {
                 if SpatialBackendKind::SystemSpatial.supported() {
                     settings.mode = SpatialBackendKind::SystemSpatial;
-                } else if SpatialBackendKind::WindowsSpatialAudio.supported() {
+                }
+            }
+            Self::WindowsPassthrough => {
+                if SpatialBackendKind::WindowsSpatialAudio.supported() {
                     settings.mode = SpatialBackendKind::WindowsSpatialAudio;
                 }
             }
@@ -173,7 +189,7 @@ impl PlayerApp {
                 {
                     self.settings_section = SettingsSection::Output;
                 }
-                for (sec, eng, label) in [
+                let mut engine_nav = vec![
                     (SettingsSection::SafHrtf, ActiveEngine::SafHrtf, "SAF HRTF"),
                     (SettingsSection::Room, ActiveEngine::Room, "Room Renderer"),
                     (
@@ -181,7 +197,15 @@ impl PlayerApp {
                         ActiveEngine::Speakers,
                         "Speakers / System",
                     ),
-                ] {
+                ];
+                if SpatialBackendKind::WindowsSpatialAudio.supported() {
+                    engine_nav.push((
+                        SettingsSection::WindowsPassthrough,
+                        ActiveEngine::WindowsPassthrough,
+                        "Object Passthrough",
+                    ));
+                }
+                for (sec, eng, label) in engine_nav {
                     let is_active = active_engine == eng;
                     let dot = if is_active {
                         theme::SUCCESS
@@ -261,10 +285,10 @@ impl PlayerApp {
                             );
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 ui.label(
-                                    RichText::new(if active_engine == ActiveEngine::Speakers {
-                                        settings.layout.label()
-                                    } else {
-                                        "2 ch"
+                                    RichText::new(match active_engine {
+                                        ActiveEngine::Speakers => settings.layout.label(),
+                                        ActiveEngine::WindowsPassthrough => "Objects + LFE",
+                                        ActiveEngine::SafHrtf | ActiveEngine::Room => "2 ch",
                                     })
                                     .size(10.5)
                                     .monospace()
@@ -278,6 +302,9 @@ impl PlayerApp {
                                 ActiveEngine::SafHrtf => "SAF HRTF → HpTF → Stereo Out",
                                 ActiveEngine::Room => "Room Renderer → HpTF → Stereo Out",
                                 ActiveEngine::Speakers => "Speaker Panner → System Spatial",
+                                ActiveEngine::WindowsPassthrough => {
+                                    "Objects + LFE → Windows Spatial Audio"
+                                }
                             })
                             .size(11.0)
                             .color(theme::TEXT),
@@ -362,6 +389,33 @@ impl PlayerApp {
                                 );
                                 ui.add_enabled_ui(editable, |ui| {
                                     self.draw_speaker_settings(ui, settings);
+                                });
+                            }
+                            SettingsSection::WindowsPassthrough => {
+                                Self::draw_engine_section_header(
+                                    ui,
+                                    "Windows Object Passthrough",
+                                    "Passes dynamic audio objects and static LFE directly to Windows Spatial Audio (WASAPI) without local speaker panning or binaural convolution.",
+                                    ActiveEngine::WindowsPassthrough,
+                                    active_engine,
+                                    settings,
+                                    editable,
+                                );
+                                ui_kit::card(ui, |ui| {
+                                    ui_kit::section_title(ui, "Passthrough Pipeline");
+                                    ui.label(
+                                        RichText::new(
+                                            "Windows Spatial Audio receives decoded objects and static LFE directly. Speaker bed layouts, SOFA HRTF, Room Renderer, and Headphone HpTF are bypassed in this mode.",
+                                        )
+                                        .size(11.5)
+                                        .color(theme::MUTED),
+                                    );
+                                    ui.add_space(10.0);
+                                    if ui_kit::primary_button(ui, "Configure Head Tracking →")
+                                        .clicked()
+                                    {
+                                        self.settings_section = SettingsSection::Head;
+                                    }
                                 });
                             }
                             SettingsSection::Headphones => {
@@ -463,32 +517,42 @@ impl PlayerApp {
         ui.add_space(12.0);
 
         ui_kit::section_title(ui, "Spatial Rendering Engine (Exclusive)");
+        let mut cards = vec![
+            (
+                ActiveEngine::SafHrtf,
+                "SAF HRTF",
+                "Free-field binaural convolution directly from a SOFA dataset. Dry, zero room reflections.",
+                "2 ch Stereo · SOFA",
+            ),
+            (
+                ActiveEngine::Room,
+                "Room Renderer",
+                "Full physical listening-room acoustics (direct + early + late) rendered natively at room rate.",
+                "2 ch Stereo · MacinRender",
+            ),
+            (
+                ActiveEngine::Speakers,
+                "Speakers / System",
+                "Multi-channel speaker bed (7.1.4 / 9.1.6 / 22.2) via SAF VBAP or Triple Balance.",
+                "Multichannel · System",
+            ),
+        ];
+        if SpatialBackendKind::WindowsSpatialAudio.supported() {
+            cards.push((
+                ActiveEngine::WindowsPassthrough,
+                "Windows Object Passthrough",
+                "Direct dynamic objects + static LFE passthrough to Windows Spatial Audio (WASAPI).",
+                "Objects + LFE · WASAPI",
+            ));
+        }
         ui.add_enabled_ui(editable, |ui| {
-            ui.columns(3, |cols| {
-                for (col, (engine, title, desc, footer)) in cols.iter_mut().zip([
-                    (
-                        ActiveEngine::SafHrtf,
-                        "SAF HRTF",
-                        "Free-field binaural convolution directly from a SOFA dataset. Dry, zero room reflections.",
-                        "2 ch Stereo · SOFA",
-                    ),
-                    (
-                        ActiveEngine::Room,
-                        "Room Renderer",
-                        "Full physical listening-room acoustics (direct + early + late) rendered natively at room rate.",
-                        "2 ch Stereo · MacinRender",
-                    ),
-                    (
-                        ActiveEngine::Speakers,
-                        "Speakers / System",
-                        "Multi-channel speaker bed (7.1.4 / 9.1.6 / 22.2) via SAF VBAP or Triple Balance.",
-                        "Multichannel · System",
-                    ),
-                ]) {
+            let draw_card =
+                |col: &mut egui::Ui,
+                 section_out: &mut Option<SettingsSection>,
+                 settings: &mut OutputSettings,
+                 (engine, title, desc, footer): (ActiveEngine, &str, &str, &str)| {
                     let is_active = active == engine;
-                    let supported = engine != ActiveEngine::Speakers
-                        || SpatialBackendKind::SystemSpatial.supported()
-                        || SpatialBackendKind::WindowsSpatialAudio.supported();
+                    let supported = engine.supported();
                     let stroke = if is_active {
                         Stroke::new(1.5, theme::ACCENT)
                     } else {
@@ -501,7 +565,9 @@ impl PlayerApp {
                         .show(col, |ui| {
                             ui.set_min_height(132.0);
                             ui.horizontal(|ui| {
-                                ui.label(RichText::new(title).size(13.0).strong().color(theme::INK));
+                                ui.label(
+                                    RichText::new(title).size(13.0).strong().color(theme::INK),
+                                );
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     ui_kit::badge(
                                         ui,
@@ -538,11 +604,33 @@ impl PlayerApp {
                             } else if is_active
                                 && ui_kit::primary_button(ui, "Configure →").clicked()
                             {
-                                self.settings_section = engine.section();
+                                *section_out = Some(engine.section());
                             }
                         });
+                };
+
+            let mut next_section = None;
+            if cards.len() <= 3 {
+                ui.columns(cards.len(), |cols| {
+                    for (col, card) in cols.iter_mut().zip(cards) {
+                        draw_card(col, &mut next_section, settings, card);
+                    }
+                });
+            } else {
+                for (row_idx, row) in cards.chunks(2).enumerate() {
+                    if row_idx > 0 {
+                        ui.add_space(10.0);
+                    }
+                    ui.columns(row.len(), |cols| {
+                        for (col, &card) in cols.iter_mut().zip(row) {
+                            draw_card(col, &mut next_section, settings, card);
+                        }
+                    });
                 }
-            });
+            }
+            if let Some(sec) = next_section {
+                self.settings_section = sec;
+            }
         });
 
         ui.add_space(14.0);
@@ -562,6 +650,11 @@ impl PlayerApp {
                     "Stereo Out",
                 ],
                 ActiveEngine::Speakers => &["Decoder", "Speaker Panner", "System Spatialiser"],
+                ActiveEngine::WindowsPassthrough => &[
+                    "Decoder",
+                    "Windows Spatial Audio (Objects + LFE)",
+                    "WASAPI Endpoint",
+                ],
             };
             ui.horizontal_wrapped(|ui| {
                 for (idx, step) in steps.iter().enumerate() {
@@ -637,7 +730,7 @@ impl PlayerApp {
                         active_engine.label(),
                         page_engine.label()
                     ));
-                    ui.add_enabled_ui(editable, |ui| {
+                    ui.add_enabled_ui(editable && page_engine.supported(), |ui| {
                         if ui_kit::primary_button(ui, &format!("Switch to {}", page_engine.label()))
                             .clicked()
                         {
