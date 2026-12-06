@@ -34,6 +34,10 @@
 #[cfg(any(feature = "decode", test))]
 use crate::decoder::DecodedSceneBlock;
 
+/// Generated at the rate shared by all supported playback paths.
+#[cfg(feature = "decode")]
+pub(crate) const SAMPLE_RATE: u32 = 48_000;
+
 pub(crate) mod score;
 // The synthesiser builds Scene blocks, whose constructors exist only where
 // there is a decoder to have produced one. The score above is plain data and

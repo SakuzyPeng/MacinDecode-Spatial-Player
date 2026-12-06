@@ -639,13 +639,6 @@ impl LoadedSource {
     }
 }
 
-/// The sample rate the demo is synthesised at.
-///
-/// Not negotiable the way a file's rate is: the programme is generated, so it
-/// is generated at whatever the renderer would rather have, and 48 kHz is what
-/// every output path here takes without resampling.
-const DEMO_SAMPLE_RATE: u32 = 48_000;
-
 /// The built-in demo, as a source the worker can play.
 ///
 /// It needs no file, no index and no priming, so a seek is nothing but a
@@ -658,7 +651,7 @@ struct DemoStream {
 impl DemoStream {
     fn new() -> Self {
         Self {
-            program: DemoProgram::new(DEMO_SAMPLE_RATE),
+            program: DemoProgram::new(super::demo::SAMPLE_RATE),
         }
     }
 

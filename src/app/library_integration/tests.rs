@@ -637,6 +637,7 @@ fn ordinary_media_keeps_its_output_error_until_the_user_reconfigures() {
         app.decoder_revision = app.decoder.revision().wrapping_sub(1);
         app.tick(&ctx, true);
         assert!(app.status.text.contains(&error), "{}", app.status.text);
+        assert!(!app.status.text.contains("Metadata compatibility"));
     }
     settings.mode = SpatialBackendKind::SystemSpatial;
     settings.speaker_renderer = SpeakerRenderer::TripleBalance;
@@ -645,6 +646,7 @@ fn ordinary_media_keeps_its_output_error_until_the_user_reconfigures() {
         a.output.snapshot().playhead_frames() > 2048
     });
     assert!(!app.status.text.contains(&error));
+    assert!(!app.output.settings().triple_balance_metadata_compatibility);
 }
 
 #[cfg(macinrender_output)]

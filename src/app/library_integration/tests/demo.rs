@@ -459,3 +459,69 @@ fn room_is_selectable_and_uses_the_builtin_without_a_picker() {
     let visual = ui_frame(&mut app, &context, 1.3, vec![]);
     assert!(!disabled(&visual, "Draw the modelled room"));
 }
+
+#[cfg(macinrender_output)]
+#[test]
+fn demo_preflight_and_metadata_compatibility_use_the_selected_renderer() {
+    use crate::backend::{SpatialBackendKind, SpeakerLayout, SpeakerRenderer};
+    use crate::decoder::demo::{score, stage};
+
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    settle(&mut app, &ctx);
+    let mut settings = app.output.settings().clone();
+    settings.null_output = true;
+    settings.mode = SpatialBackendKind::SystemSpatial;
+    settings.speaker_renderer = SpeakerRenderer::TripleBalance;
+    settings.layout = SpeakerLayout::TwentyTwoTwo;
+    assert!(
+        settings
+            .demo_incompatibility()
+            .unwrap()
+            .contains("head-locked")
+    );
+    settings.layout = SpeakerLayout::SevenOneFour;
+    app.output.install_settings(settings.clone());
+    app.activate_demo(true);
+    let request = app.decoder.request_id();
+    for _ in 0..3 {
+        app.tick(&ctx, true);
+        assert!(app.status.text.contains("object 4 at frame 0 has z=-0.35"));
+        assert_eq!(app.decoder.request_id(), request);
+        assert!(app.decoder.snapshot().metrics().is_none());
+    }
+
+    app.settings_open = true;
+    app.settings_section = SettingsSection::Speakers;
+    let _ = ui_frame(&mut app, &ctx, 0.0, vec![]);
+    let page = ui_frame(&mut app, &ctx, 0.1, vec![]);
+    let control = widget(&page, "Metadata compatibility");
+    click_widget(&mut app, &ctx, control, 0.3);
+    assert!(app.output.settings().triple_balance_metadata_compatibility);
+    until(&mut app, &ctx, |a| {
+        a.output.snapshot().playhead_frames() > 4800
+    });
+    assert_eq!(
+        app.output.settings().speaker_renderer,
+        SpeakerRenderer::TripleBalance
+    );
+    let reference = score::PHASES
+        .iter()
+        .find(|p| p.name() == "reference")
+        .unwrap();
+    let sample = u64::try_from(stage::frame_of(u64::from(reference.span().0), 48_000)).unwrap();
+    seek_demo(&mut app, sample);
+    until(&mut app, &ctx, |a| {
+        a.output.snapshot().playhead_frames() > sample + 48_000
+    });
+    let position = app.output.snapshot().playhead_frames();
+    settings.triple_balance_metadata_compatibility = false;
+    app.change_output_settings(settings.clone(), &ctx);
+    app.tick(&ctx, true);
+    assert!(app.demo && app.status.text.contains("Demo incompatible"));
+    settings.triple_balance_metadata_compatibility = true;
+    app.change_output_settings(settings, &ctx);
+    until(&mut app, &ctx, |a| {
+        a.output.snapshot().playhead_frames() > position + 1024
+    });
+}

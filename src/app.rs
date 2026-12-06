@@ -1630,6 +1630,28 @@ impl PlayerApp {
             return;
         }
         self.audio_settings_error = None;
+        if self.demo
+            && previous.demo_incompatibility().is_none()
+            && let Some(reason) = settings.demo_incompatibility()
+        {
+            // Park at the presented sample (not the decoder's buffered head).
+            // The same demo can continue after a manual change of settings.
+            if self.output.is_configured_for_playback(
+                self.decoder.request_id(),
+                self.decoder.playback_epoch(),
+            ) && let Err(error) = self.decoder.seek(self.output.snapshot().playhead_frames())
+            {
+                self.audio_settings_error = Some(error);
+                return;
+            }
+            self.output.pause();
+            self.output.reset();
+            self.output.install_settings(settings);
+            self.playback_restore_pending = true;
+            self.status = StatusLine::warning(reason);
+            context.request_repaint();
+            return;
+        }
         let room_change_after_end = previous.room_selected()
             && settings.room_selected()
             && previous.room_sound_changed(&settings)
@@ -4513,6 +4535,14 @@ fn draw_speakers_page(
             .size(11.0)
             .color(theme::MUTED),
         );
+        if settings.speaker_renderer == SpeakerRenderer::TripleBalance {
+            ui.checkbox(
+                &mut settings.triple_balance_metadata_compatibility,
+                "Metadata compatibility",
+            );
+            ui.label(RichText::new("Clamp out-of-range object positions to this layout and render head-locked objects as scene-relative. Source metadata stays available in the scene view.")
+                .size(11.5).color(theme::MUTED));
+        }
         #[cfg(all(target_os = "macos", macinrender_output))]
         {
             ui.add_space(8.0);

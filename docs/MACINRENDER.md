@@ -12,7 +12,7 @@ VBAP 沿用 Apple 几何；Triple Balance 发送 C ABI 的 `ADM_RENDERER_TRIPLE_
 
 Triple Balance 要求完整的 7.1.2 bed。播放器在原生边界为 LFE 增加九路永久静音的 bed 通道；普通对象照常提交，虚拟声道不占用播放器的源对象和表头。静音通道使用避开源 ID 的独立 ID，随 generation 重建，PCM 标为无信号，状态关闭且增益为零。源解码数据和场景元数据不修改。
 
-该床只承载一路 LFE。单 LFE 直接送入；双 LFE 仅在 7.1.4 / 9.1.6 单 LFE 输出下，先解析各自增益与静音，再按有信号路数归一化合成。合成结果不会再次应用源 LFE 增益更新。22.2 双 LFE 输入在 Direct 和等功率复制模式下都必须保留独立内容，使用 SAF VBAP；Triple Balance 下明确阻止双 LFE 22.2 输入，不以合成再复制代替直通。LFE 床及 22.2 要求 48 kHz 输入；无 LFE 的 7.1.4 / 9.1.6 点源沿用 Core 的输入采样率范围。Core 的坐标、headLocked 等限制会保留具体错误。
+该床只承载一路 LFE。单 LFE 直接送入；双 LFE 仅在 7.1.4 / 9.1.6 单 LFE 输出下，先解析各自增益与静音，再按有信号路数归一化合成。合成结果不会再次应用源 LFE 增益更新。22.2 双 LFE 输入在 Direct 和等功率复制模式下都必须保留独立内容，使用 SAF VBAP；Triple Balance 下明确阻止双 LFE 22.2 输入，不以合成再复制代替直通。LFE 床及 22.2 要求 48 kHz 输入；无 LFE 的 7.1.4 / 9.1.6 点源沿用 Core 的输入采样率范围。严格模式保留坐标和 headLocked 的对象级错误。启用 Metadata compatibility 时，仅在实时提交边界适配对象的初始状态和字段更新；坐标按布局夹取，头部锁定按场景固定提交，PCM、增益、原始场景和 LFE 路由均保持原义。
 
 ## 播放策略
 

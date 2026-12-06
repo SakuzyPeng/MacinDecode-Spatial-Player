@@ -28,6 +28,10 @@ use macindecode_macinrender as native;
 #[path = "macinrender/underrun_probe.rs"]
 mod underrun_probe;
 
+mod metadata;
+use metadata::TripleBalanceMetadata;
+pub(super) use metadata::demo_incompatibility;
+
 const HISTORY_BYTES: usize = 16 * 1024 * 1024;
 
 pub(super) struct PreparedSession {
@@ -397,6 +401,7 @@ struct Shared {
     control: NativeTarget,
 }
 pub(super) struct Runtime {
+    metadata_policy: Option<TripleBalanceMetadata>,
     format: native::Config,
     pub(super) bed_speakers: Vec<BedSpeaker>,
     shared: Arc<Shared>,
@@ -463,13 +468,20 @@ impl Runtime {
             &bed_speakers,
         );
         let worker_format = format.clone();
+        let metadata_policy = TripleBalanceMetadata::for_output(settings);
         let worker = Arc::clone(&shared);
         let join = thread::Builder::new()
             .name("macinrender-scene-producer".into())
             .spawn(move || {
-                if let Err(error) =
-                    run(&worker, &config, &worker_format, &reader, &mirror, prepared)
-                {
+                if let Err(error) = run(
+                    &worker,
+                    &config,
+                    &worker_format,
+                    &reader,
+                    &mirror,
+                    prepared,
+                    metadata_policy,
+                ) {
                     let mut source = worker
                         .source
                         .lock()
@@ -487,6 +499,7 @@ impl Runtime {
             .map_err(|error| error.to_string())?;
         Ok(Self {
             format,
+            metadata_policy,
             bed_speakers,
             shared,
             join: Some(join),
@@ -527,7 +540,8 @@ impl Runtime {
         }
         // The room package itself follows the settings through `switch`, the
         // way the SOFA does; what the room session fixed has to match.
-        if room_session(&self.format.renderer) != room_session(&format.renderer)
+        if self.metadata_policy != TripleBalanceMetadata::for_output(settings)
+            || room_session(&self.format.renderer) != room_session(&format.renderer)
             || self.format.input_rate != format.input_rate
             || self.format.output != format.output
             || self.format.device_id != format.device_id
@@ -938,10 +952,17 @@ fn submit_block(
     offset: u32,
     renderer: &native::RendererSettings,
     room_spatial_lfe: bool,
+    metadata_policy: Option<TripleBalanceMetadata>,
 ) -> Result<bool, String> {
-    with_scene_frame(epoch, block, offset, renderer, room_spatial_lfe, |frame| {
-        session.submit(frame)
-    })
+    with_scene_frame(
+        epoch,
+        block,
+        offset,
+        renderer,
+        room_spatial_lfe,
+        metadata_policy,
+        |frame| session.submit(frame),
+    )
 }
 
 fn with_scene_frame<T>(
@@ -950,6 +971,7 @@ fn with_scene_frame<T>(
     offset: u32,
     renderer: &native::RendererSettings,
     room_spatial_lfe: bool,
+    metadata_policy: Option<TripleBalanceMetadata>,
     submit: impl FnOnce(&native::Frame<'_>) -> Result<T, String>,
 ) -> Result<T, String> {
     let screen_mapping = renderer
@@ -957,27 +979,21 @@ fn with_scene_frame<T>(
         .as_ref()
         .is_some_and(|room| room.screens.is_some());
     let from = usize::try_from(offset).map_err(|_| "Scene trim offset overflow")?;
-    let mut planes: Vec<_> = block
-        .objects()
-        .iter()
-        .map(|object| native::Plane {
-            element: object.element_id(),
-            samples: &object.samples()[from..],
-        })
-        .collect();
-    let mut initial: Vec<_> = block
+    let (mut planes, mut initial): (Vec<_>, Vec<_>) = block
         .objects()
         .iter()
         .map(|object| {
+            let element = object.element_id();
+            let state = element_state_at(block, element, object.initial_state(), offset);
             (
-                object.element_id(),
-                own_state(
-                    element_state_at(block, object.element_id(), object.initial_state(), offset),
-                    screen_mapping,
-                ),
+                native::Plane {
+                    element,
+                    samples: &object.samples()[from..],
+                },
+                (element, own_state(state, screen_mapping)),
             )
         })
-        .collect();
+        .unzip();
     let signature = SceneSignature::from_block(block);
     let lfes = renderer_lfes(&signature, renderer)?;
     let routed = if adaptive_lfe_copy(renderer) && !lfes.is_empty() {
@@ -1040,11 +1056,16 @@ fn with_scene_frame<T>(
             },
         ));
     }
-    let updates = frame_updates(block, offset, &initial, routed.is_some(), screen_mapping);
+    let start = block.start_frame().saturating_add(i64::from(offset));
+    let mut updates = frame_updates(block, offset, &initial, routed.is_some(), screen_mapping);
+    if let Some(policy) = metadata_policy {
+        let objects = &mut initial[..block.objects().len()];
+        policy.prepare(start, objects, &mut updates, signature.lfe_element_ids())?;
+    }
     submit(&native::Frame {
         epoch,
         generation: u64::from(block.configuration_generation()),
-        start: block.start_frame().saturating_add(i64::from(offset)),
+        start,
         duration: block.duration_frames() - offset,
         complete: block.state_complete(),
         planes: &planes,
@@ -1229,6 +1250,7 @@ fn run(
     reader: &SceneQueueReader,
     mirror: &SceneViewMirror,
     prepared: Option<PreparedSession>,
+    metadata_policy: Option<TripleBalanceMetadata>,
 ) -> Result<(), String> {
     let mut config = config.clone();
     let mut reader = reader.clone();
@@ -1695,6 +1717,7 @@ fn run(
                             || room_switch
                                 .as_ref()
                                 .is_some_and(|r| r.spatial_lfe_transition),
+                        metadata_policy,
                     )? {
                         let metadata = MetadataFrame::new(block, offset, &mut loudness, bin_frames);
                         history_bytes += metadata.bytes();
@@ -2242,7 +2265,8 @@ mod tests {
                     &block,
                     0,
                     &renderer,
-                    geometry.spatial_lfe
+                    geometry.spatial_lfe,
+                    None,
                 )
                 .unwrap()
             );
@@ -2325,17 +2349,25 @@ mod tests {
                 room_scale: scale,
                 ..Default::default()
             };
-            with_scene_frame(1, &block, 0, &settings.renderer(), spatial_lfe, |frame| {
-                for (index, id) in [(3, 4), (9, 10)] {
-                    let plane = frame
-                        .planes
-                        .iter()
-                        .find(|plane| plane.element == id)
-                        .unwrap();
-                    assert_eq!(plane.samples, [pcm[index] * gain]);
-                }
-                Ok(())
-            })
+            with_scene_frame(
+                1,
+                &block,
+                0,
+                &settings.renderer(),
+                spatial_lfe,
+                None,
+                |frame| {
+                    for (index, id) in [(3, 4), (9, 10)] {
+                        let plane = frame
+                            .planes
+                            .iter()
+                            .find(|plane| plane.element == id)
+                            .unwrap();
+                        assert_eq!(plane.samples, [pcm[index] * gain]);
+                    }
+                    Ok(())
+                },
+            )
             .unwrap();
         }
     }
@@ -2377,7 +2409,7 @@ mod tests {
             !session_renderer(&renderer).split_lfe,
             "native routing must not sum the two outputs again"
         );
-        with_scene_frame(1, &frame, 0, &renderer, false, |submitted| {
+        with_scene_frame(1, &frame, 0, &renderer, false, None, |submitted| {
             assert_eq!(submitted.planes.len(), 2);
             assert_eq!(submitted.planes[0].element, 8);
             assert_eq!(submitted.planes[1].element, 9);
@@ -2399,7 +2431,7 @@ mod tests {
             Ok(())
         })
         .unwrap();
-        with_scene_frame(1, &frame, 4, &renderer, false, |submitted| {
+        with_scene_frame(1, &frame, 4, &renderer, false, None, |submitted| {
             let expected = [0.125 * std::f32::consts::FRAC_1_SQRT_2; 4];
             assert_eq!(submitted.planes[0].samples, expected);
             assert_eq!(submitted.planes[1].samples, expected);
@@ -2437,7 +2469,7 @@ mod tests {
             renderer_lfes(&signature, &renderer).unwrap(),
             [u64::MAX - 1, u64::MAX - 2]
         );
-        with_scene_frame(1, &frame, 0, &renderer, false, |submitted| {
+        with_scene_frame(1, &frame, 0, &renderer, false, None, |submitted| {
             assert_eq!(submitted.planes.len(), 3);
             for plane in &submitted.planes[1..] {
                 assert_eq!(plane.samples, [0.25 * std::f32::consts::FRAC_1_SQRT_2; 8]);
@@ -2611,7 +2643,7 @@ mod tests {
             ..Default::default()
         };
         let mut renderer = settings.renderer();
-        with_scene_frame(1, &block, 8, &renderer, false, |frame| {
+        with_scene_frame(1, &block, 8, &renderer, false, None, |frame| {
             assert_eq!(frame.initial[0].1.screen_reference, Some(true));
             assert_eq!(frame.updates.len(), 1);
             assert_eq!(frame.updates[0].changed, native::FIELD_SCREEN_REFERENCE);
@@ -2622,7 +2654,7 @@ mod tests {
         .unwrap();
 
         renderer.room = None;
-        with_scene_frame(1, &block, 8, &renderer, false, |frame| {
+        with_scene_frame(1, &block, 8, &renderer, false, None, |frame| {
             assert_eq!(frame.initial[0].1.screen_reference, None);
             assert!(frame.updates.is_empty());
             Ok(())
@@ -2705,6 +2737,94 @@ mod tests {
             }
             assert!(Instant::now() < deadline, "timed out: {status:?}");
             thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn triple_balance_handles_an_incompatible_update_after_playback_starts() {
+        for correct in [false, true] {
+            let settings = OutputSettings {
+                null_output: true,
+                mode: SpatialBackendKind::SystemSpatial,
+                speaker_renderer: super::super::SpeakerRenderer::TripleBalance,
+                triple_balance_metadata_compatibility: correct,
+                ..Default::default()
+            };
+            let key = PlaybackKey::new(1, 1);
+            let (queue, reader) = scene_queue_pair(key);
+            let config = OutputStreamConfig::new(
+                1,
+                1,
+                0,
+                48_000,
+                SceneSignature::from_block(&block(0, 1024)),
+                OutputDeviceSelection::SystemDefault,
+            )
+            .unwrap();
+            for i in 0..32 {
+                queue.try_push(key, block(i * 1024, 1024)).unwrap();
+            }
+            let runtime = Runtime::spawn(
+                config,
+                &settings,
+                reader,
+                Arc::new(SceneViewMirror::new()),
+                true,
+                0.,
+            )
+            .unwrap();
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while runtime.snapshot().playhead_frames == 0 {
+                assert_ne!(
+                    runtime.snapshot().phase,
+                    OutputPhase::Failed,
+                    "{:?}",
+                    runtime.snapshot()
+                );
+                assert!(Instant::now() < deadline);
+                thread::sleep(Duration::from_millis(2));
+            }
+            let source = |z| {
+                SpatialObjectState::new(true, Some(SpatialPosition::new(0., 1., z)), Some(1.), true)
+            };
+            let next = DecodedSceneBlock::new(
+                48_000,
+                32768,
+                1024,
+                1,
+                0,
+                None,
+                true,
+                vec![SceneObjectPcm::new(7, Some(source(0.)), vec![0.1; 1024])],
+                None,
+                vec![SceneMetadataUpdate::new(
+                    7,
+                    17,
+                    64,
+                    crate::decoder::FIELD_POSITION,
+                    source(-0.25),
+                )],
+            );
+            queue.try_push(key, next).unwrap();
+            queue.mark_end_of_stream(key);
+            if correct {
+                await_end(&runtime, 33792);
+            } else {
+                loop {
+                    let status = runtime.snapshot();
+                    if status.phase == OutputPhase::Failed {
+                        assert!(
+                            status
+                                .error
+                                .unwrap()
+                                .contains("object 7 at frame 32785 has z=-0.25")
+                        );
+                        break;
+                    }
+                    assert!(Instant::now() < deadline, "{status:?}");
+                    thread::sleep(Duration::from_millis(2));
+                }
+            }
         }
     }
 

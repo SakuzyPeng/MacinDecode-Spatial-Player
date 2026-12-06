@@ -282,6 +282,7 @@ pub struct OutputSettings {
     pub null_output: bool,
     pub mode: SpatialBackendKind,
     pub speaker_renderer: SpeakerRenderer,
+    pub triple_balance_metadata_compatibility: bool,
     pub layout: SpeakerLayout,
     pub split_lfe: bool,
     pub atmos_label_assist: bool,
@@ -315,6 +316,7 @@ impl Default for OutputSettings {
             null_output: false,
             mode: SpatialBackendKind::Automatic,
             speaker_renderer: SpeakerRenderer::default(),
+            triple_balance_metadata_compatibility: false,
             layout: SpeakerLayout::default(),
             split_lfe: true,
             atmos_label_assist: true,
@@ -442,11 +444,31 @@ impl OutputSettings {
             || self.room_levels.channels != other.room_levels.channels
     }
 
+    pub fn uses_triple_balance(&self) -> bool {
+        self.mode.resolved() == SpatialBackendKind::SystemSpatial
+            && self.speaker_renderer == SpeakerRenderer::TripleBalance
+    }
+
+    pub fn demo_incompatibility(&self) -> Option<&'static str> {
+        if !self.uses_triple_balance() || self.triple_balance_metadata_compatibility {
+            return None;
+        }
+        #[cfg(macinrender_output)]
+        {
+            super::macinrender::demo_incompatibility(self.layout)
+        }
+        #[cfg(not(macinrender_output))]
+        {
+            None
+        }
+    }
+
     pub fn needs_rebuild(&self, other: &Self) -> bool {
         self.mode.resolved() != other.mode.resolved()
             || (self.mode.resolved() == SpatialBackendKind::SystemSpatial
                 && (self.layout != other.layout
                     || self.speaker_renderer != other.speaker_renderer
+                    || (self.uses_triple_balance() && self.triple_balance_metadata_compatibility != other.triple_balance_metadata_compatibility)
                     || (self.layout == SpeakerLayout::TwentyTwoTwo
                         && self.split_lfe != other.split_lfe)))
             // Quality, HRIR, scale, and screens are fixed at room session creation.
@@ -518,15 +540,21 @@ mod tests {
     fn speaker_renderer_preference_migrates_and_only_rebuilds_speaker_output() {
         let old: OutputSettings = serde_json::from_str("{}").unwrap();
         assert_eq!(old.speaker_renderer, SpeakerRenderer::SafVbap);
+        assert!(!old.triple_balance_metadata_compatibility);
         let mut before = OutputSettings {
             mode: SpatialBackendKind::SystemSpatial,
             ..old
         };
         let mut after = before.clone();
         after.speaker_renderer = SpeakerRenderer::TripleBalance;
+        after.triple_balance_metadata_compatibility = true;
+        let mut strict = after.clone();
+        strict.triple_balance_metadata_compatibility = false;
+        assert!(after.needs_rebuild(&strict));
         let reloaded: OutputSettings =
             serde_json::from_str(&serde_json::to_string(&after).unwrap()).unwrap();
         assert_eq!(reloaded.speaker_renderer, SpeakerRenderer::TripleBalance);
+        assert!(reloaded.triple_balance_metadata_compatibility);
         assert!(before.needs_rebuild(&after) && after.needs_rebuild(&before));
         before.mode = SpatialBackendKind::SafBinaural;
         after.mode = SpatialBackendKind::SafBinaural;

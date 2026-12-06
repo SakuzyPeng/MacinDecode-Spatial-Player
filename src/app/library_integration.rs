@@ -29,9 +29,18 @@ impl PlayerApp {
         self.poll_room_picker(context);
         self.poll_skin_picker(context);
         self.sync_inspection(context);
-        self.sync_decoder(context);
-        if !self.restore_session_seek(context) {
-            self.sync_output(context, showing);
+        if self.demo
+            && let Some(reason) = self.output.settings().demo_incompatibility()
+        {
+            // Keep the selected demo and play intent parked until the user
+            // chooses compatible settings, without opening a decoder or device.
+            self.output.poll();
+            self.status = StatusLine::warning(reason);
+        } else {
+            self.sync_decoder(context);
+            if !self.restore_session_seek(context) {
+                self.sync_output(context, showing);
+            }
         }
         self.persist_state(context, false);
     }

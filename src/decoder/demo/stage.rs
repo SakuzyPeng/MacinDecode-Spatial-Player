@@ -48,7 +48,7 @@ pub(crate) const BLOCK_FRAMES: u32 = 2048;
 /// real peak is asserted in this module's tests rather than assumed.
 const OBJECT_PEAK: f32 = 0.125;
 /// How far out the canon voices circle, and how far a fixed part sits forward.
-const ORBIT_RADIUS: f32 = 0.8;
+pub(crate) const ORBIT_RADIUS: f32 = 0.8;
 /// One revolution every four ground statements, so the canon's eight-beat delay
 /// reads as a steady third of a turn between neighbouring voices.
 const ORBIT_STATEMENTS: f32 = 4.0;
