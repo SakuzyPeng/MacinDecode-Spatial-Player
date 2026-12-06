@@ -1620,7 +1620,7 @@ fn the_room_settings_can_scroll_to_apply_at_the_default_window_size() {
     let visible = |output: &egui::FullOutput, label: &str| {
         painted_text(output)
             .into_iter()
-            .find(|(text, rect, clip)| text.starts_with(label) && clip.contains(rect.center()))
+            .find(|(text, rect, clip)| text == label && clip.contains(rect.center()))
             .map(|(_, rect, _)| rect.center())
     };
     let _ = ui_frame(&mut app, &context, 0.0, vec![]);
@@ -1639,16 +1639,27 @@ fn the_room_settings_can_scroll_to_apply_at_the_default_window_size() {
         ]
     };
     let mut time = 0.3;
-    let screen = loop {
+    let arrow = loop {
         let _ = ui_frame(&mut app, &context, time, scroll(pointer));
         time += 0.2;
         let frame = ui_frame(&mut app, &context, time, vec![]);
-        if let Some(pos) = visible(&frame, "Screen mapping") {
+        if let Some(pos) = visible(&frame, "▸") {
             break pos;
         }
         time += 0.1;
         assert!(time < 4.0);
     };
+    click_widget(&mut app, &context, arrow, time + 0.1);
+    let expanded = ui_frame(&mut app, &context, time + 0.3, vec![]);
+    let arrow = visible(&expanded, "▾").expect("arrow click expands screen mapping");
+    click_widget(&mut app, &context, arrow, time + 0.5);
+    let collapsed = ui_frame(&mut app, &context, time + 0.7, vec![]);
+    assert!(
+        visible(&collapsed, "▸").is_some(),
+        "arrow click collapses screen mapping"
+    );
+    let screen = visible(&collapsed, "Screen mapping").unwrap();
+    time += 0.8;
     click_widget(&mut app, &context, screen, time + 0.1);
     time += 0.3;
     let apply = loop {

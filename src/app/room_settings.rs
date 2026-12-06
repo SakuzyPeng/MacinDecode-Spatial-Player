@@ -414,19 +414,18 @@ impl PlayerApp {
                 .unwrap_or(false);
             let header = ui.horizontal(|ui| {
                 let arrow = if open { "▾" } else { "▸" };
-                ui.label(
-                    egui::RichText::new(arrow)
-                        .size(12.0)
-                        .monospace()
-                        .color(theme::MUTED),
-                );
                 let toggle = ui.add(
-                    egui::Button::new(
+                    egui::Button::new((
+                        egui::RichText::new(arrow)
+                            .size(12.0)
+                            .monospace()
+                            .color(theme::MUTED),
                         egui::RichText::new("Screen mapping")
                             .size(12.5)
                             .strong()
                             .color(theme::INK),
-                    )
+                    ))
+                    .gap(ui.spacing().item_spacing.x)
                     .frame(false),
                 );
                 ui.label(
@@ -455,6 +454,10 @@ impl PlayerApp {
                 open = !open;
                 ui.ctx().data_mut(|d| d.insert_temp(open_id, open));
             }
+            ui.ctx().accesskit_node_builder(header.inner.id, |node| {
+                node.set_label("Screen mapping");
+                node.set_expanded(open);
+            });
             if open {
                 ui.add_space(8.0);
                 ui_kit::hairline(ui);
