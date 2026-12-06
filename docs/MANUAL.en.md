@@ -528,7 +528,7 @@ The settings window plots the profile's response with the preamp and any applied
 folded in, so full scale is the top rule and you can see what it lifts and how much headroom is left.
 When a curve still peaks above 0 dBFS, you can have the player trim further.
 
-Hover over another profile to **overlay its original response on the current curve**. A tooltip names the files being compared. When no profile is selected, the tooltip shows the preview curve. Playback continues with the current settings.
+Hover over another profile to **overlay its original response on the current curve**. The main plot keeps its scale. A tooltip names the files and shows the full comparison if the preview exceeds that scale. When no profile is selected, the tooltip shows the preview curve. Playback continues with the current settings.
 
 #### One profile per ear
 

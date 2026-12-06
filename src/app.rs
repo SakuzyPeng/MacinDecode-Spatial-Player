@@ -2247,8 +2247,13 @@ impl PlayerApp {
                 "Profile response"
             });
         }
+        let main_axis = traces
+            .iter()
+            .flat_map(|trace| [trace.curve.as_ref(), trace.reference])
+            .flatten()
+            .fold(HPTF_DEFAULT_AXIS, extend_hptf_axis);
         if any_curve || any_reference {
-            draw_hptf_curve(ui, &traces, ghost_curve);
+            draw_hptf_curve(ui, &traces, ghost_curve, main_axis);
         }
         if separate && any_curve {
             ui.horizontal_wrapped(|ui| {
@@ -2278,9 +2283,19 @@ impl PlayerApp {
                     edited_drawn.then_some(edited.profile(settings)),
                     running && trim != 0.0,
                 );
-                if !any_curve && !any_reference && ghost_curve.is_some() {
-                    ui.set_width(240.);
-                    draw_hptf_curve(ui, &traces, ghost_curve);
+                if let Some(curve) = ghost_curve {
+                    let full_axis = extend_hptf_axis(main_axis, curve);
+                    let extends_plot = full_axis.0 > main_axis.0 || full_axis.1 < main_axis.1;
+                    if (!any_curve && !any_reference) || extends_plot {
+                        ui.set_width(240.);
+                        if extends_plot && (any_curve || any_reference) {
+                            ui.label(format!(
+                                "Full comparison: {:+.0} to {:+.0} dB",
+                                full_axis.1, full_axis.0
+                            ));
+                        }
+                        draw_hptf_curve(ui, &traces, ghost_curve, full_axis);
+                    }
                 }
                 if let Some(note) = ghost.and_then(|drawing| drawing.disagreement.as_deref()) {
                     ui.colored_label(theme::TEXT, note);
@@ -4929,18 +4944,14 @@ fn hptf_ghost<'a>(hovered: Option<&'a str>, drawn: &str) -> Option<&'a str> {
     hovered.filter(|path| Path::new(path) != Path::new(drawn))
 }
 
-/// The decibel range the plot has to cover, top first.
-///
-/// Fixed at +3 to -12 dB rather than fitted to the data: two profiles looked at a
-/// minute apart have to stay comparable by eye, which a rescaling axis quietly
-/// destroys. A curve that runs past either end extends the range instead — and
-/// the ghost counts, because a comparison drawn outside the frame is worse than
-/// no comparison.
-fn hptf_axis(curves: &[Option<&crate::hptf_profile::Curve>]) -> (f32, f32) {
-    let shown = || curves.iter().flatten();
+// Top and bottom in dB. Only selected curves and their unadjusted
+// references can expand the main axis. The tooltip can fit the preview too.
+const HPTF_DEFAULT_AXIS: (f32, f32) = (3.0, -12.0);
+
+fn extend_hptf_axis((top, bottom): (f32, f32), curve: &crate::hptf_profile::Curve) -> (f32, f32) {
     (
-        shown().fold(3.0_f32, |top, curve| top.max(curve.max_response_db.ceil())),
-        shown().fold(-12.0_f32, |bottom, curve| bottom.min(curve.floor().floor())),
+        top.max(curve.max_response_db.ceil()),
+        bottom.min(curve.floor().floor()),
     )
 }
 
@@ -4963,6 +4974,7 @@ fn draw_hptf_curve(
     ui: &mut egui::Ui,
     traces: &[HptfTrace<'_>],
     ghost: Option<&crate::hptf_profile::Curve>,
+    (top, bottom): (f32, f32),
 ) {
     const LABELS: f32 = 13.0;
     const COLUMNS: usize = 512;
@@ -4980,14 +4992,6 @@ fn draw_hptf_curve(
     );
 
     let plot = egui::Rect::from_min_max(rect.min, egui::pos2(rect.max.x, rect.max.y - LABELS));
-    let shown: Vec<_> = std::iter::once(ghost)
-        .chain(
-            traces
-                .iter()
-                .flat_map(|trace| [trace.reference, trace.curve.as_ref()]),
-        )
-        .collect();
-    let (top, bottom) = hptf_axis(&shown);
     let y = |db: f32| plot.top() + (top - db) / (top - bottom) * plot.height();
     let x = |hz: f64| plot.left() + crate::hptf_profile::Curve::position(hz) * plot.width();
 
@@ -5059,7 +5063,10 @@ fn draw_hptf_curve(
     };
     // Behind, and thin enough to read as the question rather than the answer.
     if let Some(ghost) = ghost {
-        trace(ghost, Stroke::new(1.4, theme::MUTED.gamma_multiply(0.55)));
+        painter.with_clip_rect(plot).add(egui::Shape::line(
+            points_of(ghost),
+            Stroke::new(1.4, theme::MUTED.gamma_multiply(0.55)),
+        ));
     }
     // Dashed rather than another shade: the file alone is the same profile as
     // the solid line, not a different one, and a dash says "before" where a
@@ -6831,7 +6838,7 @@ Filter 10: ON WAT Fc 500 Hz Gain 1 dB Q 1
     }
 
     #[test]
-    fn the_plot_frames_the_ghost_too_but_only_when_a_curve_leaves_the_fixed_axis() {
+    fn the_preview_can_expand_its_own_axis_beyond_the_selected_curve() {
         let curve = |max: f32, min: f32| crate::hptf_profile::Curve {
             bands: 1,
             preamp_db: 0.0,
@@ -6839,40 +6846,16 @@ Filter 10: ON WAT Fc 500 Hz Gain 1 dB Q 1
             peak_hz: 1_000.0,
             points: vec![min, max],
         };
-        let axis = |top: f32, bottom: f32, range: (f32, f32)| {
-            (range.0 - top).abs() < f32::EPSILON && (range.1 - bottom).abs() < f32::EPSILON
-        };
-
-        // Inside the fixed frame nothing rescales, which is the whole point of
-        // fixing it.
-        let quiet = curve(1.5, -4.0);
-        assert!(axis(3.0, -12.0, hptf_axis(&[None, None, None])));
-        assert!(axis(3.0, -12.0, hptf_axis(&[None, None, Some(&quiet)])));
-        assert!(axis(
-            3.0,
-            -12.0,
-            hptf_axis(&[Some(&quiet), Some(&quiet), Some(&quiet)])
-        ));
-
-        // Any of the three running past either end extends the frame, so
-        // neither a ghost nor the unadjusted reference is cropped to keep the
-        // drawn one's scale.
-        let loud = curve(7.2, -20.4);
-        assert!(axis(
-            8.0,
-            -21.0,
-            hptf_axis(&[Some(&loud), None, Some(&quiet)])
-        ));
-        assert!(axis(
-            8.0,
-            -21.0,
-            hptf_axis(&[Some(&quiet), Some(&loud), None])
-        ));
-        assert!(axis(
-            8.0,
-            -21.0,
-            hptf_axis(&[None, Some(&quiet), Some(&loud)])
-        ));
+        let main = extend_hptf_axis(HPTF_DEFAULT_AXIS, &curve(1.5, -14.3));
+        let preview = extend_hptf_axis(main, &curve(7.2, -20.4));
+        assert_eq!(
+            [main.0.to_bits(), main.1.to_bits()],
+            [3_f32.to_bits(), (-15_f32).to_bits()]
+        );
+        assert_eq!(
+            [preview.0.to_bits(), preview.1.to_bits()],
+            [8_f32.to_bits(), (-21_f32).to_bits()]
+        );
     }
 
     /// The provenance line is the only record left that the knobs were ever

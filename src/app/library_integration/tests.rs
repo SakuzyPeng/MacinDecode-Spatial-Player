@@ -344,28 +344,56 @@ fn posebridge_device_window_requires_the_selected_head_source() {
     assert_eq!(app.output.posebridge().view().request, 0);
 }
 
+// The main chart spans the page. A comparison tooltip has a separate, narrower grid.
+fn main_response_zero_line(output: &egui::FullOutput) -> Option<[egui::Pos2; 2]> {
+    output
+        .shapes
+        .iter()
+        .find_map(|clipped| match &clipped.shape {
+            egui::Shape::LineSegment { points, stroke }
+                if stroke.color == crate::theme::MUTED && points[1].x - points[0].x > 300. =>
+            {
+                Some(*points)
+            }
+            _ => None,
+        })
+}
+
 #[test]
 fn hovering_headphone_choices_keeps_rows_and_following_controls_in_place() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, context) = open(dir.path());
     crate::theme::install(&context);
     settle(&mut app, &context);
-    for name in ["profile-a.txt", "profile-b.txt", "profile-c.txt"] {
-        std::fs::write(app.hptf.root.join(name), "Preamp: -2 dB\n").unwrap();
+    for (name, gain) in [
+        ("profile-a.txt", -2),
+        ("profile-b.txt", -24),
+        ("Sony MDR-MV1 ParametricEq.txt", 8),
+    ] {
+        std::fs::write(app.hptf.root.join(name), format!("Preamp: {gain} dB\n")).unwrap();
     }
     app.hptf.refresh(Vec::new(), &context);
     settle_file_catalogs(&mut app, &context);
 
     let mut settings = app.output.settings().clone();
-    settings.headphones.separate_ears = true;
     let mut time = 0.;
-    for selected in [false, true] {
+    for (separate, selected) in [(true, false), (true, true), (false, true)] {
+        settings.headphones.separate_ears = separate;
         if selected {
-            settings.headphones.pair.left =
-                app.hptf.root.join("profile-a.txt").to_str().unwrap().into();
+            let path = app
+                .hptf
+                .root
+                .join("profile-a.txt")
+                .to_str()
+                .unwrap()
+                .to_owned();
+            settings.headphones.pair.left.clone_from(&path);
+            settings.headphones.shared.profile = path;
         }
+        let mut initial_scroll = true;
         let mut frame = |pointer: egui::Pos2| {
             time += 0.2;
+            let mut scroll_offset = egui::Vec2::ZERO;
             let mut output = context.run_ui(
                 egui::RawInput {
                     time: Some(time),
@@ -377,36 +405,56 @@ fn hovering_headphone_choices_keeps_rows_and_following_controls_in_place() {
                     ..Default::default()
                 },
                 |ui| {
-                    app.draw_headphones_page(ui, &mut settings, &context);
-                    ui.label("After response");
+                    let mut scroll = egui::ScrollArea::vertical().max_height(900.);
+                    if initial_scroll {
+                        scroll = scroll.vertical_scroll_offset(24.);
+                        initial_scroll = false;
+                    }
+                    scroll_offset = scroll
+                        .show(ui, |ui| {
+                            app.draw_headphones_page(ui, &mut settings, &context);
+                            ui.label("After response");
+                            ui.add_space(900.);
+                        })
+                        .state
+                        .offset;
                 },
             );
             output.textures_delta.clear();
             let text = painted_text(&output);
             let bounds = [
-                "Right: none",
+                if separate {
+                    "Right: none"
+                } else {
+                    "Choose AutoEq profile…"
+                },
                 "profile-b.txt · available",
-                "profile-c.txt · available",
+                "Sony MDR-MV1 ParametricEq.txt · available",
                 "After response",
             ]
             .map(|label| text.iter().find(|(name, ..)| name == label).unwrap().1);
+            let grid = main_response_zero_line(&output);
+            assert_eq!(grid.is_some(), selected);
             let preview = app
                 .hptf_ghost
                 .as_ref()
                 .map(|drawing| crate::app::profile_name(&drawing.path));
-            (bounds, preview)
+            (bounds, grid, scroll_offset, preview)
         };
         let away = egui::pos2(499., 1199.);
         frame(away);
-        let (idle, _) = frame(away);
+        let (idle, idle_grid, idle_scroll, _) = frame(away);
+        assert!(idle_scroll.y > 0.);
         for (pointer, expected) in [
             (idle[0].center(), None),
             (idle[1].center(), Some("profile-b.txt")),
-            (idle[2].center(), Some("profile-c.txt")),
+            (idle[2].center(), Some("Sony MDR-MV1 ParametricEq.txt")),
             (away, None),
         ] {
             for _ in 0..3 {
-                let (bounds, preview) = frame(pointer);
+                let (bounds, grid, offset, preview) = frame(pointer);
+                assert_eq!(grid, idle_grid);
+                assert_eq!(offset, idle_scroll);
                 assert_eq!(preview.as_deref(), expected);
                 assert_eq!(bounds, idle, "selected={selected}, pointer={pointer:?}");
             }
