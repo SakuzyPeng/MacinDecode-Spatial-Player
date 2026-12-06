@@ -1873,6 +1873,66 @@ fn room_and_hrir_names_have_separate_space_from_their_actions() {
     }
 }
 
+fn visible_disclosure(
+    output: &egui::FullOutput,
+    label: &str,
+    open: bool,
+) -> Option<(egui::Pos2, egui::Vec2)> {
+    let (_, title, _) = painted_text(output)
+        .into_iter()
+        .find(|(text, rect, clip)| text == label && clip.contains(rect.center()))?;
+    output.shapes.iter().find_map(|shape| {
+        let egui::Shape::Path(path) = &shape.shape else {
+            return None;
+        };
+        let [a, b, tip] = path.points.as_slice() else {
+            return None;
+        };
+        let rect = egui::Rect::from_points(&path.points);
+        let center = rect.center();
+        let direction_matches = if open {
+            (a.y - b.y).abs() < 0.01 && tip.y > a.y
+        } else {
+            (a.x - b.x).abs() < 0.01 && tip.x > a.x
+        };
+        (direction_matches
+            && shape.clip_rect.contains(center)
+            && (center.y - title.center().y).abs() < 4.0
+            && (0.0..24.0).contains(&(title.left() - center.x)))
+        .then_some((center, rect.size()))
+    })
+}
+
+#[test]
+fn screen_mapping_matches_the_painted_room_geometry_triangle() {
+    let directory = tempfile::tempdir().unwrap();
+    let (mut app, context) = open(directory.path());
+    crate::theme::install(&context);
+    let mut settings = crate::backend::OutputSettings::default();
+    for open in [false, true] {
+        context.data_mut(|d| d.insert_temp(egui::Id::new("room-screen-mapping-open"), open));
+        let mut page = context.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(660., 4000.),
+                )),
+                ..Default::default()
+            },
+            |ui| app.draw_room_controls(ui, &mut settings, &context),
+        );
+        page.textures_delta.clear();
+        let (_, native) =
+            visible_disclosure(&page, "Room geometry details", true).expect("native disclosure");
+        let (_, mapping) =
+            visible_disclosure(&page, "Screen mapping", open).expect("screen disclosure");
+        assert!(
+            (mapping - native).length() < 0.01,
+            "{mapping:?} vs {native:?}"
+        );
+    }
+}
+
 #[cfg(macinrender_output)]
 #[test]
 fn the_room_settings_can_scroll_to_apply_at_the_default_window_size() {
@@ -1925,7 +1985,7 @@ fn the_room_settings_can_scroll_to_apply_at_the_default_window_size() {
         let _ = ui_frame(&mut app, &context, time, scroll(pointer));
         time += 0.2;
         let frame = ui_frame(&mut app, &context, time, vec![]);
-        if let Some(pos) = visible(&frame, "▸") {
+        if let Some((pos, _)) = visible_disclosure(&frame, "Screen mapping", false) {
             break pos;
         }
         time += 0.1;
@@ -1933,11 +1993,12 @@ fn the_room_settings_can_scroll_to_apply_at_the_default_window_size() {
     };
     click_widget(&mut app, &context, arrow, time + 0.1);
     let expanded = ui_frame(&mut app, &context, time + 0.3, vec![]);
-    let arrow = visible(&expanded, "▾").expect("arrow click expands screen mapping");
+    let (arrow, _) = visible_disclosure(&expanded, "Screen mapping", true)
+        .expect("arrow click expands screen mapping");
     click_widget(&mut app, &context, arrow, time + 0.5);
     let collapsed = ui_frame(&mut app, &context, time + 0.7, vec![]);
     assert!(
-        visible(&collapsed, "▸").is_some(),
+        visible_disclosure(&collapsed, "Screen mapping", false).is_some(),
         "arrow click collapses screen mapping"
     );
     let screen = visible(&collapsed, "Screen mapping").unwrap();

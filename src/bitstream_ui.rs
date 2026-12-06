@@ -1158,33 +1158,18 @@ fn draw_section_row(
     }
 
     let left = rect.left() + 12.0 + f32::from(depth) * 18.0;
-    draw_disclosure_icon(ui, egui::pos2(left + 4.0, rect.center().y), displayed_open);
+    let indent = ui.spacing().indent;
+    ui_kit::paint_disclosure_icon(
+        ui,
+        &response,
+        egui::pos2(left + indent / 2.0, rect.center().y),
+        displayed_open,
+    );
     draw_cell_label(
         ui,
-        table_cell_rect(rect, left + 18.0, rect.right() - 10.0),
+        table_cell_rect(rect, left + indent, rect.right() - 10.0),
         RichText::new(title).size(12.0).strong().color(theme::INK),
     );
-}
-
-fn draw_disclosure_icon(ui: &egui::Ui, center: egui::Pos2, open: bool) {
-    let points = if open {
-        vec![
-            egui::pos2(center.x - 4.0, center.y - 2.0),
-            egui::pos2(center.x + 4.0, center.y - 2.0),
-            egui::pos2(center.x, center.y + 3.0),
-        ]
-    } else {
-        vec![
-            egui::pos2(center.x - 2.0, center.y - 4.0),
-            egui::pos2(center.x + 3.0, center.y),
-            egui::pos2(center.x - 2.0, center.y + 4.0),
-        ]
-    };
-    ui.painter().add(egui::Shape::convex_polygon(
-        points,
-        theme::MUTED,
-        Stroke::NONE,
-    ));
 }
 
 fn draw_field_row(

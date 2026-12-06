@@ -414,21 +414,27 @@ impl PlayerApp {
                 .data_mut(|d| d.get_temp::<bool>(open_id))
                 .unwrap_or(false);
             let header = ui.horizontal(|ui| {
-                let arrow = if open { "▾" } else { "▸" };
-                let toggle = ui.add(
-                    egui::Button::new((
-                        egui::RichText::new(arrow)
-                            .size(12.0)
-                            .monospace()
-                            .color(theme::MUTED),
-                        egui::RichText::new("Screen mapping")
-                            .size(12.5)
-                            .strong()
-                            .color(theme::INK),
-                    ))
-                    .gap(ui.spacing().item_spacing.x)
-                    .frame(false),
-                );
+                let icon = open_id.with("icon");
+                let toggle = egui::Button::new((
+                    egui::Atom::custom(
+                        icon,
+                        egui::vec2(ui.spacing().indent, ui.spacing().icon_width),
+                    ),
+                    egui::RichText::new("Screen mapping")
+                        .size(12.5)
+                        .strong()
+                        .color(theme::INK),
+                ))
+                .gap(0.0)
+                .frame(false)
+                .atom_ui(ui);
+                if toggle.response.clicked() {
+                    open = !open;
+                    ui.ctx().data_mut(|d| d.insert_temp(open_id, open));
+                }
+                if let Some(rect) = toggle.rect(icon) {
+                    ui_kit::paint_disclosure_icon(ui, &toggle.response, rect.center(), open);
+                }
                 ui.label(
                     egui::RichText::new("Move screen-referenced objects onto reproduction screen")
                         .size(11.0)
@@ -449,12 +455,8 @@ impl PlayerApp {
                         },
                     );
                 });
-                toggle
+                toggle.response
             });
-            if header.inner.clicked() {
-                open = !open;
-                ui.ctx().data_mut(|d| d.insert_temp(open_id, open));
-            }
             ui.ctx().accesskit_node_builder(header.inner.id, |node| {
                 node.set_label("Screen mapping");
                 node.set_expanded(open);

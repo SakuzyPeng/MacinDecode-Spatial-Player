@@ -29,6 +29,17 @@ pub enum BannerTone {
     Warning,
 }
 
+/// Match egui's `CollapsingHeader` while keeping the whole custom header clickable.
+pub fn paint_disclosure_icon(ui: &mut Ui, response: &Response, center: Pos2, open: bool) {
+    let (mut icon, _) = ui.spacing().icon_rectangles(response.rect);
+    icon.set_center(center);
+    egui::collapsing_header::paint_default_icon(
+        ui,
+        if open { 1.0 } else { 0.0 },
+        &response.clone().with_new_rect(icon),
+    );
+}
+
 pub fn section_title(ui: &mut Ui, title: &str) {
     ui.label(
         RichText::new(title.to_uppercase())
