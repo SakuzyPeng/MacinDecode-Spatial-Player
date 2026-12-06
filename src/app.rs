@@ -4137,12 +4137,11 @@ fn draw_hptf_knobs(ui: &mut egui::Ui, settings: &mut OutputSettings) -> bool {
     .on_hover_text(
         "Off uses the profile's own Preamp line verbatim. This bounds the frequency response, not transient peaks.",
     );
-    // Two knobs, and only two. A row of biquads to
-    // sculpt with would argue against every other
-    // decision in an inspection tool; two named,
-    // checkable controls do not.
     let mut save_requested = false;
     ui.add_enabled_ui(ready, |ui| {
+        // egui paints the whole slider rail with the inactive widget fill.
+        ui.visuals_mut().widgets.inactive.bg_fill = theme::MUTED;
+        ui.spacing_mut().slider_rail_height = 4.0;
         ui.add(
             egui::Slider::new(
                 &mut tuning.bass_db,
@@ -5719,6 +5718,57 @@ fn draw_drop_overlay(context: &egui::Context) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn headphone_adjustment_rails_are_visible_at_rest_and_accept_drags() {
+        let context = egui::Context::default();
+        theme::install(&context);
+        let mut settings = OutputSettings::default();
+        settings.headphones.shared.profile = "profile.txt".into();
+        let mut frame = |events| {
+            let mut output = context.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    ui_kit::card(ui, |ui| draw_hptf_knobs(ui, &mut settings));
+                },
+            );
+            output.textures_delta.clear();
+            output
+                .shapes
+                .into_iter()
+                .filter_map(|item| match item.shape {
+                    egui::Shape::Rect(shape)
+                        if shape.fill == theme::MUTED
+                            && shape.rect.width() > 100.
+                            && shape.rect.height() <= 8. =>
+                    {
+                        Some(shape.rect)
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let rails = frame(vec![]);
+        assert_eq!(rails.len(), 2);
+        for rail in rails {
+            let start = rail.center();
+            let end = egui::pos2(rail.right() - 12., start.y);
+            let button = |pos, pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            frame(vec![egui::Event::PointerMoved(start), button(start, true)]);
+            frame(vec![egui::Event::PointerMoved(end)]);
+            frame(vec![button(end, false)]);
+        }
+        let tuning = settings.headphones.tuning();
+        assert!(tuning.bass_db > 0. && tuning.tilt_db > 0.);
+    }
 
     #[test]
     fn orientation_fields_keep_the_same_bounds_across_poses() {
