@@ -29,8 +29,8 @@ pub fn install(context: &egui::Context) {
     visuals.window_fill = SURFACE;
     visuals.faint_bg_color = HOVER;
     visuals.extreme_bg_color = STAGE;
-    visuals.selection.bg_fill = ACCENT;
-    visuals.selection.stroke = Stroke::new(1.0, Color32::WHITE);
+    visuals.selection.bg_fill = ACCENT_SOFT;
+    visuals.selection.stroke = Stroke::new(1.0, INK);
     visuals.hyperlink_color = ACCENT;
     visuals.window_corner_radius = CornerRadius::ZERO;
     visuals.menu_corner_radius = CornerRadius::ZERO;
@@ -57,6 +57,17 @@ pub fn install(context: &egui::Context) {
     visuals.widgets.open.weak_bg_fill = STAGE;
     visuals.widgets.open.bg_stroke = Stroke::new(1.0, ACCENT);
     visuals.widgets.open.corner_radius = CornerRadius::ZERO;
+
+    // egui omits the frame of an idle, unselected choice. Match expansion
+    // to the border width so that hiding the frame retains the same padding.
+    for widget in [
+        &mut visuals.widgets.inactive,
+        &mut visuals.widgets.hovered,
+        &mut visuals.widgets.active,
+        &mut visuals.widgets.open,
+    ] {
+        widget.expansion = widget.bg_stroke.width;
+    }
 
     context.all_styles_mut(|style| {
         style.visuals = visuals.clone();

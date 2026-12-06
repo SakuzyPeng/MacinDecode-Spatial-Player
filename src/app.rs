@@ -2004,7 +2004,7 @@ impl PlayerApp {
         let save_requested = ui_kit::card(ui, |ui| draw_hptf_knobs(ui, settings));
         ui.add_space(6.0);
         ui_kit::card(ui, |ui| {
-            self.draw_hptf_response(ui, settings, hovered.as_deref(), save_requested, context);
+            self.draw_hptf_response(ui, settings, hovered.as_ref(), save_requested, context);
         });
     }
 
@@ -2028,7 +2028,7 @@ impl PlayerApp {
         ui: &mut egui::Ui,
         settings: &mut OutputSettings,
         context: &egui::Context,
-    ) -> Option<String> {
+    ) -> Option<HoveredCatalogFile> {
         egui::Frame::NONE
             .fill(theme::SURFACE)
             .stroke(Stroke::new(1.0, theme::BORDER))
@@ -2053,7 +2053,7 @@ impl PlayerApp {
                                 &mut self.hptf_ear,
                                 ear,
                                 RichText::new(format!("{}: {}", ear.label(), profile_or_none(path)))
-                                    .color(ear.colour()),
+                                    .color(ear.text_colour()),
                             )
                             .on_hover_text(format!(
                                 "Choose the {} ear's profile from the list below. {provenance}",
@@ -2134,7 +2134,6 @@ impl PlayerApp {
                 )
             })
             .inner;
-        let hovered = hovered.and_then(|path| path.to_str().map(str::to_owned));
         if let Some(full_path) =
             action.and_then(|action| action.apply(&mut self.hptf, &mut self.library))
         {
@@ -2159,7 +2158,7 @@ impl PlayerApp {
         &mut self,
         ui: &mut egui::Ui,
         settings: &OutputSettings,
-        hovered: Option<&str>,
+        hovered: Option<&HoveredCatalogFile>,
         save_requested: bool,
         context: &egui::Context,
     ) {
@@ -2186,7 +2185,10 @@ impl PlayerApp {
             0.0
         };
         let edited = self.hptf_edited(settings);
-        let ghost_path = hptf_ghost(hovered, edited.profile(settings));
+        let ghost_path = hptf_ghost(
+            hovered.and_then(|file| file.path.to_str()),
+            edited.profile(settings),
+        );
         let left = hptf_curve(
             &mut self.hptf_drawing,
             (!ears[0].is_empty()).then_some(ears[0]),
@@ -2245,14 +2247,14 @@ impl PlayerApp {
                 "Profile response"
             });
         }
-        if any_curve || any_reference || ghost_curve.is_some() {
+        if any_curve || any_reference {
             draw_hptf_curve(ui, &traces, ghost_curve);
         }
         if separate && any_curve {
             ui.horizontal_wrapped(|ui| {
                 for (ear, path) in Ear::BOTH.into_iter().zip(ears) {
                     ui.colored_label(
-                        ear.colour(),
+                        ear.text_colour(),
                         format!("{} · {}", ear.label(), profile_or_none(path)),
                     );
                 }
@@ -2264,23 +2266,26 @@ impl PlayerApp {
                 "Dashed: the profile alone, without the adjustment.",
             );
         }
-        if let Some(path) = ghost_path {
+        if let (Some(path), Some(file)) = (ghost_path, hovered) {
             let edited_drawn = traces
                 .get(if separate { edited as usize } else { 0 })
                 .is_some_and(|trace| trace.curve.is_some());
-            draw_ghost_legend(
-                ui,
-                ghost,
-                path,
-                edited_drawn.then_some(edited.profile(settings)),
-                running && trim != 0.0,
-            );
-        }
-        // A profile nobody is pointing at gets no second
-        // line; one being pointed at says so quietly, the
-        // way its read errors already do.
-        if let Some(note) = ghost.and_then(|drawing| drawing.disagreement.as_deref()) {
-            ui.colored_label(theme::MUTED, note);
+            file.response.clone().on_hover_ui_at_pointer(|ui| {
+                draw_ghost_legend(
+                    ui,
+                    ghost,
+                    path,
+                    edited_drawn.then_some(edited.profile(settings)),
+                    running && trim != 0.0,
+                );
+                if !any_curve && !any_reference && ghost_curve.is_some() {
+                    ui.set_width(240.);
+                    draw_hptf_curve(ui, &traces, ghost_curve);
+                }
+                if let Some(note) = ghost.and_then(|drawing| drawing.disagreement.as_deref()) {
+                    ui.colored_label(theme::TEXT, note);
+                }
+            });
         }
         // Each ear's notes, named when there are two to tell apart.
         let named = |ear: Ear, text: String| {
@@ -4590,6 +4595,11 @@ impl CatalogAction {
     }
 }
 
+struct HoveredCatalogFile {
+    path: PathBuf,
+    response: egui::Response,
+}
+
 /// Draw a managed folder and report the requested action and the file under the pointer.
 ///
 /// `shown` is the row this list last scrolled to, and it is what keeps
@@ -4604,7 +4614,7 @@ fn draw_catalog_files(
     selected: &Path,
     shown: &mut Option<PathBuf>,
     filter: &str,
-) -> (Option<CatalogAction>, Option<PathBuf>) {
+) -> (Option<CatalogAction>, Option<HoveredCatalogFile>) {
     let filter_lower = filter.trim().to_lowercase();
     let row = ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
     let bring_into_view = shown.as_deref() != Some(selected);
@@ -4667,7 +4677,10 @@ fn draw_catalog_files(
                 // Only a row that can be chosen can be asked about; one still
                 // importing has no settled file to read.
                 if file.selectable() && response.hovered() {
-                    hovered = Some(full_path.clone());
+                    hovered = Some(HoveredCatalogFile {
+                        path: full_path.clone(),
+                        response: response.clone(),
+                    });
                 }
                 if is_selected {
                     present = true;
@@ -4719,14 +4732,16 @@ impl Ear {
         }
     }
 
-    /// The ear's line on the response plot and its name beside it. Neither
-    /// is the warning colour, and the left one is the colour a single profile
-    /// is drawn in.
+    /// The ear's trace colour. Shared profiles use the left trace colour.
     const fn colour(self) -> egui::Color32 {
         match self {
             Self::Left => theme::ACCENT,
             Self::Right => theme::SUCCESS,
         }
+    }
+
+    fn text_colour(self) -> egui::Color32 {
+        self.colour().lerp_to_gamma(theme::INK, 0.5)
     }
 
     fn profile(self, settings: &OutputSettings) -> &str {
@@ -6874,6 +6889,28 @@ Filter 10: ON WAT Fc 500 Hz Gain 1 dB Q 1
         // as the same kind of thing beside a "-1.0".
         assert!(adjustment_summary(bass).starts_with("bass +"));
         assert!(adjustment_summary(Adjustment::default()).is_empty());
+    }
+
+    #[test]
+    fn ear_labels_remain_legible_on_selected_and_hovered_backgrounds() {
+        let context = egui::Context::default();
+        theme::install(&context);
+        let style = context.global_style();
+        let luminance = |colour: egui::Color32| {
+            let linear = egui::Rgba::from(colour);
+            0.2126 * linear.r() + 0.7152 * linear.g() + 0.0722 * linear.b()
+        };
+        for ear in Ear::BOTH {
+            for background in [
+                style.visuals.selection.bg_fill,
+                style.visuals.widgets.hovered.weak_bg_fill,
+                theme::SURFACE,
+            ] {
+                let contrast =
+                    (luminance(background) + 0.05) / (luminance(ear.text_colour()) + 0.05);
+                assert!(contrast >= 4.5, "{ear:?} contrast: {contrast:.2}");
+            }
+        }
     }
 
     /// Build a folder listing of `count` selectable files.
