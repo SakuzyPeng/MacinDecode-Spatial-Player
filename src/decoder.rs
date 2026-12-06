@@ -111,6 +111,14 @@ pub enum DecodePhase {
     Failed,
 }
 
+/// A decoded full-range bed element. Some AC-4 speaker roles span two matrix layouts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct BedSpeaker {
+    pub id: u64,
+    pub label: &'static str,
+    pub alternate: Option<&'static str>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SceneSignature {
     configuration_generation: u32,
@@ -118,6 +126,7 @@ pub struct SceneSignature {
     presentation_id: Option<u32>,
     object_element_ids: Vec<u64>,
     lfe_element_ids: Vec<u64>,
+    pub(crate) bed_speakers: Vec<BedSpeaker>,
     pub(crate) apac_array: Option<crate::apac::FixedLayout>,
 }
 
@@ -136,6 +145,7 @@ impl SceneSignature {
             presentation_id,
             object_element_ids,
             lfe_element_ids: lfe_element_id.into_iter().collect(),
+            bed_speakers: Vec::new(),
             apac_array: None,
         }
     }
@@ -154,6 +164,14 @@ impl SceneSignature {
             object_element_ids,
             None,
         );
+        signature.bed_speakers = block
+            .objects()
+            .iter()
+            .filter_map(|object| object.bed_speaker)
+            .collect();
+        signature
+            .bed_speakers
+            .sort_unstable_by_key(|speaker| speaker.id);
         signature.apac_array = block.apac_array;
         signature.lfe_element_ids = block.lfes().iter().map(SceneLfePcm::element_id).collect();
         signature
@@ -526,12 +544,23 @@ impl SpatialObjectState {
 
 #[derive(Debug)]
 pub struct SceneObjectPcm {
+    bed_speaker: Option<BedSpeaker>,
     element_id: u64,
     initial_state: Option<SpatialObjectState>,
     samples: Vec<f32>,
 }
 
 impl SceneObjectPcm {
+    #[cfg(feature = "decode")]
+    fn with_bed_label(mut self, label: &'static str, alternate: Option<&'static str>) -> Self {
+        self.bed_speaker = Some(BedSpeaker {
+            id: self.element_id,
+            label,
+            alternate,
+        });
+        self
+    }
+
     #[cfg(any(feature = "decode", test))]
     pub(super) fn new(
         element_id: u64,
@@ -539,6 +568,7 @@ impl SceneObjectPcm {
         samples: Vec<f32>,
     ) -> Self {
         Self {
+            bed_speaker: None,
             element_id,
             initial_state,
             samples,
@@ -947,6 +977,17 @@ pub(crate) struct SceneQueueReader {
     )
 )]
 impl SceneQueueReader {
+    /// Return the unsubmitted block when the room renderer hands this same
+    /// playback key to a new session. A concurrent seek already discarded it.
+    #[cfg(macinrender_output)]
+    pub(crate) fn return_front(&self, block: DecodedSceneBlock) {
+        let mut queue = lock_recover(&self.queue.state.0);
+        if queue.key == self.key {
+            queue.buffered_frames += u64::from(block.duration_frames);
+            queue.blocks.push_front(block);
+        }
+    }
+
     #[cfg(feature = "decode")]
     pub(crate) fn try_pop(&self) -> Option<DecodedSceneBlock> {
         self.queue.try_pop(self.key)

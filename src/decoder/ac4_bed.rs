@@ -60,24 +60,27 @@ pub(super) fn channels<'a>(
             continue;
         }
         // Channel identities stay stable if Core reorders the planes or changes layout.
-        let (id, azimuth, elevation) = match label {
-            SpeakerLabel::Left => (1, 30., 0.),
-            SpeakerLabel::Right => (2, -30., 0.),
-            SpeakerLabel::Center => (3, 0., 0.),
-            SpeakerLabel::LeftSurround => (5, 110., 0.),
-            SpeakerLabel::RightSurround => (6, -110., 0.),
-            SpeakerLabel::LeftRear => (7, 150., 0.),
-            SpeakerLabel::RightRear => (8, -150., 0.),
-            SpeakerLabel::TopFrontLeft => (9, 45., 45.),
-            SpeakerLabel::TopFrontRight => (10, -45., 45.),
-            SpeakerLabel::TopRearLeft => (11, 135., 45.),
-            SpeakerLabel::TopRearRight => (12, -135., 45.),
+        let (id, speaker, alternate, azimuth, elevation) = match label {
+            SpeakerLabel::Left => (1, "M+030", None, 30., 0.),
+            SpeakerLabel::Right => (2, "M-030", None, -30., 0.),
+            SpeakerLabel::Center => (3, "M+000", None, 0., 0.),
+            SpeakerLabel::LeftSurround => (5, "M+110", Some("M+090"), 110., 0.),
+            SpeakerLabel::RightSurround => (6, "M-110", Some("M-090"), -110., 0.),
+            SpeakerLabel::LeftRear => (7, "M+150", Some("M+135"), 150., 0.),
+            SpeakerLabel::RightRear => (8, "M-150", Some("M-135"), -150., 0.),
+            SpeakerLabel::TopFrontLeft => (9, "U+045", Some("U+030"), 45., 45.),
+            SpeakerLabel::TopFrontRight => (10, "U-045", Some("U-030"), -45., 45.),
+            SpeakerLabel::TopRearLeft => (11, "U+135", Some("U+110"), 135., 45.),
+            SpeakerLabel::TopRearRight => (12, "U-135", Some("U-110"), -135., 45.),
             _ => return Err(format!("Unsupported native AC-4 speaker {label:?}")),
         };
         let [x, y, z] = speaker_direction(azimuth, elevation);
         let state =
             SpatialObjectState::new(true, Some(SpatialPosition::new(x, y, z)), Some(1.0), true);
-        objects.push(SceneObjectPcm::new(id, Some(state), samples.to_vec()));
+        objects.push(
+            SceneObjectPcm::new(id, Some(state), samples.to_vec())
+                .with_bed_label(speaker, alternate),
+        );
     }
     Ok((objects, lfe))
 }

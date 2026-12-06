@@ -263,6 +263,7 @@ impl Layout {
         let start = i64::try_from(start).map_err(|_| "APAC timestamp exceeds i64")?;
         let mut objects = Vec::new();
         let mut lfes = Vec::new();
+        let labels = self.speaker_labels();
         for (channel, description) in self.channels.iter().enumerate() {
             let samples = pcm
                 .chunks_exact(channels)
@@ -272,16 +273,22 @@ impl Layout {
             match description.destination.position() {
                 Some([x, y, z]) => {
                     let position = SpatialPosition::new(x, y, z);
-                    objects.push(SceneObjectPcm::new(
-                        id,
-                        Some(SpatialObjectState::new(
-                            true,
-                            Some(position),
-                            Some(1.0),
-                            true,
-                        )),
-                        samples,
-                    ));
+                    objects.push(
+                        SceneObjectPcm::new(
+                            id,
+                            Some(SpatialObjectState::new(
+                                true,
+                                Some(position),
+                                Some(1.0),
+                                true,
+                            )),
+                            samples,
+                        )
+                        .with_bed_label(
+                            labels[channel].to_str().expect("ASCII speaker label"),
+                            None,
+                        ),
+                    );
                 }
                 None => lfes.push(SceneLfePcm::new(
                     id,

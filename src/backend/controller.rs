@@ -315,16 +315,12 @@ impl SpatialOutputController {
             self.reset();
         }
         #[cfg(macinrender_output)]
-        let apac_array = self
-            .config
-            .as_ref()
-            .and_then(|c| c.scene_signature.apac_array);
-        #[cfg(macinrender_output)]
         if self.uses_macinrender()
-            && self.settings.renderer_for(apac_array) != settings.renderer_for(apac_array)
             && let Some(runtime) = &self.runtime
+            && self.settings.renderer_for(&runtime.bed_speakers)
+                != settings.renderer_for(&runtime.bed_speakers)
         {
-            runtime.switch(settings.renderer_for(apac_array));
+            runtime.switch(settings.renderer_for(&runtime.bed_speakers));
             self.pending_hot = Some(settings);
             return;
         }
@@ -346,7 +342,8 @@ impl SpatialOutputController {
         if self.settings_pending() {
             return Err("An audio settings change is already being prepared".into());
         }
-        if let Some(config) = &self.config {
+        let active_config = self.config.as_ref().or(self.legacy.config.as_ref());
+        if let Some(config) = active_config {
             super::macinrender::validate_source(&settings, config)?;
         }
         let device = match settings.mode.resolved() {
@@ -376,13 +373,20 @@ impl SpatialOutputController {
             }
             _ => return Err("This output mode does not support renderer preparation".into()),
         };
+        let speakers = active_config
+            .map(|config| config.scene_signature.bed_speakers.clone())
+            .unwrap_or_default();
         let (send, result) = mpsc::channel();
         std::thread::Builder::new()
             .name("prepare-audio-output".into())
             .spawn(move || {
-                let prepared =
-                    super::macinrender::PreparedSession::new(&settings, sample_rate, &device)
-                        .map(|session| PreparedSettings { settings, session });
+                let prepared = super::macinrender::PreparedSession::new(
+                    &settings,
+                    sample_rate,
+                    &device,
+                    &speakers,
+                )
+                .map(|session| PreparedSettings { settings, session });
                 let _ = send.send(prepared);
             })
             .map_err(|error| error.to_string())?;
@@ -507,7 +511,14 @@ impl SpatialOutputController {
                 return;
             }
             if self.prepared_session.is_none()
-                && let Some(runtime) = &self.runtime
+                && let Some(runtime) = &mut self.runtime
+                && self.pending_hot.as_ref().is_none_or(|pending| {
+                    !pending.room_selected()
+                        || pending.room_levels.same_mapping(
+                            &runtime.bed_speakers,
+                            &config.scene_signature.bed_speakers,
+                        )
+                })
                 && runtime.replace_source(config, &self.settings, reader.clone())
             {
                 self.config = Some(config.clone());
@@ -526,7 +537,7 @@ impl SpatialOutputController {
             self.head.set_target(None);
             match super::macinrender::Runtime::spawn_prepared(
                 config.clone(),
-                self.settings.clone(),
+                &self.settings,
                 reader,
                 Arc::clone(&self.legacy.scene_view),
                 self.playing,
@@ -615,6 +626,13 @@ impl SpatialOutputController {
         #[cfg(macinrender_output)]
         {
             self.recover_source_reset();
+            if let Some((config, reader)) = self
+                .runtime
+                .as_ref()
+                .and_then(super::macinrender::Runtime::take_layout_change)
+            {
+                self.ensure_configured(&config, reader);
+            }
             if let Some(result) = self.catalog.poll() {
                 self.pcm_ready = true;
                 match result {
@@ -1392,6 +1410,53 @@ mod tests {
                     "SOFA"
                 }
             );
+        }
+    }
+
+    #[cfg(macinrender_output)]
+    #[test]
+    fn room_layout_change_drains_the_old_bed_and_keeps_the_first_object_block() {
+        use crate::apac::FixedLayout;
+        use crate::backend::{BinauralRenderer, RoomChannelOverride};
+
+        let mut output = SpatialOutputController::new();
+        let mut settings = OutputSettings {
+            null_output: true,
+            mode: SpatialBackendKind::SafBinaural,
+            binaural_renderer: BinauralRenderer::Room,
+            room_hrir: crate::backend::TEST_SOFA.into(),
+            ..Default::default()
+        };
+        let mut wide = RoomChannelOverride::default();
+        wide.late.muted = true;
+        settings.room_levels.set_channel("M+070", wide);
+        output.install_settings(settings);
+
+        let key = PlaybackKey::new(41, 1);
+        let (queue, reader) = scene_queue_pair(key);
+        let bed = FixedLayout::NineOneSix
+            .layout()
+            .scene_block(48_000, 0, &vec![0.; 16 * 1024])
+            .unwrap();
+        let config = output_config(SceneSignature::from_block(&bed));
+        queue.try_push(key, bed).unwrap();
+        queue.try_push(key, tone(1024)).unwrap();
+        queue.mark_end_of_stream(key);
+        output.ensure_configured(&config, reader);
+        output.play();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            output.poll();
+            let status = output.snapshot();
+            assert_ne!(status.phase(), OutputPhase::Failed, "{status:?}");
+            if status.phase() == OutputPhase::Ended {
+                assert_eq!(status.playhead_frames(), 2048);
+                assert_eq!(output.config.as_ref().unwrap().start_frame, 1024);
+                assert!(output.runtime.as_ref().unwrap().bed_speakers.is_empty());
+                break;
+            }
+            assert!(Instant::now() < deadline, "{status:?}");
+            thread::sleep(Duration::from_millis(2));
         }
     }
 

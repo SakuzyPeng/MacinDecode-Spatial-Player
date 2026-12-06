@@ -13,7 +13,8 @@ use super::{
     OutputStreamConfig, SpatialBackendKind,
 };
 use crate::decoder::{
-    DecodedSceneBlock, SceneMetadataUpdate, SceneQueueReader, SceneSignature, SpatialObjectState,
+    BedSpeaker, DecodedSceneBlock, SceneMetadataUpdate, SceneQueueReader, SceneSignature,
+    SpatialObjectState,
 };
 use crate::head_tracking::NativeTarget;
 use crate::room_package::RoomGeometry;
@@ -38,8 +39,9 @@ impl PreparedSession {
         settings: &OutputSettings,
         sample_rate: u32,
         device: &OutputDeviceSelection,
+        speakers: &[BedSpeaker],
     ) -> Result<Self, String> {
-        let config = native_config(settings, sample_rate, device);
+        let config = native_config(settings, sample_rate, device, speakers);
         let session = create_session(&config)?;
         Ok(Self {
             config,
@@ -48,6 +50,19 @@ impl PreparedSession {
     }
     fn take(mut self, config: &native::Config) -> Result<native::Session, String> {
         if &self.config != config {
+            // Preparation can straddle a seek into another bed layout. Keep
+            // validating the device and other settings, but bind the new IDs.
+            if let (Some(prepared), Some(current)) =
+                (&mut self.config.renderer.room, &config.renderer.room)
+            {
+                prepared
+                    .source_levels_json
+                    .clone_from(&current.source_levels_json);
+                if &self.config == config {
+                    drop(self);
+                    return create_session(config);
+                }
+            }
             return Err(
                 "The prepared output no longer matches the playback format or device".into(),
             );
@@ -74,6 +89,7 @@ fn native_config(
     settings: &OutputSettings,
     sample_rate: u32,
     device: &OutputDeviceSelection,
+    speakers: &[BedSpeaker],
 ) -> native::Config {
     let kind = if settings.mode.resolved() == SpatialBackendKind::SafBinaural {
         native::OutputKind::Stereo
@@ -87,7 +103,7 @@ fn native_config(
         kind
     };
     native::Config {
-        renderer: settings.renderer(),
+        renderer: settings.renderer_for(speakers),
         output: kind,
         device_id: match (kind, device) {
             (native::OutputKind::Stereo, OutputDeviceSelection::EndpointId(id)) => id.clone(),
@@ -243,6 +259,7 @@ struct SourceState {
     desired: Option<SourceRequest>,
     holding: bool,
     reset_failed: bool,
+    next_layout: Option<SourceRequest>,
     snapshot: OutputSnapshot,
 }
 
@@ -381,6 +398,7 @@ struct Shared {
 }
 pub(super) struct Runtime {
     format: native::Config,
+    pub(super) bed_speakers: Vec<BedSpeaker>,
     shared: Arc<Shared>,
     join: Option<JoinHandle<()>>,
 }
@@ -388,7 +406,7 @@ impl Runtime {
     #[cfg(test)]
     pub fn spawn(
         config: OutputStreamConfig,
-        settings: OutputSettings,
+        settings: &OutputSettings,
         reader: SceneQueueReader,
         mirror: Arc<SceneViewMirror>,
         playing: bool,
@@ -398,14 +416,14 @@ impl Runtime {
     }
     pub fn spawn_prepared(
         config: OutputStreamConfig,
-        settings: OutputSettings,
+        settings: &OutputSettings,
         reader: SceneQueueReader,
         mirror: Arc<SceneViewMirror>,
         playing: bool,
         gain: f32,
         prepared: Option<PreparedSession>,
     ) -> Result<Self, String> {
-        validate_source(&settings, &config)?;
+        validate_source(settings, &config)?;
         let mut snapshot = OutputSnapshot::idle();
         snapshot.phase = OutputPhase::Initializing;
         snapshot.device_label = settings.mode.resolved().label().into();
@@ -423,6 +441,7 @@ impl Runtime {
                 }),
                 holding: false,
                 reset_failed: false,
+                next_layout: None,
                 snapshot,
             }),
             switch: Mutex::new(None),
@@ -436,12 +455,21 @@ impl Runtime {
             hptf_status: Mutex::new(native::HptfStatus::default()),
             control: Arc::new(Mutex::new(None)),
         });
-        let format = native_config(&settings, config.sample_rate, &config.output_device);
+        let bed_speakers = config.scene_signature.bed_speakers.clone();
+        let format = native_config(
+            settings,
+            config.sample_rate,
+            &config.output_device,
+            &bed_speakers,
+        );
+        let worker_format = format.clone();
         let worker = Arc::clone(&shared);
         let join = thread::Builder::new()
             .name("macinrender-scene-producer".into())
             .spawn(move || {
-                if let Err(error) = run(&worker, &config, &settings, &reader, &mirror, prepared) {
+                if let Err(error) =
+                    run(&worker, &config, &worker_format, &reader, &mirror, prepared)
+                {
                     let mut source = worker
                         .source
                         .lock()
@@ -459,6 +487,7 @@ impl Runtime {
             .map_err(|error| error.to_string())?;
         Ok(Self {
             format,
+            bed_speakers,
             shared,
             join: Some(join),
         })
@@ -477,12 +506,25 @@ impl Runtime {
     /// Reuse the device and prepared renderer across playback keys, including
     /// different media and different object/LFE topologies.
     pub fn replace_source(
-        &self,
+        &mut self,
         config: &OutputStreamConfig,
         settings: &OutputSettings,
         reader: SceneQueueReader,
     ) -> bool {
-        let format = native_config(settings, config.sample_rate, &config.output_device);
+        let speakers = &config.scene_signature.bed_speakers;
+        let format = native_config(
+            settings,
+            config.sample_rate,
+            &config.output_device,
+            speakers,
+        );
+        if format.renderer.room.is_some()
+            && !settings
+                .room_levels
+                .same_mapping(&self.bed_speakers, speakers)
+        {
+            return false;
+        }
         // The room package itself follows the settings through `switch`, the
         // way the SOFA does; what the room session fixed has to match.
         if room_session(&self.format.renderer) != room_session(&format.renderer)
@@ -508,7 +550,9 @@ impl Runtime {
         let Some(serial) = source.serial.checked_add(1) else {
             return false;
         };
+        self.bed_speakers.clone_from(speakers);
         source.serial = serial;
+        source.next_layout = None;
         let request = SourceRequest {
             config: config.clone(),
             reader,
@@ -534,10 +578,21 @@ impl Runtime {
             source.serial = source.serial.saturating_add(1);
             source.pending = None;
             source.desired = None;
+            source.next_layout = None;
             source.holding = true;
             source.snapshot = OutputSnapshot::idle();
         }
     }
+    pub fn take_layout_change(&self) -> Option<(OutputStreamConfig, SceneQueueReader)> {
+        self.shared
+            .source
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .next_layout
+            .take()
+            .map(|request| (request.config, request.reader))
+    }
+
     pub fn take_reset_failure(&self) -> Option<(OutputStreamConfig, SceneQueueReader)> {
         let mut source = self
             .shared
@@ -1170,7 +1225,7 @@ fn start_renderer_switch(
 fn run(
     shared: &Arc<Shared>,
     config: &OutputStreamConfig,
-    settings: &OutputSettings,
+    native_config: &native::Config,
     reader: &SceneQueueReader,
     mirror: &SceneViewMirror,
     prepared: Option<PreparedSession>,
@@ -1180,7 +1235,6 @@ fn run(
     let mut epoch = 1_u64;
     let mut serial = 0;
     let mut holding = false;
-    let native_config = native_config(settings, config.sample_rate, &config.output_device);
     let screen_mapping = native_config
         .renderer
         .room
@@ -1192,11 +1246,9 @@ fn run(
         listener_render_state
     };
     let mut session = if let Some(prepared) = prepared {
-        prepared.take(&native_config)?
+        prepared.take(native_config)?
     } else {
-        let mut cfg = native_config.clone();
-        cfg.renderer = settings.renderer_for(config.scene_signature.apac_array);
-        create_session(&cfg)?
+        create_session(native_config)?
     };
     if shared.stop.load(Ordering::Relaxed) {
         return Ok(());
@@ -1235,6 +1287,7 @@ fn run(
     let mut next_sample = target;
     let mut first = true;
     let mut ended = false;
+    let mut next_layout = None;
     let mut playing = false;
     let mut gain = f32::NAN;
     let mut last_view_time = target;
@@ -1258,6 +1311,7 @@ fn run(
             control.play(false)?;
             playing = false;
             pending = None;
+            next_layout = None;
             history.clear();
             history_bytes = 0;
             if let Some(request) = request {
@@ -1377,6 +1431,23 @@ fn run(
         let status = control.status()?;
         if status.phase == native::Phase::Failed {
             return Err(control.failure_message());
+        }
+        if (first || status.phase == native::Phase::Ended)
+            && let Some(next_config) = next_layout.take()
+        {
+            let mut source = shared
+                .source
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if source.serial == serial {
+                source.next_layout = Some(SourceRequest {
+                    config: next_config,
+                    reader: reader.clone(),
+                });
+                source.snapshot.phase = OutputPhase::Initializing;
+                holding = true;
+            }
+            continue;
         }
         let media_offset = u64::try_from(
             u128::from(status.presented) * u128::from(config.sample_rate)
@@ -1550,6 +1621,28 @@ fn run(
             }
             if let Some(block) = pending.as_ref() {
                 let actual = SceneSignature::from_block(block);
+                // The same track may change from a channel bed to objects that
+                // reuse its IDs. Drain the old mapping before submitting any
+                // of the new layout, just as for a same-rate track change.
+                if native_config.renderer.room.is_some()
+                    && actual.bed_speakers != signature.bed_speakers
+                {
+                    next_layout = Some(OutputStreamConfig::new(
+                        config.request_id,
+                        config.playback_epoch,
+                        u64::try_from(next_sample.max(target))
+                            .map_err(|_| "Invalid room layout change timestamp")?,
+                        block.sample_rate(),
+                        actual,
+                        config.output_device.clone(),
+                    )?);
+                    reader.return_front(pending.take().expect("the new layout has a block"));
+                    if !first {
+                        session.end(epoch, next_sample)?;
+                    }
+                    ended = true;
+                    continue;
+                }
                 if actual.configuration_generation() != signature.configuration_generation() {
                     if block.sample_rate() != config.sample_rate {
                         return Err("Scene sample rate changed during playback".into());
@@ -1804,14 +1897,14 @@ mod tests {
                     .unwrap();
                     queue.try_push(key, frame).unwrap();
                     queue.mark_end_of_stream(key);
-                    if let Some(runtime) = &runtime {
+                    if let Some(runtime) = &mut runtime {
                         assert!(runtime.replace_source(&config, &settings, reader));
                         runtime.play(true);
                     } else {
                         runtime = Some(
                             Runtime::spawn(
                                 config,
-                                settings.clone(),
+                                &settings,
                                 reader,
                                 Arc::clone(&mirror),
                                 true,
@@ -2021,6 +2114,85 @@ mod tests {
     }
 
     #[test]
+    fn prepared_room_and_source_replacement_use_the_apac_bed_labels() {
+        use crate::apac::FixedLayout::{NineOneSix, SevenOneFour};
+        use crate::backend::{BinauralRenderer, RoomChannelOverride};
+        let mut settings = OutputSettings {
+            null_output: true,
+            mode: SpatialBackendKind::SafBinaural,
+            binaural_renderer: BinauralRenderer::Room,
+            room_hrir: crate::backend::TEST_SOFA.into(),
+            ..Default::default()
+        };
+        let mut wide = RoomChannelOverride::default();
+        wide.late.muted = true;
+        settings.room_levels.set_channel("M+070", wide);
+        let source = |request, array: crate::apac::FixedLayout| {
+            let layout = array.layout();
+            let frame = layout
+                .scene_block(48_000, 0, &vec![0.; 1024 * layout.channels.len()])
+                .unwrap();
+            let key = PlaybackKey::new(request, 1);
+            let (queue, reader) = scene_queue_pair(key);
+            let config = OutputStreamConfig::new(
+                request,
+                1,
+                0,
+                48_000,
+                SceneSignature::from_block(&frame),
+                OutputDeviceSelection::SystemDefault,
+            )
+            .unwrap();
+            queue.try_push(key, frame).unwrap();
+            queue.mark_end_of_stream(key);
+            (config, reader)
+        };
+        let (config, reader) = source(1, NineOneSix);
+        let prepared = PreparedSession::new(
+            &settings,
+            config.sample_rate,
+            &config.output_device,
+            &config.scene_signature.bed_speakers,
+        )
+        .unwrap();
+        let json = prepared
+            .config
+            .renderer
+            .room
+            .as_ref()
+            .unwrap()
+            .source_levels_json
+            .as_deref()
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(json).unwrap(),
+            serde_json::json!([{"id":9, "early_gain":1.0, "late_send_gain":0.0}])
+        );
+        let mut runtime = Runtime::spawn_prepared(
+            config,
+            &settings,
+            reader,
+            Arc::new(SceneViewMirror::new()),
+            true,
+            1.0,
+            Some(prepared),
+        )
+        .unwrap();
+        await_end(&runtime, 1024);
+        let (config, reader) = source(2, NineOneSix);
+        assert!(runtime.replace_source(&config, &settings, reader));
+        await_end(&runtime, 1024);
+        let (config, reader) = source(3, SevenOneFour);
+        assert!(!runtime.replace_source(&config, &settings, reader));
+        assert!(
+            settings
+                .room_levels
+                .source_levels_json(&config.scene_signature.bed_speakers)
+                .is_none()
+        );
+    }
+
+    #[test]
     fn calibrated_room_view_places_each_apac_speaker_at_its_rendered_position() {
         use crate::apac::FixedLayout;
         use crate::scene3d::{
@@ -2042,6 +2214,7 @@ mod tests {
             &settings,
             48_000,
             &OutputDeviceSelection::SystemDefault,
+            &[],
         ))
         .unwrap();
         let control = session.control();
@@ -2330,8 +2503,8 @@ mod tests {
         };
         let mirror = Arc::new(SceneViewMirror::new());
         let (config, reader, _) = ended_source(1, 1, 0, 7);
-        let runtime =
-            Runtime::spawn(config, settings.clone(), reader, mirror.clone(), true, 0.0).unwrap();
+        let mut runtime =
+            Runtime::spawn(config, &settings, reader, mirror.clone(), true, 0.0).unwrap();
         await_end(&runtime, 2048);
         let original = runtime.control_slot().lock().unwrap().clone().unwrap();
         let mut epoch = original.status().unwrap().epoch;
@@ -2519,7 +2692,7 @@ mod tests {
         };
         let mirror = Arc::new(SceneViewMirror::new());
         let runtime =
-            Runtime::spawn(config, settings, reader, Arc::clone(&mirror), true, 1.0).unwrap();
+            Runtime::spawn(config, &settings, reader, Arc::clone(&mirror), true, 1.0).unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             let status = runtime.snapshot();
@@ -2560,7 +2733,7 @@ mod tests {
         };
         let mirror = Arc::new(SceneViewMirror::new());
         let runtime =
-            Runtime::spawn(config, settings, reader, Arc::clone(&mirror), true, 0.0).unwrap();
+            Runtime::spawn(config, &settings, reader, Arc::clone(&mirror), true, 0.0).unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             let status = runtime.snapshot();
@@ -2615,7 +2788,7 @@ mod tests {
         };
         let mirror = Arc::new(SceneViewMirror::new());
         let runtime =
-            Runtime::spawn(config, settings, reader, Arc::clone(&mirror), true, 1.0).unwrap();
+            Runtime::spawn(config, &settings, reader, Arc::clone(&mirror), true, 1.0).unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             let status = runtime.snapshot();
@@ -2661,7 +2834,7 @@ mod tests {
         };
         let runtime = Runtime::spawn(
             config,
-            settings,
+            &settings,
             reader,
             Arc::new(SceneViewMirror::new()),
             false,
@@ -2737,7 +2910,7 @@ mod tests {
         assert!(settings.renderer().room.unwrap().metres_per_unit.is_none());
         let runtime = Runtime::spawn(
             config,
-            settings,
+            &settings,
             decoder.scene_reader(),
             Arc::new(SceneViewMirror::new()),
             true,
@@ -2842,7 +3015,7 @@ mod tests {
             };
             let runtime = Runtime::spawn(
                 config,
-                settings,
+                &settings,
                 decoder.scene_reader(),
                 Arc::new(SceneViewMirror::new()),
                 true,
@@ -2928,7 +3101,7 @@ mod tests {
         .unwrap();
         let runtime = Runtime::spawn(
             config,
-            OutputSettings {
+            &OutputSettings {
                 null_output: true,
                 mode: SpatialBackendKind::SystemSpatial,
                 ..Default::default()
@@ -3048,7 +3221,7 @@ mod tests {
         };
         let runtime = Runtime::spawn(
             config,
-            settings,
+            &settings,
             reader,
             Arc::new(SceneViewMirror::new()),
             true,

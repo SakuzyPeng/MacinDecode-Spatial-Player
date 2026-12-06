@@ -75,7 +75,7 @@ fn current_player_saf_pose_underrun_probe() {
     tracker.configure_bridge(&settings.posebridge);
     let runtime = Runtime::spawn(
         config,
-        settings,
+        &settings,
         decoder.scene_reader(),
         Arc::new(SceneViewMirror::new()),
         true,

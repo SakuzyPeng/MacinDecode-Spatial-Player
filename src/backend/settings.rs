@@ -3,6 +3,8 @@ use std::collections::BTreeMap;
 use super::HeadphoneCompensation;
 use super::screen::ScreenSettings;
 use super::{OutputDeviceSelection, SpatialBackendKind};
+#[cfg(macinrender_output)]
+use crate::decoder::BedSpeaker;
 use crate::head_tracking::HeadSource;
 use serde::{Deserialize, Serialize};
 
@@ -164,71 +166,38 @@ impl RoomLevels {
         });
     }
 
+    #[cfg(macinrender_output)]
+    pub(super) fn same_mapping(&self, previous: &[BedSpeaker], next: &[BedSpeaker]) -> bool {
+        self.channels.is_empty()
+            || previous == next
+            || self.source_levels_json(previous) == self.source_levels_json(next)
+    }
+
     /// Build the C ABI v1.53 `source_levels_json` array for the active speaker layout.
     #[cfg(macinrender_output)]
     #[must_use]
-    pub fn source_levels_json(
-        &self,
-        apac_array: Option<crate::apac::FixedLayout>,
-    ) -> Option<String> {
+    pub fn source_levels_json(&self, speakers: &[BedSpeaker]) -> Option<String> {
         if self.channels.is_empty() {
             return None;
         }
-        let mut by_id: BTreeMap<u64, (f64, f64)> = BTreeMap::new();
-        if let Some(array) = apac_array {
-            for (i, (ch, label)) in array
-                .layout()
-                .channels
-                .iter()
-                .zip(array.labels())
-                .enumerate()
-            {
-                if ch.destination.position().is_some()
-                    && let Ok(name) = label.to_str()
-                    && let Some(&ov) = self.channels.get(name)
-                {
-                    by_id.insert(
-                        i as u64 + 1,
-                        (ov.early.linear_gain(), ov.late.linear_gain()),
-                    );
+        let entries: Vec<_> = speakers
+            .iter()
+            .filter_map(|speaker| {
+                let level = self
+                    .channels
+                    .get(speaker.label)
+                    .or_else(|| speaker.alternate.and_then(|label| self.channels.get(label)))?;
+                if level.is_default() {
+                    return None;
                 }
-            }
-        } else {
-            // Stable native AC-4 bed element IDs (see `decoder::ac4_bed`).
-            const BED_MAP: &[(u64, &[&str])] = &[
-                (1, &["M+030"]),
-                (2, &["M-030"]),
-                (3, &["M+000"]),
-                (5, &["M+110", "M+090"]),
-                (6, &["M-110", "M-090"]),
-                (7, &["M+150", "M+135"]),
-                (8, &["M-150", "M-135"]),
-                (9, &["U+045", "U+030"]),
-                (10, &["U-045", "U-030"]),
-                (11, &["U+135", "U+110"]),
-                (12, &["U-135", "U-110"]),
-            ];
-            for &(id, candidates) in BED_MAP {
-                if let Some(&ov) = candidates.iter().find_map(|lbl| self.channels.get(*lbl)) {
-                    by_id.insert(id, (ov.early.linear_gain(), ov.late.linear_gain()));
-                }
-            }
-        }
-        by_id.retain(|_, &mut (e, l)| (e - 1.0).abs() > 1e-6 || (l - 1.0).abs() > 1e-6);
-        if by_id.is_empty() {
-            return None;
-        }
-        let entries: Vec<serde_json::Value> = by_id
-            .into_iter()
-            .map(|(id, (early_gain, late_send_gain))| {
-                serde_json::json!({
-                    "id": id,
-                    "early_gain": early_gain,
-                    "late_send_gain": late_send_gain,
-                })
+                Some(serde_json::json!({
+                    "id": speaker.id,
+                    "early_gain": level.early.linear_gain(),
+                    "late_send_gain": level.late.linear_gain()
+                }))
             })
             .collect();
-        serde_json::to_string(&entries).ok()
+        (!entries.is_empty()).then(|| serde_json::Value::Array(entries).to_string())
     }
 }
 
@@ -495,13 +464,13 @@ impl OutputSettings {
     }
     #[cfg(macinrender_output)]
     pub fn renderer(&self) -> macindecode_macinrender::RendererSettings {
-        self.renderer_for(None)
+        self.renderer_for(&[])
     }
 
     #[cfg(macinrender_output)]
     pub fn renderer_for(
         &self,
-        apac_array: Option<crate::apac::FixedLayout>,
+        speakers: &[BedSpeaker],
     ) -> macindecode_macinrender::RendererSettings {
         macindecode_macinrender::RendererSettings {
             binaural: self.mode.resolved() == SpatialBackendKind::SafBinaural,
@@ -526,7 +495,7 @@ impl OutputSettings {
                     hrir: self.room_hrir.clone(),
                     early_db: self.room_levels.early.effective_db(),
                     late_db: self.room_levels.late.effective_db(),
-                    source_levels_json: self.room_levels.source_levels_json(apac_array),
+                    source_levels_json: self.room_levels.source_levels_json(speakers),
                     quality: match self.room_quality {
                         RoomQuality::Realtime => macindecode_macinrender::RoomQuality::Realtime,
                         RoomQuality::Light => macindecode_macinrender::RoomQuality::Light,

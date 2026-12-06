@@ -99,7 +99,7 @@ pub(crate) enum FixedLayout {
     TwentyTwoTwo,
 }
 
-#[cfg(any(macinrender_output, all(test, feature = "decode")))]
+#[cfg(feature = "decode")]
 impl FixedLayout {
     pub(crate) fn labels(self) -> &'static [&'static std::ffi::CStr] {
         match self {
@@ -119,6 +119,7 @@ impl FixedLayout {
         }
     }
 
+    #[cfg(any(macinrender_output, test))]
     pub(crate) fn layout(self) -> Layout {
         let count = match self {
             Self::SevenOneFour => 12,
@@ -158,6 +159,22 @@ impl Layout {
             ));
         }
         Self::discrete(count)
+    }
+
+    #[cfg(feature = "decode")]
+    pub(crate) fn speaker_labels(self) -> &'static [&'static std::ffi::CStr] {
+        if let Some(array) = self.fixed_array() {
+            return array.labels();
+        }
+        match self.channels.len() {
+            1 => &[c"M+000"],
+            2 => &[c"M+030", c"M-030"],
+            6 => &[c"M+030", c"M-030", c"M+000", c"LFE1", c"M+110", c"M-110"],
+            8 => &[
+                c"M+030", c"M-030", c"M+000", c"LFE1", c"M+110", c"M-110", c"M+150", c"M-150",
+            ],
+            _ => unreachable!("validated APAC discrete layout"),
+        }
     }
 
     #[cfg(feature = "decode")]

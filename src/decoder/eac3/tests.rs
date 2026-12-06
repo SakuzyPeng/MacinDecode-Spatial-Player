@@ -366,6 +366,36 @@ fn unbound_bed_plays_the_full_i0_presentation() {
     }
 }
 
+#[cfg(macinrender_output)]
+#[test]
+fn room_surround_override_targets_only_the_decoded_eac3_bed() {
+    use crate::backend::{RoomChannelOverride, RoomLevels};
+    use crate::decoder::SceneSignature;
+
+    let mut levels = RoomLevels::default();
+    let mut surround = RoomChannelOverride::default();
+    surround.early.muted = true;
+    levels.set_channel("M+110", surround);
+
+    let mut player = DecoderController::new();
+    player.ensure_open(&fixture("48000-6ch.ec3"));
+    consume(&mut player, |block| {
+        let signature = SceneSignature::from_block(&block);
+        let levels = levels.source_levels_json(&signature.bed_speakers).unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&levels).unwrap(),
+            serde_json::json!([{"id": 4, "early_gain": 0.0, "late_send_gain": 1.0}])
+        );
+        false
+    })
+    .unwrap();
+
+    let dynamic = crate::decoder::demo::DemoProgram::new(48_000).block_at(0);
+    let signature = SceneSignature::from_block(&dynamic);
+    assert!(signature.object_element_ids().contains(&4));
+    assert!(levels.source_levels_json(&signature.bed_speakers).is_none());
+}
+
 #[test]
 fn ordinary_addbsi_preserves_the_channel_pcm() {
     let mut player = DecoderController::new();
