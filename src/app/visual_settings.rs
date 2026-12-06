@@ -69,6 +69,7 @@ impl PlayerApp {
             .stroke(egui::Stroke::new(1.0, theme::BORDER))
             .inner_margin(egui::Margin::symmetric(12, 8))
             .show(ui, |ui| {
+                ui.set_width(ui.available_width());
                 self.draw_skin_settings(ui, context);
             });
 
@@ -184,6 +185,7 @@ impl PlayerApp {
             let (portrait, _) =
                 ui.allocate_exact_size(egui::Vec2::splat(64.), egui::Sense::hover());
             ui.vertical(|ui| {
+                ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing.y = 5.0;
                 ui.add_enabled_ui(self.library.ready && !busy, |ui| {
                     self.draw_skin_selector(ui, context);
@@ -209,11 +211,24 @@ impl PlayerApp {
                     }
                     self.draw_skin_body_type(ui);
                 });
-                ui.label(
-                    RichText::new("64×64 or legacy 64×32 PNG")
-                        .size(11.0)
-                        .color(theme::MUTED),
-                );
+                let (status, colour) = if self.skin_picker.is_some() {
+                    ("Choosing skin…", theme::TEXT)
+                } else if self.skins.busy() {
+                    ("Loading skin…", theme::TEXT)
+                } else if let Some(error) = &self.skins.error {
+                    (error.as_str(), theme::WARNING)
+                } else {
+                    ("64×64 or legacy 64×32 PNG", theme::MUTED)
+                };
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(status.lines().next().unwrap_or_default())
+                            .size(11.0)
+                            .color(colour),
+                    )
+                    .truncate(),
+                )
+                .on_hover_text(status);
             });
             portrait
         });
@@ -239,23 +254,6 @@ impl PlayerApp {
                 self.skins.active.as_ref(),
             );
         }
-        if busy {
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label(if self.skin_picker.is_some() {
-                    "Choosing skin…"
-                } else {
-                    "Loading skin…"
-                });
-            });
-        }
-        if let Some(error) = &self.skins.error {
-            ui.add_space(4.0);
-            ui_kit::banner(ui, ui_kit::BannerTone::Warning, |ui| {
-                ui.colored_label(theme::WARNING, error);
-            });
-        }
     }
 
     fn draw_skin_selector(&mut self, ui: &mut egui::Ui, context: &egui::Context) {
@@ -274,36 +272,50 @@ impl PlayerApp {
             (None, _) if saved.selected.is_some() => "Missing skin".into(),
             _ => "Default figure".into(),
         };
-        ui.horizontal_wrapped(|ui| {
-            let width = (ui.available_width() - 108.).clamp(90., 240.);
-            egui::ComboBox::from_id_salt("listener_skin")
-                .width(width)
-                .truncate()
-                .selected_text(&name)
-                .show_ui(ui, |ui| {
-                    if ui
-                        .selectable_label(saved.selected.is_none(), "Default figure")
-                        .clicked()
-                    {
-                        saved.selected = None;
-                        self.skins.clear();
-                        ui.close();
-                    }
-                    for entry in &saved.entries {
-                        if ui
-                            .selectable_label(
-                                saved.selected.as_ref() == Some(&entry.id),
-                                &entry.name,
-                            )
-                            .clicked()
-                        {
-                            self.skins.select(entry.clone(), context);
-                            ui.close();
-                        }
-                    }
-                })
-                .response
-                .on_hover_text(name);
+        ui.horizontal(|ui| {
+            let menu_style = ui.style().clone();
+            ui_kit::control_row(ui);
+            let width =
+                (ui.available_width() - 108.0 - ui.spacing().item_spacing.x).clamp(1., 240.);
+            ui.allocate_ui_with_layout(
+                egui::vec2(width, ui_kit::CONTROL_HEIGHT),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    egui::ComboBox::from_id_salt("listener_skin")
+                        .width(width)
+                        .truncate()
+                        .selected_text(&name)
+                        .show_ui(ui, |ui| {
+                            ui.set_style(menu_style);
+                            if ui
+                                .selectable_label(saved.selected.is_none(), "Default figure")
+                                .clicked()
+                            {
+                                saved.selected = None;
+                                self.skins.clear();
+                                ui.close();
+                            }
+                            for entry in &saved.entries {
+                                if ui
+                                    .add(
+                                        egui::Button::selectable(
+                                            saved.selected.as_ref() == Some(&entry.id),
+                                            &entry.name,
+                                        )
+                                        .truncate(),
+                                    )
+                                    .on_hover_text(&entry.name)
+                                    .clicked()
+                                {
+                                    self.skins.select(entry.clone(), context);
+                                    ui.close();
+                                }
+                            }
+                        })
+                        .response
+                        .on_hover_text(name);
+                },
+            );
             if ui_kit::secondary_button(ui, "Import PNG…").clicked() {
                 self.skin_picker = Some(Box::pin(
                     rfd::AsyncFileDialog::new()
@@ -316,33 +328,51 @@ impl PlayerApp {
     }
 
     fn draw_skin_body_type(&mut self, ui: &mut egui::Ui) {
-        let Some(skin) = &mut self.skins.active else {
-            return;
-        };
         let saved = &mut self.preferences.skins;
-        let Some(entry) = saved
+        let entry = saved
             .entries
             .iter_mut()
-            .find(|entry| Some(&entry.id) == saved.selected.as_ref())
-        else {
-            return;
-        };
-        let auto = format!("Auto ({})", skin.detected.name());
-        ui.horizontal_wrapped(|ui| {
+            .find(|entry| Some(&entry.id) == saved.selected.as_ref());
+        let skin = self.skins.active.as_mut();
+        let mut model = entry.as_ref().and_then(|entry| entry.model);
+        let auto = skin.as_ref().map_or_else(
+            || "Auto".to_owned(),
+            |skin| format!("Auto ({})", skin.detected.name()),
+        );
+        let editable = entry.is_some() && skin.as_ref().is_some_and(|skin| !skin.legacy());
+        // The same row remains visible for the built-in figure and legacy skins.
+        let label = |ui: &mut egui::Ui| {
             ui.label(RichText::new("Body model").size(11.5).color(theme::MUTED));
-            ui.add_enabled_ui(!skin.legacy(), |ui| {
-                if ui_kit::segmented(
+        };
+        let mut choices = |ui: &mut egui::Ui| {
+            ui.add_enabled_ui(editable, |ui| {
+                ui.spacing_mut().button_padding.x = 6.0;
+                ui_kit::segmented_sized(
                     ui,
-                    &mut entry.model,
+                    &mut model,
                     &[
                         (None, auto.as_str()),
                         (Some(BodyType::Steve), "Steve"),
                         (Some(BodyType::Alex), "Alex"),
                     ],
-                ) {
-                    skin.set_model(entry.model);
-                }
-            });
-        });
+                    egui::vec2(84.0, ui_kit::CONTROL_HEIGHT),
+                )
+            })
+            .inner
+        };
+        let changed = if ui.available_width() < 340.0 {
+            label(ui);
+            choices(ui)
+        } else {
+            ui.horizontal(|ui| {
+                label(ui);
+                choices(ui)
+            })
+            .inner
+        };
+        if changed && let (Some(entry), Some(skin)) = (entry, skin) {
+            entry.model = model;
+            skin.set_model(model);
+        }
     }
 }

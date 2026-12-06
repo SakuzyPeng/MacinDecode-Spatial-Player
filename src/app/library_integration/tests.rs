@@ -2331,6 +2331,99 @@ fn skin_import_switch_override_and_restore_use_the_visual_settings_widgets() {
 }
 
 #[test]
+fn avatar_card_and_selector_keep_their_bounds_through_skin_changes() {
+    use crate::scene3d::skin::{
+        BodyType,
+        tests::{png, sample_image},
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, context) = open(dir.path());
+    crate::theme::install(&context);
+    settle(&mut app, &context);
+    let layout = |app: &mut PlayerApp, width, selected: &str, status: &str| {
+        let mut frame = context.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, 1000.),
+                )),
+                ..Default::default()
+            },
+            |ui| app.draw_visual_settings_contents(ui, &context),
+        );
+        frame.textures_delta.clear();
+        let text = painted_text(&frame);
+        let at = |name: &str| {
+            text.iter()
+                .find(|(t, ..)| t == name)
+                .unwrap_or_else(|| panic!("missing {name}"))
+                .1
+                .center()
+        };
+        let control = |name| crate::ui_kit::tests::painted_frame_at(&frame, at(name));
+        let card = frame
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Rect(r)
+                    if r.fill == crate::theme::SURFACE
+                        && r.rect.width() > 300.
+                        && r.rect.contains(at("Remove")) =>
+                {
+                    Some(r.rect)
+                }
+                _ => None,
+            })
+            .unwrap();
+        at(status);
+        [
+            card,
+            control(selected),
+            control("Import PNG…"),
+            control("Remove"),
+            control("Steve"),
+            control("Alex"),
+        ]
+    };
+    let hint = "64×64 or legacy 64×32 PNG";
+    let widths = [368., 560.];
+    let expected = widths.map(|w| layout(&mut app, w, "Default figure", hint));
+    let long = "很长的皮肤文件名".repeat(7);
+    let mut selected = "Default figure".to_owned();
+    for (name, model, legacy) in [
+        ("s", BodyType::Steve, false),
+        (long.as_str(), BodyType::Alex, false),
+        ("old", BodyType::Steve, true),
+    ] {
+        let path = dir.path().join(format!("{name}.png"));
+        std::fs::write(&path, png(&sample_image(model, legacy))).unwrap();
+        app.skins.import(path, &context);
+        assert_eq!(
+            widths.map(|w| layout(&mut app, w, &selected, "Loading skin…")),
+            expected
+        );
+        until(&mut app, &context, |a| !a.skins.busy());
+        selected = format!("{name}.png (64×{})", if legacy { 32 } else { 64 });
+        assert_eq!(
+            widths.map(|w| layout(&mut app, w, &selected, hint)),
+            expected
+        );
+    }
+    app.skins.import(dir.path().join("missing.png"), &context);
+    until(&mut app, &context, |a| !a.skins.busy());
+    let error = app
+        .skins
+        .error
+        .clone()
+        .expect("missing skin reports an error");
+    assert_eq!(
+        widths.map(|w| layout(&mut app, w, &selected, &error)),
+        expected
+    );
+}
+
+#[test]
 fn removing_the_selected_skin_keeps_the_original_png_and_restores_the_default() {
     use crate::scene3d::skin::{
         BodyType,
