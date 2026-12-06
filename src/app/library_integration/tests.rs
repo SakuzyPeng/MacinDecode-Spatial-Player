@@ -1324,6 +1324,14 @@ fn sidebar_titles_and_status_fit_at_default_and_minimum_window_sizes() {
                 status.2.expand(0.5).contains_rect(status.1),
                 "status clipped at {size:?}: {status:?}"
             );
+            for label in ["Add files", "Remove", "⋯"] {
+                let (_, rect, clip) = text.iter().rev().find(|(s, ..)| s == label).unwrap();
+                let frame = crate::ui_kit::tests::painted_frame_at(&output, rect.center());
+                assert!(
+                    clip.contains_rect(frame),
+                    "{label} clipped at {size:?}: {frame:?} in {clip:?}"
+                );
+            }
             let source_card = output
                 .shapes
                 .iter()

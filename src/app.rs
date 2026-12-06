@@ -2871,7 +2871,10 @@ impl PlayerApp {
                 .max_rect(footer)
                 .layout(Layout::top_down(Align::Min)),
         );
-        footer_ui.set_clip_rect(footer.intersect(ui.clip_rect()));
+        // Button frames extend past their layout rectangles. Give them half
+        // the gutter to paint in, while the scrollable rows keep their own clip.
+        let paint_bounds = footer.expand2(ui.spacing().item_spacing * 0.5);
+        footer_ui.set_clip_rect(paint_bounds.intersect(ui.clip_rect()));
         footer_ui.add_enabled_ui(self.library.ready, |ui| {
             for action in playlist_ui::actions(ui, &self.library.summaries, &self.browse) {
                 self.handle_playlist_action(action);
