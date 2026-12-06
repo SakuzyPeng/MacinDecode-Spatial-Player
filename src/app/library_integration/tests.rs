@@ -611,6 +611,42 @@ fn headphone_mode_switches_and_bypass_preserve_all_three_profile_choices() {
     assert_eq!(app.output.settings().headphones, selected);
 }
 
+#[cfg(all(macinrender_output, feature = "openjoc"))]
+#[test]
+fn ordinary_media_keeps_its_output_error_until_the_user_reconfigures() {
+    use crate::backend::{OutputPhase, SpatialBackendKind, SpeakerRenderer};
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    settle(&mut app, &ctx);
+    let list = app.library.desired_browse.unwrap();
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/audio/atmos-assist-source.m4a");
+    app.library.mutate(Mutation::Add(list, vec![path]));
+    settle(&mut app, &ctx);
+    let entry = app.library.browse.as_ref().unwrap().entries[0].id;
+    let mut settings = app.output.settings().clone();
+    settings.null_output = true;
+    settings.mode = SpatialBackendKind::SafBinaural;
+    settings.sofa = dir.path().join("missing.sofa").to_str().unwrap().into();
+    app.output.install_settings(settings.clone());
+    app.play_browsed_entry(entry);
+    until(&mut app, &ctx, |a| {
+        a.output.snapshot().phase() == OutputPhase::Failed
+    });
+    let error = app.output.snapshot().error().unwrap().to_owned();
+    for _ in 0..3 {
+        app.decoder_revision = app.decoder.revision().wrapping_sub(1);
+        app.tick(&ctx, true);
+        assert!(app.status.text.contains(&error), "{}", app.status.text);
+    }
+    settings.mode = SpatialBackendKind::SystemSpatial;
+    settings.speaker_renderer = SpeakerRenderer::TripleBalance;
+    app.change_output_settings(settings, &ctx);
+    until(&mut app, &ctx, |a| {
+        a.output.snapshot().playhead_frames() > 2048
+    });
+    assert!(!app.status.text.contains(&error));
+}
+
 #[cfg(macinrender_output)]
 #[test]
 fn live_hptf_updates_keep_the_page_enabled_and_accept_the_next_edit() {

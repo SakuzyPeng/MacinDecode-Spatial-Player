@@ -1367,7 +1367,9 @@ impl PlayerApp {
             Instant::now(),
         );
 
-        if self.output_revision != self.output.revision() {
+        if self.output_revision != self.output.revision()
+            || self.output.snapshot().phase() == OutputPhase::Failed
+        {
             self.output_revision = self.output.revision();
             self.status = output_status_line(self.output.snapshot(), self.decoder.snapshot());
         }
@@ -3576,7 +3578,16 @@ impl PlayerApp {
                             )
                             .on_hover_text("Experimental third-party E-AC-3 decoder");
                         }
-                        ui.label(RichText::new(&self.status.text).color(theme::MUTED));
+                        ui.add(
+                            egui::Label::new(RichText::new(&self.status.text).color(
+                                if matches!(self.status.kind, StatusKind::Warning) {
+                                    theme::WARNING
+                                } else {
+                                    theme::MUTED
+                                },
+                            ))
+                            .truncate(),
+                        );
                     },
                 );
 

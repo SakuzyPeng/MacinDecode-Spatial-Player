@@ -553,7 +553,12 @@ impl SpatialOutputController {
                     self.runtime = Some(runtime);
                 }
                 Err(error) => {
+                    // Latch even a synchronous validation/spawn failure to this
+                    // playback key; decoder progress must not retry it each tick.
+                    self.config = Some(config.clone());
+                    self.snapshot = OutputSnapshot::idle();
                     self.snapshot.phase = OutputPhase::Failed;
+                    self.snapshot.playhead_frames = config.start_frame;
                     self.snapshot.error = Some(error);
                 }
             }

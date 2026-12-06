@@ -525,10 +525,14 @@ impl PlayerApp {
 
         let waiting_for_playback = self.output.room_switch_pending() && !self.playback_intent;
         let preparing = self.output.renderer_change_pending();
+        let output = self.output.snapshot();
+        let output_error = (output.phase() == crate::backend::OutputPhase::Failed)
+            .then(|| output.error())
+            .flatten();
         draw_output_status(
             root,
             active_engine,
-            self.audio_settings_error.as_deref(),
+            self.audio_settings_error.as_deref().or(output_error),
             waiting_for_playback,
             preparing,
         );
