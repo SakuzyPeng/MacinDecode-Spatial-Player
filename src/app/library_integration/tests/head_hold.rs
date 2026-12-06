@@ -11,6 +11,42 @@ fn configure(app: &mut PlayerApp, context: &egui::Context, source: HeadSource) {
 }
 
 #[test]
+fn scene_recenter_button_resets_the_binaural_listener() {
+    let directory = tempfile::tempdir().unwrap();
+    let (mut app, context) = open(directory.path());
+    settle(&mut app, &context);
+    app.scene_renderer_ready = true;
+    let center = |frame: &egui::FullOutput, label: &str| {
+        painted_text(frame)
+            .into_iter()
+            .find(|(text, rect, clip)| text == label && clip.contains(rect.center()))
+            .map(|(_, rect, _)| rect.center())
+    };
+    let speakers = ui_frame(&mut app, &context, 0.0, vec![]);
+    assert!(center(&speakers, "Recenter").is_none());
+
+    configure(&mut app, &context, HeadSource::Manual);
+    app.apply_head_command(Command::Turn([45., 0., 0.]), &context);
+    until(&mut app, &context, |a| {
+        a.output.head_snapshot().pose.euler()[0] > 44.
+    });
+    let frame = ui_frame(&mut app, &context, 0.1, vec![]);
+    let button = center(&frame, "Recenter").unwrap();
+    assert!(button.x > center(&frame, "Head locked").unwrap().x);
+    assert!(button.y < center(&frame, "RESET").unwrap().y);
+    click_widget(&mut app, &context, button, 0.2);
+    until(&mut app, &context, |a| {
+        a.output.head_snapshot().pose.euler()[0].abs() < 0.01
+    });
+    assert!(
+        app.preferences
+            .manual_head
+            .iter()
+            .all(|a| a.abs() < f32::EPSILON)
+    );
+}
+
+#[test]
 fn a_temporary_hold_preserves_the_saved_source_and_manual_pose() {
     let directory = tempfile::tempdir().unwrap();
     let (mut app, context) = open(directory.path());

@@ -601,7 +601,8 @@ else; the **eye line** across the middle rises when they look up and tips the wa
 is pitch and roll. Three colours — green while a sensor is arriving, grey when the orientation is
 exactly what you last set, red when a sensor was asked for and is not arriving, leaving the
 orientation wherever it was last seen. Hover for the three angles and the status, drag to turn,
-double-click to recentre, right-click to change the source. The settings window's `Head` page draws
+double-click to recentre, right-click to change the source. In software binaural mode, click **Recenter**
+above the top-right corner of the scene to recenter the listening direction. The settings window's `Head` page draws
 the same puck larger, where it is also the drag target — it replaced a grey box labelled *Drag here to
 turn your head* — with the angle fields beside it.
 

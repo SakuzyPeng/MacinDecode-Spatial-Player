@@ -3043,6 +3043,59 @@ impl PlayerApp {
         }
     }
 
+    fn draw_tracking_toolbar(
+        &mut self,
+        ui: &mut egui::Ui,
+        tracking: Option<crate::decoder::TrackingSummary>,
+        silent: Option<usize>,
+    ) {
+        let scene_relative =
+            tracking.map(|value| value.scene_relative + value.unspecified + value.unsupported);
+        let head_locked = tracking.map(|value| value.head_relative);
+        ui.horizontal_wrapped(|ui| {
+            for (label, count, colour, hint) in [
+                ("Scene relative", scene_relative, Color32::BLACK, "Objects fixed in the scene at the current playback position, including unspecified policies and scene-relative fallbacks. Includes objects beyond the view limit; excludes LFE."),
+                ("Head locked", head_locked, Color32::WHITE, "Objects with a head-relative policy at the current playback position. Includes objects beyond the view limit; excludes LFE."),
+            ] {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(label).size(11.0).color(theme::MUTED));
+                    draw_tracking_count_badge(ui, count, theme::ACCENT, colour);
+                }).response.on_hover_text(hint);
+            }
+            // Deliberately a different fill from the two above. Those split the
+            // objects by reference frame and add up to the scene; this one reports
+            // a level state that a scene-relative and a head-locked object can both
+            // be in, so a reader who saw three accent badges in a row would be
+            // right to try to add them up and wrong about what they got.
+            if let Some(silent) = silent {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Silent").size(11.0).color(theme::MUTED));
+                    draw_tracking_count_badge(ui, Some(silent), theme::MUTED, theme::BACKGROUND);
+                })
+                .response
+                .on_hover_text(
+                    "Objects with sustained zero post-gain samples in the selected meter window. Counts only the objects the view can draw; excludes LFE. Their gain rings stay on the floor.",
+                );
+            }
+            if self.output.settings().mode.resolved() == SpatialBackendKind::SafBinaural {
+                let button_size = egui::vec2(72.0, 28.0);
+                let width = ui.available_size_before_wrap().x.max(button_size.x);
+                ui.allocate_ui_with_layout(
+                    egui::vec2(width, button_size.y),
+                    Layout::right_to_left(Align::Center),
+                    |ui| {
+                        if ui.add_sized(button_size, egui::Button::new("Recenter"))
+                            .on_hover_text("Recenter listening direction (R)")
+                            .clicked()
+                        {
+                            self.recenter_listener();
+                        }
+                    },
+                );
+            }
+        });
+    }
+
     /// The object scene stage.
     ///
     /// The `STAGE`-filled, hairline-bordered frame is unchanged from when this
@@ -3089,7 +3142,7 @@ impl PlayerApp {
                     .faded_out(mirrored.objects().len(), self.meter_readout)
             })
         });
-        draw_tracking_counts(
+        self.draw_tracking_toolbar(
             ui,
             mirror_frame.map(crate::scene_view::SceneViewFrame::tracking),
             silent_objects,
@@ -5495,42 +5548,6 @@ const fn output_phase_label(phase: OutputPhase) -> &'static str {
 /// `silent` is `None` when there is nothing to report — the badge is then left
 /// out entirely rather than drawn as a dash, because a dash already means "no
 /// data" for the two reference-frame counts and the two senses must not blur.
-fn draw_tracking_counts(
-    ui: &mut egui::Ui,
-    tracking: Option<crate::decoder::TrackingSummary>,
-    silent: Option<usize>,
-) {
-    let scene_relative =
-        tracking.map(|value| value.scene_relative + value.unspecified + value.unsupported);
-    let head_locked = tracking.map(|value| value.head_relative);
-    ui.horizontal_wrapped(|ui| {
-        for (label, count, colour, hint) in [
-            ("Scene relative", scene_relative, Color32::BLACK, "Objects fixed in the scene at the current playback position, including unspecified policies and scene-relative fallbacks. Includes objects beyond the view limit; excludes LFE."),
-            ("Head locked", head_locked, Color32::WHITE, "Objects with a head-relative policy at the current playback position. Includes objects beyond the view limit; excludes LFE."),
-        ] {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(label).size(11.0).color(theme::MUTED));
-                draw_tracking_count_badge(ui, count, theme::ACCENT, colour);
-            }).response.on_hover_text(hint);
-        }
-        // Deliberately a different fill from the two above. Those split the
-        // objects by reference frame and add up to the scene; this one reports
-        // a level state that a scene-relative and a head-locked object can both
-        // be in, so a reader who saw three accent badges in a row would be
-        // right to try to add them up and wrong about what they got.
-        if let Some(silent) = silent {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Silent").size(11.0).color(theme::MUTED));
-                draw_tracking_count_badge(ui, Some(silent), theme::MUTED, theme::BACKGROUND);
-            })
-            .response
-            .on_hover_text(
-                "Objects with sustained zero post-gain samples in the selected meter window. Counts only the objects the view can draw; excludes LFE. Their gain rings stay on the floor.",
-            );
-        }
-    });
-}
-
 fn draw_tracking_count_badge(
     ui: &mut egui::Ui,
     count: Option<usize>,
