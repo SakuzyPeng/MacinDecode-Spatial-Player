@@ -1773,9 +1773,14 @@ fn skin_import_switch_override_and_restore_use_the_visual_settings_widgets() {
     assert!(
         painted_text(&output)
             .iter()
-            .any(|(text, _, _)| text == "Import skin PNG…")
+            .any(|(text, _, _)| text == "Import PNG…")
     );
-    let _ = click_widget(&mut app, &context, widget(&output, "Alex test"), 2.0);
+    let _ = click_widget(
+        &mut app,
+        &context,
+        widget(&output, "Alex test.png (64×64)"),
+        2.0,
+    );
     let output = ui_frame(&mut app, &context, 2.2, vec![]);
     let _ = click_widget(&mut app, &context, widget(&output, "Steve test"), 3.0);
     until(&mut app, &context, |app| !app.skins.busy());
@@ -1790,19 +1795,8 @@ fn skin_import_switch_override_and_restore_use_the_visual_settings_widgets() {
         clip.contains_rect(meter_label),
         "the last visual switch must fit at the default window size"
     );
-    let _ = click_widget(
-        &mut app,
-        &context,
-        widget(&output, "Auto: Steve (classic, 4 px arms)"),
-        4.0,
-    );
-    let output = ui_frame(&mut app, &context, 4.2, vec![]);
-    let _ = click_widget(
-        &mut app,
-        &context,
-        widget(&output, "Alex (slim, 3 px arms)"),
-        5.0,
-    );
+    let _ = widget(&output, "Auto (Steve)");
+    let _ = click_widget(&mut app, &context, widget(&output, "Alex"), 4.0);
     assert_eq!(app.skins.active.as_ref().unwrap().model, BodyType::Alex);
     app.flush_persistence();
     app.library.shutdown();
@@ -1819,12 +1813,62 @@ fn skin_import_switch_override_and_restore_use_the_visual_settings_widgets() {
     app.settings_section = SettingsSection::Visual;
     let _ = ui_frame(&mut app, &context, 0.0, vec![]);
     let output = ui_frame(&mut app, &context, 0.1, vec![]);
-    let _ = click_widget(&mut app, &context, widget(&output, "Steve test"), 1.0);
+    let _ = click_widget(
+        &mut app,
+        &context,
+        widget(&output, "Steve test.png (64×64)"),
+        1.0,
+    );
     let output = ui_frame(&mut app, &context, 1.2, vec![]);
     let _ = click_widget(&mut app, &context, widget(&output, "Default figure"), 2.0);
     assert!(app.skins.active.is_none());
     assert!(app.preferences.skins.selected.is_none());
     assert_eq!(app.preferences.skins.entries.len(), 2);
+}
+
+#[test]
+fn removing_the_selected_skin_keeps_the_original_png_and_restores_the_default() {
+    use crate::scene3d::skin::{
+        BodyType,
+        tests::{png, sample_image},
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, context) = open(dir.path());
+    settle(&mut app, &context);
+    let path = dir.path().join("legacy.png");
+    let bytes = png(&sample_image(BodyType::Steve, true));
+    std::fs::write(&path, &bytes).unwrap();
+    app.skins.import(path.clone(), &context);
+    until(&mut app, &context, |app| !app.skins.busy());
+    let managed = app.skins.root.join(format!(
+        "{}.png",
+        app.preferences.skins.selected.as_ref().unwrap()
+    ));
+    app.settings_open = true;
+    app.settings_section = SettingsSection::Visual;
+    let _ = ui_frame(&mut app, &context, 0., vec![]);
+    let output = ui_frame(&mut app, &context, 0.2, vec![]);
+    let text = painted_text(&output);
+    assert!(text.iter().any(|(text, ..)| text == "legacy.png (64×32)"));
+    let remove = text
+        .iter()
+        .find(|(text, ..)| text == "Remove")
+        .unwrap()
+        .1
+        .center();
+    let _ = click_widget(&mut app, &context, remove, 1.);
+    assert!(app.skins.active.is_none());
+    assert!(app.preferences.skins.selected.is_none());
+    assert!(app.preferences.skins.entries.is_empty());
+    assert!(!managed.exists());
+    assert_eq!(std::fs::read(path).unwrap(), bytes);
+    app.flush_persistence();
+    app.library.shutdown();
+    drop(app);
+    let (mut restored, context) = open(dir.path());
+    settle(&mut restored, &context);
+    assert!(restored.preferences.skins.entries.is_empty());
+    assert!(restored.preferences.skins.selected.is_none());
 }
 
 #[test]

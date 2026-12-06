@@ -25,10 +25,10 @@ pub enum BodyType {
 }
 
 impl BodyType {
-    pub const fn label(self) -> &'static str {
+    pub const fn name(self) -> &'static str {
         match self {
-            Self::Steve => "Steve (classic, 4 px arms)",
-            Self::Alex => "Alex (slim, 3 px arms)",
+            Self::Steve => "Steve",
+            Self::Alex => "Alex",
         }
     }
 

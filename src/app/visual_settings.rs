@@ -180,72 +180,65 @@ impl PlayerApp {
 
     fn draw_skin_settings(&mut self, ui: &mut egui::Ui, context: &egui::Context) {
         let busy = self.skins.busy() || self.skin_picker.is_some();
-        ui.add_enabled_ui(self.library.ready && !busy, |ui| {
-            let saved = &self.preferences.skins;
-            let selected_name = saved.selected.as_ref().map_or("Default figure", |id| {
-                saved
-                    .entries
-                    .iter()
-                    .find(|entry| &entry.id == id)
-                    .map_or("Missing skin", |entry| entry.name.as_str())
-            });
-            let mut choice = None;
-            ui.horizontal_wrapped(|ui| {
-                let combo_width = (ui.available_width() - 138.0).clamp(110.0, 240.0);
-                egui::ComboBox::from_id_salt("listener_skin")
-                    .selected_text(selected_name)
-                    .width(combo_width)
-                    .show_ui(ui, |ui| {
-                        if ui
-                            .selectable_label(saved.selected.is_none(), "Default figure")
-                            .clicked()
-                        {
-                            choice = Some(None);
-                            ui.close();
+        let row = ui.horizontal_top(|ui| {
+            let (portrait, _) =
+                ui.allocate_exact_size(egui::Vec2::splat(64.), egui::Sense::hover());
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 5.0;
+                ui.add_enabled_ui(self.library.ready && !busy, |ui| {
+                    self.draw_skin_selector(ui, context);
+                    let remove = ui
+                        .add_enabled(
+                            self.preferences.skins.selected.is_some(),
+                            egui::Button::new("Remove"),
+                        )
+                        .on_hover_text("Remove this import from the skin library");
+                    if remove.clicked()
+                        && let Some(id) = self.preferences.skins.selected.as_deref()
+                    {
+                        match self.skins.remove(id) {
+                            Ok(()) => {
+                                self.preferences
+                                    .skins
+                                    .entries
+                                    .retain(|entry| entry.id != id);
+                                self.preferences.skins.selected = None;
+                            }
+                            Err(error) => self.skins.error = Some(error),
                         }
-                        for entry in &saved.entries {
-                            ui.push_id(&entry.id, |ui| {
-                                if ui
-                                    .selectable_label(
-                                        saved.selected.as_ref() == Some(&entry.id),
-                                        &entry.name,
-                                    )
-                                    .clicked()
-                                {
-                                    choice = Some(Some(entry.clone()));
-                                    ui.close();
-                                }
-                            });
-                        }
-                    });
-                if ui.button("Import skin PNG…").clicked() {
-                    self.skin_picker = Some(Box::pin(
-                        rfd::AsyncFileDialog::new()
-                            .set_title("Import Minecraft skin")
-                            .add_filter("Minecraft skin PNG", &["png"])
-                            .pick_file(),
-                    ));
-                }
+                    }
+                    self.draw_skin_body_type(ui);
+                });
+                ui.label(
+                    RichText::new("64×64 or legacy 64×32 PNG")
+                        .size(11.0)
+                        .color(theme::MUTED),
+                );
             });
-            if let Some(choice) = choice {
-                if let Some(entry) = choice {
-                    self.skins.select(entry, context);
-                } else {
-                    self.preferences.skins.selected = None;
-                    self.skins.clear();
-                }
-            }
-            ui.add_space(6.0);
-            self.draw_skin_body_type(ui);
+            portrait
         });
-        ui.add_space(4.0);
-        ui.label(
-            RichText::new(
-                "64×64 PNG · Steve / Alex detected automatically. Legacy 64×32 skins use Steve.",
-            )
-            .size(11.0)
-            .color(theme::MUTED),
+        let portrait = egui::Rect::from_center_size(
+            egui::pos2(row.inner.center().x, row.response.rect.center().y),
+            row.inner.size(),
         );
+        if ui.is_rect_visible(portrait) {
+            let painter = ui.painter_at(portrait);
+            painter.rect(
+                portrait,
+                egui::CornerRadius::ZERO,
+                theme::STAGE,
+                egui::Stroke::new(1., theme::BORDER),
+                egui::StrokeKind::Inside,
+            );
+            crate::scene3d::head_preview::paint(
+                &painter,
+                portrait.center(),
+                portrait.width() / 11.,
+                [0.; 3],
+                ui_kit::HeadCamera::Front,
+                self.skins.active.as_ref(),
+            );
+        }
         if busy {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
@@ -265,6 +258,63 @@ impl PlayerApp {
         }
     }
 
+    fn draw_skin_selector(&mut self, ui: &mut egui::Ui, context: &egui::Context) {
+        let saved = &mut self.preferences.skins;
+        let selected = saved
+            .selected
+            .as_ref()
+            .and_then(|id| saved.entries.iter().find(|entry| &entry.id == id));
+        let name = match (selected, &self.skins.active) {
+            (Some(entry), Some(skin)) => format!(
+                "{}.png (64×{})",
+                entry.name,
+                if skin.legacy() { 32 } else { 64 }
+            ),
+            (Some(entry), None) => format!("{}.png", entry.name),
+            (None, _) if saved.selected.is_some() => "Missing skin".into(),
+            _ => "Default figure".into(),
+        };
+        ui.horizontal_wrapped(|ui| {
+            let width = (ui.available_width() - 108.).clamp(90., 240.);
+            egui::ComboBox::from_id_salt("listener_skin")
+                .width(width)
+                .truncate()
+                .selected_text(&name)
+                .show_ui(ui, |ui| {
+                    if ui
+                        .selectable_label(saved.selected.is_none(), "Default figure")
+                        .clicked()
+                    {
+                        saved.selected = None;
+                        self.skins.clear();
+                        ui.close();
+                    }
+                    for entry in &saved.entries {
+                        if ui
+                            .selectable_label(
+                                saved.selected.as_ref() == Some(&entry.id),
+                                &entry.name,
+                            )
+                            .clicked()
+                        {
+                            self.skins.select(entry.clone(), context);
+                            ui.close();
+                        }
+                    }
+                })
+                .response
+                .on_hover_text(name);
+            if ui_kit::secondary_button(ui, "Import PNG…").clicked() {
+                self.skin_picker = Some(Box::pin(
+                    rfd::AsyncFileDialog::new()
+                        .set_title("Import Minecraft skin")
+                        .add_filter("Minecraft skin PNG", &["png"])
+                        .pick_file(),
+                ));
+            }
+        });
+    }
+
     fn draw_skin_body_type(&mut self, ui: &mut egui::Ui) {
         let Some(skin) = &mut self.skins.active else {
             return;
@@ -277,36 +327,22 @@ impl PlayerApp {
         else {
             return;
         };
-        let auto = format!("Auto: {}", skin.detected.label());
-        let previous = entry.model;
-        ui.add_enabled_ui(!skin.legacy(), |ui| {
-            egui::ComboBox::from_id_salt("listener_skin_body")
-                .selected_text(
-                    entry
-                        .model
-                        .map_or_else(|| auto.clone(), |model| model.label().to_owned()),
-                )
-                .width(ui.available_width())
-                .show_ui(ui, |ui| {
-                    if ui.selectable_value(&mut entry.model, None, &auto).clicked() {
-                        ui.close();
-                    }
-                    for model in [BodyType::Steve, BodyType::Alex] {
-                        if ui
-                            .selectable_value(&mut entry.model, Some(model), model.label())
-                            .clicked()
-                        {
-                            ui.close();
-                        }
-                    }
-                })
-                .response
-                .on_hover_text(
-                    "Automatic detection uses transparent arm margins. Choose a body type if your editor filled those margins.",
-                );
+        let auto = format!("Auto ({})", skin.detected.name());
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("Body model").size(11.5).color(theme::MUTED));
+            ui.add_enabled_ui(!skin.legacy(), |ui| {
+                if ui_kit::segmented(
+                    ui,
+                    &mut entry.model,
+                    &[
+                        (None, auto.as_str()),
+                        (Some(BodyType::Steve), "Steve"),
+                        (Some(BodyType::Alex), "Alex"),
+                    ],
+                ) {
+                    skin.set_model(entry.model);
+                }
+            });
         });
-        if previous != entry.model {
-            skin.set_model(entry.model);
-        }
     }
 }

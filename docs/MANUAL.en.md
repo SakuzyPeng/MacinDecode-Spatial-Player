@@ -298,16 +298,16 @@ place.
 
 ### Listener skins
 
-**Visual settings → Listener skin** changes the figure at the centre of the scene.
+**Visual settings → Listener Avatar** sets the figure used in the scene and head orientation previews.
 
-Use **Import skin PNG…** to import a standard 64×64 Minecraft skin. Transparent arm margins identify
-Steve (4 px arms) or Alex (3 px arms) automatically; the body selector also allows an override for
+Use **Import PNG…** to import a standard 64×64 Minecraft skin. Transparent arm margins identify
+Steve (4 px arms) or Alex (3 px arms) automatically. Use **Body model** to override the detection for
 images whose editor filled those margins.
 
 Skins include separate left and right limbs, transparent clothing layers and the existing head pose.
 Legacy 64×32 Steve skins work too. Imports are copied to `skins/` in the data directory, so moving or
 deleting the original is safe. The list, the selected skin and the body override all survive
-restarts. Choose **Default figure** to restore the original listener.
+restarts. Choose **Default figure** to restore the original listener. **Remove** removes the selected import and its managed copy.
 
 ### The room view
 

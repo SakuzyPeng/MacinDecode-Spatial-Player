@@ -67,6 +67,17 @@ impl Catalog {
         });
     }
 
+    pub fn remove(&mut self, id: &str) -> Result<(), String> {
+        let path = managed_path(&self.root, id)?;
+        match fs::remove_file(path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(format!("Cannot remove imported skin: {error}")),
+        }
+        self.clear();
+        Ok(())
+    }
+
     pub fn clear(&mut self) {
         self.active = None;
         self.error = None;
