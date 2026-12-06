@@ -140,8 +140,8 @@ impl Window {
         let icon = self.icon_texture.get_or_insert_with(|| {
             root.ctx().load_texture(
                 "about-app-icon",
-                crate::app_icon::color_image(),
-                egui::TextureOptions::LINEAR,
+                crate::app_icon::about_image(),
+                egui::TextureOptions::NEAREST,
             )
         });
         let icon_id = icon.id();
@@ -156,14 +156,9 @@ impl Window {
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             egui::Frame::NONE
-                                .fill(theme::STAGE)
                                 .stroke(Stroke::new(1.0, ui_kit::BORDER_STRONG))
-                                .inner_margin(egui::Margin::same(4))
                                 .show(ui, |ui| {
-                                    ui.add(
-                                        egui::Image::new((icon_id, egui::vec2(56.0, 56.0)))
-                                            .fit_to_exact_size(egui::vec2(56.0, 56.0)),
-                                    );
+                                    ui.image((icon_id, egui::Vec2::splat(64.0)));
                                 });
                             ui.add_space(12.0);
                             ui.vertical(|ui| {
