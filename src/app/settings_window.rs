@@ -52,6 +52,27 @@ impl ActiveEngine {
         }
     }
 
+    const fn overview(self) -> (&'static str, &'static str) {
+        match self {
+            Self::SafHrtf => (
+                "Free-field binaural audio with a SOFA dataset and no room reflections.",
+                "Stereo · SOFA",
+            ),
+            Self::Room => (
+                "Direct sound, early reflections and reverb at the room’s native rate.",
+                "Stereo · MacinRender",
+            ),
+            Self::Speakers => (
+                "SAF VBAP or Triple Balance for 7.1.4, 9.1.6 and 22.2 speaker layouts.",
+                "Multichannel · System",
+            ),
+            Self::WindowsPassthrough => (
+                "Sends dynamic objects and static LFE directly to Windows Spatial Audio.",
+                "Objects + LFE · WASAPI",
+            ),
+        }
+    }
+
     const fn section(self) -> SettingsSection {
         match self {
             Self::SafHrtf => SettingsSection::SafHrtf,
@@ -91,6 +112,117 @@ impl ActiveEngine {
             }
         }
     }
+}
+
+fn draw_engine_cards(
+    ui: &mut egui::Ui,
+    engines: &[ActiveEngine],
+    active: Option<ActiveEngine>,
+) -> Option<ActiveEngine> {
+    const MIN_WIDTH: f32 = 166.0;
+    const INSET: i8 = 12;
+    let width = ui.available_width();
+    let gap = ui.spacing().item_spacing.x;
+    let columns: u8 = if engines.len() == 3 && width >= 3.0 * MIN_WIDTH + 2.0 * gap {
+        3
+    } else if width >= 2.0 * MIN_WIDTH + gap {
+        2
+    } else {
+        1
+    };
+    let count = f32::from(columns);
+    let inner_width =
+        ((width - (count - 1.0) * gap) / count - 2.0 * (f32::from(INSET) + 1.0)).max(1.0);
+
+    // Measure each text band at the actual column width. All cards reserve its
+    // tallest value, even when Windows adds a second row of engines.
+    let mut heights = [0.0_f32; 3];
+    let cards: Vec<_> = engines
+        .iter()
+        .map(|&engine| {
+            let (description, format) = engine.overview();
+            let lines = [
+                RichText::new(engine.label())
+                    .size(14.0)
+                    .strong()
+                    .color(theme::INK),
+                RichText::new(description).size(12.0).color(theme::TEXT),
+                RichText::new(format).size(11.0).color(theme::MUTED),
+            ]
+            .map(|text| {
+                egui::WidgetText::from(text).into_galley(
+                    ui,
+                    Some(egui::TextWrapMode::Wrap),
+                    inner_width,
+                    egui::TextStyle::Body,
+                )
+            });
+            for (height, line) in heights.iter_mut().zip(&lines) {
+                *height = height.max(line.size().y);
+            }
+            (engine, lines)
+        })
+        .collect();
+
+    let mut clicked = None;
+    for row in cards.chunks(usize::from(columns)) {
+        ui.columns(usize::from(columns), |cols| {
+            for (col, (engine, lines)) in cols.iter_mut().zip(row) {
+                let selected = Some(*engine) == active;
+                let border = if selected {
+                    theme::ACCENT
+                } else {
+                    theme::BORDER
+                };
+                col.with_layout(Layout::top_down(Align::Min), |col| {
+                    egui::Frame::NONE
+                        .fill(theme::SURFACE)
+                        .stroke(Stroke::new(1.0, border))
+                        .inner_margin(egui::Margin::same(INSET))
+                        .show(col, |ui| {
+                            ui.set_width(inner_width);
+                            ui.spacing_mut().item_spacing.y = 7.0;
+                            ui_kit::badge(
+                                ui,
+                                if selected { "Active" } else { "Standby" },
+                                if selected {
+                                    BadgeTone::Success
+                                } else {
+                                    BadgeTone::Neutral
+                                },
+                            );
+                            for (line, height) in lines.iter().zip(heights) {
+                                ui.scope(|ui| {
+                                    ui.set_min_height(height);
+                                    ui.label(line.clone());
+                                });
+                            }
+                            let label = if selected {
+                                "Configure →"
+                            } else {
+                                "Select mode"
+                            };
+                            let mut button = egui::Button::new(
+                                RichText::new(label).size(12.0).color(theme::INK),
+                            )
+                            .min_size(egui::vec2(inner_width, 32.0));
+                            if selected {
+                                button = button
+                                    .fill(theme::ACCENT_SOFT)
+                                    .stroke(Stroke::new(1.0, theme::ACCENT));
+                            }
+                            if ui
+                                .add_enabled(selected || engine.supported(), button)
+                                .clicked()
+                            {
+                                clicked = Some(*engine);
+                            }
+                        });
+                });
+            }
+        });
+    }
+    clicked
 }
 
 impl PlayerApp {
@@ -517,7 +649,6 @@ impl PlayerApp {
             });
     }
 
-    #[allow(clippy::too_many_lines)]
     fn draw_output_mode_overview(
         &mut self,
         ui: &mut egui::Ui,
@@ -532,130 +663,33 @@ impl PlayerApp {
                 .color(theme::INK),
         );
         ui.label(
-            RichText::new(
-                "Choose one spatial rendering engine. SAF HRTF and Room Renderer are independent binaural engines, not stacked stages.",
-            )
-            .size(11.5)
-            .color(theme::MUTED),
+            RichText::new("Select an engine for playback, or configure the active engine.")
+                .size(11.5)
+                .color(theme::MUTED),
         );
         ui.add_space(10.0);
         ui_kit::hairline(ui);
         ui.add_space(12.0);
 
-        ui_kit::section_title(ui, "Spatial Rendering Engine (Exclusive)");
-        let mut cards = vec![
-            (
-                ActiveEngine::SafHrtf,
-                "SAF HRTF",
-                "Free-field binaural convolution directly from a SOFA dataset. Dry, zero room reflections.",
-                "2 ch Stereo · SOFA",
-            ),
-            (
-                ActiveEngine::Room,
-                "Room Renderer",
-                "Full physical listening-room acoustics (direct + early + late) rendered natively at room rate.",
-                "2 ch Stereo · MacinRender",
-            ),
-            (
-                ActiveEngine::Speakers,
-                "Speakers / System",
-                "Multi-channel speaker bed (7.1.4 / 9.1.6 / 22.2) via SAF VBAP or Triple Balance.",
-                "Multichannel · System",
-            ),
+        ui_kit::section_title(ui, "Spatial rendering engine");
+        let engines = [
+            ActiveEngine::SafHrtf,
+            ActiveEngine::Room,
+            ActiveEngine::Speakers,
+            ActiveEngine::WindowsPassthrough,
         ];
-        if SpatialBackendKind::WindowsSpatialAudio.supported() {
-            cards.push((
-                ActiveEngine::WindowsPassthrough,
-                "Windows Object Passthrough",
-                "Direct dynamic objects + static LFE passthrough to Windows Spatial Audio (WASAPI).",
-                "Objects + LFE · WASAPI",
-            ));
-        }
+        let count = if SpatialBackendKind::WindowsSpatialAudio.supported() {
+            4
+        } else {
+            3
+        };
         ui.add_enabled_ui(editable, |ui| {
-            let draw_card =
-                |col: &mut egui::Ui,
-                 section_out: &mut Option<SettingsSection>,
-                 settings: &mut OutputSettings,
-                 (engine, title, desc, footer): (ActiveEngine, &str, &str, &str)| {
-                    let is_active = active == Some(engine);
-                    let supported = engine.supported();
-                    let stroke = if is_active {
-                        Stroke::new(1.5, theme::ACCENT)
-                    } else {
-                        Stroke::new(1.0, theme::BORDER)
-                    };
-                    egui::Frame::NONE
-                        .fill(theme::SURFACE)
-                        .stroke(stroke)
-                        .inner_margin(egui::Margin::same(12))
-                        .show(col, |ui| {
-                            ui.set_min_height(132.0);
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new(title).size(13.0).strong().color(theme::INK),
-                                );
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    ui_kit::badge(
-                                        ui,
-                                        if is_active { "Active" } else { "Standby" },
-                                        if is_active {
-                                            BadgeTone::Success
-                                        } else {
-                                            BadgeTone::Neutral
-                                        },
-                                    );
-                                });
-                            });
-                            ui.add_space(6.0);
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new(desc).size(11.0).color(theme::MUTED),
-                                )
-                                .wrap(),
-                            );
-                            ui.add_space(8.0);
-                            ui.label(
-                                RichText::new(footer)
-                                    .size(10.5)
-                                    .monospace()
-                                    .color(theme::MUTED),
-                            );
-                            ui.add_space(6.0);
-                            if !is_active
-                                && ui
-                                    .add_enabled(supported, egui::Button::new("Select mode"))
-                                    .clicked()
-                            {
-                                engine.apply_to(settings);
-                            } else if is_active
-                                && ui_kit::primary_button(ui, "Configure →").clicked()
-                            {
-                                *section_out = Some(engine.section());
-                            }
-                        });
-                };
-
-            let mut next_section = None;
-            if cards.len() <= 3 {
-                ui.columns(cards.len(), |cols| {
-                    for (col, card) in cols.iter_mut().zip(cards) {
-                        draw_card(col, &mut next_section, settings, card);
-                    }
-                });
-            } else {
-                for (row_idx, row) in cards.chunks(2).enumerate() {
-                    if row_idx > 0 {
-                        ui.add_space(10.0);
-                    }
-                    ui.columns(row.len(), |cols| {
-                        for (col, &card) in cols.iter_mut().zip(row) {
-                            draw_card(col, &mut next_section, settings, card);
-                        }
-                    });
+            if let Some(engine) = draw_engine_cards(ui, &engines[..count], active) {
+                if Some(engine) == active {
+                    self.settings_section = engine.section();
+                } else {
+                    engine.apply_to(settings);
                 }
-            }
-            if let Some(sec) = next_section {
-                self.settings_section = sec;
             }
         });
 
@@ -766,18 +800,4 @@ impl PlayerApp {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn automatic_shows_an_engine_only_if_a_playback_backend_exists() {
-        let expected = if cfg!(windows_spatial_output) {
-            Some(ActiveEngine::WindowsPassthrough)
-        } else if cfg!(macinrender_output) {
-            Some(ActiveEngine::Speakers)
-        } else {
-            None
-        };
-        assert_eq!(ActiveEngine::of(&OutputSettings::default()), expected);
-    }
-}
+mod tests;
