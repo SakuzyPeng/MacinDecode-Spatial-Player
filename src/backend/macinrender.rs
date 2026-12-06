@@ -1057,16 +1057,18 @@ fn with_scene_frame<T>(
         ));
     }
     let start = block.start_frame().saturating_add(i64::from(offset));
+    let duration = block.duration_frames() - offset;
     let mut updates = frame_updates(block, offset, &initial, routed.is_some(), screen_mapping);
     if let Some(policy) = metadata_policy {
         let objects = &mut initial[..block.objects().len()];
-        policy.prepare(start, objects, &mut updates, signature.lfe_element_ids())?;
+        let source_lfes = signature.lfe_element_ids();
+        policy.prepare(start, duration, objects, &mut updates, source_lfes)?;
     }
     submit(&native::Frame {
         epoch,
         generation: u64::from(block.configuration_generation()),
         start,
-        duration: block.duration_frames() - offset,
+        duration,
         complete: block.state_complete(),
         planes: &planes,
         initial: &initial,
