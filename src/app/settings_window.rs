@@ -7,7 +7,7 @@ use eframe::egui::{self, Align, Layout, RichText, Stroke};
 
 use super::{PlayerApp, draw_head_page, theme};
 use crate::backend::{BinauralRenderer, OutputSettings, SpatialBackendKind};
-use crate::ui_kit::{self, BadgeTone, BannerTone};
+use crate::ui_kit::{self, BadgeTone};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(super) enum SettingsSection {
@@ -112,6 +112,59 @@ impl ActiveEngine {
             }
         }
     }
+}
+
+/// This strip stays outside the scrolling page and keeps the same height in every state.
+fn draw_output_status(
+    root: &mut egui::Ui,
+    active: Option<ActiveEngine>,
+    error: Option<&str>,
+    waiting: bool,
+    preparing: bool,
+) {
+    egui::Panel::bottom("settings-output-status")
+        .resizable(false)
+        .exact_size(32.0)
+        .frame(
+            egui::Frame::NONE
+                .fill(theme::STAGE)
+                .inner_margin(egui::Margin::symmetric(12, 0)),
+        )
+        .show(root, |ui| {
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                let (text, colour) = if let Some(error) = error {
+                    (error, theme::WARNING)
+                } else if waiting {
+                    (
+                        "Room change pending. Resume playback to apply it.",
+                        theme::TEXT,
+                    )
+                } else if preparing {
+                    ui.add(egui::Spinner::new().size(14.0));
+                    ("Preparing audio settings…", theme::TEXT)
+                } else {
+                    ui.label(
+                        RichText::new("Current output")
+                            .size(11.5)
+                            .color(theme::MUTED),
+                    );
+                    (
+                        active.map_or("No playback backend available", ActiveEngine::label),
+                        theme::INK,
+                    )
+                };
+                // A multiline diagnostic must also fit the strip. The tooltip keeps the full text.
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(text.lines().next().unwrap_or_default())
+                            .size(11.5)
+                            .color(colour),
+                    )
+                    .truncate(),
+                )
+                .on_hover_text(text);
+            });
+        });
 }
 
 fn draw_engine_cards(
@@ -470,6 +523,16 @@ impl PlayerApp {
                 });
             });
 
+        let waiting_for_playback = self.output.room_switch_pending() && !self.playback_intent;
+        let preparing = self.output.renderer_change_pending();
+        draw_output_status(
+            root,
+            active_engine,
+            self.audio_settings_error.as_deref(),
+            waiting_for_playback,
+            preparing,
+        );
+
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::NONE
@@ -481,27 +544,6 @@ impl PlayerApp {
                     .id_salt(("unified-settings-scroll", self.settings_section as u8))
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        if let Some(error) = &self.audio_settings_error {
-                            ui_kit::banner(ui, BannerTone::Warning, |ui| {
-                                ui.colored_label(theme::WARNING, error);
-                            });
-                            ui.add_space(10.0);
-                        }
-                        if self.output.room_switch_pending() && !self.playback_intent {
-                            ui_kit::banner(ui, BannerTone::Accent, |ui| {
-                                ui.label("Room change pending. Resume playback to apply it.");
-                            });
-                            ui.add_space(10.0);
-                        } else if self.output.renderer_change_pending() {
-                            ui_kit::banner(ui, BannerTone::Neutral, |ui| {
-                                ui.horizontal(|ui| {
-                                    ui.spinner();
-                                    ui.label("Preparing audio settings…");
-                                });
-                            });
-                            ui.add_space(10.0);
-                        }
-
                         match self.settings_section {
                             SettingsSection::Output => {
                                 self.draw_output_mode_overview(ui, settings, editable);

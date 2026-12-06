@@ -118,6 +118,49 @@ fn card_action_offset(
 }
 
 #[test]
+fn output_status_does_not_move_the_scrolling_page() {
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    let mut page = None;
+    for (error, waiting, preparing, message) in [
+        (None, false, false, "Current output"),
+        (None, false, true, "Preparing audio settings…"),
+        (
+            None,
+            true,
+            true,
+            "Room change pending. Resume playback to apply it.",
+        ),
+        (
+            Some("Could not open output\nAdditional details"),
+            false,
+            false,
+            "Could not open output",
+        ),
+    ] {
+        let mut bounds = egui::Rect::NOTHING;
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(410., 500.),
+                )),
+                ..Default::default()
+            },
+            |root| {
+                draw_output_status(root, Some(ActiveEngine::SafHrtf), error, waiting, preparing);
+                egui::CentralPanel::default().show(root, |ui| {
+                    bounds = ui.available_rect_before_wrap();
+                });
+            },
+        );
+        output.textures_delta.clear();
+        assert_eq!(bounds, *page.get_or_insert(bounds));
+        assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.job.text == message && t.visual_bounding_rect().top() >= bounds.bottom())));
+    }
+}
+
+#[test]
 fn automatic_shows_an_engine_only_if_a_playback_backend_exists() {
     let expected = if cfg!(windows_spatial_output) {
         Some(ActiveEngine::WindowsPassthrough)

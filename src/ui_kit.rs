@@ -26,7 +26,6 @@ pub enum BadgeTone {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BannerTone {
     Neutral,
-    Accent,
     Warning,
 }
 
@@ -95,7 +94,6 @@ pub fn hairline(ui: &mut Ui) {
 pub fn banner<R>(ui: &mut Ui, tone: BannerTone, contents: impl FnOnce(&mut Ui) -> R) -> R {
     let (fill, stroke) = match tone {
         BannerTone::Neutral => (theme::STAGE, BORDER_STRONG),
-        BannerTone::Accent => (theme::ACCENT_SOFT, theme::ACCENT),
         BannerTone::Warning => (WARNING_SOFT, theme::WARNING),
     };
     egui::Frame::NONE
