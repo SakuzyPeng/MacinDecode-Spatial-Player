@@ -48,7 +48,7 @@ impl Rgb {
         clippy::cast_sign_loss,
         reason = "channels are clamped to 0..=1 before scaling into a u8"
     )]
-    fn to_bytes(self) -> [u8; 4] {
+    pub(super) fn to_bytes(self) -> [u8; 4] {
         [
             (self.red.clamp(0.0, 1.0) * 255.0 + 0.5) as u8,
             (self.green.clamp(0.0, 1.0) * 255.0 + 0.5) as u8,
@@ -551,7 +551,7 @@ fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     ]
 }
 
-fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+pub(super) fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 

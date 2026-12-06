@@ -1884,6 +1884,7 @@ impl PlayerApp {
             &head,
             self.output.posebridge(),
             enabled,
+            self.skins.active.as_ref(),
         );
         self.change_output_settings(settings, context);
         if recenter {
@@ -4448,6 +4449,7 @@ fn draw_head_page(
     mode: SpatialBackendKind,
     head: &crate::head_tracking::HeadSnapshot,
     camera: &mut ui_kit::HeadCamera,
+    skin: Option<&scene3d::skin::Skin>,
 ) -> (Option<[f32; 3]>, bool) {
     let mut manual = None;
     let mut recenter = false;
@@ -4487,7 +4489,7 @@ fn draw_head_page(
                 &mut angles,
                 !is_posebridge,
                 *camera,
-                true,
+                skin,
             );
             changed |= head_out.changed;
             recenter |= head_out.recenter;
@@ -4499,17 +4501,19 @@ fn draw_head_page(
                     for (index, label) in ["Yaw", "Pitch", "Roll"].into_iter().enumerate() {
                         ui.horizontal(|ui| {
                             let limit = if index == 1 { 85.0 } else { 180.0 };
-                            ui.add_sized(
+                            let axis_label = ui.add_sized(
                                 [44.0, 22.0],
                                 egui::Label::new(RichText::new(label).strong()),
                             );
                             changed |= ui
-                                .add(
+                                .add_sized(
+                                    [84.0, 32.0],
                                     egui::DragValue::new(&mut angles[index])
                                         .speed(0.5)
                                         .range(-limit..=limit)
                                         .suffix("°"),
                                 )
+                                .labelled_by(axis_label.id)
                                 .changed();
                         });
                     }
@@ -5700,6 +5704,54 @@ fn draw_drop_overlay(context: &egui::Context) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn orientation_fields_keep_the_same_bounds_across_poses() {
+        use crate::head_tracking::{HeadSnapshot, Quaternion};
+        let context = egui::Context::default();
+        context.enable_accesskit();
+        theme::install(&context);
+        let mut settings = OutputSettings::default();
+        let mut camera = ui_kit::HeadCamera::Iso;
+        let mut previous = None;
+        for angles in [[0.; 3], [-179.9, 84.9, 120.5], [16., -12., -169.5]] {
+            let head = HeadSnapshot {
+                pose: Quaternion::from_euler(angles),
+                ..Default::default()
+            };
+            let mut output = context.run_ui(egui::RawInput::default(), |ui| {
+                draw_head_page(
+                    ui,
+                    &mut settings,
+                    SpatialBackendKind::SafBinaural,
+                    &head,
+                    &mut camera,
+                    None,
+                );
+            });
+            output.textures_delta.clear();
+            let bounds: Vec<_> = output
+                .platform_output
+                .accesskit_update
+                .unwrap()
+                .nodes
+                .into_iter()
+                .filter(|(_, n)| n.role() == egui::accesskit::Role::SpinButton)
+                .map(|(_, n)| n.bounds().unwrap())
+                .collect();
+            assert_eq!(bounds.len(), 3);
+            for rect in &bounds {
+                assert!(
+                    (rect.width() - 84.).abs() < 0.01 && (rect.height() - 32.).abs() < 0.01,
+                    "{rect:?}"
+                );
+            }
+            if let Some(previous) = previous {
+                assert_eq!(bounds, previous);
+            }
+            previous = Some(bounds);
+        }
+    }
 
     /// The claim `hptf_profile` exists to make — that it reads the format the
     /// way the renderer does — checked against the renderer rather than against

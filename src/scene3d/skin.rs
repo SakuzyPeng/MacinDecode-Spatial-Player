@@ -49,12 +49,12 @@ pub struct Skin {
 }
 
 #[derive(Debug)]
-struct Patch {
-    corners: [[f32; 3]; 4],
-    normal: [f32; 3],
-    colour: [u8; 4],
+pub(super) struct Patch {
+    pub(super) corners: [[f32; 3]; 4],
+    pub(super) normal: [f32; 3],
+    pub(super) colour: [u8; 4],
     limb: Limb,
-    overlay: bool,
+    pub(super) overlay: bool,
 }
 
 impl Skin {
@@ -89,6 +89,10 @@ impl Skin {
         };
         skin.rebuild();
         Ok(skin)
+    }
+
+    pub(super) fn head_patches(&self) -> impl Iterator<Item = &Patch> {
+        self.patches.iter().filter(|patch| patch.limb == Limb::Head)
     }
 
     pub fn legacy(&self) -> bool {

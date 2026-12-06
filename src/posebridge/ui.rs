@@ -3,6 +3,7 @@ use super::configuration::Settings;
 use super::service::{Command, Phase, Service, View, configuration};
 use super::{Device, Preferences, Transport, mounting};
 use crate::head_tracking::{HeadSnapshot, Quaternion};
+use crate::scene3d::skin::Skin;
 use eframe::egui;
 use posebridge_core as pb;
 use std::time::{Duration, Instant};
@@ -233,6 +234,7 @@ impl Panel {
         head: &HeadSnapshot,
         service: &Service,
         enabled: bool,
+        skin: Option<&Skin>,
     ) -> bool {
         if !self.open {
             return false;
@@ -254,7 +256,7 @@ impl Panel {
                             .inner_margin(egui::Margin::same(16)),
                     )
                     .show(root, |ui| {
-                        recenter = self.contents(ui, prefs, head, service, enabled);
+                        recenter = self.contents(ui, prefs, head, service, enabled, skin);
                     });
                 !close_requested
             },
@@ -276,6 +278,7 @@ impl Panel {
         head: &HeadSnapshot,
         service: &Service,
         enabled: bool,
+        skin: Option<&Skin>,
     ) -> bool {
         let view = service.view();
         self.sync_settings(prefs, &view);
@@ -325,7 +328,7 @@ impl Panel {
                     if wide(ui) {
                         ui.columns(2, |columns| {
                             section(&mut columns[0], "Listening direction", |ui| {
-                                Self::tracking(ui, prefs, head, service);
+                                Self::tracking(ui, prefs, head, service, skin);
                             });
                             section(&mut columns[1], "Mounting check", |ui| {
                                 self.mounting_check(ui, prefs, head);
@@ -333,7 +336,7 @@ impl Panel {
                         });
                     } else {
                         section(ui, "Listening direction", |ui| {
-                            Self::tracking(ui, prefs, head, service);
+                            Self::tracking(ui, prefs, head, service, skin);
                         });
                         ui.add_space(12.);
                         section(ui, "Mounting check", |ui| {
@@ -379,6 +382,7 @@ impl Panel {
         prefs: &mut Preferences,
         head: &HeadSnapshot,
         service: &Service,
+        skin: Option<&Skin>,
     ) {
         let mut angles = head.pose.euler();
         let [yaw, pitch, roll] = angles;
@@ -389,7 +393,7 @@ impl Panel {
                 &mut angles,
                 false,
                 crate::ui_kit::HeadCamera::Iso,
-                true,
+                skin,
             );
             ui.add_space(10.0);
             ui.vertical(|ui| {
@@ -399,6 +403,7 @@ impl Panel {
                     ("Roll", format!("{roll:+.1}°")),
                 ] {
                     crate::ui_kit::stage_box(ui, |ui| {
+                        ui.set_width(120.0);
                         crate::ui_kit::key_value(ui, axis, &value);
                     });
                     ui.add_space(4.0);
@@ -1050,6 +1055,7 @@ mod tests {
                                     &HeadSnapshot::default(),
                                     &service,
                                     true,
+                                    None,
                                 );
                             }
                         })

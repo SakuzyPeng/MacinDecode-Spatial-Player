@@ -126,6 +126,7 @@ fn wide_settings_use_both_columns_and_actions_stay_visible_when_scrolled() {
                                 &HeadSnapshot::default(),
                                 &service,
                                 true,
+                                None,
                             );
                         });
                 },

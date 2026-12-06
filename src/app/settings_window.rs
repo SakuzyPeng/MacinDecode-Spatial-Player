@@ -489,6 +489,7 @@ impl PlayerApp {
                                         mode,
                                         head,
                                         &mut self.head_camera,
+                                        self.skins.active.as_ref(),
                                     );
                                     *manual = m;
                                     *recenter |= r;

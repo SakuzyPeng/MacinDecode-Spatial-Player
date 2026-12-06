@@ -206,22 +206,30 @@ pub fn build(
 /// renders as one dark obelisk instead of a body. Graphite, well clear of the
 /// terracotta the dynamic objects own.
 fn add_figure(mesh: &mut MeshBuilder, figure: Figure, stance: Stance, view: &ViewContext) {
+    for part in figure.parts_in(stance) {
+        add_figure_part(mesh, part, view);
+    }
+}
+
+pub(super) fn add_figure_part(
+    mesh: &mut MeshBuilder,
+    part: super::figure::Part,
+    view: &ViewContext,
+) {
     let muted = Rgb::from_color32(theme::MUTED);
     let skin = muted.lerp(Rgb::from_color32(theme::TEXT), 0.22);
-    for part in figure.parts_in(stance) {
-        let base = match part.tone {
-            PartTone::Skin => skin,
-            PartTone::Cloth => muted.lerp(view.ink, 0.50),
-            // The hat encloses the head opaquely, so it *is* the head as far as
-            // the eye is concerned: keep it near skin, or the figure reads as a
-            // dark block balanced on a lighter body.
-            PartTone::Hat => skin.lerp(view.ink, 0.16),
-            PartTone::Eye => view.ink.lerp(Rgb::from_color32(theme::TEXT), 0.20),
-            PartTone::Facing => Rgb::from_color32(theme::ACCENT),
-            PartTone::Seat => seat_colour(),
-        };
-        mesh.add_oriented_box(part.centre, part.size, part.axes, base, view);
-    }
+    let base = match part.tone {
+        PartTone::Skin => skin,
+        PartTone::Cloth => muted.lerp(view.ink, 0.50),
+        // The hat encloses the head opaquely, so it *is* the head as far as
+        // the eye is concerned: keep it near skin, or the figure reads as a
+        // dark block balanced on a lighter body.
+        PartTone::Hat => skin.lerp(view.ink, 0.16),
+        PartTone::Eye => view.ink.lerp(Rgb::from_color32(theme::TEXT), 0.20),
+        PartTone::Facing => Rgb::from_color32(theme::ACCENT),
+        PartTone::Seat => seat_colour(),
+    };
+    mesh.add_oriented_box(part.centre, part.size, part.axes, base, view);
 }
 
 /// The listening seat: lighter than the listener, so the figure always reads on
