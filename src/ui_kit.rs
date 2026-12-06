@@ -468,8 +468,6 @@ pub fn draw_head_3d(
 
     if interactive {
         if response.double_clicked() {
-            *angles_deg = [0.0; 3];
-            output.changed = true;
             output.recenter = true;
         } else if response.dragged() {
             let delta = response.drag_delta();
@@ -821,4 +819,49 @@ fn shade_color(c: Color32, factor: f32) -> Color32 {
     let f = factor.clamp(0.0, 1.5);
     let ch = |v: u8| (f32::from(v) * f).round().clamp(0.0, 255.0) as u8;
     Color32::from_rgb(ch(c.r()), ch(c.g()), ch(c.b()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn double_click_recenters_without_requesting_a_manual_pose() {
+        let ctx = egui::Context::default();
+        let pos = egui::pos2(60.0, 60.0);
+        let mut angles = [15.0, 5.0, -3.0];
+        let mut recentered = false;
+        for frame in 0..5 {
+            let mut events = vec![egui::Event::PointerMoved(pos)];
+            if frame > 0 {
+                events.push(egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: frame % 2 == 1,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    time: Some(f64::from(frame) * 0.04),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let gesture = draw_head_3d(
+                        ui,
+                        egui::vec2(180.0, 160.0),
+                        &mut angles,
+                        true,
+                        HeadCamera::Front,
+                        false,
+                    );
+                    assert!(!gesture.changed);
+                    recentered |= gesture.recenter;
+                },
+            );
+            output.textures_delta.clear();
+        }
+        assert!(recentered);
+    }
 }
