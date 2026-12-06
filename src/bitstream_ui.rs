@@ -1,4 +1,4 @@
-use eframe::egui::{self, Align, Layout, RichText, Stroke};
+use eframe::egui::{self, Align, Color32, Layout, RichText, Stroke};
 use macindecode_ac4_inspect::{
     FieldStatus, InspectAudioSubstream, InspectDialogueEnhancement, InspectDownmix, InspectDrc,
     InspectLoudness, InspectMixing, InspectPreprocessing, InspectPresentation, InspectReport,
@@ -6,15 +6,23 @@ use macindecode_ac4_inspect::{
 };
 
 use crate::inspection::{
-    InspectionReport, InspectionSnapshot, InspectionState, field_summary_text, field_text,
+    FieldReport, InspectionReport, InspectionSnapshot, InspectionState, field_summary_text,
+    field_text,
 };
 use crate::model::SelectedSource;
 use crate::theme;
+use crate::ui_kit::{self, BadgeTone};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BitstreamAction {
     OpenDetails,
     Retry,
+}
+
+#[derive(Debug, Clone, Default)]
+struct DetailsFilterState {
+    query: String,
+    hide_absent: bool,
 }
 
 pub fn draw_card(
@@ -58,6 +66,12 @@ fn draw_pending_card(ui: &mut egui::Ui) -> Option<BitstreamAction> {
 }
 
 fn draw_ready_card(ui: &mut egui::Ui, snapshot: &InspectionSnapshot) -> Option<BitstreamAction> {
+    let codec_badge = report_codec_badge(&snapshot.report);
+    ui.horizontal(|ui| {
+        ui_kit::badge(ui, &codec_badge, BadgeTone::Accent);
+    });
+    ui.add_space(4.0);
+
     let InspectionReport::Ac4(report) = &snapshot.report else {
         match &snapshot.report {
             InspectionReport::Apac(report) => {
@@ -110,7 +124,8 @@ fn draw_ready_card(ui: &mut egui::Ui, snapshot: &InspectionSnapshot) -> Option<B
             RichText::new(format!(
                 "{presentation_count} P · {substream_count} SS · {issue_count} issues"
             ))
-            .size(10.0)
+            .size(10.5)
+            .monospace()
             .color(if issue_count == 0 {
                 theme::MUTED
             } else {
@@ -162,11 +177,28 @@ fn summary_rows<'a>(ui: &mut egui::Ui, values: impl IntoIterator<Item = &'a str>
 
 fn compact_key_value(ui: &mut egui::Ui, key: &str, value: &str) {
     ui.horizontal(|ui| {
-        ui.label(RichText::new(key).size(12.0).color(theme::MUTED));
+        ui.label(RichText::new(key).size(11.5).color(theme::MUTED));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.add(egui::Label::new(RichText::new(value).size(12.0).color(theme::TEXT)).truncate());
+            ui.add(
+                egui::Label::new(
+                    RichText::new(value)
+                        .size(11.5)
+                        .monospace()
+                        .color(theme::TEXT),
+                )
+                .truncate(),
+            );
         });
     });
+}
+
+fn report_codec_badge(report: &InspectionReport) -> String {
+    match report {
+        InspectionReport::Ac4(ac4) => format!("AC-4 · {}", source_kind_text(ac4.source.kind)),
+        InspectionReport::Apac(_) => "APAC · MP4".into(),
+        #[cfg(feature = "openjoc")]
+        InspectionReport::Eac3(_) => "E-AC-3 JOC".into(),
+    }
 }
 
 fn preferred_bit_rate(report: &InspectReport) -> &ReportedField {
@@ -274,23 +306,20 @@ pub fn draw_details(
 ) -> Option<BitstreamAction> {
     let mut action = None;
     egui::CentralPanel::default()
-        .frame(
-            egui::Frame::NONE
-                .fill(theme::BACKGROUND)
-                .inner_margin(egui::Margin::same(22)),
-        )
+        .frame(egui::Frame::NONE.fill(theme::BACKGROUND))
         .show(root, |ui| {
             details_header(ui, source, state);
-            ui.add_space(14.0);
+            ui_kit::hairline(ui);
             match state {
-                Some(InspectionState::Ready(snapshot)) => match &snapshot.report {
-                    InspectionReport::Ac4(report) => draw_report(ui, report),
-                    InspectionReport::Apac(report) => draw_fields(ui, report),
-                    #[cfg(feature = "openjoc")]
-                    InspectionReport::Eac3(report) => draw_fields(ui, report),
-                },
+                Some(InspectionState::Ready(snapshot)) => {
+                    draw_ready_details(ui, &snapshot.report);
+                }
                 Some(InspectionState::Failed(error)) => {
-                    action = draw_details_error(ui, error);
+                    egui::Frame::NONE
+                        .inner_margin(egui::Margin::same(20))
+                        .show(ui, |ui| {
+                            action = draw_details_error(ui, error);
+                        });
                 }
                 Some(InspectionState::Pending) | None => draw_details_pending(ui),
             }
@@ -298,43 +327,250 @@ pub fn draw_details(
     action
 }
 
-fn draw_fields(ui: &mut egui::Ui, report: &crate::inspection::FieldReport) {
-    egui::ScrollArea::vertical().show(ui, |ui| {
-        for (name, value) in &report.fields {
-            ui.label(RichText::new(name).strong());
-            ui.label(value);
-            ui.add_space(8.0);
-        }
-    });
-}
-
 fn details_header(ui: &mut egui::Ui, source: &SelectedSource, state: Option<&InspectionState>) {
-    ui.horizontal(|ui| {
-        ui.vertical(|ui| {
-            ui.heading(RichText::new("Bitstream details").color(theme::TEXT));
-            ui.label(
-                RichText::new(source.display_name())
-                    .size(12.0)
-                    .strong()
-                    .color(theme::TEXT),
-            );
-            ui.label(
-                RichText::new(source.path().display().to_string())
-                    .size(10.0)
-                    .color(theme::MUTED),
-            );
-        });
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let Some(InspectionState::Ready(snapshot)) = state else {
-                return;
-            };
-            if ui
-                .add_sized([108.0, 32.0], egui::Button::new("Copy report"))
-                .clicked()
-            {
-                ui.ctx().copy_text(snapshot.full_text.clone());
+    egui::Frame::NONE
+        .fill(theme::SURFACE)
+        .inner_margin(egui::Margin::symmetric(20, 16))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(
+                            RichText::new(source.display_name())
+                                .size(16.0)
+                                .strong()
+                                .color(theme::INK),
+                        );
+                        if let Some(InspectionState::Ready(snapshot)) = state {
+                            ui_kit::badge(
+                                ui,
+                                &report_codec_badge(&snapshot.report),
+                                BadgeTone::Accent,
+                            );
+                            if let InspectionReport::Ac4(ac4) = &snapshot.report {
+                                let count = ac4.issues.len();
+                                ui_kit::badge(
+                                    ui,
+                                    &if count == 0 {
+                                        "✓ 0 issues".into()
+                                    } else {
+                                        format!("! {count} issues")
+                                    },
+                                    if count == 0 {
+                                        BadgeTone::Success
+                                    } else {
+                                        BadgeTone::Warning
+                                    },
+                                );
+                            }
+                        }
+                    });
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(source.path().display().to_string())
+                                .size(11.0)
+                                .monospace()
+                                .color(theme::MUTED),
+                        )
+                        .truncate(),
+                    )
+                    .on_hover_text(source.path().display().to_string());
+                });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if let Some(InspectionState::Ready(snapshot)) = state
+                        && ui_kit::primary_button(ui, "Copy report").clicked()
+                    {
+                        ui.ctx().copy_text(snapshot.full_text.clone());
+                    }
+                    if ui.button("Reveal file").clicked() {
+                        let _ = opener::reveal(source.path());
+                    }
+                });
+            });
+
+            if let Some(InspectionState::Ready(snapshot)) = state {
+                ui.add_space(12.0);
+                draw_kpi_strip(ui, &snapshot.report);
             }
         });
+}
+
+fn draw_kpi_strip(ui: &mut egui::Ui, report: &InspectionReport) {
+    match report {
+        InspectionReport::Ac4(ac4) => {
+            let presentation = ac4.presentations.first();
+            let loudness = presentation.map_or_else(
+                || "—".to_owned(),
+                |p| field_summary_text(&p.loudness.loudness),
+            );
+            let peak = presentation.map_or_else(
+                || "No peak metadata".to_owned(),
+                |p| {
+                    format!(
+                        "{} true peak",
+                        field_summary_text(&p.loudness.maximum_true_peak)
+                    )
+                },
+            );
+            let rate_info = format!(
+                "{} · {}",
+                field_summary_text(&ac4.stream.sample_rate),
+                field_summary_text(&ac4.stream.frame_rate)
+            );
+            let frames = format!("{} frames", ac4.source.frame_count);
+            ui.columns(4, |cols| {
+                ui_kit::kpi_tile(
+                    &mut cols[0],
+                    "Bit rate / Core",
+                    &bit_rate_and_core_text(ac4),
+                    &ac4.stream.codec,
+                );
+                ui_kit::kpi_tile(
+                    &mut cols[1],
+                    "Content / Profile",
+                    &content_summary_text(ac4),
+                    &format!(
+                        "{} P · {} SS",
+                        ac4.presentations.len(),
+                        ac4.audio_substreams.len()
+                    ),
+                );
+                ui_kit::kpi_tile(&mut cols[2], "Loudness / Peak", &loudness, &peak);
+                ui_kit::kpi_tile(&mut cols[3], "Stream Health", &rate_info, &frames);
+            });
+        }
+        InspectionReport::Apac(apac) => {
+            ui.columns(3, |cols| {
+                ui_kit::kpi_tile(&mut cols[0], "Bit rate / Core", &apac.summary[0], "APAC");
+                ui_kit::kpi_tile(&mut cols[1], "Content", &apac.summary[1], "Channel array");
+                ui_kit::kpi_tile(&mut cols[2], "Stream", &apac.summary[2], "");
+            });
+        }
+        #[cfg(feature = "openjoc")]
+        InspectionReport::Eac3(eac3) => {
+            ui.columns(3, |cols| {
+                ui_kit::kpi_tile(&mut cols[0], "Decoder", &eac3.summary[0], "OpenJOC");
+                ui_kit::kpi_tile(
+                    &mut cols[1],
+                    "Encoded layout",
+                    &eac3.summary[1],
+                    "E-AC-3 + JOC",
+                );
+                ui_kit::kpi_tile(&mut cols[2], "Playback", &eac3.summary[2], "");
+            });
+        }
+    }
+}
+
+fn draw_ready_details(ui: &mut egui::Ui, report: &InspectionReport) {
+    let filter_id = egui::Id::new("bitstream-details-filter-state");
+    let mut filter = ui
+        .ctx()
+        .data_mut(|d| d.get_temp::<DetailsFilterState>(filter_id))
+        .unwrap_or_default();
+
+    let mut expand_all = false;
+    let mut collapse_all = false;
+
+    let mut all_rows = match report {
+        InspectionReport::Ac4(ac4) => collect_report_rows(ui.ctx(), ac4, &filter),
+        InspectionReport::Apac(apac) => {
+            collect_field_report_rows(ui.ctx(), "APAC Stream", apac, &filter)
+        }
+        #[cfg(feature = "openjoc")]
+        InspectionReport::Eac3(eac3) => {
+            collect_field_report_rows(ui.ctx(), "E-AC-3 JOC Stream", eac3, &filter)
+        }
+    };
+    let field_count = all_rows
+        .iter()
+        .filter(|row| matches!(row, DetailTableRow::Field { .. }))
+        .count();
+
+    // Filter & expand/collapse toolbar
+    egui::Frame::NONE
+        .fill(theme::STAGE)
+        .inner_margin(egui::Margin::symmetric(20, 8))
+        .show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui_kit::search_bar(
+                    ui,
+                    &mut filter.query,
+                    "Filter fields (e.g. peak, DRC, CRC)…",
+                    240.0,
+                );
+                ui.checkbox(&mut filter.hide_absent, "Hide absent");
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.add(egui::Button::new("Collapse all").small()).clicked() {
+                        collapse_all = true;
+                    }
+                    if ui.add(egui::Button::new("Expand all").small()).clicked() {
+                        expand_all = true;
+                    }
+                    ui_kit::badge(ui, &format!("{field_count} fields"), BadgeTone::Neutral);
+                });
+            });
+        });
+    ui_kit::hairline(ui);
+
+    if expand_all || collapse_all {
+        let target = expand_all;
+        for row in &all_rows {
+            if let DetailTableRow::Section {
+                state_id,
+                default_open,
+                ..
+            } = row
+            {
+                let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(
+                    ui.ctx(),
+                    *state_id,
+                    *default_open,
+                );
+                state.set_open(target);
+                state.store(ui.ctx());
+            }
+        }
+        all_rows = match report {
+            InspectionReport::Ac4(ac4) => collect_report_rows(ui.ctx(), ac4, &filter),
+            InspectionReport::Apac(apac) => {
+                collect_field_report_rows(ui.ctx(), "APAC Stream", apac, &filter)
+            }
+            #[cfg(feature = "openjoc")]
+            InspectionReport::Eac3(eac3) => {
+                collect_field_report_rows(ui.ctx(), "E-AC-3 JOC Stream", eac3, &filter)
+            }
+        };
+    }
+
+    ui.ctx().data_mut(|d| d.insert_temp(filter_id, filter));
+
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        draw_table_header(ui);
+        if all_rows.is_empty() {
+            egui::Frame::NONE
+                .inner_margin(egui::Margin::same(24))
+                .show(ui, |ui| {
+                    ui.centered_and_justified(|ui| {
+                        ui.label(
+                            RichText::new("No matching bitstream fields.")
+                                .size(12.0)
+                                .color(theme::MUTED),
+                        );
+                    });
+                });
+            return;
+        }
+        egui::ScrollArea::vertical()
+            .id_salt("bitstream-details-scroll")
+            .auto_shrink([false, false])
+            .animated(false)
+            .show_rows(ui, DETAIL_ROW_HEIGHT, all_rows.len(), |ui, visible_rows| {
+                for row_index in visible_rows {
+                    draw_table_row(ui, &all_rows[row_index]);
+                }
+            });
     });
 }
 
@@ -348,16 +584,16 @@ fn draw_details_pending(ui: &mut egui::Ui) {
 
 fn draw_details_error(ui: &mut egui::Ui, error: &str) -> Option<BitstreamAction> {
     let mut action = None;
-    detail_frame(ui, |ui| {
+    ui_kit::banner(ui, ui_kit::BannerTone::Warning, |ui| {
         ui.label(
             RichText::new("Inspection failed")
                 .strong()
                 .color(theme::WARNING),
         );
-        ui.label(RichText::new(error).size(11.0).color(theme::MUTED));
+        ui.add(egui::Label::new(RichText::new(error).size(11.5).color(theme::TEXT)).wrap());
         ui.add_space(8.0);
         if ui
-            .add_sized([96.0, 32.0], egui::Button::new("Retry"))
+            .add_sized([96.0, 30.0], egui::Button::new("Retry"))
             .clicked()
         {
             action = Some(BitstreamAction::Retry);
@@ -368,6 +604,14 @@ fn draw_details_error(ui: &mut egui::Ui, error: &str) -> Option<BitstreamAction>
 
 const DETAIL_ROW_HEIGHT: f32 = 28.0;
 const DETAIL_HEADER_HEIGHT: f32 = 30.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ValueTone {
+    Normal,
+    Absent,
+    Success,
+    Warning,
+}
 
 enum DetailTableRow {
     Section {
@@ -382,6 +626,7 @@ enum DetailTableRow {
         value: String,
         depth: u8,
         alternate: bool,
+        tone: ValueTone,
     },
 }
 
@@ -390,15 +635,19 @@ struct DetailTable {
     rows: Vec<DetailTableRow>,
     field_depth: u8,
     alternate: bool,
+    query: String,
+    hide_absent: bool,
 }
 
 impl DetailTable {
-    fn new(context: &egui::Context) -> Self {
+    fn new(context: &egui::Context, filter: &DetailsFilterState) -> Self {
         Self {
             context: context.clone(),
             rows: Vec::new(),
             field_depth: 0,
             alternate: false,
+            query: filter.query.trim().to_lowercase(),
+            hide_absent: filter.hide_absent,
         }
     }
 
@@ -410,14 +659,18 @@ impl DetailTable {
         depth: u8,
         contents: impl FnOnce(&mut Self),
     ) {
-        let open = egui::collapsing_header::CollapsingState::load_with_default_open(
+        let title = title.into();
+        let filtering = !self.query.is_empty();
+        let stored_open = egui::collapsing_header::CollapsingState::load_with_default_open(
             &self.context,
             state_id,
             default_open,
         )
         .is_open();
+        let open = filtering || stored_open;
+        let header_index = self.rows.len();
         self.rows.push(DetailTableRow::Section {
-            title: title.into(),
+            title,
             state_id,
             default_open,
             open,
@@ -427,41 +680,72 @@ impl DetailTable {
         if open {
             let previous_depth = self.field_depth;
             self.field_depth = depth + 1;
+            let before_children = self.rows.len();
             contents(self);
             self.field_depth = previous_depth;
+            // When searching, omit sections that had zero matching rows.
+            if filtering && self.rows.len() == before_children {
+                self.rows.truncate(header_index);
+            }
         }
     }
 
     fn field(&mut self, label: impl Into<String>, value: impl Into<String>) {
+        self.field_toned(label, value, ValueTone::Normal);
+    }
+
+    fn field_toned(&mut self, label: impl Into<String>, value: impl Into<String>, tone: ValueTone) {
+        let label = label.into();
+        let value = value.into();
+        let is_absent = tone == ValueTone::Absent || value == "Not present";
+        if self.hide_absent && is_absent {
+            return;
+        }
+        if !self.query.is_empty()
+            && !label.to_lowercase().contains(&self.query)
+            && !value.to_lowercase().contains(&self.query)
+        {
+            return;
+        }
+        let final_tone = if is_absent { ValueTone::Absent } else { tone };
         self.rows.push(DetailTableRow::Field {
-            label: label.into(),
-            value: value.into(),
+            label,
+            value,
             depth: self.field_depth,
             alternate: self.alternate,
+            tone: final_tone,
         });
         self.alternate = !self.alternate;
     }
 }
 
-fn draw_report(ui: &mut egui::Ui, report: &InspectReport) {
-    let rows = collect_report_rows(ui.ctx(), report);
-    ui.scope(|ui| {
-        ui.spacing_mut().item_spacing.y = 0.0;
-        draw_table_header(ui);
-        egui::ScrollArea::vertical()
-            .id_salt("bitstream-details-scroll")
-            .auto_shrink([false, false])
-            .animated(false)
-            .show_rows(ui, DETAIL_ROW_HEIGHT, rows.len(), |ui, visible_rows| {
-                for row_index in visible_rows {
-                    draw_table_row(ui, &rows[row_index]);
-                }
-            });
-    });
+fn collect_field_report_rows(
+    context: &egui::Context,
+    section_title: &str,
+    report: &FieldReport,
+    filter: &DetailsFilterState,
+) -> Vec<DetailTableRow> {
+    let mut table = DetailTable::new(context, filter);
+    table.group(
+        section_title,
+        egui::Id::new(("details-field-report", section_title)),
+        true,
+        0,
+        |table| {
+            for (name, value) in &report.fields {
+                table.field(name, value);
+            }
+        },
+    );
+    table.rows
 }
 
-fn collect_report_rows(context: &egui::Context, report: &InspectReport) -> Vec<DetailTableRow> {
-    let mut table = DetailTable::new(context);
+fn collect_report_rows(
+    context: &egui::Context,
+    report: &InspectReport,
+    filter: &DetailsFilterState,
+) -> Vec<DetailTableRow> {
+    let mut table = DetailTable::new(context, filter);
     table.group("Audio", egui::Id::new("details-audio"), true, 0, |table| {
         draw_audio(table, report);
     });
@@ -763,13 +1047,18 @@ fn draw_dialogue_enhancement(table: &mut DetailTable, de: &InspectDialogueEnhanc
 
 fn draw_issues(table: &mut DetailTable, report: &InspectReport) {
     if report.issues.is_empty() {
-        table.field("Status", "None");
+        table.field_toned(
+            "Status",
+            "No bitstream conformance issues reported",
+            ValueTone::Success,
+        );
         return;
     }
     for issue in &report.issues {
-        table.field(
+        table.field_toned(
             format!("{} · {}", issue.severity, issue.code),
             &issue.message,
+            ValueTone::Warning,
         );
         let context = issue_context(
             issue.frame_index,
@@ -803,24 +1092,24 @@ fn draw_table_header(ui: &mut egui::Ui) {
     );
     let divider_x = rect.left() + detail_field_width(rect.width());
     ui.painter()
-        .rect_filled(rect, egui::CornerRadius::ZERO, theme::SURFACE);
+        .rect_filled(rect, egui::CornerRadius::ZERO, theme::STAGE);
     draw_table_dividers(ui, rect, divider_x);
 
     draw_cell_label(
         ui,
-        table_cell_rect(rect, rect.left() + 12.0, divider_x - 10.0),
-        RichText::new("Field")
-            .size(12.0)
+        table_cell_rect(rect, rect.left() + 14.0, divider_x - 10.0),
+        RichText::new("FIELD")
+            .size(11.0)
             .strong()
-            .color(theme::TEXT),
+            .color(theme::MUTED),
     );
     draw_cell_label(
         ui,
-        table_cell_rect(rect, divider_x + 12.0, rect.right() - 10.0),
-        RichText::new("Value")
-            .size(12.0)
+        table_cell_rect(rect, divider_x + 14.0, rect.right() - 10.0),
+        RichText::new("VALUE")
+            .size(11.0)
             .strong()
-            .color(theme::TEXT),
+            .color(theme::MUTED),
     );
 }
 
@@ -838,7 +1127,8 @@ fn draw_table_row(ui: &mut egui::Ui, row: &DetailTableRow) {
             value,
             depth,
             alternate,
-        } => draw_field_row(ui, label, value, *depth, *alternate),
+            tone,
+        } => draw_field_row(ui, label, value, *depth, *alternate, *tone),
     }
 }
 
@@ -858,7 +1148,7 @@ fn draw_section_row(
     let fill = if response.hovered() {
         theme::HOVER
     } else if depth == 0 {
-        theme::ACCENT_SOFT
+        ui_kit::SECTION_BG
     } else {
         theme::STAGE
     };
@@ -881,12 +1171,12 @@ fn draw_section_row(
         displayed_open = !displayed_open;
     }
 
-    let left = rect.left() + 10.0 + f32::from(depth) * 18.0;
+    let left = rect.left() + 12.0 + f32::from(depth) * 18.0;
     draw_disclosure_icon(ui, egui::pos2(left + 4.0, rect.center().y), displayed_open);
     draw_cell_label(
         ui,
         table_cell_rect(rect, left + 18.0, rect.right() - 10.0),
-        RichText::new(title).size(12.0).strong().color(theme::TEXT),
+        RichText::new(title).size(12.0).strong().color(theme::INK),
     );
 }
 
@@ -906,18 +1196,28 @@ fn draw_disclosure_icon(ui: &egui::Ui, center: egui::Pos2, open: bool) {
     };
     ui.painter().add(egui::Shape::convex_polygon(
         points,
-        theme::TEXT,
+        theme::MUTED,
         Stroke::NONE,
     ));
 }
 
-fn draw_field_row(ui: &mut egui::Ui, label: &str, value: &str, depth: u8, alternate: bool) {
-    let (rect, _) = ui.allocate_exact_size(
+fn draw_field_row(
+    ui: &mut egui::Ui,
+    label: &str,
+    value: &str,
+    depth: u8,
+    alternate: bool,
+    tone: ValueTone,
+) {
+    let (rect, response) = ui.allocate_exact_size(
         egui::vec2(ui.available_width(), DETAIL_ROW_HEIGHT),
         egui::Sense::hover(),
     );
-    let fill = if alternate {
-        theme::STAGE
+    let hovered = response.hovered();
+    let fill = if hovered {
+        theme::HOVER
+    } else if alternate {
+        theme::BACKGROUND
     } else {
         theme::SURFACE
     };
@@ -926,17 +1226,55 @@ fn draw_field_row(ui: &mut egui::Ui, label: &str, value: &str, depth: u8, altern
 
     let divider_x = rect.left() + detail_field_width(rect.width());
     draw_table_dividers(ui, rect, divider_x);
-    let label_left = rect.left() + 12.0 + f32::from(depth) * 18.0;
+    let label_left = rect.left() + 14.0 + f32::from(depth) * 18.0;
     draw_cell_label(
         ui,
         table_cell_rect(rect, label_left, divider_x - 10.0),
-        RichText::new(label).size(11.0).color(theme::MUTED),
+        RichText::new(label).size(11.5).color(theme::MUTED),
     );
+
+    let value_color = match tone {
+        ValueTone::Normal => theme::TEXT,
+        ValueTone::Absent => theme::MUTED,
+        ValueTone::Success => theme::SUCCESS,
+        ValueTone::Warning => theme::WARNING,
+    };
+    let copy_reserve = if hovered { 52.0 } else { 10.0 };
     draw_cell_label(
         ui,
-        table_cell_rect(rect, divider_x + 12.0, rect.right() - 10.0),
-        RichText::new(value).size(11.0).color(theme::TEXT),
+        table_cell_rect(rect, divider_x + 14.0, rect.right() - copy_reserve),
+        RichText::new(value)
+            .size(11.5)
+            .monospace()
+            .color(value_color),
     );
+
+    if hovered {
+        let btn_rect = egui::Rect::from_min_max(
+            egui::pos2(
+                (rect.right() - 46.0).max(divider_x + 20.0),
+                rect.top() + 3.0,
+            ),
+            egui::pos2(rect.right() - 6.0, rect.bottom() - 3.0),
+        );
+        let _ = ui.scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(btn_rect)
+                .layout(Layout::centered_and_justified(egui::Direction::LeftToRight)),
+            |ui| {
+                if ui
+                    .add(
+                        egui::Button::new(RichText::new("Copy").size(10.5).color(theme::TEXT))
+                            .fill(theme::SURFACE)
+                            .stroke(Stroke::new(1.0, Color32::from_rgb(217, 204, 186))),
+                    )
+                    .clicked()
+                {
+                    ui.ctx().copy_text(value.to_owned());
+                }
+            },
+        );
+    }
 }
 
 fn draw_table_dividers(ui: &egui::Ui, rect: egui::Rect, divider_x: f32) {
@@ -981,16 +1319,20 @@ fn detail_field_width(total_width: f32) -> f32 {
 
 fn detail_fields(table: &mut DetailTable, fields: &[(&str, &ReportedField)]) {
     for (label, field) in fields {
-        table.field(*label, field_text(field, true));
+        let tone = match field.status {
+            FieldStatus::Present => {
+                if *label == "CRC errors"
+                    && field.value.as_ref().and_then(serde_json::Value::as_u64) == Some(0)
+                {
+                    ValueTone::Success
+                } else {
+                    ValueTone::Normal
+                }
+            }
+            _ => ValueTone::Absent,
+        };
+        table.field_toned(*label, field_text(field, true), tone);
     }
-}
-
-fn detail_frame(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui)) {
-    egui::Frame::NONE
-        .fill(theme::SURFACE)
-        .stroke(Stroke::new(1.0, theme::BORDER))
-        .inner_margin(egui::Margin::same(12))
-        .show(ui, contents);
 }
 
 #[cfg(test)]

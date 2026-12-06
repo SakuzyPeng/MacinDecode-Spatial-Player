@@ -33,6 +33,7 @@ pub const HEADER_SIZE: f32 = 26.0;
 
 /// The puck on the Head page, where it is also the drag target that replaced a
 /// labelled grey box.
+#[allow(dead_code)]
 pub const PAGE_SIZE: f32 = 56.0;
 
 /// Degrees per point of drag, on either puck.

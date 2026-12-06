@@ -23,6 +23,7 @@ use crate::room_package::{
     BUILTIN_MANIFEST, REVERBERATION_TOLERANCE, RoomGeometry, Surface, storage,
 };
 use crate::scene3d::room::RoomView;
+use crate::ui_kit::{self, BadgeTone, BannerTone};
 
 /// A room manifest read once for the page, keyed by its path.
 pub(super) type RoomGeometrySlot = Option<(String, Result<RoomGeometry, String>)>;
@@ -226,29 +227,51 @@ impl PlayerApp {
     }
 
     /// The binaural mode's renderer page: which renderer, then its controls.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn draw_binaural_page(
         &mut self,
         ui: &mut egui::Ui,
         settings: &mut OutputSettings,
         context: &egui::Context,
     ) {
-        ui.horizontal(|ui| {
-            ui.label("Binaural renderer");
-            egui::ComboBox::from_id_salt("binaural-renderer")
-                .selected_text(settings.binaural_renderer.label())
-                .show_ui(ui, |ui| {
-                    for renderer in BinauralRenderer::ALL {
-                        ui.selectable_value(
-                            &mut settings.binaural_renderer,
-                            renderer,
-                            renderer.label(),
-                        );
-                    }
+        egui::Frame::NONE
+            .fill(theme::SURFACE)
+            .stroke(egui::Stroke::new(1.0, theme::BORDER))
+            .inner_margin(egui::Margin::symmetric(10, 6))
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        egui::RichText::new("Binaural renderer")
+                            .size(12.0)
+                            .strong()
+                            .color(theme::TEXT),
+                    );
+                    egui::ComboBox::from_id_salt("binaural-renderer")
+                        .selected_text(settings.binaural_renderer.label())
+                        .show_ui(ui, |ui| {
+                            for renderer in BinauralRenderer::ALL {
+                                ui.selectable_value(
+                                    &mut settings.binaural_renderer,
+                                    renderer,
+                                    renderer.label(),
+                                );
+                            }
+                        });
+                    ui_kit::badge(
+                        ui,
+                        match settings.binaural_renderer {
+                            BinauralRenderer::SafHrtf => "Free-field engine",
+                            BinauralRenderer::Room => "Acoustic room engine",
+                        },
+                        BadgeTone::Accent,
+                    );
                 });
-        });
+            });
+        ui.add_space(6.0);
         match settings.binaural_renderer {
             BinauralRenderer::SafHrtf => {
                 self.draw_hrtf_page(ui, settings, context);
+                ui.add_space(6.0);
                 ui.collapsing("Room packages", |ui| {
                     self.draw_room_folder(ui, context);
                     self.draw_room_hrir(ui, settings, context);
@@ -256,6 +279,16 @@ impl PlayerApp {
             }
             BinauralRenderer::Room => self.draw_room_controls(ui, settings, context),
         }
+    }
+
+    #[cfg_attr(test, allow(dead_code))]
+    pub(super) fn draw_room_controls_public(
+        &mut self,
+        ui: &mut egui::Ui,
+        settings: &mut OutputSettings,
+        context: &egui::Context,
+    ) {
+        self.draw_room_controls(ui, settings, context);
     }
 
     fn draw_room_folder(&mut self, ui: &mut egui::Ui, context: &egui::Context) {
@@ -273,103 +306,182 @@ impl PlayerApp {
             }
         });
         if !self.rooms.message.is_empty() {
-            ui.label(&self.rooms.message);
+            ui.label(
+                egui::RichText::new(&self.rooms.message)
+                    .size(11.5)
+                    .color(theme::MUTED),
+            );
         }
     }
 
+    #[allow(clippy::too_many_lines)]
     fn draw_room_controls(
         &mut self,
         ui: &mut egui::Ui,
         settings: &mut OutputSettings,
         context: &egui::Context,
     ) {
-        let room = ui.label(if settings.room.is_empty() {
-            "Room: Built-in balanced reference listening room v1 (48 kHz)".to_owned()
-        } else {
-            format!("Room: {}", package_label(&settings.room))
-        });
-        if !settings.room.is_empty() {
-            room.on_hover_text(&settings.room);
-        }
-        self.draw_room_folder(ui, context);
-        if !settings.room.is_empty() && ui.button("Use built-in room").clicked() {
-            settings.room.clear();
-        }
-
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Room quality");
-            egui::ComboBox::from_id_salt("room-quality")
-                .selected_text(settings.room_quality.label())
-                .show_ui(ui, |ui| {
-                    for quality in RoomQuality::ALL {
-                        ui.selectable_value(&mut settings.room_quality, quality, quality.label());
-                    }
+        // Card 1: Room Package & Personal HRIR
+        ui_kit::section_title(ui, "Room Package & HRIR");
+        ui_kit::card(ui, |ui| {
+            let room = ui.label(
+                egui::RichText::new(if settings.room.is_empty() {
+                    "Room: Built-in balanced reference listening room v1 (48 kHz)".to_owned()
+                } else {
+                    format!("Room: {}", package_label(&settings.room))
                 })
-                .response
-                .on_hover_text(match settings.room_quality {
+                .strong(),
+            );
+            if !settings.room.is_empty() {
+                room.on_hover_text(&settings.room);
+            }
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                self.draw_room_folder(ui, context);
+                if !settings.room.is_empty() && ui.button("Use built-in room").clicked() {
+                    settings.room.clear();
+                }
+            });
+            ui.add_space(8.0);
+            ui_kit::hairline(ui);
+            ui.add_space(8.0);
+            self.draw_room_hrir(ui, settings, context);
+            ui.add_space(8.0);
+            ui_kit::hairline(ui);
+            ui.add_space(8.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    egui::RichText::new("Room quality")
+                        .size(12.0)
+                        .strong()
+                        .color(theme::TEXT),
+                );
+                ui_kit::segmented(
+                    ui,
+                    &mut settings.room_quality,
+                    &[
+                        (RoomQuality::Light, RoomQuality::Light.label()),
+                        (RoomQuality::Realtime, RoomQuality::Realtime.label()),
+                    ],
+                );
+            });
+            ui.label(
+                egui::RichText::new(match settings.room_quality {
                     RoomQuality::Realtime => "Full room filters with staggered reflection updates.",
                     RoomQuality::Light => {
                         "Reduces CPU use with shorter filters and fewer early reflections."
                     }
-                });
+                })
+                .size(11.0)
+                .color(theme::MUTED),
+            );
         });
 
-        self.draw_room_hrir(ui, settings, context);
-        self.draw_room_levels(ui, settings);
-
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Scene unit");
-            egui::ComboBox::from_id_salt("room-scale")
-                .selected_text(settings.room_scale.label())
-                .show_ui(ui, |ui| {
-                    for scale in RoomScale::ALL {
-                        ui.selectable_value(&mut settings.room_scale, scale, scale.label());
+        // Card 2: Early & Late Field Levels + Scene Unit
+        ui.add_space(12.0);
+        ui_kit::section_title(ui, "Acoustics & Scene Scale");
+        ui_kit::card(ui, |ui| {
+            self.draw_room_levels(ui, settings);
+            ui.add_space(10.0);
+            ui_kit::hairline(ui);
+            ui.add_space(8.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    egui::RichText::new("Scene unit")
+                        .size(12.0)
+                        .strong()
+                        .color(theme::TEXT),
+                );
+                ui_kit::segmented(
+                    ui,
+                    &mut settings.room_scale,
+                    &[
+                        (RoomScale::Automatic, RoomScale::Automatic.label()),
+                        (RoomScale::Fixed, RoomScale::Fixed.label()),
+                    ],
+                );
+                if settings.room_scale == RoomScale::Fixed {
+                    ui.add(
+                        egui::DragValue::new(&mut settings.room_metres_per_unit)
+                            .range(ROOM_METRES_PER_UNIT_RANGE)
+                            .speed(0.01)
+                            .max_decimals(2)
+                            .suffix(" m"),
+                    )
+                    .on_hover_text("How many metres one unit of Scene distance spans in the room.");
+                    if ui
+                        .add_enabled(
+                            settings.room_metres_per_unit.to_bits()
+                                != ROOM_METRES_PER_UNIT_DEFAULT.to_bits(),
+                            egui::Button::new("Reset"),
+                        )
+                        .clicked()
+                    {
+                        settings.room_metres_per_unit = ROOM_METRES_PER_UNIT_DEFAULT;
                     }
-                })
-                .response
-                .on_hover_text(match settings.room_scale {
+                }
+            });
+            ui.label(
+                egui::RichText::new(match settings.room_scale {
                     RoomScale::Automatic => "Each direction is mapped on its own, from the listener to that wall: unit distance reaches every wall, kept the room's boundary clearance away from it.",
                     RoomScale::Fixed => "One distance in every direction: sources are kept inside the walls along their own direction.",
-                });
-            if settings.room_scale == RoomScale::Fixed {
-                ui.add(
-                    egui::DragValue::new(&mut settings.room_metres_per_unit)
-                        .range(ROOM_METRES_PER_UNIT_RANGE)
-                        .speed(0.01)
-                        .max_decimals(2)
-                        .suffix(" m"),
-                )
-                .on_hover_text("How many metres one unit of Scene distance spans in the room.");
-                if ui
-                    .add_enabled(
-                        settings.room_metres_per_unit.to_bits()
-                            != ROOM_METRES_PER_UNIT_DEFAULT.to_bits(),
-                        egui::Button::new("Reset"),
-                    )
-                    .clicked()
-                {
-                    settings.room_metres_per_unit = ROOM_METRES_PER_UNIT_DEFAULT;
-                }
-            }
+                })
+                .size(11.0)
+                .color(theme::MUTED),
+            );
         });
 
-        self.draw_room_geometry(ui, settings);
+        // Card 3: Room Geometry
+        ui.add_space(12.0);
+        ui_kit::card(ui, |ui| {
+            self.draw_room_geometry(ui, settings);
+        });
 
-        ui.colored_label(
-            theme::MUTED,
-            "Renders at the selected room’s native sample rate around a fixed listening position. Switching rooms can happen during playback. Quality, HRIR, and scene unit changes prepare a new output.",
+        // Card 4: Screen Mapping
+        ui.add_space(12.0);
+        ui_kit::card(ui, |ui| {
+            egui::CollapsingHeader::new(if settings.room_screen.maps() {
+                "Screen mapping · on"
+            } else {
+                "Screen mapping · off"
+            })
+            .id_salt("room-screen-mapping")
+            .show(ui, |ui| self.draw_room_screens(ui, settings));
+        });
+
+        ui.add_space(8.0);
+        ui.label(
+            egui::RichText::new(
+                "Renders at the selected room’s native sample rate around a fixed listening position. Switching rooms can happen during playback. Quality, HRIR, and scene unit changes prepare a new output.",
+            )
+            .size(11.0)
+            .color(theme::MUTED),
         );
-        egui::CollapsingHeader::new(if settings.room_screen.maps() {
-            "Screen mapping · on"
-        } else {
-            "Screen mapping · off"
-        })
-        .id_salt("room-screen-mapping")
-        .show(ui, |ui| self.draw_room_screens(ui, settings));
     }
 
     fn draw_room_levels(&mut self, ui: &mut egui::Ui, settings: &mut OutputSettings) {
         let mut draft = self.room_levels_draft.unwrap_or(settings.room_levels);
+        let dirty = draft != settings.room_levels;
+        if dirty {
+            ui_kit::banner(ui, BannerTone::Accent, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        egui::RichText::new("Acoustic field changes pending")
+                            .size(11.5)
+                            .strong()
+                            .color(theme::INK),
+                    );
+                    if ui_kit::primary_button(ui, "Apply levels").clicked() {
+                        settings.room_levels = draft;
+                    }
+                    if ui.button("Revert").clicked() {
+                        draft = settings.room_levels;
+                    }
+                });
+            });
+            ui.add_space(8.0);
+        }
+
         for (label, mute, level, help) in [
             (
                 "Early reflections (per bounce)",
@@ -384,29 +496,43 @@ impl PlayerApp {
                 "Reverberant tail level relative to the room package.",
             ),
         ] {
-            let label = ui
-                .horizontal_wrapped(|ui| {
-                    let label = ui.label(label).on_hover_text(help);
-                    ui.checkbox(&mut level.muted, mute);
-                    label.id
-                })
-                .inner;
-            ui.add_enabled(
-                !level.muted,
-                egui::Slider::new(&mut level.db, RoomFieldLevel::RANGE).suffix(" dB"),
-            )
-            .labelled_by(label)
-            .on_hover_text(help);
-        }
-        ui.horizontal(|ui| {
-            if ui
-                .add_enabled(
-                    draft != settings.room_levels,
-                    egui::Button::new("Apply levels"),
+            ui_kit::stage_box(ui, |ui| {
+                let label_id = ui
+                    .horizontal_wrapped(|ui| {
+                        let lbl = ui
+                            .label(
+                                egui::RichText::new(label)
+                                    .size(12.0)
+                                    .strong()
+                                    .color(theme::TEXT),
+                            )
+                            .on_hover_text(help);
+                        ui_kit::badge(
+                            ui,
+                            if level.muted { "OFF" } else { "ON" },
+                            if level.muted {
+                                BadgeTone::Warning
+                            } else {
+                                BadgeTone::Success
+                            },
+                        );
+                        ui.checkbox(&mut level.muted, mute);
+                        lbl.id
+                    })
+                    .inner;
+                ui.add_enabled(
+                    !level.muted,
+                    egui::Slider::new(&mut level.db, RoomFieldLevel::RANGE).suffix(" dB"),
                 )
-                .clicked()
-            {
-                settings.room_levels = draft;
+                .labelled_by(label_id)
+                .on_hover_text(help);
+            });
+            ui.add_space(6.0);
+        }
+
+        ui.horizontal_wrapped(|ui| {
+            if !dirty {
+                let _ = ui.add_enabled(false, egui::Button::new("Apply levels"));
             }
             if ui
                 .add_enabled(
@@ -417,6 +543,9 @@ impl PlayerApp {
             {
                 draft = RoomLevels::default();
                 settings.room_levels = draft;
+            }
+            if draft.early.muted && draft.late.muted {
+                ui_kit::badge(ui, "Direct only (Early & Late OFF)", BadgeTone::Warning);
             }
         });
         self.room_levels_draft = (draft != settings.room_levels).then_some(draft);

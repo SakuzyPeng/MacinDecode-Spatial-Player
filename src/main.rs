@@ -30,6 +30,7 @@ mod scene3d;
 mod scene_view;
 mod skin_library;
 mod theme;
+mod ui_kit;
 
 fn main() {
     if let Err(error) = run() {

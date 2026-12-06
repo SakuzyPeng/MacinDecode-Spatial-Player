@@ -97,7 +97,7 @@ impl Check {
     }
 }
 
-#[derive(Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Tab {
     #[default]
     Tracking,
@@ -279,17 +279,27 @@ impl Panel {
     ) -> bool {
         let view = service.view();
         self.sync_settings(prefs, &view);
-        let recenter = self.connection_bar(ui, prefs, head, service, &view, enabled);
-        ui.separator();
-        ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.tab, Tab::Tracking, "Tracking");
-            ui.selectable_value(&mut self.tab, Tab::Device, "Device");
-            ui.selectable_value(&mut self.tab, Tab::Maintenance, "Maintenance");
-            ui.selectable_value(&mut self.tab, Tab::Magnetic, "Magnetic");
-            ui.selectable_value(&mut self.tab, Tab::Diagnostics, "Diagnostics");
-        });
+        let recenter = egui::Frame::NONE
+            .fill(crate::theme::SURFACE)
+            .stroke(egui::Stroke::new(1.0, crate::theme::BORDER))
+            .inner_margin(egui::Margin::symmetric(8, 3))
+            .show(ui, |ui| {
+                self.connection_bar(ui, prefs, head, service, &view, enabled)
+            })
+            .inner;
+        crate::ui_kit::segmented(
+            ui,
+            &mut self.tab,
+            &[
+                (Tab::Tracking, "Tracking"),
+                (Tab::Device, "Device"),
+                (Tab::Maintenance, "Maintenance"),
+                (Tab::Magnetic, "Magnetic"),
+                (Tab::Diagnostics, "Diagnostics"),
+            ],
+        );
         self.advance_check(head, prefs, &view, enabled);
-        ui.add_space(8.);
+        ui.add_space(2.);
         let footer = if self.tab == Tab::Device {
             if view.apply.as_ref().is_some_and(|a| !a.complete) {
                 144.
@@ -370,33 +380,70 @@ impl Panel {
         head: &HeadSnapshot,
         service: &Service,
     ) {
-        let [yaw, pitch, roll] = head.pose.euler();
-        ui.horizontal_wrapped(|ui| {
-            for text in [
-                format!("Yaw {yaw:.1}°"),
-                format!("Pitch {pitch:.1}°"),
-                format!("Roll {roll:.1}°"),
-            ] {
-                ui.label(text);
-            }
+        let mut angles = head.pose.euler();
+        let [yaw, pitch, roll] = angles;
+        ui.horizontal_top(|ui| {
+            let _ = crate::ui_kit::draw_head_3d(
+                ui,
+                egui::vec2(170.0, 152.0),
+                &mut angles,
+                false,
+                crate::ui_kit::HeadCamera::Iso,
+                true,
+            );
+            ui.add_space(10.0);
+            ui.vertical(|ui| {
+                for (axis, value) in [
+                    ("Yaw", format!("{yaw:+.1}°")),
+                    ("Pitch", format!("{pitch:+.1}°")),
+                    ("Roll", format!("{roll:+.1}°")),
+                ] {
+                    crate::ui_kit::stage_box(ui, |ui| {
+                        crate::ui_kit::key_value(ui, axis, &value);
+                    });
+                    ui.add_space(4.0);
+                }
+                crate::ui_kit::badge(
+                    ui,
+                    head.status.label(),
+                    if head.status == crate::head_tracking::HeadStatus::BridgeActive {
+                        crate::ui_kit::BadgeTone::Success
+                    } else {
+                        crate::ui_kit::BadgeTone::Neutral
+                    },
+                );
+            });
         });
-        ui.label(head.status.label());
-        ui.add_space(8.);
-        ui.checkbox(&mut prefs.enhanced_tracking, "Sensor-side enhancement");
-        ui.label(
-            service
-                .enhancement
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .state
-                .label(),
+        ui.add_space(10.0);
+        crate::ui_kit::hairline(ui);
+        ui.add_space(8.0);
+        let enhancement_label = service
+            .enhancement
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .state
+            .label();
+        crate::ui_kit::setting_row(
+            ui,
+            "Sensor-side enhancement",
+            Some("Uses matched timestamps and gyro when reliable."),
+            |ui| {
+                crate::ui_kit::toggle_switch_with_label(
+                    ui,
+                    &mut prefs.enhanced_tracking,
+                    "Sensor-side enhancement",
+                );
+                crate::ui_kit::badge(ui, enhancement_label, crate::ui_kit::BadgeTone::Neutral);
+            },
         );
-        ui.small("Uses matched timestamps and gyro when reliable.");
-        ui.add_space(8.);
+        ui.add_space(8.0);
         ui.add(egui::Slider::new(&mut prefs.smoothing_ms, 0.0..=50.0).text("Smoothing · ms"));
         ui.add(egui::Slider::new(&mut prefs.max_age_ms, 50..=500).text("Freeze after · ms"));
-        ui.small(if prefs.enhanced_tracking { "Expiry uses host age and trusted mapped age. Fixed link and audio delay remain unknown." }
-            else { "Age starts at host reception. BLE may deliver samples in batches." });
+        ui.small(if prefs.enhanced_tracking {
+            "Expiry uses host age and trusted mapped age. Fixed link and audio delay remain unknown."
+        } else {
+            "Age starts at host reception. BLE may deliver samples in batches."
+        });
     }
     /// Check the mounting by moving, rather than by reading three combo boxes
     /// back and hoping.

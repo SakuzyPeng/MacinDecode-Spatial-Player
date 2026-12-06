@@ -36,6 +36,7 @@ pub enum BinauralRenderer {
     #[serde(rename = "room")]
     Room,
 }
+#[allow(dead_code)]
 impl BinauralRenderer {
     pub const ALL: [Self; 2] = [Self::SafHrtf, Self::Room];
 
@@ -55,6 +56,7 @@ pub enum RoomQuality {
     #[default]
     Light,
 }
+#[allow(dead_code)]
 impl RoomQuality {
     pub const ALL: [Self; 2] = [Self::Light, Self::Realtime];
 
@@ -102,6 +104,7 @@ pub enum RoomScale {
     #[serde(rename = "fixed")]
     Fixed,
 }
+#[allow(dead_code)]
 impl RoomScale {
     pub const ALL: [Self; 2] = [Self::Automatic, Self::Fixed];
     pub const fn label(self) -> &'static str {

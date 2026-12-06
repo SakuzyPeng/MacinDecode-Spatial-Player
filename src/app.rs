@@ -29,9 +29,11 @@ use crate::preferences::{AppPreferences, DataDirectory};
 mod head_puck;
 mod library_integration;
 mod room_settings;
+mod settings_window;
 mod visual_settings;
 use crate::scene3d;
 use crate::theme;
+use crate::ui_kit::{self, BadgeTone};
 
 #[allow(
     clippy::struct_excessive_bools,
@@ -141,7 +143,12 @@ pub struct PlayerApp {
     /// than being corrected on every mode change, so the starting value only
     /// has to be *a* page: `Speakers` is not one of the binaural pages, so a
     /// binaural session opens on the first of its own.
+    #[cfg_attr(not(test), allow(dead_code))]
     output_page: OutputPage,
+    settings_section: settings_window::SettingsSection,
+    head_camera: ui_kit::HeadCamera,
+    sofa_filter: String,
+    hptf_filter: String,
     skin_picker: Option<Pin<Box<dyn Future<Output = Option<rfd::FileHandle>>>>>,
     camera: scene3d::camera::Camera,
     /// Whether zero-based LFE / one-based dynamic-object numbers are printed
@@ -983,6 +990,10 @@ impl PlayerApp {
             sofa_shown: None,
             hptf_shown: None,
             output_page: OutputPage::Speakers,
+            settings_section: settings_window::SettingsSection::Output,
+            head_camera: ui_kit::HeadCamera::Iso,
+            sofa_filter: String::new(),
+            hptf_filter: String::new(),
             skin_picker: None,
             camera,
             object_numbers_visible: true,
@@ -1512,8 +1523,21 @@ impl PlayerApp {
                         if ui.add_enabled(self.library.ready && cfg!(feature = "decode"), egui::Button::new(if self.demo { "Stop demo" } else { "Demo" })).clicked() {
                             self.activate_demo(!self.demo);
                         }
-                        if ui.button("Visual settings").clicked() { self.visual_settings_open = !self.visual_settings_open; }
-                        if ui.button("Audio settings").clicked() { show_settings = !show_settings; }
+                        if ui.button("Visual settings").clicked() {
+                            self.visual_settings_open = !self.visual_settings_open;
+                            if self.visual_settings_open {
+                                self.settings_section = settings_window::SettingsSection::Visual;
+                            }
+                        }
+                        if ui.button("Audio settings").clicked() {
+                            show_settings = !show_settings;
+                            if show_settings
+                                && self.settings_section
+                                    == settings_window::SettingsSection::Visual
+                            {
+                                self.settings_section = settings_window::SettingsSection::Output;
+                            }
+                        }
                         ui.add_enabled_ui(!system_output, |ui| {
                         egui::ComboBox::from_id_salt("output-device")
                             .selected_text(preferred_label)
@@ -1843,6 +1867,7 @@ impl PlayerApp {
         );
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     fn draw_audio_settings_header(
         &mut self,
         ui: &mut egui::Ui,
@@ -1892,6 +1917,7 @@ impl PlayerApp {
         page
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     fn draw_output_settings(&mut self, context: &egui::Context) {
         if !self.output_settings_open {
             return;
@@ -1913,7 +1939,7 @@ impl PlayerApp {
             .open(&mut open)
             .resizable(true)
             .min_size([300.0, 200.0])
-            .default_size([460.0, 530.0])
+            .default_size([460.0, 580.0])
             .show(context, |ui| {
                 let page = self.draw_audio_settings_header(ui, &mut settings, editable);
                 let mode = settings.mode.resolved();
@@ -1939,7 +1965,13 @@ impl PlayerApp {
                                 self.draw_headphones_page(ui, &mut settings, context);
                             }
                             OutputPage::Head => {
-                                (manual, recenter) = draw_head_page(ui, &mut settings, mode, &head);
+                                (manual, recenter) = draw_head_page(
+                                    ui,
+                                    &mut settings,
+                                    mode,
+                                    &head,
+                                    &mut self.head_camera,
+                                );
                                 #[cfg(posebridge_input)]
                                 if settings.head_source
                                     == crate::head_tracking::HeadSource::PoseBridge
@@ -2016,42 +2048,85 @@ impl PlayerApp {
         settings: &mut OutputSettings,
         context: &egui::Context,
     ) {
-        ui.label(if settings.sofa.is_empty() {
-            "HRTF: built-in SADIE II D1".to_owned()
-        } else {
-            format!(
-                "HRTF: {}",
-                Path::new(&settings.sofa)
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-            )
-        });
-        ui.horizontal(|ui| {
-            if ui.button("Choose SOFA…").clicked() {
-                self.sofa_picker = Some(Box::pin(
-                    rfd::AsyncFileDialog::new()
-                        .set_directory(&self.sofa.root)
-                        .add_filter("SOFA HRIR", &["sofa"])
-                        .pick_file(),
-                ));
-                context.request_repaint();
-            }
-            if ui.button("Use SADIE II D1").clicked() {
-                settings.sofa.clear();
-            }
-            if ui.button("Refresh SOFA folder").clicked() {
-                self.sofa.refresh(Vec::new(), context);
-            }
-        });
-        ui.label(self.sofa.root.display().to_string());
-        let (action, _) = draw_catalog_files(
-            ui,
-            &self.sofa,
-            self.output.active_sofa().as_slice(),
-            Path::new(&settings.sofa),
-            &mut self.sofa_shown,
-        );
+        egui::Frame::NONE
+            .fill(theme::SURFACE)
+            .stroke(Stroke::new(1.0, theme::BORDER))
+            .inner_margin(egui::Margin::same(8))
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new(if settings.sofa.is_empty() {
+                            "HRTF: built-in SADIE II D1".to_owned()
+                        } else {
+                            format!(
+                                "HRTF: {}",
+                                Path::new(&settings.sofa)
+                                    .file_name()
+                                    .unwrap_or_default()
+                                    .to_string_lossy()
+                            )
+                        })
+                        .strong(),
+                    );
+                    ui_kit::badge(
+                        ui,
+                        if settings.sofa.is_empty() {
+                            "Built-in"
+                        } else {
+                            "Custom SOFA"
+                        },
+                        BadgeTone::Accent,
+                    );
+                });
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("Choose SOFA…").clicked() {
+                        self.sofa_picker = Some(Box::pin(
+                            rfd::AsyncFileDialog::new()
+                                .set_directory(&self.sofa.root)
+                                .add_filter("SOFA HRIR", &["sofa"])
+                                .pick_file(),
+                        ));
+                        context.request_repaint();
+                    }
+                    if ui.button("Use SADIE II D1").clicked() {
+                        settings.sofa.clear();
+                    }
+                    if ui.button("Refresh SOFA folder").clicked() {
+                        self.sofa.refresh(Vec::new(), context);
+                    }
+                    if ui
+                        .button("Folder")
+                        .on_hover_text(self.sofa.root.display().to_string())
+                        .clicked()
+                        && let Err(error) = opener::open(&self.sofa.root)
+                    {
+                        self.audio_settings_error =
+                            Some(format!("Cannot open the SOFA folder: {error}"));
+                    }
+                });
+            });
+
+        if self.sofa.files.len() > 4 || !self.sofa_filter.is_empty() {
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                ui_kit::search_bar(ui, &mut self.sofa_filter, "Filter SOFA files…", 170.0);
+            });
+        }
+        let (action, _) = egui::Frame::NONE
+            .fill(theme::STAGE)
+            .stroke(Stroke::new(1.0, theme::BORDER))
+            .inner_margin(egui::Margin::symmetric(8, 4))
+            .show(ui, |ui| {
+                draw_catalog_files(
+                    ui,
+                    &self.sofa,
+                    self.output.active_sofa().as_slice(),
+                    Path::new(&settings.sofa),
+                    &mut self.sofa_shown,
+                    &self.sofa_filter,
+                )
+            })
+            .inner;
         if let Some(full_path) =
             action.and_then(|action| action.apply(&mut self.sofa, &mut self.library))
         {
@@ -2074,8 +2149,12 @@ impl PlayerApp {
         context: &egui::Context,
     ) {
         let hovered = self.draw_hptf_chooser(ui, settings, context);
-        let save_requested = draw_hptf_knobs(ui, settings);
-        self.draw_hptf_response(ui, settings, hovered.as_deref(), save_requested, context);
+        ui.add_space(6.0);
+        let save_requested = ui_kit::card(ui, |ui| draw_hptf_knobs(ui, settings));
+        ui.add_space(6.0);
+        ui_kit::card(ui, |ui| {
+            self.draw_hptf_response(ui, settings, hovered.as_deref(), save_requested, context);
+        });
     }
 
     /// Which ear the profile list chooses for: the left one, which is also
@@ -2092,88 +2171,118 @@ impl PlayerApp {
     ///
     /// Reports the row under the pointer, which is the profile the response
     /// half draws as a ghost behind the chosen one.
+    #[allow(clippy::too_many_lines)]
     fn draw_hptf_chooser(
         &mut self,
         ui: &mut egui::Ui,
         settings: &mut OutputSettings,
         context: &egui::Context,
     ) -> Option<String> {
-        ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(
-                &mut settings.headphones.separate_ears,
-                false,
-                "Shared profile",
-            );
-            ui.selectable_value(
-                &mut settings.headphones.separate_ears,
-                true,
-                "Separate ears",
-            );
-        });
-        let edited = self.hptf_edited(settings);
-        // Name the file and nothing else. A ParametricEQ profile carries no
-        // target or measurement provenance, so the player cannot tell what a
-        // given one equalises towards and must not imply that it knows.
-        let provenance = "An AutoEq ParametricEQ profile, applied to the headphone feed exactly as written. Which target it equalises towards is decided by whoever generated it and is not recorded in the file; pair it with the reference field your SOFA was equalised to.";
-        if settings.headphones.separate_ears {
-            ui.horizontal_wrapped(|ui| {
-                for ear in Ear::BOTH {
-                    let path = ear.profile(settings);
-                    ui.selectable_value(
-                        &mut self.hptf_ear,
-                        ear,
-                        RichText::new(format!("{}: {}", ear.label(), profile_or_none(path)))
-                            .color(ear.colour()),
+        egui::Frame::NONE
+            .fill(theme::SURFACE)
+            .stroke(Stroke::new(1.0, theme::BORDER))
+            .inner_margin(egui::Margin::same(8))
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui_kit::segmented(
+                        ui,
+                        &mut settings.headphones.separate_ears,
+                        &[(false, "Shared profile"), (true, "Separate ears")],
+                    );
+                });
+                // Name the file and nothing else. A ParametricEQ profile carries no
+                // target or measurement provenance, so the player cannot tell what a
+                // given one equalises towards and must not imply that it knows.
+                let provenance = "An AutoEq ParametricEQ profile, applied to the headphone feed exactly as written. Which target it equalises towards is decided by whoever generated it and is not recorded in the file; pair it with the reference field your SOFA was equalised to.";
+                if settings.headphones.separate_ears {
+                    ui.horizontal_wrapped(|ui| {
+                        for ear in Ear::BOTH {
+                            let path = ear.profile(settings);
+                            ui.selectable_value(
+                                &mut self.hptf_ear,
+                                ear,
+                                RichText::new(format!("{}: {}", ear.label(), profile_or_none(path)))
+                                    .color(ear.colour()),
+                            )
+                            .on_hover_text(format!(
+                                "Choose the {} ear's profile from the list below. {provenance}",
+                                ear.label().to_lowercase()
+                            ));
+                        }
+                    });
+                } else {
+                    ui.label(
+                        RichText::new(if settings.headphones.shared.profile.is_empty() {
+                            "Profile: none".to_owned()
+                        } else {
+                            format!(
+                                "Profile: {}",
+                                profile_name(&settings.headphones.shared.profile)
+                            )
+                        })
+                        .strong(),
                     )
-                    .on_hover_text(format!(
-                        "Choose the {} ear's profile from the list below. {provenance}",
-                        ear.label().to_lowercase()
-                    ));
+                    .on_hover_text(provenance);
+                }
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("Choose AutoEq profile…").clicked() {
+                        self.hptf_picker = Some(Box::pin(
+                            rfd::AsyncFileDialog::new()
+                                .set_directory(&self.hptf.root)
+                                .add_filter("AutoEq ParametricEQ", &["txt"])
+                                .pick_file(),
+                        ));
+                        context.request_repaint();
+                    }
+                    if ui.button("Refresh profile folder").clicked() {
+                        // The curves are read from the files this
+                        // re-reads, so drop them with it rather than
+                        // let an edited profile keep its old picture.
+                        self.hptf_drawing = None;
+                        self.hptf_drawing_right = None;
+                        self.hptf_ghost = None;
+                        self.hptf.refresh(Vec::new(), context);
+                    }
+                    if ui
+                        .add(egui::Button::new("Folder").small())
+                        .on_hover_text(self.hptf.root.display().to_string())
+                        .clicked()
+                        && let Err(error) = opener::open(&self.hptf.root)
+                    {
+                        self.audio_settings_error =
+                            Some(format!("Cannot open the HpTF folder: {error}"));
+                    }
+                });
+                if settings.headphones.separate_ears && !settings.headphones.ready() {
+                    ui.colored_label(
+                        theme::MUTED,
+                        "Choose both ear profiles to apply headphone compensation.",
+                    );
                 }
             });
-        } else {
-            ui.label(if settings.headphones.shared.profile.is_empty() {
-                "Profile: none".to_owned()
-            } else {
-                format!(
-                    "Profile: {}",
-                    profile_name(&settings.headphones.shared.profile)
+        if self.hptf.files.len() > 4 || !self.hptf_filter.is_empty() {
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                ui_kit::search_bar(ui, &mut self.hptf_filter, "Search AutoEq profiles…", 180.0);
+            });
+        }
+        let edited = self.hptf_edited(settings);
+        let active = self.output.active_hptf();
+        let (action, hovered) = egui::Frame::NONE
+            .fill(theme::STAGE)
+            .stroke(Stroke::new(1.0, theme::BORDER))
+            .inner_margin(egui::Margin::symmetric(8, 4))
+            .show(ui, |ui| {
+                draw_catalog_files(
+                    ui,
+                    &self.hptf,
+                    active.as_ref().map_or(&[], |ears| ears.as_slice()),
+                    Path::new(edited.profile(settings)),
+                    &mut self.hptf_shown,
+                    &self.hptf_filter,
                 )
             })
-            .on_hover_text(provenance);
-        }
-        ui.horizontal_wrapped(|ui| {
-            if ui.button("Choose AutoEq profile…").clicked() {
-                self.hptf_picker = Some(Box::pin(
-                    rfd::AsyncFileDialog::new()
-                        .set_directory(&self.hptf.root)
-                        .add_filter("AutoEq ParametricEQ", &["txt"])
-                        .pick_file(),
-                ));
-                context.request_repaint();
-            }
-            if ui.button("Refresh profile folder").clicked() {
-                // The curves are read from the files this
-                // re-reads, so drop them with it rather than
-                // let an edited profile keep its old picture.
-                self.hptf_drawing = None;
-                self.hptf_drawing_right = None;
-                self.hptf_ghost = None;
-                self.hptf.refresh(Vec::new(), context);
-            }
-        });
-        ui.label(self.hptf.root.display().to_string());
-        if settings.headphones.separate_ears && !settings.headphones.ready() {
-            ui.label("Choose both ear profiles to apply headphone compensation.");
-        }
-        let active = self.output.active_hptf();
-        let (action, hovered) = draw_catalog_files(
-            ui,
-            &self.hptf,
-            active.as_ref().map_or(&[], |ears| ears.as_slice()),
-            Path::new(edited.profile(settings)),
-            &mut self.hptf_shown,
-        );
+            .inner;
         let hovered = hovered.and_then(|path| path.to_str().map(str::to_owned));
         if let Some(full_path) =
             action.and_then(|action| action.apply(&mut self.hptf, &mut self.library))
@@ -4064,12 +4173,16 @@ impl eframe::App for PlayerApp {
         self.draw_scene(root, mirror_frame.as_ref());
         self.draw_bitstream_details_window(&context);
         self.draw_diagnostics_window(&context);
+        #[cfg(not(test))]
+        self.draw_unified_settings_window(&context);
+        #[cfg(test)]
         self.draw_output_settings(&context);
         #[cfg(posebridge_input)]
         self.draw_posebridge_window(&context);
         #[cfg(posebridge_input)]
         self.bridge_ui
             .draw_close_prompt(&context, self.output.posebridge());
+        #[cfg(test)]
         self.draw_visual_settings(&context);
         self.about.draw(&context);
         if let Some(smoke) = &mut self.smoke {
@@ -4353,6 +4466,7 @@ fn stage_tuned_profiles(
 /// instead, and — the reason a bar beats a column of collapsing headers — the
 /// bar sits outside the content, so no amount of page can push the way out of
 /// that page off screen.
+#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum OutputPage {
     Speakers,
@@ -4361,6 +4475,7 @@ enum OutputPage {
     Head,
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 impl OutputPage {
     /// The pages a mode has, in the order the bar shows them.
     ///
@@ -4398,81 +4513,134 @@ impl OutputPage {
 }
 
 /// The speakers page: the bed the system spatializer is handed.
+#[allow(clippy::too_many_lines)]
 fn draw_speakers_page(
     ui: &mut egui::Ui,
     settings: &mut OutputSettings,
     lfe_count: usize,
     triple_balance: Option<Result<(), &str>>,
 ) {
-    ui.horizontal(|ui| {
-        ui.label("Speaker renderer");
-        egui::ComboBox::from_id_salt("speaker-renderer")
-            .selected_text(settings.speaker_renderer.label())
-            .show_ui(ui, |ui| {
-                ui.selectable_value(
-                    &mut settings.speaker_renderer,
-                    SpeakerRenderer::SafVbap,
-                    SpeakerRenderer::SafVbap.label(),
-                );
-                let response = ui
-                    .add_enabled_ui(triple_balance.is_some_and(|result| result.is_ok())
-                        && !(settings.layout == SpeakerLayout::TwentyTwoTwo && lfe_count > 1), |ui| {
-                        ui.selectable_value(
-                            &mut settings.speaker_renderer,
-                            SpeakerRenderer::TripleBalance,
-                            SpeakerRenderer::TripleBalance.label(),
+    ui_kit::card(ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("Speaker renderer").strong());
+            egui::ComboBox::from_id_salt("speaker-renderer")
+                .selected_text(settings.speaker_renderer.label())
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(
+                        &mut settings.speaker_renderer,
+                        SpeakerRenderer::SafVbap,
+                        SpeakerRenderer::SafVbap.label(),
+                    );
+                    let response = ui
+                        .add_enabled_ui(
+                            triple_balance.is_some_and(|result| result.is_ok())
+                                && !(settings.layout == SpeakerLayout::TwentyTwoTwo
+                                    && lfe_count > 1),
+                            |ui| {
+                                ui.selectable_value(
+                                    &mut settings.speaker_renderer,
+                                    SpeakerRenderer::TripleBalance,
+                                    SpeakerRenderer::TripleBalance.label(),
+                                )
+                            },
                         )
-                    })
-                    .inner;
-                match triple_balance {
-                    Some(Err(error)) => {
-                        response.on_hover_text(format!(
-                            "Triple Balance playback is unavailable in this Core build: {error}"
-                        ));
+                        .inner;
+                    match triple_balance {
+                        Some(Err(error)) => {
+                            response.on_hover_text(format!(
+                                "Triple Balance playback is unavailable in this Core build: {error}"
+                            ));
+                        }
+                        None => {
+                            response.on_hover_text("Checking renderer support…");
+                        }
+                        Some(Ok(()))
+                            if settings.layout == SpeakerLayout::TwentyTwoTwo && lfe_count > 1 =>
+                        {
+                            response.on_hover_text(
+                                "Dual-LFE 22.2 input requires SAF VBAP to preserve both independent channels.",
+                            );
+                        }
+                        Some(Ok(())) => {}
                     }
-                    None => {
-                        response.on_hover_text("Checking renderer support…");
-                    }
-                    Some(Ok(())) if settings.layout == SpeakerLayout::TwentyTwoTwo && lfe_count > 1 => {
-                        response.on_hover_text("Dual-LFE 22.2 input requires SAF VBAP to preserve both independent channels.");
-                    }
-                    Some(Ok(())) => {}
-                }
-            });
-    });
-    ui.horizontal(|ui| {
-        ui.label("Speaker layout");
-        egui::ComboBox::from_id_salt("speaker-layout")
-            .selected_text(settings.layout.label())
-            .show_ui(ui, |ui| {
-                for layout in SpeakerLayout::ALL {
-                    ui.selectable_value(&mut settings.layout, layout, layout.label());
-                }
-            });
-    });
-    ui.label(match settings.speaker_renderer {
-        SpeakerRenderer::SafVbap => "Apple speaker geometry · system default output",
-        SpeakerRenderer::TripleBalance => "Fixed room geometry · system default output",
-    });
-    #[cfg(all(target_os = "macos", macinrender_output))]
-    {
-        let applicable = settings.atmos_label_applicable();
-        ui.add_enabled(applicable, egui::Checkbox::new(
-                &mut settings.atmos_label_assist, "Control Center Atmos label"
-            )).on_hover_text("Available only for 7.1.4 system spatial output. Changes system content identification; the decoded audio and its rendering stay the same.");
-    }
-    if settings.layout == SpeakerLayout::TwentyTwoTwo {
-        ui.horizontal(|ui| {
-            ui.label("LFE routing");
-            ui.selectable_value(&mut settings.split_lfe, true, "Equal-power copy");
-            ui.selectable_value(&mut settings.split_lfe, false, "Direct");
+                });
         });
-        if lfe_count > 1 {
-            ui.label(if settings.speaker_renderer == SpeakerRenderer::TripleBalance {
-                "Dual-LFE 22.2 input requires SAF VBAP to preserve both independent channels."
-            } else { "Equal-power copy duplicates only one audible LFE. When both have signal, each passes through at its original level." });
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("Speaker layout").strong());
+            ui_kit::segmented(
+                ui,
+                &mut settings.layout,
+                &[
+                    (
+                        SpeakerLayout::SevenOneFour,
+                        SpeakerLayout::SevenOneFour.label(),
+                    ),
+                    (SpeakerLayout::NineOneSix, SpeakerLayout::NineOneSix.label()),
+                    (
+                        SpeakerLayout::TwentyTwoTwo,
+                        SpeakerLayout::TwentyTwoTwo.label(),
+                    ),
+                ],
+            );
+        });
+        ui.add_space(4.0);
+        ui.label(
+            RichText::new(match settings.speaker_renderer {
+                SpeakerRenderer::SafVbap => "Apple speaker geometry · system default output",
+                SpeakerRenderer::TripleBalance => "Fixed room geometry · system default output",
+            })
+            .size(11.0)
+            .color(theme::MUTED),
+        );
+        #[cfg(all(target_os = "macos", macinrender_output))]
+        {
+            ui.add_space(8.0);
+            ui_kit::hairline(ui);
+            ui.add_space(8.0);
+            let applicable = settings.atmos_label_applicable();
+            ui_kit::setting_row(
+                ui,
+                "Control Center Atmos label",
+                Some(
+                    "Available only for 7.1.4 system spatial output. Changes system content identification; decoded audio stays the same.",
+                ),
+                |ui| {
+                    ui.add_enabled_ui(applicable, |ui| {
+                        ui_kit::toggle_switch_with_label(
+                            ui,
+                            &mut settings.atmos_label_assist,
+                            "Control Center Atmos label",
+                        );
+                    });
+                },
+            );
         }
-    }
+        if settings.layout == SpeakerLayout::TwentyTwoTwo {
+            ui.add_space(8.0);
+            ui_kit::hairline(ui);
+            ui.add_space(8.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("LFE routing").strong());
+                ui_kit::segmented(
+                    ui,
+                    &mut settings.split_lfe,
+                    &[(true, "Equal-power copy"), (false, "Direct")],
+                );
+            });
+            if lfe_count > 1 {
+                ui.label(
+                    RichText::new(if settings.speaker_renderer == SpeakerRenderer::TripleBalance {
+                        "Dual-LFE 22.2 input requires SAF VBAP to preserve both independent channels."
+                    } else {
+                        "Equal-power copy duplicates only one audible LFE. When both have signal, each passes through at its original level."
+                    })
+                    .size(11.0)
+                    .color(theme::MUTED),
+                );
+            }
+        }
+    });
 }
 
 /// The head page: where the listener is facing, and who decides that.
@@ -4484,12 +4652,20 @@ fn draw_head_page(
     settings: &mut OutputSettings,
     mode: SpatialBackendKind,
     head: &crate::head_tracking::HeadSnapshot,
+    camera: &mut ui_kit::HeadCamera,
 ) -> (Option<[f32; 3]>, bool) {
     let mut manual = None;
     let mut recenter = false;
-    if mode.carries_head_orientation() {
-        ui.horizontal(|ui| {
-            ui.label("Head orientation");
+    if !mode.carries_head_orientation() {
+        ui_kit::card(ui, |ui| {
+            ui.label("Head orientation is controlled by the system spatializer.");
+        });
+        return (None, false);
+    }
+
+    ui_kit::card(ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("Head orientation").strong());
             egui::ComboBox::from_id_salt("head-source")
                 .selected_text(settings.head_source.label())
                 .show_ui(ui, |ui| {
@@ -4499,58 +4675,85 @@ fn draw_head_page(
                         });
                     }
                 });
-        });
-        if settings.head_source == crate::head_tracking::HeadSource::PoseBridge {
-            return (None, false);
-        }
-        let mut angles = head.pose.euler();
-        let mut changed = false;
-        ui.horizontal(|ui| {
-            // The same glyph the scene header carries, at the size that also
-            // makes it the drag target. It replaced a grey box labelled "Drag
-            // here to turn your head", which had to be labelled because it
-            // showed nothing: this one is the readout as well as the handle,
-            // and one drawing of the pose cannot disagree with another.
-            match head_puck::draw(ui, head, settings.head_source, head_puck::PAGE_SIZE) {
-                Some(head_puck::Command::Turn(turned)) => {
-                    angles = turned;
-                    changed = true;
-                }
-                Some(head_puck::Command::Recenter) => recenter = true,
-                Some(head_puck::Command::Source(source)) => settings.head_source = source,
-                // `Hold` is a key; this page has the whole source list already.
-                Some(head_puck::Command::Hold) | None => {}
-            }
-            ui.add_space(10.0);
-            ui.vertical(|ui| {
-                for (index, label) in ["Yaw", "Pitch", "Roll"].into_iter().enumerate() {
-                    ui.horizontal(|ui| {
-                        let limit = if index == 1 { 85.0 } else { 180.0 };
-                        changed |= ui
-                            .add(
-                                egui::DragValue::new(&mut angles[index])
-                                    .speed(0.5)
-                                    .range(-limit..=limit)
-                                    .suffix("°"),
-                            )
-                            .changed();
-                        ui.label(label);
-                    });
-                }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui_kit::segmented(ui, camera, &ui_kit::HeadCamera::ALL);
             });
         });
-        if changed {
+
+        ui.add_space(10.0);
+        let mut angles = head.pose.euler();
+        let mut changed = false;
+        let is_posebridge = settings.head_source == crate::head_tracking::HeadSource::PoseBridge;
+
+        ui.horizontal_top(|ui| {
+            let head_out = ui_kit::draw_head_3d(
+                ui,
+                egui::vec2(228.0, 204.0),
+                &mut angles,
+                !is_posebridge,
+                *camera,
+                true,
+            );
+            changed |= head_out.changed;
+            recenter |= head_out.recenter;
+
+            ui.add_space(12.0);
+            ui.vertical(|ui| {
+                ui_kit::section_title(ui, "Orientation (Euler)");
+                ui.add_enabled_ui(!is_posebridge, |ui| {
+                    for (index, label) in ["Yaw", "Pitch", "Roll"].into_iter().enumerate() {
+                        ui.horizontal(|ui| {
+                            let limit = if index == 1 { 85.0 } else { 180.0 };
+                            ui.add_sized(
+                                [44.0, 22.0],
+                                egui::Label::new(RichText::new(label).strong()),
+                            );
+                            changed |= ui
+                                .add(
+                                    egui::DragValue::new(&mut angles[index])
+                                        .speed(0.5)
+                                        .range(-limit..=limit)
+                                        .suffix("°"),
+                                )
+                                .changed();
+                        });
+                    }
+                });
+                ui.add_space(6.0);
+                if !is_posebridge {
+                    ui.horizontal_wrapped(|ui| {
+                        for (title, preset) in [
+                            ("Left", [45.0, 0.0, 0.0]),
+                            ("Right", [-45.0, 0.0, 0.0]),
+                            ("Up", [0.0, 30.0, 0.0]),
+                            ("Tilt", [15.0, -10.0, 22.0]),
+                        ] {
+                            if ui.add(egui::Button::new(title).small()).clicked() {
+                                angles = preset;
+                                changed = true;
+                            }
+                        }
+                    });
+                    ui.add_space(6.0);
+                }
+                ui.horizontal_wrapped(|ui| {
+                    recenter |= ui.button("Recenter").clicked();
+                    ui_kit::badge(ui, head.status.label(), BadgeTone::Neutral);
+                });
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new("Drag: Yaw / Pitch · Shift+Drag: Roll · Double-click: Reset")
+                        .size(10.5)
+                        .color(theme::MUTED),
+                );
+            });
+        });
+
+        if changed && !is_posebridge {
             manual = Some(angles);
             settings.head_source = crate::head_tracking::HeadSource::Manual;
         }
-        ui.horizontal(|ui| {
-            recenter |= ui.button("Recenter").clicked();
-            ui.add_space(4.0);
-            ui.label(head.status.label());
-        });
-    } else {
-        ui.label("Head orientation is controlled by the system spatializer.");
-    }
+    });
     (manual, recenter)
 }
 
@@ -4601,7 +4804,9 @@ fn draw_catalog_files(
     in_use: &[&str],
     selected: &Path,
     shown: &mut Option<PathBuf>,
+    filter: &str,
 ) -> (Option<CatalogAction>, Option<PathBuf>) {
+    let filter_lower = filter.trim().to_lowercase();
     let row = ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
     let bring_into_view = shown.as_deref() != Some(selected);
     let (mut action, mut hovered, mut present) = (None, None, false);
@@ -4632,12 +4837,17 @@ fn draw_catalog_files(
         .auto_shrink([false, true])
         .show(ui, |ui| {
             for file in &catalog.files {
+                let display_name = file.path.display().to_string();
+                if !filter_lower.is_empty() && !display_name.to_lowercase().contains(&filter_lower)
+                {
+                    continue;
+                }
                 let full_path = catalog.root.join(&file.path);
                 let is_selected = selected == full_path;
                 let active = in_use.iter().any(|path| Path::new(path) == full_path);
                 let row = egui::Button::selectable(
                     is_selected,
-                    format!("{} · {}", file.path.display(), file.display_status(active)),
+                    format!("{display_name} · {}", file.display_status(active)),
                 );
                 let response = if file.is_missing() {
                     ui.horizontal_wrapped(|ui| {
@@ -6858,7 +7068,7 @@ Filter 10: ON WAT Fc 500 Hz Gain 1 dB Q 1
                         spacing = ui.spacing().clone();
                         height = ui
                             .scope(|ui| {
-                                draw_catalog_files(ui, catalog, &[], selected, &mut shown);
+                                draw_catalog_files(ui, catalog, &[], selected, &mut shown, "");
                             })
                             .response
                             .rect

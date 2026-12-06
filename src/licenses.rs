@@ -1,3 +1,10 @@
+use std::time::{Duration, Instant};
+
+use eframe::egui::{self, Align, Layout, RichText, Stroke};
+
+use crate::theme;
+use crate::ui_kit::{self, BadgeTone};
+
 pub const EMBEDDED: bool = matches!(env!("MACINDECODE_HAS_LICENSES").as_bytes(), b"true");
 
 pub struct License {
@@ -89,60 +96,397 @@ pub fn load() -> Vec<License> {
         .collect()
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum AboutTab {
+    #[default]
+    Overview,
+    Licenses,
+}
+
 #[derive(Default)]
 pub struct Window {
     pub open: bool,
+    tab: AboutTab,
     filter: String,
     entries: Option<Vec<License>>,
+    icon_texture: Option<egui::TextureHandle>,
+    copied_env_until: Option<Instant>,
 }
+
 impl Window {
-    pub fn draw(&mut self, context: &eframe::egui::Context) {
+    pub fn draw(&mut self, context: &egui::Context) {
         if !self.open {
             return;
         }
-        let entries = self.entries.get_or_insert_with(load);
-        eframe::egui::Window::new("About / third-party licenses")
-            .open(&mut self.open)
-            .default_width(700.0)
-            .show(context, |ui| {
-                ui.heading("MacinDecode Spatial Player");
-                ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
-                #[cfg(feature = "openjoc")]
-                ui.hyperlink_to(
-                    format!("{} · Apache-2.0", crate::decoder::eac3::LABEL),
-                    "https://github.com/chyinan/OpenJOC",
-                );
-                if !EMBEDDED {
-                    ui.label("Development build: the installer build embeds the complete notices.");
-                }
-                ui.add(
-                    eframe::egui::TextEdit::singleline(&mut self.filter)
-                        .hint_text("Search dependencies or licenses"),
-                );
-                let filter = self.filter.to_lowercase();
-                eframe::egui::ScrollArea::vertical()
-                    .max_height(520.0)
+        let entries_len = self.entries.get_or_insert_with(load).len();
+        let remains_open = context.show_viewport_immediate(
+            egui::ViewportId::from_hash_of("about-macindecode"),
+            egui::ViewportBuilder::default()
+                .with_title("About MacinDecode Spatial Player")
+                .with_icon(crate::app_icon::load())
+                .with_inner_size([680.0, 580.0])
+                .with_min_inner_size([520.0, 440.0]),
+            |root, _class| {
+                let close_requested = root.ctx().input(|input| input.viewport().close_requested());
+                self.draw_contents(root, entries_len);
+                !close_requested
+            },
+        );
+        self.open = remains_open;
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn draw_contents(&mut self, root: &mut egui::Ui, total_licenses: usize) {
+        let icon = self.icon_texture.get_or_insert_with(|| {
+            root.ctx().load_texture(
+                "about-app-icon",
+                crate::app_icon::color_image(),
+                egui::TextureOptions::LINEAR,
+            )
+        });
+        let icon_id = icon.id();
+
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE.fill(theme::BACKGROUND))
+            .show(root, |ui| {
+                // Hero header
+                egui::Frame::NONE
+                    .fill(theme::SURFACE)
+                    .inner_margin(egui::Margin::same(20))
                     .show(ui, |ui| {
-                        for (index, license) in entries.iter().enumerate() {
-                            if !license.name.to_lowercase().contains(&filter)
-                                && !license.used_by.to_lowercase().contains(&filter)
-                            {
-                                continue;
-                            }
-                            eframe::egui::CollapsingHeader::new(&license.heading)
-                                .id_salt(index)
+                        ui.horizontal(|ui| {
+                            egui::Frame::NONE
+                                .fill(theme::STAGE)
+                                .stroke(Stroke::new(1.0, ui_kit::BORDER_STRONG))
+                                .inner_margin(egui::Margin::same(4))
                                 .show(ui, |ui| {
-                                    ui.label(format!("Used by: {}", license.used_by));
                                     ui.add(
-                                        eframe::egui::Label::new(&license.text)
-                                            .selectable(true)
-                                            .wrap(),
+                                        egui::Image::new((icon_id, egui::vec2(56.0, 56.0)))
+                                            .fit_to_exact_size(egui::vec2(56.0, 56.0)),
                                     );
                                 });
-                        }
+                            ui.add_space(12.0);
+                            ui.vertical(|ui| {
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label(
+                                        RichText::new("MacinDecode Spatial Player")
+                                            .size(18.0)
+                                            .strong()
+                                            .color(theme::INK),
+                                    );
+                                    ui_kit::badge(
+                                        ui,
+                                        concat!("v", env!("CARGO_PKG_VERSION")),
+                                        BadgeTone::Accent,
+                                    );
+                                    ui_kit::badge(
+                                        ui,
+                                        &format!(
+                                            "{} · {}",
+                                            std::env::consts::OS,
+                                            std::env::consts::ARCH
+                                        ),
+                                        BadgeTone::Neutral,
+                                    );
+                                });
+                                ui.add_space(3.0);
+                                ui.label(
+                                    RichText::new(
+                                        "Object-based spatial audio decoder, 3D scene visualiser, and independent SAF HRTF / Room Renderer.",
+                                    )
+                                    .size(12.0)
+                                    .color(theme::MUTED),
+                                );
+                            });
+                        });
+
+                        ui.add_space(14.0);
+                        ui.horizontal(|ui| {
+                            let lic_tab_label = format!("Third-party Licenses ({total_licenses})");
+                            ui_kit::segmented(
+                                ui,
+                                &mut self.tab,
+                                &[
+                                    (AboutTab::Overview, "Overview"),
+                                    (AboutTab::Licenses, lic_tab_label.as_str()),
+                                ],
+                            );
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                let copied = self
+                                    .copied_env_until
+                                    .is_some_and(|until| Instant::now() < until);
+                                let label = if copied {
+                                    "Copied ✓"
+                                } else {
+                                    "Copy environment info"
+                                };
+                                if ui.button(label).clicked() {
+                                    ui.ctx().copy_text(environment_summary());
+                                    self.copied_env_until =
+                                        Some(Instant::now() + Duration::from_millis(1400));
+                                }
+                                if copied {
+                                    ui.ctx().request_repaint_after(Duration::from_millis(200));
+                                }
+                            });
+                        });
+                    });
+                ui_kit::hairline(ui);
+
+                // Scrollable body
+                egui::Frame::NONE
+                    .fill(theme::BACKGROUND)
+                    .inner_margin(egui::Margin::same(20))
+                    .show(ui, |ui| {
+                        egui::ScrollArea::vertical()
+                            .id_salt(("about-scroll", self.tab as u8))
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| match self.tab {
+                                AboutTab::Overview => self.draw_overview(ui),
+                                AboutTab::Licenses => self.draw_licenses(ui),
+                            });
                     });
             });
     }
+
+    #[allow(clippy::too_many_lines)]
+    fn draw_overview(&mut self, ui: &mut egui::Ui) {
+        ui_kit::section_title(ui, "Compiled Capabilities");
+        ui_kit::card(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                for (name, enabled) in compiled_capabilities() {
+                    ui_kit::badge(
+                        ui,
+                        name,
+                        if enabled {
+                            BadgeTone::Success
+                        } else {
+                            BadgeTone::Neutral
+                        },
+                    );
+                }
+            });
+            ui.add_space(10.0);
+            ui_kit::hairline(ui);
+            ui.add_space(8.0);
+            ui.columns(3, |cols| {
+                cols[0].label(
+                    RichText::new("UI / Graphics")
+                        .size(11.0)
+                        .color(theme::MUTED),
+                );
+                cols[0].label(RichText::new("eframe 0.36 · wgpu").size(12.0).monospace());
+
+                cols[1].label(RichText::new("License").size(11.0).color(theme::MUTED));
+                cols[1].label(RichText::new("MIT License").size(12.0).monospace());
+
+                cols[2].label(
+                    RichText::new("Notice bundle")
+                        .size(11.0)
+                        .color(theme::MUTED),
+                );
+                cols[2].label(
+                    RichText::new(if EMBEDDED {
+                        "Embedded (Release)"
+                    } else {
+                        "Development build"
+                    })
+                    .size(12.0)
+                    .monospace(),
+                );
+            });
+        });
+
+        ui.add_space(16.0);
+        ui_kit::section_title(ui, "Key Acknowledgements");
+        ui_kit::card_flush(ui, |ui| {
+            #[cfg(feature = "openjoc")]
+            {
+                egui::Frame::NONE
+                    .inner_margin(egui::Margin::symmetric(14, 10))
+                    .show(ui, |ui| {
+                        ui_kit::setting_row(
+                            ui,
+                            crate::decoder::eac3::LABEL,
+                            Some("Apache License 2.0 · github.com/chyinan/OpenJOC"),
+                            |ui| {
+                                ui.hyperlink_to(
+                                    "Open repository ↗",
+                                    "https://github.com/chyinan/OpenJOC",
+                                );
+                            },
+                        );
+                    });
+                ui_kit::hairline(ui);
+            }
+            egui::Frame::NONE
+                .inner_margin(egui::Margin::symmetric(14, 10))
+                .show(ui, |ui| {
+                    ui_kit::setting_row(
+                        ui,
+                        "SADIE II D1 HRIR Dataset",
+                        Some("University of York · Apache License 2.0"),
+                        |ui| {
+                            if ui.button("View notice").clicked() {
+                                self.filter = "SADIE".into();
+                                self.tab = AboutTab::Licenses;
+                            }
+                        },
+                    );
+                });
+            ui_kit::hairline(ui);
+            egui::Frame::NONE
+                .inner_margin(egui::Margin::symmetric(14, 10))
+                .show(ui, |ui| {
+                    ui_kit::setting_row(
+                        ui,
+                        "Canon per 3 Violini e Basso (Built-in Demo Score)",
+                        Some("Mutopia-2015/09/02-2047 · CC BY 4.0 · Synthesised in real time"),
+                        |ui| {
+                            if ui.button("View notice").clicked() {
+                                self.filter = "CC BY".into();
+                                self.tab = AboutTab::Licenses;
+                            }
+                        },
+                    );
+                });
+        });
+
+        if !EMBEDDED {
+            ui.add_space(12.0);
+            ui_kit::banner(ui, ui_kit::BannerTone::Neutral, |ui| {
+                ui.label(
+                    RichText::new(
+                        "Development build: the installer build embeds the complete third-party dependency notices.",
+                    )
+                    .size(11.5)
+                    .color(theme::MUTED),
+                );
+            });
+        }
+    }
+
+    fn draw_licenses(&mut self, ui: &mut egui::Ui) {
+        let entries = self.entries.get_or_insert_with(load);
+        let filter_lower = self.filter.trim().to_lowercase();
+        let matched_count = entries
+            .iter()
+            .filter(|license| {
+                filter_lower.is_empty()
+                    || license.name.to_lowercase().contains(&filter_lower)
+                    || license.heading.to_lowercase().contains(&filter_lower)
+                    || license.used_by.to_lowercase().contains(&filter_lower)
+            })
+            .count();
+
+        ui.horizontal(|ui| {
+            let search_width = (ui.available_width() - 140.0).max(180.0);
+            ui_kit::search_bar(
+                ui,
+                &mut self.filter,
+                "Search dependencies, crates, or licenses…",
+                search_width,
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui_kit::badge(
+                    ui,
+                    &format!("{matched_count} / {}", entries.len()),
+                    BadgeTone::Neutral,
+                );
+            });
+        });
+        ui.add_space(10.0);
+
+        if matched_count == 0 {
+            ui_kit::card(ui, |ui| {
+                ui.label(
+                    RichText::new(format!("No licenses matching \"{}\".", self.filter.trim()))
+                        .color(theme::MUTED),
+                );
+            });
+            return;
+        }
+
+        for (index, license) in entries.iter().enumerate() {
+            if !filter_lower.is_empty()
+                && !license.name.to_lowercase().contains(&filter_lower)
+                && !license.heading.to_lowercase().contains(&filter_lower)
+                && !license.used_by.to_lowercase().contains(&filter_lower)
+            {
+                continue;
+            }
+            ui_kit::card(ui, |ui| {
+                egui::CollapsingHeader::new(
+                    RichText::new(&license.heading)
+                        .size(12.5)
+                        .strong()
+                        .color(theme::INK),
+                )
+                .id_salt(("about-license", index))
+                .show(ui, |ui| {
+                    ui.add_space(6.0);
+                    ui.horizontal_wrapped(|ui| {
+                        for item in license.used_by.split(", ").filter(|s| !s.is_empty()) {
+                            ui_kit::badge(ui, item, BadgeTone::Neutral);
+                        }
+                    });
+                    ui.add_space(8.0);
+                    ui_kit::stage_box(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new("LICENSE TEXT")
+                                    .size(10.5)
+                                    .strong()
+                                    .color(theme::MUTED),
+                            );
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if ui.add(egui::Button::new("Copy").small()).clicked() {
+                                    ui.ctx().copy_text(license.text.clone());
+                                }
+                            });
+                        });
+                        ui.add_space(4.0);
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(&license.text)
+                                    .size(11.5)
+                                    .monospace()
+                                    .color(theme::TEXT),
+                            )
+                            .selectable(true)
+                            .wrap(),
+                        );
+                    });
+                });
+            });
+            ui.add_space(6.0);
+        }
+    }
+}
+
+fn compiled_capabilities() -> [(&'static str, bool); 5] {
+    [
+        ("AC-4 Decode", cfg!(feature = "decode")),
+        ("APAC / CAC", cfg!(feature = "decode")),
+        ("E-AC-3 JOC · OpenJOC", cfg!(feature = "openjoc")),
+        ("MacinRender Room", cfg!(feature = "macinrender")),
+        ("PoseBridge IMU", cfg!(feature = "posebridge")),
+    ]
+}
+
+fn environment_summary() -> String {
+    let caps: Vec<&str> = compiled_capabilities()
+        .into_iter()
+        .filter_map(|(name, on)| on.then_some(name))
+        .collect();
+    format!(
+        "MacinDecode Spatial Player v{}\nOS/Arch: {} ({})\nFeatures: {}\nNotices: {}",
+        env!("CARGO_PKG_VERSION"),
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        caps.join(", "),
+        if EMBEDDED { "embedded" } else { "dev" }
+    )
 }
 
 #[cfg(test)]

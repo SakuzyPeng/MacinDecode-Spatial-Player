@@ -365,71 +365,136 @@ pub fn management(
     let mut open = true;
     egui::Window::new("Manage playlists")
         .open(&mut open)
-        .default_width(460.0)
+        .default_width(520.0)
         .show(context, |ui| {
             egui::ScrollArea::vertical()
-                .max_height(320.0)
+                .max_height(340.0)
                 .show(ui, |ui| {
                     for (index, p) in summaries.iter().enumerate() {
                         ui.push_id(p.id.0, |ui| {
-                            ui.horizontal(|ui| {
-                                if ui
-                                    .selectable_label(
-                                        state.editing == Some(p.id),
-                                        format!("{} · {}", p.name, p.count),
-                                    )
-                                    .clicked()
-                                {
-                                    state.editing = Some(p.id);
-                                    state.name.clone_from(&p.name);
-                                }
-                                for (label, destination) in [
-                                    ("↑", index.checked_sub(1)),
-                                    ("↓", (index + 1 < summaries.len()).then_some(index + 1)),
-                                ] {
+                            crate::ui_kit::card(ui, |ui| {
+                                ui.horizontal_wrapped(|ui| {
                                     if ui
-                                        .add_enabled(
-                                            destination.is_some(),
-                                            egui::Button::new(label),
+                                        .selectable_label(
+                                            state.editing == Some(p.id),
+                                            egui::RichText::new(&p.name).strong(),
                                         )
                                         .clicked()
-                                        && let Some(destination) = destination
                                     {
-                                        let mut ids: Vec<_> =
-                                            summaries.iter().map(|p| p.id).collect();
-                                        ids.swap(index, destination);
-                                        actions.push(Action::Mutate(Mutation::OrderPlaylists(ids)));
+                                        state.editing = Some(p.id);
+                                        state.name.clone_from(&p.name);
                                     }
-                                }
-                                if ui.button("Delete").clicked() {
-                                    state.deleting = Some(p.id);
+                                    crate::ui_kit::badge(
+                                        ui,
+                                        &p.count.to_string(),
+                                        crate::ui_kit::BadgeTone::Neutral,
+                                    );
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            if crate::ui_kit::danger_button(ui, "Delete").clicked()
+                                            {
+                                                state.deleting = Some(p.id);
+                                            }
+                                            for (label, destination) in [
+                                                (
+                                                    "↓",
+                                                    (index + 1 < summaries.len())
+                                                        .then_some(index + 1),
+                                                ),
+                                                ("↑", index.checked_sub(1)),
+                                            ] {
+                                                if ui
+                                                    .add_enabled(
+                                                        destination.is_some(),
+                                                        egui::Button::new(label),
+                                                    )
+                                                    .clicked()
+                                                    && let Some(destination) = destination
+                                                {
+                                                    let mut ids: Vec<_> =
+                                                        summaries.iter().map(|p| p.id).collect();
+                                                    ids.swap(index, destination);
+                                                    actions.push(Action::Mutate(
+                                                        Mutation::OrderPlaylists(ids),
+                                                    ));
+                                                }
+                                            }
+                                            let mut mode = p.mode;
+                                            egui::ComboBox::from_id_salt("playlist-mode")
+                                                .selected_text(mode.label())
+                                                .show_ui(ui, |ui| {
+                                                    for value in PlaybackMode::ALL {
+                                                        ui.selectable_value(
+                                                            &mut mode,
+                                                            value,
+                                                            value.label(),
+                                                        );
+                                                    }
+                                                });
+                                            if mode != p.mode {
+                                                actions.push(Action::Mutate(Mutation::Mode(
+                                                    p.id, mode,
+                                                )));
+                                            }
+                                        },
+                                    );
+                                });
+                                if state.deleting == Some(p.id) {
+                                    ui.add_space(6.0);
+                                    crate::ui_kit::banner(
+                                        ui,
+                                        crate::ui_kit::BannerTone::Warning,
+                                        |ui| {
+                                            ui.horizontal_wrapped(|ui| {
+                                                ui.colored_label(
+                                                    crate::theme::WARNING,
+                                                    "Delete this playlist? Media files will be kept.",
+                                                );
+                                                if crate::ui_kit::danger_button(
+                                                    ui,
+                                                    "Delete playlist",
+                                                )
+                                                .clicked()
+                                                {
+                                                    actions.push(Action::Mutate(Mutation::Delete(
+                                                        p.id,
+                                                    )));
+                                                    state.deleting = None;
+                                                }
+                                                if ui.button("Cancel").clicked() {
+                                                    state.deleting = None;
+                                                }
+                                            });
+                                        },
+                                    );
                                 }
                             });
-                            let mut mode = p.mode;
-                            egui::ComboBox::from_id_salt("playlist-mode")
-                                .selected_text(mode.label())
-                                .show_ui(ui, |ui| {
-                                    for value in PlaybackMode::ALL {
-                                        ui.selectable_value(&mut mode, value, value.label());
-                                    }
-                                });
-                            if mode != p.mode {
-                                actions.push(Action::Mutate(Mutation::Mode(p.id, mode)));
-                            }
+                            ui.add_space(4.0);
                         });
                     }
                 });
-            ui.separator();
+            ui.add_space(6.0);
+            crate::ui_kit::hairline(ui);
+            ui.add_space(8.0);
+            crate::ui_kit::section_title(ui, "Create or Rename");
             ui.horizontal(|ui| {
                 ui.text_edit_singleline(&mut state.name);
+                let submit_label = if state.editing.is_some() {
+                    "Rename"
+                } else {
+                    "Create"
+                };
                 if ui
                     .add_enabled(
                         !state.name.trim().is_empty(),
-                        egui::Button::new(if state.editing.is_some() {
-                            "Rename"
-                        } else {
-                            "Create"
-                        }),
+                        egui::Button::new(
+                            egui::RichText::new(submit_label)
+                                .strong()
+                                .color(crate::theme::SURFACE),
+                        )
+                        .fill(crate::theme::ACCENT)
+                        .stroke(egui::Stroke::new(1.0, crate::theme::ACCENT)),
                     )
                     .clicked()
                 {
@@ -445,19 +510,6 @@ pub fn management(
                     state.name = "New playlist".into();
                 }
             });
-            if let Some(id) = state.deleting {
-                ui.separator();
-                ui.label("Delete this playlist? Media files will be kept.");
-                ui.horizontal(|ui| {
-                    if ui.button("Delete playlist").clicked() {
-                        actions.push(Action::Mutate(Mutation::Delete(id)));
-                        state.deleting = None;
-                    }
-                    if ui.button("Cancel").clicked() {
-                        state.deleting = None;
-                    }
-                });
-            }
         });
     state.manage_open = open;
     actions

@@ -16,3 +16,12 @@ pub fn load() -> Arc<IconData> {
         )
     }))
 }
+
+/// Decoded RGBA image for rendering the app icon inside egui UI (e.g. About hero).
+pub fn color_image() -> eframe::egui::ColorImage {
+    let icon = load();
+    eframe::egui::ColorImage::from_rgba_unmultiplied(
+        [icon.width as usize, icon.height as usize],
+        &icon.rgba,
+    )
+}
