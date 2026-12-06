@@ -157,8 +157,11 @@ fn a_running_room_applies_the_requested_revision() {
             std::thread::sleep(Duration::from_millis(2));
         }
     }
-    let missing = RoomPackage::load("/nonexistent/room.json").err().unwrap();
-    assert!(missing.contains("/nonexistent/room.json"), "{missing}");
+    let directory = tempfile::tempdir().unwrap();
+    let manifest = directory.path().join("room.json");
+    let manifest = manifest.to_str().unwrap();
+    let missing = RoomPackage::load(manifest).err().unwrap();
+    assert!(missing.contains(manifest), "{missing}");
     assert_ne!(control.status().unwrap().phase, Phase::Failed);
 }
 
