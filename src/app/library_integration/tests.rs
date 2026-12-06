@@ -1498,6 +1498,99 @@ fn screen_edits_reach_the_settings_only_when_applied_and_valid() {
     assert_eq!(settings.room_screen, draft);
 }
 
+#[test]
+fn room_and_hrir_names_have_separate_space_from_their_actions() {
+    let directory = tempfile::tempdir().unwrap();
+    let (mut app, context) = open(directory.path());
+    crate::theme::install(&context);
+    context.enable_accesskit();
+    let mut settings = crate::backend::OutputSettings::default();
+    let long_room = format!("{}/room.json", "wide-room-name-".repeat(8));
+    let long_hrir = format!("sofa/{}.sofa", "HRIR_7w_48k_".repeat(10));
+    settings.room_hrir.clone_from(&long_hrir);
+    for custom in [false, true] {
+        if custom {
+            settings.room.clone_from(&long_room);
+        }
+        for width in [368., 560., 900.] {
+            let mut output = context.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, 1200.),
+                    )),
+                    ..Default::default()
+                },
+                |ui| app.draw_room_controls(ui, &mut settings, &context),
+            );
+            output.textures_delta.clear();
+            let text = painted_text(&output);
+            let label = |name: &str| {
+                text.iter()
+                    .find(|(s, ..)| s == name)
+                    .unwrap_or_else(|| panic!("missing {name}"))
+                    .1
+            };
+            let nodes = &output
+                .platform_output
+                .accesskit_update
+                .as_ref()
+                .unwrap()
+                .nodes;
+            let button = |name: &str| {
+                let b = nodes
+                    .iter()
+                    .find(|(_, n)| {
+                        n.label() == Some(name) && n.role() == egui::accesskit::Role::Button
+                    })
+                    .unwrap_or_else(|| panic!("missing button {name}"))
+                    .1
+                    .bounds()
+                    .unwrap();
+                #[allow(clippy::cast_possible_truncation)]
+                egui::Rect::from_min_max(
+                    egui::pos2(b.x0 as f32, b.y0 as f32),
+                    egui::pos2(b.x1 as f32, b.y1 as f32),
+                )
+            };
+            let mut room_buttons =
+                vec![button("Import room package…"), button("Open rooms folder")];
+            if custom {
+                room_buttons.push(button("Use built-in room"));
+            }
+            for (name, buttons) in [
+                (
+                    if custom {
+                        long_room.as_str()
+                    } else {
+                        "Balanced reference listening room v1"
+                    },
+                    room_buttons,
+                ),
+                (
+                    long_hrir.as_str(),
+                    vec![button("Choose HRIR…"), button("Use room default")],
+                ),
+            ] {
+                let bounds = label(name);
+                assert!(bounds.left() >= 0. && bounds.right() <= width, "{bounds:?}");
+                for (index, action) in buttons.iter().enumerate() {
+                    assert!(
+                        bounds.bottom() < action.top(),
+                        "{width}: {name} {bounds:?} / {action:?}"
+                    );
+                    assert!(action.left() >= 0. && action.right() <= width);
+                    assert!(
+                        buttons[..index]
+                            .iter()
+                            .all(|other| !action.intersects(*other))
+                    );
+                }
+            }
+        }
+    }
+}
+
 #[cfg(macinrender_output)]
 #[test]
 fn the_room_settings_can_scroll_to_apply_at_the_default_window_size() {

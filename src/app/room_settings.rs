@@ -237,51 +237,55 @@ impl PlayerApp {
         // Card 1: Room Package & Personal HRIR
         ui_kit::section_title(ui, "Room Package & HRIR");
         ui_kit::card(ui, |ui| {
-            // Row 1: Room Package
-            ui.horizontal_wrapped(|ui| {
-                let room_lbl = ui.label(
-                    egui::RichText::new(if settings.room.is_empty() {
-                        "Balanced reference listening room v1".to_owned()
-                    } else {
-                        package_label(&settings.room)
-                    })
-                    .size(12.5)
-                    .strong()
-                    .color(theme::INK),
-                );
-                if !settings.room.is_empty() {
-                    room_lbl.on_hover_text(&settings.room);
-                }
+            ui.horizontal(|ui| {
+                let builtin = settings.room.is_empty();
                 ui_kit::badge(
                     ui,
-                    if settings.room.is_empty() {
+                    if builtin {
                         "Built-in · 48 kHz"
                     } else {
                         "Custom package"
                     },
-                    if settings.room.is_empty() {
+                    if builtin {
                         BadgeTone::Accent
                     } else {
                         BadgeTone::Neutral
                     },
                 );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if !settings.room.is_empty() && ui.button("Use built-in room").clicked() {
-                        settings.room.clear();
-                    }
-                    if ui
-                        .button("Open rooms folder")
-                        .on_hover_text(self.rooms.root.display().to_string())
-                        .clicked()
-                        && let Err(error) = opener::open(&self.rooms.root)
-                    {
-                        self.audio_settings_error =
-                            Some(format!("Cannot open the rooms folder: {error}"));
-                    }
-                    if ui.button("Import room package…").clicked() {
-                        self.pick_room_package(RoomPackage::Room, "", context);
-                    }
-                });
+                let name = if builtin {
+                    "Balanced reference listening room v1".to_owned()
+                } else {
+                    package_label(&settings.room)
+                };
+                let label = ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(name)
+                            .size(12.5)
+                            .strong()
+                            .color(theme::INK),
+                    )
+                    .truncate(),
+                );
+                if !builtin {
+                    label.on_hover_text(&settings.room);
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Import room package…").clicked() {
+                    self.pick_room_package(RoomPackage::Room, "", context);
+                }
+                if ui
+                    .button("Open rooms folder")
+                    .on_hover_text(self.rooms.root.display().to_string())
+                    .clicked()
+                    && let Err(error) = opener::open(&self.rooms.root)
+                {
+                    self.audio_settings_error =
+                        Some(format!("Cannot open the rooms folder: {error}"));
+                }
+                if !settings.room.is_empty() && ui.button("Use built-in room").clicked() {
+                    settings.room.clear();
+                }
             });
             ui.label(
                 egui::RichText::new("Switching rooms works during playback.")
@@ -308,25 +312,20 @@ impl PlayerApp {
             ui_kit::hairline(ui);
             ui.add_space(8.0);
 
-            // Row 3: Room Quality
-            ui.horizontal_wrapped(|ui| {
-                ui.label(
-                    egui::RichText::new("Room quality")
-                        .size(12.5)
-                        .strong()
-                        .color(theme::INK),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui_kit::segmented(
-                        ui,
-                        &mut settings.room_quality,
-                        &[
-                            (RoomQuality::Light, RoomQuality::Light.label()),
-                            (RoomQuality::Realtime, RoomQuality::Realtime.label()),
-                        ],
-                    );
-                });
-            });
+            ui.label(
+                egui::RichText::new("Room quality")
+                    .size(12.5)
+                    .strong()
+                    .color(theme::INK),
+            );
+            ui_kit::segmented(
+                ui,
+                &mut settings.room_quality,
+                &[
+                    (RoomQuality::Light, RoomQuality::Light.label()),
+                    (RoomQuality::Realtime, RoomQuality::Realtime.label()),
+                ],
+            );
             ui.label(
                 egui::RichText::new(match settings.room_quality {
                     RoomQuality::Realtime => "Full room filters with staggered reflection updates.",
@@ -586,38 +585,41 @@ impl PlayerApp {
         settings: &mut OutputSettings,
         context: &egui::Context,
     ) {
-        let badge_text = if settings.room_hrir.is_empty() && settings.room.is_empty() {
-            "HRIR: Built-in SADIE II D1".to_owned()
-        } else if settings.room_hrir.is_empty() {
-            "HRIR: room package default".to_owned()
+        let name = if !settings.room_hrir.is_empty() {
+            package_label(&settings.room_hrir)
+        } else if settings.room.is_empty() {
+            "Built-in SADIE II D1".to_owned()
         } else {
-            format!("HRIR: {}", package_label(&settings.room_hrir))
+            "Room package default".to_owned()
         };
-        ui.horizontal_wrapped(|ui| {
-            let lbl = ui.label(
+        ui.horizontal(|ui| {
+            ui.label(
                 egui::RichText::new("Room HRIR")
                     .size(12.5)
                     .strong()
                     .color(theme::INK),
             );
+            let label = ui.add(
+                egui::Label::new(egui::RichText::new(name).size(12.0).color(theme::TEXT))
+                    .truncate(),
+            );
             if !settings.room_hrir.is_empty() {
-                lbl.on_hover_text(&settings.room_hrir);
+                label.on_hover_text(&settings.room_hrir);
             }
-            ui_kit::badge(ui, &badge_text, BadgeTone::Neutral);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .add_enabled(
-                        !settings.room_hrir.is_empty(),
-                        egui::Button::new("Use room default"),
-                    )
-                    .clicked()
-                {
-                    settings.room_hrir.clear();
-                }
-                if ui.button("Choose HRIR…").clicked() {
-                    self.pick_room_package(RoomPackage::Hrir, &settings.room_hrir, context);
-                }
-            });
+        });
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("Choose HRIR…").clicked() {
+                self.pick_room_package(RoomPackage::Hrir, &settings.room_hrir, context);
+            }
+            if ui
+                .add_enabled(
+                    !settings.room_hrir.is_empty(),
+                    egui::Button::new("Use room default"),
+                )
+                .clicked()
+            {
+                settings.room_hrir.clear();
+            }
         });
         ui.label(
             egui::RichText::new("Accepts SOFA, prepared HRIR, or multi-distance index.")

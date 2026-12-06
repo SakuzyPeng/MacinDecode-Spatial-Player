@@ -338,7 +338,11 @@ fn room_field_controls_apply_and_reset_on_the_running_demo() {
     app.settings_section = SettingsSection::Room;
     let _ = ui_frame(&mut app, &context, 0.0, vec![]);
     let first = ui_frame(&mut app, &context, 0.2, vec![]);
-    let pointer = widget(&first, "ROOM PACKAGE & HRIR");
+    let (_, title, page_clip) = painted_text(&first)
+        .into_iter()
+        .find(|(name, ..)| name == "ROOM PACKAGE & HRIR")
+        .unwrap();
+    let pointer = title.center();
     let mut time = 0.3;
     let mut press = |app: &mut PlayerApp, label: &str| {
         for _ in 0..10 {
@@ -361,9 +365,7 @@ fn room_field_controls_apply_and_reset_on_the_running_demo() {
                     f64::midpoint(b.x0, b.x1) as f32,
                     f64::midpoint(b.y0, b.y1) as f32,
                 );
-                text.iter()
-                    .any(|(_, _, clip)| clip.contains(pos))
-                    .then_some(pos)
+                page_clip.contains(pos).then_some(pos)
             });
             if let Some(pos) = position {
                 let _ = click_widget(app, &context, pos, time);
@@ -449,7 +451,7 @@ fn room_is_selectable_and_uses_the_builtin_without_a_picker() {
     assert!(
         painted_text(&page)
             .iter()
-            .any(|(text, _, _)| text == "HRIR: Built-in SADIE II D1")
+            .any(|(text, _, _)| text == "Built-in SADIE II D1")
     );
 
     app.settings_section = SettingsSection::Visual;
