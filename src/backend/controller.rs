@@ -315,11 +315,16 @@ impl SpatialOutputController {
             self.reset();
         }
         #[cfg(macinrender_output)]
+        let apac_array = self
+            .config
+            .as_ref()
+            .and_then(|c| c.scene_signature.apac_array);
+        #[cfg(macinrender_output)]
         if self.uses_macinrender()
-            && self.settings.renderer() != settings.renderer()
+            && self.settings.renderer_for(apac_array) != settings.renderer_for(apac_array)
             && let Some(runtime) = &self.runtime
         {
-            runtime.switch(settings.renderer());
+            runtime.switch(settings.renderer_for(apac_array));
             self.pending_hot = Some(settings);
             return;
         }

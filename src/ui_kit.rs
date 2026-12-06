@@ -129,13 +129,17 @@ pub fn badge(ui: &mut Ui, text: &str, tone: BadgeTone) {
 pub fn kpi_tile(ui: &mut Ui, label: &str, value: &str, sub: &str) {
     stage_box(ui, |ui| {
         ui.set_width(ui.available_width());
+        ui.set_min_height(56.0);
         ui.label(RichText::new(label).size(11.0).color(theme::MUTED));
-        ui.label(
-            RichText::new(value)
-                .size(13.0)
-                .strong()
-                .monospace()
-                .color(theme::INK),
+        ui.add(
+            egui::Label::new(
+                RichText::new(value)
+                    .size(13.0)
+                    .strong()
+                    .monospace()
+                    .color(theme::INK),
+            )
+            .truncate(),
         );
         if !sub.is_empty() {
             ui.add(egui::Label::new(RichText::new(sub).size(11.0).color(theme::MUTED)).truncate());
@@ -176,19 +180,38 @@ pub fn setting_row<R>(
     .inner
 }
 
+pub fn secondary_button(ui: &mut Ui, text: &str) -> Response {
+    ui.add(
+        egui::Button::new(RichText::new(text).size(12.0).color(theme::TEXT))
+            .fill(theme::SURFACE)
+            .stroke(Stroke::new(1.0, BORDER_STRONG))
+            .corner_radius(CornerRadius::ZERO)
+            .min_size(egui::vec2(0.0, 28.0)),
+    )
+}
+
 pub fn primary_button(ui: &mut Ui, text: &str) -> Response {
     ui.add(
-        egui::Button::new(RichText::new(text).strong().color(theme::SURFACE))
-            .fill(theme::ACCENT)
-            .stroke(Stroke::new(1.0, theme::ACCENT)),
+        egui::Button::new(
+            RichText::new(text)
+                .size(12.0)
+                .strong()
+                .color(theme::SURFACE),
+        )
+        .fill(theme::ACCENT)
+        .stroke(Stroke::new(1.0, theme::ACCENT))
+        .corner_radius(CornerRadius::ZERO)
+        .min_size(egui::vec2(0.0, 28.0)),
     )
 }
 
 pub fn danger_button(ui: &mut Ui, text: &str) -> Response {
     ui.add(
-        egui::Button::new(RichText::new(text).color(theme::WARNING))
+        egui::Button::new(RichText::new(text).size(12.0).color(theme::WARNING))
             .fill(theme::SURFACE)
-            .stroke(Stroke::new(1.0, theme::WARNING)),
+            .stroke(Stroke::new(1.0, theme::WARNING))
+            .corner_radius(CornerRadius::ZERO)
+            .min_size(egui::vec2(0.0, 28.0)),
     )
 }
 
@@ -260,6 +283,7 @@ pub fn field_on_off(ui: &mut Ui, enabled: bool, on: &mut bool) -> Response {
         )
         .fill(fill)
         .stroke(Stroke::new(1.0, border))
+        .corner_radius(CornerRadius::ZERO)
         .min_size(egui::vec2(38.0, 22.0)),
     );
     if response.clicked() {
@@ -300,6 +324,7 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, current: &mut T, items: &[(T,
                         egui::Button::new(text)
                             .fill(fill)
                             .stroke(stroke)
+                            .corner_radius(CornerRadius::ZERO)
                             .min_size(egui::vec2(0.0, 26.0)),
                     );
                     if btn.clicked() && !active {

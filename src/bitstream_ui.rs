@@ -1,4 +1,4 @@
-use eframe::egui::{self, Align, Color32, Layout, RichText, Stroke};
+use eframe::egui::{self, Align, Layout, RichText, Stroke};
 use macindecode_ac4_inspect::{
     FieldStatus, InspectAudioSubstream, InspectDialogueEnhancement, InspectDownmix, InspectDrc,
     InspectLoudness, InspectMixing, InspectPreprocessing, InspectPresentation, InspectReport,
@@ -30,12 +30,16 @@ pub fn draw_card(
     source: Option<&SelectedSource>,
     state: Option<&InspectionState>,
 ) -> Option<BitstreamAction> {
-    match (source, state) {
-        (None, _) => draw_empty_card(ui),
-        (Some(_), Some(InspectionState::Pending) | None) => draw_pending_card(ui),
-        (Some(_), Some(InspectionState::Ready(snapshot))) => draw_ready_card(ui, snapshot),
-        (Some(_), Some(InspectionState::Failed(error))) => draw_failed_card(ui, error),
-    }
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = 5.0;
+        match (source, state) {
+            (None, _) => draw_empty_card(ui),
+            (Some(_), Some(InspectionState::Pending) | None) => draw_pending_card(ui),
+            (Some(_), Some(InspectionState::Ready(snapshot))) => draw_ready_card(ui, snapshot),
+            (Some(_), Some(InspectionState::Failed(error))) => draw_failed_card(ui, error),
+        }
+    })
+    .inner
 }
 
 fn draw_empty_card(ui: &mut egui::Ui) -> Option<BitstreamAction> {
@@ -67,10 +71,6 @@ fn draw_pending_card(ui: &mut egui::Ui) -> Option<BitstreamAction> {
 
 fn draw_ready_card(ui: &mut egui::Ui, snapshot: &InspectionSnapshot) -> Option<BitstreamAction> {
     let codec_badge = report_codec_badge(&snapshot.report);
-    ui.horizontal(|ui| {
-        ui_kit::badge(ui, &codec_badge, BadgeTone::Accent);
-    });
-    ui.add_space(4.0);
 
     let InspectionReport::Ac4(report) = &snapshot.report else {
         match &snapshot.report {
@@ -88,14 +88,26 @@ fn draw_ready_card(ui: &mut egui::Ui, snapshot: &InspectionSnapshot) -> Option<B
             }
             InspectionReport::Ac4(_) => unreachable!(),
         }
-        ui.separator();
-        return ui
-            .with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.add_sized([76.0, 28.0], egui::Button::new("Details…"))
+        ui_kit::hairline(ui);
+        let mut action = None;
+        ui.horizontal(|ui| {
+            ui_kit::badge(ui, &codec_badge, BadgeTone::Accent);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui
+                    .add_sized(
+                        [74.0, 24.0],
+                        egui::Button::new(RichText::new("Details…").size(11.5).color(theme::TEXT))
+                            .fill(theme::SURFACE)
+                            .stroke(Stroke::new(1.0, ui_kit::BORDER_STRONG))
+                            .corner_radius(egui::CornerRadius::ZERO),
+                    )
                     .clicked()
-                    .then_some(BitstreamAction::OpenDetails)
-            })
-            .inner;
+                {
+                    action = Some(BitstreamAction::OpenDetails);
+                }
+            });
+        });
+        return action;
     };
     let presentation = report.presentations.first();
     let values = [
@@ -113,7 +125,7 @@ fn draw_ready_card(ui: &mut egui::Ui, snapshot: &InspectionSnapshot) -> Option<B
         ),
     ];
     summary_rows(ui, values.iter().map(String::as_str));
-    ui.separator();
+    ui_kit::hairline(ui);
 
     let mut action = None;
     ui.horizontal(|ui| {
@@ -134,7 +146,13 @@ fn draw_ready_card(ui: &mut egui::Ui, snapshot: &InspectionSnapshot) -> Option<B
         );
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if ui
-                .add_sized([76.0, 28.0], egui::Button::new("Details…"))
+                .add_sized(
+                    [74.0, 24.0],
+                    egui::Button::new(RichText::new("Details…").size(11.5).color(theme::TEXT))
+                        .fill(theme::SURFACE)
+                        .stroke(Stroke::new(1.0, ui_kit::BORDER_STRONG))
+                        .corner_radius(egui::CornerRadius::ZERO),
+                )
                 .clicked()
             {
                 action = Some(BitstreamAction::OpenDetails);
@@ -382,7 +400,7 @@ fn details_header(ui: &mut egui::Ui, source: &SelectedSource, state: Option<&Ins
                     {
                         ui.ctx().copy_text(snapshot.full_text.clone());
                     }
-                    if ui.button("Reveal file").clicked() {
+                    if ui_kit::secondary_button(ui, "Reveal file").clicked() {
                         let _ = opener::reveal(source.path());
                     }
                 });
@@ -492,10 +510,10 @@ fn draw_ready_details(ui: &mut egui::Ui, report: &InspectionReport) {
                 );
                 ui.checkbox(&mut filter.hide_absent, "Hide absent");
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.add(egui::Button::new("Collapse all").small()).clicked() {
+                    if ui_kit::secondary_button(ui, "Collapse all").clicked() {
                         set_all_open = Some(false);
                     }
-                    if ui.add(egui::Button::new("Expand all").small()).clicked() {
+                    if ui_kit::secondary_button(ui, "Expand all").clicked() {
                         set_all_open = Some(true);
                     }
                     ui_kit::badge(ui, &format!("{field_count} fields"), BadgeTone::Neutral);
@@ -1228,10 +1246,9 @@ fn draw_field_row(
         ValueTone::Success => theme::SUCCESS,
         ValueTone::Warning => theme::WARNING,
     };
-    let copy_reserve = if hovered { 52.0 } else { 10.0 };
     draw_cell_label(
         ui,
-        table_cell_rect(rect, divider_x + 14.0, rect.right() - copy_reserve),
+        table_cell_rect(rect, divider_x + 14.0, rect.right() - 58.0),
         RichText::new(value)
             .size(11.5)
             .monospace()
@@ -1241,28 +1258,30 @@ fn draw_field_row(
     if hovered {
         let btn_rect = egui::Rect::from_min_max(
             egui::pos2(
-                (rect.right() - 46.0).max(divider_x + 20.0),
-                rect.top() + 3.0,
+                (rect.right() - 52.0).max(divider_x + 20.0),
+                rect.center().y - 10.0,
             ),
-            egui::pos2(rect.right() - 6.0, rect.bottom() - 3.0),
+            egui::pos2(rect.right() - 8.0, rect.center().y + 10.0),
         );
-        let _ = ui.scope_builder(
+        let mut child_ui = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(btn_rect)
                 .layout(Layout::centered_and_justified(egui::Direction::LeftToRight)),
-            |ui| {
-                if ui
-                    .add(
-                        egui::Button::new(RichText::new("Copy").size(10.5).color(theme::TEXT))
-                            .fill(theme::SURFACE)
-                            .stroke(Stroke::new(1.0, Color32::from_rgb(217, 204, 186))),
-                    )
-                    .clicked()
-                {
-                    ui.ctx().copy_text(value.to_owned());
-                }
-            },
         );
+        child_ui.spacing_mut().button_padding = egui::vec2(6.0, 2.0);
+        child_ui.spacing_mut().interact_size.y = 20.0;
+        if child_ui
+            .add(
+                egui::Button::new(RichText::new("Copy").size(10.5).color(theme::TEXT))
+                    .fill(theme::SURFACE)
+                    .stroke(Stroke::new(1.0, ui_kit::BORDER_STRONG))
+                    .corner_radius(egui::CornerRadius::ZERO)
+                    .min_size(egui::vec2(44.0, 20.0)),
+            )
+            .clicked()
+        {
+            ui.ctx().copy_text(value.to_owned());
+        }
     }
 }
 

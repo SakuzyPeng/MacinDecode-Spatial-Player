@@ -20,7 +20,8 @@ pub(crate) use screen::ScreenMapping;
 pub use screen::{ScreenCoordinates, ScreenGeometry, ScreenSettings};
 pub use settings::{
     BinauralRenderer, OutputSettings, ROOM_METRES_PER_UNIT_DEFAULT, ROOM_METRES_PER_UNIT_RANGE,
-    RoomFieldLevel, RoomLevels, RoomQuality, RoomScale, SpeakerLayout, SpeakerRenderer,
+    RoomChannelOverride, RoomFieldLevel, RoomLevels, RoomQuality, RoomScale, SpeakerLayout,
+    SpeakerRenderer,
 };
 
 // Transport and meter tests time the running stream. A small native SOFA keeps

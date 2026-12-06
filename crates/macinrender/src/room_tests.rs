@@ -32,6 +32,7 @@ fn room(metres_per_unit: Option<f64>) -> RendererSettings {
             hrir: String::new(),
             early_db: Some(0),
             late_db: Some(0),
+            source_levels_json: None,
             quality: RoomQuality::Light,
             metres_per_unit,
             screens: None,

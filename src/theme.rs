@@ -38,24 +38,31 @@ pub fn install(context: &egui::Context) {
     visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, BORDER);
     visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, MUTED);
     visuals.widgets.noninteractive.corner_radius = CornerRadius::ZERO;
+    visuals.widgets.inactive.bg_fill = SURFACE;
     visuals.widgets.inactive.weak_bg_fill = SURFACE;
     visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, BORDER);
     visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, TEXT);
     visuals.widgets.inactive.corner_radius = CornerRadius::ZERO;
+    visuals.widgets.hovered.bg_fill = HOVER;
     visuals.widgets.hovered.weak_bg_fill = HOVER;
     visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, ACCENT);
     visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, TEXT);
     visuals.widgets.hovered.corner_radius = CornerRadius::ZERO;
+    visuals.widgets.active.bg_fill = ACCENT_SOFT;
     visuals.widgets.active.weak_bg_fill = ACCENT_SOFT;
     visuals.widgets.active.bg_stroke = Stroke::new(1.0, ACCENT);
     visuals.widgets.active.fg_stroke = Stroke::new(1.0, INK);
     visuals.widgets.active.corner_radius = CornerRadius::ZERO;
-    context.set_visuals(visuals);
+    visuals.widgets.open.bg_fill = STAGE;
+    visuals.widgets.open.weak_bg_fill = STAGE;
+    visuals.widgets.open.bg_stroke = Stroke::new(1.0, ACCENT);
+    visuals.widgets.open.corner_radius = CornerRadius::ZERO;
 
     context.all_styles_mut(|style| {
+        style.visuals = visuals.clone();
         style.spacing.item_spacing = egui::vec2(10.0, 9.0);
-        style.spacing.button_padding = egui::vec2(14.0, 8.0);
-        style.spacing.interact_size.y = 36.0;
+        style.spacing.button_padding = egui::vec2(12.0, 6.0);
+        style.spacing.interact_size.y = 28.0;
         style.spacing.slider_width = 220.0;
     });
 }

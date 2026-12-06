@@ -138,6 +138,7 @@ fn room_session(renderer: &native::RendererSettings) -> Option<(bool, native::Ro
     room.manifest.clear();
     room.early_db = Some(0);
     room.late_db = Some(0);
+    room.source_levels_json = None;
     Some((builtin_hrir, room))
 }
 
@@ -1190,9 +1191,12 @@ fn run(
     } else {
         listener_render_state
     };
-    let mut session = match prepared {
-        Some(prepared) => prepared.take(&native_config)?,
-        None => create_session(&native_config)?,
+    let mut session = if let Some(prepared) = prepared {
+        prepared.take(&native_config)?
+    } else {
+        let mut cfg = native_config.clone();
+        cfg.renderer = settings.renderer_for(config.scene_signature.apac_array);
+        create_session(&cfg)?
     };
     if shared.stop.load(Ordering::Relaxed) {
         return Ok(());

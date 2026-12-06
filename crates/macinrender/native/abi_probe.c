@@ -3,8 +3,8 @@
 #include "adm/c_api.h"
 #include "mr_headmotion.h"
 
-#if ADM_API_VERSION < 15200
-#error MacinDecode requires MacinRender C ABI v1.52 or later
+#if ADM_API_VERSION < 15300
+#error MacinDecode requires MacinRender C ABI v1.53 or later
 #endif
 
 _Static_assert(ADM_RENDERER_TRIPLE_BALANCE == 7, "Triple Balance renderer value changed");
@@ -75,6 +75,7 @@ size_t macinrender_abi_offset(uint32_t field) {
     case 33: return offsetof(adm_hptf_stereo_info_t, left);
     case 34: return offsetof(adm_hptf_stereo_info_t, right);
     case 35: return offsetof(adm_room_config_t, late_level_db);
+    case 36: return offsetof(adm_room_config_t, source_levels_json);
     default: return (size_t)-1;
     }
 }

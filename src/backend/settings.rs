@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use super::HeadphoneCompensation;
 use super::screen::ScreenSettings;
 use super::{OutputDeviceSelection, SpatialBackendKind};
@@ -82,13 +84,152 @@ impl RoomFieldLevel {
     pub fn effective_db(self) -> Option<i32> {
         (!self.muted).then_some(self.db)
     }
+
+    /// Linear gain in `[0.0, 2.0]` for `MacinRender` C ABI v1.53 `source_levels_json`.
+    #[cfg(macinrender_output)]
+    #[must_use]
+    pub fn linear_gain(self) -> f64 {
+        if self.muted {
+            0.0
+        } else if self.db == 0 {
+            1.0
+        } else {
+            10.0_f64.powf(f64::from(self.db) / 20.0).clamp(0.0, 2.0)
+        }
+    }
 }
 
+/// Per-speaker (BS.2051 label) early/late room field override.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RoomChannelOverride {
+    pub early: RoomFieldLevel,
+    pub late: RoomFieldLevel,
+}
+
+impl RoomChannelOverride {
+    #[must_use]
+    pub fn is_default(self) -> bool {
+        self == Self::default()
+    }
+
+    #[must_use]
+    pub fn clamped(mut self) -> Self {
+        self.early.db = self
+            .early
+            .db
+            .clamp(*RoomFieldLevel::RANGE.start(), *RoomFieldLevel::RANGE.end());
+        self.late.db = self
+            .late
+            .db
+            .clamp(*RoomFieldLevel::RANGE.start(), *RoomFieldLevel::RANGE.end());
+        self
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RoomLevels {
     pub early: RoomFieldLevel,
     pub late: RoomFieldLevel,
+    /// Per-speaker overrides keyed by BS.2051 speaker label (e.g. `"M+030"`, `"U+045"`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub channels: BTreeMap<String, RoomChannelOverride>,
+}
+
+impl RoomLevels {
+    #[must_use]
+    pub fn channel(&self, label: &str) -> RoomChannelOverride {
+        self.channels.get(label).copied().unwrap_or_default()
+    }
+
+    pub fn set_channel(&mut self, label: &str, ov: RoomChannelOverride) {
+        let ov = ov.clamped();
+        if ov.is_default() {
+            self.channels.remove(label);
+        } else {
+            self.channels.insert(label.to_owned(), ov);
+        }
+    }
+
+    pub fn normalize(&mut self) {
+        for level in [&mut self.early, &mut self.late] {
+            level.db = level
+                .db
+                .clamp(*RoomFieldLevel::RANGE.start(), *RoomFieldLevel::RANGE.end());
+        }
+        self.channels.retain(|_, ov| {
+            *ov = ov.clamped();
+            !ov.is_default()
+        });
+    }
+
+    /// Build the C ABI v1.53 `source_levels_json` array for the active speaker layout.
+    #[cfg(macinrender_output)]
+    #[must_use]
+    pub fn source_levels_json(
+        &self,
+        apac_array: Option<crate::apac::FixedLayout>,
+    ) -> Option<String> {
+        if self.channels.is_empty() {
+            return None;
+        }
+        let mut by_id: BTreeMap<u64, (f64, f64)> = BTreeMap::new();
+        if let Some(array) = apac_array {
+            for (i, (ch, label)) in array
+                .layout()
+                .channels
+                .iter()
+                .zip(array.labels())
+                .enumerate()
+            {
+                if ch.destination.position().is_some()
+                    && let Ok(name) = label.to_str()
+                    && let Some(&ov) = self.channels.get(name)
+                {
+                    by_id.insert(
+                        i as u64 + 1,
+                        (ov.early.linear_gain(), ov.late.linear_gain()),
+                    );
+                }
+            }
+        } else {
+            // Stable native AC-4 bed element IDs (see `decoder::ac4_bed`).
+            const BED_MAP: &[(u64, &[&str])] = &[
+                (1, &["M+030"]),
+                (2, &["M-030"]),
+                (3, &["M+000"]),
+                (5, &["M+110", "M+090"]),
+                (6, &["M-110", "M-090"]),
+                (7, &["M+150", "M+135"]),
+                (8, &["M-150", "M-135"]),
+                (9, &["U+045", "U+030"]),
+                (10, &["U-045", "U-030"]),
+                (11, &["U+135", "U+110"]),
+                (12, &["U-135", "U-110"]),
+            ];
+            for &(id, candidates) in BED_MAP {
+                if let Some(&ov) = candidates.iter().find_map(|lbl| self.channels.get(*lbl)) {
+                    by_id.insert(id, (ov.early.linear_gain(), ov.late.linear_gain()));
+                }
+            }
+        }
+        by_id.retain(|_, &mut (e, l)| (e - 1.0).abs() > 1e-6 || (l - 1.0).abs() > 1e-6);
+        if by_id.is_empty() {
+            return None;
+        }
+        let entries: Vec<serde_json::Value> = by_id
+            .into_iter()
+            .map(|(id, (early_gain, late_send_gain))| {
+                serde_json::json!({
+                    "id": id,
+                    "early_gain": early_gain,
+                    "late_send_gain": late_send_gain,
+                })
+            })
+            .collect();
+        serde_json::to_string(&entries).ok()
+    }
 }
 
 /// How Scene distance becomes metres in the modelled room.
@@ -287,11 +428,7 @@ impl OutputSettings {
         }
     }
     pub fn validated(mut self) -> Self {
-        for level in [&mut self.room_levels.early, &mut self.room_levels.late] {
-            level.db = level
-                .db
-                .clamp(*RoomFieldLevel::RANGE.start(), *RoomFieldLevel::RANGE.end());
-        }
+        self.room_levels.normalize();
         self.posebridge.validate();
         if self.head_source == HeadSource::PoseBridge && !cfg!(posebridge_input) {
             self.head_source = HeadSource::Manual;
@@ -333,6 +470,7 @@ impl OutputSettings {
         self.room != other.room
             || self.room_levels.early.effective_db() != other.room_levels.early.effective_db()
             || self.room_levels.late.effective_db() != other.room_levels.late.effective_db()
+            || self.room_levels.channels != other.room_levels.channels
     }
 
     pub fn needs_rebuild(&self, other: &Self) -> bool {
@@ -357,6 +495,14 @@ impl OutputSettings {
     }
     #[cfg(macinrender_output)]
     pub fn renderer(&self) -> macindecode_macinrender::RendererSettings {
+        self.renderer_for(None)
+    }
+
+    #[cfg(macinrender_output)]
+    pub fn renderer_for(
+        &self,
+        apac_array: Option<crate::apac::FixedLayout>,
+    ) -> macindecode_macinrender::RendererSettings {
         macindecode_macinrender::RendererSettings {
             binaural: self.mode.resolved() == SpatialBackendKind::SafBinaural,
             speaker_renderer: if self.mode.resolved() == SpatialBackendKind::SystemSpatial
@@ -380,6 +526,7 @@ impl OutputSettings {
                     hrir: self.room_hrir.clone(),
                     early_db: self.room_levels.early.effective_db(),
                     late_db: self.room_levels.late.effective_db(),
+                    source_levels_json: self.room_levels.source_levels_json(apac_array),
                     quality: match self.room_quality {
                         RoomQuality::Realtime => macindecode_macinrender::RoomQuality::Realtime,
                         RoomQuality::Light => macindecode_macinrender::RoomQuality::Light,

@@ -38,6 +38,7 @@ fn widget(output: &egui::FullOutput, label: &str) -> egui::Pos2 {
 fn demo_repeats_across_multiple_epochs_without_a_playlist_item() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, context) = open(dir.path());
+    context.enable_accesskit();
     settle(&mut app, &context);
     start_demo(&mut app, &context);
     assert_eq!(app.effective_playback_mode(), PlaybackMode::RepeatOne);
@@ -66,6 +67,7 @@ fn demo_repeats_across_multiple_epochs_without_a_playlist_item() {
 fn demo_mode_widget_is_independent_and_play_once_can_replay() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, context) = open(dir.path());
+    context.enable_accesskit();
     settle(&mut app, &context);
     let list = app.library.desired_browse.unwrap();
     app.library
@@ -119,6 +121,7 @@ fn demo_mode_widget_is_independent_and_play_once_can_replay() {
 fn parked_file_tracks_library_edits_during_demo() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, context) = open(dir.path());
+    context.enable_accesskit();
     settle(&mut app, &context);
     let list = app.library.desired_browse.unwrap();
     app.library
@@ -155,6 +158,7 @@ fn parked_file_tracks_library_edits_during_demo() {
 fn demo_explicit_file_play_replaces_demo() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, context) = open(dir.path());
+    context.enable_accesskit();
     settle(&mut app, &context);
     let list = app.library.desired_browse.unwrap();
     app.library
@@ -203,6 +207,7 @@ fn demo_pause_widget_pauses_without_a_library_item() {
 fn demo_stop_preserves_saved_file_cursor() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, context) = open(dir.path());
+    context.enable_accesskit();
     settle(&mut app, &context);
     let list = app.library.desired_browse.unwrap();
     app.library
@@ -268,6 +273,7 @@ fn a_missing_room_hrir_can_be_reset_during_saf_playback() {
 
     let dir = tempfile::tempdir().unwrap();
     let (mut app, context) = open(dir.path());
+    context.enable_accesskit();
     settle(&mut app, &context);
     let mut settings = app.output.settings().clone();
     settings.room = Path::new(env!("MACINRENDER_CORE_SOURCE"))
@@ -313,6 +319,7 @@ fn room_field_controls_apply_and_reset_on_the_running_demo() {
 
     let dir = tempfile::tempdir().unwrap();
     let (mut app, context) = open(dir.path());
+    context.enable_accesskit();
     settle(&mut app, &context);
     let mut settings = app.output.settings().clone();
     settings.binaural_renderer = BinauralRenderer::Room;
@@ -345,6 +352,34 @@ fn room_field_controls_apply_and_reset_on_the_running_demo() {
                 time += 0.15;
                 return;
             }
+            if let Some(pos) = page
+                .platform_output
+                .accesskit_update
+                .as_ref()
+                .and_then(|update| {
+                    update.nodes.iter().find_map(|(_, node)| {
+                        (node.label() == Some(label))
+                            .then(|| node.bounds())
+                            .flatten()
+                            .map(|b| {
+                                #[allow(clippy::cast_possible_truncation)]
+                                egui::pos2(
+                                    f64::midpoint(b.x0, b.x1) as f32,
+                                    f64::midpoint(b.y0, b.y1) as f32,
+                                )
+                            })
+                            .filter(|pos| {
+                                painted_text(&page)
+                                    .into_iter()
+                                    .any(|(_, _, clip)| clip.contains(*pos))
+                            })
+                    })
+                })
+            {
+                let _ = click_widget(app, &context, pos, time);
+                time += 0.15;
+                return;
+            }
             let scroll = egui::Event::MouseWheel {
                 unit: egui::MouseWheelUnit::Point,
                 delta: egui::vec2(0., -65.),
@@ -367,7 +402,7 @@ fn room_field_controls_apply_and_reset_on_the_running_demo() {
     press(&mut app, "Apply levels");
     assert!(app.output.room_switch_pending());
     until(&mut app, &context, |a| !a.output.settings_pending());
-    let applied = app.output.settings().room_levels;
+    let applied = app.output.settings().room_levels.clone();
     assert!(
         applied.early.muted && applied.late.muted,
         "{:?}",

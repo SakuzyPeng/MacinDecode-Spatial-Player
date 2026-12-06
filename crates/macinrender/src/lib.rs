@@ -83,6 +83,8 @@ pub struct RoomSettings {
     pub early_db: Option<i32>,
     /// Native late-field trim. None mutes the package's late energy.
     pub late_db: Option<i32>,
+    /// Per-source early/late linear gain overrides (C ABI v1.53 JSON array).
+    pub source_levels_json: Option<String>,
     /// Metres per unit of Scene distance; `None` maps each axis of the room
     /// from the listener to its walls, which is the renderer's own default.
     pub metres_per_unit: Option<f64>,
@@ -97,6 +99,7 @@ impl PartialEq for RoomSettings {
             && self.quality == other.quality
             && self.early_db == other.early_db
             && self.late_db == other.late_db
+            && self.source_levels_json == other.source_levels_json
             && self.metres_per_unit.map(f64::to_bits) == other.metres_per_unit.map(f64::to_bits)
             && self.screens == other.screens
     }
@@ -209,6 +212,12 @@ impl RoomPackage {
         } else {
             Some(string(&settings.hrir)?)
         };
+        let source_levels = settings
+            .source_levels_json
+            .as_deref()
+            .filter(|json| !json.is_empty())
+            .map(string)
+            .transpose()?;
         Ok(action(&raw::RoomConfig {
             size: size::<raw::RoomConfig>(),
             reserved: 0,
@@ -219,6 +228,9 @@ impl RoomPackage {
                 .map_or(std::ptr::null(), CStr::as_ptr),
             metres_per_unit: settings.metres_per_unit.unwrap_or(0.0),
             late_level_db: f64::from(settings.late_db.unwrap_or(0)),
+            source_levels_json: source_levels
+                .as_deref()
+                .map_or(std::ptr::null(), CStr::as_ptr),
         }))
     }
 }
@@ -1746,6 +1758,7 @@ mod tests {
             std::mem::offset_of!(raw::HptfStereoInfo, left),
             std::mem::offset_of!(raw::HptfStereoInfo, right),
             std::mem::offset_of!(raw::RoomConfig, late_level_db),
+            std::mem::offset_of!(raw::RoomConfig, source_levels_json),
         ];
         for (index, offset) in offsets.into_iter().enumerate() {
             // SAFETY: C's offsetof probe returns a scalar from the pinned headers.

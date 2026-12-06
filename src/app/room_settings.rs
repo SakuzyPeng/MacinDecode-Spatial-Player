@@ -17,13 +17,14 @@ use std::time::Duration;
 use super::{Arc, Context, DialogWake, PlayerApp, Poll, Waker, egui, theme};
 use crate::backend::{
     BinauralRenderer, OutputSettings, ROOM_METRES_PER_UNIT_DEFAULT, ROOM_METRES_PER_UNIT_RANGE,
-    RoomFieldLevel, RoomLevels, RoomQuality, RoomScale, ScreenCoordinates, ScreenGeometry,
+    RoomChannelOverride, RoomFieldLevel, RoomLevels, RoomQuality, RoomScale, ScreenCoordinates,
+    ScreenGeometry,
 };
 use crate::room_package::{
     BUILTIN_MANIFEST, REVERBERATION_TOLERANCE, RoomGeometry, Surface, storage,
 };
 use crate::scene3d::room::RoomView;
-use crate::ui_kit::{self, BadgeTone, BannerTone};
+use crate::ui_kit::{self, BadgeTone};
 
 /// A room manifest read once for the page, keyed by its path.
 pub(super) type RoomGeometrySlot = Option<(String, Result<RoomGeometry, String>)>;
@@ -226,29 +227,6 @@ impl PlayerApp {
         self.change_output_settings(settings, context);
     }
 
-    fn draw_room_folder(&mut self, ui: &mut egui::Ui, context: &egui::Context) {
-        ui.horizontal_wrapped(|ui| {
-            if ui.button("Import room package…").clicked() {
-                self.pick_room_package(RoomPackage::Room, "", context);
-            }
-            if ui
-                .button("Open rooms folder")
-                .on_hover_text(self.rooms.root.display().to_string())
-                .clicked()
-                && let Err(error) = opener::open(&self.rooms.root)
-            {
-                self.audio_settings_error = Some(format!("Cannot open the rooms folder: {error}"));
-            }
-        });
-        if !self.rooms.message.is_empty() {
-            ui.label(
-                egui::RichText::new(&self.rooms.message)
-                    .size(11.5)
-                    .color(theme::MUTED),
-            );
-        }
-    }
-
     #[allow(clippy::too_many_lines)]
     pub(super) fn draw_room_controls(
         &mut self,
@@ -259,46 +237,95 @@ impl PlayerApp {
         // Card 1: Room Package & Personal HRIR
         ui_kit::section_title(ui, "Room Package & HRIR");
         ui_kit::card(ui, |ui| {
-            let room = ui.label(
-                egui::RichText::new(if settings.room.is_empty() {
-                    "Room: Built-in balanced reference listening room v1 (48 kHz)".to_owned()
-                } else {
-                    format!("Room: {}", package_label(&settings.room))
-                })
-                .strong(),
-            );
-            if !settings.room.is_empty() {
-                room.on_hover_text(&settings.room);
-            }
-            ui.add_space(4.0);
+            // Row 1: Room Package
             ui.horizontal_wrapped(|ui| {
-                self.draw_room_folder(ui, context);
-                if !settings.room.is_empty() && ui.button("Use built-in room").clicked() {
-                    settings.room.clear();
+                let room_lbl = ui.label(
+                    egui::RichText::new(if settings.room.is_empty() {
+                        "Balanced reference listening room v1".to_owned()
+                    } else {
+                        package_label(&settings.room)
+                    })
+                    .size(12.5)
+                    .strong()
+                    .color(theme::INK),
+                );
+                if !settings.room.is_empty() {
+                    room_lbl.on_hover_text(&settings.room);
                 }
+                ui_kit::badge(
+                    ui,
+                    if settings.room.is_empty() {
+                        "Built-in · 48 kHz"
+                    } else {
+                        "Custom package"
+                    },
+                    if settings.room.is_empty() {
+                        BadgeTone::Accent
+                    } else {
+                        BadgeTone::Neutral
+                    },
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if !settings.room.is_empty() && ui.button("Use built-in room").clicked() {
+                        settings.room.clear();
+                    }
+                    if ui
+                        .button("Open rooms folder")
+                        .on_hover_text(self.rooms.root.display().to_string())
+                        .clicked()
+                        && let Err(error) = opener::open(&self.rooms.root)
+                    {
+                        self.audio_settings_error =
+                            Some(format!("Cannot open the rooms folder: {error}"));
+                    }
+                    if ui.button("Import room package…").clicked() {
+                        self.pick_room_package(RoomPackage::Room, "", context);
+                    }
+                });
             });
+            ui.label(
+                egui::RichText::new("Switching rooms works during playback.")
+                    .size(11.0)
+                    .color(theme::MUTED),
+            );
+            if !self.rooms.message.is_empty() {
+                ui.add_space(4.0);
+                ui.label(
+                    egui::RichText::new(&self.rooms.message)
+                        .size(11.0)
+                        .color(theme::MUTED),
+                );
+            }
+
             ui.add_space(8.0);
             ui_kit::hairline(ui);
             ui.add_space(8.0);
+
+            // Row 2: Room HRIR
             self.draw_room_hrir(ui, settings, context);
+
             ui.add_space(8.0);
             ui_kit::hairline(ui);
             ui.add_space(8.0);
+
+            // Row 3: Room Quality
             ui.horizontal_wrapped(|ui| {
                 ui.label(
                     egui::RichText::new("Room quality")
-                        .size(12.0)
+                        .size(12.5)
                         .strong()
-                        .color(theme::TEXT),
+                        .color(theme::INK),
                 );
-                ui_kit::segmented(
-                    ui,
-                    &mut settings.room_quality,
-                    &[
-                        (RoomQuality::Light, RoomQuality::Light.label()),
-                        (RoomQuality::Realtime, RoomQuality::Realtime.label()),
-                    ],
-                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui_kit::segmented(
+                        ui,
+                        &mut settings.room_quality,
+                        &[
+                            (RoomQuality::Light, RoomQuality::Light.label()),
+                            (RoomQuality::Realtime, RoomQuality::Realtime.label()),
+                        ],
+                    );
+                });
             });
             ui.label(
                 egui::RichText::new(match settings.room_quality {
@@ -312,177 +339,244 @@ impl PlayerApp {
             );
         });
 
-        // Card 2: Early & Late Field Levels + Scene Unit
+        // Card 2: Early & Late Field Controls (Global + Multi-Layout Per-Channel Matrix)
         ui.add_space(12.0);
-        ui_kit::section_title(ui, "Acoustics & Scene Scale");
+        self.draw_room_levels(ui, settings);
+
+        // Card 3: Scene Unit & Room Geometry
+        ui.add_space(12.0);
+        ui_kit::section_title(ui, "Scene Unit & Room Geometry");
         ui_kit::card(ui, |ui| {
-            self.draw_room_levels(ui, settings);
-            ui.add_space(10.0);
-            ui_kit::hairline(ui);
-            ui.add_space(8.0);
             ui.horizontal_wrapped(|ui| {
                 ui.label(
                     egui::RichText::new("Scene unit")
-                        .size(12.0)
+                        .size(12.5)
                         .strong()
-                        .color(theme::TEXT),
+                        .color(theme::INK),
                 );
-                ui_kit::segmented(
-                    ui,
-                    &mut settings.room_scale,
-                    &[
-                        (RoomScale::Automatic, RoomScale::Automatic.label()),
-                        (RoomScale::Fixed, RoomScale::Fixed.label()),
-                    ],
-                );
-                if settings.room_scale == RoomScale::Fixed {
-                    ui.add(
-                        egui::DragValue::new(&mut settings.room_metres_per_unit)
-                            .range(ROOM_METRES_PER_UNIT_RANGE)
-                            .speed(0.01)
-                            .max_decimals(2)
-                            .suffix(" m"),
-                    )
-                    .on_hover_text("How many metres one unit of Scene distance spans in the room.");
-                    if ui
-                        .add_enabled(
-                            settings.room_metres_per_unit.to_bits()
-                                != ROOM_METRES_PER_UNIT_DEFAULT.to_bits(),
-                            egui::Button::new("Reset"),
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if settings.room_scale == RoomScale::Fixed {
+                        if ui
+                            .add_enabled(
+                                settings.room_metres_per_unit.to_bits()
+                                    != ROOM_METRES_PER_UNIT_DEFAULT.to_bits(),
+                                egui::Button::new("Reset"),
+                            )
+                            .clicked()
+                        {
+                            settings.room_metres_per_unit = ROOM_METRES_PER_UNIT_DEFAULT;
+                        }
+                        ui.add(
+                            egui::DragValue::new(&mut settings.room_metres_per_unit)
+                                .range(ROOM_METRES_PER_UNIT_RANGE)
+                                .speed(0.01)
+                                .max_decimals(2)
+                                .suffix(" m"),
                         )
-                        .clicked()
-                    {
-                        settings.room_metres_per_unit = ROOM_METRES_PER_UNIT_DEFAULT;
+                        .on_hover_text(
+                            "How many metres one unit of Scene distance spans in the room.",
+                        );
                     }
-                }
+                    ui_kit::segmented(
+                        ui,
+                        &mut settings.room_scale,
+                        &[
+                            (RoomScale::Automatic, RoomScale::Automatic.label()),
+                            (RoomScale::Fixed, RoomScale::Fixed.label()),
+                        ],
+                    );
+                });
             });
             ui.label(
                 egui::RichText::new(match settings.room_scale {
-                    RoomScale::Automatic => "Each direction is mapped on its own, from the listener to that wall: unit distance reaches every wall, kept the room's boundary clearance away from it.",
-                    RoomScale::Fixed => "One distance in every direction: sources are kept inside the walls along their own direction.",
+                    RoomScale::Automatic => {
+                        "Each direction maps from listener to wall, less boundary clearance."
+                    }
+                    RoomScale::Fixed => {
+                        "One distance in every direction; sources are kept inside the walls."
+                    }
                 })
                 .size(11.0)
                 .color(theme::MUTED),
             );
-        });
-
-        // Card 3: Room Geometry
-        ui.add_space(12.0);
-        ui_kit::card(ui, |ui| {
+            ui.add_space(8.0);
+            ui_kit::hairline(ui);
+            ui.add_space(8.0);
             self.draw_room_geometry(ui, settings);
         });
 
-        // Card 4: Screen Mapping
+        // Card 4: Collapsible Screen Mapping
         ui.add_space(12.0);
         ui_kit::card(ui, |ui| {
-            egui::CollapsingHeader::new(if settings.room_screen.maps() {
-                "Screen mapping · on"
-            } else {
-                "Screen mapping · off"
-            })
-            .id_salt("room-screen-mapping")
-            .show(ui, |ui| self.draw_room_screens(ui, settings));
+            let open_id = egui::Id::new("room-screen-mapping-open");
+            let mut open = ui
+                .ctx()
+                .data_mut(|d| d.get_temp::<bool>(open_id))
+                .unwrap_or(false);
+            let header = ui.horizontal(|ui| {
+                let arrow = if open { "▾" } else { "▸" };
+                ui.label(
+                    egui::RichText::new(arrow)
+                        .size(12.0)
+                        .monospace()
+                        .color(theme::MUTED),
+                );
+                let toggle = ui.add(
+                    egui::Button::new(
+                        egui::RichText::new("Screen mapping")
+                            .size(12.5)
+                            .strong()
+                            .color(theme::INK),
+                    )
+                    .frame(false),
+                );
+                ui.label(
+                    egui::RichText::new("Move screen-referenced objects onto reproduction screen")
+                        .size(11.0)
+                        .color(theme::MUTED),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui_kit::badge(
+                        ui,
+                        if settings.room_screen.maps() {
+                            "ON"
+                        } else {
+                            "OFF"
+                        },
+                        if settings.room_screen.maps() {
+                            BadgeTone::Success
+                        } else {
+                            BadgeTone::Neutral
+                        },
+                    );
+                });
+                toggle
+            });
+            if header.inner.clicked() {
+                open = !open;
+                ui.ctx().data_mut(|d| d.insert_temp(open_id, open));
+            }
+            if open {
+                ui.add_space(8.0);
+                ui_kit::hairline(ui);
+                ui.add_space(8.0);
+                self.draw_room_screens(ui, settings);
+            }
         });
 
         ui.add_space(8.0);
         ui.label(
             egui::RichText::new(
-                "Renders at the selected room’s native sample rate around a fixed listening position. Switching rooms can happen during playback. Quality, HRIR, and scene unit changes prepare a new output.",
+                "Renders at the selected room’s native sample rate around a fixed listening position. Switching rooms and field levels works during playback. Quality, HRIR, and scene unit changes prepare a new output.",
             )
             .size(11.0)
             .color(theme::MUTED),
         );
     }
 
+    #[allow(clippy::too_many_lines)]
     fn draw_room_levels(&mut self, ui: &mut egui::Ui, settings: &mut OutputSettings) {
-        let mut draft = self.room_levels_draft.unwrap_or(settings.room_levels);
+        let mut draft = self
+            .room_levels_draft
+            .clone()
+            .unwrap_or_else(|| settings.room_levels.clone());
         let dirty = draft != settings.room_levels;
-        if dirty {
-            ui_kit::banner(ui, BannerTone::Accent, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(
-                        egui::RichText::new("Acoustic field changes pending")
-                            .size(11.5)
-                            .strong()
-                            .color(theme::INK),
+
+        ui.horizontal(|ui| {
+            ui_kit::section_title(ui, "Early & Late Field Controls");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if draft.early.muted && draft.late.muted {
+                    ui_kit::badge(ui, "Direct only (Early & Late OFF)", BadgeTone::Warning);
+                } else if !draft.channels.is_empty() {
+                    ui_kit::badge(
+                        ui,
+                        &format!("{} ch overrides", draft.channels.len()),
+                        BadgeTone::Accent,
                     );
-                    if ui_kit::primary_button(ui, "Apply levels").clicked() {
-                        settings.room_levels = draft;
-                    }
-                    if ui.button("Revert").clicked() {
-                        draft = settings.room_levels;
-                    }
+                } else {
+                    ui_kit::badge(ui, "Global only", BadgeTone::Neutral);
+                }
+            });
+        });
+
+        ui_kit::card(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    egui::RichText::new("Global acoustic fields")
+                        .size(12.0)
+                        .strong()
+                        .color(theme::INK),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(
+                        egui::RichText::new(
+                            "Toggle either field off directly for dry auditioning, or trim -30..+6 dB",
+                        )
+                        .size(11.0)
+                        .color(theme::MUTED),
+                    );
                 });
             });
             ui.add_space(8.0);
-        }
 
-        for (label, mute, level, help) in [
-            (
-                "Early reflections (per bounce)",
-                "Mute early",
-                &mut draft.early,
-                "Per reflection, relative to the room materials, up to full reflection. Also scales the room’s early scatter.",
-            ),
-            (
-                "Late field",
-                "Mute late",
-                &mut draft.late,
-                "Reverberant tail level relative to the room package.",
-            ),
-        ] {
-            ui_kit::stage_box(ui, |ui| {
-                let label_id = ui
-                    .horizontal_wrapped(|ui| {
-                        let lbl = ui
-                            .label(
-                                egui::RichText::new(label)
-                                    .size(12.0)
-                                    .strong()
-                                    .color(theme::TEXT),
-                            )
-                            .on_hover_text(help);
-                        ui_kit::badge(
-                            ui,
-                            if level.muted { "OFF" } else { "ON" },
-                            if level.muted {
-                                BadgeTone::Warning
-                            } else {
-                                BadgeTone::Success
-                            },
-                        );
-                        ui.checkbox(&mut level.muted, mute);
-                        lbl.id
-                    })
-                    .inner;
-                ui.add_enabled(
-                    !level.muted,
-                    egui::Slider::new(&mut level.db, RoomFieldLevel::RANGE).suffix(" dB"),
-                )
-                .labelled_by(label_id)
-                .on_hover_text(help);
+            // Side-by-side Global Early & Late boxes
+            ui.columns(2, |cols| {
+                draw_global_field_box(
+                    &mut cols[0],
+                    "Early reflections",
+                    "Per bounce & early scatter",
+                    "Mute early",
+                    &mut draft.early,
+                    "Per reflection, relative to the room materials, up to full reflection. Also scales the room’s early scatter.",
+                );
+                draw_global_field_box(
+                    &mut cols[1],
+                    "Late field",
+                    "Reverberant tail energy",
+                    "Mute late",
+                    &mut draft.late,
+                    "Reverberant tail level relative to the room package.",
+                );
             });
-            ui.add_space(6.0);
-        }
 
-        ui.horizontal_wrapped(|ui| {
-            if !dirty {
-                let _ = ui.add_enabled(false, egui::Button::new("Apply levels"));
-            }
-            if ui
-                .add_enabled(
-                    draft != RoomLevels::default() || settings.room_levels != RoomLevels::default(),
-                    egui::Button::new("Reset levels"),
-                )
-                .clicked()
-            {
-                draft = RoomLevels::default();
-                settings.room_levels = draft;
-            }
-            if draft.early.muted && draft.late.muted {
-                ui_kit::badge(ui, "Direct only (Early & Late OFF)", BadgeTone::Warning);
-            }
+            // Per-channel Early / Late Matrix (Multi-Layout BS.2051)
+            ui.add_space(10.0);
+            ui_kit::hairline(ui);
+            ui.add_space(8.0);
+            draw_per_channel_matrix(ui, &mut draft);
+
+            // Permanent bottom action bar (zero layout shift)
+            ui.add_space(10.0);
+            ui_kit::hairline(ui);
+            ui.add_space(8.0);
+            ui.horizontal_wrapped(|ui| {
+                let apply = if dirty {
+                    ui_kit::primary_button(ui, "Apply levels")
+                } else {
+                    ui.add_enabled(false, egui::Button::new("Apply levels"))
+                };
+                if apply.clicked() {
+                    draft.normalize();
+                    settings.room_levels = draft.clone();
+                }
+                if ui.add_enabled(dirty, egui::Button::new("Revert")).clicked() {
+                    draft = settings.room_levels.clone();
+                }
+                if ui
+                    .add_enabled(
+                        draft != RoomLevels::default()
+                            || settings.room_levels != RoomLevels::default(),
+                        egui::Button::new("Reset levels"),
+                    )
+                    .clicked()
+                {
+                    draft = RoomLevels::default();
+                    settings.room_levels = draft.clone();
+                }
+            });
         });
+
+        draft.normalize();
         self.room_levels_draft = (draft != settings.room_levels).then_some(draft);
     }
 
@@ -492,36 +586,44 @@ impl PlayerApp {
         settings: &mut OutputSettings,
         context: &egui::Context,
     ) {
-        let hrir = ui.label(
-            if settings.room_hrir.is_empty() && settings.room.is_empty() {
-                "HRIR: Built-in SADIE II D1".to_owned()
-            } else if settings.room_hrir.is_empty() {
-                "HRIR: room package default".to_owned()
-            } else {
-                format!("HRIR: {}", package_label(&settings.room_hrir))
-            },
-        );
-        if settings.room_hrir.is_empty() {
-            hrir.on_hover_text(
-                "Choose a SOFA file, a prepared HRIR, or a multi-distance index. Distance collections are copied into the rooms folder.",
-            );
+        let badge_text = if settings.room_hrir.is_empty() && settings.room.is_empty() {
+            "HRIR: Built-in SADIE II D1".to_owned()
+        } else if settings.room_hrir.is_empty() {
+            "HRIR: room package default".to_owned()
         } else {
-            hrir.on_hover_text(&settings.room_hrir);
-        }
+            format!("HRIR: {}", package_label(&settings.room_hrir))
+        };
         ui.horizontal_wrapped(|ui| {
-            if ui.button("Choose HRIR…").clicked() {
-                self.pick_room_package(RoomPackage::Hrir, &settings.room_hrir, context);
+            let lbl = ui.label(
+                egui::RichText::new("Room HRIR")
+                    .size(12.5)
+                    .strong()
+                    .color(theme::INK),
+            );
+            if !settings.room_hrir.is_empty() {
+                lbl.on_hover_text(&settings.room_hrir);
             }
-            if ui
-                .add_enabled(
-                    !settings.room_hrir.is_empty(),
-                    egui::Button::new("Use room default"),
-                )
-                .clicked()
-            {
-                settings.room_hrir.clear();
-            }
+            ui_kit::badge(ui, &badge_text, BadgeTone::Neutral);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .add_enabled(
+                        !settings.room_hrir.is_empty(),
+                        egui::Button::new("Use room default"),
+                    )
+                    .clicked()
+                {
+                    settings.room_hrir.clear();
+                }
+                if ui.button("Choose HRIR…").clicked() {
+                    self.pick_room_package(RoomPackage::Hrir, &settings.room_hrir, context);
+                }
+            });
         });
+        ui.label(
+            egui::RichText::new("Accepts SOFA, prepared HRIR, or multi-distance index.")
+                .size(11.0)
+                .color(theme::MUTED),
+        );
     }
 
     /// The two screens, edited as a draft and applied as one change.
@@ -532,23 +634,51 @@ impl PlayerApp {
     /// renderer every half-typed geometry on the way.
     pub(super) fn draw_room_screens(&mut self, ui: &mut egui::Ui, settings: &mut OutputSettings) {
         let mut draft = self.room_screen_draft.unwrap_or(settings.room_screen);
-        ui.checkbox(&mut draft.reproduction_enabled, "Reproduction screen")
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new("Reproduction screen")
+                    .size(12.0)
+                    .strong()
+                    .color(theme::INK),
+            )
             .on_hover_text(
                 "The screen this programme is watched on. Screen-referenced objects move from the reference screen onto it; everything else stays where it is.",
             );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui_kit::toggle_switch_with_label(
+                    ui,
+                    &mut draft.reproduction_enabled,
+                    "Reproduction screen",
+                );
+            });
+        });
         if draft.reproduction_enabled {
+            ui.add_space(4.0);
             ui.indent("room-reproduction-screen", |ui| {
                 draw_screen_geometry(ui, "room-reproduction-grid", &mut draft.reproduction);
             });
         }
-        ui.horizontal(|ui| {
-            ui.label("Reference screen").on_hover_text(
+        ui.add_space(6.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                egui::RichText::new("Reference screen")
+                    .size(12.0)
+                    .strong()
+                    .color(theme::INK),
+            )
+            .on_hover_text(
                 "The screen the programme was mixed against. Standard is the ITU-R reference: straight ahead, 58° wide, 1.78:1.",
             );
-            ui.selectable_value(&mut draft.reference_custom, false, "Standard");
-            ui.selectable_value(&mut draft.reference_custom, true, "Custom");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui_kit::segmented(
+                    ui,
+                    &mut draft.reference_custom,
+                    &[(false, "Standard (ITU-R 58°)"), (true, "Custom")],
+                );
+            });
         });
         if draft.reference_custom {
+            ui.add_space(4.0);
             ui.indent("room-reference-screen", |ui| {
                 draw_screen_geometry(ui, "room-reference-grid", &mut draft.reference);
             });
@@ -556,11 +686,16 @@ impl PlayerApp {
 
         let changed = draft != settings.room_screen;
         let problem = draft.problem();
-        ui.horizontal(|ui| {
-            if ui
-                .add_enabled(changed && problem.is_none(), egui::Button::new("Apply"))
-                .clicked()
-            {
+        ui.add_space(8.0);
+        ui_kit::hairline(ui);
+        ui.add_space(8.0);
+        ui.horizontal_wrapped(|ui| {
+            let apply = if changed && problem.is_none() {
+                ui_kit::primary_button(ui, "Apply")
+            } else {
+                ui.add_enabled(false, egui::Button::new("Apply"))
+            };
+            if apply.clicked() {
                 settings.room_screen = draft;
             }
             if ui
@@ -590,9 +725,12 @@ impl PlayerApp {
                 "The reproduction screen matches the reference, so nothing moves.",
             );
         }
-        ui.colored_label(
-            theme::MUTED,
-            "Applies only to screen-referenced objects. Screens are fixed for an output, so applying prepares a new one.",
+        ui.label(
+            egui::RichText::new(
+                "Applies only to screen-referenced objects. Screens are fixed for an output, so applying prepares a new one.",
+            )
+            .size(11.0)
+            .color(theme::MUTED),
         );
         self.room_screen_draft = (draft != settings.room_screen).then_some(draft);
     }
@@ -626,15 +764,82 @@ impl PlayerApp {
     /// recommendations, and how the current scene unit sits inside it.
     pub(super) fn draw_room_geometry(&mut self, ui: &mut egui::Ui, settings: &OutputSettings) {
         let geometry = room_geometry(&mut self.room_geometry, &settings.room);
-        egui::CollapsingHeader::new("Room geometry")
-            .id_salt("room-geometry")
-            .default_open(true)
-            .show(ui, |ui| match geometry {
-                Ok(room) => draw_room_card(ui, room, settings.room_fixed_scale()),
-                Err(error) => {
-                    ui.colored_label(theme::WARNING, error);
-                }
-            });
+        match geometry {
+            Ok(room) => {
+                let criteria = room.criteria();
+                let passed = criteria.iter().filter(|c| c.met).count();
+                let total = criteria.len();
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new("BS.1116-3 · EBU Tech 3276 room geometry")
+                            .size(12.5)
+                            .strong()
+                            .color(theme::INK),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui_kit::badge(
+                            ui,
+                            &format!("{passed} / {total} passed"),
+                            if passed == total {
+                                BadgeTone::Success
+                            } else {
+                                BadgeTone::Warning
+                            },
+                        );
+                    });
+                });
+                ui.add_space(6.0);
+                let [front, side, height] = room.dimensions;
+                let area = front * side;
+                let volume = area * height;
+                let clearance_text = if let Some(m) = settings.room_fixed_scale() {
+                    let pulled = room.reach().iter().filter(|r| m > r.metres).count();
+                    if pulled == 0 {
+                        "Clears all walls".to_owned()
+                    } else {
+                        format!("Pulled ({pulled})")
+                    }
+                } else {
+                    "Clears all walls".to_owned()
+                };
+                let clearance_sub = if clearance_text == "Clears all walls" {
+                    "Unit distance clear"
+                } else {
+                    "Pulled in by walls"
+                };
+                ui.columns(4, |cols| {
+                    ui_kit::kpi_tile(
+                        &mut cols[0],
+                        "Dimensions",
+                        &format!("{front:.1} × {side:.1} × {height:.1} m"),
+                        "L × W × H",
+                    );
+                    ui_kit::kpi_tile(
+                        &mut cols[1],
+                        "Floor area",
+                        &format!("{area:.1} m²"),
+                        "BS.1116-3",
+                    );
+                    ui_kit::kpi_tile(
+                        &mut cols[2],
+                        "Volume",
+                        &format!("{volume:.1} m³"),
+                        "Acoustic volume",
+                    );
+                    ui_kit::kpi_tile(&mut cols[3], "Clearance", &clearance_text, clearance_sub);
+                });
+                ui.add_space(6.0);
+                egui::CollapsingHeader::new("Room geometry details")
+                    .id_salt("room-geometry")
+                    .default_open(cfg!(test))
+                    .show(ui, |ui| {
+                        draw_room_card(ui, room, settings.room_fixed_scale());
+                    });
+            }
+            Err(error) => {
+                ui.colored_label(theme::WARNING, error);
+            }
+        }
     }
 
     fn pick_room_package(&mut self, package: RoomPackage, current: &str, context: &egui::Context) {
@@ -699,6 +904,710 @@ pub(super) fn room_view_of(
     #[cfg(not(macinrender_output))]
     let _ = array;
     Some(view)
+}
+
+fn draw_global_field_box(
+    ui: &mut egui::Ui,
+    title: &str,
+    subtitle: &str,
+    toggle_a11y_label: &str,
+    level: &mut RoomFieldLevel,
+    help: &str,
+) {
+    ui_kit::stage_box(ui, |ui| {
+        let label_id = ui
+            .horizontal(|ui| {
+                let title_resp = ui
+                    .label(
+                        egui::RichText::new(title)
+                            .size(12.0)
+                            .strong()
+                            .color(theme::INK),
+                    )
+                    .on_hover_text(help);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let mut enabled = !level.muted;
+                    if ui_kit::toggle_switch_with_label(ui, &mut enabled, toggle_a11y_label)
+                        .changed()
+                    {
+                        level.muted = !enabled;
+                    }
+                    ui_kit::badge(
+                        ui,
+                        if level.muted { "OFF" } else { "ON" },
+                        if level.muted {
+                            BadgeTone::Warning
+                        } else {
+                            BadgeTone::Success
+                        },
+                    );
+                });
+                title_resp.id
+            })
+            .inner;
+        ui.label(egui::RichText::new(subtitle).size(10.5).color(theme::MUTED));
+        ui.add_space(6.0);
+        ui_kit::hairline(ui);
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.add_enabled(
+                !level.muted,
+                egui::Slider::new(&mut level.db, RoomFieldLevel::RANGE)
+                    .show_value(false)
+                    .suffix(" dB"),
+            )
+            .labelled_by(label_id)
+            .on_hover_text(help);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let readout = if level.muted {
+                    "OFF".to_owned()
+                } else if level.db > 0 {
+                    format!("+{} dB", level.db)
+                } else {
+                    format!("{} dB", level.db)
+                };
+                ui.label(
+                    egui::RichText::new(readout)
+                        .size(11.5)
+                        .monospace()
+                        .strong()
+                        .color(if level.muted {
+                            theme::MUTED
+                        } else {
+                            theme::ACCENT
+                        }),
+                );
+            });
+        });
+    });
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum RoomMatrixLayout {
+    FiveOne,
+    #[default]
+    SevenOneFour,
+    NineOneSix,
+    TwentyTwoTwo,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum RoomMatrixLayer {
+    #[default]
+    All,
+    Mid,
+    Upper,
+    Bottom,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct SpeakerSpec {
+    code: &'static str,
+    short: &'static str,
+    layer: RoomMatrixLayer,
+    mirror: Option<&'static str>,
+}
+
+const SPEAKERS_5_1: &[SpeakerSpec] = &[
+    SpeakerSpec {
+        code: "M+030",
+        short: "L",
+        layer: RoomMatrixLayer::Mid,
+        mirror: Some("M-030"),
+    },
+    SpeakerSpec {
+        code: "M-030",
+        short: "R",
+        layer: RoomMatrixLayer::Mid,
+        mirror: Some("M+030"),
+    },
+    SpeakerSpec {
+        code: "M+000",
+        short: "C",
+        layer: RoomMatrixLayer::Mid,
+        mirror: None,
+    },
+    SpeakerSpec {
+        code: "M+110",
+        short: "Ls",
+        layer: RoomMatrixLayer::Mid,
+        mirror: Some("M-110"),
+    },
+    SpeakerSpec {
+        code: "M-110",
+        short: "Rs",
+        layer: RoomMatrixLayer::Mid,
+        mirror: Some("M+110"),
+    },
+];
+
+const SPEAKERS_7_1_4: &[SpeakerSpec] = &[
+    SpeakerSpec {
+        code: "M+030",
+        short: "L",
+        layer: RoomMatrixLayer::Mid,
+        mirror: Some("M-030"),
+    },
+    SpeakerSpec {
+        code: "M-030",
+        short: "R",
+        layer: RoomMatrixLayer::Mid,
+        mirror: Some("M+030"),
+    },
+    SpeakerSpec {
+        code: "M+000",
+        short: "C",
+        layer: RoomMatrixLayer::Mid,
+        mirror: None,
+    },
+    SpeakerSpec {
+        code: "M+090",
+        short: "Lss",
+        layer: RoomMatrixLayer::Mid,
+        mirror: Some("M-090"),
+    },
+    SpeakerSpec {
+        code: "M-090",
+        short: "Rss",
+        layer: RoomMatrixLayer::Mid,
+        mirror: Some("M+090"),
+    },
+    SpeakerSpec {
+        code: "M+135",
+        short: "Lrs",
+        layer: RoomMatrixLayer::Mid,
+        mirror: Some("M-135"),
+    },
+    SpeakerSpec {
+        code: "M-135",
+        short: "Rrs",
+        layer: RoomMatrixLayer::Mid,
+        mirror: Some("M+135"),
+    },
+    SpeakerSpec {
+        code: "U+045",
+        short: "Tfl",
+        layer: RoomMatrixLayer::Upper,
+        mirror: Some("U-045"),
+    },
+    SpeakerSpec {
+        code: "U-045",
+        short: "Tfr",
+        layer: RoomMatrixLayer::Upper,
+        mirror: Some("U+045"),
+    },
+    SpeakerSpec {
+        code: "U+135",
+        short: "Tbl",
+        layer: RoomMatrixLayer::Upper,
+        mirror: Some("U-135"),
+    },
+    SpeakerSpec {
+        code: "U-135",
+        short: "Tbr",
+        layer: RoomMatrixLayer::Upper,
+        mirror: Some("U+135"),
+    },
+];
+
+const SPEAKERS_9_1_6: &[SpeakerSpec] = &[
+    SpeakerSpec {
+        code: "M+030",
+        short: "L",
+        layer: RoomMatrixLayer::Mid,
+        mirror: Some("M-030"),
+    },
+    SpeakerSpec {
+        code: "M-030",
+        short: "R",
+        layer: RoomMatrixLayer::Mid,
+        mirror: Some("M+030"),
+    },
+    SpeakerSpec {
+        code: "M+000",
+        short: "C",
+        layer: RoomMatrixLayer::Mid,
+        mirror: None,
+    },
+    SpeakerSpec {
+        code: "M+070",
+        short: "Lw",
+        layer: RoomMatrixLayer::Mid,
+        mirror: Some("M-070"),
+    },
+    SpeakerSpec {
+        code: "M-070",
+        short: "Rw",
+        layer: RoomMatrixLayer::Mid,
+        mirror: Some("M+070"),
+    },
+    SpeakerSpec {
+        code: "M+110",
+        short: "Ls",
+        layer: RoomMatrixLayer::Mid,
+        mirror: Some("M-110"),
+    },
+    SpeakerSpec {
+        code: "M-110",
+        short: "Rs",
+        layer: RoomMatrixLayer::Mid,
+        mirror: Some("M+110"),
+    },
+    SpeakerSpec {
+        code: "M+150",
+        short: "Lb",
+        layer: RoomMatrixLayer::Mid,
+        mirror: Some("M-150"),
+    },
+    SpeakerSpec {
+        code: "M-150",
+        short: "Rb",
+        layer: RoomMatrixLayer::Mid,
+        mirror: Some("M+150"),
+    },
+    SpeakerSpec {
+        code: "U+070",
+        short: "Tfl",
+        layer: RoomMatrixLayer::Upper,
+        mirror: Some("U-070"),
+    },
+    SpeakerSpec {
+        code: "U-070",
+        short: "Tfr",
+        layer: RoomMatrixLayer::Upper,
+        mirror: Some("U+070"),
+    },
+    SpeakerSpec {
+        code: "U+110",
+        short: "Tml",
+        layer: RoomMatrixLayer::Upper,
+        mirror: Some("U-110"),
+    },
+    SpeakerSpec {
+        code: "U-110",
+        short: "Tmr",
+        layer: RoomMatrixLayer::Upper,
+        mirror: Some("U+110"),
+    },
+    SpeakerSpec {
+        code: "U+150",
+        short: "Tbl",
+        layer: RoomMatrixLayer::Upper,
+        mirror: Some("U-150"),
+    },
+    SpeakerSpec {
+        code: "U-150",
+        short: "Tbr",
+        layer: RoomMatrixLayer::Upper,
+        mirror: Some("U+150"),
+    },
+];
+
+const SPEAKERS_22_2: &[SpeakerSpec] = &[
+    SpeakerSpec {
+        code: "M+060",
+        short: "FL",
+        layer: RoomMatrixLayer::Mid,
+        mirror: Some("M-060"),
+    },
+    SpeakerSpec {
+        code: "M-060",
+        short: "FR",
+        layer: RoomMatrixLayer::Mid,
+        mirror: Some("M+060"),
+    },
+    SpeakerSpec {
+        code: "M+000",
+        short: "FC",
+        layer: RoomMatrixLayer::Mid,
+        mirror: None,
+    },
+    SpeakerSpec {
+        code: "M+030",
+        short: "FLc",
+        layer: RoomMatrixLayer::Mid,
+        mirror: Some("M-030"),
+    },
+    SpeakerSpec {
+        code: "M-030",
+        short: "FRc",
+        layer: RoomMatrixLayer::Mid,
+        mirror: Some("M+030"),
+    },
+    SpeakerSpec {
+        code: "M+090",
+        short: "SiL",
+        layer: RoomMatrixLayer::Mid,
+        mirror: Some("M-090"),
+    },
+    SpeakerSpec {
+        code: "M-090",
+        short: "SiR",
+        layer: RoomMatrixLayer::Mid,
+        mirror: Some("M+090"),
+    },
+    SpeakerSpec {
+        code: "M+135",
+        short: "BL",
+        layer: RoomMatrixLayer::Mid,
+        mirror: Some("M-135"),
+    },
+    SpeakerSpec {
+        code: "M-135",
+        short: "BR",
+        layer: RoomMatrixLayer::Mid,
+        mirror: Some("M+135"),
+    },
+    SpeakerSpec {
+        code: "M+180",
+        short: "BC",
+        layer: RoomMatrixLayer::Mid,
+        mirror: None,
+    },
+    SpeakerSpec {
+        code: "U+045",
+        short: "TpFL",
+        layer: RoomMatrixLayer::Upper,
+        mirror: Some("U-045"),
+    },
+    SpeakerSpec {
+        code: "U-045",
+        short: "TpFR",
+        layer: RoomMatrixLayer::Upper,
+        mirror: Some("U+045"),
+    },
+    SpeakerSpec {
+        code: "U+000",
+        short: "TpFC",
+        layer: RoomMatrixLayer::Upper,
+        mirror: None,
+    },
+    SpeakerSpec {
+        code: "T+000",
+        short: "TpC",
+        layer: RoomMatrixLayer::Upper,
+        mirror: None,
+    },
+    SpeakerSpec {
+        code: "U+090",
+        short: "TpSiL",
+        layer: RoomMatrixLayer::Upper,
+        mirror: Some("U-090"),
+    },
+    SpeakerSpec {
+        code: "U-090",
+        short: "TpSiR",
+        layer: RoomMatrixLayer::Upper,
+        mirror: Some("U+090"),
+    },
+    SpeakerSpec {
+        code: "U+135",
+        short: "TpBL",
+        layer: RoomMatrixLayer::Upper,
+        mirror: Some("U-135"),
+    },
+    SpeakerSpec {
+        code: "U-135",
+        short: "TpBR",
+        layer: RoomMatrixLayer::Upper,
+        mirror: Some("U+135"),
+    },
+    SpeakerSpec {
+        code: "U+180",
+        short: "TpBC",
+        layer: RoomMatrixLayer::Upper,
+        mirror: None,
+    },
+    SpeakerSpec {
+        code: "B+000",
+        short: "BtFC",
+        layer: RoomMatrixLayer::Bottom,
+        mirror: None,
+    },
+    SpeakerSpec {
+        code: "B+045",
+        short: "BtFL",
+        layer: RoomMatrixLayer::Bottom,
+        mirror: Some("B-045"),
+    },
+    SpeakerSpec {
+        code: "B-045",
+        short: "BtFR",
+        layer: RoomMatrixLayer::Bottom,
+        mirror: Some("B+045"),
+    },
+];
+
+impl RoomMatrixLayout {
+    const fn speakers(self) -> &'static [SpeakerSpec] {
+        match self {
+            Self::FiveOne => SPEAKERS_5_1,
+            Self::SevenOneFour => SPEAKERS_7_1_4,
+            Self::NineOneSix => SPEAKERS_9_1_6,
+            Self::TwentyTwoTwo => SPEAKERS_22_2,
+        }
+    }
+
+    const fn lfe_note(self) -> &'static str {
+        match self {
+            Self::FiveOne => "5.1 · 5 full-range + LFE1",
+            Self::SevenOneFour => "7.1.4 · 11 full-range + LFE1",
+            Self::NineOneSix => "9.1.6 · 15 full-range + LFE1",
+            Self::TwentyTwoTwo => "22.2 · 22 full-range + LFE1/LFE2",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct RoomMatrixUiState {
+    open: bool,
+    link_lr: bool,
+    layout: RoomMatrixLayout,
+    layer: RoomMatrixLayer,
+}
+
+impl Default for RoomMatrixUiState {
+    fn default() -> Self {
+        Self {
+            open: false,
+            link_lr: true,
+            layout: RoomMatrixLayout::SevenOneFour,
+            layer: RoomMatrixLayer::All,
+        }
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+fn draw_per_channel_matrix(ui: &mut egui::Ui, draft: &mut RoomLevels) {
+    let state_id = egui::Id::new("room-per-channel-matrix-state");
+    let mut state = ui
+        .ctx()
+        .data_mut(|d| d.get_temp::<RoomMatrixUiState>(state_id))
+        .unwrap_or_default();
+
+    ui.horizontal_wrapped(|ui| {
+        let arrow = if state.open { "▾" } else { "▸" };
+        if ui
+            .add(
+                egui::Button::new(
+                    egui::RichText::new(format!("{arrow} Per-channel Early / Late"))
+                        .size(12.0)
+                        .strong()
+                        .color(theme::INK),
+                )
+                .frame(false),
+            )
+            .clicked()
+        {
+            state.open = !state.open;
+        }
+        ui.label(
+            egui::RichText::new("Bed speakers by BS.2051 label · dynamic objects follow global")
+                .size(11.0)
+                .color(theme::MUTED),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.checkbox(&mut state.link_lr, "Link L/R pairs")
+                .on_hover_text(
+                    "Adjusting a left or right speaker automatically mirrors its symmetric pair.",
+                );
+        });
+    });
+
+    if state.open {
+        ui.add_space(6.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                egui::RichText::new("Layout")
+                    .size(11.0)
+                    .strong()
+                    .color(theme::MUTED),
+            );
+            if ui_kit::segmented(
+                ui,
+                &mut state.layout,
+                &[
+                    (RoomMatrixLayout::FiveOne, "5.1 (5 ch)"),
+                    (RoomMatrixLayout::SevenOneFour, "7.1.4 (11 ch)"),
+                    (RoomMatrixLayout::NineOneSix, "9.1.6 (15 ch)"),
+                    (RoomMatrixLayout::TwentyTwoTwo, "22.2 (22 ch)"),
+                ],
+            ) {
+                state.layer = RoomMatrixLayer::All;
+            }
+            ui.with_layout(
+                egui::Layout::right_to_left(egui::Align::Center),
+                |ui| match state.layout {
+                    RoomMatrixLayout::FiveOne => {}
+                    RoomMatrixLayout::SevenOneFour | RoomMatrixLayout::NineOneSix => {
+                        ui_kit::segmented(
+                            ui,
+                            &mut state.layer,
+                            &[
+                                (RoomMatrixLayer::All, "All"),
+                                (RoomMatrixLayer::Mid, "Mid"),
+                                (RoomMatrixLayer::Upper, "Upper"),
+                            ],
+                        );
+                    }
+                    RoomMatrixLayout::TwentyTwoTwo => {
+                        ui_kit::segmented(
+                            ui,
+                            &mut state.layer,
+                            &[
+                                (RoomMatrixLayer::All, "All"),
+                                (RoomMatrixLayer::Mid, "Mid"),
+                                (RoomMatrixLayer::Upper, "Upper"),
+                                (RoomMatrixLayer::Bottom, "Bottom"),
+                            ],
+                        );
+                    }
+                },
+            );
+        });
+
+        ui.add_space(6.0);
+        ui_kit::stage_box(ui, |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt((
+                    "room-ch-matrix-scroll",
+                    state.layout as u8,
+                    state.layer as u8,
+                ))
+                .max_height(240.0)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    egui::Grid::new("room-per-channel-grid")
+                        .num_columns(4)
+                        .striped(true)
+                        .spacing([10.0, 4.0])
+                        .show(ui, |ui| {
+                            ui.label(
+                                egui::RichText::new("Speaker (BS.2051)")
+                                    .size(11.0)
+                                    .strong()
+                                    .color(theme::MUTED),
+                            );
+                            ui.label(
+                                egui::RichText::new("Early (On/Off · Trim)")
+                                    .size(11.0)
+                                    .strong()
+                                    .color(theme::MUTED),
+                            );
+                            ui.label(
+                                egui::RichText::new("Late (On/Off · Trim)")
+                                    .size(11.0)
+                                    .strong()
+                                    .color(theme::MUTED),
+                            );
+                            ui.label(
+                                egui::RichText::new("Rst")
+                                    .size(11.0)
+                                    .strong()
+                                    .color(theme::MUTED),
+                            );
+                            ui.end_row();
+
+                            for spec in state.layout.speakers() {
+                                if state.layer != RoomMatrixLayer::All && spec.layer != state.layer
+                                {
+                                    continue;
+                                }
+                                let mut ov = draft.channel(spec.code);
+                                let before = ov;
+                                let overridden = !ov.is_default();
+
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        egui::RichText::new(spec.code)
+                                            .size(11.5)
+                                            .monospace()
+                                            .strong()
+                                            .color(if overridden {
+                                                theme::ACCENT
+                                            } else {
+                                                theme::INK
+                                            }),
+                                    );
+                                    ui.label(
+                                        egui::RichText::new(spec.short)
+                                            .size(11.0)
+                                            .color(theme::MUTED),
+                                    );
+                                });
+
+                                ui.horizontal(|ui| {
+                                    let mut early_on = !ov.early.muted;
+                                    if ui_kit::field_on_off(ui, true, &mut early_on).changed() {
+                                        ov.early.muted = !early_on;
+                                    }
+                                    ui.add_enabled(
+                                        !ov.early.muted,
+                                        egui::DragValue::new(&mut ov.early.db)
+                                            .range(RoomFieldLevel::RANGE)
+                                            .speed(0.25)
+                                            .suffix(" dB"),
+                                    );
+                                });
+
+                                ui.horizontal(|ui| {
+                                    let mut late_on = !ov.late.muted;
+                                    if ui_kit::field_on_off(ui, true, &mut late_on).changed() {
+                                        ov.late.muted = !late_on;
+                                    }
+                                    ui.add_enabled(
+                                        !ov.late.muted,
+                                        egui::DragValue::new(&mut ov.late.db)
+                                            .range(RoomFieldLevel::RANGE)
+                                            .speed(0.25)
+                                            .suffix(" dB"),
+                                    );
+                                });
+
+                                if ui
+                                    .add_enabled(overridden, egui::Button::new("×").small())
+                                    .on_hover_text("Reset speaker to unity")
+                                    .clicked()
+                                {
+                                    ov = RoomChannelOverride::default();
+                                }
+
+                                if ov != before {
+                                    draft.set_channel(spec.code, ov);
+                                    if state.link_lr
+                                        && let Some(mirror) = spec.mirror
+                                    {
+                                        draft.set_channel(mirror, ov);
+                                    }
+                                }
+
+                                ui.end_row();
+                            }
+                        });
+                });
+        });
+
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                egui::RichText::new(
+                    "Overrides are keyed by BS.2051 speaker label (shared across layouts). LFE bypasses room reflections.",
+                )
+                .size(10.5)
+                .color(theme::MUTED),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(
+                    egui::RichText::new(state.layout.lfe_note())
+                        .size(10.5)
+                        .monospace()
+                        .color(theme::MUTED),
+                );
+            });
+        });
+    }
+
+    ui.ctx().data_mut(|d| d.insert_temp(state_id, state));
 }
 
 fn mark(ui: &mut egui::Ui, met: bool) {

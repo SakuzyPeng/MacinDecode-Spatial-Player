@@ -28,7 +28,7 @@ pub struct RendererConfig {
     pub lfe: i32,
     pub smoothing: u32,
 }
-/// `adm_room_config_t` (v1.46). `metres_per_unit` 0 asks for automatic room
+/// `adm_room_config_t` (v1.53). `metres_per_unit` 0 asks for automatic room
 /// mapping (v1.49); a positive value is a fixed scale.
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -39,6 +39,7 @@ pub struct RoomConfig {
     pub hrir: *const c_char,
     pub metres_per_unit: f64,
     pub late_level_db: f64,
+    pub source_levels_json: *const c_char,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Default)]

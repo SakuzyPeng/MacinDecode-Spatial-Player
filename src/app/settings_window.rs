@@ -733,7 +733,8 @@ impl PlayerApp {
         editable: bool,
     ) {
         let is_active = Some(page_engine) == active_engine;
-        ui.horizontal_wrapped(|ui| {
+        ui.horizontal(|ui| {
+            ui.set_min_height(30.0);
             ui.label(RichText::new(title).size(16.0).strong().color(theme::INK));
             ui_kit::badge(
                 ui,
@@ -744,20 +745,8 @@ impl PlayerApp {
                     BadgeTone::Neutral
                 },
             );
-        });
-        ui.label(RichText::new(subtitle).size(11.5).color(theme::MUTED));
-        ui.add_space(10.0);
-        ui_kit::hairline(ui);
-        ui.add_space(10.0);
-
-        if !is_active {
-            ui_kit::banner(ui, BannerTone::Neutral, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(active_engine.map_or_else(|| "No playback backend available".to_owned(), |engine| format!(
-                        "Current output uses {}. Switch output to {} to audition these settings.",
-                        engine.label(),
-                        page_engine.label()
-                    )));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if !is_active {
                     ui.add_enabled_ui(editable && page_engine.supported(), |ui| {
                         if ui_kit::primary_button(ui, &format!("Switch to {}", page_engine.label()))
                             .clicked()
@@ -765,10 +754,13 @@ impl PlayerApp {
                             page_engine.apply_to(settings);
                         }
                     });
-                });
+                }
             });
-            ui.add_space(10.0);
-        }
+        });
+        ui.label(RichText::new(subtitle).size(11.5).color(theme::MUTED));
+        ui.add_space(10.0);
+        ui_kit::hairline(ui);
+        ui.add_space(10.0);
     }
 }
 
