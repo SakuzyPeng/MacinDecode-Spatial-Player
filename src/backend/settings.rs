@@ -60,8 +60,8 @@ impl RoomQuality {
 
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Realtime => "Realtime",
-            Self::Light => "Light",
+            Self::Realtime => "Full acoustics (higher load)",
+            Self::Light => "Light acoustics (lower load)",
         }
     }
 }

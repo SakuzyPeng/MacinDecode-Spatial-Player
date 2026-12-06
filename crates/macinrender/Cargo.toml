@@ -17,11 +17,11 @@ tempfile = "3"
 # the C ABI, and its `mradm-islands-sys` dependency builds the C/C++ islands and
 # codecs through CMake. Linking the rlib keeps one std under ThinLTO. Keep the
 # revision aligned with the workspace `[patch.crates-io]`.
-mradm-capi = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "475efcb94a0952d872daa7fea815aa506ce4d277" }
+mradm-capi = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "725a00fe7972ffee50d059b39f6d615bab2fe618" }
 # The room renderer's own nominal input-speaker catalogue, used by its scene view.
-mradm-scene = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "475efcb94a0952d872daa7fea815aa506ce4d277" }
+mradm-scene = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "725a00fe7972ffee50d059b39f6d615bab2fe618" }
 # Named directly only for its `links` metadata: the islands' link manifest.
-mradm-islands-sys = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "475efcb94a0952d872daa7fea815aa506ce4d277" }
+mradm-islands-sys = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "725a00fe7972ffee50d059b39f6d615bab2fe618" }
 
 [build-dependencies]
 cc = "1"

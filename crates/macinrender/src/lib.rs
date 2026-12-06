@@ -182,6 +182,7 @@ impl RoomPackage {
             room: self.handle.as_ptr(),
             hrir: hrir.as_ref().map_or(std::ptr::null(), |path| path.as_ptr()),
             metres_per_unit: settings.metres_per_unit.unwrap_or(0.0),
+            late_level_db: 0.0,
         }))
     }
 }
@@ -1657,6 +1658,7 @@ mod tests {
             size_of::<raw::HptfStereoConfig>(),
             size_of::<raw::HptfStereoParameters>(),
             size_of::<raw::HptfStereoInfo>(),
+            size_of::<raw::RoomConfig>(),
         ];
         for (index, size) in sizes.into_iter().enumerate() {
             // SAFETY: probe is built from the upstream header and returns a scalar.
@@ -1702,6 +1704,7 @@ mod tests {
             std::mem::offset_of!(raw::HptfStereoParameters, revision),
             std::mem::offset_of!(raw::HptfStereoInfo, left),
             std::mem::offset_of!(raw::HptfStereoInfo, right),
+            std::mem::offset_of!(raw::RoomConfig, late_level_db),
         ];
         for (index, offset) in offsets.into_iter().enumerate() {
             // SAFETY: C's offsetof probe returns a scalar from the pinned headers.

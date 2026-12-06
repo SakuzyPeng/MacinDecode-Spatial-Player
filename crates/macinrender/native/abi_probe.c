@@ -3,8 +3,8 @@
 #include "adm/c_api.h"
 #include "mr_headmotion.h"
 
-#if ADM_API_VERSION < 15100
-#error MacinDecode requires MacinRender C ABI v1.51 or later
+#if ADM_API_VERSION < 15200
+#error MacinDecode requires MacinRender C ABI v1.52 or later
 #endif
 
 _Static_assert(ADM_RENDERER_TRIPLE_BALANCE == 7, "Triple Balance renderer value changed");
@@ -32,6 +32,7 @@ size_t macinrender_abi_size(uint32_t type) {
     case 16: return sizeof(adm_hptf_stereo_config_t);
     case 17: return sizeof(adm_hptf_stereo_parameters_t);
     case 18: return sizeof(adm_hptf_stereo_info_t);
+    case 19: return sizeof(adm_room_config_t);
     default: return 0;
     }
 }
@@ -73,6 +74,7 @@ size_t macinrender_abi_offset(uint32_t field) {
     case 32: return offsetof(adm_hptf_stereo_parameters_t, revision);
     case 33: return offsetof(adm_hptf_stereo_info_t, left);
     case 34: return offsetof(adm_hptf_stereo_info_t, right);
+    case 35: return offsetof(adm_room_config_t, late_level_db);
     default: return (size_t)-1;
     }
 }

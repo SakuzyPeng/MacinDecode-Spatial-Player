@@ -38,6 +38,7 @@ pub struct RoomConfig {
     pub room: *const c_void,
     pub hrir: *const c_char,
     pub metres_per_unit: f64,
+    pub late_level_db: f64,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Default)]

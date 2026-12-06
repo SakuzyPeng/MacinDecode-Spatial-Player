@@ -349,7 +349,7 @@ Triple Balance 已支持三个布局，后台验证完成后可选。LFE 使用�
 
 在软件双耳模式的 `HRTF` 页，从 **Binaural renderer** 选择 **Room**。使用 SAF HRTF 时，可展开 **Room packages** 管理房间包。
 
-Room 是 MacinRender 的原生房间渲染器，在建模房间的固定听音位置上，用个人 HRIR 加 3DoF 头部转动形成双耳信号，按房间的原生采样率渲染。**Room quality** 默认是 **Light**，采用较短的滤波器和较少的早反射，可切换到保留完整滤波器的 **Realtime**。内置房间为 48 kHz，自选房间支持与节目匹配的 48 或 96 kHz。选择带逐箱校准的房间和自动坐标映射，APAC 的 7.1.4、9.1.6、22.2 声道会馈送到实测虚拟音箱。
+Room 是 MacinRender 的原生房间渲染器，在建模房间的固定听音位置上，用个人 HRIR 加 3DoF 头部转动形成双耳信号，按房间的原生采样率渲染。**Room quality** 默认是 **Light acoustics (lower load)**，采用较短的滤波器和较少的早反射，可切换到保留完整滤波器的 **Full acoustics (higher load)**。内置房间为 48 kHz，自选房间支持与节目匹配的 48 或 96 kHz。选择带逐箱校准的房间和自动坐标映射，APAC 的 7.1.4、9.1.6、22.2 声道会馈送到实测虚拟音箱。
 节目结束后房间的混响尾声会继续播完。选中 Room 后可在页面调整以下设置。
 
 - **Room** 默认使用内置的 48 kHz 平衡参考监听室 v1（7 × 6 × 3.2 米）和 SADIE II D1。点 **Import room package…** 选择房间的 `room.json`。播放器把清单、组件和包内附带的默认 HRIR 一起存入数据目录的 `rooms/`，每个包占一个子目录。以后可以移动原文件夹，重复导入相同的包会复用已有副本。旧版本保存的外部路径仍有效，重新导入即可建立副本。选择托管目录里的 `room.json` 可切换房间，**Use built-in room** 可切回内置房间。
