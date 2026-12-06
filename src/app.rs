@@ -94,8 +94,8 @@ pub struct PlayerApp {
     muted: bool,
     bitstream_details_open: bool,
     diagnostics_open: bool,
-    output_settings_open: bool,
-    visual_settings_open: bool,
+    settings_open: bool,
+    settings_size: egui::Vec2,
     pending_output_change: Option<OutputSettings>,
     audio_settings_error: Option<String>,
     sofa_picker: Option<Pin<Box<dyn Future<Output = Option<rfd::FileHandle>>>>>,
@@ -138,13 +138,6 @@ pub struct PlayerApp {
     /// so it never fights a hand on the wheel.
     sofa_shown: Option<PathBuf>,
     hptf_shown: Option<PathBuf>,
-    /// Which page of the audio settings is showing. A page the current mode
-    /// does not have resolves to that mode's first page at draw time rather
-    /// than being corrected on every mode change, so the starting value only
-    /// has to be *a* page: `Speakers` is not one of the binaural pages, so a
-    /// binaural session opens on the first of its own.
-    #[cfg_attr(not(test), allow(dead_code))]
-    output_page: OutputPage,
     settings_section: settings_window::SettingsSection,
     head_camera: ui_kit::HeadCamera,
     sofa_filter: String,
@@ -966,8 +959,8 @@ impl PlayerApp {
             muted: false,
             bitstream_details_open: false,
             diagnostics_open: false,
-            output_settings_open: false,
-            visual_settings_open: false,
+            settings_open: false,
+            settings_size: egui::vec2(820.0, 640.0),
             pending_output_change: None,
             audio_settings_error: None,
             sofa_picker: None,
@@ -989,7 +982,6 @@ impl PlayerApp {
             hptf_saving: None,
             sofa_shown: None,
             hptf_shown: None,
-            output_page: OutputPage::Speakers,
             settings_section: settings_window::SettingsSection::Output,
             head_camera: ui_kit::HeadCamera::Iso,
             sofa_filter: String::new(),
@@ -1494,7 +1486,6 @@ impl PlayerApp {
                 .to_owned()
         };
         let mut selected = preferred.clone();
-        let mut show_settings = self.output_settings_open;
         egui::Panel::top("header")
             .exact_size(72.0)
             .frame(
@@ -1524,19 +1515,10 @@ impl PlayerApp {
                             self.activate_demo(!self.demo);
                         }
                         if ui.button("Visual settings").clicked() {
-                            self.visual_settings_open = !self.visual_settings_open;
-                            if self.visual_settings_open {
-                                self.settings_section = settings_window::SettingsSection::Visual;
-                            }
+                            self.toggle_settings(true, ui.ctx());
                         }
                         if ui.button("Audio settings").clicked() {
-                            show_settings = !show_settings;
-                            if show_settings
-                                && self.settings_section
-                                    == settings_window::SettingsSection::Visual
-                            {
-                                self.settings_section = settings_window::SettingsSection::Output;
-                            }
+                            self.toggle_settings(false, ui.ctx());
                         }
                         ui.add_enabled_ui(!system_output, |ui| {
                         egui::ComboBox::from_id_salt("output-device")
@@ -1624,7 +1606,6 @@ impl PlayerApp {
                     Stroke::new(1.0, theme::BORDER),
                 );
             });
-        self.output_settings_open = show_settings;
         if selected != preferred {
             let mut settings = self.output.settings().clone();
             if settings.mode.resolved() == SpatialBackendKind::SafBinaural {
@@ -1865,137 +1846,6 @@ impl PlayerApp {
                 .map_or(0, DecodeMetrics::lfe_count),
             support,
         );
-    }
-
-    #[cfg_attr(not(test), allow(dead_code))]
-    fn draw_audio_settings_header(
-        &mut self,
-        ui: &mut egui::Ui,
-        settings: &mut OutputSettings,
-        editable: bool,
-    ) -> OutputPage {
-        ui.add_enabled_ui(editable, |ui| {
-            ui.horizontal(|ui| {
-                ui.label("Playback mode");
-                egui::ComboBox::from_id_salt("spatial-output-mode")
-                    .selected_text(settings.mode.label())
-                    .show_ui(ui, |ui| {
-                        for mode in SpatialBackendKind::ALL {
-                            ui.add_enabled_ui(mode.supported(), |ui| {
-                                ui.selectable_value(&mut settings.mode, mode, mode.label());
-                            });
-                        }
-                    });
-            });
-        });
-        let mode = settings.mode.resolved();
-        let pages = OutputPage::of(mode);
-        let mut page = self.output_page.resolve(mode);
-        if pages.len() > 1 {
-            ui.separator();
-            ui.horizontal_wrapped(|ui| {
-                for &candidate in pages {
-                    if ui
-                        .selectable_value(&mut page, candidate, candidate.label())
-                        .clicked()
-                    {
-                        self.output_page = candidate;
-                    }
-                }
-                if settings.hptf_applicable() {
-                    ui.separator();
-                    let can_bypass = self.pending_output_change.is_none()
-                        && !self.output.renderer_change_pending();
-                    ui.add_enabled(
-                        can_bypass,
-                        egui::Checkbox::new(&mut settings.headphones.bypassed, "Bypass HpTF"),
-                    )
-                    .on_hover_text("Compare both ears with and without headphone compensation.");
-                }
-            });
-        }
-        page
-    }
-
-    #[cfg_attr(not(test), allow(dead_code))]
-    fn draw_output_settings(&mut self, context: &egui::Context) {
-        if !self.output_settings_open {
-            return;
-        }
-        let mut open = true;
-        let mut settings = self.output.settings().clone();
-        let head = self.output.head_snapshot();
-        let mut manual = None;
-        let mut recenter = false;
-        let busy = self.pending_output_change.is_some()
-            || self.sofa_picker.is_some()
-            || self.sofa.busy()
-            || self.hptf_picker.is_some()
-            || self.hptf.busy()
-            || self.room_picker.is_some()
-            || self.rooms.busy();
-        let editable = !busy && !self.output.settings_pending();
-        egui::Window::new("Audio settings")
-            .open(&mut open)
-            .resizable(true)
-            .min_size([300.0, 200.0])
-            .default_size([460.0, 580.0])
-            .show(context, |ui| {
-                let page = self.draw_audio_settings_header(ui, &mut settings, editable);
-                let mode = settings.mode.resolved();
-                ui.separator();
-                egui::ScrollArea::vertical()
-                    .id_salt(("audio-settings-page", mode.label(), page.label()))
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        if let Some(error) = &self.audio_settings_error {
-                            ui.colored_label(theme::WARNING, error);
-                        }
-                        if self.output.room_switch_pending() && !self.playback_intent {
-                            ui.label("Room change pending. Resume playback to apply it.");
-                        } else if self.output.renderer_change_pending() {
-                            ui.label("Preparing audio settings…");
-                        }
-                        ui.add_enabled_ui(editable, |ui| match page {
-                            OutputPage::Speakers => self.draw_speaker_settings(ui, &mut settings),
-                            OutputPage::Hrtf => {
-                                self.draw_binaural_page(ui, &mut settings, context);
-                            }
-                            OutputPage::Headphones => {
-                                self.draw_headphones_page(ui, &mut settings, context);
-                            }
-                            OutputPage::Head => {
-                                (manual, recenter) = draw_head_page(
-                                    ui,
-                                    &mut settings,
-                                    mode,
-                                    &head,
-                                    &mut self.head_camera,
-                                );
-                                #[cfg(posebridge_input)]
-                                if settings.head_source
-                                    == crate::head_tracking::HeadSource::PoseBridge
-                                {
-                                    recenter |= self.bridge_ui.draw_summary(
-                                        ui,
-                                        &head,
-                                        self.output.posebridge(),
-                                        mode.carries_head_orientation(),
-                                    );
-                                }
-                            }
-                        });
-                    });
-            });
-        self.output_settings_open = open;
-        self.change_output_settings(settings, context);
-        if let Some(angles) = manual {
-            self.output.manual_head(angles);
-            self.preferences.manual_head = angles;
-        }
-        if recenter {
-            self.recenter_listener();
-        }
     }
 
     /// Recentre the listener, from wherever it was asked for.
@@ -4173,17 +4023,12 @@ impl eframe::App for PlayerApp {
         self.draw_scene(root, mirror_frame.as_ref());
         self.draw_bitstream_details_window(&context);
         self.draw_diagnostics_window(&context);
-        #[cfg(not(test))]
         self.draw_unified_settings_window(&context);
-        #[cfg(test)]
-        self.draw_output_settings(&context);
         #[cfg(posebridge_input)]
         self.draw_posebridge_window(&context);
         #[cfg(posebridge_input)]
         self.bridge_ui
             .draw_close_prompt(&context, self.output.posebridge());
-        #[cfg(test)]
-        self.draw_visual_settings(&context);
         self.about.draw(&context);
         if let Some(smoke) = &mut self.smoke {
             smoke.frame(
@@ -4456,60 +4301,6 @@ fn stage_tuned_profiles(
         files.push(file);
     }
     Ok((directory, files))
-}
-
-/// One page of the audio settings.
-///
-/// The window used to stack every block that the playback mode left switched
-/// on, so its height was their sum and the controls at the bottom could sit
-/// past the edge of the screen. As pages its height is the tallest one
-/// instead, and — the reason a bar beats a column of collapsing headers — the
-/// bar sits outside the content, so no amount of page can push the way out of
-/// that page off screen.
-#[cfg_attr(not(test), allow(dead_code))]
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum OutputPage {
-    Speakers,
-    Hrtf,
-    Headphones,
-    Head,
-}
-
-#[cfg_attr(not(test), allow(dead_code))]
-impl OutputPage {
-    /// The pages a mode has, in the order the bar shows them.
-    ///
-    /// The mode is what decides this, which is why it is not itself a page:
-    /// it stays in the fixed row above the bar.
-    fn of(mode: SpatialBackendKind) -> &'static [Self] {
-        match mode {
-            SpatialBackendKind::SystemSpatial => &[Self::Speakers, Self::Head],
-            SpatialBackendKind::SafBinaural => &[Self::Hrtf, Self::Headphones, Self::Head],
-            _ => &[Self::Head],
-        }
-    }
-
-    /// The page to draw: the remembered one when this mode has it, and this
-    /// mode's first otherwise. Resolving at draw time rather than correcting
-    /// the stored page on every mode change is what lets a page survive a
-    /// round trip through another mode.
-    fn resolve(self, mode: SpatialBackendKind) -> Self {
-        let pages = Self::of(mode);
-        if pages.contains(&self) {
-            self
-        } else {
-            pages[0]
-        }
-    }
-
-    fn label(self) -> &'static str {
-        match self {
-            Self::Speakers => "Speakers",
-            Self::Hrtf => "HRTF",
-            Self::Headphones => "Headphones",
-            Self::Head => "Head",
-        }
-    }
 }
 
 /// The speakers page: the bed the system spatializer is handed.
@@ -7078,45 +6869,6 @@ Filter 10: ON WAT Fc 500 Hz Gain 1 dB Q 1
                 .drop_without_applying_deltas();
         }
         (height, shown, spacing)
-    }
-
-    /// The one thing a managed folder cannot promise is how much of it there
-    /// is, so the panel decides how much of it it shows. Without this the two
-    /// file lists are the only part of the window whose height has no bound at
-    /// all, and a folder of profiles pushes everything under it off the screen.
-    /// The pages are chosen by the playback mode, and the remembered page is
-    /// not corrected when the mode changes — so every mode has to be able to
-    /// answer a page belonging to some other mode.
-    #[test]
-    fn every_mode_opens_on_a_page_it_actually_has() {
-        const EVERY: [OutputPage; 4] = [
-            OutputPage::Speakers,
-            OutputPage::Hrtf,
-            OutputPage::Headphones,
-            OutputPage::Head,
-        ];
-        for mode in SpatialBackendKind::ALL.map(SpatialBackendKind::resolved) {
-            let pages = OutputPage::of(mode);
-            assert!(!pages.is_empty(), "{mode:?} has no page to draw");
-            for remembered in EVERY {
-                assert!(
-                    pages.contains(&remembered.resolve(mode)),
-                    "{mode:?} resolved {remembered:?} to a page it does not have"
-                );
-            }
-            // A page this mode does have is kept, which is what lets it
-            // survive a round trip through another mode.
-            for &page in pages {
-                assert_eq!(page.resolve(mode), page);
-            }
-        }
-        // The starting value is deliberately not one of the binaural pages, so
-        // a binaural session opens on the first of its own rather than on
-        // whichever page the two modes happen to share.
-        assert_eq!(
-            OutputPage::Speakers.resolve(SpatialBackendKind::SafBinaural),
-            OutputPage::Hrtf
-        );
     }
 
     #[test]

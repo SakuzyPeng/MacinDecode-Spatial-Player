@@ -3,17 +3,12 @@
 //! Keeps `SAF HRTF`, `Room Renderer`, and `Speakers / System` as explicitly
 //! independent, mutually exclusive render engines rather than stacked stages.
 
-#[cfg(not(test))]
 use eframe::egui::{self, Align, Layout, RichText, Stroke};
 
-#[cfg(not(test))]
 use super::{PlayerApp, draw_head_page, theme};
-#[cfg(not(test))]
 use crate::backend::{BinauralRenderer, OutputSettings, SpatialBackendKind};
-#[cfg(not(test))]
 use crate::ui_kit::{self, BadgeTone, BannerTone};
 
-#[cfg_attr(test, allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(super) enum SettingsSection {
     #[default]
@@ -27,7 +22,6 @@ pub(super) enum SettingsSection {
     Visual,
 }
 
-#[cfg(not(test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ActiveEngine {
     SafHrtf,
@@ -36,16 +30,16 @@ enum ActiveEngine {
     WindowsPassthrough,
 }
 
-#[cfg(not(test))]
 impl ActiveEngine {
-    fn of(settings: &OutputSettings) -> Self {
+    fn of(settings: &OutputSettings) -> Option<Self> {
         match settings.mode.resolved() {
-            SpatialBackendKind::SafBinaural => match settings.binaural_renderer {
+            SpatialBackendKind::SafBinaural => Some(match settings.binaural_renderer {
                 BinauralRenderer::SafHrtf => Self::SafHrtf,
                 BinauralRenderer::Room => Self::Room,
-            },
-            SpatialBackendKind::WindowsSpatialAudio => Self::WindowsPassthrough,
-            SpatialBackendKind::SystemSpatial | SpatialBackendKind::Automatic => Self::Speakers,
+            }),
+            SpatialBackendKind::WindowsSpatialAudio => Some(Self::WindowsPassthrough),
+            SpatialBackendKind::SystemSpatial => Some(Self::Speakers),
+            SpatialBackendKind::Automatic => None,
         }
     }
 
@@ -99,11 +93,32 @@ impl ActiveEngine {
     }
 }
 
-#[cfg(not(test))]
 impl PlayerApp {
+    fn settings_viewport_id() -> egui::ViewportId {
+        egui::ViewportId::from_hash_of("unified-settings")
+    }
+
+    pub(super) fn toggle_settings(&mut self, visual: bool, context: &egui::Context) {
+        let showing_visual = self.settings_section == SettingsSection::Visual;
+        if self.settings_open && showing_visual == visual {
+            self.settings_open = false;
+            return;
+        }
+        if visual {
+            self.settings_section = SettingsSection::Visual;
+        } else if showing_visual {
+            self.settings_section = SettingsSection::Output;
+        }
+        if self.settings_open {
+            context
+                .send_viewport_cmd_to(Self::settings_viewport_id(), egui::ViewportCommand::Focus);
+        }
+        self.settings_open = true;
+    }
+
     /// Unified native Settings viewport combining Audio & Visual settings.
     pub(super) fn draw_unified_settings_window(&mut self, context: &egui::Context) {
-        if !self.output_settings_open && !self.visual_settings_open {
+        if !self.settings_open {
             return;
         }
         let mut settings = self.output.settings().clone();
@@ -119,30 +134,38 @@ impl PlayerApp {
             || self.rooms.busy();
         let editable = !busy && !self.output.settings_pending();
 
-        let remains_open = context.show_viewport_immediate(
-            egui::ViewportId::from_hash_of("unified-settings"),
-            egui::ViewportBuilder::default()
-                .with_title("MacinDecode Spatial Player — Settings")
-                .with_icon(crate::app_icon::load())
-                .with_inner_size([820.0, 640.0])
-                .with_min_inner_size([660.0, 500.0]),
-            |root, _class| {
-                let close_requested = root.ctx().input(|input| input.viewport().close_requested());
-                self.draw_unified_settings_contents(
-                    root,
-                    &mut settings,
-                    &head,
-                    editable,
-                    context,
-                    &mut manual,
-                    &mut recenter,
-                );
-                !close_requested
-            },
-        );
+        let id = Self::settings_viewport_id();
+        let mut builder = egui::ViewportBuilder::default()
+            .with_title("MacinDecode Spatial Player — Settings")
+            .with_icon(crate::app_icon::load())
+            .with_min_inner_size([660.0, 500.0]);
+        // Seed a new window once. Sending size commands back during a native
+        // resize would race the user's next drag event.
+        if !context.input(|i| i.raw.viewports.contains_key(&id)) {
+            builder = builder.with_inner_size(self.settings_size);
+        }
+        let remains_open = context.show_viewport_immediate(id, builder, |root, class| {
+            if class == egui::ViewportClass::Immediate
+                && let Some(rect) = root.ctx().input(|i| i.viewport().inner_rect)
+                && rect.is_finite()
+                && rect.is_positive()
+            {
+                self.settings_size = rect.size();
+            }
+            let close_requested = root.ctx().input(|input| input.viewport().close_requested());
+            self.draw_unified_settings_contents(
+                root,
+                &mut settings,
+                &head,
+                editable,
+                context,
+                &mut manual,
+                &mut recenter,
+            );
+            !close_requested
+        });
         if !remains_open {
-            self.output_settings_open = false;
-            self.visual_settings_open = false;
+            self.settings_open = false;
         }
         self.change_output_settings(settings, context);
         if let Some(angles) = manual {
@@ -206,7 +229,7 @@ impl PlayerApp {
                     ));
                 }
                 for (sec, eng, label) in engine_nav {
-                    let is_active = active_engine == eng;
+                    let is_active = active_engine == Some(eng);
                     let dot = if is_active {
                         theme::SUCCESS
                     } else {
@@ -286,9 +309,10 @@ impl PlayerApp {
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 ui.label(
                                     RichText::new(match active_engine {
-                                        ActiveEngine::Speakers => settings.layout.label(),
-                                        ActiveEngine::WindowsPassthrough => "Objects + LFE",
-                                        ActiveEngine::SafHrtf | ActiveEngine::Room => "2 ch",
+                                        None => "No audio output",
+                                        Some(ActiveEngine::Speakers) => settings.layout.label(),
+                                        Some(ActiveEngine::WindowsPassthrough) => "Objects + LFE",
+                                        Some(ActiveEngine::SafHrtf | ActiveEngine::Room) => "2 ch",
                                     })
                                     .size(10.5)
                                     .monospace()
@@ -299,10 +323,11 @@ impl PlayerApp {
                         ui.add_space(3.0);
                         ui.label(
                             RichText::new(match active_engine {
-                                ActiveEngine::SafHrtf => "SAF HRTF → HpTF → Stereo Out",
-                                ActiveEngine::Room => "Room Renderer → HpTF → Stereo Out",
-                                ActiveEngine::Speakers => "Speaker Panner → System Spatial",
-                                ActiveEngine::WindowsPassthrough => {
+                                None => "No playback backend available",
+                                Some(ActiveEngine::SafHrtf) => "SAF HRTF → HpTF → Stereo Out",
+                                Some(ActiveEngine::Room) => "Room Renderer → HpTF → Stereo Out",
+                                Some(ActiveEngine::Speakers) => "Speaker Panner → System Spatial",
+                                Some(ActiveEngine::WindowsPassthrough) => {
                                     "Objects + LFE → Windows Spatial Audio"
                                 }
                             })
@@ -374,7 +399,7 @@ impl PlayerApp {
                                     editable,
                                 );
                                 ui.add_enabled_ui(editable, |ui| {
-                                    self.draw_room_controls_public(ui, settings, context);
+                                    self.draw_room_controls(ui, settings, context);
                                 });
                             }
                             SettingsSection::Speakers => {
@@ -551,7 +576,7 @@ impl PlayerApp {
                  section_out: &mut Option<SettingsSection>,
                  settings: &mut OutputSettings,
                  (engine, title, desc, footer): (ActiveEngine, &str, &str, &str)| {
-                    let is_active = active == engine;
+                    let is_active = active == Some(engine);
                     let supported = engine.supported();
                     let stroke = if is_active {
                         Stroke::new(1.5, theme::ACCENT)
@@ -637,20 +662,23 @@ impl PlayerApp {
         ui_kit::section_title(ui, "Active Signal Flow");
         ui_kit::stage_box(ui, |ui| {
             let steps: &[&str] = match active {
-                ActiveEngine::SafHrtf => &[
+                None => &["No playback backend available"],
+                Some(ActiveEngine::SafHrtf) => &[
                     "Decoder",
                     "SAF HRTF (Free-field)",
                     "Headphone HpTF",
                     "Stereo Out",
                 ],
-                ActiveEngine::Room => &[
+                Some(ActiveEngine::Room) => &[
                     "Decoder",
                     "Room Renderer (Direct + Early + Late)",
                     "Headphone HpTF",
                     "Stereo Out",
                 ],
-                ActiveEngine::Speakers => &["Decoder", "Speaker Panner", "System Spatialiser"],
-                ActiveEngine::WindowsPassthrough => &[
+                Some(ActiveEngine::Speakers) => {
+                    &["Decoder", "Speaker Panner", "System Spatialiser"]
+                }
+                Some(ActiveEngine::WindowsPassthrough) => &[
                     "Decoder",
                     "Windows Spatial Audio (Objects + LFE)",
                     "WASAPI Endpoint",
@@ -700,11 +728,11 @@ impl PlayerApp {
         title: &str,
         subtitle: &str,
         page_engine: ActiveEngine,
-        active_engine: ActiveEngine,
+        active_engine: Option<ActiveEngine>,
         settings: &mut OutputSettings,
         editable: bool,
     ) {
-        let is_active = page_engine == active_engine;
+        let is_active = Some(page_engine) == active_engine;
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(title).size(16.0).strong().color(theme::INK));
             ui_kit::badge(
@@ -725,11 +753,11 @@ impl PlayerApp {
         if !is_active {
             ui_kit::banner(ui, BannerTone::Neutral, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(format!(
+                    ui.label(active_engine.map_or_else(|| "No playback backend available".to_owned(), |engine| format!(
                         "Current output uses {}. Switch output to {} to audition these settings.",
-                        active_engine.label(),
+                        engine.label(),
                         page_engine.label()
-                    ));
+                    )));
                     ui.add_enabled_ui(editable && page_engine.supported(), |ui| {
                         if ui_kit::primary_button(ui, &format!("Switch to {}", page_engine.label()))
                             .clicked()
@@ -741,5 +769,22 @@ impl PlayerApp {
             });
             ui.add_space(10.0);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn automatic_shows_an_engine_only_if_a_playback_backend_exists() {
+        let expected = if cfg!(windows_spatial_output) {
+            Some(ActiveEngine::WindowsPassthrough)
+        } else if cfg!(macinrender_output) {
+            Some(ActiveEngine::Speakers)
+        } else {
+            None
+        };
+        assert_eq!(ActiveEngine::of(&OutputSettings::default()), expected);
     }
 }

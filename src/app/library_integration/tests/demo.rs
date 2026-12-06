@@ -286,12 +286,10 @@ fn a_missing_room_hrir_can_be_reset_during_saf_playback() {
     app.change_output_settings(room, &context);
     until(&mut app, &context, |a| a.audio_settings_error.is_some());
 
-    app.output_settings_open = true;
-    app.output_page = crate::app::OutputPage::Hrtf;
+    app.settings_open = true;
+    app.settings_section = SettingsSection::Room;
     let _ = ui_frame(&mut app, &context, 0.0, vec![]);
     let page = ui_frame(&mut app, &context, 0.1, vec![]);
-    let _ = click_widget(&mut app, &context, widget(&page, "Room packages"), 0.2);
-    let page = ui_frame(&mut app, &context, 0.5, vec![]);
     let _ = click_widget(&mut app, &context, widget(&page, "Use room default"), 0.6);
     assert!(app.output.settings().room_hrir.is_empty());
     assert_eq!(
@@ -329,11 +327,11 @@ fn room_field_controls_apply_and_reset_on_the_running_demo() {
         a.output.snapshot().playhead_frames() > 0
     });
     let epoch = app.decoder.playback_epoch();
-    app.output_settings_open = true;
-    app.output_page = crate::app::OutputPage::Hrtf;
+    app.settings_open = true;
+    app.settings_section = SettingsSection::Room;
     let _ = ui_frame(&mut app, &context, 0.0, vec![]);
     let first = ui_frame(&mut app, &context, 0.2, vec![]);
-    let pointer = widget(&first, "Binaural renderer");
+    let pointer = widget(&first, "ROOM PACKAGE & HRIR");
     let mut time = 0.3;
     let mut press = |app: &mut PlayerApp, label: &str| {
         for _ in 0..10 {
@@ -406,15 +404,18 @@ fn room_is_selectable_and_uses_the_builtin_without_a_picker() {
     let mut settings = app.output.settings().clone();
     settings.mode = crate::backend::SpatialBackendKind::SafBinaural;
     app.output.install_settings(settings);
-    app.output_page = crate::app::OutputPage::Hrtf;
-    app.output_settings_open = true;
+    app.settings_section = SettingsSection::Room;
+    app.settings_open = true;
 
     let _ = ui_frame(&mut app, &context, 0.0, vec![]);
     let page = ui_frame(&mut app, &context, 0.1, vec![]);
-    let _ = click_widget(&mut app, &context, widget(&page, "SAF HRTF"), 0.2);
-    let popup = ui_frame(&mut app, &context, 0.4, vec![]);
-    assert!(!disabled(&popup, "Room"));
-    let _ = click_widget(&mut app, &context, widget(&popup, "Room"), 0.5);
+    assert!(!disabled(&page, "Switch to Room Renderer"));
+    let _ = click_widget(
+        &mut app,
+        &context,
+        widget(&page, "Switch to Room Renderer"),
+        0.5,
+    );
     let page = ui_frame(&mut app, &context, 0.7, vec![]);
     assert!(app.room_picker.is_none());
     assert!(app.output.settings().room_selected());
@@ -426,8 +427,7 @@ fn room_is_selectable_and_uses_the_builtin_without_a_picker() {
             .any(|(text, _, _)| text == "HRIR: Built-in SADIE II D1")
     );
 
-    app.output_settings_open = false;
-    app.visual_settings_open = true;
+    app.settings_section = SettingsSection::Visual;
     let _ = ui_frame(&mut app, &context, 1.1, vec![]);
     let visual = ui_frame(&mut app, &context, 1.3, vec![]);
     assert!(!disabled(&visual, "Draw the modelled room"));

@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::settings_window::SettingsSection;
 use crate::preferences::DataDirectory;
 
 mod demo;
@@ -116,7 +117,17 @@ fn ui_frame(
     app: &mut PlayerApp,
     context: &egui::Context,
     time: f64,
+    events: Vec<egui::Event>,
+) -> egui::FullOutput {
+    viewport_frame(app, context, time, events, None)
+}
+
+fn viewport_frame(
+    app: &mut PlayerApp,
+    context: &egui::Context,
+    time: f64,
     mut events: Vec<egui::Event>,
+    resized: Option<egui::Vec2>,
 ) -> egui::FullOutput {
     let modifiers = events
         .iter()
@@ -129,6 +140,37 @@ fn ui_frame(
         })
         .unwrap_or_default();
     events.insert(0, egui::Event::ModifiersChanged(modifiers));
+    // Deliver window-local input and collect shapes from the actual settings viewport.
+    let child_events = if app.settings_open {
+        std::mem::take(&mut events)
+    } else {
+        Vec::new()
+    };
+    let child_output = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let capture = child_output.clone();
+    egui::Context::set_immediate_viewport_renderer(move |context, child| {
+        let size = resized.or(child.builder.inner_size).unwrap();
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+        let mut raw = egui::RawInput {
+            viewport_id: child.ids.this,
+            screen_rect: Some(rect),
+            time: Some(time),
+            events: child_events.clone(),
+            focused: true,
+            ..Default::default()
+        };
+        raw.viewports.insert(
+            child.ids.this,
+            egui::ViewportInfo {
+                parent: Some(child.ids.parent),
+                inner_rect: Some(rect),
+                ..Default::default()
+            },
+        );
+        let mut output = context.run_ui(raw, child.viewport_ui_cb);
+        output.textures_delta.clear();
+        capture.replace(Some(output));
+    });
     let mut output = context.run_ui(
         egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
@@ -147,8 +189,9 @@ fn ui_frame(
             if app.scene_renderer_ready {
                 app.draw_scene(ui, None);
             }
-            app.draw_visual_settings(context);
-            app.draw_output_settings(context);
+            context.set_embed_viewports(false);
+            app.draw_unified_settings_window(context);
+            context.set_embed_viewports(true);
             #[cfg(posebridge_input)]
             app.draw_posebridge_window(context);
             for action in crate::playlist_ui::management(
@@ -161,7 +204,7 @@ fn ui_frame(
         },
     );
     output.textures_delta.clear();
-    output
+    child_output.take().unwrap_or(output)
 }
 
 fn click_widget(
@@ -208,25 +251,20 @@ fn click_with_modifiers(
 }
 
 #[test]
-fn drawing_a_fallback_audio_page_keeps_the_remembered_choice() {
-    use crate::app::OutputPage;
-
+fn the_selected_settings_section_survives_an_automatic_backend() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, context) = open(dir.path());
-    app.output_settings_open = true;
-    app.output_page = OutputPage::Headphones;
+    app.settings_open = true;
+    app.settings_section = SettingsSection::Headphones;
     for time in [0.0, 0.1] {
         let _ = ui_frame(&mut app, &context, time, vec![]);
     }
-    // Automatic has no Headphones page on any platform. Drawing its fallback
-    // must not forget the choice to restore when returning to binaural.
-    assert_eq!(app.output_page, OutputPage::Headphones);
+    assert_eq!(app.settings_section, SettingsSection::Headphones);
 }
 
 #[cfg(all(posebridge_input, macinrender_output))]
 #[test]
 fn posebridge_device_window_requires_the_selected_head_source() {
-    use crate::app::OutputPage;
     use crate::backend::{OutputSettings, SpatialBackendKind};
     use crate::head_tracking::HeadSource;
     use crate::posebridge::Transport;
@@ -245,8 +283,8 @@ fn posebridge_device_window_requires_the_selected_head_source() {
     settings.posebridge.device.id = "unused-test-port".into();
     settings.posebridge.device.mounting = [1, 2, 3];
     app.output.install_settings(settings.clone());
-    app.output_settings_open = true;
-    app.output_page = OutputPage::Head;
+    app.settings_open = true;
+    app.settings_section = SettingsSection::Head;
     let _ = ui_frame(&mut app, &context, 0.0, vec![]);
     let output = ui_frame(&mut app, &context, 0.1, vec![]);
     let panel_button = painted_text(&output)
@@ -257,7 +295,7 @@ fn posebridge_device_window_requires_the_selected_head_source() {
         .center();
     let _ = click_widget(&mut app, &context, panel_button, 0.2);
     assert!(app.bridge_ui.is_open());
-    app.output_settings_open = false;
+    app.settings_open = false;
 
     let connect_enabled = |output: &egui::FullOutput| {
         !output
@@ -309,12 +347,12 @@ fn posebridge_device_window_requires_the_selected_head_source() {
 #[test]
 #[cfg(macinrender_output)]
 fn headphone_mode_switches_and_bypass_preserve_all_three_profile_choices() {
-    use crate::app::OutputPage;
     use crate::backend::SpatialBackendKind;
 
     let dir = tempfile::tempdir().unwrap();
     let (mut app, context) = open(dir.path());
     crate::theme::install(&context);
+    context.enable_accesskit();
     let root = app.hptf.root.clone();
     for name in ["both.txt", "left.txt", "right.txt"] {
         std::fs::write(root.join(name), "Preamp: -2 dB\n").unwrap();
@@ -325,18 +363,38 @@ fn headphone_mode_switches_and_bypass_preserve_all_three_profile_choices() {
     let mut settings = app.output.settings().clone();
     settings.mode = SpatialBackendKind::SafBinaural;
     app.output.install_settings(settings);
-    app.output_settings_open = true;
-    app.output_page = OutputPage::Headphones;
+    app.settings_open = true;
+    app.settings_section = SettingsSection::Headphones;
     let _ = ui_frame(&mut app, &context, 0.0, vec![]);
     let mut time = 0.2;
     let mut click = |app: &mut PlayerApp, label: &str| {
         let output = ui_frame(app, &context, time, vec![]);
-        let pos = painted_text(&output)
-            .into_iter()
-            .find(|(text, rect, clip)| text == label && clip.contains(rect.center()))
-            .unwrap_or_else(|| panic!("missing {label}: {:?}", painted_text(&output)))
-            .1
-            .center();
+        let pos = if label == "Bypass HpTF" {
+            let bounds = output
+                .platform_output
+                .accesskit_update
+                .as_ref()
+                .unwrap()
+                .nodes
+                .iter()
+                .find(|(_, node)| node.label() == Some(label))
+                .unwrap()
+                .1
+                .bounds()
+                .unwrap();
+            #[allow(clippy::cast_possible_truncation)]
+            egui::pos2(
+                bounds.x0.midpoint(bounds.x1) as f32,
+                bounds.y0.midpoint(bounds.y1) as f32,
+            )
+        } else {
+            painted_text(&output)
+                .into_iter()
+                .find(|(text, rect, clip)| text == label && clip.contains(rect.center()))
+                .unwrap_or_else(|| panic!("missing {label}: {:?}", painted_text(&output)))
+                .1
+                .center()
+        };
         click_widget(app, &context, pos, time + 0.1);
         time += 0.4;
     };
@@ -366,7 +424,6 @@ fn headphone_mode_switches_and_bypass_preserve_all_three_profile_choices() {
 #[test]
 #[cfg(macinrender_output)]
 fn the_pair_applies_both_profiles_and_their_common_trim_together() {
-    use crate::app::OutputPage;
     use crate::backend::{OutputSettings, SpatialBackendKind};
     use crate::head_tracking::HeadSource;
 
@@ -404,8 +461,8 @@ fn the_pair_applies_both_profiles_and_their_common_trim_together() {
     until(&mut app, &context, |app| {
         app.output.active_hptf() == Some([left, right])
     });
-    app.output_settings_open = true;
-    app.output_page = OutputPage::Headphones;
+    app.settings_open = true;
+    app.settings_section = SettingsSection::Headphones;
     let _ = ui_frame(&mut app, &context, 0.0, vec![]);
     let _ = ui_frame(&mut app, &context, 0.1, vec![]);
 
@@ -428,13 +485,12 @@ fn the_pair_applies_both_profiles_and_their_common_trim_together() {
 #[test]
 #[cfg(macinrender_output)]
 fn audio_page_round_trips_preserve_choices_until_a_tab_is_clicked() {
-    use crate::app::OutputPage;
     use crate::backend::{OutputSettings, SpatialBackendKind};
 
     let dir = tempfile::tempdir().unwrap();
     let (mut app, context) = open(dir.path());
     crate::theme::install(&context);
-    app.output_settings_open = true;
+    app.settings_open = true;
     let mut settings = OutputSettings {
         null_output: true,
         mode: SpatialBackendKind::SafBinaural,
@@ -452,35 +508,44 @@ fn audio_page_round_trips_preserve_choices_until_a_tab_is_clicked() {
             .1
             .center()
     };
-    let _ = click_widget(&mut app, &context, widget(&output, "Headphones"), 1.0);
-    assert_eq!(app.output_page, OutputPage::Headphones);
+    let _ = click_widget(
+        &mut app,
+        &context,
+        widget(&output, "Headphones (HpTF)"),
+        1.0,
+    );
+    assert_eq!(app.settings_section, SettingsSection::Headphones);
 
     settings.mode = SpatialBackendKind::SystemSpatial;
     app.output.install_settings(settings.clone());
     let output = ui_frame(&mut app, &context, 2.0, vec![]);
-    let _ = widget(&output, "Speaker layout");
-    assert_eq!(app.output_page, OutputPage::Headphones);
+    let _ = widget(&output, "Choose AutoEq profile…");
+    assert_eq!(app.settings_section, SettingsSection::Headphones);
 
     settings.mode = SpatialBackendKind::SafBinaural;
     app.output.install_settings(settings.clone());
     let output = ui_frame(&mut app, &context, 3.0, vec![]);
     let _ = widget(&output, "Choose AutoEq profile…");
-    assert_eq!(app.output_page, OutputPage::Headphones);
+    assert_eq!(app.settings_section, SettingsSection::Headphones);
 
-    // Even clicking the already displayed fallback is an explicit choice:
-    // Response::changed() would miss this click and retain Headphones.
+    // Inspecting another engine must preserve the active playback route.
     settings.mode = SpatialBackendKind::SystemSpatial;
     app.output.install_settings(settings.clone());
     let _ = ui_frame(&mut app, &context, 4.0, vec![]);
     let output = ui_frame(&mut app, &context, 4.1, vec![]);
-    let _ = click_widget(&mut app, &context, widget(&output, "Speakers"), 5.0);
-    assert_eq!(app.output_page, OutputPage::Speakers);
+    let _ = click_widget(
+        &mut app,
+        &context,
+        widget(&output, "Speakers / System"),
+        5.0,
+    );
+    assert_eq!(app.settings_section, SettingsSection::Speakers);
 
     settings.mode = SpatialBackendKind::SafBinaural;
     app.output.install_settings(settings);
     let output = ui_frame(&mut app, &context, 6.0, vec![]);
-    let _ = widget(&output, "HRTF: built-in SADIE II D1");
-    assert_eq!(app.output_page, OutputPage::Speakers);
+    let _ = widget(&output, "Speaker layout");
+    assert_eq!(app.settings_section, SettingsSection::Speakers);
 }
 
 #[test]
@@ -1338,8 +1403,8 @@ fn the_room_settings_can_scroll_to_apply_at_the_default_window_size() {
     draft.reproduction.width = 90.0;
     app.room_screen_draft = Some(draft);
     app.output.install_settings(settings);
-    app.output_page = crate::app::OutputPage::Hrtf;
-    app.output_settings_open = true;
+    app.settings_section = SettingsSection::Room;
+    app.settings_open = true;
 
     let visible = |output: &egui::FullOutput, label: &str| {
         painted_text(output)
@@ -1349,10 +1414,8 @@ fn the_room_settings_can_scroll_to_apply_at_the_default_window_size() {
     };
     let _ = ui_frame(&mut app, &context, 0.0, vec![]);
     let output = ui_frame(&mut app, &context, 0.2, vec![]);
-    let bypass = visible(&output, "Bypass HpTF").unwrap();
-    let pointer = visible(&output, "Room geometry")
-        .or_else(|| visible(&output, "Binaural renderer"))
-        .unwrap();
+    let navigation = visible(&output, "Headphones (HpTF)").unwrap();
+    let pointer = visible(&output, "ROOM PACKAGE & HRIR").unwrap();
     let scroll = |pos| {
         vec![
             egui::Event::PointerMoved(pos),
@@ -1390,9 +1453,9 @@ fn the_room_settings_can_scroll_to_apply_at_the_default_window_size() {
     click_widget(&mut app, &context, apply, time + 0.1);
     assert_eq!(app.output.settings().room_screen, draft);
     let scrolled = ui_frame(&mut app, &context, time + 0.3, vec![]);
-    assert_eq!(visible(&scrolled, "Bypass HpTF"), Some(bypass));
-    click_widget(&mut app, &context, bypass, time + 0.5);
-    assert!(app.output.settings().headphones.bypassed);
+    assert_eq!(visible(&scrolled, "Headphones (HpTF)"), Some(navigation));
+    click_widget(&mut app, &context, navigation, time + 0.5);
+    assert_eq!(app.settings_section, SettingsSection::Headphones);
 }
 
 #[test]
@@ -1704,7 +1767,8 @@ fn skin_import_switch_override_and_restore_use_the_visual_settings_widgets() {
             .center()
     };
     let _ = click_widget(&mut app, &context, widget(&output, "Visual settings"), 1.0);
-    assert!(app.visual_settings_open);
+    assert!(app.settings_open);
+    assert_eq!(app.settings_section, SettingsSection::Visual);
     let output = ui_frame(&mut app, &context, 1.2, vec![]);
     assert!(
         painted_text(&output)
@@ -1751,7 +1815,8 @@ fn skin_import_switch_override_and_restore_use_the_visual_settings_widgets() {
     assert_eq!(skin.detected, BodyType::Steve);
     assert_eq!(skin.model, BodyType::Alex);
     assert_eq!(app.preferences.skins.entries.len(), 2);
-    app.visual_settings_open = true;
+    app.settings_open = true;
+    app.settings_section = SettingsSection::Visual;
     let _ = ui_frame(&mut app, &context, 0.0, vec![]);
     let output = ui_frame(&mut app, &context, 0.1, vec![]);
     let _ = click_widget(&mut app, &context, widget(&output, "Steve test"), 1.0);
@@ -2174,7 +2239,6 @@ fn settle_file_catalogs(app: &mut PlayerApp, context: &egui::Context) {
 #[cfg(macinrender_output)]
 #[test]
 fn missing_catalog_rows_can_be_forgotten_individually_or_together_across_restarts() {
-    use crate::app::OutputPage;
     use crate::backend::SpatialBackendKind;
 
     let dir = tempfile::tempdir().unwrap();
@@ -2199,8 +2263,8 @@ fn missing_catalog_rows_can_be_forgotten_individually_or_together_across_restart
     settings.headphones.shared.profile = hptf.join("a.txt").to_str().unwrap().to_owned();
     settings.headphones.pair.left = hptf.join("b.txt").to_str().unwrap().to_owned();
     app.output.install_settings(settings.clone());
-    app.output_settings_open = true;
-    app.output_page = OutputPage::Headphones;
+    app.settings_open = true;
+    app.settings_section = SettingsSection::Headphones;
     let click = |app: &mut PlayerApp, context: &egui::Context, label: &str, time| {
         let _ = ui_frame(app, context, time, vec![]);
         let page = ui_frame(app, context, time + 0.1, vec![]);
@@ -2240,8 +2304,8 @@ fn missing_catalog_rows_can_be_forgotten_individually_or_together_across_restart
     );
     assert_eq!(app.output.settings().headphones, settings.headphones);
     assert!(app.sofa.files[0].is_missing());
-    app.output_settings_open = true;
-    app.output_page = OutputPage::Hrtf;
+    app.settings_open = true;
+    app.settings_section = SettingsSection::SafHrtf;
     click(&mut app, &context, "Clear missing (1)", 0.0);
     assert!(app.sofa.files.is_empty());
     std::fs::write(hptf.join("a.txt"), "Preamp: -3 dB\n").unwrap();
@@ -2483,67 +2547,21 @@ fn failed_profile_save_releases_staging_and_preserves_later_import_adjustments()
 }
 
 #[test]
-fn audio_and_visual_settings_resize_in_both_dimensions_and_reopen_at_the_chosen_size() {
-    let dir = tempfile::tempdir().unwrap();
-    let (mut app, context) = open(dir.path());
-    settle(&mut app, &context);
-    crate::theme::install(&context);
-    let mut settings = app.output.settings().clone();
-    settings.mode = crate::backend::SpatialBackendKind::SafBinaural;
-    settings.binaural_renderer = crate::backend::BinauralRenderer::Room;
-    settings.room_hrir = "profiles/personal-listener-48k.sofa".into();
-    app.output.install_settings(settings);
-    app.output_page = crate::app::OutputPage::Hrtf;
-    let mut time = 0.0;
-    let mut frame = |app: &mut PlayerApp, events: Vec<egui::Event>| {
-        time += 0.1;
-        ui_frame(app, &context, time, events)
-    };
-    for title in ["Audio settings", "Visual settings"] {
-        let audio = title == "Audio settings";
-        app.output_settings_open = audio;
-        app.visual_settings_open = !audio;
-        frame(&mut app, vec![]);
-        frame(&mut app, vec![]);
-        let rect = || {
-            context.memory(|memory| {
-                memory
-                    .area_rect(egui::Id::new(egui::IntoAtoms::into_atoms(title).text()))
-                    .unwrap()
-            })
-        };
-        let original = rect().size();
-        for delta in [egui::vec2(-55.0, -80.0), egui::vec2(95.0, 105.0)] {
-            let before = rect();
-            let from = before.right_bottom() - egui::vec2(2.0, 2.0);
-            let to = from + delta;
-            let button = |pos, pressed| egui::Event::PointerButton {
-                pos,
-                button: egui::PointerButton::Primary,
-                pressed,
-                modifiers: egui::Modifiers::NONE,
-            };
-            frame(
-                &mut app,
-                vec![egui::Event::PointerMoved(from), button(from, true)],
-            );
-            frame(&mut app, vec![egui::Event::PointerMoved(to)]);
-            frame(&mut app, vec![button(to, false)]);
-            frame(&mut app, vec![]);
-            let change = rect().size() - before.size();
-            assert!(
-                (change - delta).length() < 8.0,
-                "{title}: drag {delta:?}, size changed by {change:?}"
-            );
-        }
-        let resized = rect().size();
-        assert!(resized.x > original.x && resized.y > original.y);
-        app.output_settings_open = false;
-        app.visual_settings_open = false;
-        frame(&mut app, vec![]);
-        app.output_settings_open = audio;
-        app.visual_settings_open = !audio;
-        frame(&mut app, vec![]);
-        assert!((rect().size() - resized).length() < 2.0);
-    }
+fn settings_reopen_at_the_last_native_viewport_size() {
+    let directory = tempfile::tempdir().unwrap();
+    let (mut app, context) = open(directory.path());
+    let size = egui::vec2(930.0, 725.0);
+    app.toggle_settings(false, &context);
+    viewport_frame(&mut app, &context, 0.0, vec![], Some(size));
+    assert_eq!(app.settings_size, size);
+    app.toggle_settings(false, &context);
+    assert!(!app.settings_open);
+    ui_frame(&mut app, &context, 0.1, vec![]);
+    app.toggle_settings(true, &context);
+    ui_frame(&mut app, &context, 0.2, vec![]);
+    assert_eq!(app.settings_size, size);
+    assert_eq!(app.settings_section, SettingsSection::Visual);
+    app.toggle_settings(false, &context);
+    assert!(app.settings_open);
+    assert_eq!(app.settings_section, SettingsSection::Output);
 }

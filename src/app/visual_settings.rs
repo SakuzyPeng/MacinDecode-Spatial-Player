@@ -57,24 +57,6 @@ impl PlayerApp {
         }
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub(super) fn draw_visual_settings(&mut self, context: &egui::Context) {
-        if !self.visual_settings_open {
-            return;
-        }
-        let mut open = true;
-        egui::Window::new("Visual settings")
-            .open(&mut open)
-            .resizable(true)
-            .min_size([255.0, 180.0])
-            .default_size([385.0, 560.0])
-            .vscroll(true)
-            .show(context, |ui| {
-                self.draw_visual_settings_contents(ui, context);
-            });
-        self.visual_settings_open = open;
-    }
-
     #[allow(clippy::too_many_lines)]
     pub(super) fn draw_visual_settings_contents(
         &mut self,

@@ -226,71 +226,6 @@ impl PlayerApp {
         self.change_output_settings(settings, context);
     }
 
-    /// The binaural mode's renderer page: which renderer, then its controls.
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub(super) fn draw_binaural_page(
-        &mut self,
-        ui: &mut egui::Ui,
-        settings: &mut OutputSettings,
-        context: &egui::Context,
-    ) {
-        egui::Frame::NONE
-            .fill(theme::SURFACE)
-            .stroke(egui::Stroke::new(1.0, theme::BORDER))
-            .inner_margin(egui::Margin::symmetric(10, 6))
-            .show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(
-                        egui::RichText::new("Binaural renderer")
-                            .size(12.0)
-                            .strong()
-                            .color(theme::TEXT),
-                    );
-                    egui::ComboBox::from_id_salt("binaural-renderer")
-                        .selected_text(settings.binaural_renderer.label())
-                        .show_ui(ui, |ui| {
-                            for renderer in BinauralRenderer::ALL {
-                                ui.selectable_value(
-                                    &mut settings.binaural_renderer,
-                                    renderer,
-                                    renderer.label(),
-                                );
-                            }
-                        });
-                    ui_kit::badge(
-                        ui,
-                        match settings.binaural_renderer {
-                            BinauralRenderer::SafHrtf => "Free-field engine",
-                            BinauralRenderer::Room => "Acoustic room engine",
-                        },
-                        BadgeTone::Accent,
-                    );
-                });
-            });
-        ui.add_space(6.0);
-        match settings.binaural_renderer {
-            BinauralRenderer::SafHrtf => {
-                self.draw_hrtf_page(ui, settings, context);
-                ui.add_space(6.0);
-                ui.collapsing("Room packages", |ui| {
-                    self.draw_room_folder(ui, context);
-                    self.draw_room_hrir(ui, settings, context);
-                });
-            }
-            BinauralRenderer::Room => self.draw_room_controls(ui, settings, context),
-        }
-    }
-
-    #[cfg_attr(test, allow(dead_code))]
-    pub(super) fn draw_room_controls_public(
-        &mut self,
-        ui: &mut egui::Ui,
-        settings: &mut OutputSettings,
-        context: &egui::Context,
-    ) {
-        self.draw_room_controls(ui, settings, context);
-    }
-
     fn draw_room_folder(&mut self, ui: &mut egui::Ui, context: &egui::Context) {
         ui.horizontal_wrapped(|ui| {
             if ui.button("Import room package…").clicked() {
@@ -315,7 +250,7 @@ impl PlayerApp {
     }
 
     #[allow(clippy::too_many_lines)]
-    fn draw_room_controls(
+    pub(super) fn draw_room_controls(
         &mut self,
         ui: &mut egui::Ui,
         settings: &mut OutputSettings,
