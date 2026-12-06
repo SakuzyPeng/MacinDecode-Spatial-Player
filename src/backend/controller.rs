@@ -376,15 +376,7 @@ impl SpatialOutputController {
                 _ => OutputDeviceSelection::SystemDefault,
             },
             SpatialBackendKind::SystemSpatial => {
-                if cfg!(target_os = "windows")
-                    && self.legacy.device_catalog_ready
-                    && !self.legacy.devices.iter().any(|device| {
-                        device.is_default
-                            && device
-                                .max_dynamic_objects
-                                .is_some_and(|count| count >= settings.layout.dynamic_budget())
-                    })
-                {
+                if !self.system_device_available(&settings) {
                     return Err(
                         "The default endpoint cannot host the selected speaker layout".into(),
                     );
@@ -850,22 +842,26 @@ impl SpatialOutputController {
             _ => Some(u32::try_from(source_count).unwrap_or(u32::MAX)),
         }
     }
+    fn system_device_available(&self, settings: &OutputSettings) -> bool {
+        #[cfg(test)]
+        if settings.null_output {
+            return true;
+        }
+        !cfg!(target_os = "windows")
+            || !self.legacy.device_catalog_ready
+            || self.legacy.devices.iter().any(|device| {
+                device.is_default
+                    && device
+                        .max_dynamic_objects
+                        .is_some_and(|count| count >= settings.layout.dynamic_budget())
+            })
+    }
+
     pub fn resolved_device(&self, source_count: usize) -> Option<OutputDeviceSelection> {
         match self.settings.mode.resolved() {
-            SpatialBackendKind::SystemSpatial if cfg!(macinrender_output) => {
-                if cfg!(target_os = "windows")
-                    && self.legacy.device_catalog_ready
-                    && !self.legacy.devices.iter().any(|d| {
-                        d.is_default
-                            && d.max_dynamic_objects
-                                .is_some_and(|n| n >= self.settings.layout.dynamic_budget())
-                    })
-                {
-                    None
-                } else {
-                    Some(OutputDeviceSelection::SystemDefault)
-                }
-            }
+            SpatialBackendKind::SystemSpatial if cfg!(macinrender_output) => self
+                .system_device_available(&self.settings)
+                .then_some(OutputDeviceSelection::SystemDefault),
             SpatialBackendKind::SafBinaural if cfg!(macinrender_output) => {
                 if let OutputDeviceSelection::EndpointId(id) = &self.settings.stereo_device
                     && self.devices().iter().any(|d| &d.id == id)
@@ -1265,6 +1261,33 @@ mod tests {
                 "{:?}",
                 output.snapshot()
             );
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    #[test]
+    fn null_speaker_output_can_start_with_an_empty_endpoint_catalog() {
+        let mut output = SpatialOutputController::new();
+        output.legacy.devices.clear();
+        output.legacy.device_catalog_ready = true;
+        let settings = OutputSettings {
+            null_output: true,
+            mode: SpatialBackendKind::SystemSpatial,
+            ..Default::default()
+        };
+        output.install_settings(settings.clone());
+        assert_eq!(
+            output.resolved_device(1),
+            Some(OutputDeviceSelection::SystemDefault)
+        );
+        output.prepare_settings(settings, 48_000, 1, 1).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(result) = output.take_prepared_settings(1, 1) {
+                result.unwrap();
+                break;
+            }
             assert!(Instant::now() < deadline);
             thread::sleep(Duration::from_millis(2));
         }
