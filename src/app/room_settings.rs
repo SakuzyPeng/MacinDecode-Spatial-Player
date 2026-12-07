@@ -14,6 +14,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
+
 use super::{Arc, Context, DialogWake, PlayerApp, Poll, Waker, egui, theme};
 use crate::backend::{
     BinauralRenderer, OutputSettings, ROOM_METRES_PER_UNIT_DEFAULT, ROOM_METRES_PER_UNIT_RANGE,
@@ -548,7 +550,7 @@ impl PlayerApp {
             ui.add_space(10.0);
             ui_kit::hairline(ui);
             ui.add_space(8.0);
-            draw_per_channel_matrix(ui, &mut draft);
+            draw_per_channel_matrix(ui, &mut draft, &mut self.preferences.room_matrix);
 
             // Permanent bottom action bar (zero layout shift)
             ui.add_space(10.0);
@@ -1010,7 +1012,8 @@ fn draw_global_field_box(
     });
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 enum RoomMatrixLayout {
     FiveOne,
     #[default]
@@ -1019,7 +1022,8 @@ enum RoomMatrixLayout {
     TwentyTwoTwo,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 enum RoomMatrixLayer {
     #[default]
     All,
@@ -1386,8 +1390,9 @@ impl RoomMatrixLayout {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
-struct RoomMatrixUiState {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct RoomMatrixUiState {
     open: bool,
     link_lr: bool,
     layout: RoomMatrixLayout,
@@ -1406,13 +1411,12 @@ impl Default for RoomMatrixUiState {
 }
 
 #[allow(clippy::too_many_lines)]
-fn draw_per_channel_matrix(ui: &mut egui::Ui, draft: &mut RoomLevels) {
-    let state_id = egui::Id::new("room-per-channel-matrix-state");
-    let mut state = ui
-        .ctx()
-        .data_mut(|d| d.get_temp::<RoomMatrixUiState>(state_id))
-        .unwrap_or_default();
-
+fn draw_per_channel_matrix(
+    ui: &mut egui::Ui,
+    draft: &mut RoomLevels,
+    state: &mut RoomMatrixUiState,
+) {
+    let previous = *state;
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().icon_width = 20.0;
         ui.spacing_mut().icon_width_inner = 14.0;
@@ -1641,7 +1645,9 @@ fn draw_per_channel_matrix(ui: &mut egui::Ui, draft: &mut RoomLevels) {
         });
     }
 
-    ui.ctx().data_mut(|d| d.insert_temp(state_id, state));
+    if *state != previous {
+        ui.ctx().request_repaint();
+    }
 }
 
 fn mark(ui: &mut egui::Ui, met: bool) {

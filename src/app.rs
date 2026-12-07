@@ -32,6 +32,7 @@ mod head_puck;
 mod library_integration;
 pub(crate) mod meter_paint;
 mod room_settings;
+pub(crate) use room_settings::RoomMatrixUiState;
 mod settings_window;
 mod visual_settings;
 use crate::scene3d;

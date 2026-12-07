@@ -1,9 +1,11 @@
 //! Exercise the matrix inside a scrolled settings page, using real widget hit boxes.
 use super::*;
+use crate::preferences::{AppPreferences, PreferencesStore};
 
 struct Page {
     ctx: egui::Context,
     draft: RoomLevels,
+    matrix: RoomMatrixUiState,
     time: f64,
 }
 
@@ -15,6 +17,7 @@ impl Page {
         Self {
             ctx,
             draft: RoomLevels::default(),
+            matrix: RoomMatrixUiState::default(),
             time: 0.0,
         }
     }
@@ -40,7 +43,7 @@ impl Page {
                 offset = outer
                     .show(ui, |ui| {
                         ui.add_space(450.);
-                        draw_per_channel_matrix(ui, &mut self.draft);
+                        draw_per_channel_matrix(ui, &mut self.draft, &mut self.matrix);
                         ui.add_space(1000.);
                     })
                     .state
@@ -152,6 +155,40 @@ fn visible_speakers(output: &egui::FullOutput) -> Vec<String> {
             _ => None,
         })
         .collect()
+}
+
+#[test]
+fn matrix_controls_survive_restart_without_applying_levels() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut store, mut prefs, warning) =
+        PreferencesStore::load(dir.path(), AppPreferences::default());
+    assert!(warning.is_none());
+
+    let mut page = Page::new();
+    let open = page.open();
+    page.click(bounds(node(&open, "Link L/R pairs")).center());
+    page.click(bounds(node(&open, "9.1.6 (15 ch)")).center());
+    let changed = page.frame(vec![]).0;
+    page.click(bounds(node(&changed, "Upper")).center());
+    prefs.room_matrix = page.matrix;
+    store.save(&prefs).unwrap();
+
+    let (_, prefs, warning) = PreferencesStore::load(dir.path(), AppPreferences::default());
+    assert!(warning.is_none());
+    assert_eq!(prefs.output.room_levels, RoomLevels::default());
+    let mut restarted = Page::new();
+    restarted.matrix = prefs.room_matrix;
+    let (open, _) = restarted.frame(vec![]);
+    assert_eq!(
+        node(&open, "Per-channel Early / Late").toggled(),
+        Some(egui::accesskit::Toggled::True)
+    );
+    assert_eq!(
+        node(&open, "Link L/R pairs").toggled(),
+        Some(egui::accesskit::Toggled::False)
+    );
+    assert_eq!(restarted.matrix.layout, RoomMatrixLayout::NineOneSix);
+    assert_eq!(restarted.matrix.layer, RoomMatrixLayer::Upper);
 }
 
 #[test]

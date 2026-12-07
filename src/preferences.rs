@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::app::MeterReadout;
+use crate::app::{MeterReadout, RoomMatrixUiState};
 use crate::backend::OutputSettings;
 use crate::scene3d::camera::{Camera, CameraState};
 
@@ -90,6 +90,7 @@ pub struct AppPreferences {
     pub meter_bank: bool,
     /// Draw the room renderer's room when it forms the headphone feed.
     pub room_view: bool,
+    pub(crate) room_matrix: RoomMatrixUiState,
     pub meter_readout: MeterReadout,
     pub skins: crate::skin_library::Preferences,
     pub manual_head: [f32; 3],
@@ -114,6 +115,7 @@ impl Default for AppPreferences {
             // that takes width away from the scene.
             meter_bank: false,
             room_view: true,
+            room_matrix: RoomMatrixUiState::default(),
             meter_readout: MeterReadout::Fast,
             skins: crate::skin_library::Preferences::default(),
             manual_head: [0.0; 3],
