@@ -3,12 +3,22 @@ use eframe::wgpu;
 use std::{process::Command, sync::atomic::Ordering};
 
 fn gpu() -> Gpu {
-    let instance = wgpu::Instance::default();
+    let mut setup = eframe::egui_wgpu::WgpuSetupCreateNew::without_display_handle();
+    setup
+        .instance_descriptor
+        .backend_options
+        .dx12
+        .shader_compiler = wgpu::Dx12Compiler::Fxc;
+    let instance = wgpu::Instance::new(setup.instance_descriptor);
     let adapter =
         pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
             .unwrap();
-    let (device, queue) =
-        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
+    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        required_features: adapter.features()
+            & wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES,
+        ..Default::default()
+    }))
+    .unwrap();
     Gpu {
         device,
         queue,
@@ -38,6 +48,7 @@ fn export_demo_and_real_media() {
             prores,
             hdr,
             mp4_audio: config::Sound::Flac,
+            normalize: hdr && !prores,
             ..Default::default()
         };
         let path = dir.join(if prores {
@@ -95,6 +106,9 @@ fn export_demo_and_real_media() {
                 streams[0]["side_data_list"][0]["dv_bl_signal_compatibility_id"],
                 4
             );
+        }
+        if job.settings.normalize {
+            check_normalization(&path);
         }
         // A cancelled retry cannot replace the completed destination.
         let stop = Arc::new(AtomicBool::new(true));
@@ -216,4 +230,77 @@ fn selected_headphone_compensation_changes_offline_samples() {
     settings.headphones.bypassed = false;
     let eq = energy(&settings);
     assert!(raw > 0. && ((eq / raw).log10() * 10. + 6.).abs() < 0.05);
+}
+
+#[test]
+#[ignore = "requires a GPU, HEVC Main 10 encoding, and ffprobe"]
+fn export_landscape_square_and_vertical_including_4k120() {
+    let gpu = gpu();
+    let temp = tempfile::tempdir().unwrap();
+    for size in config::SIZES {
+        let samples = if gpu.supports(8) { 8 } else { 4 };
+        let job = Request {
+            source: PlaybackSource::Demo,
+            timeline: Timeline {
+                rate: 48000,
+                fps: 120,
+                start: 0,
+                end: 1200,
+            },
+            stage: Stage::default(),
+            settings: Config {
+                size,
+                fps: 120,
+                samples,
+                sound: false,
+                ..Default::default()
+            },
+            audio: OutputSettings::default(),
+            output: temp.path().join("size.mp4"),
+            replace: true,
+            gpu: gpu.clone(),
+        };
+        run(&job, &Arc::new(false.into()), |_| {}).unwrap();
+        let out = Command::new("ffprobe")
+            .args(["-v", "error", "-show_streams", "-of", "json"])
+            .arg(&job.output)
+            .output()
+            .unwrap();
+        let probe: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let streams = probe["streams"].as_array().unwrap();
+        assert_eq!(streams.len(), 1);
+        assert_eq!(streams[0]["width"], size[0]);
+        assert_eq!(streams[0]["height"], size[1]);
+        assert_eq!(streams[0]["nb_frames"], "3");
+        assert_eq!(streams[0]["avg_frame_rate"], "120/1");
+        if size == [3840, 2160] {
+            assert_eq!(streams[0]["side_data_list"][0]["dv_level"], 10);
+        }
+    }
+}
+
+fn check_normalization(path: &Path) {
+    let decoded = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(path)
+        .args(["-map", "0:a:0", "-f", "f32le", "-"])
+        .output()
+        .unwrap();
+    assert!(decoded.status.success());
+    let pcm: Vec<_> = decoded
+        .stdout
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|s| f32::from_le_bytes(*s))
+        .collect();
+    let mut meter =
+        ebur128::EbuR128::new(2, 48_000, ebur128::Mode::I | ebur128::Mode::TRUE_PEAK).unwrap();
+    meter.add_frames_f32(&pcm).unwrap();
+    let measured = meter.loudness_global().unwrap();
+    let peak = meter.true_peak(0).unwrap().max(meter.true_peak(1).unwrap());
+    assert!(
+        (measured + 14.).abs() < 0.05 || (measured < -14. && (1. - peak).abs() < 0.005),
+        "normalized output: {measured} LUFS, {peak} true peak"
+    );
 }

@@ -326,3 +326,74 @@ fn seek_uses_partial_checkpoints_and_returns_exact_pcm_before_index_completion()
         bits(&last[(1024 - 200 - 137) * channels..(1024 - 200) * channels])
     );
 }
+
+#[cfg(video_export)]
+#[test]
+fn apac_and_fractional_rate_eac3_stay_sample_aligned_in_offline_export() {
+    use crate::backend::{
+        BinauralRenderer, OutputSettings,
+        offline::{self, Event, Timeline},
+    };
+    use crate::decoder::PlaybackSource;
+    use std::path::PathBuf;
+    let directory = tempfile::tempdir().unwrap();
+    let apac = directory.path().join("scene.caf");
+    let fixture = fixtures()
+        .into_iter()
+        .find(|f| f["channels"] == 12)
+        .unwrap();
+    std::fs::write(
+        &apac,
+        caf(
+            &hex(fixture["cookie"].as_str().unwrap()),
+            &hex(fixture["first"].as_str().unwrap()),
+            8,
+        ),
+    )
+    .unwrap();
+    let settings = OutputSettings {
+        sofa: crate::backend::TEST_SOFA.into(),
+        binaural_renderer: BinauralRenderer::SafHrtf,
+        ..Default::default()
+    };
+    for (path, rate) in [
+        (apac, 48_000),
+        (
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/openjoc/44100-2ch.ec3"),
+            44_100,
+        ),
+    ] {
+        let t = Timeline {
+            start: 287,
+            end: 5001,
+            rate,
+            fps: 120,
+        };
+        let mut frames = 0;
+        let mut samples = 0;
+        offline::walk(
+            &PlaybackSource::Media(MediaSource::new(&path)),
+            t,
+            Some(&settings),
+            true,
+            &false.into(),
+            |event| {
+                match event {
+                    Event::Picture(i, _) => {
+                        assert_eq!(i, frames);
+                        frames += 1;
+                    }
+                    Event::Stereo(pcm) => samples += pcm.len() / 2,
+                    Event::Position(_) => {}
+                }
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            samples as u64,
+            t.at_rate(t.end, 48_000) - t.at_rate(t.start, 48_000)
+        );
+        assert_eq!(frames, t.frame_count());
+    }
+}
