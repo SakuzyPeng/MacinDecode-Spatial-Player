@@ -82,7 +82,37 @@ fn media_roundtrips() {
         assert_eq!(frames.len(), 16);
         if hdr && !prores {
             assert_eq!(s["side_data_list"][0]["dv_bl_signal_compatibility_id"], 4);
-            for f in frames {
+            let file = std::fs::read(&path).unwrap();
+            for (i, f) in frames.iter().enumerate() {
+                let start: usize = f["pkt_pos"].as_str().unwrap().parse().unwrap();
+                let size: usize = f["pkt_size"].as_str().unwrap().parse().unwrap();
+                let mut sample = &file[start..start + size];
+                let mut metadata = 0;
+                while !sample.is_empty() {
+                    let n = u32::from_be_bytes(sample[..4].try_into().unwrap()) as usize;
+                    let nal = &sample[4..4 + n];
+                    if nal[0] >> 1 == 62 {
+                        use dolby_vision::rpu::{
+                            dovi_rpu::DoviRpu, extension_metadata::blocks::ExtMetadataBlock,
+                        };
+                        let dm = DoviRpu::parse_unspec62_nalu(nal)
+                            .unwrap()
+                            .vdr_dm_data
+                            .unwrap();
+                        let ExtMetadataBlock::Level1(l1) = &dm.metadata_blocks(1).unwrap()[0]
+                        else {
+                            panic!("missing L1")
+                        };
+                        assert_eq!(
+                            usize::from(l1.avg_pq),
+                            1800 + i,
+                            "RPU attached to wrong picture"
+                        );
+                        metadata += 1;
+                    }
+                    sample = &sample[4 + n..];
+                }
+                assert_eq!(metadata, 1);
                 assert!(
                     f["side_data_list"]
                         .as_array()

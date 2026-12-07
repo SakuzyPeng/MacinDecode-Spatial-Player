@@ -1,5 +1,6 @@
 // Encode short synthetic fixtures against the packaged libraries. The RPU
 // metadata here is a constant test vector, not content-derived mastering data.
+#include "rpu_nal.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -35,13 +36,10 @@ static void set_dovi_configuration(AVCodecParameters *par) {
                                  AV_PKT_DATA_DOVI_CONF, config, size, 0)) exit(1);
 }
 
-static void add_rpu(AVPacket *packet, DoviRpuOpaque *rpu, int length_prefixed) {
+static void add_rpu(AVPacket *packet, DoviRpuOpaque *rpu, const AVCodecParameters *par) {
     const DoviData *data = dovi_write_unspec62_nalu(rpu);
     if (!data || data->len > 4096) exit(1);
-    int end = packet->size;
-    check(av_grow_packet(packet, 4 + (int)data->len), "append RPU");
-    AV_WB32(packet->data + end, length_prefixed ? data->len : 1);
-    memcpy(packet->data + end + 4, data->data, data->len);
+    check(replace_rpu(packet, par, data->data, (int)data->len), "write frame RPU");
     dovi_data_free(data);
 }
 
@@ -132,7 +130,7 @@ int main(int argc, char **argv) {
             if (dv) {
                 if (packet->pts < 0 || packet->pts >= FRAMES) return 1;
                 add_rpu(packet, rpus->list[packet->pts],
-                        enc->extradata_size > 0 && enc->extradata[0] == 1);
+                        stream->codecpar);
             }
             packet->duration = 1;
             av_packet_rescale_ts(packet, enc->time_base, stream->time_base);

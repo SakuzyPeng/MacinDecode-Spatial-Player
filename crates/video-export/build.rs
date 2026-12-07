@@ -13,6 +13,7 @@ fn main() {
         return;
     }
     println!("cargo:rerun-if-changed=native.c");
+    println!("cargo:rerun-if-changed=../../scripts/native/video-export/rpu_nal.h");
     println!("cargo:rerun-if-changed=../../scripts/prepare_video_export.py");
     let windows = target.ends_with("msvc");
     let python = if cfg!(windows) { "python" } else { "python3" };

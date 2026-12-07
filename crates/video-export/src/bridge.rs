@@ -47,13 +47,14 @@ macro_rules! api {
     };
 }
 api! {
+    probe(*const Options,*const c_char)->c_int;
     open(*const Options,*const c_char,*const c_char,*mut Handle)->c_int;
     free(Handle)->();
     error(c_int,*mut c_char,usize)->();
     metadata(Handle,i64,*const u8,usize)->c_int;
     video(Handle,*const u8,usize,i64)->c_int;
     audio(Handle,*const f32,usize)->c_int;
-    finish(Handle)->c_int;
+    finish(Handle,i64)->c_int;
     read_fragments(Handle,Read,SendPacket,c_int)->c_int;
     clone_packet(Handle,Handle)->Handle;
     free_packet(Handle)->();

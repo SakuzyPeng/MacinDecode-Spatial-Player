@@ -11,7 +11,7 @@ use bridge::{Api, Handle, Options};
 use dolby_vision::rpu::{
     dovi_rpu::DoviRpu,
     extension_metadata::blocks::{ExtMetadataBlock, ExtMetadataBlockLevel1},
-    generate::GenerateConfig,
+    generate::{GenerateConfig, GenerateProfile},
     vdr_dm_data::CmVersion,
 };
 use std::{
@@ -72,6 +72,7 @@ pub struct Writer {
     external: Option<external::External>,
     template: Option<DoviRpu>,
     frame: i64,
+    image_bytes: usize,
     pub encoder: String,
 }
 impl Writer {
@@ -92,7 +93,12 @@ impl Writer {
         let path = CString::new(path.as_os_str().as_encoded_bytes()).map_err(|e| e.to_string())?;
         let dv_level = level(c)?;
         let template = (dv_level != 0)
-            .then(|| DoviRpu::profile84_config(&GenerateConfig::default()))
+            .then(|| {
+                DoviRpu::profile84_config(&GenerateConfig {
+                    profile: GenerateProfile::Profile84,
+                    ..Default::default()
+                })
+            })
             .transpose()
             .map_err(|e| e.to_string())?;
         let opts = Options {
@@ -119,6 +125,13 @@ impl Writer {
         for &name in names {
             let mut handle = std::ptr::null_mut();
             let n = CString::new(name).unwrap();
+            if !name.is_empty()
+                && !c.prores
+                && let Err(e) = api.check(unsafe { (api.probe)(&opts, n.as_ptr()) }, name)
+            {
+                errors.push(e);
+                continue;
+            }
             let code = unsafe { (api.open)(&opts, path.as_ptr(), n.as_ptr(), &raw mut handle) };
             if let Err(e) = api.check(code, name) {
                 unsafe { (api.free)(handle) };
@@ -131,6 +144,7 @@ impl Writer {
                 external: None,
                 template,
                 frame: 0,
+                image_bytes: c.width as usize * c.height as usize * if c.prores { 4 } else { 3 },
                 encoder: name.into(),
             };
             if name.is_empty() {
@@ -147,6 +161,9 @@ impl Writer {
     /// Pixels are tightly packed P010 or three native 10-bit planar 4:2:2 planes.
     /// L1 is the final picture's minimum, maximum and average 12-bit PQ value.
     pub fn video(&mut self, pixels: &[u8], l1: [u16; 3]) -> Result<(), String> {
+        if pixels.len() != self.image_bytes {
+            return Err("Unexpected video frame length".into());
+        }
         if let Some(rpu) = &mut self.template {
             let dm = rpu
                 .vdr_dm_data
@@ -188,8 +205,10 @@ impl Writer {
         if let Some(ext) = &mut self.external {
             ext.finish(self.handle)?
         }
-        self.api
-            .check(unsafe { (self.api.finish)(self.handle) }, "Finalize video")
+        self.api.check(
+            unsafe { (self.api.finish)(self.handle, self.frame) },
+            "Finalize video",
+        )
     }
 }
 impl Drop for Writer {

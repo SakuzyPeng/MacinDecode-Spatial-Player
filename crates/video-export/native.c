@@ -1,5 +1,6 @@
 // Media I/O bridge. All contexts belong to a single export, including the RPU
 // queue keyed by presentation timestamp. No process-global FFmpeg settings.
+#include "../../scripts/native/video-export/rpu_nal.h"
 #include <errno.h>
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
@@ -35,7 +36,7 @@ typedef struct Writer {
   AVCodecContext *vc, *ac;
   AVFrame *video, *audio;
   int audio_fill, header;
-  int64_t audio_pts;
+  int64_t audio_pts, written;
   Metadata *metadata;
   AVPacket **pending;
   unsigned pending_count;
@@ -199,6 +200,46 @@ static int write_header(Writer *w) {
   return 0;
 }
 
+// Some drivers accept Main 10 at open time but reject the first input
+// surface. Exercise that surface in a disposable session before selecting it.
+API int writer_probe(const Options *o, const char *name) {
+  Writer *w = av_mallocz(sizeof(*w));
+  if (!w)
+    return AVERROR(ENOMEM);
+  w->opt = *o;
+  int rc = avformat_alloc_output_context2(&w->file, NULL, "mp4", NULL);
+  AVPacket *p = av_packet_alloc();
+  if (rc >= 0 && (!p || !(w->vs = avformat_new_stream(w->file, NULL))))
+    rc = AVERROR(ENOMEM);
+  if (rc >= 0)
+    rc = open_video(w, name);
+  if (rc >= 0) {
+    AVFrame *frame = w->video;
+    for (int plane = 0; plane < 2; plane++) {
+      for (int y = 0; y < (plane ? frame->height / 2 : frame->height); y++) {
+        uint16_t *row =
+            (uint16_t *)(frame->data[plane] + y * frame->linesize[plane]);
+        for (int x = 0; x < frame->width; x++)
+          row[x] = (plane ? 512 : 64) << 6;
+      }
+    }
+    frame->pts = 0;
+    rc = avcodec_send_frame(w->vc, frame);
+    if (rc >= 0)
+      rc = avcodec_receive_packet(w->vc, p);
+    if (rc == AVERROR(EAGAIN)) {
+      rc = avcodec_send_frame(w->vc, NULL);
+      if (rc >= 0)
+        rc = avcodec_receive_packet(w->vc, p);
+    }
+    if (rc >= 0 && !p->size)
+      rc = AVERROR_INVALIDDATA;
+  }
+  av_packet_free(&p);
+  writer_free(w);
+  return rc;
+}
+
 API int writer_open(const Options *o, const char *path, const char *encoder,
                     Writer **result) {
   Writer *w = *result = av_mallocz(sizeof(*w));
@@ -227,6 +268,8 @@ API int writer_metadata(Writer *w, int64_t pts, const uint8_t *data,
                         size_t size) {
   if (!size)
     return 0;
+  if (pts - w->written > 512)
+    return AVERROR(ENOBUFS);
   if (size > 65535)
     return AVERROR(EINVAL);
   Metadata *m = av_malloc(sizeof(*m) + size);
@@ -248,20 +291,16 @@ static int write_video(Writer *w, AVPacket *p) {
     if (!*link)
       return AVERROR_INVALIDDATA;
     Metadata *m = *link;
-    const AVCodecParameters *par = w->vs->codecpar;
-    int length_prefixed = par->extradata_size > 0 && par->extradata[0] == 1;
-    int tail = p->size;
-    int rc = av_grow_packet(p, 4 + m->bytes);
+    int rc = replace_rpu(p, w->vs->codecpar, m->data, m->bytes);
     if (rc < 0)
       return rc;
-    AV_WB32(p->data + tail, length_prefixed ? m->bytes : 1);
-    memcpy(p->data + tail + 4, m->data, m->bytes);
     *link = m->next;
     av_free(m);
   }
   p->duration = 1;
   p->stream_index = w->vs->index;
   av_packet_rescale_ts(p, (AVRational){1, w->opt.fps}, w->vs->time_base);
+  w->written++;
   return av_interleaved_write_frame(w->file, p);
 }
 
@@ -378,13 +417,13 @@ API int writer_audio(Writer *w, const float *pcm, size_t frames) {
   return 0;
 }
 
-API int writer_finish(Writer *w) {
+API int writer_finish(Writer *w, int64_t expected) {
   int rc;
   if (!w->header)
     return AVERROR_INVALIDDATA;
   if (w->vc && (rc = encode(w, w->vc, NULL)) < 0)
     return rc;
-  if (w->metadata)
+  if (w->metadata || w->written != expected)
     return AVERROR_INVALIDDATA;
   if (w->ac) {
     if (w->audio_fill && (rc = submit_audio(w)) < 0)

@@ -132,6 +132,8 @@ impl External {
                 "mp4",
                 "-movflags",
                 "+empty_moov+default_base_moof+frag_every_frame",
+                "-flush_packets",
+                "1",
                 "pipe:1",
             ])
             .stdin(Stdio::piped())
