@@ -3,6 +3,36 @@ use crate::export::config::{Config, Motion};
 use std::collections::HashSet;
 
 #[test]
+fn scene_export_button_can_open_close_and_reopen_the_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    crate::theme::install(&ctx);
+    settle(&mut app, &ctx);
+    app.scene_renderer_ready = true;
+    app.activate_demo(true);
+    until(&mut app, &ctx, |app| {
+        app.decoder.snapshot().metrics().is_some()
+    });
+
+    let click_export = |app: &mut PlayerApp, time: f64| {
+        let frame = ui_frame(app, &ctx, time, vec![]);
+        let (_, bounds, _) = painted_text(&frame)
+            .into_iter()
+            .find(|(text, rect, clip)| text == "Export Video…" && clip.contains(rect.center()))
+            .expect("visible export button");
+        click_widget(app, &ctx, bounds.center(), time + 0.1);
+    };
+    for (time, open) in [(0.0, true), (0.3, false), (0.6, true)] {
+        click_export(&mut app, time);
+        assert_eq!(app.export_window.is_some(), open);
+    }
+    app.activate_demo(false);
+    assert!(app.decoder.snapshot().metrics().is_none());
+    click_export(&mut app, 0.9);
+    assert!(app.export_window.is_none());
+}
+
+#[test]
 fn export_controls_fit_beside_the_preview_at_supported_window_sizes() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, ctx) = open(dir.path());

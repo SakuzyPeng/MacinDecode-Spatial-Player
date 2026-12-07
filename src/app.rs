@@ -2940,8 +2940,17 @@ impl PlayerApp {
                 );
             }
             #[cfg(video_export)]
-            if ui.add_enabled(self.decoder.snapshot().metrics().is_some(),egui::Button::new("Export Video…")).clicked() {
-                self.open_export();
+            {
+                let open = self.export_window.is_some();
+                if ui
+                    .add_enabled(
+                        open || self.decoder.snapshot().metrics().is_some(),
+                        egui::Button::new("Export Video…").selected(open),
+                    )
+                    .clicked()
+                {
+                    self.toggle_export();
+                }
             }
             if self.output.settings().mode.resolved() == SpatialBackendKind::SafBinaural {
                 let button_size = egui::vec2(72.0, 28.0);

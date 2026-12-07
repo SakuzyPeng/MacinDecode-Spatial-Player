@@ -80,6 +80,17 @@ impl Drop for Window {
 }
 
 impl PlayerApp {
+    pub(super) fn toggle_export(&mut self) {
+        if let Some(window) = &mut self.export_window {
+            window.request_close();
+            if window.job.is_none() {
+                self.export_window = None;
+            }
+        } else {
+            self.open_export();
+        }
+    }
+
     pub(super) fn open_export(&mut self) {
         if self.export_window.is_some() {
             return;
@@ -187,12 +198,8 @@ impl PlayerApp {
                 .with_inner_size([1170., 780.])
                 .with_min_inner_size([900., 620.]),
             |ui, _| {
-                let close = ui.ctx().input(|i| i.viewport().close_requested());
-                if close {
-                    w.closing = true;
-                    if let Some(job) = &w.job {
-                        job.stop.store(true, Ordering::Relaxed);
-                    }
+                if ui.ctx().input(|i| i.viewport().close_requested()) {
+                    w.request_close();
                 }
                 if w.closing && w.job.is_none() {
                     return false;
@@ -311,6 +318,13 @@ fn progress_controls(
 }
 
 impl Window {
+    fn request_close(&mut self) {
+        self.closing = true;
+        if let Some(job) = &self.job {
+            job.stop.store(true, Ordering::Relaxed);
+        }
+    }
+
     fn timeline(&self, c: &Config) -> Timeline {
         let [start, end] = if self.clip {
             self.bounds
