@@ -1,6 +1,6 @@
 # Video export SDK
 
-Prebuilt FFmpeg 9.1 and libdovi 3.4.0 for Apple Silicon (macOS 14+) and x64 Windows. Run `python3 scripts/prepare_video_export.py` from the player checkout to fetch the pinned SDK once. Use `--target x86_64-pc-windows-msvc` or `--target aarch64-apple-darwin` to fetch a different target. The command prints the SDK root. Headers are under `include/`, link libraries under `lib/`, and Windows runtime DLLs under `bin/`. The ordinary player build has no video exporter dependency yet.
+Release r2 contains prebuilt FFmpeg 9.1 and libdovi 3.4.0 for Apple Silicon (macOS 14+) and x64 Windows. Run `python3 scripts/prepare_video_export.py` from the player checkout to fetch the pinned SDK once. Use `--target x86_64-pc-windows-msvc` or `--target aarch64-apple-darwin` to fetch a different target. The command prints the SDK root. Headers are under `include/`, link libraries under `lib/`, and Windows runtime DLLs under `bin/`. The ordinary player build has no video exporter dependency yet.
 
 | Output | Encoding |
 | --- | --- |
@@ -8,7 +8,7 @@ Prebuilt FFmpeg 9.1 and libdovi 3.4.0 for Apple Silicon (macOS 14+) and x64 Wind
 | Dolby Vision 8.4 MP4 | HEVC Main 10, BT.2020 HLG, 4:2:0, Profile 8 RPU and base-layer compatibility ID 4 |
 | Editing intermediate | Standard ProRes 422 (`prores_ks` private option `profile=standard`), 10-bit 4:2:2 in MOV |
 
-The SDK also includes native AAC encoding, swscale and swresample. On macOS use VideoToolbox. On Windows it exposes NVENC, AMF, QSV and Media Foundation. Probe the encoder with the intended input format and profile on the target machine. The Windows FFmpeg Media Foundation wrapper does not advertise P010 software input. Keep `libvpl.dll` beside the FFmpeg DLLs even for other encoders. The upstream Windows libdovi DLL uses the x64 Microsoft VC runtime.
+The SDK also includes native AAC, 24-bit ALAC and FLAC encoding, the MOV/MP4 demuxer, swscale and swresample. On macOS use VideoToolbox. On Windows it exposes NVENC, AMF, QSV and Media Foundation. Probe the encoder with the intended input format and profile on the target machine. The Windows FFmpeg Media Foundation wrapper does not advertise P010 software input. Keep `libvpl.dll` beside the FFmpeg DLLs even for other encoders. The upstream Windows libdovi DLL uses the x64 Microsoft VC runtime.
 
 ## Release qualification
 
