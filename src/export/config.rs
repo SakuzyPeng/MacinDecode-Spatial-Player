@@ -37,6 +37,7 @@ pub enum Quality {
     reason = "independent persisted export controls"
 )]
 pub struct Config {
+    pub base_camera: Option<crate::scene3d::camera::CameraState>,
     pub size: [u32; 2],
     pub fps: u32,
     pub samples: u32,
@@ -45,6 +46,7 @@ pub struct Config {
     pub prores: bool,
     pub quality: Quality,
     pub software: bool,
+    #[serde(with = "crate::playlist::native_path")]
     pub ffmpeg: PathBuf,
     pub sound: bool,
     pub mp4_audio: Sound,
@@ -71,6 +73,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            base_camera: None,
             size: [1920, 1080],
             fps: 60,
             samples: 4,

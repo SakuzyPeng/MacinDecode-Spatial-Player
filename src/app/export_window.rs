@@ -59,6 +59,8 @@ pub(super) struct Window {
     bounds: [u64; 2],
     clip: bool,
     playing: bool,
+    editing_pan: Option<usize>,
+    closing: bool,
     frame: u64,
     last: Instant,
     carry: f64,
@@ -116,7 +118,7 @@ impl PlayerApp {
         );
         let stage = Stage {
             title,
-            camera: self.camera,
+            camera: cfg.base_camera.map_or(self.camera, Camera::from_state),
             figure: crate::scene3d::figure::Figure::default(),
             seated: self.listener_seated,
             room,
@@ -139,6 +141,8 @@ impl PlayerApp {
             bounds: [0, total],
             clip: false,
             playing: true,
+            editing_pan: None,
+            closing: false,
             frame: 0,
             last: Instant::now(),
             carry: 0.,
@@ -169,10 +173,21 @@ impl PlayerApp {
                 .with_min_inner_size([900., 620.]),
             |ui, _| {
                 let close = ui.ctx().input(|i| i.viewport().close_requested());
-                if !close {
-                    w.show(ui, &mut self.preferences.video_export, &gpu, self.camera);
+                if close {
+                    w.closing = true;
+                    if let Some(job) = &w.job {
+                        job.stop.store(true, Ordering::Relaxed);
+                    }
                 }
-                !close
+                if w.closing && w.job.is_none() {
+                    return false;
+                }
+                if w.closing {
+                    ui.ctx()
+                        .send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                }
+                w.show(ui, &mut self.preferences.video_export, &gpu, self.camera);
+                !w.closing || w.job.is_some()
             },
         );
         if !open {
@@ -292,6 +307,9 @@ impl Window {
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(theme::BACKGROUND).inner_margin(12.))
             .show(root, |ui| self.canvas(ui, c));
+        if self.editing_pan.is_none() {
+            c.base_camera = Some(self.stage.camera.state());
+        }
         if self.playing || self.preview.is_some() || self.job.is_some() || self.probe.is_some() {
             root.ctx()
                 .request_repaint_after(Duration::from_millis(if self.playing { 16 } else { 100 }));
@@ -340,7 +358,9 @@ impl Window {
                     (Motion::Orbit, "360° orbit"),
                     (Motion::Pan, "2-point pan"),
                 ] {
-                    ui.selectable_value(&mut c.motion, m, name);
+                    if ui.selectable_value(&mut c.motion, m, name).changed() {
+                        self.editing_pan = None;
+                    }
                 }
             });
             ui.allocate_ui(vec2(ui.available_width(), 100.), |ui| match c.motion {
@@ -370,18 +390,29 @@ impl Window {
                     for (i, point) in c.pan.iter_mut().enumerate() {
                         ui.horizontal(|ui| {
                             ui.monospace(format!("{:+.0}° / {:+.0}°", point[0], point[1]));
+                            let editing = self.editing_pan == Some(i);
                             if ui
-                                .button(if i == 0 {
-                                    "Capture start"
+                                .button(if editing {
+                                    "Use this angle"
+                                } else if i == 0 {
+                                    "Edit start"
                                 } else {
-                                    "Capture end"
+                                    "Edit end"
                                 })
                                 .clicked()
                             {
-                                *point = [
-                                    self.stage.camera.azimuth_degrees(),
-                                    self.stage.camera.elevation_degrees(),
-                                ];
+                                if editing {
+                                    *point = [
+                                        self.stage.camera.azimuth_degrees(),
+                                        self.stage.camera.elevation_degrees(),
+                                    ];
+                                    self.editing_pan = None;
+                                } else {
+                                    self.stage.camera =
+                                        self.stage.camera.with_angles(point[0], point[1]);
+                                    self.editing_pan = Some(i);
+                                    self.playing = false;
+                                }
                             }
                         });
                     }
@@ -581,6 +612,16 @@ impl Window {
         }
         let painter = ui.painter().with_clip_rect(rect);
         painter.rect_filled(rect, 0., theme::BACKGROUND);
+        let static_pose;
+        let c = if self.editing_pan.is_some() {
+            static_pose = Config {
+                motion: Motion::Static,
+                ..c.clone()
+            };
+            &static_pose
+        } else {
+            c
+        };
         if let Some((index, pic)) = frame {
             let picture = Composition {
                 settings: c,
@@ -588,7 +629,7 @@ impl Window {
                 frame: &pic,
                 seconds: index as f64 / f64::from(t.fps),
                 source_seconds: t.sample(index) as f64 / f64::from(t.rate),
-                duration: (t.end - t.start) as f64 / f64::from(t.rate),
+                duration: t.motion_duration(),
             };
             let callback = picture.geometry(rect, &mut self.mesh);
             if !callback.is_empty() {
@@ -638,7 +679,7 @@ impl Window {
     }
 
     fn motion_readout(&self, ui: &mut egui::Ui, c: &Config, t: Timeline) {
-        let duration = (t.end - t.start) as f64 / f64::from(t.rate);
+        let duration = t.motion_duration();
         let seconds = self.frame as f64 / f64::from(c.fps);
         let camera = c.camera(self.stage.camera, seconds, duration);
         ui.horizontal(|ui| {
@@ -851,6 +892,11 @@ impl Window {
         }
     }
     fn start(&mut self, c: &Config, gpu: &Gpu) {
+        if self.editing_pan.is_some() {
+            self.message = "Capture the edited camera angle before exporting.".into();
+            return;
+        }
+
         let replace = self.path.exists();
         if replace
             && rfd::MessageDialog::new()

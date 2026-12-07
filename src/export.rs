@@ -163,7 +163,7 @@ pub fn run(
                         frame,
                         seconds: i as f64 / f64::from(t.fps),
                         source_seconds: t.sample(i) as f64 / f64::from(t.rate),
-                        duration: (t.end - t.start) as f64 / f64::from(t.rate),
+                        duration: t.motion_duration(),
                     };
                     renderer.send(&composition, &mut writer)?;
                     if last.elapsed().as_millis() >= 100 {

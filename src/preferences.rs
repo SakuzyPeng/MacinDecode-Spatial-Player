@@ -77,6 +77,9 @@ impl DataDirectory {
 pub struct AppPreferences {
     #[cfg(video_export)]
     pub video_export: crate::export::config::Config,
+    #[cfg(not(video_export))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub video_export: Option<serde_json::Value>,
     pub output: OutputSettings,
     pub volume: f32,
     pub muted: bool,
@@ -98,6 +101,8 @@ impl Default for AppPreferences {
         Self {
             #[cfg(video_export)]
             video_export: crate::export::config::Config::default(),
+            #[cfg(not(video_export))]
+            video_export: None,
             output: OutputSettings::default(),
             volume: 0.8,
             muted: false,

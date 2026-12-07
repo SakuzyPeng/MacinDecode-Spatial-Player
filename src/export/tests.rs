@@ -103,3 +103,117 @@ fn export_demo_and_real_media() {
         assert!(path.is_file());
     }
 }
+
+#[test]
+fn preview_seek_and_export_read_the_same_scene_and_meters() {
+    use crate::backend::offline::{self, Event};
+    use std::{thread, time::Duration};
+    let t = Timeline {
+        rate: 48_000,
+        fps: 60,
+        start: 14400,
+        end: 26400,
+    };
+    let preview = super::preview::Preview::new(PlaybackSource::Demo, t).unwrap();
+    let mut expected = Vec::new();
+    offline::walk(
+        &PlaybackSource::Demo,
+        t,
+        None,
+        true,
+        &false.into(),
+        |event| {
+            if let Event::Picture(_, p) = event {
+                expected.push(p.clone());
+            }
+            Ok(())
+        },
+    )
+    .unwrap();
+    for i in [8usize, 2, 12] {
+        preview.seek(i as u64);
+        let deadline = Instant::now() + Duration::from_secs(12);
+        loop {
+            if let Some((frame, pic)) = preview.picture()
+                && frame == i as u64
+            {
+                assert_eq!(expected[i].scene.objects(), pic.scene.objects());
+                assert_eq!(expected[i].scene.trail(0), pic.scene.trail(0));
+                assert_eq!(
+                    expected[i].momentary.map(f32::to_bits),
+                    pic.momentary.map(f32::to_bits)
+                );
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "preview seek: {:?}",
+                preview.error()
+            );
+            thread::sleep(Duration::from_millis(3));
+        }
+    }
+}
+
+#[test]
+fn two_point_camera_crosses_the_seam_on_the_short_arc() {
+    use crate::scene3d::camera::{Camera, angle_delta};
+    let c = Config {
+        motion: config::Motion::Pan,
+        pan: [[175., 0.], [-175., 30.]],
+        ..Default::default()
+    };
+    let base = Camera::default();
+    let middle = c.camera(base, 0.5, 1.);
+    assert!(angle_delta(middle.azimuth_degrees(), 180.).abs() < 0.001);
+    assert!((middle.elevation_degrees() - 15.).abs() < 0.001);
+    let end = c.camera(base, 1., 1.);
+    assert!(angle_delta(end.azimuth_degrees(), -175.).abs() < 0.001);
+}
+
+#[test]
+fn selected_headphone_compensation_changes_offline_samples() {
+    use crate::backend::offline::{self, Event};
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("export-headphones.txt");
+    std::fs::write(
+        &file,
+        "Preamp: -6 dB\nFilter 1: ON PK Fc 1000 Hz Gain 0 dB Q 1\n",
+    )
+    .unwrap();
+    let mut settings = OutputSettings {
+        sofa: crate::backend::TEST_SOFA.into(),
+        binaural_renderer: crate::backend::BinauralRenderer::SafHrtf,
+        ..Default::default()
+    };
+    settings.headphones.shared.profile = file.to_string_lossy().into_owned();
+    let time = Timeline {
+        rate: 48000,
+        fps: 30,
+        start: 24000,
+        end: 48000,
+    };
+    let energy = |settings: &OutputSettings| {
+        let mut sum = 0.;
+        offline::walk(
+            &PlaybackSource::Demo,
+            time,
+            Some(settings),
+            false,
+            &false.into(),
+            |event| {
+                if let Event::Stereo(pcm) = event {
+                    sum += pcm.iter().map(|v| f64::from(*v).powi(2)).sum::<f64>();
+                }
+                Ok(())
+            },
+        )
+        .unwrap();
+        sum
+    };
+    settings.headphones.bypassed = true;
+    let raw = energy(&settings);
+    settings.headphones.bypassed = false;
+    let eq = energy(&settings);
+    assert!(raw > 0. && ((eq / raw).log10() * 10. + 6.).abs() < 0.05);
+}

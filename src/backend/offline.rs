@@ -33,6 +33,13 @@ impl Timeline {
         )
         .expect("video frames span fewer ticks than audio samples")
     }
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "camera animation time in seconds"
+    )]
+    pub fn motion_duration(self) -> f64 {
+        self.frame_count().saturating_sub(1) as f64 / f64::from(self.fps)
+    }
     pub fn sample(self, frame: u64) -> u64 {
         self.start
             + u64::try_from(u128::from(frame) * u128::from(self.rate) / u128::from(self.fps))
