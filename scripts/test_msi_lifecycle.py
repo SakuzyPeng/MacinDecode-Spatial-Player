@@ -36,10 +36,13 @@ class MsiLifecycleTests(unittest.TestCase):
             icons.mkdir(parents=True)
             shutil.copy2(package.ROOT / "assets/icons/app-windows.ico", icons)
             shutil.copy2(package.ROOT / "packaging/windows/ui.wxs", authoring)
-            source = ET.parse(package.ROOT / "packaging/windows/player.wxs")
+            source = ET.parse(package.ROOT / "packaging/windows/player.wxs",
+                              parser=ET.XMLParser(target=ET.TreeBuilder(insert_pis=True)))
             product = source.find("w:Package", namespace)
             product.set("Name", fixture_name)
             for node in product.iter():
+                if not isinstance(node.tag, str):
+                    continue
                 if node.tag.endswith("Directory") and node.get("Id") == "INSTALLFOLDER":
                     node.set("Name", fixture_name)
                 if node.tag.endswith("Shortcut"):

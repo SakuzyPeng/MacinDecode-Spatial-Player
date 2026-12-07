@@ -15,7 +15,12 @@ def cargo_native(target):
     candidates = []
     for path in (target / "release" / "build").glob("macindecode-macinrender-*/output"):
         values = {}
-        for line in path.read_text().splitlines():
+        # Native compiler diagnostics may use the Windows ANSI code page.
+        # Cargo metadata emitted by the Rust build script is UTF-8.
+        for raw in path.read_bytes().splitlines():
+            if not raw.startswith((b"cargo:lib_dir=", b"cargo:source_dir=", b"cargo:linkage=")):
+                continue
+            line = raw.decode("utf-8")
             if line.startswith("cargo:lib_dir="):
                 values["binary"] = pathlib.Path(line.split("=", 1)[1])
             elif line.startswith("cargo:source_dir="):
