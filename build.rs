@@ -17,6 +17,15 @@ fn main() {
     println!("cargo:rerun-if-env-changed={FONT_OVERRIDE_ENV}");
     println!("cargo:rerun-if-env-changed={FONT_CACHE_ENV}");
 
+    println!("cargo::rustc-check-cfg=cfg(video_export)");
+    if env::var_os("CARGO_FEATURE_VIDEO_EXPORT").is_some()
+        && matches!(
+            env::var("TARGET").as_deref(),
+            Ok("aarch64-apple-darwin" | "x86_64-pc-windows-msvc")
+        )
+    {
+        println!("cargo::rustc-cfg=video_export");
+    }
     declare_spatial_output();
     embed_windows_icon();
     embed_licenses();

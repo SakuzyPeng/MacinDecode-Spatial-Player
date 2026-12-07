@@ -7,7 +7,7 @@ license = "MIT"
 publish = false
 
 [workspace]
-members = ["crates/windows-spatial-audio", "crates/macinrender", "vendor/openjoc-api", "vendor/openjoc-eac3"]
+members = ["crates/windows-spatial-audio", "crates/macinrender", "crates/video-export", "vendor/openjoc-api", "vendor/openjoc-eac3"]
 default-members = [".", "crates/windows-spatial-audio"]
 resolver = "3"
 
@@ -73,6 +73,10 @@ tempfile = "3"
 sha2 = "0.10"
 opener = { version = "=0.9.0", features = ["reveal"] }
 
+[target.'cfg(any(all(target_os = "macos", target_arch = "aarch64"), all(target_os = "windows", target_arch = "x86_64")))'.dependencies]
+macindecode-video-export = { path = "crates/video-export", optional = true }
+ebur128 = { version = "0.1.10", optional = true }
+
 [build-dependencies]
 embed-resource = "=3.0.11"
 sha2 = "0.10"
@@ -88,7 +92,8 @@ pollster = "0.4"
 ebur128 = "0.1.10"
 
 [features]
-default = ["decode", "macinrender", "posebridge", "openjoc"]
+default = ["decode", "macinrender", "posebridge", "openjoc", "video-export"]
+video-export = ["macinrender", "dep:macindecode-video-export", "dep:ebur128"]
 openjoc = ["decode", "dep:openjoc-api", "dep:openjoc-eac3", "dep:openjoc-joc", "dep:openjoc-scene", "dep:openjoc-oamd", "dep:openjoc-emdf", "dep:openjoc-container"]
 posebridge = ["dep:posebridge-core"]
 macinrender = ["decode", "dep:macindecode-macinrender"]
