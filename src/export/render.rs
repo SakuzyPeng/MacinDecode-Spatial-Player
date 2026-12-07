@@ -52,6 +52,7 @@ pub struct Frames {
     overlay: wgpu::TextureView,
     pack: wgpu::ComputePipeline,
     uniform: wgpu::Buffer,
+    meter_lights: wgpu::Buffer,
     packed: wgpu::Buffer,
     inputs: Option<wgpu::BindGroup>,
     available: Vec<wgpu::Buffer>,
@@ -121,6 +122,12 @@ impl Frames {
             contents: bytemuck::cast_slice(&[width, height, u32::from(c.hdr), u32::from(c.prores)]),
             usage: wgpu::BufferUsages::UNIFORM,
         });
+        let meter_lights = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("HDR meter peaks"),
+            size: 49 * 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let packed = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("encoded pixels and L1"),
             size: bytes,
@@ -146,6 +153,7 @@ impl Frames {
             overlay,
             pack,
             uniform,
+            meter_lights,
             packed,
             inputs: None,
             available,
@@ -198,14 +206,31 @@ impl Frames {
             clear,
             headroom,
         );
+        let mut lights = [[0.0f32; 4]; 49];
         let mut out = self.ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(rect),
                 time: Some(picture.seconds),
                 ..Default::default()
             },
-            |ui| picture.overlay(ui.painter(), rect),
+            |ui| {
+                let mut count = 0;
+                let mut extent = egui::Rect::NOTHING;
+                picture.overlay(ui.painter(), rect, |tip, strength| {
+                    if headroom > 0. {
+                        extent = extent.union(tip);
+                        lights[1 + count] = [tip.left(), tip.top(), tip.right(), tip.bottom()];
+                        lights[25 + count][0] = headroom * strength;
+                        count += 1;
+                    }
+                });
+                if count > 0 {
+                    lights[0] = [extent.left(), extent.top(), extent.right(), extent.bottom()];
+                }
+            },
         );
+        gpu.queue
+            .write_buffer(&self.meter_lights, 0, bytemuck::cast_slice(&lights));
         let jobs = self.ctx.tessellate(out.shapes, out.pixels_per_point);
         let screen = ScreenDescriptor {
             size_in_pixels: size,
@@ -261,6 +286,10 @@ impl Frames {
                     wgpu::BindGroupEntry {
                         binding: 3,
                         resource: self.uniform.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: self.meter_lights.as_entire_binding(),
                     },
                 ],
             })

@@ -192,8 +192,8 @@ pub fn build(
     // in the one place guaranteed to look deliberate. Leaving it out is the
     // honest reading of "we do not know where this is".
     for object in input.objects.iter().filter(|object| object.active) {
-        mesh.emission = (object.loudness.max(0.0).sqrt() * 2.0).min(1.0);
         add_trail(mesh, object, input.show_loudness, input.room, &view);
+        mesh.emission = (object.loudness.max(0.0).sqrt() * 2.0).min(1.0);
         add_object(
             mesh,
             object,
@@ -666,6 +666,7 @@ fn add_object(
     let edge = params::OBJECT_EDGE;
     let base = receded(object_colour(object, view), object, view);
     mesh.add_box([x, y, z], [edge; 3], base, view);
+    mesh.emission = 0.0;
     if show_label {
         let ink = number_colour(object.head_locked);
         let fade = silence_fade(object.presence);
@@ -962,6 +963,15 @@ fn add_trail(
     let edge = params::OBJECT_EDGE * params::TRAIL_MARK_SCALE;
 
     for (index, point) in object.trail.iter().enumerate() {
+        mesh.emission = (object
+            .trail_loudness
+            .get(index)
+            .copied()
+            .unwrap_or(0.)
+            .max(0.)
+            .sqrt()
+            * 2.)
+            .min(1.);
         // Newest mark unfaded, oldest at TRAIL_FADE. This is what gives the
         // trail a direction without needing an arrowhead.
         let freshness = f32::from(u16::try_from(index).unwrap_or(u16::MAX).saturating_add(1))

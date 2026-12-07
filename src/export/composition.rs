@@ -146,7 +146,7 @@ impl Composition<'_> {
         };
         format!("{:.1}", 20.0 * level.log10() + offset)
     }
-    pub fn overlay(&self, painter: &Painter, rect: Rect) {
+    pub fn overlay(&self, painter: &Painter, rect: Rect, peak: impl FnMut(Rect, f32)) {
         let scale = Self::scale(rect);
         let stage = self.stage_rect(rect);
         let stage_painter = painter.with_clip_rect(stage);
@@ -197,10 +197,18 @@ impl Composition<'_> {
             );
         }
         if self.settings.meters {
-            self.draw_meters(painter, rect, stage, scale, &mono);
+            self.draw_meters(painter, rect, scale, &mono, peak);
         }
     }
-    fn draw_meters(&self, painter: &Painter, rect: Rect, stage: Rect, scale: f32, mono: &FontId) {
+    fn draw_meters(
+        &self,
+        painter: &Painter,
+        rect: Rect,
+        scale: f32,
+        mono: &FontId,
+        mut peak: impl FnMut(Rect, f32),
+    ) {
+        let stage = self.stage_rect(rect);
         let slots = self
             .frame
             .scene
@@ -270,8 +278,17 @@ impl Composition<'_> {
             }
             painter.rect_filled(track, 0.0, theme::HOVER);
             let f = (1. + 20. * level.max(1e-6).log10() / 60.).clamp(0., 1.);
+            let fill =
+                Rect::from_min_size(track.min, egui::vec2(track.width() * f, track.height()));
+            if fill.width() > 0. && level > 0. {
+                let tip = Rect::from_min_max(
+                    pos2((fill.right() - 2. * scale).max(fill.left()), fill.top()),
+                    fill.max,
+                );
+                peak(tip, (level.sqrt() * 2.).min(1.));
+            }
             painter.rect_filled(
-                Rect::from_min_size(track.min, egui::vec2(track.width() * f, track.height())),
+                fill,
                 0.0,
                 if level >= 1. {
                     Color32::from_rgb(176, 72, 58)

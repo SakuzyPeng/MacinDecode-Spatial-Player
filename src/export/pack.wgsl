@@ -5,6 +5,9 @@ struct Settings { width:u32, height:u32, hdr:u32, planar:u32 };
 @group(0) @binding(1) var ui: texture_2d<f32>;
 @group(0) @binding(2) var<storage,read_write> output: array<u32>;
 @group(0) @binding(3) var<uniform> cfg: Settings;
+struct MeterLights { extent:vec4f, tip:array<vec4f,24>, boost:array<vec4f,24> };
+@group(0) @binding(4) var<uniform> meters:MeterLights;
+fn inside(pos:vec2f, rect:vec4f)->bool { return all(pos>=rect.xy) && all(pos<rect.zw); }
 var<workgroup> min_pq:atomic<u32>;
 var<workgroup> max_pq:atomic<u32>;
 var<workgroup> sum_pq:atomic<u32>;
@@ -19,7 +22,17 @@ fn pq(nits:f32)->u32{
 fn pixel(at:vec2u)->vec4f {
     let s=textureLoad(scene,at,0).rgb;
     let o=textureLoad(ui,at,0);
-    let lin=mix(s,srgb_decode(clamp(o.rgb/max(o.a,0.00001),vec3f(0),vec3f(1))),o.a);
+    var ink=srgb_decode(clamp(o.rgb/max(o.a,0.00001),vec3f(0),vec3f(1)));
+    let pos=vec2f(at)+0.5;
+    if cfg.hdr!=0u && inside(pos,meters.extent) {
+        for(var i=0u;i<24u;i++){
+            if inside(pos,meters.tip[i]) {
+                ink*=1.0+meters.boost[i].x/max(0.001,max(ink.r,max(ink.g,ink.b)));
+                break;
+            }
+        }
+    }
+    let lin=mix(s,ink,o.a);
     var rgb:vec3f;
     var weights=vec3f(0.2126,0.7152,0.0722);
     if cfg.hdr!=0 {

@@ -122,7 +122,14 @@ impl PlayerApp {
             true,
             &mut self.room_geometry,
             metrics.scene_signature().and_then(|s| s.apac_array),
-        );
+        )
+        .map(|room| {
+            room.with_placement(
+                None,
+                crate::head_tracking::Quaternion::default(),
+                audio.room_screen.mapping(),
+            )
+        });
         let stage = Stage {
             title,
             camera: cfg.base_camera.map_or(self.camera, Camera::from_state),
@@ -642,7 +649,7 @@ impl Window {
             if !callback.is_empty() {
                 painter.add(callback.into_shape(picture.stage_rect(rect)));
             }
-            picture.overlay(&painter, rect);
+            picture.overlay(&painter, rect, |_, _| {});
         } else {
             painter.text(
                 rect.center(),
