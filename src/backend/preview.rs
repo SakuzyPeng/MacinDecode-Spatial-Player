@@ -136,6 +136,11 @@ impl ScenePreview {
     }
 
     #[cfg(video_export)]
+    pub(super) fn matches_signature(&self, signature: &SceneSignature) -> bool {
+        &self.scene_signature == signature
+    }
+
+    #[cfg(video_export)]
     pub(super) fn use_block(
         &mut self,
         block: DecodedSceneBlock,

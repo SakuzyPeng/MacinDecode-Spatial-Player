@@ -240,10 +240,10 @@ pub fn walk(
     decoder.ensure_open_source(source);
     let reader = decoder.scene_reader();
     let key = reader.playback_key();
-    let mirror = Arc::new(SceneViewMirror::new());
+    let mut mirror = Arc::new(SceneViewMirror::new());
     let mut meters = crate::app::ObjectMeters::default();
     let origin = std::time::Instant::now();
-    let mut view = None;
+    let mut view: Option<ScenePreview> = None;
     let mut audio = None;
     let mut position = 0;
     let mut index = 0;
@@ -294,6 +294,12 @@ pub fn walk(
                 .submit(&block, &sig, end, stop, &mut sink)?;
         }
         if pictures {
+            if view.as_ref().is_some_and(|v| !v.matches_signature(&sig)) {
+                // New element IDs may reuse old meter/trajectory slots.
+                view = None;
+                mirror = Arc::new(SceneViewMirror::new());
+                meters = crate::app::ObjectMeters::default();
+            }
             let view = view.get_or_insert_with(|| {
                 ScenePreview::new(
                     reader.clone(),
