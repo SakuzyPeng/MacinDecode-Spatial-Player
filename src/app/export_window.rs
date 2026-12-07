@@ -277,6 +277,38 @@ fn motion_slider(
     });
 }
 
+fn progress_controls(
+    ui: &mut egui::Ui,
+    progress: Option<&export::Progress>,
+    fps: u32,
+) -> egui::Response {
+    if let Some(p) = progress {
+        let fraction = (p.frames as f64 / p.total.max(1) as f64).min(1.);
+        ui.add(
+            egui::ProgressBar::new(fraction as f32)
+                .text(format!("{} · {} / {} frames", p.stage, p.frames, p.total)),
+        );
+    } else {
+        ui.label("Preparing export…");
+    }
+    ui.allocate_ui_with_layout(
+        vec2(ui.available_width(), ui_kit::CONTROL_HEIGHT),
+        Layout::right_to_left(Align::Center),
+        |ui| {
+            let stop = ui_kit::danger_button(ui, "Stop");
+            if let Some(p) = progress.filter(|p| p.elapsed > 0. && p.frames > 0) {
+                ui.monospace(format!(
+                    "{:.2}× realtime   ·   {:.0}s remaining",
+                    p.frames as f64 / p.elapsed / f64::from(fps),
+                    p.elapsed * p.total.saturating_sub(p.frames) as f64 / p.frames as f64
+                ));
+            }
+            stop
+        },
+    )
+    .inner
+}
+
 impl Window {
     fn timeline(&self, c: &Config) -> Timeline {
         let [start, end] = if self.clip {
@@ -876,23 +908,8 @@ impl Window {
     }
     fn footer(&mut self, ui: &mut egui::Ui, c: &mut Config, gpu: &Gpu) {
         if let Some(job) = &self.job {
-            if let Some(p) = job.progress.lock().unwrap().clone() {
-                let fraction = (p.frames as f64 / p.total.max(1) as f64).min(1.);
-                ui.add(
-                    egui::ProgressBar::new(fraction as f32)
-                        .text(format!("{} · {} / {} frames", p.stage, p.frames, p.total)),
-                );
-                if p.elapsed > 0. && p.frames > 0 {
-                    ui.monospace(format!(
-                        "{:.2}× realtime   ·   {:.0}s remaining",
-                        p.frames as f64 / p.elapsed / f64::from(c.fps),
-                        p.elapsed * (1. / fraction.max(1e-9) - 1.)
-                    ));
-                }
-            } else {
-                ui.label("Preparing export…");
-            }
-            if ui_kit::danger_button(ui, "Stop").clicked() {
+            let progress = job.progress.lock().unwrap().clone();
+            if progress_controls(ui, progress.as_ref(), c.fps).clicked() {
                 job.stop.store(true, Ordering::Relaxed);
             }
             return;
@@ -1005,6 +1022,43 @@ impl Window {
                 });
             }
             Err(e) => self.message = e.to_string(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn running_export_stop_button_fits_inside_the_footer() {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let progress = export::Progress {
+            stage: "hevc_videotoolbox".into(),
+            frames: 4888,
+            total: 16077,
+            elapsed: 22.3,
+        };
+        for progress in [None, Some(&progress)] {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(900., 620.))),
+                    ..Default::default()
+                },
+                |root| {
+                    egui::Panel::bottom("export-actions")
+                        .exact_size(102.)
+                        .frame(egui::Frame::NONE.inner_margin(10.))
+                        .show(root, |ui| {
+                            let bounds = ui.max_rect();
+                            let stop = progress_controls(ui, progress, 60);
+                            assert!(bounds.contains_rect(stop.rect));
+                            assert!(ui.clip_rect().contains_rect(stop.interact_rect));
+                        });
+                },
+            );
+            out.textures_delta.clear();
         }
     }
 }
