@@ -16,6 +16,8 @@ import tempfile
 import uuid
 import xml.etree.ElementTree as ET
 
+import export_runtime
+import prepare_video_export
 from verify_runtime import require, run_smoke, verify_binary
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -148,13 +150,24 @@ def license_report(destination):
     for index, path in enumerate(legal_files):
         cleaned.append({"id":f"native-{index}", "name":path.name, "text":path.read_text(encoding="utf-8", errors="replace"),
                         "used_by":[{"crate":{"name":"MacinDecode / MacinRender native dependencies", "version":"", "repository":"https://github.com/SakuzyPeng/MacinRender-ADM-Core"}}]})
+    target = TARGETS[0] if os.name == "nt" else TARGETS[1]
+    sdk = prepare_video_export.prepare(target)
+    source_url = prepare_video_export.BASE.replace("/releases/download/", "/releases/tag/")
+    # Rust dependency texts come from cargo-about. These notices cover the
+    # separately distributed FFmpeg build, dispatcher and hardware SDK headers.
+    notices = sorted((sdk / "licenses/ffmpeg").glob("*"))
+    notices += sorted((sdk / "licenses").glob("*.txt"))
+    cleaned.append({"id": "ffmpeg-native", "name": "FFmpeg and video export runtime",
+                    "text": "FFmpeg 9.1 · LGPL-2.1-or-later\nCorresponding source and build instructions: " + source_url
+                            + "\n\n" + "\n\n".join(path.name + "\n" + path.read_text(encoding="utf-8", errors="replace") for path in notices),
+                    "used_by": [{"crate": {"name": "FFmpeg shared libraries", "version": "9.1", "repository": source_url}}]})
     serialized = json.dumps({"licenses": cleaned}, ensure_ascii=False, indent=2)
     if not destination.exists() or destination.read_text(encoding="utf-8") != serialized:
         destination.write_text(serialized, encoding="utf-8")
     raw.unlink()
 
 
-def make_app(binary, stage, version):
+def make_app(binary, stage, version, video_runtime):
     app = stage / (APP_NAME + ".app")
     contents = app / "Contents"
     (contents / "MacOS").mkdir(parents=True)
@@ -163,6 +176,10 @@ def make_app(binary, stage, version):
     shutil.copy2(binary, executable)
     executable.chmod(0o755)
     shutil.copy2(ROOT / "assets/icons/app-macos.icns", contents / "Resources/app.icns")
+    libraries = contents / "Frameworks/video-export"
+    export_runtime.stage(video_runtime, libraries, "macos")
+    for file in sorted(libraries.iterdir()):
+        run(["codesign", "--force", "--sign", "-", "--timestamp=none", file])
     info = {"CFBundleIdentifier": APP_ID, "CFBundleName": APP_NAME, "CFBundleDisplayName": APP_NAME,
             "CFBundleExecutable": BINARY, "CFBundlePackageType": "APPL", "CFBundleInfoDictionaryVersion": "6.0",
             "CFBundleShortVersionString": version, "CFBundleVersion": version, "CFBundleIconFile": "app.icns",
@@ -192,6 +209,7 @@ def build_pkg(app, work, version, destination):
 
 def verify_app(app, version):
     expected = {"Contents/Info.plist", "Contents/MacOS/" + BINARY, "Contents/Resources/app.icns", "Contents/_CodeSignature/CodeResources"}
+    expected.update("Contents/Frameworks/video-export/" + name for name in export_runtime.NAMES["macos"])
     actual = {str(file.relative_to(app)) for file in app.rglob("*") if file.is_file()}
     require(actual == expected, f"Unexpected app payload: {actual ^ expected}")
     require(not any(file.is_symlink() for file in app.rglob("*")), "Unexpected symlink in app")
@@ -238,7 +256,12 @@ def wix_tool():
 
 
 def build_msi(binary, version, destination):
-    require({path.name for path in binary.parent.iterdir()} == {binary.name}, "MSI payload must contain only the executable")
+    runtime = binary.parent / "video-export"
+    expected = {binary.name}
+    if runtime.is_dir():
+        expected.add(runtime.name)
+        require({p.name for p in runtime.iterdir()} == export_runtime.NAMES["windows"], "Unexpected export runtime payload")
+    require({p.name for p in binary.parent.iterdir()} == expected, "MSI payload must contain only the executable and declared export runtime")
     wix = wix_tool()
     # Keep both the tool and its pinned extension out of Cargo's cache. Only
     # native MSI dialogs/text are linked; no executable custom action is used.
@@ -250,6 +273,7 @@ def build_msi(binary, version, destination):
          "-ext", extension, "-culture", "en-us", "-arch", "x64",
          "-d", f"Version={version}",
          "-d", f"UpgradeCode={guid('upgrade')}", "-d", f"ComponentCode={guid('executable')}",
+         "-d", f"ExportRuntime={runtime}", "-d", f"WithExport={int(runtime.is_dir())}",
          "-d", f"Executable={binary}", "-d", f"Icon={ROOT / 'assets/icons/app-windows.ico'}", "-o", destination], timeout=300)
 
 
@@ -316,7 +340,7 @@ def build(target, tag):
         notices.parent.mkdir(parents=True, exist_ok=True)
         license_report(notices)
         env = dict(os.environ, MACINDECODE_LICENSES_JSON=str(notices), MACOSX_DEPLOYMENT_TARGET=MAC_MINIMUM)
-        run(["cargo", "build", "--locked", "--release", "--target", target], env=env)
+        video_runtime = export_runtime.build(["cargo", "build", "--locked", "--release", "--target", target], cwd=ROOT, env=env)
         binary = Path(metadata["target_directory"]) / target / "release" / (BINARY + (".exe" if os.name == "nt" else ""))
         legacy_spec = importlib.util.spec_from_file_location("player_bundle", ROOT / "scripts/package-player.py")
         legacy = importlib.util.module_from_spec(legacy_spec)
@@ -337,15 +361,17 @@ def build(target, tag):
             payload.mkdir()
             shutil.copy2(binary, payload / binary.name)
             verify_binary(payload / binary.name, target)
-            expected_names = {binary.name}
+            export_runtime.stage(video_runtime, payload / "video-export", "windows")
+            expected_names = {binary.name} | export_runtime.NAMES["windows"]
             build_msi(payload / binary.name, version, installer)
             extracted = verify_msi(installer, work, version, expected_names)
             require(sha256(extracted) == sha256(binary), "MSI changed executable bytes")
             executable = relocated / binary.name
             shutil.copy2(extracted, executable)
+            export_runtime.stage(extracted.parent / "video-export", relocated / "video-export", "windows")
             dependencies = {executable.name:verify_binary(executable, target)}
         else:
-            app = make_app(binary, work / "app-root", version)
+            app = make_app(binary, work / "app-root", version, video_runtime)
             build_pkg(app, work, version, installer)
             extracted = verify_pkg(installer, work, version)
             require(sha256(extracted / "Contents/MacOS" / BINARY) == sha256(app / "Contents/MacOS" / BINARY), "PKG changed executable bytes")

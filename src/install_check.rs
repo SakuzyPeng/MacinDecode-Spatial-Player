@@ -226,6 +226,46 @@ fn check_renderers() -> Result<Vec<serde_json::Value>, String> {
     Ok(reports)
 }
 
+#[cfg(video_export)]
+fn check_video_export(
+    root: &std::path::Path,
+    render: Option<&eframe::egui_wgpu::RenderState>,
+) -> Result<(), String> {
+    use crate::{
+        backend::offline::Timeline,
+        decoder::PlaybackSource,
+        export::{self, composition::Stage, config::Config, render::Gpu},
+    };
+    let render = render.ok_or("No GPU for installed video export")?;
+    let scratch = tempfile::tempdir_in(root).map_err(|e| e.to_string())?;
+    let job = export::Request {
+        source: PlaybackSource::Demo,
+        timeline: Timeline {
+            start: 0,
+            end: 4800,
+            rate: 48_000,
+            fps: 30,
+        },
+        stage: Stage::default(),
+        settings: Config {
+            size: [256, 144],
+            fps: 30,
+            prores: true,
+            hdr: false,
+            ..Default::default()
+        },
+        audio: crate::backend::OutputSettings::default(),
+        output: scratch.path().join("installation-check.mov"),
+        replace: false,
+        gpu: Gpu {
+            device: render.device.clone(),
+            queue: render.queue.clone(),
+            adapter: render.adapter.clone(),
+        },
+    };
+    export::run(&job, &Arc::new(false.into()), |_| {})
+}
+
 pub struct WindowSmoke {
     root: PathBuf,
     started: Instant,
@@ -247,13 +287,18 @@ impl WindowSmoke {
         ready: bool,
         error: Option<&str>,
         renderer: bool,
+        #[cfg(video_export)] render: Option<&eframe::egui_wgpu::RenderState>,
     ) {
         self.frames += 1;
         if self.reported.is_none()
             && self.started.elapsed() >= Duration::from_secs(3)
             && self.frames >= 2
         {
-            let report = serde_json::json!({"ok":ready && error.is_none() && renderer, "rendered_frames":self.frames,
+            #[cfg(video_export)]
+            let export_error = check_video_export(&self.root, render).err();
+            #[cfg(not(video_export))]
+            let export_error: Option<String> = None;
+            let report = serde_json::json!({"ok":ready && error.is_none() && renderer && export_error.is_none(), "video_export":cfg!(video_export) && export_error.is_none(),"export_error":export_error, "rendered_frames":self.frames,
                 "scene_renderer_ready":renderer, "embedded_licenses":crate::licenses::EMBEDDED, "storage_warning":error});
             if let Err(error) =
                 std::fs::write(self.root.join("smoke-report.json"), report.to_string())

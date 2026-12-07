@@ -72,7 +72,7 @@ impl Frames {
         let bytes = image_bytes as u64
             + 12 * u64::from(width.div_ceil(32)) * u64::from(height.div_ceil(16));
         let device = &gpu.device;
-        if bytes > u64::from(device.limits().max_storage_buffer_binding_size) {
+        if bytes > device.limits().max_storage_buffer_binding_size {
             return Err("Selected size exceeds GPU storage buffer limit".into());
         }
         let scene =
@@ -103,7 +103,7 @@ impl Frames {
                     | wgpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
             })
-            .create_view(&Default::default());
+            .create_view(&wgpu::TextureViewDescriptor::default());
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("video color conversion"),
             source: wgpu::ShaderSource::Wgsl(include_str!("pack.wgsl").into()),
@@ -113,7 +113,7 @@ impl Frames {
             layout: None,
             module: &shader,
             entry_point: Some("pack"),
-            compilation_options: Default::default(),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
             cache: None,
         });
         let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -154,6 +154,11 @@ impl Frames {
             image_bytes,
         })
     }
+    #[allow(
+        clippy::too_many_lines,
+        clippy::cast_precision_loss,
+        reason = "a single GPU submission records scene, overlay, conversion and readback; dimensions are bounded by 4K"
+    )]
     pub fn send(
         &mut self,
         picture: &Composition,
@@ -168,7 +173,9 @@ impl Frames {
         let stage = picture.stage_rect(rect);
         let callback = picture.geometry(rect, &mut self.mesh);
         let gpu = &self.gpu;
-        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        let mut encoder = gpu
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         let color = egui::Rgba::from(theme::BACKGROUND);
         let clear = wgpu::Color {
             r: f64::from(color.r()),
@@ -259,7 +266,7 @@ impl Frames {
             })
         });
         {
-            let mut pass = encoder.begin_compute_pass(&Default::default());
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor::default());
             pass.set_pipeline(&self.pack);
             pass.set_bind_group(0, &*inputs, &[]);
             pass.dispatch_workgroups(size[0].div_ceil(32), size[1].div_ceil(16), 1);
@@ -301,7 +308,7 @@ impl Frames {
             let mut lo = 4095;
             let mut hi = 0;
             let mut sum = 0u64;
-            for tile in bytemuck::cast_slice::<u8, u32>(stats).chunks_exact(3) {
+            for tile in bytemuck::cast_slice::<u8, u32>(stats).as_chunks::<3>().0 {
                 lo = lo.min(tile[0]);
                 hi = hi.max(tile[1]);
                 sum += u64::from(tile[2]);
@@ -309,7 +316,12 @@ impl Frames {
             let pixels = u64::from(self.size[0]) * u64::from(self.size[1]);
             writer.video(
                 image,
-                [lo as u16, hi as u16, ((sum + pixels / 2) / pixels) as u16],
+                [
+                    u16::try_from(lo).map_err(|_| "Invalid GPU L1 minimum")?,
+                    u16::try_from(hi).map_err(|_| "Invalid GPU L1 maximum")?,
+                    u16::try_from((sum + pixels / 2) / pixels)
+                        .map_err(|_| "Invalid GPU L1 mean")?,
+                ],
             )?;
         }
         slot.buffer.unmap();
@@ -318,7 +330,7 @@ impl Frames {
     }
     pub fn finish(&mut self, writer: &mut macindecode_video_export::Writer) -> Result<(), String> {
         while !self.pending.is_empty() {
-            self.receive(writer)?
+            self.receive(writer)?;
         }
         Ok(())
     }

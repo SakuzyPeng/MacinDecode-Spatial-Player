@@ -144,7 +144,8 @@ impl ScenePreview {
         validate_block(
             &block,
             self.sample_rate,
-            signature.object_element_ids().len() as u32,
+            u32::try_from(signature.object_element_ids().len())
+                .map_err(|_| "Too many scene elements")?,
             signature.lfe_element_id().is_some(),
             &signature,
         )?;

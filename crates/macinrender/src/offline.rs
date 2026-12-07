@@ -53,7 +53,7 @@ impl OfflineSession {
                 .iter()
                 .map(|b| {
                     Ok(Band {
-                        kind: BandKind::try_from(b.kind.code() as u32)
+                        kind: BandKind::try_from(b.kind.code().cast_unsigned())
                             .map_err(|e| e.to_string())?,
                         enabled: b.enabled,
                         frequency: b.fc_hz,
@@ -96,7 +96,7 @@ impl OfflineSession {
         }
         let s = &self.producer.inner;
         let mut result = raw::PullResult {
-            size: size_of::<raw::PullResult>() as u32,
+            size: u32::try_from(size_of::<raw::PullResult>()).expect("fixed C ABI header"),
             ..Default::default()
         };
         // SAFETY: the stream has no device consumer and the buffer holds two floats per frame.

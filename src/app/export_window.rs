@@ -1,3 +1,10 @@
+//! Native export controls. UI durations and positions are rounded only where they enter or leave the sample clock.
+#![allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "egui coordinates, timer fractions and clamped GUI time inputs are floating point; actual media timing is integer"
+)]
 use super::{PlayerApp, theme, ui_kit};
 use crate::{
     backend::{OutputSettings, SpatialBackendKind, offline::Timeline},
@@ -37,6 +44,9 @@ struct Job {
 impl Drop for Job {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
     }
 }
 
@@ -107,7 +117,7 @@ impl PlayerApp {
         let stage = Stage {
             title,
             camera: self.camera,
-            figure: Default::default(),
+            figure: crate::scene3d::figure::Figure::default(),
             seated: self.listener_seated,
             room,
             skin: self.skins.active.clone().map(Arc::new),
@@ -133,7 +143,7 @@ impl PlayerApp {
             last: Instant::now(),
             carry: 0.,
             preview: None,
-            mesh: Default::default(),
+            mesh: MeshBuilder::default(),
             path,
             job: None,
             message: String::new(),
@@ -217,7 +227,11 @@ impl Window {
         }
     }
     fn show(&mut self, root: &mut egui::Ui, c: &mut Config, gpu: &Gpu, live_camera: Camera) {
-        if self.probe.as_ref().is_some_and(|j| j.is_finished()) {
+        if self
+            .probe
+            .as_ref()
+            .is_some_and(std::thread::JoinHandle::is_finished)
+        {
             match self
                 .probe
                 .take()
@@ -234,7 +248,10 @@ impl Window {
         }
         let mut done = None;
         if let Some(job) = &mut self.job
-            && job.handle.as_ref().is_some_and(|j| j.is_finished())
+            && job
+                .handle
+                .as_ref()
+                .is_some_and(std::thread::JoinHandle::is_finished)
         {
             done = Some((
                 job.path.clone(),
@@ -282,6 +299,12 @@ impl Window {
     }
 
     fn controls(&mut self, ui: &mut egui::Ui, c: &mut Config, gpu: &Gpu, live_camera: Camera) {
+        self.camera_controls(ui, c, live_camera);
+        self.stage_controls(ui, c);
+        self.audio_controls(ui, c);
+        self.video_controls(ui, c, gpu);
+    }
+    fn camera_controls(&mut self, ui: &mut egui::Ui, c: &mut Config, live_camera: Camera) {
         ui_kit::section_title(ui, "Camera & motion");
         ui_kit::card(ui, |ui| {
             ui.horizontal(|ui| {
@@ -365,6 +388,8 @@ impl Window {
                 }
             });
         });
+    }
+    fn stage_controls(&self, ui: &mut egui::Ui, c: &mut Config) {
         ui_kit::section_title(ui, "Stage overlays");
         ui_kit::card(ui, |ui| {
             ui.horizontal(|ui| {
@@ -386,6 +411,8 @@ impl Window {
                 ui.checkbox(&mut c.room, "Physical room")
             });
         });
+    }
+    fn audio_controls(&self, ui: &mut egui::Ui, c: &mut Config) {
         ui_kit::section_title(ui, "Audio track");
         ui_kit::card(ui, |ui| {
             ui.horizontal(|ui| {
@@ -412,6 +439,8 @@ impl Window {
                 ui.checkbox(&mut c.normalize, "Normalize clip to −14 LUFS");
             });
         });
+    }
+    fn video_controls(&mut self, ui: &mut egui::Ui, c: &mut Config, gpu: &Gpu) {
         ui_kit::section_title(ui, "Video format, color & encoder");
         ui_kit::card(ui, |ui| {
             let was = c.prores;
@@ -601,6 +630,10 @@ impl Window {
             ui.selectable_value(&mut self.clip, true, "Clip");
         });
         self.trim_timeline(ui, c);
+        self.motion_readout(ui, c, t);
+    }
+
+    fn motion_readout(&self, ui: &mut egui::Ui, c: &Config, t: Timeline) {
         let duration = (t.end - t.start) as f64 / f64::from(t.rate);
         let seconds = self.frame as f64 / f64::from(c.fps);
         let camera = c.camera(self.stage.camera, seconds, duration);
@@ -636,6 +669,10 @@ impl Window {
             ));
         });
     }
+    #[allow(
+        clippy::many_single_char_names,
+        reason = "two clip endpoints and a horizontal screen coordinate"
+    )]
     fn trim_timeline(&mut self, ui: &mut egui::Ui, c: &Config) {
         let (rect, response) = ui.allocate_exact_size(
             vec2(ui.available_width(), 20.),
@@ -683,7 +720,7 @@ impl Window {
                         self.frame = ((u128::from(sample.saturating_sub(t.start))
                             * u128::from(c.fps)
                             / u128::from(t.rate)) as u64)
-                            .min(t.frame_count().saturating_sub(1))
+                            .min(t.frame_count().saturating_sub(1));
                     }
                 }
             }
@@ -810,7 +847,8 @@ impl Window {
         }
     }
     fn start(&mut self, c: &Config, gpu: &Gpu) {
-        if self.path.exists()
+        let replace = self.path.exists();
+        if replace
             && rfd::MessageDialog::new()
                 .set_title("Replace video?")
                 .set_description(self.path.to_string_lossy())
@@ -827,6 +865,7 @@ impl Window {
             settings: c.clone(),
             audio: self.audio.clone(),
             output: self.path.clone(),
+            replace,
             gpu: gpu.clone(),
         };
         let progress = Arc::new(Mutex::new(None));
@@ -836,7 +875,7 @@ impl Window {
         match thread::Builder::new()
             .name("video-export".into())
             .stack_size(8 << 20)
-            .spawn(move || export::run(&request, cancel, |p| *sink.lock().unwrap() = Some(p)))
+            .spawn(move || export::run(&request, &cancel, |p| *sink.lock().unwrap() = Some(p)))
         {
             Ok(handle) => {
                 self.playing = false;

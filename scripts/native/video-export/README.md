@@ -1,6 +1,6 @@
 # Video export SDK
 
-Release r2 contains prebuilt FFmpeg 9.1 and libdovi 3.4.0 for Apple Silicon (macOS 14+) and x64 Windows. Run `python3 scripts/prepare_video_export.py` from the player checkout to fetch the pinned SDK once. Use `--target x86_64-pc-windows-msvc` or `--target aarch64-apple-darwin` to fetch a different target. The command prints the SDK root. Headers are under `include/`, link libraries under `lib/`, and Windows runtime DLLs under `bin/`. The ordinary player build has no video exporter dependency yet.
+Release r2 contains prebuilt FFmpeg 9.1 and libdovi 3.4.0 for Apple Silicon (macOS 14+) and x64 Windows. Run `python3 scripts/prepare_video_export.py` from the player checkout to fetch the pinned SDK once. Use `--target x86_64-pc-windows-msvc` or `--target aarch64-apple-darwin` to fetch a different target. The command prints the SDK root. Headers are under `include/`, link libraries under `lib/`, and Windows runtime DLLs under `bin/`. The default macOS and Windows player builds fetch these inputs when compiling the export bridge.
 
 | Output | Encoding |
 | --- | --- |

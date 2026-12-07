@@ -80,8 +80,8 @@ impl Writer {
             || c.height == 0
             || c.width > 4096
             || c.height > 4096
-            || c.width % 2 != 0
-            || c.height % 2 != 0
+            || !c.width.is_multiple_of(2)
+            || !c.height.is_multiple_of(2)
             || !(1..=120).contains(&c.fps)
             || c.audio_rate > 192000
             || (c.audio != Audio::Silent && c.audio_rate == 0)
@@ -176,7 +176,7 @@ impl Writer {
         Ok(())
     }
     pub fn audio(&mut self, stereo: &[f32]) -> Result<(), String> {
-        if stereo.len() % 2 != 0 {
+        if !stereo.len().is_multiple_of(2) {
             return Err("Incomplete stereo sample".into());
         }
         self.api.check(

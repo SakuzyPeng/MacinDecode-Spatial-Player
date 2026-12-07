@@ -67,6 +67,10 @@ pub struct SceneObject<'a> {
 
 /// Everything one frame of the scene depends on.
 #[derive(Debug, Clone, Copy, Default)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent switches controlling what the scene draws"
+)]
 pub struct SceneInput<'a> {
     pub objects: &'a [SceneObject<'a>],
     /// Print LFE zero and every dynamic object's one-based number on all faces.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a standalone single-executable payload with embedded third-party notices."""
+"""Build a standalone player and its video export runtime with embedded third-party notices."""
 import argparse
 import json
 import os
@@ -32,6 +32,7 @@ def cargo_native(target):
 def main():
     from package import (BINARY, ROOT, TOOLS, MAC_MINIMUM, license_report, make_app,
                          output, run, sha256, verify_app)
+    import export_runtime
     from prepare_inputs import prepare
     from verify_runtime import require, run_smoke, verify_binary
 
@@ -47,7 +48,7 @@ def main():
     # The standalone assembly entrypoint guarantees the same embedded notices
     # as the installer entrypoint, including after a plain development build.
     env = dict(os.environ, MACINDECODE_LICENSES_JSON=str(notices), MACOSX_DEPLOYMENT_TARGET=MAC_MINIMUM)
-    run(["cargo", "build", "--locked", "--release", "--target-dir", args.target_dir], env=env)
+    video_runtime = export_runtime.build(["cargo", "build", "--locked", "--release", "--target-dir", args.target_dir], cwd=ROOT, env=env)
     native = cargo_native(args.target_dir)
     require(native.get("linkage") == "static", "Packaging requires static native linkage")
     metadata = json.loads(output(["cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"]))
@@ -57,7 +58,7 @@ def main():
         target = "aarch64-apple-darwin"
         expected = args.output / "MacinDecode Spatial Player.app"
         require(not expected.exists(), f"Choose a fresh output directory: {expected}")
-        package = make_app(args.target_dir / "release" / BINARY, args.output, version)
+        package = make_app(args.target_dir / "release" / BINARY, args.output, version, video_runtime)
         verify_app(package, version)
         executable = package / "Contents/MacOS" / BINARY
     elif sys.platform == "win32":
@@ -66,6 +67,7 @@ def main():
         package.mkdir()
         executable = package / (BINARY + ".exe")
         shutil.copy2(args.target_dir / "release" / executable.name, executable)
+        export_runtime.stage(video_runtime, package / "video-export", "windows")
     else:
         raise SystemExit("Packaging is supported on macOS ARM64 and Windows x64")
     dependencies = verify_binary(executable, target)

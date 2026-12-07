@@ -83,6 +83,8 @@ def lifecycle(target):
             payload_copy.mkdir()
             copy = payload_copy / binary.name
             shutil.copy2(binary, copy)
+            runtime = binary.parent / "video-export" if windows else binary.parent.parent / "Frameworks/video-export"
+            shutil.copytree(runtime, payload_copy / "video-export")
             binary.unlink()
             install(original, work / "repair.log", repair=True)
             require(binary.is_file(), "Repair did not restore the executable")
@@ -100,7 +102,7 @@ def lifecycle(target):
             if windows:
                 build_msi(copy, upgrade_version, upgrade)
             else:
-                app = make_app(copy, work / "upgrade-app", upgrade_version)
+                app = make_app(copy, work / "upgrade-app", upgrade_version, payload_copy / "video-export")
                 subprocess.run(["codesign", "--force", "--sign", "-", "--timestamp=none", str(app)], check=True)
                 build_pkg(app, work, upgrade_version, upgrade)
             install(upgrade, work / "upgrade.log")

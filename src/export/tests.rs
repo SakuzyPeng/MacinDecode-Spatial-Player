@@ -4,8 +4,11 @@ use std::{process::Command, sync::atomic::Ordering};
 
 fn gpu() -> Gpu {
     let instance = wgpu::Instance::default();
-    let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
-    let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+    let adapter =
+        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+            .unwrap();
+    let (device, queue) =
+        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
     Gpu {
         device,
         queue,
@@ -63,10 +66,11 @@ fn export_demo_and_real_media() {
                 binaural_renderer: crate::backend::BinauralRenderer::SafHrtf,
                 ..Default::default()
             },
+            replace: true,
             output: path.clone(),
             gpu: gpu.clone(),
         };
-        run(&job, Arc::new(AtomicBool::new(false)), |_| {}).unwrap();
+        run(&job, &Arc::new(AtomicBool::new(false)), |_| {}).unwrap();
         let probe = Command::new("ffprobe")
             .args(["-v", "error", "-show_streams", "-of", "json"])
             .arg(&path)
@@ -94,7 +98,7 @@ fn export_demo_and_real_media() {
         }
         // A cancelled retry cannot replace the completed destination.
         let stop = Arc::new(AtomicBool::new(true));
-        assert!(run(&job, stop.clone(), |_| {}).is_err());
+        assert!(run(&job, &stop, |_| {}).is_err());
         assert!(stop.load(Ordering::Relaxed));
         assert!(path.is_file());
     }

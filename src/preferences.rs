@@ -97,7 +97,7 @@ impl Default for AppPreferences {
     fn default() -> Self {
         Self {
             #[cfg(video_export)]
-            video_export: Default::default(),
+            video_export: crate::export::config::Config::default(),
             output: OutputSettings::default(),
             volume: 0.8,
             muted: false,

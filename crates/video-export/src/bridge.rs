@@ -86,5 +86,16 @@ pub fn runtime() -> Result<PathBuf, String> {
     if bundled.is_dir() {
         return Ok(bundled);
     }
-    Ok(PathBuf::from(env!("VIDEO_EXPORT_DEV_RUNTIME")))
+    let built = PathBuf::from(env!("VIDEO_EXPORT_DEV_RUNTIME"));
+    let profile = built
+        .ancestors()
+        .nth(4)
+        .ok_or("Unknown Cargo profile directory")?;
+    if parent == profile || parent == profile.join("deps") {
+        return Ok(built);
+    }
+    Err(format!(
+        "The video export runtime is missing from {}",
+        bundled.display()
+    ))
 }

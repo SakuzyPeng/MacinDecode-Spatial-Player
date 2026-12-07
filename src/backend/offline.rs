@@ -27,14 +27,20 @@ pub struct Timeline {
 }
 impl Timeline {
     pub fn frame_count(self) -> u64 {
-        (u128::from(self.end - self.start) * u128::from(self.fps)).div_ceil(u128::from(self.rate))
-            as u64
+        u64::try_from(
+            (u128::from(self.end - self.start) * u128::from(self.fps))
+                .div_ceil(u128::from(self.rate)),
+        )
+        .expect("video frames span fewer ticks than audio samples")
     }
     pub fn sample(self, frame: u64) -> u64 {
-        self.start + (u128::from(frame) * u128::from(self.rate) / u128::from(self.fps)) as u64
+        self.start
+            + u64::try_from(u128::from(frame) * u128::from(self.rate) / u128::from(self.fps))
+                .expect("video frame lies on the source timeline")
     }
     pub fn at_rate(self, pos: u64, rate: u32) -> u64 {
-        (u128::from(pos) * u128::from(rate)).div_ceil(u128::from(self.rate)) as u64
+        u64::try_from((u128::from(pos) * u128::from(rate)).div_ceil(u128::from(self.rate)))
+            .expect("resampled media duration fits the presentation clock")
     }
 }
 #[derive(Clone, Debug, Default)]
@@ -116,7 +122,8 @@ impl AudioStream {
         let b = self.end.min(next);
         if b > a {
             sink(Event::Stereo(
-                &self.buffer[2 * (a - self.position) as usize..2 * (b - self.position) as usize],
+                &self.buffer[2 * usize::try_from(a - self.position).expect("within pull buffer")
+                    ..2 * usize::try_from(b - self.position).expect("within pull buffer")],
             ))?;
         }
         self.position = next;
@@ -148,7 +155,7 @@ impl AudioStream {
         let gap_end = end.min(block.start_frame());
         while self.input < gap_end {
             check_cancel(stop)?;
-            let n = (gap_end - self.input).min(1024) as u32;
+            let n = u32::try_from((gap_end - self.input).min(1024)).expect("short positive gap");
             if submit_gap(
                 self.session.producer(),
                 1,
@@ -206,6 +213,11 @@ impl AudioStream {
     }
 }
 
+#[allow(
+    clippy::too_many_lines,
+    clippy::cast_precision_loss,
+    reason = "one traversal keeps both consumers in lockstep; only display time is converted to seconds"
+)]
 pub fn walk(
     source: &PlaybackSource,
     t: Timeline,
@@ -258,7 +270,9 @@ pub fn walk(
         // A clip can end inside an edit-list gap before the next block begins.
         // Keep that future block as the upper bound, without submitting its audio.
         block.truncate_at(end);
-        let limit = (block.start_frame() + i64::from(block.duration_frames())).clamp(0, end) as u64;
+        let limit = (block.start_frame() + i64::from(block.duration_frames()))
+            .clamp(0, end)
+            .cast_unsigned();
         if limit <= position {
             continue;
         }
@@ -291,7 +305,7 @@ pub fn walk(
                 let next = limit
                     .min(target)
                     .min(position + u64::from(t.rate.div_ceil(100)));
-                view.advance_frames((next - position) as i64);
+                view.advance_frames(i64::try_from(next - position).expect("step bounded by 10 ms"));
                 if let Some(e) = view.error() {
                     return Err(e.into());
                 }

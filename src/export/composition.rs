@@ -1,3 +1,9 @@
+#![allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "bounded meter counts and screen coordinates are drawn in egui points; timecode rounds to a display frame"
+)]
 use super::config::Config;
 use crate::{
     app::MeterReadout,
@@ -43,9 +49,9 @@ impl Composition<'_> {
         let mut stage = rect;
         if self.settings.meters {
             if self.settings.right {
-                stage.max.x -= 126.0 * Self::scale(rect)
+                stage.max.x -= 126.0 * Self::scale(rect);
             } else {
-                stage.max.y -= 62.0 * Self::scale(rect)
+                stage.max.y -= 62.0 * Self::scale(rect);
             }
         }
         stage
@@ -143,22 +149,22 @@ impl Composition<'_> {
     pub fn overlay(&self, painter: &Painter, rect: Rect) {
         let scale = Self::scale(rect);
         let stage = self.stage_rect(rect);
-        let p = painter.with_clip_rect(stage);
+        let stage_painter = painter.with_clip_rect(stage);
         let camera = self.camera();
         let mono = FontId::monospace(10.5 * scale);
         if self.settings.labels {
             for i in 0..self.frame.scene.objects().len() {
-                let o = self.object(i);
-                if !o.active {
+                let object = self.object(i);
+                if !object.active {
                     continue;
                 }
-                let [x, y, z] = scene::object_position(&o, o.position, self.room());
+                let [x, y, z] = scene::object_position(&object, object.position, self.room());
                 let pos = camera.project([x, y + 0.12, z], stage);
                 let text = if self.settings.db {
                     format!(
                         "{}  {} {}",
                         i + 1,
-                        self.db(o.loudness),
+                        self.db(object.loudness),
                         if self.settings.readout == MeterReadout::Momentary {
                             "LUFS-M"
                         } else {
@@ -168,21 +174,21 @@ impl Composition<'_> {
                 } else {
                     (i + 1).to_string()
                 };
-                let galley = p.layout_no_wrap(text, mono.clone(), theme::INK);
+                let galley = stage_painter.layout_no_wrap(text, mono.clone(), theme::INK);
                 let label = Align2::CENTER_BOTTOM.anchor_size(pos, galley.size());
-                p.rect_filled(label.expand(2.0 * scale), 0.0, theme::SURFACE);
-                p.galley(label.min, galley, theme::INK);
+                stage_painter.rect_filled(label.expand(2.0 * scale), 0.0, theme::SURFACE);
+                stage_painter.galley(label.min, galley, theme::INK);
             }
         }
         if self.settings.hud {
-            p.text(
+            stage_painter.text(
                 stage.min + vec2(12., 10.) * scale,
                 Align2::LEFT_TOP,
                 &self.stage.title,
                 FontId::proportional(15. * scale),
                 theme::INK,
             );
-            p.text(
+            stage_painter.text(
                 stage.right_top() + vec2(-12., 10.) * scale,
                 Align2::RIGHT_TOP,
                 timecode(self.source_seconds, self.settings.fps),
@@ -190,9 +196,11 @@ impl Composition<'_> {
                 theme::TEXT,
             );
         }
-        if !self.settings.meters {
-            return;
+        if self.settings.meters {
+            self.draw_meters(painter, rect, stage, scale, &mono);
         }
+    }
+    fn draw_meters(&self, painter: &Painter, rect: Rect, stage: Rect, scale: f32, mono: &FontId) {
         let slots = self
             .frame
             .scene
@@ -242,17 +250,18 @@ impl Composition<'_> {
                     15. * scale + if right { j as f32 * unit } else { 0.0 },
                 );
             let level = self.levels()[slot];
-            let w = if right { bank.width() } else { unit } - 2. * scale;
-            let h = if right {
+            let width = if right { bank.width() } else { unit } - 2. * scale;
+            let height = if right {
                 (unit * 0.22).min(4. * scale)
             } else {
                 6. * scale
             };
-            let track = Rect::from_min_size(at + vec2(0., 12. * scale), vec2(w.max(1.), h));
+            let track =
+                Rect::from_min_size(at + vec2(0., 12. * scale), vec2(width.max(1.), height));
             painter.text(at, Align2::LEFT_TOP, label, mono.clone(), theme::INK);
-            if w > 44. * scale {
+            if width > 44. * scale {
                 painter.text(
-                    pos2(at.x + w, at.y),
+                    pos2(at.x + width, at.y),
                     Align2::RIGHT_TOP,
                     self.db(level),
                     mono.clone(),

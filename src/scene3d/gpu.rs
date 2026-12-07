@@ -536,6 +536,10 @@ impl SceneCallback {
 }
 
 impl CallbackTrait for SceneCallback {
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "physical viewport dimensions fit exactly in f32"
+    )]
     fn prepare(
         &self,
         device: &wgpu::Device,

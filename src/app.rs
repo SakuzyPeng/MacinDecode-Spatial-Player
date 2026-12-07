@@ -4197,7 +4197,9 @@ impl eframe::App for PlayerApp {
         self.poll_file_catalogs(context);
     }
 
-    fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, root: &mut egui::Ui, frame: &mut eframe::Frame) {
+        #[cfg(not(video_export))]
+        let _ = frame;
         let context = root.ctx().clone();
         self.stage_drawn = true;
         // `logic` necessarily sees the previous pass, so its first call after a
@@ -4249,7 +4251,7 @@ impl eframe::App for PlayerApp {
         self.draw_diagnostics_window(&context);
         self.draw_unified_settings_window(&context);
         #[cfg(video_export)]
-        if let Some(state) = _frame.wgpu_render_state() {
+        if let Some(state) = frame.wgpu_render_state() {
             self.draw_export(&context, state);
         }
         #[cfg(posebridge_input)]
@@ -4264,6 +4266,8 @@ impl eframe::App for PlayerApp {
                 self.library.ready,
                 self.library.error.as_deref(),
                 self.scene_renderer_ready,
+                #[cfg(video_export)]
+                frame.wgpu_render_state(),
             );
         }
         for action in

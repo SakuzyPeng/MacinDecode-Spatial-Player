@@ -32,6 +32,10 @@ pub enum Quality {
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent persisted export controls"
+)]
 pub struct Config {
     pub size: [u32; 2],
     pub fps: u32,
@@ -110,23 +114,27 @@ pub const SIZES: [[u32; 2]; 5] = [
 impl Config {
     pub fn validate(&mut self) {
         if !SIZES.contains(&self.size) {
-            self.size = [1920, 1080]
+            self.size = [1920, 1080];
         }
         if ![30, 60, 120].contains(&self.fps) {
-            self.fps = 60
+            self.fps = 60;
         }
         if self.samples != 8 {
-            self.samples = 4
+            self.samples = 4;
         }
         if ![400, 600, 1000].contains(&self.peak) {
-            self.peak = 600
+            self.peak = 600;
         }
         if self.mov_audio == Sound::Flac {
-            self.mov_audio = Sound::Alac
+            self.mov_audio = Sound::Alac;
         }
         self.sway_period = self.sway_period.clamp(4.0, 60.0);
         self.orbit_period = self.orbit_period.clamp(12.0, 120.0);
     }
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "camera control angles are bounded f32 values evaluated on an f64 time axis"
+    )]
     pub fn camera(&self, base: Camera, seconds: f64, duration: f64) -> Camera {
         let az = base.azimuth_degrees();
         let el = base.elevation_degrees();

@@ -22,6 +22,21 @@
     <StandardDirectory Id="LocalAppDataFolder">
       <Directory Id="UserPrograms" Name="Programs">
         <Directory Id="INSTALLFOLDER" Name="MacinDecode Spatial Player">
+          <?if $(var.WithExport) = 1 ?>
+          <Directory Id="EXPORTFOLDER" Name="video-export">
+            <Component Id="VideoExportRuntime" Guid="{70E55A98-7E44-4D34-B2C7-C208B0AB272D}">
+              <RegistryValue Root="HKCU" Key="Software\MacinDecode\SpatialPlayer\Installer" Name="VideoExport" Type="integer" Value="2" KeyPath="yes" />
+              <File Source="$(var.ExportRuntime)\writer.dll" />
+              <File Source="$(var.ExportRuntime)\avcodec-63.dll" />
+              <File Source="$(var.ExportRuntime)\avformat-63.dll" />
+              <File Source="$(var.ExportRuntime)\avutil-61.dll" />
+              <File Source="$(var.ExportRuntime)\swresample-7.dll" />
+              <File Source="$(var.ExportRuntime)\swscale-10.dll" />
+              <File Source="$(var.ExportRuntime)\libvpl.dll" />
+              <RemoveFolder Id="RemoveExportFolder" On="uninstall" />
+            </Component>
+          </Directory>
+          <?endif?>
           <Component Id="PlayerExecutable" Guid="$(var.ComponentCode)">
             <File Id="PlayerExe" Source="$(var.Executable)" Name="macindecode-spatial-player.exe" />
             <RegistryValue Root="HKCU" Key="Software\MacinDecode\SpatialPlayer\Installer"
@@ -35,6 +50,9 @@
     </StandardDirectory>
     <Feature Id="Player" Title="MacinDecode Spatial Player" Level="1">
       <ComponentRef Id="PlayerExecutable" />
+      <?if $(var.WithExport) = 1 ?>
+      <ComponentRef Id="VideoExportRuntime" />
+      <?endif?>
     </Feature>
   </Package>
 </Wix>

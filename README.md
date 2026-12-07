@@ -52,6 +52,17 @@ APAC 支持单声道、立体声、5.1、7.1、7.1.4、9.1.6、22.2，以及按�
 
 系统空间音频可在 **Speakers → Speaker renderer** 中选择 SAF VBAP 或 Triple Balance。两种渲染器都可在 **Speaker layout** 中选择 7.1.4、9.1.6 或 22.2。LFE 与输入限制见[扬声器渲染算法](docs/MANUAL.md#扬声器渲染算法)。
 
+## 导出对象视图
+
+打开音频或内置 Demo，在场景顶栏选择 **Export Video…**。左侧可拖动镜头、缩放、预览运镜或设置片段起止时间，右侧选择画幅、叠层、色彩与音轨。导出在后台离线完成，可在底栏停止。
+
+| 成片 | 可选双耳音轨 |
+|---|---|
+| MP4 · HEVC Main 10，Rec.709 SDR 或 Dolby Vision 8.4 HLG | AAC 320 kb/s、ALAC 24-bit、FLAC 24-bit |
+| MOV · 标准 ProRes 422，Rec.709 SDR 或 BT.2020 HLG | AAC 320 kb/s、ALAC 24-bit |
+
+两种容器都可选 **Video only**。双耳音频沿用当前选择的 Room 或 SAF HRTF 设置，耳机 HpTF 默认关闭。HEVC 默认尝试系统硬编，也可选择本机带有 10-bit `libx265` 的 FFmpeg。安装包包含导出需要的 LGPL 动态库；源码构建按 SHA-256 下载并复用预构建 SDK。[导出 SDK 与对应源码](https://github.com/SakuzyPeng/MacinDecode-Spatial-Player/releases/tag/video-export-sdk-ffmpeg-9.1-r2)
+
 ## 获取应用
 
 请到 [GitHub Releases](https://github.com/SakuzyPeng/MacinDecode-Spatial-Player/releases) 查看可下载的版本和使用说明。

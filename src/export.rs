@@ -27,6 +27,7 @@ pub struct Request {
     pub settings: Config,
     pub audio: OutputSettings,
     pub output: PathBuf,
+    pub replace: bool,
     pub gpu: Gpu,
 }
 #[derive(Clone, Debug)]
@@ -36,6 +37,10 @@ pub struct Progress {
     pub total: u64,
     pub elapsed: f64,
 }
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "the audio renderer consumes 32-bit floating-point samples"
+)]
 fn measure(
     source: &PlaybackSource,
     time: Timeline,
@@ -66,9 +71,14 @@ fn measure(
         .powf((-14.0 - loudness) / 20.0)
         .min(1. / peak.max(1e-12))) as f32)
 }
+#[allow(
+    clippy::too_many_lines,
+    clippy::cast_precision_loss,
+    reason = "one file transaction owns analysis, rendering and finalization; UI time is approximate"
+)]
 pub fn run(
     job: &Request,
-    stop: Arc<AtomicBool>,
+    stop: &Arc<AtomicBool>,
     mut report: impl FnMut(Progress),
 ) -> Result<(), String> {
     let t = job.timeline;
@@ -79,8 +89,7 @@ pub fn run(
         && job
             .output
             .canonicalize()
-            .ok()
-            .is_some_and(|dest| src.canonicalize().ok() == Some(dest))
+            .is_ok_and(|dest| src.canonicalize().ok() == Some(dest))
     {
         return Err("Choose a destination different from the source file".into());
     }
@@ -96,21 +105,21 @@ pub fn run(
             frames,
             total,
             elapsed: epoch.elapsed().as_secs_f64(),
-        })
+        });
     };
     let gain = if job.settings.sound && job.settings.normalize {
         progress("Measuring stereo loudness", 0, epoch);
-        measure(&job.source, t, &audio, rate, &stop, |pos| {
+        measure(&job.source, t, &audio, rate, stop, |pos| {
             progress(
                 "Measuring stereo loudness",
                 total * pos.saturating_sub(t.start) / (t.end - t.start),
                 epoch,
-            )
+            );
         })?
     } else {
         1.
     };
-    offline::check_cancel(&stop)?;
+    offline::check_cancel(stop)?;
     let parent = job
         .output
         .parent()
@@ -135,16 +144,16 @@ pub fn run(
         t,
         job.settings.sound.then_some(&audio),
         true,
-        &stop,
+        stop,
         |event| {
             match event {
                 Event::Stereo(pcm) => {
-                    if gain == 1. {
-                        writer.audio(pcm)?
-                    } else {
+                    if job.settings.normalize {
                         adjusted.clear();
                         adjusted.extend(pcm.iter().map(|v| v * gain));
                         writer.audio(&adjusted)?;
+                    } else {
+                        writer.audio(pcm)?;
                     }
                 }
                 Event::Picture(i, frame) => {
@@ -175,9 +184,13 @@ pub fn run(
     progress("Finalizing", total, epoch);
     renderer.finish(&mut writer)?;
     writer.finish()?;
-    offline::check_cancel(&stop)?;
-    file.persist(&job.output)
-        .map_err(|e| format!("Save {}: {e}", job.output.display()))?;
+    offline::check_cancel(stop)?;
+    if job.replace {
+        file.persist(&job.output)
+    } else {
+        file.persist_noclobber(&job.output)
+    }
+    .map_err(|e| format!("Save {}: {e}", job.output.display()))?;
     progress("Complete", total, epoch);
     Ok(())
 }

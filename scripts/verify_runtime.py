@@ -166,10 +166,14 @@ def clean_environment(original, windows):
 
 
 def verify_modules(modules, binary, env, windows):
+    from export_runtime import NAMES
+    parent = Path(binary).resolve().parent
+    folder = parent / "video-export" if windows else parent.parent / "Frameworks/video-export"
+    allowed_export = {(folder / name).resolve() for name in NAMES["windows" if windows else "macos"]}
     binary = Path(binary).resolve()
     require(len(modules) > 1, "No runtime library evidence was collected")
     for module in modules:
-        if Path(module).resolve() == binary:
+        if Path(module).resolve() == binary or Path(module).resolve() in allowed_export:
             continue
         if windows:
             name = ntpath.basename(module).lower()
@@ -223,7 +227,7 @@ def run_smoke(binary, data_root):
                     for renderer in renderers), "Native rendering did not consume the test scene")
     graphics_modules = observe(binary, "--smoke-test", data_root, env, data_root / "window.log")
     report = json.loads((data_root / "smoke-report.json").read_text())
-    require(report["ok"] and report["rendered_frames"] >= 2, f"Window did not initialize: {report}")
+    require(report["ok"] and report.get("video_export") and report["rendered_frames"] >= 2, f"Window did not initialize: {report}")
     report.update(native_renderers=renderers, native_module_count=len(native_modules),
                   graphics_module_count=len(graphics_modules), loaded_modules=sorted(native_modules | graphics_modules))
     (data_root / "runtime-report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
