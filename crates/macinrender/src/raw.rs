@@ -261,3 +261,14 @@ pub struct HptfInfo {
     pub reserved: u32,
     pub applied_revision: u64,
 }
+
+#[repr(C)]
+#[derive(Default)]
+pub struct PullResult {
+    pub size: u32,
+    pub flags: u32,
+    pub epoch: u64,
+    pub first_frame: u64,
+    pub media_frames: u32,
+    pub requested_frames: u32,
+}

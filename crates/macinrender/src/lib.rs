@@ -25,6 +25,8 @@ pub mod motion;
     reason = "Exercise the build script link parser in workspace tests"
 )]
 mod native_link;
+#[cfg(native_macinrender)]
+pub mod offline;
 mod raw;
 #[cfg(native_macinrender)]
 mod room_levels;

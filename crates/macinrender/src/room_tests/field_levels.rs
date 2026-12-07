@@ -3,38 +3,9 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{fs, path::Path};
 
-#[repr(C)]
-#[derive(Default)]
-struct PullResult {
-    size: u32,
-    flags: u32,
-    epoch: u64,
-    first_frame: u64,
-    media_frames: u32,
-    requested_frames: u32,
-}
-
-unsafe extern "C" {
-    fn adm_scene_stream_begin_epoch(stream: *mut c_void, epoch: u64, target: i64) -> i32;
-    fn adm_scene_stream_pull(
-        stream: *mut c_void,
-        stereo: *mut f32,
-        frames: u32,
-        result: *mut PullResult,
-    ) -> i32;
-}
-
-// Pull PCM directly from the same native stream the player's output would consume.
 fn impulse(renderer: &RendererSettings) -> Vec<f32> {
-    let shared = Shared::create_stream(renderer, 48_000).unwrap();
-    let stream = shared.stream;
-    let mut session = Session {
-        inner: Arc::new(shared),
-        speaker_renderer: SpeakerRenderer::SafVbap,
-        silent_bed: Vec::new(),
-    };
-    // SAFETY: the session owns this unattached stream for the duration of the test.
-    assert_eq!(unsafe { adm_scene_stream_begin_epoch(stream, 1, 0) }, 0);
+    let mut offline = offline::OfflineSession::new(renderer, 48_000).unwrap();
+    let session = offline.producer();
     session.configure(1, 1, &[1], None).unwrap();
     let mut samples = [0.; 512];
     samples[0] = 0.1;
@@ -55,22 +26,13 @@ fn impulse(renderer: &RendererSettings) -> Vec<f32> {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         let mut buffer = [0.; 512];
-        let mut pull = PullResult {
-            size: size::<PullResult>(),
-            ..Default::default()
-        };
-        // SAFETY: buffer holds 256 stereo frames and pull has the header's POD layout.
-        assert_eq!(
-            unsafe { adm_scene_stream_pull(stream, buffer.as_mut_ptr(), 256, &raw mut pull) },
-            0
-        );
-        assert_eq!(pull.flags & 8, 0, "native room stream failed");
-        pcm.extend_from_slice(&buffer[..2 * pull.media_frames as usize]);
-        if pull.flags & 4 != 0 {
+        let pull = offline.pull(&mut buffer).unwrap();
+        pcm.extend_from_slice(&buffer[..2 * pull.frames]);
+        if pull.ended {
             return pcm;
         }
         assert!(Instant::now() < deadline, "room tail did not drain");
-        if pull.media_frames == 0 {
+        if pull.frames == 0 {
             std::thread::sleep(Duration::from_millis(1));
         }
     }
