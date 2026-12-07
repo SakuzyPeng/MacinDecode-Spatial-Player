@@ -17,7 +17,16 @@ fn open(path: &Path) -> (PlayerApp, egui::Context) {
     (app, context)
 }
 fn until(app: &mut PlayerApp, context: &egui::Context, predicate: impl Fn(&PlayerApp) -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(20);
+    until_with_timeout(app, context, Duration::from_secs(20), predicate);
+}
+
+fn until_with_timeout(
+    app: &mut PlayerApp,
+    context: &egui::Context,
+    timeout: Duration,
+    predicate: impl Fn(&PlayerApp) -> bool,
+) {
+    let deadline = Instant::now() + timeout;
     loop {
         app.tick(context, false);
         if predicate(app) {
@@ -25,9 +34,10 @@ fn until(app: &mut PlayerApp, context: &egui::Context, predicate: impl Fn(&Playe
         }
         assert!(
             Instant::now() < deadline,
-            "timeout: {} / {:?}",
+            "timeout: {} / {:?}, output: {:?}",
             app.library.message,
-            app.library.error
+            app.library.error,
+            app.output.snapshot()
         );
         std::thread::sleep(Duration::from_millis(5));
     }

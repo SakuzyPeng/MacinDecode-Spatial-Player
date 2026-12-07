@@ -32,6 +32,12 @@ pub(crate) const TEST_SOFA: &str = concat!(
     "/tests/fixtures/sofa/simple.sofa"
 );
 
+#[cfg(all(test, macinrender_output))]
+pub(crate) const TEST_ROOM: &str = concat!(
+    env!("MACINRENDER_CORE_SOURCE"),
+    "/tests/fixtures/room/synthetic/room.json"
+);
+
 #[cfg(video_export)]
 pub(crate) mod offline;
 #[cfg(feature = "decode")]

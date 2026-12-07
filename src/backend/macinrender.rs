@@ -2156,7 +2156,7 @@ mod tests {
             null_output: true,
             mode: SpatialBackendKind::SafBinaural,
             binaural_renderer: BinauralRenderer::Room,
-            room_hrir: crate::backend::TEST_SOFA.into(),
+            room: crate::backend::TEST_ROOM.into(),
             ..Default::default()
         };
         let mut wide = RoomChannelOverride::default();
