@@ -69,6 +69,14 @@ class RuntimeAuditTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "Unexpected app payload"):
                 verify_app(app, "0.1.0")
 
+    def test_mapping_layer_is_scoped_to_the_windows_graphics_package(self):
+        from verify_runtime import windows_graphics_driver
+        env = {"PROGRAMFILES": r"C:\Program Files"}
+        package = r"C:\Program Files\WindowsApps\Microsoft.D3DMappingLayers_1.2608.3.0_x64__8wekyb3d8bbwe\x64\vulkan_dzn.dll"
+        self.assertTrue(windows_graphics_driver(package, env))
+        self.assertFalse(windows_graphics_driver(package.replace("8wekyb3d8bbwe", "other"), env))
+        self.assertFalse(windows_graphics_driver(package.replace("vulkan_dzn.dll", "avcodec-63.dll"), env))
+
     def test_windows_environment_preserves_system_root_and_removes_developer_paths(self):
         for spelling in ["SystemRoot", "SYSTEMROOT", "systemroot"]:
             env = clean_environment({spelling:r"C:\Windows", "Path":r"D:\developer-tools", "WGPU_BACKEND":"vulkan", "DYLD_LIBRARY_PATH":"/custom"}, True)
