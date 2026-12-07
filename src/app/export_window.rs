@@ -612,6 +612,12 @@ impl Window {
             Stroke::new(1., theme::BORDER),
             egui::StrokeKind::Inside,
         );
+        self.preview_controls(ui, c, t);
+        self.trim_timeline(ui, c);
+        self.motion_readout(ui, c, t);
+    }
+
+    fn preview_controls(&mut self, ui: &mut egui::Ui, c: &Config, t: Timeline) {
         ui.horizontal(|ui| {
             if ui
                 .button(if self.playing { "Pause" } else { "Play" })
@@ -629,8 +635,6 @@ impl Window {
             ui.selectable_value(&mut self.clip, false, "Full");
             ui.selectable_value(&mut self.clip, true, "Clip");
         });
-        self.trim_timeline(ui, c);
-        self.motion_readout(ui, c, t);
     }
 
     fn motion_readout(&self, ui: &mut egui::Ui, c: &Config, t: Timeline) {
