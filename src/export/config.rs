@@ -37,6 +37,8 @@ pub enum Quality {
     reason = "independent persisted export controls"
 )]
 pub struct Config {
+    #[serde(with = "crate::playlist::native_path")]
+    pub directory: PathBuf,
     pub base_camera: Option<crate::scene3d::camera::CameraState>,
     pub size: [u32; 2],
     pub fps: u32,
@@ -73,6 +75,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            directory: PathBuf::new(),
             base_camera: None,
             size: [1920, 1080],
             fps: 60,

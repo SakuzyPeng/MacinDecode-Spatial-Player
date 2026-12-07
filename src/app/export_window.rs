@@ -99,11 +99,18 @@ impl PlayerApp {
             || "Spatial audio demo".into(),
             |s| s.to_string_lossy().into_owned(),
         );
-        let dir = source
-            .path()
-            .and_then(Path::parent)
-            .unwrap_or_else(|| Path::new("."));
         let cfg = &self.preferences.video_export;
+        let home =
+            std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from);
+        let movies = home
+            .as_ref()
+            .map(|p| p.join(if cfg!(windows) { "Videos" } else { "Movies" }));
+        let dir = Some(cfg.directory.as_path())
+            .filter(|p| p.is_dir())
+            .or_else(|| movies.as_deref().filter(|p| p.is_dir()))
+            .or_else(|| home.as_deref().filter(|p| p.is_dir()))
+            .or_else(|| source.path().and_then(Path::parent))
+            .unwrap_or_else(|| Path::new("."));
         let path = dir.join(format!(
             "{title} - object view.{}",
             if cfg.prores { "mov" } else { "mp4" }
@@ -811,7 +818,7 @@ impl Window {
             })
         });
     }
-    fn footer(&mut self, ui: &mut egui::Ui, c: &Config, gpu: &Gpu) {
+    fn footer(&mut self, ui: &mut egui::Ui, c: &mut Config, gpu: &Gpu) {
         if let Some(job) = &self.job {
             if let Some(p) = job.progress.lock().unwrap().clone() {
                 let fraction = (p.frames as f64 / p.total.max(1) as f64).min(1.);
@@ -844,6 +851,9 @@ impl Window {
                     .save_file()
                 {
                     self.path = path.with_extension(ext);
+                    if let Some(parent) = self.path.parent() {
+                        parent.clone_into(&mut c.directory);
+                    }
                 }
             }
             ui.label(self.path.to_string_lossy());
