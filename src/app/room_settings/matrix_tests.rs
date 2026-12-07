@@ -168,8 +168,16 @@ fn matrix_controls_survive_restart_without_applying_levels() {
     let open = page.open();
     page.click(bounds(node(&open, "Link L/R pairs")).center());
     page.click(bounds(node(&open, "9.1.6 (15 ch)")).center());
-    let changed = page.frame(vec![]).0;
-    page.click(bounds(node(&changed, "Upper")).center());
+    let open = page.frame(vec![]).0;
+    page.click(first_toggle(&open).center());
+    let edited = page.draft.clone();
+    assert_ne!(edited, RoomLevels::default());
+    page.click(bounds(node(&open, "Speaker table")).center());
+    let (folded, _) = page.frame(vec![]);
+    assert_eq!(node(&folded, "Speaker table").is_expanded(), Some(false));
+    assert!(visible_speakers(&folded).is_empty());
+    page.click(bounds(node(&folded, "Upper")).center());
+    assert_eq!(page.draft, edited);
     prefs.room_matrix = page.matrix;
     store.save(&prefs).unwrap();
 
@@ -189,6 +197,11 @@ fn matrix_controls_survive_restart_without_applying_levels() {
     );
     assert_eq!(restarted.matrix.layout, RoomMatrixLayout::NineOneSix);
     assert_eq!(restarted.matrix.layer, RoomMatrixLayer::Upper);
+    assert!(visible_speakers(&open).is_empty());
+    restarted.click(bounds(node(&open, "Speaker table")).center());
+    let speakers = visible_speakers(&restarted.frame(vec![]).0);
+    assert!(!speakers.is_empty());
+    assert!(speakers.iter().all(|speaker| speaker.starts_with('U')));
 }
 
 #[test]
@@ -280,7 +293,7 @@ fn matrix_footer_keeps_the_explanation_and_layout_summary_separate() {
         (366., RoomMatrixLayout::TwentyTwoTwo),
     ] {
         page.matrix.layout = layout;
-        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 660.));
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 740.));
         let mut output = page.ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(screen),
@@ -302,7 +315,7 @@ fn matrix_footer_keeps_the_explanation_and_layout_summary_separate() {
                 .unwrap_or_else(|| panic!("missing {prefix}"));
             assert!(
                 clip.intersect(screen).contains_rect(rect),
-                "clipped {prefix}"
+                "width={width}: {prefix} occupies {rect:?}, visible in {clip:?}"
             );
             rect
         };
