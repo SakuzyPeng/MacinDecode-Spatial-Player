@@ -158,6 +158,10 @@ def clean_environment(original, windows):
         if key.startswith(("DYLD_", "WGPU_", "VK_")) or key in ("LD_LIBRARY_PATH", "LD_PRELOAD"):
             env.pop(key)
     if windows:
+        # Adapter enumeration can load machine-registered capture/OSD layers
+        # even for a DX12 window. Keep the smoke process free of injected DLLs
+        # while still checking every module it actually loads.
+        env["VK_LOADER_LAYERS_DISABLE"] = "~implicit~"
         system = env["SYSTEMROOT"]
         env["PATH"] = ";".join([ntpath.join(system, "System32"), system])
     else:

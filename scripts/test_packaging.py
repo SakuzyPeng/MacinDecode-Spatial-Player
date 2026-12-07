@@ -75,6 +75,7 @@ class RuntimeAuditTests(unittest.TestCase):
             self.assertEqual(env["SYSTEMROOT"], r"C:\Windows")
             self.assertEqual(env["PATH"], r"C:\Windows\System32;C:\Windows")
             self.assertNotIn("WGPU_BACKEND", env)
+            self.assertEqual(env["VK_LOADER_LAYERS_DISABLE"], "~implicit~")
             self.assertNotIn("DYLD_LIBRARY_PATH", env)
 
     def check_image(self, image, operation):
