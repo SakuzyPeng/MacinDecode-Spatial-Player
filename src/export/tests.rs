@@ -49,6 +49,9 @@ fn export_demo_and_real_media() {
             hdr,
             mp4_audio: config::Sound::Flac,
             normalize: hdr && !prores,
+            right: hdr && !prores,
+            db: hdr && !prores,
+            readout: crate::app::MeterReadout::Fast,
             ..Default::default()
         };
         let path = dir.join(if prores {
@@ -154,8 +157,13 @@ fn preview_seek_and_export_read_the_same_scene_and_meters() {
                 assert_eq!(expected[i].scene.objects(), pic.scene.objects());
                 assert_eq!(expected[i].scene.trail(0), pic.scene.trail(0));
                 assert_eq!(
-                    expected[i].momentary.map(f32::to_bits),
-                    pic.momentary.map(f32::to_bits)
+                    expected[i]
+                        .meters
+                        .levels(crate::app::MeterReadout::Momentary)
+                        .map(f32::to_bits),
+                    pic.meters
+                        .levels(crate::app::MeterReadout::Momentary)
+                        .map(f32::to_bits)
                 );
                 break;
             }
@@ -318,6 +326,11 @@ fn object_ids_only_appear_on_the_cube_faces() {
         key,
         [ObjectView {
             active: true,
+            energy: crate::scene_view::ObjectEnergy {
+                sum_squares: 120.0,
+                frames: 480,
+                peak: 0.5,
+            },
             ..Default::default()
         }],
         0,
@@ -327,7 +340,9 @@ fn object_ids_only_appear_on_the_cube_faces() {
         scene: mirror.read(key).unwrap(),
         ..Default::default()
     };
-    frame.fast[0] = 0.5;
+    frame
+        .meters
+        .advance(&frame.scene, key, 48_000, Instant::now());
     let stage = Stage::default();
     for (labels, db) in [(true, false), (true, true), (false, true)] {
         let settings = Config {
@@ -335,7 +350,7 @@ fn object_ids_only_appear_on_the_cube_faces() {
             db,
             hud: false,
             meters: false,
-            readout: MeterReadout::Fast,
+            readout: MeterReadout::Momentary,
             ..Default::default()
         };
         let view = Composition {
@@ -355,7 +370,7 @@ fn object_ids_only_appear_on_the_cube_faces() {
         view.overlay(
             &ctx.layer_painter(egui::LayerId::background()),
             rect,
-            |_, _| {},
+            |_, _, _| {},
         );
         let mut output = ctx.end_pass();
         let text: Vec<_> = output
@@ -367,7 +382,7 @@ fn object_ids_only_appear_on_the_cube_faces() {
             })
             .collect();
         if labels && db {
-            assert_eq!(text, ["-6.0 dBFS"]);
+            assert_eq!(text, ["−", "6.7"]);
         } else {
             assert!(text.is_empty());
             assert!(
@@ -378,5 +393,134 @@ fn object_ids_only_appear_on_the_cube_faces() {
             );
         }
         output.textures_delta.clear();
+    }
+}
+
+fn full_meter_bank() -> crate::backend::offline::Picture {
+    use crate::backend::offline::Picture;
+    use crate::decoder::PlaybackKey;
+    use crate::scene_view::{LfeView, MAX_VIEW_OBJECTS, ObjectEnergy, ObjectView, SceneViewMirror};
+    let mirror = SceneViewMirror::new();
+    let key = PlaybackKey::new(1, 0);
+    let signal = ObjectEnergy {
+        frames: 480,
+        sum_squares: 120.,
+        peak: 1.0,
+    };
+    mirror.write_with_lfes(
+        key,
+        (0..MAX_VIEW_OBJECTS).map(|i| ObjectView {
+            element_id: i as u64 + 1,
+            active: true,
+            gain: 1.0,
+            energy: signal,
+            ..Default::default()
+        }),
+        [
+            LfeView {
+                element_id: 100,
+                active: true,
+                ..Default::default()
+            },
+            LfeView {
+                element_id: 101,
+                active: true,
+                ..Default::default()
+            },
+        ],
+        0,
+        48000,
+    );
+    let mut frame = Picture {
+        scene: mirror.read(key).unwrap(),
+        ..Default::default()
+    };
+    frame
+        .meters
+        .advance(&frame.scene, key, 48000, Instant::now());
+    frame
+}
+
+#[test]
+fn exported_right_bank_fits_all_channels_and_draws_live_meter_markers() {
+    use crate::scene_view::MAX_VIEW_OBJECTS;
+    use eframe::egui::{self, Shape};
+    let frame = full_meter_bank();
+    let stage = Stage::default();
+    let settings = Config {
+        right: true,
+        meters: true,
+        labels: false,
+        hud: false,
+        readout: crate::app::MeterReadout::Momentary,
+        ..Default::default()
+    };
+    let view = Composition {
+        settings: &settings,
+        stage: &stage,
+        frame: &frame,
+        seconds: 0.,
+        source_seconds: 0.,
+        duration: 1.,
+    };
+    for size in [egui::vec2(960., 540.), egui::vec2(540., 960.)] {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+        ctx.begin_pass(egui::RawInput {
+            screen_rect: Some(rect),
+            ..Default::default()
+        });
+        view.overlay(
+            &ctx.layer_painter(egui::LayerId::background()),
+            rect,
+            |_, _, _| {},
+        );
+        let mut out = ctx.end_pass();
+        let mut labels = Vec::new();
+        let mut ticks = 0;
+        let mut peaks = 0;
+        let mut clips = 0;
+        for shape in &out.shapes {
+            match &shape.shape {
+                Shape::Text(t) => {
+                    assert!(
+                        shape
+                            .clip_rect
+                            .expand(1.)
+                            .contains_rect(t.visual_bounding_rect()),
+                        "{}",
+                        t.galley.job.text
+                    );
+                    labels.push(t.galley.job.text.as_str());
+                }
+                Shape::LineSegment { stroke, .. } if stroke.color == crate::theme::MUTED => {
+                    ticks += 1;
+                }
+                Shape::LineSegment { stroke, .. } if stroke.color == crate::theme::INK => {
+                    peaks += 1;
+                }
+                Shape::Rect(r) if r.fill == crate::theme::WARNING => clips += 1,
+                _ => {}
+            }
+        }
+        assert!(labels.starts_with(&[
+            "METER BANK",
+            "LUFS-M",
+            crate::app::meter_paint::LEGEND,
+            "L1",
+            "−",
+            "∞",
+            "L2",
+            "−",
+            "∞",
+            "1"
+        ]));
+        assert_eq!(
+            (ticks, peaks, clips),
+            (MAX_VIEW_OBJECTS + 2, MAX_VIEW_OBJECTS, MAX_VIEW_OBJECTS)
+        );
+        assert!(labels.contains(&"22"));
+        out.textures_delta.clear();
     }
 }

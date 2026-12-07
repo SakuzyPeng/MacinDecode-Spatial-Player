@@ -30,6 +30,7 @@ use crate::preferences::{AppPreferences, DataDirectory};
 mod export_window;
 mod head_puck;
 mod library_integration;
+pub(crate) mod meter_paint;
 mod room_settings;
 mod settings_window;
 mod visual_settings;
@@ -206,7 +207,7 @@ fn object_display_number(slot: usize) -> u64 {
 /// stops: `SceneViewMirror::write` holds its last frame when a publication
 /// carries no objects, so a decaying value stored there would freeze at
 /// whatever it last was, while a value chased from here keeps releasing.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct ObjectMeters {
     /// Linear level per slot, after attack and release.
     level: [f32; crate::scene_view::METER_SLOTS],
@@ -256,7 +257,7 @@ pub enum MeterReadout {
 
 impl MeterReadout {
     /// The unit this reads in, which is also the button's whole label.
-    const fn unit(self) -> &'static str {
+    pub(crate) const fn unit(self) -> &'static str {
         match self {
             Self::Fast => "dBFS",
             Self::Momentary => "LUFS-M",
@@ -435,7 +436,7 @@ impl ObjectMeters {
 
     /// What the bank should draw for `slot`: the reading, its peak marker and
     /// whether the object clipped recently.
-    fn bank_row(&self, slot: usize, readout: MeterReadout) -> (f32, f32, bool) {
+    pub(crate) fn bank_row(&self, slot: usize, readout: MeterReadout) -> (f32, f32, bool) {
         let level = self.levels(readout)[slot];
         (
             level,
@@ -485,7 +486,7 @@ impl ObjectMeters {
     /// deliberately blind to whether the loudness readout is on — that is a
     /// third, independent switch, and an object worth hiding is worth hiding
     /// whether or not its level is being printed.
-    fn drawn_presence(&self, slot: usize, fading: bool, readout: MeterReadout) -> f32 {
+    pub(crate) fn drawn_presence(&self, slot: usize, fading: bool, readout: MeterReadout) -> f32 {
         if fading {
             self.presence(slot, readout)
         } else {
@@ -507,60 +508,6 @@ fn loudness_fraction(loudness: f32) -> f32 {
     let quiet =
         (loudness.max(0.0).log10() / scene3d::params::METER_FLOOR_GAIN.log10()).clamp(0.0, 1.0);
     1.0 - quiet
-}
-
-/// One meter row's track: the level, the gain it was asked for, the peak
-/// marker and a clip.
-fn draw_meter_track(
-    painter: &egui::Painter,
-    track: egui::Rect,
-    level: f32,
-    gain: f32,
-    peak: f32,
-    clipped: bool,
-) {
-    /// The sliver of track at full scale that a clip lights up.
-    const CLIP_SEGMENT: f32 = 3.0;
-
-    painter.rect_filled(track, 1.0, theme::HOVER);
-    let filled = track.width() * loudness_fraction(level);
-    painter.rect_filled(
-        egui::Rect::from_min_size(track.min, egui::vec2(filled, track.height())),
-        1.0,
-        theme::ACCENT,
-    );
-    // Gain on the same scale as the level, which is the whole point of putting
-    // them on one track: a fill far short of the tick is an object that was
-    // positioned and gained and has nothing in its track.
-    let gain_x = track.left() + track.width() * loudness_fraction(gain);
-    painter.line_segment(
-        [
-            egui::pos2(gain_x, track.top()),
-            egui::pos2(gain_x, track.bottom()),
-        ],
-        Stroke::new(1.0, theme::MUTED),
-    );
-    if peak > 0.0 {
-        let peak_x = track.left() + track.width() * loudness_fraction(peak);
-        painter.line_segment(
-            [
-                egui::pos2(peak_x, track.top()),
-                egui::pos2(peak_x, track.bottom()),
-            ],
-            Stroke::new(1.5, theme::INK),
-        );
-    }
-    if clipped {
-        // At the right end, because that is where full scale is.
-        painter.rect_filled(
-            egui::Rect::from_min_size(
-                egui::pos2(track.right() - CLIP_SEGMENT, track.top()),
-                egui::vec2(CLIP_SEGMENT, track.height()),
-            ),
-            1.0,
-            theme::WARNING,
-        );
-    }
 }
 
 /// What a meter row says when the pointer rests on it: the things the row draws
@@ -2543,7 +2490,7 @@ impl PlayerApp {
             .flat_map(crate::scene_view::SceneViewFrame::lfes)
             .collect();
         egui::Panel::right("meter-bank")
-            .exact_size(240.0)
+            .exact_size(meter_paint::BANK_WIDTH)
             .resizable(false)
             // The frame already provides a clipped border. The automatic
             // separator is painted on the parent and can cross the transport.
@@ -2587,7 +2534,7 @@ impl PlayerApp {
                     });
                 });
                 ui.label(
-                    RichText::new("tick = gain · line = peak · red = clip")
+                    RichText::new(meter_paint::LEGEND)
                         .size(10.0)
                         .color(theme::MUTED),
                 );
@@ -2624,11 +2571,7 @@ impl PlayerApp {
             });
     }
 
-    /// One row per object: number, track, readout.
-    #[allow(
-        clippy::too_many_lines,
-        reason = "one row draws the same reading for objects and up to two LFEs"
-    )]
+    /// One row per object, preceded by any LFE channels.
     fn draw_meter_rows(
         &self,
         ui: &mut egui::Ui,
@@ -2636,121 +2579,23 @@ impl PlayerApp {
         lfes: &[crate::scene_view::LfeView],
         readout: MeterReadout,
     ) {
-        /// Row height in points, before the theme's inter-row spacing.
-        const ROW_HEIGHT: f32 = 18.0;
-        /// Width reserved for the row number, wide enough for two digits.
-        const NUMBER_CELL: f32 = 16.0;
-        const GAP: f32 = 8.0;
-
-        let font = egui::FontId::monospace(scene3d::params::NAMEPLATE_TEXT_POINTS);
-        let measure = |text: String| {
-            ui.painter()
-                .layout_no_wrap(text, font.clone(), theme::TEXT)
-                .rect
-                .width()
-        };
-        // Measured from the widest readout the scale can produce, exactly as
-        // the nameplate is, so the two columns of digits line up.
-        let cell = measure("0".to_owned());
-        let readout_width = measure("0".repeat(scene3d::params::NAMEPLATE_CELLS));
-
-        let lfe_rows = lfes.iter().enumerate().map(|(index, lfe)| {
-            (
-                crate::scene_view::LFE_METER_SLOT + index,
-                0,
-                crate::scene_view::ObjectView {
-                    element_id: lfe.element_id,
-                    active: lfe.active,
-                    gain: lfe.gain,
-                    ..Default::default()
-                },
-            )
-        });
-        let rows = lfe_rows.chain(
-            objects
-                .iter()
-                .enumerate()
-                .map(|(slot, object)| (slot, object_display_number(slot), *object)),
-        );
-        for (slot, number, object) in rows {
-            let is_lfe = slot >= crate::scene_view::LFE_METER_SLOT;
-            let (level, peak, clipped) = self.object_meters.bank_row(slot, readout);
+        let style = meter_paint::MeterPainter::new(ui.painter(), 1.0);
+        for (slot, label, object) in meter_paint::bank_rows(objects, lfes) {
+            let reading = self.object_meters.bank_row(slot, readout);
             let (rect, response) = ui.allocate_exact_size(
-                egui::vec2(ui.available_width(), ROW_HEIGHT),
+                egui::vec2(ui.available_width(), meter_paint::ROW_HEIGHT),
                 egui::Sense::hover(),
             );
-            let silent = level == 0.0;
-            let value_right = rect.right();
-            let decibels = readout_decibels(level, readout);
-            let (sign, magnitude) = decibel_cells((!silent).then_some(decibels));
-
-            let painter = ui.painter();
-            painter.text(
-                egui::pos2(rect.left() + NUMBER_CELL, rect.center().y),
-                Align2::RIGHT_CENTER,
-                if is_lfe && lfes.len() > 1 {
-                    format!("L{}", slot - crate::scene_view::LFE_METER_SLOT + 1)
-                } else {
-                    number.to_string()
-                },
-                font.clone(),
-                // An inactive element has metadata the renderer would not
-                // spatialize; its level is still real, its identity is not.
-                if object.active {
-                    theme::TEXT
-                } else {
-                    theme::MUTED
-                },
-            );
-
-            let track = egui::Rect::from_min_max(
-                egui::pos2(rect.left() + NUMBER_CELL + GAP, rect.top() + 3.0),
-                egui::pos2(value_right - readout_width - GAP, rect.bottom() - 3.0),
-            );
-            draw_meter_track(painter, track, level, object.gain, peak, clipped);
-
-            let colour = if clipped {
-                theme::WARNING
-            } else if silent {
-                theme::MUTED
-            } else {
-                theme::TEXT
-            };
-            painter.text(
-                egui::pos2(value_right - readout_width, rect.center().y),
-                Align2::LEFT_CENTER,
-                sign,
-                font.clone(),
-                colour,
-            );
-            // Infinity has no decimal point to align, so it sits against the
-            // sign instead of against the last cell — the same rule the
-            // nameplate follows, for the same reason.
-            if silent {
-                painter.text(
-                    egui::pos2(value_right - readout_width + cell, rect.center().y),
-                    Align2::LEFT_CENTER,
-                    magnitude,
-                    font.clone(),
-                    colour,
-                );
-            } else {
-                painter.text(
-                    egui::pos2(value_right, rect.center().y),
-                    Align2::RIGHT_CENTER,
-                    magnitude,
-                    font.clone(),
-                    colour,
-                );
-            }
-
-            if is_lfe {
+            style.row(ui.painter(), rect, &label, &object, reading, readout);
+            if slot >= crate::scene_view::LFE_METER_SLOT {
                 response.on_hover_text(format!(
                     "LFE {} · independent low-frequency channel",
                     slot - crate::scene_view::LFE_METER_SLOT + 1
                 ));
             } else {
-                response.on_hover_text(meter_row_tooltip(slot, &object, peak, clipped, readout));
+                response.on_hover_text(meter_row_tooltip(
+                    slot, &object, reading.1, reading.2, readout,
+                ));
             }
         }
     }
@@ -3288,133 +3133,19 @@ impl PlayerApp {
             }
 
             if self.object_loudness_visible {
-                self.draw_object_nameplates(ui, rect, nameplates, room);
+                meter_paint::nameplates(
+                    ui.painter(),
+                    &self.camera,
+                    rect,
+                    nameplates,
+                    room,
+                    self.meter_readout,
+                    1.0,
+                );
             }
             self.draw_camera_presets(ui, rect);
             self.draw_camera_readout(ui, rect, hidden_objects);
         });
-    }
-
-    /// The floating loudness readout above each object.
-    ///
-    /// Screen space, because `MeshBuilder` emits world geometry only and a
-    /// readout has to stay the same size at any zoom. That costs the depth test
-    /// the face numbers get for free, which is the trade this carries
-    /// deliberately: the plate reports loudness and nothing else, so it never
-    /// has to be big enough for an identity as well, and the number that says
-    /// *which* object this is stays printed on the cube's six faces where the
-    /// depth buffer still hides the ones behind it. Neither toggle moves the
-    /// other; each reading has one home.
-    fn draw_object_nameplates(
-        &self,
-        ui: &egui::Ui,
-        stage: egui::Rect,
-        objects: &[scene3d::scene::SceneObject<'_>],
-        room: Option<scene3d::switch::InRoom<'_>>,
-    ) {
-        let font = egui::FontId::monospace(scene3d::params::NAMEPLATE_TEXT_POINTS);
-        let pad = scene3d::params::NAMEPLATE_PAD_POINTS;
-        let strip = scene3d::params::NAMEPLATE_STRIP_POINTS;
-        // Measured from the widest readout the scale can produce, once, rather
-        // than from the value each plate happens to show.
-        let widest = "0".repeat(scene3d::params::NAMEPLATE_CELLS);
-        let measure = |text: String| {
-            ui.painter()
-                .layout_no_wrap(text, font.clone(), theme::TEXT)
-                .rect
-                .width()
-        };
-        let cell = measure("0".to_owned());
-        let plate_width = measure(widest) + pad * 2.0;
-        let plate_height = scene3d::params::NAMEPLATE_TEXT_POINTS + strip + 6.0;
-
-        // Farthest first, so a nearer plate lands on top of the one behind it.
-        // Without a depth buffer this is the only ordering available, and it is
-        // at least the ordering the objects themselves have.
-        let direction = self.camera.direction();
-        let mut plates: Vec<_> = objects
-            .iter()
-            .filter(|object| object.active)
-            .filter_map(|object| {
-                let ([x, y, z], height) = nameplate_anchor(object, room)?;
-                let depth = x * direction[0] + y * direction[1] + z * direction[2];
-                let point = [x, y + height / 2.0 + scene3d::params::NAMEPLATE_OFFSET, z];
-                Some((depth, point, object))
-            })
-            .collect();
-        plates.sort_by(|(left, ..), (right, ..)| left.total_cmp(right));
-
-        let painter = ui.painter().with_clip_rect(stage);
-        for (_, point, object) in plates {
-            let anchor = self.camera.project(point, stage);
-            // A plate that says nothing but -∞ forever is what crowds the
-            // view, so it steps back as soon as it has nothing to report and,
-            // once the fade has carried it all the way out, is not laid out at
-            // all. The count above the stage is where that object is accounted
-            // for from then on.
-            let silent = object.loudness == 0.0;
-            let alpha = plate_alpha(silent, object.presence);
-            if alpha <= 0.0 {
-                continue;
-            }
-            let plate = egui::Rect::from_min_size(
-                egui::pos2(anchor.x - plate_width / 2.0, anchor.y - plate_height),
-                egui::vec2(plate_width, plate_height),
-            );
-            painter.rect_filled(plate, 2.5, fade(theme::INK, 0.70 * alpha));
-
-            // The sign owns its own cell and the digits are right-aligned
-            // against the last, so neither walks sideways as the level moves.
-            // Infinity has no decimal point to align, so it sits next to the
-            // sign instead — which is what keeps the sign itself still in every
-            // state the readout has.
-            let decibels = readout_decibels(object.loudness, self.meter_readout);
-            let baseline = plate.top() + (plate.height() - strip) / 2.0;
-            let text_colour = if decibels > self.meter_readout.offset_decibels() - 0.5 && !silent {
-                fade(theme::WARNING, alpha)
-            } else {
-                fade(theme::BACKGROUND, alpha)
-            };
-            let (sign, magnitude) = decibel_cells((!silent).then_some(decibels));
-            painter.text(
-                egui::pos2(plate.left() + pad, baseline),
-                Align2::LEFT_CENTER,
-                sign,
-                font.clone(),
-                text_colour,
-            );
-            if silent {
-                painter.text(
-                    egui::pos2(plate.left() + pad + cell, baseline),
-                    Align2::LEFT_CENTER,
-                    magnitude,
-                    font.clone(),
-                    text_colour,
-                );
-            } else {
-                painter.text(
-                    egui::pos2(plate.right() - pad, baseline),
-                    Align2::RIGHT_CENTER,
-                    magnitude,
-                    font.clone(),
-                    text_colour,
-                );
-            }
-
-            // The same value as a strip, which is what makes a row of plates
-            // scannable without reading every digit.
-            let filled = plate_width * loudness_fraction(object.loudness);
-            let track = egui::Rect::from_min_size(
-                egui::pos2(plate.left(), plate.bottom() - strip),
-                egui::vec2(plate_width, strip),
-            );
-            painter.rect_filled(track, 0.0, fade(theme::INK, 0.35 * alpha));
-            painter.rect_filled(
-                egui::Rect::from_min_size(track.min, egui::vec2(filled, strip)),
-                0.0,
-                fade(theme::ACCENT, alpha),
-            );
-        }
     }
 
     /// Live camera state, bottom-left of the stage.

@@ -26,7 +26,8 @@ fn pixel(at:vec2u)->vec4f {
     let pos=vec2f(at)+0.5;
     if cfg.hdr!=0u && inside(pos,meters.extent) {
         for(var i=0u;i<24u;i++){
-            if inside(pos,meters.tip[i]) {
+            // Ink markers can overlap the HDR tip. Brighten only the bar fill.
+            if inside(pos,meters.tip[i]) && all(abs(o.rgb-meters.boost[i].yzw)<vec3f(0.5/255.0)) {
                 ink*=1.0+meters.boost[i].x/max(0.001,max(ink.r,max(ink.g,ink.b)));
                 break;
             }

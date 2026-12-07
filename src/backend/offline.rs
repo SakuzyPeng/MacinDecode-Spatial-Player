@@ -53,8 +53,7 @@ impl Timeline {
 #[derive(Clone, Debug, Default)]
 pub struct Picture {
     pub scene: SceneViewFrame,
-    pub fast: [f32; crate::scene_view::METER_SLOTS],
-    pub momentary: [f32; crate::scene_view::METER_SLOTS],
+    pub meters: crate::app::ObjectMeters,
 }
 
 pub enum Event<'a> {
@@ -335,8 +334,7 @@ pub fn walk(
                         index,
                         &Picture {
                             scene,
-                            fast: *meters.levels(crate::app::MeterReadout::Fast),
-                            momentary: *meters.levels(crate::app::MeterReadout::Momentary),
+                            meters: meters.clone(),
                         },
                     ))?;
                     index += 1;

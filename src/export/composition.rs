@@ -6,7 +6,7 @@
 )]
 use super::config::Config;
 use crate::{
-    app::MeterReadout,
+    app::{MeterReadout, meter_paint},
     backend::offline::Picture,
     scene_view::LFE_METER_SLOT,
     scene3d::{
@@ -30,6 +30,7 @@ pub struct Stage {
     pub camera: Camera,
     pub figure: Figure,
     pub seated: bool,
+    pub fade_silent: bool,
     pub skin: Option<Arc<Skin>>,
     pub room: Option<RoomView>,
 }
@@ -49,7 +50,7 @@ impl Composition<'_> {
         let mut stage = rect;
         if self.settings.meters {
             if self.settings.right {
-                stage.max.x -= 126.0 * Self::scale(rect);
+                stage.max.x -= meter_paint::BANK_WIDTH * Self::bank_scale(rect);
             } else {
                 stage.max.y -= 62.0 * Self::scale(rect);
             }
@@ -70,12 +71,11 @@ impl Composition<'_> {
                 progress: 1.0,
             })
     }
+    fn bank_scale(rect: Rect) -> f32 {
+        Self::scale(rect).min(rect.width() * 0.4 / meter_paint::BANK_WIDTH)
+    }
     fn levels(&self) -> &[f32] {
-        if self.settings.readout == MeterReadout::Momentary {
-            &self.frame.momentary
-        } else {
-            &self.frame.fast
-        }
+        self.frame.meters.levels(self.settings.readout)
     }
     fn object(&self, slot: usize) -> SceneObject<'_> {
         let f = &self.frame.scene;
@@ -146,31 +146,48 @@ impl Composition<'_> {
         };
         format!("{:.1}", 20.0 * level.log10() + offset)
     }
-    pub fn overlay(&self, painter: &Painter, rect: Rect, peak: impl FnMut(Rect, f32)) {
+    pub fn overlay(&self, painter: &Painter, rect: Rect, peak: impl FnMut(Rect, f32, Color32)) {
         let scale = Self::scale(rect);
         let stage = self.stage_rect(rect);
         let stage_painter = painter.with_clip_rect(stage);
         let mono = FontId::monospace(10.5 * scale);
         if self.settings.labels && self.settings.db {
             let camera = self.camera();
-            for i in 0..self.frame.scene.objects().len() {
-                let object = self.object(i);
-                if !object.active {
-                    continue;
-                }
-                let [x, y, z] = scene::object_position(&object, object.position, self.room());
-                let pos = camera.project([x, y + 0.12, z], stage);
-                let unit = if self.settings.readout == MeterReadout::Momentary {
-                    "LUFS-M"
-                } else {
-                    "dBFS"
-                };
-                let text = format!("{} {unit}", self.db(object.loudness));
-                let galley = stage_painter.layout_no_wrap(text, mono.clone(), theme::INK);
-                let label = Align2::CENTER_BOTTOM.anchor_size(pos, galley.size());
-                stage_painter.rect_filled(label.expand(2.0 * scale), 0.0, theme::SURFACE);
-                stage_painter.galley(label.min, galley, theme::INK);
-            }
+            let lfes = self.frame.scene.lfes().count();
+            let plates: Vec<_> = (0..self.frame.scene.objects().len())
+                .map(|i| SceneObject {
+                    presence: self.frame.meters.drawn_presence(
+                        i,
+                        self.stage.fade_silent,
+                        self.settings.readout,
+                    ),
+                    ..self.object(i)
+                })
+                .chain(self.frame.scene.lfes().enumerate().map(|(i, lfe)| {
+                    let slot = LFE_METER_SLOT + i;
+                    SceneObject {
+                        lfe_slot: Some((i, lfes)),
+                        active: lfe.active,
+                        gain: lfe.gain,
+                        loudness: self.levels()[slot],
+                        presence: self.frame.meters.drawn_presence(
+                            slot,
+                            self.stage.fade_silent,
+                            self.settings.readout,
+                        ),
+                        ..Default::default()
+                    }
+                }))
+                .collect();
+            meter_paint::nameplates(
+                &stage_painter,
+                &camera,
+                stage,
+                &plates,
+                self.room(),
+                self.settings.readout,
+                scale,
+            );
         }
         if self.settings.hud {
             stage_painter.text(
@@ -189,16 +206,103 @@ impl Composition<'_> {
             );
         }
         if self.settings.meters {
-            self.draw_meters(painter, rect, scale, &mono, peak);
+            if self.settings.right {
+                self.right_meters(painter, rect, peak);
+            } else {
+                self.bottom_meters(painter, rect, scale, &mono, peak);
+            }
         }
     }
-    fn draw_meters(
+    fn right_meters(
+        &self,
+        painter: &Painter,
+        rect: Rect,
+        mut highlight: impl FnMut(Rect, f32, Color32),
+    ) {
+        let scale = Self::bank_scale(rect);
+        let bank = Rect::from_min_max(self.stage_rect(rect).right_top(), rect.max);
+        let painter = painter.with_clip_rect(bank);
+        painter.rect(
+            bank,
+            0.,
+            theme::SURFACE,
+            egui::Stroke::new(scale, theme::BORDER),
+            egui::StrokeKind::Inside,
+        );
+        let inner = bank.shrink(18. * scale);
+        let readout = self.settings.readout;
+        let header = Rect::from_min_size(inner.min, vec2(inner.width(), 28. * scale));
+        let small = FontId::proportional(10. * scale);
+        painter.text(
+            header.left_center(),
+            Align2::LEFT_CENTER,
+            "METER BANK",
+            small.clone(),
+            theme::MUTED,
+        );
+        let unit = Rect::from_min_max(pos2(header.right() - 58. * scale, header.top()), header.max);
+        painter.rect(
+            unit,
+            0.,
+            theme::SURFACE,
+            egui::Stroke::new(scale, theme::BORDER),
+            egui::StrokeKind::Inside,
+        );
+        painter.text(
+            unit.center(),
+            Align2::CENTER_CENTER,
+            readout.unit(),
+            small.clone(),
+            theme::TEXT,
+        );
+        painter.text(
+            pos2(inner.left(), header.bottom() + 9. * scale),
+            Align2::LEFT_TOP,
+            meter_paint::LEGEND,
+            small.clone(),
+            theme::MUTED,
+        );
+        let first = header.bottom() + 40. * scale;
+        let lfes: Vec<_> = self.frame.scene.lfes().collect();
+        let objects = self.frame.scene.objects();
+        let hidden = self.frame.scene.hidden_objects();
+        let count = objects.len() + lfes.len() + usize::from(hidden > 0);
+        let pitch = ((inner.bottom() - first) / count.max(1) as f32).min(27. * scale);
+        let row_scale = scale.min(pitch / meter_paint::ROW_HEIGHT);
+        let style = meter_paint::MeterPainter::new(&painter, row_scale);
+        for (i, (slot, label, object)) in meter_paint::bank_rows(objects, &lfes).enumerate() {
+            let row = Rect::from_min_size(
+                pos2(inner.left(), first + i as f32 * pitch),
+                vec2(inner.width(), meter_paint::ROW_HEIGHT * row_scale),
+            );
+            let reading = self.frame.meters.bank_row(slot, readout);
+            let fill = style.row(&painter, row, &label, &object, reading, readout);
+            if fill.width() > 0. {
+                let tip = Rect::from_min_max(
+                    pos2((fill.right() - 2. * row_scale).max(fill.left()), fill.top()),
+                    fill.max,
+                );
+                highlight(tip, (reading.0.sqrt() * 2.).min(1.), theme::ACCENT);
+            }
+        }
+        if hidden > 0 {
+            painter.text(
+                pos2(inner.left(), first + (count - 1) as f32 * pitch),
+                Align2::LEFT_TOP,
+                format!("+{hidden} beyond the view limit"),
+                small,
+                theme::MUTED,
+            );
+        }
+    }
+
+    fn bottom_meters(
         &self,
         painter: &Painter,
         rect: Rect,
         scale: f32,
         mono: &FontId,
-        mut peak: impl FnMut(Rect, f32),
+        mut peak: impl FnMut(Rect, f32, Color32),
     ) {
         let stage = self.stage_rect(rect);
         let slots = self
@@ -216,15 +320,7 @@ impl Composition<'_> {
                     .map(|(i, _)| (LFE_METER_SLOT + i, format!("L{}", i + 1))),
             )
             .collect::<Vec<_>>();
-        let right = self.settings.right;
-        let bank = Rect::from_min_max(
-            if right {
-                stage.right_top()
-            } else {
-                stage.left_bottom()
-            },
-            rect.max,
-        );
+        let bank = Rect::from_min_max(stage.left_bottom(), rect.max);
         painter.rect_filled(bank, 0.0, theme::SURFACE);
         let bank = bank.shrink(5. * scale);
         painter.text(
@@ -238,24 +334,12 @@ impl Composition<'_> {
             mono.clone(),
             theme::MUTED,
         );
-        let unit = if right {
-            bank.height() - 15. * scale
-        } else {
-            bank.width()
-        } / slots.len().max(1) as f32;
+        let unit = bank.width() / slots.len().max(1) as f32;
         for (j, (slot, label)) in slots.into_iter().enumerate() {
-            let at = bank.min
-                + vec2(
-                    if right { 0.0 } else { j as f32 * unit },
-                    15. * scale + if right { j as f32 * unit } else { 0.0 },
-                );
+            let at = bank.min + vec2(j as f32 * unit, 15. * scale);
             let level = self.levels()[slot];
-            let width = if right { bank.width() } else { unit } - 2. * scale;
-            let height = if right {
-                (unit * 0.22).min(4. * scale)
-            } else {
-                6. * scale
-            };
+            let width = unit - 2. * scale;
+            let height = 6. * scale;
             let track =
                 Rect::from_min_size(at + vec2(0., 12. * scale), vec2(width.max(1.), height));
             painter.text(at, Align2::LEFT_TOP, label, mono.clone(), theme::INK);
@@ -272,22 +356,19 @@ impl Composition<'_> {
             let f = (1. + 20. * level.max(1e-6).log10() / 60.).clamp(0., 1.);
             let fill =
                 Rect::from_min_size(track.min, egui::vec2(track.width() * f, track.height()));
+            let colour = if level >= 1. {
+                theme::WARNING
+            } else {
+                theme::ACCENT
+            };
             if fill.width() > 0. && level > 0. {
                 let tip = Rect::from_min_max(
                     pos2((fill.right() - 2. * scale).max(fill.left()), fill.top()),
                     fill.max,
                 );
-                peak(tip, (level.sqrt() * 2.).min(1.));
+                peak(tip, (level.sqrt() * 2.).min(1.), colour);
             }
-            painter.rect_filled(
-                fill,
-                0.0,
-                if level >= 1. {
-                    Color32::from_rgb(176, 72, 58)
-                } else {
-                    theme::ACCENT
-                },
-            );
+            painter.rect_filled(fill, 0.0, colour);
         }
     }
 }

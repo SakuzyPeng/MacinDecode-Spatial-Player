@@ -216,11 +216,16 @@ impl Frames {
             |ui| {
                 let mut count = 0;
                 let mut extent = egui::Rect::NOTHING;
-                picture.overlay(ui.painter(), rect, |tip, strength| {
+                picture.overlay(ui.painter(), rect, |tip, strength, colour| {
                     if headroom > 0. {
                         extent = extent.union(tip);
                         lights[1 + count] = [tip.left(), tip.top(), tip.right(), tip.bottom()];
-                        lights[25 + count][0] = headroom * strength;
+                        lights[25 + count] = [
+                            headroom * strength,
+                            f32::from(colour.r()) / 255.0,
+                            f32::from(colour.g()) / 255.0,
+                            f32::from(colour.b()) / 255.0,
+                        ];
                         count += 1;
                     }
                 });

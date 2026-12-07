@@ -135,6 +135,7 @@ impl PlayerApp {
             camera: cfg.base_camera.map_or(self.camera, Camera::from_state),
             figure: crate::scene3d::figure::Figure::default(),
             seated: self.listener_seated,
+            fade_silent: self.fade_silent_objects,
             room,
             skin: self.skins.active.clone().map(Arc::new),
         };
@@ -730,7 +731,7 @@ impl Window {
             if !callback.is_empty() {
                 painter.add(callback.into_shape(picture.stage_rect(rect)));
             }
-            picture.overlay(&painter, rect, |_, _| {});
+            picture.overlay(&painter, rect, |_, _, _| {});
         } else {
             painter.text(
                 rect.center(),
