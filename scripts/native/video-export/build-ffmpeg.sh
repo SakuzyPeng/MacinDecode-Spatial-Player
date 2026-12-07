@@ -4,12 +4,12 @@ set -eu
 args=(--prefix=/ --enable-shared --disable-static --disable-programs --disable-doc
       --disable-debug --disable-network --disable-autodetect --disable-everything
       --disable-avfilter --disable-avdevice --enable-muxer=mov,mp4
-      --enable-protocol=file --enable-bsf=hevc_mp4toannexb)
+      --enable-protocol=file --enable-demuxer=mov --enable-bsf=hevc_mp4toannexb,hevc_metadata)
 case "$1" in
     aarch64-apple-darwin)
         export MACOSX_DEPLOYMENT_TARGET=14.0
         args+=(--cc=/usr/bin/clang --enable-videotoolbox --enable-audiotoolbox
-               --enable-encoder=hevc_videotoolbox,aac,prores_ks --install-name-dir=@rpath)
+               --enable-encoder=hevc_videotoolbox,aac,alac,flac,prores_ks --install-name-dir=@rpath)
         ;;
     x86_64-pc-windows-msvc)
         export PKG_CONFIG_LIBDIR="${WIN_DEPS:?}/lib/pkgconfig"
@@ -18,7 +18,7 @@ case "$1" in
                --pkg-config=pkg-config --enable-mediafoundation --enable-d3d11va
                --enable-amf --enable-nvenc --enable-ffnvcodec --enable-libvpl
                "--extra-cflags=-I$WIN_DEPS/include" --enable-parser=hevc
-               --enable-encoder=hevc_mf,hevc_nvenc,hevc_qsv,hevc_amf,aac,prores_ks)
+               --enable-encoder=hevc_mf,hevc_nvenc,hevc_qsv,hevc_amf,aac,alac,flac,prores_ks)
         ;;
     *) exit 2 ;;
 esac
