@@ -10,7 +10,7 @@ const FONT_FILE_NAME: &str = "NotoSansCJKsc-Regular.otf";
 const FONT_OVERRIDE_ENV: &str = "MACINDECODE_UI_FONT_PATH";
 const FONT_CACHE_ENV: &str = "MACINDECODE_UI_FONT_CACHE_DIR";
 const FONT_SHA256: &str = "2c76254f6fc379fddfce0a7e84fb5385bb135d3e399294f6eeb6680d0365b74b";
-const FONT_URL: &str = "https://cdn.jsdelivr.net/gh/notofonts/noto-cjk@165c01b46ea533872e002e0785ff17e44f6d97d8c/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf";
+const FONT_URL: &str = "https://raw.githubusercontent.com/notofonts/noto-cjk/165c01b46ea533872e002e0785ff17e44f6d97d8c/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf";
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
