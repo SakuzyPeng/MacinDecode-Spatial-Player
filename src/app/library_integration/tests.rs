@@ -1261,12 +1261,15 @@ fn bitstream_details_button_toggles_the_details_window() {
     settle(&mut app, &ctx);
     let list = app.library.desired_browse.unwrap();
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/audio/atmos-assist-source.m4a");
-    app.library.mutate(Mutation::Add(list, vec![path.clone()]));
+    app.library.mutate(Mutation::Add(list, vec![path]));
     settle(&mut app, &ctx);
     app.browse.saved.focus = Some(app.library.browse.as_ref().unwrap().entries[0].id);
+    // Inspection is keyed by the library's canonical path, including the
+    // verbatim prefix on Windows.
+    let inspected = app.selected_path().unwrap().to_owned();
     until(&mut app, &ctx, |a| {
         matches!(
-            a.inspection.state(&path),
+            a.inspection.state(&inspected),
             Some(crate::inspection::InspectionState::Ready(_))
         )
     });
