@@ -287,14 +287,18 @@ impl Layout {
                         .with_bed_label(
                             labels[channel].to_str().expect("ASCII speaker label"),
                             None,
+                            description.name,
                         ),
                     );
                 }
-                None => lfes.push(SceneLfePcm::new(
-                    id,
-                    Some(SpatialObjectState::new(true, None, Some(1.0), true)),
-                    samples,
-                )),
+                None => lfes.push(
+                    SceneLfePcm::new(
+                        id,
+                        Some(SpatialObjectState::new(true, None, Some(1.0), true)),
+                        samples,
+                    )
+                    .with_channel_label(description.name),
+                ),
             }
         }
         let mut block =

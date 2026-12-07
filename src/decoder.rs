@@ -126,6 +126,7 @@ pub struct SceneSignature {
     presentation_id: Option<u32>,
     object_element_ids: Vec<u64>,
     lfe_element_ids: Vec<u64>,
+    pub(crate) lfe_channel_labels: [Option<&'static str>; 2],
     pub(crate) bed_speakers: Vec<BedSpeaker>,
     pub(crate) apac_array: Option<crate::apac::FixedLayout>,
 }
@@ -146,6 +147,7 @@ impl SceneSignature {
             object_element_ids,
             lfe_element_ids: lfe_element_id.into_iter().collect(),
             bed_speakers: Vec::new(),
+            lfe_channel_labels: [None; 2],
             apac_array: None,
         }
     }
@@ -172,6 +174,8 @@ impl SceneSignature {
         signature
             .bed_speakers
             .sort_unstable_by_key(|speaker| speaker.id);
+        signature.lfe_channel_labels =
+            std::array::from_fn(|index| block.lfes().get(index).and_then(|lfe| lfe.channel_label));
         signature.apac_array = block.apac_array;
         signature.lfe_element_ids = block.lfes().iter().map(SceneLfePcm::element_id).collect();
         signature
@@ -544,6 +548,8 @@ impl SpatialObjectState {
 
 #[derive(Debug)]
 pub struct SceneObjectPcm {
+    #[cfg(feature = "decode")]
+    pub(crate) channel_label: Option<&'static str>,
     bed_speaker: Option<BedSpeaker>,
     element_id: u64,
     initial_state: Option<SpatialObjectState>,
@@ -552,7 +558,13 @@ pub struct SceneObjectPcm {
 
 impl SceneObjectPcm {
     #[cfg(feature = "decode")]
-    fn with_bed_label(mut self, label: &'static str, alternate: Option<&'static str>) -> Self {
+    fn with_bed_label(
+        mut self,
+        label: &'static str,
+        alternate: Option<&'static str>,
+        display: &'static str,
+    ) -> Self {
+        self.channel_label = Some(display);
         self.bed_speaker = Some(BedSpeaker {
             id: self.element_id,
             label,
@@ -568,6 +580,8 @@ impl SceneObjectPcm {
         samples: Vec<f32>,
     ) -> Self {
         Self {
+            #[cfg(feature = "decode")]
+            channel_label: None,
             bed_speaker: None,
             element_id,
             initial_state,
@@ -590,12 +604,19 @@ impl SceneObjectPcm {
 
 #[derive(Debug)]
 pub struct SceneLfePcm {
+    channel_label: Option<&'static str>,
     element_id: u64,
     initial_state: Option<SpatialObjectState>,
     samples: Vec<f32>,
 }
 
 impl SceneLfePcm {
+    #[cfg(feature = "decode")]
+    fn with_channel_label(mut self, label: &'static str) -> Self {
+        self.channel_label = Some(label);
+        self
+    }
+
     #[cfg(any(feature = "decode", test))]
     pub(super) fn new(
         element_id: u64,
@@ -603,6 +624,7 @@ impl SceneLfePcm {
         samples: Vec<f32>,
     ) -> Self {
         Self {
+            channel_label: None,
             element_id,
             initial_state,
             samples,

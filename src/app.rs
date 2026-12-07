@@ -150,8 +150,7 @@ pub struct PlayerApp {
     hptf_filter: String,
     skin_picker: Option<Pin<Box<dyn Future<Output = Option<rfd::FileHandle>>>>>,
     camera: scene3d::camera::Camera,
-    /// Whether zero-based LFE / one-based dynamic-object numbers are printed
-    /// on every element face.
+    /// Whether source channel names and dynamic-object numbers appear on each face.
     object_numbers_visible: bool,
     /// Whether the measured loudness channels are drawn. Measurement always
     /// runs on the audio side; this decides only what the picture carries.
@@ -3046,6 +3045,7 @@ impl PlayerApp {
             hidden_objects = mirrored.hidden_objects();
             for (slot, object) in mirrored.objects().iter().enumerate() {
                 objects[slot] = scene3d::scene::SceneObject {
+                    channel_label: object.channel_label,
                     display_number: object_display_number(slot),
                     element_id: object.element_id,
                     lfe_slot: None,
@@ -3126,6 +3126,10 @@ impl PlayerApp {
                         // before the render callback produces a first quantum,
                         // and the slot should be drawn correctly from then on.
                         has_lfe: decoder.metrics().is_some_and(DecodeMetrics::has_lfe),
+                        lfe_channel_labels: decoder
+                            .metrics()
+                            .and_then(DecodeMetrics::scene_signature)
+                            .map_or([None; 2], |s| s.lfe_channel_labels),
                         lfe_count: decoder.metrics().map_or(0, DecodeMetrics::lfe_count),
                         figure: self.figure,
                         seating: ui.ctx().animate_bool_with_time(

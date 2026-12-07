@@ -529,7 +529,8 @@ impl Window {
         ui_kit::section_title(ui, "Stage overlays");
         ui_kit::card(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.checkbox(&mut c.labels, "Object IDs");
+                ui.checkbox(&mut c.labels, "Object IDs")
+                    .on_hover_text("Show channel names or object numbers on the faces.");
                 ui.add_enabled_ui(c.labels, |ui| ui.checkbox(&mut c.db, "Include level"));
             });
             ui.checkbox(&mut c.trails, "Trails and ground marks");

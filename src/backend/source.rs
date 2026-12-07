@@ -236,6 +236,7 @@ impl SceneRenderSource {
                 .enumerate()
                 .map(|(slot, object)| ObjectView {
                     element_id: object.audio.element_id,
+                    channel_label: object.channel_label,
                     active: object.audio.active,
                     position: object.audio.position,
                     gain: object.audio.gain,
@@ -330,6 +331,7 @@ fn copy_object_pcm(
         let render = renders.entry(object.element_id()).or_insert_with(|| {
             let (active, position, gain) = listener_render_state(state);
             TrackedObject {
+                channel_label: object.channel_label,
                 tracking: state.map_or_default(crate::decoder::SpatialObjectState::tracking),
                 audio: DynamicObjectRender {
                     element_id: object.element_id(),
@@ -364,6 +366,7 @@ fn copy_lfe_pcm(
 }
 
 struct TrackedObject {
+    channel_label: Option<&'static str>,
     audio: DynamicObjectRender,
     tracking: crate::decoder::ContentHeadTracking,
 }

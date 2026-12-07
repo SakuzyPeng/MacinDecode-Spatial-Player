@@ -52,6 +52,7 @@ impl Timeline {
 }
 #[derive(Clone, Debug, Default)]
 pub struct Picture {
+    pub lfe_channel_labels: [Option<&'static str>; 2],
     pub scene: SceneViewFrame,
     pub meters: crate::app::ObjectMeters,
 }
@@ -308,6 +309,7 @@ pub fn walk(
                     position,
                 )
             });
+            let lfe_channel_labels = sig.lfe_channel_labels;
             view.use_block(block, sig)?;
             while position < limit {
                 check_cancel(stop)?;
@@ -333,6 +335,7 @@ pub fn walk(
                     sink(Event::Picture(
                         index,
                         &Picture {
+                            lfe_channel_labels,
                             scene,
                             meters: meters.clone(),
                         },
@@ -354,6 +357,46 @@ pub fn walk(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "openjoc")]
+    #[test]
+    fn channel_names_reach_export_frames_in_scene_order() {
+        let media = crate::media::MediaSource::new(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("assets/audio/atmos-assist-source.m4a"),
+        );
+        let timeline = Timeline {
+            start: 0,
+            end: 3200,
+            rate: 48_000,
+            fps: 30,
+        };
+        let mut count = 0;
+        walk(
+            &PlaybackSource::Media(media),
+            timeline,
+            None,
+            true,
+            &AtomicBool::new(false),
+            |event| {
+                if let Event::Picture(_, picture) = event {
+                    assert_eq!(picture.lfe_channel_labels, [Some("LFE"), None]);
+                    assert!(
+                        picture
+                            .scene
+                            .objects()
+                            .iter()
+                            .filter_map(|o| o.channel_label)
+                            .eq(["L", "R", "C", "Ls", "Rs"])
+                    );
+                    count += 1;
+                }
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(count, timeline.frame_count());
+    }
 
     #[test]
     fn clipped_demo_has_exact_picture_and_audio_lengths() {

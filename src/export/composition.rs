@@ -81,6 +81,7 @@ impl Composition<'_> {
         let f = &self.frame.scene;
         let o = &f.objects()[slot];
         SceneObject {
+            channel_label: o.channel_label,
             display_number: slot as u64 + 1,
             element_id: o.element_id,
             position: o.position,
@@ -127,6 +128,7 @@ impl Composition<'_> {
                 hide_floor_marks: !self.settings.trails,
                 has_lfe: lfes > 0,
                 lfe_count: lfes,
+                lfe_channel_labels: self.frame.lfe_channel_labels,
                 figure: self.stage.figure,
                 seating: f32::from(self.stage.seated),
                 skin: self.stage.skin.as_deref(),

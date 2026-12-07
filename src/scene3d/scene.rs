@@ -6,6 +6,8 @@
 //! slot lives on the `-Z` wall and the listener faces that way, so the `BACK`
 //! camera preset at `+Z` correctly looks over the listener's shoulder.
 
+mod channel_font;
+
 use crate::room_package::Surface;
 use crate::theme;
 
@@ -33,6 +35,7 @@ pub struct SceneObject<'a> {
     /// One-based visible scene number. Core's stable element ID remains in the
     /// audio/view pipeline for identity tracking but is deliberately not shown.
     pub display_number: u64,
+    pub channel_label: Option<&'static str>,
     pub element_id: u64,
     /// A nameplate-only LFE cabinet: destination index and cabinet count.
     pub lfe_slot: Option<(usize, usize)>,
@@ -73,7 +76,7 @@ pub struct SceneObject<'a> {
 )]
 pub struct SceneInput<'a> {
     pub objects: &'a [SceneObject<'a>],
-    /// Print LFE zero and every dynamic object's one-based number on all faces.
+    /// Print source channel names or scene object numbers on all faces.
     pub show_element_numbers: bool,
     pub hide_floor_marks: bool,
     /// Draw the measured loudness channels. Measurement itself always runs —
@@ -83,6 +86,7 @@ pub struct SceneInput<'a> {
     /// way; only its occupancy changes.
     pub has_lfe: bool,
     pub lfe_count: usize,
+    pub lfe_channel_labels: [Option<&'static str>; 2],
     pub figure: Figure,
     /// Progress of the listener's manual sit/stand animation, from standing to seated.
     pub seating: f32,
@@ -183,7 +187,13 @@ pub fn build(
     // has a slot for it, and the switch into the room shrinks it away.
     for index in 0..input.lfe_count.max(1) {
         if let Some(cabinet) = LfeCabinet::for_slot(index, input.lfe_count, input.room) {
-            cabinet.draw(mesh, input.has_lfe, input.show_element_numbers, &view);
+            cabinet.draw(
+                mesh,
+                input.has_lfe,
+                input.show_element_numbers,
+                input.lfe_channel_labels.get(index).copied().flatten(),
+                &view,
+            );
         }
     }
     // An inactive element is one whose metadata is absent or incomplete, so the
@@ -276,13 +286,28 @@ impl LfeCabinet {
         Some(Self { centre, size })
     }
 
-    fn draw(self, mesh: &mut MeshBuilder, present: bool, show_number: bool, view: &ViewContext) {
+    fn draw(
+        self,
+        mesh: &mut MeshBuilder,
+        present: bool,
+        show_number: bool,
+        channel_label: Option<&str>,
+        view: &ViewContext,
+    ) {
         let Self { centre, size } = self;
         let colour = Rgb::from_color32(theme::ACCENT);
         if present {
             mesh.add_box(centre, size, colour, view);
             if show_number {
-                add_box_number(mesh, 0, centre, size, |_| number_colour(false), view);
+                add_box_label(
+                    mesh,
+                    0,
+                    channel_label,
+                    centre,
+                    size,
+                    |_| number_colour(false),
+                    view,
+                );
             }
         } else {
             mesh.add_wire_box(centre, size, colour, params::HAIRLINE_POINTS * 0.8, view);
@@ -670,9 +695,10 @@ fn add_object(
     if show_label {
         let ink = number_colour(object.head_locked);
         let fade = silence_fade(object.presence);
-        add_box_number(
+        add_box_label(
             mesh,
             object.display_number,
+            object.channel_label,
             [x, y, z],
             [edge; 3],
             // The side faces are shaded after the cube recedes. Fading a
@@ -771,23 +797,30 @@ struct LabelFace {
     scale: f32,
 }
 
-/// Print the same display number on all six faces of an axis-aligned box.
+/// Print the same channel label or display number on all six faces of an axis-aligned box.
 /// Labels are real 3D geometry, just above each surface: the box hides its back
 /// labels and nearer scene geometry hides farther ones without a parallel
 /// UI-side occlusion model. Per-face scaling also lets the non-cubic LFE cabinet
-/// carry zero without spilling off its shallow top and side faces.
+/// carry its label without spilling off its shallow top and side faces.
 /// The colour callback keeps a fading number's contrast tied to its own face.
-fn add_box_number(
+fn add_box_label(
     mesh: &mut MeshBuilder,
     number: u64,
+    channel_label: Option<&str>,
     centre: [f32; 3],
     size: [f32; 3],
     colour_for_face: impl Fn([f32; 3]) -> Rgb,
     view: &ViewContext,
 ) {
-    let (digits, first) = decimal_digits(number);
-    let digits = &digits[first..];
-    let count = u16::try_from(digits.len()).unwrap_or(u16::MAX);
+    let buffer;
+    let glyphs = if let Some(label) = channel_label {
+        label.as_bytes()
+    } else {
+        let (digits, first) = decimal_digits(number);
+        buffer = digits.map(|digit| digit + b'0');
+        &buffer[first..]
+    };
+    let count = u16::try_from(glyphs.len()).unwrap_or(u16::MAX);
     let total_width =
         f32::from(count).mul_add(DIGIT_WIDTH, f32::from(count.saturating_sub(1)) * DIGIT_GAP);
 
@@ -805,24 +838,36 @@ fn add_box_number(
             normal_offset,
             scale,
         };
-        for (index, digit) in digits.iter().copied().enumerate() {
+        for (index, &glyph) in glyphs.iter().enumerate() {
             let index = f32::from(u16::try_from(index).unwrap_or(u16::MAX));
-            let digit_centre = (-total_width / 2.0 + DIGIT_WIDTH / 2.0)
+            let offset = match glyph {
+                b'0'..=b'9' => digit_ink_offset(glyph - b'0'),
+                b't' | b'r' | b'c' | b'l' => DIGIT_WIDTH / 4.0,
+                b's' => -DIGIT_WIDTH / 4.0,
+                _ => 0.0,
+            };
+            let glyph_centre = (-total_width / 2.0 + DIGIT_WIDTH / 2.0)
                 + index * (DIGIT_WIDTH + DIGIT_GAP)
-                + digit_ink_offset(digit);
-            let mask = DIGIT_MASKS[usize::from(digit)];
-            for (segment, [from, to]) in DIGIT_SEGMENTS.iter().copied().enumerate() {
-                if mask & (1_u8 << segment) == 0 {
-                    continue;
-                }
+                + offset;
+            let mut stroke = |[from, to]: [[f32; 2]; 2]| {
                 mesh.add_line(
                     Layer::Line,
-                    face_label_point(centre, face, digit_centre, from),
-                    face_label_point(centre, face, digit_centre, to),
+                    face_label_point(centre, face, glyph_centre, from),
+                    face_label_point(centre, face, glyph_centre, to),
                     colour,
                     params::OBJECT_LABEL_STROKE_POINTS,
                     view,
                 );
+            };
+            if glyph.is_ascii_digit() {
+                let mask = DIGIT_MASKS[usize::from(glyph - b'0')];
+                for (i, segment) in DIGIT_SEGMENTS.iter().enumerate() {
+                    if mask & (1 << i) != 0 {
+                        stroke(*segment);
+                    }
+                }
+            } else {
+                channel_font::strokes(glyph).for_each(stroke);
             }
         }
     }
@@ -1124,6 +1169,7 @@ mod tests {
     fn sounding(position: [f32; 3]) -> SceneObject<'static> {
         SceneObject {
             display_number: 1,
+            channel_label: None,
             element_id: 1,
             lfe_slot: None,
             position,
@@ -1905,6 +1951,35 @@ mod tests {
             visible.line.len() - hidden.line.len(),
             OBJECT_FACES.len() * strokes * 6,
             "one seven-stroke eight should be repeated on every face"
+        );
+    }
+
+    #[test]
+    fn channel_face_labels_use_mixed_segments_and_preserve_digit_geometry() {
+        let draw = |label, number| {
+            with_input(SceneInput {
+                objects: &[SceneObject {
+                    display_number: number,
+                    channel_label: label,
+                    ..sounding([0.3, 0.4, -0.2])
+                }],
+                show_element_numbers: true,
+                ..Default::default()
+            })
+            .line
+        };
+        let numeric = draw(None, 10);
+        let mixed = draw(Some("10"), 99);
+        assert_eq!(
+            bytemuck::cast_slice::<_, u8>(&numeric),
+            bytemuck::cast_slice::<_, u8>(&mixed)
+        );
+        let eight = draw(None, 8);
+        let top_front = draw(Some("Ltf"), 8);
+        // L has three strokes, t four and f five. Each line has six vertices.
+        assert_eq!(
+            top_front.len() - eight.len(),
+            (3 + 4 + 5 - 7) * 6 * OBJECT_FACES.len()
         );
     }
 

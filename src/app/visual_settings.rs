@@ -80,13 +80,13 @@ impl PlayerApp {
             egui::Frame::NONE
                 .inner_margin(egui::Margin::symmetric(12, 4))
                 .show(ui, |ui| {
-                    ui_kit::setting_row(ui, "Element numbers (IDs)", None, |ui| {
+                    ui_kit::setting_row(ui, "Element labels (IDs)", None, |ui| {
                         ui_kit::toggle_switch_with_label(
                             ui,
                             &mut self.object_numbers_visible,
-                            "Element numbers (IDs)",
+                            "Element labels (IDs)",
                         )
-                        .on_hover_text("Show numbers on scene objects and the LFE.");
+                        .on_hover_text("Show source channel names for channel audio and numbers for spatial objects.");
                     });
                 });
             ui_kit::hairline(ui);

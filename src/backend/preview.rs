@@ -385,6 +385,7 @@ impl ScenePreview {
                     element_state_at(&cursor.block, *element_id, object.initial_state(), offset);
                 let (active, position, gain) = listener_render_state(state);
                 Some(ObjectView {
+                    channel_label: object.channel_label,
                     element_id: *element_id,
                     active,
                     position,

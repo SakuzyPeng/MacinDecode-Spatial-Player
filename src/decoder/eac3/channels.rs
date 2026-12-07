@@ -31,16 +31,20 @@ pub(super) fn block(mut pcm: DecodedAccessUnitPcm, start: i64) -> Result<Decoded
                     Ch::TopFrontRight => Some("U-045"),
                     _ => None,
                 },
+                location.label(),
             ),
         );
     }
     let lfe = if let Some(mut plane) = pcm.lfe.take() {
         pcm.apply_dialnorm_to_samples(&mut plane);
-        Some(SceneLfePcm::new(
-            0,
-            Some(SpatialObjectState::new(true, None, Some(1.0), true)),
-            samples(&plane, frames)?,
-        ))
+        Some(
+            SceneLfePcm::new(
+                0,
+                Some(SpatialObjectState::new(true, None, Some(1.0), true)),
+                samples(&plane, frames)?,
+            )
+            .with_channel_label(pcm.lfe_location.map_or("LFE", Ch::label)),
+        )
     } else {
         None
     };

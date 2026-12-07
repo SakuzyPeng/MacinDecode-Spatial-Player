@@ -758,7 +758,7 @@ struct MetadataFrame {
     start: i64,
     duration: u32,
     complete: bool,
-    objects: Vec<(u64, Option<SpatialObjectState>)>,
+    objects: Vec<(u64, Option<SpatialObjectState>, Option<&'static str>)>,
     lfes: Vec<(u64, Option<SpatialObjectState>)>,
     updates: Vec<SceneMetadataUpdate>,
     /// Object-major; a final channel of K-weighted bins follows for the LFE.
@@ -775,9 +775,15 @@ impl MetadataFrame {
         let mut objects: Vec<_> = block
             .objects()
             .iter()
-            .map(|object| (object.element_id(), object.initial_state()))
+            .map(|object| {
+                (
+                    object.element_id(),
+                    object.initial_state(),
+                    object.channel_label,
+                )
+            })
             .collect();
-        objects.sort_unstable_by_key(|(id, _)| *id);
+        objects.sort_unstable_by_key(|(id, ..)| *id);
 
         let span = usize::try_from(bin_frames.max(1)).unwrap_or(usize::MAX);
         let bins = usize::try_from(block.duration_frames().div_ceil(bin_frames.max(1)))
@@ -786,7 +792,7 @@ impl MetadataFrame {
         let head = usize::try_from(offset).unwrap_or(usize::MAX);
         let channels = objects.len() + block.lfes().len();
         let mut energy = vec![LoudnessBin::default(); channels * bins];
-        for (slot, (element_id, _)) in objects.iter().enumerate().take(MAX_VIEW_OBJECTS) {
+        for (slot, (element_id, ..)) in objects.iter().enumerate().take(MAX_VIEW_OBJECTS) {
             let (Some(filter), Some(object)) = (
                 loudness.get_mut(slot),
                 block
@@ -892,7 +898,7 @@ impl MetadataFrame {
     }
     fn bytes(&self) -> usize {
         size_of::<Self>()
-            + self.objects.len() * size_of::<(u64, Option<SpatialObjectState>)>()
+            + std::mem::size_of_val(self.objects.as_slice())
             + self.lfes.len() * size_of::<(u64, Option<SpatialObjectState>)>()
             + self.updates.len() * size_of::<SceneMetadataUpdate>()
             + self.energy.len() * size_of::<LoudnessBin>()
@@ -1558,10 +1564,11 @@ fn run(
                     .objects
                     .iter()
                     .enumerate()
-                    .map(|(slot, (id, initial))| {
+                    .map(|(slot, (id, initial, label))| {
                         let state = state_at_updates(&frame.updates, *id, *initial, offset);
                         let (active, position, gain) = render_state(state);
                         ObjectView {
+                            channel_label: *label,
                             element_id: *id,
                             active: active && frame.complete,
                             position,
@@ -1629,7 +1636,7 @@ fn run(
                     frame
                         .objects
                         .iter()
-                        .filter(|(id, initial)| {
+                        .filter(|(id, initial, _)| {
                             frame.complete
                                 && listener_render_state(state_at_updates(
                                     &frame.updates,

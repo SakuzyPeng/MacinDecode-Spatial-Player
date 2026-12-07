@@ -132,6 +132,8 @@ pub struct LoudnessBin {
 /// `scene3d` draws in, so the view never re-derives it.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct ObjectView {
+    /// Decoded channel name, absent for an object-based presentation.
+    pub channel_label: Option<&'static str>,
     pub element_id: u64,
     /// Whether Windows was asked to spatialize this element: its metadata is
     /// active and semantically complete. An inactive element has no position
@@ -518,13 +520,13 @@ impl SceneViewMirror {
         // element set changed, a slot can now hold a different object and its
         // history is not that object's.
         for (slot, previous) in frame.objects.iter().enumerate() {
-            let reference_frame_changed = previous.element_id != staged[slot].element_id
+            let binding_changed = previous.element_id != staged[slot].element_id
+                || previous.channel_label != staged[slot].channel_label
                 || previous.tracking.head_locked() != staged[slot].tracking.head_locked();
-            if reference_frame_changed {
+            if binding_changed {
                 frame.loudness_lens[slot] = 0;
             }
-            if reference_frame_changed || previous.screen_reference != staged[slot].screen_reference
-            {
+            if binding_changed || previous.screen_reference != staged[slot].screen_reference {
                 frame.trail_lens[slot] = 0;
                 frame.pending_jump[slot] = false;
             }
@@ -984,6 +986,7 @@ mod tests {
     fn object(element_id: u64, x: f32) -> ObjectView {
         ObjectView {
             element_id,
+            channel_label: None,
             active: true,
             position: [x, 0.0, 0.0],
             gain: 1.0,

@@ -56,22 +56,23 @@ pub(super) fn channels<'a>(
                 return Err("Duplicate LFE in native AC-4 bed".into());
             }
             let state = SpatialObjectState::new(true, None, Some(1.0), true);
-            lfe = Some(SceneLfePcm::new(4, Some(state), samples.to_vec()));
+            lfe =
+                Some(SceneLfePcm::new(4, Some(state), samples.to_vec()).with_channel_label("LFE"));
             continue;
         }
         // Channel identities stay stable if Core reorders the planes or changes layout.
-        let (id, speaker, alternate, azimuth, elevation) = match label {
-            SpeakerLabel::Left => (1, "M+030", None, 30., 0.),
-            SpeakerLabel::Right => (2, "M-030", None, -30., 0.),
-            SpeakerLabel::Center => (3, "M+000", None, 0., 0.),
-            SpeakerLabel::LeftSurround => (5, "M+110", Some("M+090"), 110., 0.),
-            SpeakerLabel::RightSurround => (6, "M-110", Some("M-090"), -110., 0.),
-            SpeakerLabel::LeftRear => (7, "M+150", Some("M+135"), 150., 0.),
-            SpeakerLabel::RightRear => (8, "M-150", Some("M-135"), -150., 0.),
-            SpeakerLabel::TopFrontLeft => (9, "U+045", Some("U+030"), 45., 45.),
-            SpeakerLabel::TopFrontRight => (10, "U-045", Some("U-030"), -45., 45.),
-            SpeakerLabel::TopRearLeft => (11, "U+135", Some("U+110"), 135., 45.),
-            SpeakerLabel::TopRearRight => (12, "U-135", Some("U-110"), -135., 45.),
+        let (id, name, speaker, alternate, azimuth, elevation) = match label {
+            SpeakerLabel::Left => (1, "L", "M+030", None, 30., 0.),
+            SpeakerLabel::Right => (2, "R", "M-030", None, -30., 0.),
+            SpeakerLabel::Center => (3, "C", "M+000", None, 0., 0.),
+            SpeakerLabel::LeftSurround => (5, "Ls", "M+110", Some("M+090"), 110., 0.),
+            SpeakerLabel::RightSurround => (6, "Rs", "M-110", Some("M-090"), -110., 0.),
+            SpeakerLabel::LeftRear => (7, "Lrs", "M+150", Some("M+135"), 150., 0.),
+            SpeakerLabel::RightRear => (8, "Rrs", "M-150", Some("M-135"), -150., 0.),
+            SpeakerLabel::TopFrontLeft => (9, "Ltf", "U+045", Some("U+030"), 45., 45.),
+            SpeakerLabel::TopFrontRight => (10, "Rtf", "U-045", Some("U-030"), -45., 45.),
+            SpeakerLabel::TopRearLeft => (11, "Ltr", "U+135", Some("U+110"), 135., 45.),
+            SpeakerLabel::TopRearRight => (12, "Rtr", "U-135", Some("U-110"), -135., 45.),
             _ => return Err(format!("Unsupported native AC-4 speaker {label:?}")),
         };
         let [x, y, z] = speaker_direction(azimuth, elevation);
@@ -79,7 +80,7 @@ pub(super) fn channels<'a>(
             SpatialObjectState::new(true, Some(SpatialPosition::new(x, y, z)), Some(1.0), true);
         objects.push(
             SceneObjectPcm::new(id, Some(state), samples.to_vec())
-                .with_bed_label(speaker, alternate),
+                .with_bed_label(speaker, alternate, name),
         );
     }
     Ok((objects, lfe))
@@ -102,6 +103,9 @@ mod tests {
         )
         .unwrap();
         let lfe = lfe.unwrap();
+        assert_eq!(objects[0].channel_label, Some("Rtr"));
+        assert_eq!(objects[1].channel_label, Some("L"));
+        assert_eq!(lfe.channel_label, Some("LFE"));
         assert_eq!(lfe.samples(), [0.5]);
         assert!(lfe.initial_state().unwrap().position().is_none());
         assert_eq!(objects[0].samples(), [0.125]);
