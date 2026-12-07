@@ -475,6 +475,39 @@ fn hovering_headphone_choices_keeps_rows_and_following_controls_in_place() {
 }
 
 #[test]
+fn shared_headphone_profile_is_left_aligned_with_uniform_folder_buttons() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, context) = open(dir.path());
+    crate::theme::install(&context);
+    let mut settings = app.output.settings().clone();
+    settings.headphones.shared.profile = "peq10.txt".into();
+    let mut output = context.run_ui(
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(560., 600.),
+            )),
+            ..Default::default()
+        },
+        |ui| {
+            app.draw_hptf_chooser(ui, &mut settings, &context);
+        },
+    );
+    output.textures_delta.clear();
+    let text = painted_text(&output);
+    let bounds = |label| text.iter().find(|(name, ..)| name == label).unwrap().1;
+    let button = |label| crate::ui_kit::tests::painted_frame_at(&output, bounds(label).center());
+    let choose = button("Choose AutoEq profile…");
+    let refresh = button("Refresh profile folder");
+    let folder = button("Folder");
+    assert!((bounds("Profile: peq10.txt").left() - choose.left()).abs() <= 3.);
+    for other in [refresh, folder] {
+        assert!((choose.top() - other.top()).abs() <= 0.5);
+        assert!((choose.bottom() - other.bottom()).abs() <= 0.5);
+    }
+}
+
+#[test]
 fn hptf_mode_filter_and_tuning_keep_the_controls_in_place() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, context) = open(dir.path());

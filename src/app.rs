@@ -2058,13 +2058,15 @@ impl PlayerApp {
                 "Profile: {}",
                 profile_or_none(&settings.headphones.shared.profile)
             );
-            ui.add_sized(
-                [ui.available_width(), row_height],
-                egui::Label::new(RichText::new(&name).strong())
-                    .halign(Align::Min)
-                    .truncate(),
-            )
-            .on_hover_text(format!("{name}\n{provenance}"));
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), row_height),
+                Layout::left_to_right(Align::Center),
+                |ui| {
+                    ui.set_min_height(row_height);
+                    ui.add(egui::Label::new(RichText::new(&name).strong()).truncate())
+                        .on_hover_text(format!("{name}\n{provenance}"));
+                },
+            );
         }
     }
 
@@ -2124,7 +2126,7 @@ impl PlayerApp {
                         self.hptf.refresh(Vec::new(), context);
                     }
                     if ui
-                        .add(egui::Button::new("Folder").small())
+                        .button("Folder")
                         .on_hover_text(self.hptf.root.display().to_string())
                         .clicked()
                         && let Err(error) = opener::open(&self.hptf.root)
