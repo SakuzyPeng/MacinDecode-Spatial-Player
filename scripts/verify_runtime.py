@@ -162,6 +162,9 @@ def clean_environment(original, windows):
         # even for a DX12 window. Keep the smoke process free of injected DLLs
         # while still checking every module it actually loads.
         env["VK_LOADER_LAYERS_DISABLE"] = "~implicit~"
+        # Older loaders use the disable_environment keys from each manifest.
+        env["DISABLE_VULKAN_OBS_CAPTURE"] = "1"
+        env["DISABLE_RTSS_LAYER"] = "1"
         system = env["SYSTEMROOT"]
         env["PATH"] = ";".join([ntpath.join(system, "System32"), system])
     else:
@@ -171,7 +174,7 @@ def clean_environment(original, windows):
 
 def windows_graphics_driver(module, env):
     # The Microsoft Vulkan-on-D3D12 driver also ships as a WindowsApps
-    # package. Validate its package identity, architecture and exact DLL.
+    # package. Validate its package identity, architecture and exact driver modules.
     program_files = env.get("PROGRAMFILES")
     if not program_files:
         return False
@@ -179,7 +182,7 @@ def windows_graphics_driver(module, env):
         relative = ntpath.relpath(module, ntpath.join(program_files, "WindowsApps"))
     except ValueError:
         return False
-    return re.fullmatch(r"Microsoft\.D3DMappingLayers_[0-9]+(?:\.[0-9]+){3}_x64__8wekyb3d8bbwe\\x64\\vulkan_dzn\.dll",
+    return re.fullmatch(r"Microsoft\.D3DMappingLayers_[0-9]+(?:\.[0-9]+){3}_x64__8wekyb3d8bbwe\\x64\\(?:vulkan_dzn|dxil)\.dll",
                         relative, re.IGNORECASE) is not None
 
 
@@ -199,7 +202,7 @@ def verify_modules(modules, binary, env, windows):
             # dxilconv.dll is the Windows DXBC-to-DXIL converter used by the
             # system driver even with FXC. It is not the redistributable DXC.
             redistributable = redistributable or name in {"dxcompiler.dll", "dxil.dll"}
-            require(not redistributable and (within(module, env["SYSTEMROOT"]) or windows_graphics_driver(module, env)),
+            require((not redistributable and within(module, env["SYSTEMROOT"])) or windows_graphics_driver(module, env),
                     f"Runtime loaded a non-system dependency: {module}")
         else:
             require(module.startswith(MAC_SYSTEM_ROOTS), f"Runtime loaded a non-system library: {module}")

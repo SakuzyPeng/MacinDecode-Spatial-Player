@@ -74,6 +74,7 @@ class RuntimeAuditTests(unittest.TestCase):
         env = {"PROGRAMFILES": r"C:\Program Files"}
         package = r"C:\Program Files\WindowsApps\Microsoft.D3DMappingLayers_1.2608.3.0_x64__8wekyb3d8bbwe\x64\vulkan_dzn.dll"
         self.assertTrue(windows_graphics_driver(package, env))
+        self.assertTrue(windows_graphics_driver(package.replace("vulkan_dzn.dll", "DXIL.dll"), env))
         self.assertFalse(windows_graphics_driver(package.replace("8wekyb3d8bbwe", "other"), env))
         self.assertFalse(windows_graphics_driver(package.replace("vulkan_dzn.dll", "avcodec-63.dll"), env))
 
