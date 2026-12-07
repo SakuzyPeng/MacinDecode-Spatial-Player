@@ -1,0 +1,93 @@
+use super::*;
+use crate::export::config::{Config, Motion};
+use std::collections::HashSet;
+
+#[test]
+fn export_controls_fit_beside_the_preview_at_supported_window_sizes() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    settle(&mut app, &ctx);
+    app.activate_demo(true);
+    until(&mut app, &ctx, |app| {
+        app.decoder.snapshot().metrics().is_some()
+    });
+    app.open_export();
+    let window = app.export_window.as_mut().unwrap();
+    for (width, height, density, motion) in [
+        (900., 620., 2., Motion::Sway),
+        (1170., 780., 1., Motion::Orbit),
+        (750., 517., 2., Motion::Pan),
+        (900., 620., 1., Motion::Static),
+    ] {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let mut config = Config {
+            motion,
+            ..Config::default()
+        };
+        let mut seen = HashSet::new();
+        for pass in 0..16 {
+            let mut raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, height),
+                )),
+                time: Some(f64::from(pass) * 0.1),
+                ..Default::default()
+            };
+            raw.viewports
+                .get_mut(&egui::ViewportId::ROOT)
+                .unwrap()
+                .native_pixels_per_point = Some(density);
+            if pass > 2 {
+                raw.events = vec![
+                    egui::Event::PointerMoved(egui::pos2(width - 100., height / 2.)),
+                    egui::Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        delta: egui::vec2(0., -150.),
+                        modifiers: egui::Modifiers::NONE,
+                        phase: egui::TouchPhase::Move,
+                    },
+                ];
+            }
+            let mut preview_right = 0.;
+            let mut output = ctx.run_ui(raw, |ui| {
+                egui::Panel::bottom("export-actions")
+                    .exact_size(102.)
+                    .show(ui, |_| {});
+                window.settings_panel(ui, &mut config, |_| true, app.camera);
+                preview_right = ui.available_rect_before_wrap().right();
+            });
+            if pass > 0 {
+                for (label, bounds, clip) in painted_text(&output) {
+                    if clip.y_range().contains(bounds.center().y) {
+                        let left = preview_right.max(clip.left());
+                        assert!(
+                            bounds.left() >= left - 1. && bounds.right() <= clip.right() + 1.,
+                            "{label:?} occupies {bounds:?}, sidebar visible from {left} to {} at {width} × {height}",
+                            clip.right()
+                        );
+                        seen.insert(label);
+                    }
+                }
+            }
+            output.textures_delta.clear();
+        }
+        let motion_label = match motion {
+            Motion::Sway => "Pitch ±°",
+            Motion::Orbit => "Pitch wave °",
+            Motion::Pan => "Edit end",
+            Motion::Static => "Drag the preview to set the view.",
+        };
+        for label in [
+            motion_label,
+            "CAMERA & MOTION",
+            "Object IDs",
+            "AUDIO TRACK",
+            "VIDEO FORMAT, COLOR & ENCODER",
+            "Browse…",
+        ] {
+            assert!(seen.contains(label), "could not scroll to {label}");
+        }
+    }
+}

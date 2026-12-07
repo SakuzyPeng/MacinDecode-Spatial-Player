@@ -3,6 +3,8 @@ use crate::app::settings_window::SettingsSection;
 use crate::preferences::DataDirectory;
 
 mod demo;
+#[cfg(video_export)]
+mod export_layout;
 #[cfg(macinrender_output)]
 mod head_hold;
 

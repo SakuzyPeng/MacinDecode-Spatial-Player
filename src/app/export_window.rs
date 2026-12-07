@@ -241,6 +241,42 @@ fn source_duration(source: &PlaybackSource, stop: &AtomicBool) -> Result<u64, St
     }
 }
 
+fn motion_slider(
+    ui: &mut egui::Ui,
+    value: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    label: &str,
+) {
+    ui.scope(|ui| {
+        // egui's slider_width covers only the rail. The editor and label are
+        // additional widgets, both of which must fit inside the card.
+        let measure = |text: String, style: &egui::TextStyle| {
+            ui.painter()
+                .layout_no_wrap(text, style.resolve(ui.style()), theme::TEXT)
+                .size()
+                .x
+                .ceil()
+        };
+        let editor = (measure(
+            format!("{:.2}", range.end()),
+            &ui.style().drag_value_text_style,
+        ) + 2.0 * ui.spacing().button_padding.x)
+            .max(ui.spacing().interact_size.x);
+        let reserved = editor
+            + measure(label.to_owned(), &egui::TextStyle::Body)
+            + 2.0 * ui.spacing().item_spacing.x;
+        ui.spacing_mut().slider_width = (ui.available_width() - reserved)
+            .max(32.0)
+            .min(ui.spacing().slider_width);
+        ui.visuals_mut().widgets.inactive.bg_fill = theme::BORDER;
+        ui.add(
+            egui::Slider::new(value, range)
+                .text(label)
+                .trailing_fill(true),
+        );
+    });
+}
+
 impl Window {
     fn timeline(&self, c: &Config) -> Timeline {
         let [start, end] = if self.clip {
@@ -306,18 +342,7 @@ impl Window {
             .resizable(false)
             .frame(egui::Frame::NONE.fill(theme::SURFACE).inner_margin(10.0))
             .show(root, |ui| self.footer(ui, c, gpu));
-        let busy = self.job.is_some();
-        egui::Panel::right("export-controls")
-            .exact_size(360.)
-            .resizable(false)
-            .frame(egui::Frame::NONE.fill(theme::BACKGROUND).inner_margin(8.))
-            .show(root, |ui| {
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        ui.add_enabled_ui(!busy, |ui| self.controls(ui, c, gpu, live_camera));
-                    });
-            });
+        self.settings_panel(root, c, |samples| gpu.supports(samples), live_camera);
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(theme::BACKGROUND).inner_margin(12.))
             .show(root, |ui| self.canvas(ui, c));
@@ -330,16 +355,35 @@ impl Window {
         }
     }
 
-    fn controls(&mut self, ui: &mut egui::Ui, c: &mut Config, gpu: &Gpu, live_camera: Camera) {
-        self.camera_controls(ui, c, live_camera);
-        self.stage_controls(ui, c);
-        self.audio_controls(ui, c);
-        self.video_controls(ui, c, gpu);
+    pub(super) fn settings_panel(
+        &mut self,
+        root: &mut egui::Ui,
+        c: &mut Config,
+        supports_msaa: impl Fn(u32) -> bool,
+        live_camera: Camera,
+    ) {
+        let busy = self.job.is_some();
+        egui::Panel::right("export-controls")
+            .exact_size((root.available_width() * 0.4).min(430.0))
+            .resizable(false)
+            .frame(egui::Frame::NONE.fill(theme::BACKGROUND).inner_margin(8.))
+            .show(root, |ui| {
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.add_enabled_ui(!busy, |ui| {
+                            self.camera_controls(ui, c, live_camera);
+                            self.stage_controls(ui, c);
+                            self.audio_controls(ui, c);
+                            self.video_controls(ui, c, &supports_msaa);
+                        });
+                    });
+            });
     }
     fn camera_controls(&mut self, ui: &mut egui::Ui, c: &mut Config, live_camera: Camera) {
         ui_kit::section_title(ui, "Camera & motion");
         ui_kit::card(ui, |ui| {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let persp = self.stage.camera.projection_mode() == ProjectionMode::Perspective;
                 let ortho_clicked = ui.selectable_label(!persp, "Ortho").clicked();
                 let persp_clicked = ui.selectable_label(persp, "Persp").clicked();
@@ -350,7 +394,7 @@ impl Window {
                     self.stage.camera = live_camera;
                 }
             });
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 for (p, name) in [
                     (Preset::Iso, "Iso"),
                     (Preset::Back, "Back"),
@@ -382,10 +426,10 @@ impl Window {
                     ui.label("Drag the preview to set the view.");
                 }
                 Motion::Sway => {
-                    ui.add(egui::Slider::new(&mut c.sway[0], 0.0..=60.).text("Yaw ±°"));
-                    ui.add(egui::Slider::new(&mut c.sway[1], 0.0..=20.).text("Pitch ±°"));
-                    ui.add(egui::Slider::new(&mut c.sway_period, 4.0..=60.).text("Period (s)"));
-                    ui.horizontal(|ui| {
+                    motion_slider(ui, &mut c.sway[0], 0.0..=60., "Yaw ±°");
+                    motion_slider(ui, &mut c.sway[1], 0.0..=20., "Pitch ±°");
+                    motion_slider(ui, &mut c.sway_period, 4.0..=60., "Period (s)");
+                    ui.horizontal_wrapped(|ui| {
                         for (v, n) in [
                             (Curve::Sine, "Sine"),
                             (Curve::EaseSquared, "Ease²"),
@@ -396,13 +440,13 @@ impl Window {
                     });
                 }
                 Motion::Orbit => {
-                    ui.add(egui::Slider::new(&mut c.orbit_period, 12.0..=120.).text("Period (s)"));
-                    ui.add(egui::Slider::new(&mut c.orbit_pitch, 0.0..=18.).text("Pitch wave °"));
+                    motion_slider(ui, &mut c.orbit_period, 12.0..=120., "Period (s)");
+                    motion_slider(ui, &mut c.orbit_pitch, 0.0..=18., "Pitch wave °");
                     ui.checkbox(&mut c.clockwise, "Clockwise");
                 }
                 Motion::Pan => {
                     for (i, point) in c.pan.iter_mut().enumerate() {
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             ui.monospace(format!("{:+.0}° / {:+.0}°", point[0], point[1]));
                             let editing = self.editing_pan == Some(i);
                             if ui
@@ -437,17 +481,17 @@ impl Window {
     fn stage_controls(&self, ui: &mut egui::Ui, c: &mut Config) {
         ui_kit::section_title(ui, "Stage overlays");
         ui_kit::card(ui, |ui| {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.checkbox(&mut c.labels, "Object IDs");
                 ui.add_enabled_ui(c.labels, |ui| ui.checkbox(&mut c.db, "Include level"));
             });
             ui.checkbox(&mut c.trails, "Trails and ground marks");
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.checkbox(&mut c.meters, "Meters");
                 ui.selectable_value(&mut c.right, false, "Bottom");
                 ui.selectable_value(&mut c.right, true, "Right");
             });
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.selectable_value(&mut c.readout, super::MeterReadout::Momentary, "LUFS-M");
                 ui.selectable_value(&mut c.readout, super::MeterReadout::Fast, "Fast");
             });
@@ -460,7 +504,7 @@ impl Window {
     fn audio_controls(&self, ui: &mut egui::Ui, c: &mut Config) {
         ui_kit::section_title(ui, "Audio track");
         ui_kit::card(ui, |ui| {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.selectable_value(&mut c.sound, true, "Binaural stereo");
                 ui.selectable_value(&mut c.sound, false, "Video only");
             });
@@ -469,7 +513,7 @@ impl Window {
                 ui.add_enabled_ui(self.audio.headphones.ready(), |ui| {
                     ui.checkbox(&mut c.headphones, "Include headphone HpTF")
                 });
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     let mode = if c.prores {
                         &mut c.mov_audio
                     } else {
@@ -485,11 +529,16 @@ impl Window {
             });
         });
     }
-    fn video_controls(&mut self, ui: &mut egui::Ui, c: &mut Config, gpu: &Gpu) {
+    fn video_controls(
+        &mut self,
+        ui: &mut egui::Ui,
+        c: &mut Config,
+        supports_msaa: &impl Fn(u32) -> bool,
+    ) {
         ui_kit::section_title(ui, "Video format, color & encoder");
         ui_kit::card(ui, |ui| {
             let was = c.prores;
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.selectable_value(&mut c.prores, false, "MP4 · HEVC Main 10");
                 ui.selectable_value(&mut c.prores, true, "MOV · ProRes 422");
             });
@@ -501,7 +550,7 @@ impl Window {
                     self.message = "MOV lossless track · ALAC 24-bit".into();
                 }
             }
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.selectable_value(&mut c.hdr, false, "SDR · Rec.709");
                 ui.selectable_value(
                     &mut c.hdr,
@@ -514,7 +563,7 @@ impl Window {
                 );
             });
             ui.add_enabled_ui(c.hdr, |ui| {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.label("Peak");
                     for n in [400, 600, 1000] {
                         ui.selectable_value(&mut c.peak, n, format!("{n} nit"));
@@ -528,21 +577,21 @@ impl Window {
                         ui.selectable_value(&mut c.size, s, format!("{} × {}", s[0], s[1]));
                     }
                 });
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 for fps in [30, 60, 120] {
                     ui.selectable_value(&mut c.fps, fps, format!("{fps} fps"));
                 }
             });
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label("MSAA");
                 for n in [4, 8] {
-                    ui.add_enabled_ui(gpu.supports(n), |ui| {
+                    ui.add_enabled_ui(supports_msaa(n), |ui| {
                         ui.selectable_value(&mut c.samples, n, format!("{n}×"))
                     });
                 }
             });
             ui.add_enabled_ui(!c.prores, |ui| {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     for (q, n) in [
                         (Quality::Standard, "Standard"),
                         (Quality::High, "High"),
@@ -551,11 +600,11 @@ impl Window {
                         ui.selectable_value(&mut c.quality, q, n);
                     }
                 });
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.selectable_value(&mut c.software, false, "Auto · hardware first");
                     ui.selectable_value(&mut c.software, true, "External x265");
                 });
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.label("ffmpeg");
                     let mut path = c.ffmpeg.to_string_lossy().into_owned();
                     if ui
