@@ -272,6 +272,50 @@ fn matrix_shows_eight_rows_and_has_consistent_control_sizes() {
 }
 
 #[test]
+fn matrix_footer_keeps_the_explanation_and_layout_summary_separate() {
+    let mut page = Page::new();
+    page.matrix.open = true;
+    for (width, layout) in [
+        (560., RoomMatrixLayout::SevenOneFour),
+        (366., RoomMatrixLayout::TwentyTwoTwo),
+    ] {
+        page.matrix.layout = layout;
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 660.));
+        let mut output = page.ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ui| draw_per_channel_matrix(ui, &mut page.draft, &mut page.matrix),
+        );
+        output.textures_delta.clear();
+        let visible_bounds = |prefix: &str| {
+            let (rect, clip) = output
+                .shapes
+                .iter()
+                .find_map(|item| match &item.shape {
+                    egui::Shape::Text(text) if text.galley.job.text.starts_with(prefix) => {
+                        Some((text.visual_bounding_rect(), item.clip_rect))
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("missing {prefix}"));
+            assert!(
+                clip.intersect(screen).contains_rect(rect),
+                "clipped {prefix}"
+            );
+            rect
+        };
+        let explanation = visible_bounds("Overrides are keyed by BS.2051");
+        let summary = visible_bounds(layout.lfe_note());
+        assert!(
+            explanation.bottom() <= summary.top(),
+            "width={width}: {explanation:?} overlaps {summary:?}"
+        );
+    }
+}
+
+#[test]
 fn matrix_wheel_stops_at_both_edges_and_the_page_scrolls_outside() {
     let mut page = Page::new();
     let open = page.open();

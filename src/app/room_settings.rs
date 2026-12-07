@@ -1626,7 +1626,9 @@ fn draw_per_channel_matrix(
         });
 
         ui.add_space(4.0);
-        ui.horizontal_wrapped(|ui| {
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 3.0;
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
             ui.label(
                 egui::RichText::new(
                     "Overrides are keyed by BS.2051 speaker label (shared across layouts). LFE bypasses room reflections.",
@@ -1634,14 +1636,12 @@ fn draw_per_channel_matrix(
                 .size(10.5)
                 .color(theme::MUTED),
             );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(
-                    egui::RichText::new(state.layout.lfe_note())
-                        .size(10.5)
-                        .monospace()
-                        .color(theme::MUTED),
-                );
-            });
+            ui.label(
+                egui::RichText::new(state.layout.lfe_note())
+                    .size(10.5)
+                    .monospace()
+                    .color(theme::MUTED),
+            );
         });
     }
 
