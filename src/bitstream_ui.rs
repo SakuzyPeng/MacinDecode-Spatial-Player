@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use eframe::egui::{self, Align, Layout, RichText, Stroke};
 use macindecode_ac4_inspect::{
     FieldStatus, InspectAudioSubstream, InspectDialogueEnhancement, InspectDownmix, InspectDrc,
@@ -325,71 +327,90 @@ pub fn draw_details(
 }
 
 fn details_header(ui: &mut egui::Ui, source: &SelectedSource, state: Option<&InspectionState>) {
+    let snapshot = match state {
+        Some(InspectionState::Ready(snapshot)) => Some(snapshot.as_ref()),
+        _ => None,
+    };
     egui::Frame::NONE
         .fill(theme::SURFACE)
         .inner_margin(egui::Margin::symmetric(20, 16))
         .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(
-                            RichText::new(source.display_name())
-                                .size(16.0)
-                                .strong()
-                                .color(theme::INK),
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    RichText::new(source.display_name())
+                        .size(16.0)
+                        .strong()
+                        .color(theme::INK),
+                );
+                if let Some(snapshot) = snapshot {
+                    ui_kit::badge(ui, &report_codec_badge(&snapshot.report), BadgeTone::Accent);
+                    if let InspectionReport::Ac4(ac4) = &snapshot.report {
+                        let count = ac4.issues.len();
+                        ui_kit::badge(
+                            ui,
+                            &if count == 0 {
+                                "✓ 0 issues".into()
+                            } else {
+                                format!("! {count} issues")
+                            },
+                            if count == 0 {
+                                BadgeTone::Success
+                            } else {
+                                BadgeTone::Warning
+                            },
                         );
-                        if let Some(InspectionState::Ready(snapshot)) = state {
-                            ui_kit::badge(
-                                ui,
-                                &report_codec_badge(&snapshot.report),
-                                BadgeTone::Accent,
-                            );
-                            if let InspectionReport::Ac4(ac4) = &snapshot.report {
-                                let count = ac4.issues.len();
-                                ui_kit::badge(
-                                    ui,
-                                    &if count == 0 {
-                                        "✓ 0 issues".into()
-                                    } else {
-                                        format!("! {count} issues")
-                                    },
-                                    if count == 0 {
-                                        BadgeTone::Success
-                                    } else {
-                                        BadgeTone::Warning
-                                    },
-                                );
-                            }
-                        }
-                    });
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(source.path().display().to_string())
-                                .size(11.0)
-                                .monospace()
-                                .color(theme::MUTED),
-                        )
-                        .truncate(),
-                    )
-                    .on_hover_text(source.path().display().to_string());
-                });
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if let Some(InspectionState::Ready(snapshot)) = state
-                        && ui_kit::primary_button(ui, "Copy report").clicked()
-                    {
-                        ui.ctx().copy_text(snapshot.full_text.clone());
                     }
-                    if ui_kit::secondary_button(ui, "Reveal file").clicked() {
-                        let _ = opener::reveal(source.path());
-                    }
-                });
+                }
+            });
+            let path = source.path().display().to_string();
+            ui.add(
+                egui::Label::new(
+                    RichText::new(&path)
+                        .size(11.0)
+                        .monospace()
+                        .color(theme::MUTED),
+                )
+                .truncate()
+                .show_tooltip_when_elided(false),
+            )
+            .on_hover_text(&path);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let copied = snapshot.is_some_and(|snapshot| copy_report(ui, source, snapshot));
+                if ui_kit::secondary_button(ui, "Reveal file").clicked() {
+                    let _ = opener::reveal(source.path());
+                }
+                if copied {
+                    ui.colored_label(theme::SUCCESS, "Copied to clipboard");
+                }
             });
 
-            if let Some(InspectionState::Ready(snapshot)) = state {
+            if let Some(snapshot) = snapshot {
                 ui.add_space(12.0);
                 draw_kpi_strip(ui, &snapshot.report);
             }
         });
+}
+
+fn copy_report(ui: &mut egui::Ui, source: &SelectedSource, snapshot: &InspectionSnapshot) -> bool {
+    let feedback_id = ui.make_persistent_id("copy-report-feedback");
+    let source_id = egui::Id::new(source.path());
+    let now = ui.input(|input| input.time);
+    if ui_kit::primary_button(ui, "Copy report").clicked() {
+        let duration = Duration::from_secs(2);
+        ui.ctx().copy_text(snapshot.full_text.clone());
+        ui.data_mut(|data| {
+            data.insert_temp(feedback_id, (source_id, now + duration.as_secs_f64()))
+        });
+    }
+    let feedback = ui.data(|data| data.get_temp::<(egui::Id, f64)>(feedback_id));
+    if let Some((id, until)) = feedback
+        && id == source_id
+        && now < until
+    {
+        ui.request_repaint_after(Duration::from_secs_f64(until - now));
+        return true;
+    }
+    false
 }
 
 fn draw_kpi_strip(ui: &mut egui::Ui, report: &InspectionReport) {
@@ -1312,6 +1333,90 @@ fn detail_fields(table: &mut DetailTable, fields: &[(&str, &ReportedField)]) {
 #[cfg(test)]
 mod tests {
     use super::{compact_content_summary, detail_field_width, object_core_layout, object_profile};
+
+    #[test]
+    fn report_actions_clear_long_file_text_and_show_timed_copy_feedback() {
+        use super::*;
+        let path = format!(
+            "/Users/Listener/Music/Albums/{}.m4a",
+            "屈しない恋 雪菜 和紗 ".repeat(5)
+        );
+        let source = SelectedSource::from_path(path.clone().into()).unwrap();
+        let state = InspectionState::Ready(Box::new(InspectionSnapshot {
+            report: InspectionReport::Apac(FieldReport {
+                summary: ["APAC".into(), "Stereo".into(), "Available".into()],
+                fields: Vec::new(),
+            }),
+            full_text: "Test bitstream report".into(),
+        }));
+        let text_bounds = |output: &egui::FullOutput, text: &str| {
+            output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(value) if value.galley.job.text == text => {
+                    Some(value.visual_bounding_rect())
+                }
+                _ => None,
+            })
+        };
+
+        for width in [560., 760.] {
+            let ctx = egui::Context::default();
+            theme::install(&ctx);
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 420.));
+            let frame = |time, events| {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(screen),
+                        time: Some(time),
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| details_header(ui, &source, Some(&state)),
+                );
+                output.textures_delta.clear();
+                output
+            };
+            let idle = frame(0.0, vec![]);
+            let button = |output, label| {
+                let text = text_bounds(output, label).unwrap();
+                ui_kit::tests::painted_frame_at(output, text.center())
+            };
+            let copy = button(&idle, "Copy report");
+            let reveal = button(&idle, "Reveal file");
+            for label in [source.display_name(), &path] {
+                let bounds = text_bounds(&idle, label).expect("source text");
+                assert!(screen.contains_rect(bounds));
+                assert!(bounds.bottom() <= reveal.top().min(copy.top()));
+            }
+
+            let pos = copy.center();
+            let click = |pressed| {
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ]
+            };
+            frame(0.1, click(true));
+            let copied = frame(0.2, click(false));
+            assert!(copied.platform_output.commands.iter().any(
+                |command| matches!(command, egui::OutputCommand::CopyText(text) if text == "Test bitstream report")
+            ));
+            let feedback = text_bounds(&copied, "Copied to clipboard").expect("copy feedback");
+            assert!(screen.contains_rect(feedback));
+            assert!(feedback.right() <= reveal.left());
+            // Use a frame without the pointer hover when comparing painted bounds.
+            let away = egui::Event::PointerMoved(egui::pos2(0., 0.));
+            let still_copied = frame(0.3, vec![away]);
+            assert!(text_bounds(&still_copied, "Copied to clipboard").is_some());
+            assert_eq!(button(&still_copied, "Copy report"), copy);
+            assert_eq!(button(&still_copied, "Reveal file"), reveal);
+            assert!(text_bounds(&frame(2.3, vec![]), "Copied to clipboard").is_none());
+        }
+    }
 
     #[test]
     fn the_copy_button_stays_clickable_under_the_pointer() {
