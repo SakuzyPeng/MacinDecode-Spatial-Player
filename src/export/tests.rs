@@ -304,3 +304,79 @@ fn check_normalization(path: &Path) {
         "normalized output: {measured} LUFS, {peak} true peak"
     );
 }
+
+#[test]
+fn object_ids_only_appear_on_the_cube_faces() {
+    use crate::app::MeterReadout;
+    use crate::backend::offline::Picture;
+    use crate::decoder::PlaybackKey;
+    use crate::scene_view::{ObjectView, SceneViewMirror};
+    use eframe::egui;
+    let key = PlaybackKey::new(1, 0);
+    let mirror = SceneViewMirror::new();
+    mirror.write(
+        key,
+        [ObjectView {
+            active: true,
+            ..Default::default()
+        }],
+        0,
+        48_000,
+    );
+    let mut frame = Picture {
+        scene: mirror.read(key).unwrap(),
+        ..Default::default()
+    };
+    frame.fast[0] = 0.5;
+    let stage = Stage::default();
+    for (labels, db) in [(true, false), (true, true), (false, true)] {
+        let settings = Config {
+            labels,
+            db,
+            hud: false,
+            meters: false,
+            readout: MeterReadout::Fast,
+            ..Default::default()
+        };
+        let view = Composition {
+            settings: &settings,
+            stage: &stage,
+            frame: &frame,
+            seconds: 0.,
+            source_seconds: 0.,
+            duration: 1.,
+        };
+        let ctx = egui::Context::default();
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(960., 540.));
+        ctx.begin_pass(egui::RawInput {
+            screen_rect: Some(rect),
+            ..Default::default()
+        });
+        view.overlay(
+            &ctx.layer_painter(egui::LayerId::background()),
+            rect,
+            |_, _| {},
+        );
+        let mut output = ctx.end_pass();
+        let text: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => Some(t.galley.job.text.as_str()),
+                _ => None,
+            })
+            .collect();
+        if labels && db {
+            assert_eq!(text, ["-6.0 dBFS"]);
+        } else {
+            assert!(text.is_empty());
+            assert!(
+                !output
+                    .shapes
+                    .iter()
+                    .any(|s| matches!(s.shape, egui::Shape::Rect(_)))
+            );
+        }
+        output.textures_delta.clear();
+    }
+}

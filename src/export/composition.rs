@@ -150,9 +150,9 @@ impl Composition<'_> {
         let scale = Self::scale(rect);
         let stage = self.stage_rect(rect);
         let stage_painter = painter.with_clip_rect(stage);
-        let camera = self.camera();
         let mono = FontId::monospace(10.5 * scale);
-        if self.settings.labels {
+        if self.settings.labels && self.settings.db {
+            let camera = self.camera();
             for i in 0..self.frame.scene.objects().len() {
                 let object = self.object(i);
                 if !object.active {
@@ -160,20 +160,12 @@ impl Composition<'_> {
                 }
                 let [x, y, z] = scene::object_position(&object, object.position, self.room());
                 let pos = camera.project([x, y + 0.12, z], stage);
-                let text = if self.settings.db {
-                    format!(
-                        "{}  {} {}",
-                        i + 1,
-                        self.db(object.loudness),
-                        if self.settings.readout == MeterReadout::Momentary {
-                            "LUFS-M"
-                        } else {
-                            "dBFS"
-                        }
-                    )
+                let unit = if self.settings.readout == MeterReadout::Momentary {
+                    "LUFS-M"
                 } else {
-                    (i + 1).to_string()
+                    "dBFS"
                 };
+                let text = format!("{} {unit}", self.db(object.loudness));
                 let galley = stage_painter.layout_no_wrap(text, mono.clone(), theme::INK);
                 let label = Align2::CENTER_BOTTOM.anchor_size(pos, galley.size());
                 stage_painter.rect_filled(label.expand(2.0 * scale), 0.0, theme::SURFACE);
