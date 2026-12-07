@@ -190,7 +190,7 @@ fn renderer_lfes(
     Ok(ids)
 }
 
-fn configure_generation(
+pub(super) fn configure_generation(
     session: &mut native::Session,
     epoch: u64,
     signature: &SceneSignature,
@@ -965,6 +965,16 @@ fn submit_block(
     )
 }
 
+#[cfg(video_export)]
+pub(super) fn submit_offline(
+    session: &mut native::Session,
+    block: &DecodedSceneBlock,
+    offset: u32,
+    renderer: &native::RendererSettings,
+    spatial_lfe: bool,
+) -> Result<bool, String> {
+    submit_block(session, 1, block, offset, renderer, spatial_lfe, None)
+}
 fn with_scene_frame<T>(
     epoch: u64,
     block: &DecodedSceneBlock,
@@ -1175,7 +1185,7 @@ fn filter_updates(
     updates.retain(|update| update.changed != 0 && update.offset < duration);
 }
 
-fn submit_gap(
+pub(super) fn submit_gap(
     session: &mut native::Session,
     epoch: u64,
     signature: &SceneSignature,

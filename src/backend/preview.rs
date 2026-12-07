@@ -127,10 +127,38 @@ impl ScenePreview {
         if self.ended || self.error.is_some() {
             return false;
         }
-        let Some(mut remaining) = self.frames_for(delta_seconds) else {
+        let Some(remaining) = self.frames_for(delta_seconds) else {
             return false;
         };
 
+        self.advance_frames(remaining);
+        true
+    }
+
+    #[cfg(video_export)]
+    pub(super) fn use_block(
+        &mut self,
+        block: DecodedSceneBlock,
+        signature: SceneSignature,
+    ) -> Result<(), String> {
+        validate_block(
+            &block,
+            self.sample_rate,
+            signature.object_element_ids().len() as u32,
+            signature.lfe_element_id().is_some(),
+            &signature,
+        )?;
+        let offset_frames = block_offset_at(&block, self.timeline_frame)?
+            .ok_or("Offline block has already elapsed")?;
+        self.current = Some(BlockCursor {
+            block,
+            offset_frames,
+        });
+        self.scene_signature = signature;
+        Ok(())
+    }
+
+    pub(super) fn advance_frames(&mut self, mut remaining: i64) {
         let mut jumped = [false; MAX_VIEW_OBJECTS];
         let mut energy = [ObjectEnergy::default(); METER_SLOTS];
         while remaining > 0 {
@@ -143,7 +171,7 @@ impl ScenePreview {
                     Ok(loaded) => loaded,
                     Err(error) => {
                         self.error = Some(error);
-                        return false;
+                        return;
                     }
                 };
                 if !loaded {
@@ -207,7 +235,6 @@ impl ScenePreview {
         }
 
         self.publish(&jumped, &energy);
-        true
     }
 
     /// Scan one walked span: which elements jumped inside it, and what each one
@@ -357,7 +384,8 @@ impl ScenePreview {
                     position,
                     gain,
                     tracking: state.map_or_default(crate::decoder::SpatialObjectState::tracking),
-                    screen_reference: false,
+                    screen_reference: state
+                        .is_some_and(crate::decoder::SpatialObjectState::screen_reference),
                     jumped: jumped.get(slot).copied().unwrap_or(false),
                     energy: energy.get(slot).copied().unwrap_or_default(),
                 })

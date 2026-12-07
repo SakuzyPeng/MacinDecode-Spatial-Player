@@ -32,6 +32,8 @@ pub(crate) const TEST_SOFA: &str = concat!(
     "/tests/fixtures/sofa/simple.sofa"
 );
 
+#[cfg(video_export)]
+pub(crate) mod offline;
 #[cfg(feature = "decode")]
 #[cfg_attr(
     windows_spatial_output,
