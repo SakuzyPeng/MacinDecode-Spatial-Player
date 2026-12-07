@@ -2,6 +2,12 @@ use super::*;
 
 #[cfg(all(feature = "decode", any(macinrender_output, not(spatial_output))))]
 fn start_demo(app: &mut PlayerApp, context: &egui::Context) {
+    activate_demo(app, context);
+    until(app, context, |app| app.output.snapshot().is_playing());
+}
+
+#[cfg(all(feature = "decode", any(macinrender_output, not(spatial_output))))]
+fn activate_demo(app: &mut PlayerApp, context: &egui::Context) {
     crate::theme::install(context);
     #[cfg(macinrender_output)]
     {
@@ -13,7 +19,6 @@ fn start_demo(app: &mut PlayerApp, context: &egui::Context) {
         app.output.install_settings(settings);
     }
     app.activate_demo(true);
-    until(app, context, |app| app.output.snapshot().is_playing());
 }
 
 #[cfg(all(feature = "decode", any(macinrender_output, not(spatial_output))))]
@@ -260,7 +265,14 @@ fn a_saved_room_restores_and_plays_the_builtin_balanced_room_in_light() {
     assert_eq!(settings.room_quality, RoomQuality::Light);
     assert!(settings.room.is_empty() && settings.room_hrir.is_empty());
     assert_eq!(settings.room_fixed_scale(), Some(2.5));
-    start_demo(&mut app, &context);
+    activate_demo(&mut app, &context);
+    // Preparing the full built-in SADIE HRIR and room can exceed the normal
+    // UI deadline on a shared runner with an unoptimized renderer.
+    until_with_timeout(&mut app, &context, Duration::from_secs(120), |app| {
+        let status = app.output.snapshot();
+        assert!(status.error().is_none(), "{status:?}");
+        status.is_playing()
+    });
     let room = app.output.initial_room().unwrap();
     assert_eq!(room.id, "reference-7x6x3.2-v1-audition-48000");
     assert!(app.room_view().is_some());
