@@ -1,0 +1,90 @@
+// Each invocation owns four columns by two rows, so even the two planar 4:2:2
+// chroma planes can be packed in aligned words without write races.
+struct Settings { width:u32, height:u32, hdr:u32, planar:u32 };
+@group(0) @binding(0) var scene: texture_2d<f32>;
+@group(0) @binding(1) var ui: texture_2d<f32>;
+@group(0) @binding(2) var<storage,read_write> output: array<u32>;
+@group(0) @binding(3) var<uniform> cfg: Settings;
+var<workgroup> min_pq:atomic<u32>;
+var<workgroup> max_pq:atomic<u32>;
+var<workgroup> sum_pq:atomic<u32>;
+
+fn srgb_decode(c:vec3f)->vec3f {
+    return select(pow((c+0.055)/1.055,vec3f(2.4)),c/12.92,c<=vec3f(0.04045));
+}
+fn pq(nits:f32)->u32{
+    let p=pow(clamp(nits/10000.0,0.0,1.0),2610.0/16384.0);
+    return u32(round(4095.0*pow((0.8359375+18.8515625*p)/(1.0+18.6875*p),2523.0/32.0)));
+}
+fn pixel(at:vec2u)->vec4f {
+    let s=textureLoad(scene,at,0).rgb;
+    let o=textureLoad(ui,at,0);
+    let lin=mix(s,srgb_decode(clamp(o.rgb/max(o.a,0.00001),vec3f(0),vec3f(1))),o.a);
+    var rgb:vec3f;
+    var weights=vec3f(0.2126,0.7152,0.0722);
+    if cfg.hdr!=0 {
+        weights=vec3f(0.2627,0.6780,0.0593);
+        let wide=vec3f(dot(lin,vec3f(0.627404,0.329283,0.043313)),
+                      dot(lin,vec3f(0.069097,0.919540,0.011362)),
+                      dot(lin,vec3f(0.016391,0.088013,0.895595)));
+        // Reference HLG display at 1000 nits, gamma 1.2, diffuse white 203 nits.
+        let display=wide*0.203;
+        let e=max(vec3f(0),display*pow(max(dot(display,weights),1e-9),1.0/1.2-1.0));
+        rgb=select(0.17883277*log(max(12.0*e-0.28466892,vec3f(1e-9)))+0.55991073,
+                   sqrt(3.0*e),e<=vec3f(1.0/12.0));
+    } else {
+        let c=clamp(lin,vec3f(0),vec3f(1));
+        rgb=select(1.099*pow(c,vec3f(0.45))-0.099,4.5*c,c<vec3f(0.018));
+    }
+    let y=dot(rgb,weights);
+    return vec4f(y,(rgb.b-y)/(2.0*(1.0-weights.b)),(rgb.r-y)/(2.0*(1.0-weights.r)),
+                 f32(pq(dot(lin,vec3f(0.2126,0.7152,0.0722))*203.0)));
+}
+fn lum(y:f32)->u32{return u32(round(64.0+876.0*clamp(y,0.,1.)));}
+fn chrom(c:f32)->u32{return u32(round(512.0+896.0*clamp(c,-0.5,0.5)));}
+fn pair(a:u32,b:u32)->u32{return a|(b<<16u);}
+
+@compute @workgroup_size(8,8)
+fn pack(@builtin(global_invocation_id) id:vec3u,@builtin(local_invocation_index) tid:u32,@builtin(workgroup_id) group:vec3u){
+    if tid==0 {atomicStore(&min_pq,4095u);atomicStore(&max_pq,0u);atomicStore(&sum_pq,0u);}
+    workgroupBarrier();
+    let x=id.x*4u;
+    let y=id.y*2u;
+    let area=cfg.width*cfg.height;
+    if x<cfg.width && y<cfg.height {
+        var previous:array<vec2f,2>;
+        var lo=4095u;var hi=0u;var total=0u;
+        for(var row=0u;row<2u;row++) {
+            var uv:array<vec2f,2>;
+            for(var col=0u;col<2u;col++){
+                let at=vec2u(x+2u*col,y+row);
+                let a=pixel(at);let b=pixel(at+vec2u(1,0));
+                lo=min(lo,min(u32(a.w),u32(b.w)));hi=max(hi,max(u32(a.w),u32(b.w)));
+                total+=u32(a.w)+u32(b.w);
+                let shift=select(6u,0u,cfg.planar!=0u);
+                output[(at.y*cfg.width+at.x)/2u]=pair(lum(a.x)<<shift,lum(b.x)<<shift);
+                uv[col]=(a.yz+b.yz)*0.5;
+            }
+            if cfg.planar!=0u {
+                let i=(y+row)*cfg.width/4u+x/4u;
+                output[area/2u+i]=pair(chrom(uv[0].x),chrom(uv[1].x));
+                output[3u*area/4u+i]=pair(chrom(uv[0].y),chrom(uv[1].y));
+            } else if row==1u {
+                for(var k=0u;k<2u;k++){
+                    let c=(previous[k]+uv[k])*0.5;
+                    output[area/2u+(y/2u)*cfg.width/2u+x/2u+k]=pair(chrom(c.x)<<6u,chrom(c.y)<<6u);
+                }
+            }
+            previous=uv;
+        }
+        atomicMin(&min_pq,lo);atomicMax(&max_pq,hi);atomicAdd(&sum_pq,total);
+    }
+    workgroupBarrier();
+    if tid==0u{
+        let payload=select(3u*area/4u,area,cfg.planar!=0u);
+        let tile=group.y*((cfg.width+31u)/32u)+group.x;
+        output[payload+3u*tile]=atomicLoad(&min_pq);
+        output[payload+3u*tile+1u]=atomicLoad(&max_pq);
+        output[payload+3u*tile+2u]=atomicLoad(&sum_pq);
+    }
+}

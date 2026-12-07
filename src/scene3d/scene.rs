@@ -71,6 +71,7 @@ pub struct SceneInput<'a> {
     pub objects: &'a [SceneObject<'a>],
     /// Print LFE zero and every dynamic object's one-based number on all faces.
     pub show_element_numbers: bool,
+    pub hide_floor_marks: bool,
     /// Draw the measured loudness channels. Measurement itself always runs —
     /// this only decides whether the picture carries it.
     pub show_loudness: bool,
@@ -151,6 +152,7 @@ pub fn build(
     input: SceneInput<'_>,
 ) {
     mesh.clear();
+    mesh.hide_floor_marks = input.hide_floor_marks;
     let view = ViewContext {
         direction: camera.direction(),
         degeneracy: camera.degeneracy(),
@@ -186,6 +188,7 @@ pub fn build(
     // in the one place guaranteed to look deliberate. Leaving it out is the
     // honest reading of "we do not know where this is".
     for object in input.objects.iter().filter(|object| object.active) {
+        mesh.emission = (object.loudness.max(0.0).sqrt() * 2.0).min(1.0);
         add_trail(mesh, object, input.show_loudness, input.room, &view);
         add_object(
             mesh,
@@ -196,6 +199,7 @@ pub fn build(
             &view,
         );
     }
+    mesh.emission = 0.0;
     mesh.sort_transparent(view.direction);
 }
 
@@ -674,6 +678,9 @@ fn add_object(
         );
     }
 
+    if mesh.hide_floor_marks {
+        return;
+    }
     let drop = receded(
         Rgb::from_color32(theme::MUTED).lerp(Rgb::from_color32(theme::BORDER), 0.35),
         object,

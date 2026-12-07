@@ -449,6 +449,17 @@ impl Camera {
         );
     }
 
+    #[cfg(video_export)]
+    pub fn with_angles(mut self, azimuth: f32, elevation: f32) -> Self {
+        self.cancel_animation();
+        self.azimuth_degrees = wrap_degrees(azimuth);
+        self.elevation_degrees = elevation.clamp(
+            -params::MAX_ELEVATION_DEGREES,
+            params::MAX_ELEVATION_DEGREES,
+        );
+        self
+    }
+
     /// Zoom by a scroll delta. Multiplicative so each notch feels the same at
     /// every scale.
     pub fn zoom(&mut self, scroll: f32) {

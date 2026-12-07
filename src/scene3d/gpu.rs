@@ -32,6 +32,7 @@ pub struct SceneRenderer {
     composite_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     target_format: wgpu::TextureFormat,
+    samples: u32,
     target: Option<SceneTarget>,
 }
 
@@ -57,6 +58,14 @@ impl SceneRenderer {
     }
 
     fn new(device: &wgpu::Device, target_format: wgpu::TextureFormat) -> Self {
+        Self::with_samples(device, target_format, MSAA_SAMPLES)
+    }
+
+    pub(crate) fn with_samples(
+        device: &wgpu::Device,
+        target_format: wgpu::TextureFormat,
+        samples: u32,
+    ) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("scene3d_shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").into()),
@@ -66,7 +75,7 @@ impl SceneRenderer {
             label: Some("scene3d_uniforms_layout"),
             entries: &[wgpu::BindGroupLayoutEntry {
                 binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                 ty: wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Uniform,
                     has_dynamic_offset: false,
@@ -78,7 +87,7 @@ impl SceneRenderer {
 
         let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("scene3d_uniforms"),
-            size: std::mem::size_of::<Matrix4>() as u64,
+            size: 80,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -109,6 +118,7 @@ impl SceneRenderer {
                     cull,
                     bias,
                     transparent,
+                    samples,
                 )
             };
 
@@ -162,6 +172,7 @@ impl SceneRenderer {
             }),
             target_format,
             target: None,
+            samples,
         }
     }
 
@@ -230,13 +241,13 @@ impl SceneRenderer {
             multisampled: texture(
                 "scene3d_msaa",
                 self.target_format,
-                MSAA_SAMPLES,
+                self.samples,
                 wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TRANSIENT_ATTACHMENT,
             ),
             depth: texture(
                 "scene3d_depth",
                 DEPTH_FORMAT,
-                MSAA_SAMPLES,
+                self.samples,
                 wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TRANSIENT_ATTACHMENT,
             ),
             resolved,
@@ -325,6 +336,7 @@ fn build_pipeline(
     cull: Option<wgpu::Face>,
     bias: wgpu::DepthBiasState,
     transparent: bool,
+    samples: u32,
 ) -> wgpu::RenderPipeline {
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(label),
@@ -335,7 +347,7 @@ fn build_pipeline(
             buffers: &[Some(wgpu::VertexBufferLayout {
                 array_stride: std::mem::size_of::<Vertex>() as u64,
                 step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Unorm8x4],
+                attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Unorm8x4, 2 => Float32],
             })],
             compilation_options: wgpu::PipelineCompilationOptions::default(),
         },
@@ -356,13 +368,15 @@ fn build_pipeline(
             bias,
         }),
         multisample: wgpu::MultisampleState {
-            count: MSAA_SAMPLES,
+            count: samples,
             mask: !0,
             alpha_to_coverage_enabled: false,
         },
         fragment: Some(wgpu::FragmentState {
             module,
-            entry_point: Some(if target_format.is_srgb() {
+            entry_point: Some(if target_format == wgpu::TextureFormat::Rgba16Float {
+                "fragment_linear"
+            } else if target_format.is_srgb() {
                 "fragment_main_srgb"
             } else {
                 "fragment_main"
@@ -456,6 +470,71 @@ fn to_range(start: u32, len: usize) -> Range<u32> {
     start..start + len as u32
 }
 
+impl SceneCallback {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn record(
+        &self,
+        renderer: &mut SceneRenderer,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        size: [u32; 2],
+        viewport: [f32; 2],
+        clear: wgpu::Color,
+        headroom: f32,
+    ) -> wgpu::TextureView {
+        renderer.reserve(device, self.vertices.len() as u64);
+        renderer.resize_target(device, size);
+        queue.write_buffer(&renderer.uniforms, 64, bytemuck::bytes_of(&headroom));
+        queue.write_buffer(
+            &renderer.uniforms,
+            0,
+            bytemuck::cast_slice(&self.view_projection),
+        );
+        if !self.vertices.is_empty() {
+            queue.write_buffer(&renderer.vertices, 0, bytemuck::cast_slice(&self.vertices));
+        }
+        let target = renderer.target.as_ref().expect("scene target was prepared");
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("scene3d_offscreen_pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &target.multisampled,
+                depth_slice: None,
+                resolve_target: Some(&target.resolved),
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(clear),
+                    store: wgpu::StoreOp::Discard,
+                },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &target.depth,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(1.0),
+                    store: wgpu::StoreOp::Discard,
+                }),
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+        pass.set_viewport(0.0, 0.0, viewport[0], viewport[1], 0.0, 1.0);
+        pass.set_bind_group(0, &renderer.bind_group, &[]);
+        pass.set_vertex_buffer(0, renderer.vertices.slice(..));
+        for (pipeline, range) in [
+            (&renderer.solid, &self.solid),
+            (&renderer.line, &self.line),
+            (&renderer.decal, &self.decal),
+            (&renderer.transparent, &self.transparent),
+        ] {
+            if !range.is_empty() {
+                pass.set_pipeline(pipeline);
+                pass.draw(range.clone(), 0..1);
+            }
+        }
+        drop(pass);
+        target.resolved.clone()
+    }
+}
+
 impl CallbackTrait for SceneCallback {
     fn prepare(
         &self,
@@ -466,58 +545,21 @@ impl CallbackTrait for SceneCallback {
         resources: &mut CallbackResources,
     ) -> Vec<wgpu::CommandBuffer> {
         if let Some(renderer) = resources.get_mut::<SceneRenderer>() {
-            renderer.reserve(device, self.vertices.len() as u64);
-            renderer.resize_target(
+            let size = target_size(
+                self.rect,
+                screen_descriptor,
+                device.limits().max_texture_dimension_2d,
+            );
+            self.record(
+                renderer,
                 device,
-                target_size(
-                    self.rect,
-                    screen_descriptor,
-                    device.limits().max_texture_dimension_2d,
-                ),
+                queue,
+                encoder,
+                size,
+                [size[0] as f32, size[1] as f32],
+                wgpu::Color::TRANSPARENT,
+                0.0,
             );
-            queue.write_buffer(
-                &renderer.uniforms,
-                0,
-                bytemuck::cast_slice(&self.view_projection),
-            );
-            if !self.vertices.is_empty() {
-                queue.write_buffer(&renderer.vertices, 0, bytemuck::cast_slice(&self.vertices));
-            }
-            let target = renderer.target.as_ref().expect("scene target was prepared");
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("scene3d_offscreen_pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &target.multisampled,
-                    depth_slice: None,
-                    resolve_target: Some(&target.resolved),
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                        store: wgpu::StoreOp::Discard,
-                    },
-                })],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &target.depth,
-                    depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(1.0),
-                        store: wgpu::StoreOp::Discard,
-                    }),
-                    stencil_ops: None,
-                }),
-                ..Default::default()
-            });
-            pass.set_bind_group(0, &renderer.bind_group, &[]);
-            pass.set_vertex_buffer(0, renderer.vertices.slice(..));
-            for (pipeline, range) in [
-                (&renderer.solid, &self.solid),
-                (&renderer.line, &self.line),
-                (&renderer.decal, &self.decal),
-                (&renderer.transparent, &self.transparent),
-            ] {
-                if !range.is_empty() {
-                    pass.set_pipeline(pipeline);
-                    pass.draw(range.clone(), 0..1);
-                }
-            }
         }
         Vec::new()
     }

@@ -12,6 +12,8 @@ mod app_icon;
 mod backend;
 mod bitstream_ui;
 pub mod decoder;
+#[cfg(video_export)]
+mod export;
 mod file_catalog;
 mod head_tracking;
 mod hptf_profile;
@@ -88,6 +90,18 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         native_options.wgpu_options.wgpu_setup = WgpuSetup::CreateNew(setup);
     }
 
+    #[cfg(video_export)]
+    if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) =
+        &mut native_options.wgpu_options.wgpu_setup
+    {
+        let previous = setup.device_descriptor.clone();
+        setup.device_descriptor = std::sync::Arc::new(move |adapter| {
+            let mut desc = previous(adapter);
+            desc.required_features |= adapter.features()
+                & eframe::wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES;
+            desc
+        });
+    }
     eframe::run_native(
         "MacinDecode Spatial Player",
         native_options,

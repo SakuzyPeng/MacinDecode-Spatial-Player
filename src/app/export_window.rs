@@ -1,0 +1,855 @@
+use super::{PlayerApp, theme, ui_kit};
+use crate::{
+    backend::{OutputSettings, SpatialBackendKind, offline::Timeline},
+    decoder::{DecodePhase, DecoderController, PlaybackSource},
+    export::{
+        self,
+        composition::{Composition, Stage, timecode},
+        config::{Config, Curve, Motion, Quality, SIZES, Sound},
+        preview::Preview,
+        render::Gpu,
+    },
+    scene3d::{
+        camera::{Camera, Preset, ProjectionMode},
+        mesh::MeshBuilder,
+    },
+};
+use eframe::{
+    egui::{self, Align, Layout, Rect, RichText, Stroke, vec2},
+    egui_wgpu::RenderState,
+};
+use std::{
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+struct Job {
+    stop: Arc<AtomicBool>,
+    progress: Arc<Mutex<Option<export::Progress>>>,
+    handle: Option<thread::JoinHandle<Result<(), String>>>,
+    path: PathBuf,
+}
+impl Drop for Job {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+pub(super) struct Window {
+    source: PlaybackSource,
+    stage: Stage,
+    audio: OutputSettings,
+    rate: u32,
+    total: u64,
+    bounds: [u64; 2],
+    clip: bool,
+    playing: bool,
+    frame: u64,
+    last: Instant,
+    carry: f64,
+    preview: Option<Preview>,
+    mesh: MeshBuilder,
+    path: PathBuf,
+    job: Option<Job>,
+    message: String,
+    completed: Option<PathBuf>,
+    probe: Option<thread::JoinHandle<Result<u64, String>>>,
+    probe_stop: Arc<AtomicBool>,
+}
+impl Drop for Window {
+    fn drop(&mut self) {
+        self.probe_stop.store(true, Ordering::Relaxed);
+    }
+}
+
+impl PlayerApp {
+    pub(super) fn open_export(&mut self) {
+        if self.export_window.is_some() {
+            return;
+        }
+        let Some(source) = self.playback_source() else {
+            return;
+        };
+        let Some(metrics) = self.decoder.snapshot().metrics() else {
+            return;
+        };
+        let rate = metrics.sample_rate();
+        if rate == 0 {
+            return;
+        }
+        let total = metrics.duration_frames().unwrap_or(0);
+        let title = source.path().and_then(Path::file_stem).map_or_else(
+            || "Spatial audio demo".into(),
+            |s| s.to_string_lossy().into_owned(),
+        );
+        let dir = source
+            .path()
+            .and_then(Path::parent)
+            .unwrap_or_else(|| Path::new("."));
+        let cfg = &self.preferences.video_export;
+        let path = dir.join(format!(
+            "{title} - object view.{}",
+            if cfg.prores { "mov" } else { "mp4" }
+        ));
+        let mut audio = self.output.settings().clone();
+        audio.mode = SpatialBackendKind::SafBinaural;
+        let room = super::room_settings::room_view_of(
+            &audio,
+            true,
+            &mut self.room_geometry,
+            metrics.scene_signature().and_then(|s| s.apac_array),
+        );
+        let stage = Stage {
+            title,
+            camera: self.camera,
+            figure: Default::default(),
+            seated: self.listener_seated,
+            room,
+            skin: self.skins.active.clone().map(Arc::new),
+        };
+        let stop = Arc::new(AtomicBool::default());
+        let probe = if total == 0 {
+            let source = source.clone();
+            let cancel = stop.clone();
+            Some(thread::spawn(move || source_duration(&source, &cancel)))
+        } else {
+            None
+        };
+        self.export_window = Some(Window {
+            source,
+            stage,
+            audio,
+            rate,
+            total,
+            bounds: [0, total],
+            clip: false,
+            playing: true,
+            frame: 0,
+            last: Instant::now(),
+            carry: 0.,
+            preview: None,
+            mesh: Default::default(),
+            path,
+            job: None,
+            message: String::new(),
+            completed: None,
+            probe,
+            probe_stop: stop,
+        });
+    }
+    pub(super) fn draw_export(&mut self, ctx: &egui::Context, render: &RenderState) {
+        let Some(w) = &mut self.export_window else {
+            return;
+        };
+        let gpu = Gpu {
+            device: render.device.clone(),
+            queue: render.queue.clone(),
+            adapter: render.adapter.clone(),
+        };
+        let open = ctx.show_viewport_immediate(
+            egui::ViewportId::from_hash_of("export-video"),
+            egui::ViewportBuilder::default()
+                .with_title("Export Video")
+                .with_inner_size([1170., 780.])
+                .with_min_inner_size([900., 620.]),
+            |ui, _| {
+                let close = ui.ctx().input(|i| i.viewport().close_requested());
+                if !close {
+                    w.show(ui, &mut self.preferences.video_export, &gpu, self.camera);
+                }
+                !close
+            },
+        );
+        if !open {
+            self.export_window = None;
+        }
+    }
+}
+
+fn source_duration(source: &PlaybackSource, stop: &AtomicBool) -> Result<u64, String> {
+    let mut d = DecoderController::new();
+    d.ensure_open_source(source);
+    let reader = d.scene_reader();
+    let mut last = 0;
+    loop {
+        crate::backend::offline::check_cancel(stop)?;
+        d.poll();
+        if let Some(n) = d
+            .snapshot()
+            .metrics()
+            .and_then(crate::decoder::DecodeMetrics::duration_frames)
+        {
+            return Ok(n);
+        }
+        if matches!(
+            d.snapshot().phase(),
+            DecodePhase::Failed | DecodePhase::Unavailable
+        ) {
+            return Err(d.snapshot().detail().unwrap_or("Cannot open source").into());
+        }
+        if let Some(b) = reader.try_pop() {
+            last = last.max((b.start_frame() + i64::from(b.duration_frames())).max(0) as u64);
+        } else if reader.is_end_of_stream() {
+            return Ok(last);
+        } else {
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+}
+
+impl Window {
+    fn timeline(&self, c: &Config) -> Timeline {
+        let [start, end] = if self.clip {
+            self.bounds
+        } else {
+            [0, self.total]
+        };
+        Timeline {
+            start,
+            end,
+            rate: self.rate,
+            fps: c.fps,
+        }
+    }
+    fn show(&mut self, root: &mut egui::Ui, c: &mut Config, gpu: &Gpu, live_camera: Camera) {
+        if self.probe.as_ref().is_some_and(|j| j.is_finished()) {
+            match self
+                .probe
+                .take()
+                .unwrap()
+                .join()
+                .unwrap_or_else(|_| Err("Duration scan failed".into()))
+            {
+                Ok(n) => {
+                    self.total = n;
+                    self.bounds = [0, n];
+                }
+                Err(e) => self.message = e,
+            }
+        }
+        let mut done = None;
+        if let Some(job) = &mut self.job
+            && job.handle.as_ref().is_some_and(|j| j.is_finished())
+        {
+            done = Some((
+                job.path.clone(),
+                job.handle
+                    .take()
+                    .unwrap()
+                    .join()
+                    .unwrap_or_else(|_| Err("Export worker failed".into())),
+            ));
+        }
+        if let Some((path, result)) = done {
+            self.job = None;
+            match result {
+                Ok(()) => {
+                    self.completed = Some(path);
+                    self.message = "Export complete".into();
+                }
+                Err(e) => self.message = e,
+            }
+        }
+        egui::Panel::bottom("export-actions")
+            .exact_size(102.)
+            .resizable(false)
+            .frame(egui::Frame::NONE.fill(theme::SURFACE).inner_margin(10.0))
+            .show(root, |ui| self.footer(ui, c, gpu));
+        let busy = self.job.is_some();
+        egui::Panel::right("export-controls")
+            .exact_size(360.)
+            .resizable(false)
+            .frame(egui::Frame::NONE.fill(theme::BACKGROUND).inner_margin(8.))
+            .show(root, |ui| {
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.add_enabled_ui(!busy, |ui| self.controls(ui, c, gpu, live_camera));
+                    });
+            });
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE.fill(theme::BACKGROUND).inner_margin(12.))
+            .show(root, |ui| self.canvas(ui, c));
+        if self.playing || self.preview.is_some() || self.job.is_some() || self.probe.is_some() {
+            root.ctx()
+                .request_repaint_after(Duration::from_millis(if self.playing { 16 } else { 100 }));
+        }
+    }
+
+    fn controls(&mut self, ui: &mut egui::Ui, c: &mut Config, gpu: &Gpu, live_camera: Camera) {
+        ui_kit::section_title(ui, "Camera & motion");
+        ui_kit::card(ui, |ui| {
+            ui.horizontal(|ui| {
+                let persp = self.stage.camera.projection_mode() == ProjectionMode::Perspective;
+                let ortho_clicked = ui.selectable_label(!persp, "Ortho").clicked();
+                let persp_clicked = ui.selectable_label(persp, "Persp").clicked();
+                if (ortho_clicked && persp) || (persp_clicked && !persp) {
+                    self.stage.camera.toggle_projection();
+                }
+                if ui.button("Sync from player").clicked() {
+                    self.stage.camera = live_camera;
+                }
+            });
+            ui.horizontal(|ui| {
+                for (p, name) in [
+                    (Preset::Iso, "Iso"),
+                    (Preset::Back, "Back"),
+                    (Preset::Side, "Side"),
+                    (Preset::Top, "Top"),
+                ] {
+                    if ui.button(name).clicked() {
+                        self.stage
+                            .camera
+                            .apply_preset(p, c.size[0] as f32 / c.size[1] as f32);
+                        self.stage.camera.advance(1.);
+                    }
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                for (m, name) in [
+                    (Motion::Static, "Static"),
+                    (Motion::Sway, "Gentle sway"),
+                    (Motion::Orbit, "360° orbit"),
+                    (Motion::Pan, "2-point pan"),
+                ] {
+                    ui.selectable_value(&mut c.motion, m, name);
+                }
+            });
+            ui.allocate_ui(vec2(ui.available_width(), 100.), |ui| match c.motion {
+                Motion::Static => {
+                    ui.label("Drag the preview to set the view.");
+                }
+                Motion::Sway => {
+                    ui.add(egui::Slider::new(&mut c.sway[0], 0.0..=60.).text("Yaw ±°"));
+                    ui.add(egui::Slider::new(&mut c.sway[1], 0.0..=20.).text("Pitch ±°"));
+                    ui.add(egui::Slider::new(&mut c.sway_period, 4.0..=60.).text("Period (s)"));
+                    ui.horizontal(|ui| {
+                        for (v, n) in [
+                            (Curve::Sine, "Sine"),
+                            (Curve::EaseSquared, "Ease²"),
+                            (Curve::Linear, "Linear"),
+                        ] {
+                            ui.selectable_value(&mut c.curve, v, n);
+                        }
+                    });
+                }
+                Motion::Orbit => {
+                    ui.add(egui::Slider::new(&mut c.orbit_period, 12.0..=120.).text("Period (s)"));
+                    ui.add(egui::Slider::new(&mut c.orbit_pitch, 0.0..=18.).text("Pitch wave °"));
+                    ui.checkbox(&mut c.clockwise, "Clockwise");
+                }
+                Motion::Pan => {
+                    for (i, point) in c.pan.iter_mut().enumerate() {
+                        ui.horizontal(|ui| {
+                            ui.monospace(format!("{:+.0}° / {:+.0}°", point[0], point[1]));
+                            if ui
+                                .button(if i == 0 {
+                                    "Capture start"
+                                } else {
+                                    "Capture end"
+                                })
+                                .clicked()
+                            {
+                                *point = [
+                                    self.stage.camera.azimuth_degrees(),
+                                    self.stage.camera.elevation_degrees(),
+                                ];
+                            }
+                        });
+                    }
+                }
+            });
+        });
+        ui_kit::section_title(ui, "Stage overlays");
+        ui_kit::card(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut c.labels, "Object IDs");
+                ui.add_enabled_ui(c.labels, |ui| ui.checkbox(&mut c.db, "Include level"));
+            });
+            ui.checkbox(&mut c.trails, "Trails and ground marks");
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut c.meters, "Meters");
+                ui.selectable_value(&mut c.right, false, "Bottom");
+                ui.selectable_value(&mut c.right, true, "Right");
+            });
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut c.readout, super::MeterReadout::Momentary, "LUFS-M");
+                ui.selectable_value(&mut c.readout, super::MeterReadout::Fast, "Fast");
+            });
+            ui.checkbox(&mut c.hud, "Title and timecode");
+            ui.add_enabled_ui(self.stage.room.is_some(), |ui| {
+                ui.checkbox(&mut c.room, "Physical room")
+            });
+        });
+        ui_kit::section_title(ui, "Audio track");
+        ui_kit::card(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut c.sound, true, "Binaural stereo");
+                ui.selectable_value(&mut c.sound, false, "Video only");
+            });
+            ui.add_enabled_ui(c.sound, |ui| {
+                ui.label(format!("Renderer · {:?}", self.audio.binaural_renderer));
+                ui.add_enabled_ui(self.audio.headphones.ready(), |ui| {
+                    ui.checkbox(&mut c.headphones, "Include headphone HpTF")
+                });
+                ui.horizontal(|ui| {
+                    let mode = if c.prores {
+                        &mut c.mov_audio
+                    } else {
+                        &mut c.mp4_audio
+                    };
+                    ui.selectable_value(mode, Sound::Aac, "AAC 320k");
+                    ui.selectable_value(mode, Sound::Alac, "ALAC 24");
+                    if !c.prores {
+                        ui.selectable_value(mode, Sound::Flac, "FLAC 24");
+                    }
+                });
+                ui.checkbox(&mut c.normalize, "Normalize clip to −14 LUFS");
+            });
+        });
+        ui_kit::section_title(ui, "Video format, color & encoder");
+        ui_kit::card(ui, |ui| {
+            let was = c.prores;
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut c.prores, false, "MP4 · HEVC Main 10");
+                ui.selectable_value(&mut c.prores, true, "MOV · ProRes 422");
+            });
+            if c.prores != was {
+                self.path
+                    .set_extension(if c.prores { "mov" } else { "mp4" });
+                if c.prores && c.mp4_audio == Sound::Flac {
+                    c.mov_audio = Sound::Alac;
+                    self.message = "MOV lossless track · ALAC 24-bit".into();
+                }
+            }
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut c.hdr, false, "SDR · Rec.709");
+                ui.selectable_value(
+                    &mut c.hdr,
+                    true,
+                    if c.prores {
+                        "HDR · HLG"
+                    } else {
+                        "Dolby Vision 8.4 · HLG"
+                    },
+                );
+            });
+            ui.add_enabled_ui(c.hdr, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("Peak");
+                    for n in [400, 600, 1000] {
+                        ui.selectable_value(&mut c.peak, n, format!("{n} nit"));
+                    }
+                });
+            });
+            egui::ComboBox::from_label("Resolution")
+                .selected_text(format!("{} × {}", c.size[0], c.size[1]))
+                .show_ui(ui, |ui| {
+                    for s in SIZES {
+                        ui.selectable_value(&mut c.size, s, format!("{} × {}", s[0], s[1]));
+                    }
+                });
+            ui.horizontal(|ui| {
+                for fps in [30, 60, 120] {
+                    ui.selectable_value(&mut c.fps, fps, format!("{fps} fps"));
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label("MSAA");
+                for n in [4, 8] {
+                    ui.add_enabled_ui(gpu.supports(n), |ui| {
+                        ui.selectable_value(&mut c.samples, n, format!("{n}×"))
+                    });
+                }
+            });
+            ui.add_enabled_ui(!c.prores, |ui| {
+                ui.horizontal(|ui| {
+                    for (q, n) in [
+                        (Quality::Standard, "Standard"),
+                        (Quality::High, "High"),
+                        (Quality::Archival, "Archival"),
+                    ] {
+                        ui.selectable_value(&mut c.quality, q, n);
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.selectable_value(&mut c.software, false, "Auto · hardware first");
+                    ui.selectable_value(&mut c.software, true, "External x265");
+                });
+                ui.horizontal(|ui| {
+                    ui.label("ffmpeg");
+                    let mut path = c.ffmpeg.to_string_lossy().into_owned();
+                    if ui
+                        .add(egui::TextEdit::singleline(&mut path).desired_width(150.))
+                        .changed()
+                    {
+                        c.ffmpeg = path.into();
+                    }
+                    if ui.button("Browse…").clicked()
+                        && let Some(p) = rfd::FileDialog::new().pick_file()
+                    {
+                        c.ffmpeg = p;
+                    }
+                });
+            });
+        });
+    }
+
+    fn canvas(&mut self, ui: &mut egui::Ui, c: &Config) {
+        let now = Instant::now();
+        let delta = (now - self.last).as_secs_f64();
+        self.last = now;
+        ui_kit::section_title(ui, "Composition preview");
+        if self.total == 0 {
+            ui.label("Reading source duration…");
+            return;
+        }
+        let t = self.timeline(c);
+        if self.preview.as_ref().is_none_or(|p| {
+            p.timeline.start != t.start || p.timeline.end != t.end || p.timeline.fps != t.fps
+        }) {
+            self.preview = None;
+            self.frame = 0;
+            self.carry = 0.;
+            match Preview::new(self.source.clone(), t) {
+                Ok(p) => self.preview = Some(p),
+                Err(e) => {
+                    self.message = e;
+                    return;
+                }
+            }
+        }
+        let preview = self.preview.as_ref().unwrap();
+        // Do not run the clock ahead of the first decoded picture during preroll.
+        let frame = preview.picture();
+        if self.playing && frame.is_some() {
+            self.carry += delta.min(0.25) * f64::from(c.fps);
+            self.frame = (self.frame + self.carry as u64) % t.frame_count().max(1);
+            self.carry = self.carry.fract();
+        }
+        preview.seek(self.frame);
+        let width = ui.available_width();
+        let height = (ui.available_height() - 135.).max(100.);
+        let aspect = c.size[0] as f32 / c.size[1] as f32;
+        let (space, _) = ui.allocate_exact_size(vec2(width, height), egui::Sense::hover());
+        let w = width.min(height * aspect);
+        let rect = Rect::from_center_size(space.center(), vec2(w, w / aspect));
+        let response = ui.interact(rect, ui.id().with("camera-drag"), egui::Sense::drag());
+        if response.dragged() {
+            let d = response.drag_motion();
+            self.stage.camera.orbit([d.x, d.y]);
+        }
+        if response.hovered() {
+            let scroll = ui.input(|i| i.smooth_scroll_delta.y);
+            if scroll != 0. {
+                self.stage.camera.zoom(scroll);
+            }
+        }
+        let painter = ui.painter().with_clip_rect(rect);
+        painter.rect_filled(rect, 0., theme::BACKGROUND);
+        if let Some((index, pic)) = frame {
+            let picture = Composition {
+                settings: c,
+                stage: &self.stage,
+                frame: &pic,
+                seconds: index as f64 / f64::from(t.fps),
+                source_seconds: t.sample(index) as f64 / f64::from(t.rate),
+                duration: (t.end - t.start) as f64 / f64::from(t.rate),
+            };
+            let callback = picture.geometry(rect, &mut self.mesh);
+            if !callback.is_empty() {
+                painter.add(callback.into_shape(picture.stage_rect(rect)));
+            }
+            picture.overlay(&painter, rect);
+        } else {
+            painter.text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                preview
+                    .error()
+                    .unwrap_or_else(|| "Preparing preview…".into()),
+                egui::FontId::proportional(13.),
+                theme::MUTED,
+            );
+        }
+        painter.rect_stroke(
+            rect,
+            0.,
+            Stroke::new(1., theme::BORDER),
+            egui::StrokeKind::Inside,
+        );
+        ui.horizontal(|ui| {
+            if ui
+                .button(if self.playing { "Pause" } else { "Play" })
+                .clicked()
+            {
+                self.playing = !self.playing;
+            }
+            if ui.button("Reset").clicked() {
+                self.frame = 0;
+            }
+            ui.monospace(timecode(
+                t.sample(self.frame) as f64 / f64::from(t.rate),
+                c.fps,
+            ));
+            ui.selectable_value(&mut self.clip, false, "Full");
+            ui.selectable_value(&mut self.clip, true, "Clip");
+        });
+        self.trim_timeline(ui, c);
+        let duration = (t.end - t.start) as f64 / f64::from(t.rate);
+        let seconds = self.frame as f64 / f64::from(c.fps);
+        let camera = c.camera(self.stage.camera, seconds, duration);
+        ui.horizontal(|ui| {
+            let (wave, _) = ui.allocate_exact_size(vec2(145., 22.), egui::Sense::hover());
+            let interval = match c.motion {
+                Motion::Sway => f64::from(c.sway_period),
+                Motion::Orbit => f64::from(c.orbit_period),
+                _ => duration,
+            };
+            let points = (0..=50)
+                .map(|i| {
+                    let frac = i as f32 / 50.;
+                    let a = c.camera(self.stage.camera, interval * f64::from(frac), duration);
+                    egui::pos2(
+                        wave.left() + wave.width() * frac,
+                        wave.center().y
+                            - crate::scene3d::camera::angle_delta(
+                                self.stage.camera.azimuth_degrees(),
+                                a.azimuth_degrees(),
+                            ) / 180.
+                                * wave.height()
+                                * 0.45,
+                    )
+                })
+                .collect();
+            ui.painter()
+                .add(egui::Shape::line(points, Stroke::new(1., theme::ACCENT)));
+            ui.monospace(format!(
+                "Az {:+.1}°   El {:+.1}°",
+                camera.azimuth_degrees(),
+                camera.elevation_degrees()
+            ));
+        });
+    }
+    fn trim_timeline(&mut self, ui: &mut egui::Ui, c: &Config) {
+        let (rect, response) = ui.allocate_exact_size(
+            vec2(ui.available_width(), 20.),
+            egui::Sense::click_and_drag(),
+        );
+        let track = rect.shrink2(vec2(5., 5.));
+        let total = self.total;
+        let x = |s: u64| track.left() + track.width() * (s as f64 / total as f64) as f32;
+        let t = self.timeline(c);
+        let painter = ui.painter();
+        painter.rect_filled(track, 0., theme::HOVER);
+        painter.rect_filled(
+            Rect::from_min_max(
+                egui::pos2(x(t.start), track.top()),
+                egui::pos2(x(t.end), track.bottom()),
+            ),
+            0.,
+            theme::ACCENT_SOFT,
+        );
+        let handle = ui.id().with("trim-handle");
+        if let Some(p) = response.interact_pointer_pos() {
+            if response.drag_started() {
+                let nearest = if self.clip && (p.x - x(t.start)).abs() < 8. {
+                    1u8
+                } else if self.clip && (p.x - x(t.end)).abs() < 8. {
+                    2
+                } else {
+                    0
+                };
+                ui.data_mut(|d| d.insert_temp(handle, nearest));
+            }
+            if response.clicked() || response.dragged() {
+                self.playing = false;
+                let sample = ((f64::from(((p.x - track.left()) / track.width()).clamp(0., 1.)))
+                    * total as f64)
+                    .round() as u64;
+                match if response.clicked() {
+                    0
+                } else {
+                    ui.data(|d| d.get_temp::<u8>(handle)).unwrap_or(0)
+                } {
+                    1 => self.bounds[0] = sample.min(self.bounds[1] - 1),
+                    2 => self.bounds[1] = sample.max(self.bounds[0] + 1).min(total),
+                    _ => {
+                        self.frame = ((u128::from(sample.saturating_sub(t.start))
+                            * u128::from(c.fps)
+                            / u128::from(t.rate)) as u64)
+                            .min(t.frame_count().saturating_sub(1))
+                    }
+                }
+            }
+        }
+        for boundary in [t.start, t.end] {
+            painter.vline(x(boundary), rect.y_range(), Stroke::new(3., theme::ACCENT));
+        }
+        painter.vline(
+            x(t.sample(self.frame)),
+            rect.y_range(),
+            Stroke::new(1., theme::INK),
+        );
+        ui.add_enabled_ui(self.clip, |ui| {
+            ui.horizontal(|ui| {
+                let mut a = self.bounds[0] as f64 / f64::from(self.rate);
+                let mut b = self.bounds[1] as f64 / f64::from(self.rate);
+                ui.label("Start");
+                if ui
+                    .add(
+                        egui::DragValue::new(&mut a)
+                            .speed(0.01)
+                            .max_decimals(6)
+                            .suffix(" s"),
+                    )
+                    .changed()
+                {
+                    self.bounds[0] =
+                        ((a * f64::from(self.rate)).round() as u64).min(self.bounds[1] - 1);
+                }
+                ui.label("End");
+                if ui
+                    .add(
+                        egui::DragValue::new(&mut b)
+                            .speed(0.01)
+                            .max_decimals(6)
+                            .suffix(" s"),
+                    )
+                    .changed()
+                {
+                    self.bounds[1] = ((b * f64::from(self.rate)).round() as u64)
+                        .clamp(self.bounds[0] + 1, total);
+                }
+            })
+        });
+    }
+    fn footer(&mut self, ui: &mut egui::Ui, c: &Config, gpu: &Gpu) {
+        if let Some(job) = &self.job {
+            if let Some(p) = job.progress.lock().unwrap().clone() {
+                let fraction = (p.frames as f64 / p.total.max(1) as f64).min(1.);
+                ui.add(
+                    egui::ProgressBar::new(fraction as f32)
+                        .text(format!("{} · {} / {} frames", p.stage, p.frames, p.total)),
+                );
+                if p.elapsed > 0. && p.frames > 0 {
+                    ui.monospace(format!(
+                        "{:.2}× realtime   ·   {:.0}s remaining",
+                        p.frames as f64 / p.elapsed / f64::from(c.fps),
+                        p.elapsed * (1. / fraction.max(1e-9) - 1.)
+                    ));
+                }
+            } else {
+                ui.label("Preparing export…");
+            }
+            if ui_kit::danger_button(ui, "Stop").clicked() {
+                job.stop.store(true, Ordering::Relaxed);
+            }
+            return;
+        }
+        ui.horizontal(|ui| {
+            if ui.button("Choose…").clicked() {
+                let ext = if c.prores { "mov" } else { "mp4" };
+                if let Some(path) = rfd::FileDialog::new()
+                    .add_filter("Video", &[ext])
+                    .set_file_name(self.path.file_name().unwrap_or_default().to_string_lossy())
+                    .set_directory(self.path.parent().unwrap_or(Path::new(".")))
+                    .save_file()
+                {
+                    self.path = path.with_extension(ext);
+                }
+            }
+            ui.label(self.path.to_string_lossy());
+        });
+        let t = self.timeline(c);
+        let seconds = (t.end - t.start) as f64 / f64::from(t.rate);
+        let mbps = if c.prores {
+            147.0 * f64::from(c.size[0]) * f64::from(c.size[1]) / 2_073_600. * f64::from(c.fps)
+                / 30.
+        } else {
+            c.bitrate() as f64 / 1e6
+        };
+        ui.horizontal(|ui| {
+            ui.monospace(format!(
+                "{} frames · ~{:.0} MB",
+                t.frame_count(),
+                (mbps + if c.sound { 1.0 } else { 0. }) * seconds / 8.
+            ));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui
+                    .add_enabled(
+                        self.total > 0 && gpu.supports(c.samples),
+                        egui::Button::new(RichText::new("Export Video").color(theme::SURFACE))
+                            .fill(theme::ACCENT),
+                    )
+                    .clicked()
+                {
+                    self.start(c, gpu);
+                }
+                if let Some(path) = &self.completed
+                    && ui
+                        .button(if cfg!(windows) {
+                            "Show in Explorer"
+                        } else {
+                            "Reveal in Finder"
+                        })
+                        .clicked()
+                    && let Err(e) = opener::reveal(path)
+                {
+                    self.message = e.to_string();
+                }
+            });
+        });
+        if !self.message.is_empty() {
+            ui.label(&self.message);
+        }
+    }
+    fn start(&mut self, c: &Config, gpu: &Gpu) {
+        if self.path.exists()
+            && rfd::MessageDialog::new()
+                .set_title("Replace video?")
+                .set_description(self.path.to_string_lossy())
+                .set_buttons(rfd::MessageButtons::YesNo)
+                .show()
+                != rfd::MessageDialogResult::Yes
+        {
+            return;
+        }
+        let request = export::Request {
+            source: self.source.clone(),
+            timeline: self.timeline(c),
+            stage: self.stage.clone(),
+            settings: c.clone(),
+            audio: self.audio.clone(),
+            output: self.path.clone(),
+            gpu: gpu.clone(),
+        };
+        let progress = Arc::new(Mutex::new(None));
+        let sink = progress.clone();
+        let stop = Arc::new(AtomicBool::default());
+        let cancel = stop.clone();
+        match thread::Builder::new()
+            .name("video-export".into())
+            .stack_size(8 << 20)
+            .spawn(move || export::run(&request, cancel, |p| *sink.lock().unwrap() = Some(p)))
+        {
+            Ok(handle) => {
+                self.playing = false;
+                self.completed = None;
+                self.message.clear();
+                self.job = Some(Job {
+                    stop,
+                    progress,
+                    handle: Some(handle),
+                    path: self.path.clone(),
+                });
+            }
+            Err(e) => self.message = e.to_string(),
+        }
+    }
+}

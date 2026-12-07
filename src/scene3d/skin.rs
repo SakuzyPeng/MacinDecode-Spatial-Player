@@ -40,7 +40,7 @@ impl BodyType {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Skin {
     image: RgbaImage,
     pub detected: BodyType,
@@ -48,7 +48,7 @@ pub struct Skin {
     patches: Vec<Patch>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(super) struct Patch {
     pub(super) corners: [[f32; 3]; 4],
     pub(super) normal: [f32; 3],

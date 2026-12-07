@@ -26,6 +26,8 @@ use crate::playlist::{
 };
 use crate::playlist_ui;
 use crate::preferences::{AppPreferences, DataDirectory};
+#[cfg(video_export)]
+mod export_window;
 mod head_puck;
 mod library_integration;
 mod room_settings;
@@ -42,6 +44,8 @@ use crate::ui_kit::{self, BadgeTone};
 pub struct PlayerApp {
     #[cfg(posebridge_input)]
     bridge_ui: crate::posebridge::ui::Panel,
+    #[cfg(video_export)]
+    export_window: Option<export_window::Window>,
     pub smoke: Option<crate::install_check::WindowSmoke>,
     about: crate::licenses::Window,
     sofa: crate::file_catalog::Catalog,
@@ -203,7 +207,7 @@ fn object_display_number(slot: usize) -> u64 {
 /// carries no objects, so a decaying value stored there would freeze at
 /// whatever it last was, while a value chased from here keeps releasing.
 #[derive(Debug, Default)]
-struct ObjectMeters {
+pub(crate) struct ObjectMeters {
     /// Linear level per slot, after attack and release.
     level: [f32; crate::scene_view::METER_SLOTS],
     /// The momentary loudness of the same slot as a linear RMS: the whole
@@ -328,7 +332,7 @@ impl PeakHold {
 
 impl ObjectMeters {
     /// Chase each slot's recent mean square, then hand back the levels.
-    fn advance(
+    pub(crate) fn advance(
         &mut self,
         frame: &crate::scene_view::SceneViewFrame,
         key: crate::decoder::PlaybackKey,
@@ -441,7 +445,10 @@ impl ObjectMeters {
     }
 
     /// Linear level per slot, as the meter currently reads it.
-    const fn levels(&self, readout: MeterReadout) -> &[f32; crate::scene_view::METER_SLOTS] {
+    pub(crate) const fn levels(
+        &self,
+        readout: MeterReadout,
+    ) -> &[f32; crate::scene_view::METER_SLOTS] {
         match readout {
             MeterReadout::Fast => &self.level,
             MeterReadout::Momentary => &self.momentary,
@@ -914,6 +921,8 @@ impl PlayerApp {
         let library = LibraryController::new(directory, preferences.clone(), context.clone());
         Self {
             library,
+            #[cfg(video_export)]
+            export_window: None,
             smoke: None,
             about: crate::licenses::Window::default(),
             sofa,
@@ -3082,6 +3091,10 @@ impl PlayerApp {
                     "Objects with sustained zero post-gain samples in the selected meter window. Counts only the objects the view can draw; excludes LFE. Their gain rings stay on the floor.",
                 );
             }
+            #[cfg(video_export)]
+            if ui.add_enabled(self.decoder.snapshot().metrics().is_some(),egui::Button::new("Export Video…")).clicked() {
+                self.open_export();
+            }
             if self.output.settings().mode.resolved() == SpatialBackendKind::SafBinaural {
                 let button_size = egui::vec2(72.0, 28.0);
                 let width = ui.available_size_before_wrap().x.max(button_size.x);
@@ -3249,6 +3262,7 @@ impl PlayerApp {
                     scene3d::scene::SceneInput {
                         objects,
                         show_element_numbers: self.object_numbers_visible,
+                        hide_floor_marks: false,
                         show_loudness: self.object_loudness_visible,
                         // Not from the mirror: the presentation's LFE layout is
                         // known as soon as the decoder reports metrics, well
@@ -4234,6 +4248,10 @@ impl eframe::App for PlayerApp {
         self.draw_bitstream_details_window(&context);
         self.draw_diagnostics_window(&context);
         self.draw_unified_settings_window(&context);
+        #[cfg(video_export)]
+        if let Some(state) = _frame.wgpu_render_state() {
+            self.draw_export(&context, state);
+        }
         #[cfg(posebridge_input)]
         self.draw_posebridge_window(&context);
         #[cfg(posebridge_input)]

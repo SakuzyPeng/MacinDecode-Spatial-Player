@@ -65,6 +65,7 @@ impl Rgb {
 pub struct Vertex {
     pub position: [f32; 3],
     pub colour: [u8; 4],
+    pub emission: f32,
 }
 
 /// Everything the builder needs to know about the current view: which way the
@@ -88,6 +89,8 @@ pub struct ViewContext {
 /// differs in kind.
 #[derive(Debug, Default)]
 pub struct MeshBuilder {
+    pub(super) emission: f32,
+    pub(super) hide_floor_marks: bool,
     /// Back-face culled boxes.
     pub solid: Vec<Vertex>,
     /// Camera-facing line quads; culling must be off because their winding
@@ -136,6 +139,7 @@ const EDGES: [(usize, usize); 12] = [
 
 impl MeshBuilder {
     pub fn clear(&mut self) {
+        self.emission = 0.0;
         self.solid.clear();
         self.line.clear();
         self.decal.clear();
@@ -151,9 +155,14 @@ impl MeshBuilder {
     }
 
     fn triangle(&mut self, layer: Layer, a: [f32; 3], b: [f32; 3], c: [f32; 3], colour: [u8; 4]) {
+        let emission = self.emission;
         let stream = self.stream(layer);
         for position in [a, b, c] {
-            stream.push(Vertex { position, colour });
+            stream.push(Vertex {
+                position,
+                colour,
+                emission,
+            });
         }
     }
 
@@ -285,6 +294,7 @@ impl MeshBuilder {
         {
             let vertices = indices.map(|index| Vertex {
                 position: corners[index],
+                emission: 0.0,
                 colour,
             });
             if rgba[3] == 255 {

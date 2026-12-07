@@ -75,6 +75,8 @@ impl DataDirectory {
     reason = "independent saved user preferences are not one state machine"
 )]
 pub struct AppPreferences {
+    #[cfg(video_export)]
+    pub video_export: crate::export::config::Config,
     pub output: OutputSettings,
     pub volume: f32,
     pub muted: bool,
@@ -94,6 +96,8 @@ pub struct AppPreferences {
 impl Default for AppPreferences {
     fn default() -> Self {
         Self {
+            #[cfg(video_export)]
+            video_export: Default::default(),
             output: OutputSettings::default(),
             volume: 0.8,
             muted: false,
@@ -114,6 +118,8 @@ impl Default for AppPreferences {
 }
 impl AppPreferences {
     pub fn validated(mut self) -> Self {
+        #[cfg(video_export)]
+        self.video_export.validate();
         self.output = self.output.validated();
         self.volume = if self.volume.is_finite() {
             self.volume.clamp(0.0, 1.0)

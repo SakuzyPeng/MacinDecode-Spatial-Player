@@ -37,8 +37,15 @@ impl Timeline {
         (u128::from(pos) * u128::from(rate)).div_ceil(u128::from(self.rate)) as u64
     }
 }
+#[derive(Clone, Debug, Default)]
+pub struct Picture {
+    pub scene: SceneViewFrame,
+    pub fast: [f32; crate::scene_view::METER_SLOTS],
+    pub momentary: [f32; crate::scene_view::METER_SLOTS],
+}
+
 pub enum Event<'a> {
-    Picture(u64, &'a SceneViewFrame),
+    Picture(u64, &'a Picture),
     Stereo(&'a [f32]),
     Position(u64),
 }
@@ -130,6 +137,7 @@ impl AudioStream {
         &mut self,
         block: &DecodedSceneBlock,
         sig: &SceneSignature,
+        end: i64,
         stop: &AtomicBool,
         sink: &mut impl FnMut(Event) -> Result<(), String>,
     ) -> Result<(), String> {
@@ -137,8 +145,10 @@ impl AudioStream {
             configure_generation(self.session.producer(), 1, sig, &self.renderer)?;
             self.signature = Some(sig.clone());
         }
-        while self.input < block.start_frame() {
-            let n = (block.start_frame() - self.input).min(1024) as u32;
+        let gap_end = end.min(block.start_frame());
+        while self.input < gap_end {
+            check_cancel(stop)?;
+            let n = (gap_end - self.input).min(1024) as u32;
             if submit_gap(
                 self.session.producer(),
                 1,
@@ -151,6 +161,9 @@ impl AudioStream {
             } else {
                 self.wait(stop, sink)?;
             }
+        }
+        if self.input == end {
+            return Ok(());
         }
         let offset = u32::try_from(self.input - block.start_frame())
             .map_err(|_| "Invalid offline block offset")?;
@@ -209,6 +222,8 @@ pub fn walk(
     let reader = decoder.scene_reader();
     let key = reader.playback_key();
     let mirror = Arc::new(SceneViewMirror::new());
+    let mut meters = crate::app::ObjectMeters::default();
+    let origin = std::time::Instant::now();
     let mut view = None;
     let mut audio = None;
     let mut position = 0;
@@ -239,10 +254,11 @@ pub fn walk(
         if block.sample_rate() != t.rate {
             return Err("Source sample rate changed".into());
         }
-        if !block.truncate_at(i64::try_from(t.end).map_err(|_| "Invalid end sample")?) {
-            continue;
-        }
-        let limit = (block.start_frame() + i64::from(block.duration_frames())).max(0) as u64;
+        let end = i64::try_from(t.end).map_err(|_| "End sample overflow")?;
+        // A clip can end inside an edit-list gap before the next block begins.
+        // Keep that future block as the upper bound, without submitting its audio.
+        block.truncate_at(end);
+        let limit = (block.start_frame() + i64::from(block.duration_frames())).clamp(0, end) as u64;
         if limit <= position {
             continue;
         }
@@ -254,7 +270,7 @@ pub fn walk(
             audio
                 .as_mut()
                 .unwrap()
-                .submit(&block, &sig, stop, &mut sink)?;
+                .submit(&block, &sig, end, stop, &mut sink)?;
         }
         if pictures {
             let view = view.get_or_insert_with(|| {
@@ -280,8 +296,22 @@ pub fn walk(
                     return Err(e.into());
                 }
                 position = next;
+                let scene = mirror.read(key).unwrap_or_default();
+                meters.advance(
+                    &scene,
+                    key,
+                    t.rate,
+                    origin + Duration::from_secs_f64(position as f64 / f64::from(t.rate)),
+                );
                 if target == position && position < limit {
-                    sink(Event::Picture(index, &mirror.read(key).unwrap_or_default()))?;
+                    sink(Event::Picture(
+                        index,
+                        &Picture {
+                            scene,
+                            fast: *meters.levels(crate::app::MeterReadout::Fast),
+                            momentary: *meters.levels(crate::app::MeterReadout::Momentary),
+                        },
+                    ))?;
                     index += 1;
                 }
             }
@@ -326,7 +356,7 @@ mod tests {
                 match event {
                     Event::Picture(index, frame) => {
                         assert_eq!(index, frames);
-                        assert!(!frame.objects().is_empty());
+                        assert!(!frame.scene.objects().is_empty());
                         frames += 1;
                     }
                     Event::Stereo(pcm) => {
