@@ -237,6 +237,7 @@ fn check_video_export(
         export::{self, composition::Stage, config::Config, render::Gpu},
     };
     let render = render.ok_or("No GPU for installed video export")?;
+    macindecode_video_export::verify_prores_encoders()?;
     let scratch = tempfile::tempdir_in(root).map_err(|e| e.to_string())?;
     let job = export::Request {
         source: PlaybackSource::Demo,

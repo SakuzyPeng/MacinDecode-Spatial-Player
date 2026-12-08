@@ -45,15 +45,15 @@ static void add_rpu(AVPacket *packet, DoviRpuOpaque *rpu, const AVCodecParameter
 
 static void paint(AVFrame *frame, int index) {
     check(av_frame_make_writable(frame), "prepare frame");
-    int p010 = frame->format == AV_PIX_FMT_P010LE;
-    for (int plane = 0; plane < (p010 ? 2 : 3); ++plane) {
-        int width = plane && !p010 ? WIDTH / 2 : WIDTH;
-        int height = plane && p010 ? HEIGHT / 2 : HEIGHT;
+    int planar = frame->format == AV_PIX_FMT_YUV422P10LE;
+    for (int plane = 0; plane < (planar ? 3 : 2); ++plane) {
+        int width = plane && planar ? WIDTH / 2 : WIDTH;
+        int height = plane && frame->format == AV_PIX_FMT_P010LE ? HEIGHT / 2 : HEIGHT;
         for (int y = 0; y < height; ++y) {
             uint16_t *row = (uint16_t *)(frame->data[plane] + y * frame->linesize[plane]);
             for (int x = 0; x < width; ++x) {
                 int sample = plane ? 512 : 64 + (x * 3 + index * 11) % 877;
-                row[x] = (uint16_t)(p010 ? sample << 6 : sample);
+                row[x] = (uint16_t)(planar ? sample : sample << 6);
             }
         }
     }
@@ -80,7 +80,8 @@ int main(int argc, char **argv) {
     enc->height = HEIGHT;
     enc->time_base = (AVRational){1, 24};
     enc->framerate = (AVRational){24, 1};
-    enc->pix_fmt = prores ? AV_PIX_FMT_YUV422P10LE : AV_PIX_FMT_P010LE;
+    enc->pix_fmt = !prores ? AV_PIX_FMT_P010LE :
+                   !strcmp(argv[1], "prores_videotoolbox") ? AV_PIX_FMT_P210LE : AV_PIX_FMT_YUV422P10LE;
     enc->profile = prores ? AV_PROFILE_PRORES_STANDARD : AV_PROFILE_HEVC_MAIN_10;
     enc->color_range = AVCOL_RANGE_MPEG;
     enc->color_trc = dv ? AVCOL_TRC_ARIB_STD_B67 : AVCOL_TRC_BT709;

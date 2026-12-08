@@ -1,12 +1,12 @@
 # Video export SDK
 
-Release r2 contains prebuilt FFmpeg 9.1 and libdovi 3.4.0 for Apple Silicon (macOS 14+) and x64 Windows. Run `python3 scripts/prepare_video_export.py` from the player checkout to fetch the pinned SDK once. Use `--target x86_64-pc-windows-msvc` or `--target aarch64-apple-darwin` to fetch a different target. The command prints the SDK root. Headers are under `include/`, link libraries under `lib/`, and Windows runtime DLLs under `bin/`. The default macOS and Windows player builds fetch these inputs when compiling the export bridge.
+Release r3 contains prebuilt FFmpeg 9.1 and libdovi 3.4.0 for Apple Silicon (macOS 14+) and x64 Windows. It enables the VideoToolbox ProRes encoder on macOS and retains the Windows archive from r2. Run `python3 scripts/prepare_video_export.py` from the player checkout to fetch the pinned SDK once. Use `--target x86_64-pc-windows-msvc` or `--target aarch64-apple-darwin` to fetch a different target. The command prints the SDK root. Headers are under `include/`, link libraries under `lib/`, and Windows runtime DLLs under `bin/`. The default macOS and Windows player builds fetch these inputs when compiling the export bridge.
 
 | Output | Encoding |
 | --- | --- |
 | SDR MP4 | HEVC Main 10, BT.709, 4:2:0 |
 | Dolby Vision 8.4 MP4 | HEVC Main 10, BT.2020 HLG, 4:2:0, Profile 8 RPU and base-layer compatibility ID 4 |
-| Editing intermediate | Standard ProRes 422 (`prores_ks` private option `profile=standard`), 10-bit 4:2:2 in MOV |
+| Editing intermediate | Standard ProRes 422, 10-bit 4:2:2 in MOV. Apple Silicon uses `prores_videotoolbox` when supported. `prores_ks` handles software encoding on both platforms. |
 
 The SDK also includes native AAC, 24-bit ALAC and FLAC encoding, the MOV/MP4 demuxer, swscale and swresample. On macOS use VideoToolbox. On Windows it exposes NVENC, AMF, QSV and Media Foundation. Probe the encoder with the intended input format and profile on the target machine. The Windows FFmpeg Media Foundation wrapper does not advertise P010 software input. Keep `libvpl.dll` beside the FFmpeg DLLs even for other encoders. The upstream Windows libdovi DLL uses the x64 Microsoft VC runtime.
 
@@ -21,6 +21,7 @@ cc smoke.c -I"$SDK/include" -L"$SDK/lib" -Wl,-rpath,"$SDK/lib" \
   -lavformat -lavcodec -lavutil -ldovi -o smoke
 ./smoke hevc_videotoolbox sdr sdr.mp4
 ./smoke hevc_videotoolbox dv84 dv84.mp4
+./smoke prores_videotoolbox prores422 prores-hardware.mov
 ./smoke prores_ks prores422 prores.mov
 ```
 

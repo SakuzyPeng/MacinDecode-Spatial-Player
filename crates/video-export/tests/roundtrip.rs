@@ -11,6 +11,66 @@ use std::{
 };
 
 #[test]
+fn bundled_runtime_registers_prores_encoders() {
+    macindecode_video_export::verify_prores_encoders().unwrap();
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "requires Apple ProRes hardware and ffmpeg"]
+fn videotoolbox_prores_preserves_p210_planes() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("hardware.mov");
+    let c = Config {
+        width: 256,
+        height: 144,
+        fps: 30,
+        bitrate: 2_000_000,
+        prores: true,
+        hdr: false,
+        audio: Audio::Silent,
+        audio_rate: 48_000,
+        software: false,
+        ffmpeg: "ffmpeg".into(),
+    };
+    let mut writer = Writer::open(&path, &c, Arc::new(false.into())).unwrap();
+    assert_eq!(writer.encoder, "prores_videotoolbox");
+    assert_eq!(
+        writer.pixel_format(),
+        macindecode_video_export::PixelFormat::P210
+    );
+    let area = (c.width * c.height) as usize;
+    let (y, u, v) = (300u16, 384u16, 704u16);
+    let pixels: Vec<_> = std::iter::repeat_n(y, area)
+        .chain([u, v].into_iter().cycle().take(area))
+        .flat_map(|s| (s << 6).to_le_bytes())
+        .collect();
+    writer.video(&pixels, [0; 3]).unwrap();
+    writer.finish().unwrap();
+    let decoded = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(path)
+        .args(["-pix_fmt", "yuv422p10le", "-f", "rawvideo", "-"])
+        .output()
+        .unwrap();
+    assert!(decoded.status.success());
+    assert_eq!(decoded.stdout.len(), area * 4);
+    for (bytes, expected) in [
+        (&decoded.stdout[..2 * area], y),
+        (&decoded.stdout[2 * area..3 * area], u),
+        (&decoded.stdout[3 * area..], v),
+    ] {
+        assert!(
+            bytes
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .all(|s| u16::from_le_bytes(*s).abs_diff(expected) <= 2)
+        );
+    }
+}
+
+#[test]
 #[ignore = "requires an independent ffmpeg/ffprobe and a Main 10 encoder"]
 fn media_roundtrips() {
     let temp = tempfile::tempdir().unwrap();

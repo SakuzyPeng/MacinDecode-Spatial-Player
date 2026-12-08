@@ -73,7 +73,7 @@ Open a track or the built-in demo and choose **Export Video…** in the scene to
 | MP4 · HEVC Main 10 in Rec.709 SDR or Dolby Vision 8.4 HLG | AAC 320 kb/s, 24-bit ALAC or 24-bit FLAC |
 | MOV · standard ProRes 422 in Rec.709 SDR or BT.2020 HLG | AAC 320 kb/s or 24-bit ALAC |
 
-Both containers also support **Video only**. The Room or SAF HRTF setting supplies the binaural mix. Headphone HpTF is off by default. HEVC uses an available hardware encoder or an external FFmpeg with 10-bit libx265. The installers include the LGPL export libraries. Source builds reuse a checksum-pinned SDK. [Export SDK and corresponding source](https://github.com/SakuzyPeng/MacinDecode-Spatial-Player/releases/tag/video-export-sdk-ffmpeg-9.1-r2)
+Both containers also support **Video only**. The Room or SAF HRTF setting supplies the binaural mix. Headphone HpTF is off by default. HEVC uses an available hardware encoder or an external FFmpeg with 10-bit libx265. On Macs with ProRes hardware encoding, the exporter uses VideoToolbox first. The installers include the LGPL export libraries. Source builds reuse a checksum-pinned SDK. [Export SDK and corresponding source](https://github.com/SakuzyPeng/MacinDecode-Spatial-Player/releases/tag/video-export-sdk-ffmpeg-9.1-r3)
 
 ## Getting the app
 

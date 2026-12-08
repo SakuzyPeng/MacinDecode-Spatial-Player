@@ -61,7 +61,7 @@ APAC 支持单声道、立体声、5.1、7.1、7.1.4、9.1.6、22.2，以及按�
 | MP4 · HEVC Main 10，Rec.709 SDR 或 Dolby Vision 8.4 HLG | AAC 320 kb/s、ALAC 24-bit、FLAC 24-bit |
 | MOV · 标准 ProRes 422，Rec.709 SDR 或 BT.2020 HLG | AAC 320 kb/s、ALAC 24-bit |
 
-两种容器都可选 **Video only**。双耳音频沿用当前选择的 Room 或 SAF HRTF 设置，耳机 HpTF 默认关闭。HEVC 默认尝试系统硬编，也可选择本机带有 10-bit `libx265` 的 FFmpeg。安装包包含导出需要的 LGPL 动态库；源码构建按 SHA-256 下载并复用预构建 SDK。[导出 SDK 与对应源码](https://github.com/SakuzyPeng/MacinDecode-Spatial-Player/releases/tag/video-export-sdk-ffmpeg-9.1-r2)
+两种容器都可选 **Video only**。双耳音频沿用当前选择的 Room 或 SAF HRTF 设置，耳机 HpTF 默认关闭。HEVC 默认尝试系统硬编，也可选择本机带有 10-bit `libx265` 的 FFmpeg。支持 ProRes 硬编的 Mac 会优先使用 VideoToolbox。安装包包含导出需要的 LGPL 动态库，源码构建按 SHA-256 校验并复用预构建 SDK。[导出 SDK 与对应源码](https://github.com/SakuzyPeng/MacinDecode-Spatial-Player/releases/tag/video-export-sdk-ffmpeg-9.1-r3)
 
 ## 获取应用
 

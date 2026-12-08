@@ -28,6 +28,22 @@ pub enum PixelFormat {
     P210,
 }
 
+/// Check the packaged ProRes encoders without requiring available hardware sessions.
+pub fn verify_prores_encoders() -> Result<(), String> {
+    let api = Api::load()?;
+    for name in [
+        c"prores_ks",
+        #[cfg(target_os = "macos")]
+        c"prores_videotoolbox",
+    ] {
+        api.check(
+            unsafe { (api.check_encoder)(name.as_ptr()) },
+            name.to_str().unwrap(),
+        )?;
+    }
+    Ok(())
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct ProbeKey {
     encoder: &'static str,

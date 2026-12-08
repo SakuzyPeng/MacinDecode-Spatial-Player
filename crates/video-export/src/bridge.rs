@@ -47,6 +47,7 @@ macro_rules! api {
     };
 }
 api! {
+    check_encoder(*const c_char)->c_int;
     probe(*const Options,*const c_char)->c_int;
     open(*const Options,*const c_char,*const c_char,*mut Handle)->c_int;
     free(Handle)->();

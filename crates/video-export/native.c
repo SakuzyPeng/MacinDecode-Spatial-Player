@@ -69,6 +69,10 @@ API void writer_error(int code, char *buf, size_t len) {
   av_strerror(code, buf, len);
 }
 
+API int writer_check_encoder(const char *name) {
+  return avcodec_find_encoder_by_name(name) ? 0 : AVERROR_ENCODER_NOT_FOUND;
+}
+
 static int alloc_video_frame(AVFrame *f, const AVCodecContext *v) {
   av_frame_unref(f);
   f->width = v->width;

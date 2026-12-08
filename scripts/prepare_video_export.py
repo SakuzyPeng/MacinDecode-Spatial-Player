@@ -9,11 +9,11 @@ import tarfile
 import tempfile
 
 
-RELEASE = "video-export-sdk-ffmpeg-9.1-r2"
+RELEASE = "video-export-sdk-ffmpeg-9.1-r3"
 BASE = f"https://github.com/SakuzyPeng/MacinDecode-Spatial-Player/releases/download/{RELEASE}"
 CACHE = Path(__file__).resolve().parents[1] / ".ci-inputs" / "video-export" / RELEASE
 DIGESTS = {
-    "aarch64-apple-darwin": "652f66570709ebdb037b58c5d067d21c79e93effa30c9020d7a31367401652c1",
+    "aarch64-apple-darwin": "c3a77084f5c9d2fe876bb2ab41dd46b995bb64c47e8314a4887db625e2fe75e1",
     "x86_64-pc-windows-msvc": "0923f1a260be45e2eb6719eeca7891d6ec148d2708a358a82fe293b7107a3189",
 }
 
