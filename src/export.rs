@@ -53,7 +53,6 @@ pub struct Progress {
 
 struct CachedAudio {
     reader: BufReader<File>,
-    gain: f32,
     sent_frames: u64,
     total_frames: u64,
     scratch: Vec<f32>,
@@ -69,10 +68,6 @@ impl CachedAudio {
             self.reader
                 .read_exact(bytemuck::cast_slice_mut(&mut self.scratch))
                 .map_err(|e| format!("Read normalized audio cache: {e}"))?;
-            let gain = self.gain;
-            for sample in &mut self.scratch {
-                *sample *= gain;
-            }
             writer.audio(&self.scratch)?;
             self.sent_frames += chunk_frames as u64;
         }
@@ -102,6 +97,7 @@ impl EncoderPipe {
     fn spawn(
         path: PathBuf,
         config: macindecode_video_export::Config,
+        audio_gain: Option<f32>,
         stop: Arc<AtomicBool>,
     ) -> Result<Self, String> {
         let image_bytes =
@@ -127,7 +123,14 @@ impl EncoderPipe {
                 };
                 while let Ok(msg) = msg_rx.recv() {
                     match msg {
-                        EncodeMsg::Audio(pcm) => writer.audio(&pcm)?,
+                        EncodeMsg::Audio(mut pcm) => {
+                            if let Some(gain) = audio_gain {
+                                for sample in &mut pcm {
+                                    *sample *= gain;
+                                }
+                            }
+                            writer.audio(&pcm)?;
+                        }
                         EncodeMsg::Video { pixels, l1 } => {
                             writer.video(&pixels, l1)?;
                             counter.fetch_add(1, Ordering::Relaxed);
@@ -235,21 +238,24 @@ fn measure_and_cache(
     time: Timeline,
     audio: &OutputSettings,
     rate: u32,
+    cache_file: Option<File>,
     stop: &AtomicBool,
     mut report: impl FnMut(u64),
-) -> Result<CachedAudio, String> {
+) -> Result<(f32, Option<CachedAudio>), String> {
     let mut meter = ebur128::EbuR128::new(2, rate, ebur128::Mode::I | ebur128::Mode::TRUE_PEAK)
         .map_err(|e| e.to_string())?;
-    let file = tempfile::tempfile().map_err(|e| format!("Create normalized audio cache: {e}"))?;
-    let mut cache = BufWriter::with_capacity(AUDIO_IO_BUFFER_BYTES, file);
+    let mut cache = cache_file.map(|file| BufWriter::with_capacity(AUDIO_IO_BUFFER_BYTES, file));
     let mut total_frames = 0u64;
     offline::walk(source, time, Some(audio), false, stop, |event| {
         match event {
             Event::Stereo(pcm) => {
                 meter.add_frames_f32(pcm).map_err(|e| e.to_string())?;
-                cache
-                    .write_all(bytemuck::cast_slice(pcm))
-                    .map_err(|e| format!("Write normalized audio cache: {e}"))?;
+                if let Some(out) = &mut cache
+                    && out.write_all(bytemuck::cast_slice(pcm)).is_err()
+                {
+                    // Release the partial file. The meter still needs the rest of the clip.
+                    cache = None;
+                }
                 total_frames += (pcm.len() / 2) as u64;
             }
             Event::Position(pos) => report(pos),
@@ -257,11 +263,6 @@ fn measure_and_cache(
         }
         Ok(())
     })?;
-    let mut file = cache
-        .into_inner()
-        .map_err(|e| format!("Flush normalized audio cache: {}", e.into_error()))?;
-    file.rewind()
-        .map_err(|e| format!("Rewind normalized audio cache: {e}"))?;
     let loudness = meter.loudness_global().map_err(|e| e.to_string())?;
     let gain = if loudness.is_finite() {
         let peak = meter
@@ -274,23 +275,36 @@ fn measure_and_cache(
     } else {
         1.0
     };
-    Ok(CachedAudio {
-        reader: BufReader::with_capacity(AUDIO_IO_BUFFER_BYTES, file),
-        gain,
-        sent_frames: 0,
-        total_frames,
-        scratch: Vec::new(),
-    })
+    let cached = cache.and_then(|out| {
+        let mut file = out.into_inner().ok()?;
+        file.rewind().ok()?;
+        Some(CachedAudio {
+            reader: BufReader::with_capacity(AUDIO_IO_BUFFER_BYTES, file),
+            sent_frames: 0,
+            total_frames,
+            scratch: Vec::new(),
+        })
+    });
+    Ok((gain, cached))
 }
+pub fn run(
+    job: &Request,
+    stop: &Arc<AtomicBool>,
+    report: impl FnMut(Progress),
+) -> Result<(), String> {
+    run_with_cache(job, stop, report, |dir| tempfile::tempfile_in(dir))
+}
+
 #[allow(
     clippy::too_many_lines,
     clippy::cast_precision_loss,
     reason = "one file transaction owns analysis, rendering and finalization; UI time is approximate"
 )]
-pub fn run(
+fn run_with_cache(
     job: &Request,
     stop: &Arc<AtomicBool>,
     mut report: impl FnMut(Progress),
+    open_cache: impl FnOnce(&Path) -> std::io::Result<File>,
 ) -> Result<(), String> {
     let t = job.timeline;
     if t.end <= t.start {
@@ -318,13 +332,19 @@ pub fn run(
             elapsed: epoch.elapsed().as_secs_f64(),
         });
     };
-    let mut cached_audio = if job.settings.sound && job.settings.normalize {
+    let parent = job
+        .output
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let (gain, mut cached_audio) = if job.settings.sound && job.settings.normalize {
         progress("Measuring stereo loudness", 0, epoch);
-        Some(measure_and_cache(
+        let (gain, cache) = measure_and_cache(
             &job.source,
             t,
             &audio,
             rate,
+            open_cache(parent).ok(),
             stop,
             |pos| {
                 progress(
@@ -333,24 +353,24 @@ pub fn run(
                     epoch,
                 );
             },
-        )?)
+        )?;
+        (Some(gain), cache)
     } else {
-        None
+        (None, None)
     };
     offline::check_cancel(stop)?;
-    let parent = job
-        .output
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
     let file = tempfile::Builder::new()
         .prefix(".spatial-export-")
         .tempfile_in(parent)
         .map_err(|e| e.to_string())?
         .into_temp_path();
     progress("Preparing encoder", 0, epoch);
-    let mut writer =
-        EncoderPipe::spawn(file.to_path_buf(), job.settings.encoder(rate), stop.clone())?;
+    let mut writer = EncoderPipe::spawn(
+        file.to_path_buf(),
+        job.settings.encoder(rate),
+        gain,
+        stop.clone(),
+    )?;
     let name = writer.encoder.clone();
     let mut renderer = Frames::new(job.gpu.clone(), &job.settings, writer.pixel_format)?;
     epoch = Instant::now();
@@ -390,7 +410,7 @@ pub fn run(
         }
         Ok(())
     })?;
-    if let Some(cached) = &mut cached_audio {
+    if let Some(mut cached) = cached_audio {
         cached.pump_remaining(&mut writer)?;
     }
     progress("Finalizing", total, epoch);

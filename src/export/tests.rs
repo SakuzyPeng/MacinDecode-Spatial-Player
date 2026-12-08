@@ -122,6 +122,59 @@ fn export_demo_and_real_media() {
 }
 
 #[test]
+#[ignore = "requires a GPU, HEVC Main 10 encoding, and ffmpeg"]
+fn normalized_export_recovers_from_audio_cache_failures() {
+    let dir = tempfile::tempdir().unwrap();
+    let read_only = dir.path().join("read-only");
+    File::create(&read_only).unwrap();
+    let mut job = Request {
+        source: PlaybackSource::Demo,
+        timeline: Timeline {
+            rate: 48_000,
+            fps: 30,
+            start: 48_000,
+            end: 96_000,
+        },
+        stage: Stage::default(),
+        settings: Config {
+            size: [256, 144],
+            fps: 30,
+            hdr: false,
+            normalize: true,
+            mp4_audio: config::Sound::Flac,
+            ..Default::default()
+        },
+        audio: OutputSettings {
+            sofa: crate::backend::TEST_SOFA.into(),
+            binaural_renderer: crate::backend::BinauralRenderer::SafHrtf,
+            ..Default::default()
+        },
+        output: dir.path().join("normalized.mp4"),
+        replace: true,
+        gpu: gpu(),
+    };
+    // One second overflows the write buffer. The shorter clip fails only on flush.
+    for (fail_create, frames) in [(true, 48_000), (false, 48_000), (false, 28_800)] {
+        job.timeline.end = job.timeline.start + frames;
+        run_with_cache(
+            &job,
+            &Arc::new(false.into()),
+            |_| {},
+            |parent| {
+                assert_eq!(parent, dir.path());
+                if fail_create {
+                    Err(std::io::ErrorKind::PermissionDenied.into())
+                } else {
+                    File::open(&read_only)
+                }
+            },
+        )
+        .unwrap();
+        assert_eq!(check_normalization(&job.output) as u64, frames);
+    }
+}
+
+#[test]
 fn preview_seek_and_export_read_the_same_scene_and_meters() {
     use crate::backend::offline::{self, Event};
     use std::{thread, time::Duration};
@@ -287,7 +340,7 @@ fn export_landscape_square_and_vertical_including_4k120() {
     }
 }
 
-fn check_normalization(path: &Path) {
+fn check_normalization(path: &Path) -> usize {
     let decoded = Command::new("ffmpeg")
         .args(["-v", "error", "-i"])
         .arg(path)
@@ -311,6 +364,7 @@ fn check_normalization(path: &Path) {
         (measured + 14.).abs() < 0.05 || (measured < -14. && (1. - peak).abs() < 0.005),
         "normalized output: {measured} LUFS, {peak} true peak"
     );
+    pcm.len() / 2
 }
 
 #[test]
