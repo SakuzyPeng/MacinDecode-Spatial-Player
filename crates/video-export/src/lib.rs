@@ -15,10 +15,10 @@ use dolby_vision::rpu::{
     vdr_dm_data::CmVersion,
 };
 use std::{
-    collections::HashMap,
+    collections::HashSet,
     ffi::CString,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, OnceLock, atomic::AtomicBool},
+    sync::{Arc, LazyLock, Mutex, atomic::AtomicBool},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,24 +31,37 @@ pub enum PixelFormat {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct ProbeKey {
     encoder: &'static str,
-    width: u32,
-    height: u32,
-    fps: u32,
-    prores: bool,
-    hdr: bool,
+    width: i32,
+    height: i32,
+    fps: i32,
+    prores: i32,
+    hdr: i32,
     dv_level: i32,
+    bitrate: i64,
 }
 
-fn probe_cached(api: &Api, opts: &Options, key: ProbeKey) -> Result<(), String> {
-    static CACHE: OnceLock<Mutex<HashMap<ProbeKey, Result<(), String>>>> = OnceLock::new();
-    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Some(cached) = cache.lock().unwrap().get(&key) {
-        return cached.clone();
+fn probe_cached(
+    encoder: &'static str,
+    opts: &Options,
+    probe: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    static PASSED: LazyLock<Mutex<HashSet<ProbeKey>>> = LazyLock::new(Mutex::default);
+    let key = ProbeKey {
+        encoder,
+        width: opts.width,
+        height: opts.height,
+        fps: opts.fps,
+        prores: opts.prores,
+        hdr: opts.hdr,
+        dv_level: opts.dv_level,
+        bitrate: opts.bitrate,
+    };
+    if !PASSED.lock().unwrap().contains(&key) {
+        // Hardware sessions can be busy. Leave failures eligible for the next export.
+        probe()?;
+        PASSED.lock().unwrap().insert(key);
     }
-    let name = CString::new(key.encoder).unwrap();
-    let result = api.check(unsafe { (api.probe)(opts, name.as_ptr()) }, key.encoder);
-    cache.lock().unwrap().insert(key, result.clone());
-    result
+    Ok(())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -163,19 +176,9 @@ impl Writer {
             let n = CString::new(name).unwrap();
             let needs_probe = !name.is_empty() && name != "prores_ks";
             if needs_probe
-                && let Err(e) = probe_cached(
-                    &api,
-                    &opts,
-                    ProbeKey {
-                        encoder: name,
-                        width: c.width,
-                        height: c.height,
-                        fps: c.fps,
-                        prores: c.prores,
-                        hdr: c.hdr,
-                        dv_level,
-                    },
-                )
+                && let Err(e) = probe_cached(name, &opts, || {
+                    api.check(unsafe { (api.probe)(&opts, n.as_ptr()) }, name)
+                })
             {
                 errors.push(e);
                 continue;
@@ -275,5 +278,31 @@ impl Drop for Writer {
     fn drop(&mut self) {
         drop(self.external.take());
         unsafe { (self.api.free)(self.handle) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hardware_probe_retries_failures_and_checks_each_bitrate() {
+        let mut opts = Options {
+            width: 1920,
+            height: 1080,
+            fps: 60,
+            prores: 0,
+            hdr: 0,
+            dv_level: 0,
+            audio_rate: 48_000,
+            audio_codec: 0,
+            bitrate: 18_000_000,
+        };
+        const NAME: &str = "test-hardware-encoder";
+        assert!(probe_cached(NAME, &opts, || Err("busy".into())).is_err());
+        probe_cached(NAME, &opts, || Ok(())).unwrap();
+        probe_cached(NAME, &opts, || panic!("successful probe was repeated")).unwrap();
+        opts.bitrate = 30_000_000;
+        assert!(probe_cached(NAME, &opts, || Err("unsupported bitrate".into())).is_err());
     }
 }
