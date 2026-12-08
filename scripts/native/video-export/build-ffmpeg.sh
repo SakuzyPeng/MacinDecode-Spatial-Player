@@ -9,7 +9,7 @@ case "$1" in
     aarch64-apple-darwin)
         export MACOSX_DEPLOYMENT_TARGET=14.0
         args+=(--cc=/usr/bin/clang --enable-videotoolbox --enable-audiotoolbox
-               --enable-encoder=hevc_videotoolbox,aac,alac,flac,prores_ks --install-name-dir=@rpath)
+               --enable-encoder=hevc_videotoolbox,prores_videotoolbox,aac,alac,flac,prores_ks --install-name-dir=@rpath)
         ;;
     x86_64-pc-windows-msvc)
         export PKG_CONFIG_LIBDIR="${WIN_DEPS:?}/lib/pkgconfig"

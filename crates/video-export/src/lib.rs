@@ -15,10 +15,41 @@ use dolby_vision::rpu::{
     vdr_dm_data::CmVersion,
 };
 use std::{
+    collections::HashMap,
     ffi::CString,
     path::{Path, PathBuf},
-    sync::{Arc, atomic::AtomicBool},
+    sync::{Arc, Mutex, OnceLock, atomic::AtomicBool},
 };
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PixelFormat {
+    P010,
+    Yuv422P10,
+    P210,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct ProbeKey {
+    encoder: &'static str,
+    width: u32,
+    height: u32,
+    fps: u32,
+    prores: bool,
+    hdr: bool,
+    dv_level: i32,
+}
+
+fn probe_cached(api: &Api, opts: &Options, key: ProbeKey) -> Result<(), String> {
+    static CACHE: OnceLock<Mutex<HashMap<ProbeKey, Result<(), String>>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(cached) = cache.lock().unwrap().get(&key) {
+        return cached.clone();
+    }
+    let name = CString::new(key.encoder).unwrap();
+    let result = api.check(unsafe { (api.probe)(opts, name.as_ptr()) }, key.encoder);
+    cache.lock().unwrap().insert(key, result.clone());
+    result
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Audio {
@@ -73,6 +104,7 @@ pub struct Writer {
     template: Option<DoviRpu>,
     frame: i64,
     image_bytes: usize,
+    pixel_format: PixelFormat,
     pub encoder: String,
 }
 impl Writer {
@@ -113,7 +145,11 @@ impl Writer {
             bitrate: c.bitrate,
         };
         let names: &[&str] = if c.prores {
-            &["prores_ks"]
+            if cfg!(target_os = "macos") {
+                &["prores_videotoolbox", "prores_ks"]
+            } else {
+                &["prores_ks"]
+            }
         } else if c.software {
             &[""]
         } else if cfg!(target_os = "macos") {
@@ -125,9 +161,21 @@ impl Writer {
         for &name in names {
             let mut handle = std::ptr::null_mut();
             let n = CString::new(name).unwrap();
-            if !name.is_empty()
-                && !c.prores
-                && let Err(e) = api.check(unsafe { (api.probe)(&opts, n.as_ptr()) }, name)
+            let needs_probe = !name.is_empty() && name != "prores_ks";
+            if needs_probe
+                && let Err(e) = probe_cached(
+                    &api,
+                    &opts,
+                    ProbeKey {
+                        encoder: name,
+                        width: c.width,
+                        height: c.height,
+                        fps: c.fps,
+                        prores: c.prores,
+                        hdr: c.hdr,
+                        dv_level,
+                    },
+                )
             {
                 errors.push(e);
                 continue;
@@ -138,6 +186,13 @@ impl Writer {
                 errors.push(e);
                 continue;
             }
+            let pixel_format = if !c.prores {
+                PixelFormat::P010
+            } else if name == "prores_videotoolbox" {
+                PixelFormat::P210
+            } else {
+                PixelFormat::Yuv422P10
+            };
             let mut writer = Self {
                 api,
                 handle,
@@ -145,6 +200,7 @@ impl Writer {
                 template,
                 frame: 0,
                 image_bytes: c.width as usize * c.height as usize * if c.prores { 4 } else { 3 },
+                pixel_format,
                 encoder: name.into(),
             };
             if name.is_empty() {
@@ -158,7 +214,11 @@ impl Writer {
         }
         Err(errors.join("; "))
     }
-    /// Pixels are tightly packed P010 or three native 10-bit planar 4:2:2 planes.
+    #[must_use]
+    pub const fn pixel_format(&self) -> PixelFormat {
+        self.pixel_format
+    }
+    /// Pixels are tightly packed in [`Self::pixel_format`]: P010, YUV422P10LE, or P210LE.
     /// L1 is the final picture's minimum, maximum and average 12-bit PQ value.
     pub fn video(&mut self, pixels: &[u8], l1: [u16; 3]) -> Result<(), String> {
         if pixels.len() != self.image_bytes {

@@ -1,6 +1,8 @@
 // Each invocation owns four columns by two rows, so even the two planar 4:2:2
 // chroma planes can be packed in aligned words without write races.
-struct Settings { width:u32, height:u32, hdr:u32, planar:u32 };
+// packing: 0 = P010LE (4:2:0 semi-planar), 1 = YUV422P10LE (4:2:2 planar),
+//          2 = P210LE (4:2:2 semi-planar).
+struct Settings { width:u32, height:u32, hdr:u32, packing:u32 };
 @group(0) @binding(0) var scene: texture_2d<f32>;
 @group(0) @binding(1) var ui: texture_2d<f32>;
 @group(0) @binding(2) var<storage,read_write> output: array<u32>;
@@ -75,14 +77,20 @@ fn pack(@builtin(global_invocation_id) id:vec3u,@builtin(local_invocation_index)
                 let a=pixel(at);let b=pixel(at+vec2u(1,0));
                 lo=min(lo,min(u32(a.w),u32(b.w)));hi=max(hi,max(u32(a.w),u32(b.w)));
                 total+=u32(a.w)+u32(b.w);
-                let shift=select(6u,0u,cfg.planar!=0u);
+                let shift=select(6u,0u,cfg.packing==1u);
                 output[(at.y*cfg.width+at.x)/2u]=pair(lum(a.x)<<shift,lum(b.x)<<shift);
                 uv[col]=(a.yz+b.yz)*0.5;
             }
-            if cfg.planar!=0u {
+            if cfg.packing==1u {
                 let i=(y+row)*cfg.width/4u+x/4u;
                 output[area/2u+i]=pair(chrom(uv[0].x),chrom(uv[1].x));
                 output[3u*area/4u+i]=pair(chrom(uv[0].y),chrom(uv[1].y));
+            } else if cfg.packing==2u {
+                let base=area/2u+(y+row)*(cfg.width/2u)+x/2u;
+                output[base]=pair(chrom(uv[0].x)<<6u,chrom(uv[0].y)<<6u);
+                if x+2u<cfg.width {
+                    output[base+1u]=pair(chrom(uv[1].x)<<6u,chrom(uv[1].y)<<6u);
+                }
             } else if row==1u {
                 for(var k=0u;k<2u;k++){
                     let c=(previous[k]+uv[k])*0.5;
@@ -95,7 +103,7 @@ fn pack(@builtin(global_invocation_id) id:vec3u,@builtin(local_invocation_index)
     }
     workgroupBarrier();
     if tid==0u{
-        let payload=select(3u*area/4u,area,cfg.planar!=0u);
+        let payload=select(3u*area/4u,area,cfg.packing!=0u);
         let tile=group.y*((cfg.width+31u)/32u)+group.x;
         output[payload+3u*tile]=atomicLoad(&min_pq);
         output[payload+3u*tile+1u]=atomicLoad(&max_pq);

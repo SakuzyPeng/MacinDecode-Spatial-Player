@@ -60,8 +60,20 @@ pub struct Frames {
     size: [u32; 2],
     image_bytes: usize,
 }
+const fn pixel_layout(pixel_format: macindecode_video_export::PixelFormat) -> u32 {
+    match pixel_format {
+        macindecode_video_export::PixelFormat::P010 => 0,
+        macindecode_video_export::PixelFormat::Yuv422P10 => 1,
+        macindecode_video_export::PixelFormat::P210 => 2,
+    }
+}
+
 impl Frames {
-    pub fn new(gpu: Gpu, c: &Config) -> Result<Self, String> {
+    pub fn new(
+        gpu: Gpu,
+        c: &Config,
+        pixel_format: macindecode_video_export::PixelFormat,
+    ) -> Result<Self, String> {
         if !gpu.supports(c.samples) {
             return Err(format!(
                 "GPU does not support {}× MSAA at the export format",
@@ -69,7 +81,8 @@ impl Frames {
             ));
         }
         let [width, height] = c.size;
-        let image_bytes = width as usize * height as usize * if c.prores { 4 } else { 3 };
+        let layout = pixel_layout(pixel_format);
+        let image_bytes = width as usize * height as usize * if layout == 0 { 3 } else { 4 };
         let bytes = image_bytes as u64
             + 12 * u64::from(width.div_ceil(32)) * u64::from(height.div_ceil(16));
         let device = &gpu.device;
@@ -119,7 +132,7 @@ impl Frames {
         });
         let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("video format"),
-            contents: bytemuck::cast_slice(&[width, height, u32::from(c.hdr), u32::from(c.prores)]),
+            contents: bytemuck::cast_slice(&[width, height, u32::from(c.hdr), layout]),
             usage: wgpu::BufferUsages::UNIFORM,
         });
         let meter_lights = device.create_buffer(&wgpu::BufferDescriptor {
@@ -170,10 +183,10 @@ impl Frames {
     pub fn send(
         &mut self,
         picture: &Composition,
-        writer: &mut macindecode_video_export::Writer,
+        mut emit: impl FnMut(&[u8], [u16; 3]) -> Result<(), String>,
     ) -> Result<(), String> {
         if self.available.is_empty() {
-            self.receive(writer)?;
+            self.receive(&mut emit)?;
         }
         let size = self.size;
         let rect =
@@ -319,7 +332,10 @@ impl Frames {
         });
         Ok(())
     }
-    fn receive(&mut self, writer: &mut macindecode_video_export::Writer) -> Result<(), String> {
+    fn receive(
+        &mut self,
+        emit: &mut impl FnMut(&[u8], [u16; 3]) -> Result<(), String>,
+    ) -> Result<(), String> {
         let slot = self.pending.pop_front().ok_or("Empty GPU readback queue")?;
         self.gpu
             .device
@@ -348,7 +364,7 @@ impl Frames {
                 sum += u64::from(tile[2]);
             }
             let pixels = u64::from(self.size[0]) * u64::from(self.size[1]);
-            writer.video(
+            emit(
                 image,
                 [
                     u16::try_from(lo).map_err(|_| "Invalid GPU L1 minimum")?,
@@ -362,9 +378,12 @@ impl Frames {
         self.available.push(slot.buffer);
         Ok(())
     }
-    pub fn finish(&mut self, writer: &mut macindecode_video_export::Writer) -> Result<(), String> {
+    pub fn finish(
+        &mut self,
+        mut emit: impl FnMut(&[u8], [u16; 3]) -> Result<(), String>,
+    ) -> Result<(), String> {
         while !self.pending.is_empty() {
-            self.receive(writer)?;
+            self.receive(&mut emit)?;
         }
         Ok(())
     }

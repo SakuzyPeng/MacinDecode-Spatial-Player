@@ -35,6 +35,7 @@ typedef struct Writer {
   AVStream *vs, *as;
   AVCodecContext *vc, *ac;
   AVFrame *video, *audio;
+  AVPacket *packet;
   int audio_fill, header;
   int64_t audio_pts, written;
   Metadata *metadata;
@@ -50,6 +51,7 @@ API void writer_free(Writer *w) {
   avformat_free_context(w->file);
   av_frame_free(&w->video);
   av_frame_free(&w->audio);
+  av_packet_free(&w->packet);
   avcodec_free_context(&w->vc);
   avcodec_free_context(&w->ac);
   while (w->metadata) {
@@ -67,6 +69,19 @@ API void writer_error(int code, char *buf, size_t len) {
   av_strerror(code, buf, len);
 }
 
+static int alloc_video_frame(AVFrame *f, const AVCodecContext *v) {
+  av_frame_unref(f);
+  f->width = v->width;
+  f->height = v->height;
+  f->format = v->pix_fmt;
+  f->color_trc = v->color_trc;
+  f->colorspace = v->colorspace;
+  f->color_primaries = v->color_primaries;
+  f->color_range = v->color_range;
+  f->chroma_location = v->chroma_sample_location;
+  return av_frame_get_buffer(f, 32);
+}
+
 static int open_video(Writer *w, const char *name) {
   const Options *o = &w->opt;
   const AVCodec *codec = avcodec_find_encoder_by_name(name);
@@ -75,11 +90,14 @@ static int open_video(Writer *w, const char *name) {
   AVCodecContext *v = w->vc = avcodec_alloc_context3(codec);
   if (!v)
     return AVERROR(ENOMEM);
+  int p210 = o->prores && !strcmp(name, "prores_videotoolbox");
   v->width = o->width;
   v->height = o->height;
   v->framerate = (AVRational){o->fps, 1};
   v->time_base = (AVRational){1, o->fps};
-  v->pix_fmt = o->prores ? AV_PIX_FMT_YUV422P10LE : AV_PIX_FMT_P010LE;
+  v->pix_fmt = p210        ? AV_PIX_FMT_P210LE
+               : o->prores ? AV_PIX_FMT_YUV422P10LE
+                           : AV_PIX_FMT_P010LE;
   v->profile = o->prores ? AV_PROFILE_PRORES_STANDARD : AV_PROFILE_HEVC_MAIN_10;
   v->color_range = AVCOL_RANGE_MPEG;
   v->color_primaries = o->hdr ? AVCOL_PRI_BT2020 : AVCOL_PRI_BT709;
@@ -91,7 +109,10 @@ static int open_video(Writer *w, const char *name) {
   v->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
   if (o->prores)
     av_opt_set(v->priv_data, "profile", "standard", 0);
-  if (!strcmp(name, "hevc_videotoolbox"))
+  if (!strcmp(name, "prores_ks"))
+    v->thread_count = 0;
+  if (!strcmp(name, "hevc_videotoolbox") ||
+      !strcmp(name, "prores_videotoolbox"))
     av_opt_set_int(v->priv_data, "allow_sw", 0, 0);
   if (!strcmp(name, "hevc_mf"))
     av_opt_set_int(v->priv_data, "hw_encoding", 1, 0);
@@ -101,15 +122,7 @@ static int open_video(Writer *w, const char *name) {
   AVFrame *f = w->video = av_frame_alloc();
   if (!f)
     return AVERROR(ENOMEM);
-  f->width = v->width;
-  f->height = v->height;
-  f->format = v->pix_fmt;
-  f->color_trc = v->color_trc;
-  f->colorspace = v->colorspace;
-  f->color_primaries = v->color_primaries;
-  f->color_range = v->color_range;
-  f->chroma_location = v->chroma_sample_location;
-  rc = av_frame_get_buffer(f, 32);
+  rc = alloc_video_frame(f, v);
   if (rc < 0)
     return rc;
   return avcodec_parameters_from_context(w->vs->codecpar, v);
@@ -207,7 +220,8 @@ API int writer_probe(const Options *o, const char *name) {
   if (!w)
     return AVERROR(ENOMEM);
   w->opt = *o;
-  int rc = avformat_alloc_output_context2(&w->file, NULL, "mp4", NULL);
+  int rc = avformat_alloc_output_context2(&w->file, NULL,
+                                          o->prores ? "mov" : "mp4", NULL);
   AVPacket *p = av_packet_alloc();
   if (rc >= 0 && (!p || !(w->vs = avformat_new_stream(w->file, NULL))))
     rc = AVERROR(ENOMEM);
@@ -215,12 +229,19 @@ API int writer_probe(const Options *o, const char *name) {
     rc = open_video(w, name);
   if (rc >= 0) {
     AVFrame *frame = w->video;
-    for (int plane = 0; plane < 2; plane++) {
-      for (int y = 0; y < (plane ? frame->height / 2 : frame->height); y++) {
+    int planes = frame->format == AV_PIX_FMT_YUV422P10LE ? 3 : 2;
+    int shift = frame->format == AV_PIX_FMT_YUV422P10LE ? 0 : 6;
+    for (int plane = 0; plane < planes; plane++) {
+      int rows = plane && frame->format == AV_PIX_FMT_P010LE
+                     ? frame->height / 2
+                     : frame->height;
+      int cols = plane && planes == 3 ? frame->width / 2 : frame->width;
+      uint16_t val = (uint16_t)((plane ? 512 : 64) << shift);
+      for (int y = 0; y < rows; y++) {
         uint16_t *row =
             (uint16_t *)(frame->data[plane] + y * frame->linesize[plane]);
-        for (int x = 0; x < frame->width; x++)
-          row[x] = (plane ? 512 : 64) << 6;
+        for (int x = 0; x < cols; x++)
+          row[x] = val;
       }
     }
     frame->pts = 0;
@@ -308,9 +329,9 @@ static int encode(Writer *w, AVCodecContext *c, AVFrame *f) {
   int rc = avcodec_send_frame(c, f);
   if (rc < 0)
     return rc;
-  AVPacket *p = av_packet_alloc();
-  if (!p)
+  if (!w->packet && !(w->packet = av_packet_alloc()))
     return AVERROR(ENOMEM);
+  AVPacket *p = w->packet;
   while ((rc = avcodec_receive_packet(c, p)) >= 0) {
     if (c == w->vc)
       rc = write_video(w, p);
@@ -342,7 +363,7 @@ static int encode(Writer *w, AVCodecContext *c, AVFrame *f) {
     if (rc < 0)
       break;
   }
-  av_packet_free(&p);
+  av_packet_unref(p);
   return rc == AVERROR(EAGAIN) || rc == AVERROR_EOF ? 0 : rc;
 }
 
@@ -352,14 +373,24 @@ API int writer_video(Writer *w, const uint8_t *data, size_t bytes,
   int full = w->opt.prores;
   if (!f || bytes != (size_t)f->width * f->height * (full ? 4 : 3))
     return AVERROR(EINVAL);
-  int rc = av_frame_make_writable(f);
-  if (rc < 0)
-    return rc;
-  for (int plane = 0; plane < (full ? 3 : 2); plane++) {
-    int rows = plane && !full ? f->height / 2 : f->height;
-    int stride = plane && full ? f->width : 2 * f->width;
-    for (int y = 0; y < rows; y++, data += stride)
-      memcpy(f->data[plane] + y * f->linesize[plane], data, stride);
+  if (!av_frame_is_writable(f)) {
+    int rc = alloc_video_frame(f, w->vc);
+    if (rc < 0)
+      return rc;
+  }
+  int planes = f->format == AV_PIX_FMT_YUV422P10LE ? 3 : 2;
+  for (int plane = 0; plane < planes; plane++) {
+    int rows =
+        plane && f->format == AV_PIX_FMT_P010LE ? f->height / 2 : f->height;
+    int stride = plane && planes == 3 ? f->width : 2 * f->width;
+    if (f->linesize[plane] == stride) {
+      size_t plane_bytes = (size_t)rows * (size_t)stride;
+      memcpy(f->data[plane], data, plane_bytes);
+      data += plane_bytes;
+    } else {
+      for (int y = 0; y < rows; y++, data += stride)
+        memcpy(f->data[plane] + y * f->linesize[plane], data, stride);
+    }
   }
   f->pts = index;
   return encode(w, w->vc, f);
