@@ -79,7 +79,7 @@ def build():
            '<ellipse cx="940" cy="293" rx="311" ry="267" fill="url(#ambient)"/>']
 
     # A small existing app mark, with all its paths embedded in the SVG.
-    icon = (ROOT / "assets/icons/app-macos.svg").read_text(encoding="utf-8")
+    icon = (ROOT / "assets/icons/app-windows.svg").read_text(encoding="utf-8")
     icon = icon[icon.index(">") + 1:icon.rindex("</svg>")]
     svg.append('<svg x="68" y="79" width="88" height="88" viewBox="0 0 512 512" fill="none">'
                + icon + '</svg>')
