@@ -824,54 +824,56 @@ fn add_box_label(
         &buffer[first..]
     };
     let count = u16::try_from(glyphs.len()).unwrap_or(u16::MAX);
-    let (width, gap, fill) = if glyphs.iter().all(u8::is_ascii_digit) {
-        (DIGIT_WIDTH, DIGIT_GAP, params::OBJECT_LABEL_FACE_FILL)
-    } else {
-        (
-            channel_font::WIDTH,
-            channel_font::GAP,
-            params::CHANNEL_LABEL_FACE_FILL,
-        )
-    };
-    let total_width = f32::from(count).mul_add(width, f32::from(count.saturating_sub(1)) * gap);
-
+    let numeric = glyphs.iter().all(u8::is_ascii_digit);
+    let total_width =
+        f32::from(count).mul_add(DIGIT_WIDTH, f32::from(count.saturating_sub(1)) * DIGIT_GAP);
     for (normal, right, up) in OBJECT_FACES {
+        let w = aligned_extent(size, right);
+        let h = aligned_extent(size, up);
         let colours = colours_for_face(normal);
-        let face_width = aligned_extent(size, right) * fill;
-        let face_height = aligned_extent(size, up) * fill;
-        let scale = (face_width / total_width).min(face_height);
-        let normal_offset =
-            aligned_extent(size, normal) / 2.0 + params::OBJECT_LABEL_SURFACE_OFFSET;
         let face = LabelFace {
             normal,
             right,
             up,
-            normal_offset,
-            scale,
+            normal_offset: aligned_extent(size, normal) / 2.0 + params::OBJECT_LABEL_SURFACE_OFFSET,
+            scale: (w * params::OBJECT_LABEL_FACE_FILL / total_width)
+                .min(h * params::OBJECT_LABEL_FACE_FILL),
         };
+        if !numeric {
+            channel_font::draw(mesh, glyphs, centre, face, [w, h], colours, view);
+            continue;
+        }
         for (index, &glyph) in glyphs.iter().enumerate() {
             let index = f32::from(u16::try_from(index).unwrap_or(u16::MAX));
-            let glyph_centre = (-total_width / 2.0 + width / 2.0) + index * (width + gap);
-            if !glyph.is_ascii_digit() {
-                channel_font::draw(mesh, glyph, centre, face, glyph_centre, colours, view);
-                continue;
-            }
+            let x = (-total_width / 2.0 + DIGIT_WIDTH / 2.0) + index * (DIGIT_WIDTH + DIGIT_GAP);
+            add_face_digit(mesh, glyph, centre, face, [x, 0.0], colours.1, view);
+        }
+    }
+}
 
-            let digit = glyph - b'0';
-            let x = glyph_centre + digit_ink_offset(digit);
-            let mask = DIGIT_MASKS[usize::from(digit)];
-            for (i, &[from, to]) in DIGIT_SEGMENTS.iter().enumerate() {
-                if mask & (1 << i) != 0 {
-                    mesh.add_line(
-                        Layer::Line,
-                        face_label_point(centre, face, x, from),
-                        face_label_point(centre, face, x, to),
-                        colours.1,
-                        params::OBJECT_LABEL_STROKE_POINTS,
-                        view,
-                    );
-                }
-            }
+fn add_face_digit(
+    mesh: &mut MeshBuilder,
+    glyph: u8,
+    centre: [f32; 3],
+    face: LabelFace,
+    [x, y]: [f32; 2],
+    ink: Rgb,
+    view: &ViewContext,
+) {
+    let digit = glyph - b'0';
+    let x = x + digit_ink_offset(digit);
+    let point = |[u, v]: [f32; 2]| face_label_point(centre, face, [x + u, y + v]);
+    let mask = DIGIT_MASKS[usize::from(digit)];
+    for (i, &[from, to]) in DIGIT_SEGMENTS.iter().enumerate() {
+        if mask & (1 << i) != 0 {
+            mesh.add_line(
+                Layer::Line,
+                point(from),
+                point(to),
+                ink,
+                params::OBJECT_LABEL_STROKE_POINTS,
+                view,
+            );
         }
     }
 }
@@ -906,13 +908,8 @@ fn decimal_digits(mut value: u64) -> ([u8; MAX_U64_DIGITS], usize) {
     }
 }
 
-fn face_label_point(
-    centre: [f32; 3],
-    face: LabelFace,
-    digit_centre: f32,
-    point: [f32; 2],
-) -> [f32; 3] {
-    let x = (digit_centre + point[0]) * face.scale;
+fn face_label_point(centre: [f32; 3], face: LabelFace, point: [f32; 2]) -> [f32; 3] {
+    let x = point[0] * face.scale;
     let y = point[1] * face.scale;
     [
         centre[0] + face.normal[0] * face.normal_offset + face.right[0] * x + face.up[0] * y,
@@ -1980,10 +1977,63 @@ mod tests {
     }
 
     #[test]
+    fn channel_labels_share_the_same_centred_cube_grid() {
+        let ink = number_colour(false);
+        let view = ViewContext {
+            direction: Camera::default().direction(),
+            degeneracy: 0.0,
+            world_units_per_point: 0.0001,
+            ink,
+            stage: Rgb::from_color32(theme::STAGE),
+        };
+        let mut first_positions = None;
+        for (label, first_cell) in [
+            ("L", (6, 5)),
+            ("Ts", (3, 5)),
+            ("Rtm", (0, 5)),
+            ("Mono", (3, 1)),
+        ] {
+            let mut mesh = MeshBuilder::default();
+            add_box_label(
+                &mut mesh,
+                0,
+                Some(label),
+                [0.; 3],
+                [params::OBJECT_EDGE; 3],
+                |_| (view.stage, ink),
+                &view,
+            );
+            assert_eq!(mesh.solid.len(), 6 * 17 * 17 * OBJECT_FACES.len());
+            let positions = mesh
+                .solid
+                .iter()
+                .map(|v| v.position.map(f32::to_bits))
+                .collect::<Vec<_>>();
+            assert_eq!(
+                &positions,
+                first_positions.get_or_insert_with(|| positions.clone())
+            );
+            // In the first face, the first lit cell identifies both the left
+            // margin and the vertical centring of one- and two-line labels.
+            let first = mesh
+                .solid
+                .as_chunks::<6>()
+                .0
+                .iter()
+                .position(|quad| quad[0].colour[0] < 128)
+                .unwrap();
+            assert_eq!((first % 17, first / 17), first_cell, "{label}");
+        }
+    }
+
+    #[test]
     fn lfe_letters_have_square_lamps_on_all_six_faces() {
         let size = [0.5, 0.22, 0.14];
         let ink = number_colour(false);
-        for (units_per_point, expected_lamps) in [(1.0, 11 + 14 + 18), (0.0001, 3 * 5 * 7)] {
+        // Each face spans 17 cells on the short edge; opposite faces share dimensions.
+        for (units_per_point, expected_lamps) in
+            [(1.0, 6 * (11 + 14 + 18)), (0.0001, 2 * 17 * (59 + 25 + 37))]
+        {
             let view = ViewContext {
                 direction: Camera::default().direction(),
                 degeneracy: 0.0,
@@ -2001,7 +2051,7 @@ mod tests {
                 |_| (view.stage, ink),
                 &view,
             );
-            assert_eq!(mesh.solid.len(), 6 * 6 * expected_lamps);
+            assert_eq!(mesh.solid.len(), 6 * expected_lamps);
             for quad in mesh.solid.as_chunks::<6>().0 {
                 let edge =
                     |i: usize| std::array::from_fn(|j| quad[i].position[j] - quad[0].position[j]);

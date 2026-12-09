@@ -198,7 +198,7 @@ others, and all are remembered across restarts.
 
 ### Element labels (IDs)
 
-Channel-based audio shows the source channel name on all six cube faces, for example `L`, `Rs` or `Ltf`. LFE cabinets also carry their source channel names. Dynamic objects keep their one-based scene numbers. Uppercase and lowercase letters use a 5×7 matrix of square dots. Digits retain their seven-segment shapes. Exported videos use the same labels.
+Channel-based audio shows the source channel name on all six cube faces, for example `L`, `Rs` or `Ltf`. LFE cabinets also carry their source channel names. Dynamic objects keep their one-based scene numbers. Each cube face has a 17×17 grid of square dots. One-, two- and three-character labels use the same centred 5×7 lettering. Longer names can wrap, and digits retain their seven-segment shapes. Exported videos use the same labels.
 
 Labels follow the cube through occlusion and fading. Scene-relative objects use black lettering and head-locked objects use white. The `LVL` switch controls the loudness readout separately.
 

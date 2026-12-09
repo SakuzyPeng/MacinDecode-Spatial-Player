@@ -437,7 +437,7 @@ fn square_lamp_letters_remain_distinct_at_two_viewing_scales() {
         let labelled = capture(true);
         // Seventeen columns including the two spaces. Compare every lamp
         // against the same unlabelled cabinet, including the unlit counters.
-        let step = (cabinet.size[0] / 17.).min(cabinet.size[1] / 7.)
+        let step = cabinet.size[0].min(cabinet.size[1]) / 17.
             * crate::scene3d::params::CHANNEL_LABEL_FACE_FILL;
         for (glyph, rows) in [
             [16, 16, 16, 16, 16, 16, 31],

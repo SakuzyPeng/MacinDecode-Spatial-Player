@@ -1,10 +1,10 @@
 //! Five columns by seven rows. Bit 4 is the leftmost lamp of each row.
-use super::{LabelFace, face_label_point};
+use super::{LabelFace, add_face_digit, face_label_point};
 use crate::scene3d::mesh::{MeshBuilder, Rgb, ViewContext, dot};
 
 const PITCH: f32 = 1.0 / 7.0;
-pub(super) const WIDTH: f32 = 5.0 * PITCH;
-pub(super) const GAP: f32 = PITCH;
+// Three five-column characters separated by two one-column gaps.
+const PANEL_CELLS: u16 = 17;
 
 // One glyph per line so its seven row masks can be read together.
 #[rustfmt::skip]
@@ -67,37 +67,93 @@ const fn rows(letter: u8) -> [u8; 7] {
     }
 }
 
+/// Keep the centre lamp on the face centre, including on rectangular cabinets.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "positive dimensions of a cube or LFE cabinet in lamp cells"
+)]
+fn grid_extent(length: f32, step: f32) -> u16 {
+    let whole_cells = ((length / step + 0.001) as u16).max(PANEL_CELLS);
+    (whole_cells - 1) | 1
+}
+
 pub(super) fn draw(
     mesh: &mut MeshBuilder,
-    glyph: u8,
+    text: &[u8],
     centre: [f32; 3],
-    face: LabelFace,
-    glyph_centre: f32,
+    mut face: LabelFace,
+    [width, height]: [f32; 2],
     (surface, ink): (Rgb, Rgb),
     view: &ViewContext,
 ) {
-    // At small or oblique projections, narrow gaps and omit the unlit grid so
-    // that the footprint of each stroke survives multisampling.
-    let projected_pitch = face.scale * PITCH * dot(face.normal, view.direction).abs()
+    let width = width * crate::scene3d::params::CHANNEL_LABEL_FACE_FILL;
+    let height = height * crate::scene3d::params::CHANNEL_LABEL_FACE_FILL;
+    let base_pitch = width.min(height) / f32::from(PANEL_CELLS);
+    let max_lines = usize::from((grid_extent(height, base_pitch) + 1) / 8);
+    // A cube holds three characters per line, two lines high. Only an
+    // unfamiliar label exceeding the entire field could require a finer pitch.
+    let min_columns =
+        u16::try_from(text.len().div_ceil(max_lines) * 6 - 1).expect("bounded channel name");
+    let step = base_pitch.min(width / f32::from(min_columns));
+    let cols = grid_extent(width, step);
+    let rows_available = grid_extent(height, step);
+    let line_count = text.len().div_ceil(usize::from((cols + 1) / 6));
+    let chars_per_line = text.len().div_ceil(line_count);
+    let text_rows = u16::try_from(line_count * 8 - 1).expect("bounded channel name");
+    let top = (rows_available - text_rows) / 2;
+    face.scale = step / PITCH;
+
+    let projected = step * dot(face.normal, view.direction).abs()
         / view.world_units_per_point.max(f32::EPSILON);
-    let detail = ((projected_pitch - 1.0) / 2.0).clamp(0.0, 1.0);
+    let detail = ((projected - 1.0) / 2.0).clamp(0.0, 1.0);
     let half = PITCH * (0.48 - 0.08 * detail);
     let unlit = surface.lerp(ink, 0.07 * detail);
-    for (row, mask) in (0_u8..7).zip(rows(glyph)) {
-        let y = (3.0 - f32::from(row)) * PITCH;
-        for column in 0_u8..5 {
-            let lit = mask & (0b10000 >> column) != 0;
+    for row in 0..rows_available {
+        let text_row = row.checked_sub(top).filter(|r| *r < text_rows && r % 8 < 7);
+        if text_row.is_none() && detail == 0.0 {
+            continue;
+        }
+        let line = text_row.map_or(&[][..], |r| {
+            let start = usize::from(r / 8) * chars_per_line;
+            &text[start..text.len().min(start + chars_per_line)]
+        });
+        let line_width =
+            u16::try_from((line.len() * 6).saturating_sub(1)).expect("bounded channel name");
+        let left = (cols - line_width) / 2;
+        let y = (f32::from(rows_available / 2) - f32::from(row)) * PITCH;
+        let columns = if detail == 0.0 {
+            left..left + line_width
+        } else {
+            0..cols
+        };
+        for col in columns {
+            let cell = col
+                .checked_sub(left)
+                .filter(|c| *c < line_width && c % 6 < 5);
+            let x = (f32::from(col) - f32::from(cols / 2)) * PITCH;
+            let lit = if let (Some(r), Some(c)) = (text_row, cell) {
+                let glyph = line[usize::from(c / 6)];
+                if glyph.is_ascii_digit() {
+                    if r % 8 == 3 && c % 6 == 2 {
+                        add_face_digit(mesh, glyph, centre, face, [x, y], ink, view);
+                    }
+                    continue;
+                }
+                rows(glyph)[usize::from(r % 8)] & (0b10000 >> (c % 6)) != 0
+            } else {
+                false
+            };
             if !lit && detail == 0.0 {
                 continue;
             }
-            let x = (f32::from(column) - 2.0) * PITCH;
             let corners = [
                 [x - half, y - half],
                 [x + half, y - half],
                 [x + half, y + half],
                 [x - half, y + half],
             ]
-            .map(|point| face_label_point(centre, face, glyph_centre, point));
+            .map(|point| face_label_point(centre, face, point));
             mesh.add_face_mark(corners, if lit { ink } else { unlit }, view);
         }
     }
