@@ -28,6 +28,7 @@ use macindecode_macinrender as native;
 #[path = "macinrender/underrun_probe.rs"]
 mod underrun_probe;
 
+mod discrete;
 mod metadata;
 use metadata::TripleBalanceMetadata;
 pub(super) use metadata::demo_incompatibility;
@@ -62,10 +63,13 @@ impl PreparedSession {
                 prepared
                     .source_levels_json
                     .clone_from(&current.source_levels_json);
-                if &self.config == config {
-                    drop(self);
-                    return create_session(config);
-                }
+            } else if !config.renderer.binaural && !self.config.renderer.binaural {
+                // A discrete bed and an object presentation can request different engines.
+                self.config.renderer.speaker_renderer = config.renderer.speaker_renderer;
+            }
+            if &self.config == config {
+                drop(self);
+                return create_session(config);
             }
             return Err(
                 "The prepared output no longer matches the playback format or device".into(),
@@ -198,6 +202,10 @@ pub(super) fn configure_generation(
 ) -> Result<(), String> {
     let generation = u64::from(signature.configuration_generation());
     let lfes = renderer_lfes(signature, renderer)?;
+    if !renderer.binaural && !signature.bed_speakers.is_empty() {
+        let (objects, speakers) = discrete::routes(signature, &renderer.layout)?;
+        return session.configure_elements(epoch, generation, &objects, &lfes, &speakers);
+    }
     if renderer.room.is_some()
         && let Some(array) = signature.apac_array
     {
@@ -213,7 +221,7 @@ pub(super) fn configure_generation(
                     .map(|position| native::FixedSpeaker {
                         id: i as u64 + 1,
                         label,
-                        position,
+                        position: Some(position),
                     })
             })
             .collect::<Vec<_>>();
@@ -226,7 +234,7 @@ pub(super) fn validate_source(
     settings: &OutputSettings,
     config: &OutputStreamConfig,
 ) -> Result<(), String> {
-    let renderer = settings.renderer();
+    let renderer = settings.renderer_for(&config.scene_signature.bed_speakers);
     if let Some(room) = &renderer.room
         && config.sample_rate != 48_000
         && (config.sample_rate != 96_000 || room.manifest.is_empty())
@@ -468,7 +476,8 @@ impl Runtime {
             &bed_speakers,
         );
         let worker_format = format.clone();
-        let metadata_policy = TripleBalanceMetadata::for_output(settings);
+        let metadata_policy =
+            TripleBalanceMetadata::for_output(settings, format.renderer.speaker_renderer);
         let worker = Arc::clone(&shared);
         let join = thread::Builder::new()
             .name("macinrender-scene-producer".into())
@@ -540,7 +549,8 @@ impl Runtime {
         }
         // The room package itself follows the settings through `switch`, the
         // way the SOFA does; what the room session fixed has to match.
-        if self.metadata_policy != TripleBalanceMetadata::for_output(settings)
+        if self.metadata_policy
+            != TripleBalanceMetadata::for_output(settings, format.renderer.speaker_renderer)
             || room_session(&self.format.renderer) != room_session(&format.renderer)
             || self.format.input_rate != format.input_rate
             || self.format.output != format.output
@@ -1665,14 +1675,15 @@ fn run(
                 // The same track may change from a channel bed to objects that
                 // reuse its IDs. Drain the old mapping before submitting any
                 // of the new layout, just as for a same-rate track change.
-                if native_config.renderer.room.is_some()
-                    && actual.bed_speakers != signature.bed_speakers
+                if (native_config.renderer.room.is_some() || !native_config.renderer.binaural)
+                    && (actual.bed_speakers != signature.bed_speakers
+                        || actual.apac_array != signature.apac_array)
                 {
                     next_layout = Some(OutputStreamConfig::new(
                         config.request_id,
                         config.playback_epoch,
                         u64::try_from(next_sample.max(target))
-                            .map_err(|_| "Invalid room layout change timestamp")?,
+                            .map_err(|_| "Invalid layout change timestamp")?,
                         block.sample_rate(),
                         actual,
                         config.output_device.clone(),
@@ -2007,6 +2018,40 @@ mod tests {
         assert!(validate_source(&settings, &config).is_ok());
         settings.split_lfe = false;
         assert!(validate_source(&settings, &config).is_ok());
+    }
+
+    #[test]
+    fn discrete_dual_lfe_skips_triple_balance_limits_in_both_routing_modes() {
+        let bed = crate::apac::FixedLayout::TwentyTwoTwo
+            .layout()
+            .scene_block(96_000, 0, &[])
+            .unwrap();
+        let config = OutputStreamConfig::new(
+            1,
+            1,
+            0,
+            96_000,
+            SceneSignature::from_block(&bed),
+            OutputDeviceSelection::SystemDefault,
+        )
+        .unwrap();
+        for split_lfe in [false, true] {
+            let settings = OutputSettings {
+                mode: SpatialBackendKind::SystemSpatial,
+                speaker_renderer: super::super::SpeakerRenderer::TripleBalance,
+                layout: super::super::SpeakerLayout::TwentyTwoTwo,
+                split_lfe,
+                ..Default::default()
+            };
+            let signature = &config.scene_signature;
+            let renderer = settings.renderer_for(&signature.bed_speakers);
+            assert_eq!(renderer.speaker_renderer, native::SpeakerRenderer::SafVbap);
+            assert_eq!(
+                renderer_lfes(signature, &renderer).unwrap(),
+                signature.lfe_element_ids()
+            );
+            validate_source(&settings, &config).unwrap();
+        }
     }
 
     #[test]

@@ -392,8 +392,10 @@ Drag an edge or corner of Audio settings or Visual settings to resize it. The au
 
 ### System spatial audio
 
+System spatial audio sends discrete PCM directly to matching speaker channels. For example, playing 5.1 on a 7.1.4 bed sends each surround to its matching surround channel and leaves the rear surrounds and heights silent. SAF VBAP pans only inputs without a matching speaker on the selected layout. LFE follows the selected LFE routing.
+
 **The bed layout** is chosen on the `Speakers` page: 7.1.4 (default), 9.1.6 or 22.2. **Speaker renderer**
-on the same page decides how that bed is rendered: SAF VBAP (default) on Apple's geometry, or Triple
+on the same page selects the algorithm that renders objects to that bed. The two options are SAF VBAP (default) on Apple's geometry, or Triple
 Balance on a fixed room geometry — see [speaker renderer](#speaker-renderer).
 
 **22.2** copies a lone audible LFE to both outputs at `1/sqrt(2)` each by default. When both LFEs have signal, each passes through at its original level. Direct always preserves the original channel assignment.
@@ -407,9 +409,9 @@ playback with the former 30-second loop. **The audio itself is rendered exactly 
 
 ### Speaker renderer
 
-In system spatial mode, **Speakers → Speaker renderer** selects SAF VBAP or Triple Balance. SAF VBAP remains the default and uses Apple speaker geometry; Triple Balance uses fixed room geometry. Available speaker layouts remain 7.1.4, 9.1.6 and 22.2. This preference does not change software binaural rendering or Windows object passthrough.
+In system spatial mode, **Speakers → Speaker renderer** selects SAF VBAP or Triple Balance for object audio. SAF VBAP remains the default and uses Apple speaker geometry; Triple Balance uses fixed room geometry. Available speaker layouts remain 7.1.4, 9.1.6 and 22.2. This preference does not change software binaural rendering or Windows object passthrough.
 
-Triple Balance becomes available after the background playback probe succeeds. Its LFE is carried by a complete 7.1.2 bed with nine silent lanes; ordinary objects remain separate. LFE-bearing input and 22.2 output require 48 kHz. The current Core provides only one LFE input bus in Triple Balance. Select SAF VBAP for dual-LFE 22.2 input in either routing mode; summing the inputs would destroy the independent content that both Direct and equal-power copy must preserve. Source Z must be nonnegative for 7.1.4/9.1.6; 22.2 supports lower channels. With **Metadata compatibility** off (the default), an unsupported position or head lock stops playback and the status line identifies the object and frame. Changing algorithms prepares a new output and resumes at the current position on success; a preparation failure keeps the previous settings.
+Triple Balance becomes available after the background playback probe succeeds. Its LFE is carried by a complete 7.1.2 bed with nine silent lanes; ordinary objects remain separate. LFE-bearing input and 22.2 output require 48 kHz. The current Core provides only one LFE input bus in Triple Balance. This limit applies to object input using Triple Balance. Discrete input automatically takes the channel routing path. For dual-LFE object input select SAF VBAP, since summing the inputs would destroy the independent content that both Direct and equal-power copy must preserve. Source Z must be nonnegative for 7.1.4/9.1.6; 22.2 supports lower channels. With **Metadata compatibility** off (the default), an unsupported position or head lock stops playback and the status line identifies the object and frame. Changing algorithms prepares a new output and resumes at the current position on success; a preparation failure keeps the previous settings.
 
 **Audio settings → Speakers / System → Metadata compatibility** keeps Triple Balance selected. It clamps finite object coordinates to the layout bounds and treats head-locked objects as scene-relative, so they no longer follow the listener’s head. The source file and scene inspector retain the authored metadata. Sample rate and LFE requirements still apply. The built-in demo checks its below-plane bass and head-locked violin before starting; enable compatibility to play it with Triple Balance. Other tracks are checked as their objects and updates arrive.
 

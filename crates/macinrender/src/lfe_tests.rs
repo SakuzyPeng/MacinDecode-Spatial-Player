@@ -167,10 +167,6 @@ fn triple_balance_silent_bed_routes_only_lfe_energy_at_the_expected_level() {
     );
 }
 
-#[allow(
-    clippy::too_many_lines,
-    reason = "one native PCM fixture verifies silent padding and channel isolation"
-)]
 fn check_renderer_lfe_output(
     renderer: SpeakerRenderer,
     layout: &str,
@@ -199,15 +195,7 @@ fn check_renderer_lfe_output(
     })
     .unwrap();
     session.reset(1, 0).unwrap();
-    {
-        let inner = Arc::get_mut(&mut session.inner).expect("no control handles yet");
-        // SAFETY: this test exclusively owns the paused output. Its destruction
-        // releases the stream's consumer reservation before direct PCM pulls.
-        unsafe {
-            (inner.api.adm_destroy_scene_output)(inner.output);
-        }
-        inner.output = std::ptr::null_mut();
-    }
+    detach_output(&mut session);
     let ids = &[4, 10][..inputs.len()];
     session.configure_lfes(1, 0, &[], ids).unwrap();
     let samples: Vec<_> = inputs.iter().map(|value| vec![*value; 4096]).collect();
@@ -238,6 +226,26 @@ fn check_renderer_lfe_output(
             .unwrap()
     );
     session.end(1, 4096).unwrap();
+    let mut expected_channels = vec![0.; channels];
+    expected_channels[3] = expected[0];
+    if channels == 24 {
+        expected_channels[9] = expected[1];
+    }
+    assert_output(&session, &expected_channels);
+}
+
+fn detach_output(session: &mut Session) {
+    let inner = Arc::get_mut(&mut session.inner).expect("no control handles yet");
+    // SAFETY: this test exclusively owns the paused output. Its destruction
+    // releases the stream's consumer reservation before direct PCM pulls.
+    unsafe {
+        (inner.api.adm_destroy_scene_output)(inner.output);
+    }
+    inner.output = std::ptr::null_mut();
+}
+
+fn assert_output(session: &Session, expected: &[f32]) {
+    let channels = expected.len();
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut received = 0;
     let mut full_level = 0;
@@ -251,7 +259,7 @@ fn check_renderer_lfe_output(
             let inner = &session.inner;
             let _guard = inner.gate.lock().unwrap();
             // SAFETY: the output was detached and there is one consumer; buffers
-            // cover 256 frames of the selected 24-channel native layout.
+            // cover 256 frames of the selected native layout.
             let code = unsafe {
                 adm_scene_stream_pull(inner.stream, pcm.as_mut_ptr(), 256, &raw mut result)
             };
@@ -267,13 +275,18 @@ fn check_renderer_lfe_output(
             .chunks_exact(channels)
             .take(result.media_frames as usize)
         {
-            for (channel, sample) in frame.iter().enumerate() {
-                if channel != 3 && !(channels == 24 && channel == 9) {
-                    assert!(sample.abs() < 1e-6, "LFE leaked to channel {channel}");
+            for (channel, (&sample, &wanted)) in frame.iter().zip(expected).enumerate() {
+                if wanted == 0. {
+                    assert!(
+                        sample.abs() < 1e-6,
+                        "signal leaked to channel {channel}: {sample}"
+                    );
                 }
             }
-            if (frame[3] - expected[0]).abs() < 1e-6
-                && (if channels == 24 { frame[9] } else { 0.0 } - expected[1]).abs() < 1e-6
+            if frame
+                .iter()
+                .zip(expected)
+                .all(|(sample, wanted)| (sample - wanted).abs() < 1e-6)
             {
                 full_level += 1;
             }
@@ -281,12 +294,79 @@ fn check_renderer_lfe_output(
         received += result.media_frames;
         assert!(
             Instant::now() < deadline,
-            "native 22.2 render stalled at {received}"
+            "native render stalled at {received}"
         );
         std::thread::sleep(Duration::from_millis(1));
     }
+    assert!(full_level > 2048, "unexpected output levels: {expected:?}");
+}
+
+#[test]
+fn system_label_routes_pcm_to_one_bus_even_when_frame_positions_disagree() {
+    let mut session = Session::new(&Config {
+        renderer: RendererSettings {
+            binaural: false,
+            speaker_renderer: SpeakerRenderer::SafVbap,
+            layout: "4+7+0".into(),
+            sofa: String::new(),
+            split_lfe: false,
+            room: None,
+        },
+        output: OutputKind::Null,
+        device_id: String::new(),
+        input_rate: 48_000,
+    })
+    .unwrap();
+    session.reset(1, 0).unwrap();
+    detach_output(&mut session);
+    session
+        .configure_elements(
+            1,
+            0,
+            &[],
+            &[],
+            &[FixedSpeaker {
+                id: 17,
+                label: c"U-135",
+                position: None,
+            }],
+        )
+        .unwrap();
+    let state = ObjectState {
+        active: true,
+        gain: 0.5,
+        position: Some([0., 1., 0.]),
+        ..Default::default()
+    };
+    let samples = [0.25; 4096];
     assert!(
-        full_level > 2048,
-        "LFE routing or normalization was lost: {expected:?}"
+        session
+            .submit(&Frame {
+                epoch: 1,
+                generation: 0,
+                start: 0,
+                duration: 4096,
+                complete: true,
+                planes: &[Plane {
+                    element: 17,
+                    samples: &samples
+                }],
+                initial: &[(17, state)],
+                updates: &[Update {
+                    element: 17,
+                    offset: 1024,
+                    ramp: 0,
+                    changed: 4,
+                    state: ObjectState {
+                        position: Some([1., 0., 0.]),
+                        ..state
+                    }
+                }]
+            })
+            .unwrap()
     );
+    session.end(1, 4096).unwrap();
+    let mut expected = [0.; 12];
+    expected[11] = 0.125;
+    assert_output(&session, &expected);
 }

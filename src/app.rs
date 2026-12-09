@@ -1840,6 +1840,11 @@ impl PlayerApp {
                 .snapshot()
                 .metrics()
                 .map_or(0, DecodeMetrics::lfe_count),
+            self.decoder
+                .snapshot()
+                .metrics()
+                .and_then(DecodeMetrics::scene_signature)
+                .is_some_and(|s| !s.bed_speakers.is_empty()),
             support,
         );
     }
@@ -4314,11 +4319,13 @@ fn draw_speakers_page(
     ui: &mut egui::Ui,
     settings: &mut OutputSettings,
     lfe_count: usize,
+    discrete: bool,
     triple_balance: Option<Result<(), &str>>,
 ) {
     ui_kit::card(ui, |ui| {
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("Speaker renderer").strong());
+            ui.label(RichText::new(if discrete { "Renderer for object audio" } else { "Speaker renderer" }).strong());
+            let dual_lfe_objects = !discrete && settings.layout == SpeakerLayout::TwentyTwoTwo && lfe_count > 1;
             egui::ComboBox::from_id_salt("speaker-renderer")
                 .selected_text(settings.speaker_renderer.label())
                 .show_ui(ui, |ui| {
@@ -4330,8 +4337,7 @@ fn draw_speakers_page(
                     let response = ui
                         .add_enabled_ui(
                             triple_balance.is_some_and(|result| result.is_ok())
-                                && !(settings.layout == SpeakerLayout::TwentyTwoTwo
-                                    && lfe_count > 1),
+                                && !dual_lfe_objects,
                             |ui| {
                                 ui.selectable_value(
                                     &mut settings.speaker_renderer,
@@ -4350,8 +4356,7 @@ fn draw_speakers_page(
                         None => {
                             response.on_hover_text("Checking renderer support…");
                         }
-                        Some(Ok(()))
-                            if settings.layout == SpeakerLayout::TwentyTwoTwo && lfe_count > 1 =>
+                        Some(Ok(())) if dual_lfe_objects =>
                         {
                             response.on_hover_text(
                                 "Dual-LFE 22.2 input requires SAF VBAP to preserve both independent channels.",
@@ -4383,13 +4388,14 @@ fn draw_speakers_page(
         ui.add_space(4.0);
         ui.label(
             RichText::new(match settings.speaker_renderer {
+                _ if discrete => "Discrete channels go directly to matching speakers. SAF VBAP places channels missing from this layout.",
                 SpeakerRenderer::SafVbap => "Apple speaker geometry · system default output",
                 SpeakerRenderer::TripleBalance => "Fixed room geometry · system default output",
             })
             .size(11.0)
             .color(theme::MUTED),
         );
-        if settings.speaker_renderer == SpeakerRenderer::TripleBalance {
+        if !discrete && settings.speaker_renderer == SpeakerRenderer::TripleBalance {
             ui.checkbox(
                 &mut settings.triple_balance_metadata_compatibility,
                 "Metadata compatibility",
@@ -4434,7 +4440,7 @@ fn draw_speakers_page(
             });
             if lfe_count > 1 {
                 ui.label(
-                    RichText::new(if settings.speaker_renderer == SpeakerRenderer::TripleBalance {
+                    RichText::new(if !discrete && settings.speaker_renderer == SpeakerRenderer::TripleBalance {
                         "Dual-LFE 22.2 input requires SAF VBAP to preserve both independent channels."
                     } else {
                         "Equal-power copy duplicates only one audible LFE. When both have signal, each passes through at its original level."

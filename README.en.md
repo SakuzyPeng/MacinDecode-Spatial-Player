@@ -57,12 +57,12 @@ Default builds include embedded PoseBridge BLE/USB head tracking and device cont
 
 Supported files include ordinary MP4/M4A with AC-4, APAC or E-AC-3, raw AC-4, raw E-AC-3 and APAC CAF. AC-4 playback supports **Full A-JOC** objects, native stereo, 5.1 and 5.1.4 beds supported by Core, and the compatible stereo mix of IMS.
 APAC supports mono, stereo, 5.1, 7.1, 7.1.4, 9.1.6 and 22.2 with frame-exact seeking; HOA playback is not yet supported.
-With macOS **System spatial audio → SAF VBAP → 22.2**, equal-power copy duplicates only a lone audible LFE; two audible LFEs pass through separately at their original levels.
+With macOS **System spatial audio → 22.2**, equal-power copy duplicates only a lone audible LFE; two audible LFEs pass through separately at their original levels.
 See [APAC multichannel playback](docs/MANUAL.en.md#apac-multichannel-playback).
 
 **Experimental third-party E-AC-3 playback** uses [OpenJOC](https://github.com/chyinan/OpenJOC). Playback status and track details show the selected mode. Supported 48 kHz JOC tracks play as reconstructed objects with separate LFE. Ordinary E-AC-3 plays as channels. If the first access unit cannot bind JOC objects, the entire track plays its independent I0 presentation (usually 5.1), with the reason shown in Details. A later decoder failure reports the access unit and time. Channel and I0 seeks warm the filters with the preceding access unit. JOC object playback can also start near the target when consecutive packets fully update the objects. For inherited mixing coefficients or ramps spanning frames, the player restores an in-memory checkpoint. A first seek beyond the indexed region can take longer.
 
-Choose SAF VBAP or Triple Balance under **Speakers → Speaker renderer** in system spatial mode. With either renderer, use **Speaker layout** to select 7.1.4, 9.1.6 or 22.2. See the [input and LFE limits](docs/MANUAL.en.md#speaker-renderer).
+System spatial audio routes discrete channels directly to matching speakers and pans channels missing from the output layout. For object audio, choose SAF VBAP or Triple Balance under **Speakers → Speaker renderer** in system spatial mode. With either renderer, use **Speaker layout** to select 7.1.4, 9.1.6 or 22.2. See the [input and LFE limits](docs/MANUAL.en.md#speaker-renderer).
 
 ## Exporting the object view
 
@@ -258,7 +258,7 @@ current track — the app keeps using the file handle it already opened.
   (the LSF tables it needs are not distributed with the source), so a file with active BWE2 frames fails
   to decode with `bwe2-unavailable`.
 - **Triple Balance** needs 48 kHz input when an LFE is present or the output is 22.2, and does not
-  accept dual-LFE 22.2 input — use SAF VBAP for those files.
+  accept dual-LFE 22.2 object input. Discrete channels use the separate channel routing automatically.
 - **Seeking has prerequisites:** MP4/M4A needs a container sync sample *and* Full random access as
   reported by the decoder; raw `.ac4` needs sync-frame ranges plus Full random access.
 - A raw `.ac4` stream that changes sample rate mid-file stops safely with an error rather than

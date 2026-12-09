@@ -874,7 +874,8 @@ pub fn probe_player_renderer(settings: &RendererSettings, sample_rate: u32) -> R
 pub struct FixedSpeaker {
     pub id: u64,
     pub label: &'static std::ffi::CStr,
-    pub position: [f32; 3],
+    /// None pins PCM to the named output bus, including across frame updates.
+    pub position: Option<[f32; 3]>,
 }
 
 /// Nominal azimuth and elevation used when Room binds this fixed speaker.
@@ -891,6 +892,7 @@ pub fn room_speaker_angles(layout: &str, label: &CStr) -> Option<[f32; 2]> {
 pub struct Session {
     inner: Arc<Shared>,
     speaker_renderer: SpeakerRenderer,
+    label_only: Vec<u64>,
     silent_bed: Vec<u64>,
 }
 
@@ -935,6 +937,7 @@ impl Session {
             } else {
                 config.renderer.speaker_renderer
             },
+            label_only: Vec::new(),
             silent_bed: Vec::new(),
         })
     }
@@ -979,7 +982,7 @@ impl Session {
         self.configure_elements(epoch, generation, objects, lfes, &[])
     }
 
-    /// Configures fixed APAC speaker feeds with their semantic identities and nominal directions.
+    /// Configures object, direct-speaker and LFE feeds for one generation.
     pub fn configure_elements(
         &mut self,
         epoch: u64,
@@ -1005,16 +1008,19 @@ impl Session {
                 ..Default::default()
             })
             .collect();
-        elements.extend(speakers.iter().map(|s| raw::Element {
-            size: size::<raw::Element>(),
-            role: 1,
-            id: s.id,
-            label: s.label.as_ptr(),
-            has_position: 1,
-            x: s.position[0],
-            y: s.position[1],
-            z: s.position[2],
-            ..Default::default()
+        elements.extend(speakers.iter().map(|s| {
+            let [x, y, z] = s.position.unwrap_or_default();
+            raw::Element {
+                size: size::<raw::Element>(),
+                role: 1,
+                id: s.id,
+                label: s.label.as_ptr(),
+                has_position: i32::from(s.position.is_some()),
+                x,
+                y,
+                z,
+                ..Default::default()
+            }
         }));
         for (&id, label) in lfes.iter().zip([c"LFE1", c"LFE2"]) {
             elements.push(raw::Element {
@@ -1063,9 +1069,39 @@ impl Session {
             },
             1,
         )?;
+        self.label_only = speakers
+            .iter()
+            .filter(|s| s.position.is_none())
+            .map(|s| s.id)
+            .collect();
         self.silent_bed = silent_bed;
         Ok(())
     }
+    fn frame_state(&self, id: u64, mut state: ObjectState) -> ObjectState {
+        // A valid position overrides DirectSpeakers label routing in the live renderer.
+        if self.label_only.contains(&id) {
+            state.position = None;
+        }
+        state
+    }
+
+    fn frame_update(&self, mut u: Update) -> Option<raw::Update> {
+        if self.label_only.contains(&u.element) {
+            u.state.position = None;
+            u.changed &= !4;
+        }
+        (u.changed != 0).then(|| raw::Update {
+            size: size::<raw::Update>(),
+            id: u.element,
+            offset: u.offset,
+            ramp: u.ramp,
+            jump: i32::from(u.ramp == 0 && u.changed & 4 != 0),
+            changed: u.changed,
+            state: u.state.raw(),
+            ..Default::default()
+        })
+    }
+
     /// Returns false for backpressure. The caller retains and retries that frame.
     pub fn submit(&mut self, frame: &Frame<'_>) -> Result<bool, String> {
         let mut planes: Vec<_> = frame
@@ -1093,7 +1129,7 @@ impl Session {
             .map(|(id, state)| raw::Initial {
                 size: size::<raw::Initial>(),
                 id: *id,
-                state: state.raw(),
+                state: self.frame_state(*id, *state).raw(),
                 reserved: 0,
             })
             .collect();
@@ -1122,16 +1158,7 @@ impl Session {
         let updates: Vec<_> = frame
             .updates
             .iter()
-            .map(|u| raw::Update {
-                size: size::<raw::Update>(),
-                id: u.element,
-                offset: u.offset,
-                ramp: u.ramp,
-                jump: i32::from(u.ramp == 0 && u.changed & 4 != 0),
-                changed: u.changed,
-                state: u.state.raw(),
-                ..Default::default()
-            })
+            .filter_map(|u| self.frame_update(*u))
             .collect();
         let raw = raw::Frame {
             size: size::<raw::Frame>(),
