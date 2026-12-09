@@ -1506,9 +1506,10 @@ mod tests {
     #[cfg(macinrender_output)]
     #[test]
     fn room_layout_change_drains_the_old_bed_and_keeps_the_first_object_block() {
+        use crate::apac::FixedLayout;
         use crate::backend::{BinauralRenderer, RoomChannelOverride};
 
-        let output = SpatialOutputController::new();
+        let mut output = SpatialOutputController::new();
         let mut settings = OutputSettings {
             null_output: true,
             mode: SpatialBackendKind::SafBinaural,
@@ -1519,26 +1520,6 @@ mod tests {
         let mut wide = RoomChannelOverride::default();
         wide.late.muted = true;
         settings.room_levels.set_channel("M+070", wide);
-        check_bed_to_object(output, settings);
-    }
-
-    #[cfg(macinrender_output)]
-    #[test]
-    fn system_bed_handoff_restores_the_selected_object_renderer() {
-        check_bed_to_object(
-            SpatialOutputController::new(),
-            OutputSettings {
-                null_output: true,
-                mode: SpatialBackendKind::SystemSpatial,
-                speaker_renderer: super::super::SpeakerRenderer::TripleBalance,
-                ..Default::default()
-            },
-        );
-    }
-
-    #[cfg(macinrender_output)]
-    fn check_bed_to_object(mut output: SpatialOutputController, settings: OutputSettings) {
-        use crate::apac::FixedLayout;
         output.install_settings(settings);
 
         let key = PlaybackKey::new(41, 1);

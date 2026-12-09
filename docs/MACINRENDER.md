@@ -5,8 +5,6 @@ Player 将 AC-4 Core 的 Scene 或 APAC 离散多声道 转换为 renderer-nativ
 
 ## 扬声器渲染后端
 
-系统空间音频按扬声器角色直送离散 PCM。以 5.1 播放到 7.1.4 为例，左右环绕各自进入对应的环绕声道，后环绕和高度声道保持静音。只有目标布局缺少对应音箱的输入才按原方向用 SAF VBAP 分配。LFE 仍遵循所选的低频路由。 离散节目即使选了 Triple Balance 也使用这一通路；转回对象节目时恢复所选渲染器。
-
 `Audio settings → Speakers → Speaker renderer` 分别选择 SAF VBAP（默认）或 Triple Balance。
 VBAP 沿用 Apple 几何；Triple Balance 发送 C ABI 的 `ADM_RENDERER_TRIPLE_BALANCE = 7`，渲染和设备输出均使用标准房间几何。该选择只影响系统空间音频，软件双耳继续使用 SAF HRTF，Windows 对象直通保持原通路。旧设置缺少 `speaker_renderer` 时保持 VBAP；算法或几何改变会准备新输出并恢复当前播放位置。
 
@@ -14,7 +12,7 @@ VBAP 沿用 Apple 几何；Triple Balance 发送 C ABI 的 `ADM_RENDERER_TRIPLE_
 
 Triple Balance 要求完整的 7.1.2 bed。播放器在原生边界为 LFE 增加九路永久静音的 bed 通道；普通对象照常提交，虚拟声道不占用播放器的源对象和表头。静音通道使用避开源 ID 的独立 ID，随 generation 重建，PCM 标为无信号，状态关闭且增益为零。源解码数据和场景元数据不修改。
 
-该床只承载一路 LFE。单 LFE 直接送入；双 LFE 仅在 7.1.4 / 9.1.6 单 LFE 输出下，先解析各自增益与静音，再按有信号路数归一化合成。合成结果不会再次应用源 LFE 增益更新。22.2 双 LFE 输入在 Direct 和等功率复制模式下都必须保留独立内容，离散节目自动使用 SAF 的声道路由；实际使用 Triple Balance 的对象节目仍不接受双 LFE 22.2 输入，不以合成再复制代替直通。LFE 床及 22.2 要求 48 kHz 输入；无 LFE 的 7.1.4 / 9.1.6 点源沿用 Core 的输入采样率范围。严格模式保留坐标和 headLocked 的对象级错误。启用 Metadata compatibility 时，仅在实时提交边界适配对象的初始状态和字段更新；坐标按布局夹取，头部锁定按场景固定提交，PCM、增益、原始场景和 LFE 路由均保持原义。
+该床只承载一路 LFE。单 LFE 直接送入；双 LFE 仅在 7.1.4 / 9.1.6 单 LFE 输出下，先解析各自增益与静音，再按有信号路数归一化合成。合成结果不会再次应用源 LFE 增益更新。22.2 双 LFE 输入在 Direct 和等功率复制模式下都必须保留独立内容，使用 SAF VBAP；Triple Balance 下明确阻止双 LFE 22.2 输入，不以合成再复制代替直通。LFE 床及 22.2 要求 48 kHz 输入；无 LFE 的 7.1.4 / 9.1.6 点源沿用 Core 的输入采样率范围。严格模式保留坐标和 headLocked 的对象级错误。启用 Metadata compatibility 时，仅在实时提交边界适配对象的初始状态和字段更新；坐标按布局夹取，头部锁定按场景固定提交，PCM、增益、原始场景和 LFE 路由均保持原义。
 
 ## 播放策略
 

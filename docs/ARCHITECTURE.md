@@ -439,9 +439,7 @@ fixture。
 
 ## 渲染后端能力探测
 
-对带扬声器身份的离散节目，系统空间音频使用 SAF 后端的 DirectSpeakers 标签路由。播放器按目标布局匹配扬声器角色，提交匹配声道的 PCM、活动状态和增益，省略会覆盖标签路由的位置。缺少目标音箱的声道保留其方向用于 VBAP。输出布局或节目类型变化时重新绑定。
-
-播放器的 `SpeakerRenderer` 是系统空间音频的对象渲染算法偏好，和设备输出模式分开持久化。FFI 层将其映射到 C ABI 的 SAF / Triple Balance 枚举，并使 Scene renderer 与设备使用一致的几何。`probe_player_renderer` 在 null 输出中提交静音对象＋LFE，并等到 worker 完成；创建成功或异步 configure 已入队都不是能力证明。设备线程按三个布局探测，通过 `OnceLock` 发布给 UI，不打开实际设备。
+播放器的 `SpeakerRenderer` 是系统空间音频的算法偏好，和设备输出模式分开持久化。FFI 层将其映射到 C ABI 的 SAF / Triple Balance 枚举，并使 Scene renderer 与设备使用一致的几何。`probe_player_renderer` 在 null 输出中提交静音对象＋LFE，并等到 worker 完成；创建成功或异步 configure 已入队都不是能力证明。设备线程按三个布局探测，通过 `OnceLock` 发布给 UI，不打开实际设备。
 
 Triple Balance 的 LFE 在原生边界适配为只有 LFE 有信号的完整 7.1.2 bed。补齐声道使用零增益／inactive／无信号 PCM，不进入源签名和可视化；ID 避免与源冲突。7.1.4 / 9.1.6 需要双 LFE 合成时 `backend::lfe::fold` 按采样解析源控制再归一化，输出是已带增益的一路 PCM，提交时移除原 LFE 的 ramp／更新，避免二次施加；重试不改变状态。gap 同样保留床 LFE 无位置的语义。22.2 双 LFE 输入在 Direct 和等功率复制模式下均使用 SAF VBAP；Triple Balance 的准备阶段拒绝该输入，不能把双路合成后复制来冒充独立输出。
 

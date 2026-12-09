@@ -496,7 +496,9 @@ impl OutputSettings {
     ) -> macindecode_macinrender::RendererSettings {
         macindecode_macinrender::RendererSettings {
             binaural: self.mode.resolved() == SpatialBackendKind::SafBinaural,
-            speaker_renderer: if speakers.is_empty() && self.uses_triple_balance() {
+            speaker_renderer: if self.mode.resolved() == SpatialBackendKind::SystemSpatial
+                && self.speaker_renderer == SpeakerRenderer::TripleBalance
+            {
                 macindecode_macinrender::SpeakerRenderer::TripleBalance
             } else {
                 macindecode_macinrender::SpeakerRenderer::SafVbap
