@@ -470,6 +470,15 @@ impl OutputSettings {
             .unwrap_or(SystemBed::Immersive(self.layout))
     }
 
+    /// Windows presents a single LFE endpoint. Triple Balance also has one
+    /// input bus, irrespective of the number of speakers in the output bed.
+    pub fn offers_lfe_routing(&self) -> bool {
+        cfg!(target_os = "macos")
+            && self.mode.resolved() == SpatialBackendKind::SystemSpatial
+            && self.speaker_renderer == SpeakerRenderer::SafVbap
+            && self.layout == SpeakerLayout::TwentyTwoTwo
+    }
+
     #[cfg(any(macinrender_output, test))]
     pub fn needs_rebuild(&self, other: &Self) -> bool {
         self.needs_rebuild_for(other, None)
@@ -481,7 +490,7 @@ impl OutputSettings {
                 && (self.layout != other.layout
                     || self.speaker_renderer != other.speaker_renderer
                     || (self.uses_triple_balance() && self.triple_balance_metadata_compatibility != other.triple_balance_metadata_compatibility)
-                    || (self.layout == SpeakerLayout::TwentyTwoTwo
+                    || (self.offers_lfe_routing()
                         && self.split_lfe != other.split_lfe)))
             // Quality, HRIR, scale, and screens are fixed at room session creation.
             || (self.mode.resolved() == SpatialBackendKind::SafBinaural
@@ -526,7 +535,7 @@ impl OutputSettings {
             } else {
                 String::new()
             },
-            split_lfe: direct.is_none() && self.split_lfe,
+            split_lfe: direct.is_none() && self.offers_lfe_routing() && self.split_lfe,
             room: self
                 .room_selected()
                 .then(|| macindecode_macinrender::RoomSettings {
@@ -553,6 +562,32 @@ impl OutputSettings {
 mod tests {
     use super::*;
 
+    #[test]
+    fn lfe_routing_is_available_only_for_independent_system_outputs() {
+        for layout in SpeakerLayout::ALL {
+            for speaker_renderer in [SpeakerRenderer::SafVbap, SpeakerRenderer::TripleBalance] {
+                let settings = OutputSettings {
+                    mode: SpatialBackendKind::SystemSpatial,
+                    layout,
+                    speaker_renderer,
+                    ..Default::default()
+                };
+                let offered = cfg!(target_os = "macos")
+                    && layout == SpeakerLayout::TwentyTwoTwo
+                    && speaker_renderer == SpeakerRenderer::SafVbap;
+                assert_eq!(settings.offers_lfe_routing(), offered);
+                assert_eq!(
+                    settings.needs_rebuild(&OutputSettings {
+                        split_lfe: !settings.split_lfe,
+                        ..settings.clone()
+                    }),
+                    offered
+                );
+                #[cfg(macinrender_output)]
+                assert_eq!(settings.renderer().split_lfe, offered);
+            }
+        }
+    }
     #[test]
     fn speaker_renderer_preference_migrates_and_only_rebuilds_speaker_output() {
         let old: OutputSettings = serde_json::from_str("{}").unwrap();

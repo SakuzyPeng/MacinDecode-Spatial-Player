@@ -257,8 +257,7 @@ current track — the app keeps using the file handle it already opened.
 - **APAC BWE2 is not decoded yet**: APAC Core v0.2.0's default build has no BWE2 numerical restoration
   (the LSF tables it needs are not distributed with the source), so a file with active BWE2 frames fails
   to decode with `bwe2-unavailable`.
-- **Triple Balance** needs 48 kHz input when an LFE is present or the output is 22.2, and does not
-  accept dual-LFE 22.2 object input. Discrete programmes automatically use direct channel routing.
+- **Triple Balance** needs 48 kHz input when an LFE is present or the output is 22.2. Dual-LFE object audio automatically folds onto one LFE bus in all three layouts. Discrete programmes automatically use direct channel routing.
 - **Seeking has prerequisites:** MP4/M4A needs a container sync sample *and* Full random access as
   reported by the decoder; raw `.ac4` needs sync-frame ranges plus Full random access.
 - A raw `.ac4` stream that changes sample rate mid-file stops safely with an error rather than

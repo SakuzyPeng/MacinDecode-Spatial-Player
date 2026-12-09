@@ -180,9 +180,7 @@ fn renderer_lfes(
 ) -> Result<Vec<u64>, String> {
     let lfes = signature.lfe_element_ids();
     if renderer.speaker_renderer == native::SpeakerRenderer::TripleBalance && lfes.len() > 1 {
-        if renderer.layout == "9+10+3" {
-            return Err("Triple Balance has one LFE bus and cannot preserve independent 22.2 LFEs. Select SAF VBAP for dual-LFE input, including Equal-power copy".into());
-        }
+        // The folded PCM carries the first ID. Source meters keep both IDs.
         return Ok(lfes[..1].to_vec());
     }
     let mut ids = lfes.to_vec();
@@ -1951,9 +1949,6 @@ mod tests {
                 for (epoch, target, gap, dual) in
                     [(1, 0, 0, false), (2, 513, 64, true), (3, 33, 0, false)]
                 {
-                    let dual = dual
-                        && !(speaker_renderer == super::super::SpeakerRenderer::TripleBalance
-                            && layout == super::super::SpeakerLayout::TwentyTwoTwo);
                     let key = PlaybackKey::new(71, epoch);
                     let (queue, reader) = scene_queue_pair(key);
                     let active = Some(SpatialObjectState::new(true, None, Some(1.0), true));
@@ -2004,43 +1999,48 @@ mod tests {
     }
 
     #[test]
-    fn triple_balance_does_not_fold_dual_lfes_in_either_22_2_routing_mode() {
+    fn triple_balance_folds_dual_lfes_in_22_2_regardless_of_the_saved_preference() {
         use crate::decoder::SceneLfePcm;
-        let frame = block(0, 32).with_lfes(vec![
-            SceneLfePcm::new(8, None, vec![0.0; 32]),
-            SceneLfePcm::new(9, None, vec![0.0; 32]),
-        ]);
-        let config = OutputStreamConfig::new(
-            1,
-            1,
-            0,
-            48_000,
-            SceneSignature::from_block(&frame),
-            OutputDeviceSelection::SystemDefault,
-        )
-        .unwrap();
-        let mut settings = OutputSettings {
-            mode: SpatialBackendKind::SystemSpatial,
-            speaker_renderer: super::super::SpeakerRenderer::TripleBalance,
-            layout: super::super::SpeakerLayout::TwentyTwoTwo,
-            split_lfe: false,
-            ..Default::default()
-        };
-        assert!(
-            validate_source(&settings, &config)
-                .unwrap_err()
-                .contains("independent")
-        );
-        settings.split_lfe = true;
-        assert!(
-            validate_source(&settings, &config)
-                .unwrap_err()
-                .contains("independent")
-        );
-        settings.speaker_renderer = super::super::SpeakerRenderer::SafVbap;
-        assert!(validate_source(&settings, &config).is_ok());
-        settings.split_lfe = false;
-        assert!(validate_source(&settings, &config).is_ok());
+        for (a, b, expected) in [
+            (0.25, 0., 0.25),
+            (0., -0.5, -0.5),
+            (0.25, -0.5, -0.25 * std::f32::consts::FRAC_1_SQRT_2),
+        ] {
+            let state = Some(SpatialObjectState::new(true, None, Some(1.), true));
+            let frame = block(0, 32).with_lfes(vec![
+                SceneLfePcm::new(8, state, vec![a; 32]),
+                SceneLfePcm::new(9, state, vec![b; 32]),
+            ]);
+            let sig = SceneSignature::from_block(&frame);
+            for split_lfe in [false, true] {
+                let settings = OutputSettings {
+                    mode: SpatialBackendKind::SystemSpatial,
+                    speaker_renderer: super::super::SpeakerRenderer::TripleBalance,
+                    layout: super::super::SpeakerLayout::TwentyTwoTwo,
+                    split_lfe,
+                    ..Default::default()
+                };
+                assert!(!settings.offers_lfe_routing());
+                assert!(!settings.needs_rebuild_for(
+                    &OutputSettings {
+                        split_lfe: !split_lfe,
+                        ..settings.clone()
+                    },
+                    Some(&sig)
+                ));
+                let renderer = settings.renderer_for(Some(&sig));
+                assert!(!renderer.split_lfe);
+                assert_eq!(renderer_lfes(&sig, &renderer).unwrap(), [8]);
+                with_scene_frame(1, &frame, 7, &renderer, false, None, |submitted| {
+                    assert_eq!(submitted.planes.len(), 2);
+                    let lfe = &submitted.planes[1];
+                    assert_eq!(lfe.element, 8);
+                    assert_eq!(lfe.samples, [expected; 25]);
+                    Ok(())
+                })
+                .unwrap();
+            }
+        }
     }
 
     #[test]
@@ -2493,6 +2493,7 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn equal_power_scene_submission_preserves_two_audible_lfes() {
         use crate::decoder::{FIELD_GAIN, SceneLfePcm};
@@ -2562,6 +2563,7 @@ mod tests {
         .unwrap();
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn single_lfe_copy_uses_a_distinct_output_id_without_changing_source_topology() {
         use crate::decoder::{SceneLfePcm, SceneObjectPcm};
@@ -2996,7 +2998,7 @@ mod tests {
     }
 
     #[test]
-    fn dual_lfe_source_supports_equal_power_copy_and_publishes_both_meters() {
+    fn dual_lfe_source_publishes_both_source_meters() {
         use crate::decoder::SceneLfePcm;
         let key = PlaybackKey::new(54, 0);
         let (queue, reader) = scene_queue_pair(key);
@@ -3022,8 +3024,7 @@ mod tests {
             null_output: true,
             mode: SpatialBackendKind::SystemSpatial,
             layout: super::super::SpeakerLayout::TwentyTwoTwo,
-            // Two live LFE elements are normalized before the renderer copies
-            // their sum to both output destinations.
+            // Source meters remain independent of the endpoint routing policy.
             split_lfe: true,
             ..Default::default()
         };

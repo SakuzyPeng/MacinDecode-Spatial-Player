@@ -4350,18 +4350,13 @@ fn draw_speakers_page(
                         SpeakerRenderer::SafVbap.label(),
                     );
                     let response = ui
-                        .add_enabled_ui(
-                            triple_balance.is_some_and(|result| result.is_ok())
-                                && !(settings.layout == SpeakerLayout::TwentyTwoTwo
-                                    && lfe_count > 1),
-                            |ui| {
-                                ui.selectable_value(
-                                    &mut settings.speaker_renderer,
-                                    SpeakerRenderer::TripleBalance,
-                                    SpeakerRenderer::TripleBalance.label(),
-                                )
-                            },
-                        )
+                        .add_enabled_ui(triple_balance.is_some_and(|result| result.is_ok()), |ui| {
+                            ui.selectable_value(
+                                &mut settings.speaker_renderer,
+                                SpeakerRenderer::TripleBalance,
+                                SpeakerRenderer::TripleBalance.label(),
+                            )
+                        })
                         .inner;
                     match triple_balance {
                         Some(Err(error)) => {
@@ -4371,13 +4366,6 @@ fn draw_speakers_page(
                         }
                         None => {
                             response.on_hover_text("Checking renderer support…");
-                        }
-                        Some(Ok(()))
-                            if settings.layout == SpeakerLayout::TwentyTwoTwo && lfe_count > 1 =>
-                        {
-                            response.on_hover_text(
-                                "Dual-LFE 22.2 input requires SAF VBAP to preserve both independent channels.",
-                            );
                         }
                         Some(Ok(())) => {}
                     }
@@ -4442,7 +4430,7 @@ fn draw_speakers_page(
                 },
             );
         }
-        if settings.layout == SpeakerLayout::TwentyTwoTwo {
+        if settings.offers_lfe_routing() {
             ui.add_space(8.0);
             ui_kit::hairline(ui);
             ui.add_space(8.0);
@@ -4456,11 +4444,7 @@ fn draw_speakers_page(
             });
             if lfe_count > 1 {
                 ui.label(
-                    RichText::new(if settings.speaker_renderer == SpeakerRenderer::TripleBalance {
-                        "Dual-LFE 22.2 input requires SAF VBAP to preserve both independent channels."
-                    } else {
-                        "Equal-power copy duplicates only one audible LFE. When both have signal, each passes through at its original level."
-                    })
+                    RichText::new("Equal-power copy duplicates only one audible LFE. When both have signal, each passes through at its original level.")
                     .size(11.0)
                     .color(theme::MUTED),
                 );

@@ -207,7 +207,7 @@ AC-4 可以边建索引边播放。扫描结束并找到安全跳转点后，进
 - **APAC 的 HOA 暂不播放**，但可以查看信息。
 - **APAC 的 BWE2 暂不解码**：APAC Core v0.2.0 的默认构建不含 BWE2 数值恢复（所需的 LSF 数值表不随源码分发），
   带活跃 BWE2 帧的文件解码时报 `bwe2-unavailable`。
-- **Triple Balance** 带 LFE 或输出 22.2 时要求 48 kHz 输入，双 LFE 对象节目输出到 22.2 时请用 SAF VBAP。离散节目自动走声道直通。
+- **Triple Balance** 带 LFE 或输出 22.2 时要求 48 kHz 输入，双 LFE 对象节目自动合并到一条低频总线，包括 22.2 输出。离散节目自动走声道直通。
 - **跳转有前提**：MP4/M4A 需要容器同步样本加上解码器报告的 Full random access；裸 `.ac4` 需要同步帧范围
   加上 Full random access。
 - 裸 `.ac4` 在中途改变采样率会安全停止并报错，不跨采样率推测时间线。
