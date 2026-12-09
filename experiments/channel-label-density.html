@@ -1,0 +1,174 @@
+<section id="speaker-density-study" lang="zh-CN" aria-label="方形灯珠声道标签对照">
+  <style>
+    #speaker-density-study { --paper:#f8f3ea; --panel:#fffcf6; --ink:#332a1f; --quiet:#715f4b; --rule:#ddcfbe; font:14px/1.5 system-ui,sans-serif; color:var(--ink); background:var(--paper); }
+    #speaker-density-study * { box-sizing:border-box; }
+    #speaker-density-study .controls { display:flex; align-items:center; flex-wrap:wrap; gap:10px 22px; padding:12px 16px; border-bottom:1px solid var(--rule); }
+    #speaker-density-study .controls label { display:inline-flex; align-items:center; gap:8px; font-size:13px; }
+    #speaker-density-study .lattice { color:var(--quiet); font-size:12px; }
+    #speaker-density-study select { padding:5px 7px; border:1px solid var(--rule); color:var(--ink); background:var(--panel); font:inherit; }
+    #speaker-density-study .variants { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1px; background:var(--rule); }
+    #speaker-density-study .variant { background:var(--panel); padding:17px 14px 13px; min-width:0; }
+    #speaker-density-study h3 { margin:0; color:var(--ink); font:500 17px/1.45 system-ui,sans-serif; }
+    #speaker-density-study .sizes { font:12px/1.6 system-ui,sans-serif; color:var(--quiet); margin:3px 0 14px; }
+    #speaker-density-study .samples { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); text-align:center; }
+    #speaker-density-study figure { margin:0; display:grid; justify-items:center; align-content:start; min-width:0; }
+    #speaker-density-study figcaption { font:500 13px/1.5 ui-monospace,monospace; }
+    #speaker-density-study .scene { display:block; height:auto; }
+    #speaker-density-study .large .scene { width:min(100%,128px); }
+    #speaker-density-study .small .scene { width:42px; }
+    #speaker-density-study .small-heading { margin:14px 0 5px; padding-top:8px; border-top:1px solid var(--rule); font-size:12px; color:var(--quiet); }
+    @media (max-width:650px) { #speaker-density-study .variants { grid-template-columns:1fr; } #speaker-density-study .variant { padding:12px; } }
+  </style>
+  <div class="controls">
+    <label>声道组合 <select name="labels">
+      <option value="upper">L · Ts · Rtm</option>
+      <option value="centre">C · Cb · Vhc</option>
+      <option value="right">R · Rw · Ltf</option>
+    </select></label>
+    <label>视角 <select name="view">
+      <option value="front">正面</option>
+      <option value="angle">斜视</option>
+    </select></label>
+    <span class="lattice">每面 17×17 颗方灯珠</span>
+  </div>
+  <div class="variants">
+    <section class="variant" data-sizing="fixed" aria-label="统一三字符字号">
+      <h3>统一三字符字号</h3>
+      <div class="sizes">单字、双字、三字都用 5×7 字形</div>
+      <div class="samples large"></div>
+      <div class="small-heading">小尺寸 · 方块边长 30 px</div>
+      <div class="samples small"></div>
+    </section>
+    <section class="variant" data-sizing="variable" aria-label="相同灯珠密度，可变字号">
+      <h3>相同灯珠密度，可变字号</h3>
+      <div class="sizes">单字 11×15 · 双字 7×11 · 三字 5×7</div>
+      <div class="samples large"></div>
+      <div class="small-heading">小尺寸 · 方块边长 30 px</div>
+      <div class="samples small"></div>
+    </section>
+  </div>
+</section>
+<script>
+(() => {
+  const root = document.getElementById('speaker-density-study');
+  const labelSelect = root.querySelector('[name="labels"]');
+  const viewSelect = root.querySelector('[name="view"]');
+  const groups = {upper:['L','Ts','Rtm'], centre:['C','Cb','Vhc'], right:['R','Rw','Ltf']};
+  // Five-column row masks match the player's 5×7 dot font. Each character
+  // below is sampled directly on the common 17×17 face lattice.
+  const small = {
+    L:[16,16,16,16,16,16,31], T:[31,4,4,4,4,4,4],
+    s:[0,0,15,16,14,1,30], R:[30,17,17,30,20,18,17],
+    t:[8,8,30,8,8,9,6], m:[0,0,26,21,21,21,17],
+    C:[14,17,16,16,16,17,14], b:[16,16,22,25,17,17,30],
+    V:[17,17,17,17,17,10,4], h:[16,16,22,25,17,17,17],
+    c:[0,0,14,16,16,16,14], w:[0,0,17,17,21,21,10],
+    f:[6,8,8,30,8,8,8]
+  };
+  // The two larger masters add real rows and columns; the lamp pitch never changes.
+  const medium = {
+    T:['1111111','1111111','0011100','0011100','0011100','0011100','0011100','0011100','0011100','0011100','0011100'],
+    C:['0011110','0111111','1100011','1100000','1100000','1100000','1100000','1100000','1100011','0111111','0011110'],
+    R:['1111100','1111110','1100011','1100011','1100011','1111110','1111100','1101100','1100110','1100011','1100011'],
+    s:['0000000','0000000','0000000','0011111','0111111','1100000','0111000','0011110','0000011','1111110','1111100'],
+    b:['1100000','1100000','1100000','1101100','1111110','1110011','1100011','1100011','1100011','1111110','1111100'],
+    w:['0000000','0000000','0000000','1000001','1000001','1001001','1001001','1010101','1010101','0110110','0100010']
+  };
+  const large = {
+    L:['11000000000','11000000000','11000000000','11000000000','11000000000','11000000000','11000000000','11000000000','11000000000','11000000000','11000000000','11000000000','11000000000','11111111111','11111111111'],
+    C:['00011111100','00111111110','01100000111','11000000011','11000000000','11000000000','11000000000','11000000000','11000000000','11000000000','11000000000','11000000011','01100000111','00111111110','00011111100'],
+    R:['11111111000','11111111110','11000000111','11000000011','11000000011','11000000011','11000000111','11111111110','11111111000','11000110000','11000011000','11000001100','11000000110','11000000011','11000000011']
+  };
+  function bitmap(label, variable) {
+    const width = variable && label.length < 3 ? (label.length === 1 ? 11 : 7) : 5;
+    const height = {5:7,7:11,11:15}[width];
+    const pixels = new Uint8Array(17*17);
+    const left = (17 - (label.length*(width+1)-1))/2;
+    const top = (17-height)/2;
+    [...label].forEach((letter,i) => {
+      const rows = width===11 ? large[letter] : width===7 ? medium[letter] : small[letter];
+      for (let y=0; y<height; y++) for (let x=0; x<width; x++) {
+        const lit = width===5 ? (rows[y] & (1 << (4-x))) !== 0 : rows[y][x]==='1';
+        if (lit) pixels[(top+y)*17+left+i*(width+1)+x] = 1;
+      }
+    });
+    return pixels;
+  }
+  const ns='http://www.w3.org/2000/svg';
+  function svgEl(tag, attrs, parent) {
+    const el=document.createElementNS(ns,tag);
+    for(const [key,value] of Object.entries(attrs)) el.setAttribute(key,value);
+    parent.appendChild(el);
+    return el;
+  }
+  // Orthographic projection of the same unit cube for every label and font.
+  const faces=[
+    {name:'top', origin:[-.5,.5,-.5], right:[1,0,0],down:[0,0,1], normal:[0,1,0],color:'#cd8955'},
+    {name:'side', origin:[.5,.5,.5], right:[0,0,-1],down:[0,-1,0], normal:[1,0,0],color:'#b67747'},
+    {name:'front', origin:[-.5,.5,.5], right:[1,0,0],down:[0,-1,0], normal:[0,0,1],color:'#bb8050'}
+  ];
+  function drawCube(parent,label,pixels,oblique,edge) {
+    const rad=Math.PI/180, yaw=(oblique?24:0)*rad, elevation=(oblique?13:0)*rad;
+    const c=Math.cos(yaw),s=Math.sin(yaw),ce=Math.cos(elevation),se=Math.sin(elevation);
+    const toward=[s*ce,se,c*ce];
+    const project=([x,y,z])=>[c*x-s*z,se*s*x-ce*y+se*c*z];
+    const svg=svgEl('svg',{class:'scene',viewBox:'-0.7 -0.7 1.4 1.4',role:'img','aria-label':label+(oblique?' 斜视':' 正视')},parent);
+    const step=.90/17;
+    for(const face of faces) {
+      const cosine=face.normal.reduce((sum,n,i)=>sum+n*toward[i],0);
+      if(cosine<.001) continue;
+      const [a,b]=project(face.right),[c1,d]=project(face.down),[e,f]=project(face.origin);
+      const g=svgEl('g',{transform:'matrix('+[a,b,c1,d,e,f].join(' ')+')'},svg);
+      svgEl('rect',{width:1,height:1,fill:face.color},g);
+      const detail=Math.min(1,Math.max(0,(edge*step*cosine-1)/2));
+      const side=step*(.96-.16*detail);
+      const dots=['',''];
+      for(let y=0;y<17;y++) for(let x=0;x<17;x++) {
+        const lit=pixels[y*17+x];
+        if(!lit && !detail) continue;
+        const px=(.05+(x+.5)*step-side/2).toFixed(5), py=(.05+(y+.5)*step-side/2).toFixed(5);
+        const w=side.toFixed(5);
+        dots[lit]+='M'+px+' '+py+'h'+w+'v'+w+'h-'+w+'z';
+      }
+      if(dots[0]) svgEl('path',{d:dots[0],fill:'#201b17',opacity:.07*detail},g);
+      svgEl('path',{d:dots[1],fill:'#201b17'},g);
+    }
+  }
+  function render() {
+    for(const variant of root.querySelectorAll('.variant')) {
+      for(const samples of variant.querySelectorAll('.samples')) {
+        samples.replaceChildren();
+        const big=samples.classList.contains('large');
+        const edge=big?Math.min(128,samples.clientWidth/3)/1.4:30;
+        for(const label of groups[labelSelect.value]) {
+          const figure=document.createElement('figure');
+          samples.appendChild(figure);
+          drawCube(figure,label,bitmap(label,variant.dataset.sizing==='variable'),viewSelect.value==='angle',edge);
+          if(big) {
+            const caption=document.createElement('figcaption');
+            caption.textContent=label;
+            figure.appendChild(caption);
+          }
+        }
+      }
+    }
+  }
+  function restore(state) {
+    if(state && Object.hasOwn(groups,state.labels)) labelSelect.value=state.labels;
+    if(state && ['front','angle'].includes(state.view)) viewSelect.value=state.view;
+    render();
+  }
+  root.addEventListener('change',() => {
+    render();
+    window.openai?.setWidgetState?.({modelContent:{labels:labelSelect.value,view:viewSelect.value}})?.catch(()=>{});
+  });
+  window.addEventListener('openai:set_globals',event => {
+    if(event.detail?.globals?.widgetState) restore(event.detail.globals.widgetState.modelContent);
+  });
+  restore(window.openai?.widgetState?.modelContent);
+  let lastWidth=root.clientWidth;
+  new ResizeObserver(() => {
+    if(lastWidth!==root.clientWidth) {lastWidth=root.clientWidth;render();}
+  }).observe(root);
+})();
+</script>
