@@ -513,7 +513,7 @@ fn loudness_fraction(loudness: f32) -> f32 {
 /// What a meter row says when the pointer rests on it: the things the row draws
 /// as marks rather than as numbers.
 fn meter_row_tooltip(
-    slot: usize,
+    label: &str,
     object: &crate::scene_view::ObjectView,
     peak: f32,
     clipped: bool,
@@ -525,8 +525,12 @@ fn meter_row_tooltip(
         (object.gain > 0.0).then(|| readout_decibels(object.gain, MeterReadout::Fast)),
     );
     format!(
-        "Object {} · element {}\npeak {}{} {} · gain {}{} dB{}",
-        object_display_number(slot),
+        "{} {label} · element {}\npeak {}{} {} · gain {}{} dB{}",
+        if object.channel_label.is_some() {
+            "Channel"
+        } else {
+            "Object"
+        },
         object.element_id,
         peak_sign.trim(),
         peak_magnitude,
@@ -2581,8 +2585,25 @@ impl PlayerApp {
         lfes: &[crate::scene_view::LfeView],
         readout: MeterReadout,
     ) {
-        let style = meter_paint::MeterPainter::new(ui.painter(), 1.0);
-        for (slot, label, object) in meter_paint::bank_rows(objects, lfes) {
+        let signature = self
+            .decoder
+            .snapshot()
+            .metrics()
+            .and_then(DecodeMetrics::scene_signature);
+        // The decoder can have advanced to another layout while the device
+        // still presents an older frame. Match each LFE by its element ID.
+        let lfe_names = std::array::from_fn(|i| {
+            let signature = signature?;
+            let element_id = lfes.get(i)?.element_id;
+            let index = signature
+                .lfe_element_ids()
+                .iter()
+                .position(|&id| id == element_id)?;
+            signature.lfe_channel_labels[index]
+        });
+        let rows = meter_paint::bank_rows(objects, lfes, lfe_names);
+        let style = meter_paint::MeterPainter::for_bank(ui.painter(), 1.0, &rows);
+        for (slot, label, object) in rows {
             let reading = self.object_meters.bank_row(slot, readout);
             let (rect, response) = ui.allocate_exact_size(
                 egui::vec2(ui.available_width(), meter_paint::ROW_HEIGHT),
@@ -2590,13 +2611,14 @@ impl PlayerApp {
             );
             style.row(ui.painter(), rect, &label, &object, reading, readout);
             if slot >= crate::scene_view::LFE_METER_SLOT {
-                response.on_hover_text(format!(
-                    "LFE {} · independent low-frequency channel",
-                    slot - crate::scene_view::LFE_METER_SLOT + 1
-                ));
+                let name = object.channel_label.map_or_else(
+                    || format!("LFE {}", slot - crate::scene_view::LFE_METER_SLOT + 1),
+                    str::to_owned,
+                );
+                response.on_hover_text(format!("{name} · independent low-frequency channel"));
             } else {
                 response.on_hover_text(meter_row_tooltip(
-                    slot, &object, reading.1, reading.2, readout,
+                    &label, &object, reading.1, reading.2, readout,
                 ));
             }
         }

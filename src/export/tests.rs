@@ -450,7 +450,9 @@ fn object_ids_only_appear_on_the_cube_faces() {
     }
 }
 
-fn full_meter_bank() -> crate::backend::offline::Picture {
+fn full_meter_bank(
+    source: Option<&crate::decoder::DecodedSceneBlock>,
+) -> crate::backend::offline::Picture {
     use crate::backend::offline::Picture;
     use crate::decoder::PlaybackKey;
     use crate::scene_view::{LfeView, MAX_VIEW_OBJECTS, ObjectEnergy, ObjectView, SceneViewMirror};
@@ -464,7 +466,8 @@ fn full_meter_bank() -> crate::backend::offline::Picture {
     mirror.write_with_lfes(
         key,
         (0..MAX_VIEW_OBJECTS).map(|i| ObjectView {
-            element_id: i as u64 + 1,
+            element_id: source.map_or(i as u64 + 1, |b| b.objects()[i].element_id()),
+            channel_label: source.and_then(|b| b.objects()[i].channel_label),
             active: true,
             gain: 1.0,
             energy: signal,
@@ -472,12 +475,12 @@ fn full_meter_bank() -> crate::backend::offline::Picture {
         }),
         [
             LfeView {
-                element_id: 100,
+                element_id: source.map_or(100, |b| b.lfes()[0].element_id()),
                 active: true,
                 ..Default::default()
             },
             LfeView {
-                element_id: 101,
+                element_id: source.map_or(101, |b| b.lfes()[1].element_id()),
                 active: true,
                 ..Default::default()
             },
@@ -487,6 +490,9 @@ fn full_meter_bank() -> crate::backend::offline::Picture {
     );
     let mut frame = Picture {
         scene: mirror.read(key).unwrap(),
+        lfe_channel_labels: source.map_or([None; 2], |b| {
+            crate::decoder::SceneSignature::from_block(b).lfe_channel_labels
+        }),
         ..Default::default()
     };
     frame
@@ -499,7 +505,7 @@ fn full_meter_bank() -> crate::backend::offline::Picture {
 fn exported_right_bank_fits_all_channels_and_draws_live_meter_markers() {
     use crate::scene_view::MAX_VIEW_OBJECTS;
     use eframe::egui::{self, Shape};
-    let frame = full_meter_bank();
+    let frame = full_meter_bank(None);
     let stage = Stage::default();
     let settings = Config {
         right: true,
@@ -576,5 +582,84 @@ fn exported_right_bank_fits_all_channels_and_draws_live_meter_markers() {
         );
         assert!(labels.contains(&"22"));
         out.textures_delta.clear();
+    }
+}
+
+#[test]
+fn channel_meter_labels_match_source_order_in_both_export_layouts() {
+    use eframe::egui;
+    let block = crate::apac::FixedLayout::TwentyTwoTwo
+        .layout()
+        .scene_block(48_000, 0, &[0.; 24])
+        .unwrap();
+    let frame = full_meter_bank(Some(&block));
+    let stage = Stage::default();
+    for right in [true, false] {
+        let settings = Config {
+            right,
+            meters: true,
+            hud: false,
+            labels: false,
+            ..Default::default()
+        };
+        let view = Composition {
+            frame: &frame,
+            settings: &settings,
+            stage: &stage,
+            seconds: 0.,
+            source_seconds: 0.,
+            duration: 1.,
+        };
+        for size in [egui::vec2(960., 540.), egui::vec2(540., 960.)] {
+            let ctx = egui::Context::default();
+            crate::theme::install(&ctx);
+            let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+            ctx.begin_pass(egui::RawInput {
+                screen_rect: Some(rect),
+                ..Default::default()
+            });
+            view.overlay(
+                &ctx.layer_painter(egui::LayerId::background()),
+                rect,
+                |_, _, _| {},
+            );
+            let mut out = ctx.end_pass();
+            out.textures_delta.clear();
+            let mut expected: Vec<_> = block
+                .objects()
+                .iter()
+                .map(|o| o.channel_label.unwrap())
+                .collect();
+            if right {
+                expected.splice(0..0, ["LFE2", "LFE3"]);
+            } else {
+                expected.extend(["LFE2", "LFE3"]);
+            }
+            let labels: Vec<_> = out
+                .shapes
+                .iter()
+                .filter_map(|shape| {
+                    let egui::Shape::Text(t) = &shape.shape else {
+                        return None;
+                    };
+                    let name = t.galley.job.text.as_str();
+                    expected
+                        .contains(&name)
+                        .then_some((name, t.visual_bounding_rect()))
+                })
+                .collect();
+            assert!(labels.iter().map(|(name, _)| *name).eq(expected));
+            if right {
+                let left = view.stage_rect(rect).right();
+                assert!(labels.iter().all(|(_, bounds)| bounds.left() >= left));
+            } else {
+                assert!(
+                    labels
+                        .windows(2)
+                        .all(|pair| pair[0].1.right() <= pair[1].1.left())
+                );
+                assert!(labels.last().unwrap().1.right() <= rect.right());
+            }
+        }
     }
 }

@@ -271,8 +271,9 @@ impl Composition<'_> {
         let count = objects.len() + lfes.len() + usize::from(hidden > 0);
         let pitch = ((inner.bottom() - first) / count.max(1) as f32).min(27. * scale);
         let row_scale = scale.min(pitch / meter_paint::ROW_HEIGHT);
-        let style = meter_paint::MeterPainter::new(&painter, row_scale);
-        for (i, (slot, label, object)) in meter_paint::bank_rows(objects, &lfes).enumerate() {
+        let rows = meter_paint::bank_rows(objects, &lfes, self.frame.lfe_channel_labels);
+        let style = meter_paint::MeterPainter::for_bank(&painter, row_scale, &rows);
+        for (i, (slot, label, object)) in rows.into_iter().enumerate() {
             let row = Rect::from_min_size(
                 pos2(inner.left(), first + i as f32 * pitch),
                 vec2(inner.width(), meter_paint::ROW_HEIGHT * row_scale),
@@ -313,14 +314,13 @@ impl Composition<'_> {
             .objects()
             .iter()
             .enumerate()
-            .map(|(i, _)| (i, (i + 1).to_string()))
-            .chain(
-                self.frame
-                    .scene
-                    .lfes()
-                    .enumerate()
-                    .map(|(i, _)| (LFE_METER_SLOT + i, format!("L{}", i + 1))),
-            )
+            .map(|(i, obj)| (i, meter_paint::object_label(i, obj)))
+            .chain(self.frame.scene.lfes().enumerate().map(|(i, _)| {
+                (
+                    LFE_METER_SLOT + i,
+                    meter_paint::lfe_label(i, self.frame.lfe_channel_labels[i], false),
+                )
+            }))
             .collect::<Vec<_>>();
         let bank = Rect::from_min_max(stage.left_bottom(), rect.max);
         painter.rect_filled(bank, 0.0, theme::SURFACE);
@@ -337,22 +337,23 @@ impl Composition<'_> {
             theme::MUTED,
         );
         let unit = bank.width() / slots.len().max(1) as f32;
+        let width = (unit - 2. * scale).max(1.);
+        let widest =
+            meter_paint::widest_label(painter, mono, slots.iter().map(|(_, label)| label.as_str()));
+        let label_font = FontId::monospace(mono.size * (width / widest.max(1.)).min(1.));
         for (j, (slot, label)) in slots.into_iter().enumerate() {
             let at = bank.min + vec2(j as f32 * unit, 15. * scale);
             let level = self.levels()[slot];
-            let width = unit - 2. * scale;
             let height = 6. * scale;
-            let track =
-                Rect::from_min_size(at + vec2(0., 12. * scale), vec2(width.max(1.), height));
-            painter.text(at, Align2::LEFT_TOP, label, mono.clone(), theme::INK);
+            let track = Rect::from_min_size(at + vec2(0., 12. * scale), vec2(width, height));
+            let label_rect =
+                painter.text(at, Align2::LEFT_TOP, label, label_font.clone(), theme::INK);
             if width > 44. * scale {
-                painter.text(
-                    pos2(at.x + width, at.y),
-                    Align2::RIGHT_TOP,
-                    self.db(level),
-                    mono.clone(),
-                    theme::MUTED,
-                );
+                let value = painter.layout_no_wrap(self.db(level), mono.clone(), theme::MUTED);
+                let left = at.x + width - value.size().x;
+                if left >= label_rect.right() + 2. * scale {
+                    painter.galley(pos2(left, at.y), value, theme::MUTED);
+                }
             }
             painter.rect_filled(track, 0.0, theme::HOVER);
             let f = (1. + 20. * level.max(1e-6).log10() / 60.).clamp(0., 1.);

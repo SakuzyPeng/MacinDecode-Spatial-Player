@@ -2705,6 +2705,7 @@ fn meter_unit_switches_lfe_and_object_rows_and_scene_readouts() {
             key,
             [ObjectView {
                 element_id: 7,
+                channel_label: Some("Mono"),
                 active: true,
                 gain: 1.0,
                 position: [0.3, 0.4, -0.2],
@@ -2730,7 +2731,7 @@ fn meter_unit_switches_lfe_and_object_rows_and_scene_readouts() {
         let _ = meter_bank_frame(&mut app, &context, &frame, egui::vec2(1180.0, 760.0), 0.0);
         let output = meter_bank_frame(&mut app, &context, &frame, egui::vec2(1180.0, 760.0), 0.0);
         let text = painted_text(&output);
-        for label in ["0", "1", readout.unit()] {
+        for label in ["0", "Mono", readout.unit()] {
             assert!(
                 text.iter().any(|(text, ..)| text == label),
                 "missing meter label {label}"

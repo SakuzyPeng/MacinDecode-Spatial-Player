@@ -13,22 +13,40 @@ pub(crate) const BANK_WIDTH: f32 = 240.;
 pub(crate) const ROW_HEIGHT: f32 = 18.;
 pub(crate) const LEGEND: &str = "tick = gain · line = peak · red = clip";
 
-pub(crate) fn bank_rows<'a>(
-    objects: &'a [ObjectView],
-    lfes: &'a [LfeView],
-) -> impl Iterator<Item = (usize, String, ObjectView)> + 'a {
+pub(crate) fn object_label(slot: usize, object: &ObjectView) -> String {
+    object
+        .channel_label
+        .map_or_else(|| object_display_number(slot).to_string(), str::to_owned)
+}
+
+pub(crate) fn lfe_label(index: usize, source_name: Option<&str>, single_zero: bool) -> String {
+    source_name.map_or_else(
+        || {
+            if single_zero {
+                "0".into()
+            } else {
+                format!("L{}", index + 1)
+            }
+        },
+        str::to_owned,
+    )
+}
+
+pub(crate) fn bank_rows(
+    objects: &[ObjectView],
+    lfes: &[LfeView],
+    lfe_names: [Option<&'static str>; 2],
+) -> Vec<(usize, String, ObjectView)> {
     lfes.iter()
         .enumerate()
         .map(|(i, lfe)| {
+            let name = lfe_names[i];
             (
                 LFE_METER_SLOT + i,
-                if lfes.len() == 1 {
-                    "0".into()
-                } else {
-                    format!("L{}", i + 1)
-                },
+                lfe_label(i, name, lfes.len() == 1),
                 ObjectView {
                     element_id: lfe.element_id,
+                    channel_label: name,
                     active: lfe.active,
                     gain: lfe.gain,
                     ..Default::default()
@@ -39,8 +57,24 @@ pub(crate) fn bank_rows<'a>(
             objects
                 .iter()
                 .enumerate()
-                .map(|(slot, o)| (slot, object_display_number(slot).to_string(), *o)),
+                .map(|(slot, obj)| (slot, object_label(slot, obj), *obj)),
         )
+        .collect()
+}
+
+pub(crate) fn widest_label<'a>(
+    painter: &egui::Painter,
+    font: &egui::FontId,
+    labels: impl Iterator<Item = &'a str>,
+) -> f32 {
+    // The label font is monospace and decoder channel names are ASCII.
+    labels.max_by_key(|s| s.len()).map_or(0., |s| {
+        painter
+            .layout_no_wrap(s.to_owned(), font.clone(), theme::TEXT)
+            .size()
+            .x
+            .ceil()
+    })
 }
 
 pub(crate) struct MeterPainter {
@@ -48,6 +82,7 @@ pub(crate) struct MeterPainter {
     font: egui::FontId,
     cell: f32,
     readout_width: f32,
+    label_width: f32,
 }
 impl MeterPainter {
     pub(crate) fn new(painter: &egui::Painter, scale: f32) -> Self {
@@ -61,10 +96,25 @@ impl MeterPainter {
         Self {
             scale,
             cell: width("0".into()),
+            label_width: 16. * scale,
             readout_width: width("0".repeat(scene3d::params::NAMEPLATE_CELLS)),
             font,
         }
     }
+    pub(crate) fn for_bank(
+        painter: &egui::Painter,
+        scale: f32,
+        rows: &[(usize, String, ObjectView)],
+    ) -> Self {
+        let mut style = Self::new(painter, scale);
+        style.label_width = style.label_width.max(widest_label(
+            painter,
+            &style.font,
+            rows.iter().map(|(_, label, _)| label.as_str()),
+        ));
+        style
+    }
+
     // Reserve a cell for the sign, align decimal readings to the right,
     // and keep infinity beside its sign in both the bank and the nameplates.
     fn readout(
@@ -104,7 +154,7 @@ impl MeterPainter {
         let decibels = readout_decibels(level, readout);
 
         painter.text(
-            egui::pos2(rect.left() + 16.0 * self.scale, rect.center().y),
+            egui::pos2(rect.left() + self.label_width, rect.center().y),
             Align2::RIGHT_CENTER,
             label,
             self.font.clone(),
@@ -119,7 +169,7 @@ impl MeterPainter {
 
         let track = egui::Rect::from_min_max(
             egui::pos2(
-                rect.left() + (16.0 + 8.0) * self.scale,
+                rect.left() + self.label_width + 8.0 * self.scale,
                 rect.top() + 3.0 * self.scale,
             ),
             egui::pos2(

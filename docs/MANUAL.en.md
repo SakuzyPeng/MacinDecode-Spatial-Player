@@ -256,7 +256,7 @@ it is rather than restarting its hold.
 The only one of the four that is off by default, because it is the only one that takes width from
 the scene. It opens a strip to the right of the 3D view with one row per object.
 
-When LFE is present, **row 0** appears first (dual-LFE sources use separate **L1** and **L2** rows) with level, metadata gain, peak hold and clipping.
+Channel audio uses source names such as **L**, **Rs** and **Ltf**. LFE rows come first, labelled **LFE2** and **LFE3** for APAC 22.2. Dynamic objects keep their numbers. An unnamed LFE appears as **0**, or **L1** and **L2** for two inputs. Each row shows level, metadata gain, peak hold and clipping.
 It follows the selected unit just like every other row. All bars and readout columns stay aligned,
 and LFE does not consume any of the 22 object slots.
 
