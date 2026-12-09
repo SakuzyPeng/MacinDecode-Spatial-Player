@@ -8,7 +8,7 @@ use super::{
     HptfReadout, NativeOutputController, OutputDeviceInfo, OutputDeviceSelection, OutputSettings,
     OutputSnapshot, OutputStreamConfig, SpatialBackendKind,
 };
-use crate::decoder::SceneQueueReader;
+use crate::decoder::{SceneQueueReader, SceneSignature};
 use crate::head_tracking::{HeadSnapshot, HeadTracker};
 use crate::scene_view::SceneViewMirror;
 #[cfg(macinrender_output)]
@@ -301,9 +301,9 @@ impl SpatialOutputController {
         if self.runtime.is_some() || self.snapshot.phase != OutputPhase::Failed {
             return false;
         }
-        let speakers = &config.scene_signature.bed_speakers;
-        if !self.settings.needs_rebuild(settings)
-            && self.settings.renderer_for(speakers) == settings.renderer_for(speakers)
+        let scene = Some(&config.scene_signature);
+        if !self.settings.needs_rebuild_for(settings, scene)
+            && self.settings.renderer_for(scene) == settings.renderer_for(scene)
         {
             return false;
         }
@@ -337,10 +337,10 @@ impl SpatialOutputController {
         #[cfg(macinrender_output)]
         if self.uses_macinrender()
             && let Some(runtime) = &self.runtime
-            && self.settings.renderer_for(&runtime.bed_speakers)
-                != settings.renderer_for(&runtime.bed_speakers)
+            && self.settings.renderer_for(Some(&runtime.signature))
+                != settings.renderer_for(Some(&runtime.signature))
         {
-            runtime.switch(settings.renderer_for(&runtime.bed_speakers));
+            runtime.switch(settings.renderer_for(Some(&runtime.signature)));
             self.pending_hot = Some(settings);
             return;
         }
@@ -376,7 +376,9 @@ impl SpatialOutputController {
                 _ => OutputDeviceSelection::SystemDefault,
             },
             SpatialBackendKind::SystemSpatial => {
-                if !self.system_device_available(&settings) {
+                if !self
+                    .system_device_available(&settings, active_config.map(|c| &c.scene_signature))
+                {
                     return Err(
                         "The default endpoint cannot host the selected speaker layout".into(),
                     );
@@ -385,9 +387,7 @@ impl SpatialOutputController {
             }
             _ => return Err("This output mode does not support renderer preparation".into()),
         };
-        let speakers = active_config
-            .map(|config| config.scene_signature.bed_speakers.clone())
-            .unwrap_or_default();
+        let scene = active_config.map(|config| config.scene_signature.clone());
         let (send, result) = mpsc::channel();
         std::thread::Builder::new()
             .name("prepare-audio-output".into())
@@ -396,7 +396,7 @@ impl SpatialOutputController {
                     &settings,
                     sample_rate,
                     &device,
-                    &speakers,
+                    scene.as_ref(),
                 )
                 .map(|session| PreparedSettings { settings, session });
                 let _ = send.send(prepared);
@@ -527,7 +527,7 @@ impl SpatialOutputController {
                 && self.pending_hot.as_ref().is_none_or(|pending| {
                     !pending.room_selected()
                         || pending.room_levels.same_mapping(
-                            &runtime.bed_speakers,
+                            &runtime.signature.bed_speakers,
                             &config.scene_signature.bed_speakers,
                         )
                 })
@@ -735,7 +735,9 @@ impl SpatialOutputController {
     #[cfg(all(target_os = "macos", macinrender_output))]
     fn poll_atmos(&mut self) {
         let eligible = self.settings.atmos_label_assist
-            && self.settings.atmos_label_applicable()
+            && self
+                .settings
+                .atmos_label_applicable(self.config.as_ref().map(|c| &c.scene_signature))
             && !self.snapshot.preview;
         let status = self.atmos.update(
             eligible,
@@ -833,16 +835,23 @@ impl SpatialOutputController {
         }
         self.legacy.device_catalog_ready()
     }
-    pub fn required_dynamic_objects(&self, source_count: usize) -> Option<u32> {
+    pub fn required_dynamic_objects(
+        &self,
+        source_count: usize,
+        scene: Option<&SceneSignature>,
+    ) -> Option<u32> {
         match self.settings.mode.resolved() {
             SpatialBackendKind::SafBinaural => None,
-            SpatialBackendKind::SystemSpatial => {
-                cfg!(target_os = "windows").then(|| self.settings.layout.dynamic_budget())
-            }
+            SpatialBackendKind::SystemSpatial => cfg!(target_os = "windows")
+                .then(|| self.settings.system_layout(scene).dynamic_budget()),
             _ => Some(u32::try_from(source_count).unwrap_or(u32::MAX)),
         }
     }
-    fn system_device_available(&self, settings: &OutputSettings) -> bool {
+    fn system_device_available(
+        &self,
+        settings: &OutputSettings,
+        scene: Option<&SceneSignature>,
+    ) -> bool {
         #[cfg(test)]
         if settings.null_output {
             return true;
@@ -851,16 +860,20 @@ impl SpatialOutputController {
             || !self.legacy.device_catalog_ready
             || self.legacy.devices.iter().any(|device| {
                 device.is_default
-                    && device
-                        .max_dynamic_objects
-                        .is_some_and(|count| count >= settings.layout.dynamic_budget())
+                    && device.max_dynamic_objects.is_some_and(|count| {
+                        count >= settings.system_layout(scene).dynamic_budget()
+                    })
             })
     }
 
-    pub fn resolved_device(&self, source_count: usize) -> Option<OutputDeviceSelection> {
+    pub fn resolved_device(
+        &self,
+        source_count: usize,
+        scene: Option<&SceneSignature>,
+    ) -> Option<OutputDeviceSelection> {
         match self.settings.mode.resolved() {
             SpatialBackendKind::SystemSpatial if cfg!(macinrender_output) => self
-                .system_device_available(&self.settings)
+                .system_device_available(&self.settings, scene)
                 .then_some(OutputDeviceSelection::SystemDefault),
             SpatialBackendKind::SafBinaural if cfg!(macinrender_output) => {
                 if let OutputDeviceSelection::EndpointId(id) = &self.settings.stereo_device
@@ -1278,7 +1291,7 @@ mod tests {
         };
         output.install_settings(settings.clone());
         assert_eq!(
-            output.resolved_device(1),
+            output.resolved_device(1, None),
             Some(OutputDeviceSelection::SystemDefault)
         );
         output.prepare_settings(settings, 48_000, 1, 1).unwrap();
@@ -1506,10 +1519,8 @@ mod tests {
     #[cfg(macinrender_output)]
     #[test]
     fn room_layout_change_drains_the_old_bed_and_keeps_the_first_object_block() {
-        use crate::apac::FixedLayout;
         use crate::backend::{BinauralRenderer, RoomChannelOverride};
 
-        let mut output = SpatialOutputController::new();
         let mut settings = OutputSettings {
             null_output: true,
             mode: SpatialBackendKind::SafBinaural,
@@ -1520,13 +1531,32 @@ mod tests {
         let mut wide = RoomChannelOverride::default();
         wide.late.muted = true;
         settings.room_levels.set_channel("M+070", wide);
+        check_bed_transition(settings, crate::apac::FixedLayout::NineOneSix);
+    }
+
+    #[test]
+    fn system_22_2_drains_before_restoring_the_object_layout() {
+        check_bed_transition(
+            OutputSettings {
+                null_output: true,
+                mode: SpatialBackendKind::SystemSpatial,
+                layout: super::super::SpeakerLayout::SevenOneFour,
+                speaker_renderer: super::super::SpeakerRenderer::TripleBalance,
+                ..Default::default()
+            },
+            crate::apac::FixedLayout::TwentyTwoTwo,
+        );
+    }
+
+    fn check_bed_transition(settings: OutputSettings, array: crate::apac::FixedLayout) {
+        let mut output = SpatialOutputController::new();
         output.install_settings(settings);
 
         let key = PlaybackKey::new(41, 1);
         let (queue, reader) = scene_queue_pair(key);
-        let bed = FixedLayout::NineOneSix
+        let bed = array
             .layout()
-            .scene_block(48_000, 0, &vec![0.; 16 * 1024])
+            .scene_block(48_000, 0, &vec![0.; array.layout().channels.len() * 1024])
             .unwrap();
         let config = output_config(SceneSignature::from_block(&bed));
         queue.try_push(key, bed).unwrap();
@@ -1542,7 +1572,15 @@ mod tests {
             if status.phase() == OutputPhase::Ended {
                 assert_eq!(status.playhead_frames(), 2048);
                 assert_eq!(output.config.as_ref().unwrap().start_frame, 1024);
-                assert!(output.runtime.as_ref().unwrap().bed_speakers.is_empty());
+                assert!(
+                    output
+                        .runtime
+                        .as_ref()
+                        .unwrap()
+                        .signature
+                        .bed_speakers
+                        .is_empty()
+                );
                 break;
             }
             assert!(Instant::now() < deadline, "{status:?}");

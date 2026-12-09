@@ -374,6 +374,8 @@ impl PlayerApp {
     ) {
         let editable = !busy && !self.hptf.busy() && !self.output.settings_pending();
         let active_engine = ActiveEngine::of(settings);
+        let direct = self.discrete_bed();
+        let layout = direct.map_or(settings.layout.label(), crate::backend::SystemBed::label);
 
         egui::Panel::left("settings-sidebar")
             .resizable(false)
@@ -495,7 +497,7 @@ impl PlayerApp {
                                 ui.label(
                                     RichText::new(match active_engine {
                                         None => "No audio output",
-                                        Some(ActiveEngine::Speakers) => settings.layout.label(),
+                                        Some(ActiveEngine::Speakers) => layout,
                                         Some(ActiveEngine::WindowsPassthrough) => "Objects + LFE",
                                         Some(ActiveEngine::SafHrtf | ActiveEngine::Room) => "2 ch",
                                     })
@@ -511,6 +513,9 @@ impl PlayerApp {
                                 None => "No playback backend available",
                                 Some(ActiveEngine::SafHrtf) => "SAF HRTF → HpTF → Stereo Out",
                                 Some(ActiveEngine::Room) => "Room Renderer → HpTF → Stereo Out",
+                                Some(ActiveEngine::Speakers) if direct.is_some() => {
+                                    "Discrete channels → System Spatial"
+                                }
                                 Some(ActiveEngine::Speakers) => "Speaker Panner → System Spatial",
                                 Some(ActiveEngine::WindowsPassthrough) => {
                                     "Objects + LFE → Windows Spatial Audio"
@@ -760,6 +765,9 @@ impl PlayerApp {
                     "Headphone HpTF",
                     "Stereo Out",
                 ],
+                Some(ActiveEngine::Speakers) if self.discrete_bed().is_some() => {
+                    &["Decoder", "Discrete channels", "System Spatialiser"]
+                }
                 Some(ActiveEngine::Speakers) => {
                     &["Decoder", "Speaker Panner", "System Spatialiser"]
                 }

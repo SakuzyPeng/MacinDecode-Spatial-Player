@@ -86,7 +86,7 @@ impl AudioStream {
     fn new(settings: &OutputSettings, t: Timeline, sig: &SceneSignature) -> Result<Self, String> {
         let mut settings = settings.clone();
         settings.mode = SpatialBackendKind::SafBinaural;
-        let renderer = settings.renderer_for(&sig.bed_speakers);
+        let renderer = settings.renderer_for(Some(sig));
         let rate = renderer.output_rate(t.rate);
         let mut session = OfflineSession::new(&renderer, t.rate)?;
         let hp = settings.hptf_request();

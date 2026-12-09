@@ -435,7 +435,7 @@ fixture。
 
 `decoder::worker::apac` 使用 `apac_container::Media/Playback`，复用请求内文件句柄、变更检测、取消、播放 key 和两秒 Scene FIFO。读出有效帧数即可定位。后台 Indexer 按包数设置间隔，每生成一个检查点就交给解码线程，全文件约有 256 个检查点或更少。跳转时 Core 从已有解码状态或检查点推进到目标帧，负责有效帧裁剪。换源或再次定位会取消旧 key 的读取。
 
-离散布局以完整 layout tag 和数值语义校验，不靠声道数量猜测；16 路 HOA 与 9.1.6 分开。普通声道按 Apple 几何成为固定位置元素，22.2 的两路 LFE 按语义目的地顺序保持独立。Scene signature 比较全部 LFE ID，metadata continuity、裁剪、渲染提交和电平历史均覆盖两路。`Session::configure_lfes` 使用 C ABI 的 LFE1/LFE2 标签；Direct 保留两路；SAF 22.2 的等功率复制仅在一路有信号时各以 `1/sqrt(2)` 复制，两路都有信号时各自原电平直通。播放器按块解析源控制并生成两路目的 PCM，原生配置始终为 Direct；单 LFE 源补齐不冲突的输出 ID，不进入源签名和表头。只有单 LFE 输出才按有信号路数归一化合成。`backend::lfe` 保存这两种路由算术和 Windows 量子组装，解码 PCM 不修改，电平表仍分别测量两路源。路由模式改变重建输出，避免归一化后的排队 PCM 被不同路由再次处理。HOA 未接入本轮播放。
+离散布局以完整 layout tag 和数值语义校验，不靠声道数量猜测；16 路 HOA 与 9.1.6 分开。普通声道按 Apple 几何成为固定位置元素，22.2 的两路 LFE 按语义目的地顺序保持独立。Scene signature 比较全部 LFE ID，metadata continuity、裁剪、渲染提交和电平历史均覆盖两路。`Session::configure_lfes` 使用 C ABI 的 LFE1/LFE2 标签；系统空间音频按完整源布局选择输出，22.2 输入始终直通两个 LFE。对象节目使用 SAF 22.2 时的等功率复制仅在一路有信号时各以 `1/sqrt(2)` 复制，两路都有信号时各自原电平直通。播放器按块解析源控制并生成两路目的 PCM，原生配置始终为 Direct；单 LFE 源补齐不冲突的输出 ID，不进入源签名和表头。只有单 LFE 输出才按有信号路数归一化合成。`backend::lfe` 保存这两种路由算术和 Windows 量子组装，解码 PCM 不修改，电平表仍分别测量两路源。路由模式改变重建输出，避免归一化后的排队 PCM 被不同路由再次处理。HOA 未接入本轮播放。
 
 ## 渲染后端能力探测
 

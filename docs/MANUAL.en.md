@@ -367,7 +367,7 @@ to the operating system before two channels exist**, so anything that acts on th
 | --- | --- | --- |
 | **Automatic** (default) | all | Object passthrough on Windows, system spatial audio on macOS |
 | **Windows object passthrough** | Windows | Hands AC-4's dynamic objects (for APAC, its fixed-position channels) straight to Windows Spatial Audio; a spatial sound format must be enabled in Windows first |
-| **System spatial audio** | macOS / Windows | Renders a 7.1.4 / 9.1.6 / 22.2 speaker bed and hands it to the system spatializer. 7.1.4 and SAF VBAP (Apple geometry) by default; [Triple Balance](#speaker-renderer) is the alternative |
+| **System spatial audio** | macOS / Windows | Discrete channels follow the input layout. Object audio uses the selected speaker bed. 7.1.4 and SAF VBAP (Apple geometry) by default; [Triple Balance](#speaker-renderer) is the alternative |
 | **Software binaural** | macOS / Windows | SAF HRTF uses SADIE II D1 by default and accepts a personal SOFA. Room uses the built-in Balanced reference listening room v1 and accepts imported room packages. |
 
 **Not sure which to pick?** To check that a file plays at all, switch to **Software binaural**: it only
@@ -392,11 +392,13 @@ Drag an edge or corner of Audio settings or Visual settings to resize it. The au
 
 ### System spatial audio
 
-**The bed layout** is chosen on the `Speakers` page: 7.1.4 (default), 9.1.6 or 22.2. **Speaker renderer**
+Discrete 7.1.4, 9.1.6 and 22.2 programmes use their own layout automatically. Mono and stereo use the centre or front pair of a 5.1 bed, with the other channels silent. The Windows endpoint carries 7.1 in a 7.1.4 bed. Rare extended channels without a corresponding system speaker retain their nominal direction.
+
+**The bed layout for objects** is chosen on the `Speakers` page: 7.1.4 (default), 9.1.6 or 22.2. **Speaker renderer**
 on the same page decides how that bed is rendered: SAF VBAP (default) on Apple's geometry, or Triple
 Balance on a fixed room geometry — see [speaker renderer](#speaker-renderer).
 
-**22.2** copies a lone audible LFE to both outputs at `1/sqrt(2)` each by default. When both LFEs have signal, each passes through at its original level. Direct always preserves the original channel assignment.
+For object audio, **22.2** copies a lone audible LFE to both outputs at `1/sqrt(2)` each by default. When both LFEs have signal, each passes through at its original level. Direct always preserves the original channel assignment.
 
 **The macOS Control Center Dolby Atmos label only works with 7.1.4 system spatial audio output**; it
 does not work with 9.1.6 or 22.2. The Control Center Atmos label assist is enabled by default and can
@@ -407,9 +409,9 @@ playback with the former 30-second loop. **The audio itself is rendered exactly 
 
 ### Speaker renderer
 
-In system spatial mode, **Speakers → Speaker renderer** selects SAF VBAP or Triple Balance. SAF VBAP remains the default and uses Apple speaker geometry; Triple Balance uses fixed room geometry. Available speaker layouts remain 7.1.4, 9.1.6 and 22.2. This preference does not change software binaural rendering or Windows object passthrough.
+For object audio in system spatial mode, **Speakers → Speaker renderer** selects SAF VBAP or Triple Balance. SAF VBAP remains the default and uses Apple speaker geometry; Triple Balance uses fixed room geometry. Available speaker layouts remain 7.1.4, 9.1.6 and 22.2. This preference does not change software binaural rendering or Windows object passthrough.
 
-Triple Balance becomes available after the background playback probe succeeds. Its LFE is carried by a complete 7.1.2 bed with nine silent lanes; ordinary objects remain separate. LFE-bearing input and 22.2 output require 48 kHz. The current Core provides only one LFE input bus in Triple Balance. Select SAF VBAP for dual-LFE 22.2 input in either routing mode; summing the inputs would destroy the independent content that both Direct and equal-power copy must preserve. Source Z must be nonnegative for 7.1.4/9.1.6; 22.2 supports lower channels. With **Metadata compatibility** off (the default), an unsupported position or head lock stops playback and the status line identifies the object and frame. Changing algorithms prepares a new output and resumes at the current position on success; a preparation failure keeps the previous settings.
+Triple Balance becomes available after the background playback probe succeeds. Its LFE is carried by a complete 7.1.2 bed with nine silent lanes; ordinary objects remain separate. LFE-bearing input and 22.2 output require 48 kHz. The current Core provides only one LFE input bus in Triple Balance. Select SAF VBAP for dual-LFE 22.2 object input in either routing mode; summing the inputs would destroy the independent content that both Direct and equal-power copy must preserve. Source Z must be nonnegative for 7.1.4/9.1.6; 22.2 supports lower channels. With **Metadata compatibility** off (the default), an unsupported position or head lock stops playback and the status line identifies the object and frame. Changing algorithms prepares a new output and resumes at the current position on success; a preparation failure keeps the previous settings.
 
 **Audio settings → Speakers / System → Metadata compatibility** keeps Triple Balance selected. It clamps finite object coordinates to the layout bounds and treats head-locked objects as scene-relative, so they no longer follow the listener’s head. The source file and scene inspector retain the authored metadata. Sample rate and LFE requirements still apply. The built-in demo checks its below-plane bass and head-locked violin before starting; enable compatibility to play it with Triple Balance. Other tracks are checked as their objects and updates arrive.
 
@@ -841,7 +843,7 @@ On macOS, run the packaged `.app` with its Bluetooth usage description and allow
 
 Add or drop an APAC CAF, M4A or MP4 file. The player identifies the codec from its contents and decodes it with [MacinDecode-APAC-Core](https://github.com/SakuzyPeng/MacinDecode-APAC-Core), CAC enabled. Supported discrete layouts are mono, stereo, 5.1, 7.1, 7.1.4, 9.1.6 and 22.2. HOA and unrecognized layouts report an explicit error. DRC, loudness and scene/renderer metadata are not applied. Container restrictions follow the Core: CAF and nonfragmented single-audio-track MP4/M4A.
 
-For 9.1.6 choose **System spatial audio → 9.1.6**; for 22.2 choose **System spatial audio → 22.2**. The latter preserves two input LFE PCM planes and, with Direct selected, routes them to separate macOS output slots. Core Audio's CICP_13 calls these LFE2/LFE3; the renderer calls them LFE1/LFE2. Equal-power copy duplicates only a lone audible LFE to both outputs at `1/sqrt(2)` each. When both have signal, each passes through at its original level, without summing or attenuation. Activity is checked per audio block after gain and mute. The scene and meter bank show 22 main channels and two independent LFE meters. Smaller output layouts and binaural output render into their own output format. Windows object passthrough has one LFE destination: a lone audible input passes through at unity, while two audible inputs are folded as `(LFE1 + LFE2) / sqrt(2)`. The 22 main channels still need enough dynamic slots; system 22.2 output can use the fixed speaker bed instead. Windows system 22.2 output retains the native backend's documented final LFE fold-down.
+System spatial audio sends an APAC 22.2 track to 22.2 even with a saved 7.1.4 layout, Triple Balance renderer or equal-power LFE copy setting. All 22 main channels and both LFE channels keep their assignments. On macOS the CICP_13 output names the two LFE slots LFE2 and LFE3. Software binaural still renders for headphones. Windows object passthrough has one LFE destination: a lone audible input passes through at unity, while two audible inputs are folded as `(LFE1 + LFE2) / sqrt(2)`. The 22 main channels still need enough dynamic slots; system 22.2 output can use the fixed speaker bed instead. Windows system 22.2 output retains the native backend's documented final LFE fold-down.
 
 You can drag the timeline as soon as the duration appears. The player builds checkpoints in the background. On a first jump beyond them, the Core reads forward to the target. It trims priming and remainder and returns PCM from the requested valid-audio frame. Replay, pause and playlist controls use the existing transport. Changing the source cancels the previous work.
 

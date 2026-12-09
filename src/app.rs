@@ -1126,17 +1126,11 @@ impl PlayerApp {
             DecodePhase::Ready | DecodePhase::EndOfStream
         )
         .then(|| self.decoder.snapshot().metrics())
-        .flatten()
-        .map(|metrics| {
-            (
-                metrics.object_count(),
-                metrics.duration_frames(),
-                metrics.target_frame(),
-            )
+        .flatten();
+        let desired_device = ready_scene.and_then(|m| {
+            self.output
+                .resolved_device(m.object_count(), m.scene_signature())
         });
-        let desired_device = ready_scene
-            .as_ref()
-            .and_then(|(objects, _, _)| self.output.resolved_device(*objects));
 
         if self
             .waiting_for_device
@@ -1171,7 +1165,7 @@ impl PlayerApp {
                 }
             }
         }
-        if let Some((_, duration, decoder_target)) = ready_scene
+        if let Some(metrics) = ready_scene
             && desired_device.is_none()
         {
             let frame = if self
@@ -1180,9 +1174,9 @@ impl PlayerApp {
             {
                 self.output.snapshot().playhead_frames()
             } else {
-                decoder_target
+                metrics.target_frame()
             }
-            .min(duration.unwrap_or(u64::MAX));
+            .min(metrics.duration_frames().unwrap_or(u64::MAX));
             self.output.pause();
             self.output.reset();
             self.waiting_for_device = Some(DeviceWait {
@@ -1234,7 +1228,9 @@ impl PlayerApp {
             .is_configured_for_playback(request_id, playback_epoch)
             && let Some(metrics) = self.decoder.snapshot().metrics()
         {
-            let desired_device = self.output.resolved_device(metrics.object_count());
+            let desired_device = self
+                .output
+                .resolved_device(metrics.object_count(), metrics.scene_signature());
             if desired_device.as_ref() != self.output.configured_device()
                 && desired_device.is_some()
             {
@@ -1273,7 +1269,7 @@ impl PlayerApp {
                             })?;
                         let output_device = self
                             .output
-                            .resolved_device(metrics.object_count())
+                            .resolved_device(metrics.object_count(), metrics.scene_signature())
                             .ok_or_else(|| {
                                 "No active audio endpoint can host this Scene".to_owned()
                             })?;
@@ -1426,7 +1422,7 @@ impl PlayerApp {
             .unwrap_or(0);
         let required_objects = self
             .output
-            .required_dynamic_objects(source_objects as usize);
+            .required_dynamic_objects(source_objects as usize, self.scene_signature());
         let system_output =
             self.output.settings().mode.resolved() == SpatialBackendKind::SystemSpatial;
         let default_device = devices.iter().find(|device| device.is_default());
@@ -1587,6 +1583,18 @@ impl PlayerApp {
         }
     }
 
+    fn scene_signature(&self) -> Option<&crate::decoder::SceneSignature> {
+        self.decoder
+            .snapshot()
+            .metrics()
+            .and_then(DecodeMetrics::scene_signature)
+    }
+
+    fn discrete_bed(&self) -> Option<crate::backend::SystemBed> {
+        self.scene_signature()
+            .and_then(crate::backend::SystemBed::from_scene)
+    }
+
     fn change_output_settings(&mut self, settings: OutputSettings, context: &egui::Context) {
         let previous = self.output.settings().clone();
         if settings == previous {
@@ -1623,7 +1631,7 @@ impl PlayerApp {
             && settings.room_selected()
             && previous.room_sound_changed(&settings)
             && self.output.snapshot().phase() == OutputPhase::Ended;
-        if (previous.needs_rebuild(&settings) || room_change_after_end)
+        if (previous.needs_rebuild_for(&settings, self.scene_signature()) || room_change_after_end)
             && self.output.is_configured_for_playback(
                 self.decoder.request_id(),
                 self.decoder.playback_epoch(),
@@ -1832,6 +1840,20 @@ impl PlayerApp {
     }
 
     fn draw_speaker_settings(&self, ui: &mut egui::Ui, settings: &mut OutputSettings) {
+        if let Some(layout) = self.discrete_bed() {
+            ui_kit::card(ui, |ui| {
+                ui.label(RichText::new(format!("Discrete channels → {}", layout.label())).strong());
+                ui.label("The source determines the speaker layout. Object renderer and LFE copy settings do not apply.");
+                #[cfg(all(target_os = "macos", macinrender_output))]
+                if layout == crate::backend::SystemBed::Immersive(SpeakerLayout::SevenOneFour) {
+                    ui.checkbox(
+                        &mut settings.atmos_label_assist,
+                        "Control Center Atmos label",
+                    );
+                }
+            });
+            return;
+        }
         let support = self.output.triple_balance_support(settings.layout);
         draw_speakers_page(
             ui,
@@ -4402,7 +4424,7 @@ fn draw_speakers_page(
             ui.add_space(8.0);
             ui_kit::hairline(ui);
             ui.add_space(8.0);
-            let applicable = settings.atmos_label_applicable();
+            let applicable = settings.atmos_label_applicable(None);
             ui_kit::setting_row(
                 ui,
                 "Control Center Atmos label",

@@ -29,6 +29,7 @@ impl OfflineSession {
             producer: Session {
                 inner: Arc::new(shared),
                 speaker_renderer: SpeakerRenderer::SafVbap,
+                label_only: Vec::new(),
                 silent_bed: Vec::new(),
             },
             headphones: None,

@@ -15,6 +15,7 @@ mod lfe;
 mod macinrender;
 mod screen;
 mod settings;
+mod system_bed;
 pub use controller::SpatialOutputController;
 pub(crate) use screen::ScreenMapping;
 pub use screen::{ScreenCoordinates, ScreenGeometry, ScreenSettings};
@@ -23,6 +24,7 @@ pub use settings::{
     RoomChannelOverride, RoomFieldLevel, RoomLevels, RoomQuality, RoomScale, SpeakerLayout,
     SpeakerRenderer,
 };
+pub(crate) use system_bed::SystemBed;
 
 // Transport and meter tests time the running stream. A small native SOFA keeps
 // their deadlines independent of preparing the full D1 in a debug build.

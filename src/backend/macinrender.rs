@@ -13,8 +13,7 @@ use super::{
     OutputStreamConfig, SpatialBackendKind,
 };
 use crate::decoder::{
-    BedSpeaker, DecodedSceneBlock, SceneMetadataUpdate, SceneQueueReader, SceneSignature,
-    SpatialObjectState,
+    DecodedSceneBlock, SceneMetadataUpdate, SceneQueueReader, SceneSignature, SpatialObjectState,
 };
 use crate::head_tracking::NativeTarget;
 use crate::room_package::RoomGeometry;
@@ -43,9 +42,9 @@ impl PreparedSession {
         settings: &OutputSettings,
         sample_rate: u32,
         device: &OutputDeviceSelection,
-        speakers: &[BedSpeaker],
+        scene: Option<&SceneSignature>,
     ) -> Result<Self, String> {
-        let config = native_config(settings, sample_rate, device, speakers);
+        let config = native_config(settings, sample_rate, device, scene);
         let session = create_session(&config)?;
         Ok(Self {
             config,
@@ -62,10 +61,17 @@ impl PreparedSession {
                 prepared
                     .source_levels_json
                     .clone_from(&current.source_levels_json);
-                if &self.config == config {
-                    drop(self);
-                    return create_session(config);
-                }
+            } else if !self.config.renderer.binaural && !config.renderer.binaural {
+                self.config
+                    .renderer
+                    .layout
+                    .clone_from(&config.renderer.layout);
+                self.config.renderer.speaker_renderer = config.renderer.speaker_renderer;
+                self.config.renderer.split_lfe = config.renderer.split_lfe;
+            }
+            if &self.config == config {
+                drop(self);
+                return create_session(config);
             }
             return Err(
                 "The prepared output no longer matches the playback format or device".into(),
@@ -93,7 +99,7 @@ fn native_config(
     settings: &OutputSettings,
     sample_rate: u32,
     device: &OutputDeviceSelection,
-    speakers: &[BedSpeaker],
+    scene: Option<&SceneSignature>,
 ) -> native::Config {
     let kind = if settings.mode.resolved() == SpatialBackendKind::SafBinaural {
         native::OutputKind::Stereo
@@ -107,7 +113,7 @@ fn native_config(
         kind
     };
     native::Config {
-        renderer: settings.renderer_for(speakers),
+        renderer: settings.renderer_for(scene),
         output: kind,
         device_id: match (kind, device) {
             (native::OutputKind::Stereo, OutputDeviceSelection::EndpointId(id)) => id.clone(),
@@ -198,6 +204,31 @@ pub(super) fn configure_generation(
 ) -> Result<(), String> {
     let generation = u64::from(signature.configuration_generation());
     let lfes = renderer_lfes(signature, renderer)?;
+    if !renderer.binaural
+        && let Some(layout) = super::SystemBed::from_scene(signature)
+    {
+        let mut speakers = Vec::new();
+        let mut objects = Vec::new();
+        for channel in &signature.bed_speakers {
+            if let Some(label) = layout.channel_label(channel).filter(|l| {
+                l.to_bytes() == channel.label.as_bytes()
+                    || !signature
+                        .bed_speakers
+                        .iter()
+                        .any(|other| other.label.as_bytes() == l.to_bytes())
+            }) {
+                speakers.push(native::FixedSpeaker {
+                    id: channel.id,
+                    label,
+                    position: None,
+                });
+            } else {
+                // Rare positions without a named system bus retain their nominal direction.
+                objects.push(channel.id);
+            }
+        }
+        return session.configure_elements(epoch, generation, &objects, &lfes, &speakers);
+    }
     if renderer.room.is_some()
         && let Some(array) = signature.apac_array
     {
@@ -213,7 +244,7 @@ pub(super) fn configure_generation(
                     .map(|position| native::FixedSpeaker {
                         id: i as u64 + 1,
                         label,
-                        position,
+                        position: Some(position),
                     })
             })
             .collect::<Vec<_>>();
@@ -226,7 +257,7 @@ pub(super) fn validate_source(
     settings: &OutputSettings,
     config: &OutputStreamConfig,
 ) -> Result<(), String> {
-    let renderer = settings.renderer();
+    let renderer = settings.renderer_for(Some(&config.scene_signature));
     if let Some(room) = &renderer.room
         && config.sample_rate != 48_000
         && (config.sample_rate != 96_000 || room.manifest.is_empty())
@@ -403,7 +434,7 @@ struct Shared {
 pub(super) struct Runtime {
     metadata_policy: Option<TripleBalanceMetadata>,
     format: native::Config,
-    pub(super) bed_speakers: Vec<BedSpeaker>,
+    pub(super) signature: SceneSignature,
     shared: Arc<Shared>,
     join: Option<JoinHandle<()>>,
 }
@@ -460,15 +491,16 @@ impl Runtime {
             hptf_status: Mutex::new(native::HptfStatus::default()),
             control: Arc::new(Mutex::new(None)),
         });
-        let bed_speakers = config.scene_signature.bed_speakers.clone();
+        let signature = config.scene_signature.clone();
         let format = native_config(
             settings,
             config.sample_rate,
             &config.output_device,
-            &bed_speakers,
+            Some(&signature),
         );
         let worker_format = format.clone();
-        let metadata_policy = TripleBalanceMetadata::for_output(settings);
+        let metadata_policy =
+            TripleBalanceMetadata::for_output(settings, format.renderer.speaker_renderer);
         let worker = Arc::clone(&shared);
         let join = thread::Builder::new()
             .name("macinrender-scene-producer".into())
@@ -500,7 +532,7 @@ impl Runtime {
         Ok(Self {
             format,
             metadata_policy,
-            bed_speakers,
+            signature,
             shared,
             join: Some(join),
         })
@@ -529,18 +561,19 @@ impl Runtime {
             settings,
             config.sample_rate,
             &config.output_device,
-            speakers,
+            Some(&config.scene_signature),
         );
         if format.renderer.room.is_some()
             && !settings
                 .room_levels
-                .same_mapping(&self.bed_speakers, speakers)
+                .same_mapping(&self.signature.bed_speakers, speakers)
         {
             return false;
         }
         // The room package itself follows the settings through `switch`, the
         // way the SOFA does; what the room session fixed has to match.
-        if self.metadata_policy != TripleBalanceMetadata::for_output(settings)
+        if self.metadata_policy
+            != TripleBalanceMetadata::for_output(settings, format.renderer.speaker_renderer)
             || room_session(&self.format.renderer) != room_session(&format.renderer)
             || self.format.input_rate != format.input_rate
             || self.format.output != format.output
@@ -564,7 +597,7 @@ impl Runtime {
         let Some(serial) = source.serial.checked_add(1) else {
             return false;
         };
-        self.bed_speakers.clone_from(speakers);
+        self.signature.clone_from(&config.scene_signature);
         source.serial = serial;
         source.next_layout = None;
         let request = SourceRequest {
@@ -1665,14 +1698,15 @@ fn run(
                 // The same track may change from a channel bed to objects that
                 // reuse its IDs. Drain the old mapping before submitting any
                 // of the new layout, just as for a same-rate track change.
-                if native_config.renderer.room.is_some()
-                    && actual.bed_speakers != signature.bed_speakers
+                if (native_config.renderer.room.is_some() || !native_config.renderer.binaural)
+                    && (actual.bed_speakers != signature.bed_speakers
+                        || actual.apac_array != signature.apac_array)
                 {
                     next_layout = Some(OutputStreamConfig::new(
                         config.request_id,
                         config.playback_epoch,
                         u64::try_from(next_sample.max(target))
-                            .map_err(|_| "Invalid room layout change timestamp")?,
+                            .map_err(|_| "Invalid layout change timestamp")?,
                         block.sample_rate(),
                         actual,
                         config.output_device.clone(),
@@ -2010,6 +2044,74 @@ mod tests {
     }
 
     #[test]
+    fn discrete_system_output_uses_the_source_layout_and_preserves_pcm() {
+        use super::super::{SpeakerLayout, SpeakerRenderer, SystemBed};
+        use crate::apac::FixedLayout;
+        for (source, expected) in [
+            (FixedLayout::SevenOneFour, SpeakerLayout::SevenOneFour),
+            (FixedLayout::NineOneSix, SpeakerLayout::NineOneSix),
+            (FixedLayout::TwentyTwoTwo, SpeakerLayout::TwentyTwoTwo),
+        ] {
+            let layout = source.layout();
+            let mut pcm: Vec<_> = (1..=u8::try_from(layout.channels.len()).unwrap())
+                .map(|i| f32::from(i) / 64.)
+                .collect();
+            pcm[3] = 0.; // A silent first LFE must not receive a copy of the second.
+            let block = layout.scene_block(48_000, 0, &pcm).unwrap();
+            let sig = SceneSignature::from_block(&block);
+            let config = OutputStreamConfig::new(
+                1,
+                1,
+                0,
+                48_000,
+                sig.clone(),
+                OutputDeviceSelection::SystemDefault,
+            )
+            .unwrap();
+            for pref in SpeakerLayout::ALL {
+                let settings = OutputSettings {
+                    mode: SpatialBackendKind::SystemSpatial,
+                    layout: pref,
+                    speaker_renderer: SpeakerRenderer::TripleBalance,
+                    split_lfe: true,
+                    ..Default::default()
+                };
+                let other = OutputSettings {
+                    layout: SpeakerLayout::SevenOneFour,
+                    speaker_renderer: SpeakerRenderer::SafVbap,
+                    split_lfe: false,
+                    ..settings.clone()
+                };
+                assert!(!settings.needs_rebuild_for(&other, Some(&sig)));
+                let renderer = settings.renderer_for(Some(&sig));
+                validate_source(&settings, &config).unwrap();
+                assert_eq!(renderer.layout, expected.core_id());
+                assert_eq!(renderer.speaker_renderer, native::SpeakerRenderer::SafVbap);
+                assert!(!renderer.split_lfe);
+                assert_eq!(settings.renderer().layout, pref.core_id());
+                let bed = SystemBed::from_scene(&sig).unwrap();
+                for ch in &sig.bed_speakers {
+                    assert_eq!(
+                        bed.channel_label(ch).unwrap().to_bytes(),
+                        ch.label.as_bytes()
+                    );
+                }
+                with_scene_frame(1, &block, 0, &renderer, false, None, |frame| {
+                    assert_eq!(frame.planes.len(), pcm.len());
+                    for plane in frame.planes {
+                        assert_eq!(
+                            plane.samples,
+                            [pcm[usize::try_from(plane.element - 1).unwrap()]]
+                        );
+                    }
+                    Ok(())
+                })
+                .unwrap();
+            }
+        }
+    }
+
+    #[test]
     fn the_room_renderer_takes_a_chosen_room_at_48_khz_only() {
         let frame = block(0, 32);
         let config = |rate| {
@@ -2194,7 +2296,7 @@ mod tests {
             &settings,
             config.sample_rate,
             &config.output_device,
-            &config.scene_signature.bed_speakers,
+            Some(&config.scene_signature),
         )
         .unwrap();
         let json = prepared
@@ -2256,7 +2358,7 @@ mod tests {
             &settings,
             48_000,
             &OutputDeviceSelection::SystemDefault,
-            &[],
+            None,
         ))
         .unwrap();
         let control = session.control();

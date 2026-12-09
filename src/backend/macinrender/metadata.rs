@@ -12,8 +12,11 @@ pub(super) struct TripleBalanceMetadata {
 }
 
 impl TripleBalanceMetadata {
-    pub(super) fn for_output(settings: &OutputSettings) -> Option<Self> {
-        settings.uses_triple_balance().then_some(Self {
+    pub(super) fn for_output(
+        settings: &OutputSettings,
+        renderer: native::SpeakerRenderer,
+    ) -> Option<Self> {
+        (renderer == native::SpeakerRenderer::TripleBalance).then_some(Self {
             layout: settings.layout,
             correct: settings.triple_balance_metadata_compatibility,
         })

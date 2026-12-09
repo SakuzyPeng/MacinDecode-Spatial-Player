@@ -46,11 +46,11 @@
 
 支持 AC-4 / APAC / E-AC-3 的普通 MP4/M4A、裸 AC-4、裸 E-AC-3 和 APAC CAF。AC-4 支持 **Full A-JOC** 对象、Core 支持的立体声、5.1、5.1.4 原生声道床，以及 IMS 的兼容双声道。
 APAC 支持单声道、立体声、5.1、7.1、7.1.4、9.1.6、22.2，以及按帧精确跳转；HOA 暂不播放。
-22.2 保留两路独立 LFE。在 macOS 的 **系统空间音频 → SAF VBAP → 22.2** 下，等功率复制仅在一路有信号时生效，两路都有信号时各自原电平直通；详见[操作手册](docs/MANUAL.md#apac-多声道)。
+系统空间音频按输入自动选择声道布局。22.2 输入直接送 22.2，macOS 上两路 LFE 各走自己的声道。详见[操作手册](docs/MANUAL.md#apac-多声道)。
 
 **E-AC-3（实验性第三方）** 使用 [OpenJOC](https://github.com/chyinan/OpenJOC)。播放状态和轨道详情显示实际模式。支持绑定的 48 kHz JOC 播放重建对象和独立 LFE；普通 E-AC-3 播放声道 PCM。若首个访问单元的 JOC 对象无法绑定，整轨使用独立子流 I0（通常为 5.1），详情会给出原因。中途解码失败会显示访问单元和时间。跳转时，声道和 I0 模式用目标前的一个访问单元恢复滤波器历史。JOC 对象模式遇到连续完整的对象更新时，也能直接从目标附近开始。遇到沿用旧混音系数或跨帧渐变的内容，播放器会从内存检查点恢复。首次跳到检查点尚未覆盖的位置可能需要较长时间。
 
-系统空间音频可在 **Speakers → Speaker renderer** 中选择 SAF VBAP 或 Triple Balance。两种渲染器都可在 **Speaker layout** 中选择 7.1.4、9.1.6 或 22.2。LFE 与输入限制见[扬声器渲染算法](docs/MANUAL.md#扬声器渲染算法)。
+对象节目使用系统空间音频时，可在 **Speakers → Speaker renderer** 中选择 SAF VBAP 或 Triple Balance。两种渲染器都可在 **Speaker layout** 中选择 7.1.4、9.1.6 或 22.2。LFE 与输入限制见[扬声器渲染算法](docs/MANUAL.md#扬声器渲染算法)。
 
 ## 导出对象视图
 
@@ -121,7 +121,7 @@ Windows 更新时直接运行新的 MSI 即可，无需先卸载；相同版本�
 | --- | --- | --- |
 | **Automatic**（默认） | 全部 | Windows 用对象直通，macOS 用系统空间音频 |
 | **Windows object passthrough** | Windows | 把 AC-4 的动态对象（APAC 则是各个固定位置的声道）原样交给 Windows 空间声音，需要先在系统里启用空间声音格式 |
-| **System spatial audio** | macOS / Windows | 先渲染成 7.1.4 / 9.1.6 / 22.2 多声道床，再交给系统的空间音频。默认 7.1.4、SAF VBAP（Apple 几何），可改用 Triple Balance |
+| **System spatial audio** | macOS / Windows | 离散声道按输入布局交给系统空间化。对象节目按设置渲染成扬声器床。默认 7.1.4、SAF VBAP（Apple 几何），可改用 Triple Balance |
 | **Software binaural** | macOS / Windows | SAF HRTF 默认使用 SADIE II D1，也可选择个人 SOFA。Room 使用内置平衡参考监听室 v1，也可导入自选房间包。 |
 
 **不确定选哪个？** 想先确认文件本身能播，切到 **Software binaural**——它只需要一副普通耳机，不依赖系统设置，
@@ -207,7 +207,7 @@ AC-4 可以边建索引边播放。扫描结束并找到安全跳转点后，进
 - **APAC 的 HOA 暂不播放**，但可以查看信息。
 - **APAC 的 BWE2 暂不解码**：APAC Core v0.2.0 的默认构建不含 BWE2 数值恢复（所需的 LSF 数值表不随源码分发），
   带活跃 BWE2 帧的文件解码时报 `bwe2-unavailable`。
-- **Triple Balance** 带 LFE 或输出 22.2 时要求 48 kHz 输入，并且不接受双 LFE 的 22.2 输入——那种文件请用 SAF VBAP。
+- **Triple Balance** 带 LFE 或输出 22.2 时要求 48 kHz 输入，双 LFE 对象节目输出到 22.2 时请用 SAF VBAP。离散节目自动走声道直通。
 - **跳转有前提**：MP4/M4A 需要容器同步样本加上解码器报告的 Full random access；裸 `.ac4` 需要同步帧范围
   加上 Full random access。
 - 裸 `.ac4` 在中途改变采样率会安全停止并报错，不跨采样率推测时间线。

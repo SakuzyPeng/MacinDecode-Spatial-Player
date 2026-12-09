@@ -2,9 +2,10 @@ use std::collections::BTreeMap;
 
 use super::HeadphoneCompensation;
 use super::screen::ScreenSettings;
-use super::{OutputDeviceSelection, SpatialBackendKind};
+use super::{OutputDeviceSelection, SpatialBackendKind, SystemBed};
 #[cfg(macinrender_output)]
 use crate::decoder::BedSpeaker;
+use crate::decoder::SceneSignature;
 use crate::head_tracking::HeadSource;
 use serde::{Deserialize, Serialize};
 
@@ -339,13 +340,13 @@ impl Default for OutputSettings {
 }
 impl OutputSettings {
     #[cfg_attr(not(all(target_os = "macos", macinrender_output)), allow(dead_code))]
-    pub fn atmos_label_applicable(&self) -> bool {
+    pub fn atmos_label_applicable(&self, scene: Option<&SceneSignature>) -> bool {
         #[cfg(test)]
         if self.null_output {
             return false;
         }
         self.mode.resolved() == SpatialBackendKind::SystemSpatial
-            && self.layout == SpeakerLayout::SevenOneFour
+            && self.system_layout(scene) == SystemBed::Immersive(SpeakerLayout::SevenOneFour)
     }
     /// Headphone compensation applies to the two-channel feed this player
     /// renders itself. The system-spatial and Windows passthrough paths hand a
@@ -463,9 +464,20 @@ impl OutputSettings {
         }
     }
 
+    pub fn system_layout(&self, scene: Option<&SceneSignature>) -> SystemBed {
+        scene
+            .and_then(SystemBed::from_scene)
+            .unwrap_or(SystemBed::Immersive(self.layout))
+    }
+
+    #[cfg(any(macinrender_output, test))]
     pub fn needs_rebuild(&self, other: &Self) -> bool {
+        self.needs_rebuild_for(other, None)
+    }
+    pub fn needs_rebuild_for(&self, other: &Self, scene: Option<&SceneSignature>) -> bool {
         self.mode.resolved() != other.mode.resolved()
             || (self.mode.resolved() == SpatialBackendKind::SystemSpatial
+                && scene.and_then(SystemBed::from_scene).is_none()
                 && (self.layout != other.layout
                     || self.speaker_renderer != other.speaker_renderer
                     || (self.uses_triple_balance() && self.triple_balance_metadata_compatibility != other.triple_balance_metadata_compatibility)
@@ -486,30 +498,35 @@ impl OutputSettings {
     }
     #[cfg(macinrender_output)]
     pub fn renderer(&self) -> macindecode_macinrender::RendererSettings {
-        self.renderer_for(&[])
+        self.renderer_for(None)
     }
 
     #[cfg(macinrender_output)]
     pub fn renderer_for(
         &self,
-        speakers: &[BedSpeaker],
+        scene: Option<&SceneSignature>,
     ) -> macindecode_macinrender::RendererSettings {
+        let speakers = scene.map_or(&[][..], |s| s.bed_speakers.as_slice());
+        let direct = (self.mode.resolved() == SpatialBackendKind::SystemSpatial)
+            .then(|| scene.and_then(SystemBed::from_scene))
+            .flatten();
         macindecode_macinrender::RendererSettings {
             binaural: self.mode.resolved() == SpatialBackendKind::SafBinaural,
-            speaker_renderer: if self.mode.resolved() == SpatialBackendKind::SystemSpatial
-                && self.speaker_renderer == SpeakerRenderer::TripleBalance
-            {
+            speaker_renderer: if direct.is_none() && self.uses_triple_balance() {
                 macindecode_macinrender::SpeakerRenderer::TripleBalance
             } else {
                 macindecode_macinrender::SpeakerRenderer::SafVbap
             },
-            layout: self.layout.core_id().into(),
+            layout: direct
+                .unwrap_or(SystemBed::Immersive(self.layout))
+                .core_id()
+                .into(),
             sofa: if self.mode.resolved() == SpatialBackendKind::SafBinaural {
                 self.sofa.clone()
             } else {
                 String::new()
             },
-            split_lfe: self.split_lfe,
+            split_lfe: direct.is_none() && self.split_lfe,
             room: self
                 .room_selected()
                 .then(|| macindecode_macinrender::RoomSettings {
@@ -862,11 +879,11 @@ mod tests {
         );
         after.mode = SpatialBackendKind::SystemSpatial;
         after.layout = SpeakerLayout::TwentyTwoTwo;
-        assert!(!after.atmos_label_applicable());
+        assert!(!after.atmos_label_applicable(None));
         after.layout = SpeakerLayout::NineOneSix;
-        assert!(!after.atmos_label_applicable());
+        assert!(!after.atmos_label_applicable(None));
         after.layout = SpeakerLayout::SevenOneFour;
-        assert!(after.atmos_label_applicable());
+        assert!(after.atmos_label_applicable(None));
         assert!(!after.atmos_label_assist);
     }
 }
