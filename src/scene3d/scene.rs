@@ -305,7 +305,7 @@ impl LfeCabinet {
                     channel_label,
                     centre,
                     size,
-                    |_| number_colour(false),
+                    |normal| (shade_face(colour, normal, view), number_colour(false)),
                     view,
                 );
             }
@@ -704,7 +704,10 @@ fn add_object(
             // The side faces are shaded after the cube recedes. Fading a
             // black number toward the stage instead would make it brighter
             // than those faces, reversing the reference-frame colour cue.
-            |normal| ink.lerp(shade_face(base, normal, view), fade),
+            |normal| {
+                let surface = shade_face(base, normal, view);
+                (surface, ink.lerp(surface, fade))
+            },
             view,
         );
     }
@@ -809,7 +812,7 @@ fn add_box_label(
     channel_label: Option<&str>,
     centre: [f32; 3],
     size: [f32; 3],
-    colour_for_face: impl Fn([f32; 3]) -> Rgb,
+    colours_for_face: impl Fn([f32; 3]) -> (Rgb, Rgb),
     view: &ViewContext,
 ) {
     let buffer;
@@ -821,13 +824,21 @@ fn add_box_label(
         &buffer[first..]
     };
     let count = u16::try_from(glyphs.len()).unwrap_or(u16::MAX);
-    let total_width =
-        f32::from(count).mul_add(DIGIT_WIDTH, f32::from(count.saturating_sub(1)) * DIGIT_GAP);
+    let (width, gap, fill) = if glyphs.iter().all(u8::is_ascii_digit) {
+        (DIGIT_WIDTH, DIGIT_GAP, params::OBJECT_LABEL_FACE_FILL)
+    } else {
+        (
+            channel_font::WIDTH,
+            channel_font::GAP,
+            params::CHANNEL_LABEL_FACE_FILL,
+        )
+    };
+    let total_width = f32::from(count).mul_add(width, f32::from(count.saturating_sub(1)) * gap);
 
     for (normal, right, up) in OBJECT_FACES {
-        let colour = colour_for_face(normal);
-        let face_width = aligned_extent(size, right) * params::OBJECT_LABEL_FACE_FILL;
-        let face_height = aligned_extent(size, up) * params::OBJECT_LABEL_FACE_FILL;
+        let colours = colours_for_face(normal);
+        let face_width = aligned_extent(size, right) * fill;
+        let face_height = aligned_extent(size, up) * fill;
         let scale = (face_width / total_width).min(face_height);
         let normal_offset =
             aligned_extent(size, normal) / 2.0 + params::OBJECT_LABEL_SURFACE_OFFSET;
@@ -840,34 +851,26 @@ fn add_box_label(
         };
         for (index, &glyph) in glyphs.iter().enumerate() {
             let index = f32::from(u16::try_from(index).unwrap_or(u16::MAX));
-            let offset = match glyph {
-                b'0'..=b'9' => digit_ink_offset(glyph - b'0'),
-                b't' | b'r' | b'c' | b'l' => DIGIT_WIDTH / 4.0,
-                b's' => -DIGIT_WIDTH / 4.0,
-                _ => 0.0,
-            };
-            let glyph_centre = (-total_width / 2.0 + DIGIT_WIDTH / 2.0)
-                + index * (DIGIT_WIDTH + DIGIT_GAP)
-                + offset;
-            let mut stroke = |[from, to]: [[f32; 2]; 2]| {
-                mesh.add_line(
-                    Layer::Line,
-                    face_label_point(centre, face, glyph_centre, from),
-                    face_label_point(centre, face, glyph_centre, to),
-                    colour,
-                    params::OBJECT_LABEL_STROKE_POINTS,
-                    view,
-                );
-            };
-            if glyph.is_ascii_digit() {
-                let mask = DIGIT_MASKS[usize::from(glyph - b'0')];
-                for (i, segment) in DIGIT_SEGMENTS.iter().enumerate() {
-                    if mask & (1 << i) != 0 {
-                        stroke(*segment);
-                    }
+            let glyph_centre = (-total_width / 2.0 + width / 2.0) + index * (width + gap);
+            if !glyph.is_ascii_digit() {
+                channel_font::draw(mesh, glyph, centre, face, glyph_centre, colours, view);
+                continue;
+            }
+
+            let digit = glyph - b'0';
+            let x = glyph_centre + digit_ink_offset(digit);
+            let mask = DIGIT_MASKS[usize::from(digit)];
+            for (i, &[from, to]) in DIGIT_SEGMENTS.iter().enumerate() {
+                if mask & (1 << i) != 0 {
+                    mesh.add_line(
+                        Layer::Line,
+                        face_label_point(centre, face, x, from),
+                        face_label_point(centre, face, x, to),
+                        colours.1,
+                        params::OBJECT_LABEL_STROKE_POINTS,
+                        view,
+                    );
                 }
-            } else {
-                channel_font::strokes(glyph).for_each(stroke);
             }
         }
     }
@@ -1955,7 +1958,7 @@ mod tests {
     }
 
     #[test]
-    fn channel_face_labels_use_mixed_segments_and_preserve_digit_geometry() {
+    fn numeric_labels_preserve_digit_geometry() {
         let draw = |label, number| {
             with_input(SceneInput {
                 objects: &[SceneObject {
@@ -1974,13 +1977,41 @@ mod tests {
             bytemuck::cast_slice::<_, u8>(&numeric),
             bytemuck::cast_slice::<_, u8>(&mixed)
         );
-        let eight = draw(None, 8);
-        let top_front = draw(Some("Ltf"), 8);
-        // L has three strokes, t four and f five. Each line has six vertices.
-        assert_eq!(
-            top_front.len() - eight.len(),
-            (3 + 4 + 5 - 7) * 6 * OBJECT_FACES.len()
-        );
+    }
+
+    #[test]
+    fn lfe_letters_have_square_lamps_on_all_six_faces() {
+        let size = [0.5, 0.22, 0.14];
+        let ink = number_colour(false);
+        for (units_per_point, expected_lamps) in [(1.0, 11 + 14 + 18), (0.0001, 3 * 5 * 7)] {
+            let view = ViewContext {
+                direction: Camera::default().direction(),
+                degeneracy: 0.0,
+                world_units_per_point: units_per_point,
+                ink,
+                stage: Rgb::from_color32(theme::STAGE),
+            };
+            let mut mesh = MeshBuilder::default();
+            add_box_label(
+                &mut mesh,
+                0,
+                Some("LFE"),
+                [0.; 3],
+                size,
+                |_| (view.stage, ink),
+                &view,
+            );
+            assert_eq!(mesh.solid.len(), 6 * 6 * expected_lamps);
+            for quad in mesh.solid.as_chunks::<6>().0 {
+                let edge =
+                    |i: usize| std::array::from_fn(|j| quad[i].position[j] - quad[0].position[j]);
+                let a = edge(1);
+                let b = edge(5);
+                let dot = super::super::mesh::dot;
+                assert!(dot(a, a) > 0.0 && dot(a, b).abs() < 1e-8);
+                assert!((dot(a, a) - dot(b, b)).abs() < 1e-8);
+            }
+        }
     }
 
     #[test]

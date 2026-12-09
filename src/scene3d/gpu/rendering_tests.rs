@@ -390,3 +390,88 @@ fn room_switch_keeps_footprints_visible_and_opens_the_dashed_edges_smoothly() {
         "{changed} pixels jumped as the box finished opening its dashes"
     );
 }
+
+#[test]
+#[ignore = "requires a GPU adapter to sample the rendered LFE face"]
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "projected sample centres are checked against the readback image"
+)]
+fn square_lamp_letters_remain_distinct_at_two_viewing_scales() {
+    let (device, queue) = device_and_queue();
+    let rect = Rect::from_min_max(pos2(4., 4.), pos2(164., 124.));
+    let cabinet = scene::LfeCabinet::for_slot(0, 1, None).unwrap();
+    // Look at the exterior face so the listener cannot occlude the test pattern.
+    for (height, yaw, pitch) in [(0.64, 180., 0.), (1.55, 148., 14.)] {
+        let camera = Camera::from_state(
+            serde_json::from_value(serde_json::json!({
+                "azimuth_degrees": yaw, "elevation_degrees": pitch, "ortho_height": height,
+                "target": cabinet.centre, "projection_mode": "Orthographic"
+            }))
+            .unwrap(),
+        );
+        let capture = |show| {
+            let mut mesh = MeshBuilder::default();
+            scene::build(
+                &mut mesh,
+                &camera,
+                rect.height(),
+                SceneInput {
+                    has_lfe: true,
+                    lfe_count: 1,
+                    lfe_channel_labels: [Some("LFE"), None],
+                    show_element_numbers: show,
+                    ..Default::default()
+                },
+            );
+            render(
+                &device,
+                &queue,
+                wgpu::TextureFormat::Rgba8Unorm,
+                &scene_callback(rect, &camera, &mesh),
+                false,
+            )
+        };
+        let blank = capture(false);
+        let labelled = capture(true);
+        // Seventeen columns including the two spaces. Compare every lamp
+        // against the same unlabelled cabinet, including the unlit counters.
+        let step = (cabinet.size[0] / 17.).min(cabinet.size[1] / 7.)
+            * crate::scene3d::params::CHANNEL_LABEL_FACE_FILL;
+        for (glyph, rows) in [
+            [16, 16, 16, 16, 16, 16, 31],
+            [31, 16, 16, 30, 16, 16, 16],
+            [31, 16, 16, 30, 16, 16, 31],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            for (row, bits) in (0_u8..7).zip(rows) {
+                for col in 0_u8..5 {
+                    let x = f32::from(u8::try_from(glyph).unwrap() * 6 + col) - 8.;
+                    let [cx, cy, cz] = cabinet.centre;
+                    let pos = camera.project(
+                        [
+                            cx - step * x,
+                            cy + step * (3. - f32::from(row)),
+                            cz - cabinet.size[2] / 2.
+                                - crate::scene3d::params::OBJECT_LABEL_SURFACE_OFFSET,
+                        ],
+                        rect,
+                    );
+                    let (px, py) = ((pos.x * 1.5) as u32, (pos.y * 1.5) as u32);
+                    assert!(px < WIDTH && py < HEIGHT);
+                    let i = ((py * WIDTH + px) * 4) as usize;
+                    let contrast = blank[i].saturating_sub(labelled[i]);
+                    let lit = bits & (16 >> col) != 0;
+                    assert_eq!(
+                        contrast > 50,
+                        lit,
+                        "height={height}, glyph={glyph}, row={row}, col={col}, contrast={contrast}"
+                    );
+                }
+            }
+        }
+    }
+}

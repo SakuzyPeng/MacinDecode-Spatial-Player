@@ -1,108 +1,104 @@
-//! Letter strokes for channel names. Coordinates use the same cell as the seven-segment digits.
-use super::DIGIT_SEGMENTS;
+//! Five columns by seven rows. Bit 4 is the leftmost lamp of each row.
+use super::{LabelFace, face_label_point};
+use crate::scene3d::mesh::{MeshBuilder, Rgb, ViewContext, dot};
 
-#[derive(Clone, Copy)]
-enum Segment {
-    A,
-    B,
-    C,
-    D,
-    E,
-    F,
-    G1,
-    G2,
-    H,
-    J,
-    K,
-    L,
-    M,
-    N,
-    A1,
-    A2,
-    D1,
-    D2,
-}
+const PITCH: f32 = 1.0 / 7.0;
+pub(super) const WIDTH: f32 = 5.0 * PITCH;
+pub(super) const GAP: f32 = PITCH;
 
-impl Segment {
-    const fn points(self) -> [[f32; 2]; 2] {
-        match self {
-            Self::A => DIGIT_SEGMENTS[0],
-            Self::B => DIGIT_SEGMENTS[2],
-            Self::C => DIGIT_SEGMENTS[5],
-            Self::D => DIGIT_SEGMENTS[6],
-            Self::E => DIGIT_SEGMENTS[4],
-            Self::F => DIGIT_SEGMENTS[1],
-            Self::G1 => [[-0.27, 0.0], [-0.07, 0.0]],
-            Self::G2 => [[0.07, 0.0], [0.27, 0.0]],
-            Self::H => [[-0.28, 0.40], [-0.07105, 0.1015]],
-            Self::J => [[0.0, 0.42], [0.0, 0.07]],
-            Self::K => [[0.28, 0.40], [0.07105, 0.1015]],
-            Self::L => [[-0.28, -0.40], [-0.07105, -0.1015]],
-            Self::M => [[0.0, -0.07], [0.0, -0.42]],
-            Self::N => [[0.28, -0.40], [0.07105, -0.1015]],
-            Self::A1 => [[-0.27, 0.50], [-0.07, 0.50]],
-            Self::A2 => [[0.07, 0.50], [0.27, 0.50]],
-            Self::D1 => [[-0.27, -0.50], [-0.07, -0.50]],
-            Self::D2 => [[0.07, -0.50], [0.27, -0.50]],
-        }
+// One glyph per line so its seven row masks can be read together.
+#[rustfmt::skip]
+const fn rows(letter: u8) -> [u8; 7] {
+    match letter {
+        b'A' => [0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001],
+        b'B' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10001, 0b10001, 0b11110],
+        b'C' => [0b01110, 0b10001, 0b10000, 0b10000, 0b10000, 0b10001, 0b01110],
+        b'D' => [0b11110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b11110],
+        b'E' => [0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b11111],
+        b'F' => [0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b10000],
+        b'G' => [0b01110, 0b10001, 0b10000, 0b10111, 0b10001, 0b10001, 0b01111],
+        b'H' => [0b10001, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001],
+        b'I' => [0b01110, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110],
+        b'J' => [0b00111, 0b00010, 0b00010, 0b00010, 0b00010, 0b10010, 0b01100],
+        b'K' => [0b10001, 0b10010, 0b10100, 0b11000, 0b10100, 0b10010, 0b10001],
+        b'L' => [0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b11111],
+        b'M' => [0b10001, 0b11011, 0b10101, 0b10101, 0b10001, 0b10001, 0b10001],
+        b'N' => [0b10001, 0b11001, 0b11001, 0b10101, 0b10011, 0b10011, 0b10001],
+        b'O' => [0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110],
+        b'P' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10000, 0b10000, 0b10000],
+        b'Q' => [0b01110, 0b10001, 0b10001, 0b10001, 0b10101, 0b10010, 0b01101],
+        b'R' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10100, 0b10010, 0b10001],
+        b'S' => [0b01111, 0b10000, 0b10000, 0b01110, 0b00001, 0b00001, 0b11110],
+        b'T' => [0b11111, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100],
+        b'U' => [0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110],
+        b'V' => [0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01010, 0b00100],
+        b'W' => [0b10001, 0b10001, 0b10001, 0b10101, 0b10101, 0b10101, 0b01010],
+        b'X' => [0b10001, 0b10001, 0b01010, 0b00100, 0b01010, 0b10001, 0b10001],
+        b'Y' => [0b10001, 0b10001, 0b01010, 0b00100, 0b00100, 0b00100, 0b00100],
+        b'Z' => [0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b10000, 0b11111],
+        b'a' => [0b00000, 0b00000, 0b01110, 0b00001, 0b01111, 0b10001, 0b01111],
+        b'b' => [0b10000, 0b10000, 0b10110, 0b11001, 0b10001, 0b10001, 0b11110],
+        b'c' => [0b00000, 0b00000, 0b01110, 0b10000, 0b10000, 0b10000, 0b01110],
+        b'd' => [0b00001, 0b00001, 0b01101, 0b10011, 0b10001, 0b10001, 0b01111],
+        b'e' => [0b00000, 0b00000, 0b01110, 0b10001, 0b11111, 0b10000, 0b01110],
+        b'f' => [0b00110, 0b01000, 0b01000, 0b11110, 0b01000, 0b01000, 0b01000],
+        b'g' => [0b00000, 0b00000, 0b01111, 0b10001, 0b01111, 0b00001, 0b01110],
+        b'h' => [0b10000, 0b10000, 0b10110, 0b11001, 0b10001, 0b10001, 0b10001],
+        b'i' => [0b00100, 0b00000, 0b01100, 0b00100, 0b00100, 0b00100, 0b01110],
+        b'j' => [0b00010, 0b00000, 0b00110, 0b00010, 0b00010, 0b10010, 0b01100],
+        b'k' => [0b10000, 0b10000, 0b10010, 0b10100, 0b11000, 0b10100, 0b10010],
+        b'l' => [0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110],
+        b'm' => [0b00000, 0b00000, 0b11010, 0b10101, 0b10101, 0b10101, 0b10001],
+        b'n' => [0b00000, 0b00000, 0b10110, 0b11001, 0b10001, 0b10001, 0b10001],
+        b'o' => [0b00000, 0b00000, 0b01110, 0b10001, 0b10001, 0b10001, 0b01110],
+        b'p' => [0b00000, 0b00000, 0b11110, 0b10001, 0b11110, 0b10000, 0b10000],
+        b'q' => [0b00000, 0b00000, 0b01111, 0b10001, 0b01111, 0b00001, 0b00001],
+        b'r' => [0b00000, 0b00000, 0b10110, 0b11001, 0b10000, 0b10000, 0b10000],
+        b's' => [0b00000, 0b00000, 0b01111, 0b10000, 0b01110, 0b00001, 0b11110],
+        b't' => [0b01000, 0b01000, 0b11110, 0b01000, 0b01000, 0b01001, 0b00110],
+        b'u' => [0b00000, 0b00000, 0b10001, 0b10001, 0b10001, 0b10011, 0b01101],
+        b'v' => [0b00000, 0b00000, 0b10001, 0b10001, 0b10001, 0b01010, 0b00100],
+        b'w' => [0b00000, 0b00000, 0b10001, 0b10001, 0b10101, 0b10101, 0b01010],
+        b'x' => [0b00000, 0b00000, 0b10001, 0b01010, 0b00100, 0b01010, 0b10001],
+        b'y' => [0b00000, 0b00000, 0b10001, 0b10001, 0b01111, 0b00001, 0b01110],
+        b'z' => [0b00000, 0b00000, 0b11111, 0b00010, 0b00100, 0b01000, 0b11111],
+        b'-' => [0b00000, 0b00000, 0b00000, 0b01110, 0b00000, 0b00000, 0b00000],
+        _ => [0; 7],
     }
 }
 
-pub(super) fn strokes(letter: u8) -> impl Iterator<Item = [[f32; 2]; 2]> {
-    use Segment::{A, A1, A2, B, C, D, D1, D2, E, F, G1, G2, H, J, K, L, M, N};
-    // Lowercase uses the split top and bottom rails. Narrow suffixes such as
-    // s and f use just one half, as in the channel font prototype.
-    let segments: &[Segment] = match letter {
-        b'A' => &[A, B, C, E, F, G1, G2],
-        b'B' => &[A, B, C, D, G2, J, M],
-        b'C' => &[A, D, E, F],
-        b'D' => &[A, B, C, D, J, M],
-        b'E' => &[A, D, E, F, G1],
-        b'F' => &[A, E, F, G1],
-        b'G' => &[A, C, D, E, F, G2],
-        b'H' => &[B, C, E, F, G1, G2],
-        b'I' => &[A, D, J, M],
-        b'J' => &[B, C, D, E],
-        b'K' | b'k' => &[E, F, G1, K, N],
-        b'L' => &[D, E, F],
-        b'M' => &[B, C, E, F, H, K],
-        b'N' => &[B, C, E, F, H, N],
-        b'O' => &[A, B, C, D, E, F],
-        b'P' => &[A, B, E, F, G1, G2],
-        b'Q' => &[A, B, C, D, E, F, N],
-        b'R' => &[A, B, E, F, G1, G2, N],
-        b'S' => &[A, F, G1, G2, C, D],
-        b'T' => &[A, J, M],
-        b'U' => &[B, C, D, E, F],
-        b'V' | b'v' => &[E, F, K, L],
-        b'W' => &[B, C, E, F, L, N],
-        b'X' | b'x' => &[H, K, L, N],
-        b'Y' | b'y' => &[H, K, M],
-        b'Z' => &[A, D, K, L],
-        b'a' => &[A1, A2, B, C, E, F, G1, G2],
-        b'b' => &[F, E, G1, G2, C, D1, D2],
-        b'c' => &[G1, E, D1],
-        b'd' => &[B, C, D1, D2, E, G1, G2],
-        b'e' => &[A1, A2, D1, D2, E, F, G1],
-        b'f' => &[A2, J, M, G1, G2],
-        b'g' => &[A1, A2, C, D1, D2, E, F, G2],
-        b'h' => &[F, E, G1, G2, C],
-        b'i' => &[A1, A2, D1, D2, J, M],
-        b'j' => &[B, C, D1, D2, E],
-        b'l' => &[F, E],
-        b'm' => &[E, G1, G2, M, C],
-        b'n' => &[E, G1, G2, C],
-        b'o' => &[G1, G2, C, D1, D2, E],
-        b'p' => &[A1, A2, B, E, F, G1, G2],
-        b'q' => &[A1, A2, B, C, D1, D2, E, F, N],
-        b'r' => &[E, G1],
-        b's' => &[G2, C, D2],
-        b't' => &[F, E, G1, D1],
-        b'u' => &[B, C, D1, D2, E, F],
-        b'w' => &[E, D1, M, D2, C],
-        b'z' => &[A1, A2, D1, D2, K, L],
-        b'-' => &[G1, G2],
-        _ => &[],
-    };
-    segments.iter().map(|s| s.points())
+pub(super) fn draw(
+    mesh: &mut MeshBuilder,
+    glyph: u8,
+    centre: [f32; 3],
+    face: LabelFace,
+    glyph_centre: f32,
+    (surface, ink): (Rgb, Rgb),
+    view: &ViewContext,
+) {
+    // At small or oblique projections, narrow gaps and omit the unlit grid so
+    // that the footprint of each stroke survives multisampling.
+    let projected_pitch = face.scale * PITCH * dot(face.normal, view.direction).abs()
+        / view.world_units_per_point.max(f32::EPSILON);
+    let detail = ((projected_pitch - 1.0) / 2.0).clamp(0.0, 1.0);
+    let half = PITCH * (0.48 - 0.08 * detail);
+    let unlit = surface.lerp(ink, 0.07 * detail);
+    for (row, mask) in (0_u8..7).zip(rows(glyph)) {
+        let y = (3.0 - f32::from(row)) * PITCH;
+        for column in 0_u8..5 {
+            let lit = mask & (0b10000 >> column) != 0;
+            if !lit && detail == 0.0 {
+                continue;
+            }
+            let x = (f32::from(column) - 2.0) * PITCH;
+            let corners = [
+                [x - half, y - half],
+                [x + half, y - half],
+                [x + half, y + half],
+                [x - half, y + half],
+            ]
+            .map(|point| face_label_point(centre, face, glyph_centre, point));
+            mesh.add_face_mark(corners, if lit { ink } else { unlit }, view);
+        }
+    }
 }

@@ -77,6 +77,8 @@ pub const OBJECT_EDGE: f32 = 0.11;
 /// Fraction of an element face available to its scene number. The label scales
 /// down as the number gains digits and also fits the shallow LFE cabinet faces.
 pub const OBJECT_LABEL_FACE_FILL: f32 = 0.72;
+/// Reserve more face area for the five-column channel letters at small zoom.
+pub const CHANNEL_LABEL_FACE_FILL: f32 = 0.90;
 
 /// Distance the label sits above the cube face, in world units. It is large
 /// enough to win the strict depth test without reading as detached lettering.

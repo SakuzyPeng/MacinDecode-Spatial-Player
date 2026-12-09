@@ -251,6 +251,16 @@ impl MeshBuilder {
         }
     }
 
+    /// A marking already coloured for its face, with outward-facing winding.
+    pub(super) fn add_face_mark(
+        &mut self,
+        [a, b, c, d]: [[f32; 3]; 4],
+        ink: Rgb,
+        view: &ViewContext,
+    ) {
+        self.quad(Layer::Solid, a, b, c, d, faded(ink, a, view).to_bytes());
+    }
+
     /// A flat quad seen from the side `facing` points to, culled from the other
     /// side: a room's surface seen from inside. Shaded and faded with depth like
     /// a box face, and wound the way [`Self::add_box`] winds its faces, so the
