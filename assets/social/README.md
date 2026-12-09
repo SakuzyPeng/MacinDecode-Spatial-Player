@@ -13,6 +13,11 @@ Regenerate both from the repository root:
 python3 scripts/generate-social-preview.py --png
 ```
 
+Use `python3 scripts/generate-social-preview.py --dot-matrix --png` for the
+alternate `social-preview-dot-matrix.svg` and `.png`. Its two title lines use
+the player's 5×7 channel-label glyphs from `src/scene3d/scene/channel_font.rs`.
+The SVG stores each lamp as vector geometry, so the title needs no installed font.
+
 Python and an existing Chrome, Chromium or Edge installation are sufficient.
 Pass `--browser /path/to/browser` to choose one. Omit `--png` to generate only
 the SVG. Rendering uses a temporary profile that is removed afterward; no

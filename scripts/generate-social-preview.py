@@ -59,7 +59,34 @@ def circle_on_floor(radius, color, width=1):
     return f'<polyline points="{coords}" fill="none" stroke="{color}" stroke-width="{width}"/>'
 
 
-def build():
+def matrix_title():
+    # Read the same seven row masks the player paints on its channel cubes.
+    source = (ROOT / 'src/scene3d/scene/channel_font.rs').read_text(encoding='utf-8')
+    glyphs = {letter: [int(mask, 2) for mask in re.findall(r'0b[01]{5}\b', masks)]
+              for letter, masks in re.findall(r"b'([A-Za-z])'\s*=>\s*\[([^\]]+)\]", source)}
+    glyphs[' '] = [0] * 7
+    lines = []
+    for label, baseline, pitch in [('MacinDecode', 276, 8), ('Spatial Player', 352, 6)]:
+        cells = len(label) * 6 - 1  # five lamps plus a one-column gap
+        lit, unlit = [], []
+        for row in range(7):
+            for col in range(cells):
+                char, bit = divmod(col, 6)
+                mask = glyphs[label[char]]
+                if len(mask) != 7:
+                    raise ValueError(f'Invalid player glyph for {label[char]!r}')
+                dots = lit if bit < 5 and mask[row] & (16 >> bit) else unlit
+                # Square lamps occupy 80% of their pitch at full detail.
+                x, y = 72 + (col + .1) * pitch, baseline + (row - 6.9) * pitch
+                side = .8 * pitch
+                dots.append(f'M{x:g} {y:g}h{side:g}v{side:g}h-{side:g}z')
+        lines.append(f'<g role="img" aria-label="{label}" data-max-x="608">'
+                     f'<path fill="{scene.blend(PAPER, INK, .07)}" d="{"".join(unlit)}"/>'
+                     f'<path fill="{INK}" d="{"".join(lit)}"/></g>')
+    return '\n'.join(lines)
+
+
+def build(dot_matrix=False):
     svg = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{WIDTH}" height="{HEIGHT}" '
            f'viewBox="0 0 {WIDTH} {HEIGHT}" role="img" aria-labelledby="title desc">',
            '<title id="title">MacinDecode Spatial Player</title>',
@@ -88,10 +115,11 @@ def build():
         '<g font-family="Avenir Next, Avenir, Segoe UI, sans-serif">',
         f'<text x="174" y="129" font-size="13" font-weight="600" letter-spacing="2" '
         f'fill="{SECONDARY}">SPATIAL AUDIO PLAYER</text>',
-        f'<text x="72" y="276" font-size="76" font-weight="700" letter-spacing="-3.1" '
-        f'fill="{INK}" data-max-x="608">MacinDecode</text>',
+        matrix_title() if dot_matrix else
+        (f'<text x="72" y="276" font-size="76" font-weight="700" letter-spacing="-3.1" '
+        f'fill="{INK}" data-max-x="608">MacinDecode</text>\n'
         f'<text x="72" y="352" font-size="65" font-weight="500" letter-spacing="-2.5" '
-        f'fill="{INK}" data-max-x="608">Spatial Player</text>',
+        f'fill="{INK}" data-max-x="608">Spatial Player</text>'),
         f'<text x="75" y="413" font-size="26" font-weight="400" letter-spacing="-.4" '
         f'fill="{SECONDARY}">See sound in space.</text>',
         f'<path d="M75 475h32" stroke="{ORANGE}" stroke-width="3"/>',
@@ -170,9 +198,9 @@ def export_png(svg_path, browser_override=None):
     browser = checker.chrome(browser_override)
     output = svg_path.with_suffix('.png').resolve()
     probe = """
-const bounds = [...document.querySelectorAll('text')].map(t => {
+const bounds = [...document.querySelectorAll('text, g[data-max-x]')].map(t => {
   const b = t.getBBox();
-  return {text: t.textContent, x: b.x, y: b.y, width: b.width, height: b.height,
+  return {text: t.getAttribute('aria-label') || t.textContent, x: b.x, y: b.y, width: b.width, height: b.height,
           maxX: +(t.dataset.maxX || 1216)};
 });
 document.querySelector('#metrics').textContent = JSON.stringify(bounds);
@@ -215,12 +243,15 @@ document.querySelector('#metrics').textContent = JSON.stringify(bounds);
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--output', type=Path, default=OUTPUT)
+    parser.add_argument('--output', type=Path)
+    parser.add_argument('--dot-matrix', action='store_true', help='Use the player channel lettering for the title')
     parser.add_argument('--png', action='store_true', help='Also export PNG using an installed browser')
     parser.add_argument('--browser', help='Chrome, Chromium or Edge executable')
     args = parser.parse_args()
+    if args.output is None:
+        args.output = OUTPUT.with_stem('social-preview-dot-matrix') if args.dot_matrix else OUTPUT
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(build(), encoding='utf-8')
+    args.output.write_text(build(args.dot_matrix), encoding='utf-8')
     print(f'{args.output}: {args.output.stat().st_size:,} bytes')
     if args.png:
         export_png(args.output, args.browser)
