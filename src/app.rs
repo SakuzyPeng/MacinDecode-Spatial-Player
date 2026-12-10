@@ -642,8 +642,15 @@ enum PlaylistStep {
     Next,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DeviceResume {
+    Queued,
+    Seek,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct DeviceWait {
+    resume: DeviceResume,
     request_id: u64,
     playback_epoch: u64,
     frame: u64,
@@ -1016,6 +1023,37 @@ impl PlayerApp {
         }
     }
 
+    fn wait_for_endpoint(&mut self, target: u64, duration: Option<u64>) {
+        let request_id = self.decoder.request_id();
+        let playback_epoch = self.decoder.playback_epoch();
+        let (resume, frame) = if self
+            .output
+            .is_configured_for_playback(request_id, playback_epoch)
+        {
+            let snapshot = self.output.snapshot();
+            // On an in-file layout change the previous bed is drained and the
+            // first block of the new bed has already been returned to the FIFO.
+            let resume = if snapshot.phase() == OutputPhase::Unavailable {
+                DeviceResume::Queued
+            } else {
+                DeviceResume::Seek
+            };
+            (resume, snapshot.playhead_frames())
+        } else {
+            // Admission can precede the first device scan. No output has taken a block.
+            (DeviceResume::Queued, target)
+        };
+        self.waiting_for_device = Some(DeviceWait {
+            resume,
+            request_id,
+            playback_epoch,
+            frame: frame.min(duration.unwrap_or(u64::MAX)),
+            scene: self.scene_signature().cloned(),
+        });
+        self.output.pause();
+        self.output.reset();
+    }
+
     fn seek_for_endpoint_switch(&mut self, target: u64) -> Result<(), String> {
         // Indexing can still be in progress while the old endpoint is playing.
         // A rejected seek leaves both the current FIFO and transport untouched.
@@ -1153,53 +1191,39 @@ impl PlayerApp {
         {
             self.waiting_for_device = None;
         }
+        let mut queued_wait = None;
         if let Some(waiting) = self.waiting_for_device.as_ref() {
             if desired_device.is_none() {
-                self.output.pause();
-                self.output.reset();
                 self.status =
                     StatusLine::warning(self.output.device_wait_message(self.scene_signature()));
                 context.request_repaint_after(Duration::from_secs(2));
                 return;
             }
-            match self.decoder.seek(waiting.frame) {
-                Ok(()) => {
-                    self.waiting_for_device = None;
-                    self.playback_restore_pending = true;
-                    self.status = StatusLine::idle("Compatible audio endpoint restored; resuming");
-                    context.request_repaint_after(Duration::from_millis(20));
-                    return;
+            if waiting.resume == DeviceResume::Seek {
+                match self.decoder.seek(waiting.frame) {
+                    Ok(()) => {
+                        self.waiting_for_device = None;
+                        self.playback_restore_pending = true;
+                        self.status =
+                            StatusLine::idle("Compatible audio endpoint restored; resuming");
+                        context.request_repaint_after(Duration::from_millis(20));
+                    }
+                    Err(error) => {
+                        self.status = StatusLine::warning(format!(
+                            "Compatible endpoint restored, but playback cannot resume yet: {error}"
+                        ));
+                        context.request_repaint_after(Duration::from_millis(50));
+                    }
                 }
-                Err(error) => {
-                    self.status = StatusLine::warning(format!(
-                        "Compatible endpoint restored, but playback cannot resume yet: {error}"
-                    ));
-                    context.request_repaint_after(Duration::from_millis(50));
-                    return;
-                }
+                return;
             }
+            queued_wait = self.waiting_for_device.take();
+            self.playback_restore_pending = true;
         }
         if let Some(metrics) = ready_scene
             && desired_device.is_none()
         {
-            let frame = if self
-                .output
-                .is_configured_for_playback(request_id, playback_epoch)
-            {
-                self.output.snapshot().playhead_frames()
-            } else {
-                metrics.target_frame()
-            }
-            .min(metrics.duration_frames().unwrap_or(u64::MAX));
-            let scene = self.scene_signature().cloned();
-            self.output.pause();
-            self.output.reset();
-            self.waiting_for_device = Some(DeviceWait {
-                request_id,
-                playback_epoch,
-                frame,
-                scene,
-            });
+            self.wait_for_endpoint(metrics.target_frame(), metrics.duration_frames());
             self.status =
                 StatusLine::warning(self.output.device_wait_message(self.scene_signature()));
             context.request_repaint_after(Duration::from_secs(2));
@@ -1268,20 +1292,23 @@ impl PlayerApp {
                     .metrics()
                     .ok_or_else(|| "Ready decoder state has no Scene metrics".to_owned())
                     .and_then(|metrics| {
-                        let scene_signature =
-                            metrics.scene_signature().cloned().ok_or_else(|| {
+                        let scene_signature = queued_wait
+                            .as_ref()
+                            .and_then(|wait| wait.scene.as_ref())
+                            .or_else(|| metrics.scene_signature())
+                            .cloned()
+                            .ok_or_else(|| {
                                 "Ready decoder state has no renderable Scene signature".to_owned()
                             })?;
-                        let output_device = self
-                            .output
-                            .resolved_device(metrics.object_count(), self.scene_signature())
-                            .ok_or_else(|| {
-                                "No active audio endpoint can host this Scene".to_owned()
-                            })?;
+                        let output_device = desired_device.ok_or_else(|| {
+                            "No active audio endpoint can host this Scene".to_owned()
+                        })?;
                         OutputStreamConfig::new(
                             request_id,
                             playback_epoch,
-                            metrics.target_frame(),
+                            queued_wait
+                                .as_ref()
+                                .map_or(metrics.target_frame(), |wait| wait.frame),
                             metrics.sample_rate(),
                             scene_signature,
                             output_device,
@@ -6796,6 +6823,7 @@ Filter 10: ON WAT Fc 500 Hz Gain 1 dB Q 1
     #[test]
     fn device_wait_is_scoped_to_the_playback_epoch() {
         let waiting = DeviceWait {
+            resume: DeviceResume::Seek,
             scene: None,
             request_id: 7,
             playback_epoch: 3,

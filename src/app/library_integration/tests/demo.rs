@@ -53,6 +53,53 @@ fn rejected_endpoint_seek_keeps_presenting_the_current_epoch() {
     });
 }
 
+#[test]
+#[cfg(macinrender_output)]
+fn endpoint_wait_reuses_an_untouched_queue_but_reseeks_an_interrupted_stream() {
+    use crate::app::DeviceResume;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, context) = open(dir.path());
+    settle(&mut app, &context);
+    activate_demo(&mut app, &context);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        app.sync_decoder(&context);
+        if app.decoder.snapshot().phase() == DecodePhase::Ready {
+            break;
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let epoch = app.decoder.playback_epoch();
+    app.wait_for_endpoint(0, None);
+    assert_eq!(
+        app.waiting_for_device.as_ref().unwrap().resume,
+        DeviceResume::Queued
+    );
+    until(&mut app, &context, |a| {
+        a.output.snapshot().playhead_frames() > 4096
+    });
+    assert_eq!(app.decoder.playback_epoch(), epoch);
+    assert!(app.waiting_for_device.is_none());
+
+    let presented = app.output.snapshot().playhead_frames();
+    app.playback_intent = false;
+    app.wait_for_endpoint(0, None);
+    let waiting = app.waiting_for_device.as_ref().unwrap();
+    assert_eq!(
+        (waiting.resume, waiting.frame),
+        (DeviceResume::Seek, presented)
+    );
+    until(&mut app, &context, |a| {
+        a.decoder.playback_epoch() != epoch && a.output.snapshot().can_play()
+    });
+    assert_eq!(
+        app.decoder.snapshot().metrics().unwrap().target_frame(),
+        presented
+    );
+    assert!(!app.output.snapshot().is_playing());
+}
+
 #[cfg(feature = "decode")]
 fn widget(output: &egui::FullOutput, label: &str) -> egui::Pos2 {
     painted_text(output)
