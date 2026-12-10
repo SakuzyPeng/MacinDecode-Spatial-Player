@@ -3,8 +3,8 @@
 #include "adm/c_api.h"
 #include "mr_headmotion.h"
 
-#if ADM_API_VERSION < 15600
-#error MacinDecode requires MacinRender C ABI v1.56 or later
+#if ADM_API_VERSION < 15700
+#error MacinDecode requires MacinRender C ABI v1.57 or later
 #endif
 
 _Static_assert(ADM_SPEAKER_GEOMETRY_STANDARD == 0 && ADM_SPEAKER_GEOMETRY_APPLE == 1 &&

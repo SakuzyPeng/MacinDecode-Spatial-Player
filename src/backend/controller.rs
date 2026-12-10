@@ -527,6 +527,19 @@ impl SpatialOutputController {
             if self.config.as_ref() == Some(config) {
                 return;
             }
+            // An in-file transition can require a different bed before decoder
+            // metrics catch up. Park at its first frame for the normal device wait.
+            if self.settings.mode.resolved() == SpatialBackendKind::SystemSpatial
+                && self.settings.system_layout(Some(&config.scene_signature))
+                    == super::SystemBed::Immersive(super::SpeakerLayout::EightOneFourFour)
+                && !self.system_device_available(&self.settings, Some(&config.scene_signature))
+            {
+                self.reset();
+                self.snapshot.phase = OutputPhase::Unavailable;
+                self.snapshot.playhead_frames = config.start_frame;
+                self.config = Some(config.clone());
+                return;
+            }
             if self.prepared_session.is_none()
                 && let Some(runtime) = &mut self.runtime
                 && self.pending_hot.as_ref().is_none_or(|pending| {
@@ -643,9 +656,8 @@ impl SpatialOutputController {
         }
     }
 
-    pub fn poll(&mut self) {
-        self.legacy.poll();
-        #[cfg(all(windows_spatial_output, macinrender_output))]
+    #[cfg(all(windows_spatial_output, macinrender_output))]
+    fn refresh_system_endpoint(&mut self) {
         if self.legacy.device_catalog_ready() && self.legacy.device_catalog_error().is_none() {
             self.system_endpoint = self
                 .legacy
@@ -656,6 +668,12 @@ impl SpatialOutputController {
                     d.system_binding(&self.system_endpoint)
                 });
         }
+    }
+
+    pub fn poll(&mut self) {
+        self.legacy.poll();
+        #[cfg(all(windows_spatial_output, macinrender_output))]
+        self.refresh_system_endpoint();
         #[cfg(macinrender_output)]
         {
             self.recover_source_reset();
@@ -813,6 +831,18 @@ impl SpatialOutputController {
     pub fn scene_view(&self) -> &SceneViewMirror {
         self.legacy.scene_view()
     }
+    pub fn playback_scene(&self, request: u64, epoch: u64) -> Option<&SceneSignature> {
+        #[cfg(macinrender_output)]
+        if self.uses_macinrender() {
+            return self
+                .config
+                .as_ref()
+                .filter(|c| c.request_id == request && c.playback_epoch == epoch)
+                .map(|c| &c.scene_signature);
+        }
+        let _ = (request, epoch);
+        None
+    }
     pub fn is_configured_for_playback(&self, request: u64, epoch: u64) -> bool {
         #[cfg(macinrender_output)]
         if self.uses_macinrender() {
@@ -823,11 +853,18 @@ impl SpatialOutputController {
         }
         self.legacy.is_configured_for_playback(request, epoch)
     }
-    pub fn speaker_geometry_label(&self, renderer: super::SpeakerRenderer) -> &str {
+    #[cfg_attr(
+        not(all(windows_spatial_output, macinrender_output)),
+        allow(
+            clippy::unused_self,
+            reason = "Windows labels depend on the active endpoint"
+        )
+    )]
+    pub fn speaker_geometry_label(&self, renderer: super::SpeakerRenderer) -> &'static str {
         #[cfg(all(windows_spatial_output, macinrender_output))]
         {
-            let _ = renderer;
             use macindecode_windows_spatial_audio::ActiveSpatialFormat;
+            let _ = renderer;
             let device = self.legacy.devices().iter().find(|d| d.is_default());
             let format = device.and_then(|d| d.active_format.as_ref());
             match (&self.system_endpoint, format) {
@@ -913,6 +950,48 @@ impl SpatialOutputController {
             _ => Some(u32::try_from(source_count).unwrap_or(u32::MAX)),
         }
     }
+    #[cfg_attr(
+        not(all(windows_spatial_output, macinrender_output)),
+        allow(
+            clippy::unused_self,
+            reason = "only Windows exposes a static speaker mask"
+        )
+    )]
+    pub fn offers_static_8144(&self) -> bool {
+        #[cfg(all(windows_spatial_output, macinrender_output))]
+        {
+            self.legacy.device_catalog_ready()
+                && self.legacy.device_catalog_error().is_none()
+                && self
+                    .legacy
+                    .devices()
+                    .iter()
+                    .find(|d| d.is_default())
+                    .is_some_and(|device| {
+                        device
+                            .native_static_mask
+                            .as_ref()
+                            .and_then(|result| result.as_ref().ok())
+                            .is_some_and(|mask| mask.supports_8_1_4_4())
+                    })
+        }
+        #[cfg(not(all(windows_spatial_output, macinrender_output)))]
+        {
+            false
+        }
+    }
+
+    pub fn device_wait_message(&self, scene: Option<&SceneSignature>) -> &'static str {
+        if self.settings.mode.resolved() == SpatialBackendKind::SystemSpatial
+            && self.settings.system_layout(scene)
+                == super::SystemBed::Immersive(super::SpeakerLayout::EightOneFourFour)
+        {
+            "Waiting for a default endpoint with all 17 static speakers for 8.1.4.4. You can select 7.1.4 in Speakers / System."
+        } else {
+            "No active audio endpoint can host this Scene; waiting without closing the file"
+        }
+    }
+
     fn system_device_available(
         &self,
         settings: &OutputSettings,
@@ -921,6 +1000,12 @@ impl SpatialOutputController {
         #[cfg(test)]
         if settings.null_output {
             return true;
+        }
+        if settings.system_layout(scene)
+            == super::SystemBed::Immersive(super::SpeakerLayout::EightOneFourFour)
+        {
+            // A static-only bed needs no dynamic budget, even if that query failed.
+            return self.offers_static_8144();
         }
         !cfg!(target_os = "windows")
             || !self.legacy.device_catalog_ready
@@ -1301,6 +1386,147 @@ mod tests {
             OutputDeviceSelection::SystemDefault,
         )
         .unwrap()
+    }
+
+    #[cfg(windows_spatial_output)]
+    #[test]
+    fn static_8144_waits_for_the_default_mask_and_never_blocks_an_unrelated_source_bed() {
+        use super::super::SpeakerLayout;
+        use macindecode_windows_spatial_audio::NativeStaticMask as Mask;
+        let mut output = SpatialOutputController::new();
+        let settings = OutputSettings {
+            mode: SpatialBackendKind::SystemSpatial,
+            layout: SpeakerLayout::EightOneFourFour,
+            ..Default::default()
+        };
+        output.install_settings(settings);
+        let endpoint = |is_default, mask| OutputDeviceInfo {
+            id: format!("device-{is_default}"),
+            label: "Test".into(),
+            is_default,
+            max_dynamic_objects: None,
+            native_static_mask: Some(Ok(Mask(mask))),
+            active_format: None,
+            spatial_error: None,
+        };
+        output.legacy.devices = vec![endpoint(false, 0x3fffe), endpoint(true, 0x1ffe)];
+        output.legacy.device_catalog_ready = true;
+        let ready = |out: &SpatialOutputController| out.resolved_device(64, None).is_some();
+        assert!(!ready(&output));
+        output.legacy.devices[1].native_static_mask = Some(Ok(Mask(0xffffe)));
+        assert!(ready(&output)); // A failed dynamic query is immaterial.
+        output.legacy.devices[1].max_dynamic_objects = Some(0);
+        assert!(ready(&output));
+        output.legacy.devices[1].native_static_mask = Some(Err("query failed".into()));
+        assert!(!ready(&output));
+        output.legacy.devices[1].native_static_mask = Some(Ok(Mask(0x3fffe)));
+        assert!(ready(&output));
+        output.legacy.devices[1].native_static_mask = Some(Ok(Mask(0x1ffe)));
+        output.legacy.devices[1].max_dynamic_objects = Some(11);
+        let bed = crate::apac::FixedLayout::TwentyTwoTwo
+            .layout()
+            .scene_block(48_000, 0, &[])
+            .unwrap();
+        assert!(
+            output
+                .resolved_device(22, Some(&SceneSignature::from_block(&bed)))
+                .is_some()
+        );
+        assert_eq!(output.settings.layout, SpeakerLayout::EightOneFourFour);
+        output.settings.layout = SpeakerLayout::SevenOneFour;
+        assert!(ready(&output));
+    }
+
+    #[cfg(windows_spatial_output)]
+    #[test]
+    #[ignore = "opens the default Windows endpoint and presents silence on a 17-channel static bed"]
+    fn windows_default_8144_presents_silence_with_both_speaker_renderers() {
+        use super::super::{SpeakerLayout, SpeakerRenderer};
+        use crate::decoder::SceneLfePcm;
+        for renderer in [SpeakerRenderer::SafVbap, SpeakerRenderer::TripleBalance] {
+            let mut output = SpatialOutputController::new();
+            output.install_settings(OutputSettings {
+                mode: SpatialBackendKind::SystemSpatial,
+                layout: SpeakerLayout::EightOneFourFour,
+                speaker_renderer: renderer,
+                ..Default::default()
+            });
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !output.device_catalog_ready() {
+                output.poll();
+                assert!(
+                    Instant::now() < deadline,
+                    "{:?}",
+                    output.device_catalog_error()
+                );
+                thread::sleep(Duration::from_millis(10));
+            }
+            assert!(
+                output.offers_static_8144(),
+                "the default endpoint needs all 17 static roles"
+            );
+            let state = |p| Some(SpatialObjectState::new(true, Some(p), Some(1.), true));
+            let block = |start| {
+                DecodedSceneBlock::new(
+                    48_000,
+                    start,
+                    1024,
+                    1,
+                    0,
+                    None,
+                    true,
+                    vec![
+                        SceneObjectPcm::new(
+                            7,
+                            state(SpatialPosition::new(-0.25, 0.25, -1.)),
+                            vec![0.; 1024],
+                        ),
+                        SceneObjectPcm::new(
+                            8,
+                            state(SpatialPosition::new(0., -1., 0.)),
+                            vec![0.; 1024],
+                        ),
+                    ],
+                    Some(SceneLfePcm::new(
+                        9,
+                        Some(SpatialObjectState::new(true, None, Some(1.), true)),
+                        vec![0.; 1024],
+                    )),
+                    Vec::new(),
+                )
+            };
+            let sig = SceneSignature::from_block(&block(0));
+            let device = output.resolved_device(2, Some(&sig)).unwrap();
+            let key = PlaybackKey::new(41, 1);
+            let (queue, reader) = scene_queue_pair(key);
+            for i in 0..24 {
+                queue.try_push(key, block(i * 1024)).unwrap();
+            }
+            queue.mark_end_of_stream(key);
+            let config = OutputStreamConfig::new(41, 1, 0, 48_000, sig, device.clone()).unwrap();
+            output.set_master_gain(0.);
+            output.ensure_configured(&config, reader);
+            output.play();
+            let deadline = Instant::now() + Duration::from_secs(10);
+            loop {
+                output.poll();
+                let snap = output.snapshot();
+                assert_ne!(snap.phase(), OutputPhase::Failed, "{renderer:?}: {snap:?}");
+                if snap.phase() == OutputPhase::Ended {
+                    assert_eq!(snap.playhead_frames(), 24 * 1024);
+                    eprintln!(
+                        "{renderer:?} · {device:?} · {} frames presented",
+                        snap.playhead_frames()
+                    );
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "{renderer:?} timed out: {snap:?}"
+                );
+                thread::sleep(Duration::from_millis(5));
+            }
+        }
     }
 
     #[test]

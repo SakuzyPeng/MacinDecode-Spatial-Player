@@ -62,7 +62,7 @@ See [APAC multichannel playback](docs/MANUAL.en.md#apac-multichannel-playback).
 
 **Experimental third-party E-AC-3 playback** uses [OpenJOC](https://github.com/chyinan/OpenJOC). Playback status and track details show the selected mode. Supported 48 kHz JOC tracks play as reconstructed objects with separate LFE. Ordinary E-AC-3 plays as channels. If the first access unit cannot bind JOC objects, the entire track plays its independent I0 presentation (usually 5.1), with the reason shown in Details. A later decoder failure reports the access unit and time. Channel and I0 seeks warm the filters with the preceding access unit. JOC object playback can also start near the target when consecutive packets fully update the objects. For inherited mixing coefficients or ramps spanning frames, the player restores an in-memory checkpoint. A first seek beyond the indexed region can take longer.
 
-For object audio, choose SAF VBAP or Triple Balance under **Speakers → Speaker renderer** in system spatial mode. With either renderer, use **Speaker layout** to select 7.1.4, 9.1.6 or 22.2. See the [input and LFE limits](docs/MANUAL.en.md#speaker-renderer).
+For object audio, choose SAF VBAP or Triple Balance under **Speakers → Speaker renderer** in system spatial mode. With either renderer, use **Speaker layout** to select 7.1.4, 9.1.6 or 22.2. Windows also offers 8.1.4.4 when the default endpoint has all 17 static speakers. The default layout remains 7.1.4. See the [input and LFE limits](docs/MANUAL.en.md#speaker-renderer).
 
 ## Exporting the object view
 
@@ -257,7 +257,7 @@ current track — the app keeps using the file handle it already opened.
 - **APAC BWE2 is not decoded yet**: APAC Core v0.2.0's default build has no BWE2 numerical restoration
   (the LSF tables it needs are not distributed with the source), so a file with active BWE2 frames fails
   to decode with `bwe2-unavailable`.
-- **Triple Balance** needs 48 kHz input when an LFE is present or the output is 22.2. Dual-LFE object audio automatically folds onto one LFE bus in all three layouts. Discrete programmes automatically use direct channel routing.
+- **Triple Balance** needs 48 kHz input when an LFE is present or the output is 22.2. Dual-LFE object audio automatically folds onto one LFE bus for every supported layout. Discrete programmes automatically use direct channel routing.
 - **Seeking has prerequisites:** MP4/M4A needs a container sync sample *and* Full random access as
   reported by the decoder; raw `.ac4` needs sync-frame ranges plus Full random access.
 - A raw `.ac4` stream that changes sample rate mid-file stops safely with an error rather than

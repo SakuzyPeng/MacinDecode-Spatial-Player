@@ -642,15 +642,16 @@ enum PlaylistStep {
     Next,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct DeviceWait {
     request_id: u64,
     playback_epoch: u64,
     frame: u64,
+    scene: Option<crate::decoder::SceneSignature>,
 }
 
 impl DeviceWait {
-    const fn belongs_to(self, request_id: u64, playback_epoch: u64) -> bool {
+    const fn belongs_to(&self, request_id: u64, playback_epoch: u64) -> bool {
         self.request_id == request_id && self.playback_epoch == playback_epoch
     }
 }
@@ -1129,22 +1130,22 @@ impl PlayerApp {
         .flatten();
         let desired_device = ready_scene.and_then(|m| {
             self.output
-                .resolved_device(m.object_count(), m.scene_signature())
+                .resolved_device(m.object_count(), self.scene_signature())
         });
 
         if self
             .waiting_for_device
+            .as_ref()
             .is_some_and(|waiting| !waiting.belongs_to(request_id, playback_epoch))
         {
             self.waiting_for_device = None;
         }
-        if let Some(waiting) = self.waiting_for_device {
+        if let Some(waiting) = self.waiting_for_device.as_ref() {
             if desired_device.is_none() {
                 self.output.pause();
                 self.output.reset();
-                self.status = StatusLine::warning(
-                    "No active audio endpoint can host this Scene; waiting without closing the file",
-                );
+                self.status =
+                    StatusLine::warning(self.output.device_wait_message(self.scene_signature()));
                 context.request_repaint_after(Duration::from_secs(2));
                 return;
             }
@@ -1177,16 +1178,17 @@ impl PlayerApp {
                 metrics.target_frame()
             }
             .min(metrics.duration_frames().unwrap_or(u64::MAX));
+            let scene = self.scene_signature().cloned();
             self.output.pause();
             self.output.reset();
             self.waiting_for_device = Some(DeviceWait {
                 request_id,
                 playback_epoch,
                 frame,
+                scene,
             });
-            self.status = StatusLine::warning(
-                "No active audio endpoint can host this Scene; waiting without closing the file",
-            );
+            self.status =
+                StatusLine::warning(self.output.device_wait_message(self.scene_signature()));
             context.request_repaint_after(Duration::from_secs(2));
             return;
         }
@@ -1230,7 +1232,7 @@ impl PlayerApp {
         {
             let desired_device = self
                 .output
-                .resolved_device(metrics.object_count(), metrics.scene_signature());
+                .resolved_device(metrics.object_count(), self.scene_signature());
             if desired_device.as_ref() != self.output.configured_device()
                 && desired_device.is_some()
             {
@@ -1269,7 +1271,7 @@ impl PlayerApp {
                             })?;
                         let output_device = self
                             .output
-                            .resolved_device(metrics.object_count(), metrics.scene_signature())
+                            .resolved_device(metrics.object_count(), self.scene_signature())
                             .ok_or_else(|| {
                                 "No active audio endpoint can host this Scene".to_owned()
                             })?;
@@ -1586,10 +1588,19 @@ impl PlayerApp {
     }
 
     fn scene_signature(&self) -> Option<&crate::decoder::SceneSignature> {
-        self.decoder
-            .snapshot()
-            .metrics()
-            .and_then(DecodeMetrics::scene_signature)
+        let request = self.decoder.request_id();
+        let epoch = self.decoder.playback_epoch();
+        self.waiting_for_device
+            .as_ref()
+            .filter(|wait| wait.belongs_to(request, epoch))
+            .and_then(|wait| wait.scene.as_ref())
+            .or_else(|| self.output.playback_scene(request, epoch))
+            .or_else(|| {
+                self.decoder
+                    .snapshot()
+                    .metrics()
+                    .and_then(DecodeMetrics::scene_signature)
+            })
     }
 
     fn discrete_bed(&self) -> Option<crate::backend::SystemBed> {
@@ -1867,6 +1878,7 @@ impl PlayerApp {
             support,
             self.output
                 .speaker_geometry_label(settings.speaker_renderer),
+            self.output.offers_static_8144(),
         );
     }
 
@@ -4342,6 +4354,7 @@ fn draw_speakers_page(
     lfe_count: usize,
     triple_balance: Option<Result<(), &str>>,
     geometry: &str,
+    offers_8144: bool,
 ) {
     ui_kit::card(ui, |ui| {
         ui.horizontal_wrapped(|ui| {
@@ -4379,22 +4392,16 @@ fn draw_speakers_page(
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("Speaker layout").strong());
-            ui_kit::segmented(
-                ui,
-                &mut settings.layout,
-                &[
-                    (
-                        SpeakerLayout::SevenOneFour,
-                        SpeakerLayout::SevenOneFour.label(),
-                    ),
-                    (SpeakerLayout::NineOneSix, SpeakerLayout::NineOneSix.label()),
-                    (
-                        SpeakerLayout::TwentyTwoTwo,
-                        SpeakerLayout::TwentyTwoTwo.label(),
-                    ),
-                ],
-            );
+            let choices: Vec<_> = SpeakerLayout::ALL
+                .into_iter()
+                .filter(|layout| *layout != SpeakerLayout::EightOneFourFour || offers_8144)
+                .map(|layout| (layout, layout.label()))
+                .collect();
+            ui_kit::segmented(ui, &mut settings.layout, &choices);
         });
+        if settings.layout == SpeakerLayout::EightOneFourFour && !offers_8144 {
+            ui.label("Saved layout: 8.1.4.4 · the default endpoint has not confirmed all 17 static speakers. Select another layout or reconnect a compatible endpoint.");
+        }
         ui.add_space(4.0);
         ui.label(
             RichText::new(format!("{geometry} · system default output"))
@@ -6786,6 +6793,7 @@ Filter 10: ON WAT Fc 500 Hz Gain 1 dB Q 1
     #[test]
     fn device_wait_is_scoped_to_the_playback_epoch() {
         let waiting = DeviceWait {
+            scene: None,
             request_id: 7,
             playback_epoch: 3,
             frame: 96_000,

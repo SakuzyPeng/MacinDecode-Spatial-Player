@@ -1725,6 +1725,7 @@ pub fn output_devices() -> Result<Vec<(String, String, bool)>, String> {
 #[cfg(all(test, native_macinrender))]
 mod tests {
     use super::*;
+    use std::time::{Duration, Instant};
     // Small enough to fit the prepared-state cache during an HRTF switch.
     const CACHEABLE_SOFA: &str = concat!(
         env!("MACINRENDER_CORE_SOURCE"),
@@ -2006,7 +2007,6 @@ mod tests {
     #[ignore = "requires MACINDECODE_AC4_TEST_SOFA; validates concurrent HRTF preparation"]
     fn hrtf_preparation_keeps_the_producer_and_output_controls_live() {
         use std::sync::atomic::{AtomicBool, Ordering};
-        use std::time::{Duration, Instant};
         let path = std::env::var("MACINDECODE_AC4_TEST_SOFA").expect("set SOFA path");
         let settings = RendererSettings {
             endpoint_geometry: None,

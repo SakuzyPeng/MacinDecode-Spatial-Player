@@ -31,8 +31,8 @@ macro_rules! api {
                 }
                 let api = Self { $($name,)* };
                 // SAFETY: validated version entrypoints take no pointers.
-                if unsafe { (api.adm_api_version_major)() } != 1 || unsafe { (api.adm_api_version_minor)() } < 56 {
-                    return Err("MacinRender C ABI v1.56 or later is required".into());
+                if unsafe { (api.adm_api_version_major)() } != 1 || unsafe { (api.adm_api_version_minor)() } < 57 {
+                    return Err("MacinRender C ABI v1.57 or later is required".into());
                 }
                 let _ = CACHED.set(api.clone());
                 Ok(api)

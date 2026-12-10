@@ -97,6 +97,9 @@ impl SystemBed {
                 c"U-110",
             ],
             Self::Immersive(SpeakerLayout::SevenOneFour) => FixedLayout::SevenOneFour.labels(),
+            // This bed is only offered for object rendering. from_scene always
+            // chooses a source layout for discrete channels.
+            Self::Immersive(SpeakerLayout::EightOneFourFour) => return None,
             Self::Immersive(SpeakerLayout::NineOneSix) => FixedLayout::NineOneSix.labels(),
             Self::Immersive(SpeakerLayout::TwentyTwoTwo) => FixedLayout::TwentyTwoTwo.labels(),
         };

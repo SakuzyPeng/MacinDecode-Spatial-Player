@@ -23,7 +23,10 @@ impl TripleBalanceMetadata {
     }
 
     fn lower_bounds(self) -> [f32; 3] {
-        let floor = if self.layout == SpeakerLayout::TwentyTwoTwo {
+        let floor = if matches!(
+            self.layout,
+            SpeakerLayout::TwentyTwoTwo | SpeakerLayout::EightOneFourFour
+        ) {
             -1.0
         } else {
             0.0
@@ -220,7 +223,8 @@ pub(in crate::backend) fn demo_incompatibility(layout: SpeakerLayout) -> Option<
     use crate::decoder::demo::stage::{Motion, ORBIT_RADIUS, arrange, element_id, timbres};
     use std::sync::OnceLock;
 
-    static CHECKS: OnceLock<[(SpeakerLayout, Option<String>); 3]> = OnceLock::new();
+    static CHECKS: OnceLock<[(SpeakerLayout, Option<String>); SpeakerLayout::ALL.len()]> =
+        OnceLock::new();
     let checks = CHECKS.get_or_init(|| {
         let mut score = arrange(crate::decoder::demo::SAMPLE_RATE, &timbres());
         score.placements.sort_by_key(|p| (p.onset, p.slot));
@@ -410,11 +414,28 @@ mod tests {
     }
 
     #[test]
-    fn compatibility_changes_only_supported_fields_and_preserves_the_222_lower_layer() {
+    fn strict_static_8144_accepts_the_lower_plane() {
+        let strict = TripleBalanceMetadata {
+            layout: SpeakerLayout::EightOneFourFour,
+            correct: false,
+        };
+        let mut state = native::ObjectState {
+            position: Some([0., -1., -1.]),
+            ..Default::default()
+        };
+        strict.apply(7, 10, POSITION, &mut state).unwrap();
+        assert_eq!(state.position, Some([0., -1., -1.]));
+        state.position = Some([0., -1., -1.1]);
+        assert!(strict.apply(7, 10, POSITION, &mut state).is_err());
+    }
+
+    #[test]
+    fn compatibility_changes_only_supported_fields_and_preserves_lower_layers() {
         for (layout, floor) in [
             (SpeakerLayout::SevenOneFour, 0.),
             (SpeakerLayout::NineOneSix, 0.),
             (SpeakerLayout::TwentyTwoTwo, -0.5),
+            (SpeakerLayout::EightOneFourFour, -0.5),
         ] {
             let policy = TripleBalanceMetadata {
                 layout,

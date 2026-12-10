@@ -63,7 +63,7 @@ impl ActiveEngine {
                 "Stereo · MacinRender",
             ),
             Self::Speakers => (
-                "SAF VBAP or Triple Balance for 7.1.4, 9.1.6 and 22.2 speaker layouts.",
+                "SAF VBAP or Triple Balance for object audio. Discrete channels follow their source layout.",
                 "Multichannel · System",
             ),
             Self::WindowsPassthrough => (

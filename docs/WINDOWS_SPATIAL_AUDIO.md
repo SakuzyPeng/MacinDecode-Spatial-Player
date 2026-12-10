@@ -38,6 +38,8 @@ native crate 看不到 AC-4 bitstream、Core Session 或 Core 的借用类型。
 
 默认端点的活动格式取自 WinRT 的 `ActiveSpatialAudioFormat`。端点目录用 `PKEY_AudioEndpoint_GUID` 匹配渲染接口。系统空间音频的渲染器和输出使用相同的 Core 几何预设。明确关闭、Windows Sonic、Dolby Atmos for Headphones 和 DTS Headphone:X 分别映射到对应预设。家庭影院或未知格式使用标准几何。读取失败时沿用同一端点最近的有效几何，首次失败使用标准几何。更换默认端点或有效几何时沿用已呈现的播放位置。播放器不修改 Windows 空间音效设置。
 
+Windows 系统空间音频的对象输出默认使用 7.1.4。只有默认端点报告全部 17 路静态声道，设置页才提供 8.1.4.4。该布局使用四个底层、后中和一个 LFE，动态额度为零时同样可用。更换到不兼容的默认端点后，播放器保留对象布局与进度并等候，手选 7.1.4 也可继续。离散 22.2 始终按片源布局路由。
+
 ## Quantum 适配
 
 - Windows 每次 `BeginUpdatingAudioObjects` 给出的 frame count 可以跨越多个 Scene block；adapter 会连续

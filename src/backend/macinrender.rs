@@ -105,6 +105,13 @@ impl Drop for PreparedSession {
 }
 
 impl OutputDeviceSelection {
+    #[cfg_attr(
+        not(windows_spatial_output),
+        allow(
+            clippy::unused_self,
+            reason = "only Windows associates geometry with the resolved endpoint"
+        )
+    )]
     pub(super) fn renderer_for(
         &self,
         settings: &OutputSettings,
@@ -1831,7 +1838,7 @@ pub(super) struct DeviceCatalog {
     receive: std::sync::mpsc::Receiver<Result<Vec<OutputDeviceInfo>, String>>,
     stop: std::sync::mpsc::Sender<()>,
     join: Option<JoinHandle<()>>,
-    triple_balance: Arc<std::sync::OnceLock<[Result<(), String>; 3]>>,
+    triple_balance: Arc<std::sync::OnceLock<[Result<(), String>; super::SpeakerLayout::ALL.len()]>>,
 }
 impl DeviceCatalog {
     pub fn spawn() -> Self {

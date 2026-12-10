@@ -147,10 +147,8 @@ fn check_renderers() -> Result<Vec<serde_json::Value>, String> {
             },
         )
     });
-    for (name, renderer) in renderers
-        .into_iter()
-        .chain([("room-binaural", builtin.renderer())])
-    {
+    let room = ("room-binaural", builtin.renderer());
+    for (name, renderer) in renderers.into_iter().chain([room]) {
         let has_tail = renderer.room.is_some();
         let started = Instant::now();
         let mut session = Session::new(&Config {

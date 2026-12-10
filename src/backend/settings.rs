@@ -238,16 +238,27 @@ pub enum SpeakerLayout {
     #[default]
     #[serde(rename = "7.1.4")]
     SevenOneFour,
+    #[serde(rename = "8.1.4.4")]
+    EightOneFourFour,
     #[serde(rename = "9.1.6")]
     NineOneSix,
     #[serde(rename = "22.2")]
     TwentyTwoTwo,
 }
 impl SpeakerLayout {
+    #[cfg(target_os = "windows")]
+    pub const ALL: [Self; 4] = [
+        Self::SevenOneFour,
+        Self::EightOneFourFour,
+        Self::NineOneSix,
+        Self::TwentyTwoTwo,
+    ];
+    #[cfg(not(target_os = "windows"))]
     pub const ALL: [Self; 3] = [Self::SevenOneFour, Self::NineOneSix, Self::TwentyTwoTwo];
     pub const fn label(self) -> &'static str {
         match self {
             Self::SevenOneFour => "7.1.4",
+            Self::EightOneFourFour => "8.1.4.4",
             Self::NineOneSix => "9.1.6",
             Self::TwentyTwoTwo => "22.2",
         }
@@ -256,13 +267,14 @@ impl SpeakerLayout {
     pub const fn core_id(self) -> &'static str {
         match self {
             Self::SevenOneFour => "4+7+0",
+            Self::EightOneFourFour => "8.1.4.4",
             Self::NineOneSix => "9.1.6",
             Self::TwentyTwoTwo => "9+10+3",
         }
     }
     pub const fn dynamic_budget(self) -> u32 {
         match self {
-            Self::SevenOneFour => 0,
+            Self::SevenOneFour | Self::EightOneFourFour => 0,
             Self::NineOneSix => 4,
             Self::TwentyTwoTwo => 11,
         }
@@ -400,6 +412,10 @@ impl OutputSettings {
         }
     }
     pub fn validated(mut self) -> Self {
+        // A settings file copied from Windows remains usable on Apple SpatialMixer.
+        if !cfg!(target_os = "windows") && self.layout == SpeakerLayout::EightOneFourFour {
+            self.layout = SpeakerLayout::SevenOneFour;
+        }
         self.room_levels.normalize();
         self.posebridge.validate();
         if self.head_source == HeadSource::PoseBridge && !cfg!(posebridge_input) {
@@ -562,6 +578,26 @@ impl OutputSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_windows_static_bed_keeps_other_preferences_on_all_platforms() {
+        let saved: OutputSettings =
+            serde_json::from_str(r#"{"layout":"8.1.4.4","speaker_renderer":"triple-balance"}"#)
+                .unwrap();
+        assert_eq!(saved.layout, SpeakerLayout::EightOneFourFour);
+        assert_eq!(serde_json::to_value(&saved).unwrap()["layout"], "8.1.4.4");
+        let restored = saved.validated();
+        assert_eq!(
+            restored.layout,
+            if cfg!(target_os = "windows") {
+                SpeakerLayout::EightOneFourFour
+            } else {
+                SpeakerLayout::SevenOneFour
+            }
+        );
+        assert_eq!(restored.speaker_renderer, SpeakerRenderer::TripleBalance);
+        assert!(!restored.offers_lfe_routing());
+    }
 
     #[test]
     fn lfe_routing_is_available_only_for_independent_system_outputs() {
@@ -795,6 +831,12 @@ mod tests {
         let settings = OutputSettings::default();
         assert_eq!(settings.layout.label(), "7.1.4");
         assert!(settings.split_lfe);
+        #[cfg(target_os = "windows")]
+        assert_eq!(
+            SpeakerLayout::ALL.map(SpeakerLayout::label),
+            ["7.1.4", "8.1.4.4", "9.1.6", "22.2"]
+        );
+        #[cfg(not(target_os = "windows"))]
         assert_eq!(
             SpeakerLayout::ALL.map(SpeakerLayout::label),
             ["7.1.4", "9.1.6", "22.2"]

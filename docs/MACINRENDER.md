@@ -8,17 +8,17 @@ Player 将 AC-4 Core 的 Scene 或 APAC 离散多声道 转换为 renderer-nativ
 `Audio settings → Speakers → Speaker renderer` 分别选择 SAF VBAP（默认）或 Triple Balance。
 macOS 的 SAF VBAP 沿用 Apple 几何，Triple Balance 使用标准几何。Windows 的两种算法和系统输出共用默认端点当前活动格式的几何预设。该选择只影响系统空间音频，软件双耳继续使用 SAF HRTF，Windows 对象直通保持原通路。旧设置缺少 `speaker_renderer` 时保持 VBAP；算法或几何改变会准备新输出并恢复当前播放位置。
 
-当前固定 Core `cbcbbc26` 提供 C ABI 1.57。播放器使用的接口最低要求为 1.56，编译和运行时均检查该版本。1.45 新增的 Triple Balance **D mode** 只用于 48 kHz 离线渲染，播放器的实时 Scene 流不使用。后台以 null 输出实际提交对象、LFE 和静音补齐床，检查 worker 完成后才启用对应布局，不以创建成功代替可播放。探测不打开音频设备，失败显示结构化 backend diagnostic。
+当前固定 Core `cbcbbc26` 提供 C ABI 1.57。播放器使用的接口最低要求为 1.57，编译和运行时均检查该版本。1.45 新增的 Triple Balance **D mode** 只用于 48 kHz 离线渲染，播放器的实时 Scene 流不使用。后台以 null 输出实际提交对象、LFE 和静音补齐床，检查 worker 完成后才启用对应布局，不以创建成功代替可播放。探测不打开音频设备，失败显示结构化 backend diagnostic。
 
 Triple Balance 要求完整的 7.1.2 bed。播放器在原生边界为 LFE 增加九路永久静音的 bed 通道；普通对象照常提交，虚拟声道不占用播放器的源对象和表头。静音通道使用避开源 ID 的独立 ID，随 generation 重建，PCM 标为无信号，状态关闭且增益为零。源解码数据和场景元数据不修改。
 
-该床只承载一路 LFE。三个布局均自动合并双 LFE 输入。先应用各自的增益与静音，只有一路有信号时原电平通过，两路都有信号时将和乘以 `1/sqrt(2)`。合并结果只应用一次增益，22.2 使用第一个 LFE 输出。Triple Balance 和 Windows 单 LFE 端点均隐藏低频路由选项。LFE 床及 22.2 要求 48 kHz 输入；无 LFE 的 7.1.4 / 9.1.6 点源沿用 Core 的输入采样率范围。严格模式保留坐标和 headLocked 的对象级错误。启用 Metadata compatibility 时，仅在实时提交边界适配对象的初始状态和字段更新；坐标按布局夹取，头部锁定按场景固定提交，PCM、增益、原始场景和 LFE 路由均保持原义。
+该床只承载一路 LFE。这些布局均自动合并双 LFE 输入。先应用各自的增益与静音，只有一路有信号时原电平通过，两路都有信号时将和乘以 `1/sqrt(2)`。合并结果只应用一次增益，22.2 使用第一个 LFE 输出。Triple Balance 和 Windows 单 LFE 端点均隐藏低频路由选项。LFE 床及 22.2 要求 48 kHz 输入；无 LFE 的 7.1.4 / 9.1.6 点源沿用 Core 的输入采样率范围。严格模式保留坐标和 headLocked 的对象级错误。启用 Metadata compatibility 时，仅在实时提交边界适配对象的初始状态和字段更新；坐标按布局夹取，头部锁定按场景固定提交，PCM、增益、原始场景和 LFE 路由均保持原义。
 
 ## 播放策略
 
 - 自动模式：Windows 使用原始动态对象直通，macOS 使用系统空间音频。
 - 系统空间音频下的离散节目按解码器报告的布局配置设备和扬声器标签，PCM 逐声道路由。APAC 22.2 始终配置 22.2 与独立 LFE1/LFE2。播放器不根据对象偏好缩小布局或复制低频。Windows 在设备末端使用一个 LFE 槽位。
-- 系统空间音频下的对象节目默认 SAF VBAP，可选 Triple Balance。开放 7.1.4、9.1.6、22.2，默认 7.1.4。
+- 系统空间音频下的对象节目默认 SAF VBAP，可选 Triple Balance。默认 7.1.4，也可选 9.1.6、22.2。Windows 默认端点的掩码包含 0x3FFFE 时可选 8.1.4.4，SAF VBAP 与 Triple Balance 均使用 17 路静态声道和单 LFE。
   macOS 上的 SAF VBAP 22.2 默认将单路 LFE 以每路 `1/sqrt(2)` 复制到双 LFE，也可选择 direct。
   SAF 的等功率模式由播放器按块生成两路目的 PCM，Core 使用 Direct，避免再次合成或复制。单路源补齐一个不与源 ID 冲突的输出 LFE ID，不进入源场景和电平表。
   检测在增益/静音之后按音频块执行（阈值 `1e-12`），不在逐采样过零点改变增益。Windows 对象直通只有一个 LFE 槽位：单路有信号时原电平通过，两路都有信号时按 `(LFE1 + LFE2) / sqrt(2)` 合成。

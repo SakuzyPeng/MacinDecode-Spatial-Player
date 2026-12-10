@@ -39,11 +39,11 @@ fn native_equal_power_copy_splits_a_single_lfe_bus() {
 }
 
 #[test]
-fn triple_balance_player_capabilities_are_enabled_for_all_three_layouts() {
-    for layout in ["4+7+0", "9.1.6", "9+10+3"] {
+fn triple_balance_player_capabilities_cover_speaker_layouts() {
+    for layout in ["4+7+0", "8.1.4.4", "9.1.6", "9+10+3"] {
         probe_player_renderer(
             &RendererSettings {
-                endpoint_geometry: None,
+                endpoint_geometry: Some(SpeakerGeometry::Standard),
                 speaker_renderer: SpeakerRenderer::TripleBalance,
                 binaural: false,
                 layout: layout.into(),
@@ -151,7 +151,7 @@ fn check_lfe_output(split: bool, first: f32, second: f32, expected: [f32; 2]) {
 
 #[test]
 fn triple_balance_silent_bed_routes_only_lfe_energy_at_the_expected_level() {
-    for layout in ["4+7+0", "9.1.6", "9+10+3"] {
+    for layout in ["4+7+0", "8.1.4.4", "9.1.6", "9+10+3"] {
         check_renderer_lfe_output(
             SpeakerRenderer::TripleBalance,
             layout,
@@ -179,11 +179,13 @@ fn check_renderer_lfe_output(
     let channels = match layout {
         "4+7+0" => 12,
         "9.1.6" => 16,
+        "8.1.4.4" => 17,
         _ => 24,
     };
     let mut session = Session::new(&Config {
         renderer: RendererSettings {
-            endpoint_geometry: None,
+            endpoint_geometry: (layout == "8.1.4.4")
+                .then_some(SpeakerGeometry::DolbyAtmosHeadphones),
             speaker_renderer: renderer,
             binaural: false,
             layout: layout.into(),
@@ -248,7 +250,23 @@ fn detach_output(session: &mut Session) {
 }
 
 fn assert_output(session: &Session, expected: &[f32]) {
-    let channels = expected.len();
+    check_output_frames(session, expected.len(), |frame| {
+        for (channel, (&sample, &wanted)) in frame.iter().zip(expected).enumerate() {
+            if wanted == 0. {
+                assert!(
+                    sample.abs() < 1e-6,
+                    "signal leaked to channel {channel}: {sample}"
+                );
+            }
+        }
+        frame
+            .iter()
+            .zip(expected)
+            .all(|(sample, wanted)| (sample - wanted).abs() < 1e-6)
+    });
+}
+
+fn check_output_frames(session: &Session, channels: usize, matches: impl Fn(&[f32]) -> bool) {
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut received = 0;
     let mut full_level = 0;
@@ -278,19 +296,7 @@ fn assert_output(session: &Session, expected: &[f32]) {
             .chunks_exact(channels)
             .take(result.media_frames as usize)
         {
-            for (channel, (&sample, &wanted)) in frame.iter().zip(expected).enumerate() {
-                if wanted == 0. {
-                    assert!(
-                        sample.abs() < 1e-6,
-                        "signal leaked to channel {channel}: {sample}"
-                    );
-                }
-            }
-            if frame
-                .iter()
-                .zip(expected)
-                .all(|(sample, wanted)| (sample - wanted).abs() < 1e-6)
-            {
+            if matches(frame) {
                 full_level += 1;
             }
         }
@@ -301,7 +307,10 @@ fn assert_output(session: &Session, expected: &[f32]) {
         );
         std::thread::sleep(Duration::from_millis(1));
     }
-    assert!(full_level > 2048, "unexpected output levels: {expected:?}");
+    assert!(
+        full_level > 2048,
+        "only {full_level} frames matched the expected channel levels"
+    );
 }
 
 #[test]
@@ -455,4 +464,96 @@ fn discrete_22_2_preserves_all_24_outputs_including_a_silent_first_lfe() {
     );
     session.end(1, 4096).unwrap();
     assert_output(&session, &expected);
+}
+
+#[test]
+fn static_8144_has_one_saf_lfe_bus_for_both_input_labels() {
+    // The player's gain/active handling precedes this final bus sum.
+    check_renderer_lfe_output(
+        SpeakerRenderer::SafVbap,
+        "8.1.4.4",
+        false,
+        &[0., 0.125],
+        [0.125, 0.],
+    );
+    let gain = std::f32::consts::FRAC_1_SQRT_2;
+    check_renderer_lfe_output(
+        SpeakerRenderer::SafVbap,
+        "8.1.4.4",
+        false,
+        &[0.125 * gain, 0.25 * gain],
+        [0.375 * gain, 0.],
+    );
+}
+
+#[test]
+fn static_8144_objects_reach_the_four_bottom_speakers_and_back_center() {
+    for renderer in [SpeakerRenderer::SafVbap, SpeakerRenderer::TripleBalance] {
+        // Unit vectors for the preset's floor directions at azimuth ±45/±135 and elevation −45°.
+        let floor = -std::f32::consts::FRAC_1_SQRT_2;
+        for (slot, position) in [
+            (12, [-0.5, 0.5, floor]),
+            (13, [0.5, 0.5, floor]),
+            (14, [-0.5, -0.5, floor]),
+            (15, [0.5, -0.5, floor]),
+            (16, [0., -1., 0.]),
+        ] {
+            // Triple Balance uses a bounded room. Approach each floor corner
+            // on its lower plane, while VBAP takes the radial direction above.
+            let position = if renderer == SpeakerRenderer::TripleBalance && slot != 16 {
+                [position[0] * 0.5, position[1] * 0.5, -1.]
+            } else {
+                position
+            };
+            let mut session = Session::new(&Config {
+                renderer: RendererSettings {
+                    endpoint_geometry: Some(SpeakerGeometry::DolbyAtmosHeadphones),
+                    speaker_renderer: renderer,
+                    binaural: false,
+                    layout: "8.1.4.4".into(),
+                    sofa: String::new(),
+                    split_lfe: false,
+                    room: None,
+                },
+                output: OutputKind::Null,
+                device_id: String::new(),
+                input_rate: 48_000,
+            })
+            .unwrap();
+            session.reset(1, 0).unwrap();
+            detach_output(&mut session);
+            session.configure_lfes(1, 0, &[1], &[]).unwrap();
+            let samples = [0.125; 4096];
+            assert!(
+                session
+                    .submit(&Frame {
+                        epoch: 1,
+                        generation: 0,
+                        start: 0,
+                        duration: 4096,
+                        complete: true,
+                        planes: &[Plane {
+                            element: 1,
+                            samples: &samples
+                        }],
+                        initial: &[(
+                            1,
+                            ObjectState {
+                                active: true,
+                                gain: 1.,
+                                position: Some(position),
+                                ..Default::default()
+                            }
+                        )],
+                        updates: &[],
+                    })
+                    .unwrap()
+            );
+            session.end(1, 4096).unwrap();
+            check_output_frames(&session, 17, |frame| {
+                let power: f32 = frame.iter().map(|sample| sample * sample).sum();
+                frame[3].abs() < 1e-6 && power > 0.001 && frame[slot] * frame[slot] > 0.8 * power
+            });
+        }
+    }
 }
