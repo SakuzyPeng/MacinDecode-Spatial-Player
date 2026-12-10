@@ -16,7 +16,7 @@ use dolby_vision::rpu::{
 };
 use std::{
     collections::HashSet,
-    ffi::CString,
+    ffi::{CStr, CString},
     path::{Path, PathBuf},
     sync::{Arc, LazyLock, Mutex, atomic::AtomicBool},
 };
@@ -31,16 +31,15 @@ pub enum PixelFormat {
 /// Check the packaged ProRes encoders without requiring available hardware sessions.
 pub fn verify_prores_encoders() -> Result<(), String> {
     let api = Api::load()?;
-    for name in [
-        c"prores_ks",
-        #[cfg(target_os = "macos")]
-        c"prores_videotoolbox",
-    ] {
+    let check = |name: &CStr| {
         api.check(
             unsafe { (api.check_encoder)(name.as_ptr()) },
             name.to_str().unwrap(),
-        )?;
-    }
+        )
+    };
+    check(c"prores_ks")?;
+    #[cfg(target_os = "macos")]
+    check(c"prores_videotoolbox")?;
     Ok(())
 }
 
