@@ -1016,6 +1016,15 @@ impl PlayerApp {
         }
     }
 
+    fn seek_for_endpoint_switch(&mut self, target: u64) -> Result<(), String> {
+        // Indexing can still be in progress while the old endpoint is playing.
+        // A rejected seek leaves both the current FIFO and transport untouched.
+        self.decoder.seek(target)?;
+        self.output.pause();
+        self.playback_restore_pending = true;
+        Ok(())
+    }
+
     #[allow(
         clippy::too_many_lines,
         reason = "output synchronization keeps decode, device, renderer, and UI revisions atomic"
@@ -1226,32 +1235,25 @@ impl PlayerApp {
             }
         }
 
-        if matches!(
-            self.decoder.snapshot().phase(),
-            DecodePhase::Ready | DecodePhase::EndOfStream
-        ) && self
-            .output
-            .is_configured_for_playback(request_id, playback_epoch)
+        if desired_device.is_some()
+            && self
+                .output
+                .is_configured_for_playback(request_id, playback_epoch)
             && let Some(metrics) = self.decoder.snapshot().metrics()
+            && desired_device.as_ref() != self.output.configured_device()
         {
-            if desired_device.as_ref() != self.output.configured_device()
-                && desired_device.is_some()
-            {
-                let target = self
-                    .output
-                    .snapshot()
-                    .playhead_frames()
-                    .min(metrics.duration_frames().unwrap_or(u64::MAX));
-                self.output.pause();
-                match self.decoder.seek(target) {
-                    Ok(()) => {
-                        self.playback_restore_pending = true;
-                        self.status = StatusLine::idle("Switching Windows audio endpoint");
-                        context.request_repaint_after(Duration::from_millis(20));
-                        return;
-                    }
-                    Err(error) => self.status = StatusLine::warning(error),
+            let target = self
+                .output
+                .snapshot()
+                .playhead_frames()
+                .min(metrics.duration_frames().unwrap_or(u64::MAX));
+            match self.seek_for_endpoint_switch(target) {
+                Ok(()) => {
+                    self.status = StatusLine::idle("Switching Windows audio endpoint");
+                    context.request_repaint_after(Duration::from_millis(20));
+                    return;
                 }
+                Err(error) => self.status = StatusLine::warning(error),
             }
         }
 

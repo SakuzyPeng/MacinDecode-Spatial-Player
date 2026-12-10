@@ -28,6 +28,31 @@ fn seek_demo(app: &mut PlayerApp, frame: u64) {
     app.playback_restore_pending = true;
 }
 
+#[test]
+#[cfg(macinrender_output)]
+fn rejected_endpoint_seek_keeps_presenting_the_current_epoch() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, context) = open(dir.path());
+    settle(&mut app, &context);
+    start_demo(&mut app, &context);
+    let epoch = app.decoder.playback_epoch();
+    assert!(app.seek_for_endpoint_switch(u64::MAX).is_err());
+    assert_eq!(app.decoder.playback_epoch(), epoch);
+    assert!(!app.playback_restore_pending);
+    let start = app.output.snapshot().playhead_frames();
+    until(&mut app, &context, |a| {
+        a.output.snapshot().playhead_frames() > start + 4096
+    });
+    assert!(app.output.snapshot().is_playing());
+
+    app.seek_for_endpoint_switch(start).unwrap();
+    assert_ne!(app.decoder.playback_epoch(), epoch);
+    assert!(app.playback_restore_pending);
+    until(&mut app, &context, |a| {
+        a.output.snapshot().is_playing() && !a.playback_restore_pending
+    });
+}
+
 #[cfg(feature = "decode")]
 fn widget(output: &egui::FullOutput, label: &str) -> egui::Pos2 {
     painted_text(output)
