@@ -814,6 +814,17 @@ impl SpatialOutputController {
             _ => &self.settings.native_device,
         }
     }
+    /// Always the Windows Spatial Audio inventory, even while software binaural uses a PCM device.
+    #[cfg(windows_spatial_output)]
+    pub fn spatial_endpoint_catalog(&self) -> Result<Option<&[OutputDeviceInfo]>, &str> {
+        if let Some(error) = self.legacy.device_catalog_error() {
+            return Err(error);
+        }
+        Ok(self
+            .legacy
+            .device_catalog_ready()
+            .then(|| self.legacy.devices()))
+    }
     pub fn devices(&self) -> &[OutputDeviceInfo] {
         #[cfg(macinrender_output)]
         if self.settings.mode.resolved() == SpatialBackendKind::SafBinaural {

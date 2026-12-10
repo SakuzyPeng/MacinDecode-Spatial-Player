@@ -81,12 +81,31 @@ pub enum OutputDeviceSelection {
     EndpointId(String),
 }
 
+/// Native static speaker positions advertised by the current rendering engine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NativeStaticMask(pub u32);
+
+impl NativeStaticMask {
+    // AudioObjectType FL through TopBackRight, then the four bottom channels and BackCenter.
+    // Dynamic (bit 0) and optional StereoLeft/StereoRight are not part of either bed.
+    #[must_use]
+    pub const fn supports_7_1_4(self) -> bool {
+        self.0 & 0x1ffe == 0x1ffe
+    }
+
+    #[must_use]
+    pub const fn supports_8_1_4_4(self) -> bool {
+        self.0 & 0x3_fffe == 0x3_fffe
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AudioDeviceInfo {
     pub id: String,
     pub label: String,
     pub is_default: bool,
     pub max_dynamic_objects: Option<u32>,
+    pub native_static_mask: Result<NativeStaticMask, String>,
     pub spatial_error: Option<String>,
 }
 
@@ -255,15 +274,24 @@ pub fn enumerate_output_devices() -> Result<Vec<AudioDeviceInfo>, String> {
         })?;
         let id = endpoint_id(&endpoint)?;
         let label = endpoint_label(&endpoint).unwrap_or_else(|| id.clone());
-        let capacity =
-            unsafe { endpoint.Activate::<ISpatialAudioClient>(CLSCTX_INPROC_SERVER, None) }
-                .and_then(|client| unsafe { client.GetMaxDynamicObjectCount() });
+        // Query independently: a failed static query must not suppress a valid
+        // dynamic-object budget (or change which endpoint can play the scene).
+        let client =
+            unsafe { endpoint.Activate::<ISpatialAudioClient>(CLSCTX_INPROC_SERVER, None) };
+        let capacity = client
+            .as_ref()
+            .map_err(Clone::clone)
+            .and_then(|c| unsafe { c.GetMaxDynamicObjectCount() });
+        let native_static_mask = client
+            .and_then(|c| unsafe { c.GetNativeStaticObjectTypeMask() })
+            .map(|mask| NativeStaticMask(mask.0.cast_unsigned()))
+            .map_err(|error| format_windows_error("Reading native static speaker mask", &error));
         let (max_dynamic_objects, spatial_error) = match capacity {
             Ok(value) => (Some(value), None),
             Err(error) => (
                 None,
                 Some(format_windows_error(
-                    "Probing Spatial Audio support",
+                    "Probing dynamic Spatial Audio objects",
                     &error,
                 )),
             ),
@@ -273,6 +301,7 @@ pub fn enumerate_output_devices() -> Result<Vec<AudioDeviceInfo>, String> {
             id,
             label,
             max_dynamic_objects,
+            native_static_mask,
             spatial_error,
         });
     }
@@ -1043,6 +1072,44 @@ mod tests {
             .replace_source(Box::new(EmptySource), 0)
             .expect_err("a disconnected render worker must reject source replacement");
         assert!(error.contains("worker stopped"), "{error}");
+    }
+
+    #[test]
+    fn static_bed_capability_requires_every_named_position() {
+        assert!(NativeStaticMask(0x1ffe).supports_7_1_4());
+        assert!(!NativeStaticMask(0x1ffe).supports_8_1_4_4());
+        for mask in [0x3_fffe, 0xf_fffe] {
+            assert!(NativeStaticMask(mask).supports_7_1_4());
+            assert!(NativeStaticMask(mask).supports_8_1_4_4());
+            for bit in 1..=17 {
+                assert!(!NativeStaticMask(mask & !(1 << bit)).supports_8_1_4_4());
+            }
+        }
+        assert!(!NativeStaticMask(0).supports_7_1_4());
+    }
+
+    #[test]
+    #[ignore = "read-only probe of the default Windows render endpoint"]
+    fn reports_default_endpoint_static_beds_without_opening_a_stream() {
+        let devices = enumerate_output_devices().unwrap();
+        let device = devices
+            .iter()
+            .find(|d| d.is_default)
+            .expect("default endpoint");
+        let mask = device.native_static_mask.as_ref().unwrap();
+        eprintln!(
+            "{}: mask={:#X}, 7.1.4={}, 8.1.4.4={}, max dynamic={:?}",
+            device.label,
+            mask.0,
+            mask.supports_7_1_4(),
+            mask.supports_8_1_4_4(),
+            device.max_dynamic_objects
+        );
+        assert!(
+            device.max_dynamic_objects.is_some(),
+            "{:?}",
+            device.spatial_error
+        );
     }
 
     #[test]

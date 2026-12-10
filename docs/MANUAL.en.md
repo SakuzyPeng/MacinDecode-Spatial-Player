@@ -377,6 +377,8 @@ can offer.
 Windows object passthrough does have hard device requirements — see
 [what Windows spatial audio needs](../README.en.md#what-windows-spatial-audio-needs) in the README.
 
+On Windows, **Audio settings → Output & Mode → Windows endpoint capabilities** lists each active render endpoint’s native static mask, support for the complete 7.1.4 and 8.1.4.4 static beds, and maximum dynamic object count. The default endpoint is expanded. You can inspect these values without opening a file or starting playback. The 8.1.4.4 result is diagnostic only.
+
 ### Pages in the settings window
 
 The mode sits at the top of the window and a row of pages sits under it, **and the mode decides which

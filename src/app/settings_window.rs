@@ -560,6 +560,8 @@ impl PlayerApp {
                         match self.settings_section {
                             SettingsSection::Output => {
                                 self.draw_output_mode_overview(ui, settings, editable);
+                                #[cfg(windows_spatial_output)]
+                                self.draw_spatial_endpoint_capabilities(ui);
                             }
                             SettingsSection::SafHrtf => {
                                 Self::draw_engine_section_header(
@@ -702,6 +704,83 @@ impl PlayerApp {
                         }
                     });
             });
+    }
+
+    #[cfg(windows_spatial_output)]
+    fn draw_spatial_endpoint_capabilities(&self, ui: &mut egui::Ui) {
+        ui.add_space(14.0);
+        ui_kit::section_title(ui, "Windows endpoint capabilities");
+        ui_kit::card(ui, |ui| {
+            let devices = match self.output.spatial_endpoint_catalog() {
+                Ok(Some(devices)) if !devices.is_empty() => devices,
+                Ok(Some(_)) => {
+                    ui.label("No active render endpoints.");
+                    return;
+                }
+                Ok(None) => {
+                    ui.label("Checking audio endpoints…");
+                    return;
+                }
+                Err(error) => {
+                    ui.label(error);
+                    return;
+                }
+            };
+            for device in devices
+                .iter()
+                .filter(|d| d.is_default())
+                .chain(devices.iter().filter(|d| !d.is_default()))
+            {
+                let title = if device.is_default() {
+                    format!("{} · system default", device.label())
+                } else {
+                    device.label().to_owned()
+                };
+                egui::CollapsingHeader::new(title)
+                    .id_salt(("spatial-capabilities", device.id()))
+                    .default_open(device.is_default())
+                    .show(ui, |ui| {
+                        if let Some(count) = device.max_dynamic_objects() {
+                            ui_kit::key_value(ui, "Maximum dynamic objects", &count.to_string());
+                        } else {
+                            ui.label(
+                                device
+                                    .spatial_error()
+                                    .unwrap_or("Dynamic object capacity unavailable"),
+                            );
+                        }
+                        match device.native_static_mask.as_ref() {
+                            Some(Ok(mask)) => {
+                                ui_kit::key_value(
+                                    ui,
+                                    "Native static mask",
+                                    &format!("{:#X}", mask.0),
+                                );
+                                for (name, supported) in [
+                                    ("7.1.4 static bed", mask.supports_7_1_4()),
+                                    ("8.1.4.4 static bed", mask.supports_8_1_4_4()),
+                                ] {
+                                    ui_kit::key_value(
+                                        ui,
+                                        name,
+                                        if supported {
+                                            "Supported"
+                                        } else {
+                                            "Not supported"
+                                        },
+                                    );
+                                }
+                            }
+                            Some(Err(error)) => {
+                                ui.label(error);
+                            }
+                            None => {
+                                ui.label("Static speaker capability not queried");
+                            }
+                        }
+                    });
+            }
+        });
     }
 
     fn draw_output_mode_overview(

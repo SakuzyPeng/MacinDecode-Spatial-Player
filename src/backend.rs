@@ -84,6 +84,9 @@ pub struct OutputDeviceInfo {
     label: String,
     is_default: bool,
     max_dynamic_objects: Option<u32>,
+    #[cfg(windows_spatial_output)]
+    pub(crate) native_static_mask:
+        Option<Result<macindecode_windows_spatial_audio::NativeStaticMask, String>>,
     spatial_error: Option<String>,
 }
 
@@ -1122,6 +1125,8 @@ mod tests {
             label: id.to_owned(),
             is_default,
             max_dynamic_objects: capacity,
+            #[cfg(windows_spatial_output)]
+            native_static_mask: None,
             spatial_error: capacity.is_none().then(|| "unsupported".to_owned()),
         }
     }

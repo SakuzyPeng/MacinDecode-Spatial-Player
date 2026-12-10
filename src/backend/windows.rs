@@ -98,6 +98,7 @@ impl DeviceCatalogWorker {
                                     label: device.label,
                                     is_default: device.is_default,
                                     max_dynamic_objects: device.max_dynamic_objects,
+                                    native_static_mask: Some(device.native_static_mask),
                                     spatial_error: device.spatial_error,
                                 })
                                 .collect()

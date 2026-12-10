@@ -34,6 +34,8 @@ native crate 看不到 AC-4 bitstream、Core Session 或 Core 的借用类型。
 主程序设置 `unsafe_code = "forbid"`。COM vtable 调用、原始指针和 Windows 对象 buffer 只存在于
 `crates/windows-spatial-audio`。
 
+设备目录在同一个 `ISpatialAudioClient` 上分别调用 `GetNativeStaticObjectTypeMask` 和 `GetMaxDynamicObjectCount`。7.1.4 需要掩码包含 `0x1FFE`，8.1.4.4 需要包含 `0x3FFFE`，其余位不影响判断。静态查询失败时显示查询错误，动态对象额度仍按原逻辑使用。探测不创建渲染流，也不改变系统空间音频格式。
+
 ## Quantum 适配
 
 - Windows 每次 `BeginUpdatingAudioObjects` 给出的 frame count 可以跨越多个 Scene block；adapter 会连续

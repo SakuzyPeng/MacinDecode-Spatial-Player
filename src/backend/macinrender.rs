@@ -1829,6 +1829,8 @@ impl DeviceCatalog {
                                 label,
                                 is_default,
                                 max_dynamic_objects: None,
+                                #[cfg(windows_spatial_output)]
+                                native_static_mask: None,
                                 spatial_error: None,
                             })
                             .collect()
