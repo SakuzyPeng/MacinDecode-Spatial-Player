@@ -71,6 +71,8 @@ pub struct SpatialOutputController {
     playing: bool,
     gain: f32,
     default_device: OutputDeviceSelection,
+    #[cfg(all(windows_spatial_output, macinrender_output))]
+    system_endpoint: OutputDeviceSelection,
 }
 impl SpatialOutputController {
     pub fn new() -> Self {
@@ -119,6 +121,8 @@ impl SpatialOutputController {
             playing: false,
             gain: 1.0,
             default_device: OutputDeviceSelection::SystemDefault,
+            #[cfg(all(windows_spatial_output, macinrender_output))]
+            system_endpoint: OutputDeviceSelection::SystemDefault,
         }
     }
     fn uses_macinrender(&self) -> bool {
@@ -340,7 +344,8 @@ impl SpatialOutputController {
             && self.settings.renderer_for(Some(&runtime.signature))
                 != settings.renderer_for(Some(&runtime.signature))
         {
-            runtime.switch(settings.renderer_for(Some(&runtime.signature)));
+            let device = self.configured_device().unwrap_or(&self.default_device);
+            runtime.switch(device.renderer_for(&settings, Some(&runtime.signature)));
             self.pending_hot = Some(settings);
             return;
         }
@@ -383,7 +388,7 @@ impl SpatialOutputController {
                         "The default endpoint cannot host the selected speaker layout".into(),
                     );
                 }
-                OutputDeviceSelection::SystemDefault
+                self.system_default().clone()
             }
             _ => return Err("This output mode does not support renderer preparation".into()),
         };
@@ -640,6 +645,17 @@ impl SpatialOutputController {
 
     pub fn poll(&mut self) {
         self.legacy.poll();
+        #[cfg(all(windows_spatial_output, macinrender_output))]
+        if self.legacy.device_catalog_ready() && self.legacy.device_catalog_error().is_none() {
+            self.system_endpoint = self
+                .legacy
+                .devices()
+                .iter()
+                .find(|d| d.is_default())
+                .map_or(OutputDeviceSelection::SystemDefault, |d| {
+                    d.system_binding(&self.system_endpoint)
+                });
+        }
         #[cfg(macinrender_output)]
         {
             self.recover_source_reset();
@@ -807,6 +823,35 @@ impl SpatialOutputController {
         }
         self.legacy.is_configured_for_playback(request, epoch)
     }
+    pub fn speaker_geometry_label(&self, renderer: super::SpeakerRenderer) -> &str {
+        #[cfg(all(windows_spatial_output, macinrender_output))]
+        {
+            let _ = renderer;
+            use macindecode_windows_spatial_audio::ActiveSpatialFormat;
+            let device = self.legacy.devices().iter().find(|d| d.is_default());
+            let format = device.and_then(|d| d.active_format.as_ref());
+            match (&self.system_endpoint, format) {
+                (_, Some(Ok(ActiveSpatialFormat::Other(_)))) => {
+                    "Standard geometry · no preset for the active format"
+                }
+                (OutputDeviceSelection::WindowsSystemDefault { geometry, .. }, Some(Ok(_))) => {
+                    geometry.label()
+                }
+                (OutputDeviceSelection::WindowsSystemDefault { geometry, .. }, _)
+                    if *geometry != macindecode_macinrender::SpeakerGeometry::Standard =>
+                {
+                    "Last known geometry · active format unavailable"
+                }
+                _ => "Standard geometry · active format unavailable",
+            }
+        }
+        #[cfg(not(all(windows_spatial_output, macinrender_output)))]
+        match renderer {
+            super::SpeakerRenderer::SafVbap => "Apple speaker geometry",
+            super::SpeakerRenderer::TripleBalance => "Standard speaker geometry",
+        }
+    }
+
     pub fn preferred_device(&self) -> &OutputDeviceSelection {
         match self.settings.mode.resolved() {
             SpatialBackendKind::SafBinaural => &self.settings.stereo_device,
@@ -824,6 +869,16 @@ impl SpatialOutputController {
             .legacy
             .device_catalog_ready()
             .then(|| self.legacy.devices()))
+    }
+    fn system_default(&self) -> &OutputDeviceSelection {
+        #[cfg(all(windows_spatial_output, macinrender_output))]
+        {
+            &self.system_endpoint
+        }
+        #[cfg(not(all(windows_spatial_output, macinrender_output)))]
+        {
+            &self.default_device
+        }
     }
     pub fn devices(&self) -> &[OutputDeviceInfo] {
         #[cfg(macinrender_output)]
@@ -885,7 +940,7 @@ impl SpatialOutputController {
         match self.settings.mode.resolved() {
             SpatialBackendKind::SystemSpatial if cfg!(macinrender_output) => self
                 .system_device_available(&self.settings, scene)
-                .then_some(OutputDeviceSelection::SystemDefault),
+                .then(|| self.system_default().clone()),
             SpatialBackendKind::SafBinaural if cfg!(macinrender_output) => {
                 if let OutputDeviceSelection::EndpointId(id) = &self.settings.stereo_device
                     && self.devices().iter().any(|d| &d.id == id)

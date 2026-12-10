@@ -43,6 +43,7 @@ fn triple_balance_player_capabilities_are_enabled_for_all_three_layouts() {
     for layout in ["4+7+0", "9.1.6", "9+10+3"] {
         probe_player_renderer(
             &RendererSettings {
+                endpoint_geometry: None,
                 speaker_renderer: SpeakerRenderer::TripleBalance,
                 binaural: false,
                 layout: layout.into(),
@@ -65,6 +66,7 @@ fn triple_balance_plays_objects_with_an_lfe_only_bed() {
     ] {
         let mut session = Session::new(&Config {
             renderer: RendererSettings {
+                endpoint_geometry: None,
                 speaker_renderer: SpeakerRenderer::TripleBalance,
                 binaural: false,
                 layout: layout.into(),
@@ -181,6 +183,7 @@ fn check_renderer_lfe_output(
     };
     let mut session = Session::new(&Config {
         renderer: RendererSettings {
+            endpoint_geometry: None,
             speaker_renderer: renderer,
             binaural: false,
             layout: layout.into(),
@@ -305,6 +308,7 @@ fn assert_output(session: &Session, expected: &[f32]) {
 fn system_label_routes_pcm_to_one_bus_even_when_frame_positions_disagree() {
     let mut session = Session::new(&Config {
         renderer: RendererSettings {
+            endpoint_geometry: None,
             binaural: false,
             speaker_renderer: SpeakerRenderer::SafVbap,
             layout: "4+7+0".into(),
@@ -375,6 +379,7 @@ fn system_label_routes_pcm_to_one_bus_even_when_frame_positions_disagree() {
 fn discrete_22_2_preserves_all_24_outputs_including_a_silent_first_lfe() {
     let mut session = Session::new(&Config {
         renderer: RendererSettings {
+            endpoint_geometry: None,
             binaural: false,
             speaker_renderer: SpeakerRenderer::SafVbap,
             layout: "9+10+3".into(),

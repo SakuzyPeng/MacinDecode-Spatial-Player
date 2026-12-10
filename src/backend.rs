@@ -76,6 +76,14 @@ pub enum OutputDeviceSelection {
     #[default]
     SystemDefault,
     EndpointId(String),
+    /// Resolved at runtime so a format or endpoint change can use the normal
+    /// seek/reopen path even though the user's selection is still `SystemDefault`.
+    #[cfg(all(windows_spatial_output, macinrender_output))]
+    #[serde(skip)]
+    WindowsSystemDefault {
+        id: String,
+        geometry: macindecode_macinrender::SpeakerGeometry,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,7 +95,35 @@ pub struct OutputDeviceInfo {
     #[cfg(windows_spatial_output)]
     pub(crate) native_static_mask:
         Option<Result<macindecode_windows_spatial_audio::NativeStaticMask, String>>,
+    #[cfg(windows_spatial_output)]
+    pub(crate) active_format:
+        Option<Result<macindecode_windows_spatial_audio::ActiveSpatialFormat, String>>,
     spatial_error: Option<String>,
+}
+
+#[cfg(all(windows_spatial_output, macinrender_output))]
+impl OutputDeviceInfo {
+    fn system_binding(&self, previous: &OutputDeviceSelection) -> OutputDeviceSelection {
+        use macindecode_macinrender::SpeakerGeometry as G;
+        use macindecode_windows_spatial_audio::ActiveSpatialFormat as F;
+        let geometry = match self.active_format.as_ref().and_then(|r| r.as_ref().ok()) {
+            Some(F::Off) => G::WindowsSpatialOff,
+            Some(F::WindowsSonic) => G::WindowsSonic,
+            Some(F::DolbyAtmosHeadphones) => G::DolbyAtmosHeadphones,
+            Some(F::DtsHeadphoneX) => G::DtsHeadphoneX,
+            Some(F::Other(_)) => G::Standard,
+            None => match previous {
+                OutputDeviceSelection::WindowsSystemDefault { id, geometry } if id == &self.id => {
+                    *geometry
+                }
+                _ => G::Standard,
+            },
+        };
+        OutputDeviceSelection::WindowsSystemDefault {
+            id: self.id.clone(),
+            geometry,
+        }
+    }
 }
 
 impl OutputDeviceInfo {
@@ -143,7 +179,7 @@ impl SpatialBackendKind {
         match self {
             Self::Automatic => "Windows object passthrough / macOS system spatial audio",
             Self::WindowsSpatialAudio => "Dynamic objects plus one static LFE",
-            Self::SystemSpatial => "Apple-geometry speaker bed through the system spatializer",
+            Self::SystemSpatial => "Speaker bed through the system spatializer",
             Self::SafBinaural => "Stereo headphone output with SAF HRTF or Room",
         }
     }
@@ -1127,8 +1163,58 @@ mod tests {
             max_dynamic_objects: capacity,
             #[cfg(windows_spatial_output)]
             native_static_mask: None,
+            #[cfg(windows_spatial_output)]
+            active_format: None,
             spatial_error: capacity.is_none().then(|| "unsupported".to_owned()),
         }
+    }
+
+    #[cfg(all(windows_spatial_output, macinrender_output))]
+    #[test]
+    fn system_geometry_tracks_the_actual_endpoint_and_keeps_transient_errors_local() {
+        use macindecode_macinrender::SpeakerGeometry as G;
+        use macindecode_windows_spatial_audio::ActiveSpatialFormat as F;
+        let mut d = device("speaker", true, Some(0));
+        let default = OutputDeviceSelection::SystemDefault;
+        for (format, expected) in [
+            (F::Off, G::WindowsSpatialOff),
+            (F::WindowsSonic, G::WindowsSonic),
+            (F::DolbyAtmosHeadphones, G::DolbyAtmosHeadphones),
+            (F::DtsHeadphoneX, G::DtsHeadphoneX),
+            (F::Other("HDMI".into()), G::Standard),
+        ] {
+            d.active_format = Some(Ok(format));
+            let actual = d.system_binding(&default);
+            assert_eq!(
+                actual,
+                OutputDeviceSelection::WindowsSystemDefault {
+                    id: d.id.clone(),
+                    geometry: expected
+                }
+            );
+            assert_eq!(actual, d.system_binding(&actual));
+            d.active_format = Some(Err("temporarily unavailable".into()));
+            assert_eq!(d.system_binding(&actual), actual);
+            assert_eq!(
+                d.system_binding(&default),
+                OutputDeviceSelection::WindowsSystemDefault {
+                    id: d.id.clone(),
+                    geometry: G::Standard
+                }
+            );
+        }
+        d.active_format = Some(Ok(F::WindowsSonic));
+        let old = d.system_binding(&default);
+        d.id = "new endpoint".into();
+        assert_ne!(old, d.system_binding(&old));
+        d.active_format = None;
+        assert_eq!(
+            d.system_binding(&old),
+            OutputDeviceSelection::WindowsSystemDefault {
+                id: d.id.clone(),
+                geometry: G::Standard
+            }
+        );
     }
 
     #[test]

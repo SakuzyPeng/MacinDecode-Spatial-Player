@@ -71,6 +71,8 @@ pub(super) fn replace_source(
 fn native_selection(selection: &OutputDeviceSelection) -> NativeDeviceSelection {
     match selection {
         OutputDeviceSelection::SystemDefault => NativeDeviceSelection::SystemDefault,
+        #[cfg(macinrender_output)]
+        OutputDeviceSelection::WindowsSystemDefault { .. } => NativeDeviceSelection::SystemDefault,
         OutputDeviceSelection::EndpointId(id) => NativeDeviceSelection::EndpointId(id.clone()),
     }
 }
@@ -99,6 +101,7 @@ impl DeviceCatalogWorker {
                                     is_default: device.is_default,
                                     max_dynamic_objects: device.max_dynamic_objects,
                                     native_static_mask: Some(device.native_static_mask),
+                                    active_format: Some(device.active_format),
                                     spatial_error: device.spatial_error,
                                 })
                                 .collect()

@@ -57,9 +57,34 @@ pub enum SpeakerRenderer {
     TripleBalance,
 }
 
+/// C ABI speaker geometry presets supported by Windows system output.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(i32)]
+pub enum SpeakerGeometry {
+    Standard = 0,
+    WindowsSpatialOff = 2,
+    WindowsSonic = 3,
+    DolbyAtmosHeadphones = 4,
+    DtsHeadphoneX = 5,
+}
+impl SpeakerGeometry {
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Standard => "Standard",
+            Self::WindowsSpatialOff => "Windows spatial off",
+            Self::WindowsSonic => "Windows Sonic",
+            Self::DolbyAtmosHeadphones => "Dolby Atmos for Headphones",
+            Self::DtsHeadphoneX => "DTS Headphone:X",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RendererSettings {
     pub binaural: bool,
+    /// Geometry of the current Windows system endpoint, shared by renderer and output.
+    pub endpoint_geometry: Option<SpeakerGeometry>,
     pub speaker_renderer: SpeakerRenderer,
     pub layout: String,
     pub sofa: String,
@@ -376,7 +401,14 @@ impl RendererSettings {
     }
 
     const fn geometry(&self) -> i32 {
-        if !self.binaural && matches!(self.speaker_renderer, SpeakerRenderer::TripleBalance) {
+        if !self.binaural
+            && let Some(geometry) = self.endpoint_geometry
+        {
+            geometry as i32
+        } else if !self.binaural
+            && (cfg!(target_os = "windows")
+                || matches!(self.speaker_renderer, SpeakerRenderer::TripleBalance))
+        {
             0
         } else {
             1
@@ -587,6 +619,7 @@ pub enum OutputKind {
 pub struct Config {
     pub renderer: RendererSettings,
     pub output: OutputKind,
+    /// Stereo selector, or the observed default endpoint ID for session reuse.
     pub device_id: String,
     pub input_rate: u32,
 }
@@ -907,7 +940,13 @@ impl Session {
     pub fn new(config: &Config) -> Result<Self, String> {
         let mut owned = Shared::create_stream(&config.renderer, config.input_rate)?;
         let layout = string(&config.renderer.layout)?;
-        let device = string(&config.device_id)?;
+        // The system output opens the current OS default itself. Its observed ID
+        // participates in Config equality but is not a device override.
+        let device = string(if config.output == OutputKind::Stereo {
+            &config.device_id
+        } else {
+            ""
+        })?;
         let raw = raw::OutputConfig {
             size: size::<raw::OutputConfig>(),
             kind: match config.output {
@@ -1695,6 +1734,7 @@ mod tests {
     #[test]
     fn scene_capability_probe_opens_no_output_and_checks_the_requested_layout() {
         let mut renderer = RendererSettings {
+            endpoint_geometry: None,
             binaural: false,
             speaker_renderer: SpeakerRenderer::SafVbap,
             layout: "4+7+0".into(),
@@ -1879,6 +1919,7 @@ mod tests {
         use std::time::{Duration, Instant};
         let mut session = Session::new(&Config {
             renderer: RendererSettings {
+                endpoint_geometry: None,
                 speaker_renderer: SpeakerRenderer::SafVbap,
                 binaural: true,
                 layout: "4+7+0".into(),
@@ -1968,6 +2009,7 @@ mod tests {
         use std::time::{Duration, Instant};
         let path = std::env::var("MACINDECODE_AC4_TEST_SOFA").expect("set SOFA path");
         let settings = RendererSettings {
+            endpoint_geometry: None,
             speaker_renderer: SpeakerRenderer::SafVbap,
             binaural: true,
             layout: "4+7+0".into(),

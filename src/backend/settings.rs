@@ -520,6 +520,7 @@ impl OutputSettings {
             .then(|| scene.and_then(SystemBed::from_scene))
             .flatten();
         macindecode_macinrender::RendererSettings {
+            endpoint_geometry: None,
             binaural: self.mode.resolved() == SpatialBackendKind::SafBinaural,
             speaker_renderer: if direct.is_none() && self.uses_triple_balance() {
                 macindecode_macinrender::SpeakerRenderer::TripleBalance

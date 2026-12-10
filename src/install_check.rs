@@ -137,6 +137,7 @@ fn check_renderers() -> Result<Vec<serde_json::Value>, String> {
         (
             name,
             RendererSettings {
+                endpoint_geometry: None,
                 speaker_renderer,
                 binaural,
                 layout: layout.into(),

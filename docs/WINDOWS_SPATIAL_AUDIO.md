@@ -36,6 +36,8 @@ native crate 看不到 AC-4 bitstream、Core Session 或 Core 的借用类型。
 
 设备目录在同一个 `ISpatialAudioClient` 上分别调用 `GetNativeStaticObjectTypeMask` 和 `GetMaxDynamicObjectCount`。7.1.4 需要掩码包含 `0x1FFE`，8.1.4.4 需要包含 `0x3FFFE`，其余位不影响判断。静态查询失败时显示查询错误，动态对象额度仍按原逻辑使用。探测不创建渲染流，也不改变系统空间音频格式。
 
+默认端点的活动格式取自 WinRT 的 `ActiveSpatialAudioFormat`。端点目录用 `PKEY_AudioEndpoint_GUID` 匹配渲染接口。系统空间音频的渲染器和输出使用相同的 Core 几何预设。明确关闭、Windows Sonic、Dolby Atmos for Headphones 和 DTS Headphone:X 分别映射到对应预设。家庭影院或未知格式使用标准几何。读取失败时沿用同一端点最近的有效几何，首次失败使用标准几何。更换默认端点或有效几何时沿用已呈现的播放位置。播放器不修改 Windows 空间音效设置。
+
 ## Quantum 适配
 
 - Windows 每次 `BeginUpdatingAudioObjects` 给出的 frame count 可以跨越多个 Scene block；adapter 会连续

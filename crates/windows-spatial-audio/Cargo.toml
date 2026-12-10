@@ -8,6 +8,10 @@ publish = false
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "=0.62.2", features = [
+    "Media_Audio",
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_Properties",
+    "Win32_System_WinRT",
     "Win32_Foundation",
     "Win32_Devices_FunctionDiscovery",
     "Win32_Media_Audio",

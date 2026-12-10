@@ -52,6 +52,15 @@ impl PreparedSession {
         })
     }
     fn take(mut self, config: &native::Config) -> Result<native::Session, String> {
+        if self.config.output == native::OutputKind::SystemSpatial
+            && config.output == self.config.output
+            && (self.config.device_id != config.device_id
+                || self.config.renderer.endpoint_geometry != config.renderer.endpoint_geometry)
+        {
+            // The OS default can change during the asynchronous seek/handoff.
+            drop(self);
+            return create_session(config);
+        }
         if &self.config != config {
             // Preparation can straddle a seek into another bed layout. Keep
             // validating the device and other settings, but bind the new IDs.
@@ -95,6 +104,26 @@ impl Drop for PreparedSession {
     }
 }
 
+impl OutputDeviceSelection {
+    pub(super) fn renderer_for(
+        &self,
+        settings: &OutputSettings,
+        scene: Option<&SceneSignature>,
+    ) -> native::RendererSettings {
+        let base = settings.renderer_for(scene);
+        #[cfg(all(windows_spatial_output, macinrender_output))]
+        if let Self::WindowsSystemDefault { geometry, .. } = self
+            && settings.mode.resolved() == SpatialBackendKind::SystemSpatial
+        {
+            return native::RendererSettings {
+                endpoint_geometry: Some(*geometry),
+                ..base
+            };
+        }
+        base
+    }
+}
+
 fn native_config(
     settings: &OutputSettings,
     sample_rate: u32,
@@ -113,9 +142,14 @@ fn native_config(
         kind
     };
     native::Config {
-        renderer: settings.renderer_for(scene),
+        renderer: device.renderer_for(settings, scene),
         output: kind,
         device_id: match (kind, device) {
+            #[cfg(all(windows_spatial_output, macinrender_output))]
+            (
+                native::OutputKind::SystemSpatial,
+                OutputDeviceSelection::WindowsSystemDefault { id, .. },
+            ) => id.clone(),
             (native::OutputKind::Stereo, OutputDeviceSelection::EndpointId(id)) => id.clone(),
             _ => String::new(),
         },
@@ -579,6 +613,7 @@ impl Runtime {
             || self.format.renderer.binaural != format.renderer.binaural
             || self.format.renderer.layout != format.renderer.layout
             || self.format.renderer.speaker_renderer != format.renderer.speaker_renderer
+            || self.format.renderer.endpoint_geometry != format.renderer.endpoint_geometry
             || self.format.renderer.split_lfe != format.renderer.split_lfe
             || self.join.as_ref().is_none_or(JoinHandle::is_finished)
         {
@@ -1810,6 +1845,7 @@ impl DeviceCatalog {
                 let _ = probe.set(super::SpeakerLayout::ALL.map(|layout| {
                     native::probe_player_renderer(
                         &native::RendererSettings {
+                            endpoint_geometry: None,
                             binaural: false,
                             speaker_renderer: native::SpeakerRenderer::TripleBalance,
                             layout: layout.core_id().into(),
@@ -1831,6 +1867,8 @@ impl DeviceCatalog {
                                 max_dynamic_objects: None,
                                 #[cfg(windows_spatial_output)]
                                 native_static_mask: None,
+                                #[cfg(windows_spatial_output)]
+                                active_format: None,
                                 spatial_error: None,
                             })
                             .collect()

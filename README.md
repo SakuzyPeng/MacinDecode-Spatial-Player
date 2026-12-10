@@ -121,7 +121,7 @@ Windows 更新时直接运行新的 MSI 即可，无需先卸载；相同版本�
 | --- | --- | --- |
 | **Automatic**（默认） | 全部 | Windows 用对象直通，macOS 用系统空间音频 |
 | **Windows object passthrough** | Windows | 把 AC-4 的动态对象（APAC 则是各个固定位置的声道）原样交给 Windows 空间声音，需要先在系统里启用空间声音格式 |
-| **System spatial audio** | macOS / Windows | 离散声道按输入布局交给系统空间化。对象节目按设置渲染成扬声器床。默认 7.1.4、SAF VBAP（Apple 几何），可改用 Triple Balance |
+| **System spatial audio** | macOS / Windows | 离散声道按输入布局交给系统空间化。对象节目按设置渲染成扬声器床。默认 7.1.4、SAF VBAP，可改用 Triple Balance |
 | **Software binaural** | macOS / Windows | SAF HRTF 默认使用 SADIE II D1，也可选择个人 SOFA。Room 使用内置平衡参考监听室 v1，也可导入自选房间包。 |
 
 **不确定选哪个？** 想先确认文件本身能播，切到 **Software binaural**——它只需要一副普通耳机，不依赖系统设置，

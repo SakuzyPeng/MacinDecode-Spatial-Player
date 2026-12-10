@@ -3,10 +3,14 @@
 #include "adm/c_api.h"
 #include "mr_headmotion.h"
 
-#if ADM_API_VERSION < 15300
-#error MacinDecode requires MacinRender C ABI v1.53 or later
+#if ADM_API_VERSION < 15600
+#error MacinDecode requires MacinRender C ABI v1.56 or later
 #endif
 
+_Static_assert(ADM_SPEAKER_GEOMETRY_STANDARD == 0 && ADM_SPEAKER_GEOMETRY_APPLE == 1 &&
+               ADM_SPEAKER_GEOMETRY_WINDOWS_SPATIAL_OFF == 2 && ADM_SPEAKER_GEOMETRY_WINDOWS_SONIC == 3 &&
+               ADM_SPEAKER_GEOMETRY_DOLBY_ATMOS_HEADPHONES == 4 && ADM_SPEAKER_GEOMETRY_DTS_HEADPHONE_X == 5,
+               "Speaker geometry preset values changed");
 _Static_assert(ADM_RENDERER_TRIPLE_BALANCE == 7, "Triple Balance renderer value changed");
 _Static_assert(ADM_ROOM_QUALITY_REALTIME == 1, "Realtime room quality value changed");
 _Static_assert(ADM_ROOM_QUALITY_LIGHT == 2, "Light room quality value changed");

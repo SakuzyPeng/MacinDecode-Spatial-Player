@@ -1407,6 +1407,8 @@ impl PlayerApp {
                 OutputPhase::Idle => "System default".to_owned(),
                 _ => format!("System default · {}", output.device_label()),
             },
+            #[cfg(all(windows_spatial_output, macinrender_output))]
+            OutputDeviceSelection::WindowsSystemDefault { .. } => "System default".to_owned(),
             OutputDeviceSelection::EndpointId(id) => {
                 devices.iter().find(|device| device.id() == id).map_or_else(
                     || format!("Preferred unavailable · {}", output.device_label()),
@@ -1863,6 +1865,8 @@ impl PlayerApp {
                 .metrics()
                 .map_or(0, DecodeMetrics::lfe_count),
             support,
+            self.output
+                .speaker_geometry_label(settings.speaker_renderer),
         );
     }
 
@@ -4337,6 +4341,7 @@ fn draw_speakers_page(
     settings: &mut OutputSettings,
     lfe_count: usize,
     triple_balance: Option<Result<(), &str>>,
+    geometry: &str,
 ) {
     ui_kit::card(ui, |ui| {
         ui.horizontal_wrapped(|ui| {
@@ -4392,12 +4397,9 @@ fn draw_speakers_page(
         });
         ui.add_space(4.0);
         ui.label(
-            RichText::new(match settings.speaker_renderer {
-                SpeakerRenderer::SafVbap => "Apple speaker geometry · system default output",
-                SpeakerRenderer::TripleBalance => "Fixed room geometry · system default output",
-            })
-            .size(11.0)
-            .color(theme::MUTED),
+            RichText::new(format!("{geometry} · system default output"))
+                .size(11.0)
+                .color(theme::MUTED),
         );
         if settings.speaker_renderer == SpeakerRenderer::TripleBalance {
             ui.checkbox(
@@ -5934,6 +5936,7 @@ Filter 10: ON WAT Fc 500 Hz Gain 1 dB Q 1
         .unwrap();
         let mut session = native::Session::new(&native::Config {
             renderer: native::RendererSettings {
+                endpoint_geometry: None,
                 speaker_renderer: native::SpeakerRenderer::SafVbap,
                 binaural: true,
                 layout: "4+7+0".into(),
@@ -6016,6 +6019,7 @@ Filter 10: ON WAT Fc 500 Hz Gain 1 dB Q 1
         .unwrap();
         let mut session = native::Session::new(&native::Config {
             renderer: native::RendererSettings {
+                endpoint_geometry: None,
                 speaker_renderer: native::SpeakerRenderer::SafVbap,
                 binaural: true,
                 layout: "4+7+0".into(),
@@ -6077,6 +6081,7 @@ Filter 10: ON WAT Fc 500 Hz Gain 1 dB Q 1
         .unwrap();
         let mut session = native::Session::new(&native::Config {
             renderer: native::RendererSettings {
+                endpoint_geometry: None,
                 speaker_renderer: native::SpeakerRenderer::SafVbap,
                 binaural: true,
                 layout: "4+7+0".into(),

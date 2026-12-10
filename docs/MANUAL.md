@@ -290,7 +290,7 @@ Steve（4 像素宽手臂）或 Alex（3 像素宽手臂）；如果你的编辑
 | --- | --- | --- |
 | **Automatic**（默认） | 全部 | Windows 用对象直通，macOS 用系统空间音频 |
 | **Windows object passthrough** | Windows | 把 AC-4 的动态对象（APAC 则是各个固定位置的声道）原样交给 Windows 空间声音，需要先在系统里启用空间声音格式 |
-| **System spatial audio** | macOS / Windows | 离散声道按输入布局交给系统空间化。对象节目按设置渲染成扬声器床。默认 7.1.4、SAF VBAP（Apple 几何），可改用 [Triple Balance](#扬声器渲染算法) |
+| **System spatial audio** | macOS / Windows | 离散声道按输入布局交给系统空间化。对象节目按设置渲染成扬声器床。默认 7.1.4、SAF VBAP，可改用 [Triple Balance](#扬声器渲染算法) |
 | **Software binaural** | macOS / Windows | SAF HRTF 默认使用 SADIE II D1，也可选择个人 SOFA。Room 使用内置平衡参考监听室 v1，也可导入自选房间包。 |
 
 **不确定选哪个？** 想先确认文件本身能播，切到 **Software binaural**——它只需要一副普通耳机，不依赖系统设置，
@@ -318,7 +318,7 @@ Windows 下，在 **Audio settings → Output & Mode → Windows endpoint capabi
 离散声道自动使用源布局，7.1.4、9.1.6、22.2 分别送到对应的系统扬声器床。单声道和立体声使用 5.1 床的中置或左右声道，其余声道静音。Windows 的系统接口用 7.1.4 床承载 7.1。少数扩展声道没有对应的系统音箱时，保留其标称方向。
 
 对象节目的**床布局**在 `Speakers` 页选择：7.1.4（默认）、9.1.6、22.2。同一页的 **Speaker renderer** 决定用哪种算法渲染这张床：
-默认 SAF VBAP 按 Apple 的几何，Triple Balance 按固定房间几何，见[扬声器渲染算法](#扬声器渲染算法)。
+Windows 按默认端点的活动格式选择几何。macOS 的 SAF VBAP 使用 Apple 几何，Triple Balance 使用标准几何。见[扬声器渲染算法](#扬声器渲染算法)。
 
 仅当 macOS 使用 SAF VBAP 将对象节目输出到 **22.2** 时，显示 **LFE routing**。默认在只有一路 LFE 有信号时，以每路 `1/sqrt(2)` 等功率复制到两路；两路都有信号时，各自原电平直通。选择 Direct 则始终保持原声道。
 
@@ -329,7 +329,7 @@ Windows 下，在 **Audio settings → Output & Mode → Windows endpoint capabi
 
 ### 扬声器渲染算法
 
-播放对象节目时，系统空间音频的 **Speakers → Speaker renderer** 可选择 SAF VBAP 或 Triple Balance。默认仍为 SAF VBAP，使用 Apple 扬声器几何；Triple Balance 使用固定房间几何，布局仍从 7.1.4、9.1.6、22.2 中选择。软件双耳和 Windows 对象直通不受这个偏好影响。
+播放对象节目时，系统空间音频的 **Speakers → Speaker renderer** 可选择 SAF VBAP 或 Triple Balance。默认 SAF VBAP。Windows 上两种算法都使用当前端点的几何预设。空间音效已关闭、Windows Sonic、Dolby Atmos for Headphones 和 DTS Headphone:X 各有预设。家庭影院及未知格式使用标准几何，设置页会显示原因。播放器不会切换系统格式。布局从 7.1.4、9.1.6、22.2 中选择。软件双耳和 Windows 对象直通不受这个偏好影响。
 
 Triple Balance 已支持三个布局，后台验证完成后可选。LFE 使用只有低频声道有信号的 7.1.2 床承载，其余床声道保持静音，普通对象独立渲染。带 LFE 或使用 22.2 时要求 48 kHz 输入。Triple Balance 在三个布局中都使用一条 LFE 总线。播放器先应用每路增益和静音，再按块合并。仅一路有信号时保持原电平，两路都有信号时输出 `(LFE1 + LFE2) / √2`。22.2 的合并结果送到第一个 LFE，设置页隐藏路由选项。7.1.4 / 9.1.6 要求源 Z 坐标不低于 0，22.2 可处理下层声道；默认关闭元数据兼容处理，遇到不支持的位置或头部锁定时会停播，状态栏持续显示对象编号、采样帧和原因。切换算法会先准备输出；成功后从当前播放位置接续，失败则保留原设置。
 

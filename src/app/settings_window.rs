@@ -749,6 +749,15 @@ impl PlayerApp {
                                     .unwrap_or("Dynamic object capacity unavailable"),
                             );
                         }
+                        match device.active_format.as_ref() {
+                            Some(Ok(format)) => {
+                                ui_kit::key_value(ui, "Active spatial format", format.label());
+                            }
+                            Some(Err(error)) => {
+                                ui.label(format!("Active spatial format unavailable · {error}"));
+                            }
+                            None => {}
+                        }
                         match device.native_static_mask.as_ref() {
                             Some(Ok(mask)) => {
                                 ui_kit::key_value(

@@ -6,9 +6,9 @@ Player 将 AC-4 Core 的 Scene 或 APAC 离散多声道 转换为 renderer-nativ
 ## 扬声器渲染后端
 
 `Audio settings → Speakers → Speaker renderer` 分别选择 SAF VBAP（默认）或 Triple Balance。
-VBAP 沿用 Apple 几何；Triple Balance 发送 C ABI 的 `ADM_RENDERER_TRIPLE_BALANCE = 7`，渲染和设备输出均使用标准房间几何。该选择只影响系统空间音频，软件双耳继续使用 SAF HRTF，Windows 对象直通保持原通路。旧设置缺少 `speaker_renderer` 时保持 VBAP；算法或几何改变会准备新输出并恢复当前播放位置。
+macOS 的 SAF VBAP 沿用 Apple 几何，Triple Balance 使用标准几何。Windows 的两种算法和系统输出共用默认端点当前活动格式的几何预设。该选择只影响系统空间音频，软件双耳继续使用 SAF HRTF，Windows 对象直通保持原通路。旧设置缺少 `speaker_renderer` 时保持 VBAP；算法或几何改变会准备新输出并恢复当前播放位置。
 
-当前固定 Core `cbcbbc26` 提供 C ABI 1.57。播放器使用的接口最低要求为 1.53，编译和运行时均检查该版本。1.45 新增的 Triple Balance **D mode** 只用于 48 kHz 离线渲染，播放器的实时 Scene 流不使用。后台以 null 输出实际提交对象、LFE 和静音补齐床，检查 worker 完成后才启用对应布局，不以创建成功代替可播放。探测不打开音频设备，失败显示结构化 backend diagnostic。
+当前固定 Core `cbcbbc26` 提供 C ABI 1.57。播放器使用的接口最低要求为 1.56，编译和运行时均检查该版本。1.45 新增的 Triple Balance **D mode** 只用于 48 kHz 离线渲染，播放器的实时 Scene 流不使用。后台以 null 输出实际提交对象、LFE 和静音补齐床，检查 worker 完成后才启用对应布局，不以创建成功代替可播放。探测不打开音频设备，失败显示结构化 backend diagnostic。
 
 Triple Balance 要求完整的 7.1.2 bed。播放器在原生边界为 LFE 增加九路永久静音的 bed 通道；普通对象照常提交，虚拟声道不占用播放器的源对象和表头。静音通道使用避开源 ID 的独立 ID，随 generation 重建，PCM 标为无信号，状态关闭且增益为零。源解码数据和场景元数据不修改。
 
@@ -18,7 +18,7 @@ Triple Balance 要求完整的 7.1.2 bed。播放器在原生边界为 LFE 增�
 
 - 自动模式：Windows 使用原始动态对象直通，macOS 使用系统空间音频。
 - 系统空间音频下的离散节目按解码器报告的布局配置设备和扬声器标签，PCM 逐声道路由。APAC 22.2 始终配置 22.2 与独立 LFE1/LFE2。播放器不根据对象偏好缩小布局或复制低频。Windows 在设备末端使用一个 LFE 槽位。
-- 系统空间音频下的对象节目默认 SAF VBAP / Apple 几何，可选 Triple Balance / 固定房间几何；开放 7.1.4、9.1.6、22.2，默认 7.1.4。
+- 系统空间音频下的对象节目默认 SAF VBAP，可选 Triple Balance。开放 7.1.4、9.1.6、22.2，默认 7.1.4。
   macOS 上的 SAF VBAP 22.2 默认将单路 LFE 以每路 `1/sqrt(2)` 复制到双 LFE，也可选择 direct。
   SAF 的等功率模式由播放器按块生成两路目的 PCM，Core 使用 Direct，避免再次合成或复制。单路源补齐一个不与源 ID 冲突的输出 LFE ID，不进入源场景和电平表。
   检测在增益/静音之后按音频块执行（阈值 `1e-12`），不在逐采样过零点改变增益。Windows 对象直通只有一个 LFE 槽位：单路有信号时原电平通过，两路都有信号时按 `(LFE1 + LFE2) / sqrt(2)` 合成。

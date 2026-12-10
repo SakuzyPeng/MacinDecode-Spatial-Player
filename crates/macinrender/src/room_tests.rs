@@ -22,6 +22,7 @@ fn fixture(name: &str) -> String {
 
 fn room(metres_per_unit: Option<f64>) -> RendererSettings {
     RendererSettings {
+        endpoint_geometry: None,
         binaural: true,
         speaker_renderer: SpeakerRenderer::SafVbap,
         layout: "4+7+0".into(),

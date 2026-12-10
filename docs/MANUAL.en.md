@@ -367,7 +367,7 @@ to the operating system before two channels exist**, so anything that acts on th
 | --- | --- | --- |
 | **Automatic** (default) | all | Object passthrough on Windows, system spatial audio on macOS |
 | **Windows object passthrough** | Windows | Hands AC-4's dynamic objects (for APAC, its fixed-position channels) straight to Windows Spatial Audio; a spatial sound format must be enabled in Windows first |
-| **System spatial audio** | macOS / Windows | Discrete channels follow the input layout. Object audio uses the selected speaker bed. 7.1.4 and SAF VBAP (Apple geometry) by default; [Triple Balance](#speaker-renderer) is the alternative |
+| **System spatial audio** | macOS / Windows | Discrete channels follow the input layout. Object audio uses the selected speaker bed. 7.1.4 and SAF VBAP by default. [Triple Balance](#speaker-renderer) is the alternative |
 | **Software binaural** | macOS / Windows | SAF HRTF uses SADIE II D1 by default and accepts a personal SOFA. Room uses the built-in Balanced reference listening room v1 and accepts imported room packages. |
 
 **Not sure which to pick?** To check that a file plays at all, switch to **Software binaural**: it only
@@ -397,8 +397,7 @@ Drag an edge or corner of Audio settings or Visual settings to resize it. The au
 Discrete 7.1.4, 9.1.6 and 22.2 programmes use their own layout automatically. Mono and stereo use the centre or front pair of a 5.1 bed, with the other channels silent. The Windows endpoint carries 7.1 in a 7.1.4 bed. Rare extended channels without a corresponding system speaker retain their nominal direction.
 
 **The bed layout for objects** is chosen on the `Speakers` page: 7.1.4 (default), 9.1.6 or 22.2. **Speaker renderer**
-on the same page decides how that bed is rendered: SAF VBAP (default) on Apple's geometry, or Triple
-Balance on a fixed room geometry — see [speaker renderer](#speaker-renderer).
+on the same page selects SAF VBAP (default) or Triple Balance. Windows follows the active endpoint format. See [speaker renderer](#speaker-renderer).
 
 **LFE routing** appears for object audio using SAF VBAP with **22.2** output on macOS. By default the player copies a lone audible LFE to both outputs at `1/sqrt(2)` each. When both LFEs have signal, each passes through at its original level. Direct always preserves the original channel assignment.
 
@@ -411,7 +410,7 @@ playback with the former 30-second loop. **The audio itself is rendered exactly 
 
 ### Speaker renderer
 
-For object audio in system spatial mode, **Speakers → Speaker renderer** selects SAF VBAP or Triple Balance. SAF VBAP remains the default and uses Apple speaker geometry; Triple Balance uses fixed room geometry. Available speaker layouts remain 7.1.4, 9.1.6 and 22.2. This preference does not change software binaural rendering or Windows object passthrough.
+For object audio in system spatial mode, **Speakers → Speaker renderer** selects SAF VBAP or Triple Balance. SAF VBAP is the default. On macOS it uses Apple geometry and Triple Balance uses standard geometry. On Windows both use a preset for the active endpoint format. Spatial sound off, Windows Sonic, Dolby Atmos for Headphones and DTS Headphone:X have presets. Home theater and unknown formats use standard geometry. The player leaves the system format unchanged. Available speaker layouts remain 7.1.4, 9.1.6 and 22.2. This preference does not change software binaural rendering or Windows object passthrough.
 
 Triple Balance becomes available after the background playback probe succeeds. Its LFE is carried by a complete 7.1.2 bed with nine silent lanes; ordinary objects remain separate. LFE-bearing input and 22.2 output require 48 kHz. Triple Balance uses one LFE bus in all three layouts. After applying gain and mute, a lone audible input passes at its original level. Blocks with two audible inputs use `(LFE1 + LFE2) / √2`. In 22.2 the combined signal goes to the first LFE output. The routing selector is hidden. Source Z must be nonnegative for 7.1.4/9.1.6; 22.2 supports lower channels. With **Metadata compatibility** off (the default), an unsupported position or head lock stops playback and the status line identifies the object and frame. Changing algorithms prepares a new output and resumes at the current position on success; a preparation failure keeps the previous settings.
 

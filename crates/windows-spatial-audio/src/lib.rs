@@ -1,5 +1,7 @@
 #![cfg(target_os = "windows")]
 
+mod spatial_format;
+pub use spatial_format::ActiveSpatialFormat;
 pub mod timing;
 
 use std::collections::{BTreeMap, HashSet};
@@ -106,6 +108,7 @@ pub struct AudioDeviceInfo {
     pub is_default: bool,
     pub max_dynamic_objects: Option<u32>,
     pub native_static_mask: Result<NativeStaticMask, String>,
+    pub active_format: Result<ActiveSpatialFormat, String>,
     pub spatial_error: Option<String>,
 }
 
@@ -267,6 +270,7 @@ pub fn enumerate_output_devices() -> Result<Vec<AudioDeviceInfo>, String> {
         .map_err(|error| format_windows_error("Enumerating active audio endpoints", &error))?;
     let count = unsafe { collection.GetCount() }
         .map_err(|error| format_windows_error("Reading the audio endpoint count", &error))?;
+    let formats = spatial_format::FormatProbe::new();
     let mut devices = Vec::with_capacity(usize::try_from(count).unwrap_or(usize::MAX));
     for index in 0..count {
         let endpoint = unsafe { collection.Item(index) }.map_err(|error| {
@@ -302,6 +306,10 @@ pub fn enumerate_output_devices() -> Result<Vec<AudioDeviceInfo>, String> {
             label,
             max_dynamic_objects,
             native_static_mask,
+            active_format: formats
+                .as_ref()
+                .map_err(Clone::clone)
+                .and_then(|probe| probe.read(&endpoint)),
             spatial_error,
         });
     }
@@ -1089,6 +1097,20 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "read-only WinRT queries across independent catalog apartments"]
+    fn active_format_survives_restarting_the_endpoint_catalog() {
+        for _ in 0..4 {
+            std::thread::spawn(|| {
+                let devices = enumerate_output_devices().unwrap();
+                let default = devices.iter().find(|d| d.is_default).unwrap();
+                default.active_format.as_ref().unwrap();
+            })
+            .join()
+            .unwrap();
+        }
+    }
+
+    #[test]
     #[ignore = "read-only probe of the default Windows render endpoint"]
     fn reports_default_endpoint_static_beds_without_opening_a_stream() {
         let devices = enumerate_output_devices().unwrap();
@@ -1097,6 +1119,10 @@ mod tests {
             .find(|d| d.is_default)
             .expect("default endpoint");
         let mask = device.native_static_mask.as_ref().unwrap();
+        eprintln!(
+            "Default active format: {}",
+            device.active_format.as_ref().unwrap().label()
+        );
         eprintln!(
             "{}: mask={:#X}, 7.1.4={}, 8.1.4.4={}, max dynamic={:?}",
             device.label,
