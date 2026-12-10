@@ -102,27 +102,39 @@ pub struct OutputDeviceInfo {
 }
 
 #[cfg(all(windows_spatial_output, macinrender_output))]
-impl OutputDeviceInfo {
-    fn system_binding(&self, previous: &OutputDeviceSelection) -> OutputDeviceSelection {
+#[derive(Default)]
+struct SystemEndpointCatalog {
+    geometry: std::collections::HashMap<String, macindecode_macinrender::SpeakerGeometry>,
+    selection: OutputDeviceSelection,
+}
+
+#[cfg(all(windows_spatial_output, macinrender_output))]
+impl SystemEndpointCatalog {
+    fn update(&mut self, devices: &[OutputDeviceInfo]) {
         use macindecode_macinrender::SpeakerGeometry as G;
         use macindecode_windows_spatial_audio::ActiveSpatialFormat as F;
-        let geometry = match self.active_format.as_ref().and_then(|r| r.as_ref().ok()) {
-            Some(F::Off) => G::WindowsSpatialOff,
-            Some(F::WindowsSonic) => G::WindowsSonic,
-            Some(F::DolbyAtmosHeadphones) => G::DolbyAtmosHeadphones,
-            Some(F::DtsHeadphoneX) => G::DtsHeadphoneX,
-            Some(F::Other(_)) => G::Standard,
-            None => match previous {
-                OutputDeviceSelection::WindowsSystemDefault { id, geometry } if id == &self.id => {
-                    *geometry
-                }
-                _ => G::Standard,
-            },
-        };
-        OutputDeviceSelection::WindowsSystemDefault {
-            id: self.id.clone(),
-            geometry,
+        // A device can change format while another endpoint is the default.
+        // Only successful reads replace the last observation for that ID.
+        for device in devices {
+            let Some(Ok(format)) = &device.active_format else {
+                continue;
+            };
+            let geometry = match format {
+                F::Off => G::WindowsSpatialOff,
+                F::WindowsSonic => G::WindowsSonic,
+                F::DolbyAtmosHeadphones => G::DolbyAtmosHeadphones,
+                F::DtsHeadphoneX => G::DtsHeadphoneX,
+                F::Other(_) => G::Standard,
+            };
+            self.geometry.insert(device.id.clone(), geometry);
         }
+        self.selection = devices.iter().find(|d| d.is_default).map_or(
+            OutputDeviceSelection::SystemDefault,
+            |d| OutputDeviceSelection::WindowsSystemDefault {
+                id: d.id.clone(),
+                geometry: self.geometry.get(&d.id).copied().unwrap_or(G::Standard),
+            },
+        );
     }
 }
 
@@ -654,6 +666,8 @@ pub struct NativeOutputController {
     renderer: Option<macindecode_windows_spatial_audio::Renderer>,
     #[cfg(windows_spatial_output)]
     device_catalog: windows::DeviceCatalogWorker,
+    #[cfg(all(windows_spatial_output, macinrender_output))]
+    system_endpoint: SystemEndpointCatalog,
     config: Option<OutputStreamConfig>,
     /// The render callback's object positions, for the scene view. Held here
     /// rather than per stream so a device recovery or a compatible seek — both
@@ -710,6 +724,8 @@ impl NativeOutputController {
             renderer: None,
             #[cfg(windows_spatial_output)]
             device_catalog: windows::DeviceCatalogWorker::spawn(),
+            #[cfg(all(windows_spatial_output, macinrender_output))]
+            system_endpoint: SystemEndpointCatalog::default(),
             config: None,
             scene_view: Arc::new(SceneViewMirror::new()),
             #[cfg(feature = "decode")]
@@ -838,6 +854,8 @@ impl NativeOutputController {
             if let Some(update) = self.device_catalog.poll() {
                 match update {
                     Ok(devices) => {
+                        #[cfg(macinrender_output)]
+                        self.system_endpoint.update(&devices);
                         self.devices = devices;
                         self.device_catalog_ready = true;
                         self.device_catalog_error = None;
@@ -1174,8 +1192,13 @@ mod tests {
     fn system_geometry_tracks_the_actual_endpoint_and_keeps_transient_errors_local() {
         use macindecode_macinrender::SpeakerGeometry as G;
         use macindecode_windows_spatial_audio::ActiveSpatialFormat as F;
-        let mut d = device("speaker", true, Some(0));
-        let default = OutputDeviceSelection::SystemDefault;
+        let mut catalog = SystemEndpointCatalog::default();
+        let mut a = device("a", true, Some(0));
+        let mut b = device("b", false, Some(0));
+        let binding = |id: &str, geometry| OutputDeviceSelection::WindowsSystemDefault {
+            id: id.into(),
+            geometry,
+        };
         for (format, expected) in [
             (F::Off, G::WindowsSpatialOff),
             (F::WindowsSonic, G::WindowsSonic),
@@ -1183,38 +1206,28 @@ mod tests {
             (F::DtsHeadphoneX, G::DtsHeadphoneX),
             (F::Other("HDMI".into()), G::Standard),
         ] {
-            d.active_format = Some(Ok(format));
-            let actual = d.system_binding(&default);
-            assert_eq!(
-                actual,
-                OutputDeviceSelection::WindowsSystemDefault {
-                    id: d.id.clone(),
-                    geometry: expected
-                }
-            );
-            assert_eq!(actual, d.system_binding(&actual));
-            d.active_format = Some(Err("temporarily unavailable".into()));
-            assert_eq!(d.system_binding(&actual), actual);
-            assert_eq!(
-                d.system_binding(&default),
-                OutputDeviceSelection::WindowsSystemDefault {
-                    id: d.id.clone(),
-                    geometry: G::Standard
-                }
-            );
+            a.active_format = Some(Ok(format));
+            catalog.update(std::slice::from_ref(&a));
+            assert_eq!(catalog.selection, binding("a", expected));
+            a.active_format = Some(Err("temporarily unavailable".into()));
+            catalog.update(std::slice::from_ref(&a));
+            assert_eq!(catalog.selection, binding("a", expected));
         }
-        d.active_format = Some(Ok(F::WindowsSonic));
-        let old = d.system_binding(&default);
-        d.id = "new endpoint".into();
-        assert_ne!(old, d.system_binding(&old));
-        d.active_format = None;
-        assert_eq!(
-            d.system_binding(&old),
-            OutputDeviceSelection::WindowsSystemDefault {
-                id: d.id.clone(),
-                geometry: G::Standard
-            }
-        );
+        a.active_format = Some(Ok(F::DolbyAtmosHeadphones));
+        b.active_format = Some(Ok(F::WindowsSonic));
+        catalog.update(&[a.clone(), b.clone()]);
+        // B was observed before it became the default. A then disconnects.
+        b.is_default = true;
+        b.active_format = None;
+        catalog.update(&[b]);
+        assert_eq!(catalog.selection, binding("b", G::WindowsSonic));
+        catalog.update(&[]);
+        assert_eq!(catalog.selection, OutputDeviceSelection::SystemDefault);
+        a.active_format = Some(Err("reconnecting".into()));
+        catalog.update(&[a]);
+        assert_eq!(catalog.selection, binding("a", G::DolbyAtmosHeadphones));
+        catalog.update(&[device("new", true, Some(0))]);
+        assert_eq!(catalog.selection, binding("new", G::Standard));
     }
 
     #[test]

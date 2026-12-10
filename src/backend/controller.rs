@@ -71,8 +71,6 @@ pub struct SpatialOutputController {
     playing: bool,
     gain: f32,
     default_device: OutputDeviceSelection,
-    #[cfg(all(windows_spatial_output, macinrender_output))]
-    system_endpoint: OutputDeviceSelection,
 }
 impl SpatialOutputController {
     pub fn new() -> Self {
@@ -121,8 +119,6 @@ impl SpatialOutputController {
             playing: false,
             gain: 1.0,
             default_device: OutputDeviceSelection::SystemDefault,
-            #[cfg(all(windows_spatial_output, macinrender_output))]
-            system_endpoint: OutputDeviceSelection::SystemDefault,
         }
     }
     fn uses_macinrender(&self) -> bool {
@@ -656,24 +652,8 @@ impl SpatialOutputController {
         }
     }
 
-    #[cfg(all(windows_spatial_output, macinrender_output))]
-    fn refresh_system_endpoint(&mut self) {
-        if self.legacy.device_catalog_ready() && self.legacy.device_catalog_error().is_none() {
-            self.system_endpoint = self
-                .legacy
-                .devices()
-                .iter()
-                .find(|d| d.is_default())
-                .map_or(OutputDeviceSelection::SystemDefault, |d| {
-                    d.system_binding(&self.system_endpoint)
-                });
-        }
-    }
-
     pub fn poll(&mut self) {
         self.legacy.poll();
-        #[cfg(all(windows_spatial_output, macinrender_output))]
-        self.refresh_system_endpoint();
         #[cfg(macinrender_output)]
         {
             self.recover_source_reset();
@@ -867,7 +847,7 @@ impl SpatialOutputController {
             let _ = renderer;
             let device = self.legacy.devices().iter().find(|d| d.is_default());
             let format = device.and_then(|d| d.active_format.as_ref());
-            match (&self.system_endpoint, format) {
+            match (self.system_default(), format) {
                 (_, Some(Ok(ActiveSpatialFormat::Other(_)))) => {
                     "Standard geometry · no preset for the active format"
                 }
@@ -910,7 +890,7 @@ impl SpatialOutputController {
     fn system_default(&self) -> &OutputDeviceSelection {
         #[cfg(all(windows_spatial_output, macinrender_output))]
         {
-            &self.system_endpoint
+            &self.legacy.system_endpoint.selection
         }
         #[cfg(not(all(windows_spatial_output, macinrender_output)))]
         {
