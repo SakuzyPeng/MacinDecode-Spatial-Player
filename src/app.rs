@@ -1129,8 +1129,12 @@ impl PlayerApp {
         .then(|| self.decoder.snapshot().metrics())
         .flatten();
         let desired_device = ready_scene.and_then(|m| {
-            self.output
-                .resolved_device(m.object_count(), self.scene_signature())
+            self.output.playback_device(
+                request_id,
+                playback_epoch,
+                m.object_count(),
+                self.scene_signature(),
+            )
         });
 
         if self
@@ -1230,9 +1234,6 @@ impl PlayerApp {
             .is_configured_for_playback(request_id, playback_epoch)
             && let Some(metrics) = self.decoder.snapshot().metrics()
         {
-            let desired_device = self
-                .output
-                .resolved_device(metrics.object_count(), self.scene_signature());
             if desired_device.as_ref() != self.output.configured_device()
                 && desired_device.is_some()
             {

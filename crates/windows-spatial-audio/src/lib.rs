@@ -11,7 +11,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
-use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT};
+use windows::Win32::Foundation::{
+    CloseHandle, ERROR_NOT_FOUND, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT,
+};
 use windows::Win32::Media::Audio::{
     AudioCategory_Media, AudioObjectType_Dynamic, AudioObjectType_LowFrequency,
     AudioObjectType_None, DEVICE_STATE_ACTIVE, IMMDevice, IMMDeviceEnumerator, ISpatialAudioClient,
@@ -263,9 +265,16 @@ fn validate_config(config: &StreamConfig) -> Result<(), String> {
 pub fn enumerate_output_devices() -> Result<Vec<AudioDeviceInfo>, String> {
     let _apartment = ComApartment::initialize()?;
     let enumerator = create_device_enumerator()?;
-    let default_id = unsafe { enumerator.GetDefaultAudioEndpoint(eRender, eConsole) }
-        .ok()
-        .and_then(|endpoint| endpoint_id(&endpoint).ok());
+    let default_id = match unsafe { enumerator.GetDefaultAudioEndpoint(eRender, eConsole) } {
+        Ok(endpoint) => Some(endpoint_id(&endpoint)?),
+        Err(error) if error.code() == ERROR_NOT_FOUND.to_hresult() => None,
+        Err(error) => {
+            return Err(format_windows_error(
+                "Reading the default audio endpoint",
+                &error,
+            ));
+        }
+    };
     let collection = unsafe { enumerator.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE) }
         .map_err(|error| format_windows_error("Enumerating active audio endpoints", &error))?;
     let count = unsafe { collection.GetCount() }
@@ -312,6 +321,9 @@ pub fn enumerate_output_devices() -> Result<Vec<AudioDeviceInfo>, String> {
                 .and_then(|probe| probe.read(&endpoint)),
             spatial_error,
         });
+    }
+    if default_id.is_some() && !devices.iter().any(|device| device.is_default) {
+        return Err("The default audio endpoint changed during enumeration".into());
     }
     devices.sort_by(|left, right| {
         left.label

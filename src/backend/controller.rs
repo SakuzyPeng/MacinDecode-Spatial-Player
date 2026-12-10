@@ -940,25 +940,67 @@ impl SpatialOutputController {
     pub fn offers_static_8144(&self) -> bool {
         #[cfg(all(windows_spatial_output, macinrender_output))]
         {
-            self.legacy.device_catalog_ready()
-                && self.legacy.device_catalog_error().is_none()
-                && self
-                    .legacy
-                    .devices()
-                    .iter()
-                    .find(|d| d.is_default())
-                    .is_some_and(|device| {
-                        device
-                            .native_static_mask
-                            .as_ref()
-                            .and_then(|result| result.as_ref().ok())
-                            .is_some_and(|mask| mask.supports_8_1_4_4())
-                    })
+            self.default_static_8144() == Some(true)
         }
         #[cfg(not(all(windows_spatial_output, macinrender_output)))]
         {
             false
         }
+    }
+
+    /// None means the latest scan could not establish the default endpoint's capability.
+    #[cfg(all(windows_spatial_output, macinrender_output))]
+    fn default_static_8144(&self) -> Option<bool> {
+        let devices = self.spatial_endpoint_catalog().ok()??;
+        let Some(device) = devices.iter().find(|d| d.is_default()) else {
+            return Some(false);
+        };
+        Some(
+            device
+                .native_static_mask
+                .as_ref()?
+                .as_ref()
+                .ok()?
+                .supports_8_1_4_4(),
+        )
+    }
+
+    /// A running stream already demonstrated the static bed can be opened. A
+    /// failed probe alone does not invalidate it or authorize opening a new one.
+    pub fn playback_device(
+        &self,
+        request: u64,
+        epoch: u64,
+        source_count: usize,
+        scene: Option<&SceneSignature>,
+    ) -> Option<OutputDeviceSelection> {
+        #[cfg(all(windows_spatial_output, macinrender_output))]
+        if self.settings.mode.resolved() == SpatialBackendKind::SystemSpatial
+            && self.settings.system_layout(scene)
+                == super::SystemBed::Immersive(super::SpeakerLayout::EightOneFourFour)
+            && let Some(config) = &self.config
+            && (config.request_id, config.playback_epoch) == (request, epoch)
+            && self.settings.system_layout(Some(&config.scene_signature))
+                == self.settings.system_layout(scene)
+            && matches!(
+                self.snapshot.phase,
+                OutputPhase::Ready
+                    | OutputPhase::Playing
+                    | OutputPhase::Paused
+                    | OutputPhase::Ended
+            )
+            && self.default_static_8144().is_none()
+            && let (
+                OutputDeviceSelection::WindowsSystemDefault { id: active, .. },
+                OutputDeviceSelection::WindowsSystemDefault { id: observed, .. },
+            ) = (&config.output_device, self.system_default())
+            && active == observed
+        {
+            return Some(config.output_device.clone());
+        }
+        #[cfg(not(all(windows_spatial_output, macinrender_output)))]
+        let _ = (request, epoch);
+        self.resolved_device(source_count, scene)
     }
 
     pub fn device_wait_message(&self, scene: Option<&SceneSignature>) -> &'static str {
@@ -1415,6 +1457,71 @@ mod tests {
         assert_eq!(output.settings.layout, SpeakerLayout::EightOneFourFour);
         output.settings.layout = SpeakerLayout::SevenOneFour;
         assert!(ready(&output));
+    }
+
+    #[cfg(windows_spatial_output)]
+    #[test]
+    fn a_probe_error_preserves_only_the_running_static_bed_on_the_same_endpoint() {
+        use super::super::SpeakerLayout;
+        use macindecode_windows_spatial_audio::{ActiveSpatialFormat, NativeStaticMask};
+        let mut output = SpatialOutputController::new();
+        output.install_settings(OutputSettings {
+            mode: SpatialBackendKind::SystemSpatial,
+            layout: SpeakerLayout::EightOneFourFour,
+            ..Default::default()
+        });
+        let mut device = OutputDeviceInfo {
+            id: "first".into(),
+            label: "Test".into(),
+            is_default: true,
+            max_dynamic_objects: None,
+            native_static_mask: Some(Ok(NativeStaticMask(0x3fffe))),
+            active_format: Some(Ok(ActiveSpatialFormat::WindowsSonic)),
+            spatial_error: None,
+        };
+        let publish = |out: &mut SpatialOutputController, d: &OutputDeviceInfo| {
+            out.legacy.devices = vec![d.clone()];
+            out.legacy.system_endpoint.update(&out.legacy.devices);
+            out.legacy.device_catalog_ready = true;
+            out.legacy.device_catalog_error = None;
+        };
+        publish(&mut output, &device);
+        let scene = SceneSignature::from_block(&tone(0));
+        let active = output.resolved_device(1, Some(&scene)).unwrap();
+        let mut config = output_config(scene.clone());
+        config.output_device = active.clone();
+        output.config = Some(config);
+        output.snapshot.phase = OutputPhase::Playing;
+        let playback = |out: &SpatialOutputController| out.playback_device(41, 1, 1, Some(&scene));
+
+        output.legacy.device_catalog_error = Some("scan failed".into());
+        assert_eq!(playback(&output).as_ref(), Some(&active));
+        assert!(!output.offers_static_8144());
+        assert!(output.resolved_device(1, Some(&scene)).is_none());
+        assert!(output.playback_device(41, 2, 1, Some(&scene)).is_none());
+        device.native_static_mask = Some(Err("mask unavailable".into()));
+        // The changed geometry will need a new stream and a fresh positive mask.
+        device.active_format = Some(Ok(ActiveSpatialFormat::Off));
+        publish(&mut output, &device);
+        assert_eq!(playback(&output).as_ref(), Some(&active));
+        output.snapshot.phase = OutputPhase::Failed;
+        assert!(playback(&output).is_none());
+        output.snapshot.phase = OutputPhase::Paused;
+        device.native_static_mask = Some(Ok(NativeStaticMask(0x1ffe)));
+        publish(&mut output, &device);
+        assert!(playback(&output).is_none());
+        device.id = "other".into();
+        device.native_static_mask = None;
+        publish(&mut output, &device);
+        assert!(playback(&output).is_none());
+        device.native_static_mask = Some(Ok(NativeStaticMask(0x3fffe)));
+        publish(&mut output, &device);
+        let restored = playback(&output).unwrap();
+        assert_ne!(restored, active);
+        assert_eq!(&restored, output.system_default());
+        device.is_default = false;
+        publish(&mut output, &device);
+        assert!(playback(&output).is_none());
     }
 
     #[cfg(windows_spatial_output)]
