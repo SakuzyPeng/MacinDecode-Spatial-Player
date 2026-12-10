@@ -100,6 +100,42 @@ fn endpoint_wait_reuses_an_untouched_queue_but_reseeks_an_interrupted_stream() {
     assert!(!app.output.snapshot().is_playing());
 }
 
+#[test]
+#[cfg(macinrender_output)]
+fn waiting_for_an_endpoint_unlocks_the_layout_picker_and_keeps_the_rollback_settings() {
+    use crate::backend::{SpatialBackendKind, SpeakerLayout};
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, context) = open(dir.path());
+    settle(&mut app, &context);
+    start_demo(&mut app, &context);
+    let previous = app.output.settings().clone();
+    app.wait_for_endpoint(0, None);
+    let mut candidate = previous.clone();
+    candidate.mode = SpatialBackendKind::SystemSpatial;
+    candidate.layout = if cfg!(target_os = "windows") {
+        SpeakerLayout::EightOneFourFour
+    } else {
+        SpeakerLayout::NineOneSix
+    };
+    app.output.install_settings(candidate);
+    app.pending_output_change = Some(previous.clone());
+    app.settings_open = true;
+    app.settings_section = SettingsSection::Speakers;
+    let _ = ui_frame(&mut app, &context, 0.0, vec![]);
+    let frame = ui_frame(&mut app, &context, 0.1, vec![]);
+    click_widget(&mut app, &context, widget(&frame, "7.1.4"), 0.2);
+    assert_eq!(app.output.settings().layout, SpeakerLayout::SevenOneFour);
+    assert_eq!(app.pending_output_change.as_ref(), Some(&previous));
+    until(&mut app, &context, |a| {
+        a.output.snapshot().is_playing() && a.pending_output_change.is_none()
+    });
+    assert_eq!(
+        app.output.settings().mode,
+        SpatialBackendKind::SystemSpatial
+    );
+    assert!(app.waiting_for_device.is_none());
+}
+
 #[cfg(feature = "decode")]
 fn widget(output: &egui::FullOutput, label: &str) -> egui::Pos2 {
     painted_text(output)

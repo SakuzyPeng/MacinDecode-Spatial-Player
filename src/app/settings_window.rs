@@ -310,7 +310,9 @@ impl PlayerApp {
         let head = self.output.head_snapshot();
         let mut manual = None;
         let mut recenter = false;
-        let busy = self.pending_output_change.is_some()
+        // A device wait has no output left to acknowledge the pending settings.
+        // Keep the rollback choice until playback succeeds, but allow another selection.
+        let busy = (self.pending_output_change.is_some() && self.waiting_for_device.is_none())
             || self.sofa_picker.is_some()
             || self.sofa.busy()
             || self.hptf_picker.is_some()
