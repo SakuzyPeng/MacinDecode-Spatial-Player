@@ -25,6 +25,75 @@ fn gpu() -> Gpu {
         adapter,
     }
 }
+/// Run numerical probes against the same WGSL functions as the export pipeline.
+fn probe_pack_shader(body: &str, words: u32) -> Vec<u32> {
+    let Gpu { device, queue, .. } = gpu();
+    let source = format!(
+        "{}\n@compute @workgroup_size(1) fn probe() {{ {body} }}",
+        include_str!("pack.wgsl")
+    );
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("export shader probe"),
+        source: wgpu::ShaderSource::Wgsl(source.into()),
+    });
+    let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: None,
+        layout: None,
+        module: &shader,
+        entry_point: Some("probe"),
+        compilation_options: Default::default(),
+        cache: None,
+    });
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: u64::from(words) * 4,
+        mapped_at_creation: false,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+    });
+    let inputs = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: None,
+        layout: &pipeline.get_bind_group_layout(0),
+        entries: &[wgpu::BindGroupEntry {
+            binding: 2,
+            resource: buffer.as_entire_binding(),
+        }],
+    });
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    {
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor::default());
+        pass.set_pipeline(&pipeline);
+        pass.set_bind_group(0, &inputs, &[]);
+        pass.dispatch_workgroups(1, 1, 1);
+    }
+    queue.submit([encoder.finish()]);
+    let (tx, rx) = mpsc::channel();
+    wgpu::util::DownloadBuffer::read_buffer(&device, &queue, &buffer.slice(..), move |result| {
+        tx.send(result.map(|bytes| bytemuck::cast_slice(&bytes).to_vec()))
+            .unwrap();
+    });
+    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    rx.recv().unwrap().unwrap()
+}
+
+#[test]
+#[ignore = "requires a compute GPU"]
+fn hdr_meter_tip_recovers_coverage_over_a_rounded_track() {
+    let samples = probe_pack_shader(
+        r"
+        let fill=vec3f(206,122,59)/255.0; let track=vec3f(241,233,220)/255.0;
+        let panel=vec3f(255,254,250)/255.0;
+        output[0]=u32(round(1000.0*meter_coverage(vec3f(229,184,149)/255.0,fill,track,panel)));
+        output[1]=u32(round(1000.0*meter_coverage(track,fill,track,panel)));
+        output[2]=u32(round(1000.0*meter_coverage(fill,fill,track,panel)));
+        output[3]=u32(round(1000.0*meter_coverage(vec3f(51,42,31)/255.0,fill,track,panel)));
+    ",
+        4,
+    );
+    // Rasterized corner of a six-pixel-wide fill over a four-pixel-radius track.
+    assert!(samples[0].abs_diff(530) <= 20, "{samples:?}");
+    assert_eq!(&samples[1..], &[0, 1000, 0]);
+}
+
 #[test]
 #[ignore = "requires a GPU, a Main 10 encoder and ffprobe"]
 fn export_demo_and_real_media() {

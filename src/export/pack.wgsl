@@ -7,9 +7,8 @@ struct Settings { width:u32, height:u32, hdr:u32, packing:u32 };
 @group(0) @binding(1) var ui: texture_2d<f32>;
 @group(0) @binding(2) var<storage,read_write> output: array<u32>;
 @group(0) @binding(3) var<uniform> cfg: Settings;
-// track: the sRGB colour every meter fill is drawn over. boost: strength, then
-// the fill's sRGB colour.
-struct MeterLights { extent:vec4f, track:vec4f, tip:array<vec4f,24>, boost:array<vec4f,24> };
+// The fill blends over a track on an opaque panel. boost contains its strength and sRGB colour.
+struct MeterLights { extent:vec4f, track:vec4f, panel:vec4f, tip:array<vec4f,24>, boost:array<vec4f,24> };
 @group(0) @binding(4) var<uniform> meters:MeterLights;
 fn inside(pos:vec2f, rect:vec4f)->bool { return all(pos>=rect.xy) && all(pos<rect.zw); }
 var<workgroup> min_pq:atomic<u32>;
@@ -22,6 +21,26 @@ fn srgb_decode(c:vec3f)->vec3f {
 fn pq(nits:f32)->u32{
     let p=pow(clamp(nits/10000.0,0.0,1.0),2610.0/16384.0);
     return u32(round(4095.0*pow((0.8359375+18.8515625*p)/(1.0+18.6875*p),2523.0/32.0)));
+}
+// Recover fill coverage from the fill/track/panel triangle in
+// egui's gamma-space render target. The exposed panel matters where the track
+// and fill are both antialiased. Marker ink falls outside this triangle.
+fn meter_coverage(sample_rgb:vec3f, fill:vec3f, track:vec3f, panel:vec3f)->f32 {
+    let span=fill-track;
+    let background=panel-track;
+    let normal=cross(span,background);
+    let area2=dot(normal,normal);
+    var base=track;
+    if area2>1e-12 {
+        let delta=sample_rgb-track;
+        let fill_weight=dot(cross(delta,background),normal)/area2;
+        let panel_weight=dot(cross(span,delta),normal)/area2;
+        // Among the uncovered layers, what fraction is the panel?
+        base=mix(track,panel,clamp(panel_weight/max(1.0-fill_weight,1e-6),0.0,1.0));
+    }
+    let ink=fill-base;
+    let share=clamp(dot(sample_rgb-base,ink)/max(dot(ink,ink),1e-6),0.0,1.0);
+    return select(0.0,share,distance(sample_rgb,base+share*ink)<2.0/255.0);
 }
 fn pixel(at:vec2u)->vec4f {
     let s=textureLoad(scene,at,0).rgb;
@@ -37,18 +56,10 @@ fn pixel(at:vec2u)->vec4f {
             // rect: widen the test by a pixel everywhere but the side that joins the
             // rest of the fill.
             if inside(pos,meters.tip[i]+vec4f(0.0,-1.0,1.0,1.0)) {
-                // egui blends in gamma space, so a partly covered pixel is a straight
-                // mix of fill and track there. Recover the fill's share from that mix
-                // rather than matching the fill exactly, which left those pixels unlit
-                // as a dim rim around the glow. Markers drawn over the tip lie far off
-                // this line and stay unlit.
                 let fill=meters.boost[i].yzw;
-                let span=fill-meters.track.rgb;
-                let share=clamp(dot(srgb-meters.track.rgb,span)/max(dot(span,span),1e-6),0.0,1.0);
-                if distance(srgb,meters.track.rgb+share*span)<2.0/255.0 {
-                    let lit=srgb_decode(fill);
-                    glow=lit*(share*o.a*meters.boost[i].x/max(0.001,max(lit.r,max(lit.g,lit.b))));
-                }
+                let share=meter_coverage(srgb,fill,meters.track.rgb,meters.panel.rgb);
+                let lit=srgb_decode(fill);
+                glow=lit*(share*o.a*meters.boost[i].x/max(0.001,max(lit.r,max(lit.g,lit.b))));
                 break;
             }
         }
