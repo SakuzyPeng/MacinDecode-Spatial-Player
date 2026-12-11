@@ -7,7 +7,9 @@ struct Settings { width:u32, height:u32, hdr:u32, packing:u32 };
 @group(0) @binding(1) var ui: texture_2d<f32>;
 @group(0) @binding(2) var<storage,read_write> output: array<u32>;
 @group(0) @binding(3) var<uniform> cfg: Settings;
-struct MeterLights { extent:vec4f, tip:array<vec4f,24>, boost:array<vec4f,24> };
+// track: the sRGB colour every meter fill is drawn over. boost: strength, then
+// the fill's sRGB colour.
+struct MeterLights { extent:vec4f, track:vec4f, tip:array<vec4f,24>, boost:array<vec4f,24> };
 @group(0) @binding(4) var<uniform> meters:MeterLights;
 fn inside(pos:vec2f, rect:vec4f)->bool { return all(pos>=rect.xy) && all(pos<rect.zw); }
 var<workgroup> min_pq:atomic<u32>;
@@ -24,18 +26,34 @@ fn pq(nits:f32)->u32{
 fn pixel(at:vec2u)->vec4f {
     let s=textureLoad(scene,at,0).rgb;
     let o=textureLoad(ui,at,0);
-    var ink=srgb_decode(clamp(o.rgb/max(o.a,0.00001),vec3f(0),vec3f(1)));
+    let srgb=clamp(o.rgb/max(o.a,0.00001),vec3f(0),vec3f(1));
+    let ink=srgb_decode(srgb);
     let pos=vec2f(at)+0.5;
-    if cfg.hdr!=0u && inside(pos,meters.extent) {
+    var glow=vec3f(0);
+    if cfg.hdr!=0u && inside(pos,meters.extent+vec4f(0.0,-1.0,1.0,1.0)) {
         for(var i=0u;i<24u;i++){
-            // Ink markers can overlap the HDR tip. Brighten only the bar fill.
-            if inside(pos,meters.tip[i]) && all(abs(o.rgb-meters.boost[i].yzw)<vec3f(0.5/255.0)) {
-                ink*=1.0+meters.boost[i].x/max(0.001,max(ink.r,max(ink.g,ink.b)));
+            // A tip ends on a fractional pixel, so its last column and its top and
+            // bottom rows are partly covered and their centres can fall outside the
+            // rect: widen the test by a pixel everywhere but the side that joins the
+            // rest of the fill.
+            if inside(pos,meters.tip[i]+vec4f(0.0,-1.0,1.0,1.0)) {
+                // egui blends in gamma space, so a partly covered pixel is a straight
+                // mix of fill and track there. Recover the fill's share from that mix
+                // rather than matching the fill exactly, which left those pixels unlit
+                // as a dim rim around the glow. Markers drawn over the tip lie far off
+                // this line and stay unlit.
+                let fill=meters.boost[i].yzw;
+                let span=fill-meters.track.rgb;
+                let share=clamp(dot(srgb-meters.track.rgb,span)/max(dot(span,span),1e-6),0.0,1.0);
+                if distance(srgb,meters.track.rgb+share*span)<2.0/255.0 {
+                    let lit=srgb_decode(fill);
+                    glow=lit*(share*o.a*meters.boost[i].x/max(0.001,max(lit.r,max(lit.g,lit.b))));
+                }
                 break;
             }
         }
     }
-    let lin=mix(s,ink,o.a);
+    let lin=mix(s,ink,o.a)+glow;
     var rgb:vec3f;
     var weights=vec3f(0.2126,0.7152,0.0722);
     var nits=lin*203.0;

@@ -137,7 +137,7 @@ impl Frames {
         });
         let meter_lights = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("HDR meter peaks"),
-            size: 49 * 16,
+            size: 50 * 16,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -219,7 +219,7 @@ impl Frames {
             clear,
             headroom,
         );
-        let mut lights = [[0.0f32; 4]; 49];
+        let mut lights = [[0.0f32; 4]; 50];
         let mut out = self.ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(rect),
@@ -232,8 +232,8 @@ impl Frames {
                 picture.overlay(ui.painter(), rect, |tip, strength, colour| {
                     if headroom > 0. {
                         extent = extent.union(tip);
-                        lights[1 + count] = [tip.left(), tip.top(), tip.right(), tip.bottom()];
-                        lights[25 + count] = [
+                        lights[2 + count] = [tip.left(), tip.top(), tip.right(), tip.bottom()];
+                        lights[26 + count] = [
                             headroom * strength,
                             f32::from(colour.r()) / 255.0,
                             f32::from(colour.g()) / 255.0,
@@ -244,6 +244,15 @@ impl Frames {
                 });
                 if count > 0 {
                     lights[0] = [extent.left(), extent.top(), extent.right(), extent.bottom()];
+                    // Both meter banks draw every fill over a HOVER track; the
+                    // shader reads a tip's coverage from where it lies between the two.
+                    let track = theme::HOVER;
+                    lights[1] = [
+                        f32::from(track.r()) / 255.0,
+                        f32::from(track.g()) / 255.0,
+                        f32::from(track.b()) / 255.0,
+                        1.0,
+                    ];
                 }
             },
         );
