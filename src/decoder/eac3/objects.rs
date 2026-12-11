@@ -51,6 +51,14 @@ struct Pending {
     calibration: DecodedAccessUnitPcm,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct Binding {
+    profile: BindingCodecProfile,
+    /// True when the player applied its relaxed carrier rule.
+    pub(super) relaxed: bool,
+    pub(super) count: usize,
+}
+
 #[derive(Clone)]
 pub(super) struct Objects {
     decoder: PayloadDecoder,
@@ -60,13 +68,10 @@ pub(super) struct Objects {
     scheduled: Vec<MetadataUpdate>,
     states: BTreeMap<u64, SpatialObjectState>,
     continuity: SceneContinuity,
-    profile: Option<BindingCodecProfile>,
-    /// Bound under the player's relaxed carrier rule rather than an upstream admission.
-    pub(super) relaxed: bool,
+    binding: Option<Binding>,
     previous_sequence: Option<u16>,
     next_frame: u64,
     pub(super) full_refresh: bool,
-    pub(super) count: usize,
 }
 
 impl Objects {
@@ -81,12 +86,10 @@ impl Objects {
             scheduled: Vec::new(),
             states: BTreeMap::new(),
             continuity: SceneContinuity::default(),
-            profile: None,
-            relaxed: false,
+            binding: None,
             previous_sequence: None,
             next_frame: 0,
             full_refresh: false,
-            count: 0,
         }
     }
 
@@ -95,8 +98,8 @@ impl Objects {
         self.timeline.active_qmf_latency_samples()
     }
 
-    pub(super) fn binding(&self) -> Option<(BindingCodecProfile, usize)> {
-        self.profile.map(|profile| (profile, self.count))
+    pub(super) fn binding(&self) -> Option<Binding> {
+        self.binding
     }
 
     /// Admits one AU's metadata under the binding this epoch opened with.
@@ -104,8 +107,8 @@ impl Objects {
         let admitted = admit_metadata(parsed)?;
         let (profile, relaxed) = (admitted.3, admitted.4);
         if self
-            .profile
-            .is_some_and(|old| (old, self.relaxed) != (profile, relaxed))
+            .binding
+            .is_some_and(|old| (old.profile, old.relaxed) != (profile, relaxed))
         {
             return Err("OpenJOC binding profile changed".into());
         }
@@ -173,16 +176,19 @@ impl Objects {
             .into_iter()
             .map(|b| Ok((b.reconstruction_row.0, u64::try_from(b.oamd_total_index.0)?)))
             .collect::<Result<_>>()?;
-        if self.profile.is_some()
-            && (self.count != ids.len() || (frame.decoded.state_reset && !reset))
+        if self
+            .binding
+            .is_some_and(|old| old.count != ids.len() || (frame.decoded.state_reset && !reset))
         {
             return Err("JOC object topology or reconstruction continuity changed".into());
         }
-        let opening = self.profile.is_none() || reset;
-        self.profile = Some(profile);
-        self.relaxed = relaxed;
+        let opening = self.binding.is_none() || reset;
+        self.binding = Some(Binding {
+            profile,
+            relaxed,
+            count: ids.len(),
+        });
         self.previous_sequence = Some(sequence);
-        self.count = ids.len();
         let range = frame.sample_range;
         let events =
             metadata_updates_for_frame(&frame.oamd, range.start_sample, Some(*REFERENCE_SCREEN))?;

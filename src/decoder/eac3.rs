@@ -105,7 +105,7 @@ struct EngineConfig {
     mode: Mode,
     layout: (Vec<ChannelLocation>, Option<ChannelLocation>),
     rate: u32,
-    binding: Option<(openjoc_scene::BindingCodecProfile, usize)>,
+    binding: Option<objects::Binding>,
 }
 
 fn encoded_layout(au: &Au) -> Result<String> {
@@ -120,8 +120,8 @@ fn encoded_layout(au: &Au) -> Result<String> {
     Ok(programme_layout_name(&channels, lfe))
 }
 
-const RELAXED_BINDING: &str = "Player-relaxed: the carrier's profile deviations are a subset of \
-    OpenJOC's admitted compatibility profile, which OpenJOC has not validated";
+const RELAXED_BINDING: &str = "Player-relaxed binding. OpenJOC has not validated the mapping \
+    from reconstructed PCM rows to OAMD dynamic objects.";
 
 const POLICY: InternalBasePolicy = InternalBasePolicy::DynamicRange(DynamicRangeControl::Line);
 
@@ -181,15 +181,15 @@ impl Engine {
                 planes.compatibility_pcm.lfe.as_deref(),
                 start,
             )?;
-            Ok((decoder, blocks, layout))
+            let binding = decoder.binding().ok_or("Missing JOC object binding")?;
+            Ok((decoder, binding, blocks, layout))
         })();
         match candidate {
-            Ok((decoder, blocks, layout)) => {
+            Ok((decoder, binding, blocks, layout)) => {
                 let mode = Mode::Objects;
-                let output = format!("{} objects + LFE", decoder.count);
-                let binding = decoder.binding();
+                let output = format!("{} objects + LFE", binding.count);
                 let lookahead = decoder.latency();
-                let relaxed = decoder.relaxed.then_some(RELAXED_BINDING);
+                let relaxed = binding.relaxed.then_some(RELAXED_BINDING);
                 Ok((
                     Self {
                         core,
@@ -198,7 +198,7 @@ impl Engine {
                             mode,
                             layout,
                             rate,
-                            binding,
+                            binding: Some(binding),
                         },
                     },
                     Info {

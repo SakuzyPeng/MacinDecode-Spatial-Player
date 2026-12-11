@@ -226,11 +226,46 @@ impl SeekIndex {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::media::MediaSource;
+    use std::path::Path;
+
+    #[test]
+    fn local_preroll_keeps_the_opening_object_binding() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/openjoc/seek-binding-change.ec3");
+        let input = Arc::new(Input::new(MediaSource::new(&path).open().unwrap()).unwrap());
+        let mut cursor = input.cursor().unwrap();
+        let (first, pts) = cursor.next(0).unwrap().unwrap();
+        let (engine, info, _) = Engine::start(&first, pts, cursor.joc_hint()).unwrap();
+        assert_eq!(info.mode, Mode::Objects);
+        assert!(info.relaxed.is_none());
+        input.index_raw(info.rate, || false).unwrap();
+
+        let boundary = 6;
+        let mut suffix = input.cursor_at(boundary, &mut || false).unwrap();
+        let (first, pts) = suffix.next(boundary * AU_SAMPLES).unwrap().unwrap();
+        let (_, info, _) = Engine::start(&first, pts, suffix.joc_hint()).unwrap();
+        assert_eq!(info.mode, Mode::Objects);
+        assert!(info.relaxed.is_some());
+
+        let index = Arc::new(SeekIndex::new(&Arc::new(AtomicBool::new(false))));
+        for (target, expected_start) in [(5, 5), (boundary + 4, 0)] {
+            let start = index
+                .start(
+                    &input,
+                    input.cursor().unwrap(),
+                    &engine.config,
+                    (target * AU_SAMPLES).cast_signed(),
+                    None,
+                    &mut || false,
+                )
+                .unwrap();
+            assert_eq!(start.unit, expected_start, "seek to AU {target}");
+        }
+    }
 
     #[test]
     fn background_checkpoints_cover_sparse_history_before_the_listener_gets_there() {
-        use crate::media::MediaSource;
-        use std::path::Path;
         use std::time::{Duration, Instant};
 
         let path =
