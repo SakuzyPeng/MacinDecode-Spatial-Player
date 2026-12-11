@@ -373,6 +373,7 @@ fn run_with_cache(
     )?;
     let name = writer.encoder.clone();
     let mut renderer = Frames::new(job.gpu.clone(), &job.settings, writer.pixel_format)?;
+    let mut l1 = macindecode_video_export::SteadyL1::new(job.settings.peak, job.settings.fps);
     epoch = Instant::now();
     let mut last = Instant::now();
     progress(&name, 0, epoch);
@@ -395,7 +396,9 @@ fn run_with_cache(
                     source_seconds: t.sample(i) as f64 / f64::from(t.rate),
                     duration: t.motion_duration(),
                 };
-                renderer.send(&composition, |pixels, l1| writer.video(pixels, l1))?;
+                renderer.send(&composition, |pixels, stats| {
+                    writer.video(pixels, l1.next(stats))
+                })?;
                 if last.elapsed().as_millis() >= 100 {
                     progress(&name, writer.encoded_frames(), epoch);
                     last = Instant::now();
@@ -414,7 +417,7 @@ fn run_with_cache(
         cached.pump_remaining(&mut writer)?;
     }
     progress("Finalizing", total, epoch);
-    renderer.finish(|pixels, l1| writer.video(pixels, l1))?;
+    renderer.finish(|pixels, stats| writer.video(pixels, l1.next(stats)))?;
     writer.finish()?;
     offline::check_cancel(stop)?;
     if job.replace {

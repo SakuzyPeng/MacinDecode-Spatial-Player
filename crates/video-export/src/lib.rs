@@ -10,7 +10,10 @@ pub use bridge::runtime;
 use bridge::{Api, Handle, Options};
 use dolby_vision::rpu::{
     dovi_rpu::DoviRpu,
-    extension_metadata::blocks::{ExtMetadataBlock, ExtMetadataBlockLevel1},
+    extension_metadata::{
+        blocks::{ExtMetadataBlock, ExtMetadataBlockLevel1, ExtMetadataBlockLevel9},
+        primaries::MasteringDisplayPrimaries,
+    },
     generate::{GenerateConfig, GenerateProfile},
     vdr_dm_data::CmVersion,
 };
@@ -125,6 +128,77 @@ fn level(c: &Config) -> Result<i32, String> {
     Err("Output exceeds supported Dolby Vision level".into())
 }
 
+/// Profile 8.4 over the HLG base layer. The picture is drawn from sRGB colours,
+/// so its gamut is BT.709 inside the BT.2020 container; L9 says so rather than
+/// the generator's DCI-P3 default, which would have a display gamut-map colours
+/// that are not there.
+fn profile84() -> GenerateConfig {
+    GenerateConfig {
+        profile: GenerateProfile::Profile84,
+        default_metadata_blocks: vec![ExtMetadataBlock::Level9(ExtMetadataBlockLevel9 {
+            length: 1,
+            source_primary_index: MasteringDisplayPrimaries::BT709 as u8,
+            ..Default::default()
+        })],
+        ..Default::default()
+    }
+}
+
+/// The 12-bit PQ code of a luminance in nits, as `pack.wgsl` computes it.
+#[must_use]
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "the clamped PQ signal times 4095 rounds into 0..=4095"
+)]
+pub fn pq_code(nits: f64) -> u16 {
+    let p = (nits / 10_000.0).clamp(0.0, 1.0).powf(2610.0 / 16384.0);
+    (4095.0 * ((0.835_937_5 + 18.851_562_5 * p) / (1.0 + 18.6875 * p)).powf(2523.0 / 32.0)).round()
+        as u16
+}
+
+/// Holds Dolby Vision L1 steady across an export, which is one continuous shot.
+///
+/// Per-frame statistics follow the meters, and a display whose peak is below
+/// the content's would move its tone curve with every flash, so the whole
+/// picture would breathe with the loudness. L1 is meant to hold within a shot:
+/// max starts at the configured peak, which the picture is built never to
+/// exceed, and only rises if a frame does anyway; min only falls; avg follows
+/// the frames with a two-second time constant.
+pub struct SteadyL1 {
+    max: u16,
+    min: Option<u16>,
+    avg: Option<f64>,
+    follow: f64,
+}
+impl SteadyL1 {
+    #[must_use]
+    pub fn new(peak_nits: u32, fps: u32) -> Self {
+        Self {
+            max: pq_code(f64::from(peak_nits)),
+            min: None,
+            avg: None,
+            follow: 1.0 - (-1.0 / (2.0 * f64::from(fps.max(1)))).exp(),
+        }
+    }
+    /// Takes one frame's measured `[min, max, avg]` and returns what to signal.
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "the average of 12-bit codes stays within 0..=4095"
+    )]
+    pub fn next(&mut self, [min, max, avg]: [u16; 3]) -> [u16; 3] {
+        self.max = self.max.max(max);
+        let min = self.min.map_or(min, |held| held.min(min));
+        self.min = Some(min);
+        let avg = self.avg.map_or(f64::from(avg), |held| {
+            held + (f64::from(avg) - held) * self.follow
+        });
+        self.avg = Some(avg);
+        [min, self.max, (avg.round() as u16).min(self.max).max(min)]
+    }
+}
+
 pub struct Writer {
     api: Arc<Api>,
     handle: Handle,
@@ -153,12 +227,7 @@ impl Writer {
         let path = CString::new(path.as_os_str().as_encoded_bytes()).map_err(|e| e.to_string())?;
         let dv_level = level(c)?;
         let template = (dv_level != 0)
-            .then(|| {
-                DoviRpu::profile84_config(&GenerateConfig {
-                    profile: GenerateProfile::Profile84,
-                    ..Default::default()
-                })
-            })
+            .then(|| DoviRpu::profile84_config(&profile84()))
             .transpose()
             .map_err(|e| e.to_string())?;
         let opts = Options {
@@ -299,6 +368,54 @@ impl Drop for Writer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pq_codes_match_the_shader_reference_points() {
+        assert_eq!(pq_code(203.0), 2378);
+        assert_eq!(pq_code(600.0), 2851);
+        assert_eq!(pq_code(1000.0), 3079);
+    }
+
+    #[test]
+    fn steady_l1_ignores_meter_flashes_and_follows_the_average_slowly() {
+        let mut l1 = SteadyL1::new(600, 60);
+        let first = l1.next([40, 2300, 2400]);
+        assert_eq!(first, [40, 2851, 2400]);
+        // A second of meters flashing between quiet and loud.
+        let mut last = first;
+        for i in 0..60 {
+            let flash = if i % 2 == 0 { 2851 } else { 2100 };
+            last = l1.next([60, flash, 2500]);
+            assert_eq!(last[1], 2851, "max follows the configured peak");
+            assert_eq!(last[0], 40, "min only falls");
+        }
+        // One second at a two-second time constant: 1 - e^-0.5 of the step.
+        let expected = 2400.0 + 100.0 * (1.0 - (-0.5f64).exp());
+        assert!((f64::from(last[2]) - expected).abs() <= 1.0, "{last:?}");
+        // A frame past the peak raises max for good.
+        assert_eq!(l1.next([60, 3000, 2500])[1], 3000);
+        assert_eq!(l1.next([60, 2000, 2500])[1], 3000);
+    }
+
+    #[test]
+    fn profile84_rpu_declares_bt709_source_primaries() {
+        let rpu = DoviRpu::profile84_config(&profile84()).unwrap();
+        // Through the bitstream, as a player reads it.
+        let nal = rpu.write_hevc_unspec62_nalu().unwrap();
+        let dm = DoviRpu::parse_unspec62_nalu(&nal)
+            .unwrap()
+            .vdr_dm_data
+            .unwrap();
+        let l9: Vec<_> = dm.level_blocks_iter(9).collect();
+        let [ExtMetadataBlock::Level9(l9)] = l9[..] else {
+            panic!("expected one L9, got {l9:?}")
+        };
+        assert_eq!(
+            l9.source_primary_index,
+            MasteringDisplayPrimaries::BT709 as u8
+        );
+        assert_eq!((dm.source_min_pq, dm.source_max_pq), (62, 3079));
+    }
 
     #[test]
     fn hardware_probe_retries_failures_and_checks_each_bitrate() {
