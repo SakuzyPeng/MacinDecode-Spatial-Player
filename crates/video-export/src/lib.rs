@@ -211,6 +211,28 @@ pub struct Writer {
 }
 impl Writer {
     pub fn open(path: &Path, c: &Config, cancel: Arc<AtomicBool>) -> Result<Self, String> {
+        let names: &[&str] = if c.prores {
+            if cfg!(target_os = "macos") {
+                &["prores_videotoolbox", "prores_ks"]
+            } else {
+                &["prores_ks"]
+            }
+        } else if c.software {
+            &[""]
+        } else if cfg!(target_os = "macos") {
+            &["hevc_videotoolbox", ""]
+        } else {
+            &["hevc_nvenc", "hevc_qsv", "hevc_amf", "hevc_mf", ""]
+        };
+        Self::open_with_encoders(path, c, cancel, names)
+    }
+
+    fn open_with_encoders(
+        path: &Path,
+        c: &Config,
+        cancel: Arc<AtomicBool>,
+        names: &[&'static str],
+    ) -> Result<Self, String> {
         if c.width == 0
             || c.height == 0
             || c.width > 4096
@@ -240,19 +262,6 @@ impl Writer {
             audio_codec: c.audio as i32,
             audio_rate: c.audio_rate as i32,
             bitrate: c.bitrate,
-        };
-        let names: &[&str] = if c.prores {
-            if cfg!(target_os = "macos") {
-                &["prores_videotoolbox", "prores_ks"]
-            } else {
-                &["prores_ks"]
-            }
-        } else if c.software {
-            &[""]
-        } else if cfg!(target_os = "macos") {
-            &["hevc_videotoolbox", ""]
-        } else {
-            &["hevc_nvenc", "hevc_qsv", "hevc_amf", "hevc_mf", ""]
         };
         let mut errors = Vec::new();
         for &name in names {
@@ -415,6 +424,59 @@ mod tests {
             MasteringDisplayPrimaries::BT709 as u8
         );
         assert_eq!((dm.source_min_pq, dm.source_max_pq), (62, 3079));
+    }
+
+    #[cfg(any(
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(target_os = "windows", target_arch = "x86_64")
+    ))]
+    #[test]
+    #[ignore = "requires independent ffmpeg with 10-bit libx265 and ffprobe"]
+    fn unavailable_hardware_falls_back_to_external_hevc() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("fallback.mp4");
+        let c = Config {
+            width: 128,
+            height: 96,
+            fps: 30,
+            bitrate: 1_000_000,
+            prores: false,
+            hdr: true,
+            audio: Audio::Silent,
+            audio_rate: 48_000,
+            software: false,
+            ffmpeg: "ffmpeg".into(),
+        };
+        let mut writer = Writer::open_with_encoders(
+            &path,
+            &c,
+            Arc::new(AtomicBool::default()),
+            &["unavailable-hevc-encoder", ""],
+        )
+        .unwrap();
+        assert_eq!(writer.encoder, "libx265 · external ffmpeg");
+        writer
+            .video(&vec![64; 128 * 96 * 3], [0, 2500, 1800])
+            .unwrap();
+        writer.finish().unwrap();
+        let probe = std::process::Command::new("ffprobe")
+            .args([
+                "-v",
+                "error",
+                "-select_streams",
+                "v:0",
+                "-show_entries",
+                "stream=codec_name,nb_frames",
+                "-of",
+                "json",
+            ])
+            .arg(path)
+            .output()
+            .unwrap();
+        assert!(probe.status.success());
+        let doc: serde_json::Value = serde_json::from_slice(&probe.stdout).unwrap();
+        assert_eq!(doc["streams"][0]["codec_name"], "hevc");
+        assert_eq!(doc["streams"][0]["nb_frames"], "1");
     }
 
     #[test]

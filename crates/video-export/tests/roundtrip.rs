@@ -109,7 +109,7 @@ fn bitstream_vui(path: &std::path::Path) -> Vec<(String, String)> {
 }
 
 #[test]
-#[ignore = "requires an independent ffmpeg/ffprobe and a Main 10 encoder"]
+#[ignore = "requires a hardware Main 10 encoder and independent ffmpeg with libx265/ffprobe"]
 fn media_roundtrips() {
     let temp = tempfile::tempdir().unwrap();
     for (prores, hdr, audio, software) in [
@@ -136,6 +136,16 @@ fn media_roundtrips() {
             ffmpeg: PathBuf::from("ffmpeg"),
         };
         let mut w = Writer::open(&path, &conf, Arc::new(AtomicBool::default())).unwrap();
+        if !prores && !software {
+            assert!(
+                matches!(
+                    w.encoder.as_str(),
+                    "hevc_videotoolbox" | "hevc_nvenc" | "hevc_qsv" | "hevc_amf" | "hevc_mf"
+                ),
+                "hardware VUI case used {}",
+                w.encoder
+            );
+        }
         let pixels = vec![64; 256 * 144 * if prores { 4 } else { 3 }];
         let mut expected = Vec::new();
         for i in 0..16 {
