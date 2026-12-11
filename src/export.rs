@@ -1,4 +1,5 @@
 //! Object-view export. The worker owns its decoder, renderer and output file.
+mod analysis;
 pub mod composition;
 pub mod config;
 pub mod preview;
@@ -13,11 +14,11 @@ use crate::{
 };
 use composition::{Composition, Stage};
 use config::Config;
-use macindecode_video_export::PixelFormat;
-use render::{Frames, Gpu};
+use macindecode_video_export::{ContentLevels, PixelFormat};
+use render::{FrameOutput, Frames, Gpu};
 use std::{
     fs::File,
-    io::{BufReader, BufWriter, Read as _, Seek as _, Write as _},
+    io::{BufReader, Read as _},
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -43,6 +44,24 @@ pub struct Request {
     pub replace: bool,
     pub gpu: Gpu,
 }
+impl Request {
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "camera animation uses display time in seconds"
+    )]
+    fn composition<'a>(&'a self, index: u64, frame: &'a offline::Picture) -> Composition<'a> {
+        let t = self.timeline;
+        Composition {
+            settings: &self.settings,
+            stage: &self.stage,
+            frame,
+            seconds: index as f64 / f64::from(t.fps),
+            source_seconds: t.sample(index) as f64 / f64::from(t.rate),
+            duration: t.motion_duration(),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Progress {
     pub stage: String,
@@ -80,7 +99,7 @@ impl CachedAudio {
 
 enum EncodeMsg {
     Audio(Vec<f32>),
-    Video { pixels: Vec<u8>, l1: [u16; 3] },
+    Video(Vec<u8>),
     Finish,
 }
 
@@ -98,6 +117,7 @@ impl EncoderPipe {
         path: PathBuf,
         config: macindecode_video_export::Config,
         audio_gain: Option<f32>,
+        levels: ContentLevels,
         stop: Arc<AtomicBool>,
     ) -> Result<Self, String> {
         let image_bytes =
@@ -131,8 +151,8 @@ impl EncoderPipe {
                             }
                             writer.audio(&pcm)?;
                         }
-                        EncodeMsg::Video { pixels, l1 } => {
-                            writer.video(&pixels, l1)?;
+                        EncodeMsg::Video(pixels) => {
+                            writer.video_with_levels(&pixels, levels)?;
                             counter.fetch_add(1, Ordering::Relaxed);
                             let _ = free_tx.send(pixels);
                         }
@@ -191,7 +211,7 @@ impl EncoderPipe {
         }
         Ok(())
     }
-    fn video(&mut self, pixels: &[u8], l1: [u16; 3]) -> Result<(), String> {
+    fn video(&mut self, pixels: &[u8]) -> Result<(), String> {
         let mut buf = if let Some(buf) = self.available.pop() {
             buf
         } else {
@@ -204,7 +224,7 @@ impl EncoderPipe {
         let Some(tx) = &self.msg_tx else {
             return Err("Encoder pipe is closed".into());
         };
-        if tx.send(EncodeMsg::Video { pixels: buf, l1 }).is_err() {
+        if tx.send(EncodeMsg::Video(buf)).is_err() {
             return Err(self.take_error());
         }
         Ok(())
@@ -229,64 +249,6 @@ impl Drop for EncoderPipe {
         }
     }
 }
-#[allow(
-    clippy::cast_possible_truncation,
-    reason = "the audio renderer consumes 32-bit floating-point samples"
-)]
-fn measure_and_cache(
-    source: &PlaybackSource,
-    time: Timeline,
-    audio: &OutputSettings,
-    rate: u32,
-    cache_file: Option<File>,
-    stop: &AtomicBool,
-    mut report: impl FnMut(u64),
-) -> Result<(f32, Option<CachedAudio>), String> {
-    let mut meter = ebur128::EbuR128::new(2, rate, ebur128::Mode::I | ebur128::Mode::TRUE_PEAK)
-        .map_err(|e| e.to_string())?;
-    let mut cache = cache_file.map(|file| BufWriter::with_capacity(AUDIO_IO_BUFFER_BYTES, file));
-    let mut total_frames = 0u64;
-    offline::walk(source, time, Some(audio), false, stop, |event| {
-        match event {
-            Event::Stereo(pcm) => {
-                meter.add_frames_f32(pcm).map_err(|e| e.to_string())?;
-                if let Some(out) = &mut cache
-                    && out.write_all(bytemuck::cast_slice(pcm)).is_err()
-                {
-                    // Release the partial file. The meter still needs the rest of the clip.
-                    cache = None;
-                }
-                total_frames += (pcm.len() / 2) as u64;
-            }
-            Event::Position(pos) => report(pos),
-            Event::Picture(..) => {}
-        }
-        Ok(())
-    })?;
-    let loudness = meter.loudness_global().map_err(|e| e.to_string())?;
-    let gain = if loudness.is_finite() {
-        let peak = meter
-            .true_peak(0)
-            .map_err(|e| e.to_string())?
-            .max(meter.true_peak(1).map_err(|e| e.to_string())?);
-        (10f64
-            .powf((-14.0 - loudness) / 20.0)
-            .min(1. / peak.max(1e-12))) as f32
-    } else {
-        1.0
-    };
-    let cached = cache.and_then(|out| {
-        let mut file = out.into_inner().ok()?;
-        file.rewind().ok()?;
-        Some(CachedAudio {
-            reader: BufReader::with_capacity(AUDIO_IO_BUFFER_BYTES, file),
-            sent_frames: 0,
-            total_frames,
-            scratch: Vec::new(),
-        })
-    });
-    Ok((gain, cached))
-}
 pub fn run(
     job: &Request,
     stop: &Arc<AtomicBool>,
@@ -297,8 +259,7 @@ pub fn run(
 
 #[allow(
     clippy::too_many_lines,
-    clippy::cast_precision_loss,
-    reason = "one file transaction owns analysis, rendering and finalization; UI time is approximate"
+    reason = "one file transaction owns analysis, rendering and finalization"
 )]
 fn run_with_cache(
     job: &Request,
@@ -307,7 +268,7 @@ fn run_with_cache(
     open_cache: impl FnOnce(&Path) -> std::io::Result<File>,
 ) -> Result<(), String> {
     let t = job.timeline;
-    if t.end <= t.start {
+    if t.rate == 0 || t.fps == 0 || t.end <= t.start {
         return Err("Choose a nonempty time range".into());
     }
     if let Some(src) = job.source.path()
@@ -337,27 +298,18 @@ fn run_with_cache(
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let (gain, mut cached_audio) = if job.settings.sound && job.settings.normalize {
-        progress("Measuring stereo loudness", 0, epoch);
-        let (gain, cache) = measure_and_cache(
-            &job.source,
-            t,
-            &audio,
-            rate,
-            open_cache(parent).ok(),
-            stop,
-            |pos| {
-                progress(
-                    "Measuring stereo loudness",
-                    total * pos.saturating_sub(t.start) / (t.end - t.start),
-                    epoch,
-                );
-            },
-        )?;
-        (Some(gain), cache)
-    } else {
-        (None, None)
-    };
+    let analysis::Measurements {
+        gain,
+        mut cached_audio,
+        levels,
+    } = analysis::measure(
+        job,
+        &audio,
+        rate,
+        || open_cache(parent).ok(),
+        stop,
+        |stage, frames| progress(stage, frames, epoch),
+    )?;
     offline::check_cancel(stop)?;
     let file = tempfile::Builder::new()
         .prefix(".spatial-export-")
@@ -369,11 +321,15 @@ fn run_with_cache(
         file.to_path_buf(),
         job.settings.encoder(rate),
         gain,
+        levels,
         stop.clone(),
     )?;
     let name = writer.encoder.clone();
-    let mut renderer = Frames::new(job.gpu.clone(), &job.settings, writer.pixel_format)?;
-    let mut l1 = macindecode_video_export::SteadyL1::new(job.settings.peak, job.settings.fps);
+    let mut renderer = Frames::new(
+        job.gpu.clone(),
+        &job.settings,
+        FrameOutput::Pixels(writer.pixel_format),
+    )?;
     epoch = Instant::now();
     let mut last = Instant::now();
     progress(&name, 0, epoch);
@@ -388,17 +344,7 @@ fn run_with_cache(
                     let target = t.at_rate(t.sample(i + 1).saturating_sub(t.start), rate);
                     cached.pump_to(target, &mut writer)?;
                 }
-                let composition = Composition {
-                    settings: &job.settings,
-                    stage: &job.stage,
-                    frame,
-                    seconds: i as f64 / f64::from(t.fps),
-                    source_seconds: t.sample(i) as f64 / f64::from(t.rate),
-                    duration: t.motion_duration(),
-                };
-                renderer.send(&composition, |pixels, stats| {
-                    writer.video(pixels, l1.next(stats))
-                })?;
+                renderer.send(&job.composition(i, frame), |pixels| writer.video(pixels))?;
                 if last.elapsed().as_millis() >= 100 {
                     progress(&name, writer.encoded_frames(), epoch);
                     last = Instant::now();
@@ -417,7 +363,7 @@ fn run_with_cache(
         cached.pump_remaining(&mut writer)?;
     }
     progress("Finalizing", total, epoch);
-    renderer.finish(|pixels, stats| writer.video(pixels, l1.next(stats)))?;
+    renderer.finish(|pixels| writer.video(pixels))?;
     writer.finish()?;
     offline::check_cancel(stop)?;
     if job.replace {

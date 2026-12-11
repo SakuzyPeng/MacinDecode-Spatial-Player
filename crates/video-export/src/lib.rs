@@ -11,7 +11,10 @@ use bridge::{Api, Handle, Options};
 use dolby_vision::rpu::{
     dovi_rpu::DoviRpu,
     extension_metadata::{
-        blocks::{ExtMetadataBlock, ExtMetadataBlockLevel1, ExtMetadataBlockLevel9},
+        blocks::{
+            ExtMetadataBlock, ExtMetadataBlockLevel1, ExtMetadataBlockLevel3,
+            ExtMetadataBlockLevel9,
+        },
         primaries::MasteringDisplayPrimaries,
     },
     generate::{GenerateConfig, GenerateProfile},
@@ -144,58 +147,34 @@ fn profile84() -> GenerateConfig {
     }
 }
 
-/// The 12-bit PQ code of a luminance in nits, as `pack.wgsl` computes it.
-#[must_use]
-#[allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "the clamped PQ signal times 4095 rounds into 0..=4095"
-)]
-pub fn pq_code(nits: f64) -> u16 {
-    let p = (nits / 10_000.0).clamp(0.0, 1.0).powf(2610.0 / 16384.0);
-    (4095.0 * ((0.835_937_5 + 18.851_562_5 * p) / (1.0 + 18.6875 * p)).powf(2523.0 / 32.0)).round()
-        as u16
+/// Shot measurements in 12-bit PQ codes, in minimum, maximum, mean order.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ContentLevels {
+    pub lms: [u16; 3],
+    pub rgb: [u16; 3],
 }
 
-/// Holds Dolby Vision L1 steady across an export, which is one continuous shot.
-///
-/// Per-frame statistics follow the meters, and a display whose peak is below
-/// the content's would move its tone curve with every flash, so the whole
-/// picture would breathe with the loudness. L1 is meant to hold within a shot:
-/// max starts at the configured peak, which the picture is built never to
-/// exceed, and only rises if a frame does anyway; min only falls; avg follows
-/// the frames with a two-second time constant.
-pub struct SteadyL1 {
-    max: u16,
-    min: Option<u16>,
-    avg: Option<f64>,
-    follow: f64,
-}
-impl SteadyL1 {
-    #[must_use]
-    pub fn new(peak_nits: u32, fps: u32) -> Self {
-        Self {
-            max: pq_code(f64::from(peak_nits)),
-            min: None,
-            avg: None,
-            follow: 1.0 - (-1.0 / (2.0 * f64::from(fps.max(1)))).exp(),
-        }
-    }
-    /// Takes one frame's measured `[min, max, avg]` and returns what to signal.
-    #[allow(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "the average of 12-bit codes stays within 0..=4095"
-    )]
-    pub fn next(&mut self, [min, max, avg]: [u16; 3]) -> [u16; 3] {
-        self.max = self.max.max(max);
-        let min = self.min.map_or(min, |held| held.min(min));
-        self.min = Some(min);
-        let avg = self.avg.map_or(f64::from(avg), |held| {
-            held + (f64::from(avg) - held) * self.follow
-        });
-        self.avg = Some(avg);
-        [min, self.max, (avg.round() as u16).min(self.max).max(min)]
+impl ContentLevels {
+    fn blocks(self) -> (ExtMetadataBlockLevel1, ExtMetadataBlockLevel3) {
+        let levels = |[min, max, avg]: [u16; 3]| {
+            ExtMetadataBlockLevel1::from_stats_cm_version(min, max, avg, CmVersion::V40)
+        };
+        // Apply the RPU analysis limits before computing offsets between the two curves.
+        let l1 = levels(self.lms);
+        let rgb = levels(self.rgb);
+        // ETSI TS 103 572 §4.3: L1 uses 4095 codes per normalized PQ unit.
+        // L3 encodes a signed offset at 2048 codes per unit with a bias of 2048.
+        let offset = |base: u16, target: u16| {
+            let delta = (i32::from(target) - i32::from(base)) * 2048;
+            let rounded = (delta + delta.signum() * 2047) / 4095;
+            u16::try_from((2048 + rounded).clamp(0, 4095)).unwrap()
+        };
+        let l3 = ExtMetadataBlockLevel3 {
+            min_pq_offset: offset(l1.min_pq, rgb.min_pq),
+            max_pq_offset: offset(l1.max_pq, rgb.max_pq),
+            avg_pq_offset: offset(l1.avg_pq, rgb.avg_pq),
+        };
+        (l1, l3)
     }
 }
 
@@ -317,6 +296,15 @@ impl Writer {
     /// Pixels are tightly packed in [`Self::pixel_format`]: P010, YUV422P10LE, or P210LE.
     /// L1 is the final picture's minimum, maximum and average 12-bit PQ value.
     pub fn video(&mut self, pixels: &[u8], l1: [u16; 3]) -> Result<(), String> {
+        self.video_with_levels(pixels, ContentLevels { lms: l1, rgb: l1 })
+    }
+
+    /// Writes a picture with backwards-compatible LMS L1 and CM 4.0 RGB offsets.
+    pub fn video_with_levels(
+        &mut self,
+        pixels: &[u8],
+        levels: ContentLevels,
+    ) -> Result<(), String> {
         if pixels.len() != self.image_bytes {
             return Err("Unexpected video frame length".into());
         }
@@ -326,10 +314,10 @@ impl Writer {
                 .as_mut()
                 .ok_or("Missing profile 8.4 display metadata")?;
             dm.set_scene_cut(self.frame == 0);
-            dm.replace_metadata_block(ExtMetadataBlock::Level1(
-                ExtMetadataBlockLevel1::from_stats_cm_version(l1[0], l1[1], l1[2], CmVersion::V40),
-            ))
-            .map_err(|e| e.to_string())?;
+            let (l1, l3) = levels.blocks();
+            dm.replace_metadata_block(ExtMetadataBlock::Level1(l1))
+                .and_then(|()| dm.replace_metadata_block(ExtMetadataBlock::Level3(l3)))
+                .map_err(|e| e.to_string())?;
             rpu.modified = true;
             let nal = rpu.write_hevc_unspec62_nalu().map_err(|e| e.to_string())?;
             self.api.check(
@@ -379,35 +367,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn pq_codes_match_the_shader_reference_points() {
-        assert_eq!(pq_code(203.0), 2378);
-        assert_eq!(pq_code(600.0), 2851);
-        assert_eq!(pq_code(1000.0), 3079);
-    }
-
-    #[test]
-    fn steady_l1_ignores_meter_flashes_and_follows_the_average_slowly() {
-        let mut l1 = SteadyL1::new(600, 60);
-        let first = l1.next([40, 2300, 2400]);
-        assert_eq!(first, [40, 2851, 2400]);
-        // A second of meters flashing between quiet and loud.
-        let mut last = first;
-        for i in 0..60 {
-            let flash = if i % 2 == 0 { 2851 } else { 2100 };
-            last = l1.next([60, flash, 2500]);
-            assert_eq!(last[1], 2851, "max follows the configured peak");
-            assert_eq!(last[0], 40, "min only falls");
+    fn offsets_restore_rgb_from_the_signalled_lms_levels() {
+        for (base, target, expected) in [(2492, 2851, 2228), (2851, 2492, 1868), (2492, 2492, 2048)]
+        {
+            let (l1, l3) = ContentLevels {
+                lms: [0, base, 1900],
+                rgb: [0, target, 1900],
+            }
+            .blocks();
+            assert_eq!(l1.max_pq, base);
+            assert_eq!(l3.max_pq_offset, expected);
+            assert_eq!((l3.min_pq_offset, l3.avg_pq_offset), (2048, 2048));
+            let reconstructed = f64::from(base) + (f64::from(expected) - 2048.0) * 4095.0 / 2048.0;
+            assert!((reconstructed - f64::from(target)).abs() <= 1.0);
         }
-        // One second at a two-second time constant: 1 - e^-0.5 of the step.
-        let expected = 2400.0 + 100.0 * (1.0 - (-0.5f64).exp());
-        assert!((f64::from(last[2]) - expected).abs() <= 1.0, "{last:?}");
-        // A frame past the peak raises max for good.
-        assert_eq!(l1.next([60, 3000, 2500])[1], 3000);
-        assert_eq!(l1.next([60, 2000, 2500])[1], 3000);
     }
 
     #[test]
-    fn profile84_rpu_declares_bt709_source_primaries() {
+    fn profile84_rpu_matches_the_source_primaries_and_analysis_matrix() {
         let rpu = DoviRpu::profile84_config(&profile84()).unwrap();
         // Through the bitstream, as a player reads it.
         let nal = rpu.write_hevc_unspec62_nalu().unwrap();
@@ -424,6 +401,21 @@ mod tests {
             MasteringDisplayPrimaries::BT709 as u8
         );
         assert_eq!((dm.source_min_pq, dm.source_max_pq), (62, 3079));
+        // These are the Q14 rows used by analysis_codes in pack.wgsl.
+        assert_eq!(
+            [
+                dm.rgb_to_lms_coef0,
+                dm.rgb_to_lms_coef1,
+                dm.rgb_to_lms_coef2,
+                dm.rgb_to_lms_coef3,
+                dm.rgb_to_lms_coef4,
+                dm.rgb_to_lms_coef5,
+                dm.rgb_to_lms_coef6,
+                dm.rgb_to_lms_coef7,
+                dm.rgb_to_lms_coef8,
+            ],
+            [7222, 8771, 390, 2654, 12430, 1300, 0, 422, 15962]
+        );
     }
 
     #[cfg(any(

@@ -11,9 +11,6 @@ struct Settings { width:u32, height:u32, hdr:u32, packing:u32 };
 struct MeterLights { extent:vec4f, track:vec4f, panel:vec4f, tip:array<vec4f,24>, boost:array<vec4f,24> };
 @group(0) @binding(4) var<uniform> meters:MeterLights;
 fn inside(pos:vec2f, rect:vec4f)->bool { return all(pos>=rect.xy) && all(pos<rect.zw); }
-var<workgroup> min_pq:atomic<u32>;
-var<workgroup> max_pq:atomic<u32>;
-var<workgroup> sum_pq:atomic<u32>;
 
 fn srgb_decode(c:vec3f)->vec3f {
     return select(pow((c+0.055)/1.055,vec3f(2.4)),c/12.92,c<=vec3f(0.04045));
@@ -42,7 +39,7 @@ fn meter_coverage(sample_rgb:vec3f, fill:vec3f, track:vec3f, panel:vec3f)->f32 {
     let share=clamp(dot(sample_rgb-base,ink)/max(dot(ink,ink),1e-6),0.0,1.0);
     return select(0.0,share,distance(sample_rgb,base+share*ink)<2.0/255.0);
 }
-fn pixel(at:vec2u)->vec4f {
+fn composite(at:vec2u)->vec3f {
     let s=textureLoad(scene,at,0).rgb;
     let o=textureLoad(ui,at,0);
     let srgb=clamp(o.rgb/max(o.a,0.00001),vec3f(0),vec3f(1));
@@ -64,25 +61,28 @@ fn pixel(at:vec2u)->vec4f {
             }
         }
     }
-    let lin=mix(s,ink,o.a)+glow;
+    return mix(s,ink,o.a)+glow;
+}
+const BT2020_Y=vec3f(0.2627,0.6780,0.0593);
+
+// From linear sRGB at 203-nit diffuse white to scene light for a 1000-nit
+// HLG reference display. Scale saturated highlights uniformly to fit the signal.
+fn hlg_scene(lin:vec3f)->vec3f {
+    let wide=vec3f(dot(lin,vec3f(0.627404,0.329283,0.043313)),
+                   dot(lin,vec3f(0.069097,0.919540,0.011362)),
+                   dot(lin,vec3f(0.016391,0.088013,0.895595)));
+    let display=wide*0.203;
+    let e=max(vec3f(0),display*pow(max(dot(display,BT2020_Y),1e-9),1.0/1.2-1.0));
+    return e/max(1.0,max(e.r,max(e.g,e.b)));
+}
+
+fn pixel(at:vec2u)->vec3f {
+    let lin=composite(at);
     var rgb:vec3f;
     var weights=vec3f(0.2126,0.7152,0.0722);
-    var nits=lin*203.0;
     if cfg.hdr!=0 {
-        weights=vec3f(0.2627,0.6780,0.0593);
-        let wide=vec3f(dot(lin,vec3f(0.627404,0.329283,0.043313)),
-                      dot(lin,vec3f(0.069097,0.919540,0.011362)),
-                      dot(lin,vec3f(0.016391,0.088013,0.895595)));
-        // Reference HLG display at 1000 nits, gamma 1.2, diffuse white 203 nits.
-        let display=wide*0.203;
-        var e=max(vec3f(0),display*pow(max(dot(display,weights),1e-9),1.0/1.2-1.0));
-        // HLG defines scene light only up to 1. The inverse OOTF lifts a saturated
-        // highlight past that in its strongest channel, which a decoder would clip
-        // into a hue shift: scale the whole vector instead, keeping the hue.
-        e/=max(1.0,max(e.r,max(e.g,e.b)));
-        // What the reference display shows for this signal (forward OOTF), so L1
-        // describes the delivered picture, scaled highlights included.
-        nits=1000.0*e*pow(max(dot(e,weights),1e-9),0.2);
+        weights=BT2020_Y;
+        let e=hlg_scene(lin);
         rgb=select(0.17883277*log(max(12.0*e-0.28466892,vec3f(1e-9)))+0.55991073,
                    sqrt(3.0*e),e<=vec3f(1.0/12.0));
     } else {
@@ -90,25 +90,19 @@ fn pixel(at:vec2u)->vec4f {
         rgb=select(1.099*pow(c,vec3f(0.45))-0.099,4.5*c,c<vec3f(0.018));
     }
     let y=dot(rgb,weights);
-    // Dolby Vision L1 is a statistic of each pixel's maxRGB, not of its luminance:
-    // luminance puts a saturated 1000-nit highlight near 70 nits.
-    return vec4f(y,(rgb.b-y)/(2.0*(1.0-weights.b)),(rgb.r-y)/(2.0*(1.0-weights.r)),
-                 f32(pq(max(nits.r,max(nits.g,nits.b)))));
+    return vec3f(y,(rgb.b-y)/(2.0*(1.0-weights.b)),(rgb.r-y)/(2.0*(1.0-weights.r)));
 }
 fn lum(y:f32)->u32{return u32(round(64.0+876.0*clamp(y,0.,1.)));}
 fn chrom(c:f32)->u32{return u32(round(512.0+896.0*clamp(c,-0.5,0.5)));}
 fn pair(a:u32,b:u32)->u32{return a|(b<<16u);}
 
 @compute @workgroup_size(8,8)
-fn pack(@builtin(global_invocation_id) id:vec3u,@builtin(local_invocation_index) tid:u32,@builtin(workgroup_id) group:vec3u){
-    if tid==0 {atomicStore(&min_pq,4095u);atomicStore(&max_pq,0u);atomicStore(&sum_pq,0u);}
-    workgroupBarrier();
+fn pack(@builtin(global_invocation_id) id:vec3u){
     let x=id.x*4u;
     let y=id.y*2u;
     let area=cfg.width*cfg.height;
     if x<cfg.width && y<cfg.height {
         var previous:array<vec2f,2>;
-        var lo=4095u;var hi=0u;var total=0u;
         for(var row=0u;row<2u;row++) {
             var uv:array<vec2f,2>;
             // Chroma is signalled as co-sited with the left (even) pixel, so filter
@@ -119,8 +113,6 @@ fn pack(@builtin(global_invocation_id) id:vec3u,@builtin(local_invocation_index)
             for(var col=0u;col<2u;col++){
                 let at=vec2u(x+2u*col,y+row);
                 let a=pixel(at);let b=pixel(at+vec2u(1,0));
-                lo=min(lo,min(u32(a.w),u32(b.w)));hi=max(hi,max(u32(a.w),u32(b.w)));
-                total+=u32(a.w)+u32(b.w);
                 let shift=select(6u,0u,cfg.packing==1u);
                 output[(at.y*cfg.width+at.x)/2u]=pair(lum(a.x)<<shift,lum(b.x)<<shift);
                 uv[col]=(left+2.0*a.yz+b.yz)*0.25;
@@ -144,14 +136,60 @@ fn pack(@builtin(global_invocation_id) id:vec3u,@builtin(local_invocation_index)
             }
             previous=uv;
         }
-        atomicMin(&min_pq,lo);atomicMax(&max_pq,hi);atomicAdd(&sum_pq,total);
+    }
+}
+
+// The signed Q14 RGB-to-LMS rows carried by the Profile 8.4 RPU template.
+// PQ is monotonic, so the maximum component can be taken before encoding.
+fn analysis_codes(nits:vec3f)->vec2u {
+    let lms=vec3f(dot(nits,vec3f(7222,8771,390)),
+                  dot(nits,vec3f(2654,12430,1300)),
+                  dot(nits,vec3f(0,422,15962)))/16384.0;
+    return vec2u(pq(max(lms.x,max(lms.y,lms.z))),pq(max(nits.r,max(nits.g,nits.b))));
+}
+
+var<workgroup> minima:array<atomic<u32>,2>;
+var<workgroup> maxima:array<atomic<u32>,2>;
+var<workgroup> sums:array<atomic<u32>,2>;
+
+@compute @workgroup_size(8,8)
+fn analyze(@builtin(global_invocation_id) id:vec3u, @builtin(local_invocation_index) tid:u32,
+           @builtin(workgroup_id) group:vec3u) {
+    if tid==0u {
+        for(var i=0u;i<2u;i++) {
+            atomicStore(&minima[i],4095u);
+            atomicStore(&maxima[i],0u);
+            atomicStore(&sums[i],0u);
+        }
     }
     workgroupBarrier();
-    if tid==0u{
-        let payload=select(3u*area/4u,area,cfg.packing!=0u);
+    let origin=id.xy*vec2u(4,2);
+    var lo=vec2u(4095);
+    var hi=vec2u(0);
+    var sum=vec2u(0);
+    for(var y=origin.y;y<min(origin.y+2u,cfg.height);y++) {
+        for(var x=origin.x;x<min(origin.x+4u,cfg.width);x++) {
+            let e=hlg_scene(composite(vec2u(x,y)));
+            let nits=1000.0*e*pow(max(dot(e,BT2020_Y),1e-9),0.2);
+            let codes=analysis_codes(nits);
+            lo=min(lo,codes);
+            hi=max(hi,codes);
+            sum+=codes;
+        }
+    }
+    for(var i=0u;i<2u;i++) {
+        atomicMin(&minima[i],lo[i]);
+        atomicMax(&maxima[i],hi[i]);
+        atomicAdd(&sums[i],sum[i]);
+    }
+    workgroupBarrier();
+    if tid==0u {
         let tile=group.y*((cfg.width+31u)/32u)+group.x;
-        output[payload+3u*tile]=atomicLoad(&min_pq);
-        output[payload+3u*tile+1u]=atomicLoad(&max_pq);
-        output[payload+3u*tile+2u]=atomicLoad(&sum_pq);
+        for(var i=0u;i<2u;i++) {
+            let base=6u*tile+3u*i;
+            output[base]=atomicLoad(&minima[i]);
+            output[base+1u]=atomicLoad(&maxima[i]);
+            output[base+2u]=atomicLoad(&sums[i]);
+        }
     }
 }

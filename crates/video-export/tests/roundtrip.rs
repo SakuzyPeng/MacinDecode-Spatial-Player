@@ -3,7 +3,7 @@
     all(target_os = "windows", target_arch = "x86_64")
 ))]
 
-use macindecode_video_export::{Audio, Config, Writer};
+use macindecode_video_export::{Audio, Config, ContentLevels, Writer};
 use std::{
     path::PathBuf,
     process::Command,
@@ -149,7 +149,14 @@ fn media_roundtrips() {
         let pixels = vec![64; 256 * 144 * if prores { 4 } else { 3 }];
         let mut expected = Vec::new();
         for i in 0..16 {
-            w.video(&pixels, [0, 3100, 1800 + i]).unwrap();
+            w.video_with_levels(
+                &pixels,
+                ContentLevels {
+                    lms: [0, 2800, 1800 + i],
+                    rgb: [0, 3100, 1900 + 3 * i],
+                },
+            )
+            .unwrap();
             if audio != Audio::Silent {
                 let pcm = (0..3200)
                     .map(|n| {
@@ -237,6 +244,13 @@ fn media_roundtrips() {
                             1800 + i,
                             "RPU attached to wrong picture"
                         );
+                        assert_eq!(l1.max_pq, 2800);
+                        let ExtMetadataBlock::Level3(l3) = &dm.metadata_blocks(3).unwrap()[0]
+                        else {
+                            panic!("missing L3");
+                        };
+                        assert_eq!(l3.max_pq_offset, 2198);
+                        assert_eq!(usize::from(l3.avg_pq_offset), 2098 + i);
                         metadata += 1;
                     }
                     sample = &sample[4 + n..];

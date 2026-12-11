@@ -41,7 +41,7 @@ fn probe_pack_shader(body: &str, words: u32) -> Vec<u32> {
         layout: None,
         module: &shader,
         entry_point: Some("probe"),
-        compilation_options: Default::default(),
+        compilation_options: wgpu::PipelineCompilationOptions::default(),
         cache: None,
     });
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -92,6 +92,28 @@ fn hdr_meter_tip_recovers_coverage_over_a_rounded_track() {
     // Rasterized corner of a six-pixel-wide fill over a four-pixel-radius track.
     assert!(samples[0].abs_diff(530) <= 20, "{samples:?}");
     assert_eq!(&samples[1..], &[0, 1000, 0]);
+}
+
+#[test]
+#[ignore = "requires a compute GPU"]
+fn dolby_analysis_separates_saturated_rgb_from_lms_and_preserves_neutrals() {
+    let result = probe_pack_shader(
+        r"
+        let values=array<vec3f,4>(vec3f(203),vec3f(600,0,0),vec3f(0,600,0),vec3f(0,0,600));
+        for(var i=0u;i<4u;i++) {
+            let codes=analysis_codes(values[i]);
+            output[2u*i]=codes.x;
+            output[2u*i+1u]=codes.y;
+        }
+    ",
+        8,
+    );
+    for (got, want) in result
+        .iter()
+        .zip([2378, 2378, 2492, 2851, 2729, 2851, 2840, 2851])
+    {
+        assert!(got.abs_diff(want) <= 1, "{result:?}");
+    }
 }
 
 #[test]

@@ -58,22 +58,33 @@ pub struct Frames {
     available: Vec<wgpu::Buffer>,
     pending: VecDeque<Pending>,
     size: [u32; 2],
-    image_bytes: usize,
 }
-const fn pixel_layout(pixel_format: macindecode_video_export::PixelFormat) -> u32 {
-    match pixel_format {
-        macindecode_video_export::PixelFormat::P010 => 0,
-        macindecode_video_export::PixelFormat::Yuv422P10 => 1,
-        macindecode_video_export::PixelFormat::P210 => 2,
+#[derive(Clone, Copy)]
+pub(super) enum FrameOutput {
+    Pixels(macindecode_video_export::PixelFormat),
+    ShotStatistics,
+}
+
+impl FrameOutput {
+    /// Compute entry point, packing code and readback size for one pass.
+    fn layout(self, [width, height]: [u32; 2]) -> (&'static str, u32, u64) {
+        use macindecode_video_export::PixelFormat;
+        let area = u64::from(width) * u64::from(height);
+        match self {
+            Self::Pixels(PixelFormat::P010) => ("pack", 0, area * 3),
+            Self::Pixels(PixelFormat::Yuv422P10) => ("pack", 1, area * 4),
+            Self::Pixels(PixelFormat::P210) => ("pack", 2, area * 4),
+            Self::ShotStatistics => (
+                "analyze",
+                0,
+                24 * u64::from(width.div_ceil(32)) * u64::from(height.div_ceil(16)),
+            ),
+        }
     }
 }
 
 impl Frames {
-    pub fn new(
-        gpu: Gpu,
-        c: &Config,
-        pixel_format: macindecode_video_export::PixelFormat,
-    ) -> Result<Self, String> {
+    pub(super) fn new(gpu: Gpu, c: &Config, output: FrameOutput) -> Result<Self, String> {
         if !gpu.supports(c.samples) {
             return Err(format!(
                 "GPU does not support {}× MSAA at the export format",
@@ -81,10 +92,7 @@ impl Frames {
             ));
         }
         let [width, height] = c.size;
-        let layout = pixel_layout(pixel_format);
-        let image_bytes = width as usize * height as usize * if layout == 0 { 3 } else { 4 };
-        let bytes = image_bytes as u64
-            + 12 * u64::from(width.div_ceil(32)) * u64::from(height.div_ceil(16));
+        let (entry, layout, bytes) = output.layout(c.size);
         let device = &gpu.device;
         if bytes > device.limits().max_storage_buffer_binding_size {
             return Err("Selected size exceeds GPU storage buffer limit".into());
@@ -126,7 +134,7 @@ impl Frames {
             label: Some("video pack"),
             layout: None,
             module: &shader,
-            entry_point: Some("pack"),
+            entry_point: Some(entry),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
             cache: None,
         });
@@ -142,7 +150,7 @@ impl Frames {
             mapped_at_creation: false,
         });
         let packed = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("encoded pixels and L1"),
+            label: Some("export compute output"),
             size: bytes,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: false,
@@ -172,7 +180,6 @@ impl Frames {
             available,
             pending: VecDeque::new(),
             size: c.size,
-            image_bytes,
         })
     }
     #[allow(
@@ -183,7 +190,7 @@ impl Frames {
     pub fn send(
         &mut self,
         picture: &Composition,
-        mut emit: impl FnMut(&[u8], [u16; 3]) -> Result<(), String>,
+        mut emit: impl FnMut(&[u8]) -> Result<(), String>,
     ) -> Result<(), String> {
         if self.available.is_empty() {
             self.receive(&mut emit)?;
@@ -338,7 +345,7 @@ impl Frames {
     }
     fn receive(
         &mut self,
-        emit: &mut impl FnMut(&[u8], [u16; 3]) -> Result<(), String>,
+        emit: &mut impl FnMut(&[u8]) -> Result<(), String>,
     ) -> Result<(), String> {
         let slot = self.pending.pop_front().ok_or("Empty GPU readback queue")?;
         self.gpu
@@ -358,25 +365,7 @@ impl Frames {
                 .slice(..)
                 .get_mapped_range()
                 .map_err(|e| e.to_string())?;
-            let (image, stats) = data.split_at(self.image_bytes);
-            let mut lo = 4095;
-            let mut hi = 0;
-            let mut sum = 0u64;
-            for tile in bytemuck::cast_slice::<u8, u32>(stats).as_chunks::<3>().0 {
-                lo = lo.min(tile[0]);
-                hi = hi.max(tile[1]);
-                sum += u64::from(tile[2]);
-            }
-            let pixels = u64::from(self.size[0]) * u64::from(self.size[1]);
-            emit(
-                image,
-                [
-                    u16::try_from(lo).map_err(|_| "Invalid GPU L1 minimum")?,
-                    u16::try_from(hi).map_err(|_| "Invalid GPU L1 maximum")?,
-                    u16::try_from((sum + pixels / 2) / pixels)
-                        .map_err(|_| "Invalid GPU L1 mean")?,
-                ],
-            )?;
+            emit(&data)?;
         }
         slot.buffer.unmap();
         self.available.push(slot.buffer);
@@ -384,7 +373,7 @@ impl Frames {
     }
     pub fn finish(
         &mut self,
-        mut emit: impl FnMut(&[u8], [u16; 3]) -> Result<(), String>,
+        mut emit: impl FnMut(&[u8]) -> Result<(), String>,
     ) -> Result<(), String> {
         while !self.pending.is_empty() {
             self.receive(&mut emit)?;
