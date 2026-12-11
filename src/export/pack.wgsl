@@ -38,6 +38,7 @@ fn pixel(at:vec2u)->vec4f {
     let lin=mix(s,ink,o.a);
     var rgb:vec3f;
     var weights=vec3f(0.2126,0.7152,0.0722);
+    var nits=lin*203.0;
     if cfg.hdr!=0 {
         weights=vec3f(0.2627,0.6780,0.0593);
         let wide=vec3f(dot(lin,vec3f(0.627404,0.329283,0.043313)),
@@ -45,7 +46,14 @@ fn pixel(at:vec2u)->vec4f {
                       dot(lin,vec3f(0.016391,0.088013,0.895595)));
         // Reference HLG display at 1000 nits, gamma 1.2, diffuse white 203 nits.
         let display=wide*0.203;
-        let e=max(vec3f(0),display*pow(max(dot(display,weights),1e-9),1.0/1.2-1.0));
+        var e=max(vec3f(0),display*pow(max(dot(display,weights),1e-9),1.0/1.2-1.0));
+        // HLG defines scene light only up to 1. The inverse OOTF lifts a saturated
+        // highlight past that in its strongest channel, which a decoder would clip
+        // into a hue shift: scale the whole vector instead, keeping the hue.
+        e/=max(1.0,max(e.r,max(e.g,e.b)));
+        // What the reference display shows for this signal (forward OOTF), so L1
+        // describes the delivered picture, scaled highlights included.
+        nits=1000.0*e*pow(max(dot(e,weights),1e-9),0.2);
         rgb=select(0.17883277*log(max(12.0*e-0.28466892,vec3f(1e-9)))+0.55991073,
                    sqrt(3.0*e),e<=vec3f(1.0/12.0));
     } else {
@@ -53,8 +61,10 @@ fn pixel(at:vec2u)->vec4f {
         rgb=select(1.099*pow(c,vec3f(0.45))-0.099,4.5*c,c<vec3f(0.018));
     }
     let y=dot(rgb,weights);
+    // Dolby Vision L1 is a statistic of each pixel's maxRGB, not of its luminance:
+    // luminance puts a saturated 1000-nit highlight near 70 nits.
     return vec4f(y,(rgb.b-y)/(2.0*(1.0-weights.b)),(rgb.r-y)/(2.0*(1.0-weights.r)),
-                 f32(pq(dot(lin,vec3f(0.2126,0.7152,0.0722))*203.0)));
+                 f32(pq(max(nits.r,max(nits.g,nits.b)))));
 }
 fn lum(y:f32)->u32{return u32(round(64.0+876.0*clamp(y,0.,1.)));}
 fn chrom(c:f32)->u32{return u32(round(512.0+896.0*clamp(c,-0.5,0.5)));}
