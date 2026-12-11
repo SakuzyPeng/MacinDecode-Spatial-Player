@@ -317,7 +317,7 @@ python3 scripts/package.py --target aarch64-apple-darwin
 | 组件 | 负责 |
 | --- | --- |
 | [MacinDecode-AC4-Core](https://github.com/SakuzyPeng/MacinDecode-AC4-Core) | AC-4 比特流检查与解码、MP4 容器 |
-| [OpenJOC](https://github.com/chyinan/OpenJOC) | E-AC-3 / JOC 实验性第三方解码器（Apache-2.0），包含[本项目的 E-AC-3 解码修正](vendor/openjoc-eac3/UPSTREAM.md) |
+| [OpenJOC](https://github.com/chyinan/OpenJOC) | E-AC-3 / JOC 实验性第三方解码器（Apache-2.0），包含[本项目的对象 PCM 修改](vendor/openjoc-joc/UPSTREAM.md) |
 | [MacinDecode-APAC-Core](https://github.com/SakuzyPeng/MacinDecode-APAC-Core) | APAC 解码、CAF / MP4 容器与帧精确跳转 |
 | [MacinRender-ADM-Core](https://github.com/SakuzyPeng/MacinRender-ADM-Core) | SAF VBAP、Triple Balance、SAF HRTF 双耳渲染与设备输出 |
 | [PoseBridge](https://github.com/SakuzyPeng/PoseBridge) | BLE／USB 头追传感器 |
