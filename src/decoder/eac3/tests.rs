@@ -329,6 +329,29 @@ fn bound_synthetic_joc_drains_the_qmf_tail_and_seeks_sample_exactly() {
 }
 
 #[test]
+fn flat7_object_pcm_keeps_headroom_through_dialnorm_and_tail_flush() {
+    let mut player = DecoderController::new();
+    player.ensure_open(&fixture("flat7-headroom.ec3"));
+    let mut blocks = 0;
+    consume(&mut player, |block| {
+        assert_eq!(block.objects().len(), 15);
+        assert_eq!(block.duration_frames(), 1536);
+        // The same tone reaches this window via lookahead in the first AU
+        // and the QMF tail in the second. Its calibrated peak is about 0.797.
+        let peak = block
+            .objects()
+            .iter()
+            .flat_map(|object| &object.samples()[768..1024])
+            .fold(0.0_f32, |peak, sample| peak.max(sample.abs()));
+        assert!((0.79..0.81).contains(&peak), "AU {blocks} peak {peak}");
+        blocks += 1;
+        true
+    })
+    .unwrap();
+    assert_eq!(blocks, 2);
+}
+
+#[test]
 fn unbound_bed_plays_the_full_i0_presentation() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/audio/atmos-assist-source.m4a");
     let source = MediaSource::new(&path).open().unwrap();

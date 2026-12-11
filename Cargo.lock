@@ -3435,7 +3435,6 @@ dependencies = [
 [[package]]
 name = "openjoc-joc"
 version = "0.21.1"
-source = "git+https://github.com/chyinan/OpenJOC.git?rev=cf08975c117ed67802b150865660d3fd852bdce7#cf08975c117ed67802b150865660d3fd852bdce7"
 dependencies = [
  "num-complex",
  "openjoc-bitio",

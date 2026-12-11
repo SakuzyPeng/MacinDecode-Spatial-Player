@@ -1,0 +1,44 @@
+[package]
+name = "openjoc-joc"
+version = "0.21.1"
+description = "ETSI JOC payload parsing and reconstruction-basis decoding"
+edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/chyinan/OpenJOC"
+rust-version = "1.89"
+
+[features]
+object-pcm = []
+
+[dependencies]
+num-complex = "0.4"
+openjoc-bitio = { version = "0.21.1", git = "https://github.com/chyinan/OpenJOC.git", rev = "cf08975c117ed67802b150865660d3fd852bdce7" }
+openjoc-qmf = { version = "0.21.1", git = "https://github.com/chyinan/OpenJOC.git", rev = "cf08975c117ed67802b150865660d3fd852bdce7" }
+serde = { version = "1", features = ["derive"] }
+
+[lints.rust]
+# The C ABI and runtime-gated AVX FIR helper contain small, audited raw-pointer
+# boundaries. They opt into `allow(unsafe_code)` locally; other implementation
+# code remains warning-clean without unsafe allowances.
+unsafe_code = "warn"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+# Existing normative vectors and clause-shaped test fixtures intentionally use
+# exact floating-point literals, explicit bounded casts, and long syntax tests.
+# Keep these presentation lints out of the strict gate; correctness warnings
+# remain denied by the verification command.
+cast_lossless = "allow"
+cast_possible_truncation = "allow"
+cast_precision_loss = "allow"
+doc_markdown = "allow"
+float_cmp = "allow"
+missing_errors_doc = "allow"
+must_use_candidate = "allow"
+too_many_lines = "allow"
+unreadable_literal = "allow"
+# Raising MSRV enables these style-only migrations across existing DSP code.
+collapsible_if = "allow"
+manual_is_multiple_of = "allow"
+# Keep established DSP slice loops; this is an alternate-iteration style hint.
+chunks_exact_to_as_chunks = "allow"

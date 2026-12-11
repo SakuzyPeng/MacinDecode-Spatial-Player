@@ -7,6 +7,13 @@ The synthetic idx2.ec3 fixture comes from
 [OpenJOC's admission tests](https://github.com/chyinan/OpenJOC/tree/b586b25f21cc0d84306e8c01bf8e270da88dfc64/crates/openjoc-api/tests/fixtures/admission).
 It is distributed under the accompanying Apache-2.0 license.
 
+`flat7-headroom.ec3` contains two 48 kHz Flat7 access units. The I0
+is a 5.1 E-AC-3 stream encoded with FFmpeg at 640 kb/s and dialnorm −19.
+Its left channel carries a 1 kHz sine at 0.9 amplitude. The D0 uses the
+same upstream admission suite’s `legacy-flat7x.ec3` frame with consecutive
+JOC sequence counts and updated CRCs. The reconstructed peak is about 3.17
+before dialnorm and 0.797 after calibration.
+
 The edited-joc.m4a control wraps the same idx2 bitstream without re-encoding.
 Its 48 kHz movie timeline begins with 96 empty samples, then presents media
 samples 200 through 1199. This exercises independent edit-list and QMF alignment.

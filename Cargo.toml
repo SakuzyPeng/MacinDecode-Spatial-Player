@@ -7,7 +7,7 @@ license = "MIT"
 publish = false
 
 [workspace]
-members = ["crates/windows-spatial-audio", "crates/macinrender", "crates/video-export", "vendor/openjoc-api", "vendor/openjoc-eac3"]
+members = ["crates/windows-spatial-audio", "crates/macinrender", "crates/video-export", "vendor/openjoc-api", "vendor/openjoc-eac3", "vendor/openjoc-joc"]
 default-members = [".", "crates/windows-spatial-audio"]
 resolver = "3"
 
@@ -25,13 +25,14 @@ rayon-core = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", r
 
 [patch."https://github.com/chyinan/OpenJOC.git"]
 openjoc-eac3 = { path = "vendor/openjoc-eac3" }
+openjoc-joc = { path = "vendor/openjoc-joc" }
 
 [dependencies]
 # Only the binding classifier is needed. The upstream session
 # API also pulls in openjoc-render, which enables RustFFT's default features.
 openjoc-api = { path = "vendor/openjoc-api", optional = true }
 openjoc-eac3 = { git = "https://github.com/chyinan/OpenJOC.git", rev = "cf08975c117ed67802b150865660d3fd852bdce7", default-features = false, optional = true }
-openjoc-joc = { git = "https://github.com/chyinan/OpenJOC.git", rev = "cf08975c117ed67802b150865660d3fd852bdce7", default-features = false, optional = true }
+openjoc-joc = { git = "https://github.com/chyinan/OpenJOC.git", rev = "cf08975c117ed67802b150865660d3fd852bdce7", default-features = false, features = ["object-pcm"], optional = true }
 openjoc-scene = { git = "https://github.com/chyinan/OpenJOC.git", rev = "cf08975c117ed67802b150865660d3fd852bdce7", default-features = false, optional = true }
 openjoc-oamd = { git = "https://github.com/chyinan/OpenJOC.git", rev = "cf08975c117ed67802b150865660d3fd852bdce7", default-features = false, optional = true }
 openjoc-emdf = { git = "https://github.com/chyinan/OpenJOC.git", rev = "cf08975c117ed67802b150865660d3fd852bdce7", default-features = false, optional = true }
