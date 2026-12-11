@@ -1,4 +1,5 @@
 // pattern: Functional Core
+// Modified by MacinDecode Spatial Player to skip unused quadrature synthesis.
 
 use crate::flat7_reconstruction::Flat7Reconstruction;
 use crate::{
@@ -68,8 +69,8 @@ pub struct DecodedJocFrame {
     pub reconstruction_basis: ReconstructionBasis,
     /// Quadrature rows for phase-signaled presentations.
     ///
-    /// Empty unless the stream signals a phase presentation, in which case the
-    /// rows carry the 90-degree rotated reconstruction of the same objects.
+    /// Carries the 90-degree rotated reconstruction for a phase presentation.
+    /// The `object-pcm` feature leaves these rows empty.
     pub quadrature_basis: ReconstructionBasis,
     pub stages: Vec<Option<ReconstructionRowStages>>,
     pub state_reset: bool,
@@ -640,7 +641,9 @@ impl JocDecoderState {
                 // A phase-signaled presentation renders its surround rows from
                 // the quadrature component of the same objects, so synthesize
                 // that row set alongside the in-phase one.
-                let quadrature_rows = if frame.header.downmix_index == 3 {
+                let synthesize_quadrature =
+                    frame.header.downmix_index == 3 && !cfg!(feature = "object-pcm");
+                let quadrature_rows = if synthesize_quadrature {
                     let buffer_start = self.timing_start();
                     let mut quadrature_states = vec![ReferenceQmf64F64::new(); frame.objects.len()];
                     self.record_timing(|timing| &mut timing.buffer_initialization, buffer_start);

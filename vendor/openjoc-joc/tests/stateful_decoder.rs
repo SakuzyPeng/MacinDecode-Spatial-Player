@@ -1,4 +1,5 @@
 // pattern: Functional Core
+// Modified by MacinDecode Spatial Player to cover phase-signaled object PCM.
 
 use num_complex::Complex64;
 use openjoc_joc::{
@@ -486,6 +487,26 @@ fn reconstruction_qmf_is_synthesized_to_basis_rows_with_continuous_state() {
         .decode_frame(&frame(0, absent_object()), &inputs())
         .expect("reset frame");
     assert_eq!(reset.reconstruction_basis.rows, vec![vec![0.0; 64]]);
+}
+
+#[test]
+fn phase_signaled_object_output_only_synthesizes_requested_rows() {
+    let mut phase = frame(1, full_object(5));
+    phase.header.downmix_index = 3;
+    let decoded = JocDecoderState::new()
+        .decode_frame(&phase, &synthetic_inputs(5))
+        .expect("phase-signaled frame");
+
+    let mut synthesis = ReferenceQmf64F64::new();
+    let in_phase: Vec<_> = decoded.reconstruction_qmf[0]
+        .iter()
+        .flat_map(|slot| synthesis.synthesize(slot))
+        .collect();
+    assert_eq!(decoded.reconstruction_basis.rows, [in_phase]);
+    assert_eq!(
+        decoded.quadrature_basis.rows.is_empty(),
+        cfg!(feature = "object-pcm")
+    );
 }
 
 #[test]
