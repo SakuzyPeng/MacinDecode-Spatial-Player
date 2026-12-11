@@ -46,3 +46,10 @@ halves add an opaque OAMD trim element with `warp=3`. The opening half has
 OpenJOC's full set of compatibility deviations. In the second half both
 payloads are frame-aligned and omit codec data, leaving just the two codec-data
 deviations. The dependent frame sizes and CRCs reflect the new metadata.
+
+`split-skip-joc.ec3` starts with the upstream synthetic `legacy-flat7x.ec3`
+access unit. It repeats the same audio with JOC sequence count 2 and adds an
+unrelated 438-byte payload to the EMDF container. The second dependent frame
+carries the resulting 516-byte container in two adjacent audio-block skip
+fields of 511 and 5 bytes, with the frame-end auxiliary data cleared and the
+CRC updated.

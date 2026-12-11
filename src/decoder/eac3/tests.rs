@@ -329,6 +329,37 @@ fn bound_synthetic_joc_drains_the_qmf_tail_and_seeks_sample_exactly() {
 }
 
 #[test]
+fn legacy_joc_plays_emdf_split_across_adjacent_skip_fields() {
+    let path = fixture("split-skip-joc.ec3");
+    let input = Input::new(MediaSource::new(&path).open().unwrap()).unwrap();
+    let mut cursor = input.cursor().unwrap();
+    cursor.next(0).unwrap().unwrap();
+    let (split, pts) = cursor.next(input::AU_SAMPLES).unwrap().unwrap();
+    let (_, info, _) = Engine::start(&split, pts, cursor.joc_hint()).unwrap();
+    assert_eq!(info.mode, Mode::Objects);
+
+    let mut player = DecoderController::new();
+    player.ensure_open(&path);
+    let mut blocks = Vec::new();
+    consume(&mut player, |block| {
+        blocks.push(block);
+        true
+    })
+    .unwrap();
+    let [first, second] = &blocks[..] else {
+        panic!("expected two complete object frames");
+    };
+    for (block, start) in [(first, 0), (second, 1536)] {
+        assert_eq!(
+            (block.start_frame(), block.duration_frames()),
+            (start, 1536)
+        );
+        assert_eq!((block.objects().len(), block.lfes().len()), (15, 1));
+    }
+    check_seek(&mut player, second, input::AU_SAMPLES);
+}
+
+#[test]
 fn flat7_object_pcm_keeps_headroom_through_dialnorm_and_tail_flush() {
     let mut player = DecoderController::new();
     player.ensure_open(&fixture("flat7-headroom.ec3"));

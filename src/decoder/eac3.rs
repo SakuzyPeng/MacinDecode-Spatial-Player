@@ -1,4 +1,5 @@
 //! Experimental third-party E-AC-3 decode feeding the player's owned Scene FIFO.
+mod carrier;
 mod channels;
 mod input;
 mod objects;
@@ -11,7 +12,7 @@ use openjoc_container::RawEac3AccessUnit as Au;
 use openjoc_eac3::{
     ChannelLocation, DecodedAccessUnitPcm, DynamicRangeControl, InternalBasePolicy,
     JocAccessUnitPcmDecoder, StreamType, extract_joc_addbsi_access_unit,
-    inspect_programme_channels, parse_bsi, parse_joc_access_unit, programme_layout_name,
+    inspect_programme_channels, parse_bsi, programme_layout_name,
 };
 use std::sync::{Arc, LazyLock};
 
@@ -155,7 +156,7 @@ impl Engine {
         let rate = au.unit.sample_rate;
         let encoded = encoded_layout(au);
         let mut core = JocAccessUnitPcmDecoder::new();
-        let parsed = parse_joc_access_unit(&au.bytes, &au.frames, au.unit);
+        let parsed = carrier::parse(au);
         let signalled = container_hint
             || extract_joc_addbsi_access_unit(&au.bytes, &au.frames, au.unit)
                 .is_ok_and(|v| v.is_some());
@@ -277,8 +278,7 @@ impl Engine {
                 .core
                 .decode_pcm_planes_with_policy(&au.bytes, &au.frames, au.unit, &DITHER, POLICY)?;
             Self::check_layout(&self.config.layout, &planes.joc_input_pcm)?;
-            let payload = parse_joc_access_unit(&au.bytes, &au.frames, au.unit)?
-                .ok_or("JOC payload disappeared")?;
+            let payload = carrier::parse(au)?.ok_or("JOC payload disappeared")?;
             return objects.push(
                 &payload,
                 planes.joc_input_pcm,
