@@ -48,7 +48,7 @@
 APAC 支持单声道、立体声、5.1、7.1、7.1.4、9.1.6、22.2，以及按帧精确跳转；HOA 暂不播放。
 系统空间音频按输入自动选择声道布局。22.2 输入直接送 22.2，macOS 上两路 LFE 各走自己的声道。详见[操作手册](docs/MANUAL.md#apac-多声道)。
 
-**E-AC-3（实验性第三方）** 使用 [OpenJOC](https://github.com/chyinan/OpenJOC)。播放状态和轨道详情显示实际模式。支持绑定的 48 kHz JOC 播放重建对象和独立 LFE；普通 E-AC-3 播放声道 PCM。若首个访问单元的 JOC 对象无法绑定，整轨使用独立子流 I0（通常为 5.1），详情会给出原因。中途解码失败会显示访问单元和时间。跳转时，声道和 I0 模式用目标前的一个访问单元恢复滤波器历史。JOC 对象模式遇到连续完整的对象更新时，也能直接从目标附近开始。遇到沿用旧混音系数或跨帧渐变的内容，播放器会从内存检查点恢复。首次跳到检查点尚未覆盖的位置可能需要较长时间。
+**E-AC-3（实验性第三方）** 使用 [OpenJOC](https://github.com/chyinan/OpenJOC)。播放状态和轨道详情显示实际模式。支持绑定的 48 kHz JOC 播放重建对象和独立 LFE。OpenJOC 只对验证过的载体配置做对象绑定。OAMD 含有指定的不透明 `warp=3` 修剪元素，且载体偏差项是 OpenJOC 兼容配置偏差项的真子集时（例如部分 7.1 素材），播放器会放宽载体检查。详情中的 **Object binding** 会标明这类绑定，并说明重建 PCM 行与 OAMD 动态对象的对应关系尚未经 OpenJOC 验证。普通 E-AC-3 播放声道 PCM。若首个访问单元的 JOC 对象无法绑定，整轨使用独立子流 I0（通常为 5.1），详情会给出原因。中途解码失败会显示访问单元和时间。跳转时，声道和 I0 模式用目标前的一个访问单元恢复滤波器历史。JOC 对象模式遇到连续完整的对象更新时，也能直接从目标附近开始。遇到沿用旧混音系数或跨帧渐变的内容，播放器会从内存检查点恢复。首次跳到检查点尚未覆盖的位置可能需要较长时间。
 
 对象节目使用系统空间音频时，可在 **Speakers → Speaker renderer** 中选择 SAF VBAP 或 Triple Balance。两种渲染器都可在 **Speaker layout** 中选择 7.1.4、9.1.6 或 22.2。Windows 默认端点具备全部 17 路静态声道时，还可手选 8.1.4.4。默认仍为 7.1.4。LFE 与输入限制见[扬声器渲染算法](docs/MANUAL.md#扬声器渲染算法)。
 
@@ -317,7 +317,7 @@ python3 scripts/package.py --target aarch64-apple-darwin
 | 组件 | 负责 |
 | --- | --- |
 | [MacinDecode-AC4-Core](https://github.com/SakuzyPeng/MacinDecode-AC4-Core) | AC-4 比特流检查与解码、MP4 容器 |
-| [OpenJOC](https://github.com/chyinan/OpenJOC) | E-AC-3 / JOC 实验性第三方解码器（Apache-2.0），包含[本项目的 E-AC-3 解码修正](vendor/openjoc-eac3/UPSTREAM.md) |
+| [OpenJOC](https://github.com/chyinan/OpenJOC) | E-AC-3 / JOC 实验性第三方解码器（Apache-2.0），包含[本项目的对象 PCM 修改](vendor/openjoc-joc/UPSTREAM.md) |
 | [MacinDecode-APAC-Core](https://github.com/SakuzyPeng/MacinDecode-APAC-Core) | APAC 解码、CAF / MP4 容器与帧精确跳转 |
 | [MacinRender-ADM-Core](https://github.com/SakuzyPeng/MacinRender-ADM-Core) | SAF VBAP、Triple Balance、SAF HRTF 双耳渲染与设备输出 |
 | [PoseBridge](https://github.com/SakuzyPeng/PoseBridge) | BLE／USB 头追传感器 |

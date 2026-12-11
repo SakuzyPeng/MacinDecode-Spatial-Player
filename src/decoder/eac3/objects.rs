@@ -51,6 +51,14 @@ struct Pending {
     calibration: DecodedAccessUnitPcm,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct Binding {
+    profile: BindingCodecProfile,
+    /// True when the player applied its relaxed carrier rule.
+    pub(super) relaxed: bool,
+    pub(super) count: usize,
+}
+
 #[derive(Clone)]
 pub(super) struct Objects {
     decoder: PayloadDecoder,
@@ -60,11 +68,10 @@ pub(super) struct Objects {
     scheduled: Vec<MetadataUpdate>,
     states: BTreeMap<u64, SpatialObjectState>,
     continuity: SceneContinuity,
-    profile: Option<BindingCodecProfile>,
+    binding: Option<Binding>,
     previous_sequence: Option<u16>,
     next_frame: u64,
     pub(super) full_refresh: bool,
-    pub(super) count: usize,
 }
 
 impl Objects {
@@ -79,11 +86,10 @@ impl Objects {
             scheduled: Vec::new(),
             states: BTreeMap::new(),
             continuity: SceneContinuity::default(),
-            profile: None,
+            binding: None,
             previous_sequence: None,
             next_frame: 0,
             full_refresh: false,
-            count: 0,
         }
     }
 
@@ -92,8 +98,21 @@ impl Objects {
         self.timeline.active_qmf_latency_samples()
     }
 
-    pub(super) fn binding(&self) -> Option<(BindingCodecProfile, usize)> {
-        self.profile.map(|profile| (profile, self.count))
+    pub(super) fn binding(&self) -> Option<Binding> {
+        self.binding
+    }
+
+    /// Admits one AU's metadata under the binding this epoch opened with.
+    fn admit(&self, parsed: &ParsedJocAccessUnit) -> Result<Admitted> {
+        let admitted = admit_metadata(parsed)?;
+        let (profile, relaxed) = (admitted.3, admitted.4);
+        if self
+            .binding
+            .is_some_and(|old| (old.profile, old.relaxed) != (profile, relaxed))
+        {
+            return Err("OpenJOC binding profile changed".into());
+        }
+        Ok(admitted)
     }
 
     pub(super) fn push(
@@ -106,10 +125,7 @@ impl Objects {
         if base.sample_rate != 48_000 {
             return Err("JOC object reconstruction requires 48 kHz".into());
         }
-        let (metadata, oamd, syntax, profile) = admit_metadata(parsed)?;
-        if self.profile.is_some_and(|old| old != profile) {
-            return Err("OpenJOC binding profile changed".into());
-        }
+        let (metadata, oamd, syntax, profile, relaxed) = self.admit(parsed)?;
         let joc = ParsedJocProof::parse(&metadata.joc)?;
         let all_matrices = joc.parsed().objects.iter().all(|row| row.present);
         base.validate_joc_downmix_topology(joc.parsed().header.downmix_index)?;
@@ -160,15 +176,19 @@ impl Objects {
             .into_iter()
             .map(|b| Ok((b.reconstruction_row.0, u64::try_from(b.oamd_total_index.0)?)))
             .collect::<Result<_>>()?;
-        if self.profile.is_some()
-            && (self.count != ids.len() || (frame.decoded.state_reset && !reset))
+        if self
+            .binding
+            .is_some_and(|old| old.count != ids.len() || (frame.decoded.state_reset && !reset))
         {
             return Err("JOC object topology or reconstruction continuity changed".into());
         }
-        let opening = self.profile.is_none() || reset;
-        self.profile = Some(profile);
+        let opening = self.binding.is_none() || reset;
+        self.binding = Some(Binding {
+            profile,
+            relaxed,
+            count: ids.len(),
+        });
         self.previous_sequence = Some(sequence);
-        self.count = ids.len();
         let range = frame.sample_range;
         let events =
             metadata_updates_for_frame(&frame.oamd, range.start_sample, Some(*REFERENCE_SCREEN))?;
@@ -346,14 +366,16 @@ fn state(event: &MetadataUpdate) -> Result<SpatialObjectState> {
 
 // Strict first, falling back only to the explicit observed-vendor syntax. The
 // codec profile must independently admit PCM-to-OAMD binding in either case.
-fn admit_metadata(
-    parsed: &ParsedJocAccessUnit,
-) -> Result<(
+// The flag reports the player's relaxed admission of a compat-subset carrier.
+type Admitted = (
     openjoc_eac3::JocMetadataFrame,
     ParsedOamdProof,
     OamdParseProfile,
     BindingCodecProfile,
-)> {
+    bool,
+);
+
+fn admit_metadata(parsed: &ParsedJocAccessUnit) -> Result<Admitted> {
     let config = OamdDecoderConfig::default();
     let strict = validate_joc_access_unit(parsed, JocValidationProfile::EtsiStrict)
         .ok()
@@ -374,14 +396,26 @@ fn admit_metadata(
         )?;
         (m, proof, OamdParseProfile::ObservedVendorCompat)
     };
-    let profile = openjoc_api::classify_binding_codec_profile_for_frame(
+    let mut profile = openjoc_api::classify_binding_codec_profile_for_frame(
         &metadata,
         oamd.parsed(),
         metadata.validation_profile,
         syntax,
     );
+    let relaxed = profile == BindingCodecProfile::Unsupported
+        && openjoc_api::admits_relaxed_compat_subset_for_frame(
+            &metadata,
+            oamd.parsed(),
+            metadata.validation_profile,
+            syntax,
+        );
+    if relaxed {
+        // The scene gate still checks one Base LFE and one dynamic OAMD object
+        // per decoded row; only the carrier deviation family is relaxed.
+        profile = BindingCodecProfile::EAc3JocObservedOrdinaryCompatWarp3;
+    }
     if profile == BindingCodecProfile::Unsupported {
         return Err("OpenJOC does not admit object binding for this carrier profile".into());
     }
-    Ok((metadata, oamd, syntax, profile))
+    Ok((metadata, oamd, syntax, profile, relaxed))
 }

@@ -39,3 +39,10 @@ AUs 5–74 inherit all 15 JOC matrices. AUs 75–89 transmit full matrices and
 2048-sample OAMD ramps that overlap the following update. Other AUs carry
 full matrices and 1536-sample ramps. This exercises both checkpoint restore
 and independently warmed seeks against a continuous decode of the same PCM.
+
+`seek-binding-change.ec3` uses the last six access units of `seek-history.ec3`
+twice, keeping the PCM, object matrices and object metadata updates. Both
+halves add an opaque OAMD trim element with `warp=3`. The opening half has
+OpenJOC's full set of compatibility deviations. In the second half both
+payloads are frame-aligned and omit codec data, leaving just the two codec-data
+deviations. The dependent frame sizes and CRCs reflect the new metadata.

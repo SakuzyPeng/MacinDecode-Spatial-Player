@@ -1,3 +1,0 @@
-The player builds this copy of [OpenJOC’s E-AC-3 codec at cf08975](https://github.com/chyinan/OpenJOC/tree/cf08975c117ed67802b150865660d3fd852bdce7/crates/openjoc-eac3). It includes the upstream codec sources, tests and Apache-2.0 license. The manifest resolves its sibling crates at the same revision. Cargo applies the local codec to both the player and the other OpenJOC crates.
-
-Local changes in `src/aht.rs` and `src/audio_block.rs` correct six-coefficient scalar AHT decoding and reuse of the first block’s allocation. The JOC probe in `src/lib.rs` skips additional BSI with the type-A flag clear. The corresponding tests exercise these differences from the pinned revision.

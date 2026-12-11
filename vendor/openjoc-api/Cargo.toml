@@ -8,7 +8,7 @@ repository = "https://github.com/chyinan/OpenJOC"
 rust-version = "1.89"
 
 [dependencies]
-openjoc-eac3 = { path = "../openjoc-eac3" }
-openjoc-emdf = { git = "https://github.com/chyinan/OpenJOC.git", rev = "cf08975c117ed67802b150865660d3fd852bdce7" }
-openjoc-oamd = { git = "https://github.com/chyinan/OpenJOC.git", rev = "cf08975c117ed67802b150865660d3fd852bdce7" }
-openjoc-scene = { git = "https://github.com/chyinan/OpenJOC.git", rev = "cf08975c117ed67802b150865660d3fd852bdce7" }
+openjoc-eac3 = { git = "https://github.com/chyinan/OpenJOC.git", rev = "1b5249d3fa427c788f2bda13a129cb2d3ee5512d" }
+openjoc-emdf = { git = "https://github.com/chyinan/OpenJOC.git", rev = "1b5249d3fa427c788f2bda13a129cb2d3ee5512d" }
+openjoc-oamd = { git = "https://github.com/chyinan/OpenJOC.git", rev = "1b5249d3fa427c788f2bda13a129cb2d3ee5512d" }
+openjoc-scene = { git = "https://github.com/chyinan/OpenJOC.git", rev = "1b5249d3fa427c788f2bda13a129cb2d3ee5512d" }
