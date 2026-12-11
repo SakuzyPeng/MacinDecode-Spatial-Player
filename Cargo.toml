@@ -27,15 +27,15 @@ rayon-core = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", r
 openjoc-eac3 = { path = "vendor/openjoc-eac3" }
 
 [dependencies]
-# Only the binding classifier and QMF latency are needed. The upstream session
+# Only the binding classifier is needed. The upstream session
 # API also pulls in openjoc-render, which enables RustFFT's default features.
 openjoc-api = { path = "vendor/openjoc-api", optional = true }
-openjoc-eac3 = { git = "https://github.com/chyinan/OpenJOC.git", rev = "a4ed13b8f48d7350bb100d1903f895944d4f862f", default-features = false, optional = true }
-openjoc-joc = { git = "https://github.com/chyinan/OpenJOC.git", rev = "a4ed13b8f48d7350bb100d1903f895944d4f862f", default-features = false, optional = true }
-openjoc-scene = { git = "https://github.com/chyinan/OpenJOC.git", rev = "a4ed13b8f48d7350bb100d1903f895944d4f862f", default-features = false, optional = true }
-openjoc-oamd = { git = "https://github.com/chyinan/OpenJOC.git", rev = "a4ed13b8f48d7350bb100d1903f895944d4f862f", default-features = false, optional = true }
-openjoc-emdf = { git = "https://github.com/chyinan/OpenJOC.git", rev = "a4ed13b8f48d7350bb100d1903f895944d4f862f", default-features = false, optional = true }
-openjoc-container = { git = "https://github.com/chyinan/OpenJOC.git", rev = "a4ed13b8f48d7350bb100d1903f895944d4f862f", default-features = false, optional = true }
+openjoc-eac3 = { git = "https://github.com/chyinan/OpenJOC.git", rev = "cf08975c117ed67802b150865660d3fd852bdce7", default-features = false, optional = true }
+openjoc-joc = { git = "https://github.com/chyinan/OpenJOC.git", rev = "cf08975c117ed67802b150865660d3fd852bdce7", default-features = false, optional = true }
+openjoc-scene = { git = "https://github.com/chyinan/OpenJOC.git", rev = "cf08975c117ed67802b150865660d3fd852bdce7", default-features = false, optional = true }
+openjoc-oamd = { git = "https://github.com/chyinan/OpenJOC.git", rev = "cf08975c117ed67802b150865660d3fd852bdce7", default-features = false, optional = true }
+openjoc-emdf = { git = "https://github.com/chyinan/OpenJOC.git", rev = "cf08975c117ed67802b150865660d3fd852bdce7", default-features = false, optional = true }
+openjoc-container = { git = "https://github.com/chyinan/OpenJOC.git", rev = "cf08975c117ed67802b150865660d3fd852bdce7", default-features = false, optional = true }
 eframe = { version = "=0.36.1", default-features = false, features = [
     "accesskit",
     "default_fonts",

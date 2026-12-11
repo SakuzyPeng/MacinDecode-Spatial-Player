@@ -1,17 +1,13 @@
-//! The player's subset of the Apache-2.0 OpenJOC API. The classifier and latency
-//! constant are copied from the [pinned upstream source](https://github.com/chyinan/OpenJOC/blob/a4ed13b8f48d7350bb100d1903f895944d4f862f/crates/openjoc-api/src/lib.rs).
-//! Keep them in sync when updating the OpenJOC decoder.
+//! The player's subset of the Apache-2.0 OpenJOC API. The binding classifier is
+//! copied from the [pinned upstream source](https://github.com/chyinan/OpenJOC/blob/cf08975c117ed67802b150865660d3fd852bdce7/crates/openjoc-api/src/lib.rs).
+//! Keep it in sync when updating the OpenJOC decoder.
 
 use openjoc_eac3::JocMetadataFrame;
 use openjoc_emdf::{
     JOC_PAYLOAD_ID, JocProfileDeviation, JocProfileField, JocProfileValue, JocValidationProfile,
 };
-use openjoc_joc::ReconstructionOutputTimeline;
 use openjoc_oamd::{OAMD_PAYLOAD_ID, OamdElement, OamdError, OamdParseProfile, OamdPayload};
 use openjoc_scene::BindingCodecProfile;
-
-/// The declared QMF/Base-RB reconstruction delay in samples.
-pub const QMF_LATENCY_SAMPLES: usize = ReconstructionOutputTimeline::qmf_latency_samples();
 
 const OBSERVED_COMPAT_DEVIATIONS: [(u64, JocProfileField, JocProfileValue, JocProfileValue); 7] = [
     (

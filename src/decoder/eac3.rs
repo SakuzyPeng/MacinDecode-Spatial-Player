@@ -39,6 +39,9 @@ pub(super) struct Info {
     encoded: String,
     output: String,
     fallback: Option<String>,
+    /// Samples of input read past the presentation end; the QMF output lags
+    /// its causal input by this much in object mode and not at all otherwise.
+    pub(super) lookahead: usize,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Mode {
@@ -177,6 +180,7 @@ impl Engine {
                 let mode = Mode::Objects;
                 let output = format!("{} objects + LFE", decoder.count);
                 let binding = decoder.binding();
+                let lookahead = decoder.latency();
                 Ok((
                     Self {
                         core,
@@ -194,6 +198,7 @@ impl Engine {
                         encoded: encoded?,
                         output,
                         fallback: None,
+                        lookahead,
                     },
                     blocks,
                 ))
@@ -246,6 +251,7 @@ impl Engine {
                 encoded,
                 output,
                 fallback,
+                lookahead: 0,
             },
             vec![channels::block(pcm, start)?],
         ))

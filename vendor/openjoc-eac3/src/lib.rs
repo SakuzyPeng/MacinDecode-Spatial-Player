@@ -39,7 +39,9 @@ mod coding_tools;
 mod dialnorm;
 mod dynamic_range;
 mod mantissa;
+mod paired_dither;
 mod rematrix;
+mod single_precision_transform;
 mod spx;
 mod stereo_downmix;
 mod timing;
@@ -1223,6 +1225,7 @@ fn parse_ac3_header_reader(bits: &mut BitReader<'_>) -> Result<SyncframeHeader, 
     };
     let frame_size_code = read_u8(bits, 6)?;
     let bitstream_id = read_u8(bits, 5)?;
+    bsi_stage_trace(bits, "header");
     let frame_words = FRAME_SIZE_WORDS
         .get(usize::from(frame_size_code))
         .and_then(|sizes| sizes.get(usize::from(sample_rate_code)))
@@ -1308,6 +1311,9 @@ pub fn parse_bsi(bytes: &[u8]) -> Result<BitstreamInformation, Eac3Error> {
         });
     }
     let mut bits = BitReader::new(&bytes[..header.frame_size]);
+    if std::env::var_os("JOC_BSI_TRACE").is_some() {
+        eprintln!("parse_bsi entry: {:?}", header.stream_type);
+    }
     if header.stream_type == StreamType::LegacyIndependent {
         parse_ac3_bsi_reader(&mut bits)
     } else {
@@ -1397,6 +1403,7 @@ fn parse_ac3_bsi_reader(bits: &mut BitReader<'_>) -> Result<BitstreamInformation
     } else {
         None
     };
+    bsi_stage_trace(bits, "addbsi");
     let map_center = |code: u8| match code {
         0 => 4,
         1 => 5,
@@ -1437,7 +1444,16 @@ fn parse_ac3_bsi_reader(bits: &mut BitReader<'_>) -> Result<BitstreamInformation
     })
 }
 
+fn bsi_stage_trace(bits: &BitReader<'_>, label: &str) {
+    if std::env::var_os("JOC_BSI_TRACE").is_some() {
+        eprintln!("bsi {label}: remaining {}", bits.bits_remaining());
+    }
+}
+
 fn parse_bsi_reader(bits: &mut BitReader<'_>) -> Result<(BitstreamInformation, u8), Eac3Error> {
+    if std::env::var_os("JOC_BSI_TRACE").is_some() {
+        eprintln!("parse_bsi_reader entry");
+    }
     let (header, num_blocks_code) = parse_header_reader(bits)?;
     let acmod = read_u8(bits, 3)?;
     let lfe_on = bits.read_bit()?;
@@ -1456,19 +1472,23 @@ fn parse_bsi_reader(bits: &mut BitReader<'_>) -> Result<(BitstreamInformation, u
     } else {
         None
     };
+    bsi_stage_trace(bits, "channel_map");
     let downmix = if bits.read_bit()? {
         parse_mixing_metadata(bits, header.stream_type, acmod, lfe_on, num_blocks_code)?
     } else {
         DownmixMetadata::default()
     };
+    bsi_stage_trace(bits, "downmix");
     if bits.read_bit()? {
         parse_informational_metadata(bits, acmod)?;
     }
+    bsi_stage_trace(bits, "informational");
     let convsync = if header.stream_type == StreamType::Independent && num_blocks_code != 3 {
         Some(bits.read_bit()?)
     } else {
         None
     };
+    bsi_stage_trace(bits, "convsync");
     if header.stream_type == StreamType::ConvertedIndependent {
         let block_id = num_blocks_code == 3 || bits.read_bit()?;
         if block_id {
@@ -1485,6 +1505,7 @@ fn parse_bsi_reader(bits: &mut BitReader<'_>) -> Result<(BitstreamInformation, u
     } else {
         None
     };
+    bsi_stage_trace(bits, "eac3_addbsi");
     Ok((
         BitstreamInformation {
             header,

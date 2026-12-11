@@ -1,7 +1,7 @@
 //! File lifecycle and sample-exact seeking on the existing decoder worker.
 use super::input::AU_SAMPLES;
 use super::seek::{SeekIndex, Start};
-use super::{Engine, EngineConfig, Info, Input, Mode};
+use super::{Engine, EngineConfig, Info, Input};
 use crate::decoder::metadata::{remaining_ramps, state_at_updates};
 use crate::decoder::worker::{
     RunControl, enqueue_block, initial_metrics, pending_command, send_failure, send_progress,
@@ -106,11 +106,7 @@ impl Stream {
                 .map_err(|e| e.to_string())?;
         }
         if !engine.can_restart_here() {
-            seeks.index_objects(
-                &input,
-                &engine.config,
-                input_end(presentation_end, info.mode),
-            );
+            seeks.index_objects(&input, &engine.config, input_end(presentation_end, &info));
         }
         Ok(Self {
             path: media.path().to_owned(),
@@ -202,7 +198,7 @@ impl Stream {
             return Ok(worker.end(&self.path, &metrics));
         }
         let target = i64::try_from(target).map_err(|e| e.to_string())?;
-        let end = input_end(self.presentation_end, self.info.mode);
+        let end = input_end(self.presentation_end, &self.info);
         let mut interrupt = None;
         let prepared = self.seeks.start(
             &input,
@@ -325,14 +321,10 @@ impl Stream {
     }
 }
 
-fn input_end(end: Option<i64>, mode: Mode) -> Option<i64> {
+fn input_end(end: Option<i64>, info: &Info) -> Option<i64> {
     // QMF output lags its causal input. Read the real lookahead for samples
     // inside an edit, then flush only the retained interval.
-    let lookahead = if mode == Mode::Objects {
-        i64::try_from(openjoc_api::QMF_LATENCY_SAMPLES).expect("fixed QMF latency fits i64")
-    } else {
-        0
-    };
+    let lookahead = i64::try_from(info.lookahead).expect("QMF latency fits i64");
     end.map(|end| end.saturating_add(lookahead))
 }
 
