@@ -70,6 +70,44 @@ fn videotoolbox_prores_preserves_p210_planes() {
     }
 }
 
+/// The SPS VUI as `trace_headers` prints it, field by field: a player reading
+/// the bitstream rather than the container's colr box sees only this.
+fn bitstream_vui(path: &std::path::Path) -> Vec<(String, String)> {
+    let trace = Command::new("ffmpeg")
+        .args(["-v", "trace", "-i"])
+        .arg(path)
+        .args([
+            "-map",
+            "0:v:0",
+            "-c",
+            "copy",
+            "-bsf:v",
+            "trace_headers",
+            "-f",
+            "null",
+            "-",
+        ])
+        .output()
+        .unwrap();
+    assert!(trace.status.success());
+    let fields = [
+        "colour_primaries",
+        "transfer_characteristics",
+        "matrix_coefficients",
+        "video_full_range_flag",
+        "chroma_sample_loc_type_top_field",
+    ];
+    String::from_utf8_lossy(&trace.stderr)
+        .lines()
+        .filter_map(|line| {
+            let name = fields
+                .into_iter()
+                .find(|f| line.contains(&format!(" {f} ")))?;
+            Some((name.to_owned(), line.rsplit('=').next()?.trim().to_owned()))
+        })
+        .collect()
+}
+
 #[test]
 #[ignore = "requires an independent ffmpeg/ffprobe and a Main 10 encoder"]
 fn media_roundtrips() {
@@ -140,6 +178,27 @@ fn media_roundtrips() {
         );
         let frames = json["frames"].as_array().unwrap();
         assert_eq!(frames.len(), 16);
+        if !prores {
+            let (primaries, transfer, matrix) = if hdr {
+                ("9", "18", "9")
+            } else {
+                ("1", "1", "1")
+            };
+            let vui = bitstream_vui(&path);
+            for (name, want) in [
+                ("colour_primaries", primaries),
+                ("transfer_characteristics", transfer),
+                ("matrix_coefficients", matrix),
+                ("video_full_range_flag", "0"),
+                ("chroma_sample_loc_type_top_field", "0"),
+            ] {
+                let got: Vec<_> = vui.iter().filter(|(n, _)| n == name).collect();
+                assert!(
+                    !got.is_empty() && got.iter().all(|(_, v)| v == want),
+                    "{name} in the bitstream: {got:?}, expected {want}"
+                );
+            }
+        }
         if hdr && !prores {
             assert_eq!(s["side_data_list"][0]["dv_bl_signal_compatibility_id"], 4);
             let file = std::fs::read(&path).unwrap();

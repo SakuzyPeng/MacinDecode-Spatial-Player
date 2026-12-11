@@ -3,6 +3,7 @@
 #include "../../scripts/native/video-export/rpu_nal.h"
 #include <errno.h>
 #include <libavcodec/avcodec.h>
+#include <libavcodec/bsf.h>
 #include <libavformat/avformat.h>
 #include <libavutil/channel_layout.h>
 #include <libavutil/dovi_meta.h>
@@ -36,6 +37,7 @@ typedef struct Writer {
   AVCodecContext *vc, *ac;
   AVFrame *video, *audio;
   AVPacket *packet;
+  AVBSFContext *vui;
   int audio_fill, header;
   int64_t audio_pts, written;
   Metadata *metadata;
@@ -52,6 +54,7 @@ API void writer_free(Writer *w) {
   av_frame_free(&w->video);
   av_frame_free(&w->audio);
   av_packet_free(&w->packet);
+  av_bsf_free(&w->vui);
   avcodec_free_context(&w->vc);
   avcodec_free_context(&w->ac);
   while (w->metadata) {
@@ -175,12 +178,62 @@ static int open_audio(Writer *w) {
   return av_frame_get_buffer(f, 0);
 }
 
+// Players that read the HEVC bitstream rather than the container's colr box
+// take colour from the SPS VUI, and not every hardware encoder writes the VUI
+// from the codec context. Rewrite it on every HEVC path, extradata included,
+// so the bitstream and the container cannot disagree.
+static int open_vui(Writer *w, AVCodecParameters *par) {
+  const AVBitStreamFilter *f = av_bsf_get_by_name("hevc_metadata");
+  if (!f)
+    return AVERROR_BSF_NOT_FOUND;
+  int rc = av_bsf_alloc(f, &w->vui);
+  if (rc < 0)
+    return rc;
+  int hdr = w->opt.hdr;
+  void *o = w->vui->priv_data;
+  if ((rc = avcodec_parameters_copy(w->vui->par_in, par)) < 0 ||
+      (rc = av_opt_set_int(o, "colour_primaries",
+                           hdr ? AVCOL_PRI_BT2020 : AVCOL_PRI_BT709, 0)) < 0 ||
+      (rc = av_opt_set_int(o, "transfer_characteristics",
+                           hdr ? AVCOL_TRC_ARIB_STD_B67 : AVCOL_TRC_BT709,
+                           0)) < 0 ||
+      (rc = av_opt_set_int(o, "matrix_coefficients",
+                           hdr ? AVCOL_SPC_BT2020_NCL : AVCOL_SPC_BT709, 0)) <
+          0 ||
+      (rc = av_opt_set_int(o, "video_full_range_flag", 0, 0)) < 0 ||
+      (rc = av_opt_set_int(o, "chroma_sample_loc_type",
+                           AVCHROMA_LOC_LEFT - 1, 0)) < 0)
+    return rc;
+  w->vui->time_base_in = (AVRational){1, w->opt.fps};
+  if ((rc = av_bsf_init(w->vui)) < 0)
+    return rc;
+  // Only the parameter sets change; keep the tag and side data set here.
+  const AVCodecParameters *out = w->vui->par_out;
+  if (!out->extradata_size)
+    return 0;
+  uint8_t *extradata =
+      av_mallocz(out->extradata_size + AV_INPUT_BUFFER_PADDING_SIZE);
+  if (!extradata)
+    return AVERROR(ENOMEM);
+  memcpy(extradata, out->extradata, out->extradata_size);
+  av_free(par->extradata);
+  par->extradata = extradata;
+  par->extradata_size = out->extradata_size;
+  return 0;
+}
+
 static int write_header(Writer *w) {
   AVCodecParameters *par = w->vs->codecpar;
   par->color_range = AVCOL_RANGE_MPEG;
   par->color_primaries = w->opt.hdr ? AVCOL_PRI_BT2020 : AVCOL_PRI_BT709;
   par->color_trc = w->opt.hdr ? AVCOL_TRC_ARIB_STD_B67 : AVCOL_TRC_BT709;
   par->color_space = w->opt.hdr ? AVCOL_SPC_BT2020_NCL : AVCOL_SPC_BT709;
+  par->chroma_location = AVCHROMA_LOC_LEFT;
+  if (!w->opt.prores) {
+    int rc = open_vui(w, par);
+    if (rc < 0)
+      return rc;
+  }
   if (!w->opt.prores)
     par->codec_tag = MKTAG('h', 'v', 'c', '1');
   if (w->opt.dv_level) {
@@ -309,6 +362,12 @@ API int writer_metadata(Writer *w, int64_t pts, const uint8_t *data,
 }
 
 static int write_video(Writer *w, AVPacket *p) {
+  if (w->vui) {
+    // hevc_metadata is one packet in, one packet out.
+    int rc = av_bsf_send_packet(w->vui, p);
+    if (rc < 0 || (rc = av_bsf_receive_packet(w->vui, p)) < 0)
+      return rc;
+  }
   if (w->opt.dv_level) {
     Metadata **link = &w->metadata;
     while (*link && (*link)->pts != p->pts)
