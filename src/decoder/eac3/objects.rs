@@ -87,6 +87,11 @@ impl Objects {
         }
     }
 
+    /// The reconstruction latency of the current epoch, Flat7 carrier delay included.
+    pub(super) fn latency(&self) -> usize {
+        self.timeline.active_qmf_latency_samples()
+    }
+
     pub(super) fn binding(&self) -> Option<(BindingCodecProfile, usize)> {
         self.profile.map(|profile| (profile, self.count))
     }
@@ -181,9 +186,10 @@ impl Objects {
             binding.bind_scene_objects(&frame.decoded.reconstruction_basis, &events)?;
         }
         // Validate positions before the first output mode is committed.
-        for event in &events {
-            state(event)?;
-        }
+        events.iter().try_for_each(|event| state(event).map(drop))?;
+        // A Flat7 frame is reconstructed behind a ten-slot carrier delay, so
+        // the timeline's latency follows the frame, fixed for each epoch.
+        self.timeline.set_flat7_qmf(frame.uses_flat7_qmf())?;
         let ready = self.timeline.push_frame(
             index,
             base.sample_rate,

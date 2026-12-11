@@ -1,6 +1,6 @@
 [package]
 name = "openjoc-eac3"
-version = "0.21.0"
+version = "0.21.1"
 description = "Research-grade E-AC-3 syntax and base-audio decoding for OpenJOC"
 edition = "2024"
 license = "Apache-2.0"
@@ -11,8 +11,8 @@ rust-version = "1.89"
 allocation-profile = []
 
 [dependencies]
-openjoc-bitio = { version = "0.21.0", git = "https://github.com/chyinan/OpenJOC.git", rev = "a4ed13b8f48d7350bb100d1903f895944d4f862f" }
-openjoc-emdf = { version = "0.21.0", git = "https://github.com/chyinan/OpenJOC.git", rev = "a4ed13b8f48d7350bb100d1903f895944d4f862f" }
+openjoc-bitio = { version = "0.21.1", git = "https://github.com/chyinan/OpenJOC.git", rev = "cf08975c117ed67802b150865660d3fd852bdce7" }
+openjoc-emdf = { version = "0.21.1", git = "https://github.com/chyinan/OpenJOC.git", rev = "cf08975c117ed67802b150865660d3fd852bdce7" }
 serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]

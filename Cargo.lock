@@ -3392,31 +3392,30 @@ dependencies = [
 
 [[package]]
 name = "openjoc-api"
-version = "0.21.0"
+version = "0.21.1"
 dependencies = [
  "openjoc-eac3",
  "openjoc-emdf",
- "openjoc-joc",
  "openjoc-oamd",
  "openjoc-scene",
 ]
 
 [[package]]
 name = "openjoc-bitio"
-version = "0.21.0"
-source = "git+https://github.com/chyinan/OpenJOC.git?rev=a4ed13b8f48d7350bb100d1903f895944d4f862f#a4ed13b8f48d7350bb100d1903f895944d4f862f"
+version = "0.21.1"
+source = "git+https://github.com/chyinan/OpenJOC.git?rev=cf08975c117ed67802b150865660d3fd852bdce7#cf08975c117ed67802b150865660d3fd852bdce7"
 
 [[package]]
 name = "openjoc-container"
-version = "0.21.0"
-source = "git+https://github.com/chyinan/OpenJOC.git?rev=a4ed13b8f48d7350bb100d1903f895944d4f862f#a4ed13b8f48d7350bb100d1903f895944d4f862f"
+version = "0.21.1"
+source = "git+https://github.com/chyinan/OpenJOC.git?rev=cf08975c117ed67802b150865660d3fd852bdce7#cf08975c117ed67802b150865660d3fd852bdce7"
 dependencies = [
  "openjoc-eac3",
 ]
 
 [[package]]
 name = "openjoc-eac3"
-version = "0.21.0"
+version = "0.21.1"
 dependencies = [
  "openjoc-bitio",
  "openjoc-emdf",
@@ -3427,16 +3426,15 @@ dependencies = [
 
 [[package]]
 name = "openjoc-emdf"
-version = "0.21.0"
-source = "git+https://github.com/chyinan/OpenJOC.git?rev=a4ed13b8f48d7350bb100d1903f895944d4f862f#a4ed13b8f48d7350bb100d1903f895944d4f862f"
+version = "0.21.1"
+source = "git+https://github.com/chyinan/OpenJOC.git?rev=cf08975c117ed67802b150865660d3fd852bdce7#cf08975c117ed67802b150865660d3fd852bdce7"
 dependencies = [
  "openjoc-bitio",
 ]
 
 [[package]]
 name = "openjoc-joc"
-version = "0.21.0"
-source = "git+https://github.com/chyinan/OpenJOC.git?rev=a4ed13b8f48d7350bb100d1903f895944d4f862f#a4ed13b8f48d7350bb100d1903f895944d4f862f"
+version = "0.21.1"
 dependencies = [
  "num-complex",
  "openjoc-bitio",
@@ -3446,8 +3444,8 @@ dependencies = [
 
 [[package]]
 name = "openjoc-oamd"
-version = "0.21.0"
-source = "git+https://github.com/chyinan/OpenJOC.git?rev=a4ed13b8f48d7350bb100d1903f895944d4f862f#a4ed13b8f48d7350bb100d1903f895944d4f862f"
+version = "0.21.1"
+source = "git+https://github.com/chyinan/OpenJOC.git?rev=cf08975c117ed67802b150865660d3fd852bdce7#cf08975c117ed67802b150865660d3fd852bdce7"
 dependencies = [
  "openjoc-bitio",
  "serde",
@@ -3456,16 +3454,16 @@ dependencies = [
 
 [[package]]
 name = "openjoc-qmf"
-version = "0.21.0"
-source = "git+https://github.com/chyinan/OpenJOC.git?rev=a4ed13b8f48d7350bb100d1903f895944d4f862f#a4ed13b8f48d7350bb100d1903f895944d4f862f"
+version = "0.21.1"
+source = "git+https://github.com/chyinan/OpenJOC.git?rev=cf08975c117ed67802b150865660d3fd852bdce7#cf08975c117ed67802b150865660d3fd852bdce7"
 dependencies = [
  "num-complex",
 ]
 
 [[package]]
 name = "openjoc-scene"
-version = "0.21.0"
-source = "git+https://github.com/chyinan/OpenJOC.git?rev=a4ed13b8f48d7350bb100d1903f895944d4f862f#a4ed13b8f48d7350bb100d1903f895944d4f862f"
+version = "0.21.1"
+source = "git+https://github.com/chyinan/OpenJOC.git?rev=cf08975c117ed67802b150865660d3fd852bdce7#cf08975c117ed67802b150865660d3fd852bdce7"
 dependencies = [
  "openjoc-joc",
  "openjoc-oamd",
