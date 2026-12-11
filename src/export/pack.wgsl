@@ -100,6 +100,11 @@ fn pack(@builtin(global_invocation_id) id:vec3u,@builtin(local_invocation_index)
         var lo=4095u;var hi=0u;var total=0u;
         for(var row=0u;row<2u;row++) {
             var uv:array<vec2f,2>;
+            // Chroma is signalled as co-sited with the left (even) pixel, so filter
+            // it centred there with [1 2 1] taps; a pair average would sit between
+            // the two and shift colour half a pixel against luma. The first column
+            // repeats itself as its left neighbour.
+            var left=pixel(vec2u(max(x,1u)-1u,y+row)).yz;
             for(var col=0u;col<2u;col++){
                 let at=vec2u(x+2u*col,y+row);
                 let a=pixel(at);let b=pixel(at+vec2u(1,0));
@@ -107,7 +112,8 @@ fn pack(@builtin(global_invocation_id) id:vec3u,@builtin(local_invocation_index)
                 total+=u32(a.w)+u32(b.w);
                 let shift=select(6u,0u,cfg.packing==1u);
                 output[(at.y*cfg.width+at.x)/2u]=pair(lum(a.x)<<shift,lum(b.x)<<shift);
-                uv[col]=(a.yz+b.yz)*0.5;
+                uv[col]=(left+2.0*a.yz+b.yz)*0.25;
+                left=b.yz;
             }
             if cfg.packing==1u {
                 let i=(y+row)*cfg.width/4u+x/4u;
