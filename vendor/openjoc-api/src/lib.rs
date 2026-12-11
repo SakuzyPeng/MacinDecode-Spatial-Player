@@ -145,3 +145,106 @@ pub fn classify_binding_codec_profile_for_frame(
         exact_opaque_warp3_element(parsed_oamd),
     )
 }
+
+// Player extension, not upstream: the classifier above stays a verbatim copy.
+
+/// Whether the player admits a carrier that upstream classifies as unsupported
+/// only because its deviations are a strict subset of the observed
+/// compatibility family. Each listed deviation may occur at most once, and the
+/// exact opaque warp-3 element is still required.
+///
+/// OpenJOC has not validated row `j` to OAMD dynamic object `j` for such a
+/// carrier. The caller must label the binding as relaxed.
+#[must_use]
+pub fn admits_relaxed_compat_subset(
+    joc_profile: JocValidationProfile,
+    oamd_profile: OamdParseProfile,
+    deviations: &[JocProfileDeviation],
+    has_exact_opaque_warp3: bool,
+) -> bool {
+    let mut used = [false; OBSERVED_COMPAT_DEVIATIONS.len()];
+    joc_profile == JocValidationProfile::ObservedVendorCompat
+        && oamd_profile == OamdParseProfile::ObservedVendorCompat
+        && has_exact_opaque_warp3
+        && deviations.len() < OBSERVED_COMPAT_DEVIATIONS.len()
+        && deviations.iter().all(|actual| {
+            let found = OBSERVED_COMPAT_DEVIATIONS.iter().position(|expected| {
+                (
+                    actual.payload_id,
+                    actual.field,
+                    actual.actual,
+                    actual.expected_by_etsi,
+                ) == *expected
+            });
+            found.is_some_and(|index| !std::mem::replace(&mut used[index], true))
+        })
+}
+
+/// [`admits_relaxed_compat_subset`] applied to one parsed metadata frame.
+#[must_use]
+pub fn admits_relaxed_compat_subset_for_frame(
+    metadata: &JocMetadataFrame,
+    parsed_oamd: &OamdPayload,
+    joc_profile: JocValidationProfile,
+    oamd_profile: OamdParseProfile,
+) -> bool {
+    admits_relaxed_compat_subset(
+        joc_profile,
+        oamd_profile,
+        &metadata.deviations,
+        exact_opaque_warp3_element(parsed_oamd),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn deviation(index: usize) -> JocProfileDeviation {
+        let (payload_id, field, actual, expected_by_etsi) = OBSERVED_COMPAT_DEVIATIONS[index];
+        JocProfileDeviation {
+            payload_id,
+            field,
+            actual,
+            expected_by_etsi,
+        }
+    }
+
+    const COMPAT: (JocValidationProfile, OamdParseProfile) = (
+        JocValidationProfile::ObservedVendorCompat,
+        OamdParseProfile::ObservedVendorCompat,
+    );
+
+    #[test]
+    fn relaxed_rule_admits_only_strict_subsets_with_warp3() {
+        let (joc, oamd) = COMPAT;
+        // The observed legacy-pair carrier: codec data absent on OAMD and JOC.
+        let pair = [deviation(0), deviation(6)];
+        assert!(admits_relaxed_compat_subset(joc, oamd, &pair, true));
+        assert_eq!(
+            classify_binding_codec_profile(joc, oamd, &pair, true),
+            BindingCodecProfile::Unsupported
+        );
+        assert!(admits_relaxed_compat_subset(joc, oamd, &[], true));
+        assert!(!admits_relaxed_compat_subset(joc, oamd, &pair, false));
+        assert!(!admits_relaxed_compat_subset(
+            joc,
+            OamdParseProfile::EtsiStrict,
+            &pair,
+            true
+        ));
+        assert!(!admits_relaxed_compat_subset(
+            joc,
+            oamd,
+            &[deviation(0), deviation(0)],
+            true
+        ));
+        let all: Vec<_> = (0..OBSERVED_COMPAT_DEVIATIONS.len())
+            .map(deviation)
+            .collect();
+        assert!(!admits_relaxed_compat_subset(joc, oamd, &all, true));
+        let mut foreign = deviation(0);
+        foreign.actual = JocProfileValue::Bool(true);
+        assert!(!admits_relaxed_compat_subset(joc, oamd, &[foreign], true));
+    }
+}

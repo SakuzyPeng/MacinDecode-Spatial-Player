@@ -61,6 +61,8 @@ pub(super) struct Objects {
     states: BTreeMap<u64, SpatialObjectState>,
     continuity: SceneContinuity,
     profile: Option<BindingCodecProfile>,
+    /// Bound under the player's relaxed carrier rule rather than an upstream admission.
+    pub(super) relaxed: bool,
     previous_sequence: Option<u16>,
     next_frame: u64,
     pub(super) full_refresh: bool,
@@ -80,6 +82,7 @@ impl Objects {
             states: BTreeMap::new(),
             continuity: SceneContinuity::default(),
             profile: None,
+            relaxed: false,
             previous_sequence: None,
             next_frame: 0,
             full_refresh: false,
@@ -96,6 +99,19 @@ impl Objects {
         self.profile.map(|profile| (profile, self.count))
     }
 
+    /// Admits one AU's metadata under the binding this epoch opened with.
+    fn admit(&self, parsed: &ParsedJocAccessUnit) -> Result<Admitted> {
+        let admitted = admit_metadata(parsed)?;
+        let (profile, relaxed) = (admitted.3, admitted.4);
+        if self
+            .profile
+            .is_some_and(|old| (old, self.relaxed) != (profile, relaxed))
+        {
+            return Err("OpenJOC binding profile changed".into());
+        }
+        Ok(admitted)
+    }
+
     pub(super) fn push(
         &mut self,
         parsed: &ParsedJocAccessUnit,
@@ -106,10 +122,7 @@ impl Objects {
         if base.sample_rate != 48_000 {
             return Err("JOC object reconstruction requires 48 kHz".into());
         }
-        let (metadata, oamd, syntax, profile) = admit_metadata(parsed)?;
-        if self.profile.is_some_and(|old| old != profile) {
-            return Err("OpenJOC binding profile changed".into());
-        }
+        let (metadata, oamd, syntax, profile, relaxed) = self.admit(parsed)?;
         let joc = ParsedJocProof::parse(&metadata.joc)?;
         let all_matrices = joc.parsed().objects.iter().all(|row| row.present);
         base.validate_joc_downmix_topology(joc.parsed().header.downmix_index)?;
@@ -167,6 +180,7 @@ impl Objects {
         }
         let opening = self.profile.is_none() || reset;
         self.profile = Some(profile);
+        self.relaxed = relaxed;
         self.previous_sequence = Some(sequence);
         self.count = ids.len();
         let range = frame.sample_range;
@@ -346,14 +360,16 @@ fn state(event: &MetadataUpdate) -> Result<SpatialObjectState> {
 
 // Strict first, falling back only to the explicit observed-vendor syntax. The
 // codec profile must independently admit PCM-to-OAMD binding in either case.
-fn admit_metadata(
-    parsed: &ParsedJocAccessUnit,
-) -> Result<(
+// The flag reports the player's relaxed admission of a compat-subset carrier.
+type Admitted = (
     openjoc_eac3::JocMetadataFrame,
     ParsedOamdProof,
     OamdParseProfile,
     BindingCodecProfile,
-)> {
+    bool,
+);
+
+fn admit_metadata(parsed: &ParsedJocAccessUnit) -> Result<Admitted> {
     let config = OamdDecoderConfig::default();
     let strict = validate_joc_access_unit(parsed, JocValidationProfile::EtsiStrict)
         .ok()
@@ -374,14 +390,26 @@ fn admit_metadata(
         )?;
         (m, proof, OamdParseProfile::ObservedVendorCompat)
     };
-    let profile = openjoc_api::classify_binding_codec_profile_for_frame(
+    let mut profile = openjoc_api::classify_binding_codec_profile_for_frame(
         &metadata,
         oamd.parsed(),
         metadata.validation_profile,
         syntax,
     );
+    let relaxed = profile == BindingCodecProfile::Unsupported
+        && openjoc_api::admits_relaxed_compat_subset_for_frame(
+            &metadata,
+            oamd.parsed(),
+            metadata.validation_profile,
+            syntax,
+        );
+    if relaxed {
+        // The scene gate still checks one Base LFE and one dynamic OAMD object
+        // per decoded row; only the carrier deviation family is relaxed.
+        profile = BindingCodecProfile::EAc3JocObservedOrdinaryCompatWarp3;
+    }
     if profile == BindingCodecProfile::Unsupported {
         return Err("OpenJOC does not admit object binding for this carrier profile".into());
     }
-    Ok((metadata, oamd, syntax, profile))
+    Ok((metadata, oamd, syntax, profile, relaxed))
 }

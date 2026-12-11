@@ -39,6 +39,8 @@ pub(super) struct Info {
     encoded: String,
     output: String,
     fallback: Option<String>,
+    /// Set when the player rather than the upstream classifier admitted the binding.
+    relaxed: Option<&'static str>,
     /// Samples of input read past the presentation end; the QMF output lags
     /// its causal input by this much in object mode and not at all otherwise.
     pub(super) lookahead: usize,
@@ -82,6 +84,9 @@ pub(crate) fn inspect(
     if let Some(reason) = &info.fallback {
         fields.push(("I0 compatibility playback".into(), reason.clone()));
     }
+    if let Some(note) = info.relaxed {
+        fields.push(("Object binding".into(), note.into()));
+    }
     Ok(crate::inspection::FieldReport {
         summary: [LABEL.into(), info.encoded.clone(), info.label()],
         fields,
@@ -114,6 +119,9 @@ fn encoded_layout(au: &Au) -> Result<String> {
     let (channels, lfe) = inspect_programme_channels(&bsi, &dependents)?;
     Ok(programme_layout_name(&channels, lfe))
 }
+
+const RELAXED_BINDING: &str = "Player-relaxed: the carrier's profile deviations are a subset of \
+    OpenJOC's admitted compatibility profile, which OpenJOC has not validated";
 
 const POLICY: InternalBasePolicy = InternalBasePolicy::DynamicRange(DynamicRangeControl::Line);
 
@@ -181,6 +189,7 @@ impl Engine {
                 let output = format!("{} objects + LFE", decoder.count);
                 let binding = decoder.binding();
                 let lookahead = decoder.latency();
+                let relaxed = decoder.relaxed.then_some(RELAXED_BINDING);
                 Ok((
                     Self {
                         core,
@@ -198,6 +207,7 @@ impl Engine {
                         encoded: encoded?,
                         output,
                         fallback: None,
+                        relaxed,
                         lookahead,
                     },
                     blocks,
@@ -251,6 +261,7 @@ impl Engine {
                 encoded,
                 output,
                 fallback,
+                relaxed: None,
                 lookahead: 0,
             },
             vec![channels::block(pcm, start)?],
