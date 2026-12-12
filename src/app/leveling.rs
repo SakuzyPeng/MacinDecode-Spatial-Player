@@ -240,7 +240,8 @@ impl Progress {
         }
         offline::check_cancel(&self.stop)?;
         self.cache_miss.store(true, Ordering::Release);
-        let (loudness, peak) = offline::measure(
+        let (loudness, peak) = offline::measure_with(
+            crate::decoder::DecoderController::for_loudness(),
             source,
             &profile.settings,
             &profile.device,

@@ -364,3 +364,58 @@ fn fast_keys_can_read_legacy_results_without_overwriting_them() {
         Some(-21.4)
     );
 }
+
+#[cfg(feature = "openjoc")]
+#[test]
+fn shared_decode_matches_individual_scans_and_isolates_bad_outputs() {
+    use crate::decoder::DecoderController;
+    let dir = tempfile::tempdir().unwrap();
+    let source = control(&dir.path().join("input.ec3"));
+    let stop = AtomicBool::new(false);
+    let profiles = [
+        profile(&OutputSettings::default()),
+        profile(&OutputSettings {
+            mode: SpatialBackendKind::SafBinaural,
+            sofa: crate::backend::TEST_SOFA.into(),
+            ..Default::default()
+        }),
+        profile(&OutputSettings {
+            mode: SpatialBackendKind::SafBinaural,
+            sofa: dir
+                .path()
+                .join("missing.sofa")
+                .to_string_lossy()
+                .into_owned(),
+            ..Default::default()
+        }),
+    ];
+    let targets = profiles.each_ref().map(|p| offline::MeasureTarget {
+        settings: &p.settings,
+        device: &p.device,
+        stop: &stop,
+    });
+    let frames = AtomicU64::default();
+    let results = offline::measure_many(
+        DecoderController::for_loudness(),
+        &source,
+        &targets,
+        &frames,
+        &stop,
+    )
+    .unwrap();
+    assert_eq!(results.len(), 3);
+    assert!(results[2].is_err());
+    for (target, result) in targets.iter().zip(&results).take(2) {
+        let reference = offline::measure_with(
+            DecoderController::for_loudness(),
+            &source,
+            target.settings,
+            target.device,
+            &stop,
+            &AtomicU64::default(),
+        )
+        .unwrap();
+        assert_eq!(reference, *result.as_ref().unwrap());
+    }
+    assert!(frames.load(Ordering::Relaxed) > 0);
+}

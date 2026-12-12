@@ -378,46 +378,56 @@ pub fn walk(
     Ok(())
 }
 
-/// Render from sample zero through the decoder's actual EOS. An edit list or
-/// a raw input without a completed duration index must never turn a prefix
-/// into a persistent whole-track measurement.
-pub(crate) fn measure(
-    source: &PlaybackSource,
-    settings: &OutputSettings,
-    device: &OutputDeviceSelection,
-    stop: &AtomicBool,
-    progress: &AtomicU64,
-) -> Result<(f64, f64), String> {
-    measure_with(
-        DecoderController::for_loudness(),
-        source,
-        settings,
-        device,
-        stop,
-        progress,
-    )
+pub(crate) struct MeasureTarget<'a> {
+    pub settings: &'a OutputSettings,
+    pub device: &'a OutputDeviceSelection,
+    pub stop: &'a AtomicBool,
 }
 
+pub(crate) type Levels = Result<(f64, f64), String>;
+
 pub(crate) fn measure_with(
-    mut decoder: DecoderController,
+    decoder: DecoderController,
     source: &PlaybackSource,
     settings: &OutputSettings,
     device: &OutputDeviceSelection,
     stop: &AtomicBool,
     progress: &AtomicU64,
-) -> Result<(f64, f64), String> {
+) -> Levels {
+    measure_many(
+        decoder,
+        source,
+        &[MeasureTarget {
+            settings,
+            device,
+            stop,
+        }],
+        progress,
+        &AtomicBool::new(false),
+    )?
+    .pop()
+    .expect("one measurement")
+}
+
+/// Decode once from sample zero to actual EOS. Only a decoder failure affects
+/// every target. Each render keeps its own clock, filter state and meter.
+pub(crate) fn measure_many(
+    mut decoder: DecoderController,
+    source: &PlaybackSource,
+    targets: &[MeasureTarget<'_>],
+    progress: &AtomicU64,
+    paused: &AtomicBool,
+) -> Result<Vec<Levels>, String> {
     decoder.ensure_open_source(source);
     let reader = decoder.scene_reader();
-    let mut pipeline = None;
-    let mut clock = Timeline {
-        start: 0,
-        end: 0,
-        rate: 0,
-        #[cfg(video_export)]
-        fps: 1,
-    };
-    loop {
-        check_cancel(stop)?;
+    let mut next = || loop {
+        if targets.iter().all(|t| t.stop.load(Ordering::Relaxed)) {
+            return Err("Offline rendering cancelled".to_string());
+        }
+        if paused.load(Ordering::Relaxed) {
+            thread::sleep(Duration::from_millis(10));
+            continue;
+        }
         decoder.poll();
         if matches!(
             decoder.snapshot().phase(),
@@ -429,53 +439,83 @@ pub(crate) fn measure_with(
                 .unwrap_or("Cannot decode source")
                 .into());
         }
-        let Some(block) = reader.try_pop() else {
-            if reader.is_end_of_stream() {
-                break;
-            }
-            thread::sleep(Duration::from_millis(1));
-            continue;
-        };
-        let sig = SceneSignature::from_block(&block);
-        if pipeline.is_none() {
-            clock.rate = block.sample_rate();
-            let renderer = device.renderer_for(settings, Some(&sig));
-            let mut stream = AudioStream::new(settings, renderer, clock)?;
-            stream.end = u64::MAX;
-            let meter = stream.session.programme_meter()?;
-            pipeline = Some((stream, meter));
+        if let Some(block) = reader.try_pop() {
+            return Ok(Some(block));
         }
-        let (audio, meter) = pipeline.as_mut().expect("created above");
-        if clock.rate != block.sample_rate()
-            || (audio.signature.as_ref() != Some(&sig)
-                && audio.renderer != device.renderer_for(settings, Some(&sig)))
-        {
-            return Err("Output layout changed during loudness analysis".into());
+        if reader.is_end_of_stream() {
+            return Ok(None);
         }
-        if block
+        thread::sleep(Duration::from_millis(1));
+    };
+    let mut block = next()?.ok_or("No audio to measure")?;
+    let mut sig = SceneSignature::from_block(&block);
+    let clock = Timeline {
+        start: 0,
+        end: 0,
+        rate: block.sample_rate(),
+        #[cfg(video_export)]
+        fps: 1,
+    };
+    let mut outputs: Vec<_> = targets
+        .iter()
+        .map(|t| {
+            check_cancel(t.stop)?;
+            let renderer = t.device.renderer_for(t.settings, Some(&sig));
+            let mut audio = AudioStream::new(t.settings, renderer, clock)?;
+            audio.end = u64::MAX;
+            let meter = audio.session.programme_meter()?;
+            Ok((audio, meter))
+        })
+        .collect();
+    loop {
+        if clock.rate != block.sample_rate() {
+            return Err("Source sample rate changed during loudness analysis".into());
+        }
+        let end = block
             .start_frame()
-            .saturating_add(i64::from(block.duration_frames()))
-            <= audio.input
-        {
-            continue;
+            .saturating_add(i64::from(block.duration_frames()));
+        for (target, output) in targets.iter().zip(&mut outputs) {
+            let Ok((audio, meter)) = output else { continue };
+            if let Err(e) = check_cancel(target.stop) {
+                *output = Err(e);
+            } else if audio.signature.as_ref() != Some(&sig)
+                && audio.renderer != target.device.renderer_for(target.settings, Some(&sig))
+            {
+                *output = Err("Output layout changed during loudness analysis".into());
+            } else if end > audio.input
+                && let Err(e) = audio.submit(&block, &sig, i64::MAX, target.stop, &mut |pcm| {
+                    meter.add_frames(pcm).map_err(|e| e.to_string())
+                })
+            {
+                *output = Err(e);
+            }
         }
-        audio.submit(&block, &sig, i64::MAX, stop, &mut |pcm| {
-            meter.add_frames(pcm).map_err(|e| e.to_string())
-        })?;
-        progress.store(audio.input.cast_unsigned(), Ordering::Relaxed);
+        if outputs.iter().all(Result::is_err) {
+            break;
+        }
+        progress.fetch_max(end.max(0).cast_unsigned(), Ordering::Relaxed);
+        let Some(more) = next()? else { break };
+        block = more;
+        sig = SceneSignature::from_block(&block);
     }
-    let (mut audio, mut meter) = pipeline.ok_or("No audio to measure")?;
-    audio.end = clock.at_rate(
-        audio.input.cast_unsigned(),
-        audio.renderer.output_rate(clock.rate),
-    );
-    audio.finish(stop, &mut |pcm| {
-        meter.add_frames(pcm).map_err(|e| e.to_string())
-    })?;
-    Ok((
-        meter.integrated().map_err(|e| e.to_string())?,
-        meter.max_true_peak().map_err(|e| e.to_string())?,
-    ))
+    Ok(outputs
+        .into_iter()
+        .zip(targets)
+        .map(|(output, t)| {
+            let (mut audio, mut meter) = output?;
+            audio.end = clock.at_rate(
+                audio.input.cast_unsigned(),
+                audio.renderer.output_rate(clock.rate),
+            );
+            audio.finish(t.stop, &mut |pcm| {
+                meter.add_frames(pcm).map_err(|e| e.to_string())
+            })?;
+            Ok((
+                meter.integrated().map_err(|e| e.to_string())?,
+                meter.max_true_peak().map_err(|e| e.to_string())?,
+            ))
+        })
+        .collect())
 }
 
 #[cfg(all(video_export, test))]
