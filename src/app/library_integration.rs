@@ -42,6 +42,8 @@ impl PlayerApp {
                 self.sync_output(context, showing);
             }
         }
+        #[cfg(macinrender_output)]
+        self.tick_leveling(context);
         self.persist_state(context, false);
     }
     pub(super) fn retry_playback(&mut self) {
@@ -468,6 +470,20 @@ impl PlayerApp {
                 .is_some(),
         }
     }
+    /// Preview and navigation share a pure draw. Only navigation commits
+    /// the updated RNG and history.
+    pub(super) fn shuffle_choice(&self) -> Option<(EntryId, u64)> {
+        let list = self.library.playing.as_ref()?;
+        let cursor = self.cursor.as_ref()?;
+        let mut candidates = list.entries.iter().filter(|e| {
+            (!cursor.attached || e.id != cursor.entry.id) && !self.failed_candidates.contains(&e.id)
+        });
+        let mut state = self.shuffle_state;
+        let choice =
+            shuffled_source_index(Some(0), candidates.clone().count() + 1, &mut state)? - 1;
+        Some((candidates.nth(choice)?.id, state))
+    }
+
     fn neighbor_entry(&mut self, step: PlaylistStep) -> Option<(PlaylistId, Entry)> {
         let list = self.library.playing.clone()?;
         let cursor = self.cursor.as_ref()?;
@@ -475,24 +491,12 @@ impl PlayerApp {
         let id = match (mode, step) {
             (PlaybackMode::Shuffle, PlaylistStep::Previous) => self.shuffle_history.pop()?,
             (PlaybackMode::Shuffle, PlaylistStep::Next) => {
-                let candidates: Vec<_> = list
-                    .entries
-                    .iter()
-                    .filter(|e| {
-                        (!cursor.attached || e.id != cursor.entry.id)
-                            && !self.failed_candidates.contains(&e.id)
-                    })
-                    .collect();
-                if candidates.is_empty() {
-                    return None;
-                }
-                let choice =
-                    shuffled_source_index(Some(0), candidates.len() + 1, &mut self.shuffle_state)?
-                        - 1;
+                let (id, state) = self.shuffle_choice()?;
+                self.shuffle_state = state;
                 if cursor.attached {
                     self.shuffle_history.push(cursor.entry.id);
                 }
-                candidates[choice].id
+                id
             }
             (mode, step) => cursor.neighbor(
                 &list,

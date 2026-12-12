@@ -14,13 +14,17 @@ use std::{
     io::{Read as _, Seek as _, SeekFrom},
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, OnceLock,
+        Arc, OnceLock,
         atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
         mpsc,
     },
     thread,
     time::Duration,
 };
+
+mod scheduler;
+use crate::playlist::{EntryId, PlaylistSnapshot};
+use scheduler::{Priority, Scheduler};
 
 const FAST_AC4: &str = "ac4-fast-v1/";
 const TARGET: f64 = -18.0;
@@ -210,6 +214,7 @@ impl Profile {
     }
 }
 
+#[derive(Clone)]
 struct Report {
     measurement: Measurement,
     cached: bool,
@@ -221,54 +226,8 @@ struct Progress {
     stop: AtomicBool,
     frames: AtomicU64,
     cache_miss: AtomicBool,
+    running: AtomicBool,
 }
-impl Progress {
-    fn run(
-        &self,
-        source: &PlaybackSource,
-        profile: &Profile,
-        cache: &LoudnessCache,
-    ) -> Result<Report, String> {
-        offline::check_cancel(&self.stop)?;
-        let key = profile.key(source)?;
-        if let Ok(Some(measurement)) = Measurement::lookup(cache, &key) {
-            return Ok(Report {
-                measurement,
-                cached: true,
-                warning: None,
-            });
-        }
-        offline::check_cancel(&self.stop)?;
-        self.cache_miss.store(true, Ordering::Release);
-        let (loudness, peak) = offline::measure_with(
-            crate::decoder::DecoderController::for_loudness(),
-            source,
-            &profile.settings,
-            &profile.device,
-            &self.stop,
-            &self.frames,
-        )?;
-        offline::check_cancel(&self.stop)?;
-        if profile.key(source)? != key {
-            return Err("Audio configuration files changed during analysis".into());
-        }
-        let measurement = Measurement {
-            lufs: (loudness != f64::NEG_INFINITY).then_some(loudness),
-            peak,
-        };
-        if !measurement.valid() {
-            return Err("Invalid loudness measurement".into());
-        }
-        let value = serde_json::to_string(&measurement).map_err(|e| e.to_string())?;
-        let warning = cache.store(&key, value).err();
-        Ok(Report {
-            measurement,
-            cached: false,
-            warning,
-        })
-    }
-}
-
 struct Scan {
     progress: Arc<Progress>,
     result: mpsc::Receiver<Result<Report, String>>,
@@ -348,11 +307,11 @@ impl Preview {
 pub(super) struct Leveling {
     request: u64,
     gain: Arc<AtomicU32>,
-    // Cancellation is cooperative. Never run two heavyweight renders together.
-    gate: Arc<Mutex<()>>,
+    scheduler: Scheduler,
+    automatic: Option<Automatic>,
     current: Option<(Profile, State)>,
-    // One predictable successor can be measured while this track plays.
-    // Its worker only populates the database and never owns the live gain.
+    // Keep this subscription across request changes until the new track's
+    // independent identity probe has had a chance to join the existing job.
     upcoming: Option<(PathBuf, State)>,
     preview: Option<Preview>,
     pub(super) waiting: bool,
@@ -363,7 +322,8 @@ impl Default for Leveling {
         Self {
             request: 0,
             gain: Arc::new(AtomicU32::new(1f32.to_bits())),
-            gate: Arc::default(),
+            scheduler: Scheduler::default(),
+            automatic: None,
             current: None,
             upcoming: None,
             preview: None,
@@ -392,7 +352,6 @@ impl Leveling {
         }
         self.waiting = false;
         self.current = None;
-        self.upcoming = None;
         self.preview = None;
     }
 
@@ -401,22 +360,21 @@ impl Leveling {
         reader
     }
 
-    fn start(&self, source: PlaybackSource, profile: Profile, cache: LoudnessCache) -> State {
-        let (send, result) = mpsc::channel();
-        let progress = Arc::new(Progress::default());
-        let task = progress.clone();
-        let gate = self.gate.clone();
-        match thread::Builder::new()
-            .name("track-loudness".into())
-            .spawn(move || {
-                let _worker = gate
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                let _ = send.send(task.run(&source, &profile, &cache));
-            }) {
-            Ok(_) => State::Scanning(Scan { progress, result }),
-            Err(e) => State::Failed(e.to_string()),
-        }
+    pub(super) fn shutdown(&mut self) {
+        self.scheduler.shutdown();
+    }
+
+    fn start(
+        &mut self,
+        source: PlaybackSource,
+        profile: &Profile,
+        priority: Priority,
+        cache: LoudnessCache,
+    ) -> State {
+        self.scheduler
+            .submit(source, std::slice::from_ref(profile), priority, cache)
+            .pop()
+            .expect("one profile")
     }
 
     fn poll(&mut self) -> bool {
@@ -478,6 +436,10 @@ impl Leveling {
             }
             if let Some((next, state)) = &mut self.upcoming
                 && next == path
+                && self
+                    .automatic
+                    .as_ref()
+                    .is_none_or(|plan| plan.profile == profile)
             {
                 self.preview = None;
                 state.poll();
@@ -486,6 +448,10 @@ impl Leveling {
                 }
                 return state.summary();
             }
+        }
+        if self.scheduler.measuring(path, &profile) {
+            self.preview = None;
+            return "Measuring…".into();
         }
         if self
             .preview
@@ -553,9 +519,12 @@ impl PlayerApp {
             let Some(source) = self.playback_source() else {
                 return false;
             };
-            let state = self
-                .leveling
-                .start(source, profile.clone(), self.library.loudness_cache());
+            let state = self.leveling.start(
+                source,
+                &profile,
+                Priority::Current,
+                self.library.loudness_cache(),
+            );
             self.leveling.current = Some((profile, state));
         }
         if self.leveling.poll() {
@@ -570,44 +539,130 @@ impl PlayerApp {
                 self.leveling.waiting = true;
                 self.status = StatusLine::idle(self.leveling_status());
             }
-        } else if self.output.snapshot().is_playing() {
-            self.prepare_next_level();
         }
         self.leveling.waiting
     }
 
+    /// Keep batch work and cancellation alive without an output device, even
+    /// while the window is minimized or the live decoder is opening a file.
+    pub(super) fn tick_leveling(&mut self, ctx: &egui::Context) {
+        let playing = self.output.snapshot().is_playing();
+        if self.preferences.volume_leveling == LevelingMode::Off
+            || self.demo
+            || self.cursor.as_ref().is_none_or(|c| c.playlist.is_none())
+        {
+            self.leveling.automatic = None;
+            self.leveling.upcoming = None;
+        } else if playing && self.leveling.request == self.decoder.request_id() {
+            self.prepare_next_level();
+        }
+        if self.leveling.scheduler.tick(
+            playing,
+            self.decoder.request_id(),
+            self.output.snapshot().underruns(),
+            &self.library.loudness_cache(),
+        ) {
+            ctx.request_repaint_after(Duration::from_millis(40));
+        }
+    }
+
     fn prepare_next_level(&mut self) {
-        let Some((profile, State::Ready(_))) = &self.leveling.current else {
+        let Some((profile, State::Ready(_) | State::Failed(_))) = &self.leveling.current else {
+            return;
+        };
+        let Some(list) = self.library.playing.as_ref() else {
+            return;
+        };
+        let Some(cursor) = self
+            .cursor
+            .as_ref()
+            .filter(|c| c.playlist == Some(list.summary.id))
+        else {
             return;
         };
         let mode = self.effective_playback_mode();
-        let next = self.cursor.as_ref().and_then(|cursor| {
-            let list = self.library.playing.as_ref()?;
-            let wrap = match mode {
-                PlaybackMode::Sequential => false,
-                PlaybackMode::RepeatAll => true,
-                _ => return None,
+        if self.leveling.automatic.as_ref().is_none_or(|plan| {
+            !Arc::ptr_eq(&plan.list, list)
+                || plan.request != self.leveling.request
+                || plan.profile != *profile
+                || plan.mode != mode
+        }) {
+            let next = match mode {
+                PlaybackMode::Shuffle => self.shuffle_choice().map(|(id, _)| id),
+                PlaybackMode::RepeatOne => None,
+                _ => cursor.neighbor(list, true, mode == PlaybackMode::RepeatAll),
             };
-            let entry = list.entry(cursor.neighbor(list, true, wrap)?)?;
-            entry.error.is_none().then(|| entry.source.path())
-        });
-        if self
-            .leveling
-            .upcoming
-            .as_ref()
-            .map(|(path, _)| path.as_path())
-            != next
-        {
+            let anchor = cursor
+                .neighbor(list, true, true)
+                .and_then(|id| list.positions.get(&id).copied())
+                .unwrap_or(0);
+            let order = next
+                .into_iter()
+                .chain(
+                    list.entries[anchor..]
+                        .iter()
+                        .chain(&list.entries[..anchor])
+                        .map(|e| e.id)
+                        .filter(|id| *id != cursor.entry.id && Some(*id) != next),
+                )
+                .collect();
+            self.leveling.automatic = Some(Automatic {
+                list: list.clone(),
+                request: self.leveling.request,
+                profile: profile.clone(),
+                mode,
+                next,
+                order,
+            });
             self.leveling.upcoming = None;
-            if let Some(path) = next {
-                let source = PlaybackSource::Media(crate::media::MediaSource::new(path));
-                let task =
-                    self.leveling
-                        .start(source, profile.clone(), self.library.loudness_cache());
-                self.leveling.upcoming = Some((path.to_owned(), task));
+        }
+        if let Some((_, state)) = &mut self.leveling.upcoming {
+            state.poll();
+            if matches!(state, State::Scanning(_)) {
+                return;
             }
+            self.leveling.upcoming = None;
+        }
+        let plan = self.leveling.automatic.as_mut().unwrap();
+        while let Some(id) = plan.order.pop_front() {
+            let Some(entry) = list.entry(id) else {
+                continue;
+            };
+            if self
+                .library
+                .media_errors
+                .get(&entry.media)
+                .unwrap_or(&entry.error)
+                .is_some()
+            {
+                continue;
+            }
+            let priority = if plan.next == Some(id) {
+                Priority::Next
+            } else {
+                Priority::Background
+            };
+            let profile = plan.profile.clone();
+            let path = entry.source.path();
+            let state = self.leveling.start(
+                PlaybackSource::Media(crate::media::MediaSource::new(path)),
+                &profile,
+                priority,
+                self.library.loudness_cache(),
+            );
+            self.leveling.upcoming = Some((path.to_owned(), state));
+            break;
         }
     }
+}
+
+struct Automatic {
+    list: Arc<PlaylistSnapshot>,
+    request: u64,
+    profile: Profile,
+    mode: PlaybackMode,
+    next: Option<EntryId>,
+    order: std::collections::VecDeque<EntryId>,
 }
 
 const LABEL: &str = "Volume leveling";

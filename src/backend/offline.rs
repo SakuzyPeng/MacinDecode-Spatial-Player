@@ -386,6 +386,7 @@ pub(crate) struct MeasureTarget<'a> {
 
 pub(crate) type Levels = Result<(f64, f64), String>;
 
+#[cfg(test)]
 pub(crate) fn measure_with(
     decoder: DecoderController,
     source: &PlaybackSource,

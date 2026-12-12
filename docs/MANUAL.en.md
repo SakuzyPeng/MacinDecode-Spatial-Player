@@ -87,6 +87,9 @@ The OS or device can change the final sound. Turning your head does not trigger 
 Switch from Wait to Fast during a scan to start listening. Changing modes during playback
 does not pause or seek. Switching off gradually restores the original level. If a scan
 fails, playback continues at the original level and the settings page explains why.
+While playing with leveling enabled, the player scans the playing playlist one track at a time
+for the current output, starting with the next track even in Shuffle. Switching to a track being
+measured keeps the scan in progress. Pausing prevents new automatic scans.
 The library keeps separate results across restarts. Changes to a media file, SOFA dataset, headphone
 compensation, room or speaker settings trigger a fresh scan when no matching result exists.
 

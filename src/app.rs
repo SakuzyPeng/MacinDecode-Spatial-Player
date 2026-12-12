@@ -4161,6 +4161,8 @@ impl eframe::App for PlayerApp {
     }
 
     fn on_exit(&mut self) {
+        #[cfg(macinrender_output)]
+        self.leveling.shutdown();
         self.sofa.shutdown();
         self.hptf.shutdown();
         self.rooms.shutdown();

@@ -3529,3 +3529,85 @@ fn volume_leveling_prepares_the_first_block_and_bypasses_without_a_seek() {
     );
     assert_eq!(app.output.snapshot().playhead_frames(), 0);
 }
+
+#[cfg(all(macinrender_output, feature = "openjoc"))]
+#[test]
+fn leveling_fast_releases_wait_before_eos_and_reuses_gain_on_replay() {
+    use crate::preferences::LevelingMode;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    settle(&mut app, &ctx);
+    let path = dir.path().join("fast.ec3");
+    let bytes = std::fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/openjoc/48000-6ch.ec3"),
+    )
+    .unwrap();
+    std::fs::write(&path, bytes.repeat(40)).unwrap();
+    let id = app.library.desired_browse.unwrap();
+    app.library.mutate(Mutation::Add(id, vec![path]));
+    settle(&mut app, &ctx);
+    let entry = app.library.browse.as_ref().unwrap().entries[0].id;
+    let mut settings = app.output.settings().clone();
+    settings.mode = crate::backend::SpatialBackendKind::SystemSpatial;
+    settings.null_output = true;
+    app.output.install_settings(settings);
+    app.preferences.volume_leveling = LevelingMode::Wait;
+    app.play_browsed_entry(entry);
+    app.playback_intent = false;
+    until(&mut app, &ctx, |a| a.leveling.waiting);
+    let request = app.decoder.request_id();
+    app.preferences.volume_leveling = LevelingMode::Fast;
+    until(&mut app, &ctx, |a| !a.leveling.waiting);
+    assert_eq!(request, app.decoder.request_id());
+    let reader = app.leveling.reader(app.decoder.scene_reader());
+    assert_eq!(reader.track_gain().to_bits(), 1f32.to_bits());
+    assert!(app.leveling.status(None).starts_with("Measuring"));
+    until(&mut app, &ctx, |_| reader.track_gain() > 1.);
+    let measured = reader.track_gain();
+    app.play_browsed_entry(entry);
+    app.playback_intent = false;
+    until(&mut app, &ctx, |a| {
+        a.output
+            .is_configured_for_playback(a.decoder.request_id(), a.decoder.playback_epoch())
+    });
+    assert_eq!(
+        app.leveling
+            .reader(app.decoder.scene_reader())
+            .track_gain()
+            .to_bits(),
+        measured.to_bits()
+    );
+    assert!(app.leveling.status(None).contains("Saved result"));
+}
+
+#[test]
+fn previewing_a_shuffle_draw_does_not_consume_it_or_write_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    settle(&mut app, &ctx);
+    let id = app.library.desired_browse.unwrap();
+    app.library.mutate(Mutation::Add(
+        id,
+        (0..5)
+            .map(|i| dir.path().join(format!("{i}.ac4")))
+            .collect(),
+    ));
+    app.library
+        .mutate(Mutation::Mode(id, PlaybackMode::Shuffle));
+    settle(&mut app, &ctx);
+    let list = app.library.browse.as_ref().unwrap().clone();
+    let entry = list.entries[0].clone();
+    app.cursor = Some(PlaybackCursor::new(id, entry.clone()));
+    app.library.playing = Some(list);
+    let original = app.shuffle_state;
+    let preview = app.shuffle_choice().unwrap();
+    assert_eq!(app.shuffle_choice(), Some(preview));
+    assert_eq!(app.shuffle_state, original);
+    assert!(app.shuffle_history.is_empty());
+    assert_eq!(
+        app.neighbor_entry(PlaylistStep::Next).unwrap().1.id,
+        preview.0
+    );
+    assert_eq!(app.shuffle_state, preview.1);
+    assert_eq!(app.shuffle_history, vec![entry.id]);
+}

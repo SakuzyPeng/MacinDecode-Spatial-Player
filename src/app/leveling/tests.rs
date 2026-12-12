@@ -122,6 +122,43 @@ fn library(dir: &Path) -> crate::library::LibraryController {
     )
 }
 
+impl Progress {
+    fn run(
+        &self,
+        source: &PlaybackSource,
+        profile: &Profile,
+        cache: &LoudnessCache,
+    ) -> Result<Report, String> {
+        let mut scheduler = Scheduler::default();
+        let mut state = scheduler
+            .submit(
+                source.clone(),
+                std::slice::from_ref(profile),
+                Priority::Current,
+                cache.clone(),
+            )
+            .pop()
+            .unwrap();
+        loop {
+            scheduler.tick(false, 0, 0, cache);
+            if let State::Scanning(scan) = &state {
+                self.frames.store(
+                    scan.progress.frames.load(Ordering::Relaxed),
+                    Ordering::Relaxed,
+                );
+            }
+            state.poll();
+            match state {
+                State::Ready(r) => return Ok(r),
+                State::Failed(e) => return Err(e),
+                State::Scanning(_) => {
+                    thread::sleep(Duration::from_millis(2));
+                }
+            }
+        }
+    }
+}
+
 fn read_sidebar(
     leveling: &mut Leveling,
     path: &Path,
