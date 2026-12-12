@@ -3095,7 +3095,7 @@ impl PlayerApp {
                     self.toggle_export();
                 }
             }
-            if self.output.settings().mode.resolved() == SpatialBackendKind::SafBinaural {
+            if self.owns_head_orientation() {
                 let button_size = egui::vec2(72.0, 28.0);
                 let width = ui.available_size_before_wrap().x.max(button_size.x);
                 ui.allocate_ui_with_layout(

@@ -1,17 +1,31 @@
 use super::*;
 use crate::app::head_puck::Command;
+use crate::backend::SpatialBackendKind;
 use crate::head_tracking::{HeadSource, HeadStatus};
 
-fn configure(app: &mut PlayerApp, context: &egui::Context, source: HeadSource) {
+fn configure(
+    app: &mut PlayerApp,
+    context: &egui::Context,
+    mode: SpatialBackendKind,
+    source: HeadSource,
+) {
     let mut settings = app.output.settings().clone();
-    settings.mode = crate::backend::SpatialBackendKind::SafBinaural;
+    settings.mode = mode;
     settings.null_output = true;
     settings.head_source = source;
     app.change_output_settings(settings, context);
 }
 
 #[test]
-fn scene_recenter_button_resets_the_binaural_listener() {
+fn scene_recenter_button_follows_the_resolved_output_mode() {
+    for mode in SpatialBackendKind::ALL {
+        if mode.supported() {
+            check_scene_recenter(mode);
+        }
+    }
+}
+
+fn check_scene_recenter(mode: SpatialBackendKind) {
     let directory = tempfile::tempdir().unwrap();
     let (mut app, context) = open(directory.path());
     settle(&mut app, &context);
@@ -22,16 +36,20 @@ fn scene_recenter_button_resets_the_binaural_listener() {
             .find(|(text, rect, clip)| text == label && clip.contains(rect.center()))
             .map(|(_, rect, _)| rect.center())
     };
-    let speakers = ui_frame(&mut app, &context, 0.0, vec![]);
-    assert!(center(&speakers, "Recenter").is_none());
+    configure(&mut app, &context, mode, HeadSource::Manual);
+    let initial = ui_frame(&mut app, &context, 0.0, vec![]);
+    if mode.resolved() == SpatialBackendKind::SystemSpatial {
+        assert!(center(&initial, "Recenter").is_none(), "{mode:?}");
+        return;
+    }
 
-    configure(&mut app, &context, HeadSource::Manual);
     app.apply_head_command(Command::Turn([45., 0., 0.]), &context);
     until(&mut app, &context, |a| {
         a.output.head_snapshot().pose.euler()[0] > 44.
     });
     let frame = ui_frame(&mut app, &context, 0.1, vec![]);
-    let button = center(&frame, "Recenter").unwrap();
+    let button =
+        center(&frame, "Recenter").unwrap_or_else(|| panic!("missing Recenter in {mode:?}"));
     assert!(button.x > center(&frame, "Head locked").unwrap().x);
     assert!(button.y < center(&frame, "RESET").unwrap().y);
     click_widget(&mut app, &context, button, 0.2);
@@ -51,7 +69,12 @@ fn a_temporary_hold_preserves_the_saved_source_and_manual_pose() {
     let directory = tempfile::tempdir().unwrap();
     let (mut app, context) = open(directory.path());
     settle(&mut app, &context);
-    configure(&mut app, &context, HeadSource::Manual);
+    configure(
+        &mut app,
+        &context,
+        SpatialBackendKind::SafBinaural,
+        HeadSource::Manual,
+    );
     let angles = [45.0, 20.0, -10.0];
     app.apply_head_command(Command::Turn(angles), &context);
     until(&mut app, &context, |app| {
@@ -90,7 +113,12 @@ fn holding_keeps_posebridge_sampling_and_releases_without_reconnecting() {
     let directory = tempfile::tempdir().unwrap();
     let (mut app, context) = open(directory.path());
     settle(&mut app, &context);
-    configure(&mut app, &context, HeadSource::PoseBridge);
+    configure(
+        &mut app,
+        &context,
+        SpatialBackendKind::SafBinaural,
+        HeadSource::PoseBridge,
+    );
     app.output
         .posebridge()
         .send(SensorCommand::Simulate { rate: 100 })
