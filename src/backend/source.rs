@@ -161,16 +161,7 @@ impl SceneRenderSource {
             lfe.mix();
         }
         self.publish_scene_view(&objects, lfe.as_ref(), &jumped, written);
-        if let Some(pose) = self.pose.try_pose() {
-            self.last_pose = pose;
-        }
-        // The scene mirror stays in world coordinates; only the system submission
-        // is rotated into head space. Rotating both the room and avatar would double it.
-        for object in objects.values_mut() {
-            if !object.tracking.head_locked() {
-                object.audio.position = self.last_pose.rotate_listener(object.audio.position);
-            }
-        }
+        self.apply_head_pose(&mut objects);
         let quantum = RenderQuantum {
             objects: objects.into_values().map(|object| object.audio).collect(),
             lfe: lfe.map(|lfe| {
@@ -190,6 +181,19 @@ impl SceneRenderSource {
             .track_gain
             .apply_quantum(quantum, self.reader.track_gain());
         Ok(quantum)
+    }
+
+    // Publish the scene in world coordinates before rotating the system submission
+    // into head space. Rotating both the room and avatar would double the motion.
+    fn apply_head_pose(&mut self, objects: &mut BTreeMap<u64, TrackedObject>) {
+        if let Some(pose) = self.pose.try_pose() {
+            self.last_pose = pose;
+        }
+        for object in objects.values_mut() {
+            if !object.tracking.head_locked() {
+                object.audio.position = self.last_pose.rotate_listener(object.audio.position);
+            }
+        }
     }
 
     fn publish_scene_view(
