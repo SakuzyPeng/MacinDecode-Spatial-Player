@@ -121,9 +121,9 @@ the checksum and build information attachments do not need to be installed. You 
 5. The transport at the bottom has previous / play / next, the timeline, volume, mute, and the
    sequential, repeat-one, repeat-all and shuffle modes.
 
-Turn on **Volume leveling** above the volume slider to match tracks toward −18 LUFS.
-One gain per track preserves musical dynamics. The player saves separate measurements for each
-output configuration. [How the first scan and playback paths work](docs/MANUAL.en.md#volume-leveling)
+Under **Volume leveling** above the volume slider, choose **Wait** to measure before playback
+or **Fast** to listen immediately and fade in the gain when ready. Both target −18 LUFS and
+reuse whole-track measurements for each output configuration. [How the first scan and playback paths work](docs/MANUAL.en.md#volume-leveling)
 
 **The 3D scene** (center of the window): drag to orbit, `Shift` + drag to pan, scroll to zoom. The
 `ISO` / `TOP` / `BACK` / `SIDE` / `RESET` buttons jump to fixed viewpoints, with a separate

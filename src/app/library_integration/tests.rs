@@ -3434,18 +3434,24 @@ fn volume_leveling_switch_shares_one_persisted_setting_without_changing_master_v
     let (mut app, ctx) = open(dir.path());
     crate::theme::install(&ctx);
     settle(&mut app, &ctx);
-    assert!(!app.preferences.volume_leveling);
+    assert_eq!(
+        app.preferences.volume_leveling,
+        crate::preferences::LevelingMode::Off
+    );
     app.volume = 0.63;
     app.muted = true;
     let _ = ui_frame(&mut app, &ctx, 0., vec![]);
     let before = ui_frame(&mut app, &ctx, 0.1, vec![]);
     let (_, bounds, clip) = painted_text(&before)
         .into_iter()
-        .find(|(s, _, _)| s == "Volume leveling")
+        .find(|(s, _, _)| s == "Fast")
         .unwrap();
     assert!(clip.contains_rect(bounds));
     click_widget(&mut app, &ctx, bounds.center(), 0.2);
-    assert!(app.preferences.volume_leveling);
+    assert_eq!(
+        app.preferences.volume_leveling,
+        crate::preferences::LevelingMode::Fast
+    );
     assert!(app.muted && (app.volume - 0.63).abs() < f32::EPSILON);
     app.settings_open = true;
     app.settings_section = SettingsSection::Output;
@@ -3463,7 +3469,11 @@ fn volume_leveling_switch_shares_one_persisted_setting_without_changing_master_v
     drop(app);
     let (mut loaded, ctx) = open(dir.path());
     settle(&mut loaded, &ctx);
-    assert!(loaded.preferences.volume_leveling && loaded.muted);
+    assert_eq!(
+        loaded.preferences.volume_leveling,
+        crate::preferences::LevelingMode::Fast
+    );
+    assert!(loaded.muted);
     assert!((loaded.volume - 0.63).abs() < f32::EPSILON);
 }
 
@@ -3488,7 +3498,7 @@ fn volume_leveling_prepares_the_first_block_and_bypasses_without_a_seek() {
     settings.mode = SpatialBackendKind::SystemSpatial;
     settings.null_output = true;
     app.output.install_settings(settings);
-    app.preferences.volume_leveling = true;
+    app.preferences.volume_leveling = crate::preferences::LevelingMode::Wait;
     app.play_browsed_entry(entry);
     app.playback_intent = false;
     until(&mut app, &ctx, |a| a.leveling.waiting);
@@ -3505,10 +3515,10 @@ fn volume_leveling_prepares_the_first_block_and_bypasses_without_a_seek() {
         app.decoder.scene_reader().track_gain().to_bits(),
         1f32.to_bits()
     );
-    app.preferences.volume_leveling = false;
+    app.preferences.volume_leveling = crate::preferences::LevelingMode::Off;
     app.tick(&ctx, false);
     assert_eq!(reader.track_gain().to_bits(), 1f32.to_bits());
-    app.preferences.volume_leveling = true;
+    app.preferences.volume_leveling = crate::preferences::LevelingMode::Wait;
     until(&mut app, &ctx, |a| {
         a.leveling.status(None).contains("Saved result")
     });

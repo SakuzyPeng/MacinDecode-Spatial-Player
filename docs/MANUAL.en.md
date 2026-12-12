@@ -57,9 +57,15 @@ Opening the **meter bank** takes a strip from the right of the scene; see
 
 ## Volume leveling
 
-Enable **Volume leveling** above the volume slider or in **Audio settings → Output & Mode**.
-It starts off and remembers your choice. Hover over the switch or open the settings page to see
-integrated loudness, true peak, playback gain and the measurement path.
+Choose **Volume leveling** above the volume slider or in **Audio settings → Output & Mode**.
+The player remembers your choice. Hover over the control or open settings to see integrated
+loudness, true peak, playback gain and the measurement path.
+
+- **Off** (default) keeps the original level and disables automatic scans.
+- **Wait** measures the whole track before playback and applies the gain from the first frame.
+- **Fast** also uses saved results from the first frame. Without a result, playback starts at
+  the original level. The gain fades in over one second after measurement. True-peak headroom
+  is not guaranteed until the gain has fully taken effect.
 
 For a selected APAC track, **Loudness / peak** in the sidebar shows integrated loudness (LUFS)
 and true peak (dBTP) before leveling for the current output settings. Saved results remain visible
@@ -78,9 +84,8 @@ Master volume, mute, object meters and video export stay independent.
 
 The OS or device can change the final sound. Turning your head does not trigger a new scan.
 
-First playback with each configuration waits for a whole-track scan. Sequential and repeat-all
-playback also scan the next track in advance. Enabling the switch during playback keeps the track
-playing and fades in the gain when ready. Switching it off restores the original level. If a scan
+Switch from Wait to Fast during a scan to start listening. Changing modes during playback
+does not pause or seek. Switching off gradually restores the original level. If a scan
 fails, playback continues at the original level and the settings page explains why.
 The library keeps separate results across restarts. Changes to a media file, SOFA dataset, headphone
 compensation, room or speaker settings trigger a fresh scan when no matching result exists.

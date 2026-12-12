@@ -1389,7 +1389,7 @@ fn run(
     let mut signature = config.scene_signature.clone();
     configure_generation(&mut session, epoch, &signature, &native_config.renderer)?;
     let mut pending = None::<DecodedSceneBlock>;
-    let mut track_gain = super::track_gain::TrackGain::default();
+    let mut track_gain = super::track_gain::TrackGain::new(config.sample_rate);
     let mut history = VecDeque::<MetadataFrame>::new();
     let mut history_bytes = 0;
     let mut loudness = [KWeighting::new(config.sample_rate); METER_SLOTS];
@@ -1432,7 +1432,7 @@ fn run(
             if let Some(request) = request {
                 config = request.config;
                 reader = request.reader;
-                track_gain = super::track_gain::TrackGain::default();
+                track_gain = super::track_gain::TrackGain::new(config.sample_rate);
                 epoch = epoch
                     .checked_add(1)
                     .ok_or("Native playback epoch exhausted")?;

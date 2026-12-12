@@ -4,6 +4,7 @@ use super::{
     DecodePhase, OutputDeviceSelection, OutputSettings, PlaybackMode, PlaybackSource, PlayerApp,
     SpatialBackendKind, StatusLine, egui,
 };
+use crate::preferences::LevelingMode;
 use crate::{
     backend::offline, decoder::SceneQueueReader, library::LoudnessCache, playlist::encode_path,
 };
@@ -219,6 +220,7 @@ struct Report {
 struct Progress {
     stop: AtomicBool,
     frames: AtomicU64,
+    cache_miss: AtomicBool,
 }
 impl Progress {
     fn run(
@@ -237,6 +239,7 @@ impl Progress {
             });
         }
         offline::check_cancel(&self.stop)?;
+        self.cache_miss.store(true, Ordering::Release);
         let (loudness, peak) = offline::measure(
             source,
             &profile.settings,
@@ -533,9 +536,9 @@ impl PlayerApp {
         device: Option<&OutputDeviceSelection>,
     ) -> bool {
         let request = self.decoder.request_id();
-        let enabled = self.preferences.volume_leveling;
+        let mode = self.preferences.volume_leveling;
         self.leveling.waiting = false;
-        let Some(device) = device.filter(|_| enabled) else {
+        let Some(device) = device.filter(|_| mode != LevelingMode::Off) else {
             return false;
         };
         let profile = Profile::new(self.output.settings(), device);
@@ -555,12 +558,13 @@ impl PlayerApp {
             self.leveling.current = Some((profile, state));
         }
         if self.leveling.poll() {
-            context.request_repaint_after(Duration::from_millis(60));
-            // Resolve gain before starting a new track. A toggle during playback
-            // leaves the device running and takes effect on the next submission.
-            if !self
-                .output
-                .is_configured_for_playback(request, self.decoder.playback_epoch())
+            let probing = matches!(&self.leveling.current, Some((_, State::Scanning(scan))) if !scan.progress.cache_miss.load(Ordering::Acquire));
+            context.request_repaint_after(Duration::from_millis(if probing { 5 } else { 60 }));
+            // Even Fast starts with the saved gain on a cache hit.
+            if (mode == LevelingMode::Wait || probing)
+                && !self
+                    .output
+                    .is_configured_for_playback(request, self.decoder.playback_epoch())
             {
                 self.leveling.waiting = true;
                 self.status = StatusLine::idle(self.leveling_status());
@@ -606,7 +610,13 @@ impl PlayerApp {
 }
 
 const LABEL: &str = "Volume leveling";
-const DESCRIPTION: &str = "Match tracks to −18 LUFS with one gain per track. Allow 1 dB of true-peak headroom and up to 12 dB of boost. First play waits for analysis.";
+const MODES: [(LevelingMode, &str); 3] = [
+    (LevelingMode::Off, "Off"),
+    (LevelingMode::Wait, "Wait"),
+    (LevelingMode::Fast, "Fast"),
+];
+const DESCRIPTION: &str = "Wait measures before playback. Fast starts at the original level and fades in the measured gain over one second. Peak protection starts once the gain is applied. Both use saved results from the first frame.";
+const TARGET_TEXT: &str = "Target −18 LUFS · 1 dB true-peak headroom · maximum boost 12 dB";
 
 impl PlayerApp {
     fn leveling_status(&self) -> String {
@@ -631,61 +641,58 @@ impl PlayerApp {
     pub(super) fn draw_leveling_switch(&mut self, ui: &mut egui::Ui, volume: egui::Rect, y: f32) {
         let rect = egui::Rect::from_center_size(
             egui::pos2(volume.center().x, y),
-            egui::vec2(volume.width(), 20.),
+            egui::vec2(volume.width(), 36.),
         );
-        ui.scope_builder(
+        let response = ui.scope_builder(
             egui::UiBuilder::new()
                 .max_rect(rect)
-                .layout(egui::Layout::right_to_left(egui::Align::Center)),
+                .layout(egui::Layout::top_down(egui::Align::Center)),
             |ui| {
-                ui.spacing_mut().item_spacing.x = 5.;
-                let toggle = crate::ui_kit::toggle_switch_sized(
+                ui.spacing_mut().item_spacing.y = 0.;
+                ui.spacing_mut().button_padding = egui::vec2(2., 0.);
+                ui.spacing_mut().interact_size.y = 15.;
+                ui.label(
+                    egui::RichText::new(LABEL)
+                        .size(10.5)
+                        .color(crate::theme::MUTED),
+                );
+                crate::ui_kit::segmented_sized(
                     ui,
                     &mut self.preferences.volume_leveling,
-                    LABEL,
-                    egui::vec2(32., 18.),
-                );
-                let color = if self.preferences.volume_leveling {
-                    crate::theme::ACCENT
-                } else {
-                    crate::theme::MUTED
-                };
-                let label = ui.add(
-                    egui::Label::new(egui::RichText::new(LABEL).size(10.5).color(color))
-                        .selectable(false)
-                        .sense(egui::Sense::click()),
-                );
-                if label.clicked() {
-                    self.preferences.volume_leveling = !self.preferences.volume_leveling;
-                }
-                if toggle.changed() || label.clicked() {
-                    ui.ctx().request_repaint();
-                }
-                toggle.union(label).on_hover_ui(|ui| {
-                    ui.label(DESCRIPTION);
-                    if self.preferences.volume_leveling {
-                        ui.label(self.leveling_status());
-                        ui.label(self.leveling_route());
-                    }
-                });
+                    &MODES,
+                    egui::vec2((volume.width() - 12.) / 3., 16.),
+                )
             },
         );
+        if response.inner {
+            ui.ctx().request_repaint();
+        }
+        response.response.on_hover_ui(|ui| {
+            ui.label(TARGET_TEXT);
+            ui.label(DESCRIPTION);
+            if self.preferences.volume_leveling != LevelingMode::Off {
+                ui.label(self.leveling_status());
+                ui.label(self.leveling_route());
+            }
+        });
     }
 
     pub(super) fn draw_leveling_settings(&mut self, ui: &mut egui::Ui) {
         ui.add_space(14.);
         crate::ui_kit::card(ui, |ui| {
-            let response = crate::ui_kit::setting_row(ui, LABEL, Some(DESCRIPTION), |ui| {
-                crate::ui_kit::toggle_switch_with_label(
-                    ui,
-                    &mut self.preferences.volume_leveling,
-                    LABEL,
-                )
+            ui.horizontal_wrapped(|ui| {
+                ui.strong(LABEL);
+                if crate::ui_kit::segmented(ui, &mut self.preferences.volume_leveling, &MODES) {
+                    ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
+                }
             });
-            if response.changed() {
-                ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
-            }
-            if self.preferences.volume_leveling {
+            ui.label(egui::RichText::new(TARGET_TEXT).size(11.5));
+            ui.label(
+                egui::RichText::new(DESCRIPTION)
+                    .size(11.5)
+                    .color(crate::theme::MUTED),
+            );
+            if self.preferences.volume_leveling != LevelingMode::Off {
                 ui.add_space(6.);
                 ui.label(
                     egui::RichText::new(self.leveling_status())

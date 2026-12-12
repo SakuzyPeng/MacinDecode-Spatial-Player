@@ -13,7 +13,16 @@ use crate::scene3d::camera::{Camera, CameraState};
 mod migration;
 
 pub const APP_ID: &str = "com.macinrender.macindecode-spatial-player";
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LevelingMode {
+    #[default]
+    Off,
+    Wait,
+    Fast,
+}
 
 pub struct DataDirectory {
     pub path: PathBuf,
@@ -83,7 +92,7 @@ pub struct AppPreferences {
     pub output: OutputSettings,
     pub volume: f32,
     pub muted: bool,
-    pub volume_leveling: bool,
+    pub volume_leveling: LevelingMode,
     pub camera: CameraState,
     pub object_numbers: bool,
     pub object_loudness: bool,
@@ -108,7 +117,7 @@ impl Default for AppPreferences {
             output: OutputSettings::default(),
             volume: 0.8,
             muted: false,
-            volume_leveling: false,
+            volume_leveling: LevelingMode::Off,
             camera: Camera::default().state(),
             object_numbers: true,
             object_loudness: true,
@@ -259,14 +268,20 @@ impl PreferencesStore {
 
 pub(crate) fn read_document(path: &Path) -> Result<AppPreferences, String> {
     let bytes = fs::read(path).map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
-    let value: serde_json::Value =
+    let mut value: serde_json::Value =
         serde_json::from_slice(&bytes).map_err(|e| format!("Invalid preferences: {e}"))?;
     let version = value
         .get("version")
         .and_then(serde_json::Value::as_u64)
         .ok_or("Invalid preferences: missing version")?;
-    if version != 1 && version != u64::from(VERSION) {
+    if !(1..=u64::from(VERSION)).contains(&version) {
         return Err(format!("Unsupported preferences version {version}"));
+    }
+    if version < 3
+        && let Some(mode) = value.pointer_mut("/preferences/volume_leveling")
+        && let Some(on) = mode.as_bool()
+    {
+        *mode = serde_json::Value::from(if on { "wait" } else { "off" });
     }
     let invalid = |error| format!("Invalid preferences: {error}");
     let legacy_headphones = if version == 1 {
@@ -308,7 +323,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (mut store, prefs, _) = PreferencesStore::load(dir.path(), AppPreferences::default());
         store.save(&prefs).unwrap();
-        let future = br#"{"version":3,"preferences":{"output":{"mode":"FutureRenderer"}}}"#;
+        let future = br#"{"version":4,"preferences":{"output":{"mode":"FutureRenderer"}}}"#;
         std::fs::write(dir.path().join("settings.json"), future).unwrap();
         let (mut store, prefs, warning) =
             PreferencesStore::load(dir.path(), AppPreferences::default());
@@ -323,6 +338,18 @@ mod tests {
             future
         );
     }
+    #[test]
+    fn old_leveling_switch_migrates_without_opting_into_fast_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.json");
+        for version in [1, 2] {
+            for (enabled, expected) in [(false, LevelingMode::Off), (true, LevelingMode::Wait)] {
+                fs::write(&file, serde_json::json!({"version":version,"preferences":{"volume_leveling":enabled}}).to_string()).unwrap();
+                assert_eq!(read_document(&file).unwrap().volume_leveling, expected);
+            }
+        }
+    }
+
     #[test]
     fn legacy_shared_and_separate_profiles_migrate_in_their_known_roles() {
         use serde_json::json;

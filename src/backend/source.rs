@@ -70,7 +70,7 @@ impl SceneRenderSource {
             current: None,
             loudness: [KWeighting::new(sample_rate); METER_SLOTS],
             #[cfg(macinrender_output)]
-            track_gain: super::track_gain::TrackGain::default(),
+            track_gain: super::track_gain::TrackGain::new(sample_rate),
         }
     }
 

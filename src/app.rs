@@ -1081,7 +1081,7 @@ impl PlayerApp {
         #[cfg(macinrender_output)]
         if self.leveling.needs_reset(
             request_id,
-            self.preferences.volume_leveling,
+            self.preferences.volume_leveling != crate::preferences::LevelingMode::Off,
             self.decoder.snapshot().phase(),
         ) {
             self.leveling.reset(request_id);

@@ -1,29 +1,94 @@
 //! One playback-only scalar for all sources, after LFE routing. The original
-//! samples still feed the object meters. A live toggle ramps over one block.
+//! samples still feed the object meters. Live changes ramp over one second of submitted media.
 use macindecode_macinrender::{Frame, Plane};
 
-#[derive(Default)]
+#[derive(Clone, Copy)]
+struct Ramp {
+    start: f32,
+    target: f32,
+    elapsed: u32,
+    rate: u32,
+}
+
+impl Ramp {
+    #[allow(clippy::cast_precision_loss, reason = "at most one second of audio")]
+    fn at(self, offset: u32) -> f32 {
+        let pos = self.elapsed.saturating_add(offset);
+        if pos >= self.rate {
+            self.target
+        } else {
+            self.start + (self.target - self.start) * (pos as f32 / self.rate as f32)
+        }
+    }
+
+    fn scale(self, samples: &mut [f32]) {
+        if self.elapsed >= self.rate {
+            if self.target.to_bits() != 1f32.to_bits() {
+                for s in samples {
+                    *s *= self.target;
+                }
+            }
+        } else {
+            for (s, offset) in samples.iter_mut().zip(1..) {
+                *s *= self.at(offset);
+            }
+        }
+    }
+
+    fn advanced(mut self, frames: u32) -> Self {
+        self.elapsed = self.elapsed.saturating_add(frames).min(self.rate);
+        self
+    }
+}
+
 pub(super) struct TrackGain {
-    previous: Option<f32>,
+    rate: u32,
+    previous: Option<Ramp>,
     scratch: Vec<f32>,
 }
 
 impl TrackGain {
+    pub(super) fn new(rate: u32) -> Self {
+        Self {
+            rate,
+            previous: None,
+            scratch: Vec::new(),
+        }
+    }
+
+    fn next(&self, target: f32) -> Ramp {
+        match self.previous {
+            None => Ramp {
+                start: target,
+                target,
+                elapsed: self.rate,
+                rate: self.rate,
+            },
+            Some(last) if last.target.to_bits() == target.to_bits() => last,
+            Some(last) => Ramp {
+                start: last.at(0),
+                target,
+                elapsed: 0,
+                rate: self.rate,
+            },
+        }
+    }
+
     pub(super) fn submit(
         &mut self,
         frame: &Frame<'_>,
         gain: f32,
         submit: impl FnOnce(&Frame<'_>) -> Result<bool, String>,
     ) -> Result<bool, String> {
-        let from = self.previous.unwrap_or(gain);
-        let accepted = if from.to_bits() == 1f32.to_bits() && gain.to_bits() == 1f32.to_bits() {
+        let ramp = self.next(gain);
+        let accepted = if ramp.elapsed == self.rate && gain.to_bits() == 1f32.to_bits() {
             submit(frame)?
         } else {
             self.scratch.clear();
             for plane in frame.planes {
                 let start = self.scratch.len();
                 self.scratch.extend_from_slice(plane.samples);
-                scale(&mut self.scratch[start..], from, gain);
+                ramp.scale(&mut self.scratch[start..]);
             }
             let mut samples = self.scratch.as_slice();
             let planes: Vec<_> = frame
@@ -46,7 +111,7 @@ impl TrackGain {
         // A full output queue retries the same block. Commit the transition
         // only once the renderer actually accepts it.
         if accepted {
-            self.previous = Some(gain);
+            self.previous = Some(ramp.advanced(frame.duration));
         }
         Ok(accepted)
     }
@@ -63,7 +128,7 @@ impl TrackGain {
                 .iter_mut()
                 .map(|object| object.samples.as_mut_slice());
             let lfe = quantum.lfe.iter_mut().map(|lfe| lfe.samples.as_mut_slice());
-            self.apply_planar(objects.chain(lfe), gain);
+            self.apply_planar(objects.chain(lfe), gain, quantum.frames_written);
         }
         quantum
     }
@@ -73,30 +138,13 @@ impl TrackGain {
         &mut self,
         channels: impl Iterator<Item = &'a mut [f32]>,
         gain: f32,
+        frames: u32,
     ) {
-        let from = self.previous.replace(gain).unwrap_or(gain);
+        let ramp = self.next(gain);
         for channel in channels {
-            scale(channel, from, gain);
+            ramp.scale(&mut channel[..frames as usize]);
         }
-    }
-}
-
-#[allow(
-    clippy::cast_precision_loss,
-    reason = "one finite frame, at most a few thousand samples"
-)]
-fn scale(samples: &mut [f32], from: f32, to: f32) {
-    if from.to_bits() == to.to_bits() {
-        if to.to_bits() != 1f32.to_bits() {
-            for s in samples {
-                *s *= to;
-            }
-        }
-    } else {
-        let step = (to - from) / samples.len().max(1) as f32;
-        for (i, sample) in samples.iter_mut().enumerate() {
-            *sample *= from + step * (i + 1) as f32;
-        }
+        self.previous = Some(ramp.advanced(frames));
     }
 }
 
@@ -106,15 +154,36 @@ mod tests {
 
     #[test]
     fn passthrough_scales_already_metered_pcm_and_folded_lfe() {
-        let mut gain = TrackGain::default();
+        let mut gain = TrackGain::new(4);
         let mut object = [0.125, 0.75, -0.375];
         let mut lfe = [0.25, -0.5, 0.125];
-        gain.apply_planar([object.as_mut_slice(), lfe.as_mut_slice()].into_iter(), 2.0);
+        gain.apply_planar(
+            [object.as_mut_slice(), lfe.as_mut_slice()].into_iter(),
+            2.0,
+            3,
+        );
         assert_eq!(
             object.map(f32::to_bits),
             [0.25, 1.5, -0.75].map(f32::to_bits)
         );
         assert_eq!(lfe.map(f32::to_bits), [0.5, -1., 0.25].map(f32::to_bits));
+    }
+
+    #[test]
+    fn ramp_spans_blocks_and_retargets_from_the_last_accepted_sample() {
+        let mut gain = TrackGain::new(8);
+        gain.apply_planar(std::iter::empty(), 1., 3);
+        let mut a = [1.; 4];
+        let mut b = [2.; 4];
+        gain.apply_planar([a.as_mut_slice(), b.as_mut_slice()].into_iter(), 2., 4);
+        assert_eq!(a, [1.125, 1.25, 1.375, 1.5]);
+        assert_eq!(b, a.map(|s| s * 2.));
+        let mut c = [1.; 9];
+        gain.apply_planar(std::iter::once(c.as_mut_slice()), 1., 8);
+        assert_eq!(
+            c,
+            [1.4375, 1.375, 1.3125, 1.25, 1.1875, 1.125, 1.0625, 1., 1.]
+        );
     }
 
     #[test]
@@ -145,7 +214,7 @@ mod tests {
             initial: &[],
             updates: &[],
         };
-        let mut gain = TrackGain::default();
+        let mut gain = TrackGain::new(4);
         gain.submit(&frame, 2., |out| {
             assert_eq!(out.planes[0].samples, [0.5, 1., 2., 0.5]);
             assert_eq!(out.planes[1].samples, [-1.; 4]);

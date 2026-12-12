@@ -11,7 +11,8 @@
 
 ## 音量均衡
 
-`settings.json` 中的 `preferences.volume_leveling` 默认关闭。整曲测量结果由曲库线程写入
+`settings.json` v3 中的 `preferences.volume_leveling` 取 `off`（默认）、`wait` 或 `fast`。
+读取 v1/v2 时，旧开关的 `false` 和 `true` 分别迁移为 `off` 和 `wait`。整曲测量结果由曲库线程写入
 `library.sqlite3` 的 `metadata` 表，键以 `track-loudness-v1/` 开头。每条只保存综合响度和线性真峰值，
 回放时再计算增益。播放器不写入音频文件，也不保存整曲 PCM。
 AC-4 的新测量使用 `ac4-fast-v1/` 子键，未命中时仍可读取原有的严格解码结果。
