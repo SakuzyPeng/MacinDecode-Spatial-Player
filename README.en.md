@@ -66,7 +66,7 @@ For object audio, choose SAF VBAP or Triple Balance under **Speakers → Speaker
 
 ## Exporting the object view
 
-Open a track or the built-in demo and choose **Export Video…** in the scene toolbar. Drag and zoom the preview, choose a camera motion and trim the range, then select the output path. Export runs offline in the background and can be stopped from the window footer.
+Open a track or the built-in demo and choose **Export Video…** in the scene toolbar. Drag and zoom the preview, choose a camera motion and trim the range, then select the output path. Export runs offline in the background. Keep the export window open until it finishes. Closing the window or clicking **Stop** in the footer cancels the export.
 
 The exporter currently produces **MP4 · HEVC Main 10 in Rec.709 SDR**. Dolby Vision 8.4 and MOV · ProRes 422 are coming soon.
 

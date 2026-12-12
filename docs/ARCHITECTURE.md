@@ -532,14 +532,16 @@ Room 最多 2 首，播放时降到 2 首和 1 首，再按处理器数量和播
 `app::export_window` 是导出窗口；它的预览由 `export::preview` 在 `export-preview` 线程上按需、逐样本
 定位生成，只保留最新一次请求，拖动再快也不会积压。
 
-`export::run` 在 `video-export` 线程上执行一次文件事务：
+`export::run` 在 `video-export` 线程上执行一次文件事务。点击 **Stop**、关闭导出窗口或再次点击场景顶栏的
+**Export Video…** 都会设置当前任务的取消标志。
 
-1. 若勾选 **Normalize clip to −14 LUFS**，先走一遍 `offline::walk` 只渲染双耳立体声，用 `ebur128` 测综合
-   响度和真峰值，增益取 −14 LUFS 所需值与 0 dBTP 上限中的较小者；渲染出的立体声同时写入目标目录的临时
-   缓存，第二遍直接复用，缓存失败则重新渲染。
-2. 第二遍 `offline::walk` 同时产出画面和音频：画面复用 `backend::preview::ScenePreview`，但走样本时钟而不是
-   `Instant`，`ObjectMeters` 也在样本时间上推进；片段开始前的预卷按 10 ms 网格推进，让 400 ms 表头和轨迹
-   历史覆盖片段开头。音频固定为 SAF 双耳（选中 Room 时用 Room，采样率取房间原生率），HpTF 默认关闭。
+1. 为双耳音轨勾选 **Normalize clip to −14 LUFS** 后，先用 `offline::walk` 渲染音频。`ebur128` 测量所选片段的
+   综合响度和真峰值。综合响度为有限值时，`normalization_gain` 计算达到 −14 LUFS 所需的增益，并以编码前
+   0 dBTP 为真峰值上限。若综合响度非有限（如片段不足 400 ms 或整段低于门限），直接返回单位增益，跳过真峰值限制。
+   测量时将立体声写入目标目录的临时缓存，缓存创建或写入失败时在导出阶段重新渲染。
+2. 导出阶段的 `offline::walk` 生成画面，仅在需要音轨且没有可用缓存时渲染音频。画面复用
+   `backend::preview::ScenePreview`，与 `ObjectMeters` 一起按样本时钟推进。片段开始前的预卷按 10 ms 网格推进，
+   让 400 ms 表头和轨迹历史覆盖片段开头。双耳渲染沿用 SAF HRTF 或 Room，Room 使用房间原生采样率。HpTF 默认关闭。
 3. 编码在 `video-export-encode` 线程上进行（4 个像素缓冲、16 条消息深度），写入目标目录的
    `.spatial-export-*` 临时文件，完成后才落到目标路径；未确认替换时不覆盖已有文件，也拒绝与源文件同路径。
 

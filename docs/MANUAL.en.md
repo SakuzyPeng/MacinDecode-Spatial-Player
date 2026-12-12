@@ -945,10 +945,12 @@ longer. A decode failure mid-track reports the access unit and time.
 
 ## Exporting the object view
 
-Export the 3D scene with a binaural soundtrack as a video. With a track or the built-in demo open, **Export
-Video…** in the scene toolbar opens the export window; click it again to close it. Export renders offline
-with its own decoder, so it does not disturb playback and needs no audio device. It is available in the
-Apple silicon Mac and Windows x64 builds.
+On Apple silicon Macs and Windows x64, open a track or the built-in demo and click **Export Video…** in the
+scene toolbar to open the export window. Export runs offline with its own decoder, so it does not disturb
+playback and needs no audio device.
+
+**Keep the export window open until the export finishes.** Closing the window or clicking **Export Video…**
+again in the scene toolbar cancels the running export.
 
 ### Preview and clip
 
@@ -982,15 +984,19 @@ renderer currently selected — Room when a room is chosen, at the room's sample
 the current SOFA — shown as **Renderer** in the window. Headphone compensation is left out by default; with an
 HpTF profile loaded, tick **Include headphone HpTF**. Encode as **AAC 320k**, **ALAC 24** or **FLAC 24**.
 
-**Normalize clip to −14 LUFS** first measures the exported range's integrated loudness and true peak, then
-brings it to −14 LUFS without letting the true peak exceed 0 dBTP, so a very quiet clip may stay below the
-target. It applies only to the exported file and is independent of [volume leveling](#volume-leveling) during
-playback.
+**Normalize clip to −14 LUFS** measures the selected range's integrated loudness and applies one gain to the
+whole binaural track. It targets −14 LUFS and limits the gain to keep the true peak at or below 0 dBTP
+before encoding. This can leave the clip below the loudness target. Export normalization is independent
+of [volume leveling](#volume-leveling) during playback.
+
+Clips shorter than 400 ms or entirely below the loudness gate have no usable integrated loudness reading.
+In that case the player keeps the original level and skips the true peak limit.
 
 ### Video format, color & encoder
 
-- **MP4 · HEVC Main 10** in **SDR · Rec.709** is available now. **MOV · ProRes 422**, **Dolby Vision 8.4 ·
-  HLG** and the peak-brightness choices are not open yet and appear greyed out, with a **Coming soon** hint on hover.
+- **MP4 · HEVC Main 10** in **SDR · Rec.709** is available now. Hover over the disabled **MOV · ProRes 422**
+  or **Dolby Vision 8.4 · HLG** option to see **Coming soon**. The brightness choices under **Peak** are
+  greyed out and have no tooltip.
 - **Resolution**: 1920 × 1080, 2560 × 1440, 3840 × 2160, 1080 × 1080 (square) or 1080 × 1920 (vertical); 30,
   60 or 120 fps; **MSAA** 4× or 8× (options your GPU cannot do are greyed out).
 - **Standard / High / Archival** quality is about 10 / 18 / 30 Mb/s at 1080p60, scaled with resolution and
@@ -1002,10 +1008,10 @@ playback.
 ### Saving
 
 **Choose…** in the footer picks the destination, by default your Movies folder (Videos on Windows) and then
-the last folder used; the footer also estimates frame count and file size. **Export Video** starts; an
-existing file is replaced only after you confirm, and the source file itself cannot be overwritten. Export
-runs in the background and can be stopped from beside the progress bar at any time; a stopped or failed
-export leaves no partial file. When it finishes, **Reveal in Finder** (**Show in Explorer** on Windows)
+the last folder used. The footer also estimates frame count and file size. Click **Export Video** to start.
+The player asks before replacing an existing file and prevents overwriting the source. Click **Stop** beside
+the progress bar to cancel. A cancelled or failed export leaves no partial video at the destination.
+When the export finishes, **Reveal in Finder** (**Show in Explorer** on Windows)
 shows the result. Except for the clip range, export settings are kept across restarts.
 
 ## Looking inside a file
