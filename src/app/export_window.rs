@@ -591,7 +591,7 @@ impl Window {
                 ui.add_enabled(Config::PRORES_AVAILABLE, |ui: &mut egui::Ui| {
                     ui.selectable_value(&mut c.prores, true, "MOV · ProRes 422")
                 })
-                .on_disabled_hover_text("敬请期待");
+                .on_disabled_hover_text("Coming soon");
             });
             if c.prores != was {
                 self.path
@@ -611,7 +611,7 @@ impl Window {
                     };
                     ui.selectable_value(&mut c.hdr, true, label)
                 })
-                .on_disabled_hover_text("敬请期待");
+                .on_disabled_hover_text("Coming soon");
             });
             ui.add_enabled_ui(c.hdr, |ui| {
                 ui.horizontal_wrapped(|ui| {

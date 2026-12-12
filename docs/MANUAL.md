@@ -787,7 +787,7 @@ OpenJOC 验证。听到对象位置与声音不符时，先看这一行。
 
 ### Video format, color & encoder
 
-- 当前可用 **MP4 · HEVC Main 10**，色彩为 **SDR · Rec.709**。**MOV · ProRes 422**、**Dolby Vision 8.4 · HLG** 和峰值亮度选项暂未开放，显示为灰色。
+- 当前可用 **MP4 · HEVC Main 10**，色彩为 **SDR · Rec.709**。**MOV · ProRes 422**、**Dolby Vision 8.4 · HLG** 和峰值亮度选项暂未开放，显示为灰色，悬停时提示 **Coming soon**。
 - **Resolution**：1920 × 1080、2560 × 1440、3840 × 2160、1080 × 1080（方形）或 1080 × 1920（竖屏）；帧率 30、60 或 120 fps；
   **MSAA** 4× 或 8×（显卡不支持的选项为灰色）。
 - 质量 **Standard／High／Archival** 在 1080p60 下约为 10／18／30 Mb/s，随分辨率和帧率等比缩放，最高 240 Mb/s。

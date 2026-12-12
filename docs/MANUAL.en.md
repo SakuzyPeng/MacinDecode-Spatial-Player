@@ -990,7 +990,7 @@ playback.
 ### Video format, color & encoder
 
 - **MP4 · HEVC Main 10** in **SDR · Rec.709** is available now. **MOV · ProRes 422**, **Dolby Vision 8.4 ·
-  HLG** and the peak-brightness choices are not open yet and appear greyed out.
+  HLG** and the peak-brightness choices are not open yet and appear greyed out, with a **Coming soon** hint on hover.
 - **Resolution**: 1920 × 1080, 2560 × 1440, 3840 × 2160, 1080 × 1080 (square) or 1080 × 1920 (vertical); 30,
   60 or 120 fps; **MSAA** 4× or 8× (options your GPU cannot do are greyed out).
 - **Standard / High / Archival** quality is about 10 / 18 / 30 Mb/s at 1080p60, scaled with resolution and

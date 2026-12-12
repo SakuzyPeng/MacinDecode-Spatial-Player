@@ -81,7 +81,7 @@ fn unavailable_export_formats_stay_off_and_show_a_hint_on_hover() {
         frame(vec![egui::Event::PointerMoved(rect.center())]);
         frame(vec![]); // Let egui measure the tooltip before it paints it.
         assert!(
-            frame(vec![]).iter().any(|(s, ..)| s == "敬请期待"),
+            frame(vec![]).iter().any(|(s, ..)| s == "Coming soon"),
             "{label}"
         );
     }
