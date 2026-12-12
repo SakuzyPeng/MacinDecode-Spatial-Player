@@ -588,7 +588,10 @@ impl Window {
             let was = c.prores;
             ui.horizontal_wrapped(|ui| {
                 ui.selectable_value(&mut c.prores, false, "MP4 · HEVC Main 10");
-                ui.selectable_value(&mut c.prores, true, "MOV · ProRes 422");
+                ui.add_enabled(Config::PRORES_AVAILABLE, |ui: &mut egui::Ui| {
+                    ui.selectable_value(&mut c.prores, true, "MOV · ProRes 422")
+                })
+                .on_disabled_hover_text("敬请期待");
             });
             if c.prores != was {
                 self.path
@@ -600,15 +603,15 @@ impl Window {
             }
             ui.horizontal_wrapped(|ui| {
                 ui.selectable_value(&mut c.hdr, false, "SDR · Rec.709");
-                ui.selectable_value(
-                    &mut c.hdr,
-                    true,
-                    if c.prores {
+                ui.add_enabled(c.hdr_available(), |ui: &mut egui::Ui| {
+                    let label = if c.prores {
                         "HDR · HLG"
                     } else {
                         "Dolby Vision 8.4 · HLG"
-                    },
-                );
+                    };
+                    ui.selectable_value(&mut c.hdr, true, label)
+                })
+                .on_disabled_hover_text("敬请期待");
             });
             ui.add_enabled_ui(c.hdr, |ui| {
                 ui.horizontal_wrapped(|ui| {

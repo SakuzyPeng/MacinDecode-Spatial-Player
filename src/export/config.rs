@@ -80,7 +80,7 @@ impl Default for Config {
             size: [1920, 1080],
             fps: 60,
             samples: 4,
-            hdr: true,
+            hdr: false,
             peak: 600,
             prores: false,
             quality: Quality::High,
@@ -118,7 +118,17 @@ pub const SIZES: [[u32; 2]; 5] = [
     [1080, 1920],
 ];
 impl Config {
+    pub const PRORES_AVAILABLE: bool = false;
+    const DOLBY_VISION_AVAILABLE: bool = false;
+
+    pub fn hdr_available(&self) -> bool {
+        self.prores || Self::DOLBY_VISION_AVAILABLE
+    }
+
     pub fn validate(&mut self) {
+        // Older preferences may select formats that are disabled in the export window.
+        self.prores &= Self::PRORES_AVAILABLE;
+        self.hdr &= self.hdr_available();
         if !SIZES.contains(&self.size) {
             self.size = [1920, 1080];
         }

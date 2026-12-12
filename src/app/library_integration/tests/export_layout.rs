@@ -32,16 +32,65 @@ fn scene_export_button_can_open_close_and_reopen_the_window() {
     assert!(app.export_window.is_none());
 }
 
-#[test]
-fn export_controls_fit_beside_the_preview_at_supported_window_sizes() {
-    let dir = tempfile::tempdir().unwrap();
-    let (mut app, ctx) = open(dir.path());
+fn open_demo_export(path: &Path) -> PlayerApp {
+    let (mut app, ctx) = open(path);
     settle(&mut app, &ctx);
     app.activate_demo(true);
     until(&mut app, &ctx, |app| {
         app.decoder.snapshot().metrics().is_some()
     });
     app.open_export();
+    app
+}
+
+#[test]
+fn unavailable_export_formats_stay_off_and_show_a_hint_on_hover() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = open_demo_export(dir.path());
+    let window = app.export_window.as_mut().unwrap();
+    let mut config = Config::default();
+    assert!(!config.prores && !config.hdr);
+    config.prores = true;
+    config.hdr = true;
+    config.validate();
+    assert!(!config.prores && !config.hdr);
+
+    let ctx = egui::Context::default();
+    crate::theme::install(&ctx);
+    let mut time = 0.;
+    let mut frame = |events| {
+        time += 1.;
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1170., 1800.),
+            )),
+            time: Some(time),
+            events,
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(raw, |ui| {
+            window.settings_panel(ui, &mut config, |_| true, app.camera);
+        });
+        output.textures_delta.clear();
+        painted_text(&output)
+    };
+    let idle = frame(vec![]);
+    for label in ["MOV · ProRes 422", "Dolby Vision 8.4 · HLG"] {
+        let (_, rect, _) = idle.iter().find(|(text, ..)| text == label).unwrap();
+        frame(vec![egui::Event::PointerMoved(rect.center())]);
+        frame(vec![]); // Let egui measure the tooltip before it paints it.
+        assert!(
+            frame(vec![]).iter().any(|(s, ..)| s == "敬请期待"),
+            "{label}"
+        );
+    }
+}
+
+#[test]
+fn export_controls_fit_beside_the_preview_at_supported_window_sizes() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = open_demo_export(dir.path());
     let window = app.export_window.as_mut().unwrap();
     for (width, height, density, motion) in [
         (900., 620., 2., Motion::Sway),
