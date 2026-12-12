@@ -38,7 +38,7 @@ python3 scripts/package.py --target aarch64-apple-darwin
 
 许可报告包括 Rust 依赖、播放器 MIT 许可、Noto CJK 字体、MacinRender 原生第三方许可，以及 FFmpeg 导出运行时的 LGPL 声明与对应源码地址，并内嵌于 About 页面。OpenJOC 的七个 crate（含 `vendor/` 下的两份副本）必须以 Apache-2.0 出现在 cargo-about 报告中，缺任何一个打包即失败。图标沿用 `assets/icons/`，不另建一套品牌资源。
 
-打包工具与稳定许可输入放在 `.ci-tools/`，避免 Cargo 缓存清理破坏 .NET 工具结构。Core 的 Rust crate 与播放器同一个 Cargo 依赖图，其许可由 cargo-about 一并列出；原生许可 bundle 覆盖岛的 C/C++ 第三方库。打包后解包核对文件和哈希，再搬移完整程序载荷运行 SQLite/设置检查、VBAP／内置双耳渲染的实际 Scene 提交、播放进度及图形窗口。运行时只允许系统组件及显卡驱动。分别采集原生渲染与窗口初始化的加载证据，拒绝应用旁边、构建目录或 Homebrew 中的动态库。检查通过才输出 `dist/` 的安装包、校验和和构建清单。失败日志保存在 `target/packaging-failures/`。
+打包工具与稳定许可输入放在 `.ci-tools/`，避免 Cargo 缓存清理破坏 .NET 工具结构。Core 的 Rust crate 与播放器同一个 Cargo 依赖图，其许可由 cargo-about 一并列出；原生许可 bundle 覆盖岛的 C/C++ 第三方库。打包后解包核对文件和哈希，再搬移完整程序载荷运行 SQLite/设置检查、VBAP／内置双耳渲染的实际 Scene 提交、播放进度及图形窗口。分别采集原生渲染与窗口初始化的加载证据，只允许系统组件、显卡驱动和[视频导出运行时](#视频导出运行时)清单内的随包动态库。检查通过才输出 `dist/` 的安装包、校验和和构建清单。失败日志保存在 `target/packaging-failures/`。
 
 ## CI 与发布
 
@@ -67,17 +67,21 @@ Windows 打包回归还使用独立产品 GUID、注册表键和临时安装目�
 `video-export` feature 只在 `aarch64-apple-darwin` 与 `x86_64-pc-windows-msvc` 上生效。`crates/video-export/build.rs`
 调用 `scripts/prepare_video_export.py`，从本仓库的 GitHub Release `video-export-sdk-ffmpeg-9.1-r3` 下载对应目标的 SDK
 压缩包，核对脚本里固定的 SHA-256 后解到被忽略的 `.ci-inputs/video-export/`，命中标记时直接复用；再以 SDK 头文件
-编译 `native.c` 为 `writer` 垫片，与 FFmpeg 9.1 的 LGPL 动态库一起放进 Cargo `OUT_DIR/video-export`。CI 按目标、
-Xcode 版本和这两个文件的哈希缓存该目录。没有网络又没有缓存时，默认 feature 的构建会失败；去掉 `video-export`
-即可构建不含导出的版本。
+编译 `native.c` 为 `writer` 垫片，与 FFmpeg 9.1 的 LGPL 动态库一起放进 Cargo `OUT_DIR/video-export`。CI 将
+`.ci-inputs/video-export/` 与 Cargo 构建目录一起缓存。缓存键包含目标平台、Xcode 版本标记以及
+`crates/macinrender/Cargo.toml` 和 `scripts/prepare_video_export.py` 的哈希。没有网络又没有缓存时，
+默认 feature 的构建会失败。去掉 `video-export` 即可构建不含导出的版本。
 
 `package.py` 从本次 Cargo 调用的构建脚本输出里找到这一目录（`export_runtime.build`），按 `NAMES` 精确复制到载荷：
 Windows 为 EXE 旁的 `video-export/`，macOS 为 `Contents/Frameworks/video-export/` 并逐个 ad-hoc 签名。MSI、`.app`
 和解包后的载荷都要求文件集合与 `NAMES` 完全一致。运行时加载证据检查只放行这一目录里的这些文件，其他应用旁、
-构建目录或 Homebrew 中的动态库仍然拒绝。图形窗口检查（`--smoke-test`）先校验打包的 ProRes 编码器，
-再用内置 Demo 实际导出一段 256×144 的短片，失败则报告中 `video_export` 为假、打包失败。
+构建目录或 Homebrew 中的动态库仍然拒绝。
 
-ProRes 和 Dolby Vision 目前在界面中未开放，但运行时和这项检查仍然包含它们，开放时不需要更换 SDK。
+ProRes 和 Dolby Vision 目前在界面中未开放。图形窗口检查（`--smoke-test`）会校验打包的 ProRes 编码器，
+再用内置 Demo 导出一段 256×144 的 ProRes SDR 短片（`prores: true`、`hdr: false`）。任一步失败，报告中的
+`video_export` 都会设为 `false`，打包失败。这项检查不覆盖 HEVC 或 Dolby Vision。要验证这两条路径，可在具备 GPU、
+HEVC Main 10 编码器、`ffmpeg` 和 `ffprobe` 的机器上单独运行
+`cargo test export::tests::export_demo_and_real_media -- --ignored`。
 
 ## 静态链接边界
 
