@@ -887,7 +887,7 @@ impl SpatialOutputController {
             .device_catalog_ready()
             .then(|| self.legacy.devices()))
     }
-    fn system_default(&self) -> &OutputDeviceSelection {
+    pub(crate) fn system_default(&self) -> &OutputDeviceSelection {
         #[cfg(all(windows_spatial_output, macinrender_output))]
         {
             &self.legacy.system_endpoint.selection

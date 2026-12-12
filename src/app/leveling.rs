@@ -11,8 +11,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use std::{
     io::{Read as _, Seek as _, SeekFrom},
+    path::{Path, PathBuf},
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
         mpsc,
     },
@@ -32,6 +33,25 @@ struct Measurement {
 }
 
 impl Measurement {
+    fn lookup(cache: &LoudnessCache, key: &str) -> Result<Option<Self>, String> {
+        Ok(cache
+            .lookup(key)?
+            .and_then(|value| serde_json::from_str::<Self>(&value).ok())
+            .filter(|m| m.valid()))
+    }
+
+    fn summary(self) -> String {
+        let level = self
+            .lufs
+            .map_or_else(|| "Below gate".to_string(), |l| format!("{l:.1} LUFS"));
+        let peak = if self.peak > 0. {
+            format!("{:.1} dBTP", 20. * self.peak.log10())
+        } else {
+            "Silent".into()
+        };
+        format!("{level} · {peak}")
+    }
+
     fn valid(self) -> bool {
         self.peak.is_finite()
             && self.peak >= 0.0
@@ -192,10 +212,7 @@ impl Progress {
     ) -> Result<Report, String> {
         offline::check_cancel(&self.stop)?;
         let key = profile.key(source)?;
-        if let Ok(Some(value)) = cache.lookup(&key)
-            && let Ok(measurement) = serde_json::from_str::<Measurement>(&value)
-            && measurement.valid()
-        {
+        if let Ok(Some(measurement)) = Measurement::lookup(cache, &key) {
             return Ok(Report {
                 measurement,
                 cached: true,
@@ -247,6 +264,66 @@ enum State {
     Failed(String),
 }
 
+impl State {
+    fn poll(&mut self) {
+        if let Self::Scanning(scan) = self {
+            *self = match scan.result.try_recv() {
+                Ok(Ok(report)) => Self::Ready(report),
+                Ok(Err(message)) => Self::Failed(message),
+                Err(mpsc::TryRecvError::Disconnected) => Self::Failed("Analysis stopped".into()),
+                Err(mpsc::TryRecvError::Empty) => return,
+            };
+        }
+    }
+
+    fn summary(&self) -> String {
+        match self {
+            Self::Ready(report) => report.measurement.summary(),
+            Self::Scanning(_) => "Measuring…".into(),
+            Self::Failed(_) => "Measurement failed".into(),
+        }
+    }
+}
+
+// Browsing only reads saved results. Each selection owns its result slot so
+// a late reply cannot overwrite another track or render profile.
+struct Preview {
+    path: PathBuf,
+    profile: Profile,
+    result: Arc<OnceLock<String>>,
+}
+
+impl Preview {
+    fn lookup(path: &Path, profile: Profile, cache: LoudnessCache, ctx: &egui::Context) -> Self {
+        let result = Arc::new(OnceLock::new());
+        let slot = result.clone();
+        let source = PlaybackSource::Media(crate::media::MediaSource::new(path));
+        let worker_profile = profile.clone();
+        let ctx = ctx.clone();
+        let worker = thread::Builder::new()
+            .name("loudness-lookup".into())
+            .spawn(move || {
+                let measurement = worker_profile
+                    .key(&source)
+                    .and_then(|key| Measurement::lookup(&cache, &key));
+                let _ = slot.set(match measurement {
+                    Ok(Some(m)) => m.summary(),
+                    Ok(None) => "Not measured".into(),
+                    Err(_) => "Unavailable".into(),
+                });
+                ctx.request_repaint();
+            });
+        if worker.is_err() {
+            let _ = result.set("Unavailable".into());
+        }
+        Self {
+            path: path.to_owned(),
+            profile,
+            result,
+        }
+    }
+}
+
 pub(super) struct Leveling {
     request: u64,
     gain: Arc<AtomicU32>,
@@ -255,7 +332,8 @@ pub(super) struct Leveling {
     current: Option<(Profile, State)>,
     // One predictable successor can be measured while this track plays.
     // Its worker only populates the database and never owns the live gain.
-    upcoming: Option<(std::path::PathBuf, State)>,
+    upcoming: Option<(PathBuf, State)>,
+    preview: Option<Preview>,
     pub(super) waiting: bool,
 }
 
@@ -267,6 +345,7 @@ impl Default for Leveling {
             gate: Arc::default(),
             current: None,
             upcoming: None,
+            preview: None,
             waiting: false,
         }
     }
@@ -293,6 +372,7 @@ impl Leveling {
         self.waiting = false;
         self.current = None;
         self.upcoming = None;
+        self.preview = None;
     }
 
     pub(super) fn reader(&self, mut reader: SceneQueueReader) -> SceneQueueReader {
@@ -322,20 +402,14 @@ impl Leveling {
         let Some((_, state)) = &mut self.current else {
             return false;
         };
-        if let State::Scanning(scan) = state {
-            *state = match scan.result.try_recv() {
-                Ok(Ok(report)) => {
-                    self.gain
-                        .store(report.measurement.gain().to_bits(), Ordering::Relaxed);
-                    State::Ready(report)
-                }
-                Ok(Err(message)) => State::Failed(message),
-                Err(mpsc::TryRecvError::Disconnected) => State::Failed("Analysis stopped".into()),
-                Err(mpsc::TryRecvError::Empty) => return true,
+        if matches!(state, State::Scanning(_)) {
+            state.poll();
+            let gain = match state {
+                State::Ready(report) => report.measurement.gain(),
+                State::Failed(_) => 1.0,
+                State::Scanning(_) => return true,
             };
-            if matches!(state, State::Failed(_)) {
-                self.gain.store(1f32.to_bits(), Ordering::Relaxed);
-            }
+            self.gain.store(gain.to_bits(), Ordering::Relaxed);
         }
         false
     }
@@ -353,14 +427,6 @@ impl Leveling {
             }
             Some(State::Ready(report)) => {
                 let m = report.measurement;
-                let level = m
-                    .lufs
-                    .map_or_else(|| "Below gate".to_string(), |l| format!("{l:.1} LUFS"));
-                let peak = if m.peak > 0. {
-                    format!("{:.1} dBTP", 20. * m.peak.log10())
-                } else {
-                    "Silent".into()
-                };
                 let cache = if let Some(error) = &report.warning {
                     format!(" · Not saved ({error})")
                 } else if report.cached {
@@ -368,14 +434,82 @@ impl Leveling {
                 } else {
                     String::new()
                 };
-                format!("{level} · {peak} · Gain {:+.1} dB{cache}", m.gain_db())
+                format!("{} · Gain {:+.1} dB{cache}", m.summary(), m.gain_db())
             }
             Some(State::Failed(message)) => format!("Original level · {message}"),
         }
     }
+
+    fn sidebar_summary(
+        &mut self,
+        ctx: &egui::Context,
+        path: &Path,
+        profile: Profile,
+        playing: bool,
+        cache: LoudnessCache,
+    ) -> String {
+        if let Some((active, state)) = &self.current
+            && *active == profile
+        {
+            if playing {
+                self.preview = None;
+                return state.summary();
+            }
+            if let Some((next, state)) = &mut self.upcoming
+                && next == path
+            {
+                self.preview = None;
+                state.poll();
+                if matches!(state, State::Scanning(_)) {
+                    ctx.request_repaint_after(Duration::from_millis(100));
+                }
+                return state.summary();
+            }
+        }
+        if self
+            .preview
+            .as_ref()
+            .is_some_and(|p| p.path != path || p.profile != profile)
+        {
+            self.preview = None;
+        }
+        let preview = self
+            .preview
+            .get_or_insert_with(|| Preview::lookup(path, profile, cache, ctx));
+        preview
+            .result
+            .get()
+            .cloned()
+            .unwrap_or_else(|| "Checking…".into())
+    }
 }
 
 impl PlayerApp {
+    pub(super) fn apac_loudness(&mut self, ctx: &egui::Context) -> Option<String> {
+        use crate::inspection::{InspectionReport, InspectionState};
+        let Some(path) = self
+            .selected_path()
+            .filter(|path| {
+                matches!(self.inspection.state(path), Some(InspectionState::Ready(snapshot))
+                if matches!(snapshot.report, InspectionReport::Apac(_)))
+            })
+            .map(Path::to_owned)
+        else {
+            self.leveling.preview = None;
+            return None;
+        };
+        let playing = self.leveling.request == self.decoder.request_id()
+            && self.decoder.active_path() == Some(path.as_path());
+        let profile = Profile::new(self.output.settings(), self.output.system_default());
+        Some(self.leveling.sidebar_summary(
+            ctx,
+            &path,
+            profile,
+            playing,
+            self.library.loudness_cache(),
+        ))
+    }
+
     pub(super) fn sync_leveling(
         &mut self,
         context: &egui::Context,

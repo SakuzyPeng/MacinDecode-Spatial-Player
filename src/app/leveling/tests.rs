@@ -122,6 +122,105 @@ fn library(dir: &Path) -> crate::library::LibraryController {
     )
 }
 
+fn read_sidebar(
+    leveling: &mut Leveling,
+    path: &Path,
+    profile: &Profile,
+    cache: &LoudnessCache,
+) -> String {
+    let ctx = egui::Context::default();
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let text = leveling.sidebar_summary(&ctx, path, profile.clone(), false, cache.clone());
+        if text != "Checking…" {
+            return text;
+        }
+        assert!(std::time::Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn sidebar_reads_only_the_selected_track_and_output_without_starting_analysis() {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = library(dir.path());
+    let cache = owner.loudness_cache();
+    let path = dir.path().join("selected.m4a");
+    let other = dir.path().join("other.m4a");
+    for file in [&path, &other] {
+        std::fs::write(file, b"only used for file identity").unwrap();
+    }
+    let speakers = profile(&OutputSettings {
+        mode: SpatialBackendKind::SystemSpatial,
+        ..Default::default()
+    });
+    let headphones = profile(&OutputSettings {
+        mode: SpatialBackendKind::SafBinaural,
+        ..Default::default()
+    });
+    let key = speakers
+        .key(&PlaybackSource::Media(MediaSource::new(&path)))
+        .unwrap();
+    cache
+        .store(&key, r#"{"lufs":-21.4,"peak":0.5}"#.into())
+        .unwrap();
+    let mut leveling = Leveling::default();
+    assert_eq!(
+        read_sidebar(&mut leveling, &path, &speakers, &cache),
+        "-21.4 LUFS · -6.0 dBTP"
+    );
+    assert_eq!(
+        read_sidebar(&mut leveling, &path, &headphones, &cache),
+        "Not measured"
+    );
+    assert_eq!(
+        read_sidebar(&mut leveling, &other, &speakers, &cache),
+        "Not measured"
+    );
+    assert!(leveling.current.is_none() && leveling.upcoming.is_none());
+    assert_eq!(leveling.gain.load(Ordering::Relaxed), 1f32.to_bits());
+}
+
+#[test]
+fn reading_the_upcoming_measurement_never_applies_its_gain() {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = library(dir.path());
+    let ctx = egui::Context::default();
+    let profile = profile(&OutputSettings::default());
+    let (send, result) = mpsc::channel();
+    let report = |lufs| Report {
+        measurement: Measurement {
+            lufs: Some(lufs),
+            peak: 0.5,
+        },
+        cached: false,
+        warning: None,
+    };
+    let path = Path::new("next.m4a");
+    let mut leveling = Leveling {
+        current: Some((profile.clone(), State::Ready(report(-18.)))),
+        upcoming: Some((
+            path.into(),
+            State::Scanning(Scan {
+                progress: Arc::default(),
+                result,
+            }),
+        )),
+        ..Default::default()
+    };
+    let mut read = |path, playing| {
+        leveling.sidebar_summary(&ctx, path, profile.clone(), playing, owner.loudness_cache())
+    };
+    assert_eq!(read(path, false), "Measuring…");
+    send.send(Ok(report(-12.))).unwrap();
+    assert_eq!(read(path, false), "-12.0 LUFS · -6.0 dBTP");
+    assert_eq!(
+        read(Path::new("current.m4a"), true),
+        "-18.0 LUFS · -6.0 dBTP"
+    );
+    assert_eq!(leveling.gain.load(Ordering::Relaxed), 1f32.to_bits());
+}
+
 #[cfg(feature = "openjoc")]
 #[test]
 fn measured_profiles_survive_restart_and_replacing_media_misses_the_cache() {
@@ -183,6 +282,17 @@ fn local_whole_track_level_and_cached_replay() {
         .unwrap();
     assert!(!report.cached);
     let m = report.measurement;
+    if let Some(path) = source.path() {
+        assert_eq!(
+            read_sidebar(
+                &mut Leveling::default(),
+                path,
+                &profile,
+                &owner.loudness_cache()
+            ),
+            m.summary()
+        );
+    }
     println!(
         "Measured {:?} LUFS, {:.3} dBTP, gain {:+.3} dB",
         m.lufs,

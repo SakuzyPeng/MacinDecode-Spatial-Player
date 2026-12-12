@@ -2757,9 +2757,15 @@ impl PlayerApp {
 
     fn draw_bitstream_info(&mut self, ui: &mut egui::Ui) {
         section_title(ui, "BITSTREAM INFO");
+        #[cfg(macinrender_output)]
+        let loudness = self.apac_loudness(ui.ctx());
+        #[cfg(not(macinrender_output))]
+        let loudness: Option<String> = None;
         let source = self.selected_source();
         let state = source.and_then(|source| self.inspection.state(source.path()));
-        let action = card(ui, |ui| bitstream_ui::draw_card(ui, source, state));
+        let action = card(ui, |ui| {
+            bitstream_ui::draw_card(ui, source, state, loudness.as_deref())
+        });
         self.handle_bitstream_action(action);
     }
 

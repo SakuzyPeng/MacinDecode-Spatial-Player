@@ -61,6 +61,11 @@ Enable **Volume leveling** above the volume slider or in **Audio settings → Ou
 It starts off and remembers your choice. Hover over the switch or open the settings page to see
 integrated loudness, true peak, playback gain and the measurement path.
 
+For a selected APAC track, **Loudness / peak** in the sidebar shows integrated loudness (LUFS)
+and true peak (dBTP) before leveling for the current output settings. Saved results remain visible
+with leveling off. If no result is available, the row reads **Not measured**. Selecting a track
+does not start a scan.
+
 The target is **−18 LUFS**, with 1 dB of true-peak headroom and up to 12 dB of boost. These limits
 can keep a track below target. One gain applies to all objects, channels and LFE for the whole track.
 Master volume, mute, object meters and video export stay independent.

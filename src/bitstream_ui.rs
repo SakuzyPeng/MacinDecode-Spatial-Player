@@ -39,13 +39,16 @@ pub fn draw_card(
     ui: &mut egui::Ui,
     source: Option<&SelectedSource>,
     state: Option<&InspectionState>,
+    apac_loudness: Option<&str>,
 ) -> Option<BitstreamAction> {
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 5.0;
         match (source, state) {
             (None, _) => draw_empty_card(ui),
             (Some(_), Some(InspectionState::Pending) | None) => draw_pending_card(ui),
-            (Some(_), Some(InspectionState::Ready(snapshot))) => draw_ready_card(ui, snapshot),
+            (Some(_), Some(InspectionState::Ready(snapshot))) => {
+                draw_ready_card(ui, snapshot, apac_loudness)
+            }
             (Some(_), Some(InspectionState::Failed(error))) => draw_failed_card(ui, error),
         }
     })
@@ -79,11 +82,21 @@ fn draw_pending_card(ui: &mut egui::Ui) -> Option<BitstreamAction> {
     None
 }
 
-fn draw_ready_card(ui: &mut egui::Ui, snapshot: &InspectionSnapshot) -> Option<BitstreamAction> {
+fn draw_ready_card(
+    ui: &mut egui::Ui,
+    snapshot: &InspectionSnapshot,
+    apac_loudness: Option<&str>,
+) -> Option<BitstreamAction> {
     let codec_badge = report_codec_badge(&snapshot.report);
 
     match &snapshot.report {
-        InspectionReport::Apac(report) => summary_rows(ui, APAC_LABELS, &report.summary),
+        InspectionReport::Apac(report) => {
+            let [codec, layout, _] = &report.summary;
+            compact_key_value(ui, APAC_LABELS[0], codec, 11.5);
+            compact_key_value(ui, APAC_LABELS[1], layout, 11.5);
+            compact_key_value(ui, "Loudness / peak", apac_loudness.unwrap_or("Not measured"), 10.0)
+                .on_hover_text("Whole-track loudness and true peak before volume leveling, measured for the current output settings.");
+        }
         #[cfg(feature = "openjoc")]
         InspectionReport::Eac3(report) => summary_rows(ui, EAC3_LABELS, &report.summary),
         InspectionReport::Ac4(report) => {
@@ -176,25 +189,26 @@ fn placeholder_rows(ui: &mut egui::Ui) {
 
 fn summary_rows(ui: &mut egui::Ui, labels: [&str; 3], values: &[impl AsRef<str>; 3]) {
     for (label, value) in labels.into_iter().zip(values) {
-        compact_key_value(ui, label, value.as_ref());
+        compact_key_value(ui, label, value.as_ref(), 11.5);
     }
 }
 
-fn compact_key_value(ui: &mut egui::Ui, key: &str, value: &str) {
+fn compact_key_value(ui: &mut egui::Ui, key: &str, value: &str, size: f32) -> egui::Response {
     ui.horizontal(|ui| {
         ui.label(RichText::new(key).size(11.5).color(theme::MUTED));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.add(
                 egui::Label::new(
                     RichText::new(value)
-                        .size(11.5)
+                        .size(size)
                         .monospace()
                         .color(theme::TEXT),
                 )
                 .truncate(),
             );
         });
-    });
+    })
+    .response
 }
 
 fn report_codec_badge(report: &InspectionReport) -> String {
@@ -512,7 +526,7 @@ fn draw_ready_details(ui: &mut egui::Ui, report: &InspectionReport) {
         .inner_margin(egui::Margin::symmetric(20, 8))
         .show(ui, |ui| {
             let show_clear = !filter.query.is_empty();
-            let (_, clear) = egui::containers::Sides::new().shrink_left().show(
+            let ((), clear) = egui::containers::Sides::new().shrink_left().show(
                 ui,
                 |ui| {
                     ui.add(
@@ -1371,10 +1385,14 @@ mod tests {
     fn apac_card_labels_match_the_values_at_sidebar_width() {
         use super::*;
         let source = SelectedSource::from_path("track.m4a".into()).unwrap();
-        let values = ["APAC · 48000 Hz", "7.1.4 · 12 ch", "Not applied"];
+        let values = [
+            "APAC · 48000 Hz",
+            "7.1.4 · 12 ch",
+            "-18.2 LUFS · -12.4 dBTP",
+        ];
         let state = InspectionState::Ready(Box::new(InspectionSnapshot {
             report: InspectionReport::Apac(FieldReport {
-                summary: values.map(str::to_owned),
+                summary: [values[0].into(), values[1].into(), "Not applied".into()],
                 fields: Vec::new(),
             }),
             full_text: String::new(),
@@ -1384,17 +1402,13 @@ mod tests {
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
             ui.set_width(310.0 - 2.0 * 18.0);
             ui_kit::card(ui, |ui| {
-                draw_card(ui, Some(&source), Some(&state));
+                draw_card(ui, Some(&source), Some(&state), Some(values[2]));
             });
         });
         output.textures_delta.clear();
-        for (label, value) in [
-            "Codec / sample rate",
-            "Channel layout",
-            "Metadata processing",
-        ]
-        .into_iter()
-        .zip(values)
+        for (label, value) in ["Codec / sample rate", "Channel layout", "Loudness / peak"]
+            .into_iter()
+            .zip(values)
         {
             let key = text_bounds(&output, label).expect(label);
             let text = text_bounds(&output, value).expect(value);
