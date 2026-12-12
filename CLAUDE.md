@@ -6,10 +6,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 **MacinDecode Spatial Player** (package/binary `macindecode-spatial-player`, app ID
 `com.macinrender.macindecode-spatial-player`; formerly MacinDecode AC-4 Player — the GitHub repository
-and this checkout may still carry the old name). A native desktop player and inspector for AC-4 and
-APAC spatial audio (`.m4a`, `.mp4`, `.ac4`, `.caf`), built on egui/eframe. Decoding comes from
-`MacinDecode-AC4-Core` and `MacinDecode-APAC-Core` — the app never calls a system media decoder. Decode
-runs on every platform: neither Core's crates carry a `target_os` of their own.
+and this checkout may still carry the old name). A native desktop player and inspector for AC-4,
+APAC and E-AC-3 spatial audio (`.m4a`, `.mp4`, `.ac4`, `.ec3`, `.eac3`, `.caf`), built on egui/eframe.
+Decoding comes from `MacinDecode-AC4-Core` and `MacinDecode-APAC-Core`, plus E-AC-3 / JOC through
+**OpenJOC**, an experimental third-party decoder (feature `openjoc`, labelled `OpenJOC · Experimental
+third-party` wherever it surfaces) — the app never calls a system media decoder. Decode runs on every
+platform: the player gates none of these decoders by `target_os`.
 
 The old name survives on purpose in exactly three places, each because it identifies something that
 already exists on users' machines: `preferences::migration::LEGACY_APP_ID` (the data directory to copy
@@ -32,18 +34,27 @@ What a platform adds is *playback*, and there are two independent output paths:
   any stereo device. Available on **macOS *and* Windows**; the crate is an optional dependency
   target-gated to those two, so a Linux build with the feature on simply doesn't compile it.
 
-Linux gets inspection, decode and the silent scene preview — everything except audio out.
+MacinRender also renders without a device: `backend::offline` drives its own `DecoderController`
+into a MacinRender offline session for **volume leveling** (per-track loudness measurement, applied
+at playback by `backend::track_gain`) and **video export** (`src/export/`, encoded through
+`crates/video-export`). Neither consumes the live FIFO, so neither can disturb or be disturbed by
+playback.
 
-Three default features: `decode` (the Core decoder), `macinrender` (the native renderer, which
-implies `decode`), and `posebridge` (the public pinned Rust BLE/USB library on macOS/Windows). `--no-default-features` is the inspection-only shell, and the only configuration
-that builds without the ETSI spec tables.
+Linux gets inspection, decode and the silent scene preview — everything except audio out, and so
+also no leveling or video export, which both render through MacinRender.
+
+Five default features: `decode` (the Core decoder), `macinrender` (the native renderer, which
+implies `decode`), `posebridge` (the public pinned Rust BLE/USB library on macOS/Windows), `openjoc`
+(E-AC-3 / JOC decode, implies `decode`) and `video-export` (object-view video export, implies
+`macinrender` and pulls in `ebur128`). `--no-default-features` is the inspection-only shell, and the
+only configuration that builds without the ETSI spec tables.
 
 Design docs (Chinese) carry the authoritative contracts; keep them in sync when changing the boundary
 they describe: `docs/ARCHITECTURE.md`, `docs/MACINRENDER.md` (output, Atmos label assist, head
 control, native build), `docs/WINDOWS_DECODE.md`, `docs/WINDOWS_SPATIAL_AUDIO.md`,
 `docs/PLAYLISTS.md` (persistence), `docs/STORAGE.md` (data directory, managed folders), `docs/PACKAGING.md`
-(installers, CI), `docs/POSEBRIDGE-MAGNETIC.md` (magnetic calibration guidance, the coverage grid, the
-Magnetic page).
+(installers, CI), `docs/POSEBRIDGE-ENHANCEMENT.md` (sensor-side enhancement),
+`docs/POSEBRIDGE-MAGNETIC.md` (magnetic calibration guidance, the coverage grid, the Magnetic page).
 
 Two user-facing pairs, each of which a user-visible change lands in both halves of: `README.md` /
 `README.en.md` (install, quickstart, platform support, FAQ, building) and `docs/MANUAL.md` /
@@ -83,13 +94,17 @@ library built, see below).
 
 ### Build inputs the repository does not carry
 
-Two things are fetched or generated rather than committed, and which of them you need depends on the
-features, not on the platform:
+Three things are fetched or generated rather than committed, and which of them you need depends on
+the features (and, for the export SDK, the target), not on the platform:
 
 | Feature | Input | Env |
 | --- | --- | --- |
 | `decode` | three ETSI TS 103 190 tables generated from the official spec | `MACINDECODE_AC4_SPEC_DIR` |
 | `macinrender` | MacinRender's `mradm-capi` Cargo dependency, whose `mradm-islands-sys` builds the C/C++ islands and codecs through CMake with a C++20 toolchain (macOS/Windows only); packaging also needs a checkout of the same commit for its license texts | `MACINRENDER_SOURCE_DIR` (packaging), `MRADM_NATIVE_CMAKE_ARGS` |
+| `video-export` | a checksum-pinned FFmpeg export SDK (GitHub release `video-export-sdk-ffmpeg-9.1-r3`, LGPL shared libraries, headers, Dolby Vision RPU support) that `crates/video-export/build.rs` fetches through `scripts/prepare_video_export.py` into `.ci-inputs/video-export/`, then compiles `native.c` against; only on `aarch64-apple-darwin` and `x86_64-pc-windows-msvc`, a no-op elsewhere | — (the cache directory is the override) |
+
+`openjoc` needs nothing beyond Cargo: OpenJOC is a git dependency pinned to one `rev`, and
+`vendor/openjoc-joc` replaces upstream's `openjoc-joc` through `[patch."https://github.com/SakuzyPeng/OpenJOC.git"]`.
 
 The demo score is neither: `scripts/generate-demo-score.py` fetches checksum-pinned `LilyPond`
 sources, transcribes them, and the result is committed, so no build or test reaches the network for
@@ -114,6 +129,10 @@ than falling back — set `MACINDECODE_UI_FONT_PATH` to a local copy of that exa
 `build.rs` is checked either way). `build.rs` also embeds the Windows icon/manifest and the
 cargo-about license JSON named by `MACINDECODE_LICENSES_JSON` (absent ⇒ an empty About list).
 
+On macOS/Windows the default features also need the export SDK: without network and without a
+verified copy already in `.ci-inputs/video-export/<release>/<target>/` the build fails the same way.
+Drop `video-export` from the feature list to build without it.
+
 ### Hardware/media regressions
 
 Ignored tests need `MACINDECODE_AC4_TEST_MEDIA`, and the output ones a real endpoint (a Spatial
@@ -132,6 +151,12 @@ cargo test backend::windows::tests::submits_decoded_scene_to_windows_spatial_aud
 cargo test -p macindecode-windows-spatial-audio ended_renderer_releases_objects_without_entering_failed_state -- --ignored
 bash scripts/test-atmos-assist.sh 610   # macOS Atmos label assist against the real native library
 ```
+
+Leveling, E-AC-3 and export have their own ignored suites: `app::leveling::tests` (the same media
+variable, plus `MACINDECODE_LEVEL_TEST_SETTINGS`, `MACINDECODE_LEVEL_BATCH_MEDIA`),
+`decoder::eac3::tests::qualify_local_media` (`MACINDECODE_OPENJOC_CASES` /
+`MACINDECODE_OPENJOC_RESULTS`), and `export::tests`, which need a GPU, an HEVC Main 10 encoder and
+`ffmpeg`/`ffprobe` (`MACINDECODE_EXPORT_TEST_DIR` keeps the output).
 
 The demo needs none of that either, which is why `decoder::worker::tests::plays_the_built_in_demo_without_media_or_an_index`
 and `backend::preview::tests::the_demo_walks_into_the_scene_view` are the first tests to cover the
@@ -162,9 +187,13 @@ storage file, not just the database.
 
 eframe runs **no egui pass at all** while the window is minimized or hidden, so `PlayerApp` splits
 `eframe::App`: `logic()` → `app/library_integration.rs::tick()` does all synchronisation and issues
-the repaint requests, and `ui()` only draws. `tick()` order is `poll_library` → `poll_sofa_picker` →
-`sync_inspection` → `sync_decoder` → (`restore_session_seek` or `sync_output`) → `persist_state`, and
-the order matters: `sync_output` reads the decoder's phase and current key. Moving synchronisation
+the repaint requests, and `ui()` only draws. `tick()` order is `poll_library` → the four managed-folder
+pickers (`poll_sofa_picker`, `poll_hptf_picker`, `poll_room_picker`, `poll_skin_picker`) →
+`sync_inspection` → `sync_decoder` → (`restore_session_seek` or `sync_output`) → `tick_leveling` →
+`persist_state`, and the order matters: `sync_output` reads the decoder's phase and current key, and
+calls `sync_leveling` before configuring an output so that Wait can hold playback until the track's
+gain is known. `tick_leveling` keeps batch measurements running with no output device and while the
+window is hidden. Moving synchronisation
 into `ui()` is the regression this split exists to prevent — a backgrounded player reached
 end-of-item and stopped, because nothing polled the output and nothing asked for the pass that would
 have noticed. `stage_drawn` carries "was anything drawn since the last call" into `logic`; a hidden
@@ -179,17 +208,31 @@ each frame.
 
 - `library::LibraryController` — the single SQLite owner; UI messages carry identities and immutable
   snapshots, never a connection or a file handle. Also boots preferences and the session checkpoint.
-- `inspection::InspectionController` — thread per request into `macindecode-ac4-inspect`;
-  cross-platform, read-only. `bitstream_ui.rs` renders its report.
+- `inspection::InspectionController` — one long-lived worker (16 MiB stack) that dispatches by
+  `media::MediaCodec` to `macindecode-ac4-inspect`, `apac::inspect` or `decoder::eac3::inspect`;
+  cross-platform, read-only, stale requests cancelled. `bitstream_ui.rs` renders its report.
 - `decoder::DecoderController` — command/event channels to one long-lived worker
-  (`decoder/worker.rs`) plus the shared Scene FIFO.
+  (`decoder/worker.rs`) plus the shared Scene FIFO. `DecoderController::for_loudness()` is the one
+  instance that opts Full A-JOC into Core's non-bit-exact `AjocFullDsp::Fast`; playback, the preview
+  and export stay `BitExact`.
+- `app::leveling::Leveling` — volume leveling. Analysis runs on its own decoders through
+  `backend::offline::measure_many` (one decode fanned out to every requested output profile), under
+  `leveling/scheduler.rs`'s thread and Room budgets; results live in the library's loudness cache
+  (`docs/STORAGE.md`). Playback gets only an `Arc<AtomicU32>` gain on the `SceneQueueReader`, applied
+  by `backend::track_gain` after LFE routing and ramped over one second; meters read the original
+  samples. `leveling/batch.rs` runs **Manage playlists → Measure loudness**.
+- `app::export_window::Window` (`video_export`) — the Export Video window: its own sample-accurate
+  `export::preview`, then `export::run` on a `video-export` thread, which walks the source through
+  `backend::offline::walk` and encodes through `crates/video-export`.
 - `backend::SpatialOutputController` (`backend/controller.rs`) — mode/device policy, settings hot
   swap, head control, and whichever output exists: the Windows `NativeOutputController`
   (`backend.rs`, `backend/windows.rs`) and/or the MacinRender producer (`backend/macinrender.rs`).
 - `file_catalog` — background scan and atomic import of a managed folder, one instance per
   `Kind`: `sofa/` for HRIRs and `hptf/` for AutoEq headphone profiles. The `slug` derives the
   worker thread, the staged import prefix and the `<slug>-index-v1` key in SQLite `metadata`,
-  so those three cannot drift apart.
+  so those three cannot drift apart. Room packages (`room_package::storage`, which copies only the
+  resources a manifest references) and listener skins (`skin_library`, SHA-256-deduplicated PNGs)
+  have importers of their own.
 - `head_tracking::HeadTracker` — its own clock, independent of egui repainting. Whether its pose means
   anything is `SpatialBackendKind::carries_head_orientation()`; the tracker's own enable, the Head
   page, the sensor window and the scene header puck all ask that one function, because under every
@@ -204,16 +247,26 @@ Every one of these is named; keep new ones named too.
 
 | Thread | Owner |
 | --- | --- |
-| `ac4-core-decode`, `ac4-seek-index` | `decoder/worker.rs` (the demo and APAC share `ac4-core-decode`) |
+| `ac4-core-decode`, `ac4-seek-index` | `decoder/worker.rs` (the demo, APAC and E-AC-3 share `ac4-core-decode`) |
 | `apac-seek-index` | `decoder/apac.rs` |
-| `ac4-inspection` | `inspection.rs` |
+| `ec3-seek-index` | `decoder/eac3/seek.rs` |
+| `ec3-duration` | `decoder/eac3/stream.rs` (raw E-AC-3 only, which has no container duration) |
+| `media-inspection` | `inspection.rs` |
 | `player-library` | `library.rs` |
 | `sofa-catalog`, `hptf-catalog` | `file_catalog.rs` |
+| `room-import` | `app/room_settings.rs` |
+| `skin-import` | `skin_library.rs` |
 | `listener-orientation` | `head_tracking.rs` |
-| `macinrender-scene-producer`, `hrtf-preparation`, `hptf-preparation`, `pcm-device-catalog`, `discard-prepared-output` | `backend/macinrender.rs` |
+| `posebridge-device` | `posebridge/service.rs` |
+| `macinrender-scene-producer`, `hrtf-preparation`, `hptf-preparation`, `room-loading`, `pcm-device-catalog`, `discard-prepared-output` | `backend/macinrender.rs` |
 | `prepare-audio-output` | `backend/controller.rs` |
 | `windows-audio-device-catalog` | `backend/windows.rs` |
 | `windows-spatial-audio` | `crates/windows-spatial-audio` |
+| `loudness-lookup` | `app/leveling.rs` |
+| `track-loudness`, `leveling-cache` | `app/leveling/scheduler.rs` |
+| `video-export` | `app/export_window.rs` |
+| `video-export-encode` | `export.rs` |
+| `export-preview` | `export/preview.rs` |
 
 Output changes prepare a *paused* new output on `prepare-audio-output` while the old one keeps
 playing, and only hand over from the current presentation position once preparation succeeded.
@@ -249,7 +302,7 @@ Session.
 
 ### unsafe boundary
 
-The main crate is `unsafe_code = "forbid"` (both `Cargo.toml` lints and `main.rs`). Two crates hold
+The main crate is `unsafe_code = "forbid"` (both `Cargo.toml` lints and `main.rs`). Three crates hold
 all of it, each `unsafe_op_in_unsafe_fn = "deny"` and each exposing a safe surface:
 
 - `crates/windows-spatial-audio` — COM, WASAPI, raw buffers (`Renderer`, `SpatialSource`,
@@ -258,13 +311,19 @@ all of it, each `unsafe_op_in_unsafe_fn = "deny"` and each exposing a safe surfa
 - `crates/macinrender` — the MacinRender C ABI (`Session`, cloned controls, `Config`), plus the
   Objective-C++ Atmos label assist and CoreMotion bridges. `backend/macinrender.rs` adapts onto it;
   don't leak `raw`/ABI types past that file.
+- `crates/video-export` — the export runtime, loaded at run time with `libloading`: FFmpeg's LGPL
+  shared libraries plus the `writer` shim compiled from `native.c`, found in `video-export/` beside
+  the executable (`Contents/Frameworks/video-export` in the macOS bundle, the Cargo `OUT_DIR` copy in
+  a dev build). `external.rs` drives a user-chosen `ffmpeg` with 10-bit `libx265` as a child process
+  instead. `src/export.rs` is its only caller.
 
-### Three Scene producers
+### Four Scene producers
 
-`decoder/worker.rs`'s `LoadedSource` holds all three: `LoadedMedia` (AC-4 Core decoding a file),
-`decoder::apac::Stream` (APAC Core, chosen by `media::MediaCodec` from the file's contents) and
-`DemoStream` (the synthesised demo). They share the thread, the FIFO, the `PlaybackKey`, the phases
-and end-of-stream, so no consumer knows which one is upstream. `PlaybackSource` is what the controller distinguishes;
+`decoder/worker.rs`'s `LoadedSource` holds all four: `LoadedMedia` (AC-4 Core decoding a file),
+`decoder::apac::Stream` (APAC Core, chosen by `media::MediaCodec` from the file's contents),
+`decoder::eac3::stream::Stream` (OpenJOC, `openjoc` only) and `DemoStream` (the synthesised demo).
+They share the thread, the FIFO, the `PlaybackKey`, the phases and end-of-stream, so no consumer
+knows which one is upstream. `PlaybackSource` is what the controller distinguishes;
 `media::MediaSource` stays about files, because the demo has no path and a sentinel one would reach
 the library, the file catalog and the relocate dialog as a file that had gone missing.
 
@@ -281,6 +340,23 @@ tests exercise this with the silent native output or scene preview, without medi
 
 Synthesis windows each note before mixing. Each generated block resolves its starting metadata from
 absolute time and carries unfinished gain ramps explicitly; position updates never reset gain ramps.
+
+### E-AC-3 through OpenJOC
+
+`media::ec3` picks an unencrypted `ec-3` sample entry only after AC-4 selection has run, and an APAC
+track keeps its route; raw `.ec3`/`.eac3` is recognised by content. `decoder::eac3` is the same kind
+of isolation boundary as `own_scene_frame`: OpenJOC types stay inside it, and what leaves is the
+player's own Scene block. The mode is decided once, on the first access unit — **JOC objects**
+(reconstructed rows bound to OAMD identities), **E-AC-3 channels**, or **JOC compatibility** (the I0
+independent substream, with the reason recorded) — and is what `DecodeMetrics::openjoc_mode` and the
+inspection report show. Two rules hold in every mode: dialnorm is left unapplied so programme level
+stays the same across the three modes, and object rows are released only when the QMF output that lags their
+metadata arrives (`objects.rs`). `vendor/openjoc-api` carries upstream's binding classifier, which the
+player relaxes for two known stream families; a relaxed binding is labelled **Object binding** in the
+report. `vendor/openjoc-joc` keeps the full float range of object PCM (`object-pcm`; see its
+`UPSTREAM.md`). Seeks restore the nearest in-memory decoder checkpoint (at most 32, built
+progressively by `ec3-seek-index`) or rebuild locally when the packets fully specify the state; trial
+PCM never enters the FIFO.
 
 ### The three Scene consumers
 
@@ -303,6 +379,13 @@ and master volume never enters — the meter reads content level, not the volume
 - `backend/preview.rs` (`decode`, constructed only where no renderer owns the FIFO) walks the queue
   on `Instant` — not egui input time, which freezes while hidden — and publishes positions without
   touching PCM.
+
+`backend::offline` is not a fourth consumer of the live FIFO but a private pipeline: it opens its own
+`DecoderController` on the same source, reuses `backend::preview::ScenePreview` on a sample clock
+(not `Instant`) for the pictures and their `ObjectMeters`, and a MacinRender offline session for the
+stereo. `walk` serves export (always SAF binaural, at the room's rate when a Room renderer is
+selected); `measure_many` serves leveling, decoding once to EOS and fanning each block out to every
+output profile with its own clock, filter state and meter.
 
 Coordinates are converted per consumer: `listener_render_state` maps Core/ADM `[x, y, z]` to
 `[x, z, -y]` clamped to `[-1, 1]` for the Windows API *and* for the scene view, while the MacinRender
@@ -347,8 +430,10 @@ the exact fault the split footprint exists to expose.
 
 Per-object loudness is not a standardised quantity (BS.1770 is defined over a channel-based
 programme; object audio is measured by rendering to a reference layout first). The arithmetic is
-pinned instead: `ebur128` is a **dev-dependency only**, and `backend::state`'s cross-check asserts
-agreement with `EbuR128::loudness_momentary` within 0.01 LU. Keep that test passing rather than
+pinned instead: the meters never call `ebur128` (it is a regular dependency only under
+`video-export`, where `export::analysis` measures the rendered stereo's integrated loudness and
+true peak), and `backend::state`'s cross-check asserts agreement with
+`EbuR128::loudness_momentary` within 0.01 LU. Keep that test passing rather than
 loosening it, and keep scene and bank readouts on the same selected unit. `scene3d` draws it through wgpu (real depth buffer, MSAA) with
 everything except `scene3d::gpu` unit-tested without an adapter.
 
@@ -402,6 +487,12 @@ APAC in CAF or MP4/M4A accepts seeks as soon as the valid frame count is known. 
 scanner publishes each checkpoint as it is built. Core advances from the current decoder state
 or a checkpoint to produce PCM at the requested frame.
 
+E-AC-3 in MP4 knows its duration from the container; raw E-AC-3 waits for `ec3-duration` to count
+access units. Channel and I0 modes restore filter history from the one access unit before the
+target. Object mode starts near the target when three consecutive full matrix/metadata updates
+re-establish the state, and otherwise falls back to the checkpoints above (see "E-AC-3 through
+OpenJOC").
+
 ### Persistence
 
 `library/store.rs` owns bundled SQLite (foreign keys, WAL, `synchronous=FULL`) on the
@@ -422,20 +513,31 @@ directory on every load. `docs/STORAGE.md` carries the contract.
 
 ### Platform gating
 
-Five inputs, all derived in `build.rs` (each with a matching `rustc-check-cfg`, so `unexpected_cfgs`
-stays quiet). Nothing in `src/` writes the conjunctions by hand.
+Seven inputs: two Cargo features read as they are, and five cfgs derived in `build.rs` (each with a
+matching `rustc-check-cfg`, so `unexpected_cfgs` stays quiet). Nothing in `src/` writes the
+conjunctions by hand.
 
 - **`feature = "decode"`** — there is a decoder. `decoder/worker.rs`, the parts of `decoder.rs` that
   drive it, `backend/preview.rs`, and `decoder::demo`'s synthesiser (`voice.rs`, `stage.rs`,
   `DemoProgram`), which builds Scene blocks whose constructors this gate owns. `demo/score.rs` is
   plain data and stays ungated, so the inspection-only shell still compiles it. Nothing here is
-  platform-specific: `decoder/worker.rs` imports only `std` and the Core crates and calls no OS API
+  platform-specific: `decoder/worker.rs` imports only `std` and the decoder crates and calls no OS API
   at all.
+- **`feature = "openjoc"`** — `decoder::eac3`, the `Eac3` arm of `LoadedSource` and E-AC-3
+  inspection. Without it an E-AC-3 file is still recognised and refused with `media::EC3_DISABLED`,
+  rather than being mistaken for an unknown format.
 - **`windows_spatial_output`** = Windows + `decode`. `backend/windows.rs`, `backend/source.rs`, the
   `NativeOutputController` branches of `backend.rs`.
 - **`macinrender_output`** = (macOS or Windows) + `decode` + `macinrender`. The largest gate by far:
-  `backend/macinrender.rs`, most of `backend/controller.rs`, the SOFA and layout settings.
+  `backend/macinrender.rs`, most of `backend/controller.rs`, the SOFA and layout settings, and
+  everything that renders offline: `backend::offline`, `backend::track_gain`, `app::leveling` and
+  `DecoderController::for_loudness`.
   Pair it with `target_os = "macos"` for the Atmos label assist and AirPods motion.
+- **`video_export`** = `video-export` + target `aarch64-apple-darwin` or `x86_64-pc-windows-msvc`
+  (the two targets the export SDK is published for, matching `crates/video-export/build.rs`), which
+  makes it a subset of `macinrender_output`. `src/export/`, `app::export_window`, the `Picture`/`walk`
+  half of `backend::offline`, and the typed `video_export` preferences; without it the preference is
+  kept as opaque JSON so a build without export does not discard the settings.
 - **`posebridge_input`** = macOS/Windows + `posebridge`. Device worker and UI; saved preferences remain
   portable without this gate. `posebridge::consumption`, `posebridge::mounting` and `posebridge::coverage`
   add `test` to the gate so the consumption policy, the mounting arithmetic and the calibration coverage
@@ -477,7 +579,10 @@ side of the trade.
   `#[allow(..., reason = "...")]` — the existing code always supplies a `reason`.
 - The four `MacinDecode-AC4-Core` crates are pinned to one git `rev`; bump all of them together and
   regenerate the spec tables from a matching Core checkout. `apac-core` / `apac-container` share
-  their own `rev`.
+  their own `rev`. The six OpenJOC git crates share one `rev` too, and `vendor/openjoc-api` (the
+  copied binding classifier) and `vendor/openjoc-joc` (the patched reconstruction, with
+  `UPSTREAM.md`) are copies from that same commit — re-copy both, and re-check the player's object
+  PCM changes, whenever the `rev` moves.
 - MacinRender-ADM-Core is pinned in **two** places that must name the same commit:
   `crates/macinrender/Cargo.toml` (`mradm-capi`, the Rust crate implementing the C ABI, linked as an
   rlib so ThinLTO sees one std, and `mradm-islands-sys`, named only for its link manifest) and the

@@ -1,6 +1,6 @@
 # 安装包与 CI
 
-Windows 发布当前用户 MSI，程序载荷只有一个自包含 EXE。macOS 发布 Apple Silicon PKG，安装到 `~/Applications`；`.app` 内只有主程序、Info.plist、图标和 ad-hoc 签名资源，最低系统为 **14.0**。
+Windows 发布当前用户 MSI，程序载荷是一个自包含 EXE，加上它旁边的 `video-export/` 导出运行时。macOS 发布 Apple Silicon PKG，安装到 `~/Applications`；`.app` 内只有主程序、Info.plist、图标、`Contents/Frameworks/video-export/` 导出运行时和 ad-hoc 签名资源，最低系统为 **14.0**。导出运行时是唯一允许的随包动态库，文件清单固定在 `scripts/export_runtime.py` 的 `NAMES`，见[视频导出运行时](#视频导出运行时)。
 
 Windows 程序安装到 `%LOCALAPPDATA%\Programs\MacinDecode Spatial Player`。Rust 与全部自建 C/C++ 库使用静态 CRT；MacinRender（含 Rust 数值内核）和 SQLite 编入主程序。macOS 渲染和头追代码同样静态链接，Accelerate、CoreMotion 等系统框架继续动态链接。用户数据库、播放列表、设置及自定义 SOFA 的存储格式不变。
 
@@ -32,11 +32,11 @@ python scripts/package.py --target x86_64-pc-windows-msvc
 python3 scripts/package.py --target aarch64-apple-darwin
 ```
 
-脚本为完整默认 feature 准备构建输入：从锁定的 Core 提交取得并生成 ETSI 规范表，由 Cargo 从锁定的 MacinRender 提交构建 C ABI（`mradm-capi`）及其 C/C++ 岛，并检出同一提交供取许可证原文。使用仓库固定的 Rust 1.98；生产构建不再需要 OpenBLAS、LAPACKE、Boost 或仅为旧 SDK 下载的 LLVM。规范表与源码位于被忽略的 `.ci-inputs/`，不作为发布资产。
+脚本为完整默认 feature 准备构建输入：从锁定的 Core 提交取得并生成 ETSI 规范表，由 Cargo 从锁定的 MacinRender 提交构建 C ABI（`mradm-capi`）及其 C/C++ 岛，并检出同一提交供取许可证原文；`crates/video-export` 的构建脚本取得按 SHA-256 校验的导出 SDK；OpenJOC 由 Cargo 从锁定的 git 提交取得，不需要额外输入。使用仓库固定的 Rust 1.98；生产构建不再需要 OpenBLAS、LAPACKE、Boost 或仅为旧 SDK 下载的 LLVM。规范表与源码位于被忽略的 `.ci-inputs/`，不作为发布资产。
 
 已有合法输入可通过 `MACINDECODE_AC4_SPEC_DIR`、`MACINRENDER_SOURCE_DIR` 指定。CI 使用锁定输入；本地覆盖只适合开发，构建清单会记录实际原生提交；它必须与 `MACINRENDER_SOURCE_DIR` 的提交相同，否则打包失败。
 
-许可报告包括 Rust 依赖、播放器 MIT 许可、Noto CJK 字体及 MacinRender 原生第三方许可，并内嵌于 About 页面。图标沿用 `assets/icons/`，不另建一套品牌资源。
+许可报告包括 Rust 依赖、播放器 MIT 许可、Noto CJK 字体、MacinRender 原生第三方许可，以及 FFmpeg 导出运行时的 LGPL 声明与对应源码地址，并内嵌于 About 页面。OpenJOC 的七个 crate（含 `vendor/` 下的两份副本）必须以 Apache-2.0 出现在 cargo-about 报告中，缺任何一个打包即失败。图标沿用 `assets/icons/`，不另建一套品牌资源。
 
 打包工具与稳定许可输入放在 `.ci-tools/`，避免 Cargo 缓存清理破坏 .NET 工具结构。Core 的 Rust crate 与播放器同一个 Cargo 依赖图，其许可由 cargo-about 一并列出；原生许可 bundle 覆盖岛的 C/C++ 第三方库。打包后解包核对文件和哈希，再搬移完整程序载荷运行 SQLite/设置检查、VBAP／内置双耳渲染的实际 Scene 提交、播放进度及图形窗口。运行时只允许系统组件及显卡驱动。分别采集原生渲染与窗口初始化的加载证据，拒绝应用旁边、构建目录或 Homebrew 中的动态库。检查通过才输出 `dist/` 的安装包、校验和和构建清单。失败日志保存在 `target/packaging-failures/`。
 
@@ -62,9 +62,26 @@ Windows 打包回归还使用独立产品 GUID、注册表键和临时安装目�
 
 严格的干净系统、最低系统版本、普通账户和真实音频/头追设备验收仍需实机进行；GitHub runner 预装开发工具，清理 PATH 的测试仅用于发现部署依赖泄漏。
 
+## 视频导出运行时
+
+`video-export` feature 只在 `aarch64-apple-darwin` 与 `x86_64-pc-windows-msvc` 上生效。`crates/video-export/build.rs`
+调用 `scripts/prepare_video_export.py`，从本仓库的 GitHub Release `video-export-sdk-ffmpeg-9.1-r3` 下载对应目标的 SDK
+压缩包，核对脚本里固定的 SHA-256 后解到被忽略的 `.ci-inputs/video-export/`，命中标记时直接复用；再以 SDK 头文件
+编译 `native.c` 为 `writer` 垫片，与 FFmpeg 9.1 的 LGPL 动态库一起放进 Cargo `OUT_DIR/video-export`。CI 按目标、
+Xcode 版本和这两个文件的哈希缓存该目录。没有网络又没有缓存时，默认 feature 的构建会失败；去掉 `video-export`
+即可构建不含导出的版本。
+
+`package.py` 从本次 Cargo 调用的构建脚本输出里找到这一目录（`export_runtime.build`），按 `NAMES` 精确复制到载荷：
+Windows 为 EXE 旁的 `video-export/`，macOS 为 `Contents/Frameworks/video-export/` 并逐个 ad-hoc 签名。MSI、`.app`
+和解包后的载荷都要求文件集合与 `NAMES` 完全一致。运行时加载证据检查只放行这一目录里的这些文件，其他应用旁、
+构建目录或 Homebrew 中的动态库仍然拒绝。图形窗口检查（`--smoke-test`）先校验打包的 ProRes 编码器，
+再用内置 Demo 实际导出一段 256×144 的短片，失败则报告中 `video_export` 为假、打包失败。
+
+ProRes 和 Dolby Vision 目前在界面中未开放，但运行时和这项检查仍然包含它们，开放时不需要更换 SDK。
+
 ## 静态链接边界
 
-播放器直接使用固定版本的 C ABI，FFI 仍封装在独立 crate，主程序禁止 unsafe。`mradm-islands-sys` 的链接清单提供有序的传递链接输入；构建脚本审计清单，拒绝 DLL 导入库和第三方动态库，最终安装包再检查 PE 普通／延迟导入或 Mach-O 架构、依赖及签名。头追探针仅创建和销毁控制对象，不调用采样，也不请求运动权限。
+播放器直接使用固定版本的 C ABI，FFI 仍封装在独立 crate，主程序禁止 unsafe。`mradm-islands-sys` 的链接清单提供有序的传递链接输入；构建脚本审计清单，拒绝 DLL 导入库和第三方动态库（导出运行时不在链接清单内，由 `libloading` 在运行时按需加载），最终安装包再检查 PE 普通／延迟导入或 Mach-O 架构、依赖及签名。头追探针仅创建和销毁控制对象，不调用采样，也不请求运动权限。
 
 `python scripts/package-player.py` 保留独立程序载荷的打包入口，自动嵌入许可并执行相同的依赖和运行检查，构建清单放在载荷外侧。正式安装包仍使用 `scripts/package.py`，生成 MSI／PKG、SHA-256 和含静态构建信息的清单。
 

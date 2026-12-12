@@ -18,7 +18,7 @@ headphone compensation appears in only one of them, see [playback modes](#playba
 - [The built-in demo](#the-built-in-demo)
 - [The 3D scene](#the-3d-scene)
 - [Visual settings](#visual-settings)
-  - [Element numbers (IDs)](#element-numbers-ids)
+  - [Element labels (IDs)](#element-labels-ids)
   - [Object loudness (LVL)](#object-loudness-lvl)
   - [Fading persistently silent objects](#fading-persistently-silent-objects)
   - [The meter bank](#the-meter-bank)
@@ -33,6 +33,8 @@ headphone compensation appears in only one of them, see [playback modes](#playba
   - [Headphone compensation (HpTF)](#headphone-compensation-hptf)
   - [Head tracking and listener orientation](#head-tracking-and-listener-orientation)
 - [APAC multichannel playback](#apac-multichannel-playback)
+- [E-AC-3 playback (experimental, third-party)](#e-ac-3-playback-experimental-third-party)
+- [Exporting the object view](#exporting-the-object-view)
 - [Looking inside a file](#looking-inside-a-file)
 - [Further reading](#further-reading)
 
@@ -909,13 +911,112 @@ System spatial audio sends an APAC 22.2 track to 22.2 even with a saved 7.1.4 la
 
 You can drag the timeline as soon as the duration appears. The player builds checkpoints in the background. On a first jump beyond them, the Core reads forward to the target. It trims priming and remainder and returns PCM from the requested valid-audio frame. Replay, pause and playlist controls use the existing transport. Changing the source cancels the previous work.
 
+## E-AC-3 playback (experimental, third-party)
+
+Add or drop an MP4/M4A with E-AC-3, or a raw `.ec3` or `.eac3` file. E-AC-3 is decoded by a third-party
+decoder, [a fork of OpenJOC](https://github.com/SakuzyPeng/OpenJOC/tree/0b94c5e5e9e053edc4097e75f0deb4861bdae36d), not by this project's own Core, so the whole path is marked
+**experimental**: wherever the decoder is named it reads `OpenJOC · Experimental third-party`. When an MP4
+also carries AC-4, the AC-4 track plays; an APAC track keeps the APAC route. Encrypted tracks are not supported.
+
+The **playback mode** is decided from the first access unit when the file opens and holds for the whole
+track. The playback status and the **Playback** row in **Details…** show it:
+
+| Shown as | Meaning |
+|---|---|
+| `JOC objects · N objects + LFE` | A 48 kHz JOC programme. Reconstructed objects are bound one-to-one to OAMD dynamic objects and play as objects, plus a separate LFE. The scene shows moving objects |
+| `E-AC-3 channels · layout` | Plain E-AC-3 without JOC, played as channels; each channel is a fixed cube in the scene |
+| `JOC compatibility layout` | JOC is present, but the first access unit's objects could not be bound, so the whole track plays the independent substream I0 (usually 5.1). **I0 compatibility playback** in Details… gives the reason |
+
+None of the three modes applies dialogue normalization (`dialnorm`): the object gains in the mix are kept,
+and the programme level is the same in every mode. OpenJOC handles dynamic range control while decoding.
+
+An **Object binding** row appears only for two known kinds of stream: OAMD carrying an opaque `warp=3` trim
+element whose carrier deviations are a strict subset of OpenJOC's compatibility profile, and legacy Flat 7.1
+with a 1,312-sample OAMD offset. For these the player relaxes the object binding check, and the
+correspondence between reconstructed PCM rows and OAMD dynamic objects is not yet validated by OpenJOC. If
+object positions and sound disagree, check this row first.
+
+**Seeking**: an MP4 can be dragged as soon as it opens; a raw stream needs its access units counted first,
+and the timeline unlocks when the duration appears. Channel and I0 modes restore filter history from the
+access unit before the target and land almost at once. JOC object mode can also start near the target when
+it meets consecutive complete object updates; content that carries mixing coefficients forward or ramps
+across frames resumes from in-memory checkpoints built in the background, so a first jump past them can take
+longer. A decode failure mid-track reports the access unit and time.
+
+## Exporting the object view
+
+Export the 3D scene with a binaural soundtrack as a video. With a track or the built-in demo open, **Export
+Video…** in the scene toolbar opens the export window; click it again to close it. Export renders offline
+with its own decoder, so it does not disturb playback and needs no audio device. It is available in the
+Apple silicon Mac and Windows x64 builds.
+
+### Preview and clip
+
+The left side of the window is the composition preview: drag to change the view, scroll to zoom. **Play /
+Pause** and **Reset** below it drive the preview, next to a timecode. **Full** exports the whole track and
+**Clip** a range: drag the handles on the time bar, or type into **Start** and **End**. When a clip starts
+mid-track, the player first runs through what comes before it, so meters, trails and object state match
+what normal playback would show at that point; progress reads **Preparing clip history** meanwhile.
+
+### Camera & motion
+
+- **Ortho / Persp** switches projection; **Sync from player** copies the main window's current view; **Iso**,
+  **Back**, **Side** and **Top** are presets.
+- Pick one motion: **Static** holds the view you dragged to; **Gentle sway** swings left–right (**Yaw ±°**)
+  and up–down (**Pitch ±°**) with a period and a **Sine / Ease² / Linear** curve; **360° orbit** circles the
+  scene with a period, a pitch wave and **Clockwise**; **2-point pan** moves between two views: click **Edit
+  start** (or **Edit end**) to turn the preview to that point, adjust it, then **Use this angle** to keep it.
+  Export cannot start while a point is being edited.
+
+### Stage overlays
+
+**Object IDs** puts channel names or object numbers on the cubes, and **Include level** adds the level;
+**Trails and ground marks** draws trails and floor marks; **Meters** places the meter bank at the **Bottom**
+or **Right**, in **LUFS-M** or **Fast**, as in the main window's [meter bank](#the-meter-bank); **Title and
+timecode** adds both; with a room loaded, **Physical room** draws it.
+
+### Audio track
+
+**Binaural stereo** exports a headphone mix, **Video only** pictures alone. The binaural track uses the
+renderer currently selected — Room when a room is chosen, at the room's sample rate, otherwise SAF HRTF with
+the current SOFA — shown as **Renderer** in the window. Headphone compensation is left out by default; with an
+HpTF profile loaded, tick **Include headphone HpTF**. Encode as **AAC 320k**, **ALAC 24** or **FLAC 24**.
+
+**Normalize clip to −14 LUFS** first measures the exported range's integrated loudness and true peak, then
+brings it to −14 LUFS without letting the true peak exceed 0 dBTP, so a very quiet clip may stay below the
+target. It applies only to the exported file and is independent of [volume leveling](#volume-leveling) during
+playback.
+
+### Video format, color & encoder
+
+- **MP4 · HEVC Main 10** in **SDR · Rec.709** is available now. **MOV · ProRes 422**, **Dolby Vision 8.4 ·
+  HLG** and the peak-brightness choices are not open yet and appear greyed out.
+- **Resolution**: 1920 × 1080, 2560 × 1440, 3840 × 2160, 1080 × 1080 (square) or 1080 × 1920 (vertical); 30,
+  60 or 120 fps; **MSAA** 4× or 8× (options your GPU cannot do are greyed out).
+- **Standard / High / Archival** quality is about 10 / 18 / 30 Mb/s at 1080p60, scaled with resolution and
+  frame rate, up to 240 Mb/s.
+- **Auto · hardware first** tries hardware encoders in turn (VideoToolbox on macOS; NVIDIA, Intel, AMD or
+  Media Foundation on Windows) and falls back to the external `ffmpeg` named below; **External x265** uses it
+  directly. That `ffmpeg` must have 10-bit `libx265`; enter a command name or pick it with **Browse…**.
+
+### Saving
+
+**Choose…** in the footer picks the destination, by default your Movies folder (Videos on Windows) and then
+the last folder used; the footer also estimates frame count and file size. **Export Video** starts; an
+existing file is replaced only after you confirm, and the source file itself cannot be overwritten. Export
+runs in the background and can be stopped from beside the progress bar at any time; a stopped or failed
+export leaves no partial file. When it finishes, **Reveal in Finder** (**Show in Explorer** on Windows)
+shows the result. Except for the clip range, export settings are kept across restarts.
+
 ## Looking inside a file
 
 **No playback required.** Two ways in:
 
 - **Details…** on the file card — the bitstream details window: container, presentation, object
   count, LFE channel, bit rate and more. APAC files show their own metadata — layout, channels,
-  sample rate — rather than AC-4's fields.
+  sample rate — rather than AC-4's fields. E-AC-3 files show the decoder, container, encoded layout,
+  actual playback mode and sample rate, plus **I0 compatibility playback** and **Object binding** when
+  they apply (see [E-AC-3](#e-ac-3-playback-experimental-third-party)).
 - The **`...`** menu next to the scene heading — output compatibility notices, the software-binaural
   shortcut, and **Playback diagnostics** for buffering, decode and output state. The menu button
   changes color when a notice is available, without taking a separate row above the scene.

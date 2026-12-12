@@ -15,7 +15,7 @@
 - [内置演示曲目](#内置演示曲目)
 - [三维场景](#三维场景)
 - [Visual settings](#visual-settings)
-  - [元素编号（IDs）](#元素编号ids)
+  - [元素标签（IDs）](#元素标签ids)
   - [响度显示（LVL）](#响度显示lvl)
   - [持续静音对象淡出](#持续静音对象淡出)
   - [表带（Meter bank）](#表带meter-bank)
@@ -30,6 +30,8 @@
   - [耳机补偿（HpTF）](#耳机补偿hptf)
   - [头部追踪与听者朝向](#头部追踪与听者朝向)
 - [APAC 多声道](#apac-多声道)
+- [E-AC-3（实验性第三方）](#e-ac-3实验性第三方)
+- [导出对象视图](#导出对象视图)
 - [查看文件内部](#查看文件内部)
 - [延伸阅读](#延伸阅读)
 
@@ -726,12 +728,85 @@ APAC 22.2 在系统空间音频下直接输出 22 个主声道和两路独立 LF
 
 打开时只读元数据，总时长出现后即可拖动进度条。后台逐步生成检查点，首次跳到尚未扫到的位置时，Core 会补读到目标帧。Core 裁去编码延迟和末尾填充，输出从所选有效音频帧开始。重播、暂停和播放列表沿用现有控制，换源会取消旧任务。
 
+## E-AC-3（实验性第三方）
+
+添加或拖入含 E-AC-3 的 MP4/M4A，或裸 `.ec3`、`.eac3` 文件即可。E-AC-3 由第三方解码器 [OpenJOC 分支](https://github.com/SakuzyPeng/OpenJOC/tree/0b94c5e5e9e053edc4097e75f0deb4861bdae36d)
+解码，不是本项目自己的 Core，所以整条链路标为**实验性**：凡是显示解码器的地方都写
+`OpenJOC · Experimental third-party`。同一个 MP4 里有 AC-4 轨道时优先播放 AC-4，有 APAC 轨道时按 APAC 处理；加密轨道不支持。
+
+**播放模式**在打开文件时由第一个访问单元决定，整首不变。播放状态和 **Details…** 的 **Playback** 一行显示实际模式：
+
+| 显示 | 含义 |
+|---|---|
+| `JOC objects · N objects + LFE` | 48 kHz JOC 节目。重建的对象与 OAMD 动态对象一一绑定后作为对象播放，另带独立 LFE。场景里看到的是会移动的对象 |
+| `E-AC-3 channels · 布局` | 普通 E-AC-3（没有 JOC），按声道播放，场景里每个声道是固定位置的方块 |
+| `JOC compatibility 布局` | 有 JOC，但第一个访问单元的对象无法绑定，整首改为播放独立子流 I0（通常为 5.1）。Details… 的 **I0 compatibility playback** 写明原因 |
+
+三种模式都**不应用对白归一化**（`dialnorm`），保留混音里的对象增益，三种模式之间节目电平一致；动态范围控制由 OpenJOC 在解码时处理。
+
+**Object binding** 一行只在两类已知码流上出现：OAMD 含有不透明 `warp=3` 修剪元素且载体偏差是 OpenJOC 兼容配置偏差的真子集，
+或者带 1,312 样本 OAMD 偏移的旧版 Flat 7.1。这两类由播放器放宽了对象绑定检查，重建 PCM 行与 OAMD 动态对象的对应关系尚未经
+OpenJOC 验证。听到对象位置与声音不符时，先看这一行。
+
+**跳转**：MP4 打开即可拖动；裸流要先数完访问单元，时长出现后才能拖动。声道和 I0 模式用目标前一个访问单元恢复滤波器历史，
+几乎立即到位。JOC 对象模式遇到连续完整的对象更新时也能直接从目标附近开始；遇到沿用旧混音系数或跨帧渐变的内容，播放器从
+后台逐步建立的内存检查点恢复，所以首次跳到检查点还没覆盖的位置可能要多等一会儿。中途解码失败会显示出错的访问单元和时间。
+
+## 导出对象视图
+
+把三维场景连同双耳音轨导出成一段视频。打开音频或内置 Demo 后，场景顶栏的 **Export Video…** 会打开导出窗口，再点一次关闭。
+导出用自己的解码器离线完成，不打扰正在播放的内容，也不需要音频设备；仅 Apple Silicon Mac 和 Windows x64 安装包提供。
+
+### 预览与片段
+
+窗口左侧是构图预览：拖动改视角，滚轮缩放。下方 **Play／Pause** 和 **Reset** 控制预览，旁边是时间码。**Full** 导出整首，
+**Clip** 导出片段：在时间条上拖动起止把手，或在 **Start**、**End** 里输入。片段从中间开始时，播放器会先走一遍开头之前的内容，
+让表头、轨迹和对象状态与正常播放到这里时一样；进度显示 **Preparing clip history**。
+
+### Camera & motion
+
+- **Ortho／Persp** 切换正交和透视；**Sync from player** 把主窗口当前的视角搬过来；**Iso**、**Back**、**Side**、**Top** 是预设视角。
+- 运镜四选一：**Static** 固定在拖好的视角；**Gentle sway** 左右（**Yaw ±°**）上下（**Pitch ±°**）摆动，可设周期和
+  **Sine／Ease²／Linear** 曲线；**360° orbit** 绕场景一周，可设周期、俯仰起伏和 **Clockwise**；**2-point pan** 在两个视角间平移：
+  点 **Edit start**（或 **Edit end**）把预览转到该点，拖好后点 **Use this angle** 记下。还在编辑时不能开始导出。
+
+### Stage overlays
+
+**Object IDs** 在方块上显示声道名或对象编号，**Include level** 再加上电平；**Trails and ground marks** 是轨迹和地面标记；
+**Meters** 把表带放在画面 **Bottom** 或 **Right**，单位可选 **LUFS-M** 或 **Fast**，含义同主窗口的[表带](#表带meter-bank)；
+**Title and timecode** 显示标题和时间码；载入房间后可用 **Physical room** 画出房间。
+
+### Audio track
+
+**Binaural stereo** 导出双耳立体声，**Video only** 只导出画面。双耳音轨沿用当前选择的渲染器（选了 Room 就用 Room，采样率跟随房间；
+否则用 SAF HRTF 和当前 SOFA），窗口里会显示 **Renderer**。耳机补偿默认不进导出，已载入 HpTF 时可勾选 **Include headphone HpTF**。
+编码可选 **AAC 320k**、**ALAC 24** 或 **FLAC 24**。
+
+**Normalize clip to −14 LUFS** 先测一遍导出片段的综合响度和真峰值，再把整段调到 −14 LUFS，且真峰值不超过 0 dBTP；
+响度很低的片段因此可能达不到目标。它只作用于导出的文件，和播放时的[音量均衡](#音量均衡)互不影响。
+
+### Video format, color & encoder
+
+- 当前可用 **MP4 · HEVC Main 10**，色彩为 **SDR · Rec.709**。**MOV · ProRes 422**、**Dolby Vision 8.4 · HLG** 和峰值亮度选项暂未开放，显示为灰色。
+- **Resolution**：1920 × 1080、2560 × 1440、3840 × 2160、1080 × 1080（方形）或 1080 × 1920（竖屏）；帧率 30、60 或 120 fps；
+  **MSAA** 4× 或 8×（显卡不支持的选项为灰色）。
+- 质量 **Standard／High／Archival** 在 1080p60 下约为 10／18／30 Mb/s，随分辨率和帧率等比缩放，最高 240 Mb/s。
+- **Auto · hardware first** 依次尝试硬件编码器（macOS 为 VideoToolbox，Windows 为 NVIDIA、Intel、AMD 或 Media Foundation），都不可用时
+  回落到下面指定的外部 `ffmpeg`；**External x265** 直接使用它。外部 `ffmpeg` 必须带 10-bit `libx265`，可填命令名或点 **Browse…** 选择。
+
+### 保存
+
+底栏的 **Choose…** 选择保存位置，默认是"影片"（Windows 上为"视频"）文件夹，之后记住上次的目录；旁边显示预计帧数和文件大小。
+点 **Export Video** 开始，目标文件已存在时会先确认是否替换；不能覆盖源文件。导出在后台进行，进度条旁可以随时停止，停止或失败
+都不会留下半个文件。完成后可用 **Reveal in Finder**（Windows 上为 **Show in Explorer**）找到它。除片段起止外，导出设置在重启后保留。
+
 ## 查看文件内部
 
 **不播放也能看。** 两个入口：
 
 - 文件卡片上的 **Details…**——比特流详情窗口：容器、节目、对象数量、低频声道、码率等；APAC 文件显示
-  布局、声道和采样率等它自己的元数据，不套用 AC-4 的字段。
+  布局、声道和采样率等它自己的元数据，不套用 AC-4 的字段；E-AC-3 文件显示解码器、容器、编码布局、实际播放模式和采样率，
+  以及需要时的 **I0 compatibility playback** 与 **Object binding**（见 [E-AC-3](#e-ac-3实验性第三方)）。
 - 场景标题右侧的 **`...`** 菜单——包含输出兼容性提示、切换到软件双耳的按钮，以及 **Playback diagnostics**
   诊断窗口入口（缓冲、解码和输出状态）。有兼容性提示时菜单按钮变色，不再单独占用场景中的一行。诊断能帮你判断是文件的问题
   还是设备的问题。

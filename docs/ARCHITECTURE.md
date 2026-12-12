@@ -4,7 +4,7 @@
 
 ```text
 Native GUI (egui/eframe)
-        ├── inspection worker ── MacinDecode AC-4 inspect API / APAC container metadata
+        ├── inspection worker ── AC-4 inspect API / APAC container metadata / OpenJOC E-AC-3 probe
         │
         │ commands / immutable snapshots
 Playback coordinator
@@ -12,12 +12,16 @@ Playback coordinator
 Decode adapter ────────────── Spatial output backend
   ├── AC-4: MacinDecode scene API   ├── Windows Spatial Audio
   ├── APAC: apac-container Playback └── MacinRender Scene + device output
-  └── built-in demo (synthesised)         ├── SAF VBAP / Triple Balance → system spatial audio
-                                          └── Software binaural → stereo device
+  ├── E-AC-3: OpenJOC (experimental)      ├── SAF VBAP / Triple Balance → system spatial audio
+  └── built-in demo (synthesised)         └── Software binaural → stereo device
+
+Offline render (private decoder, no device)
+  ├── volume leveling ── MacinRender offline session → per-profile loudness / true peak
+  └── video export ───── scene preview on a sample clock + binaural stereo → crates/video-export
 ```
 
-GUI、播放协调器和解码适配器均留在 Rust 进程内，直接依赖 `macindecode-ac4-mp4`、`macindecode-ac4-scene`
-与 `apac-container` / `apac-core`，不跨语言暴露 Rust 类型或 Rust ABI。MacinRender 的 C ABI 由 Rust
+GUI、播放协调器和解码适配器均留在 Rust 进程内，直接依赖 `macindecode-ac4-mp4`、`macindecode-ac4-scene`、
+`apac-container` / `apac-core` 与 OpenJOC 的 Rust crate，不跨语言暴露 Rust 类型或 Rust ABI。MacinRender 的 C ABI 由 Rust
 crate `mradm-capi` 实现，也由 Cargo 链进同一个依赖图，但播放器只经它的 C ABI 调用。
 
 平台后端只能消费播放器内部定义的窄语义：对象稳定 ID、单声道 normalized `f32` PCM、最多两路独立 LFE、
@@ -26,11 +30,14 @@ crate `mradm-capi` 实现，也由 Cargo 链进同一个依赖图，但播放器
 
 ## 当前边界
 
-本仓库实现 GUI、只读 inspection、跨平台 AC-4 与 APAC 解码、Windows 对象直通，以及可选的 MacinRender
-系统空间音频／软件双耳输出。新输出链和固定几何、布局、LFE 默认值见 [MacinRender 集成](MACINRENDER.md)。
+本仓库实现 GUI、只读 inspection、跨平台 AC-4、APAC 与实验性 E-AC-3 解码、Windows 对象直通，以及可选的
+MacinRender 系统空间音频／软件双耳输出。MacinRender 还在不打开设备的离线会话里服务音量均衡和视频导出，见
+[离线渲染](#离线渲染音量均衡与视频导出)。新输出链和固定几何、布局、LFE 默认值见 [MacinRender 集成](MACINRENDER.md)。
 
-`decode` 控制 Core 解码；`windows_spatial_output` 表示 Windows + decode；`macinrender_output`
-表示 macOS/Windows + decode + macinrender；`spatial_output` 为两种真实输出的并集。均由
+`decode` 控制 Core 解码；`openjoc` 控制 E-AC-3 解码（关闭时仍能识别 E-AC-3 文件并明确拒绝）；
+`windows_spatial_output` 表示 Windows + decode；`macinrender_output` 表示 macOS/Windows + decode + macinrender，
+离线渲染、音量均衡和播放增益都在这一门控下；`video_export` 表示 `video-export` feature 且目标为
+`aarch64-apple-darwin` 或 `x86_64-pc-windows-msvc`；`spatial_output` 为两种真实输出的并集。几个 cfg 均由
 `build.rs` 统一生成并注册 `rustc-check-cfg`。原有 Windows 专用代码使用独立的 Windows 门控，
 共享 Scene 算术与无声预览只依赖 decode。
 
@@ -41,7 +48,8 @@ crate `mradm-capi` 实现，也由 Cargo 链进同一个依赖图，但播放器
 - `model` 校验媒体路径；`playlist` 定义稳定的媒体、列表和条目 ID、浏览状态与播放游标；
 - `library` 的独立工作线程持有 SQLite 连接，以事务提交列表操作并发布浏览/播放列表的共享快照；
   `preferences` 管理版本化 JSON、原子替换、备份与应用数据目录锁，详见 [播放列表与持久化](PLAYLISTS.md)；
-- `inspection` 在单独线程调用 `macindecode-ac4-inspect`，缓存 owned report，不阻塞 GUI；
+- `inspection` 在常驻的 `media-inspection` 线程上按 `media::MediaCodec` 分派到 `macindecode-ac4-inspect`、
+  APAC 容器元数据或 `decoder::eac3::inspect`，缓存 owned report，不阻塞 GUI；过期请求被取消；
 - `decoder` 在单独线程组合 `macindecode-ac4-mp4`、
   `macindecode-ac4-bitstream` 与 `macindecode-ac4-scene(audio-decode)`；该线程**显式**申请 16 MiB 栈。
   实测一条 20 对象的 L4 A-JOC 流完整解完：release 在 512 KiB 溢出、1 MiB 通过，debug 在 1 MiB 溢出、
@@ -52,6 +60,7 @@ crate `mradm-capi` 实现，也由 Cargo 链进同一个依赖图，但播放器
 - `decoder::worker` 把 Core 的借用 Scene view 复制为播放器自有的对象/LFE PCM、稳定元素 ID、
   起点状态与 ramp 更新，Core 类型不会越过该适配边界；同一个 worker 还持有第二条臂
   `decoder::demo`——实时合成的内置演示曲目，喂同一条 FIFO、同一个 key，见[内置演示曲目](#内置演示曲目)；
+  APAC 与 E-AC-3 也是同一 worker 上的分支，见 [APAC 适配](#apac-适配) 与 [E-AC-3 适配](#e-ac-3-适配openjoc)；
 - `media::MediaSource` 为当前选择延迟打开一次文件，并通过 `OnceLock` 共享文件句柄和 `moov`；
   inspection、index 和 decode 各自使用独立游标，只有实际定位读盘共享短锁。顺序读取使用 256 KiB 缓冲，APAC 容器按指定偏移和长度直接读取样本表与音频包。
   文件 I/O 全部在工作线程上执行。换源创建新句柄，seek 与重播沿用原句柄；纯检查构建在报告完成后释放句柄。
@@ -68,6 +77,8 @@ crate `mradm-capi` 实现，也由 Cargo 链进同一个依赖图，但播放器
   门控**：内容只是跨平台解码器类型上的算术，放在 Windows-only 的 `backend::source` 里意味着它的测试
   哪都跑不了——而这恰好是最容易算错、又最不容易被发现的一段；
 - `scene_view` 是渲染回调到 UI 的单向镜像，`app` 的 3D 对象场景从这里取数（见下节）；
+- `backend::track_gain` 是音量均衡在播放侧唯一的落点：一个随 `SceneQueueReader` 传入的标量增益，在 LFE 路由
+  之后、提交之前施加，实时变化在一秒已提交媒体内渐变；对象表头仍读原始样本；
 - `app` 连接上一曲/下一曲、顺序/单曲循环/列表循环/随机播放、Play/Pause、精确 seek、持久化设备
   选择与持久化相机视角、断开回退/恢复、拓扑自动重建、音量/静音和真实输出诊断。
 
@@ -407,7 +418,9 @@ fixture。
 4. 增加播放列表切换、连续播放、Play/Pause、欠载诊断与真实文件回归（已完成首版）。
 5. 增加 seek、Windows 设备切换与无重开恢复（已完成）。
 6. 接入 MacinRender SAF 渲染、系统空间输出、软件双耳与头部控制（已实现）。
-7. 扩展到实时 Apple AUSpatialMixer、EAR／HOA 后端，以及物理多声道设备输出。
+7. 接入 OpenJOC 的实验性 E-AC-3 / JOC 解码（已实现）。
+8. 按曲目和渲染配置的音量均衡、批量预测量，以及对象视图视频导出（已实现）。
+9. 扩展到实时 Apple AUSpatialMixer、EAR／HOA 后端，以及物理多声道设备输出。
 
 ### 跨帧元数据续接
 
@@ -437,6 +450,36 @@ fixture。
 
 离散布局以完整 layout tag 和数值语义校验，不靠声道数量猜测；16 路 HOA 与 9.1.6 分开。普通声道按 Apple 几何成为固定位置元素，22.2 的两路 LFE 按语义目的地顺序保持独立。Scene signature 比较全部 LFE ID，metadata continuity、裁剪、渲染提交和电平历史均覆盖两路。`Session::configure_lfes` 使用 C ABI 的 LFE1/LFE2 标签；系统空间音频按完整源布局选择输出，22.2 输入始终直通两个 LFE。对象节目使用 SAF 22.2 时的等功率复制仅在一路有信号时各以 `1/sqrt(2)` 复制，两路都有信号时各自原电平直通。播放器按块解析源控制并生成两路目的 PCM，原生配置始终为 Direct；单 LFE 源补齐不冲突的输出 ID，不进入源签名和表头。只有单 LFE 输出才按有信号路数归一化合成。`backend::lfe` 保存这两种路由算术和 Windows 量子组装，解码 PCM 不修改，电平表仍分别测量两路源。路由模式改变重建输出，避免归一化后的排队 PCM 被不同路由再次处理。HOA 未接入本轮播放。
 
+## E-AC-3 适配（OpenJOC）
+
+E-AC-3 / JOC 由 OpenJOC 解码，这是一个**实验性第三方**解码器，不是本项目的 Core。凡是它出现的地方都标
+`OpenJOC · Experimental third-party`。`openjoc` feature 默认开启；关闭时仍能识别 E-AC-3 文件，
+但会以 `media::EC3_DISABLED` 明确拒绝，不会把它当成未知格式。
+
+`media::ec3` 只在 AC-4 选轨之后才查找未加密的 `ec-3` sample entry，已有 APAC 轨道的文件走原有路线；
+裸 `.ec3` / `.eac3` 按内容识别。`decoder::eac3` 是和 `own_scene_frame` 同一性质的隔离边界：OpenJOC 类型
+只在模块内部，离开模块的只有播放器自有的 Scene block，下游三个消费者不知道上游是哪个解码器。
+
+播放模式由**第一个访问单元**决定，此后不再切换：
+
+- **JOC objects**：重建行先经 OpenJOC 的绑定分类器确认与 OAMD 动态对象的对应关系，再作为对象输出，另带独立 LFE；
+- **E-AC-3 channels**：普通 E-AC-3，按声道输出 PCM；
+- **JOC compatibility**：首个访问单元的 JOC 对象无法绑定时，整轨改用独立子流 I0（通常为 5.1），并记录原因。
+
+三种模式都**不施加 dialnorm**，保持与其他解码器一致的节目电平；OpenJOC 在解码时施加 DRC。QMF 输出比
+它的元数据晚到，`objects.rs` 保留每个逻辑 AU 的对象控制，直到上游时间线放出对应样本才绑定。
+
+两份 vendored 代码与 git 依赖固定在同一个 OpenJOC 提交：`vendor/openjoc-api` 复制了上游的绑定分类器，
+播放器在其中为两类已知码流放宽绑定检查（含不透明 `warp=3` 修剪元素的 OAMD，以及带 1,312 样本 OAMD
+偏移的旧版 Flat 7.1），这类绑定在报告里以 **Object binding** 标出；`vendor/openjoc-joc` 通过
+`[patch]` 替换上游重建 crate，启用 `object-pcm` 保留对象 PCM 的完整浮点范围，修改见其 `UPSTREAM.md`。
+升级 OpenJOC 时两份都要从新提交重新复制。
+
+时长：MP4 由容器给出；裸流由 `ec3-duration` 线程数访问单元后发布，此前时间线不可跳转。跳转：声道与 I0
+模式用目标前一个访问单元恢复滤波器历史；对象模式在连续三次完整矩阵／元数据更新重建状态时直接从目标附近
+开始，否则从内存检查点恢复。检查点由 `ec3-seek-index` 在后台逐步建立，全局最多 32 个，并保留最近的前台
+检查点，长曲回拖仍然便宜。试解的 PCM 永远不进入 FIFO。中途解码失败报告访问单元和时间。
+
 ## 渲染后端能力探测
 
 播放器的 `SpeakerRenderer` 是系统空间音频的算法偏好，和设备输出模式分开持久化。FFI 层将其映射到 C ABI 的 SAF / Triple Balance 枚举，并使 Scene renderer 与设备使用一致的几何。`probe_player_renderer` 在 null 输出中提交静音对象＋LFE，并等到 worker 完成；创建成功或异步 configure 已入队都不是能力证明。设备线程按三个布局探测，通过 `OnceLock` 发布给 UI，不打开实际设备。
@@ -444,3 +487,66 @@ fixture。
 Triple Balance 的 LFE 在原生边界适配为只有 LFE 有信号的完整 7.1.2 bed。补齐声道使用零增益／inactive／无信号 PCM，不进入源签名和可视化；ID 避免与源冲突。三个布局需要双 LFE 合成时 `backend::lfe::fold` 按采样解析源控制再归一化，输出是已带增益的一路 PCM，提交时移除原 LFE 的 ramp／更新，避免二次施加；重试不改变状态。gap 同样保留床 LFE 无位置的语义。Triple Balance 把合并后的 PCM 送入第一个 LFE，即使目标为 22.2 也不复制。此模式不显示 LFE 路由选项。
 
 APAC 的完整 7.1.4、9.1.6、22.2 声道布局在解码时随 Scene 配置传递到 ROOM。每路全频信号携带固定音箱标签和原生标称方向，两个低音接口按语义次序使用 LFE1、LFE2。自动坐标映射下，带校准的房间将整套馈送映射到本包的实测音箱位置，并在房间传播前施加逐箱延时、电平和 LFE 滤波。
+
+系统空间音频交给系统空间化器的声道床由 `backend::system_bed` 决定：离散节目按解码器给出的扬声器身份选源
+布局（5.1、7.1、5.1.2、5.1.4，或 7.1.4／9.1.6／22.2 沉浸布局），与对象设置无关。单声道和立体声经 5.1 床承载，
+未用总线保持静音；Windows 系统端点没有 7.1 描述符，所以 7.1 源在 Windows 上走 7.1.4。
+8.1.4.4 只为对象渲染提供，并且只在默认端点报告全部 17 路静态声道时出现，探测和端点几何见
+[WINDOWS_SPATIAL_AUDIO.md](WINDOWS_SPATIAL_AUDIO.md)。
+
+## 离线渲染：音量均衡与视频导出
+
+`backend::offline`（`macinrender_output`）在不打开设备的 MacinRender 离线会话中渲染，为两个功能服务。
+它**不消费播放用的 FIFO**：每次都为同一来源新建私有 `DecoderController`，因此既不能扰动正在播放的流，
+也不受其 seek 或换曲影响。Room 渲染时 Scene 输入会重采样到房间的原生采样率。
+
+### 音量均衡
+
+`app::leveling` 只把均衡当作播放控制：分析用独立解码器和离线渲染完成，不读实时 PCM，也不改变导出。
+`DecoderController::for_loudness()` 是唯一把 Full A-JOC 切到 Core 非 bit-exact `AjocFullDsp::Fast` 的
+实例；播放、预览和导出保持 `BitExact`。Fast 结果的缓存键带 `ac4-fast-v1/` 前缀，查找时兼容已有的严格
+结果，而旧版本永远不会把 Fast 结果误当成自己的 bit-exact 测量。
+
+测量对象是"渲染配置"而不是文件：只有改变参考信号的设置进入键（SAF HRTF 或 Room 的双耳信号含生效的
+HpTF；系统输出测交给系统空间化之前的多声道；Windows 对象直通用 SAF VBAP 7.1.4 作可重复参考）。
+`offline::measure_many` 解码一次到 EOS，把每个 block 分发给所有请求的配置，各自持有时钟、滤波器状态和
+表头。结果存入曲库，键与格式见 [STORAGE.md](STORAGE.md#音量均衡)。
+
+增益为 `−18 LUFS − 综合响度`，再受 `−1 dBTP − 真峰值` 与最多 +12 dB 两个上限约束。播放侧只拿到一个
+`Arc<AtomicU32>`，由 `backend::track_gain` 在 LFE 路由之后施加，实时变化在一秒已提交媒体内渐变；对象
+表头仍读原始样本，与"主音量不进入表头"同理。Wait 模式下 `sync_output` 先调用 `sync_leveling`，增益
+未知前不配置输出；Fast 先按原电平播放，结果到达后渐入。
+
+`leveling/scheduler.rs` 管理并发：UI 只持有订阅，不持有解码器或渲染器状态；文件身份与缓存探测在渲染预算
+之外完成，所以所有槽都忙时 Fast 仍能立即起播。只有完整缓存键相同的任务共享结果。空闲时最多 4 首、其中
+Room 最多 2 首，播放时降到 2 首和 1 首，再按处理器数量和播放缓冲情况降载。`leveling/batch.rs` 实现
+**Manage playlists → Measure loudness**：批次保存路径快照，打开的句柄、线程和订阅都与列表长度无关地有界，
+见 [PLAYLISTS.md](PLAYLISTS.md)。`tick_leveling` 在 `logic()` 中运行，窗口隐藏或没有输出设备时批量任务照常推进。
+
+### 视频导出
+
+`video_export`（feature `video-export`，且目标为 `aarch64-apple-darwin` / `x86_64-pc-windows-msvc`）。
+`app::export_window` 是导出窗口；它的预览由 `export::preview` 在 `export-preview` 线程上按需、逐样本
+定位生成，只保留最新一次请求，拖动再快也不会积压。
+
+`export::run` 在 `video-export` 线程上执行一次文件事务：
+
+1. 若勾选 **Normalize clip to −14 LUFS**，先走一遍 `offline::walk` 只渲染双耳立体声，用 `ebur128` 测综合
+   响度和真峰值，增益取 −14 LUFS 所需值与 0 dBTP 上限中的较小者；渲染出的立体声同时写入目标目录的临时
+   缓存，第二遍直接复用，缓存失败则重新渲染。
+2. 第二遍 `offline::walk` 同时产出画面和音频：画面复用 `backend::preview::ScenePreview`，但走样本时钟而不是
+   `Instant`，`ObjectMeters` 也在样本时间上推进；片段开始前的预卷按 10 ms 网格推进，让 400 ms 表头和轨迹
+   历史覆盖片段开头。音频固定为 SAF 双耳（选中 Room 时用 Room，采样率取房间原生率），HpTF 默认关闭。
+3. 编码在 `video-export-encode` 线程上进行（4 个像素缓冲、16 条消息深度），写入目标目录的
+   `.spatial-export-*` 临时文件，完成后才落到目标路径；未确认替换时不覆盖已有文件，也拒绝与源文件同路径。
+
+`crates/video-export` 是第三个 `unsafe` 边界：运行时用 `libloading` 加载随包的 FFmpeg LGPL 动态库和由
+`native.c` 编译的 `writer` 垫片，位置是可执行文件旁的 `video-export/`（macOS 包内为
+`Contents/Frameworks/video-export`，开发构建用 Cargo `OUT_DIR` 中的副本）。**External x265** 改为把帧交给
+用户指定、带 10-bit `libx265` 的 `ffmpeg` 子进程（`external.rs`）。构建时 `build.rs` 通过
+`scripts/prepare_video_export.py` 下载按 SHA-256 校验的 SDK 发布包，见 [PACKAGING.md](PACKAGING.md)。
+
+当前开放 MP4 · HEVC Main 10（Rec.709 SDR）。Dolby Vision 8.4 / HLG 与 MOV · ProRes 422 的代码路径（镜头级 LMS
+与 RGB 统计、L1/L9 元数据、ProRes 编码器校验）仍在，但 `export::config` 的 `PRORES_AVAILABLE` 与
+`DOLBY_VISION_AVAILABLE` 为 `false`，读回旧偏好时也会被 `validate` 关闭。导出设置作为 `video_export` 存在
+`settings.json`；没有该 cfg 的构建保留为不透明 JSON，不会丢掉设置。

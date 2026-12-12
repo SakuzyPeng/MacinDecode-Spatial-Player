@@ -48,7 +48,7 @@
 APAC 支持单声道、立体声、5.1、7.1、7.1.4、9.1.6、22.2，以及按帧精确跳转；HOA 暂不播放。
 系统空间音频按输入自动选择声道布局。22.2 输入直接送 22.2，macOS 上两路 LFE 各走自己的声道。详见[操作手册](docs/MANUAL.md#apac-多声道)。
 
-**E-AC-3（实验性第三方）** 使用 [OpenJOC 分支](https://github.com/SakuzyPeng/OpenJOC/tree/0b94c5e5e9e053edc4097e75f0deb4861bdae36d)。播放状态和轨道详情显示实际模式。支持绑定的 48 kHz JOC 播放重建对象和独立 LFE。播放器对两类已知码流放宽对象绑定检查。一类是 OAMD 含有指定的不透明 `warp=3` 修剪元素，且载体偏差项是 OpenJOC 兼容配置偏差项的真子集。另一类是带 1,312 样本 OAMD 偏移的旧版 Flat 7.1 码流，播放器按偏移将对象更新调度到当前或下一个访问单元。详情中的 **Object binding** 会标明这类绑定，并说明重建 PCM 行与 OAMD 动态对象的对应关系尚未经 OpenJOC 验证。普通 E-AC-3 播放声道 PCM。若首个访问单元的 JOC 对象无法绑定，整轨使用独立子流 I0（通常为 5.1），详情会给出原因。中途解码失败会显示访问单元和时间。跳转时，声道和 I0 模式用目标前的一个访问单元恢复滤波器历史。JOC 对象模式遇到连续完整的对象更新时，也能直接从目标附近开始。遇到沿用旧混音系数或跨帧渐变的内容，播放器会从内存检查点恢复。首次跳到检查点尚未覆盖的位置可能需要较长时间。
+**E-AC-3（实验性第三方）** 使用 [OpenJOC 分支](https://github.com/SakuzyPeng/OpenJOC/tree/0b94c5e5e9e053edc4097e75f0deb4861bdae36d)。播放状态和轨道详情显示实际模式。支持绑定的 48 kHz JOC 播放重建对象和独立 LFE。播放器对两类已知码流放宽对象绑定检查。一类是 OAMD 含有指定的不透明 `warp=3` 修剪元素，且载体偏差项是 OpenJOC 兼容配置偏差项的真子集。另一类是带 1,312 样本 OAMD 偏移的旧版 Flat 7.1 码流，播放器按偏移将对象更新调度到当前或下一个访问单元。详情中的 **Object binding** 会标明这类绑定，并说明重建 PCM 行与 OAMD 动态对象的对应关系尚未经 OpenJOC 验证。普通 E-AC-3 播放声道 PCM。若首个访问单元的 JOC 对象无法绑定，整轨使用独立子流 I0（通常为 5.1），详情会给出原因。中途解码失败会显示访问单元和时间。跳转时，声道和 I0 模式用目标前的一个访问单元恢复滤波器历史。JOC 对象模式遇到连续完整的对象更新时，也能直接从目标附近开始。遇到沿用旧混音系数或跨帧渐变的内容，播放器会从内存检查点恢复。首次跳到检查点尚未覆盖的位置可能需要较长时间。三种播放模式的含义见[用户手册](docs/MANUAL.md#e-ac-3实验性第三方)。
 
 对象节目使用系统空间音频时，可在 **Speakers → Speaker renderer** 中选择 SAF VBAP 或 Triple Balance。两种渲染器都可在 **Speaker layout** 中选择 7.1.4、9.1.6 或 22.2。Windows 默认端点具备全部 17 路静态声道时，还可手选 8.1.4.4。默认仍为 7.1.4。LFE 与输入限制见[扬声器渲染算法](docs/MANUAL.md#扬声器渲染算法)。
 
@@ -59,6 +59,8 @@ APAC 支持单声道、立体声、5.1、7.1、7.1.4、9.1.6、22.2，以及按�
 当前可导出 **MP4 · HEVC Main 10（Rec.709 SDR）**。Dolby Vision 8.4 和 MOV · ProRes 422 暂未开放，敬请期待。
 
 双耳音轨可选 AAC 320 kb/s、ALAC 24-bit 或 FLAC 24-bit，也可选 **Video only** 仅导出画面。双耳音频沿用当前选择的 Room 或 SAF HRTF 设置，耳机 HpTF 默认关闭。HEVC 默认尝试系统硬编，也可选择本机带有 10-bit `libx265` 的 FFmpeg。安装包包含导出需要的 LGPL 动态库，源码构建按 SHA-256 校验并复用预构建 SDK。[导出 SDK 与对应源码](https://github.com/SakuzyPeng/MacinDecode-Spatial-Player/releases/tag/video-export-sdk-ffmpeg-9.1-r3)
+
+每个选项的说明见[用户手册](docs/MANUAL.md#导出对象视图)。
 
 ## 获取应用
 

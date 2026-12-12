@@ -2,25 +2,31 @@
 
 ## 数据路径
 
-Windows 首版不调用系统媒体解码器。AC-4 压缩数据只经过锁定提交的 `MacinDecode-AC4-Core`；APAC 走
-`MacinDecode-APAC-Core`（`decoder::apac`），共用下面的 FIFO、`PlaybackKey` 与 seek 契约，见
-[ARCHITECTURE.md](ARCHITECTURE.md#apac-适配)：
+播放器不调用系统媒体解码器，这份契约也不只适用于 Windows：解码在所有平台上相同。AC-4 压缩数据只经过锁定
+提交的 `MacinDecode-AC4-Core`；APAC 走 `MacinDecode-APAC-Core`（`decoder::apac`），见
+[ARCHITECTURE.md](ARCHITECTURE.md#apac-适配)；E-AC-3 走实验性第三方解码器 OpenJOC（`decoder::eac3`），见
+[ARCHITECTURE.md](ARCHITECTURE.md#e-ac-3-适配openjoc)。三者共用下面的 FIFO 和 `PlaybackKey`，seek 各有自己的
+安全点规则：
 
 ```text
 MP4/M4A ── macindecode-ac4-mp4 ── bounded raw_ac4_frame ─┐
 raw AC-4 ─ macindecode-ac4-bitstream SyncFrameIter ──────┤
                                                           v
-                                    Ac4DecoderSession (Full A-JOC)
+                         Ac4DecoderSession (Full A-JOC objects, or a native channel bed)
                                                           │
                          normalized mono planar f32 + OAMD state/ramps
                                                           v
                                     2-second owned Scene FIFO
+                                                          ^
+APAC (CAF / MP4) ── apac-container Playback ──────────────┤
+E-AC-3 (MP4 / raw) ─ OpenJOC (objects / channels / I0) ───┘
 ```
 
 MP4 edit list、priming、composition time 与 presentation shift 在把 AU 交给 Scene Session 前用
 Core 的整数时间线 API 换算。裸流按 TOC 的 codec frame length 推进整数采样时间。
 
-活动文件只读取一次，压缩字节由当前 request 持有。初始顺序解码在完成容器/首帧探测后立即开始；
+活动文件由当前 request 持有的文件句柄按需读取：MP4 元数据（上限 64 MiB）共享一份，压缩包按描述符逐个读取，
+顺序读取使用 256 KiB 缓冲，不再把整个文件读进内存。初始顺序解码在完成容器/首帧探测后立即开始；
 独立的 `ac4-seek-index` worker 同时扫描 AU、绝对 presentation 时间和安全随机访问点，因此首次预缓冲
 不等待完整索引。索引完成前 UI 会显示 indexing 状态并禁用 seek，播放本身不受影响。
 
@@ -64,9 +70,12 @@ AU 之间以及 FIFO 满载等待时检查控制命令，因此快速连续 seek
 - `audio-decode` 由 Cargo feature `decode`（默认开）控制，与平台无关；
   `--no-default-features` 关掉它得到只做 inspection 的外壳。**没有回放后端的平台仍然能解码。**
 - presentation 使用 `AutoUnique`；多 presentation 文件会得到 Core 的结构化选择错误，尚无 UI 选择器。
-- 仅连接 Full A-JOC；Core 已明确拒绝的 channel-based、direct-object 或未实现工具不会静默回退。
-- Core 当前 MP4 API 接收完整文件切片，所以压缩源会读入内存；PCM 始终受 2 秒 FIFO 限制。
-- 活动文件在磁盘上的外部修改直到重新选择前不可见。
+- AC-4 支持 Full A-JOC 对象、Core 支持的立体声／5.1／5.1.4 原生声道床（`decoder::ac4_bed`，每个声道带
+  源扬声器标签，作为固定位置元素进入 Scene），以及 IMS 的兼容双声道。Core 明确拒绝的 direct-object 或未实现
+  工具不会静默回退。
+- 压缩数据按需读取，内存只保留元数据和当前包；PCM 始终受 2 秒 FIFO 限制。
+- 每次实际读盘前后检查文件长度和修改时间；检测到就地改写会停止播放并报错，需要把文件移除后重新添加。
+  改名、路径替换或删除不影响已打开的句柄。
 - 裸流中途改变采样率会安全报错，不跨采样率拼接时间线。
 
 原生对象提交与坐标契约见 [WINDOWS_SPATIAL_AUDIO.md](WINDOWS_SPATIAL_AUDIO.md)。
