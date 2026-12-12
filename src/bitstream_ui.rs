@@ -374,15 +374,19 @@ fn details_header(ui: &mut egui::Ui, source: &SelectedSource, state: Option<&Ins
                 .show_tooltip_when_elided(false),
             )
             .on_hover_text(&path);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let copied = snapshot.is_some_and(|snapshot| copy_report(ui, source, snapshot));
-                if ui_kit::secondary_button(ui, "Reveal file").clicked() {
-                    let _ = opener::reveal(source.path());
-                }
-                if copied {
-                    ui.colored_label(theme::SUCCESS, "Copied to clipboard");
-                }
-            });
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), ui_kit::CONTROL_HEIGHT),
+                Layout::right_to_left(Align::Center),
+                |ui| {
+                    let copied = snapshot.is_some_and(|snapshot| copy_report(ui, source, snapshot));
+                    if ui_kit::secondary_button(ui, "Reveal file").clicked() {
+                        let _ = opener::reveal(source.path());
+                    }
+                    if copied {
+                        ui.colored_label(theme::SUCCESS, "Copied to clipboard");
+                    }
+                },
+            );
 
             if let Some(snapshot) = snapshot {
                 ui.add_space(12.0);
@@ -501,15 +505,17 @@ fn draw_ready_details(ui: &mut egui::Ui, report: &InspectionReport) {
         .fill(theme::STAGE)
         .inner_margin(egui::Margin::symmetric(20, 8))
         .show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui_kit::search_bar(
-                    ui,
-                    &mut filter.query,
-                    "Filter fields (e.g. peak, DRC, CRC)…",
-                    240.0,
-                );
-                ui.checkbox(&mut filter.hide_absent, "Hide absent");
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let show_clear = !filter.query.is_empty();
+            let (_, clear) = egui::containers::Sides::new().shrink_left().show(
+                ui,
+                |ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut filter.query)
+                            .hint_text("Filter fields (e.g. peak, DRC, CRC)…")
+                            .desired_width(f32::INFINITY),
+                    );
+                },
+                |ui| {
                     if ui_kit::secondary_button(ui, "Collapse all").clicked() {
                         set_all_open = Some(false);
                     }
@@ -517,8 +523,13 @@ fn draw_ready_details(ui: &mut egui::Ui, report: &InspectionReport) {
                         set_all_open = Some(true);
                     }
                     ui_kit::badge(ui, &format!("{field_count} fields"), BadgeTone::Neutral);
-                });
-            });
+                    ui.checkbox(&mut filter.hide_absent, "Hide absent");
+                    show_clear && ui.small_button("Clear").clicked()
+                },
+            );
+            if clear {
+                filter.query.clear();
+            }
         });
     ui_kit::hairline(ui);
 
@@ -1333,9 +1344,25 @@ fn detail_fields(table: &mut DetailTable, fields: &[(&str, &ReportedField)]) {
 #[cfg(test)]
 mod tests {
     use super::{compact_content_summary, detail_field_width, object_core_layout, object_profile};
+    use eframe::egui;
+
+    fn text_bounds(output: &egui::FullOutput, text: &str) -> Option<egui::Rect> {
+        output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(value) if value.galley.job.text == text => {
+                let bounds = value.visual_bounding_rect();
+                // Glyphs snap to pixels while cell boundaries can be fractional.
+                shape
+                    .clip_rect
+                    .expand(0.5)
+                    .contains_rect(bounds)
+                    .then_some(bounds)
+            }
+            _ => None,
+        })
+    }
 
     #[test]
-    fn report_actions_clear_long_file_text_and_show_timed_copy_feedback() {
+    fn long_file_names_leave_room_for_report_actions_feedback_and_fields() {
         use super::*;
         let path = format!(
             "/Users/Listener/Music/Albums/{}.m4a",
@@ -1345,23 +1372,18 @@ mod tests {
         let state = InspectionState::Ready(Box::new(InspectionSnapshot {
             report: InspectionReport::Apac(FieldReport {
                 summary: ["APAC".into(), "Stereo".into(), "Available".into()],
-                fields: Vec::new(),
+                fields: vec![
+                    ("Sample rate".into(), "48000 Hz".into()),
+                    ("Channels".into(), "2".into()),
+                ],
             }),
             full_text: "Test bitstream report".into(),
         }));
-        let text_bounds = |output: &egui::FullOutput, text: &str| {
-            output.shapes.iter().find_map(|shape| match &shape.shape {
-                egui::Shape::Text(value) if value.galley.job.text == text => {
-                    Some(value.visual_bounding_rect())
-                }
-                _ => None,
-            })
-        };
 
-        for width in [560., 760.] {
+        for (width, height) in [(560., 420.), (760., 680.)] {
             let ctx = egui::Context::default();
             theme::install(&ctx);
-            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 420.));
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
             let frame = |time, events| {
                 let mut output = ctx.run_ui(
                     egui::RawInput {
@@ -1370,7 +1392,9 @@ mod tests {
                         events,
                         ..Default::default()
                     },
-                    |ui| details_header(ui, &source, Some(&state)),
+                    |ui| {
+                        draw_details(ui, &source, Some(&state));
+                    },
                 );
                 output.textures_delta.clear();
                 output
@@ -1382,6 +1406,22 @@ mod tests {
             };
             let copy = button(&idle, "Copy report");
             let reveal = button(&idle, "Reveal file");
+            let hide = text_bounds(&idle, "Hide absent").unwrap();
+            let count = text_bounds(&idle, "2 fields").unwrap();
+            assert!(hide.right() < count.left());
+            for label in [
+                "Codec / Sample rate",
+                "Sample rate",
+                "FIELD",
+                "APAC Stream",
+                "48000 Hz",
+            ] {
+                let bounds = text_bounds(&idle, label).unwrap_or_else(|| panic!("missing {label}"));
+                assert!(
+                    screen.contains_rect(bounds),
+                    "{label} at {bounds:?} outside {screen:?}"
+                );
+            }
             for label in [source.display_name(), &path] {
                 let bounds = text_bounds(&idle, label).expect("source text");
                 assert!(screen.contains_rect(bounds));
