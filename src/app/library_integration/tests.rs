@@ -3426,3 +3426,96 @@ fn settings_reopen_at_the_last_native_viewport_size() {
     assert!(app.settings_open);
     assert_eq!(app.settings_section, SettingsSection::Output);
 }
+
+#[cfg(macinrender_output)]
+#[test]
+fn volume_leveling_switch_shares_one_persisted_setting_without_changing_master_volume() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    crate::theme::install(&ctx);
+    settle(&mut app, &ctx);
+    assert!(!app.preferences.volume_leveling);
+    app.volume = 0.63;
+    app.muted = true;
+    let _ = ui_frame(&mut app, &ctx, 0., vec![]);
+    let before = ui_frame(&mut app, &ctx, 0.1, vec![]);
+    let (_, bounds, clip) = painted_text(&before)
+        .into_iter()
+        .find(|(s, _, _)| s == "Volume leveling")
+        .unwrap();
+    assert!(clip.contains_rect(bounds));
+    click_widget(&mut app, &ctx, bounds.center(), 0.2);
+    assert!(app.preferences.volume_leveling);
+    assert!(app.muted && (app.volume - 0.63).abs() < f32::EPSILON);
+    app.settings_open = true;
+    app.settings_section = SettingsSection::Output;
+    let _ = ui_frame(&mut app, &ctx, 0.5, vec![]);
+    let settings = ui_frame(&mut app, &ctx, 0.6, vec![]);
+    let labels = painted_text(&settings);
+    assert!(labels.iter().any(|(text, _, _)| text == "Volume leveling"));
+    assert!(
+        labels
+            .iter()
+            .any(|(text, _, _)| text.contains("Ready to measure"))
+    );
+    app.flush_persistence();
+    app.library.shutdown();
+    drop(app);
+    let (mut loaded, ctx) = open(dir.path());
+    settle(&mut loaded, &ctx);
+    assert!(loaded.preferences.volume_leveling && loaded.muted);
+    assert!((loaded.volume - 0.63).abs() < f32::EPSILON);
+}
+
+#[cfg(all(macinrender_output, feature = "openjoc"))]
+#[test]
+fn volume_leveling_prepares_the_first_block_and_bypasses_without_a_seek() {
+    use crate::backend::SpatialBackendKind;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    settle(&mut app, &ctx);
+    let path = dir.path().join("tones.ec3");
+    let bytes = std::fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/openjoc/48000-6ch.ec3"),
+    )
+    .unwrap();
+    std::fs::write(&path, bytes.repeat(4)).unwrap();
+    let list = app.library.desired_browse.unwrap();
+    app.library.mutate(Mutation::Add(list, vec![path]));
+    settle(&mut app, &ctx);
+    let entry = app.library.browse.as_ref().unwrap().entries[0].id;
+    let mut settings = app.output.settings().clone();
+    settings.mode = SpatialBackendKind::SystemSpatial;
+    settings.null_output = true;
+    app.output.install_settings(settings);
+    app.preferences.volume_leveling = true;
+    app.play_browsed_entry(entry);
+    app.playback_intent = false;
+    until(&mut app, &ctx, |a| a.leveling.waiting);
+    let request = app.decoder.request_id();
+    let epoch = app.decoder.playback_epoch();
+    assert!(!app.output.is_configured_for_playback(request, epoch));
+    until(&mut app, &ctx, |a| {
+        a.output.is_configured_for_playback(request, epoch)
+    });
+    let reader = app.leveling.reader(app.decoder.scene_reader());
+    let first = reader.track_gain();
+    assert!(first > 1.0, "{}", app.leveling.status(None));
+    assert_eq!(
+        app.decoder.scene_reader().track_gain().to_bits(),
+        1f32.to_bits()
+    );
+    app.preferences.volume_leveling = false;
+    app.tick(&ctx, false);
+    assert_eq!(reader.track_gain().to_bits(), 1f32.to_bits());
+    app.preferences.volume_leveling = true;
+    until(&mut app, &ctx, |a| {
+        a.leveling.status(None).contains("Saved result")
+    });
+    assert_eq!(reader.track_gain().to_bits(), first.to_bits());
+    assert_eq!(
+        (request, epoch),
+        (app.decoder.request_id(), app.decoder.playback_epoch())
+    );
+    assert_eq!(app.output.snapshot().playhead_frames(), 0);
+}

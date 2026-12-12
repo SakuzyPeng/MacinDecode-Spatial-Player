@@ -1,0 +1,197 @@
+use super::*;
+use crate::backend::{BinauralRenderer, SpeakerLayout, SpeakerRenderer};
+use crate::media::MediaSource;
+use std::path::Path;
+
+#[test]
+fn one_gain_matches_the_target_and_respects_true_peak_and_silence() {
+    for (lufs, peak_db, expected) in [
+        (Some(-11.3), 0.8, -6.7),
+        (Some(-19.6), -6.2, 1.6),
+        (Some(-28.), -3., 2.),
+        (Some(-42.), -25., 12.),
+        (None, -90., 0.),
+    ] {
+        let m = Measurement {
+            lufs,
+            peak: 10.0_f64.powf(peak_db / 20.),
+        };
+        assert!((m.gain_db() - expected).abs() < 1e-6);
+        assert!(20. * (m.peak * f64::from(m.gain())).log10() <= CEILING + 1e-5);
+    }
+    let silence = Measurement {
+        lufs: None,
+        peak: 0.,
+    };
+    assert_eq!(silence.gain().to_bits(), 1f32.to_bits());
+    assert!(
+        !Measurement {
+            lufs: Some(-20.),
+            peak: f64::NAN
+        }
+        .valid()
+    );
+}
+
+fn profile(settings: &OutputSettings) -> Profile {
+    Profile::new(settings, &OutputDeviceSelection::SystemDefault)
+}
+
+#[test]
+fn keys_separate_outputs_and_only_follow_active_headphone_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("headphones.txt");
+    std::fs::write(&path, "Preamp: -2 dB\n").unwrap();
+    let mut s = OutputSettings {
+        mode: SpatialBackendKind::SafBinaural,
+        ..Default::default()
+    };
+    let key = |s: &OutputSettings| profile(s).key(&PlaybackSource::Demo).unwrap();
+    let saf = key(&s);
+    s.layout = SpeakerLayout::NineOneSix;
+    s.room_levels.early.db = -10;
+    assert_eq!(saf, key(&s));
+    s.headphones.shared.profile = path.to_str().unwrap().into();
+    let hp = key(&s);
+    assert_ne!(saf, hp);
+    s.headphones.shared.tuning.bass_db = 1.;
+    assert_ne!(hp, key(&s));
+    s.headphones.shared.tuning.bass_db = 0.;
+    std::fs::write(&path, "Preamp: -10 dB\n").unwrap();
+    assert_ne!(hp, key(&s));
+    s.headphones.bypassed = true;
+    assert_eq!(saf, key(&s));
+    s.binaural_renderer = BinauralRenderer::Room;
+    let room = key(&s);
+    assert_ne!(saf, room);
+    s.room_levels.early.db = 0;
+    assert_ne!(room, key(&s));
+    s.mode = SpatialBackendKind::SystemSpatial;
+    let speakers = key(&s);
+    s.layout = SpeakerLayout::SevenOneFour;
+    assert_ne!(speakers, key(&s));
+    let vbap = key(&s);
+    s.speaker_renderer = SpeakerRenderer::TripleBalance;
+    assert_ne!(vbap, key(&s));
+    s.mode = SpatialBackendKind::WindowsSpatialAudio;
+    assert_ne!(vbap, key(&s));
+}
+
+#[test]
+fn cancellation_and_late_results_never_change_the_next_track() {
+    let mut leveling = Leveling::default();
+    let progress = Arc::new(Progress::default());
+    let (send, result) = mpsc::channel();
+    leveling.current = Some((
+        profile(&OutputSettings::default()),
+        State::Scanning(Scan {
+            progress: progress.clone(),
+            result,
+        }),
+    ));
+    send.send(Ok(Report {
+        measurement: Measurement {
+            lufs: Some(-8.),
+            peak: 0.8,
+        },
+        cached: false,
+        warning: None,
+    }))
+    .unwrap();
+    leveling.reset(2);
+    assert!(progress.stop.load(Ordering::Relaxed));
+    assert!(!leveling.poll());
+    assert_eq!(leveling.gain.load(Ordering::Relaxed), 1f32.to_bits());
+}
+
+#[cfg(feature = "openjoc")]
+fn control(path: &Path) -> PlaybackSource {
+    let data = std::fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/openjoc/48000-6ch.ec3"),
+    )
+    .unwrap();
+    std::fs::write(path, data.repeat(3)).unwrap();
+    PlaybackSource::Media(MediaSource::new(path))
+}
+
+fn library(dir: &Path) -> crate::library::LibraryController {
+    crate::library::LibraryController::new(
+        crate::preferences::DataDirectory::at(dir.into()).unwrap(),
+        crate::preferences::AppPreferences::default(),
+        egui::Context::default(),
+    )
+}
+
+#[cfg(feature = "openjoc")]
+#[test]
+fn measured_profiles_survive_restart_and_replacing_media_misses_the_cache() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tones.ec3");
+    let mut owner = library(dir.path());
+    let speakers = profile(&OutputSettings {
+        mode: SpatialBackendKind::SystemSpatial,
+        ..Default::default()
+    });
+    let headphones = profile(&OutputSettings {
+        mode: SpatialBackendKind::SafBinaural,
+        sofa: crate::backend::TEST_SOFA.into(),
+        ..Default::default()
+    });
+    let source = control(&path);
+    let measure = |profile: &Profile, cache: &LoudnessCache| {
+        let scan = Progress::default();
+        let r = scan.run(&source, profile, cache).unwrap();
+        assert!(r.measurement.lufs.is_some() && r.measurement.peak > 0.);
+        assert!(r.warning.is_none());
+        assert_eq!(r.cached, scan.frames.load(Ordering::Relaxed) == 0);
+        (r.cached, r.measurement.gain())
+    };
+    let a = measure(&speakers, &owner.loudness_cache());
+    let b = measure(&headphones, &owner.loudness_cache());
+    assert!(!a.0 && !b.0);
+    owner.shutdown();
+    drop(owner);
+    let owner = library(dir.path());
+    assert_eq!(measure(&headphones, &owner.loudness_cache()), (true, b.1));
+    assert_eq!(measure(&speakers, &owner.loudness_cache()), (true, a.1));
+    drop(source);
+    let bytes = std::fs::read(&path).unwrap();
+    std::fs::write(&path, bytes.repeat(2)).unwrap();
+    let replacement = PlaybackSource::Media(MediaSource::new(&path));
+    assert!(
+        !Progress::default()
+            .run(&replacement, &speakers, &owner.loudness_cache())
+            .unwrap()
+            .cached
+    );
+}
+
+#[test]
+#[ignore = "requires MACINDECODE_AC4_TEST_MEDIA and optional MACINDECODE_LEVEL_TEST_SETTINGS"]
+fn local_whole_track_level_and_cached_replay() {
+    let path = std::env::var_os("MACINDECODE_AC4_TEST_MEDIA").unwrap();
+    let source = PlaybackSource::Media(MediaSource::new(Path::new(&path)));
+    let dir = tempfile::tempdir().unwrap();
+    let owner = library(dir.path());
+    let settings = std::env::var_os("MACINDECODE_LEVEL_TEST_SETTINGS")
+        .map_or_else(OutputSettings::default, |file| {
+            serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap()
+        });
+    let profile = profile(&settings);
+    let report = Progress::default()
+        .run(&source, &profile, &owner.loudness_cache())
+        .unwrap();
+    assert!(!report.cached);
+    let m = report.measurement;
+    println!(
+        "Measured {:?} LUFS, {:.3} dBTP, gain {:+.3} dB",
+        m.lufs,
+        20. * m.peak.log10(),
+        m.gain_db()
+    );
+    let repeat = Progress::default()
+        .run(&source, &profile, &owner.loudness_cache())
+        .unwrap();
+    assert!(repeat.cached);
+    assert_eq!(m.gain().to_bits(), repeat.measurement.gain().to_bits());
+}

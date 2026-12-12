@@ -9,6 +9,16 @@
 
 设置文件 v2 将 HpTF 的共享方案、分耳方案和双耳旁路状态保存在 `preferences.output.headphones`。加载 v1 后，下一次保存会写入 v2，并按原有流程备份旧文件。
 
+## 音量均衡
+
+`settings.json` 中的 `preferences.volume_leveling` 默认关闭。整曲测量结果由曲库线程写入
+`library.sqlite3` 的 `metadata` 表，键以 `track-loudness-v1/` 开头。每条只保存综合响度和线性真峰值，
+回放时再计算增益。播放器不写入音频文件，也不保存整曲 PCM。
+
+键摘要包含平台、媒体路径、文件大小、修改时间、首尾各最多 4096 字节、测量路径和对应的渲染参数。
+外部 SOFA、耳机曲线和房间配置等输入还计入文件大小与修改时间。多个播放列表中引用同一文件且配置相同的条目可复用结果。
+主音量、静音、播放位置和实时头部朝向不参与匹配。取消或失败的分析不会保存部分测量。
+
 ## 从旧应用 ID 迁移
 
 改名前应用 ID 是 `com.macinrender.macindecode-ac4-player`，数据目录跟着它走。`preferences::migration`

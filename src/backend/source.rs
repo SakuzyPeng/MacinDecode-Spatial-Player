@@ -38,6 +38,8 @@ pub(super) struct SceneRenderSource {
     /// to carry across block and quantum boundaries alike. An epoch change
     /// rebuilds this whole source, so the filters never need clearing.
     loudness: [KWeighting; METER_SLOTS],
+    #[cfg(macinrender_output)]
+    track_gain: super::track_gain::TrackGain,
 }
 
 impl SceneRenderSource {
@@ -67,6 +69,8 @@ impl SceneRenderSource {
             },
             current: None,
             loudness: [KWeighting::new(sample_rate); METER_SLOTS],
+            #[cfg(macinrender_output)]
+            track_gain: super::track_gain::TrackGain::default(),
         }
     }
 
@@ -167,7 +171,7 @@ impl SceneRenderSource {
                 object.audio.position = self.last_pose.rotate_listener(object.audio.position);
             }
         }
-        Ok(RenderQuantum {
+        let quantum = RenderQuantum {
             objects: objects.into_values().map(|object| object.audio).collect(),
             lfe: lfe.map(|lfe| {
                 let render = lfe.finish();
@@ -180,7 +184,12 @@ impl SceneRenderSource {
             frames_written: u32::try_from(written).unwrap_or(u32::MAX),
             end_of_stream,
             underrun,
-        })
+        };
+        #[cfg(macinrender_output)]
+        let quantum = self
+            .track_gain
+            .apply_quantum(quantum, self.reader.track_gain());
+        Ok(quantum)
     }
 
     fn publish_scene_view(

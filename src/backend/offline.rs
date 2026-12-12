@@ -1,19 +1,20 @@
-//! Sample-clocked export of the same decoded Scene blocks used for playback.
+//! Device-independent rendering for playback loudness analysis and video export.
 use super::{
-    OutputSettings, SpatialBackendKind,
-    macinrender::{configure_generation, submit_gap, submit_offline},
-    preview::ScenePreview,
+    OutputDeviceSelection, OutputSettings,
+    macinrender::{self, configure_generation, submit_gap, submit_offline},
 };
+#[cfg(video_export)]
+use super::{SpatialBackendKind, preview::ScenePreview};
 use crate::decoder::{
     DecodePhase, DecodedSceneBlock, DecoderController, PlaybackSource, SceneSignature,
 };
+#[cfg(video_export)]
 use crate::scene_view::{SceneViewFrame, SceneViewMirror};
 use macindecode_macinrender::{RendererSettings, offline::OfflineSession};
+#[cfg(video_export)]
+use std::sync::Arc;
 use std::{
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
     thread,
     time::Duration,
 };
@@ -23,9 +24,11 @@ pub struct Timeline {
     pub start: u64,
     pub end: u64,
     pub rate: u32,
+    #[cfg(video_export)]
     pub fps: u32,
 }
 impl Timeline {
+    #[cfg(video_export)]
     pub fn frame_count(self) -> u64 {
         u64::try_from(
             (u128::from(self.end - self.start) * u128::from(self.fps))
@@ -37,9 +40,11 @@ impl Timeline {
         clippy::cast_precision_loss,
         reason = "camera animation time in seconds"
     )]
+    #[cfg(video_export)]
     pub fn motion_duration(self) -> f64 {
         self.frame_count().saturating_sub(1) as f64 / f64::from(self.fps)
     }
+    #[cfg(video_export)]
     pub fn sample(self, frame: u64) -> u64 {
         self.start
             + u64::try_from(u128::from(frame) * u128::from(self.rate) / u128::from(self.fps))
@@ -50,6 +55,7 @@ impl Timeline {
             .expect("resampled media duration fits the presentation clock")
     }
 }
+#[cfg(video_export)]
 #[derive(Clone, Debug, Default)]
 pub struct Picture {
     pub lfe_channel_labels: [Option<&'static str>; 2],
@@ -57,6 +63,7 @@ pub struct Picture {
     pub meters: crate::app::ObjectMeters,
 }
 
+#[cfg(video_export)]
 pub enum Event<'a> {
     Picture(u64, &'a Picture),
     Stereo(&'a [f32]),
@@ -65,13 +72,14 @@ pub enum Event<'a> {
 
 pub fn check_cancel(stop: &AtomicBool) -> Result<(), String> {
     if stop.load(Ordering::Relaxed) {
-        Err("Export cancelled".into())
+        Err("Offline rendering cancelled".into())
     } else {
         Ok(())
     }
 }
 
-struct AudioStream {
+struct AudioStream<'a> {
+    settings: &'a OutputSettings,
     session: OfflineSession,
     renderer: RendererSettings,
     spatial_lfe: bool,
@@ -82,13 +90,15 @@ struct AudioStream {
     signature: Option<SceneSignature>,
     buffer: Vec<f32>,
 }
-impl AudioStream {
-    fn new(settings: &OutputSettings, t: Timeline, sig: &SceneSignature) -> Result<Self, String> {
-        let mut settings = settings.clone();
-        settings.mode = SpatialBackendKind::SafBinaural;
-        let renderer = settings.renderer_for(Some(sig));
+impl<'a> AudioStream<'a> {
+    fn new(
+        settings: &'a OutputSettings,
+        renderer: RendererSettings,
+        t: Timeline,
+    ) -> Result<Self, String> {
         let rate = renderer.output_rate(t.rate);
-        let mut session = OfflineSession::new(&renderer, t.rate)?;
+        let mut session = OfflineSession::new(&macinrender::session_renderer(&renderer), t.rate)?;
+        let channels = session.channels();
         let hp = settings.hptf_request();
         if !hp.settings.is_off() {
             let ear = |path: &str| super::tuned_profile(path, hp.adjustment);
@@ -107,6 +117,7 @@ impl AudioStream {
             .and_then(|s| crate::room_package::RoomGeometry::parse(s).ok())
             .is_some_and(|s| s.spatial_lfe);
         Ok(Self {
+            settings,
             session,
             renderer,
             spatial_lfe,
@@ -115,23 +126,25 @@ impl AudioStream {
             end: t.at_rate(t.end, rate),
             input: 0,
             signature: None,
-            buffer: vec![0.0; 8192],
+            buffer: vec![0.0; 4096 * channels],
         })
     }
 
     fn pull(
         &mut self,
-        sink: &mut impl FnMut(Event) -> Result<(), String>,
+        sink: &mut impl FnMut(&[f32]) -> Result<(), String>,
     ) -> Result<(usize, bool), String> {
         let p = self.session.pull(&mut self.buffer)?;
         let next = self.position + p.frames as u64;
         let a = self.start.max(self.position);
         let b = self.end.min(next);
         if b > a {
-            sink(Event::Stereo(
-                &self.buffer[2 * usize::try_from(a - self.position).expect("within pull buffer")
-                    ..2 * usize::try_from(b - self.position).expect("within pull buffer")],
-            ))?;
+            let channels = self.session.channels();
+            sink(
+                &self.buffer[channels
+                    * usize::try_from(a - self.position).expect("within pull buffer")
+                    ..channels * usize::try_from(b - self.position).expect("within pull buffer")],
+            )?;
         }
         self.position = next;
         Ok((p.frames, p.ended))
@@ -139,7 +152,7 @@ impl AudioStream {
     fn wait(
         &mut self,
         stop: &AtomicBool,
-        sink: &mut impl FnMut(Event) -> Result<(), String>,
+        sink: &mut impl FnMut(&[f32]) -> Result<(), String>,
     ) -> Result<(), String> {
         check_cancel(stop)?;
         if self.pull(sink)?.0 == 0 {
@@ -153,7 +166,7 @@ impl AudioStream {
         sig: &SceneSignature,
         end: i64,
         stop: &AtomicBool,
-        sink: &mut impl FnMut(Event) -> Result<(), String>,
+        sink: &mut impl FnMut(&[f32]) -> Result<(), String>,
     ) -> Result<(), String> {
         if self.signature.as_ref() != Some(sig) {
             configure_generation(self.session.producer(), 1, sig, &self.renderer)?;
@@ -187,6 +200,7 @@ impl AudioStream {
             offset,
             &self.renderer,
             self.spatial_lfe,
+            self.settings,
         )? {
             self.wait(stop, sink)?;
         }
@@ -197,7 +211,7 @@ impl AudioStream {
     fn finish(
         mut self,
         stop: &AtomicBool,
-        sink: &mut impl FnMut(Event) -> Result<(), String>,
+        sink: &mut impl FnMut(&[f32]) -> Result<(), String>,
     ) -> Result<(), String> {
         self.session.producer().end(1, self.input)?;
         loop {
@@ -220,6 +234,7 @@ impl AudioStream {
     }
 }
 
+#[cfg(video_export)]
 #[allow(
     clippy::too_many_lines,
     clippy::cast_precision_loss,
@@ -244,6 +259,11 @@ pub fn walk(
     let mut meters = crate::app::ObjectMeters::default();
     let origin = std::time::Instant::now();
     let mut view: Option<ScenePreview> = None;
+    // Video export always requests a stereo headphone render.
+    let settings = settings.cloned().map(|mut settings| {
+        settings.mode = SpatialBackendKind::SafBinaural;
+        settings
+    });
     let mut audio = None;
     let mut position = 0;
     let mut index = 0;
@@ -284,14 +304,18 @@ pub fn walk(
             continue;
         }
         let sig = SceneSignature::from_block(&block);
-        if let Some(settings) = settings {
+        if let Some(settings) = &settings {
             if audio.is_none() {
-                audio = Some(AudioStream::new(settings, t, &sig)?);
+                audio = Some(AudioStream::new(
+                    settings,
+                    settings.renderer_for(Some(&sig)),
+                    t,
+                )?);
             }
             audio
                 .as_mut()
                 .unwrap()
-                .submit(&block, &sig, end, stop, &mut sink)?;
+                .submit(&block, &sig, end, stop, &mut |pcm| sink(Event::Stereo(pcm)))?;
         }
         if pictures {
             if view.as_ref().is_some_and(|v| !v.matches_signature(&sig)) {
@@ -349,12 +373,95 @@ pub fn walk(
         sink(Event::Position(position))?;
     }
     if let Some(audio) = audio {
-        audio.finish(stop, &mut sink)?;
+        audio.finish(stop, &mut |pcm| sink(Event::Stereo(pcm)))?;
     }
     Ok(())
 }
 
-#[cfg(test)]
+/// Render from sample zero through the decoder's actual EOS. An edit list or
+/// a raw input without a completed duration index must never turn a prefix
+/// into a persistent whole-track measurement.
+pub(crate) fn measure(
+    source: &PlaybackSource,
+    settings: &OutputSettings,
+    device: &OutputDeviceSelection,
+    stop: &AtomicBool,
+    progress: &AtomicU64,
+) -> Result<(f64, f64), String> {
+    let mut decoder = DecoderController::new();
+    decoder.ensure_open_source(source);
+    let reader = decoder.scene_reader();
+    let mut pipeline = None;
+    let mut clock = Timeline {
+        start: 0,
+        end: 0,
+        rate: 0,
+        #[cfg(video_export)]
+        fps: 1,
+    };
+    loop {
+        check_cancel(stop)?;
+        decoder.poll();
+        if matches!(
+            decoder.snapshot().phase(),
+            DecodePhase::Failed | DecodePhase::Unavailable
+        ) {
+            return Err(decoder
+                .snapshot()
+                .detail()
+                .unwrap_or("Cannot decode source")
+                .into());
+        }
+        let Some(block) = reader.try_pop() else {
+            if reader.is_end_of_stream() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(1));
+            continue;
+        };
+        let sig = SceneSignature::from_block(&block);
+        if pipeline.is_none() {
+            clock.rate = block.sample_rate();
+            let renderer = device.renderer_for(settings, Some(&sig));
+            let mut stream = AudioStream::new(settings, renderer, clock)?;
+            stream.end = u64::MAX;
+            let meter = stream.session.programme_meter()?;
+            pipeline = Some((stream, meter));
+        }
+        let (audio, meter) = pipeline.as_mut().expect("created above");
+        if clock.rate != block.sample_rate()
+            || (audio.signature.as_ref() != Some(&sig)
+                && audio.renderer != device.renderer_for(settings, Some(&sig)))
+        {
+            return Err("Output layout changed during loudness analysis".into());
+        }
+        if block
+            .start_frame()
+            .saturating_add(i64::from(block.duration_frames()))
+            <= audio.input
+        {
+            continue;
+        }
+        audio.submit(&block, &sig, i64::MAX, stop, &mut |pcm| {
+            meter.add_frames(pcm).map_err(|e| e.to_string())
+        })?;
+        progress.store(audio.input.cast_unsigned(), Ordering::Relaxed);
+    }
+    let (mut audio, mut meter) = pipeline.ok_or("No audio to measure")?;
+    audio.end = clock.at_rate(
+        audio.input.cast_unsigned(),
+        audio.renderer.output_rate(clock.rate),
+    );
+    audio.finish(stop, &mut |pcm| {
+        meter.add_frames(pcm).map_err(|e| e.to_string())
+    })?;
+    Ok((
+        meter.integrated().map_err(|e| e.to_string())?,
+        meter.max_true_peak().map_err(|e| e.to_string())?,
+    ))
+}
+
+#[cfg(all(video_export, test))]
 mod tests {
     use super::*;
 

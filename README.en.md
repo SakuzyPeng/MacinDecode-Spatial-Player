@@ -121,6 +121,10 @@ the checksum and build information attachments do not need to be installed. You 
 5. The transport at the bottom has previous / play / next, the timeline, volume, mute, and the
    sequential, repeat-one, repeat-all and shuffle modes.
 
+Turn on **Volume leveling** above the volume slider to match tracks toward −18 LUFS.
+One gain per track preserves musical dynamics. The player saves separate measurements for each
+output configuration. [How the first scan and playback paths work](docs/MANUAL.en.md#volume-leveling)
+
 **The 3D scene** (center of the window): drag to orbit, `Shift` + drag to pan, scroll to zoom. The
 `ISO` / `TOP` / `BACK` / `SIDE` / `RESET` buttons jump to fixed viewpoints, with a separate
 perspective/orthographic projection toggle. The scene draws at most 22 objects at once and says at
@@ -247,7 +251,7 @@ current track — the app keeps using the file handle it already opened.
 
 ## Known limits
 
-- **Playback does not match loudness automatically.** The player skips dynamic range control (DRC),
+- **Volume leveling is off by default.** The player skips bitstream dynamic range control (DRC),
   dialogue enhancement and extra downmixing. E-AC-3 channels, JOC objects and I0 compatibility
   playback all ignore dialogue normalization (`dialnorm`). Authored object gains are preserved.
 - AC-4 playback depends on Core supporting the presentation’s coding tools and layout. IMS plays its compatible stereo mix.

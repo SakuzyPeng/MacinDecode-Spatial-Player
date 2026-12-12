@@ -22,6 +22,25 @@ pub(super) struct Change {
 }
 
 impl Store {
+    #[cfg(macinrender_output)]
+    pub fn track_loudness(&self, key: &str, value: Option<&str>) -> Result<Option<String>> {
+        let key = format!("track-loudness-v1/{key}");
+        if let Some(value) = value {
+            self.connection.execute(
+                "INSERT INTO metadata(key,value) VALUES(?1,?2)
+                 ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                params![key, value],
+            )?;
+            return Ok(None);
+        }
+        Ok(self
+            .connection
+            .query_row("SELECT value FROM metadata WHERE key=?1", [key], |row| {
+                row.get(0)
+            })
+            .optional()?)
+    }
+
     /// Each managed folder keeps its own versioned derived index beside the
     /// others; `sofa-index-v1` is what earlier versions already wrote.
     fn index_key(kind: crate::file_catalog::Kind) -> String {

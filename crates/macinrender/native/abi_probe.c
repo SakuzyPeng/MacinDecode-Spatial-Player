@@ -37,6 +37,7 @@ size_t macinrender_abi_size(uint32_t type) {
     case 17: return sizeof(adm_hptf_stereo_parameters_t);
     case 18: return sizeof(adm_hptf_stereo_info_t);
     case 19: return sizeof(adm_room_config_t);
+    case 20: return sizeof(adm_scene_output_format_t);
     default: return 0;
     }
 }

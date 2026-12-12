@@ -29,6 +29,8 @@ use crate::preferences::{AppPreferences, DataDirectory};
 #[cfg(video_export)]
 mod export_window;
 mod head_puck;
+#[cfg(macinrender_output)]
+mod leveling;
 mod library_integration;
 pub(crate) mod meter_paint;
 mod room_settings;
@@ -98,6 +100,8 @@ pub struct PlayerApp {
     waiting_for_device: Option<DeviceWait>,
     volume: f32,
     muted: bool,
+    #[cfg(macinrender_output)]
+    leveling: leveling::Leveling,
     bitstream_details_open: bool,
     diagnostics_open: bool,
     settings_open: bool,
@@ -925,6 +929,8 @@ impl PlayerApp {
             waiting_for_device: None,
             volume: 0.8,
             muted: false,
+            #[cfg(macinrender_output)]
+            leveling: leveling::Leveling::default(),
             bitstream_details_open: false,
             diagnostics_open: false,
             settings_open: false,
@@ -1072,6 +1078,14 @@ impl PlayerApp {
         let playback_epoch = self.decoder.playback_epoch();
         let master_gain = if self.muted { 0.0 } else { self.volume };
         self.output.set_master_gain(master_gain);
+        #[cfg(macinrender_output)]
+        if self.leveling.needs_reset(
+            request_id,
+            self.preferences.volume_leveling,
+            self.decoder.snapshot().phase(),
+        ) {
+            self.leveling.reset(request_id);
+        }
         if self.decoder.snapshot().phase() == DecodePhase::Failed {
             // A decoder failure can arrive before the replacement output is
             // configured. End the handoff here rather than waiting forever
@@ -1183,6 +1197,11 @@ impl PlayerApp {
                 self.scene_signature(),
             )
         });
+        let ready_timing = ready_scene.map(|m| (m.target_frame(), m.duration_frames()));
+        #[cfg(macinrender_output)]
+        if self.sync_leveling(context, desired_device.as_ref()) {
+            return;
+        }
 
         if self
             .waiting_for_device
@@ -1220,10 +1239,10 @@ impl PlayerApp {
             queued_wait = self.waiting_for_device.take();
             self.playback_restore_pending = true;
         }
-        if let Some(metrics) = ready_scene
+        if let Some((target, duration)) = ready_timing
             && desired_device.is_none()
         {
-            self.wait_for_endpoint(metrics.target_frame(), metrics.duration_frames());
+            self.wait_for_endpoint(target, duration);
             self.status =
                 StatusLine::warning(self.output.device_wait_message(self.scene_signature()));
             context.request_repaint_after(Duration::from_secs(2));
@@ -1316,8 +1335,10 @@ impl PlayerApp {
                     });
                 match config {
                     Ok(config) => {
-                        self.output
-                            .ensure_configured(&config, self.decoder.scene_reader());
+                        let reader = self.decoder.scene_reader();
+                        #[cfg(macinrender_output)]
+                        let reader = self.leveling.reader(reader);
+                        self.output.ensure_configured(&config, reader);
                         if self
                             .output
                             .is_configured_for_playback(request_id, playback_epoch)
@@ -3455,12 +3476,21 @@ impl PlayerApp {
         let has_source = self.demo || self.cursor.is_some();
         let retry_failed_decode =
             self.decoder.snapshot().phase() == DecodePhase::Failed && has_source;
+        #[cfg(macinrender_output)]
+        let measuring = self.leveling.waiting;
+        #[cfg(not(macinrender_output))]
+        let measuring = false;
         let can_toggle = (!has_source && self.selected_source().is_some())
+            || measuring
             || self.resume.is_some()
             || self.output.snapshot().can_play()
             || (output_phase == OutputPhase::Ended && has_source)
             || retry_failed_decode;
-        let playing = self.output.snapshot().is_playing();
+        let playing = if measuring {
+            self.playback_intent
+        } else {
+            self.output.snapshot().is_playing()
+        };
         let can_previous = self.can_select_neighbor(PlaylistStep::Previous);
         let can_next = self.can_select_neighbor(PlaylistStep::Next);
         let mut selected_mode = self.effective_playback_mode();
@@ -3564,6 +3594,8 @@ impl PlayerApp {
                     egui::vec2(volume_width, 28.0),
                 );
                 volume_control(ui, volume_rect, &mut self.volume, &mut self.muted);
+                #[cfg(macinrender_output)]
+                self.draw_leveling_switch(ui, volume_rect, control_rect.top() + 17.0);
 
                 let mode_rect = egui::Rect::from_center_size(
                     egui::pos2(
@@ -3635,7 +3667,7 @@ impl PlayerApp {
                     self.play_browsed_entry(id);
                 }
             }
-            Some(TransportAction::Toggle) if self.resume.is_some() => {
+            Some(TransportAction::Toggle) if self.resume.is_some() || measuring => {
                 self.playback_intent = !self.playback_intent;
             }
             Some(TransportAction::Toggle) if retry_failed_decode => {

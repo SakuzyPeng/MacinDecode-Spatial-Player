@@ -838,6 +838,32 @@ impl PlayerApp {
             }
         });
 
+        #[cfg(macinrender_output)]
+        self.draw_leveling_settings(ui);
+
+        self.draw_signal_flow(ui, active);
+
+        ui.add_space(14.0);
+        ui_kit::section_title(ui, "Backend Policy");
+        ui_kit::card(ui, |ui| {
+            ui.add_enabled_ui(editable, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Playback mode").strong());
+                    egui::ComboBox::from_id_salt("unified-spatial-output-mode")
+                        .selected_text(settings.mode.label())
+                        .show_ui(ui, |ui| {
+                            for mode in SpatialBackendKind::ALL {
+                                ui.add_enabled_ui(mode.supported(), |ui| {
+                                    ui.selectable_value(&mut settings.mode, mode, mode.label());
+                                });
+                            }
+                        });
+                });
+            });
+        });
+    }
+
+    fn draw_signal_flow(&self, ui: &mut egui::Ui, active: Option<ActiveEngine>) {
         ui.add_space(14.0);
         ui_kit::section_title(ui, "Active Signal Flow");
         ui_kit::stage_box(ui, |ui| {
@@ -882,25 +908,6 @@ impl PlayerApp {
                         ui.label(RichText::new("→").monospace().color(theme::MUTED));
                     }
                 }
-            });
-        });
-
-        ui.add_space(14.0);
-        ui_kit::section_title(ui, "Backend Policy");
-        ui_kit::card(ui, |ui| {
-            ui.add_enabled_ui(editable, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Playback mode").strong());
-                    egui::ComboBox::from_id_salt("unified-spatial-output-mode")
-                        .selected_text(settings.mode.label())
-                        .show_ui(ui, |ui| {
-                            for mode in SpatialBackendKind::ALL {
-                                ui.add_enabled_ui(mode.supported(), |ui| {
-                                    ui.selectable_value(&mut settings.mode, mode, mode.label());
-                                });
-                            }
-                        });
-                });
             });
         });
     }

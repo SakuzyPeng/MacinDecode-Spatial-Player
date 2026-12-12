@@ -16,6 +16,8 @@ mod macinrender;
 mod screen;
 mod settings;
 mod system_bed;
+#[cfg(macinrender_output)]
+mod track_gain;
 pub use controller::SpatialOutputController;
 pub(crate) use screen::ScreenMapping;
 pub use screen::{ScreenCoordinates, ScreenGeometry, ScreenSettings};
@@ -40,7 +42,7 @@ pub(crate) const TEST_ROOM: &str = concat!(
     "/tests/fixtures/room/synthetic/room.json"
 );
 
-#[cfg(video_export)]
+#[cfg(macinrender_output)]
 pub(crate) mod offline;
 #[cfg(feature = "decode")]
 #[cfg_attr(

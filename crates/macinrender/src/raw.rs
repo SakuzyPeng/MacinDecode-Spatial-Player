@@ -264,6 +264,17 @@ pub struct HptfInfo {
 
 #[repr(C)]
 #[derive(Default)]
+pub struct OutputFormat {
+    pub size: u32,
+    pub sample_format: i32,
+    pub sample_rate: u32,
+    pub channels: u32,
+    pub interleaved: i32,
+    pub reserved: u32,
+}
+
+#[repr(C)]
+#[derive(Default)]
 pub struct PullResult {
     pub size: u32,
     pub flags: u32,

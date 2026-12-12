@@ -988,6 +988,10 @@ impl SharedSceneQueue {
 pub(crate) struct SceneQueueReader {
     queue: SharedSceneQueue,
     key: PlaybackKey,
+    /// Only the reader handed to live output carries a track gain. Offline
+    /// scans and exports always see the original programme.
+    #[cfg(macinrender_output)]
+    pub(crate) track_gain: Option<Arc<std::sync::atomic::AtomicU32>>,
 }
 
 #[cfg_attr(
@@ -999,6 +1003,13 @@ pub(crate) struct SceneQueueReader {
     )
 )]
 impl SceneQueueReader {
+    #[cfg(macinrender_output)]
+    pub(crate) fn track_gain(&self) -> f32 {
+        self.track_gain.as_ref().map_or(1.0, |gain| {
+            f32::from_bits(gain.load(std::sync::atomic::Ordering::Relaxed))
+        })
+    }
+
     /// Return the unsubmitted block when the room renderer hands this same
     /// playback key to a new session. A concurrent seek already discarded it.
     #[cfg(macinrender_output)]
@@ -1046,6 +1057,8 @@ pub(crate) fn scene_queue_pair(key: PlaybackKey) -> (SharedSceneQueue, SceneQueu
     let reader = SceneQueueReader {
         queue: queue.clone(),
         key,
+        #[cfg(macinrender_output)]
+        track_gain: None,
     };
     (queue, reader)
 }
@@ -1313,6 +1326,8 @@ impl DecoderController {
         SceneQueueReader {
             queue: self.queue.clone(),
             key: self.playback_key(),
+            #[cfg(macinrender_output)]
+            track_gain: None,
         }
     }
 

@@ -187,7 +187,7 @@ fn independent_lfe_destinations(
             .is_some_and(|room| room.metres_per_unit.is_none())
 }
 
-fn session_renderer(renderer: &native::RendererSettings) -> native::RendererSettings {
+pub(super) fn session_renderer(renderer: &native::RendererSettings) -> native::RendererSettings {
     let mut native = renderer.clone();
     if adaptive_lfe_copy(renderer) {
         // The player supplies both destinations. Core's unconditional split
@@ -1044,15 +1044,16 @@ fn submit_block(
     )
 }
 
-#[cfg(video_export)]
 pub(super) fn submit_offline(
     session: &mut native::Session,
     block: &DecodedSceneBlock,
     offset: u32,
     renderer: &native::RendererSettings,
     spatial_lfe: bool,
+    settings: &OutputSettings,
 ) -> Result<bool, String> {
-    submit_block(session, 1, block, offset, renderer, spatial_lfe, None)
+    let policy = TripleBalanceMetadata::for_output(settings, renderer.speaker_renderer);
+    submit_block(session, 1, block, offset, renderer, spatial_lfe, policy)
 }
 fn with_scene_frame<T>(
     epoch: u64,
@@ -1388,6 +1389,7 @@ fn run(
     let mut signature = config.scene_signature.clone();
     configure_generation(&mut session, epoch, &signature, &native_config.renderer)?;
     let mut pending = None::<DecodedSceneBlock>;
+    let mut track_gain = super::track_gain::TrackGain::default();
     let mut history = VecDeque::<MetadataFrame>::new();
     let mut history_bytes = 0;
     let mut loudness = [KWeighting::new(config.sample_rate); METER_SLOTS];
@@ -1430,6 +1432,7 @@ fn run(
             if let Some(request) = request {
                 config = request.config;
                 reader = request.reader;
+                track_gain = super::track_gain::TrackGain::default();
                 epoch = epoch
                     .checked_add(1)
                     .ok_or("Native playback epoch exhausted")?;
@@ -1800,8 +1803,7 @@ fn run(
                         .unwrap_or(u32::MAX);
                     if offset >= block.duration_frames() {
                         pending = None;
-                    } else if submit_block(
-                        &mut session,
+                    } else if with_scene_frame(
                         epoch,
                         block,
                         offset,
@@ -1811,6 +1813,11 @@ fn run(
                                 .as_ref()
                                 .is_some_and(|r| r.spatial_lfe_transition),
                         metadata_policy,
+                        |frame| {
+                            track_gain.submit(frame, reader.track_gain(), |adjusted| {
+                                session.submit(adjusted)
+                            })
+                        },
                     )? {
                         let metadata = MetadataFrame::new(block, offset, &mut loudness, bin_frames);
                         history_bytes += metadata.bytes();

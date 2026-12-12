@@ -1782,6 +1782,7 @@ mod tests {
             size_of::<raw::HptfStereoParameters>(),
             size_of::<raw::HptfStereoInfo>(),
             size_of::<raw::RoomConfig>(),
+            size_of::<raw::OutputFormat>(),
         ];
         for (index, size) in sizes.into_iter().enumerate() {
             // SAFETY: probe is built from the upstream header and returns a scalar.

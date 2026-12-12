@@ -14,6 +14,7 @@ headphone compensation appears in only one of them, see [playback modes](#playba
 ## Contents
 
 - [The window](#the-window)
+- [Volume leveling](#volume-leveling)
 - [The built-in demo](#the-built-in-demo)
 - [The 3D scene](#the-3d-scene)
 - [Visual settings](#visual-settings)
@@ -53,6 +54,31 @@ Four regions, all in fixed positions:
 
 Opening the **meter bank** takes a strip from the right of the scene; see
 [the meter bank](#the-meter-bank).
+
+## Volume leveling
+
+Enable **Volume leveling** above the volume slider or in **Audio settings → Output & Mode**.
+It starts off and remembers your choice. Hover over the switch or open the settings page to see
+integrated loudness, true peak, playback gain and the measurement path.
+
+The target is **−18 LUFS**, with 1 dB of true-peak headroom and up to 12 dB of boost. These limits
+can keep a track below target. One gain applies to all objects, channels and LFE for the whole track.
+Master volume, mute, object meters and video export stay independent.
+
+| Output | Signal measured |
+|---|---|
+| SAF HRTF and Room Renderer | Forward-facing binaural audio with the active headphone compensation |
+| Speakers / System | Multichannel audio before system spatialization, with the selected speaker renderer or the source channel layout |
+| Windows Object Passthrough | A reference SAF VBAP render to 7.1.4 for objects, or the source layout for discrete audio. Playback still passes objects directly to Windows |
+
+The OS or device can change the final sound. Turning your head does not trigger a new scan.
+
+First playback with each configuration waits for a whole-track scan. Sequential and repeat-all
+playback also scan the next track in advance. Enabling the switch during playback keeps the track
+playing and fades in the gain when ready. Switching it off restores the original level. If a scan
+fails, playback continues at the original level and the settings page explains why.
+The library keeps separate results across restarts. Changes to a media file, SOFA dataset, headphone
+compensation, room or speaker settings trigger a fresh scan when no matching result exists.
 
 ## The built-in demo
 

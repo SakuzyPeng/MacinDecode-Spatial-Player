@@ -36,6 +36,12 @@ pub enum Mutation {
     MediaError(MediaId, Option<String>),
 }
 enum Command {
+    #[cfg(macinrender_output)]
+    TrackLoudness {
+        key: String,
+        save: Option<String>,
+        reply: Sender<Result<Option<String>, String>>,
+    },
     Watch {
         serial: u64,
         browse: Option<PlaylistId>,
@@ -50,6 +56,35 @@ enum Command {
     Retry,
     Shutdown,
 }
+/// A measurement thread can wait for the database owner without involving a
+/// UI tick or changing the playlist's pending-edits counter.
+#[cfg(macinrender_output)]
+#[derive(Clone)]
+pub(crate) struct LoudnessCache(Sender<Command>);
+
+#[cfg(macinrender_output)]
+impl LoudnessCache {
+    pub fn lookup(&self, key: &str) -> Result<Option<String>, String> {
+        self.request(key, None)
+    }
+
+    pub fn store(&self, key: &str, value: String) -> Result<(), String> {
+        self.request(key, Some(value)).map(drop)
+    }
+
+    fn request(&self, key: &str, save: Option<String>) -> Result<Option<String>, String> {
+        let (reply, result) = mpsc::channel();
+        self.0
+            .send(Command::TrackLoudness {
+                key: key.to_owned(),
+                save,
+                reply,
+            })
+            .map_err(|_| "Library worker unavailable".to_owned())?;
+        result.recv().map_err(|_| "Library closed".to_owned())?
+    }
+}
+
 struct Snapshot {
     serial: u64,
     revision: u64,
@@ -99,6 +134,11 @@ pub struct LibraryController {
     pub hptf_index: Option<Vec<crate::file_catalog::Entry>>,
 }
 impl LibraryController {
+    #[cfg(macinrender_output)]
+    pub(crate) fn loudness_cache(&self) -> LoudnessCache {
+        LoudnessCache(self.sender.clone())
+    }
+
     pub fn new(
         directory: Arc<DataDirectory>,
         legacy: AppPreferences,
@@ -377,6 +417,18 @@ fn run(
         if matches!(command, Command::Shutdown) {
             break;
         }
+        #[cfg(macinrender_output)]
+        if let Command::TrackLoudness { key, save, reply } = command {
+            let result = store
+                .as_ref()
+                .ok_or_else(|| "Library unavailable".to_owned())
+                .and_then(|db| {
+                    db.track_loudness(&key, save.as_deref())
+                        .map_err(|e| e.to_string())
+                });
+            let _ = reply.send(result);
+            continue;
+        }
         let result = (|| -> store::Result<bool> {
             match command {
                 Command::OpenContainingFolder(path) => {
@@ -466,6 +518,8 @@ fn run(
                             store.save_session(&requested_session)?;
                             Ok(false)
                         }
+                        #[cfg(macinrender_output)]
+                        Command::TrackLoudness { .. } => unreachable!(),
                         Command::Preferences(_)
                         | Command::OpenContainingFolder(_)
                         | Command::FileIndex(..)
