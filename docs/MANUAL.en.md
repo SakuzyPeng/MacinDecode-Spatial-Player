@@ -927,8 +927,8 @@ track. The playback status and the **Playback** row in **Details…** show it:
 | `E-AC-3 channels · layout` | Plain E-AC-3 without JOC, played as channels; each channel is a fixed cube in the scene |
 | `JOC compatibility layout` | JOC is present, but the first access unit's objects could not be bound, so the whole track plays the independent substream I0 (usually 5.1). **I0 compatibility playback** in Details… gives the reason |
 
-None of the three modes applies dialogue normalization (`dialnorm`): the object gains in the mix are kept,
-and the programme level is the same in every mode. OpenJOC handles dynamic range control while decoding.
+All three modes **ignore bitstream dialogue normalization (`dialnorm`) and dynamic range control (DRC)**.
+JOC object playback preserves the object gains in the mix.
 
 An **Object binding** row appears only for two known kinds of stream: OAMD carrying an opaque `warp=3` trim
 element whose carrier deviations are a strict subset of OpenJOC's compatibility profile, and legacy Flat 7.1

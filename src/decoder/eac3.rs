@@ -123,8 +123,8 @@ fn encoded_layout(au: &Au) -> Result<String> {
 const RELAXED_BINDING: &str = "Player-relaxed binding. OpenJOC has not validated the mapping \
     from reconstructed PCM rows to OAMD dynamic objects.";
 
-// Preserve programme level in every playback mode. OpenJOC applies DRC during
-// decode and exposes dialnorm separately. Leave that calibration unapplied.
+// Preserve programme level in all three modes. Disable OpenJOC's bitstream
+// DRC and leave the separately reported dialnorm unapplied.
 const POLICY: InternalBasePolicy = InternalBasePolicy::DynamicRange(DynamicRangeControl::Disabled);
 
 impl Engine {

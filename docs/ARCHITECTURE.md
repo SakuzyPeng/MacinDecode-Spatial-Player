@@ -34,7 +34,7 @@ crate `mradm-capi` 实现，也由 Cargo 链进同一个依赖图，但播放器
 MacinRender 系统空间音频／软件双耳输出。MacinRender 还在不打开设备的离线会话里服务音量均衡和视频导出，见
 [离线渲染](#离线渲染音量均衡与视频导出)。新输出链和固定几何、布局、LFE 默认值见 [MacinRender 集成](MACINRENDER.md)。
 
-`decode` 控制 Core 解码；`openjoc` 控制 E-AC-3 解码（关闭时仍能识别 E-AC-3 文件并明确拒绝）；
+`decode` 控制 Core 解码，`openjoc` 控制 E-AC-3 解码和旧版载体探测（见 [E-AC-3 适配](#e-ac-3-适配openjoc)）。
 `windows_spatial_output` 表示 Windows + decode；`macinrender_output` 表示 macOS/Windows + decode + macinrender，
 离线渲染、音量均衡和播放增益都在这一门控下；`video_export` 表示 `video-export` feature 且目标为
 `aarch64-apple-darwin` 或 `x86_64-pc-windows-msvc`；`spatial_output` 为两种真实输出的并集。几个 cfg 均由
@@ -453,8 +453,10 @@ fixture。
 ## E-AC-3 适配（OpenJOC）
 
 E-AC-3 / JOC 由 OpenJOC 解码，这是一个**实验性第三方**解码器，不是本项目的 Core。凡是它出现的地方都标
-`OpenJOC · Experimental third-party`。`openjoc` feature 默认开启；关闭时仍能识别 E-AC-3 文件，
-但会以 `media::EC3_DISABLED` 明确拒绝，不会把它当成未知格式。
+`OpenJOC · Experimental third-party`。`openjoc` feature 默认开启。关闭后，选中的 MP4 `ec-3` 音轨和首帧
+`bsid` 为 11–16 的裸流仍能识别，检查或解码时会返回 `media::EC3_DISABLED`。以 AC-3 核心帧（`bsid` 为 6 或 8）
+开头的旧版裸流需要 `media::ec3::legacy_carrier` 探测后续依赖子流。关闭 `openjoc` 后会跳过这一步，
+打开文件时直接报 `Standalone AC-3 or unsupported syncframe`。
 
 `media::ec3` 只在 AC-4 选轨之后才查找未加密的 `ec-3` sample entry，已有 APAC 轨道的文件走原有路线；
 裸 `.ec3` / `.eac3` 按内容识别。`decoder::eac3` 是和 `own_scene_frame` 同一性质的隔离边界：OpenJOC 类型
@@ -466,8 +468,9 @@ E-AC-3 / JOC 由 OpenJOC 解码，这是一个**实验性第三方**解码器，
 - **E-AC-3 channels**：普通 E-AC-3，按声道输出 PCM；
 - **JOC compatibility**：首个访问单元的 JOC 对象无法绑定时，整轨改用独立子流 I0（通常为 5.1），并记录原因。
 
-三种模式都**不施加 dialnorm**，保持与其他解码器一致的节目电平；OpenJOC 在解码时施加 DRC。QMF 输出比
-它的元数据晚到，`objects.rs` 保留每个逻辑 AU 的对象控制，直到上游时间线放出对应样本才绑定。
+三种模式都将 OpenJOC 的动态范围控制设为 `DynamicRangeControl::Disabled`，也不应用对白归一化（`dialnorm`）。
+对象模式保留 OAMD 中的对象增益。QMF 输出比元数据晚到，`objects.rs` 保留每个逻辑 AU 的对象控制，
+直到上游时间线放出对应样本才绑定。
 
 两份 vendored 代码与 git 依赖固定在同一个 OpenJOC 提交：`vendor/openjoc-api` 复制了上游的绑定分类器，
 播放器在其中为两类已知码流放宽绑定检查（含不透明 `warp=3` 修剪元素的 OAMD，以及带 1,312 样本 OAMD

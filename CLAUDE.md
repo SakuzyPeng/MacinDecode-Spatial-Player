@@ -349,9 +349,9 @@ of isolation boundary as `own_scene_frame`: OpenJOC types stay inside it, and wh
 player's own Scene block. The mode is decided once, on the first access unit — **JOC objects**
 (reconstructed rows bound to OAMD identities), **E-AC-3 channels**, or **JOC compatibility** (the I0
 independent substream, with the reason recorded) — and is what `DecodeMetrics::openjoc_mode` and the
-inspection report show. Two rules hold in every mode: dialnorm is left unapplied so programme level
-stays the same across the three modes, and object rows are released only when the QMF output that lags their
-metadata arrives (`objects.rs`). `vendor/openjoc-api` carries upstream's binding classifier, which the
+inspection report show. All three modes disable bitstream DRC and leave `dialnorm` unapplied.
+Object playback preserves the authored gains. `objects.rs` holds each frame's metadata until the
+corresponding QMF output arrives. `vendor/openjoc-api` carries upstream's binding classifier, which the
 player relaxes for two known stream families; a relaxed binding is labelled **Object binding** in the
 report. `vendor/openjoc-joc` keeps the full float range of object PCM (`object-pcm`; see its
 `UPSTREAM.md`). Seeks restore the nearest in-memory decoder checkpoint (at most 32, built
@@ -524,8 +524,10 @@ conjunctions by hand.
   platform-specific: `decoder/worker.rs` imports only `std` and the decoder crates and calls no OS API
   at all.
 - **`feature = "openjoc"`** — `decoder::eac3`, the `Eac3` arm of `LoadedSource` and E-AC-3
-  inspection. Without it an E-AC-3 file is still recognised and refused with `media::EC3_DISABLED`,
-  rather than being mistaken for an unknown format.
+  inspection. Without this feature, selected MP4 `ec-3` tracks and raw streams starting with
+  `bsid` 11–16 report `media::EC3_DISABLED`. The `media::ec3::legacy_carrier` probe also requires
+  `openjoc`, so raw streams starting with an AC-3 core (`bsid` 6 or 8) fail at open with
+  `Standalone AC-3 or unsupported syncframe`.
 - **`windows_spatial_output`** = Windows + `decode`. `backend/windows.rs`, `backend/source.rs`, the
   `NativeOutputController` branches of `backend.rs`.
 - **`macinrender_output`** = (macOS or Windows) + `decode` + `macinrender`. The largest gate by far:
