@@ -120,3 +120,83 @@ fn manage_playlists_can_select_multiple_routes_and_start_with_leveling_off() {
     assert_eq!(app.playlist_ui.measurements.status[&id].failed, 0);
     assert_eq!(app.preferences.volume_leveling, LevelingMode::Off);
 }
+
+#[test]
+fn automatic_scans_cover_the_playing_list_including_tracks_before_the_cursor() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    settle(&mut app, &ctx);
+    let id = app.library.desired_browse.unwrap();
+    let files = tracks(dir.path(), 3);
+    let data = std::fs::read(&files[1]).unwrap();
+    std::fs::write(&files[1], data.repeat(15)).unwrap();
+    app.library.mutate(Mutation::Add(id, files));
+    settle(&mut app, &ctx);
+    let list = app.library.browse.as_ref().unwrap().clone();
+    let mut settings = app.output.settings().clone();
+    settings.mode = crate::backend::SpatialBackendKind::SystemSpatial;
+    settings.null_output = true;
+    app.output.install_settings(settings);
+    app.preferences.volume_leveling = LevelingMode::Wait;
+    app.play_browsed_entry(list.entries[1].id);
+    until(&mut app, &ctx, |app| app.output.snapshot().is_playing());
+    let request = app.decoder.request_id();
+    let underruns = app.output.snapshot().underruns();
+    until(&mut app, &ctx, |app| {
+        app.leveling.automatic_complete_for_test()
+    });
+    assert_eq!(app.decoder.request_id(), request);
+    assert_eq!(app.output.snapshot().underruns(), underruns);
+    app.measure_playlist(id, &[ActiveEngine::Speakers]);
+    until(&mut app, &ctx, |app| {
+        !app.playlist_ui.measurements.status[&id].pending
+    });
+    assert_eq!(app.playlist_ui.measurements.status[&id].cached, 3);
+}
+
+#[test]
+#[ignore = "requires MACINDECODE_LEVEL_BATCH_MEDIA with at least three tracks"]
+fn local_batches_keep_null_output_playing_without_underruns() {
+    let paths: Vec<_> =
+        std::env::split_paths(&std::env::var_os("MACINDECODE_LEVEL_BATCH_MEDIA").unwrap())
+            .collect();
+    assert!(paths.len() >= 3);
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    settle(&mut app, &ctx);
+    let id = app.library.desired_browse.unwrap();
+    app.library.mutate(Mutation::Add(id, paths));
+    settle(&mut app, &ctx);
+    let mut settings = app.output.settings().clone();
+    settings.mode = crate::backend::SpatialBackendKind::SystemSpatial;
+    settings.null_output = true;
+    app.output.install_settings(settings);
+    let entry = app.library.browse.as_ref().unwrap().entries[0].id;
+    app.play_browsed_entry(entry);
+    until(&mut app, &ctx, |app| {
+        app.output.snapshot().playhead_frames() > 12_000
+    });
+    let request = app.decoder.request_id();
+    let underruns = app.output.snapshot().underruns();
+    app.measure_playlist(id, &[ActiveEngine::Speakers, ActiveEngine::Room]);
+    let start = Instant::now();
+    let mut max_parallel = 0;
+    while app.playlist_ui.measurements.status[&id].pending {
+        app.tick(&ctx, false);
+        max_parallel = max_parallel.max(app.playlist_ui.measurements.status[&id].running);
+        assert_eq!(app.decoder.request_id(), request);
+        assert!(start.elapsed() < Duration::from_secs(120));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let report = &app.playlist_ui.measurements.status[&id];
+    println!(
+        "{} measurements in {:?}, {max_parallel} concurrent Room tracks, {} new underruns",
+        report.completed,
+        start.elapsed(),
+        app.output.snapshot().underruns().saturating_sub(underruns)
+    );
+    assert_eq!(max_parallel, 1);
+    assert!(app.output.snapshot().is_playing());
+    assert_eq!(app.output.snapshot().underruns(), underruns);
+    assert_eq!(report.failed, 0, "{:?}", report.errors);
+}

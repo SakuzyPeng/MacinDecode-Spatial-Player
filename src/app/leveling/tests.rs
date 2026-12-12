@@ -519,3 +519,44 @@ fn local_parallel_and_serial_whole_track_scans_agree() {
     };
     assert_eq!(run(1), run(4));
 }
+
+impl Leveling {
+    pub(in crate::app) fn automatic_complete_for_test(&self) -> bool {
+        self.automatic.as_ref().is_some_and(|p| p.order.is_empty()) && self.upcoming.is_none()
+    }
+}
+
+#[test]
+fn compact_transport_keeps_all_three_segments_on_one_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    crate::theme::install(&ctx);
+    let mut app = PlayerApp::from_storage(
+        &ctx,
+        None,
+        false,
+        crate::preferences::DataDirectory::at(dir.path().into()).unwrap(),
+    );
+    for width in [120., 150.] {
+        let rect = egui::Rect::from_min_size(egui::pos2(5., 10.), egui::vec2(width, 36.));
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            app.draw_leveling_switch(ui, rect, rect.center().y);
+        });
+        output.textures_delta.clear();
+        let mut line = Vec::new();
+        for shape in output.shapes {
+            if let egui::Shape::Text(text) = shape.shape
+                && MODES.iter().any(|(_, name)| *name == text.galley.job.text)
+            {
+                let bounds = text.visual_bounding_rect();
+                assert!(
+                    rect.expand(1.).contains_rect(bounds),
+                    "{bounds:?} outside {rect:?}"
+                );
+                line.push(bounds.center().y);
+            }
+        }
+        assert_eq!(line.len(), 3);
+        assert!(line.iter().all(|y| (*y - line[0]).abs() < 2.));
+    }
+}

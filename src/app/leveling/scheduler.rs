@@ -102,10 +102,6 @@ impl Output {
             }));
             return None;
         }
-        client
-            .progress
-            .cache_miss
-            .store(true, std::sync::atomic::Ordering::Release);
         Some(Self {
             target: Arc::new(Target {
                 key,
@@ -132,11 +128,16 @@ struct Job {
 }
 
 impl Job {
-    fn priority(&self) -> Option<Priority> {
+    fn priority(&self, playing: bool) -> Option<Priority> {
         self.outputs
             .iter()
             .flat_map(|out| &out.clients)
             .map(|c| c.priority)
+            .filter(|p| {
+                playing
+                    || self.worker.is_some()
+                    || matches!(p, Priority::Current | Priority::Manual)
+            })
             .min()
     }
 
@@ -219,6 +220,7 @@ struct Budget {
     songs: usize,
     rooms: usize,
     recovering: bool,
+    playing: bool,
 }
 
 impl Budget {
@@ -227,6 +229,7 @@ impl Budget {
             songs: (cpus / 2).clamp(1, if playing { 2 } else { 4 }),
             rooms: if playing { 1 } else { 2 },
             recovering,
+            playing,
         }
     }
 
@@ -298,6 +301,11 @@ impl Scheduler {
     }
 
     fn enqueue(&mut self, source: PlaybackSource, mut outputs: Vec<Output>) {
+        // Publish the miss only when we can attach the subscriber. At this point
+        // a new foreground client can safely replace the prefetch subscription.
+        for client in outputs.iter().flat_map(|o| &o.clients) {
+            client.progress.cache_miss.store(true, Relaxed);
+        }
         for job in &mut self.jobs {
             if job.source.path() != source.path() {
                 continue;
@@ -318,9 +326,16 @@ impl Scheduler {
         if outputs.is_empty() {
             return;
         }
-        // Only combine additional routes before the first decoded sample.
+        // Only combine before the first decoded sample. Two different Room
+        // snapshots must consume two Room slots, even for the same track.
+        let room = outputs
+            .iter()
+            .any(|o| o.target.profile.settings.room_selected());
         if let Some(job) = self.jobs.iter_mut().find(|j| {
-            j.worker.is_none() && j.source.path() == source.path() && same_stamp(&j.source, &source)
+            j.worker.is_none()
+                && j.source.path() == source.path()
+                && same_stamp(&j.source, &source)
+                && !(room && j.has_room())
         }) {
             job.outputs.extend(outputs);
             return;
@@ -381,12 +396,12 @@ impl Scheduler {
     }
 
     fn schedule(&mut self, cache: &LoudnessCache, mut budget: Budget) {
-        self.jobs.sort_by_key(Job::priority);
+        self.jobs.sort_by_key(|j| j.priority(budget.playing));
         // Pause at a block boundary. A foreground promotion keeps its decoder,
         // meter history and actual progress, even when the budget shrinks.
         for job in &mut self.jobs {
             let allowed = job
-                .priority()
+                .priority(budget.playing)
                 .is_some_and(|p| budget.claim(p, job.has_room()));
             job.paused.store(!allowed, Relaxed);
             for c in job.outputs.iter().flat_map(|o| &o.clients) {
@@ -506,7 +521,7 @@ mod tests {
         assert_eq!(queue.jobs[0].outputs.len(), 2);
         drop((manual, automatic, other));
         assert!(!queue.jobs[0].collect());
-        assert!(queue.jobs[0].priority() == Some(Priority::Current));
+        assert!(queue.jobs[0].priority(true) == Some(Priority::Current));
         assert_eq!(current.progress.frames.load(Relaxed), 1000);
         assert!(!target.stop.load(Relaxed));
         drop(current);

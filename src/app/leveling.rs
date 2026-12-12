@@ -257,6 +257,10 @@ impl State {
         }
     }
 
+    fn probing(&self) -> bool {
+        matches!(self, Self::Scanning(scan) if !scan.progress.cache_miss.load(Ordering::Relaxed))
+    }
+
     fn summary(&self) -> String {
         match self {
             Self::Ready(report) => report.measurement.summary(),
@@ -531,7 +535,11 @@ impl PlayerApp {
             self.leveling.current = Some((profile, state));
         }
         if self.leveling.poll() {
-            let probing = matches!(&self.leveling.current, Some((_, State::Scanning(scan))) if !scan.progress.cache_miss.load(Ordering::Acquire));
+            let probing = self
+                .leveling
+                .current
+                .as_ref()
+                .is_some_and(|(_, state)| state.probing());
             context.request_repaint_after(Duration::from_millis(if probing { 5 } else { 60 }));
             // Even Fast starts with the saved gain on a cache hit.
             if (mode == LevelingMode::Wait || probing)
@@ -560,6 +568,13 @@ impl PlayerApp {
             self.prepare_next_level();
         }
         self.tick_batches(ctx);
+        if self.leveling.preview.as_ref().is_some_and(|preview| {
+            self.leveling
+                .scheduler
+                .measuring(&preview.path, &preview.profile)
+        }) {
+            self.leveling.preview = None;
+        }
         if self.leveling.scheduler.tick(
             playing,
             self.decoder.request_id(),
@@ -571,9 +586,12 @@ impl PlayerApp {
     }
 
     fn prepare_next_level(&mut self) {
-        let Some((profile, State::Ready(_) | State::Failed(_))) = &self.leveling.current else {
+        let Some((profile, state)) = &self.leveling.current else {
             return;
         };
+        if state.probing() {
+            return;
+        }
         let Some(list) = self.library.playing.as_ref() else {
             return;
         };
