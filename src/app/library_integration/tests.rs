@@ -2092,6 +2092,19 @@ fn screen_mapping_matches_the_painted_room_geometry_triangle() {
 }
 
 #[cfg(macinrender_output)]
+fn scroll_settings(pos: egui::Pos2, delta_y: f32) -> Vec<egui::Event> {
+    vec![
+        egui::Event::PointerMoved(pos),
+        egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, delta_y),
+            modifiers: egui::Modifiers::NONE,
+            phase: egui::TouchPhase::Move,
+        },
+    ]
+}
+
+#[cfg(macinrender_output)]
 #[test]
 fn the_room_settings_can_scroll_to_apply_at_the_default_window_size() {
     use crate::backend::{BinauralRenderer, SpatialBackendKind};
@@ -2127,17 +2140,7 @@ fn the_room_settings_can_scroll_to_apply_at_the_default_window_size() {
     let output = ui_frame(&mut app, &context, 0.2, vec![]);
     let navigation = visible(&output, "Headphones (HpTF)").unwrap();
     let pointer = visible(&output, "ROOM PACKAGE & HRIR").unwrap();
-    let scroll = |pos| {
-        vec![
-            egui::Event::PointerMoved(pos),
-            egui::Event::MouseWheel {
-                unit: egui::MouseWheelUnit::Point,
-                delta: egui::vec2(0.0, -550.0),
-                modifiers: egui::Modifiers::NONE,
-                phase: egui::TouchPhase::Move,
-            },
-        ]
-    };
+    let scroll = |pos| scroll_settings(pos, -550.0);
     let mut time = 0.3;
     let arrow = loop {
         let _ = ui_frame(&mut app, &context, time, scroll(pointer));
@@ -3455,15 +3458,25 @@ fn volume_leveling_switch_shares_one_persisted_setting_without_changing_master_v
     assert!(app.muted && (app.volume - 0.63).abs() < f32::EPSILON);
     app.settings_open = true;
     app.settings_section = SettingsSection::Output;
+    // Windows has a fourth engine card. Exercise the same two-row layout on
+    // macOS and scroll the leveling card into view before inspecting its text.
+    app.settings_size = egui::vec2(720., 640.);
     let _ = ui_frame(&mut app, &ctx, 0.5, vec![]);
-    let settings = ui_frame(&mut app, &ctx, 0.6, vec![]);
-    let labels = painted_text(&settings);
-    assert!(labels.iter().any(|(text, _, _)| text == "Volume leveling"));
-    assert!(
-        labels
-            .iter()
-            .any(|(text, _, _)| text.contains("Ready to measure"))
+    let scroll = scroll_settings(
+        app.settings_size.to_pos2() * 0.5,
+        -app.settings_size.y * 0.5,
     );
+    let _ = ui_frame(&mut app, &ctx, 0.6, scroll);
+    let settings = ui_frame(&mut app, &ctx, 0.8, vec![]);
+    let labels = painted_text(&settings);
+    for expected in ["Volume leveling", "Ready to measure the next track"] {
+        assert!(
+            labels
+                .iter()
+                .any(|(text, bounds, clip)| text == expected && clip.contains_rect(*bounds)),
+            "missing or clipped after scrolling: {expected}"
+        );
+    }
     app.flush_persistence();
     app.library.shutdown();
     drop(app);
