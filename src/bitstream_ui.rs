@@ -27,6 +27,14 @@ struct DetailsFilterState {
     hide_absent: bool,
 }
 
+const APAC_LABELS: [&str; 3] = [
+    "Codec / sample rate",
+    "Channel layout",
+    "Metadata processing",
+];
+#[cfg(feature = "openjoc")]
+const EAC3_LABELS: [&str; 3] = ["Decoder", "Encoded layout", "Playback"];
+
 pub fn draw_card(
     ui: &mut egui::Ui,
     source: Option<&SelectedSource>,
@@ -45,7 +53,7 @@ pub fn draw_card(
 }
 
 fn draw_empty_card(ui: &mut egui::Ui) -> Option<BitstreamAction> {
-    summary_rows(ui, ["—", "—", "—"]);
+    placeholder_rows(ui);
     ui.separator();
     ui.horizontal(|ui| {
         ui.label(
@@ -58,7 +66,7 @@ fn draw_empty_card(ui: &mut egui::Ui) -> Option<BitstreamAction> {
 }
 
 fn draw_pending_card(ui: &mut egui::Ui) -> Option<BitstreamAction> {
-    summary_rows(ui, ["—", "—", "—"]);
+    placeholder_rows(ui);
     ui.separator();
     ui.horizontal(|ui| {
         ui.spinner();
@@ -75,18 +83,9 @@ fn draw_ready_card(ui: &mut egui::Ui, snapshot: &InspectionSnapshot) -> Option<B
     let codec_badge = report_codec_badge(&snapshot.report);
 
     match &snapshot.report {
-        InspectionReport::Apac(report) => {
-            summary_rows(ui, report.summary.iter().map(String::as_str));
-        }
+        InspectionReport::Apac(report) => summary_rows(ui, APAC_LABELS, &report.summary),
         #[cfg(feature = "openjoc")]
-        InspectionReport::Eac3(report) => {
-            for (key, value) in ["Decoder", "Encoded layout", "Playback"]
-                .into_iter()
-                .zip(&report.summary)
-            {
-                compact_key_value(ui, key, value);
-            }
-        }
+        InspectionReport::Eac3(report) => summary_rows(ui, EAC3_LABELS, &report.summary),
         InspectionReport::Ac4(report) => {
             let presentation = report.presentations.first();
             let values = [
@@ -103,7 +102,11 @@ fn draw_ready_card(ui: &mut egui::Ui, snapshot: &InspectionSnapshot) -> Option<B
                     },
                 ),
             ];
-            summary_rows(ui, values.iter().map(String::as_str));
+            summary_rows(
+                ui,
+                ["Bit rate / core", "Content", "Loudness / peak"],
+                &values,
+            );
             let presentation_count = report.presentations.len();
             let substream_count = report.audio_substreams.len();
             let issue_count = report.issues.len();
@@ -144,7 +147,7 @@ fn draw_ready_card(ui: &mut egui::Ui, snapshot: &InspectionSnapshot) -> Option<B
 }
 
 fn draw_failed_card(ui: &mut egui::Ui, error: &str) -> Option<BitstreamAction> {
-    summary_rows(ui, ["—", "—", "—"]);
+    placeholder_rows(ui);
     ui.separator();
 
     let mut action = None;
@@ -167,10 +170,13 @@ fn draw_failed_card(ui: &mut egui::Ui, error: &str) -> Option<BitstreamAction> {
     action
 }
 
-fn summary_rows<'a>(ui: &mut egui::Ui, values: impl IntoIterator<Item = &'a str>) {
-    const LABELS: [&str; 3] = ["Bit rate / core", "Content", "Loudness / peak"];
-    for (label, value) in LABELS.into_iter().zip(values) {
-        compact_key_value(ui, label, value);
+fn placeholder_rows(ui: &mut egui::Ui) {
+    summary_rows(ui, ["Codec", "Content", "Metadata"], &["—"; 3]);
+}
+
+fn summary_rows(ui: &mut egui::Ui, labels: [&str; 3], values: &[impl AsRef<str>; 3]) {
+    for (label, value) in labels.into_iter().zip(values) {
+        compact_key_value(ui, label, value.as_ref());
     }
 }
 
@@ -462,26 +468,26 @@ fn draw_kpi_strip(ui: &mut egui::Ui, report: &InspectionReport) {
             });
         }
         InspectionReport::Apac(apac) => {
-            ui.columns(3, |cols| {
-                ui_kit::kpi_tile(&mut cols[0], "Codec / Sample rate", &apac.summary[0], "");
-                ui_kit::kpi_tile(&mut cols[1], "Content", &apac.summary[1], "Channel array");
-                ui_kit::kpi_tile(&mut cols[2], "Metadata processing", &apac.summary[2], "");
-            });
+            field_report_tiles(ui, apac, APAC_LABELS, ["", "Channel array", ""]);
         }
         #[cfg(feature = "openjoc")]
         InspectionReport::Eac3(eac3) => {
-            ui.columns(3, |cols| {
-                ui_kit::kpi_tile(&mut cols[0], "Decoder", &eac3.summary[0], "OpenJOC");
-                ui_kit::kpi_tile(
-                    &mut cols[1],
-                    "Encoded layout",
-                    &eac3.summary[1],
-                    "E-AC-3 + JOC",
-                );
-                ui_kit::kpi_tile(&mut cols[2], "Playback", &eac3.summary[2], "");
-            });
+            field_report_tiles(ui, eac3, EAC3_LABELS, ["OpenJOC", "E-AC-3 + JOC", ""]);
         }
     }
+}
+
+fn field_report_tiles(
+    ui: &mut egui::Ui,
+    report: &FieldReport,
+    labels: [&str; 3],
+    notes: [&str; 3],
+) {
+    ui.columns(labels.len(), |cols| {
+        for (i, col) in cols.iter_mut().enumerate() {
+            ui_kit::kpi_tile(col, labels[i], &report.summary[i], notes[i]);
+        }
+    });
 }
 
 #[allow(clippy::too_many_lines)]
@@ -1362,6 +1368,44 @@ mod tests {
     }
 
     #[test]
+    fn apac_card_labels_match_the_values_at_sidebar_width() {
+        use super::*;
+        let source = SelectedSource::from_path("track.m4a".into()).unwrap();
+        let values = ["APAC · 48000 Hz", "7.1.4 · 12 ch", "Not applied"];
+        let state = InspectionState::Ready(Box::new(InspectionSnapshot {
+            report: InspectionReport::Apac(FieldReport {
+                summary: values.map(str::to_owned),
+                fields: Vec::new(),
+            }),
+            full_text: String::new(),
+        }));
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            ui.set_width(310.0 - 2.0 * 18.0);
+            ui_kit::card(ui, |ui| {
+                draw_card(ui, Some(&source), Some(&state));
+            });
+        });
+        output.textures_delta.clear();
+        for (label, value) in [
+            "Codec / sample rate",
+            "Channel layout",
+            "Metadata processing",
+        ]
+        .into_iter()
+        .zip(values)
+        {
+            let key = text_bounds(&output, label).expect(label);
+            let text = text_bounds(&output, value).expect(value);
+            assert!(key.right() < text.left() && key.y_range().contains(text.center().y));
+            assert!(output.shapes.iter().any(|shape| matches!(
+                &shape.shape, egui::Shape::Text(t) if t.galley.job.text == value && !t.galley.elided
+            )));
+        }
+    }
+
+    #[test]
     fn long_file_names_leave_room_for_report_actions_feedback_and_fields() {
         use super::*;
         let path = format!(
@@ -1410,7 +1454,7 @@ mod tests {
             let count = text_bounds(&idle, "2 fields").unwrap();
             assert!(hide.right() < count.left());
             for label in [
-                "Codec / Sample rate",
+                "Codec / sample rate",
                 "Sample rate",
                 "FIELD",
                 "APAC Stream",
