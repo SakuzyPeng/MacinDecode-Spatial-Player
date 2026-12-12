@@ -206,9 +206,8 @@ pub fn kpi_tile(ui: &mut Ui, label: &str, value: &str, sub: &str) {
             )
             .truncate(),
         );
-        if !sub.is_empty() {
-            ui.add(egui::Label::new(RichText::new(sub).size(11.0).color(theme::MUTED)).truncate());
-        }
+        // Reserve the same text row even when a neighbouring tile alone has a note.
+        ui.add(egui::Label::new(RichText::new(sub).size(11.0).color(theme::MUTED)).truncate());
     });
 }
 

@@ -1420,6 +1420,47 @@ mod tests {
     }
 
     #[test]
+    fn apac_details_summary_tiles_have_matching_bounds() {
+        use super::*;
+        let source = SelectedSource::from_path("track.m4a".into()).unwrap();
+        let state = InspectionState::Ready(Box::new(InspectionSnapshot {
+            report: InspectionReport::Apac(FieldReport {
+                summary: ["APAC · 48000 Hz", "9.1.6 · 16 ch", "Not applied"].map(str::to_owned),
+                fields: Vec::new(),
+            }),
+            full_text: String::new(),
+        }));
+        for (width, density) in [(760., 1.), (560., 1.25), (760., 2.)] {
+            let ctx = egui::Context::default();
+            theme::install(&ctx);
+            let mut input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, 420.),
+                )),
+                ..Default::default()
+            };
+            input
+                .viewports
+                .get_mut(&egui::ViewportId::ROOT)
+                .unwrap()
+                .native_pixels_per_point = Some(density);
+            let mut output = ctx.run_ui(input, |ui| {
+                draw_details(ui, &source, Some(&state));
+            });
+            output.textures_delta.clear();
+            let cards = APAC_LABELS.map(|label| {
+                let title = text_bounds(&output, label).expect(label);
+                ui_kit::tests::painted_frame_at(&output, title.center())
+            });
+            for card in &cards[1..] {
+                assert_eq!(card.y_range(), cards[0].y_range(), "{cards:?}");
+                assert!((card.width() - cards[0].width()).abs() < 1., "{cards:?}");
+            }
+        }
+    }
+
+    #[test]
     fn long_file_names_leave_room_for_report_actions_feedback_and_fields() {
         use super::*;
         let path = format!(
