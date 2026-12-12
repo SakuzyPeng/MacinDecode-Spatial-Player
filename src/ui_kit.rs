@@ -212,6 +212,7 @@ pub fn kpi_tile(ui: &mut Ui, label: &str, value: &str, sub: &str) {
     });
 }
 
+#[cfg(any(macinrender_output, windows_spatial_output, posebridge_input))]
 pub fn key_value(ui: &mut Ui, key: &str, value: &str) {
     ui.horizontal(|ui| {
         ui.label(RichText::new(key).size(12.0).color(theme::MUTED));

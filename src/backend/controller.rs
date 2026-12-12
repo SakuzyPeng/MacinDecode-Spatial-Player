@@ -811,6 +811,13 @@ impl SpatialOutputController {
     pub fn scene_view(&self) -> &SceneViewMirror {
         self.legacy.scene_view()
     }
+    #[cfg_attr(
+        not(macinrender_output),
+        allow(
+            clippy::unused_self,
+            reason = "only MacinRender keeps a negotiated scene on the output controller"
+        )
+    )]
     pub fn playback_scene(&self, request: u64, epoch: u64) -> Option<&SceneSignature> {
         #[cfg(macinrender_output)]
         if self.uses_macinrender() {
