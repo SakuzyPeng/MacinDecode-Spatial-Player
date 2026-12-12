@@ -1661,6 +1661,34 @@ impl PlayerApp {
             .and_then(crate::backend::SystemBed::from_scene)
     }
 
+    fn room_change_needs_preparation(
+        &self,
+        previous: &OutputSettings,
+        settings: &OutputSettings,
+    ) -> bool {
+        if !previous.room_selected() || !settings.room_selected() {
+            return false;
+        }
+        if self.output.snapshot().phase() == OutputPhase::Ended {
+            return previous.room_sound_changed(settings);
+        }
+        // Room crossfades share one sample clock. A different rate needs a
+        // prepared output and a seek on the original programme timeline.
+        previous.room != settings.room
+            && self.output.initial_room().is_none_or(|active| {
+                let next = if settings.room.is_empty() {
+                    Some(48_000)
+                } else {
+                    self.room_geometry
+                        .as_ref()
+                        .filter(|(path, _)| *path == settings.room)
+                        .and_then(|(_, parsed)| parsed.as_ref().ok())
+                        .map(|room| room.sample_rate)
+                };
+                next != Some(active.sample_rate)
+            })
+    }
+
     fn change_output_settings(&mut self, settings: OutputSettings, context: &egui::Context) {
         let previous = self.output.settings().clone();
         if settings == previous {
@@ -1693,11 +1721,8 @@ impl PlayerApp {
         if self.output.clear_failed_start_for(&settings) {
             self.playback_restore_pending = true;
         }
-        let room_change_after_end = previous.room_selected()
-            && settings.room_selected()
-            && previous.room_sound_changed(&settings)
-            && self.output.snapshot().phase() == OutputPhase::Ended;
-        if (previous.needs_rebuild_for(&settings, self.scene_signature()) || room_change_after_end)
+        if (previous.needs_rebuild_for(&settings, self.scene_signature())
+            || self.room_change_needs_preparation(&previous, &settings))
             && self.output.is_configured_for_playback(
                 self.decoder.request_id(),
                 self.decoder.playback_epoch(),

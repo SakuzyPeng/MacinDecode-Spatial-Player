@@ -51,9 +51,9 @@ fn a_room_session_plays_the_player_s_objects_and_lfe() {
         renderer.room.as_mut().unwrap().quality = quality;
         probe_player_renderer(&renderer, 48_000).unwrap();
     }
-    // The room renders at its package's rate and resamples nothing.
-    let error = probe_player_renderer(&room(None), 44_100).unwrap_err();
-    assert!(!error.is_empty());
+    for rate in [32_000, 44_100, 96_000] {
+        probe_player_renderer(&room(None), rate).unwrap();
+    }
 }
 
 #[test]

@@ -47,6 +47,7 @@ struct RoomSelection {
     package: RoomPackage,
     path: PathBuf,
     imported: bool,
+    geometry: Option<RoomGeometry>,
 }
 
 pub(super) struct RoomFolder {
@@ -95,10 +96,16 @@ impl RoomFolder {
                         }
                     }
                     .map_err(|error| format!("Cannot open {}: {error}", source.display()))?;
+                    let imported = managed.is_some();
+                    let path = managed.unwrap_or(source);
+                    let geometry = (package == RoomPackage::Room)
+                        .then(|| RoomGeometry::read(&path))
+                        .transpose()?;
                     Ok(RoomSelection {
                         package,
-                        imported: managed.is_some(),
-                        path: managed.unwrap_or(source),
+                        path,
+                        imported,
+                        geometry,
                     })
                 })
                 .map_err(|e| e.to_string())?,
@@ -182,6 +189,10 @@ impl PlayerApp {
                     if selection.package == RoomPackage::Hrir
                         || self.output.settings().binaural_renderer == BinauralRenderer::Room =>
                 {
+                    if let Some(geometry) = selection.geometry {
+                        self.room_geometry =
+                            Some((selection.path.to_string_lossy().into_owned(), Ok(geometry)));
+                    }
                     self.set_room_package(selection.package, &selection.path, context);
                 }
                 Ok(_) => {}
@@ -220,8 +231,6 @@ impl PlayerApp {
         let mut settings = self.output.settings().clone();
         match package {
             RoomPackage::Room => {
-                // Choosing the same package again is how an edited one is re-read.
-                self.room_geometry = None;
                 path.clone_into(&mut settings.room);
             }
             RoomPackage::Hrir => path.clone_into(&mut settings.room_hrir),
@@ -474,7 +483,7 @@ impl PlayerApp {
         ui.add_space(8.0);
         ui.label(
             egui::RichText::new(
-                "Renders at the selected room’s native sample rate around a fixed listening position. Switching rooms and field levels works during playback. Quality, HRIR, and scene unit changes prepare a new output.",
+                "Audio is resampled to the room’s native rate when needed. Changing the room rate, quality, HRIR or scene units prepares a new output.",
             )
             .size(11.0)
             .color(theme::MUTED),

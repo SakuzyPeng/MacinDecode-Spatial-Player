@@ -3614,3 +3614,44 @@ fn previewing_a_shuffle_draw_does_not_consume_it_or_write_history() {
 
 #[cfg(all(macinrender_output, feature = "openjoc"))]
 mod batch_leveling;
+
+#[cfg(macinrender_output)]
+#[test]
+#[ignore = "requires MACINDECODE_AC4_TEST_MEDIA at 44.1 kHz, uses timed null output"]
+fn room_resamples_a_real_track_and_seeks_on_the_source_clock() {
+    let media = std::env::var_os("MACINDECODE_AC4_TEST_MEDIA").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    settle(&mut app, &ctx);
+    let mut settings = app.output.settings().clone();
+    settings.null_output = true;
+    settings.head_source = crate::head_tracking::HeadSource::Off;
+    settings.mode = crate::backend::SpatialBackendKind::SafBinaural;
+    settings.binaural_renderer = crate::backend::BinauralRenderer::Room;
+    app.output.install_settings(settings);
+    let id = app.library.desired_browse.unwrap();
+    app.library.mutate(Mutation::Add(id, vec![media.into()]));
+    settle(&mut app, &ctx);
+    app.play_browsed_entry(app.library.browse.as_ref().unwrap().entries[0].id);
+    until(&mut app, &ctx, |a| {
+        a.output.snapshot().playhead_frames() >= 22_050
+    });
+    let metrics = app.decoder.snapshot().metrics().unwrap();
+    assert_eq!(metrics.sample_rate(), 44_100);
+    let duration = metrics.duration_frames().unwrap();
+    let target = duration - 44_101;
+    app.seek_for_endpoint_switch(target).unwrap();
+    until(&mut app, &ctx, |a| {
+        a.output.snapshot().playhead_frames() > target + 11_025
+    });
+    until(&mut app, &ctx, |a| {
+        a.output.snapshot().phase() == crate::backend::OutputPhase::Ended
+    });
+    let status = app.output.snapshot();
+    println!(
+        "44.1 kHz Room seek to {target}, presented {duration} source frames, {} underruns",
+        status.underruns()
+    );
+    assert_eq!(status.playhead_frames(), duration);
+    assert_eq!(status.underruns(), 0);
+}

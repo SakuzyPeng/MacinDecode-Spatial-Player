@@ -282,7 +282,13 @@ fn run_with_cache(
     let mut audio = job.audio.clone();
     audio.mode = SpatialBackendKind::SafBinaural;
     audio.headphones.bypassed = !job.settings.headphones;
-    let rate = audio.renderer().output_rate(t.rate);
+    // The encoder and the loudness pass consume the rendered stereo clock.
+    // Resolve it on this worker, even for a clip starting mid-programme.
+    let rate = if job.settings.sound && audio.room_selected() && !audio.room.is_empty() {
+        crate::room_package::RoomGeometry::read(Path::new(&audio.room))?.sample_rate
+    } else {
+        48_000
+    };
     let total = t.frame_count();
     let mut epoch = Instant::now();
     let mut progress = |stage: &str, frames, epoch: Instant| {

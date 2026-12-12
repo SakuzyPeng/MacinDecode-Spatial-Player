@@ -684,3 +684,50 @@ fn demo_preflight_and_metadata_compatibility_use_the_selected_renderer() {
         a.output.snapshot().playhead_frames() > position + 1024
     });
 }
+
+#[cfg(macinrender_output)]
+#[test]
+fn switching_room_rates_rebuilds_at_the_presented_source_position() {
+    use crate::backend::BinauralRenderer;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    settle(&mut app, &ctx);
+    let mut settings = app.output.settings().clone();
+    settings.binaural_renderer = BinauralRenderer::Room;
+    settings.room = crate::backend::TEST_ROOM.into();
+    app.output.install_settings(settings);
+    start_demo(&mut app, &ctx);
+    until(&mut app, &ctx, |a| {
+        a.output.snapshot().playhead_frames() > 4096
+    });
+    let before = app.output.snapshot().playhead_frames();
+    let epoch = app.decoder.playback_epoch();
+    let mut next = app.output.settings().clone();
+    next.room = Path::new(env!("MACINRENDER_CORE_SOURCE"))
+        .join("tests/fixtures/room/synthetic-96k/room.json")
+        .to_str()
+        .unwrap()
+        .into();
+    app.room_geometry = Some((
+        next.room.clone(),
+        crate::room_package::RoomGeometry::read(Path::new(&next.room)),
+    ));
+    app.change_output_settings(next, &ctx);
+    until(&mut app, &ctx, |a| {
+        assert!(
+            a.audio_settings_error.is_none(),
+            "{:?}",
+            a.audio_settings_error
+        );
+        a.output
+            .initial_room()
+            .is_some_and(|r| r.sample_rate == 96_000)
+            && a.output.snapshot().is_playing()
+            && a.output.snapshot().playhead_frames() > before
+    });
+    assert!(app.decoder.playback_epoch() > epoch);
+    assert_eq!(
+        app.decoder.snapshot().metrics().unwrap().sample_rate(),
+        48_000
+    );
+}

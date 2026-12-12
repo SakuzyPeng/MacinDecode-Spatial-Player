@@ -104,8 +104,7 @@ The count covers every track and output combination. Ten tracks and three output
 Saved results are skipped. **running** counts tracks currently being measured in that batch.
 You can start several playlists and close the window while they run. **Cancel** stops that batch
 and keeps saved results. Click **Start** again to finish the remaining items.
-**Show errors** lists up to 20 failures. For example, a 44.1 kHz track cannot use the built-in
-48 kHz room. Its other outputs can still finish.
+**Show errors** lists up to 20 failures. If a render fails, the other outputs can still finish.
 
 The player measures up to four tracks at once, including up to two Room renders. During playback
 the limits drop to two tracks and one Room render. CPU availability and playback underruns may
@@ -496,7 +495,12 @@ In software binaural mode, open the `HRTF` page and choose **Room** under **Bina
 Room is MacinRender's native room renderer: a fixed listening position inside a modelled
 room, rendered to two channels through personal HRIRs with 3DoF head rotation at the room's native sample rate.
 **Room quality** defaults to **Light acoustics (lower load)**, which uses shorter filters and fewer early reflections. **Full acoustics (higher load)** retains the full filters.
-The built-in room uses 48 kHz. External rooms support matching 48 or 96 kHz programmes. A calibrated room with automatic mapping sends the 7.1.4, 9.1.6 or 22.2 APAC feeds to its measured virtual speakers. The room's reverberation plays out after the
+The built-in room uses 48 kHz. Imported rooms support 48 or 96 kHz. Playback, loudness scans
+and video export automatically resample channels and objects to the room’s rate when needed.
+For example, a 44.1 kHz APAC track can play in the built-in room. Seeking and progress follow
+the original track, and the file stays unchanged. Switching to a room at a different rate prepares
+a new output and resumes from the current position. Personal HRIR packages still need to be
+compatible with the chosen room. A calibrated room with automatic mapping sends the 7.1.4, 9.1.6 or 22.2 APAC feeds to its measured virtual speakers. The room's reverberation plays out after the
 programme ends. Choosing Room for the first time uses the built-in 48 kHz Balanced reference listening room v1 (7 × 6 × 3.2 m) and SADIE II D1. You can scroll
 the HRTF page to reach the geometry and screen controls.
 

@@ -1,9 +1,8 @@
 //! Device-independent, single-consumer Scene rendering.
-use super::{HptfProfile, RendererSettings, Session, Shared, SpeakerRenderer, raw};
+use super::{HptfProfile, RendererSettings, Session, Shared, raw};
 use mradm_dsp::hptf::{Band, BandKind, PreampMode, Processor, StereoSnapshot, design_stereo};
 use mradm_dsp::meter::{Meter, MeterChannel, MeterMode};
 use mradm_scene::layouts::{self, Geometry};
-use std::sync::Arc;
 
 pub struct OfflineSession {
     producer: Session,
@@ -37,7 +36,7 @@ impl OfflineSession {
             || format.sample_format != 0
             || format.channels as usize != channels.len()
             || channels.is_empty()
-            || format.sample_rate != settings.output_rate(input_rate)
+            || format.sample_rate != shared.output_rate
         {
             return Err("Unexpected offline Scene output format".into());
         }
@@ -47,16 +46,7 @@ impl OfflineSession {
             1,
         )?;
         Ok(Self {
-            producer: Session {
-                inner: Arc::new(shared),
-                speaker_renderer: if settings.binaural {
-                    SpeakerRenderer::SafVbap
-                } else {
-                    settings.speaker_renderer
-                },
-                label_only: Vec::new(),
-                silent_bed: Vec::new(),
-            },
+            producer: Session::from_stream(shared, settings),
             headphones: None,
             rate: format.sample_rate,
             channels,
@@ -66,6 +56,11 @@ impl OfflineSession {
     #[must_use]
     pub fn channels(&self) -> usize {
         self.channels.len()
+    }
+
+    #[must_use]
+    pub fn output_rate(&self) -> u32 {
+        self.rate
     }
 
     pub fn programme_meter(&self) -> Result<Meter, String> {
@@ -199,6 +194,7 @@ fn meter_channels(settings: &RendererSettings) -> Result<Vec<MeterChannel>, Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::SpeakerRenderer;
 
     fn speakers(layout: &str) -> RendererSettings {
         RendererSettings {

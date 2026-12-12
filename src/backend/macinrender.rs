@@ -297,15 +297,6 @@ pub(super) fn validate_source(
     config: &OutputStreamConfig,
 ) -> Result<(), String> {
     let renderer = settings.renderer_for(Some(&config.scene_signature));
-    if let Some(room) = &renderer.room
-        && config.sample_rate != 48_000
-        && (config.sample_rate != 96_000 || room.manifest.is_empty())
-    {
-        return Err(format!(
-            "Select a matching native 48 kHz or 96 kHz room for {} Hz input",
-            config.sample_rate
-        ));
-    }
     renderer_lfes(&config.scene_signature, &renderer)?;
     if renderer.speaker_renderer == native::SpeakerRenderer::TripleBalance
         && !config.scene_signature.lfe_element_ids().is_empty()
@@ -462,6 +453,7 @@ struct Shared {
     hptf: Mutex<Option<(super::HptfRequest, u64)>>,
     hptf_result: Mutex<Option<(u64, Result<bool, String>)>>,
     hptf_busy: AtomicBool,
+    consuming: AtomicBool,
     /// The revision handed to the renderer, and the one its audio callback
     /// has taken up. A profile swap blends over two windows, so they differ
     /// for a while and the producer polls only across that gap.
@@ -525,6 +517,7 @@ impl Runtime {
             hptf: Mutex::new(None),
             hptf_result: Mutex::new(None),
             hptf_busy: AtomicBool::new(false),
+            consuming: AtomicBool::new(false),
             hptf_requested: AtomicU64::new(0),
             hptf_applied: AtomicU64::new(0),
             hptf_status: Mutex::new(native::HptfStatus::default()),
@@ -575,6 +568,9 @@ impl Runtime {
             shared,
             join: Some(join),
         })
+    }
+    pub fn started_consuming(&self) -> bool {
+        self.shared.consuming.load(Ordering::Acquire)
     }
     pub fn control_slot(&self) -> NativeTarget {
         Arc::clone(&self.shared.control)
@@ -1408,6 +1404,7 @@ fn run(
     let mut last_view_time = target;
     let mut iterations = 0;
     let mut room_switch: Option<RoomSwitch> = None;
+    shared.consuming.store(true, Ordering::Release);
     while !shared.stop.load(Ordering::Relaxed) {
         let changed = {
             let mut source = shared
@@ -1567,7 +1564,7 @@ fn run(
         }
         let media_offset = u64::try_from(
             u128::from(status.presented) * u128::from(config.sample_rate)
-                / u128::from(native_config.renderer.output_rate(config.sample_rate)),
+                / u128::from(session.output_rate()),
         )
         .unwrap_or(u64::MAX);
         let playhead = config.start_frame.saturating_add(media_offset);
@@ -1745,6 +1742,10 @@ fn run(
                     && (actual.bed_speakers != signature.bed_speakers
                         || actual.apac_array != signature.apac_array)
                 {
+                    if !first && !session.flush_input()? {
+                        thread::sleep(Duration::from_millis(2));
+                        continue;
+                    }
                     next_layout = Some(OutputStreamConfig::new(
                         config.request_id,
                         config.playback_epoch,
@@ -1764,6 +1765,10 @@ fn run(
                 if actual.configuration_generation() != signature.configuration_generation() {
                     if block.sample_rate() != config.sample_rate {
                         return Err("Scene sample rate changed during playback".into());
+                    }
+                    if !session.flush_input()? {
+                        thread::sleep(Duration::from_millis(2));
+                        continue;
                     }
                     configure_generation(&mut session, epoch, &actual, &native_config.renderer)?;
                     // A new configuration generation can remap which element
@@ -1785,8 +1790,15 @@ fn run(
                     next_sample = block.start_frame();
                 }
                 if block.start_frame() > next_sample {
-                    let duration = u32::try_from((block.start_frame() - next_sample).min(4096))
-                        .unwrap_or(4096);
+                    let limit = if native_config.renderer.room.is_some()
+                        && session.output_rate() > config.sample_rate
+                    {
+                        1024
+                    } else {
+                        4096
+                    };
+                    let duration = u32::try_from((block.start_frame() - next_sample).min(limit))
+                        .expect("bounded gap");
                     if submit_gap(
                         &mut session,
                         epoch,
@@ -1830,7 +1842,7 @@ fn run(
                         first = false;
                     }
                 }
-            } else if reader.is_end_of_stream() {
+            } else if reader.is_end_of_stream() && session.flush_input()? {
                 session.end(epoch, next_sample)?;
                 ended = true;
             }
@@ -2166,7 +2178,7 @@ mod tests {
     }
 
     #[test]
-    fn the_room_renderer_takes_a_chosen_room_at_48_khz_only() {
+    fn room_input_may_differ_from_the_package_rate() {
         let frame = block(0, 32);
         let config = |rate| {
             OutputStreamConfig::new(
@@ -2184,17 +2196,12 @@ mod tests {
             binaural_renderer: super::super::BinauralRenderer::Room,
             ..Default::default()
         };
-        assert!(validate_source(&settings, &config(48_000)).is_ok());
-        assert!(validate_source(&settings, &config(96_000)).is_err());
-        settings.room = "rooms/studio-a/room.json".into();
-        assert!(validate_source(&settings, &config(96_000)).is_ok());
-        assert_eq!(settings.renderer().output_rate(96_000), 96_000);
-        assert!(validate_source(&settings, &config(48_000)).is_ok());
-        assert!(
-            validate_source(&settings, &config(44_100))
-                .unwrap_err()
-                .contains("48 kHz")
-        );
+        for room in ["", crate::backend::TEST_ROOM] {
+            settings.room = room.into();
+            for rate in [32_000, 44_100, 48_000, 96_000] {
+                assert!(validate_source(&settings, &config(rate)).is_ok());
+            }
+        }
         // SAF HRTF resamples, as before.
         settings.binaural_renderer = super::super::BinauralRenderer::SafHrtf;
         assert!(validate_source(&settings, &config(44_100)).is_ok());

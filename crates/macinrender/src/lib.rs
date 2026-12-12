@@ -29,6 +29,8 @@ mod native_link;
 pub mod offline;
 mod raw;
 #[cfg(native_macinrender)]
+mod room_input;
+#[cfg(native_macinrender)]
 mod room_levels;
 #[cfg(all(test, native_macinrender))]
 mod room_tests;
@@ -386,16 +388,6 @@ impl RoomSource {
 }
 
 impl RendererSettings {
-    /// Processing clock used by the native Scene output and its presented-frame counter.
-    #[must_use]
-    pub fn output_rate(&self, input_rate: u32) -> u32 {
-        if self.binaural && self.room.is_some() {
-            input_rate
-        } else {
-            48_000
-        }
-    }
-
     fn room(&self) -> Option<&RoomSettings> {
         self.room.as_ref().filter(|_| self.binaural)
     }
@@ -710,6 +702,9 @@ struct Shared {
     context: *mut c_void,
     stream: *mut c_void,
     output: *mut c_void,
+    output_rate: u32,
+    #[cfg(native_macinrender)]
+    room_clock: Option<room_input::Clock>,
     initial_room_manifest: Option<String>,
     room_quality: Option<RoomQuality>,
     gate: Mutex<()>,
@@ -744,6 +739,9 @@ impl Shared {
             context,
             stream: std::ptr::null_mut(),
             output: std::ptr::null_mut(),
+            output_rate: 48_000,
+            #[cfg(native_macinrender)]
+            room_clock: None,
             initial_room_manifest: None,
             room_quality: settings.room().map(|room| room.quality),
             gate: Mutex::new(()),
@@ -754,11 +752,11 @@ impl Shared {
         };
         let mut stream = std::ptr::null_mut();
         let code = settings.with_raw(&owned.builtin, |rendering| {
-            let raw = raw::StreamConfig {
+            let mut raw = raw::StreamConfig {
                 size: size::<raw::StreamConfig>(),
                 rendering: *rendering,
                 input_rate: sample_rate,
-                output_rate: settings.output_rate(sample_rate),
+                output_rate: owned.output_rate,
                 ..Default::default()
             };
             match settings.room() {
@@ -769,7 +767,26 @@ impl Shared {
                 // SAFETY: as above; the stream retains the room package it was handed.
                 Some(room) => {
                     let package = RoomPackage::load_for(room)?;
-                    owned.initial_room_manifest = Some(package.manifest_json());
+                    let manifest = package.manifest_json();
+                    let rate = serde_json::from_str::<serde_json::Value>(&manifest)
+                        .map_err(|e| format!("Invalid room manifest: {e}"))?["sample_rate"]
+                        .as_u64()
+                        .filter(|hz| matches!(hz, 48_000 | 96_000))
+                        .ok_or("Room package requires a 48 or 96 kHz sample rate")?;
+                    if !(8_000..=192_000).contains(&sample_rate) {
+                        return Err("Unsupported Scene sample rate".into());
+                    }
+                    owned.output_rate = u32::try_from(rate).expect("validated room rate");
+                    raw.input_rate = owned.output_rate;
+                    raw.output_rate = owned.output_rate;
+                    #[cfg(native_macinrender)]
+                    if owned.output_rate != sample_rate {
+                        owned.room_clock = Some(room_input::Clock {
+                            source: sample_rate,
+                            room: owned.output_rate,
+                        });
+                    }
+                    owned.initial_room_manifest = Some(manifest);
                     package.with_config(
                         room,
                         &owned.builtin,
@@ -882,6 +899,7 @@ pub fn probe_player_renderer(settings: &RendererSettings, sample_rate: u32) -> R
         return Err("Renderer capability probe could not submit its Scene".into());
     }
     session.end(1, 64)?;
+    let expected = (64 * u64::from(session.output_rate())).div_ceil(u64::from(sample_rate));
     let control = session.control();
     control.play(true)?;
     let deadline = Instant::now() + Duration::from_secs(3);
@@ -892,7 +910,8 @@ pub fn probe_player_renderer(settings: &RendererSettings, sample_rate: u32) -> R
         }
         // A room's reverberation plays on past the programme's end.
         if status.phase == Phase::Ended
-            && (status.presented == 64 || (settings.room().is_some() && status.presented > 64))
+            && (status.presented == expected
+                || (settings.room().is_some() && status.presented > expected))
         {
             return Ok(());
         }
@@ -924,6 +943,8 @@ pub fn room_speaker_angles(layout: &str, label: &CStr) -> Option<[f32; 2]> {
 
 pub struct Session {
     inner: Arc<Shared>,
+    #[cfg(native_macinrender)]
+    room_input: Option<Box<room_input::RoomInput>>,
     speaker_renderer: SpeakerRenderer,
     label_only: Vec<u64>,
     silent_bed: Vec<u64>,
@@ -969,16 +990,36 @@ impl Session {
             )
         };
         owned.error(code, 0)?;
-        Ok(Self {
+        Ok(Self::from_stream(owned, &config.renderer))
+    }
+
+    fn from_stream(owned: Shared, settings: &RendererSettings) -> Self {
+        Self {
             inner: Arc::new(owned),
-            speaker_renderer: if config.renderer.binaural {
+            #[cfg(native_macinrender)]
+            room_input: None,
+            speaker_renderer: if settings.binaural {
                 SpeakerRenderer::SafVbap
             } else {
-                config.renderer.speaker_renderer
+                settings.speaker_renderer
             },
             label_only: Vec::new(),
             silent_bed: Vec::new(),
-        })
+        }
+    }
+
+    /// Actual presentation clock of this prepared stream.
+    #[must_use]
+    pub fn output_rate(&self) -> u32 {
+        self.inner.output_rate
+    }
+
+    fn scene_sample(&self, sample: i64) -> Result<i64, String> {
+        #[cfg(native_macinrender)]
+        if let Some(clock) = self.inner.room_clock {
+            return clock.sample(sample);
+        }
+        Ok(sample)
     }
     #[must_use]
     pub fn control(&self) -> Control {
@@ -992,13 +1033,19 @@ impl Session {
         self.inner.initial_room_manifest.as_deref()
     }
     pub fn reset(&mut self, epoch: u64, target: i64) -> Result<(), String> {
+        let target = self.scene_sample(target)?;
         let s = &self.inner;
         let _guard = s.gate.lock().unwrap();
         // SAFETY: output owns the device reset barrier; this is the sole producer.
         s.error(
             unsafe { (s.api.adm_scene_output_begin_epoch)(s.output, epoch, target) },
             2,
-        )
+        )?;
+        #[cfg(native_macinrender)]
+        {
+            self.room_input = None;
+        }
+        Ok(())
     }
     pub fn configure(
         &mut self,
@@ -1092,6 +1139,14 @@ impl Session {
                 });
             }
         }
+        #[cfg(native_macinrender)]
+        if let Some(clock) = self.inner.room_clock {
+            if !self.flush_input()? {
+                return Err("Drain room input before reconfiguration".into());
+            }
+            let ids = elements.iter().map(|e| e.id).collect();
+            self.room_input = Some(Box::new(room_input::RoomInput::new(clock, ids)?));
+        }
         let count = u32::try_from(elements.len()).map_err(|_| "Too many Scene elements")?;
         let s = &self.inner;
         let _guard = s.gate.lock().unwrap();
@@ -1143,6 +1198,30 @@ impl Session {
 
     /// Returns false for backpressure. The caller retains and retries that frame.
     pub fn submit(&mut self, frame: &Frame<'_>) -> Result<bool, String> {
+        #[cfg(native_macinrender)]
+        if let Some(mut input) = self.room_input.take() {
+            let accepted = input.submit(frame, |converted| self.submit_native(converted));
+            self.room_input = Some(input);
+            return accepted;
+        }
+        self.submit_native(frame)
+    }
+
+    /// Drain the sinc tail before changing generation or signalling EOS.
+    /// As for submit, false means the consumer must make room before retry.
+    pub fn flush_input(&mut self) -> Result<bool, String> {
+        #[cfg(native_macinrender)]
+        if let Some(mut input) = self.room_input.take() {
+            let drained = input.finish(|converted| self.submit_native(converted));
+            if !matches!(drained, Ok(true)) {
+                self.room_input = Some(input);
+            }
+            return drained;
+        }
+        Ok(true)
+    }
+
+    fn submit_native(&self, frame: &Frame<'_>) -> Result<bool, String> {
         let mut planes: Vec<_> = frame
             .planes
             .iter()
@@ -1235,6 +1314,10 @@ impl Session {
         }
     }
     pub fn end(&mut self, epoch: u64, end: i64) -> Result<(), String> {
+        if !self.flush_input()? {
+            return Err("Drain room input before end of stream".into());
+        }
+        let end = self.scene_sample(end)?;
         let s = &self.inner;
         let _guard = s.gate.lock().unwrap();
         // SAFETY: called only by the producer after its last accepted frame.

@@ -96,8 +96,8 @@ impl<'a> AudioStream<'a> {
         renderer: RendererSettings,
         t: Timeline,
     ) -> Result<Self, String> {
-        let rate = renderer.output_rate(t.rate);
         let mut session = OfflineSession::new(&macinrender::session_renderer(&renderer), t.rate)?;
+        let rate = session.output_rate();
         let channels = session.channels();
         let hp = settings.hptf_request();
         if !hp.settings.is_off() {
@@ -169,6 +169,9 @@ impl<'a> AudioStream<'a> {
         sink: &mut impl FnMut(&[f32]) -> Result<(), String>,
     ) -> Result<(), String> {
         if self.signature.as_ref() != Some(sig) {
+            while !self.session.producer().flush_input()? {
+                self.wait(stop, sink)?;
+            }
             configure_generation(self.session.producer(), 1, sig, &self.renderer)?;
             self.signature = Some(sig.clone());
         }
@@ -213,6 +216,9 @@ impl<'a> AudioStream<'a> {
         stop: &AtomicBool,
         sink: &mut impl FnMut(&[f32]) -> Result<(), String>,
     ) -> Result<(), String> {
+        while !self.session.producer().flush_input()? {
+            self.wait(stop, sink)?;
+        }
         self.session.producer().end(1, self.input)?;
         loop {
             check_cancel(stop)?;
@@ -504,10 +510,7 @@ pub(crate) fn measure_many(
         .zip(targets)
         .map(|(output, t)| {
             let (mut audio, mut meter) = output?;
-            audio.end = clock.at_rate(
-                audio.input.cast_unsigned(),
-                audio.renderer.output_rate(clock.rate),
-            );
+            audio.end = clock.at_rate(audio.input.cast_unsigned(), audio.session.output_rate());
             audio.finish(t.stop, &mut |pcm| {
                 meter.add_frames(pcm).map_err(|e| e.to_string())
             })?;
@@ -561,6 +564,60 @@ mod tests {
         )
         .unwrap();
         assert_eq!(count, timeline.frame_count());
+    }
+
+    #[cfg(feature = "openjoc")]
+    #[test]
+    fn room_clips_use_the_package_clock_and_preserve_the_final_partial_block() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("tone.ec3");
+        std::fs::write(
+            &file,
+            include_bytes!("../../tests/fixtures/openjoc/44100-2ch.ec3"),
+        )
+        .unwrap();
+        let source = PlaybackSource::Media(crate::media::MediaSource::new(&file));
+        for (room, rate) in [("synthetic", 48_000), ("synthetic-96k", 96_000)] {
+            let settings = OutputSettings {
+                mode: SpatialBackendKind::SafBinaural,
+                binaural_renderer: super::super::BinauralRenderer::Room,
+                room: std::path::Path::new(env!("MACINRENDER_CORE_SOURCE"))
+                    .join("tests/fixtures/room")
+                    .join(room)
+                    .join("room.json")
+                    .to_string_lossy()
+                    .into_owned(),
+                ..Default::default()
+            };
+            let t = Timeline {
+                start: 321,
+                end: 8 * 1536 - 5,
+                rate: 44_100,
+                fps: 30,
+            };
+            let mut samples = 0;
+            let mut peak = 0_f32;
+            walk(
+                &source,
+                t,
+                Some(&settings),
+                false,
+                &AtomicBool::default(),
+                |event| {
+                    if let Event::Stereo(pcm) = event {
+                        samples += pcm.len() as u64 / 2;
+                        for s in pcm {
+                            assert!(s.is_finite());
+                            peak = peak.max(s.abs());
+                        }
+                    }
+                    Ok(())
+                },
+            )
+            .unwrap();
+            assert_eq!(samples, t.at_rate(t.end, rate) - t.at_rate(t.start, rate));
+            assert!(peak > 1e-5);
+        }
     }
 
     #[test]
