@@ -2017,7 +2017,9 @@ mod tests {
                 {
                     let key = PlaybackKey::new(71, epoch);
                     let (queue, reader) = scene_queue_pair(key);
-                    let active = Some(SpatialObjectState::new(true, None, Some(1.0), true));
+                    // A seek can restore an A-JOC bed with a position on the LFE.
+                    let position = (epoch == 3).then_some(SpatialPosition::new(0., 1., 0.));
+                    let active = Some(SpatialObjectState::new(true, position, Some(1.0), true));
                     let mut lfes = vec![SceneLfePcm::new(8, active, vec![0.01; 1024])];
                     if dual {
                         lfes.push(SceneLfePcm::new(9, active, vec![0.02; 1024]));
@@ -3257,6 +3259,8 @@ mod tests {
     #[test]
     #[ignore = "requires MACINDECODE_AC4_TEST_MEDIA; renders to a silent timed device"]
     fn decodes_real_media_through_all_render_modes() {
+        use super::super::SpeakerLayout::{NineOneSix, SevenOneFour, TwentyTwoTwo};
+        use super::super::SpeakerRenderer::{SafVbap, TripleBalance};
         use crate::decoder::{DecodePhase, DecoderController};
         let path = std::env::var_os("MACINDECODE_AC4_TEST_MEDIA").expect("set media path");
         let seconds = std::env::var("MACINDECODE_AC4_TEST_SECONDS")
@@ -3264,23 +3268,12 @@ mod tests {
             .and_then(|value| value.parse::<u64>().ok())
             .filter(|value| (1..=600).contains(value))
             .unwrap_or(1);
-        for (mode, layout) in [
-            (
-                SpatialBackendKind::SystemSpatial,
-                super::super::SpeakerLayout::SevenOneFour,
-            ),
-            (
-                SpatialBackendKind::SystemSpatial,
-                super::super::SpeakerLayout::NineOneSix,
-            ),
-            (
-                SpatialBackendKind::SystemSpatial,
-                super::super::SpeakerLayout::TwentyTwoTwo,
-            ),
-            (
-                SpatialBackendKind::SafBinaural,
-                super::super::SpeakerLayout::SevenOneFour,
-            ),
+        for (mode, layout, speaker_renderer) in [
+            (SpatialBackendKind::SystemSpatial, NineOneSix, TripleBalance),
+            (SpatialBackendKind::SystemSpatial, SevenOneFour, SafVbap),
+            (SpatialBackendKind::SystemSpatial, NineOneSix, SafVbap),
+            (SpatialBackendKind::SystemSpatial, TwentyTwoTwo, SafVbap),
+            (SpatialBackendKind::SafBinaural, SevenOneFour, SafVbap),
         ] {
             let mut decoder = DecoderController::new();
             decoder.ensure_open(std::path::Path::new(&path));
@@ -3314,6 +3307,8 @@ mod tests {
                 sofa: std::env::var("MACINDECODE_AC4_TEST_SOFA").unwrap_or_default(),
                 mode,
                 layout,
+                speaker_renderer,
+                triple_balance_metadata_compatibility: speaker_renderer == TripleBalance,
                 ..Default::default()
             };
             let runtime = Runtime::spawn(
@@ -3333,7 +3328,11 @@ mod tests {
                 {
                     println!(
                         "{} {}: {} media frames; {} underruns",
-                        mode.label(),
+                        if mode == SpatialBackendKind::SystemSpatial {
+                            speaker_renderer.label()
+                        } else {
+                            mode.label()
+                        },
                         layout.label(),
                         status.playhead_frames,
                         status.underruns

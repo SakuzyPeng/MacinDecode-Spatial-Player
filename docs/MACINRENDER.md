@@ -12,6 +12,8 @@ macOS 的 SAF VBAP 沿用 Apple 几何，Triple Balance 使用标准几何。Win
 
 Triple Balance 要求完整的 7.1.2 bed。播放器在原生边界为 LFE 增加九路永久静音的 bed 通道；普通对象照常提交，虚拟声道不占用播放器的源对象和表头。静音通道使用避开源 ID 的独立 ID，随 generation 重建，PCM 标为无信号，状态关闭且增益为零。源解码数据和场景元数据不修改。
 
+Triple Balance 按固定的 `LFE1` 标签路由低频信号。若 A-JOC 为 LFE 提供了位置，播放器在提交前移除初始状态和后续更新中的位置，保留启用状态、增益及其渐变。实时播放和离线响度测量共用这项处理，无需开启 Metadata compatibility。
+
 该床只承载一路 LFE。这些布局均自动合并双 LFE 输入。先应用各自的增益与静音，只有一路有信号时原电平通过，两路都有信号时将和乘以 `1/sqrt(2)`。合并结果只应用一次增益，22.2 使用第一个 LFE 输出。Triple Balance 和 Windows 单 LFE 端点均隐藏低频路由选项。LFE 床及 22.2 要求 48 kHz 输入；无 LFE 的 7.1.4 / 9.1.6 点源沿用 Core 的输入采样率范围。严格模式保留坐标和 headLocked 的对象级错误。启用 Metadata compatibility 时，仅在实时提交边界适配对象的初始状态和字段更新；坐标按布局夹取，头部锁定按场景固定提交，PCM、增益、原始场景和 LFE 路由均保持原义。
 
 ## 播放策略

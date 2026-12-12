@@ -150,6 +150,71 @@ fn check_lfe_output(split: bool, first: f32, second: f32, expected: [f32; 2]) {
 }
 
 #[test]
+fn triple_balance_ignores_lfe_positions_but_preserves_gain_updates() {
+    let mut offline = offline::OfflineSession::new(
+        &RendererSettings {
+            endpoint_geometry: None,
+            speaker_renderer: SpeakerRenderer::TripleBalance,
+            binaural: false,
+            layout: "9.1.6".into(),
+            sofa: String::new(),
+            split_lfe: false,
+            room: None,
+        },
+        48_000,
+    )
+    .unwrap();
+    let session = offline.producer();
+    let element = 169;
+    session.configure_lfes(1, 1, &[], &[element]).unwrap();
+    let state = ObjectState {
+        active: true,
+        gain: 1.,
+        position: Some([0., 1., 0.]),
+        ..Default::default()
+    };
+    let movement = Update {
+        element,
+        offset: 256,
+        ramp: 64,
+        changed: 4,
+        state: ObjectState {
+            position: Some([1., 0., 0.]),
+            ..state
+        },
+    };
+    assert!(
+        session
+            .submit(&Frame {
+                epoch: 1,
+                generation: 1,
+                start: 0,
+                duration: 4096,
+                complete: true,
+                planes: &[Plane {
+                    element,
+                    samples: &[0.25; 4096]
+                }],
+                initial: &[(element, state)],
+                updates: &[
+                    movement,
+                    Update {
+                        offset: 1024,
+                        changed: 2 | 4,
+                        state: ObjectState { gain: 0.5, ..state },
+                        ..movement
+                    },
+                ],
+            })
+            .unwrap()
+    );
+    session.end(1, 4096).unwrap();
+    let mut expected = [0.; 16];
+    expected[3] = 0.125;
+    assert_output(session, &expected);
+}
+
+#[test]
 fn triple_balance_silent_bed_routes_only_lfe_energy_at_the_expected_level() {
     for layout in ["4+7+0", "8.1.4.4", "9.1.6", "9+10+3"] {
         check_renderer_lfe_output(

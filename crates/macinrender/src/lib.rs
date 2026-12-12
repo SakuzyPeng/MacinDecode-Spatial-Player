@@ -1168,6 +1168,11 @@ impl Session {
             .filter(|s| s.position.is_none())
             .map(|s| s.id)
             .collect();
+        if pad_bed {
+            // A-JOC may carry positions on the LFE. Triple Balance pins it to
+            // the bed label, so strip positions from initial states and updates.
+            self.label_only.extend_from_slice(lfes);
+        }
         self.silent_bed = silent_bed;
         Ok(())
     }
