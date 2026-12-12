@@ -153,7 +153,7 @@ impl Objects {
         // OpenJOC's logical frame numbers belong to this reconstruction session.
         // The container keeps the absolute AU number for seeking and diagnostics.
         let index = self.next_frame;
-        let frame = self.decoder.decode_frame_with_parsed_payloads_to_frame(
+        let frame = self.decoder.decode_frame_with_emdf_timing(
             JocFrameInput {
                 sample_rate: base.sample_rate,
                 downmix_pcm: &base.channels,
@@ -166,6 +166,7 @@ impl Objects {
             profile,
             Some(joc),
             Some(oamd),
+            metadata.oamd_sample_offset(),
         )?;
         let binding = frame
             .admitted_decoded_joc_binding()
@@ -359,7 +360,7 @@ fn state(event: &MetadataUpdate) -> Result<SpatialObjectState> {
 
 // Strict first, falling back only to the explicit observed-vendor syntax. The
 // codec profile must independently admit PCM-to-OAMD binding in either case.
-// The flag reports the player's relaxed admission of a compat-subset carrier.
+// The flag records when the player supplies the row binding for a compat carrier.
 type Admitted = (
     openjoc_eac3::JocMetadataFrame,
     ParsedOamdProof,
@@ -389,26 +390,32 @@ fn admit_metadata(parsed: &ParsedJocAccessUnit) -> Result<Admitted> {
         )?;
         (m, proof, OamdParseProfile::ObservedVendorCompat)
     };
-    let mut profile = openjoc_api::classify_binding_codec_profile_for_frame(
+    let profile = openjoc_api::classify_binding_codec_profile_for_frame(
         &metadata,
         oamd.parsed(),
         metadata.validation_profile,
         syntax,
     );
-    let relaxed = profile == BindingCodecProfile::Unsupported
-        && openjoc_api::admits_relaxed_compat_subset_for_frame(
-            &metadata,
-            oamd.parsed(),
-            metadata.validation_profile,
-            syntax,
-        );
-    if relaxed {
-        // The scene gate still checks one Base LFE and one dynamic OAMD object
-        // per decoded row; only the carrier deviation family is relaxed.
-        profile = BindingCodecProfile::EAc3JocObservedOrdinaryCompatWarp3;
+    if profile != BindingCodecProfile::Unsupported {
+        return Ok((metadata, oamd, syntax, profile, false));
     }
-    if profile == BindingCodecProfile::Unsupported {
+    // The fork validates the exact offset-bearing EMDF pair here and checks
+    // Flat 7.1, the object layout and timing in decode_frame_with_emdf_timing.
+    // Use the ordinary row mapping for this single object element, keeping
+    // its relaxed binding distinct from both strict and warp-3 streams.
+    let relaxed_profile = if syntax == OamdParseProfile::ObservedVendorCompat
+        && metadata.oamd_sample_offset() == Some(1312)
+    {
+        BindingCodecProfile::EAc3JocObservedOrdinary
+    } else if openjoc_api::admits_relaxed_compat_subset_for_frame(
+        &metadata,
+        oamd.parsed(),
+        metadata.validation_profile,
+        syntax,
+    ) {
+        BindingCodecProfile::EAc3JocObservedOrdinaryCompatWarp3
+    } else {
         return Err("OpenJOC does not admit object binding for this carrier profile".into());
-    }
-    Ok((metadata, oamd, syntax, profile, relaxed))
+    };
+    Ok((metadata, oamd, syntax, relaxed_profile, true))
 }

@@ -385,6 +385,36 @@ fn legacy_joc_plays_emdf_split_across_adjacent_skip_fields() {
 }
 
 #[test]
+fn legacy_flat7_schedules_offset_updates_across_frames_and_seeks() {
+    let path = fixture("offset-flat7.ec3");
+    let report = inspect(MediaSource::new(&path).open().unwrap()).unwrap();
+    assert!(report.render_text().contains(RELAXED_BINDING));
+    let mut player = DecoderController::new();
+    player.ensure_open(&path);
+    let mut blocks = Vec::new();
+    consume(&mut player, |block| {
+        blocks.push(block);
+        true
+    })
+    .unwrap();
+    assert_eq!(blocks.len(), 3);
+    // The opening updates at 0 and 512 gain the outer offset of 1312.
+    // The next AU's update at 523 lands in the third block of output.
+    for (block, expected) in blocks.iter().zip([1312, 288, 299]) {
+        assert_eq!(block.objects().len(), 15);
+        assert_eq!(block.lfes().len(), 1);
+        let offsets: Vec<_> = block
+            .metadata_updates()
+            .iter()
+            .filter(|update| update.offset_frames() != 0)
+            .map(|update| update.offset_frames())
+            .collect();
+        assert_eq!(offsets, [expected; 16]);
+    }
+    check_seek(&mut player, &blocks[2], 2 * input::AU_SAMPLES + 299);
+}
+
+#[test]
 fn flat7_object_pcm_ignores_dialnorm_and_keeps_headroom_through_tail_flush() {
     let mut player = DecoderController::new();
     player.ensure_open(&fixture("flat7-headroom.ec3"));

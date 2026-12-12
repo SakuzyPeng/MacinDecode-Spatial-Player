@@ -46,6 +46,17 @@ pub struct JocHeader {
     pub extension_index: u8,
 }
 
+impl JocHeader {
+    /// The observed offset-bearing OAMD presentation uses 15 Flat 7.1 rows.
+    pub fn supports_offset_oamd(&self, sample_rate: u32, samples: usize) -> bool {
+        self.downmix_index == 1
+            && self.channel_count == 7
+            && self.object_count == 15
+            && sample_rate == 48_000
+            && samples == 1536
+    }
+}
+
 /// The mode-dependent coded values for one temporal data point.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum JocPayloadData {

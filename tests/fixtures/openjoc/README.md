@@ -56,3 +56,11 @@ unrelated 438-byte payload to the EMDF container. The second dependent frame
 carries the resulting 516-byte container in two adjacent audio-block skip
 fields of 511 and 5 bytes, with the frame-end auxiliary data cleared and the
 CRC updated.
+
+`offset-flat7.ec3` uses the first synthetic I0+D0 pair of `split-skip-joc.ec3`
+with JOC sequence counts 1–3 and updated D0 CRCs. Its frame-end EMDF uses
+the [fork's observed offset pair](https://github.com/SakuzyPeng/OpenJOC/blob/0b94c5e5e9e053edc4097e75f0deb4861bdae36d/crates/openjoc-emdf/tests/emdf.rs#L604).
+The first OAMD element follows the [synthetic repeated-screen fixture](https://github.com/SakuzyPeng/OpenJOC/blob/0b94c5e5e9e053edc4097e75f0deb4861bdae36d/crates/openjoc-oamd/tests/payload.rs#L522).
+Its two updates at 0 and 512 and subsequent single updates at 523 use a
+1,312-sample outer offset. The three output AUs should receive updates at
+local samples 1,312, 288 and 299.
