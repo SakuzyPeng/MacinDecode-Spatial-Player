@@ -1137,9 +1137,22 @@ pub struct DecoderController {
 
 impl DecoderController {
     pub fn new() -> Self {
+        Self::start(
+            #[cfg(feature = "decode")]
+            macindecode_ac4_scene::AjocFullDsp::BitExact,
+        )
+    }
+
+    /// Only programme measurements opt into non-bit-exact Full A-JOC DSP.
+    #[cfg(macinrender_output)]
+    pub(crate) fn for_loudness() -> Self {
+        Self::start(macindecode_ac4_scene::AjocFullDsp::Fast)
+    }
+
+    fn start(#[cfg(feature = "decode")] dsp: macindecode_ac4_scene::AjocFullDsp) -> Self {
         let queue = SharedSceneQueue::new();
         #[cfg(feature = "decode")]
-        let worker = worker::spawn(queue.clone());
+        let worker = worker::spawn(queue.clone(), dsp);
         #[cfg(not(feature = "decode"))]
         let worker: Result<WorkerHandle, String> =
             Err("This build has the decode feature off; bitstream inspection only".to_owned());

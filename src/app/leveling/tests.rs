@@ -277,11 +277,39 @@ fn local_whole_track_level_and_cached_replay() {
             serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap()
         });
     let profile = profile(&settings);
+    let start = std::time::Instant::now();
     let report = Progress::default()
         .run(&source, &profile, &owner.loudness_cache())
         .unwrap();
     assert!(!report.cached);
+    println!("Full scan in {:?}", start.elapsed());
     let m = report.measurement;
+    if std::env::var_os("MACINDECODE_LEVEL_COMPARE_STRICT").is_some() {
+        let start = std::time::Instant::now();
+        let (lufs, peak) = offline::measure_with(
+            crate::decoder::DecoderController::new(),
+            &source,
+            &profile.settings,
+            &profile.device,
+            &AtomicBool::new(false),
+            &AtomicU64::new(0),
+        )
+        .unwrap();
+        let reference = Measurement {
+            lufs: Some(lufs),
+            peak,
+        };
+        println!(
+            "Strict scan in {:?}, deltas {:?} LU, {:.6} dBTP, {:.6} dB gain",
+            start.elapsed(),
+            m.lufs.unwrap() - lufs,
+            20. * (m.peak / peak).log10(),
+            m.gain_db() - reference.gain_db()
+        );
+        assert!((m.lufs.unwrap() - lufs).abs() <= 0.05);
+        assert!((20. * (m.peak / peak).log10()).abs() <= 0.05);
+        assert!((m.gain_db() - reference.gain_db()).abs() <= 0.05);
+    }
     if let Some(path) = source.path() {
         assert_eq!(
             read_sidebar(
@@ -304,4 +332,35 @@ fn local_whole_track_level_and_cached_replay() {
         .unwrap();
     assert!(repeat.cached);
     assert_eq!(m.gain().to_bits(), repeat.measurement.gain().to_bits());
+}
+
+#[test]
+fn fast_keys_can_read_legacy_results_without_overwriting_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = library(dir.path());
+    let cache = owner.loudness_cache();
+    let path = dir.path().join("example.ac4");
+    std::fs::write(&path, [0xac, 0x40, 0, 1, 0]).unwrap();
+    let key = profile(&OutputSettings::default())
+        .key(&PlaybackSource::Media(MediaSource::new(&path)))
+        .unwrap();
+    let original = key.strip_prefix(FAST_AC4).unwrap();
+    cache
+        .store(original, r#"{"lufs":-21.4,"peak":0.5}"#.into())
+        .unwrap();
+    assert_eq!(
+        Measurement::lookup(&cache, &key).unwrap().unwrap().lufs,
+        Some(-21.4)
+    );
+    cache
+        .store(&key, r#"{"lufs":-21.401,"peak":0.5}"#.into())
+        .unwrap();
+    assert_eq!(
+        Measurement::lookup(&cache, &key).unwrap().unwrap().lufs,
+        Some(-21.401)
+    );
+    assert_eq!(
+        Measurement::lookup(&cache, original).unwrap().unwrap().lufs,
+        Some(-21.4)
+    );
 }

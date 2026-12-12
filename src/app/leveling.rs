@@ -21,6 +21,7 @@ use std::{
     time::Duration,
 };
 
+const FAST_AC4: &str = "ac4-fast-v1/";
 const TARGET: f64 = -18.0;
 const CEILING: f64 = -1.0;
 const MAX_BOOST: f64 = 12.0;
@@ -34,10 +35,18 @@ struct Measurement {
 
 impl Measurement {
     fn lookup(cache: &LoudnessCache, key: &str) -> Result<Option<Self>, String> {
-        Ok(cache
-            .lookup(key)?
-            .and_then(|value| serde_json::from_str::<Self>(&value).ok())
-            .filter(|m| m.valid()))
+        // Existing strict AC-4 results remain valid. Older builds must never
+        // mistake a new Fast result for their own bit-exact measurement.
+        for candidate in std::iter::once(key).chain(key.strip_prefix(FAST_AC4)) {
+            if let Some(m) = cache
+                .lookup(candidate)?
+                .and_then(|value| serde_json::from_str::<Self>(&value).ok())
+                .filter(|m| m.valid())
+            {
+                return Ok(Some(m));
+            }
+        }
+        Ok(None)
     }
 
     fn summary(self) -> String {
@@ -188,7 +197,15 @@ impl Profile {
                 hash.update(serde_json::to_vec(&stamp).map_err(|e| e.to_string())?);
             }
         }
-        Ok(format!("{:x}", hash.finalize()))
+        let prefix = match source {
+            PlaybackSource::Media(media)
+                if matches!(media.open()?.codec(), Ok(crate::media::MediaCodec::Ac4)) =>
+            {
+                FAST_AC4
+            }
+            _ => "",
+        };
+        Ok(format!("{prefix}{:x}", hash.finalize()))
     }
 }
 

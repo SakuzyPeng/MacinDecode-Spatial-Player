@@ -15,8 +15,8 @@ use macindecode_ac4_mp4::reader::{
 };
 use macindecode_ac4_mp4::{Ac4Mp4Metadata, Ac4Mp4Timeline};
 use macindecode_ac4_scene::{
-    Ac4DecoderConfig, Ac4DecoderSession, Ac4SceneFrame, AccessUnit, AccessUnitContext, DecodeMode,
-    DecodeStatus, PresentationSelection, SceneObjectState, SemanticScope,
+    Ac4DecoderConfig, Ac4DecoderSession, Ac4SceneFrame, AccessUnit, AccessUnitContext, AjocFullDsp,
+    DecodeMode, DecodeStatus, PresentationSelection, SceneObjectState, SemanticScope,
 };
 
 use super::demo::DemoProgram;
@@ -46,7 +46,7 @@ pub(super) const DECODE_STACK_BYTES: usize = 16 * 1024 * 1024;
 const MAX_MP4_EDIT_ENTRIES: usize = 8;
 const COMMAND_POLL_INTERVAL: Duration = Duration::from_millis(20);
 
-pub(super) fn spawn(queue: SharedSceneQueue) -> Result<WorkerHandle, String> {
+pub(super) fn spawn(queue: SharedSceneQueue, dsp: AjocFullDsp) -> Result<WorkerHandle, String> {
     let (command_sender, command_receiver) = mpsc::channel();
     let (event_sender, event_receiver) = mpsc::channel();
     let join_handle = thread::Builder::new()
@@ -57,7 +57,7 @@ pub(super) fn spawn(queue: SharedSceneQueue) -> Result<WorkerHandle, String> {
         // moment the same code runs anywhere else. Ask for it here so the
         // requirement travels with the code rather than with the target.
         .stack_size(DECODE_STACK_BYTES)
-        .spawn(move || decoder_worker(&command_receiver, &event_sender, &queue))
+        .spawn(move || decoder_worker(dsp, &command_receiver, &event_sender, &queue))
         .map_err(|error| format!("Failed to start MacinDecode Core worker: {error}"))?;
     Ok(WorkerHandle {
         command_sender,
@@ -113,6 +113,7 @@ impl SeekPreroll {
 }
 
 fn decoder_worker(
+    dsp: AjocFullDsp,
     command_receiver: &Receiver<WorkerCommand>,
     event_sender: &Sender<WorkerEvent>,
     queue: &SharedSceneQueue,
@@ -156,9 +157,10 @@ fn decoder_worker(
                             LoadedSource::Demo(_) => false,
                         });
                         if let Some(LoadedSource::Media(open)) = loaded.as_mut() {
-                            open.session = new_session();
+                            open.session = new_session(dsp);
                         } else if loaded.is_none() {
-                            loaded = match LoadedSource::open(key, &media, event_sender, queue) {
+                            loaded = match LoadedSource::open(key, &media, event_sender, queue, dsp)
+                            {
                                 Ok(open) => Some(open),
                                 Err(error) => {
                                     send_failure(key, Some(&failure_path), error, event_sender);
@@ -585,6 +587,7 @@ impl LoadedSource {
         source: &MediaSource,
         events: &Sender<WorkerEvent>,
         queue: &SharedSceneQueue,
+        dsp: AjocFullDsp,
     ) -> Result<Self, String> {
         match source.open()?.codec()? {
             crate::media::MediaCodec::Eac3 => {
@@ -599,9 +602,8 @@ impl LoadedSource {
                     Err(crate::media::EC3_DISABLED.into())
                 }
             }
-            crate::media::MediaCodec::Ac4 => {
-                LoadedMedia::open(key, source, events).map(|media| Self::Media(Box::new(media)))
-            }
+            crate::media::MediaCodec::Ac4 => LoadedMedia::open(key, source, events, dsp)
+                .map(|media| Self::Media(Box::new(media))),
             crate::media::MediaCodec::Apac => apac::Stream::open(key, source, events, queue)
                 .map(|media| Self::Apac(Box::new(media))),
         }
@@ -753,6 +755,7 @@ impl LoadedMedia {
         key: PlaybackKey,
         source: &MediaSource,
         event_sender: &Sender<WorkerEvent>,
+        dsp: AjocFullDsp,
     ) -> Result<Self, String> {
         let path = source.path().to_path_buf();
         let source = source.open()?;
@@ -796,7 +799,7 @@ impl LoadedMedia {
             sample_rate,
             known_duration_frames,
             index,
-            session: new_session(),
+            session: new_session(dsp),
         })
     }
 
@@ -1091,9 +1094,11 @@ impl LoadedMedia {
     }
 }
 
-fn new_session() -> Ac4DecoderSession {
+fn new_session(dsp: AjocFullDsp) -> Ac4DecoderSession {
     Ac4DecoderSession::new(
-        Ac4DecoderConfig::new(PresentationSelection::AutoUnique).with_decode_mode(DecodeMode::Full),
+        Ac4DecoderConfig::new(PresentationSelection::AutoUnique)
+            .with_decode_mode(DecodeMode::Full)
+            .with_ajoc_full_dsp(dsp),
     )
 }
 

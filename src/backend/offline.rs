@@ -388,7 +388,24 @@ pub(crate) fn measure(
     stop: &AtomicBool,
     progress: &AtomicU64,
 ) -> Result<(f64, f64), String> {
-    let mut decoder = DecoderController::new();
+    measure_with(
+        DecoderController::for_loudness(),
+        source,
+        settings,
+        device,
+        stop,
+        progress,
+    )
+}
+
+pub(crate) fn measure_with(
+    mut decoder: DecoderController,
+    source: &PlaybackSource,
+    settings: &OutputSettings,
+    device: &OutputDeviceSelection,
+    stop: &AtomicBool,
+    progress: &AtomicU64,
+) -> Result<(f64, f64), String> {
     decoder.ensure_open_source(source);
     let reader = decoder.scene_reader();
     let mut pipeline = None;
