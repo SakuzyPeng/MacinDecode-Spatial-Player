@@ -89,10 +89,6 @@ const fn lfe(name: &'static str) -> Channel {
 /// Fixed full-range buses in the validated APAC channel order. Core's 7.1.4
 /// WAVE order puts rear before side; APAC puts side before rear.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(
-    not(feature = "decode"),
-    allow(dead_code, reason = "only decoded APAC carries a fixed array")
-)]
 pub(crate) enum FixedLayout {
     SevenOneFour,
     NineOneSix,
@@ -177,7 +173,6 @@ impl Layout {
         }
     }
 
-    #[cfg(feature = "decode")]
     pub(crate) fn fixed_array(self) -> Option<FixedLayout> {
         match self.name {
             "7.1.4" => Some(FixedLayout::SevenOneFour),
@@ -344,21 +339,41 @@ pub(crate) fn inspect(source: Source) -> Result<crate::inspection::FieldReport, 
                 .join(" ")
         },
     );
-    let playback = layout.map_or_else(|error| error, |_| "Discrete channel playback".into());
-    let fields = vec![
-            ("Codec".into(), "Apple Positional Audio Codec (APAC)".into()),
-            ("Container".into(), media.container().to_uppercase()),
-            ("Sample rate".into(), format!("{} Hz", track.sample_rate)),
-            ("Layout".into(), format!("{layout_name} · {} channels", track.channels)),
-            ("Channel order".into(), channels),
-            ("Layout tag".into(), format!("{:#010x}", track.layout.tag)),
-            ("Valid frames".into(), track.table.valid_frames.to_string()),
-            ("Priming / remainder".into(), format!("{} / {} frames", track.table.priming_frames, track.table.remainder_frames)),
-            ("Packets".into(), track.packet_count.to_string()),
-            ("Playback".into(), playback),
-            ("22.2 LFE".into(), "CICP_13 LFE2 / LFE3 → renderer LFE1 / LFE2; 22.2 Direct preserves both; equal-power copy duplicates only a lone audible LFE; two audible LFEs pass through independently".into()),
-            ("Metadata processing".into(), "DRC, loudness and scene/renderer metadata are not applied".into()),
-        ];
+    let (playback, array) = match layout {
+        Ok(layout) => ("Discrete channel playback".into(), layout.fixed_array()),
+        Err(error) => (error, None),
+    };
+    let mut fields = vec![
+        ("Codec".into(), "Apple Positional Audio Codec (APAC)".into()),
+        ("Container".into(), media.container().to_uppercase()),
+        ("Sample rate".into(), format!("{} Hz", track.sample_rate)),
+        (
+            "Layout".into(),
+            format!("{layout_name} · {} channels", track.channels),
+        ),
+        ("Channel order".into(), channels),
+        ("Layout tag".into(), format!("{:#010x}", track.layout.tag)),
+        ("Valid frames".into(), track.table.valid_frames.to_string()),
+        (
+            "Priming / remainder".into(),
+            format!(
+                "{} / {} frames",
+                track.table.priming_frames, track.table.remainder_frames
+            ),
+        ),
+        ("Packets".into(), track.packet_count.to_string()),
+        ("Playback".into(), playback),
+    ];
+    if array == Some(FixedLayout::TwentyTwoTwo) {
+        fields.push((
+            "22.2 LFE".into(),
+            "CICP_13 LFE2 / LFE3 → renderer LFE1 / LFE2".into(),
+        ));
+    }
+    fields.push((
+        "Metadata processing".into(),
+        "DRC, loudness and scene/renderer metadata are not applied".into(),
+    ));
     Ok(crate::inspection::FieldReport {
         summary: [
             format!("APAC · {} Hz", track.sample_rate),

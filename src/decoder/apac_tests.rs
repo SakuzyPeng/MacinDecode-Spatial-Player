@@ -231,6 +231,12 @@ fn caf_worker_matches_core_pcm_and_frame_exact_seeks_for_all_layouts() {
         assert_eq!(opened.codec().unwrap(), crate::media::MediaCodec::Apac);
         let report = crate::apac::inspect(Source::new(&opened, Arc::new(|| false))).unwrap();
         assert!(report.summary[0].contains("APAC"));
+        assert_eq!(
+            report.fields.iter().any(|(label, _)| label == "22.2 LFE"),
+            channels == 24,
+            "{channels} channels"
+        );
+        assert_eq!(report.render_text().contains("CICP_13"), channels == 24);
         let mut controller = DecoderController::new();
         controller.ensure_open(&path);
         let (actual, start) = drain(&mut controller, channels);
