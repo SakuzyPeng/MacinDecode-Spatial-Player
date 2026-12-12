@@ -1,6 +1,6 @@
 //! Bind reconstructed rows only after `OpenJOC` has admitted their OAMD identities.
-//! The QMF output arrives later than its metadata. Retain the controls and
-//! dialnorm of the *logical* AU until the upstream timeline releases that AU.
+//! The QMF output arrives later than its metadata. Retain each logical AU's
+//! object controls until the upstream timeline releases its samples.
 use super::{Result, samples};
 use crate::backend::{ScreenCoordinates, ScreenGeometry};
 use crate::decoder::{
@@ -48,7 +48,6 @@ struct Pending {
     presentation: i64,
     ids: Vec<(usize, u64)>,
     events: Vec<MetadataUpdate>,
-    calibration: DecodedAccessUnitPcm,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -118,7 +117,7 @@ impl Objects {
     pub(super) fn push(
         &mut self,
         parsed: &ParsedJocAccessUnit,
-        mut base: DecodedAccessUnitPcm,
+        base: &DecodedAccessUnitPcm,
         i0_lfe: Option<&[f64]>,
         presentation: i64,
     ) -> Result<Vec<DecodedSceneBlock>> {
@@ -220,15 +219,11 @@ impl Objects {
             i0_lfe,
             false,
         )?;
-        // Only the calibration fields are needed after the timeline takes the PCM.
-        base.channels.clear();
-        base.lfe = None;
         self.pending.push_back(Pending {
             frame: index,
             presentation,
             ids,
             events,
-            calibration: base,
         });
         blocks.extend(self.output(ready)?);
         self.next_frame += 1;
@@ -286,7 +281,7 @@ impl Objects {
                 ));
             }
             let frames = u32::try_from(end - start)?;
-            let mut rows = output.reconstruction_basis.rows;
+            let rows = &output.reconstruction_basis.rows;
             let mut objects = Vec::with_capacity(pending.ids.len());
             let initial_state = |id| {
                 Some(initial.get(&id).copied().unwrap_or(SpatialObjectState::new(
@@ -297,8 +292,7 @@ impl Objects {
                 )))
             };
             for (row, id) in pending.ids {
-                let plane = rows.get_mut(row).ok_or("Missing bound JOC PCM row")?;
-                pending.calibration.apply_dialnorm_to_samples(plane);
+                let plane = rows.get(row).ok_or("Missing bound JOC PCM row")?;
                 objects.push(SceneObjectPcm::new(
                     id,
                     initial_state(id),
@@ -306,8 +300,7 @@ impl Objects {
                 ));
             }
             // The admitted binding has exactly one leading Base LFE at OAMD index 0.
-            let mut plane = output.lfe_pcm.ok_or("Missing aligned Base LFE")?;
-            pending.calibration.apply_dialnorm_to_samples(&mut plane);
+            let plane = output.lfe_pcm.ok_or("Missing aligned Base LFE")?;
             let lfe = SceneLfePcm::new(0, initial_state(0), samples(&plane, frames)?);
             let mut block = DecodedSceneBlock::new(
                 output.timeline.sample_rate,

@@ -3,8 +3,8 @@ This crate contains the reconstruction sources, tests and Apache-2.0 license fro
 Cargo applies this copy to the player and to the upstream scene decoder.
 
 The player enables `object-pcm` to retain the full floating-point range of
-Flat7 object samples through QMF alignment and tail flushing. The aligned
-access unit supplies the dialnorm applied to those samples.
+Flat7 object samples through QMF alignment and tail flushing. The player
+preserves the reconstructed level and applies the authored OAMD object gains.
 
 With the same feature, phase-signaled frames synthesize only the in-phase
 object rows consumed by the player. The default build retains upstream

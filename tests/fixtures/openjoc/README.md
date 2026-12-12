@@ -1,7 +1,10 @@
 The four ordinary E-AC-3 controls contain locally generated 0.256 s sine waves at 0.05 amplitude.
 In FFmpeg/WAVE order the stereo frequencies are 311 and 719 Hz. The 5.1(side) frequencies
 are 311, 467, 719, 59, 997 and 1297 Hz. They were encoded with FFmpeg 8.0.1 at
-192 kb/s (stereo) or 448 kb/s (5.1) and dialnorm -31, except for the 44.1 kHz control at -25 to check the 6 dB calibration.
+192 kb/s (stereo) or 448 kb/s (5.1) and dialnorm −31, except for the 44.1 kHz
+control at −25. All four should retain the same amplitude. The channel and I0
+test also compares the first 5.1 frame against a copy with dialnorm −14 and
+a half-gain Line DRC word, including the LFE samples.
 
 The synthetic idx2.ec3 fixture comes from
 [OpenJOC's admission tests](https://github.com/chyinan/OpenJOC/tree/b586b25f21cc0d84306e8c01bf8e270da88dfc64/crates/openjoc-api/tests/fixtures/admission).
@@ -11,8 +14,8 @@ It is distributed under the accompanying Apache-2.0 license.
 is a 5.1 E-AC-3 stream encoded with FFmpeg at 640 kb/s and dialnorm −19.
 Its left channel carries a 1 kHz sine at 0.9 amplitude. The D0 uses the
 same upstream admission suite’s `legacy-flat7x.ec3` frame with consecutive
-JOC sequence counts and updated CRCs. The reconstructed peak is about 3.17
-before dialnorm and 0.797 after calibration.
+JOC sequence counts and updated CRCs. The player should preserve the
+reconstructed peak of about 3.17 across both access units.
 
 The edited-joc.m4a control wraps the same idx2 bitstream without re-encoding.
 Its 48 kHz movie timeline begins with 96 empty samples, then presents media

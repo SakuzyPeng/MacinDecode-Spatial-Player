@@ -124,7 +124,9 @@ fn encoded_layout(au: &Au) -> Result<String> {
 const RELAXED_BINDING: &str = "Player-relaxed binding. OpenJOC has not validated the mapping \
     from reconstructed PCM rows to OAMD dynamic objects.";
 
-const POLICY: InternalBasePolicy = InternalBasePolicy::DynamicRange(DynamicRangeControl::Line);
+// Preserve programme level in every playback mode. OpenJOC applies DRC during
+// decode and exposes dialnorm separately. Leave that calibration unapplied.
+const POLICY: InternalBasePolicy = InternalBasePolicy::DynamicRange(DynamicRangeControl::Disabled);
 
 impl Engine {
     fn can_restart_here(&self) -> bool {
@@ -165,7 +167,7 @@ impl Engine {
         }
         if matches!(parsed, Ok(None)) && !signalled {
             let pcm = core.decode_with_policy(&au.bytes, &au.frames, au.unit, &DITHER, POLICY)?;
-            return Self::channel_start(core, pcm, start, encoded?, None);
+            return Self::channel_start(core, &pcm, start, encoded?, None);
         }
         let candidate = (|| -> Result<_> {
             let parsed = parsed?.ok_or("JOC signalled but object payload is missing")?;
@@ -178,7 +180,7 @@ impl Engine {
             let mut decoder = Box::new(objects::Objects::new());
             let blocks = decoder.push(
                 &parsed,
-                planes.joc_input_pcm,
+                &planes.joc_input_pcm,
                 planes.compatibility_pcm.lfe.as_deref(),
                 start,
             )?;
@@ -221,7 +223,7 @@ impl Engine {
                 let pcm = decode_i0(&mut core, au)?;
                 Self::channel_start(
                     core,
-                    pcm,
+                    &pcm,
                     start,
                     encoded.unwrap_or_else(|e| format!("Unknown ({e})")),
                     Some(reason.to_string()),
@@ -232,7 +234,7 @@ impl Engine {
 
     fn channel_start(
         core: JocAccessUnitPcmDecoder,
-        pcm: DecodedAccessUnitPcm,
+        pcm: &DecodedAccessUnitPcm,
         start: i64,
         encoded: String,
         fallback: Option<String>,
@@ -281,7 +283,7 @@ impl Engine {
             let payload = carrier::parse(au)?.ok_or("JOC payload disappeared")?;
             return objects.push(
                 &payload,
-                planes.joc_input_pcm,
+                &planes.joc_input_pcm,
                 planes.compatibility_pcm.lfe.as_deref(),
                 start,
             );
@@ -293,7 +295,7 @@ impl Engine {
                 .decode_with_policy(&au.bytes, &au.frames, au.unit, &DITHER, POLICY)?
         };
         Self::check_layout(&self.config.layout, &pcm)?;
-        Ok(vec![channels::block(pcm, start)?])
+        Ok(vec![channels::block(&pcm, start)?])
     }
 
     fn check_layout(
@@ -312,8 +314,7 @@ impl Engine {
 }
 
 fn decode_i0(core: &mut JocAccessUnitPcmDecoder, au: &Au) -> Result<DecodedAccessUnitPcm> {
-    // OpenJOC retains the independent plane *before* merging D0..Dn and
-    // applies the programme DRC metadata from the appropriate substream.
+    // OpenJOC retains the independent plane *before* merging D0..Dn.
     // The complete AU is also required for the Annex J AC-3-core carrier.
     Ok(core
         .decode_pcm_planes_with_policy(&au.bytes, &au.frames, au.unit, &DITHER, POLICY)?

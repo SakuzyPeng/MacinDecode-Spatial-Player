@@ -250,8 +250,9 @@ current track — the app keeps using the file handle it already opened.
 
 ## Known limits
 
-- **No automatic loudness processing:** no loudness normalization, dynamic range control, dialogue
-  enhancement or extra downmixing.
+- **Playback does not match loudness automatically.** The player skips dynamic range control (DRC),
+  dialogue enhancement and extra downmixing. E-AC-3 channels, JOC objects and I0 compatibility
+  playback all ignore dialogue normalization (`dialnorm`). Authored object gains are preserved.
 - AC-4 playback depends on Core supporting the presentation’s coding tools and layout. IMS plays its compatible stereo mix.
 - **APAC HOA does not play yet**, though it can be inspected.
 - **APAC BWE2 is not decoded yet**: APAC Core v0.2.0's default build has no BWE2 numerical restoration

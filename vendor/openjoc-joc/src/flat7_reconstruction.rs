@@ -157,7 +157,7 @@ fn append_pcm(
 ) {
     pcm.extend(synthesis.synthesize_slot(bands).map(|value| {
         let sample = value * CARRIER_SCALE;
-        // The player applies the logical AU's dialnorm after QMF alignment.
+        // Preserve over-range samples for the player's object renderer.
         if cfg!(feature = "object-pcm") {
             f64::from(sample)
         } else {

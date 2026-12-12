@@ -4,15 +4,13 @@ use crate::decoder::{
 };
 use openjoc_eac3::{ChannelLocation as Ch, DecodedAccessUnitPcm};
 
-pub(super) fn block(mut pcm: DecodedAccessUnitPcm, start: i64) -> Result<DecodedSceneBlock> {
+pub(super) fn block(pcm: &DecodedAccessUnitPcm, start: i64) -> Result<DecodedSceneBlock> {
     let frames = u32::from(pcm.samples);
     let mut objects = Vec::with_capacity(pcm.channels.len());
-    let mut planes = std::mem::take(&mut pcm.channels);
-    for (&location, plane) in pcm.channel_locations.iter().zip(&mut planes) {
+    for (&location, plane) in pcm.channel_locations.iter().zip(&pcm.channels) {
         let (id, label, az, el) = speaker(location)?;
         let (az, el) = (az.to_radians(), el.to_radians());
         let position = SpatialPosition::new(az.sin() * el.cos(), az.cos() * el.cos(), el.sin());
-        pcm.apply_dialnorm_to_samples(plane);
         objects.push(
             SceneObjectPcm::new(
                 id,
@@ -35,13 +33,12 @@ pub(super) fn block(mut pcm: DecodedAccessUnitPcm, start: i64) -> Result<Decoded
             ),
         );
     }
-    let lfe = if let Some(mut plane) = pcm.lfe.take() {
-        pcm.apply_dialnorm_to_samples(&mut plane);
+    let lfe = if let Some(plane) = &pcm.lfe {
         Some(
             SceneLfePcm::new(
                 0,
                 Some(SpatialObjectState::new(true, None, Some(1.0), true)),
-                samples(&plane, frames)?,
+                samples(plane, frames)?,
             )
             .with_channel_label(pcm.lfe_location.map_or("LFE", Ch::label)),
         )

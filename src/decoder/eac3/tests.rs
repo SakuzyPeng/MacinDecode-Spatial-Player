@@ -279,16 +279,41 @@ fn ordinary_pcm_keeps_sample_rate_speaker_identity_and_level() {
                 im += f64::from(value) * phase.sin();
             }
             let amplitude = 2.0 * re.hypot(im) / f64::from(u32::try_from(segment.len()).unwrap());
-            let level = if rate == 44_100 {
-                0.05 * 10.0_f64.powf(-6.0 / 20.0)
-            } else {
-                0.05
-            };
+            // The 44.1 kHz control signals dialnorm -25. All four have the same source level.
             assert!(
-                (amplitude - level).abs() < 0.004,
+                (amplitude - 0.05).abs() < 0.004,
                 "{name} {frequency} Hz: {amplitude}"
             );
         }
+    }
+}
+
+#[test]
+fn dialnorm_and_line_drc_leave_channels_and_compatibility_pcm_unchanged() {
+    let source = MediaSource::new(&fixture("48000-6ch.ec3")).open().unwrap();
+    let input = Input::new(source).unwrap();
+    let (plain, _) = input.cursor().unwrap().next(0).unwrap().unwrap();
+    let mut tagged = plain.clone();
+    // First 5.1 syncframe: dialnorm -14, block 0 dynrng 0xe0 (half gain).
+    // The presence bit is byte-aligned. Consume one byte of stuffing and update CRC.
+    let bytes = &mut tagged.bytes;
+    assert_eq!(bytes.len(), 1792);
+    assert_eq!(&bytes[5..7], &[0x87, 0xc0]);
+    assert_eq!(bytes[18], 0x1f);
+    bytes[5..7].copy_from_slice(&[0x83, 0x80]);
+    bytes.copy_within(18..1789, 19);
+    bytes[18] = 0xf0;
+    bytes[1790..].copy_from_slice(&[0xd3, 0x22]);
+
+    // A JOC hint with no object payload selects the independent I0 fallback.
+    for (hint, mode) in [(false, Mode::Channels), (true, Mode::Compatibility)] {
+        let (mut reference, _, original) = Engine::start(&plain, 0, hint).unwrap();
+        let (mut engine, info, actual) = Engine::start(&tagged, 0, hint).unwrap();
+        assert_eq!(info.mode, mode);
+        assert_same_block(&actual[0], &original[0]);
+        let next = engine.decode(&tagged, 1536).unwrap();
+        let expected = reference.decode(&plain, 1536).unwrap();
+        assert_same_block(&next[0], &expected[0]);
     }
 }
 
@@ -360,7 +385,7 @@ fn legacy_joc_plays_emdf_split_across_adjacent_skip_fields() {
 }
 
 #[test]
-fn flat7_object_pcm_keeps_headroom_through_dialnorm_and_tail_flush() {
+fn flat7_object_pcm_ignores_dialnorm_and_keeps_headroom_through_tail_flush() {
     let mut player = DecoderController::new();
     player.ensure_open(&fixture("flat7-headroom.ec3"));
     let mut blocks = 0;
@@ -368,13 +393,13 @@ fn flat7_object_pcm_keeps_headroom_through_dialnorm_and_tail_flush() {
         assert_eq!(block.objects().len(), 15);
         assert_eq!(block.duration_frames(), 1536);
         // The same tone reaches this window via lookahead in the first AU
-        // and the QMF tail in the second. Its calibrated peak is about 0.797.
+        // and the QMF tail in the second. Dialnorm -19 would lower it to 0.797.
         let peak = block
             .objects()
             .iter()
             .flat_map(|object| &object.samples()[768..1024])
             .fold(0.0_f32, |peak, sample| peak.max(sample.abs()));
-        assert!((0.79..0.81).contains(&peak), "AU {blocks} peak {peak}");
+        assert!((3.15..3.20).contains(&peak), "AU {blocks} peak {peak}");
         blocks += 1;
         true
     })
