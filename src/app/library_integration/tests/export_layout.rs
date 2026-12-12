@@ -131,9 +131,7 @@ fn export_controls_fit_beside_the_preview_at_supported_window_sizes() {
             }
             let mut preview_right = 0.;
             let mut output = ctx.run_ui(raw, |ui| {
-                egui::Panel::bottom("export-actions")
-                    .exact_size(102.)
-                    .show(ui, |_| {});
+                crate::app::export_window::footer_panel().show(ui, |_| {});
                 window.settings_panel(ui, &mut config, |_| true, app.camera);
                 preview_right = ui.available_rect_before_wrap().right();
             });

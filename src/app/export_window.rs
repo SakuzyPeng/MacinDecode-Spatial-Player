@@ -285,6 +285,69 @@ fn motion_slider(
     });
 }
 
+pub(super) fn footer_panel() -> egui::Panel {
+    egui::Panel::bottom("export-actions")
+        .exact_size(102.)
+        .resizable(false)
+        .frame(egui::Frame::NONE.fill(theme::SURFACE).inner_margin(10.))
+}
+
+enum FooterAction<'a> {
+    Choose,
+    Start,
+    Reveal(&'a Path),
+}
+
+fn idle_controls<'a>(
+    ui: &mut egui::Ui,
+    path: &Path,
+    estimate: &str,
+    message: &str,
+    can_export: bool,
+    completed: Option<&'a Path>,
+) -> Option<FooterAction<'a>> {
+    let mut action = None;
+    ui.horizontal(|ui| {
+        if ui.button("Choose…").clicked() {
+            action = Some(FooterAction::Choose);
+        }
+        ui.add(egui::Label::new(path.to_string_lossy()).truncate());
+    });
+    // Reserve the action buttons first. The estimate and result share the
+    // remaining width so a status change never adds a third row.
+    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        if ui
+            .add_enabled(
+                can_export,
+                egui::Button::new(RichText::new("Export Video").color(theme::SURFACE))
+                    .fill(theme::ACCENT),
+            )
+            .clicked()
+        {
+            action = Some(FooterAction::Start);
+        }
+        if let Some(path) = completed
+            && ui
+                .button(if cfg!(windows) {
+                    "Show in Explorer"
+                } else {
+                    "Reveal in Finder"
+                })
+                .clicked()
+        {
+            action = Some(FooterAction::Reveal(path));
+        }
+        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+            ui.monospace(estimate);
+            if !message.is_empty() {
+                ui.separator();
+                ui.add(egui::Label::new(message).truncate());
+            }
+        });
+    });
+    action
+}
+
 fn progress_controls(
     ui: &mut egui::Ui,
     progress: Option<&export::Progress>,
@@ -384,11 +447,7 @@ impl Window {
                 Err(e) => self.message = e,
             }
         }
-        egui::Panel::bottom("export-actions")
-            .exact_size(102.)
-            .resizable(false)
-            .frame(egui::Frame::NONE.fill(theme::SURFACE).inner_margin(10.0))
-            .show(root, |ui| self.footer(ui, c, gpu));
+        footer_panel().show(root, |ui| self.footer(ui, c, gpu));
         self.settings_panel(root, c, |samples| gpu.supports(samples), live_camera);
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(theme::BACKGROUND).inner_margin(12.))
@@ -933,8 +992,28 @@ impl Window {
             }
             return;
         }
-        ui.horizontal(|ui| {
-            if ui.button("Choose…").clicked() {
+        let t = self.timeline(c);
+        let seconds = (t.end - t.start) as f64 / f64::from(t.rate);
+        let mbps = if c.prores {
+            147.0 * f64::from(c.size[0]) * f64::from(c.size[1]) / 2_073_600. * f64::from(c.fps)
+                / 30.
+        } else {
+            c.bitrate() as f64 / 1e6
+        };
+        let estimate = format!(
+            "{} frames · ~{:.0} MB",
+            t.frame_count(),
+            (mbps + if c.sound { 1.0 } else { 0. }) * seconds / 8.
+        );
+        match idle_controls(
+            ui,
+            &self.path,
+            &estimate,
+            &self.message,
+            self.total > 0 && gpu.supports(c.samples),
+            self.completed.as_deref(),
+        ) {
+            Some(FooterAction::Choose) => {
                 let ext = if c.prores { "mov" } else { "mp4" };
                 if let Some(path) = rfd::FileDialog::new()
                     .add_filter("Video", &[ext])
@@ -948,49 +1027,13 @@ impl Window {
                     }
                 }
             }
-            ui.label(self.path.to_string_lossy());
-        });
-        let t = self.timeline(c);
-        let seconds = (t.end - t.start) as f64 / f64::from(t.rate);
-        let mbps = if c.prores {
-            147.0 * f64::from(c.size[0]) * f64::from(c.size[1]) / 2_073_600. * f64::from(c.fps)
-                / 30.
-        } else {
-            c.bitrate() as f64 / 1e6
-        };
-        ui.horizontal(|ui| {
-            ui.monospace(format!(
-                "{} frames · ~{:.0} MB",
-                t.frame_count(),
-                (mbps + if c.sound { 1.0 } else { 0. }) * seconds / 8.
-            ));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui
-                    .add_enabled(
-                        self.total > 0 && gpu.supports(c.samples),
-                        egui::Button::new(RichText::new("Export Video").color(theme::SURFACE))
-                            .fill(theme::ACCENT),
-                    )
-                    .clicked()
-                {
-                    self.start(c, gpu);
-                }
-                if let Some(path) = &self.completed
-                    && ui
-                        .button(if cfg!(windows) {
-                            "Show in Explorer"
-                        } else {
-                            "Reveal in Finder"
-                        })
-                        .clicked()
-                    && let Err(e) = opener::reveal(path)
-                {
+            Some(FooterAction::Start) => self.start(c, gpu),
+            Some(FooterAction::Reveal(path)) => {
+                if let Err(e) = opener::reveal(path) {
                     self.message = e.to_string();
                 }
-            });
-        });
-        if !self.message.is_empty() {
-            ui.label(&self.message);
+            }
+            None => {}
         }
     }
     fn start(&mut self, c: &Config, gpu: &Gpu) {
@@ -1050,6 +1093,78 @@ mod tests {
     use super::*;
 
     #[test]
+    fn export_results_fit_inside_the_footer() {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let cancelled = crate::backend::offline::check_cancel(&AtomicBool::new(true)).unwrap_err();
+        let destination = format!("{}object view.mp4", "导出目录/".repeat(40));
+        let path = Path::new(&destination);
+        let error = format!("Cannot save {destination}\nAccess denied");
+        let estimate = "4600 frames · ~105 MB";
+        for (size, density) in [
+            (vec2(1170., 793.), 1.),
+            (vec2(900., 620.), 1.25),
+            (vec2(750., 517.), 2.),
+        ] {
+            for (message, completed) in [
+                (cancelled.as_str(), None),
+                ("Export complete", Some(path)),
+                (error.as_str(), None),
+            ] {
+                let screen = Rect::from_min_size(egui::Pos2::ZERO, size);
+                let mut raw = egui::RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                };
+                raw.viewports
+                    .get_mut(&egui::ViewportId::ROOT)
+                    .unwrap()
+                    .native_pixels_per_point = Some(density);
+                let mut footer = Rect::NOTHING;
+                let mut out = ctx.run_ui(raw, |root| {
+                    footer_panel().show(root, |ui| {
+                        footer = ui.max_rect().intersect(ui.clip_rect()).intersect(screen);
+                        idle_controls(ui, path, estimate, message, true, completed);
+                    });
+                });
+                out.textures_delta.clear();
+                let label = |expected: &str| {
+                    out.shapes
+                        .iter()
+                        .find_map(|shape| match &shape.shape {
+                            egui::Shape::Text(t) if t.galley.text() == expected => {
+                                let bounds = t.visual_bounding_rect();
+                                assert!(
+                                    footer.intersect(shape.clip_rect).contains_rect(bounds),
+                                    "{expected} at {bounds:?} outside {footer:?} at {size:?}"
+                                );
+                                assert_eq!(t.galley.rows.len(), 1);
+                                assert_eq!(
+                                    t.galley.elided,
+                                    expected == destination || expected == error
+                                );
+                                Some(bounds)
+                            }
+                            _ => None,
+                        })
+                        .unwrap_or_else(|| panic!("missing {expected} at {size:?}"))
+                };
+                assert!(label("Choose…").right() < label(&destination).left());
+                assert!(label(estimate).right() < label(message).left());
+                let mut actions = label("Export Video");
+                if completed.is_some() {
+                    actions |= label(if cfg!(windows) {
+                        "Show in Explorer"
+                    } else {
+                        "Reveal in Finder"
+                    });
+                }
+                assert!(label(message).right() < actions.left());
+            }
+        }
+    }
+
+    #[test]
     fn running_export_stop_button_fits_inside_the_footer() {
         let ctx = egui::Context::default();
         theme::install(&ctx);
@@ -1066,15 +1181,12 @@ mod tests {
                     ..Default::default()
                 },
                 |root| {
-                    egui::Panel::bottom("export-actions")
-                        .exact_size(102.)
-                        .frame(egui::Frame::NONE.inner_margin(10.))
-                        .show(root, |ui| {
-                            let bounds = ui.max_rect();
-                            let stop = progress_controls(ui, progress, 60);
-                            assert!(bounds.contains_rect(stop.rect));
-                            assert!(ui.clip_rect().contains_rect(stop.interact_rect));
-                        });
+                    footer_panel().show(root, |ui| {
+                        let bounds = ui.max_rect();
+                        let stop = progress_controls(ui, progress, 60);
+                        assert!(bounds.contains_rect(stop.rect));
+                        assert!(ui.clip_rect().contains_rect(stop.interact_rect));
+                    });
                 },
             );
             out.textures_delta.clear();
