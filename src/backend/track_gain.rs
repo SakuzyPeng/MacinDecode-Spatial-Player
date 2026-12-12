@@ -170,6 +170,10 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::float_cmp,
+        reason = "the test uses exactly representable binary fractions"
+    )]
     fn ramp_spans_blocks_and_retargets_from_the_last_accepted_sample() {
         let mut gain = TrackGain::new(8);
         gain.apply_planar(std::iter::empty(), 1., 3);

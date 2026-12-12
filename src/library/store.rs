@@ -23,6 +23,20 @@ pub(super) struct Change {
 
 impl Store {
     #[cfg(macinrender_output)]
+    pub fn measurement_paths(&self, id: PlaylistId) -> Result<Vec<PathBuf>> {
+        // No Watch change, positions map or media IO. Later list edits do
+        // not change the set of files in an already accepted batch.
+        let mut query = self.connection.prepare(
+            "SELECT m.path FROM entries e JOIN media m ON e.media_id=m.id
+             WHERE e.playlist_id=?1 ORDER BY e.position,e.id",
+        )?;
+        query
+            .query_map([id.0], |r| r.get::<_, Vec<u8>>(0))?
+            .map(|row| Ok(decode_path(row?)?))
+            .collect()
+    }
+
+    #[cfg(macinrender_output)]
     pub fn track_loudness(&self, key: &str, value: Option<&str>) -> Result<Option<String>> {
         let key = format!("track-loudness-v1/{key}");
         if let Some(value) = value {

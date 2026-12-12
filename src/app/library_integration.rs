@@ -205,6 +205,12 @@ impl PlayerApp {
                 }
             }
         }
+        #[cfg(macinrender_output)]
+        if refreshed {
+            self.playlist_ui
+                .measurements
+                .retain_lists(&self.library.summaries);
+        }
         if refreshed && let Some(list) = &self.library.browse {
             self.browse.install(list);
         }
@@ -285,30 +291,36 @@ impl PlayerApp {
                 .mutate(Mutation::Add(id, paths.into_iter().collect()));
         }
     }
+    fn retry_entry(&mut self, id: EntryId) {
+        if let Some(entry) = self
+            .library
+            .browse
+            .as_ref()
+            .and_then(|p| p.entry(id))
+            .cloned()
+        {
+            self.inspection.retry(entry.source.path());
+            self.library.mutate(Mutation::MediaError(entry.media, None));
+            if self
+                .cursor
+                .as_ref()
+                .is_some_and(|c| c.entry.media == entry.media)
+            {
+                self.play_browsed_entry(id);
+            }
+        }
+    }
+
     pub(super) fn handle_playlist_action(&mut self, action: Action) {
         match action {
+            #[cfg(macinrender_output)]
+            Action::Measure(id, engines) => self.measure_playlist(id, &engines),
+            #[cfg(macinrender_output)]
+            Action::CancelMeasurement(id) => self.cancel_measurement(id),
             Action::Switch(id) => self.switch_playlist(id),
             Action::Add => self.choose_sources(),
             Action::Play(id) => self.play_browsed_entry(id),
-            Action::Retry(id) => {
-                if let Some(entry) = self
-                    .library
-                    .browse
-                    .as_ref()
-                    .and_then(|p| p.entry(id))
-                    .cloned()
-                {
-                    self.inspection.retry(entry.source.path());
-                    self.library.mutate(Mutation::MediaError(entry.media, None));
-                    if self
-                        .cursor
-                        .as_ref()
-                        .is_some_and(|c| c.entry.media == entry.media)
-                    {
-                        self.play_browsed_entry(id);
-                    }
-                }
-            }
+            Action::Retry(id) => self.retry_entry(id),
             Action::OpenContainingFolder(path) => self.library.open_containing_folder(path),
             Action::Relocate(id) => {
                 if self.file_picker.is_none() {

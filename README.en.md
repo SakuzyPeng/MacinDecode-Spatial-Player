@@ -123,7 +123,8 @@ the checksum and build information attachments do not need to be installed. You 
 
 Under **Volume leveling** above the volume slider, choose **Wait** to measure before playback
 or **Fast** to listen immediately and fade in the gain when ready. Both target −18 LUFS and
-reuse whole-track measurements for each output configuration. [How the first scan and playback paths work](docs/MANUAL.en.md#volume-leveling)
+reuse whole-track measurements for each output configuration. To scan a playlist in advance,
+use **Manage playlists → Measure loudness**. [How the first scan and playback paths work](docs/MANUAL.en.md#volume-leveling)
 
 **The 3D scene** (center of the window): drag to orbit, `Shift` + drag to pan, scroll to zoom. The
 `ISO` / `TOP` / `BACK` / `SIDE` / `RESET` buttons jump to fixed viewpoints, with a separate

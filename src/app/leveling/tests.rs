@@ -456,3 +456,66 @@ fn shared_decode_matches_individual_scans_and_isolates_bad_outputs() {
     }
     assert!(frames.load(Ordering::Relaxed) > 0);
 }
+
+#[test]
+#[ignore = "requires MACINDECODE_LEVEL_BATCH_MEDIA, a platform path list"]
+fn local_parallel_and_serial_whole_track_scans_agree() {
+    let paths = std::env::var_os("MACINDECODE_LEVEL_BATCH_MEDIA").unwrap();
+    let inputs: Vec<_> = std::env::split_paths(&paths).collect();
+    assert!((2..=4).contains(&inputs.len()));
+    let settings = std::env::var_os("MACINDECODE_LEVEL_TEST_SETTINGS")
+        .map_or_else(OutputSettings::default, |file| {
+            serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap()
+        });
+    let profile = profile(&settings);
+    let run = |width| {
+        let dir = tempfile::tempdir().unwrap();
+        let owner = library(dir.path());
+        let cache = owner.loudness_cache();
+        let mut queue = Scheduler::default();
+        let start = std::time::Instant::now();
+        let mut results = Vec::new();
+        let mut parallel = 0;
+        for group in inputs.chunks(width) {
+            let mut states: Vec<_> = group
+                .iter()
+                .flat_map(|path| {
+                    queue.submit(
+                        PlaybackSource::Media(MediaSource::new(path)),
+                        std::slice::from_ref(&profile),
+                        Priority::Manual,
+                        cache.clone(),
+                    )
+                })
+                .collect();
+            loop {
+                queue.tick(false, 0, 0, &cache);
+                for state in &mut states {
+                    state.poll();
+                }
+                parallel = parallel.max(states.iter().filter(|s| matches!(s, State::Scanning(scan) if scan.progress.running.load(Ordering::Relaxed))).count());
+                if states.iter().all(|s| !matches!(s, State::Scanning(_))) {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(5));
+            }
+            for state in states {
+                match state {
+                    State::Ready(r) => {
+                        assert!(!r.cached && r.warning.is_none());
+                        results.push((r.measurement.lufs, r.measurement.peak));
+                    }
+                    State::Failed(e) => panic!("{e}"),
+                    State::Scanning(_) => unreachable!(),
+                }
+            }
+        }
+        println!(
+            "{} files, up to {parallel} simultaneous renders in {:?}",
+            inputs.len(),
+            start.elapsed()
+        );
+        results
+    };
+    assert_eq!(run(1), run(4));
+}

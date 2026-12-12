@@ -23,7 +23,7 @@ pub(super) enum SettingsSection {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ActiveEngine {
+pub(crate) enum ActiveEngine {
     SafHrtf,
     Room,
     Speakers,
@@ -31,7 +31,7 @@ enum ActiveEngine {
 }
 
 impl ActiveEngine {
-    fn of(settings: &OutputSettings) -> Option<Self> {
+    pub(super) fn of(settings: &OutputSettings) -> Option<Self> {
         match settings.mode.resolved() {
             SpatialBackendKind::SafBinaural => Some(match settings.binaural_renderer {
                 BinauralRenderer::SafHrtf => Self::SafHrtf,
@@ -43,7 +43,7 @@ impl ActiveEngine {
         }
     }
 
-    const fn label(self) -> &'static str {
+    pub(crate) const fn label(self) -> &'static str {
         match self {
             Self::SafHrtf => "SAF HRTF",
             Self::Room => "Room Renderer",
@@ -82,7 +82,7 @@ impl ActiveEngine {
         }
     }
 
-    fn supported(self) -> bool {
+    pub(crate) fn supported(self) -> bool {
         match self {
             Self::SafHrtf | Self::Room => SpatialBackendKind::SafBinaural.supported(),
             Self::Speakers => SpatialBackendKind::SystemSpatial.supported(),
@@ -90,7 +90,7 @@ impl ActiveEngine {
         }
     }
 
-    fn apply_to(self, settings: &mut OutputSettings) {
+    pub(super) fn apply_to(self, settings: &mut OutputSettings) {
         match self {
             Self::SafHrtf => {
                 settings.mode = SpatialBackendKind::SafBinaural;

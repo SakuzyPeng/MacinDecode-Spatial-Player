@@ -9,7 +9,16 @@ use eframe::egui::{self, RichText};
 use std::collections::HashSet;
 use std::path::PathBuf;
 
+#[cfg(macinrender_output)]
+mod measurements;
+#[cfg(macinrender_output)]
+pub(crate) use measurements::{Measurements, ScanStatus};
+
 pub enum Action {
+    #[cfg(macinrender_output)]
+    Measure(PlaylistId, Vec<crate::app::ActiveEngine>),
+    #[cfg(macinrender_output)]
+    CancelMeasurement(PlaylistId),
     Switch(PlaylistId),
     Add,
     Play(EntryId),
@@ -37,6 +46,8 @@ enum ManagementEntry {
 
 #[derive(Default)]
 pub struct State {
+    #[cfg(macinrender_output)]
+    pub(crate) measurements: Measurements,
     opened_from: Option<ManagementEntry>,
     open_position: Option<egui::Pos2>,
     name: String,
@@ -477,6 +488,10 @@ pub fn management(
                                         },
                                     );
                                 });
+                                #[cfg(macinrender_output)]
+                                if let Some(action) = state.measurements.draw(ui, p) {
+                                    actions.push(action);
+                                }
                                 if state.deleting == Some(p.id) {
                                     ui.add_space(6.0);
                                     crate::ui_kit::banner(

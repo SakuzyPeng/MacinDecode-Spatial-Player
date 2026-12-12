@@ -22,6 +22,7 @@ use std::{
     time::Duration,
 };
 
+mod batch;
 mod scheduler;
 use crate::playlist::{EntryId, PlaylistSnapshot};
 use scheduler::{Priority, Scheduler};
@@ -308,6 +309,7 @@ pub(super) struct Leveling {
     request: u64,
     gain: Arc<AtomicU32>,
     scheduler: Scheduler,
+    batches: batch::Batches,
     automatic: Option<Automatic>,
     current: Option<(Profile, State)>,
     // Keep this subscription across request changes until the new track's
@@ -323,6 +325,7 @@ impl Default for Leveling {
             request: 0,
             gain: Arc::new(AtomicU32::new(1f32.to_bits())),
             scheduler: Scheduler::default(),
+            batches: batch::Batches::default(),
             automatic: None,
             current: None,
             upcoming: None,
@@ -556,6 +559,7 @@ impl PlayerApp {
         } else if playing && self.leveling.request == self.decoder.request_id() {
             self.prepare_next_level();
         }
+        self.tick_batches(ctx);
         if self.leveling.scheduler.tick(
             playing,
             self.decoder.request_id(),

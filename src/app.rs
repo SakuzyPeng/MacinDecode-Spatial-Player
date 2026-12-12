@@ -36,6 +36,8 @@ pub(crate) mod meter_paint;
 mod room_settings;
 pub(crate) use room_settings::RoomMatrixUiState;
 mod settings_window;
+#[cfg(macinrender_output)]
+pub(crate) use settings_window::ActiveEngine;
 mod visual_settings;
 use crate::scene3d;
 use crate::theme;

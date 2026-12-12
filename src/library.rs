@@ -37,6 +37,11 @@ pub enum Mutation {
 }
 enum Command {
     #[cfg(macinrender_output)]
+    MeasurementPaths {
+        id: PlaylistId,
+        reply: Sender<Result<Vec<PathBuf>, String>>,
+    },
+    #[cfg(macinrender_output)]
     TrackLoudness {
         key: String,
         save: Option<String>,
@@ -134,6 +139,16 @@ pub struct LibraryController {
     pub hptf_index: Option<Vec<crate::file_catalog::Entry>>,
 }
 impl LibraryController {
+    #[cfg(macinrender_output)]
+    pub(crate) fn measurement_paths(
+        &self,
+        id: PlaylistId,
+    ) -> Receiver<Result<Vec<PathBuf>, String>> {
+        let (reply, rx) = mpsc::channel();
+        let _ = self.sender.send(Command::MeasurementPaths { id, reply });
+        rx
+    }
+
     #[cfg(macinrender_output)]
     pub(crate) fn loudness_cache(&self) -> LoudnessCache {
         LoudnessCache(self.sender.clone())
@@ -418,6 +433,16 @@ fn run(
             break;
         }
         #[cfg(macinrender_output)]
+        if let Command::MeasurementPaths { id, reply } = command {
+            let paths = store
+                .as_ref()
+                .ok_or_else(|| "Library unavailable".to_owned())
+                .and_then(|db| db.measurement_paths(id).map_err(|e| e.to_string()));
+            let _ = reply.send(paths);
+            context.request_repaint();
+            continue;
+        }
+        #[cfg(macinrender_output)]
         if let Command::TrackLoudness { key, save, reply } = command {
             let result = store
                 .as_ref()
@@ -519,7 +544,9 @@ fn run(
                             Ok(false)
                         }
                         #[cfg(macinrender_output)]
-                        Command::TrackLoudness { .. } => unreachable!(),
+                        Command::TrackLoudness { .. } | Command::MeasurementPaths { .. } => {
+                            unreachable!()
+                        }
                         Command::Preferences(_)
                         | Command::OpenContainingFolder(_)
                         | Command::FileIndex(..)

@@ -3611,3 +3611,6 @@ fn previewing_a_shuffle_draw_does_not_consume_it_or_write_history() {
     assert_eq!(app.shuffle_state, preview.1);
     assert_eq!(app.shuffle_history, vec![entry.id]);
 }
+
+#[cfg(all(macinrender_output, feature = "openjoc"))]
+mod batch_leveling;

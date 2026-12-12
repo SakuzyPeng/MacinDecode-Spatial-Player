@@ -283,7 +283,7 @@ C ABI 1.50 的 `adm_scene_output_set_hptf_stereo_ex`（左右各一个文件）�
 但仍承受**两耳共同**的 `AUTO_TRIM` 衰减；两耳配置不同时旧的单耳 `get_hptf_info` 返回 UNSUPPORTED。
 所以播放器读状态**一律**走双耳查询，`HptfStatus` 按耳给出 `left` / `right`，`applied_revision` 只有一个。
 
-设置文件 v2 在 `output.headphones` 下用 `shared` 和 `pair` 分别保存文件路径及 Bass、Tilt、自动衰减。分耳配置的两个文件齐备后作为一次修订下发，两耳使用相同的调整和自动衰减量。
+设置文件从 v2 起在 `output.headphones` 下用 `shared` 和 `pair` 分别保存文件路径及 Bass、Tilt、自动衰减。分耳配置的两个文件齐备后作为一次修订下发，两耳使用相同的调整和自动衰减量。
 `bypassed` 作用于两耳。旁路及未配齐时，输出使用空级联、零调整和关闭的自动衰减。快速切换会在准备线程完成当前请求后应用最新选择。
 `separate_ears` 决定编辑和播放哪一套。旧设置的 `hptf` 和 `hptf_right` 按保存时的模式迁移；分耳设置缺少独立的共享文件时，共享方案留空。
 

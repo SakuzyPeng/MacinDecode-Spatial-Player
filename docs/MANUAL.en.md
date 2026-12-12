@@ -93,6 +93,24 @@ measured keeps the scan in progress. Pausing prevents new automatic scans.
 The library keeps separate results across restarts. Changes to a media file, SOFA dataset, headphone
 compensation, room or speaker settings trigger a fresh scan when no matching result exists.
 
+### Measuring a playlist in advance
+
+Open **⋯ → Manage playlists** and expand **Measure loudness** under a playlist. The current
+output is selected by default. You can select **Speakers / System**, **SAF HRTF**, **Room Renderer**
+and, on Windows, **Windows Object Passthrough** together. Set up each engine in Audio settings
+first, then click **Start**. You can do this with leveling off, while stopped or while browsing a different list.
+
+The count covers every track and output combination. Ten tracks and three outputs make 30 items.
+Saved results are skipped. **running** counts tracks currently being measured in that batch.
+You can start several playlists and close the window while they run. **Cancel** stops that batch
+and keeps saved results. Click **Start** again to finish the remaining items.
+**Show errors** lists up to 20 failures. For example, a 44.1 kHz track cannot use the built-in
+48 kHz room. Its other outputs can still finish.
+
+The player measures up to four tracks at once, including up to two Room renders. During playback
+the limits drop to two tracks and one Room render. CPU availability and playback underruns may
+reduce concurrency further. Quitting stops unfinished work.
+
 ## The built-in demo
 
 The **Demo** button in the top right plays a piece the application carries with it. It needs no
