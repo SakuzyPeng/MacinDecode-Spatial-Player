@@ -2,6 +2,8 @@ use super::*;
 use eframe::wgpu;
 use std::{process::Command, sync::atomic::Ordering};
 
+mod hdr_preview;
+
 fn gpu() -> Gpu {
     let mut setup = eframe::egui_wgpu::WgpuSetupCreateNew::without_display_handle();
     setup
@@ -389,7 +391,9 @@ fn selected_headphone_compensation_changes_offline_samples() {
 fn export_landscape_square_and_vertical_including_4k120() {
     let gpu = gpu();
     let temp = tempfile::tempdir().unwrap();
-    for size in config::SIZES {
+    // The default export is SDR. Exercise Dolby Vision explicitly at 4K120.
+    let sdr = config::SIZES.into_iter().map(|size| (size, false));
+    for (size, hdr) in sdr.chain([([3840, 2160], true)]) {
         let samples = if gpu.supports(8) { 8 } else { 4 };
         let job = Request {
             source: PlaybackSource::Demo,
@@ -404,6 +408,7 @@ fn export_landscape_square_and_vertical_including_4k120() {
                 size,
                 fps: 120,
                 samples,
+                hdr,
                 sound: false,
                 ..Default::default()
             },
@@ -425,8 +430,11 @@ fn export_landscape_square_and_vertical_including_4k120() {
         assert_eq!(streams[0]["height"], size[1]);
         assert_eq!(streams[0]["nb_frames"], "3");
         assert_eq!(streams[0]["avg_frame_rate"], "120/1");
-        if size == [3840, 2160] {
+        if hdr {
+            assert_eq!(streams[0]["color_transfer"], "arib-std-b67");
             assert_eq!(streams[0]["side_data_list"][0]["dv_level"], 10);
+        } else {
+            assert_eq!(streams[0]["color_transfer"], "bt709");
         }
     }
 }

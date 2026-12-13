@@ -599,6 +599,11 @@ side of the trade.
   all six of Core's patched copies, `nalgebra` with `libm-force`, and no `target-cpu` / `+fma`
   rustflags. `scripts/test_render_determinism.py` checks all of it and the pins; a new dependency
   that trips it needs a different dependency, not a looser test.
+- `vendor/egui-wgpu` is egui-wgpu 0.36.1 with one addition, per-viewport extended-range surfaces
+  (`RenderState::hdr`), which the Export Video window's HDR preview (`export::monitor`) draws into.
+  It is the root `[patch.crates-io]` entry that is not Core's, the only one
+  `scripts/test_render_determinism.py` allows; every change carries a `player patch` marker and
+  `UPSTREAM.md` lists them. Bumping eframe means reapplying it to the new egui-wgpu.
 - `.cargo/config.toml` sets `+crt-static` and `/STACK:8000000` on both MSVC targets and pins
   `MACOSX_DEPLOYMENT_TARGET=14.0`; the decoder depends on the stack size and packaging on the rest.
 - UI strings are English. `docs/` is Chinese; `README.md` is Chinese with `README.en.md` alongside it.

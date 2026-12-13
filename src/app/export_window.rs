@@ -13,17 +13,18 @@ use crate::{
         self,
         composition::{Composition, Stage, timecode},
         config::{Config, Curve, Motion, Quality, SIZES, Sound},
+        monitor::{PreviewRenderer, preview_samples},
         preview::Preview,
         render::Gpu,
     },
-    scene3d::{
-        camera::{Camera, Preset, ProjectionMode},
-        mesh::MeshBuilder,
-    },
+    scene3d::camera::{Camera, Preset, ProjectionMode},
 };
 use eframe::{
     egui::{self, Align, Layout, Rect, RichText, Stroke, vec2},
-    egui_wgpu::RenderState,
+    egui_wgpu::{
+        RenderState,
+        hdr::{HdrState, HdrSurfaces},
+    },
 };
 use std::{
     path::{Path, PathBuf},
@@ -65,7 +66,7 @@ pub(super) struct Window {
     last: Instant,
     carry: f64,
     preview: Option<Preview>,
-    mesh: MeshBuilder,
+    preview_renderer: PreviewRenderer,
     path: PathBuf,
     job: Option<Job>,
     message: String,
@@ -173,7 +174,7 @@ impl PlayerApp {
             last: Instant::now(),
             carry: 0.,
             preview: None,
-            mesh: MeshBuilder::default(),
+            preview_renderer: PreviewRenderer::default(),
             path,
             job: None,
             message: String::new(),
@@ -208,7 +209,13 @@ impl PlayerApp {
                     ui.ctx()
                         .send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 }
-                w.show(ui, &mut self.preferences.video_export, &gpu, self.camera);
+                w.show(
+                    ui,
+                    &mut self.preferences.video_export,
+                    &gpu,
+                    &render.hdr,
+                    self.camera,
+                );
                 !w.closing || w.job.is_some()
             },
         );
@@ -401,7 +408,14 @@ impl Window {
             fps: c.fps,
         }
     }
-    fn show(&mut self, root: &mut egui::Ui, c: &mut Config, gpu: &Gpu, live_camera: Camera) {
+    fn show(
+        &mut self,
+        root: &mut egui::Ui,
+        c: &mut Config,
+        gpu: &Gpu,
+        hdr: &HdrSurfaces,
+        live_camera: Camera,
+    ) {
         if self
             .probe
             .as_ref()
@@ -451,7 +465,7 @@ impl Window {
         self.settings_panel(root, c, |samples| gpu.supports(samples), live_camera);
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(theme::BACKGROUND).inner_margin(12.))
-            .show(root, |ui| self.canvas(ui, c));
+            .show(root, |ui| self.canvas(ui, c, gpu, hdr));
         if self.editing_pan.is_none() {
             c.base_camera = Some(self.stage.camera.state());
         }
@@ -733,7 +747,15 @@ impl Window {
         });
     }
 
-    fn canvas(&mut self, ui: &mut egui::Ui, c: &Config) {
+    fn canvas(&mut self, ui: &mut egui::Ui, c: &Config, gpu: &Gpu, hdr: &HdrSurfaces) {
+        let viewport = ui.ctx().viewport_id();
+        let surface = hdr.state(viewport);
+        let samples = if c.hdr || matches!(surface, HdrState::Active(_)) {
+            preview_samples(c.samples, |n| gpu.supports(n))
+        } else {
+            None
+        };
+        hdr.request(viewport, c.hdr && samples.is_some());
         let now = Instant::now();
         let delta = (now - self.last).as_secs_f64();
         self.last = now;
@@ -804,11 +826,8 @@ impl Window {
                 source_seconds: t.sample(index) as f64 / f64::from(t.rate),
                 duration: t.motion_duration(),
             };
-            let callback = picture.geometry(rect, &mut self.mesh);
-            if !callback.is_empty() {
-                painter.add(callback.into_shape(picture.stage_rect(rect)));
-            }
-            picture.overlay(&painter, rect, |_, _, _| {});
+            self.preview_renderer
+                .paint(&painter, rect, &picture, gpu, surface, samples);
         } else {
             painter.text(
                 rect.center(),

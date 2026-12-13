@@ -193,3 +193,60 @@ fn analyze(@builtin(global_invocation_id) id:vec3u, @builtin(local_invocation_in
         }
     }
 }
+
+// The Export Video window's HDR preview: the composite on an extended-range
+// surface, in linear BT.709 where 1.0 is the system's SDR white. `scale` is
+// that white in the surface's own units (1 on Apple EDR, SDR white / 80 nits
+// on Windows scRGB) and `headroom` the brightest the display shows right now,
+// as a multiple of it.
+struct Display { scale:f32, headroom:f32, pad0:f32, pad1:f32 };
+@group(0) @binding(5) var shown: texture_storage_2d<rgba16float,write>;
+@group(0) @binding(6) var<uniform> display: Display;
+
+// The top of the HLG signal: its 1000-nit reference display over 203-nit
+// diffuse white, which the preview puts at SDR white.
+const SIGNAL_PEAK=1000.0/203.0;
+
+// What the signal `pack` writes shows on that reference display, back in BT.709
+// and relative to diffuse white. Quantisation and chroma subsampling aside, this
+// is the file's picture: the same fit to the signal, the same OOTF.
+fn reference_light(lin:vec3f)->vec3f {
+    let e=hlg_scene(lin);
+    let rel=1000.0*e*pow(max(dot(e,BT2020_Y),1e-9),0.2)/203.0;
+    return max(vec3f(0),vec3f(dot(rel,vec3f(1.660491,-0.587641,-0.072850)),
+                              dot(rel,vec3f(-0.124550,1.132900,-0.008349)),
+                              dot(rel,vec3f(-0.018151,-0.100579,1.118730))));
+}
+
+// Fit the signal into the headroom the display has right now. Up to SDR white
+// the light is shown as it is, so the picture's diffuse white matches the
+// interface around it; above, a rational curve with slope 1 there reaches the
+// headroom exactly at the signal's peak. Without headroom (macOS raises it only
+// once extended-range content is on screen) highlights clip. Scaling by maxRGB
+// keeps the hue.
+fn fit_headroom(rel:vec3f, headroom:f32)->vec3f {
+    let m=max(rel.r,max(rel.g,rel.b));
+    let knee=1.0;
+    if headroom>=SIGNAL_PEAK || m<=knee {
+        return rel;
+    }
+    if headroom<knee+1e-3 {
+        return rel*(knee/m);
+    }
+    let a=(SIGNAL_PEAK-knee)/(headroom-knee);
+    let x=(min(m,SIGNAL_PEAK)-knee)/(SIGNAL_PEAK-knee);
+    return rel*((knee+(headroom-knee)*a*x/(1.0+(a-1.0)*x))/m);
+}
+
+@compute @workgroup_size(8,8)
+fn monitor(@builtin(global_invocation_id) id:vec3u) {
+    if id.x>=cfg.width || id.y>=cfg.height {
+        return;
+    }
+    let lin=composite(id.xy);
+    var rel=clamp(lin,vec3f(0),vec3f(1));
+    if cfg.hdr!=0u {
+        rel=fit_headroom(reference_light(lin),display.headroom);
+    }
+    textureStore(shown,id.xy,vec4f(rel*display.scale,1.0));
+}

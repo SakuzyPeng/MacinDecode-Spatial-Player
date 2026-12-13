@@ -9,6 +9,8 @@ publish = false
 [workspace]
 members = ["crates/windows-spatial-audio", "crates/macinrender", "crates/video-export", "vendor/openjoc-api", "vendor/openjoc-joc"]
 default-members = [".", "crates/windows-spatial-audio"]
+# Patched in, not developed here: keep its upstream lints out of the workspace gate.
+exclude = ["vendor/egui-wgpu"]
 resolver = "3"
 
 # ADM Core's own patched dependencies (its rust/Cargo.toml `[patch.crates-io]`).
@@ -22,6 +24,10 @@ rustfft = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev 
 realfft = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "cbcbbc268c17f789a97f434f38d17e158b68185d" }
 ebur128 = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "cbcbbc268c17f789a97f434f38d17e158b68185d" }
 rayon-core = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "cbcbbc268c17f789a97f434f38d17e158b68185d" }
+
+# Not Core's: the player's copy of egui-wgpu adds extended-range surfaces for
+# the Export Video window's HDR preview (vendor/egui-wgpu/UPSTREAM.md).
+egui-wgpu = { path = "vendor/egui-wgpu" }
 
 [patch."https://github.com/SakuzyPeng/OpenJOC.git"]
 openjoc-joc = { path = "vendor/openjoc-joc" }
@@ -82,6 +88,8 @@ embed-resource = "=3.0.11"
 sha2 = "0.10"
 
 [dev-dependencies]
+# Decode Rgba16Float preview readbacks with the half crate already used by naga.
+half = { version = "2", default-features = false }
 pollster = "0.4"
 # The reference EBU R128 implementation, used only to cross-check our own
 # K-weighting against it in `backend::state`'s tests. Deliberately not a runtime
