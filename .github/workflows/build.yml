@@ -133,6 +133,9 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Storage, SOFA and application tests
         run: cargo test --locked --workspace --all-targets --target "$TARGET"
+      # The patched renderer is outside the workspace and has its own HDR tests.
+      - name: Patched egui-wgpu tests
+        run: cargo test --locked -p egui-wgpu --lib --target "$TARGET"
       - name: Clippy
         run: cargo clippy --locked --workspace --all-targets --target "$TARGET" -- -D warnings
       - name: Packaging regression tests
