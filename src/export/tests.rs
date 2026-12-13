@@ -2,6 +2,8 @@ use super::*;
 use eframe::wgpu;
 use std::{process::Command, sync::atomic::Ordering};
 
+mod hdr_preview;
+
 fn gpu() -> Gpu {
     let mut setup = eframe::egui_wgpu::WgpuSetupCreateNew::without_display_handle();
     setup

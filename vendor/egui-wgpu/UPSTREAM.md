@@ -13,7 +13,8 @@ Windows scRGB displays through one wgpu code path. Every change is marked
 - `src/lib.rs`: the `hdr` module and the `RenderState::hdr` field.
 - `src/renderer.rs`, `src/egui.wgsl`: pipelines for more than one target
   format (`prepare_format`, `render_to`) and `fs_main_extended_framebuffer`,
-  which writes linear output scaled to the system's SDR white
+  which converts premultiplied sRGB to premultiplied linear light, preserves
+  additive colors and scales the result to the system's SDR white
   (`set_output_scale`).
 - `src/winit.rs`: each surface keeps its own format and colour space, and
   `sync_hdr` switches a viewport's surface between frames.

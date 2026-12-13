@@ -174,6 +174,10 @@ fn fs_main_gamma_framebuffer(in: VertexOutput) -> @location(0) vec4<f32> {
 fn fs_main_extended_framebuffer(in: VertexOutput) -> @location(0) vec4<f32> {
     let tex_gamma = sample_texture(in);
     let out_color_gamma = in.color * tex_gamma;
-    let out_color_linear = linear_from_gamma_rgb(out_color_gamma.rgb) * r_locals.output_scale;
-    return vec4<f32>(out_color_linear, out_color_gamma.a);
+    // Color32 premultiplies in gamma space. Decode the straight color, then
+    // premultiply for linear blending. Alpha zero carries additive RGB.
+    let alpha = out_color_gamma.a;
+    let weight = select(1.0, alpha, alpha > 0.0);
+    let linear = linear_from_gamma_rgb(out_color_gamma.rgb / weight) * weight;
+    return vec4<f32>(linear * r_locals.output_scale, alpha);
 }

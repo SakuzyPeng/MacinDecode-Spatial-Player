@@ -1,0 +1,191 @@
+//! Render the actual preview callback and surrounding UI without a native window.
+use super::{Composition, Config, Gpu, Stage, full_meter_bank, gpu};
+use crate::export::monitor::{PreviewRenderer, preview_samples};
+use eframe::{
+    egui::{self, Color32, Rect, pos2, vec2},
+    egui_wgpu::{
+        Renderer, ScreenDescriptor,
+        hdr::{HDR_FORMAT, HdrState, HdrTarget},
+    },
+    wgpu,
+};
+
+const SIZE: wgpu::Extent3d = wgpu::Extent3d {
+    width: 640,
+    height: 512,
+    depth_or_array_layers: 1,
+};
+
+fn render_red(
+    gpu: &Gpu,
+    renderer: &mut Renderer,
+    ctx: &egui::Context,
+    mut out: egui::FullOutput,
+) -> Vec<f32> {
+    let (device, queue) = (&gpu.device, &gpu.queue);
+    let target = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("HDR preview test"),
+        size: SIZE,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: HDR_FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let screen = ScreenDescriptor {
+        size_in_pixels: [SIZE.width, SIZE.height],
+        pixels_per_point: out.pixels_per_point,
+    };
+    for (id, deltas) in &out.textures_delta.set {
+        for delta in deltas {
+            renderer.update_texture(device, queue, *id, delta);
+        }
+    }
+    let jobs = ctx.tessellate(out.shapes, out.pixels_per_point);
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let cmds = renderer.update_buffers(device, queue, &mut encoder, &jobs, &screen);
+    {
+        let mut pass = encoder
+            .begin_render_pass(&wgpu::RenderPassDescriptor {
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &target.create_view(&wgpu::TextureViewDescriptor::default()),
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            })
+            .forget_lifetime();
+        renderer.render_to(&mut pass, &jobs, &screen, HDR_FORMAT);
+    }
+    let row_bytes = SIZE.width * 8;
+    let readback = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: u64::from(row_bytes * SIZE.height),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    encoder.copy_texture_to_buffer(
+        target.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &readback,
+            layout: wgpu::TexelCopyBufferLayout {
+                bytes_per_row: Some(row_bytes),
+                ..Default::default()
+            },
+        },
+        SIZE,
+    );
+    queue.submit(cmds.into_iter().chain([encoder.finish()]));
+    for id in &out.textures_delta.free {
+        renderer.free_texture(id);
+    }
+    out.textures_delta.clear();
+    let (tx, rx) = std::sync::mpsc::channel();
+    readback
+        .slice(..)
+        .map_async(wgpu::MapMode::Read, move |result| tx.send(result).unwrap());
+    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    rx.recv().unwrap().unwrap();
+    readback
+        .slice(..)
+        .get_mapped_range()
+        .unwrap()
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .map(|p| half::f16::from_le_bytes([p[0], p[1]]).to_f32())
+        .collect()
+}
+
+#[test]
+#[ignore = "requires a GPU with float render targets"]
+fn hdr_preview_scales_ui_and_limits_highlights_across_resizes_and_sdr_switch() {
+    let gpu = gpu();
+    let mut renderer = Renderer::new(
+        &gpu.device,
+        wgpu::TextureFormat::Bgra8Unorm,
+        eframe::egui_wgpu::RendererOptions::default(),
+    );
+    renderer.prepare_format(&gpu.device, HDR_FORMAT);
+    let mut preview = PreviewRenderer::default();
+    let ctx = egui::Context::default();
+    let frame = full_meter_bank(None);
+    let stage = Stage::default();
+    let tint = Color32::from_rgba_unmultiplied(180, 90, 30, 128);
+    for (white, headroom, size, hdr) in [
+        (1., 4., vec2(608., 342.), true),
+        (1., 1., vec2(608., 342.), true),
+        (3., 2., vec2(251., 447.), true),
+        // The final SDR frame still paints into the extended surface.
+        (3., 2., vec2(251., 447.), false),
+    ] {
+        let settings = Config {
+            hdr,
+            samples: 8,
+            peak: 1000,
+            ..Default::default()
+        };
+        let picture = Composition {
+            settings: &settings,
+            stage: &stage,
+            frame: &frame,
+            seconds: 0.,
+            source_seconds: 0.,
+            duration: 1.,
+        };
+        let target = HdrTarget {
+            format: HDR_FORMAT,
+            sdr_white: white,
+            headroom,
+        };
+        let samples = preview_samples(settings.samples, |n| n == 4 && gpu.supports(n));
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(640., 512.))),
+            ..Default::default()
+        };
+        let out = ctx.run_ui(input, |ui| {
+            let painter = ui.painter();
+            let rect = Rect::from_min_size(pos2(8., 48.), size);
+            preview.paint(
+                painter,
+                rect,
+                &picture,
+                &gpu,
+                HdrState::Active(target),
+                samples,
+            );
+            // Draw after the callback, exercising egui's pipeline restore too.
+            let swatch = |x, color| {
+                painter.rect_filled(Rect::from_min_size(pos2(x, 8.), vec2(32., 24.)), 0., color)
+            };
+            swatch(0., Color32::WHITE);
+            swatch(0., Color32::from_white_alpha(128));
+            swatch(32., tint);
+            swatch(64., Color32::from_rgb_additive(255, 0, 0));
+        });
+        renderer.set_output_scale(white);
+        let red = render_red(&gpu, &mut renderer, &ctx, out);
+        let width = SIZE.width as usize;
+        for (x, expected) in [(16, 1.), (48, egui::Rgba::from(tint).r()), (80, 1.)] {
+            let value = red[16 * width + x] / white;
+            assert!(
+                (value - expected).abs() < 0.002,
+                "x={x}, white={white}, got {value}, expected {expected}"
+            );
+        }
+        let peak = red[48 * width..].iter().copied().fold(0.0_f32, f32::max) / white;
+        if hdr && headroom > 1. {
+            assert!(
+                peak > 1.1 && peak <= headroom + 0.005,
+                "peak={peak}, {target:?}"
+            );
+        } else {
+            assert!((peak - 1.).abs() < 0.005, "peak={peak}, {target:?}");
+        }
+    }
+}

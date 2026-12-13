@@ -88,6 +88,8 @@ embed-resource = "=3.0.11"
 sha2 = "0.10"
 
 [dev-dependencies]
+# Decode Rgba16Float preview readbacks with the half crate already used by naga.
+half = { version = "2", default-features = false }
 pollster = "0.4"
 # The reference EBU R128 implementation, used only to cross-check our own
 # K-weighting against it in `backend::state`'s tests. Deliberately not a runtime
