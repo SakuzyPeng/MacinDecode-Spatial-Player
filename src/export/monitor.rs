@@ -1,0 +1,257 @@
+//! The Export Video window's HDR preview.
+//!
+//! When the window's surface is extended range (`egui_wgpu::hdr`), the preview
+//! is not drawn by egui: the export's own compositor renders the picture at the
+//! preview's pixel size, `pack.wgsl`'s `monitor` entry turns it into the light
+//! the HLG file shows, fitted to the display's current headroom, and a paint
+//! callback copies that into the window. One wgpu path serves Apple EDR and
+//! Windows scRGB alike; only `HdrTarget` differs between them.
+use super::{
+    composition::Composition,
+    config::Config,
+    render::{Compositor, Gpu, pack_shader},
+};
+use eframe::{
+    egui,
+    egui_wgpu::{self, CallbackResources, CallbackTrait, hdr::HdrTarget},
+    wgpu,
+};
+
+pub struct Monitor {
+    gpu: Gpu,
+    compositor: Compositor,
+    samples: u32,
+    pipeline: wgpu::ComputePipeline,
+    settings: wgpu::Buffer,
+    display: wgpu::Buffer,
+    shown: wgpu::TextureView,
+    size: [u32; 2],
+    sampler: wgpu::Sampler,
+    blit: wgpu::RenderPipeline,
+}
+
+impl Monitor {
+    /// A preview for `c` into a surface of `format`, at `size` pixels.
+    pub fn new(
+        gpu: Gpu,
+        c: &Config,
+        format: wgpu::TextureFormat,
+        size: [u32; 2],
+    ) -> Result<Self, String> {
+        if !gpu.supports(c.samples) {
+            return Err(format!(
+                "GPU does not support {}× MSAA at the export format",
+                c.samples
+            ));
+        }
+        let device = &gpu.device;
+        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("HDR preview"),
+            layout: None,
+            module: &pack_shader(device),
+            entry_point: Some("monitor"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            cache: None,
+        });
+        let uniform = |label, size| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
+        let settings = uniform("HDR preview format", 16);
+        let display = uniform("HDR preview display", 16);
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("HDR preview blit"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("monitor.wgsl").into()),
+        });
+        let blit = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("HDR preview blit"),
+            layout: None,
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vertex_main"),
+                buffers: &[],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            // eframe's default `multisampling` leaves egui's pass single-sampled
+            // and without depth; see `main.rs`.
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fragment_main"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("HDR preview"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        Ok(Self {
+            compositor: Compositor::new(&gpu, c, size),
+            shown: Self::shown(device, size),
+            samples: c.samples,
+            pipeline,
+            settings,
+            display,
+            size,
+            sampler,
+            blit,
+            gpu,
+        })
+    }
+
+    fn shown(device: &wgpu::Device, [width, height]: [u32; 2]) -> wgpu::TextureView {
+        device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("HDR preview"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba16Float,
+                usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+            .create_view(&wgpu::TextureViewDescriptor::default())
+    }
+
+    /// Whether this preview can still draw `c`. The size and the HDR switch
+    /// change in place; the scene's sample count does not.
+    pub fn fits(&self, c: &Config) -> bool {
+        self.samples == c.samples
+    }
+
+    /// Render `picture` at `size` pixels for `target` and return the shape that
+    /// draws it over `rect`. The GPU work is submitted here, ahead of the
+    /// window's own pass that the shape is painted in.
+    pub fn show(
+        &mut self,
+        picture: &Composition,
+        size: [u32; 2],
+        target: HdrTarget,
+        rect: egui::Rect,
+    ) -> egui::Shape {
+        let gpu = &self.gpu;
+        let device = &gpu.device;
+        self.compositor.resize(device, size);
+        if size != self.size {
+            self.shown = Self::shown(device, size);
+            self.size = size;
+        }
+        gpu.queue.write_buffer(
+            &self.settings,
+            0,
+            bytemuck::cast_slice(&[size[0], size[1], u32::from(picture.settings.hdr), 0]),
+        );
+        gpu.queue.write_buffer(
+            &self.display,
+            0,
+            bytemuck::cast_slice(&[target.sdr_white, target.headroom, 0.0, 0.0]),
+        );
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("HDR preview"),
+        });
+        let (scene, cmds) = self.compositor.record(gpu, picture, &mut encoder);
+        let [scene, overlay, meters] = self.compositor.entries(&scene);
+        let inputs = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("HDR preview inputs"),
+            layout: &self.pipeline.get_bind_group_layout(0),
+            entries: &[
+                scene,
+                overlay,
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: self.settings.as_entire_binding(),
+                },
+                meters,
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(&self.shown),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: self.display.as_entire_binding(),
+                },
+            ],
+        });
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor::default());
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, &inputs, &[]);
+            pass.dispatch_workgroups(size[0].div_ceil(8), size[1].div_ceil(8), 1);
+        }
+        gpu.queue.submit(cmds.into_iter().chain([encoder.finish()]));
+        let shown = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("HDR preview blit"),
+            layout: &self.blit.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&self.shown),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                },
+            ],
+        });
+        egui::Shape::Callback(egui_wgpu::Callback::new_paint_callback(
+            rect,
+            Blit {
+                pipeline: self.blit.clone(),
+                shown,
+            },
+        ))
+    }
+}
+
+/// The preview's pixels for a `rect` in points, as egui rounds a callback's
+/// viewport.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a preview rect is on screen, so its pixel edges are small and positive"
+)]
+pub fn pixel_size(rect: egui::Rect, pixels_per_point: f32) -> [u32; 2] {
+    let edge = |points: f32| (points * pixels_per_point).round();
+    [
+        (edge(rect.max.x) - edge(rect.min.x)).max(1.0) as u32,
+        (edge(rect.max.y) - edge(rect.min.y)).max(1.0) as u32,
+    ]
+}
+
+struct Blit {
+    pipeline: wgpu::RenderPipeline,
+    shown: wgpu::BindGroup,
+}
+
+impl CallbackTrait for Blit {
+    fn paint(
+        &self,
+        _info: egui::PaintCallbackInfo,
+        render_pass: &mut wgpu::RenderPass<'static>,
+        _resources: &CallbackResources,
+    ) {
+        render_pass.set_pipeline(&self.pipeline);
+        render_pass.set_bind_group(0, &self.shown, &[]);
+        render_pass.draw(0..3, 0..1);
+    }
+}

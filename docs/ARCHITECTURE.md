@@ -555,3 +555,17 @@ Room 最多 2 首，播放时降到 2 首和 1 首，再按处理器数量和播
 与 RGB 统计、L1/L9 元数据、ProRes 编码器校验）仍在，但 `export::config` 的 `PRORES_AVAILABLE` 与
 `DOLBY_VISION_AVAILABLE` 为 `false`，读回旧偏好时也会被 `validate` 关闭。导出设置作为 `video_export` 存在
 `settings.json`；没有该 cfg 的构建保留为不透明 JSON，不会丢掉设置。
+
+选了 HDR 时，导出窗口的预览按真实亮度显示。`export::monitor` 让窗口通过 `RenderState::hdr` 申请扩展范围表面
+（`Rgba16Float` + `ExtendedSrgbLinear`：macOS 是 EDR，Windows 是 scRGB），两个平台走同一条 wgpu 路径。表面切换只发生在
+两帧之间，所以构建界面时读到的 `HdrState` 就是这一帧要画进去的表面；表面仍是扩展范围时，预览里的绘制回调都必须按
+`HdrTarget::format` 建管线，SDR 的场景回调不能画进去。扩展范围下，预览不再由 egui 绘制，而是用导出自己的
+合成器（场景、叠加层和表头高光，与导出共用）按预览的像素尺寸渲染，再由 `pack.wgsl` 的 `monitor` 入口换算成 HLG
+文件在 1000 nit 参考显示器上的光（与 `pack` 同样的信号内缩放和 OOTF），漫反射白放在系统 SDR 白，高于 SDR 白的部分
+按显示器当前余量做 maxRGB 有理曲线压缩，在信号峰值处正好到达余量。Windows 的 scRGB 把 1.0 固定为 80 nit，
+`HdrTarget::sdr_white` 是 SDR 白电平除以 80，egui 自己的输出和预览都乘以它。不支持扩展范围的表面（包括 Linux）
+报告 `Unsupported`，预览保持 SDR。
+
+这个能力来自 `vendor/egui-wgpu`：egui-wgpu 0.36.1 的副本，通过根 `[patch.crates-io]` 用于 eframe，改动都标了
+`player patch`，清单见其 `UPSTREAM.md`。它不在工作区里，`scripts/test_render_determinism.py` 把它列为唯一允许的
+非 Core 补丁。升级 eframe 时要重新打这份补丁。

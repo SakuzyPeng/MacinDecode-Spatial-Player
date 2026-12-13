@@ -43,60 +43,22 @@ struct Pending {
     ready: mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>,
     submission: wgpu::SubmissionIndex,
 }
-pub struct Frames {
-    gpu: Gpu,
+
+/// The scene and the overlay of one picture, ready for `pack.wgsl`: what the
+/// export and the window's HDR preview share.
+pub(super) struct Compositor {
     scene: SceneRenderer,
     mesh: MeshBuilder,
     ctx: egui::Context,
     ui: Renderer,
     overlay: wgpu::TextureView,
-    pack: wgpu::ComputePipeline,
-    uniform: wgpu::Buffer,
     meter_lights: wgpu::Buffer,
-    packed: wgpu::Buffer,
-    inputs: Option<wgpu::BindGroup>,
-    available: Vec<wgpu::Buffer>,
-    pending: VecDeque<Pending>,
     size: [u32; 2],
 }
-#[derive(Clone, Copy)]
-pub(super) enum FrameOutput {
-    Pixels(macindecode_video_export::PixelFormat),
-    ShotStatistics,
-}
 
-impl FrameOutput {
-    /// Compute entry point, packing code and readback size for one pass.
-    fn layout(self, [width, height]: [u32; 2]) -> (&'static str, u32, u64) {
-        use macindecode_video_export::PixelFormat;
-        let area = u64::from(width) * u64::from(height);
-        match self {
-            Self::Pixels(PixelFormat::P010) => ("pack", 0, area * 3),
-            Self::Pixels(PixelFormat::Yuv422P10) => ("pack", 1, area * 4),
-            Self::Pixels(PixelFormat::P210) => ("pack", 2, area * 4),
-            Self::ShotStatistics => (
-                "analyze",
-                0,
-                24 * u64::from(width.div_ceil(32)) * u64::from(height.div_ceil(16)),
-            ),
-        }
-    }
-}
-
-impl Frames {
-    pub(super) fn new(gpu: Gpu, c: &Config, output: FrameOutput) -> Result<Self, String> {
-        if !gpu.supports(c.samples) {
-            return Err(format!(
-                "GPU does not support {}× MSAA at the export format",
-                c.samples
-            ));
-        }
-        let [width, height] = c.size;
-        let (entry, layout, bytes) = output.layout(c.size);
+impl Compositor {
+    pub(super) fn new(gpu: &Gpu, c: &Config, size: [u32; 2]) -> Self {
         let device = &gpu.device;
-        if bytes > device.limits().max_storage_buffer_binding_size {
-            return Err("Selected size exceeds GPU storage buffer limit".into());
-        }
         let scene =
             SceneRenderer::with_samples(device, wgpu::TextureFormat::Rgba16Float, c.samples);
         let ctx = egui::Context::default();
@@ -109,7 +71,25 @@ impl Frames {
                 ..Default::default()
             },
         );
-        let overlay = device
+        let meter_lights = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("HDR meter peaks"),
+            size: 51 * 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        Self {
+            scene,
+            mesh: MeshBuilder::default(),
+            ctx,
+            ui,
+            overlay: Self::overlay(device, size),
+            meter_lights,
+            size,
+        }
+    }
+
+    fn overlay(device: &wgpu::Device, [width, height]: [u32; 2]) -> wgpu::TextureView {
+        device
             .create_texture(&wgpu::TextureDescriptor {
                 label: Some("export overlay"),
                 size: wgpu::Extent3d {
@@ -125,85 +105,35 @@ impl Frames {
                     | wgpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
             })
-            .create_view(&wgpu::TextureViewDescriptor::default());
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("video color conversion"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("pack.wgsl").into()),
-        });
-        let pack = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("video pack"),
-            layout: None,
-            module: &shader,
-            entry_point: Some(entry),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-            cache: None,
-        });
-        let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("video format"),
-            contents: bytemuck::cast_slice(&[width, height, u32::from(c.hdr), layout]),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
-        let meter_lights = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("HDR meter peaks"),
-            size: 51 * 16,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let packed = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("export compute output"),
-            size: bytes,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
-            mapped_at_creation: false,
-        });
-        let available = (0..3)
-            .map(|_| {
-                device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("video readback"),
-                    size: bytes,
-                    usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-                    mapped_at_creation: false,
-                })
-            })
-            .collect();
-        Ok(Self {
-            gpu,
-            scene,
-            mesh: MeshBuilder::default(),
-            ctx,
-            ui,
-            overlay,
-            pack,
-            uniform,
-            meter_lights,
-            packed,
-            inputs: None,
-            available,
-            pending: VecDeque::new(),
-            size: c.size,
-        })
+            .create_view(&wgpu::TextureViewDescriptor::default())
     }
+
+    pub(super) fn resize(&mut self, device: &wgpu::Device, size: [u32; 2]) {
+        if size != self.size {
+            self.overlay = Self::overlay(device, size);
+            self.size = size;
+        }
+    }
+
+    /// Record the scene and the overlay of `picture` at this compositor's size.
+    /// Returns the scene's resolved view and the overlay's own command buffers,
+    /// which go ahead of `encoder`'s in the submission.
     #[allow(
         clippy::too_many_lines,
         clippy::cast_precision_loss,
-        reason = "a single GPU submission records scene, overlay, conversion and readback; dimensions are bounded by 4K"
+        reason = "one recording of scene and overlay; dimensions are bounded by 4K"
     )]
-    pub fn send(
+    pub(super) fn record(
         &mut self,
+        gpu: &Gpu,
         picture: &Composition,
-        mut emit: impl FnMut(&[u8]) -> Result<(), String>,
-    ) -> Result<(), String> {
-        if self.available.is_empty() {
-            self.receive(&mut emit)?;
-        }
+        encoder: &mut wgpu::CommandEncoder,
+    ) -> (wgpu::TextureView, Vec<wgpu::CommandBuffer>) {
         let size = self.size;
         let rect =
             egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(size[0] as f32, size[1] as f32));
         let stage = picture.stage_rect(rect);
         let callback = picture.geometry(rect, &mut self.mesh);
-        let gpu = &self.gpu;
-        let mut encoder = gpu
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         let color = egui::Rgba::from(theme::BACKGROUND);
         let clear = wgpu::Color {
             r: f64::from(color.r()),
@@ -220,7 +150,7 @@ impl Frames {
             &mut self.scene,
             &gpu.device,
             &gpu.queue,
-            &mut encoder,
+            encoder,
             size,
             [stage.width(), stage.height()],
             clear,
@@ -272,7 +202,7 @@ impl Frames {
         }
         let cmds = self
             .ui
-            .update_buffers(&gpu.device, &gpu.queue, &mut encoder, &jobs, &screen);
+            .update_buffers(&gpu.device, &gpu.queue, encoder, &jobs, &screen);
         {
             let mut pass = encoder
                 .begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -295,19 +225,150 @@ impl Frames {
             self.ui.free_texture(id);
         }
         out.textures_delta.clear();
+        (scene, cmds)
+    }
+
+    /// The inputs every `pack.wgsl` entry point reads, bindings 0, 1 and 4.
+    pub(super) fn entries<'a>(
+        &'a self,
+        scene: &'a wgpu::TextureView,
+    ) -> [wgpu::BindGroupEntry<'a>; 3] {
+        [
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(scene),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(&self.overlay),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: self.meter_lights.as_entire_binding(),
+            },
+        ]
+    }
+}
+
+pub(super) fn pack_shader(device: &wgpu::Device) -> wgpu::ShaderModule {
+    device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("video color conversion"),
+        source: wgpu::ShaderSource::Wgsl(include_str!("pack.wgsl").into()),
+    })
+}
+
+pub struct Frames {
+    gpu: Gpu,
+    compositor: Compositor,
+    pack: wgpu::ComputePipeline,
+    uniform: wgpu::Buffer,
+    packed: wgpu::Buffer,
+    inputs: Option<wgpu::BindGroup>,
+    available: Vec<wgpu::Buffer>,
+    pending: VecDeque<Pending>,
+}
+#[derive(Clone, Copy)]
+pub(super) enum FrameOutput {
+    Pixels(macindecode_video_export::PixelFormat),
+    ShotStatistics,
+}
+
+impl FrameOutput {
+    /// Compute entry point, packing code and readback size for one pass.
+    fn layout(self, [width, height]: [u32; 2]) -> (&'static str, u32, u64) {
+        use macindecode_video_export::PixelFormat;
+        let area = u64::from(width) * u64::from(height);
+        match self {
+            Self::Pixels(PixelFormat::P010) => ("pack", 0, area * 3),
+            Self::Pixels(PixelFormat::Yuv422P10) => ("pack", 1, area * 4),
+            Self::Pixels(PixelFormat::P210) => ("pack", 2, area * 4),
+            Self::ShotStatistics => (
+                "analyze",
+                0,
+                24 * u64::from(width.div_ceil(32)) * u64::from(height.div_ceil(16)),
+            ),
+        }
+    }
+}
+
+impl Frames {
+    pub(super) fn new(gpu: Gpu, c: &Config, output: FrameOutput) -> Result<Self, String> {
+        if !gpu.supports(c.samples) {
+            return Err(format!(
+                "GPU does not support {}× MSAA at the export format",
+                c.samples
+            ));
+        }
+        let [width, height] = c.size;
+        let (entry, layout, bytes) = output.layout(c.size);
+        let device = &gpu.device;
+        if bytes > device.limits().max_storage_buffer_binding_size {
+            return Err("Selected size exceeds GPU storage buffer limit".into());
+        }
+        let compositor = Compositor::new(&gpu, c, c.size);
+        let pack = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("video pack"),
+            layout: None,
+            module: &pack_shader(device),
+            entry_point: Some(entry),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            cache: None,
+        });
+        let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("video format"),
+            contents: bytemuck::cast_slice(&[width, height, u32::from(c.hdr), layout]),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let packed = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("export compute output"),
+            size: bytes,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let available = (0..3)
+            .map(|_| {
+                device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("video readback"),
+                    size: bytes,
+                    usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                    mapped_at_creation: false,
+                })
+            })
+            .collect();
+        Ok(Self {
+            gpu,
+            compositor,
+            pack,
+            uniform,
+            packed,
+            inputs: None,
+            available,
+            pending: VecDeque::new(),
+        })
+    }
+    pub fn send(
+        &mut self,
+        picture: &Composition,
+        mut emit: impl FnMut(&[u8]) -> Result<(), String>,
+    ) -> Result<(), String> {
+        if self.available.is_empty() {
+            self.receive(&mut emit)?;
+        }
+        let size = self.compositor.size;
+        let gpu = &self.gpu;
+        let mut encoder = gpu
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let (scene, cmds) = self.compositor.record(gpu, picture, &mut encoder);
+        // The size never changes, so neither does the scene's resolved view.
         let inputs = self.inputs.get_or_insert_with(|| {
+            let [scene, overlay, meters] = self.compositor.entries(&scene);
             gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("video inputs"),
                 layout: &self.pack.get_bind_group_layout(0),
                 entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(&scene),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::TextureView(&self.overlay),
-                    },
+                    scene,
+                    overlay,
                     wgpu::BindGroupEntry {
                         binding: 2,
                         resource: self.packed.as_entire_binding(),
@@ -316,10 +377,7 @@ impl Frames {
                         binding: 3,
                         resource: self.uniform.as_entire_binding(),
                     },
-                    wgpu::BindGroupEntry {
-                        binding: 4,
-                        resource: self.meter_lights.as_entire_binding(),
-                    },
+                    meters,
                 ],
             })
         });

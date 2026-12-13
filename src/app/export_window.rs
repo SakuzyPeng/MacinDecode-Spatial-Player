@@ -13,6 +13,7 @@ use crate::{
         self,
         composition::{Composition, Stage, timecode},
         config::{Config, Curve, Motion, Quality, SIZES, Sound},
+        monitor::{self, Monitor},
         preview::Preview,
         render::Gpu,
     },
@@ -23,7 +24,10 @@ use crate::{
 };
 use eframe::{
     egui::{self, Align, Layout, Rect, RichText, Stroke, vec2},
-    egui_wgpu::RenderState,
+    egui_wgpu::{
+        RenderState,
+        hdr::{HdrState, HdrSurfaces},
+    },
 };
 use std::{
     path::{Path, PathBuf},
@@ -66,6 +70,8 @@ pub(super) struct Window {
     carry: f64,
     preview: Option<Preview>,
     mesh: MeshBuilder,
+    /// The HDR preview, while the window's surface is extended range.
+    monitor: Option<Monitor>,
     path: PathBuf,
     job: Option<Job>,
     message: String,
@@ -174,6 +180,7 @@ impl PlayerApp {
             carry: 0.,
             preview: None,
             mesh: MeshBuilder::default(),
+            monitor: None,
             path,
             job: None,
             message: String::new(),
@@ -208,7 +215,13 @@ impl PlayerApp {
                     ui.ctx()
                         .send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 }
-                w.show(ui, &mut self.preferences.video_export, &gpu, self.camera);
+                w.show(
+                    ui,
+                    &mut self.preferences.video_export,
+                    &gpu,
+                    &render.hdr,
+                    self.camera,
+                );
                 !w.closing || w.job.is_some()
             },
         );
@@ -401,7 +414,14 @@ impl Window {
             fps: c.fps,
         }
     }
-    fn show(&mut self, root: &mut egui::Ui, c: &mut Config, gpu: &Gpu, live_camera: Camera) {
+    fn show(
+        &mut self,
+        root: &mut egui::Ui,
+        c: &mut Config,
+        gpu: &Gpu,
+        hdr: &HdrSurfaces,
+        live_camera: Camera,
+    ) {
         if self
             .probe
             .as_ref()
@@ -451,7 +471,7 @@ impl Window {
         self.settings_panel(root, c, |samples| gpu.supports(samples), live_camera);
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(theme::BACKGROUND).inner_margin(12.))
-            .show(root, |ui| self.canvas(ui, c));
+            .show(root, |ui| self.canvas(ui, c, gpu, hdr));
         if self.editing_pan.is_none() {
             c.base_camera = Some(self.stage.camera.state());
         }
@@ -733,7 +753,20 @@ impl Window {
         });
     }
 
-    fn canvas(&mut self, ui: &mut egui::Ui, c: &Config) {
+    fn canvas(&mut self, ui: &mut egui::Ui, c: &Config, gpu: &Gpu, hdr: &HdrSurfaces) {
+        // An HDR export asks for an extended-range window surface. The state
+        // read here is the surface this frame is painted into, which can still
+        // be extended range for a frame after the request is withdrawn: every
+        // paint callback below has to match it.
+        let viewport = ui.ctx().viewport_id();
+        hdr.request(viewport, c.hdr);
+        let target = match hdr.state(viewport) {
+            HdrState::Active(target) => Some(target),
+            _ => {
+                self.monitor = None;
+                None
+            }
+        };
         let now = Instant::now();
         let delta = (now - self.last).as_secs_f64();
         self.last = now;
@@ -804,11 +837,28 @@ impl Window {
                 source_seconds: t.sample(index) as f64 / f64::from(t.rate),
                 duration: t.motion_duration(),
             };
-            let callback = picture.geometry(rect, &mut self.mesh);
-            if !callback.is_empty() {
-                painter.add(callback.into_shape(picture.stage_rect(rect)));
+            if let Some(target) = target {
+                let size = monitor::pixel_size(rect, ui.ctx().pixels_per_point());
+                if self.monitor.as_ref().is_none_or(|m| !m.fits(c)) {
+                    self.monitor = Monitor::new(gpu.clone(), c, target.format, size)
+                        .inspect_err(|e| self.message.clone_from(e))
+                        .ok();
+                }
+                match &mut self.monitor {
+                    // The overlay is in the picture, meter highlights included.
+                    Some(monitor) => {
+                        painter.add(monitor.show(&picture, size, target, rect));
+                    }
+                    // The SDR scene callback cannot draw into this surface.
+                    None => picture.overlay(&painter, rect, |_, _, _| {}),
+                }
+            } else {
+                let callback = picture.geometry(rect, &mut self.mesh);
+                if !callback.is_empty() {
+                    painter.add(callback.into_shape(picture.stage_rect(rect)));
+                }
+                picture.overlay(&painter, rect, |_, _, _| {});
             }
-            picture.overlay(&painter, rect, |_, _, _| {});
         } else {
             painter.text(
                 rect.center(),

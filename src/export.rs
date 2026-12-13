@@ -2,6 +2,7 @@
 mod analysis;
 pub mod composition;
 pub mod config;
+pub mod monitor;
 pub mod preview;
 pub mod render;
 
