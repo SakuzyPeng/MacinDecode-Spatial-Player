@@ -8,16 +8,65 @@
 //! Windows scRGB alike; only `HdrTarget` differs between them.
 use super::{
     composition::Composition,
-    config::Config,
     render::{Compositor, Gpu, pack_shader},
 };
+use crate::scene3d::mesh::MeshBuilder;
 use eframe::{
     egui,
-    egui_wgpu::{self, CallbackResources, CallbackTrait, hdr::HdrTarget},
+    egui_wgpu::{
+        self, CallbackResources, CallbackTrait,
+        hdr::{HdrState, HdrTarget},
+    },
     wgpu,
 };
 
-pub struct Monitor {
+/// A saved 8× setting can outlive the GPU that supported it. Only the preview
+/// may use fewer samples. The file encoder still requires the selected count.
+pub fn preview_samples(requested: u32, supports: impl Fn(u32) -> bool) -> Option<u32> {
+    [8, 4].into_iter().find(|&n| n <= requested && supports(n))
+}
+
+#[derive(Default)]
+pub struct PreviewRenderer {
+    mesh: MeshBuilder,
+    monitor: Option<Monitor>,
+}
+
+impl PreviewRenderer {
+    pub fn paint(
+        &mut self,
+        painter: &egui::Painter,
+        rect: egui::Rect,
+        picture: &Composition,
+        gpu: &Gpu,
+        surface: HdrState,
+        samples: Option<u32>,
+    ) {
+        // The surface can stay extended for one frame after HDR is turned off.
+        // Never submit an SDR callback to that render pass.
+        if let HdrState::Active(target) = surface {
+            let size = pixel_size(rect, painter.pixels_per_point());
+            if let Some(samples) = samples
+                && self.monitor.as_ref().is_none_or(|m| m.samples != samples)
+            {
+                self.monitor = Some(Monitor::new(gpu.clone(), samples, target.format, size));
+            }
+            if let Some(monitor) = &mut self.monitor {
+                painter.add(monitor.show(picture, size, target, rect));
+                return;
+            }
+        } else {
+            self.monitor = None;
+            let callback = picture.geometry(rect, &mut self.mesh);
+            if !callback.is_empty() {
+                painter.add(callback.into_shape(picture.stage_rect(rect)));
+            }
+        }
+        picture.overlay(painter, rect, |_, _, _| {});
+    }
+}
+
+struct Monitor {
     gpu: Gpu,
     compositor: Compositor,
     samples: u32,
@@ -31,19 +80,7 @@ pub struct Monitor {
 }
 
 impl Monitor {
-    /// A preview for `c` into a surface of `format`, at `size` pixels.
-    pub fn new(
-        gpu: Gpu,
-        c: &Config,
-        format: wgpu::TextureFormat,
-        size: [u32; 2],
-    ) -> Result<Self, String> {
-        if !gpu.supports(c.samples) {
-            return Err(format!(
-                "GPU does not support {}× MSAA at the export format",
-                c.samples
-            ));
-        }
+    fn new(gpu: Gpu, msaa: u32, format: wgpu::TextureFormat, size: [u32; 2]) -> Self {
         let device = &gpu.device;
         let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("HDR preview"),
@@ -100,10 +137,10 @@ impl Monitor {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
-        Ok(Self {
-            compositor: Compositor::new(&gpu, c, size),
+        Self {
+            compositor: Compositor::new(&gpu, msaa, size),
             shown: Self::shown(device, size),
-            samples: c.samples,
+            samples: msaa,
             pipeline,
             settings,
             display,
@@ -111,7 +148,7 @@ impl Monitor {
             sampler,
             blit,
             gpu,
-        })
+        }
     }
 
     fn shown(device: &wgpu::Device, [width, height]: [u32; 2]) -> wgpu::TextureView {
@@ -133,16 +170,10 @@ impl Monitor {
             .create_view(&wgpu::TextureViewDescriptor::default())
     }
 
-    /// Whether this preview can still draw `c`. The size and the HDR switch
-    /// change in place; the scene's sample count does not.
-    pub fn fits(&self, c: &Config) -> bool {
-        self.samples == c.samples
-    }
-
     /// Render `picture` at `size` pixels for `target` and return the shape that
     /// draws it over `rect`. The GPU work is submitted here, ahead of the
     /// window's own pass that the shape is painted in.
-    pub fn show(
+    fn show(
         &mut self,
         picture: &Composition,
         size: [u32; 2],
@@ -230,7 +261,7 @@ impl Monitor {
     clippy::cast_sign_loss,
     reason = "a preview rect is on screen, so its pixel edges are small and positive"
 )]
-pub fn pixel_size(rect: egui::Rect, pixels_per_point: f32) -> [u32; 2] {
+fn pixel_size(rect: egui::Rect, pixels_per_point: f32) -> [u32; 2] {
     let edge = |points: f32| (points * pixels_per_point).round();
     [
         (edge(rect.max.x) - edge(rect.min.x)).max(1.0) as u32,
@@ -253,5 +284,18 @@ impl CallbackTrait for Blit {
         render_pass.set_pipeline(&self.pipeline);
         render_pass.set_bind_group(0, &self.shown, &[]);
         render_pass.draw(0..3, 0..1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::preview_samples;
+
+    #[test]
+    fn preview_uses_the_best_supported_sample_count_up_to_the_request() {
+        assert_eq!(preview_samples(8, |_| true), Some(8));
+        assert_eq!(preview_samples(8, |n| n == 4), Some(4));
+        assert_eq!(preview_samples(4, |_| true), Some(4));
+        assert_eq!(preview_samples(8, |_| false), None);
     }
 }

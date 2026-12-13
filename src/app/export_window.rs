@@ -13,14 +13,11 @@ use crate::{
         self,
         composition::{Composition, Stage, timecode},
         config::{Config, Curve, Motion, Quality, SIZES, Sound},
-        monitor::{self, Monitor},
+        monitor::{PreviewRenderer, preview_samples},
         preview::Preview,
         render::Gpu,
     },
-    scene3d::{
-        camera::{Camera, Preset, ProjectionMode},
-        mesh::MeshBuilder,
-    },
+    scene3d::camera::{Camera, Preset, ProjectionMode},
 };
 use eframe::{
     egui::{self, Align, Layout, Rect, RichText, Stroke, vec2},
@@ -69,9 +66,7 @@ pub(super) struct Window {
     last: Instant,
     carry: f64,
     preview: Option<Preview>,
-    mesh: MeshBuilder,
-    /// The HDR preview, while the window's surface is extended range.
-    monitor: Option<Monitor>,
+    preview_renderer: PreviewRenderer,
     path: PathBuf,
     job: Option<Job>,
     message: String,
@@ -179,8 +174,7 @@ impl PlayerApp {
             last: Instant::now(),
             carry: 0.,
             preview: None,
-            mesh: MeshBuilder::default(),
-            monitor: None,
+            preview_renderer: PreviewRenderer::default(),
             path,
             job: None,
             message: String::new(),
@@ -754,19 +748,14 @@ impl Window {
     }
 
     fn canvas(&mut self, ui: &mut egui::Ui, c: &Config, gpu: &Gpu, hdr: &HdrSurfaces) {
-        // An HDR export asks for an extended-range window surface. The state
-        // read here is the surface this frame is painted into, which can still
-        // be extended range for a frame after the request is withdrawn: every
-        // paint callback below has to match it.
         let viewport = ui.ctx().viewport_id();
-        hdr.request(viewport, c.hdr);
-        let target = match hdr.state(viewport) {
-            HdrState::Active(target) => Some(target),
-            _ => {
-                self.monitor = None;
-                None
-            }
+        let surface = hdr.state(viewport);
+        let samples = if c.hdr || matches!(surface, HdrState::Active(_)) {
+            preview_samples(c.samples, |n| gpu.supports(n))
+        } else {
+            None
         };
+        hdr.request(viewport, c.hdr && samples.is_some());
         let now = Instant::now();
         let delta = (now - self.last).as_secs_f64();
         self.last = now;
@@ -837,28 +826,8 @@ impl Window {
                 source_seconds: t.sample(index) as f64 / f64::from(t.rate),
                 duration: t.motion_duration(),
             };
-            if let Some(target) = target {
-                let size = monitor::pixel_size(rect, ui.ctx().pixels_per_point());
-                if self.monitor.as_ref().is_none_or(|m| !m.fits(c)) {
-                    self.monitor = Monitor::new(gpu.clone(), c, target.format, size)
-                        .inspect_err(|e| self.message.clone_from(e))
-                        .ok();
-                }
-                match &mut self.monitor {
-                    // The overlay is in the picture, meter highlights included.
-                    Some(monitor) => {
-                        painter.add(monitor.show(&picture, size, target, rect));
-                    }
-                    // The SDR scene callback cannot draw into this surface.
-                    None => picture.overlay(&painter, rect, |_, _, _| {}),
-                }
-            } else {
-                let callback = picture.geometry(rect, &mut self.mesh);
-                if !callback.is_empty() {
-                    painter.add(callback.into_shape(picture.stage_rect(rect)));
-                }
-                picture.overlay(&painter, rect, |_, _, _| {});
-            }
+            self.preview_renderer
+                .paint(&painter, rect, &picture, gpu, surface, samples);
         } else {
             painter.text(
                 rect.center(),

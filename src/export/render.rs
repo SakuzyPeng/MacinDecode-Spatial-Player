@@ -57,10 +57,9 @@ pub(super) struct Compositor {
 }
 
 impl Compositor {
-    pub(super) fn new(gpu: &Gpu, c: &Config, size: [u32; 2]) -> Self {
+    pub(super) fn new(gpu: &Gpu, samples: u32, size: [u32; 2]) -> Self {
         let device = &gpu.device;
-        let scene =
-            SceneRenderer::with_samples(device, wgpu::TextureFormat::Rgba16Float, c.samples);
+        let scene = SceneRenderer::with_samples(device, wgpu::TextureFormat::Rgba16Float, samples);
         let ctx = egui::Context::default();
         theme::install(&ctx);
         let ui = Renderer::new(
@@ -305,7 +304,7 @@ impl Frames {
         if bytes > device.limits().max_storage_buffer_binding_size {
             return Err("Selected size exceeds GPU storage buffer limit".into());
         }
-        let compositor = Compositor::new(&gpu, c, c.size);
+        let compositor = Compositor::new(&gpu, c.samples, c.size);
         let pack = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("video pack"),
             layout: None,

@@ -565,6 +565,8 @@ Room 最多 2 首，播放时降到 2 首和 1 首，再按处理器数量和播
 按显示器当前余量做 maxRGB 有理曲线压缩，在信号峰值处正好到达余量。Windows 的 scRGB 把 1.0 固定为 80 nit，
 `HdrTarget::sdr_white` 是 SDR 白电平除以 80，egui 自己的输出和预览都乘以它。不支持扩展范围的表面（包括 Linux）
 报告 `Unsupported`，预览保持 SDR。
+若保存的 8× MSAA 在当前 GPU 上不可用，HDR 预览可降到 4×。两档均不支持时，窗口沿用 SDR 预览。
+实际导出仍要求 GPU 支持所选的采样数，预览回退不会改写导出设置。
 
 这个能力来自 `vendor/egui-wgpu`：egui-wgpu 0.36.1 的副本，通过根 `[patch.crates-io]` 用于 eframe，改动都标了
 `player patch`，清单见其 `UPSTREAM.md`。它不在工作区里，`scripts/test_render_determinism.py` 把它列为唯一允许的
