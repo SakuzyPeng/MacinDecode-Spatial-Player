@@ -14,6 +14,11 @@ use std::{num::NonZeroU32, sync::Arc};
 struct SurfaceState {
     surface: wgpu::Surface<'static>,
     alpha_mode: wgpu::CompositeAlphaMode,
+    /// Player patch: the surface's own format and colour space, which differ
+    /// from the render state's for an extended-range viewport.
+    format: wgpu::TextureFormat,
+    color_space: wgpu::SurfaceColorSpace,
+    hdr: Option<crate::hdr::HdrTarget>,
     width: u32,
     height: u32,
     resizing: bool,
@@ -118,10 +123,11 @@ impl Painter {
 
         let mut surf_config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            format: render_state.target_format,
+            format: surface_state.format,
+            color_space: surface_state.color_space,
             present_mode,
             alpha_mode: surface_state.alpha_mode,
-            view_formats: vec![render_state.target_format],
+            view_formats: vec![surface_state.format],
             ..surface_state
                 .surface
                 .get_default_config(&render_state.adapter, width, height)
@@ -161,6 +167,24 @@ impl Painter {
             old_state.height,
             old_state.resizing,
         );
+        // Player patch: the UI for this frame was built for the old surface's
+        // format, so the new one keeps it.
+        if let Some(state) = self.surfaces.get_mut(&viewport_id)
+            && state.format != old_state.format
+        {
+            state.format = old_state.format;
+            state.color_space = old_state.color_space;
+            state.hdr = old_state.hdr;
+            if let (Some(width), Some(height)) =
+                (NonZeroU32::new(state.width), NonZeroU32::new(state.height))
+            {
+                self.resize_and_generate_depth_texture_view_and_msaa_view(
+                    viewport_id,
+                    width,
+                    height,
+                );
+            }
+        }
         Ok(())
     }
 
@@ -287,6 +311,11 @@ impl Painter {
                 wgpu::CompositeAlphaMode::Auto
             }
         };
+        let format = self
+            .render_state
+            .as_ref()
+            .expect("install_surface called before render_state initialization")
+            .target_format;
         self.surfaces.insert(
             viewport_id,
             SurfaceState {
@@ -294,6 +323,9 @@ impl Painter {
                 width,
                 height,
                 alpha_mode,
+                format,
+                color_space: wgpu::SurfaceColorSpace::Auto,
+                hdr: None,
                 resizing,
                 needs_reconfigure: false,
                 needs_recreate: false,
@@ -368,7 +400,7 @@ impl Painter {
             .then_some(self.render_state.as_ref())
             .flatten()
         {
-            let texture_format = render_state.target_format;
+            let texture_format = self.surfaces[&viewport_id].format;
             self.msaa_texture_view.insert(
                 viewport_id,
                 render_state
@@ -564,6 +596,10 @@ impl Painter {
 
         let user_cmd_bufs = {
             let mut renderer = render_state.renderer.write();
+            // Player patch: an extended-range surface needs egui's float
+            // pipeline, and egui's white there is the system's SDR white.
+            renderer.prepare_format(&render_state.device, surface_state.format);
+            renderer.set_output_scale(surface_state.hdr.map_or(1.0, |hdr| hdr.sdr_white));
             #[expect(clippy::iter_over_hash_type)] // Order doesn't matter here
             for (id, image_deltas) in textures_delta.set.drain() {
                 for image_delta in image_deltas {
@@ -700,10 +736,11 @@ impl Painter {
             // Forgetting the pass' lifetime means that we are no longer compile-time protected from
             // runtime errors caused by accessing the parent encoder before the render pass is dropped.
             // Since we don't pass it on to the renderer, we should be perfectly safe against this mistake here!
-            renderer.render(
+            renderer.render_to(
                 &mut render_pass.forget_lifetime(),
                 clipped_primitives,
                 &screen_descriptor,
+                surface_state.format,
             );
 
             if capture && let Some(capture_state) = &mut self.screen_capture_state {
@@ -767,7 +804,68 @@ impl Painter {
             vsync_sec += start.elapsed().as_secs_f32();
         }
 
+        drop(render_queue_guard);
+        self.sync_hdr(viewport_id);
+
         vsync_sec
+    }
+
+    /// Player patch: between frames, give `viewport_id` the surface its
+    /// [`crate::hdr::HdrSurfaces`] request asks for, and refresh the display's
+    /// SDR white and headroom on an extended-range one.
+    fn sync_hdr(&mut self, viewport_id: ViewportId) {
+        use crate::hdr::{HDR_COLOR_SPACE, HdrState, hdr_target, supports_hdr};
+        let Some(render_state) = self.render_state.as_ref() else {
+            return;
+        };
+        let Some(state) = self.surfaces.get_mut(&viewport_id) else {
+            return;
+        };
+        let surfaces = Arc::clone(&render_state.hdr);
+        let wanted = surfaces.wanted(viewport_id);
+        let active = state.hdr.is_some();
+        if wanted && !active && surfaces.state(viewport_id) == HdrState::Unsupported {
+            return;
+        }
+        if wanted && !active {
+            let capabilities = state.surface.get_capabilities(&render_state.adapter);
+            if !supports_hdr(&capabilities) {
+                surfaces.set_state(viewport_id, HdrState::Unsupported);
+                return;
+            }
+            state.format = crate::hdr::HDR_FORMAT;
+            state.color_space = HDR_COLOR_SPACE;
+        } else if !wanted && active {
+            state.format = render_state.target_format;
+            state.color_space = wgpu::SurfaceColorSpace::Auto;
+            state.hdr = None;
+        } else if !wanted && surfaces.state(viewport_id) == HdrState::Unsupported {
+            surfaces.set_state(viewport_id, HdrState::Off);
+            return;
+        }
+        if wanted {
+            // Display info is cheap to read and changes with brightness and the
+            // screen the window is on.
+            let target = hdr_target(&state.surface.display_hdr_info(&render_state.adapter));
+            state.hdr = Some(target);
+            surfaces.set_state(viewport_id, HdrState::Active(target));
+        } else {
+            surfaces.set_state(viewport_id, HdrState::Off);
+        }
+        if wanted != active {
+            if let (Some(width), Some(height)) =
+                (NonZeroU32::new(state.width), NonZeroU32::new(state.height))
+            {
+                self.resize_and_generate_depth_texture_view_and_msaa_view(
+                    viewport_id,
+                    width,
+                    height,
+                );
+            } else {
+                state.needs_reconfigure = true;
+            }
+            self.context.request_repaint_of(viewport_id);
+        }
     }
 
     /// Call this at the beginning of each frame to receive the requested screenshots.
@@ -786,6 +884,9 @@ impl Painter {
 
     pub fn gc_viewports(&mut self, active_viewports: &ViewportIdSet) {
         self.surfaces.retain(|id, _| active_viewports.contains(id));
+        if let Some(render_state) = &self.render_state {
+            render_state.hdr.retain(|id| active_viewports.contains(id));
+        }
         self.depth_texture_view
             .retain(|id, _| active_viewports.contains(id));
         self.msaa_texture_view

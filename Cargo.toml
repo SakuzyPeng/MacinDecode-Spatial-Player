@@ -25,7 +25,8 @@ realfft = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev 
 ebur128 = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "cbcbbc268c17f789a97f434f38d17e158b68185d" }
 rayon-core = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "cbcbbc268c17f789a97f434f38d17e158b68185d" }
 
-# Not Core's: the player's own copy of egui-wgpu (vendor/egui-wgpu/UPSTREAM.md).
+# Not Core's: the player's copy of egui-wgpu adds extended-range surfaces for
+# the Export Video window's HDR preview (vendor/egui-wgpu/UPSTREAM.md).
 egui-wgpu = { path = "vendor/egui-wgpu" }
 
 [patch."https://github.com/SakuzyPeng/OpenJOC.git"]

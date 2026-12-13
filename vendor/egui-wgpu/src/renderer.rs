@@ -149,6 +149,10 @@ struct UniformBuffer {
     ///
     /// See also <https://github.com/emilk/egui/issues/5295>.
     predictable_texture_filtering: u32,
+
+    /// Multiplier on linear output in an extended-range target (player patch).
+    output_scale: f32,
+    _padding: [u32; 3],
 }
 
 struct SlicedBuffer {
@@ -232,9 +236,22 @@ impl Default for RendererOptions {
     }
 }
 
+/// What a pipeline for another target format is built from (player patch).
+struct PipelineSource {
+    module: wgpu::ShaderModule,
+    layout: wgpu::PipelineLayout,
+    depth_stencil: Option<wgpu::DepthStencilState>,
+    msaa_samples: u32,
+}
+
 /// Renderer for a egui based GUI.
 pub struct Renderer {
     pipeline: wgpu::RenderPipeline,
+    format: wgpu::TextureFormat,
+    source: PipelineSource,
+    /// Pipelines for targets other than `format`, e.g. an extended-range surface.
+    other_pipelines: Vec<(wgpu::TextureFormat, wgpu::RenderPipeline)>,
+    output_scale: f32,
 
     index_buffer: SlicedBuffer,
     vertex_buffer: SlicedBuffer,
@@ -286,6 +303,8 @@ impl Renderer {
                 screen_size_in_points: [0.0, 0.0],
                 dithering: u32::from(options.dithering),
                 predictable_texture_filtering: u32::from(options.predictable_texture_filtering),
+                output_scale: 1.0,
+                _padding: [0; 3],
             }]),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
@@ -367,71 +386,13 @@ impl Renderer {
                 bias: wgpu::DepthBiasState::default(),
             });
 
-        let pipeline = {
-            profiling::scope!("create_render_pipeline");
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("egui_pipeline"),
-                layout: Some(&pipeline_layout),
-                vertex: wgpu::VertexState {
-                    entry_point: Some("vs_main"),
-                    module: &module,
-                    buffers: &[Some(wgpu::VertexBufferLayout {
-                        array_stride: 5 * 4,
-                        step_mode: wgpu::VertexStepMode::Vertex,
-                        // 0: vec2 position
-                        // 1: vec2 texture coordinates
-                        // 2: uint color
-                        attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Uint32],
-                    })],
-                    compilation_options: wgpu::PipelineCompilationOptions::default()
-                },
-                primitive: wgpu::PrimitiveState {
-                    topology: wgpu::PrimitiveTopology::TriangleList,
-                    unclipped_depth: false,
-                    conservative: false,
-                    cull_mode: None,
-                    front_face: wgpu::FrontFace::default(),
-                    polygon_mode: wgpu::PolygonMode::default(),
-                    strip_index_format: None,
-                },
-                depth_stencil,
-                multisample: wgpu::MultisampleState {
-                    alpha_to_coverage_enabled: false,
-                    count: options.msaa_samples.max(1),
-                    mask: !0,
-                },
-
-                fragment: Some(wgpu::FragmentState {
-                    module: &module,
-                    entry_point: Some(if output_color_format.is_srgb() {
-                        log::warn!("Detected a linear (sRGBA aware) framebuffer {output_color_format:?}. egui prefers Rgba8Unorm or Bgra8Unorm");
-                        "fs_main_linear_framebuffer"
-                    } else {
-                        "fs_main_gamma_framebuffer" // this is what we prefer
-                    }),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: output_color_format,
-                        blend: Some(wgpu::BlendState {
-                            color: wgpu::BlendComponent {
-                                src_factor: wgpu::BlendFactor::One,
-                                dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
-                                operation: wgpu::BlendOperation::Add,
-                            },
-                            alpha: wgpu::BlendComponent {
-                                src_factor: wgpu::BlendFactor::OneMinusDstAlpha,
-                                dst_factor: wgpu::BlendFactor::One,
-                                operation: wgpu::BlendOperation::Add,
-                            },
-                        }),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                    compilation_options: wgpu::PipelineCompilationOptions::default()
-                }),
-                multiview_mask: None,
-                cache: None,
-            }
-        )
+        let source = PipelineSource {
+            module,
+            layout: pipeline_layout,
+            depth_stencil,
+            msaa_samples: options.msaa_samples.max(1),
         };
+        let pipeline = create_pipeline(device, &source, output_color_format);
 
         const VERTEX_BUFFER_START_CAPACITY: wgpu::BufferAddress =
             (std::mem::size_of::<Vertex>() * 1024) as _;
@@ -440,6 +401,10 @@ impl Renderer {
 
         Self {
             pipeline,
+            format: output_color_format,
+            source,
+            other_pipelines: Vec::new(),
+            output_scale: 1.0,
             vertex_buffer: SlicedBuffer {
                 buffer: create_vertex_buffer(device, VERTEX_BUFFER_START_CAPACITY),
                 slices: Vec::with_capacity(64),
@@ -479,7 +444,45 @@ impl Renderer {
         paint_jobs: &[epaint::ClippedPrimitive],
         screen_descriptor: &ScreenDescriptor,
     ) {
+        self.render_to(render_pass, paint_jobs, screen_descriptor, self.format);
+    }
+
+    /// Build the pipeline for a target of `format`, if this renderer does not
+    /// have one yet (player patch). [`Self::render_to`] needs it.
+    pub fn prepare_format(&mut self, device: &wgpu::Device, format: wgpu::TextureFormat) {
+        if format != self.format && !self.other_pipelines.iter().any(|(f, _)| *f == format) {
+            let pipeline = create_pipeline(device, &self.source, format);
+            self.other_pipelines.push((format, pipeline));
+        }
+    }
+
+    /// Multiply egui's linear output in an extended-range target by `scale`,
+    /// starting with the next [`Self::update_buffers`] (player patch).
+    pub fn set_output_scale(&mut self, scale: f32) {
+        self.output_scale = scale;
+    }
+
+    /// Like [`Self::render`], into a target of `format`, which must be the
+    /// renderer's own or one given to [`Self::prepare_format`] (player patch).
+    pub fn render_to(
+        &self,
+        render_pass: &mut wgpu::RenderPass<'static>,
+        paint_jobs: &[epaint::ClippedPrimitive],
+        screen_descriptor: &ScreenDescriptor,
+        format: wgpu::TextureFormat,
+    ) {
         profiling::function_scope!();
+
+        let pipeline = if format == self.format {
+            &self.pipeline
+        } else {
+            &self
+                .other_pipelines
+                .iter()
+                .find(|(f, _)| *f == format)
+                .expect("prepare_format was not called for this target format")
+                .1
+        };
 
         let pixels_per_point = screen_descriptor.pixels_per_point;
         let size_in_pixels = screen_descriptor.size_in_pixels;
@@ -505,7 +508,7 @@ impl Renderer {
                     0.0,
                     1.0,
                 );
-                render_pass.set_pipeline(&self.pipeline);
+                render_pass.set_pipeline(pipeline);
                 render_pass.set_bind_group(0, &self.uniform_bind_group, &[]);
                 needs_reset = false;
             }
@@ -925,6 +928,8 @@ impl Renderer {
             screen_size_in_points,
             dithering: u32::from(self.options.dithering),
             predictable_texture_filtering: u32::from(self.options.predictable_texture_filtering),
+            output_scale: self.output_scale,
+            _padding: [0; 3],
         };
         if uniform_buffer_content != self.previous_uniform_buffer_content {
             profiling::scope!("update uniforms");
@@ -1171,4 +1176,80 @@ impl ScissorRect {
 fn renderer_impl_send_sync() {
     fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<Renderer>();
+}
+
+/// The egui pipeline for one target format (player patch: was inline in
+/// [`Renderer::new`]). A float target gets linear output scaled by
+/// `output_scale`; an sRGB target linear output; anything else gamma.
+fn create_pipeline(
+    device: &wgpu::Device,
+    source: &PipelineSource,
+    output_color_format: wgpu::TextureFormat,
+) -> wgpu::RenderPipeline {
+    profiling::scope!("create_render_pipeline");
+    let entry_point = if output_color_format == wgpu::TextureFormat::Rgba16Float {
+        "fs_main_extended_framebuffer"
+    } else if output_color_format.is_srgb() {
+        log::warn!(
+            "Detected a linear (sRGBA aware) framebuffer {output_color_format:?}. egui prefers Rgba8Unorm or Bgra8Unorm"
+        );
+        "fs_main_linear_framebuffer"
+    } else {
+        "fs_main_gamma_framebuffer" // this is what we prefer
+    };
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("egui_pipeline"),
+        layout: Some(&source.layout),
+        vertex: wgpu::VertexState {
+            entry_point: Some("vs_main"),
+            module: &source.module,
+            buffers: &[Some(wgpu::VertexBufferLayout {
+                array_stride: 5 * 4,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                // 0: vec2 position
+                // 1: vec2 texture coordinates
+                // 2: uint color
+                attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Uint32],
+            })],
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+        },
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            unclipped_depth: false,
+            conservative: false,
+            cull_mode: None,
+            front_face: wgpu::FrontFace::default(),
+            polygon_mode: wgpu::PolygonMode::default(),
+            strip_index_format: None,
+        },
+        depth_stencil: source.depth_stencil.clone(),
+        multisample: wgpu::MultisampleState {
+            alpha_to_coverage_enabled: false,
+            count: source.msaa_samples,
+            mask: !0,
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &source.module,
+            entry_point: Some(entry_point),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: output_color_format,
+                blend: Some(wgpu::BlendState {
+                    color: wgpu::BlendComponent {
+                        src_factor: wgpu::BlendFactor::One,
+                        dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+                        operation: wgpu::BlendOperation::Add,
+                    },
+                    alpha: wgpu::BlendComponent {
+                        src_factor: wgpu::BlendFactor::OneMinusDstAlpha,
+                        dst_factor: wgpu::BlendFactor::One,
+                        operation: wgpu::BlendOperation::Add,
+                    },
+                }),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
 }

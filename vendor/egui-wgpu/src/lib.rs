@@ -37,6 +37,10 @@ pub mod capture;
 #[cfg(feature = "winit")]
 pub mod winit;
 
+/// Extended-range surfaces for individual viewports (player patch).
+#[cfg(feature = "winit")]
+pub mod hdr;
+
 use std::sync::Arc;
 
 use epaint::mutex::RwLock;
@@ -134,6 +138,10 @@ pub struct RenderState {
     ///
     /// Update this to have the surface reconfigured on the next paint.
     pub surface_config: SurfaceConfig,
+
+    /// Viewports that asked for an extended-range surface (player patch).
+    #[cfg(feature = "winit")]
+    pub hdr: Arc<hdr::HdrSurfaces>,
 }
 
 async fn request_adapter(
@@ -292,6 +300,8 @@ impl RenderState {
             target_format,
             renderer: Arc::new(RwLock::new(renderer)),
             surface_config: config.surface,
+            #[cfg(feature = "winit")]
+            hdr: Arc::default(),
         })
     }
 }

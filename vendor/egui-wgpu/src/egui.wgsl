@@ -15,6 +15,12 @@ struct Locals {
     /// 1 to do manual filtering for more predictable kittest snapshot images.
     /// See also https://github.com/emilk/egui/issues/5295
     predictable_texture_filtering: u32,
+
+    /// Multiplier on linear output in an extended-range target (player patch).
+    output_scale: f32,
+    _padding0: u32,
+    _padding1: u32,
+    _padding2: u32,
 };
 @group(0) @binding(0) var<uniform> r_locals: Locals;
 
@@ -159,4 +165,15 @@ fn fs_main_gamma_framebuffer(in: VertexOutput) -> @location(0) vec4<f32> {
         out_color_gamma = vec4<f32>(out_color_gamma_rgb, out_color_gamma.a);
     }
     return out_color_gamma;
+}
+
+// Player patch: an extended-range float target (Apple EDR, Windows scRGB) is
+// linear, and its SDR white is `output_scale`. No dithering: the target is
+// not eight bits.
+@fragment
+fn fs_main_extended_framebuffer(in: VertexOutput) -> @location(0) vec4<f32> {
+    let tex_gamma = sample_texture(in);
+    let out_color_gamma = in.color * tex_gamma;
+    let out_color_linear = linear_from_gamma_rgb(out_color_gamma.rgb) * r_locals.output_scale;
+    return vec4<f32>(out_color_linear, out_color_gamma.a);
 }
