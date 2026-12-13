@@ -23,6 +23,9 @@ ROOT = Path(__file__).resolve().parents[1]
 TARGETS = ("x86_64-pc-windows-msvc", "aarch64-apple-darwin")
 # Core's patched copies, by name: its rust/Cargo.toml `[patch.crates-io]`.
 PATCHED = ("sofar", "rubato", "rustfft", "realfft", "ebur128", "rayon-core")
+# Patches that are not Core's: local copies of non-DSP crates, each with its
+# reason in vendor/<name>/UPSTREAM.md. egui-wgpu only draws the interface.
+UNRELATED_PATCHES = {"egui-wgpu": "vendor/egui-wgpu"}
 # Features each patched DSP crate must resolve to, exactly as Core builds it.
 FEATURES = {"rustfft": "avx,mradm-scalar-default,neon,sse", "realfft": "", "rubato": ""}
 CORE = "MacinRender-ADM-Core.git?rev="
@@ -77,7 +80,10 @@ class RenderDeterminismTests(unittest.TestCase):
 
     def test_the_workspace_repeats_every_patch_core_applies(self):
         manifest = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))
-        patches = manifest["patch"]["crates-io"]
+        patches = dict(manifest["patch"]["crates-io"])
+        for name, path in UNRELATED_PATCHES.items():
+            self.assertEqual(patches.pop(name, None), {"path": path}, f"{name} patch")
+            self.assertTrue((ROOT / path / "UPSTREAM.md").is_file())
         self.assertEqual(sorted(patches), sorted(PATCHED))
         for name, patch in patches.items():
             with self.subTest(package=name):
