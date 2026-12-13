@@ -985,7 +985,8 @@ timecode** adds both; with a room loaded, **Physical room** draws it.
 **Binaural stereo** exports a headphone mix, **Video only** pictures alone. The binaural track uses the
 renderer currently selected — Room when a room is chosen, at the room's sample rate, otherwise SAF HRTF with
 the current SOFA — shown as **Renderer** in the window. Headphone compensation is left out by default; with an
-HpTF profile loaded, tick **Include headphone HpTF**. Encode as **AAC 320k**, **ALAC 24** or **FLAC 24**.
+HpTF profile loaded, tick **Include headphone HpTF**. Both formats offer **AAC 320k** and **ALAC 24**.
+MP4 also supports **FLAC 24**.
 
 **Normalize clip to −14 LUFS** measures the selected range's integrated loudness and applies one gain to the
 whole binaural track. It targets −14 LUFS and limits the gain to keep the true peak at or below 0 dBTP
@@ -997,12 +998,13 @@ In that case the player keeps the original level and skips the true peak limit.
 
 ### Video format, color & encoder
 
-- **MP4 · HEVC Main 10** in **SDR · Rec.709** is available now. Hover over the disabled **MOV · ProRes 422**
-  or **Dolby Vision 8.4 · HLG** option to see **Coming soon**. The brightness choices under **Peak** are
-  greyed out and have no tooltip.
+- **MP4 · HEVC Main 10** defaults to **SDR · Rec.709**. Select **Dolby Vision 8.4 · HLG** for Dolby Vision.
+- **MOV · ProRes 422** offers **SDR · Rec.709** or **HDR · HLG**. HLG in MOV carries no Dolby Vision metadata.
+- Both HDR modes let you set **Peak** to 400, 600 or 1000 nits. The preview fits highlights to the display's
+  current headroom. You can export HDR even on an SDR screen.
 - **Resolution**: 1920 × 1080, 2560 × 1440, 3840 × 2160, 1080 × 1080 (square) or 1080 × 1920 (vertical); 30,
   60 or 120 fps; **MSAA** 4× or 8× (options your GPU cannot do are greyed out).
-- **Standard / High / Archival** quality is about 10 / 18 / 30 Mb/s at 1080p60, scaled with resolution and
+- HEVC **Standard / High / Archival** quality is about 10 / 18 / 30 Mb/s at 1080p60, scaled with resolution and
   frame rate, up to 240 Mb/s.
 - **Auto · hardware first** tries hardware encoders in turn (VideoToolbox on macOS; NVIDIA, Intel, AMD or
   Media Foundation on Windows) and falls back to the external `ffmpeg` named below; **External x265** uses it

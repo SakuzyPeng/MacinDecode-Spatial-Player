@@ -44,22 +44,20 @@ fn open_demo_export(path: &Path) -> PlayerApp {
 }
 
 #[test]
-fn unavailable_export_formats_stay_off_and_show_a_hint_on_hover() {
+fn export_formats_and_hdr_peaks_are_selectable_and_survive_reload() {
+    use crate::preferences::{AppPreferences, PreferencesStore};
+
     let dir = tempfile::tempdir().unwrap();
     let mut app = open_demo_export(dir.path());
     let window = app.export_window.as_mut().unwrap();
     let mut config = Config::default();
     assert!(!config.prores && !config.hdr);
-    config.prores = true;
-    config.hdr = true;
-    config.validate();
-    assert!(!config.prores && !config.hdr);
 
     let ctx = egui::Context::default();
     crate::theme::install(&ctx);
     let mut time = 0.;
-    let mut frame = |events| {
-        time += 1.;
+    let mut frame = |config: &mut Config, events| {
+        time += 0.05;
         let raw = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
@@ -70,21 +68,60 @@ fn unavailable_export_formats_stay_off_and_show_a_hint_on_hover() {
             ..Default::default()
         };
         let mut output = ctx.run_ui(raw, |ui| {
-            window.settings_panel(ui, &mut config, |_| true, app.camera);
+            window.settings_panel(ui, config, |_| true, app.camera);
         });
         output.textures_delta.clear();
         painted_text(&output)
     };
-    let idle = frame(vec![]);
-    for label in ["MOV · ProRes 422", "Dolby Vision 8.4 · HLG"] {
-        let (_, rect, _) = idle.iter().find(|(text, ..)| text == label).unwrap();
-        frame(vec![egui::Event::PointerMoved(rect.center())]);
-        frame(vec![]); // Let egui measure the tooltip before it paints it.
-        assert!(
-            frame(vec![]).iter().any(|(s, ..)| s == "Coming soon"),
-            "{label}"
-        );
-    }
+    let mut click = |config: &mut Config, label: &str| {
+        let pos = frame(config, vec![])
+            .into_iter()
+            .find(|(text, rect, clip)| text == label && clip.contains(rect.center()))
+            .unwrap_or_else(|| panic!("missing visible option {label}"))
+            .1
+            .center();
+        let press = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(config, vec![egui::Event::PointerMoved(pos), press(true)]);
+        frame(config, vec![press(false)]);
+    };
+    let settings = tempfile::tempdir().unwrap();
+    let (mut store, _, _) = PreferencesStore::load(settings.path(), AppPreferences::default());
+    let mut check_saved = |config: &Config| {
+        store
+            .save(&AppPreferences {
+                video_export: config.clone(),
+                ..AppPreferences::default()
+            })
+            .unwrap();
+        let (_, loaded, warning) =
+            PreferencesStore::load(settings.path(), AppPreferences::default());
+        assert!(warning.is_none(), "{warning:?}");
+        assert_eq!(&loaded.video_export, config);
+    };
+
+    click(&mut config, "Dolby Vision 8.4 · HLG");
+    assert!(config.hdr && !config.prores);
+    click(&mut config, "1000 nit");
+    assert_eq!(config.peak, 1000);
+    check_saved(&config);
+    click(&mut config, "MOV · ProRes 422");
+    assert!(config.prores && config.hdr);
+    click(&mut config, "SDR · Rec.709");
+    assert!(!config.hdr);
+    click(&mut config, "400 nit");
+    assert_eq!(config.peak, 1000);
+    click(&mut config, "HDR · HLG");
+    click(&mut config, "400 nit");
+    assert!(config.hdr && config.prores);
+    assert_eq!(config.peak, 400);
+    check_saved(&config);
+    click(&mut config, "MP4 · HEVC Main 10");
+    assert!(config.hdr && !config.prores);
 }
 
 #[test]

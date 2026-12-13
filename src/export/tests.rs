@@ -126,7 +126,7 @@ fn export_demo_and_real_media() {
     let dir = std::env::var_os("MACINDECODE_EXPORT_TEST_DIR")
         .map_or_else(|| temp.path().to_owned(), Into::into);
     let media = std::env::var_os("MACINDECODE_AC4_TEST_MEDIA");
-    for (i, (prores, hdr)) in [(false, false), (false, true), (true, false)]
+    for (i, (prores, hdr)) in [(false, false), (false, true), (true, false), (true, true)]
         .into_iter()
         .enumerate()
     {
@@ -147,12 +147,11 @@ fn export_demo_and_real_media() {
             readout: crate::app::MeterReadout::Fast,
             ..Default::default()
         };
-        let path = dir.join(if prores {
-            "prores.mov"
-        } else if hdr {
-            "dv84.mp4"
-        } else {
-            "sdr.mp4"
+        let path = dir.join(match (prores, hdr) {
+            (false, false) => "sdr.mp4",
+            (false, true) => "dv84.mp4",
+            (true, false) => "prores.mov",
+            (true, true) => "prores-hlg.mov",
         });
         let t = Timeline {
             rate: 48_000,
@@ -197,11 +196,15 @@ fn export_demo_and_real_media() {
             if hdr { "arib-std-b67" } else { "bt709" }
         );
         assert_eq!(streams[1]["duration"], "5.000000");
-        if hdr {
-            assert_eq!(
-                streams[0]["side_data_list"][0]["dv_bl_signal_compatibility_id"],
-                4
-            );
+        let dovi = streams[0]["side_data_list"]
+            .as_array()
+            .and_then(|items| items.iter().find(|item| item["dv_profile"].is_number()));
+        if hdr && !prores {
+            let dovi = dovi.expect("Dolby Vision configuration");
+            assert_eq!(dovi["dv_profile"], 8);
+            assert_eq!(dovi["dv_bl_signal_compatibility_id"], 4);
+        } else {
+            assert!(dovi.is_none());
         }
         if job.settings.normalize {
             check_normalization(&path);

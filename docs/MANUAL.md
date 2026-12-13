@@ -785,7 +785,7 @@ OpenJOC 验证。听到对象位置与声音不符时，先看这一行。
 
 **Binaural stereo** 导出双耳立体声，**Video only** 只导出画面。双耳音轨沿用当前选择的渲染器（选了 Room 就用 Room，采样率跟随房间；
 否则用 SAF HRTF 和当前 SOFA），窗口里会显示 **Renderer**。耳机补偿默认不进导出，已载入 HpTF 时可勾选 **Include headphone HpTF**。
-编码可选 **AAC 320k**、**ALAC 24** 或 **FLAC 24**。
+MP4 和 MOV 都可选 **AAC 320k** 或 **ALAC 24**。MP4 还支持 **FLAC 24**。
 
 **Normalize clip to −14 LUFS** 根据所选片段的综合响度，为整段双耳音轨计算一个增益。目标是 −14 LUFS，
 增益受编码前 0 dBTP 的真峰值上限约束，因此部分片段会低于目标响度。这个选项和播放时的[音量均衡](#音量均衡)互不影响。
@@ -794,10 +794,12 @@ OpenJOC 验证。听到对象位置与声音不符时，先看这一行。
 
 ### Video format, color & encoder
 
-- 当前可用 **MP4 · HEVC Main 10**，色彩为 **SDR · Rec.709**。**MOV · ProRes 422** 和 **Dolby Vision 8.4 · HLG** 暂未开放，悬停时提示 **Coming soon**。**Peak** 下的峰值亮度选项显示为灰色，没有悬停提示。
+- 默认选择 **MP4 · HEVC Main 10** 和 **SDR · Rec.709**。要导出杜比视界，选 **Dolby Vision 8.4 · HLG**。
+- **MOV · ProRes 422** 可选 **SDR · Rec.709** 或 **HDR · HLG**。MOV 的 HLG 视频不带杜比视界元数据。
+- 两种 HDR 模式都可在 **Peak** 选择 400、600 或 1000 nit。预览高光会适应显示器当前的亮度余量，SDR 屏幕也能导出 HDR 文件。
 - **Resolution**：1920 × 1080、2560 × 1440、3840 × 2160、1080 × 1080（方形）或 1080 × 1920（竖屏）；帧率 30、60 或 120 fps；
   **MSAA** 4× 或 8×（显卡不支持的选项为灰色）。
-- 质量 **Standard／High／Archival** 在 1080p60 下约为 10／18／30 Mb/s，随分辨率和帧率等比缩放，最高 240 Mb/s。
+- HEVC 质量 **Standard／High／Archival** 在 1080p60 下约为 10／18／30 Mb/s，随分辨率和帧率等比缩放，最高 240 Mb/s。
 - **Auto · hardware first** 依次尝试硬件编码器（macOS 为 VideoToolbox，Windows 为 NVIDIA、Intel、AMD 或 Media Foundation），都不可用时
   回落到下面指定的外部 `ffmpeg`；**External x265** 直接使用它。外部 `ffmpeg` 必须带 10-bit `libx265`，可填命令名或点 **Browse…** 选择。
 

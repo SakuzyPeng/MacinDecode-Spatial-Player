@@ -77,7 +77,7 @@ Windows 为 EXE 旁的 `video-export/`，macOS 为 `Contents/Frameworks/video-ex
 和解包后的载荷都要求文件集合与 `NAMES` 完全一致。运行时加载证据检查只放行这一目录里的这些文件，其他应用旁、
 构建目录或 Homebrew 中的动态库仍然拒绝。
 
-ProRes 和 Dolby Vision 目前在界面中未开放。图形窗口检查（`--smoke-test`）会校验打包的 ProRes 编码器，
+图形窗口检查（`--smoke-test`）会校验打包的 ProRes 编码器，
 再用内置 Demo 导出一段 256×144 的 ProRes SDR 短片（`prores: true`、`hdr: false`）。任一步失败，报告中的
 `video_export` 都会设为 `false`，打包失败。这项检查不覆盖 HEVC 或 Dolby Vision。要验证这两条路径，可在具备 GPU、
 HEVC Main 10 编码器、`ffmpeg` 和 `ffprobe` 的机器上单独运行

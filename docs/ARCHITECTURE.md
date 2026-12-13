@@ -551,10 +551,9 @@ Room 最多 2 首，播放时降到 2 首和 1 首，再按处理器数量和播
 用户指定、带 10-bit `libx265` 的 `ffmpeg` 子进程（`external.rs`）。构建时 `build.rs` 通过
 `scripts/prepare_video_export.py` 下载按 SHA-256 校验的 SDK 发布包，见 [PACKAGING.md](PACKAGING.md)。
 
-当前开放 MP4 · HEVC Main 10（Rec.709 SDR）。Dolby Vision 8.4 / HLG 与 MOV · ProRes 422 的代码路径（镜头级 LMS
-与 RGB 统计、L1/L9 元数据、ProRes 编码器校验）仍在，但 `export::config` 的 `PRORES_AVAILABLE` 与
-`DOLBY_VISION_AVAILABLE` 为 `false`，读回旧偏好时也会被 `validate` 关闭。导出设置作为 `video_export` 存在
-`settings.json`；没有该 cfg 的构建保留为不透明 JSON，不会丢掉设置。
+MP4 · HEVC Main 10 和 MOV · ProRes 422 均支持 Rec.709 SDR 与 BT.2020 HLG，默认导出 MP4 SDR。
+MP4 HDR 会先统计整段画面的 LMS 与 RGB 数据，再写入 Dolby Vision 8.4 元数据。MOV HDR 只写 HLG。
+`settings.json` 的 `video_export` 保存格式、HDR 选择和高光峰值等设置。没有该 cfg 的构建保留为不透明 JSON。
 
 选了 HDR 时，导出窗口的预览按真实亮度显示。`export::monitor` 让窗口通过 `RenderState::hdr` 申请扩展范围表面
 （`Rgba16Float` + `ExtendedSrgbLinear`：macOS 是 EDR，Windows 是 scRGB），两个平台走同一条 wgpu 路径。表面切换只发生在
