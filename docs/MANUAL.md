@@ -332,7 +332,7 @@ Steve（4 像素宽手臂）或 Alex（3 像素宽手臂）；如果你的编辑
 | 模式 | 可用平台 | 说明 |
 | --- | --- | --- |
 | **Automatic**（默认） | 全部 | Windows 用对象直通，macOS 用系统空间音频 |
-| **Windows object passthrough** | Windows | 把 AC-4 的动态对象（APAC 则是各个固定位置的声道）原样交给 Windows 空间声音，需要先在系统里启用空间声音格式 |
+| **Windows object passthrough** | Windows | 把对象或离散声道交给 Windows 空间声音。动态对象额度不足时，离散声道自动使用设备提供的静态扬声器位置 |
 | **System spatial audio** | macOS / Windows | 离散声道按输入布局交给系统空间化。对象节目按设置渲染成扬声器床。默认 7.1.4、SAF VBAP，可改用 [Triple Balance](#扬声器渲染算法) |
 | **Software binaural** | macOS / Windows | SAF HRTF 默认使用 SADIE II D1，也可选择个人 SOFA。Room 使用内置平衡参考监听室 v1，也可导入自选房间包。 |
 
@@ -725,7 +725,9 @@ macOS BLE 请运行包含 Bluetooth 权限说明的 `.app`，并在首次扫描/
 
 添加或拖入 APAC CAF、M4A 或 MP4 文件即可，播放器根据文件内容识别编码，解码来自开启 CAC 的 [MacinDecode-APAC-Core](https://github.com/SakuzyPeng/MacinDecode-APAC-Core)。支持单声道、立体声、5.1、7.1、7.1.4、9.1.6、22.2；HOA 和未识别的布局明确报错。DRC、响度、场景及 renderer 元数据不参与音频处理。容器边界沿用 Core：CAF，以及非分片、单音轨 MP4/M4A。
 
-APAC 22.2 在系统空间音频下直接输出 22 个主声道和两路独立 LFE。即使扬声器偏好存的是 7.1.4、Triple Balance 或等功率复制，也不会下混或复制低音。macOS 的 CICP_13 将这对低频声道命名为 LFE2/LFE3。软件双耳仍按耳机渲染。Windows 对象直通只有一个 LFE 槽位：只有一路有信号时原电平通过，两路都有信号时按 `(LFE1 + LFE2) / sqrt(2)` 合成一路；22 个主声道仍要求设备有足够的动态对象额度，改用系统空间音频时，播放器自动选择 22.2 扬声器床。Windows 系统 22.2 输出沿用原生后端已有的末端 LFE 折叠。
+APAC 22.2 在系统空间音频下直接输出 22 个主声道和两路独立 LFE。即使扬声器偏好存的是 7.1.4、Triple Balance 或等功率复制，也不会下混或复制低音。macOS 的 CICP_13 将这对低频声道命名为 LFE2/LFE3。软件双耳仍按耳机渲染。Windows 对象直通只有一个 LFE 槽位：只有一路有信号时原电平通过，两路都有信号时按 `(LFE1 + LFE2) / sqrt(2)` 合成一路。Windows 系统 22.2 输出沿用原生后端已有的末端 LFE 折叠。
+
+Windows 对象直通优先为 22 个主声道各申请一个动态对象。如果设备只有 20 个动态对象和 7.1.4 静态床，播放器把 11 个主声道送到对应的静态位置，其余 11 个沿用片源方向作为动态对象提交。输出设备下拉框会显示实际分配。静态位置无法随听者旋转，因此整套布局暂时固定朝向。恢复全动态输出后，播放器继续使用之前的头追设置。
 
 打开时只读元数据，总时长出现后即可拖动进度条。后台逐步生成检查点，首次跳到尚未扫到的位置时，Core 会补读到目标帧。Core 裁去编码延迟和末尾填充，输出从所选有效音频帧开始。重播、暂停和播放列表沿用现有控制，换源会取消旧任务。
 

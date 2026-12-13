@@ -15,7 +15,7 @@ use windows::Win32::Foundation::{
     CloseHandle, ERROR_NOT_FOUND, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows::Win32::Media::Audio::{
-    AudioCategory_Media, AudioObjectType_Dynamic, AudioObjectType_LowFrequency,
+    AudioCategory_Media, AudioObjectType, AudioObjectType_Dynamic, AudioObjectType_LowFrequency,
     AudioObjectType_None, DEVICE_STATE_ACTIVE, IMMDevice, IMMDeviceEnumerator, ISpatialAudioClient,
     ISpatialAudioObject, ISpatialAudioObjectRenderStream, MMDeviceEnumerator,
     SpatialAudioObjectRenderStreamActivationParams, WAVEFORMATEX, eConsole, eRender,
@@ -118,6 +118,9 @@ pub struct AudioDeviceInfo {
 pub struct StreamConfig {
     pub sample_rate: u32,
     pub dynamic_object_count: u32,
+    /// Stable full-range element IDs bound to individual `AudioObjectType` bits.
+    /// All remaining IDs use dynamic objects. LFE is handled separately.
+    pub static_channels: BTreeMap<u64, u32>,
     pub has_lfe: bool,
     pub start_frame: u64,
     pub output_device: OutputDeviceSelection,
@@ -247,11 +250,30 @@ impl Drop for Renderer {
     }
 }
 
+fn static_mask(config: &StreamConfig) -> Result<AudioObjectType, String> {
+    let mut mask = if config.has_lfe {
+        AudioObjectType_LowFrequency
+    } else {
+        AudioObjectType_None
+    };
+    for &bit in config.static_channels.values() {
+        if !bit.is_power_of_two()
+            || bit & 0x3_fffe == 0
+            || bit == AudioObjectType_LowFrequency.0.cast_unsigned()
+            || mask.0.cast_unsigned() & bit != 0
+        {
+            return Err(format!("Invalid or duplicate static speaker {bit:#x}"));
+        }
+        mask |= AudioObjectType(bit.cast_signed());
+    }
+    Ok(mask)
+}
+
 fn validate_config(config: &StreamConfig) -> Result<(), String> {
     if config.sample_rate == 0 {
         return Err("Windows Spatial Audio requires a nonzero sample rate".to_owned());
     }
-    if config.dynamic_object_count == 0 && !config.has_lfe {
+    if static_mask(config)? == AudioObjectType_None && config.dynamic_object_count == 0 {
         return Err("Windows Spatial Audio stream has no renderable object".to_owned());
     }
     Ok(())
@@ -287,8 +309,7 @@ pub fn enumerate_output_devices() -> Result<Vec<AudioDeviceInfo>, String> {
         })?;
         let id = endpoint_id(&endpoint)?;
         let label = endpoint_label(&endpoint).unwrap_or_else(|| id.clone());
-        // Query independently: a failed static query must not suppress a valid
-        // dynamic-object budget (or change which endpoint can play the scene).
+        // A failed static query must not suppress a valid all-dynamic path.
         let client =
             unsafe { endpoint.Activate::<ISpatialAudioClient>(CLSCTX_INPROC_SERVER, None) };
         let capacity = client
@@ -587,7 +608,8 @@ impl Drop for EventHandle {
 
 struct SpatialContext {
     stream: ISpatialAudioObjectRenderStream,
-    dynamic_objects: BTreeMap<u64, ISpatialAudioObject>,
+    objects: BTreeMap<u64, ISpatialAudioObject>,
+    static_channels: BTreeMap<u64, u32>,
     lfe_object: Option<ISpatialAudioObject>,
     _client: ISpatialAudioClient,
     _endpoint: IMMDevice,
@@ -631,11 +653,16 @@ impl SpatialContext {
                 format_windows_error("Checking mono f32 Spatial Audio format support", &error)
             })?;
         let event = EventHandle::create()?;
-        let static_mask = if config.has_lfe {
-            AudioObjectType_LowFrequency
-        } else {
-            AudioObjectType_None
-        };
+        let static_mask = static_mask(config)?;
+        if !config.static_channels.is_empty() {
+            let supported = unsafe { client.GetNativeStaticObjectTypeMask() }
+                .map_err(|error| format_windows_error("Checking static speaker support", &error))?;
+            if supported.0 & static_mask.0 != static_mask.0 {
+                return Err(
+                    "The selected endpoint no longer supports the discrete speaker layout".into(),
+                );
+            }
+        }
         let params = Box::new(SpatialAudioObjectRenderStreamActivationParams {
             ObjectFormat: std::ptr::from_ref(format.as_ref()),
             StaticObjectTypeMask: static_mask,
@@ -656,7 +683,8 @@ impl SpatialContext {
 
         Ok(Self {
             stream,
-            dynamic_objects: BTreeMap::new(),
+            objects: BTreeMap::new(),
+            static_channels: config.static_channels.clone(),
             lfe_object: None,
             _client: client,
             _endpoint: endpoint,
@@ -706,7 +734,7 @@ impl SpatialContext {
             .collect::<BTreeMap<_, _>>();
         let mut buffer_submissions = 0u32;
         let mut position_updates = 0u32;
-        for (&element_id, object) in &self.dynamic_objects {
+        for (&element_id, object) in &self.objects {
             let render = renders.remove(&element_id);
             let (position, gain, samples) =
                 render
@@ -719,17 +747,20 @@ impl SpatialContext {
                         };
                         (render.position, gain, Some(render.samples.as_slice()))
                     });
-            unsafe { object.SetPosition(position[0], position[1], position[2]) }.map_err(
-                |error| format_windows_error("Setting a dynamic-object position", &error),
-            )?;
-            unsafe { object.SetVolume(gain) }
-                .map_err(|error| format_windows_error("Setting a dynamic-object volume", &error))?;
+            if !self.static_channels.contains_key(&element_id) {
+                unsafe { object.SetPosition(position[0], position[1], position[2]) }.map_err(
+                    |error| format_windows_error("Setting a dynamic-object position", &error),
+                )?;
+                position_updates = position_updates.saturating_add(1);
+            }
+            unsafe { object.SetVolume(gain) }.map_err(|error| {
+                format_windows_error("Setting a Spatial Audio object volume", &error)
+            })?;
             write_object_buffer(object, samples, frame_count)?;
             buffer_submissions = buffer_submissions.saturating_add(1);
-            position_updates = position_updates.saturating_add(1);
         }
         if !renders.is_empty() {
-            return Err("Scene returned duplicate or unbound dynamic object IDs".to_owned());
+            return Err("Scene returned duplicate or unbound object IDs".to_owned());
         }
 
         if let Some(object) = self.lfe_object.as_ref() {
@@ -748,9 +779,9 @@ impl SpatialContext {
         }
 
         if quantum.end_of_stream {
-            for object in self.dynamic_objects.values() {
+            for object in self.objects.values() {
                 unsafe { object.SetEndOfStream(quantum.frames_written) }.map_err(|error| {
-                    format_windows_error("Ending a dynamic Spatial Audio object", &error)
+                    format_windows_error("Ending a Spatial Audio object", &error)
                 })?;
             }
             if let Some(object) = self.lfe_object.as_ref() {
@@ -764,14 +795,14 @@ impl SpatialContext {
             frames_written: quantum.frames_written,
             object_buffer_submissions: buffer_submissions,
             position_updates,
-            active_dynamic_objects: u32::try_from(self.dynamic_objects.len()).unwrap_or(u32::MAX),
+            active_dynamic_objects: position_updates,
             underrun: quantum.underrun,
             end_of_stream: quantum.end_of_stream,
         })
     }
 
     fn release_ended_objects(&mut self) {
-        self.dynamic_objects.clear();
+        self.objects.clear();
         self.lfe_object = None;
     }
 
@@ -783,33 +814,37 @@ impl SpatialContext {
         let new_ids = quantum
             .objects
             .iter()
-            .filter(|object| !self.dynamic_objects.contains_key(&object.element_id))
+            .filter(|object| !self.objects.contains_key(&object.element_id))
             .map(|object| object.element_id)
             .collect::<Vec<_>>();
-        let total_after_activation = self.dynamic_objects.len().saturating_add(new_ids.len());
-        if total_after_activation
-            > usize::try_from(self.reserved_dynamic_objects).unwrap_or(usize::MAX)
-        {
-            return Err(format!(
-                "Scene exposed {total_after_activation} object IDs, exceeding the {} reserved Windows slots",
-                self.reserved_dynamic_objects
-            ));
-        }
-        if new_ids.len() > usize::try_from(available_dynamic_objects).unwrap_or(usize::MAX) {
-            return Err(format!(
-                "Windows reported {available_dynamic_objects} available dynamic objects, but {} new scene objects are required",
-                new_ids.len()
-            ));
+        if !new_ids.is_empty() {
+            let dynamic = |id: &&u64| !self.static_channels.contains_key(*id);
+            let new_dynamic = new_ids.iter().filter(dynamic).count();
+            let total_after_activation = self.objects.keys().filter(dynamic).count() + new_dynamic;
+            if total_after_activation > self.reserved_dynamic_objects as usize {
+                return Err(format!(
+                    "Scene exposed {total_after_activation} dynamic IDs, exceeding the {} reserved Windows slots",
+                    self.reserved_dynamic_objects
+                ));
+            }
+            if new_dynamic > available_dynamic_objects as usize {
+                return Err(format!(
+                    "Windows reported {available_dynamic_objects} available dynamic objects, but {new_dynamic} new dynamic objects are required"
+                ));
+            }
         }
         for element_id in new_ids {
-            let object = unsafe {
-                self.stream
-                    .ActivateSpatialAudioObject(AudioObjectType_Dynamic)
-            }
-            .map_err(|error| {
-                format_windows_error("Activating a dynamic Spatial Audio object", &error)
-            })?;
-            self.dynamic_objects.insert(element_id, object);
+            let kind = self
+                .static_channels
+                .get(&element_id)
+                .map_or(AudioObjectType_Dynamic, |bit| {
+                    AudioObjectType(bit.cast_signed())
+                });
+            let object =
+                unsafe { self.stream.ActivateSpatialAudioObject(kind) }.map_err(|error| {
+                    format_windows_error("Activating a Spatial Audio object", &error)
+                })?;
+            self.objects.insert(element_id, object);
         }
         if self.has_lfe && self.lfe_object.is_none() && quantum.lfe.is_some() {
             self.lfe_object = Some(
@@ -830,7 +865,7 @@ impl Drop for SpatialContext {
     fn drop(&mut self) {
         let _ = unsafe { self.stream.Stop() };
         let _ = unsafe { self.stream.Reset() };
-        self.dynamic_objects.clear();
+        self.objects.clear();
         self.lfe_object = None;
     }
 }
@@ -1108,6 +1143,39 @@ mod tests {
         assert!(!NativeStaticMask(0).supports_7_1_4());
     }
 
+    fn discrete_config(dynamic: u32) -> StreamConfig {
+        StreamConfig {
+            sample_rate: 48_000,
+            dynamic_object_count: dynamic,
+            static_channels: BTreeMap::from([(1, 2), (2, 4)]),
+            has_lfe: false,
+            start_frame: 0,
+            output_device: OutputDeviceSelection::SystemDefault,
+        }
+    }
+
+    #[test]
+    fn static_speakers_are_unique_and_do_not_need_dynamic_slots() {
+        use windows::Win32::Media::Audio::{AudioObjectType_FrontLeft, AudioObjectType_FrontRight};
+        let mut config = discrete_config(0);
+        validate_config(&config).unwrap();
+        let fronts = AudioObjectType_FrontLeft | AudioObjectType_FrontRight;
+        assert_eq!(static_mask(&config).unwrap(), fronts);
+        config.has_lfe = true;
+        assert_eq!(
+            static_mask(&config).unwrap(),
+            fronts | AudioObjectType_LowFrequency
+        );
+        config.has_lfe = false;
+        for invalid in [0, 1, 2, 4, 6, 16, 1 << 18, 1 << 31] {
+            config.static_channels.insert(3, invalid);
+            assert!(
+                validate_config(&config).is_err(),
+                "invalid role {invalid:#x}"
+            );
+        }
+    }
+
     #[test]
     #[ignore = "read-only WinRT queries across independent catalog apartments"]
     fn active_format_survives_restarting_the_endpoint_catalog() {
@@ -1167,6 +1235,7 @@ mod tests {
                 StreamConfig {
                     sample_rate: 48_000,
                     dynamic_object_count: 1,
+                    static_channels: BTreeMap::new(),
                     has_lfe: false,
                     start_frame: 0,
                     output_device: OutputDeviceSelection::EndpointId(device.id.clone()),
@@ -1192,6 +1261,7 @@ mod tests {
             StreamConfig {
                 sample_rate: 48_000,
                 dynamic_object_count: 1,
+                static_channels: BTreeMap::new(),
                 has_lfe: false,
                 start_frame: 0,
                 output_device: OutputDeviceSelection::SystemDefault,

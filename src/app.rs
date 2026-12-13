@@ -1464,7 +1464,8 @@ impl PlayerApp {
             },
             #[cfg(all(windows_spatial_output, macinrender_output))]
             OutputDeviceSelection::WindowsSystemDefault { .. } => "System default".to_owned(),
-            OutputDeviceSelection::EndpointId(id) => {
+            OutputDeviceSelection::EndpointId(id)
+            | OutputDeviceSelection::WindowsDiscrete { id, .. } => {
                 devices.iter().find(|device| device.id() == id).map_or_else(
                     || format!("Preferred unavailable · {}", output.device_label()),
                     |device| device.label().to_owned(),
@@ -1475,14 +1476,15 @@ impl PlayerApp {
             .decoder
             .snapshot()
             .metrics()
-            .and_then(|metrics| u32::try_from(metrics.object_count()).ok())
-            .unwrap_or(0);
-        let required_objects = self
-            .output
-            .required_dynamic_objects(source_objects as usize, self.scene_signature());
+            .map_or(0, DecodeMetrics::object_count);
         let system_output =
             self.output.settings().mode.resolved() == SpatialBackendKind::SystemSpatial;
         let default_device = devices.iter().find(|device| device.is_default());
+        let required_objects = self.output.required_dynamic_objects(
+            source_objects,
+            self.scene_signature(),
+            default_device,
+        );
         let default_eligible = required_objects.is_none()
             || !self.output.device_catalog_ready()
             || default_device.is_some_and(|device| {
@@ -1490,7 +1492,17 @@ impl PlayerApp {
                     .max_dynamic_objects()
                     .is_some_and(|available| available >= required_objects.unwrap_or(0))
             });
-        let device_detail = if output.max_dynamic_objects() > 0 {
+        let device_detail = if let Some(static_channels) = self
+            .output
+            .configured_device()
+            .and_then(OutputDeviceSelection::static_channels)
+        {
+            format!(
+                "{} static + {} dynamic · fixed orientation",
+                static_channels.len(),
+                output.reserved_dynamic_objects()
+            )
+        } else if output.max_dynamic_objects() > 0 {
             format!(
                 "{} dynamic-object slots available",
                 output.max_dynamic_objects()
@@ -1573,6 +1585,9 @@ impl PlayerApp {
                                 }
                                 ui.separator();
                                 for device in &devices {
+                                    let required_objects = self.output.required_dynamic_objects(
+                                        source_objects, self.scene_signature(), Some(device),
+                                    );
                                     let capacity = device.max_dynamic_objects();
                                     let eligible = required_objects.is_none() || capacity
                                         .is_some_and(|available| available >= required_objects.unwrap_or(0));
@@ -1989,7 +2004,7 @@ impl PlayerApp {
         let head = self.output.head_snapshot();
         // The device window can stay open after Head orientation changes.
         let enabled = settings.head_source == crate::head_tracking::HeadSource::PoseBridge
-            && settings.mode.resolved().carries_head_orientation();
+            && self.owns_head_orientation();
         let recenter = self.bridge_ui.draw_window(
             context,
             &mut settings.posebridge,
@@ -5271,6 +5286,7 @@ fn is_reconfigurable_scene_error(error: &str) -> bool {
         "Scene configuration generation changed",
         "Selected Scene presentation changed",
         "Scene dynamic-object element IDs changed",
+        "Scene speaker assignments changed",
         "Scene LFE element ID changed",
     ]
     .iter()

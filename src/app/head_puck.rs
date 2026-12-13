@@ -268,6 +268,7 @@ impl PlayerApp {
             .mode
             .resolved()
             .carries_head_orientation()
+            && !self.output.fixed_discrete_bed()
     }
 
     /// The puck in the scene header, drawn where the pose is ours to show.

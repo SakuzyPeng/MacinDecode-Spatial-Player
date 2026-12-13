@@ -17,7 +17,7 @@ use super::state::{
 };
 
 pub(super) struct SceneRenderSource {
-    pose: Arc<crate::head_tracking::PoseMirror>,
+    pose: Option<Arc<crate::head_tracking::PoseMirror>>,
     last_pose: crate::head_tracking::Quaternion,
     reader: SceneQueueReader,
     /// Where the UI reads this stream's object positions from. Written at the
@@ -27,7 +27,7 @@ pub(super) struct SceneRenderSource {
     /// cannot reach the view. Taken from `reader`, which is already gated by it.
     key: PlaybackKey,
     sample_rate: u32,
-    dynamic_object_count: u32,
+    scene_object_count: u32,
     has_lfe: bool,
     scene_signature: SceneSignature,
     timeline_frame: i64,
@@ -47,19 +47,19 @@ impl SceneRenderSource {
         reader: SceneQueueReader,
         mirror: Arc<SceneViewMirror>,
         sample_rate: u32,
-        dynamic_object_count: u32,
+        scene_object_count: u32,
         has_lfe: bool,
         scene_signature: SceneSignature,
         start_frame: u64,
     ) -> Self {
         Self {
-            pose: Arc::new(crate::head_tracking::PoseMirror::default()),
+            pose: None,
             last_pose: crate::head_tracking::Quaternion::default(),
             key: reader.playback_key(),
             reader,
             mirror,
             sample_rate,
-            dynamic_object_count,
+            scene_object_count,
             has_lfe,
             scene_signature,
             timeline_frame: if start_frame > i64::MAX as u64 {
@@ -75,7 +75,7 @@ impl SceneRenderSource {
     }
 
     pub(super) fn with_pose(mut self, pose: Arc<crate::head_tracking::PoseMirror>) -> Self {
-        self.pose = pose;
+        self.pose = Some(pose);
         self
     }
 
@@ -186,7 +186,10 @@ impl SceneRenderSource {
     // Publish the scene in world coordinates before rotating the system submission
     // into head space. Rotating both the room and avatar would double the motion.
     fn apply_head_pose(&mut self, objects: &mut BTreeMap<u64, TrackedObject>) {
-        if let Some(pose) = self.pose.try_pose() {
+        let Some(tracker) = &self.pose else {
+            return;
+        };
+        if let Some(pose) = tracker.try_pose() {
             self.last_pose = pose;
         }
         for object in objects.values_mut() {
@@ -230,7 +233,7 @@ impl SceneRenderSource {
         // existing scene just as before, rather than replacing it with LFE alone.
         let lfes: [Option<LfeView>; 2] = std::array::from_fn(|index| {
             let lfe = lfe.filter(|_| {
-                frames_written > 0 && (self.dynamic_object_count == 0 || !objects.is_empty())
+                frames_written > 0 && (self.scene_object_count == 0 || !objects.is_empty())
             })?;
             let element_id = *self.scene_signature.lfe_element_ids().get(index)?;
             let (samples, active, gain, meter_gain) = lfe.input(index)?;
@@ -272,10 +275,15 @@ impl SceneRenderSource {
             validate_block(
                 &block,
                 self.sample_rate,
-                self.dynamic_object_count,
+                self.scene_object_count,
                 self.has_lfe,
                 &self.scene_signature,
             )?;
+            if !self.scene_signature.bed_speakers.is_empty()
+                && !self.scene_signature.matches_bed(&block)
+            {
+                return Err("Scene speaker assignments changed during playback".into());
+            }
             let Some(offset_frames) = block_offset_at(&block, self.timeline_frame)? else {
                 continue;
             };
@@ -459,13 +467,13 @@ mod tests {
         let (queue, reader) = scene_queue_pair(key);
         queue.try_push(key, block).unwrap();
         let mirror = Arc::new(SceneViewMirror::new());
+        let pose = Arc::new(crate::head_tracking::PoseMirror::default());
+        pose.set_test_pose(crate::head_tracking::Quaternion::from_euler([
+            90.0, 0.0, 0.0,
+        ]));
         let mut source =
-            SceneRenderSource::new(reader, Arc::clone(&mirror), 48_000, 2, false, signature, 0);
-        source
-            .pose
-            .set_test_pose(crate::head_tracking::Quaternion::from_euler([
-                90.0, 0.0, 0.0,
-            ]));
+            SceneRenderSource::new(reader, Arc::clone(&mirror), 48_000, 2, false, signature, 0)
+                .with_pose(pose);
         let output = source.render_quantum(4).unwrap();
         assert!((output.objects[0].position[0] - 1.0).abs() < 0.0001);
         assert_eq!(
@@ -548,6 +556,30 @@ mod tests {
         let expected = KWeighting::new(48_000).measure(&[0.75; 480], 2.0);
         assert!((lfe.energy.sum_squares - expected.sum_squares).abs() < 1e-9);
         assert!((lfe.energy.peak - 1.5).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn changing_a_speaker_role_with_the_same_ids_requires_a_new_stream() {
+        let block = crate::apac::FixedLayout::SevenOneFour
+            .layout()
+            .scene_block(48_000, 0, &[0.; 12])
+            .unwrap();
+        let mut signature = SceneSignature::from_block(&block);
+        signature.bed_speakers[0].label = "M+060";
+        let key = PlaybackKey::new(1, 1);
+        let (queue, reader) = crate::decoder::scene_queue_pair(key);
+        queue.try_push(key, block).unwrap();
+        let mut source = SceneRenderSource::new(
+            reader,
+            Arc::new(SceneViewMirror::new()),
+            48_000,
+            11,
+            true,
+            signature,
+            0,
+        );
+        let error = source.render_quantum(1).unwrap_err();
+        assert!(error.starts_with("Scene speaker assignments changed"));
     }
 
     #[test]

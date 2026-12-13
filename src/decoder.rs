@@ -197,6 +197,21 @@ impl SceneSignature {
         &self.object_element_ids
     }
 
+    /// A stream may keep the same IDs across a change of speaker roles.
+    /// Check by ID because a decoder may reorder the planes.
+    #[cfg(windows_spatial_output)]
+    pub(crate) fn matches_bed(&self, block: &DecodedSceneBlock) -> bool {
+        self.apac_array == block.apac_array
+            && block.objects().iter().all(|object| {
+                let role = self
+                    .bed_speakers
+                    .binary_search_by_key(&object.element_id, |s| s.id)
+                    .ok()
+                    .map(|index| self.bed_speakers[index]);
+                role == object.bed_speaker
+            })
+    }
+
     pub fn lfe_element_id(&self) -> Option<u64> {
         self.lfe_element_ids.first().copied()
     }

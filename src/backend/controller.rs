@@ -501,7 +501,7 @@ impl SpatialOutputController {
         let mode = self.settings.mode.resolved();
         self.head.configure(
             self.settings.head_source,
-            mode.carries_head_orientation(),
+            mode.carries_head_orientation() && !self.fixed_discrete_bed(),
             mode == SpatialBackendKind::SystemSpatial,
         );
     }
@@ -622,6 +622,7 @@ impl SpatialOutputController {
     }
 
     pub fn reset(&mut self) {
+        let restore_tracking = self.fixed_discrete_bed();
         #[cfg(all(target_os = "macos", macinrender_output))]
         self.atmos.reset();
         #[cfg(macinrender_output)]
@@ -637,6 +638,9 @@ impl SpatialOutputController {
             self.prepared_session = None;
         }
         self.legacy.reset();
+        if restore_tracking {
+            self.configure_head();
+        }
         self.snapshot = OutputSnapshot::idle();
         self.revision += 1;
     }
@@ -931,16 +935,26 @@ impl SpatialOutputController {
         }
         self.legacy.device_catalog_ready()
     }
+    pub fn fixed_discrete_bed(&self) -> bool {
+        self.configured_device()
+            .and_then(OutputDeviceSelection::static_channels)
+            .is_some()
+    }
+
     pub fn required_dynamic_objects(
         &self,
         source_count: usize,
         scene: Option<&SceneSignature>,
+        device: Option<&OutputDeviceInfo>,
     ) -> Option<u32> {
         match self.settings.mode.resolved() {
             SpatialBackendKind::SafBinaural => None,
             SpatialBackendKind::SystemSpatial => cfg!(target_os = "windows")
                 .then(|| self.settings.system_layout(scene).dynamic_budget()),
-            _ => Some(u32::try_from(source_count).unwrap_or(u32::MAX)),
+            _ => Some(device.map_or_else(
+                || u32::try_from(source_count).unwrap_or(u32::MAX),
+                |d| d.passthrough_plan(source_count, scene).required,
+            )),
         }
     }
     #[cfg_attr(
@@ -1070,7 +1084,7 @@ impl SpatialOutputController {
                     Some(OutputDeviceSelection::SystemDefault)
                 }
             }
-            _ => self.legacy.resolved_device(source_count),
+            _ => self.legacy.resolved_device(source_count, scene),
         }
     }
     pub fn configured_device(&self) -> Option<&OutputDeviceSelection> {

@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 #[cfg(all(target_os = "macos", macinrender_output))]
 mod atmos;
 mod controller;
+mod discrete;
 mod headphones;
 pub(crate) use headphones::HeadphoneCompensation;
 #[cfg(any(feature = "decode", test))]
@@ -78,6 +79,13 @@ pub enum OutputDeviceSelection {
     #[default]
     SystemDefault,
     EndpointId(String),
+    /// Runtime binding only. A change in the static routes on the same endpoint
+    /// must reopen the stream, without changing the saved device preference.
+    #[serde(skip)]
+    WindowsDiscrete {
+        id: String,
+        static_channels: std::collections::BTreeMap<u64, u32>,
+    },
     /// Resolved at runtime so a format or endpoint change can use the normal
     /// seek/reopen path even though the user's selection is still `SystemDefault`.
     #[cfg(all(windows_spatial_output, macinrender_output))]
@@ -86,6 +94,17 @@ pub enum OutputDeviceSelection {
         id: String,
         geometry: macindecode_macinrender::SpeakerGeometry,
     },
+}
+
+impl OutputDeviceSelection {
+    pub fn static_channels(&self) -> Option<&std::collections::BTreeMap<u64, u32>> {
+        match self {
+            Self::WindowsDiscrete {
+                static_channels, ..
+            } => Some(static_channels),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -141,6 +160,22 @@ impl SystemEndpointCatalog {
 }
 
 impl OutputDeviceInfo {
+    fn passthrough_plan(
+        &self,
+        source_count: usize,
+        scene: Option<&SceneSignature>,
+    ) -> discrete::Plan {
+        #[cfg(windows_spatial_output)]
+        let mask = self
+            .native_static_mask
+            .as_ref()
+            .and_then(|value| value.as_ref().ok())
+            .map(|m| m.0);
+        #[cfg(not(windows_spatial_output))]
+        let mask = None;
+        discrete::Plan::new(source_count, scene, self.max_dynamic_objects, mask)
+    }
+
     pub fn id(&self) -> &str {
         &self.id
     }
@@ -192,7 +227,7 @@ impl SpatialBackendKind {
     pub const fn availability(self) -> &'static str {
         match self {
             Self::Automatic => "Windows object passthrough / macOS system spatial audio",
-            Self::WindowsSpatialAudio => "Dynamic objects plus one static LFE",
+            Self::WindowsSpatialAudio => "Dynamic objects, discrete speakers and one static LFE",
             Self::SystemSpatial => "Speaker bed through the system spatializer",
             Self::SafBinaural => "Stereo headphone output with SAF HRTF or Room",
         }
@@ -621,13 +656,22 @@ pub struct OutputStreamConfig {
     playback_epoch: u64,
     start_frame: u64,
     sample_rate: u32,
-    dynamic_object_count: u32,
+    scene_object_count: u32,
     has_lfe: bool,
     scene_signature: SceneSignature,
     output_device: OutputDeviceSelection,
 }
 
 impl OutputStreamConfig {
+    #[cfg(any(windows_spatial_output, all(test, feature = "decode")))]
+    fn reserved_dynamic_objects(&self) -> u32 {
+        let fixed = self
+            .output_device
+            .static_channels()
+            .map_or(0, std::collections::BTreeMap::len);
+        self.scene_object_count - u32::try_from(fixed).expect("validated subset of the scene")
+    }
+
     pub fn new(
         request_id: u64,
         playback_epoch: u64,
@@ -636,15 +680,27 @@ impl OutputStreamConfig {
         scene_signature: SceneSignature,
         output_device: OutputDeviceSelection,
     ) -> Result<Self, String> {
-        let dynamic_object_count = u32::try_from(scene_signature.object_element_ids().len())
+        let scene_object_count = u32::try_from(scene_signature.object_element_ids().len())
             .map_err(|_| "Scene object count exceeds the Windows API range".to_owned())?;
+        if let Some(channels) = output_device.static_channels()
+            && (channels.is_empty()
+                || scene_signature.bed_speakers.len() != scene_object_count as usize
+                || channels.keys().any(|id| {
+                    scene_signature
+                        .object_element_ids()
+                        .binary_search(id)
+                        .is_err()
+                }))
+        {
+            return Err("Static speaker assignments do not match the discrete scene".into());
+        }
         let has_lfe = scene_signature.lfe_element_id().is_some();
         Ok(Self {
             request_id,
             playback_epoch,
             start_frame,
             sample_rate,
-            dynamic_object_count,
+            scene_object_count,
             has_lfe,
             scene_signature,
             output_device,
@@ -655,7 +711,7 @@ impl OutputStreamConfig {
     fn stream_compatible(&self, other: &Self) -> bool {
         self.request_id == other.request_id
             && self.sample_rate == other.sample_rate
-            && self.dynamic_object_count == other.dynamic_object_count
+            && self.scene_object_count == other.scene_object_count
             && self.has_lfe == other.has_lfe
             && self.scene_signature == other.scene_signature
             && self.output_device == other.output_device
@@ -790,7 +846,7 @@ impl NativeOutputController {
                 }
                 self.renderer = Some(renderer);
                 self.set_snapshot(OutputSnapshot::initializing(
-                    config.dynamic_object_count,
+                    config.reserved_dynamic_objects(),
                     config.start_frame,
                 ));
             }
@@ -812,7 +868,7 @@ impl NativeOutputController {
                 ));
                 self.set_snapshot(OutputSnapshot::preview(
                     OutputPhase::Ready,
-                    config.dynamic_object_count,
+                    config.scene_object_count,
                     config.start_frame,
                 ));
             }
@@ -995,30 +1051,29 @@ impl NativeOutputController {
         self.device_catalog_ready
     }
 
-    pub fn resolved_device(&self, dynamic_object_count: usize) -> Option<OutputDeviceSelection> {
-        let required = u32::try_from(dynamic_object_count).unwrap_or(u32::MAX);
+    pub fn resolved_device(
+        &self,
+        source_count: usize,
+        scene: Option<&SceneSignature>,
+    ) -> Option<OutputDeviceSelection> {
+        let resolve = |device: &OutputDeviceInfo| {
+            device
+                .passthrough_plan(source_count, scene)
+                .bind(&device.id)
+        };
         if let OutputDeviceSelection::EndpointId(id) = &self.preferred_device
-            && self.devices.iter().any(|device| {
-                device.id == *id
-                    && device
-                        .max_dynamic_objects
-                        .is_some_and(|capacity| capacity >= required)
-            })
+            && let Some(preferred) = self.devices.iter().find(|d| d.id == *id).and_then(resolve)
         {
-            return Some(self.preferred_device.clone());
+            return Some(preferred);
         }
-        let default = self
-            .devices
-            .iter()
-            .find(|device| {
-                device.is_default
-                    && device
-                        .max_dynamic_objects
-                        .is_some_and(|capacity| capacity >= required)
-            })
-            .map(|device| OutputDeviceSelection::EndpointId(device.id.clone()));
-        if default.is_some() {
-            return default;
+        if let Some(default) = self.devices.iter().find(|d| d.is_default).and_then(resolve) {
+            return Some(default);
+        }
+        // Wait for the first inventory so a discrete file doesn't optimistically
+        // open an all-dynamic stream before the speaker mask is known.
+        #[cfg(windows_spatial_output)]
+        if scene.is_some_and(|s| !s.bed_speakers.is_empty()) {
+            return None;
         }
         (!self.device_catalog_ready).then_some(OutputDeviceSelection::SystemDefault)
     }
@@ -1250,13 +1305,13 @@ mod tests {
         output.devices = vec![device("default", true, Some(16))];
         output.preferred_device = OutputDeviceSelection::EndpointId("headphones".to_owned());
         assert_eq!(
-            output.resolved_device(8),
+            output.resolved_device(8, None),
             Some(OutputDeviceSelection::EndpointId("default".to_owned()))
         );
 
         output.devices.push(device("headphones", false, Some(16)));
         assert_eq!(
-            output.resolved_device(8),
+            output.resolved_device(8, None),
             Some(OutputDeviceSelection::EndpointId("headphones".to_owned()))
         );
     }
@@ -1270,12 +1325,59 @@ mod tests {
         ];
         output.preferred_device = OutputDeviceSelection::EndpointId("small".to_owned());
         assert_eq!(
-            output.resolved_device(8),
+            output.resolved_device(8, None),
             Some(OutputDeviceSelection::EndpointId("default".to_owned()))
         );
         assert_eq!(
             output.preferred_device(),
             &OutputDeviceSelection::EndpointId("small".to_owned())
+        );
+    }
+
+    #[cfg(windows_spatial_output)]
+    #[test]
+    fn discrete_admission_uses_the_selected_endpoints_own_speakers() {
+        use macindecode_windows_spatial_audio::NativeStaticMask;
+        let block = crate::apac::FixedLayout::TwentyTwoTwo
+            .layout()
+            .scene_block(48_000, 0, &[])
+            .unwrap();
+        let scene = SceneSignature::from_block(&block);
+        let mut output = controller::SpatialOutputController::new();
+        output.install_settings(OutputSettings {
+            mode: SpatialBackendKind::WindowsSpatialAudio,
+            native_device: OutputDeviceSelection::EndpointId("hdmi".into()),
+            ..Default::default()
+        });
+        assert_eq!(output.resolved_device(22, Some(&scene)), None);
+        let mut hdmi = device("hdmi", false, Some(20));
+        hdmi.native_static_mask = Some(Ok(NativeStaticMask(0x1ffe)));
+        assert_eq!(
+            output.required_dynamic_objects(22, Some(&scene), Some(&hdmi)),
+            Some(11)
+        );
+        let mut stereo = device("stereo", true, Some(128));
+        stereo.native_static_mask = Some(Err("probe unavailable".into()));
+        assert_eq!(
+            output.required_dynamic_objects(22, Some(&scene), Some(&stereo)),
+            Some(22)
+        );
+        let mut native = NativeOutputController::new();
+        native.set_preferred_device(output.preferred_device().clone());
+        native.devices = vec![stereo, hdmi];
+        let route = native.resolved_device(22, Some(&scene)).unwrap();
+        assert!(
+            matches!(route, OutputDeviceSelection::WindowsDiscrete { id, static_channels } if id == "hdmi" && static_channels.len() == 11)
+        );
+        native.devices[1].native_static_mask = None;
+        assert_eq!(
+            native.resolved_device(22, Some(&scene)),
+            Some(OutputDeviceSelection::EndpointId("stereo".into()))
+        );
+        native.devices[1].max_dynamic_objects = Some(22);
+        assert_eq!(
+            native.resolved_device(22, Some(&scene)),
+            Some(OutputDeviceSelection::EndpointId("hdmi".into()))
         );
     }
 
@@ -1332,11 +1434,11 @@ mod tests {
         let mut output = NativeOutputController::new();
         output.device_catalog_ready = true;
         output.devices = vec![device("default", true, Some(2))];
-        assert_eq!(output.resolved_device(8), None);
+        assert_eq!(output.resolved_device(8, None), None);
 
         output.devices = vec![device("default", true, Some(16))];
         assert_eq!(
-            output.resolved_device(8),
+            output.resolved_device(8, None),
             Some(OutputDeviceSelection::EndpointId("default".to_owned()))
         );
     }

@@ -153,7 +153,7 @@ live and do not interrupt decoding of the current track.
 | Mode | Available on | What it does |
 | --- | --- | --- |
 | **Automatic** (default) | all | Object passthrough on Windows, system spatial audio on macOS |
-| **Windows object passthrough** | Windows | Hands AC-4's dynamic objects (for APAC, its fixed-position channels) straight to Windows Spatial Audio; a spatial sound format must be enabled in Windows first |
+| **Windows object passthrough** | Windows | Sends objects or discrete channels to Windows Spatial Audio. When dynamic slots run short, discrete channels use matching static speakers |
 | **System spatial audio** | macOS / Windows | Discrete channels follow the input layout. Object audio uses the selected speaker bed. 7.1.4 and SAF VBAP by default. Triple Balance is the alternative |
 | **Software binaural** | macOS / Windows | SAF HRTF uses SADIE II D1 by default and accepts a personal SOFA. Room uses the built-in Balanced reference listening room v1 or an imported package. It automatically resamples audio to the room’s rate when needed. |
 
@@ -195,8 +195,10 @@ Windows spatial sound format offers:
 - **AC-4 L4** needs 20 objects: on those paths that requires an updated Windows 11 — earlier
   versions provide only 16. The Dolby Atmos home theater (HDMI) path offers 20 on earlier versions
   too.
-- **APAC** takes one object per main channel: 11 for 7.1.4, 15 for 9.1.6, 22 for 22.2; the LFE
-  takes no dynamic slot. Short of slots, use the fixed speaker bed of **System spatial audio** instead.
+- **Discrete audio** normally uses one dynamic object per main channel. If there are too few slots,
+  the player assigns matching channels to static speakers. With a 7.1.4 static bed, APAC 7.1.4, 9.1.6
+  and 22.2 can use 0, 4 and 11 dynamic objects respectively. The player pauses head tracking for the
+  whole layout while any main channel uses a static speaker. LFE stays separate.
 - Dolby Atmos requires **Dolby Access** to be installed and the matching spatial sound format enabled
   in Windows. The Windows Spatial Audio API itself does not mandate Dolby Atmos.
 

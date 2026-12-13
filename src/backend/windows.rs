@@ -15,6 +15,30 @@ use super::{
 use crate::decoder::SceneQueueReader;
 use crate::scene_view::SceneViewMirror;
 
+fn render_source(
+    config: &OutputStreamConfig,
+    reader: SceneQueueReader,
+    mirror: Arc<SceneViewMirror>,
+    pose: Arc<crate::head_tracking::PoseMirror>,
+) -> Box<SceneRenderSource> {
+    let source = SceneRenderSource::new(
+        reader,
+        mirror,
+        config.sample_rate,
+        config.scene_object_count,
+        config.has_lfe,
+        config.scene_signature.clone(),
+        config.start_frame,
+    );
+    // A bed must turn as a unit. Its static speakers cannot be rotated, even
+    // during the first quantum while the tracker is still returning to neutral.
+    Box::new(if config.output_device.static_channels().is_some() {
+        source
+    } else {
+        source.with_pose(pose)
+    })
+}
+
 pub(super) fn spawn(
     config: &OutputStreamConfig,
     reader: SceneQueueReader,
@@ -24,23 +48,17 @@ pub(super) fn spawn(
     Renderer::spawn(
         StreamConfig {
             sample_rate: config.sample_rate,
-            dynamic_object_count: config.dynamic_object_count,
+            dynamic_object_count: config.reserved_dynamic_objects(),
+            static_channels: config
+                .output_device
+                .static_channels()
+                .cloned()
+                .unwrap_or_default(),
             has_lfe: config.has_lfe,
             start_frame: config.start_frame,
             output_device: native_selection(&config.output_device),
         },
-        Box::new(
-            SceneRenderSource::new(
-                reader,
-                mirror,
-                config.sample_rate,
-                config.dynamic_object_count,
-                config.has_lfe,
-                config.scene_signature.clone(),
-                config.start_frame,
-            )
-            .with_pose(pose),
-        ),
+        render_source(config, reader, mirror, pose),
     )
 }
 
@@ -52,18 +70,7 @@ pub(super) fn replace_source(
     pose: Arc<crate::head_tracking::PoseMirror>,
 ) -> Result<(), String> {
     renderer.replace_source(
-        Box::new(
-            SceneRenderSource::new(
-                reader,
-                mirror,
-                config.sample_rate,
-                config.dynamic_object_count,
-                config.has_lfe,
-                config.scene_signature.clone(),
-                config.start_frame,
-            )
-            .with_pose(pose),
-        ),
+        render_source(config, reader, mirror, pose),
         config.start_frame,
     )
 }
@@ -73,7 +80,10 @@ fn native_selection(selection: &OutputDeviceSelection) -> NativeDeviceSelection 
         OutputDeviceSelection::SystemDefault => NativeDeviceSelection::SystemDefault,
         #[cfg(macinrender_output)]
         OutputDeviceSelection::WindowsSystemDefault { .. } => NativeDeviceSelection::SystemDefault,
-        OutputDeviceSelection::EndpointId(id) => NativeDeviceSelection::EndpointId(id.clone()),
+        OutputDeviceSelection::EndpointId(id)
+        | OutputDeviceSelection::WindowsDiscrete { id, .. } => {
+            NativeDeviceSelection::EndpointId(id.clone())
+        }
     }
 }
 
@@ -184,6 +194,118 @@ mod tests {
         OutputDeviceSelection, OutputPhase, OutputStreamConfig, SpatialOutputController,
     };
     use crate::decoder::{DecodePhase, DecoderController};
+
+    #[test]
+    #[ignore = "submits silent APAC beds to a default endpoint with 7.1.4 static speakers"]
+    fn static_and_mixed_streams_reactivate_after_end_of_stream() {
+        use crate::apac::FixedLayout;
+        use crate::decoder::{PlaybackKey, SceneSignature, scene_queue_pair};
+        let endpoint = macindecode_windows_spatial_audio::enumerate_output_devices()
+            .unwrap()
+            .into_iter()
+            .find(|d| d.is_default)
+            .unwrap();
+        assert!(endpoint.native_static_mask.unwrap().supports_7_1_4());
+        let capacity = endpoint.max_dynamic_objects.unwrap();
+        // Restrict the advertised capabilities for admission only. The actual
+        // stream still checks the real device and leaves its settings untouched.
+        for (layout, dynamic) in [
+            (FixedLayout::SevenOneFour, 0),
+            (FixedLayout::NineOneSix, 4),
+            (FixedLayout::TwentyTwoTwo, 11),
+        ] {
+            if capacity < dynamic {
+                continue;
+            }
+            let mut output = SpatialOutputController::new();
+            for epoch in 1..=2 {
+                let key = PlaybackKey::new(1, epoch);
+                let (queue, reader) = scene_queue_pair(key);
+                let layout = layout.layout();
+                let block = layout
+                    .scene_block(48_000, 0, &vec![0.; layout.channels.len()])
+                    .unwrap();
+                let scene = SceneSignature::from_block(&block);
+                let device = super::super::discrete::Plan::new(
+                    block.objects().len(),
+                    Some(&scene),
+                    Some(dynamic),
+                    Some(0x1ffe),
+                )
+                .bind(&endpoint.id)
+                .unwrap();
+                let config = OutputStreamConfig::new(1, epoch, 0, 48_000, scene, device).unwrap();
+                queue.try_push(key, block).unwrap();
+                queue.mark_end_of_stream(key);
+                output.ensure_configured(&config, reader);
+                wait_for_output_ready(&mut output);
+                assert!(output.fixed_discrete_bed());
+                output.play();
+                wait_for_output_phase(&mut output, OutputPhase::Ended);
+                let state = output.snapshot();
+                assert_eq!(state.reserved_dynamic_objects(), dynamic);
+                assert_eq!(state.active_dynamic_objects(), 0);
+                assert_eq!(state.position_updates(), epoch * u64::from(dynamic));
+                assert_eq!(
+                    state.object_buffer_submissions(),
+                    epoch * u64::from(12 + dynamic)
+                );
+                assert_eq!(state.playhead_frames(), 1);
+            }
+            output.reset();
+            assert!(!output.fixed_discrete_bed());
+            eprintln!(
+                "Replayed {layout:?} with 7.1.4 static speakers and {dynamic} dynamic objects"
+            );
+        }
+    }
+
+    #[test]
+    fn mixed_apac_keeps_all_pcm_and_does_not_rotate_only_the_dynamic_subset() {
+        use crate::decoder::{PlaybackKey, SceneSignature, scene_queue_pair};
+        use crate::head_tracking::{PoseMirror, Quaternion};
+        use crate::scene_view::SceneViewMirror;
+        use macindecode_windows_spatial_audio::SpatialSource;
+        use std::sync::Arc;
+
+        let layout = crate::apac::FixedLayout::TwentyTwoTwo.layout();
+        let pcm = (1_u8..=24).map(|n| f32::from(n) / 32.).collect::<Vec<_>>();
+        let block = layout.scene_block(48_000, 0, &pcm).unwrap();
+        let scene = SceneSignature::from_block(&block);
+        let device = super::super::discrete::Plan::new(22, Some(&scene), Some(20), Some(0x1ffe))
+            .bind("hdmi")
+            .unwrap();
+        let config = OutputStreamConfig::new(1, 1, 0, 48_000, scene, device).unwrap();
+        assert_eq!(config.reserved_dynamic_objects(), 11);
+        let key = PlaybackKey::new(1, 1);
+        let (queue, reader) = scene_queue_pair(key);
+        queue.try_push(key, block).unwrap();
+        queue.mark_end_of_stream(key);
+        let mirror = Arc::new(SceneViewMirror::new());
+        let pose = Arc::new(PoseMirror::default());
+        pose.set_test_pose(Quaternion::from_euler([90., 0., 0.]));
+        let mut source = super::render_source(&config, reader, Arc::clone(&mirror), pose);
+        let quantum = source.render(1).unwrap();
+        let view = mirror.read(key).unwrap();
+        assert_eq!(quantum.objects.len(), 22);
+        assert_eq!(view.objects().len(), 22);
+        for (object, entry) in quantum.objects.iter().zip(view.objects()) {
+            assert_eq!(object.element_id, entry.element_id);
+            assert_eq!(
+                object.position.map(f32::to_bits),
+                entry.position.map(f32::to_bits)
+            );
+            assert_eq!(
+                object.samples,
+                [pcm[usize::try_from(object.element_id).unwrap() - 1]]
+            );
+        }
+        let lfe = quantum.lfe.unwrap();
+        assert!(
+            (lfe.samples[0] * lfe.gain - (pcm[3] + pcm[9]) * std::f32::consts::FRAC_1_SQRT_2).abs()
+                < 1e-6
+        );
+    }
 
     #[test]
     #[ignore = "requires MACINDECODE_AC4_TEST_MEDIA and a Spatial Audio-capable default endpoint"]

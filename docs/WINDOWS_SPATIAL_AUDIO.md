@@ -10,7 +10,7 @@ SceneRenderSource ── render quantum adapter ── macindecode-windows-spati
                                                    │
                                                    v
                                       selected ISpatialAudioClient endpoint
-                                      dynamic objects + static LFE object
+                                      dynamic objects + static speakers + LFE
 ```
 
 播放器不调用 Windows 系统解码器。`MacinDecode-AC4-Core` 产生的 Scene block 才能进入输出层；
@@ -23,8 +23,12 @@ native crate 看不到 AC-4 bitstream、Core Session 或 Core 的借用类型。
 - UI 可选择“系统默认”或明确 endpoint ID。所选 ID 由 eframe 持久化；断开时临时回退到兼容的系统
   默认设备，恢复后自动回切。选择“系统默认”时会跟随默认 endpoint 的变化。
 - 对象格式固定为 1 声道、32-bit IEEE float、Scene 原始采样率。
-- 激活前检查 `GetMaxDynamicObjectCount`。动态对象最小值和最大值都设为 Scene 对象数；有 LFE 时
-  额外申请静态 `AudioObjectType_LowFrequency`。
+- 对象直通优先给每个主声道或对象分配一个动态槽位。若额度不足，且所有主声道都有稳定的扬声器标签，
+  播放器按端点的 `GetNativeStaticObjectTypeMask` 将可匹配的声道一对一绑定到静态位置。
+  未匹配的声道保留原位置，各用一个动态槽位。对象节目和混合节目仍须满足完整动态额度。
+- 设备选择、下拉框和开流共用同一份分配规则。激活前复查所需静态位和 `GetMaxDynamicObjectCount`。
+  动态对象最小值和最大值都设为剩余动态声道数，允许为零。有 LFE 时另申请 `AudioObjectType_LowFrequency`。
+  只有运行时绑定包含静态声道映射，设备偏好仍只保存端点 ID。映射变化时即使设备 ID 相同也要重新开流。
 - `SpatialAudioObjectRenderStreamActivationParams` 复制到 `CoTaskMemAlloc` 所有的 `VT_BLOB`。
   `windows` crate 会在 `PROPVARIANT` 析构时调用 `PropVariantClear`，因此不得让 BLOB 指向 Rust allocator
   或栈内存。
@@ -47,16 +51,17 @@ Windows 系统空间音频的对象输出默认使用 7.1.4。只有默认端点
 - MP4 时间线早于 0 的部分被裁掉；重叠 block 从当前播放位置裁剪；正向空隙补静音。
 - Core/ADM Cartesian `[x, y, z]` 转换为 Windows listener coordinates `[x, z, -y]`，每轴限制在
   `[-1, 1]`。场景固定对象随后做头部逆旋转，头部固定对象跳过旋转；LFE 不参与方向补偿。
-- 每个 element ID 只激活一个动态对象并保持到流结束。每个 update 都重新提交位置与音量；inactive、
-  坐标不完整或语义不完整的对象以零增益提交。
+- 每个主声道的 element ID 绑定一个对象并保持到流结束。每个 update 提交全部声道的音量和 PCM，
+  只对动态对象调用 `SetPosition`。若有主声道使用静态位置，整套布局保持固定朝向，暂停播放器头追。
+  inactive、坐标不完整或语义不完整的对象以零增益提交。
 - OAMD ramp 在每个 Windows quantum 起点插值。Windows 一个对象在单个 quantum 只接受一组位置/音量，
   因而 quantum 内的 metadata update 会量化到后续 quantum 边界。
 - LFE 使用独立静态对象，不参与动态对象槽位计数；它和动态对象一样遵循 OAMD active、语义完整性、
   linear gain 与 ramp，最终再乘主音量。没有有效状态或 inactive 时以零增益提交。
 - Windows 只有这一个 LFE 槽位。APAC 22.2 的两路 LFE 由 `backend::lfe` 在 quantum 内按块判断：只有一路
-  有信号时原电平通过，两路都有信号时按 `(LFE1 + LFE2) / sqrt(2)` 合成。APAC 的主声道按固定位置作为
-  动态对象提交，占用的槽位数等于主声道数。
-- 首个 block 会锁定完整 Scene 签名：采样率、configuration generation、presentation、动态对象
+  有信号时原电平通过，两路都有信号时按 `(LFE1 + LFE2) / sqrt(2)` 合成。
+  在 7.1.4 静态床上，APAC 7.1.4、9.1.6、22.2 可分别使用 0、4、11 个动态槽位。
+- 首个 block 锁定采样率、configuration generation、presentation、扬声器角色、主声道
   element ID 集合和 LFE element ID。播放中发生变化时 adapter 报告可恢复边界，协调器在该绝对位置
   自动重建流，避免把 Core 新分配的 element ID 绑定到旧 Windows 对象。
 
@@ -88,10 +93,12 @@ Windows 系统空间音频的对象输出默认使用 7.1.4。只有默认端点
 cargo test backend::windows::tests::submits_decoded_scene_to_windows_spatial_audio -- --ignored
 cargo test -p macindecode-windows-spatial-audio ended_renderer_releases_objects_without_entering_failed_state -- --ignored
 cargo test -p macindecode-windows-spatial-audio opens_enumerated_endpoints_by_stable_id -- --ignored
+cargo test backend::windows::tests::static_and_mixed_streams_reactivate_after_end_of_stream -- --ignored --nocapture
 ```
 
-这两项测试要求默认 endpoint 支持 Spatial Audio：媒体回归检查对象槽位、至少 20 次 render update、
-PCM/object buffer、位置提交、Pause 和零欠载；EOS 回归检查对象释放后 renderer 稳定停留在 Ended。
+媒体回归检查对象槽位、至少 20 次 render update、PCM/object buffer、位置提交、Pause 和零欠载。
+EOS 回归检查对象释放后 renderer 稳定停留在 Ended。离散声道回归使用静音 APAC 数据，
+要求默认端点提供 7.1.4 静态床，按动态容量测试不同布局的播放与重播。
 普通 `cargo test` 不依赖本地媒体或音频设备。
 
 逐对象跟踪与位置/增益使用同一个 quantum 起点状态，quantum 内的切换在下一边界生效。

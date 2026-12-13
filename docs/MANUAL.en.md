@@ -424,7 +424,7 @@ to the operating system before two channels exist**, so anything that acts on th
 | Mode | Available on | What it does |
 | --- | --- | --- |
 | **Automatic** (default) | all | Object passthrough on Windows, system spatial audio on macOS |
-| **Windows object passthrough** | Windows | Hands AC-4's dynamic objects (for APAC, its fixed-position channels) straight to Windows Spatial Audio; a spatial sound format must be enabled in Windows first |
+| **Windows object passthrough** | Windows | Sends objects or discrete channels to Windows Spatial Audio. When dynamic slots run short, discrete channels use matching static speakers |
 | **System spatial audio** | macOS / Windows | Discrete channels follow the input layout. Object audio uses the selected speaker bed. 7.1.4 and SAF VBAP by default. [Triple Balance](#speaker-renderer) is the alternative |
 | **Software binaural** | macOS / Windows | SAF HRTF uses SADIE II D1 by default and accepts a personal SOFA. Room uses the built-in Balanced reference listening room v1 and accepts imported room packages. |
 
@@ -908,7 +908,9 @@ On macOS, run the packaged `.app` with its Bluetooth usage description and allow
 
 Add or drop an APAC CAF, M4A or MP4 file. The player identifies the codec from its contents and decodes it with [MacinDecode-APAC-Core](https://github.com/SakuzyPeng/MacinDecode-APAC-Core), CAC enabled. Supported discrete layouts are mono, stereo, 5.1, 7.1, 7.1.4, 9.1.6 and 22.2. HOA and unrecognized layouts report an explicit error. DRC, loudness and scene/renderer metadata are not applied. Container restrictions follow the Core: CAF and nonfragmented single-audio-track MP4/M4A.
 
-System spatial audio sends an APAC 22.2 track to 22.2 even with a saved 7.1.4 layout, Triple Balance renderer or equal-power LFE copy setting. All 22 main channels and both LFE channels keep their assignments. On macOS the CICP_13 output names the two LFE slots LFE2 and LFE3. Software binaural still renders for headphones. Windows object passthrough has one LFE destination: a lone audible input passes through at unity, while two audible inputs are folded as `(LFE1 + LFE2) / sqrt(2)`. The 22 main channels still need enough dynamic slots; system 22.2 output can use the fixed speaker bed instead. Windows system 22.2 output retains the native backend's documented final LFE fold-down.
+System spatial audio sends an APAC 22.2 track to 22.2 even with a saved 7.1.4 layout, Triple Balance renderer or equal-power LFE copy setting. All 22 main channels and both LFE channels keep their assignments. On macOS the CICP_13 output names the two LFE slots LFE2 and LFE3. Software binaural still renders for headphones. Windows object passthrough has one LFE destination: a lone audible input passes through at unity, while two audible inputs are folded as `(LFE1 + LFE2) / sqrt(2)`. Windows system 22.2 output retains the native backend's documented final LFE fold-down.
+
+Windows object passthrough first tries one dynamic object for each of the 22 main channels. On an endpoint with 20 dynamic slots and a 7.1.4 static bed, it sends 11 channels to matching static speakers and keeps the other 11 at their source positions as dynamic objects. The output dropdown shows the split. Static positions cannot rotate with the listener, so the player keeps the entire layout fixed until all channels can use dynamic objects again. Your head tracking preference is preserved.
 
 You can drag the timeline as soon as the duration appears. The player builds checkpoints in the background. On a first jump beyond them, the Core reads forward to the target. It trims priming and remainder and returns PCM from the requested valid-audio frame. Replay, pause and playlist controls use the existing transport. Changing the source cancels the previous work.
 

@@ -122,7 +122,7 @@ Windows 更新时直接运行新的 MSI 即可，无需先卸载；相同版本�
 | 模式 | 可用平台 | 说明 |
 | --- | --- | --- |
 | **Automatic**（默认） | 全部 | Windows 用对象直通，macOS 用系统空间音频 |
-| **Windows object passthrough** | Windows | 把 AC-4 的动态对象（APAC 则是各个固定位置的声道）原样交给 Windows 空间声音，需要先在系统里启用空间声音格式 |
+| **Windows object passthrough** | Windows | 把对象或离散声道交给 Windows 空间声音。动态对象额度不足时，离散声道自动使用设备提供的静态扬声器位置 |
 | **System spatial audio** | macOS / Windows | 离散声道按输入布局交给系统空间化。对象节目按设置渲染成扬声器床。默认 7.1.4、SAF VBAP，可改用 Triple Balance |
 | **Software binaural** | macOS / Windows | SAF HRTF 默认使用 SADIE II D1，也可选择个人 SOFA。Room 使用内置平衡参考监听室 v1，也可导入自选房间包。输入采样率与房间不同时会自动重采样。 |
 
@@ -156,8 +156,9 @@ Bass / Tilt 与逐段核对、逐对象头追与听者朝向，都在
 - **AC-4 L3** 最多 16 个对象：Windows 10 的 Dolby Atmos 耳机或内置扬声器路径即可回放。
 - **AC-4 L4** 需要 20 个对象：上述路径需要更新后的 Windows 11，较早版本只提供 16 个；
   Dolby Atmos 家庭影院（HDMI）路径在较早版本上也能提供 20 个。
-- **APAC** 的每个主声道占一个对象：7.1.4 要 11 个、9.1.6 要 15 个、22.2 要 22 个，LFE 不占动态对象。
-  槽位不够时改用 **System spatial audio** 的固定扬声器床。
+- **离散声道**优先按每个主声道一个动态对象播放。额度不足时，播放器按设备提供的静态扬声器位置分配声道。
+  以只提供 7.1.4 静态床的设备为例，APAC 7.1.4、9.1.6 和 22.2 可分别降到 0、4 和 11 个动态对象。
+  使用静态主声道时整套布局保持固定，暂时停用播放器头追。LFE 始终单独处理。
 - 使用 Dolby Atmos 需要安装 **Dolby Access** 并在 Windows 设置里启用对应的空间声音格式。
   Windows Spatial Audio API 本身并不强制使用 Dolby Atmos。
 

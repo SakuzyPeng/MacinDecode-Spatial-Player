@@ -67,7 +67,7 @@ impl ActiveEngine {
                 "Multichannel · System",
             ),
             Self::WindowsPassthrough => (
-                "Sends dynamic objects and static LFE directly to Windows Spatial Audio.",
+                "Sends objects and discrete channels directly to Windows Spatial Audio.",
                 "Objects + LFE · WASAPI",
             ),
         }
@@ -378,6 +378,15 @@ impl PlayerApp {
         let active_engine = ActiveEngine::of(settings);
         let direct = self.discrete_bed();
         let layout = direct.map_or(settings.layout.label(), crate::backend::SystemBed::label);
+        let fixed_bed = self.output.fixed_discrete_bed();
+        let (head_tag, head_hint) = if fixed_bed {
+            ("Fixed", "Tracking paused for static speakers")
+        } else {
+            (
+                settings.head_source.short_label(),
+                settings.head_source.label(),
+            )
+        };
 
         egui::Panel::left("settings-sidebar")
             .resizable(false)
@@ -464,10 +473,10 @@ impl PlayerApp {
                     ui,
                     self.settings_section == SettingsSection::Head,
                     "Head Tracking",
-                    Some((settings.head_source.short_label(), theme::MUTED)),
+                    Some((head_tag, theme::MUTED)),
                     None,
                 )
-                .on_hover_text(settings.head_source.label())
+                .on_hover_text(head_hint)
                 .clicked()
                 {
                     self.settings_section = SettingsSection::Head;
@@ -501,6 +510,9 @@ impl PlayerApp {
                                     RichText::new(match active_engine {
                                         None => "No audio output",
                                         Some(ActiveEngine::Speakers) => layout,
+                                        Some(ActiveEngine::WindowsPassthrough) if fixed_bed => {
+                                            "Discrete"
+                                        }
                                         Some(ActiveEngine::WindowsPassthrough) => "Objects + LFE",
                                         Some(ActiveEngine::SafHrtf | ActiveEngine::Room) => "2 ch",
                                     })
@@ -520,6 +532,9 @@ impl PlayerApp {
                                     "Discrete channels → System Spatial"
                                 }
                                 Some(ActiveEngine::Speakers) => "Speaker Panner → System Spatial",
+                                Some(ActiveEngine::WindowsPassthrough) if fixed_bed => {
+                                    "Channels → Windows Spatial Audio"
+                                }
                                 Some(ActiveEngine::WindowsPassthrough) => {
                                     "Objects + LFE → Windows Spatial Audio"
                                 }
@@ -612,7 +627,7 @@ impl PlayerApp {
                                 Self::draw_engine_section_header(
                                     ui,
                                     "Windows Object Passthrough",
-                                    "Passes dynamic audio objects and static LFE directly to Windows Spatial Audio (WASAPI) without local speaker panning or binaural convolution.",
+                                    "Sends objects and discrete channels directly to Windows Spatial Audio without local speaker panning or binaural convolution.",
                                     ActiveEngine::WindowsPassthrough,
                                     active_engine,
                                     settings,
@@ -622,7 +637,7 @@ impl PlayerApp {
                                     ui_kit::section_title(ui, "Passthrough Pipeline");
                                     ui.label(
                                         RichText::new(
-                                            "Windows Spatial Audio receives decoded objects and static LFE directly. Speaker bed layouts, SOFA HRTF, Room Renderer, and Headphone HpTF are bypassed in this mode.",
+                                            "When dynamic slots run short, discrete channels use matching static speakers. The entire layout stays fixed and player head tracking pauses until all channels can use dynamic objects again.",
                                         )
                                         .size(11.5)
                                         .color(theme::MUTED),
@@ -674,6 +689,12 @@ impl PlayerApp {
                             }
                             SettingsSection::Head => {
                                 let mode = settings.mode.resolved();
+                                if fixed_bed {
+                                    ui_kit::card(ui, |ui| {
+                                        ui.label("Head tracking is paused while discrete channels use static speakers. Your tracking settings are preserved.");
+                                    });
+                                    return;
+                                }
                                 ui.add_enabled_ui(editable, |ui| {
                                     let (m, r) = draw_head_page(
                                         ui,
@@ -887,6 +908,9 @@ impl PlayerApp {
                 }
                 Some(ActiveEngine::Speakers) => {
                     &["Decoder", "Speaker Panner", "System Spatialiser"]
+                }
+                Some(ActiveEngine::WindowsPassthrough) if self.output.fixed_discrete_bed() => {
+                    &["Decoder", "Discrete channels", "Windows Spatial Audio"]
                 }
                 Some(ActiveEngine::WindowsPassthrough) => &[
                     "Decoder",
