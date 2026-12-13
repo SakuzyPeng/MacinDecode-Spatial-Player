@@ -34,6 +34,15 @@ impl HeadSource {
             Self::Off => "Fixed orientation",
         }
     }
+    pub const fn short_label(self) -> &'static str {
+        match self {
+            Self::Automatic => "Auto",
+            Self::PoseBridge => "PoseBridge",
+            Self::Off => "Fixed",
+            Self::Manual | Self::AirPods => self.label(),
+        }
+    }
+
     /// Whether this build can drive the pose from this source at all.
     ///
     /// The Head page and the scene header offer the same five, and a build that

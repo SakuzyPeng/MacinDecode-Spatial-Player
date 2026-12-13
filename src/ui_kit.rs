@@ -444,14 +444,15 @@ pub fn nav_item(
         }
         let mut x = rect.left() + 12.0;
         if let Some(dot_color) = dot {
+            // Keep the status dot in the left inset, clear of the selection bar.
             let dot_rect =
-                Rect::from_center_size(Pos2::new(x + 3.0, rect.center().y), Vec2::splat(6.0));
+                Rect::from_center_size(Pos2::new(x - 3.0, rect.center().y), Vec2::splat(6.0));
             painter.rect_filled(dot_rect, CornerRadius::ZERO, dot_color);
-            x += 12.0;
+            x += 4.0;
         }
         let font = FontId::proportional(12.5);
         let text_color = if selected { theme::INK } else { theme::TEXT };
-        painter.text(
+        let title = painter.text(
             Pos2::new(x, rect.center().y),
             egui::Align2::LEFT_CENTER,
             label,
@@ -459,13 +460,25 @@ pub fn nav_item(
             text_color,
         );
         if let Some((tag_text, tag_color)) = tag {
-            painter.text(
-                Pos2::new(rect.right() - 10.0, rect.center().y),
-                egui::Align2::RIGHT_CENTER,
-                tag_text,
+            let right = rect.right() - 10.0;
+            let available = (right - title.right() - 4.0).max(0.0);
+            let mut job = egui::text::LayoutJob::simple_singleline(
+                tag_text.to_owned(),
                 FontId::proportional(11.0),
                 tag_color,
             );
+            job.wrap = egui::text::TextWrapping::truncate_at_width(available);
+            let galley = painter.layout_job(job);
+            let elided = galley.elided;
+            // Even the ellipsis can be wider than the remaining space.
+            if galley.size().x <= available {
+                let pos = Pos2::new(right, rect.center().y);
+                let bounds = egui::Align2::RIGHT_CENTER.anchor_size(pos, galley.size());
+                painter.galley(bounds.min, galley, tag_color);
+            }
+            if elided {
+                return response.on_hover_text(tag_text);
+            }
         }
     }
     response
@@ -589,6 +602,43 @@ pub(crate) mod tests {
             })
             .min_by(|a, b| a.area().total_cmp(&b.area()))
             .expect("visible control frame")
+    }
+
+    #[test]
+    fn sidebar_status_respects_the_space_after_the_title() {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        for (width, density, elided) in [(189., 1., false), (189., 2., false), (175., 1., true)] {
+            let mut input = egui::RawInput::default();
+            input
+                .viewports
+                .get_mut(&egui::ViewportId::ROOT)
+                .unwrap()
+                .native_pixels_per_point = Some(density);
+            let mut output = ctx.run_ui(input, |ui| {
+                ui.set_width(width);
+                nav_item(
+                    ui,
+                    false,
+                    "Object Passthrough",
+                    Some(("Standby", theme::MUTED)),
+                    Some(BORDER_STRONG),
+                );
+            });
+            output.textures_delta.clear();
+            let mut text = output.shapes.iter().filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) => Some(text),
+                _ => None,
+            });
+            let title = text.next().unwrap().visual_bounding_rect();
+            let status = text.next().unwrap();
+            let bounds = status.visual_bounding_rect();
+            assert_eq!(
+                status.galley.elided, elided,
+                "{width}: {title:?} {bounds:?}"
+            );
+            assert!(title.right() < bounds.left() && bounds.right() <= width);
+        }
     }
 
     #[test]

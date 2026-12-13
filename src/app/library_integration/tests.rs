@@ -274,6 +274,39 @@ fn the_selected_settings_section_survives_an_automatic_backend() {
     assert_eq!(app.settings_section, SettingsSection::Headphones);
 }
 
+#[test]
+fn head_tracking_source_fits_beside_the_settings_sidebar_title() {
+    use crate::head_tracking::HeadSource;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, context) = open(dir.path());
+    crate::theme::install(&context);
+    app.settings_open = true;
+    app.settings_section = SettingsSection::Head;
+    app.settings_size = egui::vec2(660.0, 500.0);
+    for (frame, source) in (0..).zip(HeadSource::ALL) {
+        if !source.available() {
+            continue;
+        }
+        let mut settings = app.output.settings().clone();
+        settings.head_source = source;
+        app.output.install_settings(settings);
+        let output = ui_frame(&mut app, &context, f64::from(frame), vec![]);
+        let text = painted_text(&output);
+        let (_, title, _) = text.iter().find(|(s, ..)| s == "Head Tracking").unwrap();
+        let row = crate::ui_kit::tests::painted_frame_at(&output, title.center());
+        let tag = source.short_label();
+        let (_, bounds, _) = text
+            .iter()
+            .find(|(s, rect, _)| s == tag && row.contains(rect.center()))
+            .expect("head source in the selected row");
+        assert!(
+            bounds.left() >= title.right() + 6.0 && row.contains_rect(*bounds),
+            "{source:?}: {title:?} and {tag} {bounds:?} in {row:?}"
+        );
+    }
+}
+
 #[cfg(all(posebridge_input, macinrender_output))]
 #[test]
 fn posebridge_device_window_requires_the_selected_head_source() {

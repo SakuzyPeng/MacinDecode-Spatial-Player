@@ -464,9 +464,10 @@ impl PlayerApp {
                     ui,
                     self.settings_section == SettingsSection::Head,
                     "Head Tracking",
-                    Some((settings.head_source.label(), theme::MUTED)),
+                    Some((settings.head_source.short_label(), theme::MUTED)),
                     None,
                 )
+                .on_hover_text(settings.head_source.label())
                 .clicked()
                 {
                     self.settings_section = SettingsSection::Head;
