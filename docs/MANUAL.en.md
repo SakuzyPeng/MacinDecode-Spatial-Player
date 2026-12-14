@@ -1002,6 +1002,27 @@ In that case the player keeps the original level and skips the true peak limit.
 - **MOV · ProRes 422** offers **SDR · Rec.709** or **HDR · HLG**. HLG in MOV carries no Dolby Vision metadata.
 - Both HDR modes let you set **Peak** to 400, 600 or 1000 nits. The preview fits highlights to the display's
   current headroom. You can export HDR even on an SDR screen.
+- **Paper** (80, 100, 120 or 203 nits) sets how bright the stage and the meter panel sit. 203 nits is BT.2408's
+  graphics white; a lower paper keeps the cream background from glaring beside the highlights, at the cost of
+  a darker picture on players that show HLG as SDR.
+- **HDR element levels** adjusts each part on its own, in nits on the HLG reference display. The header sums
+  them up as stage / objects / trails / meter tips.
+  - **Stage paper** and **Meter panel** (50–203 nits) are where unlit surfaces, text and panels sit. With
+    **Link** on, the panel follows the stage.
+  - **Objects peak**, **Trails peak** and **Meter tips** (80 nits up to Peak) are what a full-scale signal
+    reaches. Below it, a highlight rises from the paper in steps of light proportional to level in decibels,
+    from −60 dB (no lift) to 0 dBFS (the ceiling). The cube's faces scale together, so its shading stays
+    readable. A level above Peak shows *capped* and is kept for a higher Peak. If the paper would make an
+    element brighter than its ceiling, the ceiling applies even at silence. On the right meter bank, a
+    highlight stays to the left of the red clip marker.
+  - **Highlight roll-off**: **Pure hue** lets the strongest primary reach the level, so colours stay exact
+    and a saturated orange is dimmer than the number says. **True nit (warm glow)** makes the luminance
+    reach the level; where a primary would pass Peak, the colour gives up saturation instead, warming
+    toward white. A ceiling at Peak therefore turns a full-scale object white.
+  - **Reset** restores 100 / 600 / 220 / 320 nits, linked, True nit.
+- The preview heading shows current headroom and **1:1** when the display can show the brightest level
+  as exported. Otherwise it shows **compressed** and the headroom needed. **SDR preview** means HDR
+  level adjustments appear only in the exported file.
 - **Resolution**: 1920 × 1080, 2560 × 1440, 3840 × 2160, 1080 × 1080 (square) or 1080 × 1920 (vertical); 30,
   60 or 120 fps; **MSAA** 4× or 8× (options your GPU cannot do are greyed out).
 - HEVC **Standard / High / Archival** quality is about 10 / 18 / 30 Mb/s at 1080p60, scaled with resolution and

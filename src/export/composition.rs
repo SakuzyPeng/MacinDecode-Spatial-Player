@@ -148,6 +148,8 @@ impl Composition<'_> {
         };
         format!("{:.1}", 20.0 * level.log10() + offset)
     }
+    /// Paint the 2D layer. `peak` receives each meter tip's rect, its
+    /// [`scene::highlight`] and its fill colour, for the HDR export to light.
     pub fn overlay(&self, painter: &Painter, rect: Rect, peak: impl FnMut(Rect, f32, Color32)) {
         let scale = Self::scale(rect);
         let stage = self.stage_rect(rect);
@@ -285,7 +287,7 @@ impl Composition<'_> {
                     pos2((fill.right() - 2. * row_scale).max(fill.left()), fill.top()),
                     fill.max,
                 );
-                highlight(tip, (reading.0.sqrt() * 2.).min(1.), theme::ACCENT);
+                highlight(tip, scene::highlight(reading.0), theme::ACCENT);
             }
         }
         if hidden > 0 {
@@ -369,7 +371,7 @@ impl Composition<'_> {
                     pos2((fill.right() - 2. * scale).max(fill.left()), fill.top()),
                     fill.max,
                 );
-                peak(tip, (level.sqrt() * 2.).min(1.), colour);
+                peak(tip, scene::highlight(level), colour);
             }
             painter.rect_filled(fill, 0.0, colour);
         }

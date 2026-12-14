@@ -30,6 +30,94 @@ pub enum Quality {
     High,
     Archival,
 }
+/// How a highlight that is brighter than its colour allows reaches its level.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Rolloff {
+    /// Scale the colour until its strongest primary reaches the level. The hue
+    /// stays exact; a saturated orange's luminance stays well below the level.
+    Hue,
+    /// Scale until the luminance reaches the level, and where a primary would
+    /// pass Peak, spend the rest on white: the highlight warms toward a glow.
+    Luminance,
+}
+
+/// What each part of an HDR picture is allowed to reach, in nits on the HLG
+/// reference display. The two papers are where the light, unlit surfaces sit;
+/// the three highlights are the ceilings loud content rises to, each capped by
+/// [`Config::peak`] when used but stored as set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Levels {
+    pub stage: u32,
+    pub panel: u32,
+    /// The meter panel follows the stage paper.
+    pub linked: bool,
+    pub objects: u32,
+    pub trails: u32,
+    pub tips: u32,
+    pub rolloff: Rolloff,
+}
+impl Default for Levels {
+    fn default() -> Self {
+        Self {
+            stage: 100,
+            panel: 100,
+            linked: true,
+            objects: 600,
+            trails: 220,
+            tips: 320,
+            rolloff: Rolloff::Luminance,
+        }
+    }
+}
+/// The paper sliders' range; 203 nits is BT.2408's graphics white.
+pub const PAPER_NITS: std::ops::RangeInclusive<u32> = 50..=203;
+/// The highlight sliders' floor. Their top is the selected Peak.
+pub const HIGHLIGHT_FLOOR_NITS: u32 = 80;
+/// The signal's diffuse white: linear 1.0 in the composite.
+pub const REFERENCE_WHITE_NITS: f32 = 203.0;
+
+impl Levels {
+    fn validate(&mut self) {
+        let paper = |n: &mut u32| *n = (*n).clamp(*PAPER_NITS.start(), *PAPER_NITS.end());
+        paper(&mut self.stage);
+        paper(&mut self.panel);
+        for n in [&mut self.objects, &mut self.trails, &mut self.tips] {
+            *n = (*n).clamp(HIGHLIGHT_FLOOR_NITS, 1000);
+        }
+    }
+    pub fn panel(&self) -> u32 {
+        if self.linked { self.stage } else { self.panel }
+    }
+    /// The levels a picture is made with: highlights capped by `peak`.
+    #[allow(clippy::cast_precision_loss, reason = "nit levels are at most 1000")]
+    pub fn resolve(&self, peak: u32) -> Resolved {
+        let relative = |nits: u32| nits as f32 / REFERENCE_WHITE_NITS;
+        Resolved {
+            stage: relative(self.stage),
+            panel: relative(self.panel()),
+            objects: relative(self.objects.min(peak)),
+            trails: relative(self.trails.min(peak)),
+            tips: relative(self.tips.min(peak)),
+            peak: relative(peak),
+            luminance: self.rolloff == Rolloff::Luminance,
+        }
+    }
+}
+
+/// [`Levels`] for one picture, relative to the 203-nit diffuse white that is
+/// linear 1.0 in the composite.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Resolved {
+    pub stage: f32,
+    pub panel: f32,
+    pub objects: f32,
+    pub trails: f32,
+    pub tips: f32,
+    pub peak: f32,
+    pub luminance: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 #[allow(
@@ -45,6 +133,7 @@ pub struct Config {
     pub samples: u32,
     pub hdr: bool,
     pub peak: u32,
+    pub levels: Levels,
     pub prores: bool,
     pub quality: Quality,
     pub software: bool,
@@ -82,6 +171,7 @@ impl Default for Config {
             samples: 4,
             hdr: false,
             peak: 600,
+            levels: Levels::default(),
             prores: false,
             quality: Quality::High,
             software: false,
@@ -131,6 +221,7 @@ impl Config {
         if ![400, 600, 1000].contains(&self.peak) {
             self.peak = 600;
         }
+        self.levels.validate();
         if self.mov_audio == Sound::Flac {
             self.mov_audio = Sound::Alac;
         }
@@ -215,5 +306,60 @@ impl Config {
             software: self.software,
             ffmpeg: self.ffmpeg.clone(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn highlights_are_capped_by_peak_but_stored_as_set() {
+        let mut config = Config {
+            peak: 400,
+            ..Default::default()
+        };
+        config.validate();
+        assert_eq!(config.levels.objects, 600, "the stored value survives");
+        let at = config.levels.resolve(config.peak);
+        assert!((at.objects - 400. / REFERENCE_WHITE_NITS).abs() < 1e-6);
+        assert!((at.peak - at.objects).abs() < 1e-6);
+        assert!((at.trails - 220. / REFERENCE_WHITE_NITS).abs() < 1e-6);
+        let at = config.levels.resolve(1000);
+        assert!((at.objects - 600. / REFERENCE_WHITE_NITS).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_meter_panel_follows_the_stage_paper_while_linked() {
+        let mut levels = Levels {
+            stage: 120,
+            panel: 80,
+            ..Default::default()
+        };
+        assert_eq!(levels.panel(), 120);
+        levels.linked = false;
+        assert_eq!(levels.panel(), 80);
+        let at = levels.resolve(600);
+        assert!((at.panel - 80. / REFERENCE_WHITE_NITS).abs() < 1e-6);
+    }
+
+    #[test]
+    fn levels_are_clamped_and_default_when_absent_from_saved_settings() {
+        let mut config: Config =
+            serde_json::from_str(r#"{"hdr": true, "peak": 1000}"#).expect("older settings load");
+        assert_eq!(config.levels, Levels::default());
+        config.levels = Levels {
+            stage: 10,
+            panel: 900,
+            objects: 5000,
+            trails: 1,
+            ..Default::default()
+        };
+        config.validate();
+        let l = config.levels;
+        assert_eq!(
+            (l.stage, l.panel, l.objects, l.trails),
+            (50, 203, 1000, HIGHLIGHT_FLOOR_NITS)
+        );
     }
 }

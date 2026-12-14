@@ -8,9 +8,10 @@
 //! Windows scRGB alike; only `HdrTarget` differs between them.
 use super::{
     composition::Composition,
-    render::{Compositor, Gpu, pack_shader},
+    config::Config,
+    render::{Compositor, Gpu, measure, pack_shader},
 };
-use crate::scene3d::mesh::MeshBuilder;
+use crate::{scene3d::mesh::MeshBuilder, theme};
 use eframe::{
     egui,
     egui_wgpu::{
@@ -24,6 +25,34 @@ use eframe::{
 /// may use fewer samples. The file encoder still requires the selected count.
 pub fn preview_samples(requested: u32, supports: impl Fn(u32) -> bool) -> Option<u32> {
     [8, 4].into_iter().find(|&n| n <= requested && supports(n))
+}
+
+/// Headroom needed to show the enabled elements at full scale. A fixed bound
+/// for the composition keeps the preview curve steady as the audio changes.
+/// The display badge and the monitor shader use this same peak.
+pub fn preview_peak(c: &Config) -> f32 {
+    let l = c.levels.resolve(c.peak);
+    let primary = |colour: egui::Color32| {
+        let rgb = egui::Rgba::from(colour);
+        measure(rgb, false) / measure(rgb, l.luminance)
+    };
+    let accent = primary(theme::ACCENT);
+    let mut peak = l.objects * accent;
+    if c.trails {
+        peak = peak.max(l.trails * accent);
+    }
+    if c.meters {
+        // The bottom fill changes colour at full scale. The right bank's
+        // clip marker sits beside the accent-coloured tip.
+        let tip = if c.right {
+            accent
+        } else {
+            accent.max(primary(theme::WARNING))
+        };
+        peak = peak.max(l.tips * tip);
+    }
+    // Unlit paper never exceeds SDR white. fit_peak caps all primaries.
+    peak.min(l.peak).max(1.0)
 }
 
 #[derive(Default)]
@@ -195,7 +224,12 @@ impl Monitor {
         gpu.queue.write_buffer(
             &self.display,
             0,
-            bytemuck::cast_slice(&[target.sdr_white, target.headroom, 0.0, 0.0]),
+            bytemuck::cast_slice(&[
+                target.sdr_white,
+                target.headroom,
+                preview_peak(picture.settings),
+                0.0,
+            ]),
         );
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("HDR preview"),
@@ -289,7 +323,38 @@ impl CallbackTrait for Blit {
 
 #[cfg(test)]
 mod tests {
-    use super::preview_samples;
+    use super::{Config, preview_peak, preview_samples};
+    use crate::export::config::{Levels, REFERENCE_WHITE_NITS, Rolloff};
+
+    #[test]
+    fn preview_peak_counts_only_enabled_emitters_and_their_fill_colours() {
+        let mut c = Config {
+            hdr: true,
+            peak: 1000,
+            meters: false,
+            trails: false,
+            levels: Levels {
+                objects: 80,
+                trails: 500,
+                tips: 320,
+                rolloff: Rolloff::Hue,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert!((preview_peak(&c) - 1.).abs() < f32::EPSILON);
+        c.trails = true;
+        assert!((preview_peak(&c) * REFERENCE_WHITE_NITS - 500.).abs() < 0.001);
+        c.trails = false;
+        c.meters = true;
+        assert!((preview_peak(&c) * REFERENCE_WHITE_NITS - 320.).abs() < 0.001);
+        c.levels.rolloff = Rolloff::Luminance;
+        let bottom = preview_peak(&c);
+        c.right = true;
+        assert!(bottom > preview_peak(&c));
+        c.peak = 400;
+        assert!((preview_peak(&c) * REFERENCE_WHITE_NITS - 400.).abs() < 0.001);
+    }
 
     #[test]
     fn preview_uses_the_best_supported_sample_count_up_to_the_request() {

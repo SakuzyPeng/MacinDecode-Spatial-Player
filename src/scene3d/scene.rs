@@ -203,7 +203,7 @@ pub fn build(
     // honest reading of "we do not know where this is".
     for object in input.objects.iter().filter(|object| object.active) {
         add_trail(mesh, object, input.show_loudness, input.room, &view);
-        mesh.emission = (object.loudness.max(0.0).sqrt() * 2.0).min(1.0);
+        mesh.emission = OBJECT_EMISSION + highlight(object.loudness);
         add_object(
             mesh,
             object,
@@ -945,6 +945,20 @@ fn object_colour(object: &SceneObject<'_>, view: &ViewContext) -> Rgb {
     }
 }
 
+/// How far toward its HDR ceiling a level lifts a highlight: `0` at
+/// [`params::METER_FLOOR_GAIN`] and below, `1` at full scale, linear in
+/// decibels between. The export's shaders turn it into light geometrically, so
+/// equal steps in level are equal steps in stops.
+#[must_use]
+pub fn highlight(loudness: f32) -> f32 {
+    1.0 - (loudness.max(0.0).log10() / params::METER_FLOOR_GAIN.log10()).clamp(0.0, 1.0)
+}
+
+// Keep silent emitters distinct from unlit surfaces so even a ceiling below
+// the paper applies at silence. These offsets match fragment_linear.
+const OBJECT_EMISSION: f32 = 1.0;
+const TRAIL_EMISSION: f32 = 3.0;
+
 /// A breadcrumb's size multiplier for the level recorded when it was taken.
 ///
 /// Read on the same decibel scale as the footprint, and against the same floor,
@@ -1008,15 +1022,8 @@ fn add_trail(
     let edge = params::OBJECT_EDGE * params::TRAIL_MARK_SCALE;
 
     for (index, point) in object.trail.iter().enumerate() {
-        mesh.emission = (object
-            .trail_loudness
-            .get(index)
-            .copied()
-            .unwrap_or(0.)
-            .max(0.)
-            .sqrt()
-            * 2.)
-            .min(1.);
+        mesh.emission =
+            TRAIL_EMISSION + highlight(object.trail_loudness.get(index).copied().unwrap_or(0.));
         // Newest mark unfaded, oldest at TRAIL_FADE. This is what gives the
         // trail a direction without needing an arrowhead.
         let freshness = f32::from(u16::try_from(index).unwrap_or(u16::MAX).saturating_add(1))
@@ -2305,5 +2312,45 @@ mod tests {
             widths.dedup();
             assert_eq!(widths.len(), 3, "expected three tiers, got {widths:?}");
         }
+    }
+
+    #[test]
+    fn highlights_rise_linearly_in_decibels_and_tag_trail_marks() {
+        assert!(highlight(0.0).abs() < f32::EPSILON);
+        assert!(highlight(params::METER_FLOOR_GAIN).abs() < 1e-6);
+        assert!((highlight(1.0) - 1.0).abs() < 1e-6);
+        assert!((highlight(4.0) - 1.0).abs() < 1e-6);
+        // −30 dB is half way up a −60 dB floor.
+        assert!((highlight(10f32.powf(-1.5)) - 0.5).abs() < 1e-5);
+        let loud = sounding([0.0, 1.0, 0.0]);
+        let trail = [[0.2, 1.0, 0.0], [0.1, 1.0, 0.0]];
+        let mesh = built(&[SceneObject {
+            trail: &trail,
+            trail_loudness: &[0.1, 1.0],
+            ..loud
+        }]);
+        let emissions: Vec<f32> = mesh.solid.iter().map(|v| v.emission).collect();
+        assert!(
+            emissions.contains(&(OBJECT_EMISSION + 1.0)),
+            "the object reaches its ceiling"
+        );
+        let quiet = built(&[SceneObject {
+            loudness: 0.,
+            ..sounding([0., 1., 0.])
+        }]);
+        assert!(
+            quiet
+                .solid
+                .iter()
+                .any(|v| v.emission.to_bits() == OBJECT_EMISSION.to_bits())
+        );
+        assert!(quiet.solid.iter().any(|v| v.emission == 0.));
+        assert!(
+            emissions
+                .iter()
+                .chain(mesh.decal.iter().map(|v| &v.emission))
+                .any(|e| (*e - (TRAIL_EMISSION + 1.0)).abs() < 1e-6),
+            "the newest trail mark is tagged as a trail at full emission"
+        );
     }
 }

@@ -65,6 +65,8 @@ impl Rgb {
 pub struct Vertex {
     pub position: [f32; 3],
     pub colour: [u8; 4],
+    /// Zero for unlit geometry. Objects and trails add their respective tag
+    /// to the `0..=1` highlight strength, including at silence.
     pub emission: f32,
 }
 

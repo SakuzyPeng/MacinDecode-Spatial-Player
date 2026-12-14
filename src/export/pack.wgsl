@@ -7,8 +7,13 @@ struct Settings { width:u32, height:u32, hdr:u32, packing:u32 };
 @group(0) @binding(1) var ui: texture_2d<f32>;
 @group(0) @binding(2) var<storage,read_write> output: array<u32>;
 @group(0) @binding(3) var<uniform> cfg: Settings;
-// The fill blends over a track on an opaque panel. boost contains its strength and sRGB colour.
-struct MeterLights { extent:vec4f, track:vec4f, panel:vec4f, tip:array<vec4f,24>, boost:array<vec4f,24> };
+// The fill blends over a track on an opaque panel. Levels are relative to
+// 203-nit diffuse white. stage: the stage's rect; everything outside it is the
+// meter panel. paper: the stage paper, the panel paper, Peak (0 in SDR) and 1
+// to measure light by luminance. tips.x: the tips' ceiling. boost: each tip's
+// emission and sRGB colour.
+struct MeterLights { extent:vec4f, track:vec4f, panel:vec4f, stage:vec4f, paper:vec4f, tips:vec4f,
+                     tip:array<vec4f,24>, boost:array<vec4f,24> };
 @group(0) @binding(4) var<uniform> meters:MeterLights;
 fn inside(pos:vec2f, rect:vec4f)->bool { return all(pos>=rect.xy) && all(pos<rect.zw); }
 
@@ -39,12 +44,31 @@ fn meter_coverage(sample_rgb:vec3f, fill:vec3f, track:vec3f, panel:vec3f)->f32 {
     let share=clamp(dot(sample_rgb-base,ink)/max(dot(ink,ink),1e-6),0.0,1.0);
     return select(0.0,share,distance(sample_rgb,base+share*ink)<2.0/255.0);
 }
+// How the export measures light: luminance, or the strongest primary.
+fn light_measure(c:vec3f)->f32 {
+    return select(max(c.r,max(c.g,c.b)),dot(c,vec3f(0.2126,0.7152,0.0722)),meters.paper.w>0.5);
+}
+// Where a primary would pass Peak, trade saturation for it at the same
+// luminance: the highlight warms toward white instead of dimming. A luminance
+// past Peak itself clips there as grey.
+fn fit_peak(c:vec3f, peak:f32)->vec3f {
+    let m=max(c.r,max(c.g,c.b));
+    if peak<=0.0 || m<=peak {
+        return c;
+    }
+    let y=dot(c,vec3f(0.2126,0.7152,0.0722));
+    if y>=peak {
+        return vec3f(peak);
+    }
+    return mix(c,vec3f(y),(m-peak)/(m-y));
+}
 fn composite(at:vec2u)->vec3f {
     let s=textureLoad(scene,at,0).rgb;
     let o=textureLoad(ui,at,0);
     let srgb=clamp(o.rgb/max(o.a,0.00001),vec3f(0),vec3f(1));
-    let ink=srgb_decode(srgb);
     let pos=vec2f(at)+0.5;
+    let paper=select(meters.paper.y,meters.paper.x,inside(pos,meters.stage));
+    let ink=srgb_decode(srgb)*paper;
     var glow=vec3f(0);
     if cfg.hdr!=0u && inside(pos,meters.extent+vec4f(0.0,-1.0,1.0,1.0)) {
         for(var i=0u;i<24u;i++){
@@ -56,12 +80,21 @@ fn composite(at:vec2u)->vec3f {
                 let fill=meters.boost[i].yzw;
                 let share=meter_coverage(srgb,fill,meters.track.rgb,meters.panel.rgb);
                 let lit=srgb_decode(fill);
-                glow=lit*(share*o.a*meters.boost[i].x/max(0.001,max(lit.r,max(lit.g,lit.b))));
+                // The same rise as fragment_linear's, from the panel paper to the
+                // ceiling, measured on the tip's own colour.
+                let top=meters.tips.x/max(light_measure(lit),0.001);
+                let base=min(paper,top);
+                let gain=base*pow(top/base,meters.boost[i].x);
+                glow=lit*(share*o.a*(gain-paper));
                 break;
             }
         }
     }
-    return mix(s,ink,o.a)+glow;
+    var lin=mix(s,ink,o.a)+glow;
+    if cfg.hdr!=0u {
+        lin=fit_peak(lin,meters.paper.z);
+    }
+    return lin;
 }
 const BT2020_Y=vec3f(0.2627,0.6780,0.0593);
 
@@ -198,14 +231,11 @@ fn analyze(@builtin(global_invocation_id) id:vec3u, @builtin(local_invocation_in
 // surface, in linear BT.709 where 1.0 is the system's SDR white. `scale` is
 // that white in the surface's own units (1 on Apple EDR, SDR white / 80 nits
 // on Windows scRGB) and `headroom` the brightest the display shows right now,
-// as a multiple of it.
-struct Display { scale:f32, headroom:f32, pad0:f32, pad1:f32 };
+// as a multiple of it. peak is the maximum primary of the enabled elements,
+// in the same units as headroom.
+struct Display { scale:f32, headroom:f32, peak:f32, pad:f32 };
 @group(0) @binding(5) var shown: texture_storage_2d<rgba16float,write>;
 @group(0) @binding(6) var<uniform> display: Display;
-
-// The top of the HLG signal: its 1000-nit reference display over 203-nit
-// diffuse white, which the preview puts at SDR white.
-const SIGNAL_PEAK=1000.0/203.0;
 
 // What the signal `pack` writes shows on that reference display, back in BT.709
 // and relative to diffuse white. Quantisation and chroma subsampling aside, this
@@ -221,20 +251,20 @@ fn reference_light(lin:vec3f)->vec3f {
 // Fit the signal into the headroom the display has right now. Up to SDR white
 // the light is shown as it is, so the picture's diffuse white matches the
 // interface around it; above, a rational curve with slope 1 there reaches the
-// headroom exactly at the signal's peak. Without headroom (macOS raises it only
+// headroom exactly at the composition's peak. Without headroom (macOS raises it only
 // once extended-range content is on screen) highlights clip. Scaling by maxRGB
 // keeps the hue.
-fn fit_headroom(rel:vec3f, headroom:f32)->vec3f {
+fn fit_headroom(rel:vec3f, headroom:f32, peak:f32)->vec3f {
     let m=max(rel.r,max(rel.g,rel.b));
     let knee=1.0;
-    if headroom>=SIGNAL_PEAK || m<=knee {
+    if m<=knee {
         return rel;
     }
-    if headroom<knee+1e-3 {
-        return rel*(knee/m);
+    if headroom>=peak || headroom<knee+1e-3 {
+        return rel*min(1.0,headroom/m);
     }
-    let a=(SIGNAL_PEAK-knee)/(headroom-knee);
-    let x=(min(m,SIGNAL_PEAK)-knee)/(SIGNAL_PEAK-knee);
+    let a=(peak-knee)/(headroom-knee);
+    let x=(min(m,peak)-knee)/(peak-knee);
     return rel*((knee+(headroom-knee)*a*x/(1.0+(a-1.0)*x))/m);
 }
 
@@ -246,7 +276,7 @@ fn monitor(@builtin(global_invocation_id) id:vec3u) {
     let lin=composite(id.xy);
     var rel=clamp(lin,vec3f(0),vec3f(1));
     if cfg.hdr!=0u {
-        rel=fit_headroom(reference_light(lin),display.headroom);
+        rel=fit_headroom(reference_light(lin),display.headroom,display.peak);
     }
     textureStore(shown,id.xy,vec4f(rel*display.scale,1.0));
 }

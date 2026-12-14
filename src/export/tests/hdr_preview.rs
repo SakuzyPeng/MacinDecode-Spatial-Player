@@ -189,3 +189,187 @@ fn hdr_preview_scales_ui_and_limits_highlights_across_resizes_and_sdr_switch() {
         }
     }
 }
+
+const POSITION: [f32; 3] = [0.5, 0.5, 0.0];
+
+fn full_scale_object() -> crate::backend::offline::Picture {
+    use crate::{
+        backend::offline::Picture,
+        decoder::PlaybackKey,
+        scene_view::{ObjectEnergy, ObjectView, SceneViewMirror},
+    };
+    let mirror = SceneViewMirror::new();
+    let key = PlaybackKey::new(1, 0);
+    let object = ObjectView {
+        active: true,
+        gain: 1.,
+        position: POSITION,
+        energy: ObjectEnergy {
+            frames: 480,
+            sum_squares: 480.,
+            peak: 1.,
+        },
+        ..Default::default()
+    };
+    mirror.write(key, [object], 0, 48000);
+    let mut frame = Picture {
+        scene: mirror.read(key).unwrap(),
+        ..Default::default()
+    };
+    frame
+        .meters
+        .advance(&frame.scene, key, 48000, std::time::Instant::now());
+    frame
+}
+
+#[test]
+fn right_tip_stops_at_the_clip_marker() {
+    let settings = Config {
+        right: true,
+        hdr: true,
+        ..Default::default()
+    };
+    let picture = Composition {
+        frame: &full_scale_object(),
+        stage: &Stage::default(),
+        settings: &settings,
+        seconds: 0.,
+        source_seconds: 0.,
+        duration: 1.,
+    };
+    let ctx = egui::Context::default();
+    let rect = Rect::from_min_size(egui::Pos2::ZERO, vec2(960., 540.));
+    let mut tip = Rect::NOTHING;
+    let mut out = ctx.run_ui(
+        egui::RawInput {
+            screen_rect: Some(rect),
+            ..Default::default()
+        },
+        |ui| {
+            picture.overlay(ui.painter(), rect, |r, _, _| tip = r);
+        },
+    );
+    let marker = out
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Rect(r) if r.fill == crate::theme::WARNING => Some(r.rect),
+            _ => None,
+        })
+        .unwrap();
+    assert!(tip.width() > 0. && (tip.right() - marker.left()).abs() < 0.01);
+    out.textures_delta.clear();
+}
+
+/// Red in reference nits at the object's lit face and its meter tip. Red is
+/// the strongest primary in both fill colours, and in a full white highlight.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "the sample points are inside the fixed 640 by 512 target"
+)]
+fn highlight_red(gpu: &Gpu, settings: &Config, headroom: f32) -> (f32, f32) {
+    use crate::export::config::REFERENCE_WHITE_NITS;
+    let mut renderer = Renderer::new(
+        &gpu.device,
+        wgpu::TextureFormat::Bgra8Unorm,
+        eframe::egui_wgpu::RendererOptions::default(),
+    );
+    renderer.prepare_format(&gpu.device, HDR_FORMAT);
+    let ctx = egui::Context::default();
+    crate::theme::install(&ctx);
+    let rect = Rect::from_min_size(egui::Pos2::ZERO, vec2(640., 512.));
+    let mut stage = Stage::default();
+    stage.camera = stage.camera.with_angles(0., 89.);
+    let picture = Composition {
+        settings,
+        stage: &stage,
+        frame: &full_scale_object(),
+        seconds: 0.,
+        source_seconds: 0.,
+        duration: 1.,
+    };
+    let object = stage.camera.project(
+        crate::scene3d::scene::object_world_position(POSITION),
+        picture.stage_rect(rect),
+    );
+    let mut tip = None;
+    let target = HdrTarget {
+        format: HDR_FORMAT,
+        sdr_white: 1.,
+        headroom,
+    };
+    let mut preview = PreviewRenderer::default();
+    let out = ctx.run_ui(
+        egui::RawInput {
+            screen_rect: Some(rect),
+            ..Default::default()
+        },
+        |ui| {
+            // Locate the tip with the same text metrics as the compositor. The
+            // opaque preview blit covers these measuring shapes.
+            picture.overlay(ui.painter(), rect, |r, _, _| tip = Some(r.center()));
+            preview.paint(
+                ui.painter(),
+                rect,
+                &picture,
+                gpu,
+                HdrState::Active(target),
+                Some(4),
+            );
+        },
+    );
+    let red = render_red(gpu, &mut renderer, &ctx, out);
+    let sample = |p: egui::Pos2| {
+        red[p.y as usize * SIZE.width as usize + p.x as usize] * REFERENCE_WHITE_NITS
+    };
+    (sample(object), sample(tip.unwrap()))
+}
+
+#[test]
+#[ignore = "requires a GPU with float render targets"]
+fn hdr_ceilings_hold_below_paper_and_beside_clip_markers() {
+    use crate::export::config::{Motion, Rolloff};
+    let gpu = gpu();
+    let mut settings = Config {
+        hdr: true,
+        labels: false,
+        motion: Motion::Static,
+        ..Default::default()
+    };
+    settings.levels.rolloff = Rolloff::Hue;
+    settings.levels.stage = 203;
+    for (right, cap) in [(false, 80_u16), (true, 120), (true, 320)] {
+        settings.right = right;
+        settings.levels.objects = cap.into();
+        settings.levels.tips = cap.into();
+        let (object, tip) = highlight_red(&gpu, &settings, 5.);
+        for nits in [object, tip] {
+            assert!(
+                (nits - f32::from(cap)).abs() < 1.,
+                "right={right}, cap={cap}, object={object}, tip={tip}"
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires a GPU with float render targets"]
+fn hdr_preview_shows_full_brightness_as_soon_as_the_highlights_fit() {
+    use crate::export::config::{Motion, REFERENCE_WHITE_NITS};
+    let gpu = gpu();
+    let settings = Config {
+        hdr: true,
+        labels: false,
+        motion: Motion::Static,
+        ..Default::default()
+    };
+    for headroom in [1., 2., 3., 4.2, 5.] {
+        let (object, _) = highlight_red(&gpu, &settings, headroom);
+        let expected = (headroom * REFERENCE_WHITE_NITS).min(600.);
+        assert!(
+            (object - expected).abs() < 1.,
+            "{headroom}× showed {object} instead of {expected}"
+        );
+    }
+}

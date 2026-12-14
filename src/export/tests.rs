@@ -98,6 +98,32 @@ fn hdr_meter_tip_recovers_coverage_over_a_rounded_track() {
 
 #[test]
 #[ignore = "requires a compute GPU"]
+fn hdr_peak_fit_trades_saturation_for_peak_at_the_same_luminance() {
+    let result = probe_pack_shader(
+        r"
+        let colours=array<vec3f,3>(vec3f(5.0,0.5,0.1),vec3f(3.0),vec3f(1.5,0.2,0.05));
+        for(var i=0u;i<3u;i++) {
+            let c=fit_peak(colours[i],2.0);
+            output[2u*i]=u32(round(1000.0*max(c.r,max(c.g,c.b))));
+            output[2u*i+1u]=u32(round(1000.0*dot(c,vec3f(0.2126,0.7152,0.0722))));
+        }
+        let off=fit_peak(vec3f(5.0,0.5,0.1),0.0);
+        output[6]=u32(round(1000.0*off.r));
+    ",
+        7,
+    );
+    // Past Peak: the strongest primary lands on it and the luminance holds.
+    assert_eq!(result[0], 2000, "{result:?}");
+    assert!(result[1].abs_diff(1428) <= 1, "{result:?}");
+    // A luminance past Peak clips to a grey at Peak.
+    assert_eq!(&result[2..4], &[2000, 2000]);
+    // Under Peak, and in SDR, nothing moves.
+    assert_eq!(result[4], 1500);
+    assert_eq!(result[6], 5000);
+}
+
+#[test]
+#[ignore = "requires a compute GPU"]
 fn dolby_analysis_separates_saturated_rgb_from_lms_and_preserves_neutrals() {
     let result = probe_pack_shader(
         r"
