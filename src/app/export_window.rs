@@ -315,14 +315,18 @@ fn motion_slider(
 
 /// What the preview's display can show of an HDR export: whether its headroom
 /// holds the brightest level 1:1, or the preview compresses it.
-fn display_status(c: &Config, surface: HdrState) -> Option<(String, ui_kit::BadgeTone)> {
+fn display_status(
+    c: &Config,
+    stage: &Stage,
+    surface: HdrState,
+) -> Option<(String, ui_kit::BadgeTone)> {
     use ui_kit::BadgeTone;
     if !c.hdr {
         return None;
     }
     Some(match surface {
         HdrState::Active(target) => {
-            let needed = preview_peak(c);
+            let needed = preview_peak(c, stage);
             if target.headroom >= needed {
                 (
                     format!("Headroom {:.1}× · 1:1", target.headroom),
@@ -348,13 +352,27 @@ fn display_status(c: &Config, surface: HdrState) -> Option<(String, ui_kit::Badg
 
 // The transport row can barely fit its controls at minimum width. Keep the
 // display status with the title, where even the long warning has room.
-fn preview_heading(ui: &mut egui::Ui, c: &Config, surface: HdrState) {
+fn preview_heading(ui: &mut egui::Ui, c: &Config, stage: &Stage, surface: HdrState) {
     ui.horizontal_wrapped(|ui| {
         ui_kit::section_title(ui, "Composition preview");
-        if let Some((text, tone)) = display_status(c, surface) {
+        if let Some((text, tone)) = display_status(c, stage, surface) {
             ui_kit::badge(ui, &text, tone);
         }
     });
+}
+
+fn preview_camera_input(ui: &egui::Ui, rect: Rect, camera: &mut Camera) {
+    let response = ui.interact(rect, ui.id().with("camera-drag"), egui::Sense::drag());
+    if response.dragged() {
+        let d = response.drag_motion();
+        camera.orbit([d.x, d.y]);
+    }
+    if response.hovered() {
+        let scroll = ui.input(|i| i.smooth_scroll_delta.y);
+        if scroll != 0. {
+            camera.zoom(scroll);
+        }
+    }
 }
 
 /// The Paper row's presets, in nits.
@@ -889,7 +907,7 @@ impl Window {
     fn stage_controls(&self, ui: &mut egui::Ui, c: &mut Config) {
         ui_kit::section_title(ui, "Stage overlays");
         ui_kit::card(ui, |ui| {
-            ui.add_enabled_ui(!c.lyrics.hides_objects(), |ui| {
+            ui.add_enabled_ui(!self.stage.lyric_style(c).hides_objects(), |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.checkbox(&mut c.labels, "Object IDs")
                         .on_hover_text("Show channel names or object numbers on the faces.");
@@ -927,7 +945,7 @@ impl Window {
         ui_kit::section_title(ui, "Lyrics & cover");
         ui_kit::card(ui, |ui| {
             if let Some(doc) = &assets.lyrics {
-                c.lyrics.controls(ui, true);
+                c.lyrics.controls(ui, Some(assets));
                 if c.lyrics.mode != Mode::Off {
                     ui.horizontal_wrapped(|ui| {
                         if doc.timed {
@@ -1080,7 +1098,7 @@ impl Window {
         let now = Instant::now();
         let delta = (now - self.last).as_secs_f64();
         self.last = now;
-        preview_heading(ui, c, hdr.state(viewport));
+        preview_heading(ui, c, &self.stage, hdr.state(viewport));
         if self.total == 0 {
             ui.label("Reading source duration…");
             return;
@@ -1115,16 +1133,9 @@ impl Window {
         let (space, _) = ui.allocate_exact_size(vec2(width, height), egui::Sense::hover());
         let w = width.min(height * aspect);
         let rect = Rect::from_center_size(space.center(), vec2(w, w / aspect));
-        let response = ui.interact(rect, ui.id().with("camera-drag"), egui::Sense::drag());
-        if response.dragged() && c.lyrics.mode != crate::lyrics::Mode::Page {
-            let d = response.drag_motion();
-            self.stage.camera.orbit([d.x, d.y]);
-        }
-        if response.hovered() && c.lyrics.mode != crate::lyrics::Mode::Page {
-            let scroll = ui.input(|i| i.smooth_scroll_delta.y);
-            if scroll != 0. {
-                self.stage.camera.zoom(scroll);
-            }
+        let page = self.stage.lyric_style(c).mode == crate::lyrics::Mode::Page;
+        if !page {
+            preview_camera_input(ui, rect, &mut self.stage.camera);
         }
         let painter = ui.painter().with_clip_rect(rect);
         painter.rect_filled(rect, 0., theme::BACKGROUND);
@@ -1168,7 +1179,7 @@ impl Window {
         );
         self.preview_controls(ui, c, t);
         self.trim_timeline(ui, c);
-        if c.lyrics.mode != crate::lyrics::Mode::Page {
+        if !page {
             self.motion_readout(ui, c, t);
         }
     }
@@ -1435,6 +1446,64 @@ mod tests {
     use super::*;
 
     #[test]
+    fn missing_wall_art_restores_objects_and_their_hdr_headroom() {
+        use crate::export::config::{Levels, REFERENCE_WHITE_NITS, Rolloff};
+        use crate::lyrics::{Assets, LyricsDocument, Mode, Style, TrackArtwork};
+        use eframe::egui_wgpu::hdr::{HDR_FORMAT, HdrTarget};
+
+        let c = Config {
+            hdr: true,
+            meters: false,
+            trails: false,
+            lyrics: Style {
+                mode: Mode::Subtitles,
+                wall_cover: true,
+                hide_objects: true,
+                ..Default::default()
+            },
+            levels: Levels {
+                sung: 80,
+                objects: 600,
+                rolloff: Rolloff::Hue,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let surface = HdrState::Active(HdrTarget {
+            format: HDR_FORMAT,
+            sdr_white: 1.,
+            headroom: 2.,
+        });
+        for with_art in [true, false] {
+            let stage = Stage {
+                assets: Some(Arc::new(Assets {
+                    lyrics: LyricsDocument::parse(b"[00:00]song"),
+                    art: with_art.then(|| {
+                        Arc::new(TrackArtwork {
+                            size: [1, 1],
+                            rgba: vec![255; 4],
+                        })
+                    }),
+                    ..Default::default()
+                })),
+                ..Default::default()
+            };
+            let style = stage.lyric_style(&c);
+            assert_eq!(style.mode, Mode::Subtitles);
+            assert_eq!(style.hides_objects(), with_art);
+            let expected = if with_art {
+                1.
+            } else {
+                600. / REFERENCE_WHITE_NITS
+            };
+            assert!((preview_peak(&c, &stage) - expected).abs() < 0.001);
+            let (label, _) = display_status(&c, &stage, surface).unwrap();
+            assert_eq!(label.contains("1:1"), with_art);
+            assert_eq!(label.contains("compressed"), !with_art);
+        }
+    }
+
+    #[test]
     fn compressed_preview_status_fits_beside_the_heading() {
         use eframe::egui_wgpu::hdr::{HDR_FORMAT, HdrTarget};
 
@@ -1457,7 +1526,7 @@ mod tests {
                     screen_rect: Some(available),
                     ..Default::default()
                 },
-                |ui| preview_heading(ui, &c, surface),
+                |ui| preview_heading(ui, &c, &Stage::default(), surface),
             );
             let bounds = |needle: &str| {
                 out.shapes

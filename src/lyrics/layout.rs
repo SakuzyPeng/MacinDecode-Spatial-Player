@@ -175,13 +175,13 @@ fn regions(p: Pose, aspect: f32, player: Option<(f32, f32)>) -> (Plane, Rect) {
 impl Frame {
     pub fn new(
         assets: Arc<Assets>,
-        mut style: Style,
+        style: Style,
         pose: Pose,
         ms: i64,
         page: usize,
         aspect: f32,
     ) -> Self {
-        style.cover &= assets.art.is_some();
+        let style = style.for_assets(Some(&assets));
         let (plane, scene_uv) = regions(pose, aspect, None);
         let video_card = (pose.subtitle() >= 1.).then(|| {
             let dx = 0.018 / aspect.max(1.);

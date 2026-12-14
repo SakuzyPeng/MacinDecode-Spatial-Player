@@ -109,7 +109,7 @@ impl PlayerApp {
             .resizable(true)
             .vscroll(true)
             .show(ctx, |ui| {
-                prefs.style.controls(ui, false);
+                prefs.style.controls(ui, None);
                 ui.horizontal_wrapped(|ui| {
                     ui.label("View transition");
                     ui.add(
@@ -540,7 +540,7 @@ impl PlayerApp {
             }
             if style.mode.physical() || style.mode == Mode::Subtitles {
                 ui.separator();
-                style.screen_options(ui);
+                style.screen_options(ui, true);
             }
             if let Some(doc) = self
                 .lyrics

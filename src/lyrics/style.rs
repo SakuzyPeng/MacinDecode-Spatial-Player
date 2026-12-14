@@ -113,6 +113,15 @@ fn choices<T: Copy + PartialEq>(ui: &mut egui::Ui, label: &str, value: &mut T, l
     });
 }
 impl Style {
+    /// Resolve the saved choices for this track without overwriting them.
+    pub fn for_assets(mut self, assets: Option<&super::Assets>) -> Self {
+        if assets.is_none_or(|a| a.lyrics.is_none()) {
+            self.mode = Mode::Off;
+        }
+        self.cover &= assets.is_some_and(|a| a.art.is_some());
+        self
+    }
+
     pub fn album_wall(self) -> bool {
         self.mode == Mode::Subtitles && self.cover && self.wall_cover
     }
@@ -133,10 +142,10 @@ impl Style {
         self.hide_objects && self.embedded()
     }
 
-    pub fn screen_options(&mut self, ui: &mut egui::Ui) {
+    pub fn screen_options(&mut self, ui: &mut egui::Ui, allow_cover: bool) {
         let option = match self.mode {
-            Mode::Subtitles => Some((&mut self.wall_cover, "Cover on wall")),
-            Mode::Screen => Some((&mut self.screen_cover, "Cover on screen")),
+            Mode::Subtitles if allow_cover => Some((&mut self.wall_cover, "Cover on wall")),
+            Mode::Screen if allow_cover => Some((&mut self.screen_cover, "Cover on screen")),
             _ => None,
         };
         if let Some((value, label)) = option {
@@ -148,18 +157,20 @@ impl Style {
                 }
             }
         }
-        if self.mode.physical() || self.album_wall() {
+        if self.mode.physical() || (allow_cover && self.album_wall()) {
             ui.checkbox(&mut self.dark_screen, "Dark screen");
-        }
-        if self.embedded() {
-            ui.checkbox(&mut self.hide_objects, "Hide objects")
-                .on_hover_text(
-                    "Hide cubes, trails, labels and LFE cabinets. Audio and meters keep running.",
-                );
+            if self.embedded() {
+                ui.checkbox(&mut self.hide_objects, "Hide objects")
+                    .on_hover_text(
+                        "Hide cubes, trails, labels and LFE cabinets. Audio and meters keep running.",
+                    );
+            }
         }
     }
 
-    pub fn controls(&mut self, ui: &mut egui::Ui, export: bool) {
+    pub fn controls(&mut self, ui: &mut egui::Ui, export: Option<&super::Assets>) {
+        // Player preferences apply to future songs. An export has fixed assets.
+        let allow_cover = export.is_none_or(|a| a.art.is_some());
         choices(
             ui,
             "Layout",
@@ -172,7 +183,7 @@ impl Style {
                 (Mode::Page, "Lyrics"),
             ],
         );
-        if !export || self.mode.full() {
+        if export.is_none() || (allow_cover && self.mode.full()) {
             ui.checkbox(&mut self.cover, "Album cover");
         }
         if self.mode == Mode::Off {
@@ -186,8 +197,8 @@ impl Style {
                 &[(false, "In front wall"), (true, "Floating outside")],
             );
         }
-        self.screen_options(ui);
-        if self.mode.physical() || self.album_wall() {
+        self.screen_options(ui, allow_cover);
+        if self.mode.physical() || (allow_cover && self.album_wall()) {
             ui.horizontal_wrapped(|ui| {
                 ui.label("Thickness");
                 ui.add(

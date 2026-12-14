@@ -7,7 +7,7 @@
 //! callback copies that into the window. One wgpu path serves Apple EDR and
 //! Windows scRGB alike; only `HdrTarget` differs between them.
 use super::{
-    composition::Composition,
+    composition::{Composition, Stage},
     config::Config,
     render::{Compositor, Gpu, measure, pack_shader},
 };
@@ -30,14 +30,15 @@ pub fn preview_samples(requested: u32, supports: impl Fn(u32) -> bool) -> Option
 /// Headroom needed to show the enabled elements at full scale. A fixed bound
 /// for the composition keeps the preview curve steady as the audio changes.
 /// The display badge and the monitor shader use this same peak.
-pub fn preview_peak(c: &Config) -> f32 {
+pub fn preview_peak(c: &Config, stage: &Stage) -> f32 {
     let l = c.levels.resolve(c.peak);
-    let lyrics = if c.lyrics.mode == crate::lyrics::Mode::Off {
+    let style = stage.lyric_style(c);
+    let lyrics = if style.mode == crate::lyrics::Mode::Off {
         1.
     } else {
         l.lyric_lights().1.max(1.)
     };
-    if c.lyrics.mode == crate::lyrics::Mode::Page {
+    if style.mode == crate::lyrics::Mode::Page {
         return lyrics;
     }
     let primary = |colour: egui::Color32| {
@@ -46,7 +47,7 @@ pub fn preview_peak(c: &Config) -> f32 {
     };
     let accent = primary(theme::ACCENT);
     let mut peak = lyrics;
-    if !c.lyrics.hides_objects() {
+    if !style.hides_objects() {
         peak = peak.max(l.objects * accent);
         if c.trails {
             peak = peak.max(l.trails * accent);
@@ -238,7 +239,7 @@ impl Monitor {
             bytemuck::cast_slice(&[
                 target.sdr_white,
                 target.headroom,
-                preview_peak(picture.settings),
+                preview_peak(picture.settings, picture.stage),
                 0.0,
             ]),
         );
@@ -334,11 +335,12 @@ impl CallbackTrait for Blit {
 
 #[cfg(test)]
 mod tests {
-    use super::{Config, preview_peak, preview_samples};
+    use super::{Config, Stage, preview_peak, preview_samples};
     use crate::export::config::{Levels, REFERENCE_WHITE_NITS, Rolloff};
 
     #[test]
     fn preview_peak_counts_only_enabled_emitters_and_their_fill_colours() {
+        let stage = Stage::default();
         let mut c = Config {
             hdr: true,
             peak: 1000,
@@ -353,18 +355,18 @@ mod tests {
             },
             ..Default::default()
         };
-        assert!((preview_peak(&c) - 1.).abs() < f32::EPSILON);
+        assert!((preview_peak(&c, &stage) - 1.).abs() < f32::EPSILON);
         c.trails = true;
-        assert!((preview_peak(&c) * REFERENCE_WHITE_NITS - 500.).abs() < 0.001);
+        assert!((preview_peak(&c, &stage) * REFERENCE_WHITE_NITS - 500.).abs() < 0.001);
         c.trails = false;
         c.meters = true;
-        assert!((preview_peak(&c) * REFERENCE_WHITE_NITS - 320.).abs() < 0.001);
+        assert!((preview_peak(&c, &stage) * REFERENCE_WHITE_NITS - 320.).abs() < 0.001);
         c.levels.rolloff = Rolloff::Luminance;
-        let bottom = preview_peak(&c);
+        let bottom = preview_peak(&c, &stage);
         c.right = true;
-        assert!(bottom > preview_peak(&c));
+        assert!(bottom > preview_peak(&c, &stage));
         c.peak = 400;
-        assert!((preview_peak(&c) * REFERENCE_WHITE_NITS - 400.).abs() < 0.001);
+        assert!((preview_peak(&c, &stage) * REFERENCE_WHITE_NITS - 400.).abs() < 0.001);
     }
 
     #[test]

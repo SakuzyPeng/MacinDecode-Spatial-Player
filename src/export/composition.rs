@@ -6,7 +6,7 @@
 )]
 use super::config::Config;
 use crate::lyrics::{
-    Assets, Mode,
+    Assets, Mode, Style,
     layout::{Frame, Pose, rect as area},
 };
 use crate::scene3d::screen::{self, Board};
@@ -40,6 +40,12 @@ pub struct Stage {
     pub skin: Option<Arc<Skin>>,
     pub room: Option<RoomView>,
 }
+impl Stage {
+    pub fn lyric_style(&self, settings: &Config) -> Style {
+        settings.lyrics.for_assets(self.assets.as_deref())
+    }
+}
+
 pub struct Composition<'a> {
     pub settings: &'a Config,
     pub stage: &'a Stage,
@@ -50,12 +56,7 @@ pub struct Composition<'a> {
 }
 impl Composition<'_> {
     fn page(&self) -> bool {
-        self.settings.lyrics.mode == Mode::Page
-            && self
-                .stage
-                .assets
-                .as_ref()
-                .is_some_and(|a| a.lyrics.is_some())
+        self.stage.lyric_style(self.settings).mode == Mode::Page
     }
     /// The source clock includes the trim start. The camera deliberately
     /// uses the separate clip-relative clock.
@@ -65,8 +66,8 @@ impl Composition<'_> {
             return (camera, None, None);
         };
         let c = self.settings;
-        let style = c.lyrics;
-        let show = style.mode != Mode::Off && assets.lyrics.is_some();
+        let style = self.stage.lyric_style(c);
+        let show = style.mode != Mode::Off;
         let badge =
             c.cover_badge && !style.mode.full() && !style.cover_on_stage() && assets.art.is_some();
         if !show && !badge {
