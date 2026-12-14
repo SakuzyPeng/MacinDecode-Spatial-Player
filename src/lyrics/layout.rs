@@ -269,8 +269,8 @@ impl Frame {
                 margin = 0.338 * full;
                 self.cover = Some(contain(art.size, rect(0.036, 0.12, 0.267, 0.59), aspect));
             } else {
-                top = 0.255 * full;
-                self.cover = Some(contain(art.size, rect(0.045, 0.035, 0.32, 0.18), aspect));
+                top = 0.345 * full;
+                self.cover = Some(contain(art.size, rect(0.18, 0.025, 0.64, 0.185), aspect));
             }
         }
         (margin, top)

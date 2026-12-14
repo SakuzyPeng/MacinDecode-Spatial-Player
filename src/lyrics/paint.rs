@@ -129,14 +129,23 @@ impl Batch<'_> {
         };
         let unit = vec2(scale / units.x, scale / units.y);
         let beside_cover = style.cover && frame.assets.art.is_some() && self.plane.aspect >= 1.12;
-        let centred = if credit {
-            0.
-        } else if beside_cover {
+        let centred = if !credit && beside_cover {
             1. - frame.pose.full
         } else {
             1.
         };
-        let x = row.area.left() + (row.area.width() - galley.size().x * unit.x) * 0.5 * centred;
+        // Use the ink centre, so side bearings do not pull short names
+        // away from the album's centre line.
+        let middle = if galley.mesh_bounds.is_positive() {
+            galley.mesh_bounds.center().x
+        } else {
+            galley.size().x * 0.5
+        };
+        let x = mix(
+            row.area.left(),
+            row.area.center().x - middle * unit.x,
+            centred,
+        );
         let y = row.area.center().y - galley.size().y * unit.y * 0.5;
         let align = |value: f32, axis: f32| {
             if pixel {
@@ -323,12 +332,13 @@ pub fn paint(frame: &Frame, viewport: [f32; 2], fonts: &mut Fonts, vertices: &mu
             batch.alpha = frame.pose.full * frame.pose.shown;
             batch.cover(r);
             let wide = plane.aspect >= 1.12;
-            let x = if wide { r.left() } else { 0.40 };
-            let y = if wide { r.bottom() + 0.021 } else { 0.063 };
-            let w = if wide { 0.315 - x } else { 0.56 };
+            let w = if wide { 0.305 } else { 0.90 };
+            let x = r.center().x - w * 0.5;
+            let y = r.bottom() + if wide { 0.021 } else { 0.012 };
+            let scale = if wide { 1. } else { 0.75 };
             for (value, y, size, colour) in [
-                (&frame.assets.title, y, 0.062, base),
-                (&frame.assets.artist, y + 0.072, 0.045, sub),
+                (&frame.assets.title, y, 0.062 * scale, base),
+                (&frame.assets.artist, y + 0.072 * scale, 0.045 * scale, sub),
             ] {
                 let row = Row {
                     index: 0,
@@ -367,6 +377,56 @@ mod tests {
     use super::*;
     use crate::lyrics::{Assets, LyricsDocument, Style, layout::Pose};
     use std::sync::Arc;
+    #[test]
+    fn both_credit_lines_share_the_cover_axis_in_wide_and_tall_frames() {
+        let mut atlas = fonts::atlas();
+        let mut vertices = Vec::new();
+        let data = Arc::new(Assets {
+            title: "Long title · 長い曲名 〜 Night Version 〜".into(),
+            artist: "歌手名".into(),
+            lyrics: LyricsDocument::parse(b"[00:00]song"),
+            art: Some(Arc::new(crate::lyrics::TrackArtwork {
+                size: [400, 300],
+                rgba: Vec::new(),
+            })),
+            ..Assets::default()
+        });
+        for (width, height) in [(960., 600.), (600., 960.), (600., 600.)] {
+            for pixel in [false, true] {
+                let style = Style {
+                    mode: crate::lyrics::Mode::Page,
+                    pixel,
+                    arrow: false,
+                    ..Style::default()
+                };
+                let frame = Frame::new(
+                    data.clone(),
+                    style,
+                    Pose::of(style),
+                    1000,
+                    0,
+                    width / height,
+                );
+                let cover = frame.cover.unwrap();
+                paint(&frame, [width, height], &mut atlas, &mut vertices);
+                let center = frame.plane.map(cover.center())[0];
+                for ink in [DARK, [0.4, 0.31, 0.22]] {
+                    let mut bounds = Rect::NOTHING;
+                    for v in &vertices {
+                        if v.tint[..3] == ink {
+                            bounds.extend_with(pos2(v.clip[0], v.clip[1]));
+                        }
+                    }
+                    assert!(bounds.is_positive());
+                    assert!(
+                        (bounds.center().x - center).abs() * width * 0.5 <= 1.,
+                        "{bounds:?} vs {center}"
+                    );
+                    assert!(bounds.bottom() <= frame.plane.map(cover.left_bottom())[1]);
+                }
+            }
+        }
+    }
     #[test]
     fn page_centres_each_unaccompanied_line_and_uses_the_same_face_for_credits() {
         let mut atlas = fonts::atlas();
