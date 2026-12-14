@@ -1,5 +1,6 @@
 //! Local lyrics and artwork. All times are on the original media clock.
 //! A document is immutable and can be shared with an independent export.
+pub mod fonts;
 mod source;
 use serde::{Deserialize, Serialize};
 pub use source::{Assets, Loader, TrackArtwork};

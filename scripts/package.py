@@ -146,6 +146,7 @@ def license_report(destination):
                     "used_by": [{"crate": {"name": "SQLite (embedded by libsqlite3-sys)", "version": "", "repository": "https://sqlite.org"}}]})
     native = Path(os.environ["MACINRENDER_SOURCE_DIR"])
     legal_files = [ROOT / "LICENSE", ROOT / "assets/fonts/OFL.txt", native / "LICENSE", native / "docs/THIRD_PARTY_LICENSES.md"]
+    legal_files += sorted((ROOT / "assets/fonts/fusion-pixel").rglob("*.txt"))
     legal_files += sorted(path for path in (native / "third_party/licenses").rglob("*") if path.is_file())
     for index, path in enumerate(legal_files):
         cleaned.append({"id":f"native-{index}", "name":path.name, "text":path.read_text(encoding="utf-8", errors="replace"),

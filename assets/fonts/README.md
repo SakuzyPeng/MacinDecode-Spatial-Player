@@ -11,3 +11,14 @@ official [`notofonts/noto-cjk`](https://github.com/notofonts/noto-cjk) repositor
 - License: SIL Open Font License 1.1; see `OFL.txt`
 
 For an offline build, set `MACINDECODE_UI_FONT_PATH` to a local copy with the same digest.
+
+## Lyrics
+
+The complete Simplified Chinese and Japanese 12px proportional TTF faces come from
+[Fusion Pixel 2026.11.10](https://github.com/TakWolf/fusion-pixel-font/releases/tag/2026.11.10).
+For offline builds set `MACINDECODE_PIXEL_FONT_ARCHIVE` to the original
+`fusion-pixel-font-12px-proportional-ttf-v2026.11.10.zip`.
+The build verifies the archive and both extracted files against SHA-256 digests in
+`build.rs`. Both font downloads honor `MACINDECODE_UI_FONT_CACHE_DIR`.
+OFL notices for Fusion Pixel and its source fonts are in `fusion-pixel/` and
+are included in the packaged third-party notices.

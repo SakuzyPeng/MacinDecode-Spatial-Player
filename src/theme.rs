@@ -3,7 +3,7 @@ use eframe::egui::{
     epaint::text::{FontInsert, FontPriority, InsertFontFamily},
 };
 
-const NOTO_SANS_CJK_SC: &[u8] =
+pub(crate) const NOTO_SANS_CJK_SC: &[u8] =
     include_bytes!(concat!(env!("OUT_DIR"), "/NotoSansCJKsc-Regular.otf"));
 
 // Warm, paper-like tokens adapted to the visual language of shannon-player.

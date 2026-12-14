@@ -9,6 +9,9 @@ use sha2::{Digest, Sha256};
 const FONT_FILE_NAME: &str = "NotoSansCJKsc-Regular.otf";
 const FONT_OVERRIDE_ENV: &str = "MACINDECODE_UI_FONT_PATH";
 const FONT_CACHE_ENV: &str = "MACINDECODE_UI_FONT_CACHE_DIR";
+const PIXEL_ZIP: &str = "fusion-pixel-font-12px-proportional-ttf-v2026.11.10.zip";
+const PIXEL_SHA: &str = "aa6b4da3f80d95af45f41d74b37db0fa3a832d7f428adeb7234b4758d50bbae9";
+const PIXEL_ENV: &str = "MACINDECODE_PIXEL_FONT_ARCHIVE";
 const FONT_SHA256: &str = "2c76254f6fc379fddfce0a7e84fb5385bb135d3e399294f6eeb6680d0365b74b";
 const FONT_URL: &str = "https://raw.githubusercontent.com/notofonts/noto-cjk/165c01b46ea533872e002e0785ff17e44f6d97d8c/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf";
 
@@ -16,6 +19,7 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-env-changed={FONT_OVERRIDE_ENV}");
     println!("cargo:rerun-if-env-changed={FONT_CACHE_ENV}");
+    println!("cargo:rerun-if-env-changed={PIXEL_ENV}");
 
     println!("cargo::rustc-check-cfg=cfg(video_export)");
     if env::var_os("CARGO_FEATURE_VIDEO_EXPORT").is_some()
@@ -33,6 +37,61 @@ fn main() {
     if let Err(error) = prepare_ui_font() {
         panic!("failed to prepare the UI font: {error}");
     }
+    prepare_pixel_fonts().expect("prepare Fusion Pixel");
+}
+
+fn prepare_pixel_fonts() -> Result<(), String> {
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    let variants = [
+        (
+            "zh_hans",
+            "7e93fedda2c55bb37badb2262aaf43b08e3cb5976a0e3de2d90986ce59fe902e",
+        ),
+        (
+            "ja",
+            "360cdd712e863f19e7df50dfd7e17ebf3f99626d31739824852501adcca5d30b",
+        ),
+    ];
+    let dest = |name: &str| out.join(format!("fusion-{name}.ttf"));
+    let source = env::var_os(PIXEL_ENV);
+    if source.is_none()
+        && variants
+            .iter()
+            .all(|(name, sha)| verified(&dest(name), sha).is_ok())
+    {
+        return Ok(());
+    }
+    let cache = env::var_os(FONT_CACHE_ENV).map_or_else(|| out.clone(), PathBuf::from);
+    if !cache.is_absolute() {
+        return Err(format!("{FONT_CACHE_ENV} must be absolute"));
+    }
+    fs::create_dir_all(&cache).map_err(|e| e.to_string())?;
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(cache.join(".font.lock"))
+        .map_err(|e| e.to_string())?;
+    lock.lock().map_err(|e| e.to_string())?;
+    let bytes = if let Some(path) = source {
+        let path = PathBuf::from(path);
+        println!("cargo:rerun-if-changed={}", path.display());
+        verified(&path, PIXEL_SHA)?
+    } else {
+        let url = format!(
+            "https://github.com/TakWolf/fusion-pixel-font/releases/download/2026.11.10/{PIXEL_ZIP}"
+        );
+        download(&cache.join(PIXEL_ZIP), &url, PIXEL_SHA, PIXEL_ENV)?
+    };
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| e.to_string())?;
+    for (name, sha) in variants {
+        let entry = format!("fusion-pixel-12px-proportional-{name}.ttf");
+        let mut stream = zip.by_name(&entry).map_err(|e| e.to_string())?;
+        let mut file = fs::File::create(dest(name)).map_err(|e| e.to_string())?;
+        std::io::copy(&mut stream, &mut file).map_err(|e| e.to_string())?;
+        verified(&dest(name), sha)?;
+    }
+    Ok(())
 }
 
 fn embed_licenses() {
@@ -146,7 +205,16 @@ fn prepare_ui_font() -> Result<(), String> {
 }
 
 fn ensure_ui_font(destination: &Path) -> Result<Vec<u8>, String> {
-    if let Ok(bytes) = read_verified_font(destination) {
+    download(destination, FONT_URL, FONT_SHA256, FONT_OVERRIDE_ENV)
+}
+
+fn download(
+    destination: &Path,
+    url: &str,
+    sha: &str,
+    override_env: &str,
+) -> Result<Vec<u8>, String> {
+    if let Ok(bytes) = verified(destination, sha) {
         return Ok(bytes);
     }
     let partial = destination.with_extension("otf.part");
@@ -154,7 +222,7 @@ fn ensure_ui_font(destination: &Path) -> Result<Vec<u8>, String> {
         fs::remove_file(&partial)
             .map_err(|error| format!("could not remove stale {}: {error}", partial.display()))?;
     }
-    println!("cargo:warning=Downloading checksum-pinned Noto Sans CJK SC for the UI");
+    println!("cargo:warning=Downloading checksum-pinned font {url}");
     let status = Command::new("curl")
         .args([
             "--fail",
@@ -172,18 +240,18 @@ fn ensure_ui_font(destination: &Path) -> Result<Vec<u8>, String> {
         ])
         .arg("--output")
         .arg(&partial)
-        .arg(FONT_URL)
+        .arg(url)
         .status()
         .map_err(|error| {
-            format!("could not start curl ({error}); install curl or set {FONT_OVERRIDE_ENV}")
+            format!("could not start curl ({error}); install curl or set {override_env}")
         })?;
     if !status.success() {
         return Err(format!(
-            "curl could not download {FONT_URL}; set {FONT_OVERRIDE_ENV} for an offline build"
+            "curl could not download {url}; set {override_env} for an offline build"
         ));
     }
 
-    let bytes = read_verified_font(&partial)?;
+    let bytes = verified(&partial, sha)?;
     if destination.exists() {
         fs::remove_file(destination).map_err(|error| {
             format!(
@@ -203,6 +271,9 @@ fn ensure_ui_font(destination: &Path) -> Result<Vec<u8>, String> {
 }
 
 fn read_verified_font(path: &Path) -> Result<Vec<u8>, String> {
+    verified(path, FONT_SHA256)
+}
+fn verified(path: &Path, sha: &str) -> Result<Vec<u8>, String> {
     let bytes =
         fs::read(path).map_err(|error| format!("could not read {}: {error}", path.display()))?;
     let digest = Sha256::digest(&bytes);
@@ -211,9 +282,9 @@ fn read_verified_font(path: &Path) -> Result<Vec<u8>, String> {
         write!(&mut actual, "{byte:02x}")
             .map_err(|error| format!("could not format the font checksum: {error}"))?;
     }
-    if actual != FONT_SHA256 {
+    if actual != sha {
         return Err(format!(
-            "{} has SHA-256 {actual}, expected {FONT_SHA256}",
+            "{} has SHA-256 {actual}, expected {sha}",
             path.display()
         ));
     }
