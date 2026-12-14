@@ -1018,9 +1018,9 @@ In that case the player keeps the original level and skips the true peak limit.
     reach the level; where a primary would pass Peak, the colour gives up saturation instead, warming
     toward white. A ceiling at Peak therefore turns a full-scale object white.
   - **Reset** restores 100 / 600 / 220 / 320 nits, linked, True nit.
-- The preview's control row shows the display: **Headroom 4.2× · 1:1** when it can show the brightest level
-  as exported, **compressed** with the headroom needed when it cannot, and a note when the window has no
-  HDR surface and highlights clip.
+- The preview heading shows current headroom and **1:1** when the display can show the brightest level
+  as exported. Otherwise it shows **compressed** and the headroom needed. **SDR preview** means HDR
+  level adjustments appear only in the exported file.
 - **Resolution**: 1920 × 1080, 2560 × 1440, 3840 × 2160, 1080 × 1080 (square) or 1080 × 1920 (vertical); 30,
   60 or 120 fps; **MSAA** 4× or 8× (options your GPU cannot do are greyed out).
 - HEVC **Standard / High / Archival** quality is about 10 / 18 / 30 Mb/s at 1080p60, scaled with resolution and

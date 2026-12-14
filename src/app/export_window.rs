@@ -328,16 +328,55 @@ fn display_status(c: &Config, surface: HdrState) -> Option<(String, ui_kit::Badg
             }
         }
         HdrState::Pending => ("Requesting HDR display…".into(), BadgeTone::Neutral),
-        HdrState::Unsupported => (
-            "SDR display · highlights clipped".into(),
+        HdrState::Unsupported | HdrState::Off => (
+            "SDR preview · HDR levels unavailable".into(),
             BadgeTone::Warning,
         ),
-        HdrState::Off => return None,
     })
+}
+
+// The transport row can barely fit its controls at minimum width. Keep the
+// display status with the title, where even the long warning has room.
+fn preview_heading(ui: &mut egui::Ui, c: &Config, surface: HdrState) {
+    ui.horizontal_wrapped(|ui| {
+        ui_kit::section_title(ui, "Composition preview");
+        if let Some((text, tone)) = display_status(c, surface) {
+            ui_kit::badge(ui, &text, tone);
+        }
+    });
 }
 
 /// The Paper row's presets, in nits.
 const PAPER_PRESETS: [u32; 4] = [80, 100, 120, 203];
+
+fn hdr_controls(ui: &mut egui::Ui, c: &mut Config) {
+    ui.add_enabled_ui(c.hdr, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("Peak").color(theme::MUTED));
+            for n in [400, 600, 1000] {
+                ui.selectable_value(&mut c.peak, n, format!("{n} nit"));
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("Paper").color(theme::MUTED))
+                .on_hover_text("Sets the stage and meter panel papers together.");
+            for n in PAPER_PRESETS {
+                let on = c.levels.stage == n && c.levels.panel() == n;
+                let text = if n == 203 {
+                    "203 nit".to_owned()
+                } else {
+                    n.to_string()
+                };
+                if ui.selectable_label(on, text).clicked() {
+                    c.levels.stage = n;
+                    c.levels.panel = n;
+                }
+            }
+        });
+        ui_kit::hairline(ui);
+        hdr_levels(ui, c);
+    });
+}
 
 /// One row of "HDR element levels": a swatch, a name, the nit readout and a
 /// full-width slider under them. A highlight above Peak shows at Peak and says
@@ -411,7 +450,9 @@ fn hdr_levels(ui: &mut egui::Ui, c: &mut Config) {
     .show_header(ui, |ui| {
         ui.label("HDR element levels");
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.label(RichText::new(summary).monospace().color(theme::MUTED));
+            ui.add(
+                egui::Label::new(RichText::new(summary).monospace().color(theme::MUTED)).truncate(),
+            );
         });
     })
     .body(|ui| {
@@ -872,32 +913,7 @@ impl Window {
                 };
                 ui.selectable_value(&mut c.hdr, true, label);
             });
-            ui.add_enabled_ui(c.hdr, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new("Peak").color(theme::MUTED));
-                    for n in [400, 600, 1000] {
-                        ui.selectable_value(&mut c.peak, n, format!("{n} nit"));
-                    }
-                });
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new("Paper").color(theme::MUTED))
-                        .on_hover_text("Sets the stage and meter panel papers together.");
-                    for n in PAPER_PRESETS {
-                        let on = c.levels.stage == n && c.levels.panel() == n;
-                        let text = if n == 203 {
-                            "203 nit".to_owned()
-                        } else {
-                            n.to_string()
-                        };
-                        if ui.selectable_label(on, text).clicked() {
-                            c.levels.stage = n;
-                            c.levels.panel = n;
-                        }
-                    }
-                });
-                ui_kit::hairline(ui);
-                hdr_levels(ui, c);
-            });
+            hdr_controls(ui, c);
             egui::ComboBox::from_label("Resolution")
                 .selected_text(format!("{} × {}", c.size[0], c.size[1]))
                 .show_ui(ui, |ui| {
@@ -963,7 +979,7 @@ impl Window {
         let now = Instant::now();
         let delta = (now - self.last).as_secs_f64();
         self.last = now;
-        ui_kit::section_title(ui, "Composition preview");
+        preview_heading(ui, c, hdr.state(viewport));
         if self.total == 0 {
             ui.label("Reading source duration…");
             return;
@@ -1049,12 +1065,12 @@ impl Window {
             Stroke::new(1., theme::BORDER),
             egui::StrokeKind::Inside,
         );
-        self.preview_controls(ui, c, t, surface);
+        self.preview_controls(ui, c, t);
         self.trim_timeline(ui, c);
         self.motion_readout(ui, c, t);
     }
 
-    fn preview_controls(&mut self, ui: &mut egui::Ui, c: &Config, t: Timeline, surface: HdrState) {
+    fn preview_controls(&mut self, ui: &mut egui::Ui, c: &Config, t: Timeline) {
         ui.horizontal(|ui| {
             if ui
                 .button(if self.playing { "Pause" } else { "Play" })
@@ -1071,11 +1087,6 @@ impl Window {
             ));
             ui.selectable_value(&mut self.clip, false, "Full");
             ui.selectable_value(&mut self.clip, true, "Clip");
-            if let Some((text, tone)) = display_status(c, surface) {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui_kit::badge(ui, &text, tone);
-                });
-            }
         });
     }
 
@@ -1319,6 +1330,52 @@ impl Window {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compressed_preview_status_fits_beside_the_heading() {
+        use eframe::egui_wgpu::hdr::{HDR_FORMAT, HdrTarget};
+
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let c = Config {
+            hdr: true,
+            ..Config::default()
+        };
+        let surface = HdrState::Active(HdrTarget {
+            format: HDR_FORMAT,
+            sdr_white: 1.0,
+            headroom: 1.5,
+        });
+        // The preview gets 60% of the window minus the central panel margins.
+        for width in [750., 900., 1170.] {
+            let available = Rect::from_min_size(egui::Pos2::ZERO, vec2(width * 0.6 - 24., 40.));
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(available),
+                    ..Default::default()
+                },
+                |ui| preview_heading(ui, &c, surface),
+            );
+            let bounds = |needle: &str| {
+                out.shapes
+                    .iter()
+                    .find_map(|s| match &s.shape {
+                        egui::Shape::Text(t) if t.galley.text().contains(needle) => {
+                            Some(t.visual_bounding_rect())
+                        }
+                        _ => None,
+                    })
+                    .unwrap()
+            };
+            let title = bounds("COMPOSITION PREVIEW");
+            let warning = bounds("compressed");
+            assert!(
+                title.right() < warning.left() && available.contains_rect(warning),
+                "{title:?}, {warning:?} at {width}"
+            );
+            out.textures_delta.clear();
+        }
+    }
 
     #[test]
     fn export_results_fit_inside_the_footer() {
