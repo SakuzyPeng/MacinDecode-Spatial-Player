@@ -253,11 +253,17 @@ decide.
 ## Lyrics and covers
 
 The scene title row groups the counters, lyrics menu, export and recenter controls. At narrow
-widths the counters move into **…**. Showing lyrics hides the **OBJECTS**, **LFE**, **POSITION**
-and **BUFFER** strip. The first track with lyrics opens in **Subtitles**.
-On a track without lyrics, the menu reads **Lyrics** and the object scene stays visible. The
-transport can still show artwork. The next track with lyrics restores your layout. Browsing
-the library leaves the playing track's lyrics in place.
+widths the counters move into **…**. Showing lyrics or album details on stage hides the
+**OBJECTS**, **LFE**, **POSITION** and **BUFFER** strip. The first track with lyrics opens
+in **Subtitles**. Browsing the library leaves the playing track's lyrics and artwork in place.
+
+**For tracks with artwork and no lyrics**, the cover starts in the transport by default.
+Open **Lyrics** in the scene title row and choose **Subtitles → Cover on wall** or
+**Screen → Cover on screen** to center the cover, title and artist on the display. You can
+also enable **Album cover** in **Lyrics Wall** or **Lyrics**. The menu then reads **Album**.
+The caption card disappears, freeing up space for the scene.
+Lyrics return in the selected layout on the next track that has them. Tracks with neither
+lyrics nor artwork keep the object view.
 
 | Layout | Display | Artwork |
 |---|---|---|
@@ -1040,6 +1046,11 @@ Opening the window copies the active lyric settings. Edits under **Lyrics & cove
 to this export window. Choose one layout per video. Use **Subtitles** or **Floating outside**
 for lyrics that stay visible throughout an orbit. **Lyrics** hides the 3D scene,
 camera controls, object labels and meters. For plain text select a **Static line**.
+
+For tracks with artwork and no lyrics, choose **Front wall**, **Compact screen**, **Full screen**
+or **Album page** under **Lyrics & cover → Album display**. Select **Off** to use the corner
+badge alone. In HDR, **Credits white** controls the title and artist brightness, and
+**Cover white** controls artwork brightness.
 
 **Cover in upper left** is off by default for Off, Subtitles and Screen. The badge stays hidden
 when **Cover on wall** or **Cover on screen** is active. The export window has its own

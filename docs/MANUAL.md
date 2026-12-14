@@ -197,10 +197,13 @@ Demo 默认 **Repeat one** 循环播放；底部播放模式可改为 **Play onc
 ## 歌词与封面
 
 场景标题栏集中显示对象计数、歌词菜单、导出和回正操作。空间不足时可在 **…** 中查看计数。
-显示歌词时会收起 **OBJECTS、LFE、POSITION、BUFFER** 四项指标。
-初次播放有歌词的曲目时显示 **Subtitles**。没有歌词时菜单显示 **Lyrics**，
-播放器暂时收起歌词，保留对象视图和可用的播放栏封面。下一首有歌词时恢复上次的选择。单击曲库条目只会浏览文件，
-歌词始终跟随正在播放的曲目。
+在场景内显示歌词或专辑信息时会收起 **OBJECTS、LFE、POSITION、BUFFER** 四项指标。
+初次播放有歌词的曲目时显示 **Subtitles**。单击曲库条目只会浏览文件，歌词与封面始终跟随正在播放的曲目。
+
+**只有封面、没有歌词时**，默认在播放栏显示封面。打开场景标题栏的 **Lyrics** 菜单，
+选择 **Subtitles → Cover on wall** 或 **Screen → Cover on screen**，即可在前墙或双行屏上居中显示封面、歌名和歌手。
+也可以选择 **Lyrics Wall** 或 **Lyrics** 并开启 **Album cover**。此时菜单显示 **Album**，画框下方不留空字幕卡。
+切换到有歌词的曲目后，歌词会按所选布局出现。两者都没有时保留对象视图。
 
 | 布局 | 画面 | 封面位置 |
 |---|---|---|
@@ -831,6 +834,10 @@ OpenJOC 验证。听到对象位置与声音不符时，先看这一行。
 打开窗口时继承当前歌词设置。**Lyrics & cover** 中的修改只影响本次导出窗口。每段视频使用一种布局，
 要让歌词在所有视角都可见，选 **Subtitles** 或将三维屏幕设为 **Floating outside**。**Lyrics** 会隐藏三维场景、
 镜头控件、对象标注和电平表。纯文本可选 **Static line** 固定浏览位置。
+
+只有封面时，在 **Lyrics & cover → Album display** 选择 **Front wall**（前墙）、**Compact screen**（紧凑屏）、
+**Full screen**（整面屏）或 **Album page**（独立专辑页）。选 **Off** 可单独使用左上角封面角标。
+HDR 下，**Credits white** 调整歌名和歌手的白色亮度，**Cover white** 调整封面亮度。
 
 **Cover in upper left** 可在字幕、双行屏或关闭歌词时单独启用直角封面角标，默认关闭。
 选用 **Cover on wall** 或 **Cover on screen** 后不会重复添加角标。导出窗口可独立设置屏幕配色和 **Hide objects**。
