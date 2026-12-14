@@ -791,3 +791,121 @@ fn channel_meter_labels_match_source_order_in_both_export_layouts() {
         }
     }
 }
+
+#[test]
+#[ignore = "requires a GPU, HEVC Main 10, ProRes, ffmpeg and ffprobe"]
+fn lyric_exports_share_cover_and_clock_across_formats() {
+    use crate::lyrics::{Assets, LyricsDocument, Mode, Style, TrackArtwork};
+    let gpu = gpu();
+    let temp = tempfile::tempdir().unwrap();
+    let fixture = Arc::new(Assets {
+        title: "Night window".into(),
+        artist: "Demo".into(),
+        lyrics: LyricsDocument::parse(
+            "[00:00]before\n[00:01]遠い[00:02]街の灯り[00:03]\n[00:01]♪ 远方的灯火".as_bytes(),
+        ),
+        art: Some(Arc::new(TrackArtwork {
+            size: [8, 8],
+            rgba: [22, 230, 51, 255].repeat(64),
+        })),
+        ..Default::default()
+    });
+    for (mode, fps, size, hdr, prores) in [
+        (Mode::Subtitles, 30, [1080, 1920], false, false),
+        (Mode::Screen, 60, [1920, 1080], true, true),
+        (Mode::Wall, 60, [1080, 1080], false, true),
+        (Mode::Page, 120, [3840, 2160], true, false),
+    ] {
+        let style = Style {
+            mode,
+            outside: mode == Mode::Wall,
+            ..Default::default()
+        };
+        let job = Request {
+            source: PlaybackSource::Demo,
+            timeline: Timeline {
+                start: 72_000,
+                end: 76_800,
+                rate: 48000,
+                fps,
+            },
+            stage: Stage {
+                assets: Some(fixture.clone()),
+                ..Default::default()
+            },
+            settings: Config {
+                lyrics: style,
+                cover_badge: true,
+                size,
+                fps,
+                hdr,
+                prores,
+                sound: false,
+                ..Default::default()
+            },
+            audio: OutputSettings::default(),
+            output: temp
+                .path()
+                .join(if prores { "lyrics.mov" } else { "lyrics.mp4" }),
+            replace: true,
+            gpu: gpu.clone(),
+        };
+        run(&job, &Arc::new(false.into()), |_| {}).unwrap();
+        let probe = Command::new("ffprobe")
+            .args(["-v", "error", "-show_streams", "-of", "json"])
+            .arg(&job.output)
+            .output()
+            .unwrap();
+        let summary: serde_json::Value = serde_json::from_slice(&probe.stdout).unwrap();
+        let stream = &summary["streams"][0];
+        assert_eq!(stream["nb_frames"], (fps / 10).to_string());
+        assert_eq!(
+            stream["color_transfer"],
+            if hdr { "arib-std-b67" } else { "bt709" }
+        );
+        assert_eq!(stream["width"], size[0]);
+        assert_eq!(stream["height"], size[1]);
+        if hdr && !prores {
+            assert!(
+                stream["side_data_list"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|side| side["dv_profile"] == 8
+                        && side["dv_bl_signal_compatibility_id"] == 4)
+            );
+        }
+        let decoded = Command::new("ffmpeg")
+            .args(["-v", "error", "-i"])
+            .arg(&job.output)
+            .args([
+                "-frames:v",
+                "1",
+                "-vf",
+                "scale=480:-2",
+                "-pix_fmt",
+                "rgb24",
+                "-f",
+                "rawvideo",
+                "-",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            decoded.status.success(),
+            "{}",
+            String::from_utf8_lossy(&decoded.stderr)
+        );
+        let green = decoded
+            .stdout
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .filter(|[r, g, b]| *g > r.saturating_add(40) && *g > b.saturating_add(40))
+            .count();
+        assert!(
+            green > 60,
+            "{mode:?}: cover missing after encode, green pixels {green}"
+        );
+    }
+}

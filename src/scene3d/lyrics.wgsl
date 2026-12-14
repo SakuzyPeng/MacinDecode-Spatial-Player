@@ -34,9 +34,14 @@ fn pixel(in:Out)->vec4f{
     return ink;
 }
 @fragment fn srgb(in:Out)->@location(0) vec4f{return pixel(in);}
-@fragment fn linear(in:Out)->@location(0) vec4f{
+fn decoded(in:Out)->vec4f{
     let ink=pixel(in);
     let c=ink.rgb;
     let rgb=select(pow((c+0.055)/1.055,vec3f(2.4)),c/12.92,c<=vec3f(0.04045));
-    return vec4f(rgb*in.material.y,ink.a);
+    return vec4f(rgb,ink.a);
+}
+@fragment fn linear_sdr(in:Out)->@location(0) vec4f{return decoded(in);}
+@fragment fn linear(in:Out)->@location(0) vec4f{
+    let ink=decoded(in);
+    return vec4f(ink.rgb*in.material.y,ink.a);
 }

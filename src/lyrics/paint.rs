@@ -22,7 +22,7 @@ const WHITE: [f32; 3] = [0.95, 0.96, 1.];
 const SUB: [f32; 3] = [0.75, 0.81, 0.93];
 pub const GOLD: [f32; 3] = [1., 0.805, 0.455];
 const DARK: [f32; 3] = [0.19, 0.15, 0.115];
-const COPPER: [f32; 3] = [0.66, 0.29, 0.095];
+pub const COPPER: [f32; 3] = [0.66, 0.29, 0.095];
 
 struct Batch<'a> {
     vertices: &'a mut Vec<Vertex>,

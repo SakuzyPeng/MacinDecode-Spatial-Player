@@ -105,13 +105,13 @@ impl Renderer {
             },
             fragment: Some(wgpu::FragmentState {
                 module: &module,
-                entry_point: Some(
-                    if format.is_srgb() || format == wgpu::TextureFormat::Rgba16Float {
-                        "linear"
-                    } else {
-                        "srgb"
-                    },
-                ),
+                entry_point: Some(if format.is_srgb() {
+                    "linear_sdr"
+                } else if format == wgpu::TextureFormat::Rgba16Float {
+                    "linear"
+                } else {
+                    "srgb"
+                }),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format,

@@ -373,3 +373,94 @@ fn hdr_preview_shows_full_brightness_as_soon_as_the_highlights_fit() {
         );
     }
 }
+
+#[test]
+#[ignore = "requires a GPU with float render targets"]
+fn hdr_lyrics_and_album_use_independent_white_and_peak() {
+    use crate::export::config::{REFERENCE_WHITE_NITS, Rolloff};
+    use crate::lyrics::{Assets, LyricsDocument, Mode, Style, TrackArtwork};
+    use std::sync::Arc;
+    let gpu = gpu();
+    let mut renderer = Renderer::new(
+        &gpu.device,
+        wgpu::TextureFormat::Bgra8Unorm,
+        eframe::egui_wgpu::RendererOptions::default(),
+    );
+    renderer.prepare_format(&gpu.device, HDR_FORMAT);
+    let ctx = egui::Context::default();
+    let mut preview = PreviewRenderer::default();
+    let rect = Rect::from_min_size(egui::Pos2::ZERO, vec2(640., 512.));
+    let stage = Stage {
+        assets: Some(Arc::new(Assets {
+            lyrics: LyricsDocument::parse(b"[00:00]TEST[00:01]ABCD[00:02]"),
+            art: Some(Arc::new(TrackArtwork {
+                size: [2, 2],
+                rgba: vec![255; 16],
+            })),
+            ..Default::default()
+        })),
+        ..Default::default()
+    };
+    let mut c = Config {
+        hdr: true,
+        peak: 400,
+        lyrics: Style {
+            mode: Mode::Page,
+            lift: crate::lyrics::Lift::Off,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    c.levels.rolloff = Rolloff::Hue;
+    for (cover, text, hot) in [(100_u16, 160_u16, 320_u16), (203, 80, 1000)] {
+        c.levels.artwork = cover.into();
+        c.levels.lyrics = text.into();
+        c.levels.sung = hot.into();
+        let picture = Composition {
+            settings: &c,
+            stage: &stage,
+            frame: &Default::default(),
+            seconds: 0.,
+            source_seconds: 1.,
+            duration: 2.,
+        };
+        let out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(rect),
+                ..Default::default()
+            },
+            |ui| {
+                preview.paint(
+                    ui.painter(),
+                    rect,
+                    &picture,
+                    &gpu,
+                    HdrState::Active(HdrTarget {
+                        format: HDR_FORMAT,
+                        sdr_white: 1.,
+                        headroom: 5.,
+                    }),
+                    Some(4),
+                );
+            },
+        );
+        let red = render_red(&gpu, &mut renderer, &ctx, out);
+        let nits = |x: usize, y: usize| red[y * 640 + x] * REFERENCE_WHITE_NITS;
+        assert!((nits(108, 208) - f32::from(cover)).abs() < 1.);
+        let mut peak = 0_f32;
+        let mut remaining = 0_f32;
+        for y in 186..259 {
+            for x in 216..480 {
+                peak = peak.max(nits(x, y));
+                if x >= 320 {
+                    remaining = remaining.max(nits(x, y));
+                }
+            }
+        }
+        assert!((peak - f32::from(hot.min(400))).abs() < 1.5, "{peak} nits");
+        assert!(
+            (remaining - f32::from(text) * 0.890).abs() < 2.,
+            "{remaining} nits"
+        );
+    }
+}

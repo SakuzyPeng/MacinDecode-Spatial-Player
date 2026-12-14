@@ -48,6 +48,9 @@ pub enum Rolloff {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Levels {
+    pub lyrics: u32,
+    pub artwork: u32,
+    pub sung: u32,
     pub stage: u32,
     pub panel: u32,
     /// The meter panel follows the stage paper.
@@ -60,6 +63,9 @@ pub struct Levels {
 impl Default for Levels {
     fn default() -> Self {
         Self {
+            lyrics: 160,
+            artwork: 100,
+            sung: 320,
             stage: 100,
             panel: 100,
             linked: true,
@@ -82,7 +88,14 @@ impl Levels {
         let paper = |n: &mut u32| *n = (*n).clamp(*PAPER_NITS.start(), *PAPER_NITS.end());
         paper(&mut self.stage);
         paper(&mut self.panel);
-        for n in [&mut self.objects, &mut self.trails, &mut self.tips] {
+        paper(&mut self.lyrics);
+        paper(&mut self.artwork);
+        for n in [
+            &mut self.objects,
+            &mut self.trails,
+            &mut self.tips,
+            &mut self.sung,
+        ] {
             *n = (*n).clamp(HIGHLIGHT_FLOOR_NITS, 1000);
         }
     }
@@ -94,6 +107,9 @@ impl Levels {
     pub fn resolve(&self, peak: u32) -> Resolved {
         let relative = |nits: u32| nits as f32 / REFERENCE_WHITE_NITS;
         Resolved {
+            lyrics: relative(self.lyrics),
+            artwork: relative(self.artwork),
+            sung: relative(self.sung.min(peak)),
             stage: relative(self.stage),
             panel: relative(self.panel()),
             objects: relative(self.objects.min(peak)),
@@ -109,6 +125,9 @@ impl Levels {
 /// linear 1.0 in the composite.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Resolved {
+    pub lyrics: f32,
+    pub artwork: f32,
+    pub sung: f32,
     pub stage: f32,
     pub panel: f32,
     pub objects: f32,
@@ -116,6 +135,31 @@ pub struct Resolved {
     pub tips: f32,
     pub peak: f32,
     pub luminance: bool,
+}
+
+impl Resolved {
+    /// The same ink and reference measure feed the monitor headroom bound
+    /// and the scene shader. Peak fitting happens once after blending.
+    pub fn lyric_lights(self, style: crate::lyrics::Style) -> ([f32; 3], f32) {
+        let ink = if style.mode == crate::lyrics::Mode::Page && !style.dark {
+            crate::lyrics::paint::COPPER
+        } else {
+            crate::lyrics::paint::GOLD
+        };
+        let [r, g, b] = ink.map(|c| {
+            if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        });
+        let rgb = eframe::egui::Rgba::from_rgb(r, g, b);
+        let gain = self.sung / super::render::measure(rgb, self.luminance);
+        (
+            [self.lyrics, self.artwork, gain],
+            (gain * super::render::measure(rgb, false)).min(self.peak),
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

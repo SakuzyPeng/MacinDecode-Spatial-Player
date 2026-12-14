@@ -437,7 +437,7 @@ fn level_row(
     });
 }
 
-/// The per-element HDR levels: two papers and three highlight ceilings.
+/// Per-element HDR papers and highlight ceilings.
 fn hdr_levels(ui: &mut egui::Ui, c: &mut Config) {
     use export::config::{HIGHLIGHT_FLOOR_NITS, Levels, PAPER_NITS, Rolloff};
     let peak = c.peak;
@@ -475,6 +475,20 @@ fn hdr_levels(ui: &mut egui::Ui, c: &mut Config) {
             !*linked
         });
         let highlight = HIGHLIGHT_FLOOR_NITS..=peak;
+        level_row(ui, paper, "Lyric white", &mut l.lyrics, PAPER_NITS, |_| {
+            true
+        });
+        level_row(ui, paper, "Cover white", &mut l.artwork, PAPER_NITS, |_| {
+            true
+        });
+        level_row(
+            ui,
+            (theme::ACCENT, theme::INK),
+            "Lyric highlight",
+            &mut l.sung,
+            highlight.clone(),
+            |_| true,
+        );
         let trail = egui::Color32::from_rgb(220, 181, 146);
         level_row(
             ui,

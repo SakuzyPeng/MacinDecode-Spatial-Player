@@ -32,12 +32,20 @@ pub fn preview_samples(requested: u32, supports: impl Fn(u32) -> bool) -> Option
 /// The display badge and the monitor shader use this same peak.
 pub fn preview_peak(c: &Config) -> f32 {
     let l = c.levels.resolve(c.peak);
+    let lyrics = if c.lyrics.mode == crate::lyrics::Mode::Off {
+        1.
+    } else {
+        l.lyric_lights(c.lyrics).1.max(1.)
+    };
+    if c.lyrics.mode == crate::lyrics::Mode::Page {
+        return lyrics;
+    }
     let primary = |colour: egui::Color32| {
         let rgb = egui::Rgba::from(colour);
         measure(rgb, false) / measure(rgb, l.luminance)
     };
     let accent = primary(theme::ACCENT);
-    let mut peak = l.objects * accent;
+    let mut peak = (l.objects * accent).max(lyrics);
     if c.trails {
         peak = peak.max(l.trails * accent);
     }

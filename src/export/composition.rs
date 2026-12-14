@@ -86,6 +86,9 @@ impl Composition<'_> {
             stage.aspect_ratio(),
         );
         let (camera, board) = screen::place(camera, self.room(), Some(&mut layer), c.lyric_page);
+        if c.hdr {
+            layer.lights = c.levels.resolve(c.peak).lyric_lights(style).0;
+        }
         if badge {
             let edge = stage.width().min(stage.height());
             let w = edge / stage.width();
