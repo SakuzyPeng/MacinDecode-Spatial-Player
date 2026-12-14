@@ -41,6 +41,9 @@ pub struct Stage {
     pub room: Option<RoomView>,
 }
 impl Stage {
+    pub fn has_lyrics(&self) -> bool {
+        self.assets.as_ref().is_some_and(|a| a.lyrics.is_some())
+    }
     pub fn lyric_style(&self, settings: &Config) -> Style {
         settings.lyrics.for_assets(self.assets.as_deref())
     }
@@ -472,6 +475,64 @@ pub fn timecode(seconds: f64, fps: u32) -> String {
 mod lyric_tests {
     use super::*;
     use crate::{backend::offline::Timeline, lyrics::LyricsDocument};
+    #[test]
+    fn artwork_without_lyrics_uses_one_display_and_no_highlight_headroom() {
+        use crate::lyrics::TrackArtwork;
+        let stage = Stage {
+            assets: Some(Arc::new(Assets {
+                title: "Night window".into(),
+                artist: "Demo".into(),
+                art: Some(Arc::new(TrackArtwork {
+                    size: [1, 1],
+                    rgba: vec![255; 4],
+                })),
+                ..Default::default()
+            })),
+            camera: Camera::default().with_angles(0., 12.),
+            ..Default::default()
+        };
+        let frame = Picture::default();
+        let rect = area(0., 0., 1920., 1080.);
+        for mode in [
+            Mode::Subtitles,
+            Mode::Screen,
+            Mode::Wall,
+            Mode::Page,
+            Mode::Off,
+        ] {
+            let config = Config {
+                hdr: true,
+                cover_badge: true,
+                meters: false,
+                lyrics: Style {
+                    mode,
+                    wall_cover: true,
+                    screen_cover: true,
+                    hide_objects: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let picture = Composition {
+                settings: &config,
+                stage: &stage,
+                frame: &frame,
+                seconds: 1.,
+                source_seconds: 7.,
+                duration: 10.,
+            };
+            let (_, board, layer) = picture.layers(rect);
+            let layer = layer.unwrap();
+            assert!(layer.rows.is_empty() && layer.video_card.is_none());
+            assert_eq!(layer.cover.is_some(), mode != Mode::Off);
+            assert_eq!(layer.badge.is_some(), mode == Mode::Off);
+            assert_eq!(board.is_some(), config.lyrics.embedded());
+            if mode != Mode::Off {
+                assert!((crate::export::monitor::preview_peak(&config, &stage) - 1.).abs() < 0.001);
+            }
+        }
+    }
+
     #[test]
     fn clipped_source_clock_and_settled_layout_are_independent_of_camera_and_fps() {
         let stage = Stage {

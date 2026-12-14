@@ -792,31 +792,47 @@ fn channel_meter_labels_match_source_order_in_both_export_layouts() {
     }
 }
 
-#[test]
-#[ignore = "requires a GPU, HEVC Main 10, ProRes, ffmpeg and ffprobe"]
-fn lyric_exports_share_cover_and_clock_across_formats() {
-    use crate::lyrics::{Assets, LyricsDocument, Mode, Style, TrackArtwork};
-    let gpu = gpu();
-    let temp = tempfile::tempdir().unwrap();
-    let fixture = Arc::new(Assets {
+fn album_fixture(lyrics: Option<crate::lyrics::LyricsDocument>) -> Arc<crate::lyrics::Assets> {
+    use crate::lyrics::{Assets, TrackArtwork};
+    Arc::new(Assets {
         title: "Night window".into(),
         artist: "Demo".into(),
-        lyrics: LyricsDocument::parse(
-            "[00:00]before\n[00:01]遠い[00:02]街の灯り[00:03]\n[00:01]♪ 远方的灯火".as_bytes(),
-        ),
+        lyrics,
         art: Some(Arc::new(TrackArtwork {
             size: [8, 8],
             rgba: [22, 230, 51, 255].repeat(64),
         })),
         ..Default::default()
-    });
-    for (mode, fps, size, hdr, prores, on_display) in [
-        (Mode::Subtitles, 30, [1080, 1920], false, false, false),
-        (Mode::Screen, 60, [1920, 1080], true, true, false),
-        (Mode::Subtitles, 30, [1920, 1080], true, false, true),
-        (Mode::Screen, 60, [1920, 1080], false, true, true),
-        (Mode::Wall, 60, [1080, 1080], false, true, false),
-        (Mode::Page, 120, [3840, 2160], true, false, false),
+    })
+}
+
+#[test]
+#[ignore = "requires a GPU, HEVC Main 10, ProRes, ffmpeg and ffprobe"]
+fn lyric_exports_share_cover_and_clock_across_formats() {
+    use crate::lyrics::{LyricsDocument, Mode, Style};
+    let gpu = gpu();
+    let temp = tempfile::tempdir().unwrap();
+    let song = album_fixture(LyricsDocument::parse(
+        "[00:00]before\n[00:01]遠い[00:02]街の灯り[00:03]\n[00:01]♪ 远方的灯火".as_bytes(),
+    ));
+    let album = album_fixture(None);
+    for (mode, fps, size, hdr, prores, on_display, assets) in [
+        (
+            Mode::Subtitles,
+            30,
+            [1080, 1920],
+            false,
+            false,
+            false,
+            &song,
+        ),
+        (Mode::Screen, 60, [1920, 1080], true, true, false, &song),
+        (Mode::Subtitles, 30, [1920, 1080], true, false, true, &song),
+        (Mode::Screen, 60, [1920, 1080], false, true, true, &song),
+        (Mode::Wall, 60, [1080, 1080], false, true, false, &song),
+        (Mode::Page, 120, [3840, 2160], true, false, false, &song),
+        (Mode::Subtitles, 30, [1920, 1080], true, false, true, &album),
+        (Mode::Screen, 60, [1920, 1080], false, true, true, &album),
     ] {
         let style = Style {
             mode,
@@ -836,7 +852,7 @@ fn lyric_exports_share_cover_and_clock_across_formats() {
                 fps,
             },
             stage: Stage {
-                assets: Some(fixture.clone()),
+                assets: Some(assets.clone()),
                 ..Default::default()
             },
             settings: Config {

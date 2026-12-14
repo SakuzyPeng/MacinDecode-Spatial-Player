@@ -33,7 +33,7 @@ pub fn preview_samples(requested: u32, supports: impl Fn(u32) -> bool) -> Option
 pub fn preview_peak(c: &Config, stage: &Stage) -> f32 {
     let l = c.levels.resolve(c.peak);
     let style = stage.lyric_style(c);
-    let lyrics = if style.mode == crate::lyrics::Mode::Off {
+    let lyrics = if style.mode == crate::lyrics::Mode::Off || !stage.has_lyrics() {
         1.
     } else {
         l.lyric_lights().1.max(1.)

@@ -93,7 +93,10 @@ impl PlayerApp {
         }
     }
 
-    fn capture_lyrics(&mut self, source: &PlaybackSource) -> crate::lyrics::Loader {
+    fn capture_lyrics(
+        &mut self,
+        source: &PlaybackSource,
+    ) -> (crate::lyrics::Loader, Option<Arc<crate::lyrics::Assets>>) {
         let lyrics = if source.path() == Some(self.lyrics.load.path.as_path())
             && self.lyrics.load.request == Some(self.decoder.request_id())
         {
@@ -101,14 +104,19 @@ impl PlayerApp {
         } else {
             crate::lyrics::Loader::default()
         };
-        self.preferences.video_export.lyrics = self.preferences.lyrics.style;
+        // Resolve exactly the snapshot passed to the stage. A pending load
+        // retains the requested layout until its result arrives in show().
+        let assets = lyrics.get().cloned();
+        let style = self.preferences.lyrics.style;
+        self.preferences.video_export.lyrics = if assets.is_none() && lyrics.request.is_some() {
+            style
+        } else {
+            style.for_assets(assets.as_deref())
+        };
         self.preferences.video_export.lyric_offset = self.lyric_offset();
         self.preferences.video_export.lyric_page = self.lyrics.page;
         self.preferences.video_export.cover_badge = false;
-        if !lyrics.pending() && lyrics.get().is_none_or(|a| a.lyrics.is_none()) {
-            self.preferences.video_export.lyrics.mode = crate::lyrics::Mode::Off;
-        }
-        lyrics
+        (lyrics, assets)
     }
     pub(super) fn open_export(&mut self) {
         if self.export_window.is_some() {
@@ -117,7 +125,7 @@ impl PlayerApp {
         let Some(source) = self.playback_source() else {
             return;
         };
-        let lyrics = self.capture_lyrics(&source);
+        let (lyrics, assets) = self.capture_lyrics(&source);
         let Some(metrics) = self.decoder.snapshot().metrics() else {
             return;
         };
@@ -162,7 +170,7 @@ impl PlayerApp {
             )
         });
         let stage = Stage {
-            assets: lyrics.get().cloned(),
+            assets,
             title,
             camera: cfg.base_camera.map_or(self.camera, Camera::from_state),
             figure: crate::scene3d::figure::Figure::default(),
@@ -378,7 +386,7 @@ fn preview_camera_input(ui: &egui::Ui, rect: Rect, camera: &mut Camera) {
 /// The Paper row's presets, in nits.
 const PAPER_PRESETS: [u32; 4] = [80, 100, 120, 203];
 
-fn hdr_controls(ui: &mut egui::Ui, c: &mut Config) {
+fn hdr_controls(ui: &mut egui::Ui, c: &mut Config, stage: &Stage) {
     ui.add_enabled_ui(c.hdr, |ui| {
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("Peak").color(theme::MUTED));
@@ -403,7 +411,7 @@ fn hdr_controls(ui: &mut egui::Ui, c: &mut Config) {
             }
         });
         ui_kit::hairline(ui);
-        hdr_levels(ui, c);
+        hdr_levels(ui, c, stage);
     });
 }
 
@@ -459,30 +467,42 @@ fn level_row(
     });
 }
 
-fn lyric_levels(ui: &mut egui::Ui, l: &mut export::config::Levels, peak: u32) {
+fn lyric_levels(ui: &mut egui::Ui, c: &mut Config, stage: &Stage) {
     use export::config::{HIGHLIGHT_FLOOR_NITS, PAPER_NITS};
+    let style = stage.lyric_style(c);
+    let l = &mut c.levels;
     let paper = (theme::SURFACE, theme::MUTED);
-    level_row(ui, paper, "Lyric white", &mut l.lyrics, PAPER_NITS, |_| {
-        true
-    });
-    level_row(ui, paper, "Cover white", &mut l.artwork, PAPER_NITS, |_| {
-        true
-    });
+    if style.mode != crate::lyrics::Mode::Off {
+        let label = if stage.has_lyrics() {
+            "Lyric white"
+        } else {
+            "Credits white"
+        };
+        level_row(ui, paper, label, &mut l.lyrics, PAPER_NITS, |_| true);
+    }
+    if style.cover_on_stage() || (c.cover_badge && !style.mode.full()) {
+        level_row(ui, paper, "Cover white", &mut l.artwork, PAPER_NITS, |_| {
+            true
+        });
+    }
+    if style.mode == crate::lyrics::Mode::Off || !stage.has_lyrics() {
+        return;
+    }
     level_row(
         ui,
         (theme::ACCENT, theme::INK),
         "Lyric highlight",
         &mut l.sung,
-        HIGHLIGHT_FLOOR_NITS..=peak,
+        HIGHLIGHT_FLOOR_NITS..=c.peak,
         |_| true,
     );
 }
 
 /// Per-element HDR papers and highlight ceilings.
-fn hdr_levels(ui: &mut egui::Ui, c: &mut Config) {
+fn hdr_levels(ui: &mut egui::Ui, c: &mut Config, stage: &Stage) {
     use export::config::{HIGHLIGHT_FLOOR_NITS, Levels, PAPER_NITS, Rolloff};
     let peak = c.peak;
-    let l = &mut c.levels;
+    let l = &c.levels;
     let summary = format!(
         "{} / {} / {} / {}",
         l.stage,
@@ -504,6 +524,7 @@ fn hdr_levels(ui: &mut egui::Ui, c: &mut Config) {
         });
     })
     .body(|ui| {
+        let l = &mut c.levels;
         let paper = (theme::SURFACE, theme::MUTED);
         level_row(ui, paper, "Stage paper", &mut l.stage, PAPER_NITS, |_| true);
         if l.linked {
@@ -515,10 +536,9 @@ fn hdr_levels(ui: &mut egui::Ui, c: &mut Config) {
                 .on_hover_text("Follow the stage paper.");
             !*linked
         });
+        lyric_levels(ui, c, stage);
         let highlight = HIGHLIGHT_FLOOR_NITS..=peak;
-        if c.lyrics.mode != crate::lyrics::Mode::Off || c.cover_badge {
-            lyric_levels(ui, l, peak);
-        }
+        let l = &mut c.levels;
         let trail = egui::Color32::from_rgb(220, 181, 146);
         level_row(
             ui,
@@ -749,9 +769,7 @@ impl Window {
             && let Some(assets) = self.lyrics.get()
         {
             self.stage.assets = Some(assets.clone());
-            if assets.lyrics.is_none() {
-                c.lyrics.mode = crate::lyrics::Mode::Off;
-            }
+            c.lyrics = self.stage.lyric_style(c);
         }
         footer_panel().show(root, |ui| self.footer(ui, c, gpu));
         self.settings_panel(root, c, |samples| gpu.supports(samples), live_camera);
@@ -944,30 +962,30 @@ impl Window {
         }
         ui_kit::section_title(ui, "Lyrics & cover");
         ui_kit::card(ui, |ui| {
-            if let Some(doc) = &assets.lyrics {
-                c.lyrics.controls(ui, Some(assets));
-                if c.lyrics.mode != Mode::Off {
-                    ui.horizontal_wrapped(|ui| {
-                        if doc.timed {
-                            ui.label("Offset");
-                            ui.add(
-                                egui::DragValue::new(&mut c.lyric_offset)
-                                    .speed(10.)
-                                    .range(-600_000..=600_000)
-                                    .suffix(" ms"),
-                            );
-                        } else {
-                            ui.label("Static line");
-                            let mut line = c.lyric_page + 1;
-                            if ui
-                                .add(egui::DragValue::new(&mut line).range(1..=doc.lines.len()))
-                                .changed()
-                            {
-                                c.lyric_page = line.saturating_sub(1);
-                            }
+            c.lyrics.controls(ui, Some(assets));
+            if let Some(doc) = &assets.lyrics
+                && c.lyrics.mode != Mode::Off
+            {
+                ui.horizontal_wrapped(|ui| {
+                    if doc.timed {
+                        ui.label("Offset");
+                        ui.add(
+                            egui::DragValue::new(&mut c.lyric_offset)
+                                .speed(10.)
+                                .range(-600_000..=600_000)
+                                .suffix(" ms"),
+                        );
+                    } else {
+                        ui.label("Static line");
+                        let mut line = c.lyric_page + 1;
+                        if ui
+                            .add(egui::DragValue::new(&mut line).range(1..=doc.lines.len()))
+                            .changed()
+                        {
+                            c.lyric_page = line.saturating_sub(1);
                         }
-                    });
-                }
+                    }
+                });
             }
             if assets.art.is_some() && !c.lyrics.mode.full() && !c.lyrics.cover_on_stage() {
                 ui.checkbox(&mut c.cover_badge, "Cover in upper left");
@@ -1032,7 +1050,7 @@ impl Window {
                 };
                 ui.selectable_value(&mut c.hdr, true, label);
             });
-            hdr_controls(ui, c);
+            hdr_controls(ui, c, &self.stage);
             egui::ComboBox::from_label("Resolution")
                 .selected_text(format!("{} × {}", c.size[0], c.size[1]))
                 .show_ui(ui, |ui| {
@@ -1368,7 +1386,10 @@ impl Window {
             } else {
                 &self.message
             },
-            self.total > 0 && gpu.supports(c.samples) && !self.lyrics.pending() && !editing,
+            self.total > 0
+                && gpu.supports(c.samples)
+                && (self.lyrics.request.is_none() || self.stage.assets.is_some())
+                && !editing,
             self.completed.as_deref(),
         ) {
             Some(FooterAction::Choose) => {
@@ -1444,6 +1465,48 @@ impl Window {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn album_export_offers_placement_and_credits_without_word_controls() {
+        use crate::lyrics::{Assets, Mode, TrackArtwork};
+        let stage = Stage {
+            assets: Some(Arc::new(Assets {
+                art: Some(Arc::new(TrackArtwork {
+                    size: [1, 1],
+                    rgba: vec![255; 4],
+                })),
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        let ctx = egui::Context::default();
+        let mut config = Config::default();
+        for mode in [
+            Mode::Off,
+            Mode::Subtitles,
+            Mode::Screen,
+            Mode::Wall,
+            Mode::Page,
+        ] {
+            config.lyrics.mode = mode;
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                config.lyrics.controls(ui, stage.assets.as_deref());
+                lyric_levels(ui, &mut config, &stage);
+            });
+            output.textures_delta.clear();
+            let visible = |label| {
+                output
+                    .shapes
+                    .iter()
+                    .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == label))
+            };
+            assert!(visible("Album display"));
+            assert!(!visible("Translation") && !visible("Lyric highlight"));
+            assert_eq!(visible("Cover white"), mode != Mode::Off);
+            assert_eq!(visible("Credits white"), mode != Mode::Off);
+            assert_eq!(stage.lyric_style(&config).mode, mode);
+        }
+    }
 
     #[test]
     fn missing_wall_art_restores_objects_and_their_hdr_headroom() {

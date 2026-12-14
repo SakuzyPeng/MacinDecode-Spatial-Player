@@ -142,10 +142,10 @@ impl Style {
         self.hide_objects && self.embedded()
     }
 
-    pub fn screen_options(&mut self, ui: &mut egui::Ui, allow_cover: bool) {
+    pub fn screen_options(&mut self, ui: &mut egui::Ui, choose_cover: bool) {
         let option = match self.mode {
-            Mode::Subtitles if allow_cover => Some((&mut self.wall_cover, "Cover on wall")),
-            Mode::Screen if allow_cover => Some((&mut self.screen_cover, "Cover on screen")),
+            Mode::Subtitles if choose_cover => Some((&mut self.wall_cover, "Cover on wall")),
+            Mode::Screen if choose_cover => Some((&mut self.screen_cover, "Cover on screen")),
             _ => None,
         };
         if let Some((value, label)) = option {
@@ -157,7 +157,7 @@ impl Style {
                 }
             }
         }
-        if self.mode.physical() || (allow_cover && self.album_wall()) {
+        if self.mode.physical() || self.album_wall() {
             ui.checkbox(&mut self.dark_screen, "Dark screen");
             if self.embedded() {
                 ui.checkbox(&mut self.hide_objects, "Hide objects")
@@ -168,9 +168,29 @@ impl Style {
         }
     }
 
-    pub fn controls(&mut self, ui: &mut egui::Ui, export: Option<&super::Assets>) {
-        // Player preferences apply to future songs. An export has fixed assets.
-        let allow_cover = export.is_none_or(|a| a.art.is_some());
+    // An export with only artwork needs one placement selector. Reuse the
+    // corresponding display geometry and mount settings from lyric layouts.
+    fn album_layout(&mut self, ui: &mut egui::Ui) {
+        choices(
+            ui,
+            "Album display",
+            &mut self.mode,
+            &[
+                (Mode::Off, "Off"),
+                (Mode::Subtitles, "Front wall"),
+                (Mode::Screen, "Compact screen"),
+                (Mode::Wall, "Full screen"),
+                (Mode::Page, "Album page"),
+            ],
+        );
+        if self.mode != Mode::Off {
+            self.cover = true;
+            self.wall_cover = self.mode == Mode::Subtitles;
+            self.screen_cover = self.mode == Mode::Screen;
+        }
+    }
+
+    fn lyric_layout(&mut self, ui: &mut egui::Ui, export: Option<&super::Assets>) {
         choices(
             ui,
             "Layout",
@@ -183,8 +203,18 @@ impl Style {
                 (Mode::Page, "Lyrics"),
             ],
         );
-        if export.is_none() || (allow_cover && self.mode.full()) {
+        if export.is_none() || (self.mode.full() && export.is_some_and(|a| a.art.is_some())) {
             ui.checkbox(&mut self.cover, "Album cover");
+        }
+    }
+
+    pub fn controls(&mut self, ui: &mut egui::Ui, export: Option<&super::Assets>) {
+        // Player preferences apply to future songs. An export has fixed assets.
+        let album_only = export.is_some_and(|a| a.lyrics.is_none());
+        if album_only {
+            self.album_layout(ui);
+        } else {
+            self.lyric_layout(ui, export);
         }
         if self.mode == Mode::Off {
             return;
@@ -197,8 +227,8 @@ impl Style {
                 &[(false, "In front wall"), (true, "Floating outside")],
             );
         }
-        self.screen_options(ui, allow_cover);
-        if self.mode.physical() || (allow_cover && self.album_wall()) {
+        self.screen_options(ui, !album_only && export.is_none_or(|a| a.art.is_some()));
+        if self.mode.physical() || self.album_wall() {
             ui.horizontal_wrapped(|ui| {
                 ui.label("Thickness");
                 ui.add(
@@ -210,7 +240,12 @@ impl Style {
                 ui.weak("of room depth");
             });
             if self.embedded() && !self.hide_objects {
-                ui.checkbox(&mut self.fade, "Fade objects over lyrics");
+                let label = if album_only {
+                    "Fade objects over album"
+                } else {
+                    "Fade objects over lyrics"
+                };
+                ui.checkbox(&mut self.fade, label);
             }
         }
         choices(
@@ -219,6 +254,9 @@ impl Style {
             &mut self.pixel,
             &[(true, "Fusion Pixel"), (false, "Noto Sans")],
         );
+        if album_only {
+            return;
+        }
         choices(
             ui,
             "Translation",
