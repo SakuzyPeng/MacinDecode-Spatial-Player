@@ -43,20 +43,15 @@ fn open_demo_export(path: &Path) -> PlayerApp {
     app
 }
 
-#[test]
-fn export_formats_and_hdr_peaks_are_selectable_and_survive_reload() {
-    use crate::preferences::{AppPreferences, PreferencesStore};
-
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = open_demo_export(dir.path());
+fn settings_ui(
+    app: &mut PlayerApp,
+) -> impl FnMut(&mut Config, Option<&str>) -> HashSet<String> + '_ {
     let window = app.export_window.as_mut().unwrap();
-    let mut config = Config::default();
-    assert!(!config.prores && !config.hdr);
-
+    let camera = app.camera;
     let ctx = egui::Context::default();
     crate::theme::install(&ctx);
     let mut time = 0.;
-    let mut frame = |config: &mut Config, events| {
+    let mut frame = move |config: &mut Config, events| {
         time += 0.05;
         let raw = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
@@ -68,13 +63,17 @@ fn export_formats_and_hdr_peaks_are_selectable_and_survive_reload() {
             ..Default::default()
         };
         let mut output = ctx.run_ui(raw, |ui| {
-            window.settings_panel(ui, config, |_| true, app.camera);
+            window.settings_panel(ui, config, |_| true, camera);
         });
         output.textures_delta.clear();
         painted_text(&output)
     };
-    let mut click = |config: &mut Config, label: &str| {
-        let pos = frame(config, vec![])
+    move |config, label| {
+        let labels = frame(config, vec![]);
+        let Some(label) = label else {
+            return labels.into_iter().map(|item| item.0).collect();
+        };
+        let pos = labels
             .into_iter()
             .find(|(text, rect, clip)| text == label && clip.contains(rect.center()))
             .unwrap_or_else(|| panic!("missing visible option {label}"))
@@ -87,8 +86,48 @@ fn export_formats_and_hdr_peaks_are_selectable_and_survive_reload() {
             modifiers: egui::Modifiers::NONE,
         };
         frame(config, vec![egui::Event::PointerMoved(pos), press(true)]);
-        frame(config, vec![press(false)]);
+        frame(config, vec![press(false)])
+            .into_iter()
+            .map(|item| item.0)
+            .collect()
+    }
+}
+
+#[test]
+fn entering_the_lyrics_page_cancels_the_unconfirmed_camera_edit() {
+    use crate::lyrics::Mode;
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = open_demo_export(dir.path());
+    let mut controls = settings_ui(&mut app);
+    let mut config = Config {
+        motion: Motion::Pan,
+        ..Config::default()
     };
+    let endpoints = config.pan;
+    for button in ["Edit start", "Edit end"] {
+        controls(&mut config, Some(button));
+        assert!(controls(&mut config, None).contains("Use this angle"));
+        config.lyrics.mode = Mode::Page;
+        assert!(!controls(&mut config, None).contains("CAMERA & MOTION"));
+        config.lyrics.mode = Mode::Off;
+        let labels = controls(&mut config, None);
+        assert!(!labels.contains("Use this angle"));
+        assert!(labels.contains(button));
+        assert_eq!(config.pan, endpoints);
+    }
+}
+
+#[test]
+fn export_formats_and_hdr_peaks_are_selectable_and_survive_reload() {
+    use crate::preferences::{AppPreferences, PreferencesStore};
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = open_demo_export(dir.path());
+    let mut controls = settings_ui(&mut app);
+    let mut click = |config: &mut Config, label: &str| controls(config, Some(label));
+    let mut config = Config::default();
+    assert!(!config.prores && !config.hdr);
+
     let settings = tempfile::tempdir().unwrap();
     let (mut store, _, _) = PreferencesStore::load(settings.path(), AppPreferences::default());
     let mut check_saved = |config: &Config| {

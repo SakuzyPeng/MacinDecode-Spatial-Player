@@ -771,6 +771,14 @@ impl Window {
                                 self.stage_controls(ui, c);
                             }
                             self.lyric_controls(ui, c);
+                            if c.lyrics.mode == crate::lyrics::Mode::Page
+                                && self.editing_pan.take().is_some()
+                            {
+                                // The angle was only a draft. Restore the camera from
+                                // before the edit without changing either pan endpoint.
+                                self.stage.camera =
+                                    c.base_camera.map_or(live_camera, Camera::from_state);
+                            }
                             self.audio_controls(ui, c);
                             self.video_controls(ui, c, &supports_msaa);
                         });
@@ -863,6 +871,9 @@ impl Window {
                                     ];
                                     self.editing_pan = None;
                                 } else {
+                                    if self.editing_pan.is_none() {
+                                        c.base_camera = Some(self.stage.camera.state());
+                                    }
                                     self.stage.camera =
                                         self.stage.camera.with_angles(point[0], point[1]);
                                     self.editing_pan = Some(i);
@@ -1157,7 +1168,9 @@ impl Window {
         );
         self.preview_controls(ui, c, t);
         self.trim_timeline(ui, c);
-        self.motion_readout(ui, c, t);
+        if c.lyrics.mode != crate::lyrics::Mode::Page {
+            self.motion_readout(ui, c, t);
+        }
     }
 
     fn preview_controls(&mut self, ui: &mut egui::Ui, c: &Config, t: Timeline) {
@@ -1334,12 +1347,17 @@ impl Window {
             t.frame_count(),
             (mbps + if c.sound { 1.0 } else { 0. }) * seconds / 8.
         );
+        let editing = self.editing_pan.is_some();
         match idle_controls(
             ui,
             &self.path,
             &estimate,
-            &self.message,
-            self.total > 0 && gpu.supports(c.samples) && !self.lyrics.pending(),
+            if editing {
+                "Capture the edited camera angle before exporting."
+            } else {
+                &self.message
+            },
+            self.total > 0 && gpu.supports(c.samples) && !self.lyrics.pending() && !editing,
             self.completed.as_deref(),
         ) {
             Some(FooterAction::Choose) => {
@@ -1366,11 +1384,6 @@ impl Window {
         }
     }
     fn start(&mut self, c: &Config, gpu: &Gpu) {
-        if self.editing_pan.is_some() {
-            self.message = "Capture the edited camera angle before exporting.".into();
-            return;
-        }
-
         let replace = self.path.exists();
         if replace
             && rfd::MessageDialog::new()

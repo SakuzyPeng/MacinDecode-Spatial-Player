@@ -848,6 +848,7 @@ OpenJOC 验证。听到对象位置与声音不符时，先看这一行。
 - 运镜四选一：**Static** 固定在拖好的视角；**Gentle sway** 左右（**Yaw ±°**）上下（**Pitch ±°**）摆动，可设周期和
   **Sine／Ease²／Linear** 曲线；**360° orbit** 绕场景一周，可设周期、俯仰起伏和 **Clockwise**；**2-point pan** 在两个视角间平移：
   点 **Edit start**（或 **Edit end**）把预览转到该点，拖好后点 **Use this angle** 记下。还在编辑时不能开始导出。
+  切换到独立的 **Lyrics** 页会取消未确认的角度调整，保留已保存的起点和终点。
 
 ### Stage overlays
 

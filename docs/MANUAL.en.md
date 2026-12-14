@@ -1063,7 +1063,8 @@ what normal playback would show at that point; progress reads **Preparing clip h
   and up–down (**Pitch ±°**) with a period and a **Sine / Ease² / Linear** curve; **360° orbit** circles the
   scene with a period, a pitch wave and **Clockwise**; **2-point pan** moves between two views: click **Edit
   start** (or **Edit end**) to turn the preview to that point, adjust it, then **Use this angle** to keep it.
-  Export cannot start while a point is being edited.
+  Export cannot start while a point is being edited. Switching to the standalone **Lyrics** page
+  cancels an unconfirmed camera edit and keeps both saved endpoints.
 
 ### Stage overlays
 
