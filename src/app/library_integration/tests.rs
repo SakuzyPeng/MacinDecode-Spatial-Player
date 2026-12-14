@@ -3701,3 +3701,68 @@ fn room_resamples_a_real_track_and_seeks_on_the_source_clock() {
     assert_eq!(status.playhead_frames(), duration);
     assert_eq!(status.underruns(), 0);
 }
+
+#[cfg(macinrender_output)]
+#[test]
+#[ignore = "silent playback, MACINDECODE_LYRIC_TEST_MEDIA with embedded lyrics and cover"]
+fn lyrics_follow_playback_across_browsing_seek_reload_and_demo() {
+    let media = PathBuf::from(std::env::var_os("MACINDECODE_LYRIC_TEST_MEDIA").unwrap());
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    settle(&mut app, &ctx);
+    let mut settings = app.output.settings().clone();
+    settings.null_output = true;
+    settings.mode = crate::backend::SpatialBackendKind::SafBinaural;
+    settings.head_source = crate::head_tracking::HeadSource::Off;
+    app.output.install_settings(settings);
+    let id = app.library.desired_browse.unwrap();
+    app.library.mutate(Mutation::Add(id, vec![media.clone()]));
+    settle(&mut app, &ctx);
+    let song = app.library.browse.as_ref().unwrap().entries[0].id;
+    app.play_browsed_entry(song);
+    until(&mut app, &ctx, |a| {
+        a.output.snapshot().playhead_frames() > 12_000 && a.lyrics.load.get().is_some()
+    });
+    let original = app.lyrics.load.get().unwrap().clone();
+    assert!(original.art.is_some() && original.lyrics.as_ref().unwrap().timed);
+    let rate = app.decoder.snapshot().metrics().unwrap().sample_rate();
+    app.library
+        .mutate(Mutation::Create("Browse another list".into()));
+    settle(&mut app, &ctx);
+    assert!(Arc::ptr_eq(
+        &original,
+        &app.playback_lyrics(&ctx, 1.8).unwrap().assets
+    ));
+    app.playback_intent = false;
+    app.output.pause();
+    until(&mut app, &ctx, |a| {
+        a.output.snapshot().phase() == crate::backend::OutputPhase::Paused
+    });
+    let paused = app.playback_lyrics(&ctx, 1.8).unwrap().ms;
+    app.tick(&ctx, false);
+    assert_eq!(paused, app.playback_lyrics(&ctx, 1.8).unwrap().ms);
+    let manual = dir.path().join("manual.lrc");
+    std::fs::write(&manual, "[00:00]start\n[00:05]new[00:06]line[00:08]").unwrap();
+    app.preferences.lyrics.update(crate::lyrics::Link {
+        song: media,
+        file: manual,
+        offset: 250,
+    });
+    let export_copy = app.lyrics.load.clone();
+    app.lyrics.load = crate::lyrics::Loader::default();
+    until(&mut app, &ctx, |a| a.lyrics.load.get().is_some());
+    assert!(Arc::ptr_eq(&original, export_copy.get().unwrap()));
+    let target = 5 * u64::from(rate);
+    app.seek_to_frame(target, rate);
+    until(&mut app, &ctx, |a| {
+        a.output.snapshot().playhead_frames() == target
+            && a.output.snapshot().phase() == crate::backend::OutputPhase::Paused
+    });
+    let after = app.playback_lyrics(&ctx, 1.8).unwrap();
+    assert_eq!(after.ms, 5250);
+    assert_eq!(after.assets.lyrics.as_ref().unwrap().at(after.ms), Some(1));
+    app.activate_demo(true);
+    assert!(app.playback_lyrics(&ctx, 1.8).is_none());
+    app.activate_demo(false);
+    assert!(Arc::ptr_eq(&original, export_copy.get().unwrap()));
+}
