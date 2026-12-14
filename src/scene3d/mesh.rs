@@ -65,6 +65,9 @@ impl Rgb {
 pub struct Vertex {
     pub position: [f32; 3],
     pub colour: [u8; 4],
+    /// How far an HDR export lifts this vertex toward its ceiling, `0..=1`, or
+    /// `TRAIL_EMISSION` plus that for a trail mark. Read only by
+    /// `fragment_linear`.
     pub emission: f32,
 }
 

@@ -7,7 +7,13 @@
 
 struct Uniforms {
     view_projection: mat4x4<f32>,
-    headroom: vec4<f32>,
+    // HDR export only, relative to 203-nit diffuse white: x the stage paper,
+    // y the object and z the trail ceiling (0 for SDR), w 1 to measure light by
+    // luminance rather than by the strongest primary.
+    levels: vec4<f32>,
+    // x: the measure of the object colour at its lit face, which reaches the
+    // ceiling at full emission.
+    reference: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> uniforms: Uniforms;
@@ -47,11 +53,26 @@ fn fragment_main_srgb(in: VertexOutput) -> @location(0) vec4<f32> {
     return vec4<f32>(linear, in.colour.a);
 }
 
+// Linear light for the HDR export. Unlit surfaces sit at the stage paper. An
+// emissive vertex rises from there toward its ceiling geometrically, so a level
+// in decibels maps to stops; a multiplicative gain keeps the cube's three tones
+// apart instead of washing them out. Nothing passes its ceiling: a colour
+// lighter than the reference stops where its own measure reaches it.
 @fragment
 fn fragment_linear(in: VertexOutput) -> @location(0) vec4<f32> {
     let rgb = in.colour.rgb;
     let linear = select(pow((rgb + vec3<f32>(0.055)) / 1.055, vec3<f32>(2.4)), rgb / 12.92, rgb <= vec3<f32>(0.04045));
-    let brightest = max(max(linear.r, linear.g), max(linear.b, 0.001));
-    let gain = 1.0 + in.emission * uniforms.headroom.x / brightest;
+    let paper = uniforms.levels.x;
+    let trail = in.emission >= 2.0;
+    let emission = select(in.emission, in.emission - 2.0, trail);
+    let ceiling = select(uniforms.levels.y, uniforms.levels.z, trail);
+    if ceiling <= 0.0 || emission <= 0.0 {
+        return vec4<f32>(linear * paper, in.colour.a);
+    }
+    let luminance = dot(linear, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let strongest = max(max(linear.r, linear.g), linear.b);
+    let measure = max(select(strongest, luminance, uniforms.levels.w > 0.5), 0.001);
+    let span = max(ceiling / (uniforms.reference.x * paper), 1.0);
+    let gain = min(paper * pow(span, emission), max(ceiling / measure, paper));
     return vec4<f32>(linear * gain, in.colour.a);
 }

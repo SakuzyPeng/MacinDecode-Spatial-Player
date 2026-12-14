@@ -1,6 +1,9 @@
 use super::{composition::Composition, config::Config};
 use crate::{
-    scene3d::{gpu::SceneRenderer, mesh::MeshBuilder},
+    scene3d::{
+        gpu::{Highlights, SceneRenderer},
+        mesh::MeshBuilder,
+    },
     theme,
 };
 use eframe::{
@@ -44,6 +47,22 @@ struct Pending {
     submission: wgpu::SubmissionIndex,
 }
 
+/// Meter tips `pack.wgsl` can light, one per meter slot.
+const TIPS: usize = 24;
+/// `MeterLights` in `pack.wgsl`: six rows of rects and levels, then a rect and
+/// an emission per tip.
+const LIGHTS: usize = 6 + 2 * TIPS;
+
+/// How `fragment_linear` and `pack.wgsl` measure a colour's light: its
+/// luminance, or its strongest primary.
+fn measure(colour: egui::Rgba, luminance: bool) -> f32 {
+    if luminance {
+        0.2126 * colour.r() + 0.7152 * colour.g() + 0.0722 * colour.b()
+    } else {
+        colour.r().max(colour.g()).max(colour.b())
+    }
+}
+
 /// The scene and the overlay of one picture, ready for `pack.wgsl`: what the
 /// export and the window's HDR preview share.
 pub(super) struct Compositor {
@@ -71,8 +90,8 @@ impl Compositor {
             },
         );
         let meter_lights = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("HDR meter peaks"),
-            size: 51 * 16,
+            label: Some("HDR light levels"),
+            size: LIGHTS as u64 * 16,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -133,18 +152,26 @@ impl Compositor {
             egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(size[0] as f32, size[1] as f32));
         let stage = picture.stage_rect(rect);
         let callback = picture.geometry(rect, &mut self.mesh);
+        let levels = picture
+            .settings
+            .hdr
+            .then(|| picture.settings.levels.resolve(picture.settings.peak));
+        let paper = levels.map_or(1.0, |l| l.stage);
         let color = egui::Rgba::from(theme::BACKGROUND);
         let clear = wgpu::Color {
-            r: f64::from(color.r()),
-            g: f64::from(color.g()),
-            b: f64::from(color.b()),
+            r: f64::from(color.r() * paper),
+            g: f64::from(color.g() * paper),
+            b: f64::from(color.b() * paper),
             a: 1.,
         };
-        let headroom = if picture.settings.hdr {
-            picture.settings.peak as f32 / 203. - 1.
-        } else {
-            0.
-        };
+        let highlights = levels.map_or_else(Highlights::default, |l| Highlights {
+            paper: l.stage,
+            objects: l.objects,
+            trails: l.trails,
+            luminance: f32::from(u8::from(l.luminance)),
+            reference: measure(egui::Rgba::from(theme::ACCENT), l.luminance),
+            padding: [0.; 3],
+        });
         let scene = callback.record(
             &mut self.scene,
             &gpu.device,
@@ -153,9 +180,16 @@ impl Compositor {
             size,
             [stage.width(), stage.height()],
             clear,
-            headroom,
+            highlights,
         );
-        let mut lights = [[0.0f32; 4]; 51];
+        let mut lights = [[0.0f32; 4]; LIGHTS];
+        lights[3] = [stage.left(), stage.top(), stage.right(), stage.bottom()];
+        if let Some(l) = levels {
+            lights[4] = [l.stage, l.panel, l.peak, f32::from(u8::from(l.luminance))];
+            lights[5] = [l.tips, 0., 0., 0.];
+        } else {
+            lights[4] = [1., 1., 0., 0.];
+        }
         let mut out = self.ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(rect),
@@ -165,12 +199,12 @@ impl Compositor {
             |ui| {
                 let mut count = 0;
                 let mut extent = egui::Rect::NOTHING;
-                picture.overlay(ui.painter(), rect, |tip, strength, colour| {
-                    if headroom > 0. {
+                picture.overlay(ui.painter(), rect, |tip, emission, colour| {
+                    if levels.is_some() && count < TIPS {
                         extent = extent.union(tip);
-                        lights[3 + count] = [tip.left(), tip.top(), tip.right(), tip.bottom()];
-                        lights[27 + count] = [
-                            headroom * strength,
+                        lights[6 + count] = [tip.left(), tip.top(), tip.right(), tip.bottom()];
+                        lights[6 + TIPS + count] = [
+                            emission,
                             f32::from(colour.r()) / 255.0,
                             f32::from(colour.g()) / 255.0,
                             f32::from(colour.b()) / 255.0,

@@ -87,7 +87,7 @@ impl SceneRenderer {
 
         let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("scene3d_uniforms"),
-            size: 80,
+            size: 96,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -406,6 +406,33 @@ pub struct SceneCallback {
     transparent: Range<u32>,
 }
 
+/// `fragment_linear`'s light levels, relative to 203-nit diffuse white. The
+/// default is the SDR picture: paper at 1 and no highlights.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct Highlights {
+    pub paper: f32,
+    pub objects: f32,
+    pub trails: f32,
+    /// `1.0` to measure light by luminance, `0.0` by the strongest primary.
+    pub luminance: f32,
+    /// The object colour's measure, linear, at the lit face.
+    pub reference: f32,
+    pub padding: [f32; 3],
+}
+impl Default for Highlights {
+    fn default() -> Self {
+        Self {
+            paper: 1.0,
+            objects: 0.0,
+            trails: 0.0,
+            luminance: 0.0,
+            reference: 1.0,
+            padding: [0.0; 3],
+        }
+    }
+}
+
 impl SceneCallback {
     /// Flatten the streams into one buffer, remembering where each starts.
     ///
@@ -481,11 +508,11 @@ impl SceneCallback {
         size: [u32; 2],
         viewport: [f32; 2],
         clear: wgpu::Color,
-        headroom: f32,
+        highlights: Highlights,
     ) -> wgpu::TextureView {
         renderer.reserve(device, self.vertices.len() as u64);
         renderer.resize_target(device, size);
-        queue.write_buffer(&renderer.uniforms, 64, bytemuck::bytes_of(&headroom));
+        queue.write_buffer(&renderer.uniforms, 64, bytemuck::bytes_of(&highlights));
         queue.write_buffer(
             &renderer.uniforms,
             0,
@@ -562,7 +589,7 @@ impl CallbackTrait for SceneCallback {
                 size,
                 [size[0] as f32, size[1] as f32],
                 wgpu::Color::TRANSPARENT,
-                0.0,
+                Highlights::default(),
             );
         }
         Vec::new()

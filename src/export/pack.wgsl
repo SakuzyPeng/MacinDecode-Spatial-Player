@@ -7,8 +7,13 @@ struct Settings { width:u32, height:u32, hdr:u32, packing:u32 };
 @group(0) @binding(1) var ui: texture_2d<f32>;
 @group(0) @binding(2) var<storage,read_write> output: array<u32>;
 @group(0) @binding(3) var<uniform> cfg: Settings;
-// The fill blends over a track on an opaque panel. boost contains its strength and sRGB colour.
-struct MeterLights { extent:vec4f, track:vec4f, panel:vec4f, tip:array<vec4f,24>, boost:array<vec4f,24> };
+// The fill blends over a track on an opaque panel. Levels are relative to
+// 203-nit diffuse white. stage: the stage's rect; everything outside it is the
+// meter panel. paper: the stage paper, the panel paper, Peak (0 in SDR) and 1
+// to measure light by luminance. tips.x: the tips' ceiling. boost: each tip's
+// emission and sRGB colour.
+struct MeterLights { extent:vec4f, track:vec4f, panel:vec4f, stage:vec4f, paper:vec4f, tips:vec4f,
+                     tip:array<vec4f,24>, boost:array<vec4f,24> };
 @group(0) @binding(4) var<uniform> meters:MeterLights;
 fn inside(pos:vec2f, rect:vec4f)->bool { return all(pos>=rect.xy) && all(pos<rect.zw); }
 
@@ -39,12 +44,31 @@ fn meter_coverage(sample_rgb:vec3f, fill:vec3f, track:vec3f, panel:vec3f)->f32 {
     let share=clamp(dot(sample_rgb-base,ink)/max(dot(ink,ink),1e-6),0.0,1.0);
     return select(0.0,share,distance(sample_rgb,base+share*ink)<2.0/255.0);
 }
+// How the export measures light: luminance, or the strongest primary.
+fn light_measure(c:vec3f)->f32 {
+    return select(max(c.r,max(c.g,c.b)),dot(c,vec3f(0.2126,0.7152,0.0722)),meters.paper.w>0.5);
+}
+// Where a primary would pass Peak, trade saturation for it at the same
+// luminance: the highlight warms toward white instead of dimming. A luminance
+// past Peak itself clips there as grey.
+fn fit_peak(c:vec3f, peak:f32)->vec3f {
+    let m=max(c.r,max(c.g,c.b));
+    if peak<=0.0 || m<=peak {
+        return c;
+    }
+    let y=dot(c,vec3f(0.2126,0.7152,0.0722));
+    if y>=peak {
+        return vec3f(peak);
+    }
+    return mix(c,vec3f(y),(m-peak)/(m-y));
+}
 fn composite(at:vec2u)->vec3f {
     let s=textureLoad(scene,at,0).rgb;
     let o=textureLoad(ui,at,0);
     let srgb=clamp(o.rgb/max(o.a,0.00001),vec3f(0),vec3f(1));
-    let ink=srgb_decode(srgb);
     let pos=vec2f(at)+0.5;
+    let paper=select(meters.paper.y,meters.paper.x,inside(pos,meters.stage));
+    let ink=srgb_decode(srgb)*paper;
     var glow=vec3f(0);
     if cfg.hdr!=0u && inside(pos,meters.extent+vec4f(0.0,-1.0,1.0,1.0)) {
         for(var i=0u;i<24u;i++){
@@ -56,12 +80,21 @@ fn composite(at:vec2u)->vec3f {
                 let fill=meters.boost[i].yzw;
                 let share=meter_coverage(srgb,fill,meters.track.rgb,meters.panel.rgb);
                 let lit=srgb_decode(fill);
-                glow=lit*(share*o.a*meters.boost[i].x/max(0.001,max(lit.r,max(lit.g,lit.b))));
+                // The same rise as fragment_linear's, from the panel paper to the
+                // ceiling, measured on the tip's own colour.
+                let ceiling=meters.tips.x;
+                let span=max(ceiling/(max(light_measure(lit),0.001)*paper),1.0);
+                let gain=paper*pow(span,meters.boost[i].x);
+                glow=lit*(share*o.a*(gain-paper));
                 break;
             }
         }
     }
-    return mix(s,ink,o.a)+glow;
+    var lin=mix(s,ink,o.a)+glow;
+    if cfg.hdr!=0u {
+        lin=fit_peak(lin,meters.paper.z);
+    }
+    return lin;
 }
 const BT2020_Y=vec3f(0.2627,0.6780,0.0593);
 

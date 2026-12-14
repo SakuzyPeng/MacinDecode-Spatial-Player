@@ -555,6 +555,16 @@ MP4 · HEVC Main 10 和 MOV · ProRes 422 均支持 Rec.709 SDR 与 BT.2020 HLG�
 MP4 HDR 会先统计整段画面的 LMS 与 RGB 数据，再写入 Dolby Vision 8.4 元数据。MOV HDR 只写 HLG。
 `settings.json` 的 `video_export` 保存格式、HDR 选择和高光峰值等设置。没有该 cfg 的构建保留为不透明 JSON。
 
+HDR 画面的亮度按元素分开（`export::config::Levels`，存为 `video_export.levels`）：两张纸（舞台、电平面板）是不发光
+内容所在的亮度，三个高光上限（对象、轨迹、电平尖端）是满刻度时达到的亮度，用时以 Peak 封顶、存时保留原值。合成里
+线性 1.0 是 203 nit 漫反射白。`scene3d::scene::highlight` 把电平按分贝线性映射到 `0..=1`（`METER_FLOOR_GAIN` 到
+0 dBFS），场景顶点的 `emission` 携带它，轨迹点另加 `TRAIL_EMISSION` 以选用自己的上限。`shader.wgsl` 的
+`fragment_linear` 把所有表面乘以舞台纸面，发光顶点再从纸面按 `pow(上限 / (参考 × 纸面), emission)` 几何上升，
+参考是 `ACCENT` 受光面的度量；乘性增益让方块三面的明暗比保持不变，任何颜色都停在自己的度量达到上限处。
+`pack.wgsl` 的 `composite` 按舞台矩形给叠加层选纸面，对电平尖端做同样的上升，最后在 HDR 下执行 `fit_peak`：某个原色
+超过 Peak 时以不变的亮度换饱和度。度量由 **Highlight roll-off** 决定：Pure hue 用最强原色（此时 `fit_peak` 不起作用），
+True nit 用 BT.709 亮度。`monitor` 与 `pack` 共用 `composite`，所以预览与文件一致。
+
 选了 HDR 时，导出窗口的预览按真实亮度显示。`export::monitor` 让窗口通过 `RenderState::hdr` 申请扩展范围表面
 （`Rgba16Float` + `ExtendedSrgbLinear`：macOS 是 EDR，Windows 是 scRGB），两个平台走同一条 wgpu 路径。表面切换只发生在
 两帧之间，所以构建界面时读到的 `HdrState` 就是这一帧要画进去的表面；表面仍是扩展范围时，预览里的绘制回调都必须按

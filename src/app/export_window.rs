@@ -292,6 +292,198 @@ fn motion_slider(
     });
 }
 
+/// What the preview's display can show of an HDR export: whether its headroom
+/// holds the brightest level 1:1, or the preview compresses it.
+fn display_status(c: &Config, surface: HdrState) -> Option<(String, ui_kit::BadgeTone)> {
+    use ui_kit::BadgeTone;
+    if !c.hdr {
+        return None;
+    }
+    Some(match surface {
+        HdrState::Active(target) => {
+            let l = c.levels.resolve(c.peak);
+            let mut needed = l.objects.max(l.trails).max(l.tips);
+            if l.luminance {
+                // A luminance-matched highlight puts its strongest primary
+                // above the level, up to Peak.
+                let accent = egui::Rgba::from(theme::ACCENT);
+                let luminance = 0.2126 * accent.r() + 0.7152 * accent.g() + 0.0722 * accent.b();
+                needed =
+                    (needed * accent.r().max(accent.g()).max(accent.b()) / luminance).min(l.peak);
+            }
+            let needed = needed.max(l.stage).max(l.panel);
+            if target.headroom + 0.01 >= needed {
+                (
+                    format!("Headroom {:.1}× · 1:1", target.headroom),
+                    BadgeTone::Success,
+                )
+            } else {
+                (
+                    format!(
+                        "Headroom {:.1}× · compressed, needs {needed:.1}×",
+                        target.headroom
+                    ),
+                    BadgeTone::Warning,
+                )
+            }
+        }
+        HdrState::Pending => ("Requesting HDR display…".into(), BadgeTone::Neutral),
+        HdrState::Unsupported => (
+            "SDR display · highlights clipped".into(),
+            BadgeTone::Warning,
+        ),
+        HdrState::Off => return None,
+    })
+}
+
+/// The Paper row's presets, in nits.
+const PAPER_PRESETS: [u32; 4] = [80, 100, 120, 203];
+
+/// One row of "HDR element levels": a swatch, a name, the nit readout and a
+/// full-width slider under them. A highlight above Peak shows at Peak and says
+/// so; dragging stores the new value.
+fn level_row(
+    ui: &mut egui::Ui,
+    (fill, line): (egui::Color32, egui::Color32),
+    name: &str,
+    value: &mut u32,
+    range: std::ops::RangeInclusive<u32>,
+    extra: impl FnOnce(&mut egui::Ui) -> bool,
+) {
+    let top = *range.end();
+    let mut shown = (*value).min(top);
+    let mut enabled = true;
+    ui.horizontal(|ui| {
+        let (swatch, _) = ui.allocate_exact_size(vec2(13., 13.), egui::Sense::hover());
+        ui.painter().rect(
+            swatch,
+            0.,
+            fill,
+            Stroke::new(1., line),
+            egui::StrokeKind::Inside,
+        );
+        ui.label(name);
+        enabled = extra(ui);
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.label(RichText::new(format!("{shown} nit")).monospace());
+            if *value > top {
+                ui.label(
+                    RichText::new(format!("{value} → capped"))
+                        .monospace()
+                        .small()
+                        .color(theme::WARNING),
+                )
+                .on_hover_text(
+                    "Peak caps this level. The stored value returns with a higher Peak.",
+                );
+            }
+        });
+    });
+    ui.scope(|ui| {
+        ui.spacing_mut().slider_width = ui.available_width();
+        ui.visuals_mut().widgets.inactive.bg_fill = theme::BORDER;
+        let slider = egui::Slider::new(&mut shown, range)
+            .show_value(false)
+            .trailing_fill(true);
+        if ui.add_enabled(enabled, slider).changed() {
+            *value = shown;
+        }
+    });
+}
+
+/// The per-element HDR levels: two papers and three highlight ceilings.
+fn hdr_levels(ui: &mut egui::Ui, c: &mut Config) {
+    use export::config::{HIGHLIGHT_FLOOR_NITS, Levels, PAPER_NITS, Rolloff};
+    let peak = c.peak;
+    let l = &mut c.levels;
+    let summary = format!(
+        "{} / {} / {} / {}",
+        l.stage,
+        l.objects.min(peak),
+        l.trails.min(peak),
+        l.tips.min(peak)
+    );
+    egui::collapsing_header::CollapsingState::load_with_default_open(
+        ui.ctx(),
+        ui.id().with("hdr-element-levels"),
+        true,
+    )
+    .show_header(ui, |ui| {
+        ui.label("HDR element levels");
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.label(RichText::new(summary).monospace().color(theme::MUTED));
+        });
+    })
+    .body(|ui| {
+        let paper = (theme::SURFACE, theme::MUTED);
+        level_row(ui, paper, "Stage paper", &mut l.stage, PAPER_NITS, |_| true);
+        if l.linked {
+            l.panel = l.stage;
+        }
+        let linked = &mut l.linked;
+        level_row(ui, paper, "Meter panel", &mut l.panel, PAPER_NITS, |ui| {
+            ui.checkbox(linked, RichText::new("Link").color(theme::MUTED))
+                .on_hover_text("Follow the stage paper.");
+            !*linked
+        });
+        let highlight = HIGHLIGHT_FLOOR_NITS..=peak;
+        let trail = egui::Color32::from_rgb(220, 181, 146);
+        level_row(
+            ui,
+            (theme::ACCENT, theme::INK),
+            "Objects peak",
+            &mut l.objects,
+            highlight.clone(),
+            |_| true,
+        );
+        level_row(
+            ui,
+            (trail, theme::MUTED),
+            "Trails peak",
+            &mut l.trails,
+            highlight.clone(),
+            |_| true,
+        );
+        level_row(
+            ui,
+            (theme::WARNING, theme::INK),
+            "Meter tips",
+            &mut l.tips,
+            highlight,
+            |_| true,
+        );
+        ui_kit::hairline(ui);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Highlight roll-off").color(theme::MUTED));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(
+                    RichText::new(match l.rolloff {
+                        Rolloff::Hue => "Hue-preserving",
+                        Rolloff::Luminance => "Luminance-matched",
+                    })
+                    .color(theme::MUTED),
+                );
+            });
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.selectable_value(&mut l.rolloff, Rolloff::Hue, "Pure hue")
+                .on_hover_text("The strongest primary reaches the level; colours stay exact.");
+            ui.selectable_value(&mut l.rolloff, Rolloff::Luminance, "True nit (warm glow)")
+                .on_hover_text(
+                    "The luminance reaches the level; past Peak a colour warms toward white.",
+                );
+        });
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Peak caps all element sliders").color(theme::MUTED));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.button("Reset").clicked() {
+                    *l = Levels::default();
+                }
+            });
+        });
+    });
+}
+
 pub(super) fn footer_panel() -> egui::Panel {
     egui::Panel::bottom("export-actions")
         .exact_size(102.)
@@ -682,11 +874,29 @@ impl Window {
             });
             ui.add_enabled_ui(c.hdr, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label("Peak");
+                    ui.label(RichText::new("Peak").color(theme::MUTED));
                     for n in [400, 600, 1000] {
                         ui.selectable_value(&mut c.peak, n, format!("{n} nit"));
                     }
                 });
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("Paper").color(theme::MUTED))
+                        .on_hover_text("Sets the stage and meter panel papers together.");
+                    for n in PAPER_PRESETS {
+                        let on = c.levels.stage == n && c.levels.panel() == n;
+                        let text = if n == 203 {
+                            "203 nit".to_owned()
+                        } else {
+                            n.to_string()
+                        };
+                        if ui.selectable_label(on, text).clicked() {
+                            c.levels.stage = n;
+                            c.levels.panel = n;
+                        }
+                    }
+                });
+                ui_kit::hairline(ui);
+                hdr_levels(ui, c);
             });
             egui::ComboBox::from_label("Resolution")
                 .selected_text(format!("{} × {}", c.size[0], c.size[1]))
@@ -839,12 +1049,12 @@ impl Window {
             Stroke::new(1., theme::BORDER),
             egui::StrokeKind::Inside,
         );
-        self.preview_controls(ui, c, t);
+        self.preview_controls(ui, c, t, surface);
         self.trim_timeline(ui, c);
         self.motion_readout(ui, c, t);
     }
 
-    fn preview_controls(&mut self, ui: &mut egui::Ui, c: &Config, t: Timeline) {
+    fn preview_controls(&mut self, ui: &mut egui::Ui, c: &Config, t: Timeline, surface: HdrState) {
         ui.horizontal(|ui| {
             if ui
                 .button(if self.playing { "Pause" } else { "Play" })
@@ -861,6 +1071,11 @@ impl Window {
             ));
             ui.selectable_value(&mut self.clip, false, "Full");
             ui.selectable_value(&mut self.clip, true, "Clip");
+            if let Some((text, tone)) = display_status(c, surface) {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui_kit::badge(ui, &text, tone);
+                });
+            }
         });
     }
 
