@@ -17,6 +17,7 @@ headphone compensation appears in only one of them, see [playback modes](#playba
 - [Volume leveling](#volume-leveling)
 - [The built-in demo](#the-built-in-demo)
 - [The 3D scene](#the-3d-scene)
+- [Lyrics and covers](#lyrics-and-covers)
 - [Visual settings](#visual-settings)
   - [Element labels (IDs)](#element-labels-ids)
   - [Object loudness (LVL)](#object-loudness-lvl)
@@ -248,6 +249,62 @@ Trails clear in two places: when the playback key changes (a seek, a new source)
 
 The scene answers where a sounding object is. How much it is sounding is what the switches below
 decide.
+
+## Lyrics and covers
+
+The scene toolbar shows the active layout. The first track with lyrics opens in **Subtitles**.
+On a track without lyrics, the menu reads **Lyrics** and the object scene stays visible. The
+transport can still show artwork. The next track with lyrics restores your layout. Browsing
+the library leaves the playing track's lyrics in place.
+
+| Layout | Display | Artwork |
+|---|---|---|
+| Off | Lyrics hidden | Transport |
+| Subtitles | Current line and translation below the scene | Transport |
+| Screen | Two-line display in 3D | Transport |
+| Lyrics Wall | Full page in 3D | Inside the display |
+| Lyrics | Lyrics-only page | Left in wide views, above in narrow views |
+
+For **Screen** and **Lyrics Wall**, choose **In front wall** or **Floating outside**. Each mount
+remembers its own **Thickness** from 0.5% to 6% of room depth. The defaults are 3% and 1.5%
+respectively. Moving the camera keeps the layout fixed. You can see the edge from the side.
+The back cuts away with the room. Choose **BACK** to look over the listener's shoulder.
+**Fade objects over lyrics** dims cubes crossing the current line. Screen geometry only affects
+the picture.
+
+Click a timed line to seek. Drag to turn the scene. Click artwork to enlarge it and click again
+or press Esc to return. **Album cover** toggles artwork. The player keeps its aspect ratio
+and square corners. It uses embedded JPEG or PNG artwork first, then looks for cover, folder,
+front or album images beside the track.
+
+### Source and timing
+
+Open **Lyrics settings…** in the layout menu. The player uses the first available source in this order.
+
+1. A local file chosen with **Link lyrics…** for this track. **Unlink** restores automatic lookup.
+2. Embedded MP4 lyrics.
+3. A matching `.lrc`, `.lrcx` or `.txt` file beside the audio.
+4. A matching file in the directory chosen with **Lyrics folder…**.
+
+Click **Reload** after editing an external file. **Offset** adjusts this track in milliseconds.
+Positive values show the words earlier. Negative values delay them.
+The reader accepts UTF-8, Unicode with a BOM and GBK. It supports line timing, inline square
+or angle brackets for words, same-time translations and LyricsX translation rows.
+Lines without word timing light up together. Browse plain text with **Line** in the menu,
+scroll on the lyrics-only page, or hold Alt or Option while scrolling over the object scene.
+
+### Type and motion
+
+Choose Fusion Pixel or Noto Sans under **Typeface**. **Translation** shows all translations,
+the current one, none or translations only. **Highlight timed words** fills the original
+in time with the singing. **Word lift** offers Off, Single or Wave and defaults to two dots
+of lift on the active character.
+
+The two-line **Transition** choices are Cut, Typewriter, Scan line, Glitch, Pixel dissolve
+and Pixel slide. The default is Pixel slide with a 180 ms translation delay. Full pages offer
+a pixel arrow, distance dimming and pixel-step scrolling. **View transition** defaults to
+620 ms. Set it to zero to disable layout animation. You can reverse a move without interrupting
+playback. The player reads the system reduced-motion preference at startup.
 
 ## Visual settings
 
@@ -955,6 +1012,17 @@ playback and needs no audio device.
 **Keep the export window open until the export finishes.** Closing the window or clicking **Export Video…**
 again in the scene toolbar cancels the running export.
 
+### Exporting lyrics and covers
+
+Opening the window copies the active lyric settings. Edits under **Lyrics & cover** apply
+to this export window. Choose one layout per video. Camera moves leave a 3D screen in place.
+Use **Subtitles** for lyrics that stay visible throughout an orbit. **Lyrics** hides the 3D scene,
+camera controls, object labels and meters. For plain text select a **Static line**.
+
+**Cover in upper left** is off by default for Off, Subtitles and Screen. Full pages use the
+**Album cover** switch. A clip starts at the matching lyric time in the original track.
+After export starts, switching tracks or reloading lyrics leaves the video unchanged.
+
 ### Preview and clip
 
 The left side of the window is the composition preview: drag to change the view, scroll to zoom. **Play /
@@ -1009,6 +1077,9 @@ In that case the player keeps the original level and skips the true peak limit.
   them up as stage / objects / trails / meter tips.
   - **Stage paper** and **Meter panel** (50–203 nits) are where unlit surfaces, text and panels sit. With
     **Link** on, the panel follows the stage.
+  - **Lyric white** and **Cover white** each span 50–203 nits and default to 160 and 100 nits.
+    **Lyric highlight** defaults to 320 nits, ranges from 80 nits to **Peak** and follows
+    highlight roll-off. HDR applies to the video and export preview. The main player stays SDR.
   - **Objects peak**, **Trails peak** and **Meter tips** (80 nits up to Peak) are what a full-scale signal
     reaches. Below it, a highlight rises from the paper in steps of light proportional to level in decibels,
     from −60 dB (no lift) to 0 dBFS (the ceiling). The cube's faces scale together, so its shading stays

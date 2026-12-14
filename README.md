@@ -52,6 +52,12 @@ APAC 支持单声道、立体声、5.1、7.1、7.1.4、9.1.6、22.2，以及按�
 
 对象节目使用系统空间音频时，可在 **Speakers → Speaker renderer** 中选择 SAF VBAP 或 Triple Balance。两种渲染器都可在 **Speaker layout** 中选择 7.1.4、9.1.6 或 22.2。Windows 默认端点具备全部 17 路静态声道时，还可手选 8.1.4.4。默认仍为 7.1.4。LFE 与输入限制见[扬声器渲染算法](docs/MANUAL.md#扬声器渲染算法)。
 
+## 歌词与封面
+
+播放带歌词的曲目时，对象视图底部默认显示原文和译文。点击场景工具栏的 **Subtitles**，
+可换成三维双行屏、整页歌词墙或独立歌词页。需要指定外部文件时打开 **Lyrics settings…**。
+导出视频也能带上歌词与封面，详见[歌词与封面](docs/MANUAL.md#歌词与封面)。
+
 ## 导出对象视图
 
 打开音频或内置 Demo，在场景顶栏选择 **Export Video…**。左侧可拖动镜头、缩放、预览运镜或设置片段起止时间，右侧选择画幅、叠层与音轨。导出在后台离线进行。请保持导出窗口打开，关闭窗口或点击底栏的 **Stop** 都会取消导出。
@@ -229,8 +235,8 @@ AC-4 可以边建索引边播放。扫描结束并找到安全跳转点后，进
 - **Rust 1.98**——`rust-toolchain.toml` 已锁定版本，rustup 会自动安装。
 - **Python 3.11+**——用于准备构建输入（Windows 上的 MSI 检查需要 3.12）。
 - **CMake 和 C++20 工具链**——仅 macOS/Windows 需要：Cargo 会调用 CMake 编译 MacinRender 的 C/C++ 部分；Linux 不需要。
-- **网络**——构建脚本会下载校验过的 Noto Sans CJK 字体用于显示中日韩文件名；可用
-  `MACINDECODE_UI_FONT_PATH` 指定本地字体文件跳过下载。
+- **网络**——构建脚本下载并校验 Noto Sans CJK 和 Fusion Pixel。离线构建可用
+  `MACINDECODE_UI_FONT_PATH` 和 `MACINDECODE_PIXEL_FONT_ARCHIVE` 指定[本地字体文件](assets/fonts/README.md)。
 
 ### 三种构建规模
 

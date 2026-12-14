@@ -64,6 +64,13 @@ See [APAC multichannel playback](docs/MANUAL.en.md#apac-multichannel-playback).
 
 For object audio, choose SAF VBAP or Triple Balance under **Speakers → Speaker renderer** in system spatial mode. With either renderer, use **Speaker layout** to select 7.1.4, 9.1.6 or 22.2. Windows also offers 8.1.4.4 when the default endpoint has all 17 static speakers. The default layout remains 7.1.4. See the [input and LFE limits](docs/MANUAL.en.md#speaker-renderer).
 
+## Lyrics and covers
+
+Play a track with lyrics to see the current line and its translation below the scene. Open
+**Subtitles** in the scene toolbar to switch to a 3D screen, a lyric wall or a lyrics-only page.
+Choose **Lyrics settings…** to link a local file. Video export can include both lyrics and artwork.
+See [Lyrics and covers](docs/MANUAL.en.md#lyrics-and-covers).
+
 ## Exporting the object view
 
 Open a track or the built-in demo and choose **Export Video…** in the scene toolbar. Drag and zoom the preview, choose a camera motion and trim the range, then select the output path. Export runs offline in the background. Keep the export window open until it finishes. Closing the window or clicking **Stop** in the footer cancels the export.
@@ -286,8 +293,9 @@ current track — the app keeps using the file handle it already opened.
 - **Python 3.11+** — to prepare build inputs (the Windows MSI inspection needs 3.12).
 - **CMake and a C++20 toolchain** — macOS/Windows only: Cargo runs CMake to build MacinRender's
   C/C++ parts. Not needed on Linux.
-- **Network access** — the build script downloads a checksum-pinned Noto Sans CJK font so CJK file
-  names render. Point `MACINDECODE_UI_FONT_PATH` at a local font file to skip the download.
+- **Network access** — the build script downloads and verifies Noto Sans CJK and Fusion Pixel.
+  For offline builds set `MACINDECODE_UI_FONT_PATH` and `MACINDECODE_PIXEL_FONT_ARCHIVE`
+  to [local copies](assets/fonts/README.md).
 
 ### Three build sizes
 
