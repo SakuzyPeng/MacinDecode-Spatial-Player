@@ -190,6 +190,7 @@ impl LyricsDocument {
         } else {
             encoding_rs::GBK.decode_without_bom_handling_and_without_replacement(bytes)?
         };
+        let text = text.trim_end_matches('\0');
         if text.contains('\0') {
             return None;
         }
@@ -202,6 +203,9 @@ impl LyricsDocument {
             .map(str::trim)
             .filter(|s| !s.is_empty())
         {
+            if raw.len() > 16_384 || plain.len() >= 50_000 {
+                return None;
+            }
             let mut s = raw;
             let mut starts = Vec::new();
             while let Some((time, rest)) = tag(s) {

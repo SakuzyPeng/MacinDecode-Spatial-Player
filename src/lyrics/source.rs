@@ -5,7 +5,7 @@ use std::{
     fs::File,
     io::{Cursor, Read},
     path::{Path, PathBuf},
-    sync::{Arc, OnceLock},
+    sync::{Arc, OnceLock, Weak, mpsc},
 };
 
 #[derive(Debug)]
@@ -129,14 +129,16 @@ impl Assets {
             .into_iter()
             .flatten()
             {
-                for ext in ["lrc", "lrcx", "LRC", "LRCX"] {
+                for ext in ["lrc", "lrcx", "LRC", "LRCX", "txt", "TXT"] {
                     if assets.lyrics.is_none() {
                         assets.external(dir.join(name).with_extension(ext));
                     }
                 }
             }
         }
-        for name in ["cover", "folder", "front", "Cover", "Folder", "Front"] {
+        for name in [
+            "cover", "folder", "front", "Cover", "Folder", "Front", "album", "Album",
+        ] {
             for ext in ["jpg", "png", "jpeg"] {
                 if assets.art.is_some() {
                     return assets;
@@ -159,6 +161,39 @@ pub struct Loader {
     pub path: PathBuf,
     value: Arc<OnceLock<Arc<Assets>>>,
 }
+
+struct Work {
+    value: Weak<OnceLock<Arc<Assets>>>,
+    media: MediaSource,
+    manual: PathBuf,
+    folder: PathBuf,
+    ctx: eframe::egui::Context,
+}
+
+// A burst of track changes must not decode many multi-megapixel covers
+// concurrently. Drop obsolete work before doing any filesystem I/O.
+fn worker() -> Option<&'static mpsc::Sender<Work>> {
+    static QUEUE: OnceLock<Option<mpsc::Sender<Work>>> = OnceLock::new();
+    QUEUE
+        .get_or_init(|| {
+            let (send, receive) = mpsc::channel::<Work>();
+            std::thread::Builder::new()
+                .name("track-artwork-and-lyrics".into())
+                .spawn(move || {
+                    for job in receive {
+                        let Some(value) = job.value.upgrade() else {
+                            continue;
+                        };
+                        let assets = Assets::load(&job.media, &job.manual, &job.folder);
+                        let _ = value.set(Arc::new(assets));
+                        job.ctx.request_repaint();
+                    }
+                })
+                .ok()?;
+            Some(send)
+        })
+        .as_ref()
+}
 impl Loader {
     pub fn get(&self) -> Option<&Arc<Assets>> {
         self.value.get()
@@ -179,15 +214,14 @@ impl Loader {
             path: media.path().to_owned(),
             ..Self::default()
         };
-        let value = self.value.clone();
-        if std::thread::Builder::new()
-            .name("track-artwork-and-lyrics".into())
-            .spawn(move || {
-                let _ = value.set(Arc::new(Assets::load(&media, &manual, &folder)));
-                ctx.request_repaint();
-            })
-            .is_err()
-        {
+        let work = Work {
+            value: Arc::downgrade(&self.value),
+            media,
+            manual,
+            folder,
+            ctx,
+        };
+        if worker().is_none_or(|send| send.send(work).is_err()) {
             let _ = self.value.set(Arc::default());
         }
     }
@@ -196,6 +230,37 @@ impl Loader {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn superseded_load_cannot_replace_the_new_song_or_the_export_snapshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut load = Loader::default();
+        let ctx = eframe::egui::Context::default();
+        let media = |number: u64| MediaSource::new(&dir.path().join(format!("track{number}.ac4")));
+        for i in [1, 3] {
+            std::fs::write(
+                media(i).path().with_extension("lrc"),
+                format!("[00:00]song{i}"),
+            )
+            .unwrap();
+        }
+        let change =
+            |l: &mut Loader, i| l.start(i, media(i), PathBuf::new(), PathBuf::new(), ctx.clone());
+        change(&mut load, 1);
+        let saved = load.clone();
+        change(&mut load, 2);
+        change(&mut load, 3);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+        while saved.pending() || load.pending() {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(4));
+        }
+        for (source, expected) in [(saved, "song1"), (load, "song3")] {
+            assert_eq!(
+                source.get().unwrap().lyrics.as_ref().unwrap().lines[0].text,
+                expected
+            );
+        }
+    }
     #[test]
     #[ignore = "reads local fixtures named in MACINDECODE_LYRIC_FIXTURES, one path per line"]
     fn local_collection() {

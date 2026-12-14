@@ -92,6 +92,7 @@ impl PlayerApp {
             self.lyrics.art = None;
             self.lyrics.zoom = false;
             self.lyrics.page = 0;
+            self.lyrics.scroll = 0.;
             self.lyrics.on_stage = false;
             self.lyrics.motion = crate::lyrics::motion::Motion::default();
             self.lyrics
@@ -527,6 +528,31 @@ impl PlayerApp {
                         ui.close();
                     }
                 }
+            }
+            if let Some(doc) = self
+                .lyrics
+                .load
+                .get()
+                .and_then(|a| a.lyrics.as_ref())
+                .filter(|d| !d.timed)
+            {
+                ui.separator();
+                ui.horizontal(|ui| {
+                    let mut n = self.lyrics.page + 1;
+                    ui.label("Line");
+                    if ui
+                        .add(egui::DragValue::new(&mut n).range(1..=doc.lines.len()))
+                        .changed()
+                    {
+                        self.lyrics.page = n.saturating_sub(1);
+                    }
+                    ui.weak(format!("of {}", doc.lines.len()));
+                });
+                ui.weak(if style.mode == Mode::Page {
+                    "Scroll to browse"
+                } else {
+                    "Alt + scroll to browse"
+                });
             }
             ui.separator();
             if ui.button("Lyrics settings…").clicked() {
