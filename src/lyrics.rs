@@ -60,6 +60,7 @@ pub struct TimedSpan {
     /// Scalar indices in the original line, not byte offsets.
     pub chars: Range<usize>,
     pub start: i64,
+    /// An open-ended final word fills immediately at its start (end == start).
     pub end: i64,
 }
 
@@ -114,15 +115,14 @@ fn tag(s: &str) -> Option<(i64, &str)> {
 
 /// A final stamp closes the preceding span. It does not start a blank
 /// sentence. A stamp on a line by itself *does* start an instrumental gap.
-fn content(mut s: &str, start: i64) -> LyricLine {
+fn content(mut s: &str, start: i64, mut at: i64) -> LyricLine {
     let mut line = LyricLine {
         start,
         ..Default::default()
     };
-    let mut at = start;
     let mut count = 0;
     let mut segment = 0;
-    let mut valid = true;
+    let mut valid = at >= start;
     while !s.is_empty() {
         if let Some((time, rest)) = tag(s) {
             // Repeated boundaries within one word form one singing unit.
@@ -155,14 +155,16 @@ fn content(mut s: &str, start: i64) -> LyricLine {
     if count == segment && at > start && valid {
         line.end = Some(at);
     }
-    if count > segment && segment > 0 {
+    if count > segment && (segment > 0 || at > start) {
         line.spans.push(TimedSpan {
             chars: segment..count,
             start: at,
             end: i64::MAX,
         });
     }
-    if !valid || line.spans.len() < 2 {
+    // A line with just an end stamp is line-timed. Keep a single word
+    // with a distinct onset so it can stay unlit during the leading rest.
+    if !valid || matches!(line.spans.as_slice(), [only] if only.start == start) {
         line.spans.clear();
     }
     line
@@ -212,7 +214,9 @@ impl LyricsDocument {
             }
             let mut s = raw;
             let mut starts = Vec::new();
+            let mut word_tag = false;
             while let Some((time, rest)) = tag(s) {
+                word_tag |= !starts.is_empty() && s.starts_with('<');
                 starts.push(time);
                 if starts.len() > 128 {
                     return None;
@@ -235,9 +239,16 @@ impl LyricsDocument {
                 continue;
             }
             let (translation, body) = translation_prefix(s.trim());
-            // Consecutive leading stamps without internal stamps are
-            // repetitions. With inline timing the first may mark a rest.
-            if starts.len() > 1 && body.contains(['[', '<']) {
+            // Angle brackets mark words. Consecutive square stamps are
+            // repetitions unless the text itself contains a timed boundary.
+            let mut first_word = None;
+            if starts.len() > 1
+                && (word_tag
+                    || body
+                        .match_indices(['[', '<'])
+                        .any(|(i, _)| tag(&body[i..]).is_some()))
+            {
+                first_word = starts.last().copied();
                 starts.truncate(1);
             }
             if starts.len() * body.len() > budget {
@@ -248,7 +259,7 @@ impl LyricsDocument {
                 if parsed.len() >= 50_000 {
                     return None;
                 }
-                parsed.push((translation, content(body, time)));
+                parsed.push((translation, content(body, time, first_word.unwrap_or(time))));
             }
         }
         if parsed.is_empty() {
@@ -295,11 +306,9 @@ impl LyricsDocument {
             if let Some(last) = line.spans.last_mut()
                 && last.end == i64::MAX
             {
-                if let Some(end) = line.end {
-                    last.end = end;
-                } else {
-                    line.spans.pop();
-                }
+                // With no closing stamp or following cue we know the onset
+                // but have no duration to interpolate over.
+                last.end = line.end.unwrap_or(last.start);
             }
             if let Some(end) = line.end
                 && line.spans.iter().any(|s| s.end > end || s.start >= s.end)
@@ -381,6 +390,29 @@ mod tests {
         assert!(d.lines[2].spans.is_empty());
         assert_eq!(d.at(6000), None);
     }
+    #[test]
+    fn cue_and_first_word_have_separate_clocks() {
+        for text in [
+            "[00:01]<00:02>A<00:03>B<00:04>",
+            "[00:01] <00:02>A<00:03>B<00:04>",
+            "[00:01][00:02]A[00:03]B[00:04]",
+        ] {
+            let doc = LyricsDocument::parse(text.as_bytes()).unwrap();
+            assert_eq!(doc.lines.len(), 1);
+            let line = &doc.lines[0];
+            assert_eq!((line.start, line.end), (1000, Some(4000)));
+            assert_eq!(line.text, "AB");
+            assert_eq!(line.spans[0].start, 2000);
+            assert_eq!(line.spans[0].end, 3000);
+        }
+        let doc = LyricsDocument::parse(b"[00:01]<00:02>A\n[00:04][00:08]B [chorus]").unwrap();
+        assert_eq!(doc.lines.len(), 3);
+        let first = &doc.lines[0].spans[0];
+        assert_eq!((first.start, first.end), (2000, 4000));
+        assert_eq!(doc.lines[2].text, "B [chorus]");
+        assert_eq!(doc.lines[2].start, 8000);
+    }
+
     #[test]
     fn adjacent_equal_stamps_form_a_single_syllable() {
         let d = LyricsDocument::parse(b"[00:01]a[00:01]b[00:02]c[00:03]").unwrap();

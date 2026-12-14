@@ -566,6 +566,30 @@ mod tests {
     }
 
     #[test]
+    fn leading_rest_and_open_final_word_follow_their_onsets_after_seeks() {
+        let assets = Arc::new(Assets {
+            lyrics: LyricsDocument::parse("[00:01]<00:02>甲<00:03>乙".as_bytes()),
+            ..Default::default()
+        });
+        let style = Style {
+            effect: Effect::Cut,
+            ..Style::default()
+        };
+        let mut atlas = fonts::atlas();
+        let mut vertices = Vec::new();
+        for (ms, expected) in [(9000, 2), (1999, 0), (2500, 1), (3000, 2)] {
+            let mut frame = Frame::new(assets.clone(), style, Pose::of(style), ms, 0, 1.6);
+            frame.lights[2] = 2.;
+            paint(&frame, [960., 600.], &mut atlas, &mut vertices);
+            let hot = vertices
+                .chunks_exact(6)
+                .filter(|q| q[0].material[1] > 1.)
+                .count();
+            assert_eq!(hot, expected, "at {ms} ms");
+        }
+    }
+
+    #[test]
     fn subtitle_ink_is_centered_as_one_block_in_player_and_video_cards() {
         let mut atlas = fonts::atlas();
         let mut vertices = Vec::new();
