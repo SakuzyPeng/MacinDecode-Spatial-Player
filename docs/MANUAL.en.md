@@ -252,7 +252,9 @@ decide.
 
 ## Lyrics and covers
 
-The scene toolbar shows the active layout. The first track with lyrics opens in **Subtitles**.
+The scene title row groups the counters, lyrics menu, export and recenter controls. At narrow
+widths the counters move into **…**. Showing lyrics hides the **OBJECTS**, **LFE**, **POSITION**
+and **BUFFER** strip. The first track with lyrics opens in **Subtitles**.
 On a track without lyrics, the menu reads **Lyrics** and the object scene stays visible. The
 transport can still show artwork. The next track with lyrics restores your layout. Browsing
 the library leaves the playing track's lyrics in place.
@@ -260,17 +262,21 @@ the library leaves the playing track's lyrics in place.
 | Layout | Display | Artwork |
 |---|---|---|
 | Off | Lyrics hidden | Transport |
-| Subtitles | Current line and translation below the scene | Transport |
+| Subtitles | Light caption area below the object frame | Transport |
 | Screen | Two-line display in 3D | Transport |
 | Lyrics Wall | Full page in 3D | Inside the display |
-| Lyrics | Lyrics-only page | Left in wide views, above in narrow views |
+| Lyrics | Light lyrics-only page | Left in wide views, above in narrow views |
+
+Full pages center the title and artist beneath the cover in the selected lyric typeface.
+When artwork is missing or hidden, each line and its translation are centered across the page.
 
 For **Screen** and **Lyrics Wall**, choose **In front wall** or **Floating outside**. Each mount
 remembers its own **Thickness** from 0.5% to 6% of room depth. The defaults are 3% and 1.5%
-respectively. Moving the camera keeps the layout fixed. You can see the edge from the side.
-The back cuts away with the room. Choose **BACK** to look over the listener's shoulder.
-**Fade objects over lyrics** dims cubes crossing the current line. Screen geometry only affects
-the picture.
+respectively. Moving the camera keeps the layout fixed. The embedded screen cuts away with
+the front wall. Choose **BACK** to look over the listener's shoulder. **Fade objects over lyrics**
+dims cubes crossing its current line. The floating display faces the viewer above the objects
+through pans, zooms and orbits. It holds the previous line at lower brightness during rests
+and shows the first line before singing starts. Screen geometry only affects the picture.
 
 Click a timed line to seek. Drag to turn the scene. Click artwork to enlarge it and click again
 or press Esc to return. **Album cover** toggles artwork. The player keeps its aspect ratio
@@ -1015,8 +1021,8 @@ again in the scene toolbar cancels the running export.
 ### Exporting lyrics and covers
 
 Opening the window copies the active lyric settings. Edits under **Lyrics & cover** apply
-to this export window. Choose one layout per video. Camera moves leave a 3D screen in place.
-Use **Subtitles** for lyrics that stay visible throughout an orbit. **Lyrics** hides the 3D scene,
+to this export window. Choose one layout per video. Use **Subtitles** or **Floating outside**
+for lyrics that stay visible throughout an orbit. **Lyrics** hides the 3D scene,
 camera controls, object labels and meters. For plain text select a **Static line**.
 
 **Cover in upper left** is off by default for Off, Subtitles and Screen. Full pages use the
