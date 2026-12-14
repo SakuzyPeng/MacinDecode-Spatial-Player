@@ -115,10 +115,10 @@ fn choices<T: Copy + PartialEq>(ui: &mut egui::Ui, label: &str, value: &mut T, l
 impl Style {
     /// Resolve the saved choices for this track without overwriting them.
     pub fn for_assets(mut self, assets: Option<&super::Assets>) -> Self {
-        if assets.is_none_or(|a| a.lyrics.is_none()) {
+        self.cover &= assets.is_some_and(|a| a.art.is_some());
+        if !self.cover_on_stage() && assets.is_none_or(|a| a.lyrics.is_none()) {
             self.mode = Mode::Off;
         }
-        self.cover &= assets.is_some_and(|a| a.art.is_some());
         self
     }
 

@@ -3767,16 +3767,19 @@ fn lyrics_follow_playback_across_browsing_seek_reload_and_demo() {
     assert!(Arc::ptr_eq(&original, export_copy.get().unwrap()));
 }
 
-#[test]
-fn lyric_header_keeps_controls_in_one_row_and_reclaims_only_the_active_metric_strip() {
-    use crate::lyrics::Mode;
-    let directory = tempfile::tempdir().unwrap();
-    let (mut app, ctx) = open(directory.path());
+fn load_display_track(directory: &Path, lyrics: bool) -> (PlayerApp, egui::Context) {
+    let (mut app, ctx) = open(directory);
     crate::theme::install(&ctx);
     settle(&mut app, &ctx);
-    let path = directory.path().join("header.ac4");
+    let path = directory.join("header.ac4");
     std::fs::write(&path, [0xac, 0x40, 0]).unwrap();
-    std::fs::write(path.with_extension("lrc"), "[00:00]line").unwrap();
+    if lyrics {
+        std::fs::write(path.with_extension("lrc"), "[00:00]line").unwrap();
+    } else {
+        image::DynamicImage::new_rgb8(12, 8)
+            .save(directory.join("cover.png"))
+            .unwrap();
+    }
     let id = app.library.desired_browse.unwrap();
     app.library.mutate(Mutation::Add(id, vec![path]));
     settle(&mut app, &ctx);
@@ -3788,6 +3791,53 @@ fn lyric_header_keeps_controls_in_one_row_and_reclaims_only_the_active_metric_st
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(5));
     }
+    (app, ctx)
+}
+
+#[test]
+fn cover_only_tracks_follow_the_selected_placement_and_return_to_the_transport() {
+    use crate::lyrics::{Mode, Style};
+    let directory = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = load_display_track(directory.path(), false);
+    app.preferences.lyrics.switch_ms = 0;
+    let assets = app.lyrics.load.get().unwrap();
+    assert!(assets.art.is_some() && assets.lyrics.is_none());
+    for (mode, placed, expected) in [
+        (Mode::Subtitles, false, false),
+        (Mode::Subtitles, true, true),
+        (Mode::Screen, true, true),
+        (Mode::Screen, false, false),
+        (Mode::Wall, false, true),
+        (Mode::Page, false, true),
+        (Mode::Off, true, false),
+    ] {
+        app.preferences.lyrics.style = Style {
+            mode,
+            wall_cover: placed,
+            screen_cover: placed,
+            ..Default::default()
+        };
+        assert_eq!(app.display_enabled(), expected);
+        let frame = app.playback_lyrics(&ctx, 1.6);
+        assert_eq!(frame.is_some(), expected);
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            app.lyric_menu(ui);
+            app.transport_art(ui, egui::pos2(10., 100.), 140.);
+        });
+        output.textures_delta.clear();
+        let labels = painted_text(&output);
+        assert_eq!(labels.iter().any(|(s, ..)| s == "Album"), expected);
+        assert_eq!(labels.iter().any(|(s, ..)| s == "header"), !expected);
+        app.preferences.lyrics.style.cover = false;
+        assert!(app.playback_lyrics(&ctx, 1.6).is_none());
+    }
+}
+
+#[test]
+fn lyric_header_keeps_controls_in_one_row_and_reclaims_only_the_active_metric_strip() {
+    use crate::lyrics::Mode;
+    let directory = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = load_display_track(directory.path(), true);
     app.scene_renderer_ready = true;
     app.fade_silent_objects = true;
     app.room_view_enabled = false;

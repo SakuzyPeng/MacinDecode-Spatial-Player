@@ -2950,7 +2950,7 @@ impl PlayerApp {
             .show(root, |ui| {
                 head_command = self.scene_header(ui, mirror_frame, target_room.is_none());
                 ui.add_space(10.0);
-                if !self.lyrics_enabled() {
+                if !self.display_enabled() {
                     metric_strip(ui, &decoder);
                     ui.add_space(16.0);
                 }

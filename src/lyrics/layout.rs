@@ -78,6 +78,15 @@ impl Pose {
     pub fn subtitle(self) -> f32 {
         (self.shown - self.physical - self.page).clamp(0., 1.)
     }
+    // A front-wall album still follows the subtitle transition even when
+    // there is no lyric document and hence no card below the scene.
+    fn card_amount(self, assets: &Assets) -> f32 {
+        if assets.lyrics.is_some() {
+            self.subtitle()
+        } else {
+            0.
+        }
+    }
     pub fn of(s: Style) -> Self {
         Self {
             shown: f32::from(s.mode != Mode::Off),
@@ -137,7 +146,7 @@ pub fn contain(size: [u32; 2], area: Rect, aspect: f32) -> Rect {
 /// Lay out in normalized canvas coordinates, before evaluating the camera.
 /// The live player leaves room for the object frame's lower border and
 /// camera buttons. Video sizes scale with the shorter edge of the picture.
-fn regions(p: Pose, aspect: f32, player: Option<(f32, f32)>) -> (Plane, Rect) {
+fn regions(p: Pose, aspect: f32, card: f32, player: Option<(f32, f32)>) -> (Plane, Rect) {
     let (caption, gap, head, foot) = if let Some((height, separation)) = player {
         let h = height.max(1.);
         (
@@ -159,7 +168,7 @@ fn regions(p: Pose, aspect: f32, player: Option<(f32, f32)>) -> (Plane, Rect) {
     let floating_w = (floating_h * mix(5.0, 2.48, p.full) / aspect).clamp(0.66, 0.92);
     let floating = rect((1. - floating_w) * 0.5, head, floating_w, floating_h);
     let top = p.floating() * (floating.bottom() + 0.025);
-    let bottom = 1. - p.subtitle() * (caption + gap);
+    let bottom = 1. - card * (caption + gap);
     let scene = rect(0., top, 1., bottom - top);
     let flat = rect(0., 1. - caption - foot, 1., caption).lerp_towards(
         &rect(0., 0., 1., 1.),
@@ -182,8 +191,9 @@ impl Frame {
         aspect: f32,
     ) -> Self {
         let style = style.for_assets(Some(&assets));
-        let (plane, scene_uv) = regions(pose, aspect, None);
-        let video_card = (pose.subtitle() >= 1.).then(|| {
+        let amount = pose.card_amount(&assets);
+        let (plane, scene_uv) = regions(pose, aspect, amount, None);
+        let video_card = (amount >= 1.).then(|| {
             let dx = 0.018 / aspect.max(1.);
             rect(dx, 0., 1. - 2. * dx, 1.)
         });
@@ -209,7 +219,7 @@ impl Frame {
     pub fn fit_player(&mut self, outer: Rect, inset: f32, page: usize) -> (Rect, Option<Rect>) {
         const CARD_PADDING: f32 = 8.;
         const CARD_GAP: f32 = 10.;
-        let amount = self.pose.subtitle();
+        let amount = self.pose.card_amount(&self.assets);
         let mut canvas = outer.shrink(inset);
         // The object frame and the caption card have different insets.
         // Give the text the same padding above and below its own plane.
@@ -217,8 +227,12 @@ impl Frame {
         self.aspect = canvas.aspect_ratio();
         self.video_card = None;
         let separation = inset + CARD_GAP + CARD_PADDING;
-        (self.plane, self.scene_uv) =
-            regions(self.pose, self.aspect, Some((canvas.height(), separation)));
+        (self.plane, self.scene_uv) = regions(
+            self.pose,
+            self.aspect,
+            amount,
+            Some((canvas.height(), separation)),
+        );
         if self.pose.full > 0. || self.style.screen_album() {
             self.arrange(page);
         }
@@ -291,6 +305,11 @@ impl Frame {
         }
     }
     pub fn active_area(&self) -> Option<Rect> {
+        if self.assets.lyrics.is_none() {
+            return self
+                .cover
+                .map(|r| r.union(rect(0.08, r.bottom(), 0.84, 0.96 - r.bottom())));
+        }
         if self.album_plane.is_some() {
             return self
                 .cover
@@ -328,17 +347,17 @@ impl Frame {
         let wide = aspect >= 1.12;
         let mut margin = 0.;
         let mut top = 0.;
-        if self.style.screen_album()
-            && let Some(art) = &self.assets.art
-        {
+        let Some(art) = self.assets.art.as_ref().filter(|_| self.style.cover) else {
+            return (margin, top);
+        };
+        if self.assets.lyrics.is_none() && (self.style.screen_album() || full > 0.) {
+            self.cover = Some(contain(art.size, rect(0.08, 0.06, 0.84, 0.56), aspect));
+        } else if self.style.screen_album() {
             margin = mix(0.30, 0.338, full);
             let slot =
                 rect(0.02, 0.065, 0.26, 0.50).lerp_towards(&rect(0.036, 0.12, 0.267, 0.59), full);
             self.cover = Some(contain(art.size, slot, aspect));
-        } else if full > 0.
-            && self.style.cover
-            && let Some(art) = &self.assets.art
-        {
+        } else if full > 0. {
             if wide {
                 margin = 0.338 * full;
                 self.cover = Some(contain(art.size, rect(0.036, 0.12, 0.267, 0.59), aspect));

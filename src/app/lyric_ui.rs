@@ -222,11 +222,14 @@ impl PlayerApp {
             .link(&self.lyrics.load.path)
             .map_or(0, |l| l.offset)
     }
-    pub(super) fn lyrics_enabled(&self) -> bool {
-        self.preferences.lyrics.style.mode != Mode::Off
-            && self
-                .current_assets()
-                .is_some_and(|assets| assets.lyrics.is_some())
+    fn display_style(&self) -> crate::lyrics::Style {
+        self.preferences
+            .lyrics
+            .style
+            .for_assets(self.current_assets().map(Arc::as_ref))
+    }
+    pub(super) fn display_enabled(&self) -> bool {
+        self.display_style().mode != Mode::Off
     }
     fn current_assets(&self) -> Option<&Arc<crate::lyrics::Assets>> {
         if self.demo
@@ -239,8 +242,7 @@ impl PlayerApp {
     }
     pub(super) fn playback_lyrics(&mut self, ctx: &egui::Context, aspect: f32) -> Option<Frame> {
         let assets = self.current_assets()?.clone();
-        let doc = assets.lyrics.as_ref()?;
-        let mut style = self.preferences.lyrics.style;
+        let mut style = self.display_style();
         let duration = self.motion_duration(ctx);
         if reduced(ctx) {
             style.effect = crate::lyrics::Effect::Cut;
@@ -257,19 +259,23 @@ impl PlayerApp {
         if pose.shown <= 0. {
             return None;
         }
-        let metrics = self.decoder.snapshot().metrics()?;
-        let sample = if self
-            .output
-            .is_configured_for_playback(self.decoder.request_id(), self.decoder.playback_epoch())
-        {
-            self.output.snapshot().playhead_frames()
+        let ms = if let Some(doc) = &assets.lyrics {
+            let metrics = self.decoder.snapshot().metrics()?;
+            let sample = if self.output.is_configured_for_playback(
+                self.decoder.request_id(),
+                self.decoder.playback_epoch(),
+            ) {
+                self.output.snapshot().playhead_frames()
+            } else {
+                metrics.target_frame()
+            };
+            doc.clock(
+                milliseconds(sample, metrics.sample_rate()),
+                self.lyric_offset(),
+            )
         } else {
-            metrics.target_frame()
+            0
         };
-        let ms = doc.clock(
-            milliseconds(sample, metrics.sample_rate()),
-            self.lyric_offset(),
-        );
         Some(Frame::new(
             assets,
             style,
@@ -286,11 +292,12 @@ impl PlayerApp {
         canvas: egui::Rect,
         frame: &Frame,
     ) {
-        let Some(doc) = &frame.assets.lyrics else {
+        if !response.hovered() {
             return;
-        };
-        if !doc.timed
-            && response.hovered()
+        }
+        let doc = frame.assets.lyrics.as_ref();
+        if let Some(doc) = doc
+            && !doc.timed
             && (frame.style.mode == Mode::Page || ui.input(|i| i.modifiers.alt))
         {
             self.lyrics.scroll += ui.input(|i| i.smooth_scroll_delta.y);
@@ -304,9 +311,6 @@ impl PlayerApp {
                     .min(doc.lines.len() - 1);
             }
         }
-        if !response.hovered() {
-            return;
-        }
         let Some(target) = ui
             .input(|i| i.pointer.hover_pos())
             .and_then(|pos| frame.hit(pos, canvas))
@@ -317,10 +321,11 @@ impl PlayerApp {
         if !response.clicked() {
             return;
         }
-        match target {
-            Target::Cover => self.lyrics.zoom = true,
-            Target::Line(i) if !doc.timed => self.lyrics.page = i,
-            Target::Line(i) => {
+        match (target, doc) {
+            (Target::Cover, _) => self.lyrics.zoom = true,
+            (Target::Line(_), None) => {}
+            (Target::Line(i), Some(doc)) if !doc.timed => self.lyrics.page = i,
+            (Target::Line(i), Some(doc)) => {
                 if let Some(m) = self.decoder.snapshot().metrics() {
                     let start = doc.lines[i].start - doc.clock(0, self.lyric_offset());
                     let rate = m.sample_rate();
@@ -354,19 +359,18 @@ impl PlayerApp {
         self.lyrics.art.as_ref().map(|(_, t)| t.clone())
     }
     pub(super) fn transport_art(&mut self, ui: &mut egui::Ui, pos: egui::Pos2, width: f32) {
-        let style = self.preferences.lyrics.style;
+        let style = self.display_style();
         self.lyrics.dock = None;
         if !style.cover {
             return;
         }
-        let shown =
-            style.cover_on_stage() && self.current_assets().is_some_and(|a| a.lyrics.is_some());
         let center = pos + egui::vec2(17., 16.);
         self.lyrics.dock = Some(egui::Rect::from_center_size(center, egui::Vec2::splat(32.)));
-        if shown
-            || std::mem::take(&mut self.lyrics.on_stage)
-                && self.current_assets().is_some_and(|a| a.lyrics.is_some())
-        {
+        if style.cover_on_stage() {
+            return;
+        }
+        if std::mem::take(&mut self.lyrics.on_stage) && self.motion_duration(ui.ctx()) > 0 {
+            ui.ctx().request_repaint();
             return;
         }
         let Some(texture) = self.cover_texture(ui.ctx()) else {
@@ -518,10 +522,18 @@ impl PlayerApp {
             (Mode::Wall, "Lyrics Wall"),
             (Mode::Page, "Lyrics"),
         ];
+        let assets = self.current_assets();
+        let has_lyrics = assets.is_some_and(|a| a.lyrics.is_some());
+        let album_only = !has_lyrics && assets.is_some_and(|a| a.art.is_some());
         let style = &mut self.preferences.lyrics.style;
-        let name = MODES.iter().find(|(m, _)| *m == style.mode).unwrap().1;
-        let available = self.lyrics.load.get().is_some_and(|a| a.lyrics.is_some());
-        ui.menu_button(if available { name } else { "Lyrics" }, |ui| {
+        let name = if has_lyrics {
+            MODES.iter().find(|(m, _)| *m == style.mode).unwrap().1
+        } else if album_only && style.cover_on_stage() {
+            "Album"
+        } else {
+            "Lyrics"
+        };
+        ui.menu_button(name, |ui| {
             for (mode, name) in MODES {
                 if ui.selectable_value(&mut style.mode, mode, name).clicked() {
                     ui.close();
@@ -541,6 +553,9 @@ impl PlayerApp {
             if style.mode.physical() || style.mode == Mode::Subtitles {
                 ui.separator();
                 style.screen_options(ui, true);
+            }
+            if album_only && style.mode.full() {
+                ui.checkbox(&mut style.cover, "Album cover");
             }
             if let Some(doc) = self
                 .lyrics

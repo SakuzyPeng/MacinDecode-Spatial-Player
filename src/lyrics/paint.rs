@@ -149,7 +149,9 @@ impl Batch<'_> {
     }
     fn credits(&mut self, frame: &Frame, cover: Rect, base: [f32; 3], sub: [f32; 3]) {
         let pixel = frame.style.pixel;
-        let (column, limit, bottom) = if frame.album_plane.is_some() {
+        let (column, limit, bottom) = if frame.assets.lyrics.is_none() {
+            (0.84, 0.09, 0.96)
+        } else if frame.album_plane.is_some() {
             (0.64, 0.062, 0.96)
         } else if frame.style.screen_album() {
             (
@@ -827,17 +829,20 @@ mod tests {
     fn both_credit_lines_share_the_cover_axis_in_wide_and_tall_frames() {
         let mut atlas = fonts::atlas();
         let mut vertices = Vec::new();
-        let data = Arc::new(Assets {
-            title: "Long title · 長い曲名 〜 Night Version 〜".into(),
-            artist: "歌手名".into(),
-            lyrics: LyricsDocument::parse(b"[00:00]song"),
-            art: Some(Arc::new(crate::lyrics::TrackArtwork {
-                size: [400, 300],
-                rgba: Vec::new(),
-            })),
-            ..Assets::default()
-        });
-        for (width, height) in [(960., 600.), (600., 960.), (600., 600.)] {
+        for (width, height, lyrics) in [(960., 600.), (600., 960.), (600., 600.)]
+            .into_iter()
+            .flat_map(|(w, h)| [(w, h, None), (w, h, LyricsDocument::parse(b"[00:00]song"))])
+        {
+            let data = Arc::new(Assets {
+                title: "Long title · 長い曲名 〜 Night Version 〜".into(),
+                artist: "歌手名".into(),
+                lyrics,
+                art: Some(Arc::new(crate::lyrics::TrackArtwork {
+                    size: [400, 300],
+                    rgba: Vec::new(),
+                })),
+                ..Assets::default()
+            });
             for pixel in [false, true] {
                 let style = Style {
                     mode: crate::lyrics::Mode::Page,
@@ -856,6 +861,10 @@ mod tests {
                 let cover = frame.cover.unwrap();
                 paint(&frame, [width, height], &mut atlas, &mut vertices);
                 let center = frame.plane.map(cover.center())[0];
+                if data.lyrics.is_none() {
+                    assert!(center.abs() < 0.001);
+                    assert!(frame.rows.is_empty());
+                }
                 for ink in [DARK, [0.4, 0.31, 0.22]] {
                     let mut bounds = Rect::NOTHING;
                     for v in &vertices {

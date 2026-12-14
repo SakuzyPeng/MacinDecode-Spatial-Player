@@ -269,6 +269,52 @@ mod tests {
         assert!(board.is_none() && !missing.style.hides_objects());
     }
     #[test]
+    fn artwork_alone_centers_on_each_display_without_a_caption_card() {
+        use crate::lyrics::layout::Target;
+        let mut data = song(true);
+        std::sync::Arc::get_mut(&mut data).unwrap().lyrics = None;
+        let outer = rect(12., 54., 820., 510.);
+        for mode in [Mode::Subtitles, Mode::Screen, Mode::Wall, Mode::Page] {
+            for outside in [false, true] {
+                let style = Style {
+                    mode,
+                    outside,
+                    wall_cover: true,
+                    screen_cover: true,
+                    hide_objects: true,
+                    ..Default::default()
+                }
+                .for_assets(Some(&data));
+                assert_eq!(style.mode, mode);
+                let mut frame = Frame::new(
+                    data.clone(),
+                    style,
+                    Pose::of(style),
+                    0,
+                    0,
+                    outer.aspect_ratio(),
+                );
+                assert!(frame.video_card.is_none());
+                let (canvas, card) = frame.fit_player(outer, 19., 0);
+                assert!(card.is_none());
+                assert!((frame.scene_rect(canvas).bottom() - canvas.bottom()).abs() < 0.001);
+                let camera = Camera::default().with_angles(0., 12.);
+                let (_, board) = place(camera, None, Some(&mut frame), 0);
+                assert_eq!(board.is_some(), style.embedded());
+                assert_eq!(frame.style.hides_objects(), style.embedded());
+                assert!(frame.rows.is_empty());
+                let cover = frame.cover.unwrap();
+                let plane = frame.cover_plane();
+                assert!((cover.center().x - 0.5).abs() < 0.001);
+                assert!((cover.aspect_ratio() * plane.aspect - 8. / 6.).abs() < 0.001);
+                let center = point(plane, cover.center(), canvas);
+                assert_eq!(frame.hit(center, canvas), Some(Target::Cover));
+                assert!(frame.protected(canvas).unwrap().contains(center));
+            }
+        }
+    }
+
+    #[test]
     fn screen_art_sits_left_of_both_lines_and_missing_art_gives_the_space_back() {
         use crate::lyrics::layout::Target;
         for outside in [false, true] {
