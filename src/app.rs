@@ -3101,9 +3101,7 @@ impl PlayerApp {
                     "Objects with sustained zero post-gain samples in the selected meter window. Counts only the objects the view can draw; excludes LFE. Their gain rings stay on the floor.",
                 );
             }
-            if ui.selectable_label(self.lyrics.open,"Lyrics…").clicked(){
-                self.lyrics.open=!self.lyrics.open;
-            }
+            self.lyric_menu(ui);
             #[cfg(video_export)]
             {
                 let open = self.export_window.is_some();
@@ -3275,7 +3273,7 @@ impl PlayerApp {
             let rect = response.rect;
             ui.advance_cursor_after_rect(rect);
 
-            let mut lyrics = self.playback_lyrics(rect.aspect_ratio());
+            let mut lyrics = self.playback_lyrics(ui.ctx(), rect.aspect_ratio());
             let page = lyrics.as_ref().is_some_and(|f| f.pose.page >= 1.);
             if !page {
                 self.drive_camera(ui, &response);
@@ -3283,7 +3281,8 @@ impl PlayerApp {
             let (camera, board) =
                 scene3d::screen::place(self.camera, room, lyrics.as_mut(), self.lyrics.page);
             let protected = lyrics.as_ref().and_then(|f| f.protected(rect));
-            if let Some(f) = &lyrics {
+            if let Some(f) = &mut lyrics {
+                self.move_cover(ui.ctx(), rect, f);
                 self.interact_lyrics(ui, &response, f);
             }
 

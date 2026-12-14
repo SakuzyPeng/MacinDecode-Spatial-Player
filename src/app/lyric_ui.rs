@@ -27,10 +27,21 @@ pub(super) struct PlayerLyrics {
     scroll: f32,
     art: Option<(Arc<TrackArtwork>, egui::TextureHandle)>,
     zoom: bool,
+    origin: Option<[egui::Pos2; 4]>,
+    dock: Option<egui::Rect>,
+    on_stage: bool,
+    motion: crate::lyrics::motion::Motion,
 }
 
 impl PlayerApp {
     pub(super) fn sync_lyrics(&mut self, ctx: &egui::Context) {
+        MOTION_QUERY.call_once(|| {
+            let _ = std::thread::Builder::new()
+                .name("motion-preference".into())
+                .spawn(|| {
+                    let _ = REDUCED.set(crate::lyrics::motion::system_reduced());
+                });
+        });
         if self.lyrics.load.get().is_none() {
             self.lyrics.art = None;
             self.lyrics.zoom = false;
@@ -81,6 +92,8 @@ impl PlayerApp {
             self.lyrics.art = None;
             self.lyrics.zoom = false;
             self.lyrics.page = 0;
+            self.lyrics.on_stage = false;
+            self.lyrics.motion = crate::lyrics::motion::Motion::default();
             self.lyrics
                 .load
                 .start(id, media, manual, folder, ctx.clone());
@@ -96,6 +109,24 @@ impl PlayerApp {
             .vscroll(true)
             .show(ctx, |ui| {
                 prefs.style.controls(ui, false);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("View transition");
+                    ui.add(
+                        egui::DragValue::new(&mut prefs.switch_ms)
+                            .speed(10)
+                            .range(0..=2480)
+                            .suffix(" ms"),
+                    );
+                    if ui.button("Off").clicked() {
+                        prefs.switch_ms = 0;
+                    }
+                    if ui.button("1×").clicked() {
+                        prefs.switch_ms = 620;
+                    }
+                    if ui.button("½×").clicked() {
+                        prefs.switch_ms = 1240;
+                    }
+                });
                 ui.separator();
                 ui.heading("Source");
                 let path = &state.load.path;
@@ -234,11 +265,24 @@ impl PlayerApp {
         }
         self.lyrics.load.get()
     }
-    pub(super) fn playback_lyrics(&self, aspect: f32) -> Option<Frame> {
-        let assets = self.current_assets()?;
+    pub(super) fn playback_lyrics(&mut self, ctx: &egui::Context, aspect: f32) -> Option<Frame> {
+        let assets = self.current_assets()?.clone();
         let doc = assets.lyrics.as_ref()?;
-        let style = self.preferences.lyrics.style;
-        if style.mode == Mode::Off {
+        let mut style = self.preferences.lyrics.style;
+        let duration = self.motion_duration(ctx);
+        if reduced(ctx) {
+            style.effect = crate::lyrics::Effect::Cut;
+            style.lift = crate::lyrics::Lift::Off;
+            style.scroll = false;
+        }
+        let (pose, moving) =
+            self.lyrics
+                .motion
+                .follow(Pose::of(style), std::time::Instant::now(), duration);
+        if moving {
+            ctx.request_repaint();
+        }
+        if pose.shown <= 0. {
             return None;
         }
         let metrics = self.decoder.snapshot().metrics()?;
@@ -255,9 +299,9 @@ impl PlayerApp {
             self.lyric_offset(),
         );
         Some(Frame::new(
-            assets.clone(),
+            assets,
             style,
-            Pose::of(style),
+            pose,
             ms,
             self.lyrics.page,
             aspect,
@@ -338,8 +382,16 @@ impl PlayerApp {
     }
     pub(super) fn transport_art(&mut self, ui: &mut egui::Ui, pos: egui::Pos2, width: f32) {
         let style = self.preferences.lyrics.style;
-        if !style.cover
-            || style.mode.full() && self.current_assets().is_some_and(|a| a.lyrics.is_some())
+        self.lyrics.dock = None;
+        if !style.cover {
+            return;
+        }
+        let shown = style.mode.full() && self.current_assets().is_some_and(|a| a.lyrics.is_some());
+        let center = pos + egui::vec2(17., 16.);
+        self.lyrics.dock = Some(egui::Rect::from_center_size(center, egui::Vec2::splat(32.)));
+        if shown
+            || std::mem::take(&mut self.lyrics.on_stage)
+                && self.current_assets().is_some_and(|a| a.lyrics.is_some())
         {
             return;
         }
@@ -351,6 +403,8 @@ impl PlayerApp {
             pos + egui::vec2(17., 16.),
             size * (32. / size.max_elem()),
         );
+        self.lyrics.dock = Some(r);
+        self.lyrics.origin = Some(corners(r));
         ui.painter().image(
             texture.id(),
             r,
@@ -372,26 +426,148 @@ impl PlayerApp {
         }
     }
     pub(super) fn cover_dialog(&mut self, ctx: &egui::Context) {
-        if !self.lyrics.zoom {
+        let amount = ctx.animate_bool_with_time(
+            egui::Id::new("cover-expansion"),
+            self.lyrics.zoom,
+            f32::from(self.motion_duration(ctx)) * 0.00052,
+        );
+        if !self.lyrics.zoom && amount <= 0. {
             return;
         }
         let Some(texture) = self.cover_texture(ctx) else {
             return;
         };
-        let r = egui::Modal::new(egui::Id::new("album-zoom")).show(ctx, |ui| {
-            let size = texture.size_vec2();
-            let bounds = ctx.content_rect().size() * 0.77;
-            ui.add(
-                egui::Image::new((
-                    texture.id(),
+        let r = egui::Modal::new(egui::Id::new("album-zoom"))
+            .frame(egui::Frame::NONE)
+            .backdrop_color(egui::Color32::from_black_alpha(220).gamma_multiply(amount))
+            .show(ctx, |ui| {
+                let size = texture.size_vec2();
+                let bounds = ctx.content_rect().size() * 0.77;
+                let (rect, click) = ui.allocate_exact_size(
                     size * (bounds.x / size.x).min(bounds.y / size.y),
-                ))
-                .sense(egui::Sense::click()),
-            )
-            .clicked()
-        });
+                    egui::Sense::click(),
+                );
+                let end = corners(rect);
+                cover_quad(
+                    &ui.painter().with_clip_rect(ctx.content_rect()),
+                    texture.id(),
+                    self.lyrics.origin.unwrap_or(end),
+                    end,
+                    amount,
+                );
+                click.clicked()
+            });
         if r.inner || r.should_close() {
             self.lyrics.zoom = false;
         }
+    }
+}
+
+static MOTION_QUERY: std::sync::Once = std::sync::Once::new();
+static REDUCED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+fn reduced(ctx: &egui::Context) -> bool {
+    ctx.global_style().animation_time <= 0. || REDUCED.get().copied().unwrap_or(false)
+}
+fn corners(r: egui::Rect) -> [egui::Pos2; 4] {
+    [
+        r.left_top(),
+        r.right_top(),
+        r.right_bottom(),
+        r.left_bottom(),
+    ]
+}
+fn cover_quad(
+    painter: &egui::Painter,
+    texture: egui::TextureId,
+    from: [egui::Pos2; 4],
+    to: [egui::Pos2; 4],
+    t: f32,
+) {
+    let mut mesh = egui::Mesh::with_texture(texture);
+    for (i, uv) in corners(egui::Rect::from_min_max(
+        egui::Pos2::ZERO,
+        egui::pos2(1., 1.),
+    ))
+    .into_iter()
+    .enumerate()
+    {
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: from[i] + (to[i] - from[i]) * t,
+            uv,
+            color: egui::Color32::WHITE,
+        });
+    }
+    mesh.indices.extend_from_slice(&[0, 1, 2, 0, 2, 3]);
+    painter.add(mesh);
+}
+impl PlayerApp {
+    fn motion_duration(&self, ctx: &egui::Context) -> u16 {
+        if reduced(ctx) {
+            0
+        } else {
+            self.preferences.lyrics.switch_ms.min(2480)
+        }
+    }
+    pub(super) fn move_cover(&mut self, ctx: &egui::Context, stage: egui::Rect, frame: &mut Frame) {
+        self.lyrics.on_stage = frame.pose.full > 0.;
+        if !frame.visible {
+            return;
+        }
+        let Some(cover) = frame.cover else {
+            return;
+        };
+        let to = corners(cover).map(|c| {
+            let [x, y, _, w] = frame.plane.map(c);
+            stage.min + egui::vec2(x / w + 1., 1. - y / w) * stage.size() * 0.5
+        });
+        self.lyrics.origin = Some(to);
+        if frame.pose.full < 1.
+            && let Some(r) = self.lyrics.dock
+            && let Some(tex) = self.cover_texture(ctx)
+        {
+            let size = tex.size_vec2();
+            let from = egui::Rect::from_center_size(r.center(), size * (32. / size.max_elem()));
+            let painter = ctx.layer_painter(egui::LayerId::new(
+                egui::Order::Middle,
+                egui::Id::new("moving-art"),
+            ));
+            cover_quad(&painter, tex.id(), corners(from), to, frame.pose.full);
+            frame.cover = None;
+        }
+    }
+    pub(super) fn lyric_menu(&mut self, ui: &mut egui::Ui) {
+        const MODES: [(Mode, &str); 5] = [
+            (Mode::Off, "Off"),
+            (Mode::Subtitles, "Subtitles"),
+            (Mode::Screen, "Screen"),
+            (Mode::Wall, "Lyrics Wall"),
+            (Mode::Page, "Lyrics"),
+        ];
+        let style = &mut self.preferences.lyrics.style;
+        let name = MODES.iter().find(|(m, _)| *m == style.mode).unwrap().1;
+        let available = self.lyrics.load.get().is_some_and(|a| a.lyrics.is_some());
+        ui.menu_button(if available { name } else { "Lyrics" }, |ui| {
+            for (mode, name) in MODES {
+                if ui.selectable_value(&mut style.mode, mode, name).clicked() {
+                    ui.close();
+                }
+            }
+            if style.mode.physical() {
+                ui.separator();
+                for (value, name) in [(false, "In front wall"), (true, "Floating outside")] {
+                    if ui
+                        .selectable_value(&mut style.outside, value, name)
+                        .clicked()
+                    {
+                        ui.close();
+                    }
+                }
+            }
+            ui.separator();
+            if ui.button("Lyrics settings…").clicked() {
+                self.lyrics.open = true;
+                ui.close();
+            }
+        });
     }
 }

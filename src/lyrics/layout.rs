@@ -126,12 +126,13 @@ impl Frame {
         aspect: f32,
     ) -> Self {
         let height = (aspect * 0.13).clamp(0.105, 0.23);
+        let page_share = (pose.page / (1. - pose.physical).max(0.00001)).clamp(0., 1.);
         let plane = Plane::flat(
             rect(
                 0.,
-                (1. - height - 0.052) * (1. - pose.page),
+                (1. - height - 0.052) * (1. - page_share),
                 1.,
-                mix(height, 1., pose.page),
+                mix(height, 1., page_share),
             ),
             aspect,
         );

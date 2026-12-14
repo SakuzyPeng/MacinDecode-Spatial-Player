@@ -2,6 +2,7 @@
 //! A document is immutable and can be shared with an independent export.
 pub mod fonts;
 pub mod layout;
+pub mod motion;
 pub mod paint;
 mod source;
 mod style;
@@ -19,13 +20,24 @@ pub struct Link {
     pub file: PathBuf,
     pub offset: i32,
 }
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
+    pub switch_ms: u16,
     pub style: Style,
     #[serde(with = "crate::playlist::native_path")]
     pub folder: PathBuf,
     pub links: Vec<Link>,
+}
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            style: Style::default(),
+            switch_ms: 620,
+            folder: PathBuf::new(),
+            links: Vec::new(),
+        }
+    }
 }
 impl Preferences {
     pub fn link(&self, path: &Path) -> Option<&Link> {
