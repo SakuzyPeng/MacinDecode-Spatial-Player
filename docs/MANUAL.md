@@ -803,7 +803,8 @@ MP4 和 MOV 都可选 **AAC 320k** 或 **ALAC 24**。MP4 还支持 **FLAC 24**�
   - **Stage paper** 和 **Meter panel**（50–203 nit）是不发光的表面、文字和面板所在的亮度。勾选 **Link** 时面板跟随舞台。
   - **Objects peak**、**Trails peak** 和 **Meter tips**（80 nit 至 Peak）是满刻度信号达到的亮度。低于满刻度时，高光从纸面开始，
     按电平的分贝数等比例增加光档：−60 dB 不提亮，0 dBFS 达到上限。方块各面一起缩放，明暗关系保持可读。超过 Peak 的值显示
-    *capped*，并保留到 Peak 调高时使用。
+    *capped*，并保留到 Peak 调高时使用。若元素在纸面上已经比上限亮，静音时也会受上限约束。
+    右侧电平表出现红色削波标记时，高光留在标记左侧。
   - **Highlight roll-off**：**Pure hue** 让最强的原色达到设定值，颜色准确，但饱和的橙色看起来比数字暗。**True nit (warm glow)**
     让亮度本身达到设定值；某个原色会超过 Peak 时改为降低饱和度，颜色向白色变暖。因此上限设在 Peak 时，满刻度的对象会变白。
   - **Reset** 恢复为 100／600／220／320 nit、联动、True nit。

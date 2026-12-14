@@ -1012,7 +1012,9 @@ In that case the player keeps the original level and skips the true peak limit.
   - **Objects peak**, **Trails peak** and **Meter tips** (80 nits up to Peak) are what a full-scale signal
     reaches. Below it, a highlight rises from the paper in steps of light proportional to level in decibels,
     from −60 dB (no lift) to 0 dBFS (the ceiling). The cube's faces scale together, so its shading stays
-    readable. A level above Peak shows *capped* and is kept for a higher Peak.
+    readable. A level above Peak shows *capped* and is kept for a higher Peak. If the paper would make an
+    element brighter than its ceiling, the ceiling applies even at silence. On the right meter bank, a
+    highlight stays to the left of the red clip marker.
   - **Highlight roll-off**: **Pure hue** lets the strongest primary reach the level, so colours stay exact
     and a saturated orange is dimmer than the number says. **True nit (warm glow)** makes the luminance
     reach the level; where a primary would pass Peak, the colour gives up saturation instead, warming

@@ -203,7 +203,7 @@ pub fn build(
     // honest reading of "we do not know where this is".
     for object in input.objects.iter().filter(|object| object.active) {
         add_trail(mesh, object, input.show_loudness, input.room, &view);
-        mesh.emission = highlight(object.loudness);
+        mesh.emission = OBJECT_EMISSION + highlight(object.loudness);
         add_object(
             mesh,
             object,
@@ -945,12 +945,6 @@ fn object_colour(object: &SceneObject<'_>, view: &ViewContext) -> Rgb {
     }
 }
 
-/// A breadcrumb's size multiplier for the level recorded when it was taken.
-///
-/// Read on the same decibel scale as the footprint, and against the same floor,
-/// so a mark and the footprint under it bottom out together. An unrecorded
-/// reading keeps the plain size rather than collapsing to the minimum: absent
-/// is not the same as silent.
 /// How far toward its HDR ceiling a level lifts a highlight: `0` at
 /// [`params::METER_FLOOR_GAIN`] and below, `1` at full scale, linear in
 /// decibels between. The export's shaders turn it into light geometrically, so
@@ -960,10 +954,17 @@ pub fn highlight(loudness: f32) -> f32 {
     1.0 - (loudness.max(0.0).log10() / params::METER_FLOOR_GAIN.log10()).clamp(0.0, 1.0)
 }
 
-/// Added to a trail mark's [`highlight`] so the export's shader can give trails
-/// a ceiling of their own; anything below it is an object's.
-pub const TRAIL_EMISSION: f32 = 2.0;
+// Keep silent emitters distinct from unlit surfaces so even a ceiling below
+// the paper applies at silence. These offsets match fragment_linear.
+const OBJECT_EMISSION: f32 = 1.0;
+const TRAIL_EMISSION: f32 = 3.0;
 
+/// A breadcrumb's size multiplier for the level recorded when it was taken.
+///
+/// Read on the same decibel scale as the footprint, and against the same floor,
+/// so a mark and the footprint under it bottom out together. An unrecorded
+/// reading keeps the plain size rather than collapsing to the minimum: absent
+/// is not the same as silent.
 fn trail_loudness_scale(loudness: Option<f32>) -> f32 {
     let Some(loudness) = loudness else {
         return 1.0;
@@ -2329,7 +2330,21 @@ mod tests {
             ..loud
         }]);
         let emissions: Vec<f32> = mesh.solid.iter().map(|v| v.emission).collect();
-        assert!(emissions.contains(&1.0), "the object reaches its ceiling");
+        assert!(
+            emissions.contains(&(OBJECT_EMISSION + 1.0)),
+            "the object reaches its ceiling"
+        );
+        let quiet = built(&[SceneObject {
+            loudness: 0.,
+            ..sounding([0., 1., 0.])
+        }]);
+        assert!(
+            quiet
+                .solid
+                .iter()
+                .any(|v| v.emission.to_bits() == OBJECT_EMISSION.to_bits())
+        );
+        assert!(quiet.solid.iter().any(|v| v.emission == 0.));
         assert!(
             emissions
                 .iter()

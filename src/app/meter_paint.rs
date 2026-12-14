@@ -140,6 +140,8 @@ impl MeterPainter {
         );
     }
 
+    /// Return the part of the fill available for a tip highlight, excluding
+    /// the red clip indicator even while it is held after a peak.
     pub(crate) fn row(
         &self,
         painter: &egui::Painter,
@@ -219,7 +221,7 @@ fn draw_meter_track(
 
     painter.rect_filled(track, scale, theme::HOVER);
     let filled = track.width() * loudness_fraction(level);
-    let fill = egui::Rect::from_min_size(track.min, egui::vec2(filled, track.height()));
+    let mut fill = egui::Rect::from_min_size(track.min, egui::vec2(filled, track.height()));
     painter.rect_filled(fill, scale, theme::ACCENT);
     // Gain on the same scale as the level, which is the whole point of putting
     // them on one track: a fill far short of the tick is an object that was
@@ -244,14 +246,16 @@ fn draw_meter_track(
     }
     if clipped {
         // At the right end, because that is where full scale is.
+        let left = track.right() - CLIP_SEGMENT * scale;
         painter.rect_filled(
             egui::Rect::from_min_size(
-                egui::pos2(track.right() - CLIP_SEGMENT * scale, track.top()),
+                egui::pos2(left, track.top()),
                 egui::vec2(CLIP_SEGMENT * scale, track.height()),
             ),
             scale,
             theme::WARNING,
         );
+        fill.max.x = fill.right().min(left).max(fill.left());
     }
     fill
 }

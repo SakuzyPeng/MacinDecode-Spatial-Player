@@ -82,9 +82,9 @@ fn composite(at:vec2u)->vec3f {
                 let lit=srgb_decode(fill);
                 // The same rise as fragment_linear's, from the panel paper to the
                 // ceiling, measured on the tip's own colour.
-                let ceiling=meters.tips.x;
-                let span=max(ceiling/(max(light_measure(lit),0.001)*paper),1.0);
-                let gain=paper*pow(span,meters.boost[i].x);
+                let top=meters.tips.x/max(light_measure(lit),0.001);
+                let base=min(paper,top);
+                let gain=base*pow(top/base,meters.boost[i].x);
                 glow=lit*(share*o.a*(gain-paper));
                 break;
             }

@@ -558,10 +558,11 @@ MP4 HDR 会先统计整段画面的 LMS 与 RGB 数据，再写入 Dolby Vision 
 HDR 画面的亮度按元素分开（`export::config::Levels`，存为 `video_export.levels`）：两张纸（舞台、电平面板）是不发光
 内容所在的亮度，三个高光上限（对象、轨迹、电平尖端）是满刻度时达到的亮度，用时以 Peak 封顶、存时保留原值。合成里
 线性 1.0 是 203 nit 漫反射白。`scene3d::scene::highlight` 把电平按分贝线性映射到 `0..=1`（`METER_FLOOR_GAIN` 到
-0 dBFS），场景顶点的 `emission` 携带它，轨迹点另加 `TRAIL_EMISSION` 以选用自己的上限。`shader.wgsl` 的
-`fragment_linear` 把所有表面乘以舞台纸面，发光顶点再从纸面按 `pow(上限 / (参考 × 纸面), emission)` 几何上升，
-参考是 `ACCENT` 受光面的度量；乘性增益让方块三面的明暗比保持不变，任何颜色都停在自己的度量达到上限处。
-`pack.wgsl` 的 `composite` 按舞台矩形给叠加层选纸面，对电平尖端做同样的上升，最后在 HDR 下执行 `fit_peak`：某个原色
+0 dBFS）。场景顶点的 `emission` 用 0 标记不发光的表面，对象加 1、轨迹点加 3，静音时仍能区分。
+`shader.wgsl` 的 `fragment_linear` 以 `ACCENT` 受光面和当前颜色两者中较大的度量计算满刻度增益
+`top = 上限 / max(参考, 当前度量)`。增益从 `min(纸面, top)` 几何上升到 `top`，所以纸面再亮也不会突破元素上限。
+`pack.wgsl` 的 `composite` 按舞台矩形给叠加层选纸面，对电平尖端按填充色做同样的计算。右侧电平表将尖端放在
+仍可见的填充末端，避开红色削波标记。最后在 HDR 下执行 `fit_peak`，某个原色
 超过 Peak 时以不变的亮度换饱和度。度量由 **Highlight roll-off** 决定：Pure hue 用最强原色（此时 `fit_peak` 不起作用），
 True nit 用 BT.709 亮度。`monitor` 与 `pack` 共用 `composite`，所以预览与文件一致。
 
