@@ -3275,11 +3275,14 @@ impl PlayerApp {
             let rect = response.rect;
             ui.advance_cursor_after_rect(rect);
 
-            let lyrics = self.playback_lyrics(rect.aspect_ratio());
+            let mut lyrics = self.playback_lyrics(rect.aspect_ratio());
             let page = lyrics.as_ref().is_some_and(|f| f.pose.page >= 1.);
             if !page {
                 self.drive_camera(ui, &response);
             }
+            let (camera, board) =
+                scene3d::screen::place(self.camera, room, lyrics.as_mut(), self.lyrics.page);
+            let protected = lyrics.as_ref().and_then(|f| f.protected(rect));
             if let Some(f) = &lyrics {
                 self.interact_lyrics(ui, &response, f);
             }
@@ -3290,9 +3293,10 @@ impl PlayerApp {
                 } else {
                     scene3d::scene::build(
                         &mut self.scene_mesh,
-                        &self.camera,
+                        &camera,
                         rect.height(),
                         scene3d::scene::SceneInput {
+                            board,
                             objects,
                             show_element_numbers: self.object_numbers_visible,
                             hide_floor_marks: false,
@@ -3318,7 +3322,7 @@ impl PlayerApp {
                         },
                     );
                 }
-                let matrix = self.camera.view_projection(rect.width() / rect.height());
+                let matrix = camera.view_projection(rect.width() / rect.height());
                 let callback =
                     scene3d::gpu::SceneCallback::new(&self.scene_mesh, matrix).with_lyrics(lyrics);
                 if !callback.is_empty() {
@@ -3332,12 +3336,13 @@ impl PlayerApp {
             if self.object_loudness_visible {
                 meter_paint::nameplates(
                     ui.painter(),
-                    &self.camera,
+                    &camera,
                     rect,
                     nameplates,
                     room,
                     self.meter_readout,
                     1.0,
+                    protected,
                 );
             }
             self.draw_camera_presets(ui, rect);

@@ -570,14 +570,24 @@ impl SceneCallback {
             (&renderer.solid, &self.solid),
             (&renderer.line, &self.line),
             (&renderer.decal, &self.decal),
-            (&renderer.transparent, &self.transparent),
         ] {
             if !range.is_empty() {
                 pass.set_pipeline(pipeline);
                 pass.draw(range.clone(), 0..1);
             }
         }
-        if self.lyrics.is_some()
+        let physical = self.lyrics.as_ref().is_some_and(|f| f.pose.physical > 0.99);
+        if physical && let Some(layer) = &renderer.lyrics {
+            layer.paint(&mut pass);
+        }
+        if !self.transparent.is_empty() {
+            pass.set_pipeline(&renderer.transparent);
+            pass.set_bind_group(0, &renderer.bind_group, &[]);
+            pass.set_vertex_buffer(0, renderer.vertices.slice(..));
+            pass.draw(self.transparent.clone(), 0..1);
+        }
+        if !physical
+            && self.lyrics.is_some()
             && let Some(layer) = &renderer.lyrics
         {
             layer.paint(&mut pass);

@@ -489,13 +489,21 @@ fn lyrics_render_timed_text_onto_the_scene() {
         lyrics: LyricsDocument::parse("[00:00]新[00:01]世界[00:02]\n[00:00]Hello".as_bytes()),
         ..Assets::default()
     });
-    for mode in [Mode::Subtitles, Mode::Page] {
+    for (mode, outside) in [
+        (Mode::Subtitles, false),
+        (Mode::Page, false),
+        (Mode::Screen, false),
+        (Mode::Wall, false),
+        (Mode::Screen, true),
+        (Mode::Wall, true),
+    ] {
         let style = Style {
             mode,
+            outside,
             ..Style::default()
         };
         let image = |ms| {
-            let layer = Frame::new(
+            let mut layer = Frame::new(
                 data.clone(),
                 style,
                 Pose::of(style),
@@ -503,7 +511,21 @@ fn lyrics_render_timed_text_onto_the_scene() {
                 0,
                 rect.aspect_ratio(),
             );
-            let callback = callback(rect, None).with_lyrics(Some(layer));
+            let (camera, board) =
+                crate::scene3d::screen::place(Camera::default(), None, Some(&mut layer), 0);
+            let mut mesh = MeshBuilder::default();
+            if mode != Mode::Page {
+                scene::build(
+                    &mut mesh,
+                    &camera,
+                    rect.height(),
+                    SceneInput {
+                        board,
+                        ..Default::default()
+                    },
+                );
+            }
+            let callback = scene_callback(rect, &camera, &mesh).with_lyrics(Some(layer));
             render(
                 &device,
                 &queue,

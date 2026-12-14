@@ -75,6 +75,7 @@ pub struct SceneObject<'a> {
     reason = "independent switches controlling what the scene draws"
 )]
 pub struct SceneInput<'a> {
+    pub board: Option<super::screen::Board>,
     pub objects: &'a [SceneObject<'a>],
     /// Print source channel names or scene object numbers on all faces.
     pub show_element_numbers: bool,
@@ -147,7 +148,7 @@ fn floor_of(room: Option<InRoom<'_>>) -> f32 {
 }
 
 /// The ordinary scene's room: the panner's box.
-const PANNER_BOX: ([f32; 3], [f32; 3]) = (
+pub(super) const PANNER_BOX: ([f32; 3], [f32; 3]) = (
     [-ROOM_HALF_WIDTH, FLOOR_Y, -ROOM_HALF_DEPTH],
     [ROOM_HALF_WIDTH, CEILING_Y, ROOM_HALF_DEPTH],
 );
@@ -172,12 +173,15 @@ pub fn build(
     let stages =
         Stages::at(input.room.map_or(0.0, |room| room.progress)).with_seating(input.seating);
     let stance = if let Some(inside) = input.room {
-        add_switching_room(mesh, inside, stages, &view)
+        add_switching_room(mesh, inside, stages, &view, input.board.and_then(|b| b.cut))
     } else {
         add_panner_box(mesh, PANNER_BOX, &view);
         add_floor_grid(mesh, |point| point, 0.0, &view);
         add_listener_seat(mesh, Stance::standing(FLOOR_Y), FLOOR_Y, stages, &view)
     };
+    if let Some(board) = input.board {
+        board.shell(mesh, &view);
+    }
     if let Some(skin) = input.skin {
         skin.draw(mesh, input.figure, stance, &view);
     } else {
@@ -203,6 +207,7 @@ pub fn build(
     // honest reading of "we do not know where this is".
     for object in input.objects.iter().filter(|object| object.active) {
         add_trail(mesh, object, input.show_loudness, input.room, &view);
+        let first = mesh.solid.len();
         mesh.emission = OBJECT_EMISSION + highlight(object.loudness);
         add_object(
             mesh,
@@ -212,6 +217,11 @@ pub fn build(
             input.room,
             &view,
         );
+        if let Some(board) = input.board
+            && board.obstructs(camera, object_position(object, object.position, input.room))
+        {
+            board.fade(mesh, first);
+        }
     }
     mesh.emission = 0.0;
     mesh.sort_transparent(view.direction);
@@ -346,6 +356,7 @@ fn add_switching_room(
     inside: InRoom<'_>,
     stages: Stages,
     view: &ViewContext,
+    cut: Option<f32>,
 ) -> Stance {
     let room = inside.view;
     let floor = floor_of(Some(inside));
@@ -368,7 +379,7 @@ fn add_switching_room(
         add_floor_grid(mesh, onto, stages.morph, view);
     }
     if stages.rise > 0.0 {
-        add_room_view(mesh, room, floor, stages.rise, view);
+        add_room_view(mesh, room, floor, stages.rise, view, cut);
     }
     add_switching_box(mesh, room, stages, view);
     let standing = Stance::standing(FLOOR_Y);
@@ -424,6 +435,7 @@ fn add_room_view(
     floor: f32,
     rise: f32,
     view: &ViewContext,
+    cut: Option<f32>,
 ) {
     let fade = 1.0 - rise;
     let room_floor = room.floor_y();
@@ -472,13 +484,36 @@ fn add_room_view(
             );
             continue;
         }
-        mesh.add_surface(room.corners(surface).map(lift), inward, bare, view);
+        let limit = cut.filter(|_| surface == Surface::Front);
+        if limit.is_some_and(|y| y <= floor + 0.0001) {
+            continue;
+        }
+        mesh.add_surface(
+            room.corners(surface).map(lift).map(|mut p| {
+                if let Some(y) = limit {
+                    p[1] = p[1].min(y);
+                }
+                p
+            }),
+            inward,
+            bare,
+            view,
+        );
         for panel in room.panels(surface) {
             let mut size = panel.size;
             if rise < 1.0 {
                 size[1] *= rise;
             }
-            mesh.add_box(lift(panel.centre), size, fabric, view);
+            let mut centre = lift(panel.centre);
+            if let Some(y) = limit {
+                let bottom = centre[1] - size[1] / 2.;
+                size[1] = size[1].min(y - bottom);
+                if size[1] <= 0. {
+                    continue;
+                }
+                centre[1] = bottom + size[1] / 2.;
+            }
+            mesh.add_box(centre, size, fabric, view);
         }
     }
     add_room_lines(mesh, room, fade, lift, view);

@@ -122,6 +122,7 @@ impl Composition<'_> {
             &camera,
             stage.height() / Self::scale(rect),
             SceneInput {
+                board: None,
                 objects: &objects,
                 show_element_numbers: self.settings.labels,
                 show_loudness: true,
@@ -191,6 +192,7 @@ impl Composition<'_> {
                 self.room(),
                 self.settings.readout,
                 scale,
+                None,
             );
         }
         if self.settings.hud {

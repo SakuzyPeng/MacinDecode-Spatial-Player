@@ -171,6 +171,23 @@ impl Frame {
             .map(|r| r.area)
             .reduce(Rect::union)
     }
+    pub fn protected(&self, stage: Rect) -> Option<Rect> {
+        if !self.visible || (!self.style.fade && self.pose.physical > 0.) {
+            return None;
+        }
+        let area = self.active_area()?;
+        let mut bounds = Rect::NOTHING;
+        for point in [
+            area.left_top(),
+            area.right_top(),
+            area.left_bottom(),
+            area.right_bottom(),
+        ] {
+            let [x, y, _, w] = self.plane.map(point);
+            bounds.extend_with(stage.min + vec2(1. + x / w, 1. - y / w) * stage.size() * 0.5);
+        }
+        Some(bounds)
+    }
     pub fn arrange(&mut self, page: usize) {
         self.rows.clear();
         self.cover = None;

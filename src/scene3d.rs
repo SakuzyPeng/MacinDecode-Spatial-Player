@@ -25,5 +25,6 @@ pub mod mesh;
 pub mod params;
 pub mod room;
 pub mod scene;
+pub mod screen;
 pub mod skin;
 pub mod switch;

@@ -260,6 +260,10 @@ fn draw_meter_track(
     fill
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "optional protected area shares the scene projection"
+)]
 pub(crate) fn nameplates(
     painter: &egui::Painter,
     camera: &scene3d::camera::Camera,
@@ -268,6 +272,7 @@ pub(crate) fn nameplates(
     room: Option<scene3d::switch::InRoom<'_>>,
     readout: MeterReadout,
     scale: f32,
+    protected: Option<egui::Rect>,
 ) {
     let style = MeterPainter::new(painter, scale);
     let pad = scene3d::params::NAMEPLATE_PAD_POINTS * scale;
@@ -307,6 +312,9 @@ pub(crate) fn nameplates(
             egui::pos2(anchor.x - plate_width / 2.0, anchor.y - plate_height),
             egui::vec2(plate_width, plate_height),
         );
+        if protected.is_some_and(|r| r.intersects(plate)) {
+            continue;
+        }
         painter.rect_filled(plate, (2.5 * scale).round(), fade(theme::INK, 0.70 * alpha));
 
         // The sign owns its own cell and the digits are right-aligned
