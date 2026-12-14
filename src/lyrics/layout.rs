@@ -268,8 +268,9 @@ impl Frame {
                 0.5
             };
             let h = mix(if pair { 0.39 } else { 0.55 }, 0.066 * (1. - top), full) * scale;
-            let x = mix(0.035, margin + 0.054, full);
-            rect(x, mix(double_y, y, full) - h * 0.5, 1. - x - 0.035, h)
+            let padding = mix(0.035, 0.054, full);
+            let x = padding + margin;
+            rect(x, mix(double_y, y, full) - h * 0.5, 1. - x - padding, h)
         };
         if full > 0. {
             for i in cursor.saturating_sub(10)..(cursor + 11).min(doc.lines.len()) {

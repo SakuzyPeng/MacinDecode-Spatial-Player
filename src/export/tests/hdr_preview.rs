@@ -449,18 +449,24 @@ fn hdr_lyrics_and_album_use_independent_white_and_peak() {
         assert!((nits(108, 208) - f32::from(cover)).abs() < 1.);
         let mut peak = 0_f32;
         let mut remaining = 0_f32;
+        let mut unsung_ink = f32::INFINITY;
         for y in 186..259 {
             for x in 216..480 {
                 peak = peak.max(nits(x, y));
                 if x >= 320 {
                     remaining = remaining.max(nits(x, y));
+                    unsung_ink = unsung_ink.min(nits(x, y));
                 }
             }
         }
         assert!((peak - f32::from(hot.min(400))).abs() < 1.5, "{peak} nits");
         assert!(
-            (remaining - f32::from(text) * 0.890).abs() < 2.,
+            (remaining - f32::from(text) * 0.94).abs() < 2.,
             "{remaining} nits"
+        );
+        assert!(
+            unsung_ink < f32::from(text) * 0.07,
+            "the remaining text must be dark on paper"
         );
     }
 }

@@ -62,7 +62,7 @@ impl Batch<'_> {
         self.quad(r, rect(0., 0., 1., 1.), [1.; 3], 3., 1.);
     }
     fn marker(&mut self, area: Rect, colour: [f32; 3]) {
-        let h = area.height() / 15.;
+        let h = (area.height() / 15.).min(area.left() * self.plane.aspect / 12.);
         let w = h / self.plane.aspect;
         for r in 0..9 {
             let d = (4_i32 - r).abs();
@@ -70,7 +70,7 @@ impl Batch<'_> {
             self.solid(
                 rect(
                     area.left() - (11. - lead) * w,
-                    area.top() + (r + 3) as f32 * h,
+                    area.center().y + (r as f32 - 4.5) * h,
                     (8. - d as f32 - lead) * w,
                     h,
                 ),
@@ -88,7 +88,7 @@ impl Batch<'_> {
             return;
         }
         let style = frame.style;
-        let pixel = style.pixel && !credit;
+        let pixel = style.pixel;
         let family = fonts::face(pixel, fonts::japanese(text));
         let font_size = family.size;
         let galley = self.fonts.with_pixels_per_point(1.).layout_no_wrap(
@@ -109,7 +109,14 @@ impl Batch<'_> {
             ideal
         };
         let unit = vec2(scale / units.x, scale / units.y);
-        let centred = if credit { 0. } else { 1. - frame.pose.full };
+        let beside_cover = style.cover && frame.assets.art.is_some() && self.plane.aspect >= 1.12;
+        let centred = if credit {
+            0.
+        } else if beside_cover {
+            1. - frame.pose.full
+        } else {
+            1.
+        };
         let x = row.area.left() + (row.area.width() - galley.size().x * unit.x) * 0.5 * centred;
         let y = row.area.center().y - galley.size().y * unit.y * 0.5;
         let align = |value: f32, axis: f32| {
@@ -120,7 +127,7 @@ impl Batch<'_> {
             }
         };
         let origin = pos2(align(x, units.x), align(y, units.y));
-        let bright = frame.style.dark || frame.pose.page < 0.5;
+        let bright = frame.pose.physical >= 0.5;
         let highlight = if bright { GOLD } else { COPPER };
         let line = frame
             .assets
@@ -169,7 +176,9 @@ impl Batch<'_> {
         if row.active && !row.translated && style.arrow && !credit && full > 0. {
             self.light = frame.lights[2];
             self.alpha *= full;
-            self.marker(row.area, highlight);
+            let mut marker = row.area;
+            marker.min.x = origin.x;
+            self.marker(marker, highlight);
             self.alpha = row.alpha * frame.pose.shown;
         }
         for (i, glyph) in glyphs.iter().enumerate() {
@@ -273,7 +282,7 @@ pub fn paint(frame: &Frame, viewport: [f32; 2], fonts: &mut Fonts, vertices: &mu
         light: frame.lights[0],
         pattern_offset: Vec2::ZERO,
     };
-    let dark = frame.style.dark || frame.pose.page < 0.5;
+    let dark = frame.pose.physical >= 0.5;
     let base = if dark { WHITE } else { DARK };
     let sub = if dark { SUB } else { [0.4, 0.31, 0.22] };
     if frame.visible
@@ -287,7 +296,7 @@ pub fn paint(frame: &Frame, viewport: [f32; 2], fonts: &mut Fonts, vertices: &mu
             [0.973, 0.953, 0.918]
         };
         let area = rect(0., 0., 1., 1.);
-        batch.alpha *= mix(0.88, 1., solid);
+        batch.alpha *= solid;
         batch.solid(area, ink);
         if let Some(r) = frame.cover {
             batch.light = frame.lights[1];
@@ -338,6 +347,54 @@ mod tests {
     use super::*;
     use crate::lyrics::{Assets, LyricsDocument, Style, layout::Pose};
     use std::sync::Arc;
+    #[test]
+    fn page_centres_each_unaccompanied_line_and_uses_the_same_face_for_credits() {
+        let mut atlas = fonts::atlas();
+        let mut vertices = Vec::new();
+        for art in [false, true] {
+            for show in [false, true] {
+                let data = Arc::new(Assets {
+                    title: "A night".into(),
+                    artist: "歌手".into(),
+                    lyrics: LyricsDocument::parse("[00:00]晴天\n[00:00]blue sky".as_bytes()),
+                    art: art.then(|| {
+                        Arc::new(crate::lyrics::TrackArtwork {
+                            size: [1, 1],
+                            rgba: vec![255; 4],
+                        })
+                    }),
+                    ..Default::default()
+                });
+                let style = Style {
+                    mode: crate::lyrics::Mode::Page,
+                    cover: show,
+                    arrow: false,
+                    ..Default::default()
+                };
+                let frame = Frame::new(data, style, Pose::of(style), 800, 0, 1.6);
+                paint(&frame, [960., 600.], &mut atlas, &mut vertices);
+                let glyphs = vertices
+                    .iter()
+                    .filter(|v| v.material[0] > 0.5 && v.material[0] < 2.5)
+                    .collect::<Vec<_>>();
+                assert!(glyphs.iter().all(|v| v.material[0] < 1.5));
+                if art && show {
+                    assert!(glyphs.iter().any(|v| v.clip[0] < -0.38));
+                } else {
+                    for text in [COPPER, [0.4, 0.31, 0.22]] {
+                        let mut bounds = Rect::NOTHING;
+                        for v in glyphs.iter().filter(|v| v.tint[..3] == text) {
+                            bounds.extend_with(pos2(v.clip[0], v.clip[1]));
+                        }
+                        assert!(
+                            bounds.is_positive() && bounds.center().x.abs() < 0.012,
+                            "{bounds:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
     #[test]
     fn effects_are_independent_of_prior_frames_and_atlas_placement() {
         let data = Arc::new(Assets {

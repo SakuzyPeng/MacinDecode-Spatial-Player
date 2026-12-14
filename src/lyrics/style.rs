@@ -65,7 +65,6 @@ pub struct Style {
     pub scroll: bool,
     pub lift: Lift,
     pub height: u8,
-    pub dark: bool,
 }
 impl Default for Style {
     fn default() -> Self {
@@ -85,7 +84,6 @@ impl Default for Style {
             scroll: true,
             lift: Lift::Single,
             height: 2,
-            dark: true,
         }
     }
 }
@@ -169,9 +167,6 @@ impl Style {
                 ui.checkbox(&mut self.dim, "Dim distant lines");
             });
             ui.checkbox(&mut self.scroll, "Pixel-step scrolling");
-            if self.mode == Mode::Page {
-                ui.checkbox(&mut self.dark, "Dark lyric page");
-            }
         } else {
             choices(
                 ui,
