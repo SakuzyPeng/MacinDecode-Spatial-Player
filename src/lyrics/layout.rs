@@ -233,7 +233,7 @@ impl Frame {
             Some(cursor)
         };
         let t = self.ms.saturating_sub(doc.lines[cursor].start);
-        let scroll = if doc.timed && cursor > 0 && self.style.scroll {
+        let mut scroll = if doc.timed && cursor > 0 && self.style.scroll {
             (1. - (t as f32 / 450.).clamp(0., 1.)).powi(3)
         } else {
             0.
@@ -249,6 +249,10 @@ impl Frame {
         let paired = matches!(tr, Translation::All | Translation::Current)
             && doc.lines.iter().any(|l| !l.translation.is_empty());
         let pitch = (if paired { 0.164 } else { 0.111 }) * (1. - top);
+        if self.style.pixel {
+            let dots = if paired { 37. } else { 25. };
+            scroll = (scroll * dots).round() / dots;
+        }
         let anchor =
             top + (1. - top) * mix(0.43, 0.30, self.pose.physical * (1. - self.pose.outside));
         let area = |y: f32, sub: bool, pair: bool| {
@@ -287,7 +291,7 @@ impl Frame {
                     let alpha = if on {
                         1.
                     } else {
-                        opacity(distance) * ease((full - distance * 0.06) / 0.72)
+                        opacity(distance) * ease((full - 0.67 - distance.min(5.) * 0.025) / 0.20)
                     };
                     let translated = sub || tr == Translation::Only && !l.translation.is_empty();
                     self.rows.push(Row {

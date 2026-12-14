@@ -112,7 +112,7 @@ pub fn place(
         width,
         depth: thickness,
         rim,
-        cut: (p.outside < 0.001 && p.physical > 0.99).then_some(bottom),
+        cut: (bottom < hi[1] && p.physical > 0.99).then_some(bottom),
         plane: layer.plane,
         reading: layer
             .active_area()

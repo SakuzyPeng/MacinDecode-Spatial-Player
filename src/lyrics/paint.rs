@@ -276,7 +276,10 @@ pub fn paint(frame: &Frame, viewport: [f32; 2], fonts: &mut Fonts, vertices: &mu
     let dark = frame.style.dark || frame.pose.page < 0.5;
     let base = if dark { WHITE } else { DARK };
     let sub = if dark { SUB } else { [0.4, 0.31, 0.22] };
-    if frame.visible && frame.pose.shown > 0. {
+    if frame.visible
+        && frame.pose.shown > 0.
+        && (!frame.rows.is_empty() || frame.pose.page > 0. || frame.pose.physical > 0.)
+    {
         let solid = (frame.pose.page + frame.pose.physical).min(1.);
         let ink = if dark {
             [0.083, 0.117, 0.20]
@@ -363,8 +366,8 @@ mod tests {
                 Effect::Slide,
             ] {
                 let style = Style {
-                    effect,
                     pixel,
+                    effect,
                     ..Default::default()
                 };
                 let expected = picture(style, 3150);
