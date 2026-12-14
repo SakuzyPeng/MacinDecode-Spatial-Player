@@ -5,6 +5,11 @@
     reason = "bounded meter counts and screen coordinates are drawn in egui points; timecode rounds to a display frame"
 )]
 use super::config::Config;
+use crate::lyrics::{
+    Assets, Mode,
+    layout::{Frame, Pose, rect as area},
+};
+use crate::scene3d::screen::{self, Board};
 use crate::{
     app::{MeterReadout, meter_paint},
     backend::offline::Picture,
@@ -26,6 +31,7 @@ use std::sync::Arc;
 
 #[derive(Clone, Default)]
 pub struct Stage {
+    pub assets: Option<Arc<Assets>>,
     pub title: String,
     pub camera: Camera,
     pub figure: Figure,
@@ -43,12 +49,57 @@ pub struct Composition<'a> {
     pub duration: f64,
 }
 impl Composition<'_> {
+    fn page(&self) -> bool {
+        self.settings.lyrics.mode == Mode::Page
+            && self
+                .stage
+                .assets
+                .as_ref()
+                .is_some_and(|a| a.lyrics.is_some())
+    }
+    /// The source clock includes the trim start. The camera deliberately
+    /// uses the separate clip-relative clock.
+    fn layers(&self, stage: Rect) -> (Camera, Option<Board>, Option<Frame>) {
+        let camera = self.camera();
+        let Some(assets) = self.stage.assets.as_ref() else {
+            return (camera, None, None);
+        };
+        let c = self.settings;
+        let style = c.lyrics;
+        let show = style.mode != Mode::Off && assets.lyrics.is_some();
+        let badge = c.cover_badge && !style.mode.full() && assets.art.is_some();
+        if !show && !badge {
+            return (camera, None, None);
+        }
+        let ms = assets.lyrics.as_ref().map_or(0, |doc| {
+            doc.clock(
+                (self.source_seconds * 1000. + 1e-6).floor() as i64,
+                c.lyric_offset,
+            )
+        });
+        let mut layer = Frame::new(
+            assets.clone(),
+            style,
+            Pose::of(style),
+            ms,
+            c.lyric_page,
+            stage.aspect_ratio(),
+        );
+        let (camera, board) = screen::place(camera, self.room(), Some(&mut layer), c.lyric_page);
+        if badge {
+            let edge = stage.width().min(stage.height());
+            let w = edge / stage.width();
+            let h = edge / stage.height();
+            layer.badge = Some(area(0.022 * w, 0.022 * h, 0.133 * w, 0.133 * h));
+        }
+        (camera, board, Some(layer))
+    }
     fn scale(rect: Rect) -> f32 {
         rect.width().min(rect.height()) / 540.0
     }
     pub fn stage_rect(&self, rect: Rect) -> Rect {
         let mut stage = rect;
-        if self.settings.meters {
+        if self.settings.meters && !self.page() {
             if self.settings.right {
                 stage.max.x -= meter_paint::BANK_WIDTH * Self::bank_scale(rect);
             } else {
@@ -107,7 +158,12 @@ impl Composition<'_> {
     }
     pub fn geometry(&self, rect: Rect, mesh: &mut MeshBuilder) -> SceneCallback {
         let stage = self.stage_rect(rect);
-        let camera = self.camera();
+        let (camera, board, layer) = self.layers(stage);
+        if self.page() {
+            mesh.clear();
+            return SceneCallback::new(mesh, camera.view_projection(stage.aspect_ratio()))
+                .with_lyrics(layer);
+        }
         let objects = self
             .frame
             .scene
@@ -122,7 +178,7 @@ impl Composition<'_> {
             &camera,
             stage.height() / Self::scale(rect),
             SceneInput {
-                board: None,
+                board,
                 objects: &objects,
                 show_element_numbers: self.settings.labels,
                 show_loudness: true,
@@ -136,7 +192,7 @@ impl Composition<'_> {
                 room: self.room(),
             },
         );
-        SceneCallback::new(mesh, camera.view_projection(stage.aspect_ratio()))
+        SceneCallback::new(mesh, camera.view_projection(stage.aspect_ratio())).with_lyrics(layer)
     }
     fn db(&self, level: f32) -> String {
         if level < 0.00001 {
@@ -152,12 +208,15 @@ impl Composition<'_> {
     /// Paint the 2D layer. `peak` receives each meter tip's rect, its
     /// [`scene::highlight`] and its fill colour, for the HDR export to light.
     pub fn overlay(&self, painter: &Painter, rect: Rect, peak: impl FnMut(Rect, f32, Color32)) {
+        if self.page() {
+            return;
+        }
         let scale = Self::scale(rect);
         let stage = self.stage_rect(rect);
         let stage_painter = painter.with_clip_rect(stage);
         let mono = FontId::monospace(10.5 * scale);
+        let (camera, _, layer) = self.layers(stage);
         if self.settings.labels && self.settings.db {
-            let camera = self.camera();
             let lfes = self.frame.scene.lfes().count();
             let plates: Vec<_> = (0..self.frame.scene.objects().len())
                 .map(|i| SceneObject {
@@ -192,12 +251,17 @@ impl Composition<'_> {
                 self.room(),
                 self.settings.readout,
                 scale,
-                None,
+                layer.as_ref().and_then(|f| f.protected(stage)),
             );
         }
         if self.settings.hud {
-            stage_painter.text(
-                stage.min + vec2(12., 10.) * scale,
+            let left = layer
+                .as_ref()
+                .and_then(|f| f.badge)
+                .map_or(0., |r| r.right() * stage.width());
+            let bounds = Rect::from_min_max(stage.min, stage.max - vec2(102. * scale, 0.));
+            stage_painter.with_clip_rect(bounds).text(
+                stage.min + vec2(12., 10.) * scale + vec2(left, 0.),
                 Align2::LEFT_TOP,
                 &self.stage.title,
                 FontId::proportional(15. * scale),
@@ -390,4 +454,65 @@ pub fn timecode(seconds: f64, fps: u32) -> String {
         sec % 60,
         frames % u64::from(fps)
     )
+}
+
+#[cfg(test)]
+mod lyric_tests {
+    use super::*;
+    use crate::{backend::offline::Timeline, lyrics::LyricsDocument};
+    #[test]
+    fn clipped_source_clock_and_settled_layout_are_independent_of_camera_and_fps() {
+        let stage = Stage {
+            assets: Some(Arc::new(Assets {
+                lyrics: LyricsDocument::parse(b"[00:00]old\n[00:07]new\n[00:11]next"),
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        let raw = Picture::default();
+        for fps in [30, 60, 120] {
+            let t = Timeline {
+                start: 7 * 44100,
+                end: 11 * 44100,
+                rate: 44100,
+                fps,
+            };
+            for mode in [
+                Mode::Subtitles,
+                Mode::Screen,
+                Mode::Wall,
+                Mode::Page,
+                Mode::Off,
+            ] {
+                let mut cfg = Config::default();
+                cfg.lyrics.mode = mode;
+                let picture = Composition {
+                    stage: &stage,
+                    settings: &cfg,
+                    frame: &raw,
+                    seconds: 0.5,
+                    source_seconds: t.sample(u64::from(fps / 2)) as f64 / f64::from(t.rate),
+                    duration: 4.,
+                };
+                let rect = area(0., 0., 1080., 1920.);
+                let output = picture.stage_rect(rect);
+                let (_, board, layer) = picture.layers(output);
+                if mode == Mode::Off {
+                    assert!(layer.is_none());
+                    continue;
+                }
+                let layer = layer.unwrap();
+                assert_eq!(layer.ms, 7500);
+                assert_eq!(layer.style.mode, mode);
+                assert!(
+                    layer
+                        .rows
+                        .iter()
+                        .any(|r| r.active && r.text(&layer) == "new")
+                );
+                assert_eq!(board.is_some(), mode.physical());
+                assert_eq!(rect == output, mode == Mode::Page);
+            }
+        }
+    }
 }

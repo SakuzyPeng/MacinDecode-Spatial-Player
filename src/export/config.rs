@@ -125,6 +125,12 @@ pub struct Resolved {
     reason = "independent persisted export controls"
 )]
 pub struct Config {
+    pub lyrics: crate::lyrics::Style,
+    pub cover_badge: bool,
+    #[serde(skip)]
+    pub lyric_offset: i32,
+    #[serde(skip)]
+    pub lyric_page: usize,
     #[serde(with = "crate::playlist::native_path")]
     pub directory: PathBuf,
     pub base_camera: Option<crate::scene3d::camera::CameraState>,
@@ -164,6 +170,13 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            lyrics: crate::lyrics::Style {
+                mode: crate::lyrics::Mode::Off,
+                ..Default::default()
+            },
+            cover_badge: false,
+            lyric_offset: 0,
+            lyric_page: 0,
             directory: PathBuf::new(),
             base_camera: None,
             size: [1920, 1080],

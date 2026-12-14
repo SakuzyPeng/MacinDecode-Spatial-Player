@@ -53,6 +53,7 @@ impl Drop for Job {
 
 pub(super) struct Window {
     source: PlaybackSource,
+    lyrics: crate::lyrics::Loader,
     stage: Stage,
     audio: OutputSettings,
     rate: u32,
@@ -111,6 +112,20 @@ impl PlayerApp {
             || "Spatial audio demo".into(),
             |s| s.to_string_lossy().into_owned(),
         );
+        let lyrics = if source.path() == Some(self.lyrics.load.path.as_path())
+            && self.lyrics.load.request == Some(self.decoder.request_id())
+        {
+            self.lyrics.load.clone()
+        } else {
+            crate::lyrics::Loader::default()
+        };
+        self.preferences.video_export.lyrics = self.preferences.lyrics.style;
+        self.preferences.video_export.lyric_offset = self.lyric_offset();
+        self.preferences.video_export.lyric_page = self.lyrics.page;
+        self.preferences.video_export.cover_badge = false;
+        if !lyrics.pending() && lyrics.get().is_none_or(|a| a.lyrics.is_none()) {
+            self.preferences.video_export.lyrics.mode = crate::lyrics::Mode::Off;
+        }
         let cfg = &self.preferences.video_export;
         let home =
             std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from);
@@ -143,6 +158,7 @@ impl PlayerApp {
             )
         });
         let stage = Stage {
+            assets: lyrics.get().cloned(),
             title,
             camera: cfg.base_camera.map_or(self.camera, Camera::from_state),
             figure: crate::scene3d::figure::Figure::default(),
@@ -160,6 +176,7 @@ impl PlayerApp {
             None
         };
         self.export_window = Some(Window {
+            lyrics,
             source,
             stage,
             audio,
@@ -684,6 +701,14 @@ impl Window {
                 Err(e) => self.message = e,
             }
         }
+        if self.stage.assets.is_none()
+            && let Some(assets) = self.lyrics.get()
+        {
+            self.stage.assets = Some(assets.clone());
+            if assets.lyrics.is_none() {
+                c.lyrics.mode = crate::lyrics::Mode::Off;
+            }
+        }
         footer_panel().show(root, |ui| self.footer(ui, c, gpu));
         self.settings_panel(root, c, |samples| gpu.supports(samples), live_camera);
         egui::CentralPanel::default()
@@ -715,8 +740,11 @@ impl Window {
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         ui.add_enabled_ui(!busy, |ui| {
-                            self.camera_controls(ui, c, live_camera);
-                            self.stage_controls(ui, c);
+                            if c.lyrics.mode != crate::lyrics::Mode::Page {
+                                self.camera_controls(ui, c, live_camera);
+                                self.stage_controls(ui, c);
+                            }
+                            self.lyric_controls(ui, c);
                             self.audio_controls(ui, c);
                             self.video_controls(ui, c, &supports_msaa);
                         });
@@ -843,6 +871,50 @@ impl Window {
             ui.add_enabled_ui(self.stage.room.is_some(), |ui| {
                 ui.checkbox(&mut c.room, "Physical room")
             });
+        });
+    }
+    fn lyric_controls(&self, ui: &mut egui::Ui, c: &mut Config) {
+        use crate::lyrics::Mode;
+        if self.lyrics.pending() {
+            ui.label("Loading lyrics and cover…");
+            return;
+        }
+        let Some(assets) = &self.stage.assets else {
+            return;
+        };
+        if assets.art.is_none() && assets.lyrics.is_none() {
+            return;
+        }
+        ui_kit::section_title(ui, "Lyrics & cover");
+        ui_kit::card(ui, |ui| {
+            if let Some(doc) = &assets.lyrics {
+                c.lyrics.controls(ui, true);
+                if c.lyrics.mode != Mode::Off {
+                    ui.horizontal_wrapped(|ui| {
+                        if doc.timed {
+                            ui.label("Offset");
+                            ui.add(
+                                egui::DragValue::new(&mut c.lyric_offset)
+                                    .speed(10.)
+                                    .range(-600_000..=600_000)
+                                    .suffix(" ms"),
+                            );
+                        } else {
+                            ui.label("Static line");
+                            let mut line = c.lyric_page + 1;
+                            if ui
+                                .add(egui::DragValue::new(&mut line).range(1..=doc.lines.len()))
+                                .changed()
+                            {
+                                c.lyric_page = line.saturating_sub(1);
+                            }
+                        }
+                    });
+                }
+            }
+            if assets.art.is_some() && !c.lyrics.mode.full() {
+                ui.checkbox(&mut c.cover_badge, "Cover in upper left");
+            }
         });
     }
     fn audio_controls(&self, ui: &mut egui::Ui, c: &mut Config) {
@@ -1005,11 +1077,11 @@ impl Window {
         let w = width.min(height * aspect);
         let rect = Rect::from_center_size(space.center(), vec2(w, w / aspect));
         let response = ui.interact(rect, ui.id().with("camera-drag"), egui::Sense::drag());
-        if response.dragged() {
+        if response.dragged() && c.lyrics.mode != crate::lyrics::Mode::Page {
             let d = response.drag_motion();
             self.stage.camera.orbit([d.x, d.y]);
         }
-        if response.hovered() {
+        if response.hovered() && c.lyrics.mode != crate::lyrics::Mode::Page {
             let scroll = ui.input(|i| i.smooth_scroll_delta.y);
             if scroll != 0. {
                 self.stage.camera.zoom(scroll);
@@ -1239,7 +1311,7 @@ impl Window {
             &self.path,
             &estimate,
             &self.message,
-            self.total > 0 && gpu.supports(c.samples),
+            self.total > 0 && gpu.supports(c.samples) && !self.lyrics.pending(),
             self.completed.as_deref(),
         ) {
             Some(FooterAction::Choose) => {
