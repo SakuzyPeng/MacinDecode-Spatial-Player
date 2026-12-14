@@ -5,7 +5,7 @@
     reason = "glyph advances and bounded glyph indices use screen units"
 )]
 use super::{
-    Effect, Lift, fonts,
+    Effect, Lift, Translation, fonts,
     layout::{Frame, Plane, Row, contain, ease, mix, rect},
 };
 use crate::theme;
@@ -282,7 +282,8 @@ impl Batch<'_> {
         clippy::too_many_lines,
         reason = "clip, word progress and transition all operate on the same positioned glyph"
     )]
-    fn text(&mut self, frame: &Frame, row: Row, text: &str, base: [f32; 3]) {
+    fn text(&mut self, frame: &Frame, row: Row, base: [f32; 3], sub: [f32; 3]) {
+        let text = row.text(frame);
         if text.is_empty() || row.alpha <= 0. || self.vertices.len() >= MAX_VERTICES {
             return;
         }
@@ -347,6 +348,9 @@ impl Batch<'_> {
             .lyrics
             .as_ref()
             .and_then(|d| d.lines.get(row.index));
+        // A translation can be the main line, but the word boundaries
+        // always index the original text.
+        let primary = !row.translated || style.translation == Translation::Only;
         let karaoke = row.active && !row.translated && style.karaoke;
         let spans = line
             .filter(|_| karaoke)
@@ -378,11 +382,16 @@ impl Batch<'_> {
             Effect::Dissolve | Effect::Glitch => row.phase,
             _ => 1.,
         };
-        let whole_line =
-            karaoke && spans.is_empty() || row.active && !style.karaoke && !row.translated;
-        let active_ink = if whole_line { highlight } else { base };
+        let whole_line = row.active && primary && spans.is_empty();
+        let active_ink = if whole_line {
+            highlight
+        } else if primary {
+            base
+        } else {
+            sub
+        };
         self.alpha = row.alpha * frame.pose.shown;
-        if row.active && !row.translated && style.arrow && full > 0. {
+        if row.active && primary && style.arrow && full > 0. {
             self.light = frame.lights[2];
             self.alpha *= full;
             let mut marker = row.area;
@@ -522,12 +531,7 @@ pub fn paint(frame: &Frame, viewport: [f32; 2], fonts: &mut Fonts, vertices: &mu
         }
         let start = batch.vertices.len();
         for &row in &frame.rows {
-            batch.text(
-                frame,
-                row,
-                row.text(frame),
-                if row.translated { sub } else { base },
-            );
+            batch.text(frame, row, base, sub);
         }
         batch.center_captions(frame, start);
     }
@@ -690,6 +694,37 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn translation_only_lights_the_entire_main_row_and_its_page_arrow() {
+        use crate::lyrics::Mode;
+        let data = Arc::new(Assets {
+            lyrics: LyricsDocument::parse("[00:00]a<00:01>b<00:02>\n[00:00]译文一行".as_bytes()),
+            ..Default::default()
+        });
+        let mut atlas = fonts::atlas();
+        let mut vertices = Vec::new();
+        for mode in [Mode::Subtitles, Mode::Screen, Mode::Wall, Mode::Page] {
+            for karaoke in [true, false] {
+                let style = Style {
+                    mode,
+                    karaoke,
+                    translation: Translation::Only,
+                    ..Default::default()
+                };
+                let mut frame = Frame::new(data.clone(), style, Pose::of(style), 600, 0, 1.6);
+                frame.lights[2] = 2.;
+                paint(&frame, [960., 600.], &mut atlas, &mut vertices);
+                let mut glyphs = vertices.iter().filter(|v| v.material[0] > 0.5);
+                assert_eq!(glyphs.clone().count(), 4 * 6);
+                assert!(glyphs.all(|v| v.material[1] > 1. && v.tint[..3] == srgb(theme::ACCENT)));
+                let arrow = vertices
+                    .iter()
+                    .any(|v| v.material[0] < 0.5 && v.material[1] > 1.);
+                assert_eq!(arrow, mode.full());
+            }
+        }
+    }
+
     #[test]
     fn screen_preferences_survive_reload_and_only_hide_objects_when_embedded() {
         use crate::lyrics::Mode;
