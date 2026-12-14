@@ -14,12 +14,13 @@ use super::camera::Matrix4;
 use super::mesh::{MeshBuilder, Vertex};
 
 const MSAA_SAMPLES: u32 = 4;
-const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth24Plus;
+pub(super) const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth24Plus;
 
 const INITIAL_VERTEX_CAPACITY: u64 = 4096;
 
 /// Pipelines and buffers, stored in egui's cross-frame resource map.
 pub struct SceneRenderer {
+    lyrics: Option<super::lyrics_gpu::Renderer>,
     solid: wgpu::RenderPipeline,
     line: wgpu::RenderPipeline,
     decal: wgpu::RenderPipeline,
@@ -125,6 +126,7 @@ impl SceneRenderer {
         let composite_layout = composite_bind_group_layout(device);
         let composite = composite_pipeline(device, &composite_layout, target_format);
         Self {
+            lyrics: None,
             solid: build(
                 "scene3d_solid",
                 Some(wgpu::Face::Back),
@@ -397,6 +399,7 @@ fn build_pipeline(
 
 /// One frame's geometry, handed to egui as a paint callback.
 pub struct SceneCallback {
+    lyrics: Option<crate::lyrics::layout::Frame>,
     rect: eframe::egui::Rect,
     view_projection: Matrix4,
     vertices: Vec<Vertex>,
@@ -452,6 +455,7 @@ impl SceneCallback {
         vertices.extend(mesh.transparent.iter().flatten().copied());
 
         Self {
+            lyrics: None,
             rect: eframe::egui::Rect::NOTHING,
             view_projection,
             vertices,
@@ -464,7 +468,11 @@ impl SceneCallback {
 
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.vertices.is_empty()
+        self.vertices.is_empty() && self.lyrics.is_none()
+    }
+    pub fn with_lyrics(mut self, frame: Option<crate::lyrics::layout::Frame>) -> Self {
+        self.lyrics = frame;
+        self
     }
 
     /// Wrap into an egui paint callback covering `rect`.
@@ -512,6 +520,18 @@ impl SceneCallback {
     ) -> wgpu::TextureView {
         renderer.reserve(device, self.vertices.len() as u64);
         renderer.resize_target(device, size);
+        if let Some(frame) = &self.lyrics {
+            renderer
+                .lyrics
+                .get_or_insert_with(|| {
+                    super::lyrics_gpu::Renderer::new(
+                        device,
+                        renderer.target_format,
+                        renderer.samples,
+                    )
+                })
+                .prepare(frame, device, queue, viewport);
+        }
         queue.write_buffer(&renderer.uniforms, 64, bytemuck::bytes_of(&highlights));
         queue.write_buffer(
             &renderer.uniforms,
@@ -556,6 +576,11 @@ impl SceneCallback {
                 pass.set_pipeline(pipeline);
                 pass.draw(range.clone(), 0..1);
             }
+        }
+        if self.lyrics.is_some()
+            && let Some(layer) = &renderer.lyrics
+        {
+            layer.paint(&mut pass);
         }
         drop(pass);
         target.resolved.clone()

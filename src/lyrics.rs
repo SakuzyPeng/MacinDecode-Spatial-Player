@@ -1,11 +1,15 @@
 //! Local lyrics and artwork. All times are on the original media clock.
 //! A document is immutable and can be shared with an independent export.
 pub mod fonts;
+pub mod layout;
+pub mod paint;
 mod source;
+mod style;
 use serde::{Deserialize, Serialize};
 pub use source::{Assets, Loader, TrackArtwork};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+pub use style::{Effect, Lift, Mode, Style, Translation};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Link {
@@ -18,6 +22,7 @@ pub struct Link {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
+    pub style: Style,
     #[serde(with = "crate::playlist::native_path")]
     pub folder: PathBuf,
     pub links: Vec<Link>,

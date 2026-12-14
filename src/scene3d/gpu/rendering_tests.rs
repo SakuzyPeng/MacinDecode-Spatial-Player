@@ -475,3 +475,46 @@ fn square_lamp_letters_remain_distinct_at_two_viewing_scales() {
         }
     }
 }
+
+#[test]
+#[ignore = "requires a GPU for the lyric texture and compositing pipeline"]
+fn lyrics_render_timed_text_onto_the_scene() {
+    use crate::lyrics::{
+        Assets, LyricsDocument, Mode, Style,
+        layout::{Frame, Pose},
+    };
+    let (device, queue) = device_and_queue();
+    let rect = Rect::from_min_max(pos2(0., 0.), pos2(168., 124.));
+    let data = std::sync::Arc::new(Assets {
+        lyrics: LyricsDocument::parse("[00:00]新[00:01]世界[00:02]\n[00:00]Hello".as_bytes()),
+        ..Assets::default()
+    });
+    for mode in [Mode::Subtitles, Mode::Page] {
+        let style = Style {
+            mode,
+            ..Style::default()
+        };
+        let image = |ms| {
+            let layer = Frame::new(
+                data.clone(),
+                style,
+                Pose::of(style),
+                ms,
+                0,
+                rect.aspect_ratio(),
+            );
+            let callback = callback(rect, None).with_lyrics(Some(layer));
+            render(
+                &device,
+                &queue,
+                wgpu::TextureFormat::Rgba8Unorm,
+                &callback,
+                false,
+            )
+        };
+        let before = image(510);
+        let after = image(1650);
+        assert_ne!(before, after);
+        assert_eq!(before, image(510));
+    }
+}

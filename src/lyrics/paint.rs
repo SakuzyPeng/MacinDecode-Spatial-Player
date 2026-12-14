@@ -1,0 +1,333 @@
+//! Batch the cover, dot-grid marker and glyphs using one perspective-correct
+//! projection. Only a glyph atlas delta is uploaded as the active line moves.
+#![allow(
+    clippy::cast_precision_loss,
+    reason = "glyph advances and bounded glyph indices use screen units"
+)]
+use super::{
+    Effect, Lift, fonts,
+    layout::{Frame, Plane, Row, contain, ease, mix, rect},
+};
+use eframe::egui::{Color32, Rect, Vec2, epaint::text::Fonts, pos2, vec2};
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable, Debug)]
+pub struct Vertex {
+    pub clip: [f32; 4],
+    uv: [f32; 2],
+    tint: [f32; 4],
+    material: [f32; 4],
+}
+const WHITE: [f32; 3] = [0.95, 0.96, 1.];
+const SUB: [f32; 3] = [0.75, 0.81, 0.93];
+pub const GOLD: [f32; 3] = [1., 0.805, 0.455];
+const DARK: [f32; 3] = [0.19, 0.15, 0.115];
+const COPPER: [f32; 3] = [0.66, 0.29, 0.095];
+
+struct Batch<'a> {
+    vertices: &'a mut Vec<Vertex>,
+    fonts: &'a mut Fonts,
+    plane: Plane,
+    units: Vec2,
+    alpha: f32,
+    light: f32,
+}
+impl Batch<'_> {
+    fn quad(&mut self, area: Rect, uv: Rect, colour: [f32; 3], kind: f32, mask: f32) {
+        if !area.is_positive() || self.alpha <= 0. {
+            return;
+        }
+        for corner in [0, 1, 2, 2, 3, 0] {
+            let select = |r: Rect| match corner {
+                0 => r.left_top(),
+                1 => r.right_top(),
+                2 => r.right_bottom(),
+                _ => r.left_bottom(),
+            };
+            self.vertices.push(Vertex {
+                clip: self.plane.map(select(area)),
+                uv: select(uv).into(),
+                tint: [colour[0], colour[1], colour[2], self.alpha],
+                material: [kind, self.light, mask, 0.],
+            });
+        }
+    }
+    fn solid(&mut self, r: Rect, colour: [f32; 3]) {
+        self.quad(r, Rect::ZERO, colour, 0., 1.);
+    }
+    fn cover(&mut self, r: Rect) {
+        self.quad(r, rect(0., 0., 1., 1.), [1.; 3], 3., 1.);
+    }
+    fn marker(&mut self, area: Rect, colour: [f32; 3]) {
+        let h = area.height() / 15.;
+        let w = h / self.plane.aspect;
+        for r in 0..9 {
+            let d = (4_i32 - r).abs();
+            let lead = if d <= 1 { 0. } else { 3. };
+            self.solid(
+                rect(
+                    area.left() - (11. - lead) * w,
+                    area.top() + (r + 3) as f32 * h,
+                    (8. - d as f32 - lead) * w,
+                    h,
+                ),
+                colour,
+            );
+        }
+    }
+
+    #[allow(
+        clippy::too_many_lines,
+        reason = "clip, word progress and transition all operate on the same positioned glyph"
+    )]
+    fn text(&mut self, frame: &Frame, row: Row, text: &str, base: [f32; 3], credit: bool) {
+        if text.is_empty() || row.alpha <= 0. {
+            return;
+        }
+        let style = frame.style;
+        let pixel = style.pixel && !credit;
+        let family = fonts::face(pixel, fonts::japanese(text));
+        let font_size = family.size;
+        let galley = self.fonts.with_pixels_per_point(1.).layout_no_wrap(
+            text.into(),
+            family,
+            Color32::WHITE,
+        );
+        let Some(first) = galley.rows.first() else {
+            return;
+        };
+        let glyphs = &first.row.glyphs;
+        let units = self.units;
+        let ideal = (row.area.width() * units.x / galley.size().x.max(1.))
+            .min(row.area.height() * units.y / (font_size * 1.25));
+        let scale = if pixel && ideal >= 1. {
+            (ideal + 0.001).floor()
+        } else {
+            ideal
+        };
+        let unit = vec2(scale / units.x, scale / units.y);
+        let centred = if credit { 0. } else { 1. - frame.pose.full };
+        let x = row.area.left() + (row.area.width() - galley.size().x * unit.x) * 0.5 * centred;
+        let y = row.area.center().y - galley.size().y * unit.y * 0.5;
+        let align = |value: f32, axis: f32| {
+            if pixel {
+                (value * axis).round() / axis
+            } else {
+                value
+            }
+        };
+        let origin = pos2(align(x, units.x), align(y, units.y));
+        let bright = frame.style.dark || frame.pose.page < 0.5;
+        let highlight = if bright { GOLD } else { COPPER };
+        let line = frame
+            .assets
+            .lyrics
+            .as_ref()
+            .and_then(|d| d.lines.get(row.index));
+        let karaoke = !credit && row.active && !row.translated && style.karaoke;
+        let spans = line
+            .filter(|_| karaoke)
+            .map_or(&[][..], |l| l.spans.as_slice());
+        let live = spans.partition_point(|s| s.end <= frame.ms);
+        let progress = spans.get(live).map_or(0., |s| {
+            ((frame.ms - s.start) as f32 / (s.end - s.start).max(1) as f32).clamp(0., 1.)
+        });
+        let full = frame.pose.full;
+        let fx = if credit || full > 0. {
+            Effect::Cut
+        } else {
+            style.effect
+        };
+        let shift = row.shift(fx);
+        let mut clip = row
+            .area
+            .expand2(vec2(0., 0.35 * row.area.height()))
+            .intersect(rect(0., 0., 1., 1.));
+        if fx == Effect::Slide && row.phase < 1. {
+            clip = row.area;
+        }
+        if fx == Effect::Wipe && row.phase < 1. {
+            clip.max.y = row.area.top() + row.area.height() * row.phase;
+        }
+        let phase = if row.outgoing {
+            1. - row.phase
+        } else {
+            row.phase
+        };
+        let mask = match fx {
+            Effect::Dissolve => {
+                if row.outgoing {
+                    -row.phase
+                } else {
+                    row.phase
+                }
+            }
+            Effect::Glitch => 0.5 + phase * 0.5,
+            _ => 1.,
+        };
+        let active_ink = if karaoke && spans.is_empty()
+            || row.active && !style.karaoke && !row.translated && !credit
+        {
+            highlight
+        } else {
+            base
+        };
+        self.alpha = row.alpha * frame.pose.shown;
+        if row.active && !row.translated && style.arrow && !credit && full > 0. {
+            self.light = frame.lights[2];
+            self.alpha *= full;
+            self.marker(row.area, highlight);
+            self.alpha = row.alpha * frame.pose.shown;
+        }
+        for (i, glyph) in glyphs.iter().enumerate() {
+            let uv = glyph.uv_rect;
+            if uv.is_nothing() {
+                continue;
+            }
+            if fx == Effect::Type && (i + 1) as f32 > phase * glyphs.len() as f32 {
+                break;
+            }
+            let span = spans.partition_point(|s| s.chars.end <= i);
+            let mut fill = 0.;
+            let mut lift = 0.;
+            if let Some(s) = spans.get(span)
+                && s.chars.contains(&i)
+            {
+                let phase_in_span =
+                    (progress * s.chars.len() as f32 - (i - s.chars.start) as f32).clamp(0., 1.);
+                if span < live {
+                    fill = 1.;
+                } else if span == live {
+                    fill = phase_in_span;
+                }
+                if let Some(current) = spans.get(live)
+                    && frame.ms >= current.start
+                {
+                    let center = current.chars.start as f32 + progress * current.chars.len() as f32;
+                    let distance = (i as f32 + 0.5 - center).abs();
+                    let strength = match style.lift {
+                        Lift::Single if distance < 0.5 => ease((0.5 - distance) / 0.42),
+                        Lift::Wave => ease(1. - distance / 1.86),
+                        _ => 0.,
+                    };
+                    let dots = strength * f32::from(style.height.clamp(1, 4));
+                    lift = if pixel { dots.round() } else { dots * 4. };
+                }
+            }
+            let mut position =
+                origin + shift + ((glyph.pos.to_vec2() + uv.offset - vec2(0., lift)) * unit);
+            if fx == Effect::Glitch && phase < 1. {
+                let noise = (i as f32 * 13. + (row.phase * 12.).floor() * 43.).sin();
+                position.x += noise * row.area.height() * (1. - phase) * 0.55 / self.plane.aspect;
+            }
+            let bounds = Rect::from_min_size(position, uv.size * unit);
+            let crop = bounds.intersect(clip);
+            if !crop.is_positive() {
+                continue;
+            }
+            let start = pos2(f32::from(uv.min[0]), f32::from(uv.min[1]));
+            let split = if fill >= 1. {
+                bounds.right()
+            } else if fill <= 0. {
+                bounds.left()
+            } else {
+                let cut = glyph.advance_width * fill;
+                origin.x + (glyph.pos.x + if pixel { cut.floor() } else { cut }) * unit.x
+            };
+            for (r, ink, hot) in [
+                (
+                    Rect::from_min_max(crop.min, pos2(split.min(crop.right()), crop.bottom())),
+                    highlight,
+                    true,
+                ),
+                (
+                    Rect::from_min_max(pos2(split.max(crop.left()), crop.top()), crop.max),
+                    active_ink,
+                    active_ink == highlight,
+                ),
+            ] {
+                if !r.is_positive() {
+                    continue;
+                }
+                self.light = frame.lights[if hot { 2 } else { 0 }];
+                let texels =
+                    Rect::from_min_size(start + (r.min - bounds.min) / unit, r.size() / unit);
+                self.quad(r, texels, ink, if pixel { 1. } else { 2. }, mask);
+            }
+        }
+    }
+}
+
+pub fn paint(frame: &Frame, viewport: [f32; 2], fonts: &mut Fonts, vertices: &mut Vec<Vertex>) {
+    vertices.clear();
+    fonts.begin_pass(fonts::options());
+    let plane = frame.plane;
+    let viewport_height = viewport[1];
+    let a = plane.corners[0];
+    let b = plane.corners[2];
+    let h = ((b[1] / b[3] - a[1] / a[3]).abs() * viewport_height * 0.5).max(1.);
+    let h = mix(h, (1440. / plane.aspect).max(240.), frame.pose.physical);
+    let mut batch = Batch {
+        plane,
+        vertices,
+        fonts,
+        units: vec2(h * plane.aspect, h),
+        alpha: frame.pose.shown,
+        light: frame.lights[0],
+    };
+    let dark = frame.style.dark || frame.pose.page < 0.5;
+    let base = if dark { WHITE } else { DARK };
+    let sub = if dark { SUB } else { [0.4, 0.31, 0.22] };
+    if frame.visible && frame.pose.shown > 0. {
+        let solid = (frame.pose.page + frame.pose.physical).min(1.);
+        let ink = if dark {
+            [0.083, 0.117, 0.20]
+        } else {
+            [0.973, 0.953, 0.918]
+        };
+        let area = rect(0., 0., 1., 1.);
+        batch.alpha *= mix(0.88, 1., solid);
+        batch.solid(area, ink);
+        if let Some(r) = frame.cover {
+            batch.light = frame.lights[1];
+            batch.alpha = frame.pose.full * frame.pose.shown;
+            batch.cover(r);
+            let wide = plane.aspect >= 1.12;
+            let x = if wide { r.left() } else { 0.40 };
+            let y = if wide { r.bottom() + 0.021 } else { 0.063 };
+            let w = if wide { 0.315 - x } else { 0.56 };
+            for (value, y, size, colour) in [
+                (&frame.assets.title, y, 0.062, base),
+                (&frame.assets.artist, y + 0.072, 0.045, sub),
+            ] {
+                let row = Row {
+                    index: 0,
+                    area: rect(x, y, w, size),
+                    alpha: frame.pose.full,
+                    active: false,
+                    translated: false,
+                    phase: 1.,
+                    outgoing: false,
+                };
+                batch.text(frame, row, value, colour, true);
+            }
+        }
+        for &row in &frame.rows {
+            batch.text(
+                frame,
+                row,
+                row.text(frame),
+                if row.translated { sub } else { base },
+                false,
+            );
+        }
+    }
+    if let Some(r) = frame.badge
+        && let Some(art) = &frame.assets.art
+    {
+        batch.plane = Plane::flat(rect(0., 0., 1., 1.), frame.aspect);
+        batch.light = frame.lights[1];
+        batch.alpha = 1.;
+        batch.cover(contain(art.size, r, frame.aspect));
+    }
+}

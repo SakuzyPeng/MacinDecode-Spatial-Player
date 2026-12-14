@@ -1,0 +1,42 @@
+// The atlas is coverage, not colour. Artwork is sampled in sRGB coordinates
+// and composited in linear light in the floating point export target.
+@group(0) @binding(0) var glyphs: texture_2d<f32>;
+@group(0) @binding(1) var cover: texture_2d<f32>;
+@group(0) @binding(2) var filtering: sampler;
+struct Out {
+    @builtin(position) p:vec4f,
+    @location(0) uv:vec2f,
+    @location(1) tint:vec4f,
+    @location(2) @interpolate(flat) material:vec4f,
+}
+@vertex fn vertex(@location(0) p:vec4f,@location(1) uv:vec2f,@location(2) tint:vec4f,@location(3) material:vec4f)->Out{
+    return Out(p,uv,tint,material);
+}
+fn pixel(in:Out)->vec4f{
+    let kind=in.material.x;
+    var ink=in.tint;
+    if kind==3.0 {
+        ink*=textureSampleLevel(cover,filtering,in.uv,0.);
+    } else if kind!=0.0 {
+        let pos=vec2u(floor(in.uv));
+        if kind==1.0 {
+            ink.a*=textureLoad(glyphs,pos,0).a;
+        }else{
+            ink.a*=textureSampleLevel(glyphs,filtering,in.uv/vec2f(textureDimensions(glyphs)),0.).a;
+        }
+        // Integer hash is stable across adapters, seek and export order.
+        var h=pos.x*374761393u+pos.y*668265263u;
+        h=(h^(h>>13u))*1274126177u;
+        let rank=f32((h^(h>>16u))&65535u)/65536.;
+        let edge=in.material.z;
+        if select(rank>=edge,rank< -edge,edge<0.) {ink.a=0.;}
+    }
+    return ink;
+}
+@fragment fn srgb(in:Out)->@location(0) vec4f{return pixel(in);}
+@fragment fn linear(in:Out)->@location(0) vec4f{
+    let ink=pixel(in);
+    let c=ink.rgb;
+    let rgb=select(pow((c+0.055)/1.055,vec3f(2.4)),c/12.92,c<=vec3f(0.04045));
+    return vec4f(rgb*in.material.y,ink.a);
+}

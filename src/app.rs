@@ -3270,50 +3270,65 @@ impl PlayerApp {
                     ui.cursor().min,
                     egui::vec2(ui.available_width(), content_height),
                 ),
-                egui::Sense::drag(),
+                egui::Sense::click_and_drag(),
             );
             let rect = response.rect;
             ui.advance_cursor_after_rect(rect);
 
-            self.drive_camera(ui, &response);
+            let lyrics = self.playback_lyrics(rect.aspect_ratio());
+            let page = lyrics.as_ref().is_some_and(|f| f.pose.page >= 1.);
+            if !page {
+                self.drive_camera(ui, &response);
+            }
+            if let Some(f) = &lyrics {
+                self.interact_lyrics(ui, &response, f);
+            }
 
             if self.scene_renderer_ready && rect.width() > 0.0 && rect.height() > 0.0 {
-                scene3d::scene::build(
-                    &mut self.scene_mesh,
-                    &self.camera,
-                    rect.height(),
-                    scene3d::scene::SceneInput {
-                        objects,
-                        show_element_numbers: self.object_numbers_visible,
-                        hide_floor_marks: false,
-                        show_loudness: self.object_loudness_visible,
-                        // Not from the mirror: the presentation's LFE layout is
-                        // known as soon as the decoder reports metrics, well
-                        // before the render callback produces a first quantum,
-                        // and the slot should be drawn correctly from then on.
-                        has_lfe: decoder.metrics().is_some_and(DecodeMetrics::has_lfe),
-                        lfe_channel_labels: decoder
-                            .metrics()
-                            .and_then(DecodeMetrics::scene_signature)
-                            .map_or([None; 2], |s| s.lfe_channel_labels),
-                        lfe_count: decoder.metrics().map_or(0, DecodeMetrics::lfe_count),
-                        figure: self.figure,
-                        seating: ui.ctx().animate_bool_with_time(
-                            egui::Id::new("listener-seated"),
-                            self.listener_seated,
-                            scene3d::switch::Stages::SEATING_SECONDS,
-                        ),
-                        skin: self.skins.active.as_ref(),
-                        room,
-                    },
-                );
+                if page {
+                    self.scene_mesh.clear();
+                } else {
+                    scene3d::scene::build(
+                        &mut self.scene_mesh,
+                        &self.camera,
+                        rect.height(),
+                        scene3d::scene::SceneInput {
+                            objects,
+                            show_element_numbers: self.object_numbers_visible,
+                            hide_floor_marks: false,
+                            show_loudness: self.object_loudness_visible,
+                            // Not from the mirror: the presentation's LFE layout is
+                            // known as soon as the decoder reports metrics, well
+                            // before the render callback produces a first quantum,
+                            // and the slot should be drawn correctly from then on.
+                            has_lfe: decoder.metrics().is_some_and(DecodeMetrics::has_lfe),
+                            lfe_channel_labels: decoder
+                                .metrics()
+                                .and_then(DecodeMetrics::scene_signature)
+                                .map_or([None; 2], |s| s.lfe_channel_labels),
+                            lfe_count: decoder.metrics().map_or(0, DecodeMetrics::lfe_count),
+                            figure: self.figure,
+                            seating: ui.ctx().animate_bool_with_time(
+                                egui::Id::new("listener-seated"),
+                                self.listener_seated,
+                                scene3d::switch::Stages::SEATING_SECONDS,
+                            ),
+                            skin: self.skins.active.as_ref(),
+                            room,
+                        },
+                    );
+                }
                 let matrix = self.camera.view_projection(rect.width() / rect.height());
-                let callback = scene3d::gpu::SceneCallback::new(&self.scene_mesh, matrix);
+                let callback =
+                    scene3d::gpu::SceneCallback::new(&self.scene_mesh, matrix).with_lyrics(lyrics);
                 if !callback.is_empty() {
                     ui.painter().add(callback.into_shape(rect));
                 }
             }
 
+            if page {
+                return;
+            }
             if self.object_loudness_visible {
                 meter_paint::nameplates(
                     ui.painter(),
@@ -3386,7 +3401,7 @@ impl PlayerApp {
         if response.drag_stopped() && !ui.input(|input| input.modifiers.shift) {
             self.camera.snap_if_near();
         }
-        if response.hovered() {
+        if response.hovered() && !ui.input(|i| i.modifiers.alt) {
             let scroll = ui.input(|input| input.smooth_scroll_delta.y);
             if scroll.abs() > f32::EPSILON {
                 self.camera.cancel_animation();
@@ -3623,6 +3638,11 @@ impl PlayerApp {
                     120.0
                 };
                 let side_reserve = volume_width + 20.0;
+                self.transport_art(
+                    ui,
+                    egui::pos2(content.left(), control_rect.top()),
+                    volume_width,
+                );
                 ui.scope_builder(
                     egui::UiBuilder::new()
                         .max_rect(control_rect)
@@ -3693,24 +3713,7 @@ impl PlayerApp {
 
         self.timeline_dragging = timeline.dragging;
         if let Some(target_frame) = timeline.seek_target {
-            self.resume = None;
-            self.output.pause();
-            match self.decoder.seek(target_frame) {
-                Ok(()) => {
-                    self.playback_restore_pending = true;
-                    self.status = StatusLine::idle(format!(
-                        "Seeking to {}",
-                        format_timestamp(target_frame, sample_rate)
-                    ));
-                }
-                Err(error) => {
-                    self.playback_restore_pending = false;
-                    if self.playback_intent {
-                        self.output.play();
-                    }
-                    self.status = StatusLine::warning(error);
-                }
-            }
+            self.seek_to_frame(target_frame, sample_rate);
         }
 
         match action {
@@ -4171,6 +4174,7 @@ impl eframe::App for PlayerApp {
         self.draw_transport(root);
         self.draw_meter_bank(root, mirror_frame.as_ref());
         self.draw_scene(root, mirror_frame.as_ref());
+        self.cover_dialog(&context);
         self.draw_bitstream_details_window(&context);
         self.draw_diagnostics_window(&context);
         self.draw_unified_settings_window(&context);
