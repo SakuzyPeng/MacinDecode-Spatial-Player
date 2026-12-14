@@ -1,0 +1,344 @@
+//! Local lyrics and artwork. All times are on the original media clock.
+//! A document is immutable and can be shared with an independent export.
+mod source;
+use serde::{Deserialize, Serialize};
+pub use source::{Assets, Loader, TrackArtwork};
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Link {
+    #[serde(with = "crate::playlist::native_path")]
+    pub song: PathBuf,
+    #[serde(with = "crate::playlist::native_path")]
+    pub file: PathBuf,
+    pub offset: i32,
+}
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Preferences {
+    #[serde(with = "crate::playlist::native_path")]
+    pub folder: PathBuf,
+    pub links: Vec<Link>,
+}
+impl Preferences {
+    pub fn link(&self, path: &Path) -> Option<&Link> {
+        self.links.iter().find(|l| l.song == path)
+    }
+    pub fn update(&mut self, link: Link) {
+        self.links.retain(|l| l.song != link.song);
+        if !link.file.as_os_str().is_empty() || link.offset != 0 {
+            self.links.push(link);
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TimedSpan {
+    /// Scalar indices in the original line, not byte offsets.
+    pub chars: Range<usize>,
+    pub start: i64,
+    pub end: i64,
+}
+
+#[derive(Debug, Default)]
+pub struct LyricLine {
+    pub start: i64,
+    pub end: Option<i64>,
+    pub text: String,
+    pub translation: String,
+    pub spans: Vec<TimedSpan>,
+}
+
+#[derive(Debug, Default)]
+pub struct LyricsDocument {
+    pub lines: Vec<LyricLine>,
+    pub timed: bool,
+    pub offset: i64,
+}
+
+pub fn milliseconds(frame: u64, rate: u32) -> i64 {
+    i64::try_from(u128::from(frame) * 1000 / u128::from(rate.max(1))).unwrap_or(i64::MAX)
+}
+
+fn timestamp(s: &str) -> Option<i64> {
+    let (min, rest) = s.split_once(':')?;
+    let (sec, part) = rest.split_once(['.', ':']).unwrap_or((rest, ""));
+    if min.len() > 5 || sec.len() > 2 || !part.bytes().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let seconds = sec.parse::<u8>().ok()?;
+    if seconds >= 60 {
+        return None;
+    }
+    let fraction = part
+        .bytes()
+        .chain([b'0'; 3])
+        .take(3)
+        .fold(0_i64, |v, c| v * 10 + i64::from(c - b'0'));
+    Some(i64::from(min.parse::<u32>().ok()?) * 60_000 + i64::from(seconds) * 1000 + fraction)
+}
+
+fn tag(s: &str) -> Option<(i64, &str)> {
+    let close = match s.as_bytes().first()? {
+        b'[' => b']',
+        b'<' => b'>',
+        _ => return None,
+    };
+    let end = s.as_bytes().iter().take(24).position(|&c| c == close)?;
+    let (clock, rest) = (s.get(1..end)?, s.get(end + 1..)?);
+    Some((timestamp(clock)?, rest))
+}
+
+/// A final stamp closes the preceding span. It does not start a blank
+/// sentence. A stamp on a line by itself *does* start an instrumental gap.
+fn content(mut s: &str, start: i64) -> LyricLine {
+    let mut line = LyricLine {
+        start,
+        ..Default::default()
+    };
+    let mut at = start;
+    let mut count = 0;
+    let mut segment = 0;
+    let mut valid = true;
+    while !s.is_empty() {
+        if let Some((time, rest)) = tag(s) {
+            // Repeated boundaries within one word form one singing unit.
+            if time == at {
+                s = rest;
+                continue;
+            }
+            valid &= time >= at;
+            if count > segment {
+                if time > at {
+                    line.spans.push(TimedSpan {
+                        chars: segment..count,
+                        start: at,
+                        end: time,
+                    });
+                } else {
+                    valid = false;
+                }
+            }
+            segment = count;
+            at = time;
+            s = rest;
+        } else {
+            let c = s.chars().next().unwrap();
+            line.text.push(c);
+            count += 1;
+            s = &s[c.len_utf8()..];
+        }
+    }
+    if count == segment && at > start && valid {
+        line.end = Some(at);
+    }
+    if count > segment && segment > 0 {
+        line.spans.push(TimedSpan {
+            chars: segment..count,
+            start: at,
+            end: i64::MAX,
+        });
+    }
+    if !valid || line.spans.len() < 2 {
+        line.spans.clear();
+    }
+    line
+}
+
+fn translation_prefix(s: &str) -> (bool, &str) {
+    if let Some(rest) = s
+        .strip_prefix("[tr:")
+        .and_then(|s| s.split_once(']'))
+        .map(|v| v.1)
+    {
+        (true, rest.trim_start())
+    } else if let Some(rest) = s.strip_prefix('♪') {
+        (true, rest.trim_start())
+    } else {
+        (false, s)
+    }
+}
+
+impl LyricsDocument {
+    pub fn parse(bytes: &[u8]) -> Option<Self> {
+        if bytes.len() > 4 * 1024 * 1024 {
+            return None;
+        }
+        let text = if let Some((codec, skip)) = encoding_rs::Encoding::for_bom(bytes) {
+            codec.decode_without_bom_handling_and_without_replacement(&bytes[skip..])?
+        } else if let Ok(utf) = std::str::from_utf8(bytes) {
+            std::borrow::Cow::Borrowed(utf)
+        } else {
+            encoding_rs::GBK.decode_without_bom_handling_and_without_replacement(bytes)?
+        };
+        if text.contains('\0') {
+            return None;
+        }
+        let mut plain = Vec::new();
+        let mut parsed = Vec::new();
+        let mut offset = 0;
+        let mut budget = 8 * 1024 * 1024;
+        for raw in text
+            .split(['\n', '\r'])
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let mut s = raw;
+            let mut starts = Vec::new();
+            while let Some((time, rest)) = tag(s) {
+                starts.push(time);
+                if starts.len() > 128 {
+                    return None;
+                }
+                s = rest;
+            }
+            if starts.is_empty() {
+                if let Some(field) = s.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+                    if let Some((k, v)) = field.split_once(':')
+                        && k.eq_ignore_ascii_case("offset")
+                    {
+                        offset = v.trim().parse::<i32>().map_or(0, i64::from);
+                    }
+                } else if !s.starts_with('[') {
+                    plain.push(LyricLine {
+                        text: s.to_owned(),
+                        ..Default::default()
+                    });
+                }
+                continue;
+            }
+            let (translation, body) = translation_prefix(s.trim());
+            // Consecutive leading stamps without internal stamps are
+            // repetitions. With inline timing the first may mark a rest.
+            if starts.len() > 1 && body.contains(['[', '<']) {
+                starts.truncate(1);
+            }
+            if starts.len() * body.len() > budget {
+                return None;
+            }
+            budget -= starts.len() * body.len();
+            for time in starts {
+                if parsed.len() >= 50_000 {
+                    return None;
+                }
+                parsed.push((translation, content(body, time)));
+            }
+        }
+        if parsed.is_empty() {
+            return (!plain.is_empty()).then_some(Self {
+                lines: plain,
+                ..Self::default()
+            });
+        }
+        parsed.sort_by_key(|(tr, line)| (line.start, line.text.is_empty(), *tr));
+        let mut lines: Vec<LyricLine> = Vec::new();
+        for (_, line) in parsed {
+            if let Some(prev) = lines.last_mut()
+                && prev.start == line.start
+            {
+                if !line.text.is_empty() && prev.text != line.text && prev.translation != line.text
+                {
+                    if !prev.translation.is_empty() {
+                        prev.translation.push_str("  ");
+                    }
+                    prev.translation.push_str(&line.text);
+                }
+            } else {
+                lines.push(line);
+            }
+        }
+        if !lines.iter().any(|l| !l.text.is_empty()) {
+            return None;
+        }
+        let mut next = None;
+        for line in lines.iter_mut().rev() {
+            if let Some(t) = next {
+                line.end = Some(line.end.map_or(t, |v| v.min(t)));
+            }
+            next = Some(line.start);
+            if let Some(last) = line.spans.last_mut()
+                && last.end == i64::MAX
+            {
+                if let Some(end) = line.end {
+                    last.end = end;
+                } else {
+                    line.spans.pop();
+                }
+            }
+            if let Some(end) = line.end
+                && line.spans.iter().any(|s| s.end > end || s.start >= s.end)
+            {
+                line.spans.clear();
+            }
+        }
+        Some(Self {
+            lines,
+            timed: true,
+            offset,
+        })
+    }
+    pub fn at(&self, ms: i64) -> Option<usize> {
+        let i = self
+            .lines
+            .partition_point(|line| line.start <= ms)
+            .checked_sub(1)?;
+        let line = &self.lines[i];
+        (self.timed && !line.text.is_empty() && line.end.is_none_or(|end| ms < end)).then_some(i)
+    }
+    pub fn clock(&self, media_ms: i64, adjust: i32) -> i64 {
+        media_ms
+            .saturating_add(self.offset)
+            .saturating_add(i64::from(adjust))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn repeats_translations_credits_and_gaps() {
+        let d=LyricsDocument::parse("\u{feff}[offset:+200]\r[00:00.00-1]credit\r[00:03.0]\r[00:01.00]♪ 译文\r[00:01.000][00:05]歌詞\r[00:05][tr:zh-Hans]翻译".as_bytes()).unwrap();
+        assert_eq!(d.lines.len(), 3);
+        assert_eq!(d.at(d.clock(800, 0)), Some(0));
+        assert_eq!(d.lines[0].text, "歌詞");
+        assert_eq!(d.lines[0].translation, "译文");
+        assert_eq!(d.at(3000), None);
+        assert_eq!(d.lines[2].translation, "翻译");
+        assert!(d.lines[0].spans.is_empty());
+        assert_eq!(milliseconds(66_150, 44100), 1500);
+    }
+    #[test]
+    fn square_and_angle_spans_with_and_without_tail() {
+        let d=LyricsDocument::parse("[00:03]甲<00:03.4>乙\n[00:05]next[00:06]\n[00:01]最初[00:01.30]の[00:02.030]歌[00:02.9]".as_bytes()).unwrap();
+        assert_eq!(d.lines[0].text, "最初の歌");
+        assert_eq!(
+            d.lines[0].spans[1],
+            TimedSpan {
+                chars: 2..3,
+                start: 1300,
+                end: 2030
+            }
+        );
+        assert_eq!(d.at(2900), None);
+        assert_eq!(d.lines[1].spans[1].end, 5000);
+        assert!(d.lines[2].spans.is_empty());
+        assert_eq!(d.at(6000), None);
+    }
+    #[test]
+    fn adjacent_equal_stamps_form_a_single_syllable() {
+        let d = LyricsDocument::parse(b"[00:01]a[00:01]b[00:02]c[00:03]").unwrap();
+        assert_eq!(d.lines[0].spans[0].chars, 0..2);
+    }
+    #[test]
+    fn decoding_and_bad_tags() {
+        assert!(LyricsDocument::parse(b"[00:00.00-1]credit").is_none());
+        assert!(LyricsDocument::parse(b"[au:composer]\n[00:01]").is_none());
+        let d = LyricsDocument::parse(&[0xd6, 0xd0, 0xce, 0xc4]).unwrap();
+        assert!(!d.timed);
+        assert_eq!(d.lines[0].text, "中文");
+        let d = LyricsDocument::parse(b"[00:05]a[00:04]b\n[00:03]c").unwrap();
+        assert_eq!(d.lines[1].text, "ab");
+        assert!(d.lines[1].spans.is_empty());
+    }
+}

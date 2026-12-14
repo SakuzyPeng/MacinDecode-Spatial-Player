@@ -55,7 +55,8 @@ eframe = { version = "=0.36.1", default-features = false, features = [
 bytemuck = { version = "1", features = ["derive"] }
 apac-core = { git = "https://github.com/SakuzyPeng/MacinDecode-APAC-Core.git", rev = "bd3896677620edce48de2b889f263dcb294079fc" }
 apac-container = { git = "https://github.com/SakuzyPeng/MacinDecode-APAC-Core.git", rev = "bd3896677620edce48de2b889f263dcb294079fc" }
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+encoding_rs = "0.8.35"
 macindecode-ac4-inspect = { git = "https://github.com/SakuzyPeng/MacinDecode-AC4-Core.git", rev = "21c6b3b56dcb098f4b48ac8f752326087d8ad324" }
 # Core decode. Not platform-gated: these crates carry no `target_os` of their
 # own and Core's release CI builds `audio-decode` for Linux, macOS and Windows

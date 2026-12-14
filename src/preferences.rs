@@ -84,6 +84,7 @@ impl DataDirectory {
     reason = "independent saved user preferences are not one state machine"
 )]
 pub struct AppPreferences {
+    pub lyrics: crate::lyrics::Preferences,
     #[cfg(video_export)]
     pub video_export: crate::export::config::Config,
     #[cfg(not(video_export))]
@@ -110,6 +111,7 @@ pub struct AppPreferences {
 impl Default for AppPreferences {
     fn default() -> Self {
         Self {
+            lyrics: crate::lyrics::Preferences::default(),
             #[cfg(video_export)]
             video_export: crate::export::config::Config::default(),
             #[cfg(not(video_export))]

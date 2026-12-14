@@ -44,6 +44,7 @@ impl PlayerApp {
         }
         #[cfg(macinrender_output)]
         self.tick_leveling(context);
+        self.sync_lyrics(context);
         self.persist_state(context, false);
     }
     pub(super) fn retry_playback(&mut self) {

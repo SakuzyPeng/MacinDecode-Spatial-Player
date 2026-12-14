@@ -100,6 +100,10 @@ pub struct OpenedMedia {
 }
 
 impl OpenedMedia {
+    pub(crate) fn is_mp4(&self) -> bool {
+        !self.raw && !self.raw_ec3 && !self.caf
+    }
+
     fn open(path: &Path) -> io::Result<Self> {
         let mut options = OpenOptions::new();
         options.read(true);

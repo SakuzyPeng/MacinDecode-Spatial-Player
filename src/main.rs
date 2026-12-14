@@ -21,6 +21,7 @@ mod inspection;
 mod install_check;
 mod library;
 mod licenses;
+mod lyrics;
 mod media;
 mod model;
 mod playlist;

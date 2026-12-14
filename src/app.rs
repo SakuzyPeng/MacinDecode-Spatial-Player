@@ -32,6 +32,7 @@ mod head_puck;
 #[cfg(macinrender_output)]
 mod leveling;
 mod library_integration;
+mod lyric_ui;
 pub(crate) mod meter_paint;
 mod room_settings;
 pub(crate) use room_settings::RoomMatrixUiState;
@@ -48,6 +49,7 @@ use crate::ui_kit::{self, BadgeTone};
     reason = "independent UI toggles and pointer interaction flags are not one state machine"
 )]
 pub struct PlayerApp {
+    lyrics: lyric_ui::PlayerLyrics,
     #[cfg(posebridge_input)]
     bridge_ui: crate::posebridge::ui::Panel,
     #[cfg(video_export)]
@@ -919,6 +921,7 @@ impl PlayerApp {
             backend: SpatialBackendKind::Automatic,
             status: StatusLine::idle(crate::model::ADD_OR_DROP_HINT),
             timeline_preview: 0.0,
+            lyrics: lyric_ui::PlayerLyrics::default(),
             timeline_dragging: false,
             playback_restore_pending: false,
             playback_intent: false,
@@ -3013,6 +3016,7 @@ impl PlayerApp {
         if let Some(command) = head_command {
             self.apply_head_command(command, &context);
         }
+        self.lyrics_window(&context);
     }
 
     fn draw_tracking_status(
@@ -3096,6 +3100,9 @@ impl PlayerApp {
                 .on_hover_text(
                     "Objects with sustained zero post-gain samples in the selected meter window. Counts only the objects the view can draw; excludes LFE. Their gain rings stay on the floor.",
                 );
+            }
+            if ui.selectable_label(self.lyrics.open,"Lyrics…").clicked(){
+                self.lyrics.open=!self.lyrics.open;
             }
             #[cfg(video_export)]
             {
