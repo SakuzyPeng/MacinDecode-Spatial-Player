@@ -461,27 +461,34 @@ impl Frame {
             return;
         };
         let tr = self.style.translation;
-        for sub in [false, true] {
-            if sub && !paired {
-                continue;
-            }
-            let lag = if sub {
-                i64::from(self.style.delay.min(600))
-            } else {
-                0
-            };
-            let clock = self.ms.saturating_sub(lag);
-            let current = if doc.timed { doc.at(clock) } else { active };
-            let keep = self.pose.floating() > 0.;
-            let Some(i) = current.or_else(|| keep.then(|| doc.context_line(clock))) else {
-                continue;
-            };
+        let keep = self.pose.floating() > 0.;
+        let cue = |clock, current: Option<usize>| {
+            current.or_else(|| keep.then(|| doc.context_line(clock)))
+        };
+        let has_translation = |i: usize| !doc.lines[i].translation.is_empty();
+        let main = cue(self.ms, active);
+        let delayed_ms = self.ms.saturating_sub(i64::from(self.style.delay.min(600)));
+        let delayed = if paired && doc.timed {
+            doc.at(delayed_ms)
+        } else {
+            active
+        };
+        let secondary = if paired {
+            cue(delayed_ms, delayed).filter(|&i| has_translation(i))
+        } else {
+            None
+        };
+        // Both rows share the two slots until the previous translation has
+        // left. Reserve them early for a translation that has yet to arrive.
+        let pair = secondary.is_some() || (paired && main.is_some_and(has_translation));
+        for (sub, clock, current, index) in [
+            (false, self.ms, active, main),
+            (true, delayed_ms, delayed, secondary),
+        ] {
+            let Some(i) = index else { continue };
             let l = &doc.lines[i];
-            let pair = paired && !l.translation.is_empty();
-            if sub && !pair {
-                continue;
-            }
-            let translated = sub || tr == Translation::Only && !l.translation.is_empty();
+            let use_translation = |index| sub || tr == Translation::Only && has_translation(index);
+            let translated = use_translation(i);
             let duration = match self.style.effect {
                 Effect::Cut => 0.,
                 Effect::Slide => 360.,
@@ -525,15 +532,16 @@ impl Frame {
                 outgoing: false,
             };
             if phase < 1.
-                && i > 0
                 && matches!(
                     self.style.effect,
                     Effect::Slide | Effect::Dissolve | Effect::Glitch
                 )
-                && previous == Some(i - 1)
+                && let Some(previous) = previous
+                && (!sub || has_translation(previous))
             {
                 self.rows.push(Row {
-                    index: i - 1,
+                    index: previous,
+                    translated: use_translation(previous),
                     active: false,
                     outgoing: true,
                     ..row
@@ -657,6 +665,77 @@ mod tests {
         assert!(sample(900).rows.is_empty());
         assert_eq!(sample(3700).rows.len(), 2);
     }
+    fn partially_translated_song() -> Arc<Assets> {
+        Arc::new(Assets {
+            lyrics: LyricsDocument::parse(
+                b"[00:00]first\n[00:00]one\n[00:03]solo\n[00:06]third\n[00:06]three",
+            ),
+            ..Default::default()
+        })
+    }
+
+    #[test]
+    fn delayed_translation_keeps_its_slot_across_a_line_without_translation() {
+        let assets = partially_translated_song();
+        for mode in [Mode::Subtitles, Mode::Screen] {
+            for effect in [Effect::Cut, Effect::Slide] {
+                let style = Style {
+                    mode,
+                    effect,
+                    ..Default::default()
+                };
+                let sample = |ms| Frame::new(assets.clone(), style, Pose::of(style), ms, 0, 1.6);
+                for ms in [3000, 3100, 3179] {
+                    let f = sample(ms);
+                    let sub = f.rows.iter().find(|r| r.translated).unwrap();
+                    assert_eq!(sub.text(&f), "one");
+                    assert!(f.rows.iter().any(|r| r.text(&f) == "solo"));
+                    assert!(
+                        f.rows
+                            .iter()
+                            .filter(|r| !r.translated)
+                            .all(|r| r.area.bottom() < sub.area.top())
+                    );
+                }
+                let solo = sample(3180);
+                assert!(
+                    solo.rows
+                        .iter()
+                        .all(|r| !r.translated && (r.area.center().y - 0.5).abs() < 1e-6)
+                );
+                let waiting = sample(6100);
+                assert!(
+                    waiting
+                        .rows
+                        .iter()
+                        .all(|r| !r.translated && r.area.center().y < 0.5)
+                );
+                let both = sample(6280);
+                assert!(both.rows.iter().any(|r| r.text(&both) == "three"));
+                assert!(both.rows.iter().all(|r| !r.text(&both).is_empty()));
+            }
+        }
+    }
+
+    #[test]
+    fn outgoing_text_uses_the_previous_lines_own_translation_or_fallback() {
+        let assets = partially_translated_song();
+        for effect in [Effect::Slide, Effect::Dissolve, Effect::Glitch] {
+            let style = Style {
+                effect,
+                translation: Translation::Only,
+                ..Default::default()
+            };
+            for (ms, old, new) in [(3100, "one", "solo"), (6100, "solo", "three")] {
+                let f = Frame::new(assets.clone(), style, Pose::of(style), ms, 0, 1.6);
+                assert_eq!(f.rows.len(), 2);
+                assert!(f.rows[0].outgoing);
+                assert_eq!(f.rows[0].text(&f), old);
+                assert_eq!(f.rows[1].text(&f), new);
+            }
+        }
+    }
+
     #[test]
     fn keeps_aspect_and_four_square_corners() {
         let p = Plane::flat(rect(0., 0., 1., 1.), 2.);
