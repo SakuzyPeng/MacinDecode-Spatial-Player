@@ -359,7 +359,8 @@ impl PlayerApp {
         if !style.cover {
             return;
         }
-        let shown = style.mode.full() && self.current_assets().is_some_and(|a| a.lyrics.is_some());
+        let shown =
+            style.cover_on_stage() && self.current_assets().is_some_and(|a| a.lyrics.is_some());
         let center = pos + egui::vec2(17., 16.);
         self.lyrics.dock = Some(egui::Rect::from_center_size(center, egui::Vec2::splat(32.)));
         if shown
@@ -482,7 +483,8 @@ impl PlayerApp {
         }
     }
     pub(super) fn move_cover(&mut self, ctx: &egui::Context, stage: egui::Rect, frame: &mut Frame) {
-        self.lyrics.on_stage = frame.pose.full > 0.;
+        let amount = frame.cover_amount();
+        self.lyrics.on_stage = amount > 0.;
         if !frame.visible {
             return;
         }
@@ -490,11 +492,11 @@ impl PlayerApp {
             return;
         };
         let to = corners(cover).map(|c| {
-            let [x, y, _, w] = frame.plane.map(c);
+            let [x, y, _, w] = frame.cover_plane().map(c);
             stage.min + egui::vec2(x / w + 1., 1. - y / w) * stage.size() * 0.5
         });
         self.lyrics.origin = Some(to);
-        if frame.pose.full < 1.
+        if amount < 1.
             && let Some(r) = self.lyrics.dock
             && let Some(tex) = self.cover_texture(ctx)
         {
@@ -504,7 +506,7 @@ impl PlayerApp {
                 egui::Order::Middle,
                 egui::Id::new("moving-art"),
             ));
-            cover_quad(&painter, tex.id(), corners(from), to, frame.pose.full);
+            cover_quad(&painter, tex.id(), corners(from), to, amount);
             frame.cover = None;
         }
     }
@@ -535,6 +537,9 @@ impl PlayerApp {
                         ui.close();
                     }
                 }
+            }
+            if style.mode.physical() || style.mode == Mode::Subtitles {
+                ui.separator();
                 style.screen_options(ui);
             }
             if let Some(doc) = self

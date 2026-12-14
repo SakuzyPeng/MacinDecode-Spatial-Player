@@ -21,7 +21,8 @@ pub struct Board {
     pub cut: Option<f32>,
     plane: Plane,
     reading: Option<Rect>,
-    aspect: f32,
+    viewport: Rect,
+    canvas: Rect,
     strength: f32,
 }
 
@@ -37,9 +38,13 @@ pub fn place(
         return (camera, None);
     };
     let p = layer.pose;
+    if layer.album_plane.take().is_some() {
+        layer.cover = None;
+    }
     // The outside display has its own camera-facing region. It is never
     // culled, projected through the listener, or affected by orbit and zoom.
-    let strength = p.inset();
+    let album = layer.style.album_wall() && p.subtitle() > 0.;
+    let strength = if album { p.subtitle() } else { p.inset() };
     if strength <= 0. {
         return (camera, None);
     }
@@ -54,13 +59,17 @@ pub fn place(
     let thickness = depth * layer.style.depths[0].clamp(0.5, 6.) / 100.;
     let centre = f32::midpoint(lo[0], hi[0]);
     let z = lo[2];
-    let bottom = hi[1] - height * mix(0.37, 1., p.full);
+    let bottom = if album {
+        lo[1]
+    } else {
+        hi[1] - height * mix(0.37, 1., p.full)
+    };
     let top = hi[1];
     let aspect = layer.aspect * layer.scene_uv.aspect_ratio();
     let camera = camera.frame_display(aspect, [width, height, depth], strength);
     let facing = camera.direction()[2];
     if facing < -0.0001 {
-        layer.visible = strength < 1.;
+        layer.visible = album || strength < 1.;
         return (camera, None);
     }
     let rim = (thickness * 0.25)
@@ -84,23 +93,17 @@ pub fn place(
         ],
         aspect: 2. * x / (top - bottom - 2. * rim),
     };
-    let screen = layer.plane;
-    let norm = glass.corners[0][3].max(0.01);
-    layer.plane = Plane {
-        aspect: mix(screen.aspect, glass.aspect, strength),
-        corners: std::array::from_fn(|i| {
-            std::array::from_fn(|k| {
-                let mut projected = glass.corners[i][k];
-                if k == 1 {
-                    projected = projected * layer.scene_uv.height()
-                        + (1. - 2. * layer.scene_uv.center().y) * glass.corners[i][3];
-                }
-                mix(screen.corners[i][k], projected / norm, strength)
-            })
-        }),
-    };
-    layer.visible = facing > 0.0001 || strength < 1.;
-    layer.arrange(page);
+    let plane = project_display(layer, glass, if album { 1. } else { strength });
+    if album {
+        if facing > 0.0001 {
+            layer.mount_album(plane);
+        }
+    } else {
+        layer.plane = plane;
+        layer.visible = facing > 0.0001 || strength < 1.;
+        layer.arrange(page);
+    }
+    let canvas = rect(0., 0., layer.aspect, 1.);
     let board = Board {
         centre,
         bottom,
@@ -110,14 +113,35 @@ pub fn place(
         depth: thickness,
         rim,
         cut: (strength > 0.99).then_some(bottom),
-        plane: layer.plane,
+        plane,
         reading: layer
             .active_area()
             .filter(|_| layer.style.fade && layer.visible),
-        aspect: layer.aspect,
+        viewport: layer.scene_rect(canvas),
+        canvas,
         strength,
     };
     (camera, Some(board))
+}
+
+/// Map the 3D camera viewport into the full composition, keeping the
+/// original homogeneous W for perspective-correct text and hit testing.
+fn project_display(layer: &Frame, glass: Plane, blend: f32) -> Plane {
+    let screen = layer.plane;
+    let norm = glass.corners[0][3].max(0.01);
+    Plane {
+        aspect: mix(screen.aspect, glass.aspect, blend),
+        corners: std::array::from_fn(|i| {
+            std::array::from_fn(|k| {
+                let mut projected = glass.corners[i][k];
+                if k == 1 {
+                    projected = projected * layer.scene_uv.height()
+                        + (1. - 2. * layer.scene_uv.center().y) * glass.corners[i][3];
+                }
+                mix(screen.corners[i][k], projected / norm, blend)
+            })
+        }),
+    }
 }
 
 impl Board {
@@ -166,9 +190,8 @@ impl Board {
         let Some(area) = self.reading else {
             return false;
         };
-        let stage = rect(0., 0., self.aspect, 1.);
         self.plane
-            .unproject(camera.project(position, stage), stage)
+            .unproject(camera.project(position, self.viewport), self.canvas)
             .is_some_and(|pos| area.expand2(eframe::egui::vec2(0.032, 0.065)).contains(pos))
     }
     pub fn fade(mesh: &mut MeshBuilder, first: usize) {
@@ -188,6 +211,98 @@ impl Board {
 mod tests {
     use super::*;
     use crate::lyrics::{Assets, LyricsDocument, Mode, Style, layout::Pose};
+    fn song(art: bool) -> std::sync::Arc<Assets> {
+        std::sync::Arc::new(Assets {
+            title: "Album display".into(),
+            artist: "Test".into(),
+            lyrics: LyricsDocument::parse(b"[00:00]song\n[00:00]translation"),
+            art: art.then(|| {
+                std::sync::Arc::new(crate::lyrics::TrackArtwork {
+                    size: [8, 6],
+                    rgba: vec![255; 8 * 6 * 4],
+                })
+            }),
+            ..Default::default()
+        })
+    }
+    fn point(plane: Plane, local: eframe::egui::Pos2, canvas: Rect) -> eframe::egui::Pos2 {
+        let [x, y, _, w] = plane.map(local);
+        canvas.min + eframe::egui::vec2(1. + x / w, 1. - y / w) * canvas.size() * 0.5
+    }
+    #[test]
+    fn album_wall_and_subtitle_card_keep_separate_projection_and_hit_areas() {
+        use crate::lyrics::layout::Target;
+        let style = Style {
+            mode: Mode::Subtitles,
+            hide_objects: true,
+            wall_cover: true,
+            ..Style::default()
+        };
+        let canvas = rect(12., 54., 820., 510.);
+        let mut camera = Camera::default();
+        for _ in 0..2 {
+            let mut frame = Frame::new(
+                song(true),
+                style,
+                Pose::of(style),
+                1300,
+                0,
+                canvas.aspect_ratio(),
+            );
+            let before = frame.plane.corners;
+            let (_, board) = place(camera.with_angles(0., 12.), None, Some(&mut frame), 0);
+            assert!(board.is_some() && frame.style.hides_objects());
+            let cover = frame.cover.unwrap();
+            let center = point(frame.cover_plane(), cover.center(), canvas);
+            assert_eq!(frame.hit(center, canvas), Some(Target::Cover));
+            let line = point(frame.plane, frame.rows[0].area.center(), canvas);
+            assert!(line.y > frame.scene_rect(canvas).bottom());
+            assert_eq!(frame.hit(line, canvas), Some(Target::Line(0)));
+            let (_, back) = place(camera.with_angles(180., 0.), None, Some(&mut frame), 0);
+            assert!(back.is_none() && frame.cover.is_none() && frame.visible);
+            assert_eq!(frame.plane.corners, before);
+            assert_eq!(frame.hit(line, canvas), Some(Target::Line(0)));
+            camera.toggle_projection();
+        }
+        let mut missing = Frame::new(song(false), style, Pose::of(style), 1300, 0, 1.6);
+        let (_, board) = place(camera, None, Some(&mut missing), 0);
+        assert!(board.is_none() && !missing.style.hides_objects());
+    }
+    #[test]
+    fn screen_art_sits_left_of_both_lines_and_missing_art_gives_the_space_back() {
+        use crate::lyrics::layout::Target;
+        for outside in [false, true] {
+            let style = Style {
+                mode: Mode::Screen,
+                outside,
+                screen_cover: true,
+                ..Style::default()
+            };
+            let canvas = rect(0., 0., 1024., 640.);
+            for art in [true, false] {
+                let mut frame = Frame::new(
+                    song(art),
+                    style,
+                    Pose::of(style),
+                    1300,
+                    0,
+                    canvas.aspect_ratio(),
+                );
+                let _ = place(Camera::default(), None, Some(&mut frame), 0);
+                assert_eq!(frame.cover.is_some(), art);
+                assert_eq!(frame.rows.len(), 2);
+                if let Some(cover) = frame.cover {
+                    assert!(frame.rows.iter().all(|r| r.area.left() > cover.right()));
+                    assert_eq!(
+                        frame.hit(point(frame.plane, cover.center(), canvas), canvas),
+                        Some(Target::Cover)
+                    );
+                } else {
+                    assert!(frame.rows.iter().all(|r| r.area.width() > 0.90));
+                }
+            }
+        }
+    }
     #[test]
     fn floating_plane_stays_readable_under_orbit_pan_zoom_and_projection_changes() {
         let data = std::sync::Arc::new(Assets {

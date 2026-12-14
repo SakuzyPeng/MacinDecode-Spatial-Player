@@ -583,7 +583,10 @@ impl SceneCallback {
                 pass.draw(range.clone(), 0..1);
             }
         }
-        let physical = self.lyrics.as_ref().is_some_and(|f| f.pose.inset() > 0.99);
+        let physical = self
+            .lyrics
+            .as_ref()
+            .is_some_and(|f| f.pose.inset() > 0.99 || f.album_plane.is_some());
         if physical && let Some(layer) = &renderer.lyrics {
             pass.set_viewport(0., 0., viewport[0], viewport[1], 0., 1.);
             layer.paint(&mut pass);

@@ -67,7 +67,8 @@ impl Composition<'_> {
         let c = self.settings;
         let style = c.lyrics;
         let show = style.mode != Mode::Off && assets.lyrics.is_some();
-        let badge = c.cover_badge && !style.mode.full() && assets.art.is_some();
+        let badge =
+            c.cover_badge && !style.mode.full() && !style.cover_on_stage() && assets.art.is_some();
         if !show && !badge {
             return (camera, None, None);
         }

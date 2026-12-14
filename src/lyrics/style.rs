@@ -57,6 +57,8 @@ pub struct Style {
     pub hide_objects: bool,
     pub dark_screen: bool,
     pub cover: bool,
+    pub wall_cover: bool,
+    pub screen_cover: bool,
     pub pixel: bool,
     pub effect: Effect,
     pub delay: u32,
@@ -78,6 +80,8 @@ impl Default for Style {
             hide_objects: false,
             dark_screen: true,
             cover: true,
+            wall_cover: false,
+            screen_cover: false,
             pixel: true,
             effect: Effect::Slide,
             delay: 180,
@@ -109,8 +113,20 @@ fn choices<T: Copy + PartialEq>(ui: &mut egui::Ui, label: &str, value: &mut T, l
     });
 }
 impl Style {
+    pub fn album_wall(self) -> bool {
+        self.mode == Mode::Subtitles && self.cover && self.wall_cover
+    }
+
+    pub fn screen_album(self) -> bool {
+        self.mode == Mode::Screen && self.cover && self.screen_cover
+    }
+
+    pub fn cover_on_stage(self) -> bool {
+        (self.cover && self.mode.full()) || self.album_wall() || self.screen_album()
+    }
+
     pub fn embedded(self) -> bool {
-        self.mode.physical() && !self.outside
+        (self.mode.physical() && !self.outside) || self.album_wall()
     }
 
     pub fn hides_objects(self) -> bool {
@@ -118,12 +134,28 @@ impl Style {
     }
 
     pub fn screen_options(&mut self, ui: &mut egui::Ui) {
-        if self.mode.physical() {
+        let option = match self.mode {
+            Mode::Subtitles => Some((&mut self.wall_cover, "Cover on wall")),
+            Mode::Screen => Some((&mut self.screen_cover, "Cover on screen")),
+            _ => None,
+        };
+        if let Some((value, label)) = option {
+            let mut enabled = self.cover && *value;
+            if ui.checkbox(&mut enabled, label).changed() {
+                *value = enabled;
+                if enabled {
+                    self.cover = true;
+                }
+            }
+        }
+        if self.mode.physical() || self.album_wall() {
             ui.checkbox(&mut self.dark_screen, "Dark screen");
         }
         if self.embedded() {
-            ui.checkbox(&mut self.hide_objects,"Hide objects")
-                .on_hover_text("Hide object cubes, trails, labels and LFE cabinets on the embedded display. Audio and meters keep running.");
+            ui.checkbox(&mut self.hide_objects, "Hide objects")
+                .on_hover_text(
+                    "Hide cubes, trails, labels and LFE cabinets. Audio and meters keep running.",
+                );
         }
     }
 
@@ -153,17 +185,19 @@ impl Style {
                 &mut self.outside,
                 &[(false, "In front wall"), (true, "Floating outside")],
             );
+        }
+        self.screen_options(ui);
+        if self.mode.physical() || self.album_wall() {
             ui.horizontal_wrapped(|ui| {
                 ui.label("Thickness");
                 ui.add(
-                    egui::DragValue::new(&mut self.depths[usize::from(self.outside)])
+                    egui::DragValue::new(&mut self.depths[usize::from(!self.embedded())])
                         .speed(0.1)
                         .range(0.5..=6.)
                         .suffix("%"),
                 );
                 ui.weak("of room depth");
             });
-            self.screen_options(ui);
             if self.embedded() && !self.hide_objects {
                 ui.checkbox(&mut self.fade, "Fade objects over lyrics");
             }

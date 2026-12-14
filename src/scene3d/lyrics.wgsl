@@ -14,6 +14,9 @@ struct Out {
     return Out(p,uv,tint,material,pattern);
 }
 fn pixel(in:Out)->vec4f{
+    // The album wall and the caption card share this pass. A zoomed
+    // wall must stop at the camera viewport, even beyond its front edge.
+    if in.material.w>0. && in.p.y>=in.material.w { discard; }
     let kind=in.material.x;
     var ink=in.tint;
     if kind==3.0 {

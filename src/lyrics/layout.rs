@@ -115,6 +115,9 @@ pub struct Frame {
     pub aspect: f32,
     pub rows: Vec<Row>,
     pub cover: Option<Rect>,
+    /// Subtitle cards keep their own plane and clock when album details
+    /// are projected on the front wall above them.
+    pub album_plane: Option<Plane>,
     pub badge: Option<Rect>,
     pub visible: bool,
     pub lights: [f32; 3],
@@ -172,12 +175,13 @@ fn regions(p: Pose, aspect: f32, player: Option<(f32, f32)>) -> (Plane, Rect) {
 impl Frame {
     pub fn new(
         assets: Arc<Assets>,
-        style: Style,
+        mut style: Style,
         pose: Pose,
         ms: i64,
         page: usize,
         aspect: f32,
     ) -> Self {
+        style.cover &= assets.art.is_some();
         let (plane, scene_uv) = regions(pose, aspect, None);
         let video_card = (pose.subtitle() >= 1.).then(|| {
             let dx = 0.018 / aspect.max(1.);
@@ -194,6 +198,7 @@ impl Frame {
             aspect,
             rows: Vec::new(),
             cover: None,
+            album_plane: None,
             badge: None,
             visible: true,
             lights: [1.; 3],
@@ -214,7 +219,7 @@ impl Frame {
         let separation = inset + CARD_GAP + CARD_PADDING;
         (self.plane, self.scene_uv) =
             regions(self.pose, self.aspect, Some((canvas.height(), separation)));
-        if self.pose.full > 0. {
+        if self.pose.full > 0. || self.style.screen_album() {
             self.arrange(page);
         }
         let card = (amount > 0.)
@@ -250,16 +255,47 @@ impl Frame {
         if !self.visible {
             return None;
         }
-        let p = self.plane.unproject(point, stage)?;
-        if self.cover.is_some_and(|r| r.contains(p)) {
+        if let Some(cover) = self.cover
+            && (self.album_plane.is_none() || self.scene_rect(stage).contains(point))
+            && self
+                .cover_plane()
+                .unproject(point, stage)
+                .is_some_and(|p| cover.contains(p))
+        {
             return Some(Target::Cover);
         }
+        let p = self.plane.unproject(point, stage)?;
         self.rows
             .iter()
             .find(|r| r.area.contains(p) && r.alpha > 0.2 && !r.outgoing)
             .map(|r| Target::Line(r.index))
     }
+    pub fn cover_plane(&self) -> Plane {
+        self.album_plane.unwrap_or(self.plane)
+    }
+    pub fn cover_amount(&self) -> f32 {
+        if self.style.screen_album() || self.album_plane.is_some() {
+            1.
+        } else {
+            self.pose.full
+        }
+    }
+    pub fn mount_album(&mut self, plane: Plane) {
+        if let Some(art) = &self.assets.art {
+            self.album_plane = Some(plane);
+            self.cover = Some(contain(
+                art.size,
+                rect(0.16, 0.06, 0.68, 0.56),
+                plane.aspect,
+            ));
+        }
+    }
     pub fn active_area(&self) -> Option<Rect> {
+        if self.album_plane.is_some() {
+            return self
+                .cover
+                .map(|r| r.union(rect(0.18, r.bottom(), 0.64, 0.25)));
+        }
         self.rows
             .iter()
             .filter(|r| r.active && !r.outgoing)
@@ -267,7 +303,9 @@ impl Frame {
             .reduce(Rect::union)
     }
     pub fn protected(&self, stage: Rect) -> Option<Rect> {
-        if !self.visible || (!self.style.fade && self.pose.physical > 0.) {
+        if !self.visible
+            || (!self.style.fade && (self.pose.physical > 0. || self.album_plane.is_some()))
+        {
             return None;
         }
         let area = self.active_area()?;
@@ -278,7 +316,7 @@ impl Frame {
             area.left_bottom(),
             area.right_bottom(),
         ] {
-            let [x, y, _, w] = self.plane.map(point);
+            let [x, y, _, w] = self.cover_plane().map(point);
             bounds.extend_with(stage.min + vec2(1. + x / w, 1. - y / w) * stage.size() * 0.5);
         }
         Some(bounds)
@@ -290,7 +328,14 @@ impl Frame {
         let wide = aspect >= 1.12;
         let mut margin = 0.;
         let mut top = 0.;
-        if full > 0.
+        if self.style.screen_album()
+            && let Some(art) = &self.assets.art
+        {
+            margin = mix(0.30, 0.338, full);
+            let slot =
+                rect(0.02, 0.065, 0.26, 0.50).lerp_towards(&rect(0.036, 0.12, 0.267, 0.59), full);
+            self.cover = Some(contain(art.size, slot, aspect));
+        } else if full > 0.
             && self.style.cover
             && let Some(art) = &self.assets.art
         {

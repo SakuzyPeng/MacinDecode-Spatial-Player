@@ -940,7 +940,7 @@ impl Window {
                     });
                 }
             }
-            if assets.art.is_some() && !c.lyrics.mode.full() {
+            if assets.art.is_some() && !c.lyrics.mode.full() && !c.lyrics.cover_on_stage() {
                 ui.checkbox(&mut c.cover_badge, "Cover in upper left");
             }
         });

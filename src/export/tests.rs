@@ -810,15 +810,21 @@ fn lyric_exports_share_cover_and_clock_across_formats() {
         })),
         ..Default::default()
     });
-    for (mode, fps, size, hdr, prores) in [
-        (Mode::Subtitles, 30, [1080, 1920], false, false),
-        (Mode::Screen, 60, [1920, 1080], true, true),
-        (Mode::Wall, 60, [1080, 1080], false, true),
-        (Mode::Page, 120, [3840, 2160], true, false),
+    for (mode, fps, size, hdr, prores, on_display) in [
+        (Mode::Subtitles, 30, [1080, 1920], false, false, false),
+        (Mode::Screen, 60, [1920, 1080], true, true, false),
+        (Mode::Subtitles, 30, [1920, 1080], true, false, true),
+        (Mode::Screen, 60, [1920, 1080], false, true, true),
+        (Mode::Wall, 60, [1080, 1080], false, true, false),
+        (Mode::Page, 120, [3840, 2160], true, false, false),
     ] {
         let style = Style {
             mode,
             outside: mode == Mode::Wall,
+            hide_objects: on_display,
+            dark_screen: !on_display,
+            wall_cover: on_display,
+            screen_cover: on_display,
             ..Default::default()
         };
         let job = Request {
@@ -835,7 +841,7 @@ fn lyric_exports_share_cover_and_clock_across_formats() {
             },
             settings: Config {
                 lyrics: style,
-                cover_badge: true,
+                cover_badge: !on_display,
                 size,
                 fps,
                 hdr,

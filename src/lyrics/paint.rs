@@ -24,6 +24,8 @@ pub struct Vertex {
 const WHITE: [f32; 3] = [0.95, 0.96, 1.];
 const SUB: [f32; 3] = [0.75, 0.81, 0.93];
 const DARK: [f32; 3] = [0.19, 0.15, 0.115];
+const SECONDARY: [f32; 3] = [0.4, 0.31, 0.22];
+const NIGHT: [f32; 3] = [0.083, 0.117, 0.20];
 
 fn srgb(colour: Color32) -> [f32; 3] {
     let [r, g, b, _] = colour.to_normalized_gamma_f32();
@@ -84,6 +86,7 @@ struct Batch<'a> {
     units: Vec2,
     alpha: f32,
     light: f32,
+    clip_bottom: f32,
     pattern_offset: Vec2,
     resting_ink: Rect,
 }
@@ -103,7 +106,7 @@ impl Batch<'_> {
                 clip: self.plane.map(select(area)),
                 uv: select(uv).into(),
                 tint: [colour[0], colour[1], colour[2], self.alpha],
-                material: [kind, self.light, mask, 0.],
+                material: [kind, self.light, mask, self.clip_bottom],
                 pattern: (select(uv).to_vec2() + self.pattern_offset).into(),
             });
         }
@@ -114,13 +117,51 @@ impl Batch<'_> {
     fn cover(&mut self, r: Rect) {
         self.quad(r, rect(0., 0., 1., 1.), [1.; 3], 3., 1.);
     }
+    fn wall_album(&mut self, frame: &Frame, plane: Plane, cover: Rect, height: f32) {
+        let dark = frame.style.dark_screen;
+        let mut wall = Batch {
+            plane,
+            vertices: self.vertices,
+            fonts: self.fonts,
+            units: vec2(1440., 1440. / plane.aspect),
+            alpha: frame.pose.subtitle(),
+            clip_bottom: frame.scene_uv.bottom() * height,
+            light: frame.lights[0],
+            pattern_offset: Vec2::ZERO,
+            resting_ink: Rect::NOTHING,
+        };
+        wall.solid(
+            rect(0., 0., 1., 1.),
+            if dark { NIGHT } else { srgb(theme::STAGE) },
+        );
+        wall.light = frame.lights[1];
+        wall.cover(cover);
+        let (primary, secondary) = if dark {
+            (WHITE, SUB)
+        } else {
+            (DARK, SECONDARY)
+        };
+        wall.credits(frame, cover, primary, secondary);
+    }
     fn credits(&mut self, frame: &Frame, cover: Rect, base: [f32; 3], sub: [f32; 3]) {
         let pixel = frame.style.pixel;
-        let wide = self.plane.aspect >= 1.12;
-        let width = self.units.x * if wide { 0.305 } else { 0.9 };
-        let top = cover.bottom() + if wide { 0.025 } else { 0.012 };
-        let available = ((if wide { 0.97 } else { 0.326 }) - top) * self.units.y;
-        let nominal = (width * 0.078).min(self.units.y * if wide { 0.041 } else { 0.028 });
+        let (column, limit, bottom) = if frame.album_plane.is_some() {
+            (0.64, 0.062, 0.96)
+        } else if frame.style.screen_album() {
+            (
+                mix(0.28, 0.305, frame.pose.full),
+                mix(0.091, 0.041, frame.pose.full),
+                0.97,
+            )
+        } else if self.plane.aspect >= 1.12 {
+            (0.305, 0.041, 0.97)
+        } else {
+            (0.90, 0.028, 0.326)
+        };
+        let width = self.units.x * column;
+        let top = cover.bottom() + if bottom < 0.5 { 0.012 } else { 0.025 };
+        let available = (bottom - top).max(0.) * self.units.y;
+        let nominal = (width * 0.078).min(self.units.y * limit);
         let title = Credit::layout(self.fonts, &frame.assets.title, pixel, nominal, width);
         let artist_em = (title.em * 0.70).max(title.em.min(12.));
         let artist = Credit::layout(self.fonts, &frame.assets.artist, pixel, artist_em, width);
@@ -443,6 +484,7 @@ pub fn paint(frame: &Frame, viewport: [f32; 2], fonts: &mut Fonts, vertices: &mu
         fonts,
         units: vec2(h * plane.aspect, h),
         alpha: frame.pose.shown,
+        clip_bottom: 0.,
         light: frame.lights[0],
         pattern_offset: Vec2::ZERO,
         resting_ink: Rect::NOTHING,
@@ -450,26 +492,27 @@ pub fn paint(frame: &Frame, viewport: [f32; 2], fonts: &mut Fonts, vertices: &mu
     if let Some(card) = frame.video_card {
         batch.video_card(card, viewport);
     }
+    if let (Some(wall), Some(cover)) = (frame.album_plane, frame.cover) {
+        batch.wall_album(frame, wall, cover, viewport_height);
+    }
     let dark = frame.style.dark_screen && frame.pose.physical >= 0.5;
     let base = if dark { WHITE } else { DARK };
-    let sub = if dark { SUB } else { [0.4, 0.31, 0.22] };
+    let sub = if dark { SUB } else { SECONDARY };
     if frame.visible
         && frame.pose.shown > 0.
         && (!frame.rows.is_empty() || frame.pose.page > 0. || frame.pose.physical > 0.)
     {
         let solid = (frame.pose.page + frame.pose.physical).min(1.);
-        let ink = if dark {
-            [0.083, 0.117, 0.20]
-        } else {
-            [0.973, 0.953, 0.918]
-        };
+        let ink = if dark { NIGHT } else { srgb(theme::STAGE) };
         let area = rect(0., 0., 1., 1.);
         batch.alpha *= solid;
         batch.floating_shell(frame);
         batch.solid(area, ink);
-        if let Some(r) = frame.cover {
+        if let Some(r) = frame.cover
+            && frame.album_plane.is_none()
+        {
             batch.light = frame.lights[1];
-            batch.alpha = frame.pose.full * frame.pose.shown;
+            batch.alpha = frame.cover_amount() * frame.pose.shown;
             batch.cover(r);
             batch.credits(frame, r, base, sub);
         }
@@ -632,6 +675,51 @@ mod tests {
                         .any(|v| v.tint[0] < 0.10);
                     assert_eq!(paper, dark_screen && mode.physical());
                 }
+            }
+        }
+    }
+    #[test]
+    fn dual_screen_keeps_both_credit_lines_in_the_art_column() {
+        use crate::lyrics::Mode;
+        let mut atlas = fonts::atlas();
+        let mut output = Vec::new();
+        let data = Arc::new(Assets {
+            title: "A very long track title · いつかまた会う日まで".into(),
+            artist: "A musician".into(),
+            art: Some(Arc::new(crate::lyrics::TrackArtwork {
+                size: [200, 200],
+                rgba: Vec::new(),
+            })),
+            lyrics: LyricsDocument::parse(b"[00:00]line\n[00:00]translation"),
+            ..Default::default()
+        });
+        for aspect in [0.5625, 1.0, 1.78, 2.4] {
+            let style = Style {
+                mode: Mode::Screen,
+                outside: true,
+                screen_cover: true,
+                ..Style::default()
+            };
+            let frame = Frame::new(data.clone(), style, Pose::of(style), 1400, 0, aspect);
+            let art = frame.cover.unwrap();
+            paint(&frame, [1000. * aspect, 1000.], &mut atlas, &mut output);
+            let ink = output
+                .iter()
+                .filter(|v| v.material[0] > 0.5 && v.material[0] < 2.5);
+            for colour in [WHITE, SUB] {
+                let mut bounds = Rect::NOTHING;
+                for v in ink.clone().filter(|v| v.tint[..3] == colour) {
+                    let p = pos2(f32::midpoint(1., v.clip[0]), (1. - v.clip[1]) * 0.5);
+                    let Some(local) = frame.plane.unproject(p, rect(0., 0., 1., 1.)) else {
+                        panic!("glyph outside screen")
+                    };
+                    if local.x < frame.rows[0].area.left() {
+                        bounds.extend_with(local);
+                    }
+                }
+                assert!(bounds.is_positive() && bounds.top() > art.bottom());
+                assert!((bounds.center().x - art.center().x).abs() < 0.005);
+                assert!(bounds.right() < 0.30);
             }
         }
     }
