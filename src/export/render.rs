@@ -55,7 +55,7 @@ const LIGHTS: usize = 6 + 2 * TIPS;
 
 /// How `fragment_linear` and `pack.wgsl` measure a colour's light: its
 /// luminance, or its strongest primary.
-fn measure(colour: egui::Rgba, luminance: bool) -> f32 {
+pub(super) fn measure(colour: egui::Rgba, luminance: bool) -> f32 {
     if luminance {
         0.2126 * colour.r() + 0.7152 * colour.g() + 0.0722 * colour.b()
     } else {

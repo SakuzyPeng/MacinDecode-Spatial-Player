@@ -231,14 +231,11 @@ fn analyze(@builtin(global_invocation_id) id:vec3u, @builtin(local_invocation_in
 // surface, in linear BT.709 where 1.0 is the system's SDR white. `scale` is
 // that white in the surface's own units (1 on Apple EDR, SDR white / 80 nits
 // on Windows scRGB) and `headroom` the brightest the display shows right now,
-// as a multiple of it.
-struct Display { scale:f32, headroom:f32, pad0:f32, pad1:f32 };
+// as a multiple of it. peak is the maximum primary of the enabled elements,
+// in the same units as headroom.
+struct Display { scale:f32, headroom:f32, peak:f32, pad:f32 };
 @group(0) @binding(5) var shown: texture_storage_2d<rgba16float,write>;
 @group(0) @binding(6) var<uniform> display: Display;
-
-// The top of the HLG signal: its 1000-nit reference display over 203-nit
-// diffuse white, which the preview puts at SDR white.
-const SIGNAL_PEAK=1000.0/203.0;
 
 // What the signal `pack` writes shows on that reference display, back in BT.709
 // and relative to diffuse white. Quantisation and chroma subsampling aside, this
@@ -254,20 +251,20 @@ fn reference_light(lin:vec3f)->vec3f {
 // Fit the signal into the headroom the display has right now. Up to SDR white
 // the light is shown as it is, so the picture's diffuse white matches the
 // interface around it; above, a rational curve with slope 1 there reaches the
-// headroom exactly at the signal's peak. Without headroom (macOS raises it only
+// headroom exactly at the composition's peak. Without headroom (macOS raises it only
 // once extended-range content is on screen) highlights clip. Scaling by maxRGB
 // keeps the hue.
-fn fit_headroom(rel:vec3f, headroom:f32)->vec3f {
+fn fit_headroom(rel:vec3f, headroom:f32, peak:f32)->vec3f {
     let m=max(rel.r,max(rel.g,rel.b));
     let knee=1.0;
-    if headroom>=SIGNAL_PEAK || m<=knee {
+    if m<=knee {
         return rel;
     }
-    if headroom<knee+1e-3 {
-        return rel*(knee/m);
+    if headroom>=peak || headroom<knee+1e-3 {
+        return rel*min(1.0,headroom/m);
     }
-    let a=(SIGNAL_PEAK-knee)/(headroom-knee);
-    let x=(min(m,SIGNAL_PEAK)-knee)/(SIGNAL_PEAK-knee);
+    let a=(peak-knee)/(headroom-knee);
+    let x=(min(m,peak)-knee)/(peak-knee);
     return rel*((knee+(headroom-knee)*a*x/(1.0+(a-1.0)*x))/m);
 }
 
@@ -279,7 +276,7 @@ fn monitor(@builtin(global_invocation_id) id:vec3u) {
     let lin=composite(id.xy);
     var rel=clamp(lin,vec3f(0),vec3f(1));
     if cfg.hdr!=0u {
-        rel=fit_headroom(reference_light(lin),display.headroom);
+        rel=fit_headroom(reference_light(lin),display.headroom,display.peak);
     }
     textureStore(shown,id.xy,vec4f(rel*display.scale,1.0));
 }

@@ -352,3 +352,24 @@ fn hdr_ceilings_hold_below_paper_and_beside_clip_markers() {
         }
     }
 }
+
+#[test]
+#[ignore = "requires a GPU with float render targets"]
+fn hdr_preview_shows_full_brightness_as_soon_as_the_highlights_fit() {
+    use crate::export::config::{Motion, REFERENCE_WHITE_NITS};
+    let gpu = gpu();
+    let settings = Config {
+        hdr: true,
+        labels: false,
+        motion: Motion::Static,
+        ..Default::default()
+    };
+    for headroom in [1., 2., 3., 4.2, 5.] {
+        let (object, _) = highlight_red(&gpu, &settings, headroom);
+        let expected = (headroom * REFERENCE_WHITE_NITS).min(600.);
+        assert!(
+            (object - expected).abs() < 1.,
+            "{headroom}× showed {object} instead of {expected}"
+        );
+    }
+}

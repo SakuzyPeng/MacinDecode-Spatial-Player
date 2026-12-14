@@ -13,7 +13,7 @@ use crate::{
         self,
         composition::{Composition, Stage, timecode},
         config::{Config, Curve, Motion, Quality, SIZES, Sound},
-        monitor::{PreviewRenderer, preview_samples},
+        monitor::{PreviewRenderer, preview_peak, preview_samples},
         preview::Preview,
         render::Gpu,
     },
@@ -301,18 +301,8 @@ fn display_status(c: &Config, surface: HdrState) -> Option<(String, ui_kit::Badg
     }
     Some(match surface {
         HdrState::Active(target) => {
-            let l = c.levels.resolve(c.peak);
-            let mut needed = l.objects.max(l.trails).max(l.tips);
-            if l.luminance {
-                // A luminance-matched highlight puts its strongest primary
-                // above the level, up to Peak.
-                let accent = egui::Rgba::from(theme::ACCENT);
-                let luminance = 0.2126 * accent.r() + 0.7152 * accent.g() + 0.0722 * accent.b();
-                needed =
-                    (needed * accent.r().max(accent.g()).max(accent.b()) / luminance).min(l.peak);
-            }
-            let needed = needed.max(l.stage).max(l.panel);
-            if target.headroom + 0.01 >= needed {
+            let needed = preview_peak(c);
+            if target.headroom >= needed {
                 (
                     format!("Headroom {:.1}× · 1:1", target.headroom),
                     BadgeTone::Success,

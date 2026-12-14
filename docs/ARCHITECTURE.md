@@ -571,8 +571,10 @@ True nit 用 BT.709 亮度。`monitor` 与 `pack` 共用 `composite`，所以预
 两帧之间，所以构建界面时读到的 `HdrState` 就是这一帧要画进去的表面；表面仍是扩展范围时，预览里的绘制回调都必须按
 `HdrTarget::format` 建管线，SDR 的场景回调不能画进去。扩展范围下，预览不再由 egui 绘制，而是用导出自己的
 合成器（场景、叠加层和表头高光，与导出共用）按预览的像素尺寸渲染，再由 `pack.wgsl` 的 `monitor` 入口换算成 HLG
-文件在 1000 nit 参考显示器上的光（与 `pack` 同样的信号内缩放和 OOTF），漫反射白放在系统 SDR 白，高于 SDR 白的部分
-按显示器当前余量做 maxRGB 有理曲线压缩，在信号峰值处正好到达余量。Windows 的 scRGB 把 1.0 固定为 80 nit，
+文件在 1000 nit 参考显示器上的光（与 `pack` 同样的信号内缩放和 OOTF），漫反射白放在系统 SDR 白。
+标题状态和预览着色器共用 `monitor::preview_peak`，按已启用元素的上限和填充色计算最亮原色所需的余量。
+余量足够时按 1:1 显示，余量不足时仅对超出 SDR 白的部分做 maxRGB 有理曲线压缩，在该上限处达到当前余量。
+该曲线不随音频电平逐帧变化。Windows 的 scRGB 把 1.0 固定为 80 nit，
 `HdrTarget::sdr_white` 是 SDR 白电平除以 80，egui 自己的输出和预览都乘以它。不支持扩展范围的表面（包括 Linux）
 报告 `Unsupported`，预览保持 SDR。
 若保存的 8× MSAA 在当前 GPU 上不可用，HDR 预览可降到 4×。两档均不支持时，窗口沿用 SDR 预览。
