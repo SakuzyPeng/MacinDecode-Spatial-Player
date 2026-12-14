@@ -35,7 +35,7 @@ pub fn preview_peak(c: &Config) -> f32 {
     let lyrics = if c.lyrics.mode == crate::lyrics::Mode::Off {
         1.
     } else {
-        l.lyric_lights(c.lyrics).1.max(1.)
+        l.lyric_lights().1.max(1.)
     };
     if c.lyrics.mode == crate::lyrics::Mode::Page {
         return lyrics;

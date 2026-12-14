@@ -8,6 +8,7 @@ use super::{
     Effect, Lift, fonts,
     layout::{Frame, Plane, Row, contain, ease, mix, rect},
 };
+use crate::theme;
 use eframe::egui::{Color32, Rect, Vec2, epaint::text::Fonts, pos2, vec2};
 
 #[repr(C)]
@@ -21,9 +22,12 @@ pub struct Vertex {
 }
 const WHITE: [f32; 3] = [0.95, 0.96, 1.];
 const SUB: [f32; 3] = [0.75, 0.81, 0.93];
-pub const GOLD: [f32; 3] = [1., 0.805, 0.455];
 const DARK: [f32; 3] = [0.19, 0.15, 0.115];
-pub const COPPER: [f32; 3] = [0.66, 0.29, 0.095];
+
+fn srgb(colour: Color32) -> [f32; 3] {
+    let [r, g, b, _] = colour.to_normalized_gamma_f32();
+    [r, g, b]
+}
 
 struct Batch<'a> {
     vertices: &'a mut Vec<Vertex>,
@@ -155,8 +159,7 @@ impl Batch<'_> {
             }
         };
         let origin = pos2(align(x, units.x), align(y, units.y));
-        let bright = frame.pose.physical >= 0.5;
-        let highlight = if bright { GOLD } else { COPPER };
+        let highlight = srgb(theme::ACCENT);
         let line = frame
             .assets
             .lyrics
@@ -378,6 +381,39 @@ mod tests {
     use crate::lyrics::{Assets, LyricsDocument, Style, layout::Pose};
     use std::sync::Arc;
     #[test]
+    fn badge_accent_is_shared_by_timed_ink_whole_lines_and_cues() {
+        use crate::lyrics::Mode;
+        let mut atlas = fonts::atlas();
+        let mut vertices = Vec::new();
+        for mode in [Mode::Subtitles, Mode::Screen, Mode::Page, Mode::Wall] {
+            for words in ["[00:00]one[00:01]two[00:02]", "[00:00]line"] {
+                let data = Arc::new(Assets {
+                    lyrics: LyricsDocument::parse(words.as_bytes()),
+                    ..Assets::default()
+                });
+                let style = Style {
+                    mode,
+                    ..Style::default()
+                };
+                let mut frame = Frame::new(data, style, Pose::of(style), 1250, 0, 1.6);
+                frame.lights[2] = 2.;
+                paint(&frame, [960., 600.], &mut atlas, &mut vertices);
+                let hot = vertices
+                    .iter()
+                    .filter(|v| v.material[1] > 1.)
+                    .collect::<Vec<_>>();
+                assert!(hot.iter().any(|v| v.material[0] > 0.5));
+                assert_eq!(hot.iter().any(|v| v.material[0] < 0.5), mode.full());
+                for v in hot {
+                    assert_eq!(
+                        v.tint.map(f32::to_bits),
+                        theme::ACCENT.to_normalized_gamma_f32().map(f32::to_bits)
+                    );
+                }
+            }
+        }
+    }
+    #[test]
     fn both_credit_lines_share_the_cover_axis_in_wide_and_tall_frames() {
         let mut atlas = fonts::atlas();
         let mut vertices = Vec::new();
@@ -461,7 +497,7 @@ mod tests {
                 if art && show {
                     assert!(glyphs.iter().any(|v| v.clip[0] < -0.38));
                 } else {
-                    for text in [COPPER, [0.4, 0.31, 0.22]] {
+                    for text in [srgb(theme::ACCENT), [0.4, 0.31, 0.22]] {
                         let mut bounds = Rect::NOTHING;
                         for v in glyphs.iter().filter(|v| v.tint[..3] == text) {
                             bounds.extend_with(pos2(v.clip[0], v.clip[1]));

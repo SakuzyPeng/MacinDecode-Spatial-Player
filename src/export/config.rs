@@ -140,20 +140,8 @@ pub struct Resolved {
 impl Resolved {
     /// The same ink and reference measure feed the monitor headroom bound
     /// and the scene shader. Peak fitting happens once after blending.
-    pub fn lyric_lights(self, style: crate::lyrics::Style) -> ([f32; 3], f32) {
-        let ink = if style.mode.physical() {
-            crate::lyrics::paint::GOLD
-        } else {
-            crate::lyrics::paint::COPPER
-        };
-        let [r, g, b] = ink.map(|c| {
-            if c <= 0.04045 {
-                c / 12.92
-            } else {
-                ((c + 0.055) / 1.055).powf(2.4)
-            }
-        });
-        let rgb = eframe::egui::Rgba::from_rgb(r, g, b);
+    pub fn lyric_lights(self) -> ([f32; 3], f32) {
+        let rgb = eframe::egui::Rgba::from(crate::theme::ACCENT);
         let gain = self.sung / super::render::measure(rgb, self.luminance);
         (
             [self.lyrics, self.artwork, gain],

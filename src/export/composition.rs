@@ -87,7 +87,7 @@ impl Composition<'_> {
         );
         let (camera, board) = screen::place(camera, self.room(), Some(&mut layer), c.lyric_page);
         if c.hdr {
-            layer.lights = c.levels.resolve(c.peak).lyric_lights(style).0;
+            layer.lights = c.levels.resolve(c.peak).lyric_lights().0;
         }
         if badge {
             let edge = stage.width().min(stage.height());
