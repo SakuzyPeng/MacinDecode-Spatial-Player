@@ -44,13 +44,13 @@ impl Plane {
         std::array::from_fn(|i| a[i] + (b[i] - a[i]) * p.x + (c[i] - a[i]) * p.y)
     }
     pub fn unproject(self, point: Pos2, stage: Rect) -> Option<Pos2> {
-        let [a, b, c] = self.corners;
+        let [origin, right, bottom] = self.corners;
         let ndc = vec2(
             2. * (point.x - stage.left()) / stage.width() - 1.,
             1. - 2. * (point.y - stage.top()) / stage.height(),
         );
         let f = |q: [f32; 4]| vec2(q[0], q[1]) - ndc * q[3];
-        let (p, u, v) = (-f(a), f(b) - f(a), f(c) - f(a));
+        let (p, u, v) = (-f(origin), f(right) - f(origin), f(bottom) - f(origin));
         let det = u.x * v.y - u.y * v.x;
         if det.abs() < 1e-6 {
             return None;
@@ -189,15 +189,8 @@ impl Frame {
         }
         Some(bounds)
     }
-    pub fn arrange(&mut self, page: usize) {
-        self.rows.clear();
+    fn reserve_cover(&mut self) -> (f32, f32) {
         self.cover = None;
-        let Some(doc) = &self.assets.lyrics else {
-            return;
-        };
-        if doc.lines.is_empty() || self.pose.shown <= 0. {
-            return;
-        }
         let full = self.pose.full;
         let aspect = self.plane.aspect;
         let wide = aspect >= 1.12;
@@ -215,6 +208,18 @@ impl Frame {
                 self.cover = Some(contain(art.size, rect(0.045, 0.035, 0.32, 0.18), aspect));
             }
         }
+        (margin, top)
+    }
+    pub fn arrange(&mut self, page: usize) {
+        let (margin, top) = self.reserve_cover();
+        self.rows.clear();
+        let Some(doc) = &self.assets.lyrics else {
+            return;
+        };
+        if doc.lines.is_empty() || self.pose.shown <= 0. {
+            return;
+        }
+        let full = self.pose.full;
         let cursor = if doc.timed {
             doc.lines
                 .partition_point(|l| l.start <= self.ms)
@@ -298,6 +303,18 @@ impl Frame {
             }
             return;
         }
+        self.double_lines(active, paired, area);
+    }
+    fn double_lines(
+        &mut self,
+        active: Option<usize>,
+        paired: bool,
+        area: impl Fn(f32, bool, bool) -> Rect,
+    ) {
+        let Some(doc) = &self.assets.lyrics else {
+            return;
+        };
+        let tr = self.style.translation;
         for sub in [false, true] {
             if sub && !paired {
                 continue;

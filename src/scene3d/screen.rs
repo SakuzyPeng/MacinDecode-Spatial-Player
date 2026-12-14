@@ -50,7 +50,7 @@ pub fn place(
     let depth = hi[2] - lo[2];
     let thickness =
         depth * mix(layer.style.depths[0], layer.style.depths[1], p.outside).clamp(0.5, 6.) / 100.;
-    let centre = (lo[0] + hi[0]) * 0.5;
+    let centre = f32::midpoint(lo[0], hi[0]);
     let z = lo[2] - depth * p.outside * 0.48;
     let bottom = mix(
         hi[1] - height * mix(0.37, 1., p.full),
@@ -61,7 +61,7 @@ pub fn place(
     let width = width * mix(1., mix(1.34, 1.90, p.full), p.outside);
     let camera = camera.frame_display(
         layer.aspect,
-        [centre, (top + lo[1]) * 0.5, (z + hi[2]) * 0.5],
+        [centre, f32::midpoint(top, lo[1]), f32::midpoint(z, hi[2])],
         [width, top - lo[1], hi[2] - z],
         p.physical,
         p.outside,
@@ -137,7 +137,7 @@ impl Board {
             ..
         } = self;
         let height = top - bottom;
-        let mid = (top + bottom) * 0.5;
+        let mid = f32::midpoint(top, bottom);
         let frame = Rgb::from_color32(Color32::from_rgb(92, 85, 76));
         let lip = Rgb::from_color32(Color32::from_rgb(34, 38, 51));
         // Thin returns remain visible edge-on. The glass occupies the
@@ -174,7 +174,7 @@ impl Board {
             .unproject(camera.project(position, stage), stage)
             .is_some_and(|pos| area.expand2(eframe::egui::vec2(0.032, 0.065)).contains(pos))
     }
-    pub fn fade(self, mesh: &mut MeshBuilder, first: usize) {
+    pub fn fade(mesh: &mut MeshBuilder, first: usize) {
         let quads = mesh.solid[first..].as_chunks::<6>();
         debug_assert!(quads.1.is_empty());
         for mut quad in quads.0.iter().copied() {
@@ -220,7 +220,7 @@ mod tests {
                             assert_eq!(board.cut.is_some(), !outside);
                             let q = frame.plane.map(eframe::egui::pos2(0.55, 0.31));
                             let pos = eframe::egui::pos2(
-                                (q[0] / q[3] + 1.) * 0.5,
+                                f32::midpoint(q[0] / q[3], 1.),
                                 (1. - q[1] / q[3]) * 0.5,
                             );
                             let hit = frame.plane.unproject(pos, rect(0., 0., 1., 1.)).unwrap();

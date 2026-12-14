@@ -85,10 +85,10 @@ impl Assets {
                     && let Ok(text) = std::str::from_utf8(data)
                 {
                     if atom.is(b"\xa9nam") {
-                        self.title = text.trim().to_owned();
+                        text.trim().clone_into(&mut self.title);
                     }
                     if atom.is(b"\xa9ART") || (atom.is(b"aART") && self.artist.is_empty()) {
-                        self.artist = text.trim().to_owned();
+                        text.trim().clone_into(&mut self.artist);
                     }
                 }
             }
@@ -204,7 +204,10 @@ mod tests {
         let mut counts = [0; 5];
         for name in list.lines() {
             let p = Path::new(name);
-            let doc = if name.ends_with(".lrc") || name.ends_with(".lrcx") {
+            let doc = if p
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("lrc") || e.eq_ignore_ascii_case("lrcx"))
+            {
                 counts[0] += 1;
                 LyricsDocument::parse(&std::fs::read(p).unwrap()).expect("local LRC")
             } else {
@@ -220,26 +223,27 @@ mod tests {
         }
         println!("external / cover / media lyrics / word timed / translations {counts:?}");
     }
-    fn atom(tag: &[u8; 4], payload: &[u8]) -> Vec<u8> {
+    fn atom(tag: [u8; 4], payload: &[u8]) -> Vec<u8> {
         [
             u32::try_from(8 + payload.len())
                 .unwrap()
                 .to_be_bytes()
                 .as_slice(),
-            tag,
+            &tag,
             payload,
         ]
         .concat()
     }
     #[test]
     fn metadata_and_sidecar_priority() {
-        let data = |tag: &[u8; 4], v: &[u8]| atom(tag, &atom(b"data", &[&[0; 8][..], v].concat()));
+        let data =
+            |tag: &[u8; 4], v: &[u8]| atom(*tag, &atom(*b"data", &[&[0; 8][..], v].concat()));
         let mut pic = Cursor::new(Vec::new());
         image::DynamicImage::new_rgb8(12, 8)
             .write_to(&mut pic, image::ImageFormat::Jpeg)
             .unwrap();
         let list = atom(
-            b"ilst",
+            *b"ilst",
             &[
                 data(b"\xa9lyr", b"[00:02]embedded"),
                 data(b"covr", pic.get_ref()),
@@ -248,8 +252,8 @@ mod tests {
             .concat(),
         );
         let bytes = atom(
-            b"moov",
-            &atom(b"udta", &atom(b"meta", &[&[0; 4][..], &list].concat())),
+            *b"moov",
+            &atom(*b"udta", &atom(*b"meta", &[&[0; 4][..], &list].concat())),
         );
         let mut a = Assets::default();
         a.embedded(&bytes);

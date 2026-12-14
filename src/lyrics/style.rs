@@ -196,6 +196,9 @@ impl Style {
                 );
             });
         }
+        self.lift_controls(ui);
+    }
+    fn lift_controls(&mut self, ui: &mut egui::Ui) {
         if self.karaoke {
             choices(
                 ui,

@@ -64,7 +64,7 @@ impl PlayerApp {
                             offset,
                         });
                     } else {
-                        prefs.folder = file.path().to_owned();
+                        file.path().clone_into(&mut prefs.folder);
                     }
                     state.load = Loader::default();
                 }
@@ -130,42 +130,7 @@ impl PlayerApp {
                 ui.separator();
                 ui.heading("Source");
                 let path = &state.load.path;
-                if let Some(assets) = state.load.get() {
-                    ui.label(&assets.title);
-                    let status = assets
-                        .lyrics
-                        .as_ref()
-                        .map_or("No lyrics found".to_owned(), |d| {
-                            let kind = if !d.timed {
-                                "Plain text"
-                            } else if d.lines.iter().any(|l| !l.spans.is_empty()) {
-                                "Word timing"
-                            } else {
-                                "Line timing"
-                            };
-                            format!(
-                                "{kind} · {} lines · {}",
-                                d.lines.len(),
-                                assets
-                                    .origin
-                                    .as_ref()
-                                    .map_or("Embedded".into(), |p| p.display().to_string())
-                            )
-                        });
-                    ui.label(status);
-                    if assets.manual_failed {
-                        ui.colored_label(
-                            crate::theme::WARNING,
-                            "Linked lyrics unavailable. Using automatic lookup.",
-                        );
-                    }
-                } else {
-                    ui.label(if state.load.pending() {
-                        "Loading…"
-                    } else {
-                        "Open a track to link lyrics."
-                    });
-                }
+                source_status(ui, &state.load);
                 let mut reload = false;
                 if !path.as_os_str().is_empty() {
                     let mut link = prefs.link(path).cloned().unwrap_or_else(|| Link {
@@ -568,6 +533,45 @@ impl PlayerApp {
                 self.lyrics.open = true;
                 ui.close();
             }
+        });
+    }
+}
+
+fn source_status(ui: &mut egui::Ui, load: &Loader) {
+    if let Some(assets) = load.get() {
+        ui.label(&assets.title);
+        let status = assets
+            .lyrics
+            .as_ref()
+            .map_or("No lyrics found".to_owned(), |d| {
+                let kind = if !d.timed {
+                    "Plain text"
+                } else if d.lines.iter().any(|l| !l.spans.is_empty()) {
+                    "Word timing"
+                } else {
+                    "Line timing"
+                };
+                format!(
+                    "{kind} · {} lines · {}",
+                    d.lines.len(),
+                    assets
+                        .origin
+                        .as_ref()
+                        .map_or("Embedded".into(), |p| p.display().to_string())
+                )
+            });
+        ui.label(status);
+        if assets.manual_failed {
+            ui.colored_label(
+                crate::theme::WARNING,
+                "Linked lyrics unavailable. Using automatic lookup.",
+            );
+        }
+    } else {
+        ui.label(if load.pending() {
+            "Loading…"
+        } else {
+            "Open a track to link lyrics."
         });
     }
 }

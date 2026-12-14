@@ -128,8 +128,8 @@ impl Batch<'_> {
         let spans = line
             .filter(|_| karaoke)
             .map_or(&[][..], |l| l.spans.as_slice());
-        let live = spans.partition_point(|s| s.end <= frame.ms);
-        let progress = spans.get(live).map_or(0., |s| {
+        let active_index = spans.partition_point(|s| s.end <= frame.ms);
+        let progress = spans.get(active_index).map_or(0., |s| {
             ((frame.ms - s.start) as f32 / (s.end - s.start).max(1) as f32).clamp(0., 1.)
         });
         let full = frame.pose.full;
@@ -165,13 +165,9 @@ impl Batch<'_> {
             Effect::Glitch => 0.5 + phase * 0.5,
             _ => 1.,
         };
-        let active_ink = if karaoke && spans.is_empty()
-            || row.active && !style.karaoke && !row.translated && !credit
-        {
-            highlight
-        } else {
-            base
-        };
+        let whole_line = karaoke && spans.is_empty()
+            || row.active && !style.karaoke && !row.translated && !credit;
+        let active_ink = if whole_line { highlight } else { base };
         self.alpha = row.alpha * frame.pose.shown;
         if row.active && !row.translated && style.arrow && !credit && full > 0. {
             self.light = frame.lights[2];
@@ -188,19 +184,19 @@ impl Batch<'_> {
                 break;
             }
             let span = spans.partition_point(|s| s.chars.end <= i);
-            let mut fill = 0.;
+            let mut sung = 0.;
             let mut lift = 0.;
             if let Some(s) = spans.get(span)
                 && s.chars.contains(&i)
             {
                 let phase_in_span =
                     (progress * s.chars.len() as f32 - (i - s.chars.start) as f32).clamp(0., 1.);
-                if span < live {
-                    fill = 1.;
-                } else if span == live {
-                    fill = phase_in_span;
+                if span < active_index {
+                    sung = 1.;
+                } else if span == active_index {
+                    sung = phase_in_span;
                 }
-                if let Some(current) = spans.get(live)
+                if let Some(current) = spans.get(active_index)
                     && frame.ms >= current.start
                 {
                     let center = current.chars.start as f32 + progress * current.chars.len() as f32;
@@ -226,12 +222,12 @@ impl Batch<'_> {
                 continue;
             }
             let start = pos2(f32::from(uv.min[0]), f32::from(uv.min[1]));
-            let split = if fill >= 1. {
+            let split = if sung >= 1. {
                 bounds.right()
-            } else if fill <= 0. {
+            } else if sung <= 0. {
                 bounds.left()
             } else {
-                let cut = glyph.advance_width * fill;
+                let cut = glyph.advance_width * sung;
                 origin.x + (glyph.pos.x + if pixel { cut.floor() } else { cut }) * unit.x
             };
             for (r, ink, hot) in [
@@ -243,7 +239,7 @@ impl Batch<'_> {
                 (
                     Rect::from_min_max(pos2(split.max(crop.left()), crop.top()), crop.max),
                     active_ink,
-                    active_ink == highlight,
+                    whole_line,
                 ),
             ] {
                 if !r.is_positive() {
@@ -263,9 +259,9 @@ pub fn paint(frame: &Frame, viewport: [f32; 2], fonts: &mut Fonts, vertices: &mu
     fonts.begin_pass(fonts::options());
     let plane = frame.plane;
     let viewport_height = viewport[1];
-    let a = plane.corners[0];
-    let b = plane.corners[2];
-    let h = ((b[1] / b[3] - a[1] / a[3]).abs() * viewport_height * 0.5).max(1.);
+    let top = plane.corners[0];
+    let bottom = plane.corners[2];
+    let h = ((bottom[1] / bottom[3] - top[1] / top[3]).abs() * viewport_height * 0.5).max(1.);
     let h = mix(h, (1440. / plane.aspect).max(240.), frame.pose.physical);
     let mut batch = Batch {
         plane,

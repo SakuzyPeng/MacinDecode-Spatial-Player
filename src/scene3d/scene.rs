@@ -220,7 +220,7 @@ pub fn build(
         if let Some(board) = input.board
             && board.obstructs(camera, object_position(object, object.position, input.room))
         {
-            board.fade(mesh, first);
+            super::screen::Board::fade(mesh, first);
         }
     }
     mesh.emission = 0.0;

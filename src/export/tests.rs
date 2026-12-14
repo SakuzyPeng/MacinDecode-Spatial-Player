@@ -875,37 +875,41 @@ fn lyric_exports_share_cover_and_clock_across_formats() {
                         && side["dv_bl_signal_compatibility_id"] == 4)
             );
         }
-        let decoded = Command::new("ffmpeg")
-            .args(["-v", "error", "-i"])
-            .arg(&job.output)
-            .args([
-                "-frames:v",
-                "1",
-                "-vf",
-                "scale=480:-2",
-                "-pix_fmt",
-                "rgb24",
-                "-f",
-                "rawvideo",
-                "-",
-            ])
-            .output()
-            .unwrap();
-        assert!(
-            decoded.status.success(),
-            "{}",
-            String::from_utf8_lossy(&decoded.stderr)
-        );
-        let green = decoded
-            .stdout
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .filter(|[r, g, b]| *g > r.saturating_add(40) && *g > b.saturating_add(40))
-            .count();
-        assert!(
-            green > 60,
-            "{mode:?}: cover missing after encode, green pixels {green}"
-        );
+        check_exported_art(&job.output, mode);
     }
+}
+
+fn check_exported_art(path: &Path, mode: crate::lyrics::Mode) {
+    let decoded = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(path)
+        .args([
+            "-frames:v",
+            "1",
+            "-vf",
+            "scale=480:-2",
+            "-pix_fmt",
+            "rgb24",
+            "-f",
+            "rawvideo",
+            "-",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        decoded.status.success(),
+        "{}",
+        String::from_utf8_lossy(&decoded.stderr)
+    );
+    let green = decoded
+        .stdout
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .filter(|[r, g, b]| *g > r.saturating_add(40) && *g > b.saturating_add(40))
+        .count();
+    assert!(
+        green > 60,
+        "{mode:?}: cover missing after encode, green pixels {green}"
+    );
 }

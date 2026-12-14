@@ -419,7 +419,7 @@ fn hdr_lyrics_and_album_use_independent_white_and_peak() {
         let picture = Composition {
             settings: &c,
             stage: &stage,
-            frame: &Default::default(),
+            frame: &crate::backend::offline::Picture::default(),
             seconds: 0.,
             source_seconds: 1.,
             duration: 2.,

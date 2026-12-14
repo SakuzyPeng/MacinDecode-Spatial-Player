@@ -249,6 +249,9 @@ impl LyricsDocument {
                 ..Self::default()
             });
         }
+        Self::merge(parsed, offset)
+    }
+    fn merge(mut parsed: Vec<(bool, LyricLine)>, offset: i64) -> Option<Self> {
         parsed.sort_by_key(|(tr, line)| (line.start, line.text.is_empty(), *tr));
         let mut lines: Vec<LyricLine> = Vec::new();
         for (_, line) in parsed {

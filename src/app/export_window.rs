@@ -93,25 +93,7 @@ impl PlayerApp {
         }
     }
 
-    pub(super) fn open_export(&mut self) {
-        if self.export_window.is_some() {
-            return;
-        }
-        let Some(source) = self.playback_source() else {
-            return;
-        };
-        let Some(metrics) = self.decoder.snapshot().metrics() else {
-            return;
-        };
-        let rate = metrics.sample_rate();
-        if rate == 0 {
-            return;
-        }
-        let total = metrics.duration_frames().unwrap_or(0);
-        let title = source.path().and_then(Path::file_stem).map_or_else(
-            || "Spatial audio demo".into(),
-            |s| s.to_string_lossy().into_owned(),
-        );
+    fn capture_lyrics(&mut self, source: &PlaybackSource) -> crate::lyrics::Loader {
         let lyrics = if source.path() == Some(self.lyrics.load.path.as_path())
             && self.lyrics.load.request == Some(self.decoder.request_id())
         {
@@ -126,6 +108,28 @@ impl PlayerApp {
         if !lyrics.pending() && lyrics.get().is_none_or(|a| a.lyrics.is_none()) {
             self.preferences.video_export.lyrics.mode = crate::lyrics::Mode::Off;
         }
+        lyrics
+    }
+    pub(super) fn open_export(&mut self) {
+        if self.export_window.is_some() {
+            return;
+        }
+        let Some(source) = self.playback_source() else {
+            return;
+        };
+        let lyrics = self.capture_lyrics(&source);
+        let Some(metrics) = self.decoder.snapshot().metrics() else {
+            return;
+        };
+        let rate = metrics.sample_rate();
+        if rate == 0 {
+            return;
+        }
+        let total = metrics.duration_frames().unwrap_or(0);
+        let title = source.path().and_then(Path::file_stem).map_or_else(
+            || "Spatial audio demo".into(),
+            |s| s.to_string_lossy().into_owned(),
+        );
         let cfg = &self.preferences.video_export;
         let home =
             std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from);
@@ -437,6 +441,25 @@ fn level_row(
     });
 }
 
+fn lyric_levels(ui: &mut egui::Ui, l: &mut export::config::Levels, peak: u32) {
+    use export::config::{HIGHLIGHT_FLOOR_NITS, PAPER_NITS};
+    let paper = (theme::SURFACE, theme::MUTED);
+    level_row(ui, paper, "Lyric white", &mut l.lyrics, PAPER_NITS, |_| {
+        true
+    });
+    level_row(ui, paper, "Cover white", &mut l.artwork, PAPER_NITS, |_| {
+        true
+    });
+    level_row(
+        ui,
+        (theme::ACCENT, theme::INK),
+        "Lyric highlight",
+        &mut l.sung,
+        HIGHLIGHT_FLOOR_NITS..=peak,
+        |_| true,
+    );
+}
+
 /// Per-element HDR papers and highlight ceilings.
 fn hdr_levels(ui: &mut egui::Ui, c: &mut Config) {
     use export::config::{HIGHLIGHT_FLOOR_NITS, Levels, PAPER_NITS, Rolloff};
@@ -475,20 +498,7 @@ fn hdr_levels(ui: &mut egui::Ui, c: &mut Config) {
             !*linked
         });
         let highlight = HIGHLIGHT_FLOOR_NITS..=peak;
-        level_row(ui, paper, "Lyric white", &mut l.lyrics, PAPER_NITS, |_| {
-            true
-        });
-        level_row(ui, paper, "Cover white", &mut l.artwork, PAPER_NITS, |_| {
-            true
-        });
-        level_row(
-            ui,
-            (theme::ACCENT, theme::INK),
-            "Lyric highlight",
-            &mut l.sung,
-            highlight.clone(),
-            |_| true,
-        );
+        lyric_levels(ui, l, peak);
         let trail = egui::Color32::from_rgb(220, 181, 146);
         level_row(
             ui,
