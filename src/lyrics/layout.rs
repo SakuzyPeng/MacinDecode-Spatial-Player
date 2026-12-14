@@ -69,6 +69,15 @@ pub struct Pose {
     pub outside: f32,
 }
 impl Pose {
+    pub fn floating(self) -> f32 {
+        self.physical * self.outside
+    }
+    pub fn inset(self) -> f32 {
+        self.physical * (1. - self.outside)
+    }
+    fn subtitle(self) -> f32 {
+        (self.shown - self.physical - self.page).clamp(0., 1.)
+    }
     pub fn of(s: Style) -> Self {
         Self {
             shown: f32::from(s.mode != Mode::Off),
@@ -97,6 +106,9 @@ pub struct Frame {
     pub style: Style,
     pub pose: Pose,
     pub plane: Plane,
+    /// The camera's own region in the composite. Captions and floating
+    /// displays have independent space, including during instrumental gaps.
+    pub scene_uv: Rect,
     pub aspect: f32,
     pub rows: Vec<Row>,
     pub cover: Option<Rect>,
@@ -116,6 +128,41 @@ pub fn contain(size: [u32; 2], area: Rect, aspect: f32) -> Rect {
     Rect::from_center_size(area.center(), vec2(w, w / ratio))
 }
 
+/// Lay out in normalized canvas coordinates, before evaluating the camera.
+/// The live player leaves room for the object frame's lower border and
+/// camera buttons. Video sizes scale with the shorter edge of the picture.
+fn regions(p: Pose, aspect: f32, player: Option<(f32, f32)>) -> (Plane, Rect) {
+    let (caption, gap, head) = if let Some((height, inset)) = player {
+        let h = height.max(1.);
+        (
+            (h * 0.185).clamp(78., 112.).min(h * 0.30) / h,
+            (inset / h).min(0.12),
+            (36. / h).min(0.18),
+        )
+    } else {
+        (
+            (aspect * 0.117).clamp(0.10, 0.21),
+            0.,
+            0.084 * aspect.min(1.),
+        )
+    };
+    let floating_h = mix((aspect * 0.14).clamp(0.125, 0.215), 0.455, p.full);
+    let floating_w = (floating_h * mix(5.0, 2.48, p.full) / aspect).clamp(0.66, 0.92);
+    let floating = rect((1. - floating_w) * 0.5, head, floating_w, floating_h);
+    let top = p.floating() * (floating.bottom() + 0.025);
+    let bottom = 1. - p.subtitle() * (caption + gap);
+    let scene = rect(0., top, 1., bottom - top);
+    let flat = rect(0., 1. - caption, 1., caption).lerp_towards(
+        &rect(0., 0., 1., 1.),
+        (p.page / (1. - p.physical).max(0.00001)).clamp(0., 1.),
+    );
+    let share = (p.floating() / (1. - p.inset()).max(0.00001)).clamp(0., 1.);
+    (
+        Plane::flat(flat.lerp_towards(&floating, share), aspect),
+        scene,
+    )
+}
+
 impl Frame {
     pub fn new(
         assets: Arc<Assets>,
@@ -125,23 +172,14 @@ impl Frame {
         page: usize,
         aspect: f32,
     ) -> Self {
-        let height = (aspect * 0.13).clamp(0.105, 0.23);
-        let page_share = (pose.page / (1. - pose.physical).max(0.00001)).clamp(0., 1.);
-        let plane = Plane::flat(
-            rect(
-                0.,
-                (1. - height - 0.052) * (1. - page_share),
-                1.,
-                mix(height, 1., page_share),
-            ),
-            aspect,
-        );
+        let (plane, scene_uv) = regions(pose, aspect, None);
         let mut frame = Self {
             assets,
             style,
             pose,
             ms,
             plane,
+            scene_uv,
             aspect,
             rows: Vec::new(),
             cover: None,
@@ -151,6 +189,33 @@ impl Frame {
         };
         frame.arrange(page);
         frame
+    }
+    pub fn fit_player(&mut self, height: f32, inset: f32, page: usize) {
+        (self.plane, self.scene_uv) = regions(self.pose, self.aspect, Some((height, inset)));
+        if self.pose.full > 0. {
+            self.arrange(page);
+        }
+    }
+    #[cfg(video_export)]
+    pub fn add_badge(&mut self, badge: Rect) {
+        self.badge = Some(badge);
+        if self.pose.floating() <= 0. {
+            return;
+        }
+        let [x, y, _, _] = self.plane.corners[0];
+        if f32::midpoint(1., x) < badge.right() + 0.012 {
+            let advance = (badge.bottom() + 0.02 - 0.5 * (1. - y)).max(0.);
+            for pt in &mut self.plane.corners {
+                pt[1] -= 2. * advance;
+            }
+            self.scene_uv.min.y += advance;
+        }
+    }
+    pub fn scene_rect(&self, canvas: Rect) -> Rect {
+        Rect::from_min_size(
+            canvas.min + canvas.size() * self.scene_uv.min.to_vec2(),
+            canvas.size() * self.scene_uv.size(),
+        )
     }
     pub fn hit(&self, point: Pos2, stage: Rect) -> Option<Target> {
         if !self.visible {
@@ -220,7 +285,9 @@ impl Frame {
             return;
         }
         let full = self.pose.full;
-        let cursor = if doc.timed {
+        let cursor = if doc.timed && self.pose.floating() > 0. {
+            doc.context_line(self.ms)
+        } else if doc.timed {
             doc.lines
                 .partition_point(|l| l.start <= self.ms)
                 .saturating_sub(1)
@@ -330,7 +397,9 @@ impl Frame {
                 0
             };
             let clock = self.ms.saturating_sub(lag);
-            let Some(i) = (if doc.timed { doc.at(clock) } else { active }) else {
+            let current = if doc.timed { doc.at(clock) } else { active };
+            let keep = self.pose.floating() > 0.;
+            let Some(i) = current.or_else(|| keep.then(|| doc.context_line(clock))) else {
                 continue;
             };
             let l = &doc.lines[i];
@@ -352,17 +421,32 @@ impl Frame {
             };
             let duration =
                 duration.min(l.end.map_or(duration, |end| (end - l.start) as f32 * 0.75));
-            let phase = if doc.timed && duration > 0. {
-                ((clock - l.start) as f32 / duration).clamp(0., 1.)
-            } else {
-                1.
-            };
+            let previous = doc.at(l.start - 1);
+            let mut phase =
+                if doc.timed && duration > 0. && current.is_some() && (!keep || previous.is_some())
+                {
+                    ((clock - l.start) as f32 / duration).clamp(0., 1.)
+                } else {
+                    1.
+                };
+            if keep {
+                phase = match self.style.effect {
+                    Effect::Type => phase.max(
+                        1. / (if translated { &l.translation } else { &l.text })
+                            .chars()
+                            .count()
+                            .max(1) as f32,
+                    ),
+                    Effect::Wipe => phase.max(0.25),
+                    _ => phase,
+                };
+            }
             let row = Row {
                 index: i,
                 area: area(0., sub, pair),
-                active: true,
+                active: current.is_some(),
                 translated,
-                alpha: 1.,
+                alpha: if current.is_some() { 1. } else { 0.65 },
                 phase,
                 outgoing: false,
             };
@@ -372,7 +456,7 @@ impl Frame {
                     self.style.effect,
                     Effect::Slide | Effect::Dissolve | Effect::Glitch
                 )
-                && doc.at(l.start - 1) == Some(i - 1)
+                && previous == Some(i - 1)
             {
                 self.rows.push(Row {
                     index: i - 1,
@@ -412,6 +496,68 @@ impl Row {
 mod tests {
     use super::*;
     use crate::lyrics::LyricsDocument;
+    #[test]
+    fn captions_have_their_own_click_area_outside_the_camera_and_its_border() {
+        let data = Arc::new(Assets {
+            lyrics: LyricsDocument::parse(b"[00:00]song\n[00:00]translation"),
+            ..Default::default()
+        });
+        for (w, h) in [(291., 260.), (780., 410.), (1200., 330.), (1080., 1920.)] {
+            let canvas = rect(20., 46., w, h);
+            let style = Style::default();
+            let mut frame = Frame::new(
+                data.clone(),
+                style,
+                Pose::of(style),
+                1300,
+                0,
+                canvas.aspect_ratio(),
+            );
+            for inset in [0., 19.] {
+                if inset > 0. {
+                    frame.fit_player(h, inset, 0);
+                }
+                let border = frame.scene_rect(canvas).bottom() + inset;
+                for r in &frame.rows {
+                    let [x, y, _, _] = frame.plane.map(r.area.center());
+                    let p = canvas.min + vec2(x + 1., 1. - y) * canvas.size() * 0.5;
+                    assert!(p.y > border && p.y < canvas.bottom());
+                    assert_eq!(frame.hit(p, canvas), Some(Target::Line(0)));
+                }
+                assert_eq!(frame.hit(frame.scene_rect(canvas).center(), canvas), None);
+            }
+        }
+    }
+    #[test]
+    fn only_the_floating_screen_retains_context_across_rests() {
+        let data = Arc::new(Assets {
+            lyrics: LyricsDocument::parse(b"[00:01]first[00:02]\n[00:03]\n[00:04]next[00:05]"),
+            ..Default::default()
+        });
+        for mode in [Mode::Wall, Mode::Screen] {
+            let style = Style {
+                mode,
+                outside: true,
+                ..Default::default()
+            };
+            for (t, idx) in [(0, 0), (2300, 0), (3750, 0), (5300, 2)] {
+                let frame = Frame::new(data.clone(), style, Pose::of(style), t, 0, 1.6);
+                assert!(
+                    frame
+                        .rows
+                        .iter()
+                        .any(|row| row.index == idx && row.alpha > 0.)
+                );
+                assert!(frame.rows.iter().all(|row| !row.active));
+            }
+        }
+        let style = Style::default();
+        assert!(
+            Frame::new(data, style, Pose::of(style), 2300, 0, 1.6)
+                .rows
+                .is_empty()
+        );
+    }
     #[test]
     fn mid_clip_and_translation_delay_are_absolute() {
         let assets = Arc::new(Assets {

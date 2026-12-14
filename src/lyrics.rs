@@ -311,6 +311,16 @@ impl LyricsDocument {
         let line = &self.lines[i];
         (self.timed && !line.text.is_empty() && line.end.is_none_or(|end| ms < end)).then_some(i)
     }
+    /// Keep a reference line on the floating display across rests without
+    /// changing the timed cue or inventing sung syllables.
+    fn context_line(&self, ms: i64) -> usize {
+        let end = self.lines.partition_point(|l| l.start <= ms);
+        self.lines[..end]
+            .iter()
+            .rposition(|l| !l.text.is_empty())
+            .or_else(|| self.lines.iter().position(|l| !l.text.is_empty()))
+            .unwrap_or(0)
+    }
     pub fn clock(&self, media_ms: i64, adjust: i32) -> i64 {
         media_ms
             .saturating_add(self.offset)

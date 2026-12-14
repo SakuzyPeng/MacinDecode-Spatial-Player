@@ -3034,11 +3034,8 @@ impl PlayerApp {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = if compact { 4. } else { 6. };
             ui.spacing_mut().button_padding.x = if compact { 5. } else { 7. };
-            if width >= 670. {
-                ui.heading(
-                    RichText::new(if compact { "Scene" } else { "Object scene" })
-                        .color(theme::TEXT),
-                );
+            if width >= 730. {
+                ui.heading(RichText::new("Object scene").color(theme::TEXT));
             }
             let command = self.draw_head_puck(ui);
             if self.scene_renderer_ready && posture {
@@ -3152,13 +3149,11 @@ impl PlayerApp {
             None
         };
         let mirror_frame = rotated.as_ref().or(mirror_frame);
-        let available_height = ui.available_height();
-        let frame = egui::Frame::NONE
-            .fill(theme::STAGE)
-            .stroke(Stroke::new(1.0, theme::BORDER))
-            .inner_margin(egui::Margin::same(18));
-        let margins = frame.total_margin();
-        let content_height = (available_height - margins.top - margins.bottom).max(180.0);
+        let outer = ui.available_rect_before_wrap();
+        if outer.width() <= 40. || outer.height() <= 40. {
+            return;
+        }
+        ui.advance_cursor_after_rect(outer);
         // The mirror is gated on the decoder's current playback key, so a frame
         // written before a seek, a source change or a device recovery is
         // rejected rather than drawn and the stage falls back to an empty room.
@@ -3225,94 +3220,115 @@ impl PlayerApp {
         }
         let nameplates = &objects[..nameplate_count];
         let objects = &objects[..object_count];
-        frame.show(ui, |ui| {
-            ui.set_min_height(content_height);
-            // The stage claims drag and scroll itself so the camera never fights
-            // the surrounding panel for the pointer.
-            let response = ui.allocate_rect(
-                egui::Rect::from_min_size(
-                    ui.cursor().min,
-                    egui::vec2(ui.available_width(), content_height),
+        // The GPU composites both regions in one pass. Only the scene
+        // owns the framed background, camera, readout and object labels.
+        let inset = 19.;
+        let canvas = outer.shrink(inset);
+        let mut lyrics = self.playback_lyrics(ui.ctx(), canvas.aspect_ratio());
+        if let Some(layer) = &mut lyrics {
+            layer.fit_player(canvas.height(), inset, self.lyrics.page);
+        }
+        let rect = lyrics.as_ref().map_or(canvas, |f| f.scene_rect(canvas));
+        let page = lyrics.as_ref().is_some_and(|f| f.pose.page >= 1.);
+        let mut surround = outer;
+        surround.max.y = rect.bottom() + inset;
+        ui.painter().rect(
+            surround,
+            0.,
+            theme::STAGE,
+            Stroke::new(1., theme::BORDER),
+            egui::StrokeKind::Inside,
+        );
+        let camera_response = ui.interact(
+            rect,
+            ui.id().with("object-camera"),
+            egui::Sense::click_and_drag(),
+        );
+        if !page {
+            self.drive_camera(ui, &camera_response);
+        }
+        let (camera, board) =
+            scene3d::screen::place(self.camera, room, lyrics.as_mut(), self.lyrics.page);
+        let protected = lyrics.as_ref().and_then(|f| f.protected(canvas));
+        if let Some(f) = &mut lyrics {
+            self.move_cover(ui.ctx(), canvas, f);
+            self.interact_lyrics(ui, &camera_response, canvas, f);
+            for (key, region) in [
+                (
+                    "floating-display",
+                    egui::Rect::from_min_max(canvas.min, rect.right_top()),
                 ),
-                egui::Sense::click_and_drag(),
-            );
-            let rect = response.rect;
-            ui.advance_cursor_after_rect(rect);
-
-            let mut lyrics = self.playback_lyrics(ui.ctx(), rect.aspect_ratio());
-            let page = lyrics.as_ref().is_some_and(|f| f.pose.page >= 1.);
-            if !page {
-                self.drive_camera(ui, &response);
-            }
-            let (camera, board) =
-                scene3d::screen::place(self.camera, room, lyrics.as_mut(), self.lyrics.page);
-            let protected = lyrics.as_ref().and_then(|f| f.protected(rect));
-            if let Some(f) = &mut lyrics {
-                self.move_cover(ui.ctx(), rect, f);
-                self.interact_lyrics(ui, &response, f);
-            }
-
-            if self.scene_renderer_ready && rect.width() > 0.0 && rect.height() > 0.0 {
-                if page {
-                    self.scene_mesh.clear();
-                } else {
-                    scene3d::scene::build(
-                        &mut self.scene_mesh,
-                        &camera,
-                        rect.height(),
-                        scene3d::scene::SceneInput {
-                            board,
-                            objects,
-                            show_element_numbers: self.object_numbers_visible,
-                            hide_floor_marks: false,
-                            show_loudness: self.object_loudness_visible,
-                            // Not from the mirror: the presentation's LFE layout is
-                            // known as soon as the decoder reports metrics, well
-                            // before the render callback produces a first quantum,
-                            // and the slot should be drawn correctly from then on.
-                            has_lfe: decoder.metrics().is_some_and(DecodeMetrics::has_lfe),
-                            lfe_channel_labels: decoder
-                                .metrics()
-                                .and_then(DecodeMetrics::scene_signature)
-                                .map_or([None; 2], |s| s.lfe_channel_labels),
-                            lfe_count: decoder.metrics().map_or(0, DecodeMetrics::lfe_count),
-                            figure: self.figure,
-                            seating: ui.ctx().animate_bool_with_time(
-                                egui::Id::new("listener-seated"),
-                                self.listener_seated,
-                                scene3d::switch::Stages::SEATING_SECONDS,
-                            ),
-                            skin: self.skins.active.as_ref(),
-                            room,
-                        },
-                    );
-                }
-                let matrix = camera.view_projection(rect.width() / rect.height());
-                let callback =
-                    scene3d::gpu::SceneCallback::new(&self.scene_mesh, matrix).with_lyrics(lyrics);
-                if !callback.is_empty() {
-                    ui.painter().add(callback.into_shape(rect));
+                (
+                    "subtitles",
+                    egui::Rect::from_min_max(surround.left_bottom(), outer.max),
+                ),
+            ] {
+                if region.height() > 0.5 {
+                    let response = ui.interact(region, ui.id().with(key), egui::Sense::click());
+                    self.interact_lyrics(ui, &response, canvas, f);
                 }
             }
-
+        }
+        if self.scene_renderer_ready && rect.width() > 0.0 && rect.height() > 0.0 {
             if page {
-                return;
-            }
-            if self.object_loudness_visible {
-                meter_paint::nameplates(
-                    ui.painter(),
+                self.scene_mesh.clear();
+            } else {
+                scene3d::scene::build(
+                    &mut self.scene_mesh,
                     &camera,
-                    rect,
-                    nameplates,
-                    room,
-                    self.meter_readout,
-                    1.0,
-                    protected,
+                    rect.height(),
+                    scene3d::scene::SceneInput {
+                        board,
+                        objects,
+                        show_element_numbers: self.object_numbers_visible,
+                        hide_floor_marks: false,
+                        show_loudness: self.object_loudness_visible,
+                        // Not from the mirror: the presentation's LFE layout is
+                        // known as soon as the decoder reports metrics, well
+                        // before the render callback produces a first quantum,
+                        // and the slot should be drawn correctly from then on.
+                        has_lfe: decoder.metrics().is_some_and(DecodeMetrics::has_lfe),
+                        lfe_channel_labels: decoder
+                            .metrics()
+                            .and_then(DecodeMetrics::scene_signature)
+                            .map_or([None; 2], |s| s.lfe_channel_labels),
+                        lfe_count: decoder.metrics().map_or(0, DecodeMetrics::lfe_count),
+                        figure: self.figure,
+                        seating: ui.ctx().animate_bool_with_time(
+                            egui::Id::new("listener-seated"),
+                            self.listener_seated,
+                            scene3d::switch::Stages::SEATING_SECONDS,
+                        ),
+                        skin: self.skins.active.as_ref(),
+                        room,
+                    },
                 );
             }
-            self.draw_camera_presets(ui, rect);
-            self.draw_camera_readout(ui, rect, hidden_objects);
-        });
+            let matrix = camera.view_projection(rect.width() / rect.height());
+            let callback =
+                scene3d::gpu::SceneCallback::new(&self.scene_mesh, matrix).with_lyrics(lyrics);
+            if !callback.is_empty() {
+                ui.painter().add(callback.into_shape(canvas));
+            }
+        }
+
+        if page {
+            return;
+        }
+        if self.object_loudness_visible {
+            meter_paint::nameplates(
+                ui.painter(),
+                &camera,
+                rect,
+                nameplates,
+                room,
+                self.meter_readout,
+                1.0,
+                protected,
+            );
+        }
+        self.draw_camera_presets(ui, egui::Rect::from_min_max(canvas.min, rect.max));
+        self.draw_camera_readout(ui, rect, hidden_objects);
     }
 
     /// Live camera state, bottom-left of the stage.

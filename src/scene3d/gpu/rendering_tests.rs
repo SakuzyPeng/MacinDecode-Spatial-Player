@@ -515,17 +515,20 @@ fn lyrics_render_timed_text_onto_the_scene() {
                 crate::scene3d::screen::place(Camera::default(), None, Some(&mut layer), 0);
             let mut mesh = MeshBuilder::default();
             if mode != Mode::Page {
+                let viewport = layer.scene_rect(rect);
                 scene::build(
                     &mut mesh,
                     &camera,
-                    rect.height(),
+                    viewport.height(),
                     SceneInput {
                         board,
                         ..Default::default()
                     },
                 );
             }
-            let callback = scene_callback(rect, &camera, &mesh).with_lyrics(Some(layer));
+            let mut callback =
+                scene_callback(layer.scene_rect(rect), &camera, &mesh).with_lyrics(Some(layer));
+            callback.rect = rect;
             render(
                 &device,
                 &queue,

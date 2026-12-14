@@ -141,7 +141,9 @@ impl Style {
                 );
                 ui.weak("of room depth");
             });
-            ui.checkbox(&mut self.fade, "Fade objects over lyrics");
+            if !self.outside {
+                ui.checkbox(&mut self.fade, "Fade objects over lyrics");
+            }
         }
         choices(
             ui,

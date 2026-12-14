@@ -563,7 +563,14 @@ impl SceneCallback {
             }),
             ..Default::default()
         });
-        pass.set_viewport(0.0, 0.0, viewport[0], viewport[1], 0.0, 1.0);
+        let (top, height) = self.lyrics.as_ref().map_or((0., viewport[1]), |frame| {
+            let top = frame.scene_uv.top() * viewport[1];
+            (top, (frame.scene_uv.bottom() * viewport[1] - top).max(0.))
+        });
+        let scene_viewport = |pass: &mut wgpu::RenderPass<'_>| {
+            pass.set_viewport(0., top, viewport[0], height, 0., 1.);
+        };
+        scene_viewport(&mut pass);
         pass.set_bind_group(0, &renderer.bind_group, &[]);
         pass.set_vertex_buffer(0, renderer.vertices.slice(..));
         for (pipeline, range) in [
@@ -576,9 +583,11 @@ impl SceneCallback {
                 pass.draw(range.clone(), 0..1);
             }
         }
-        let physical = self.lyrics.as_ref().is_some_and(|f| f.pose.physical > 0.99);
+        let physical = self.lyrics.as_ref().is_some_and(|f| f.pose.inset() > 0.99);
         if physical && let Some(layer) = &renderer.lyrics {
+            pass.set_viewport(0., 0., viewport[0], viewport[1], 0., 1.);
             layer.paint(&mut pass);
+            scene_viewport(&mut pass);
         }
         if !self.transparent.is_empty() {
             pass.set_pipeline(&renderer.transparent);
@@ -590,6 +599,7 @@ impl SceneCallback {
             && self.lyrics.is_some()
             && let Some(layer) = &renderer.lyrics
         {
+            pass.set_viewport(0., 0., viewport[0], viewport[1], 0., 1.);
             layer.paint(&mut pass);
         }
         drop(pass);

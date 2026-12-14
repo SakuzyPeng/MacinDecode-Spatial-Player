@@ -134,16 +134,8 @@ pub struct CameraState {
 }
 
 impl Camera {
-    /// Keep the stored pan and zoom intact when the floating display adds
-    /// headroom. Only the camera used for this picture gets the offset.
-    pub(super) fn frame_display(
-        mut self,
-        aspect: f32,
-        centre: [f32; 3],
-        extent: [f32; 3],
-        strength: f32,
-        outside: f32,
-    ) -> Self {
+    /// Fit the embedded wall without changing the stored camera.
+    pub(super) fn frame_display(mut self, aspect: f32, extent: [f32; 3], strength: f32) -> Self {
         let direction = self.direction().map(f32::abs);
         let span = extent[0] * direction[2] + extent[2] * direction[0];
         let height =
@@ -151,9 +143,6 @@ impl Camera {
         let fit =
             ((span / aspect.max(0.1)).max(height) * 1.13 / params::DEFAULT_ORTHO_HEIGHT).max(1.);
         self.ortho_height *= 1. + (fit - 1.) * strength;
-        for (i, value) in centre.into_iter().enumerate() {
-            self.target[i] += value * outside * strength;
-        }
         self
     }
     /// Rebuild a camera from a persisted snapshot, forcing every value back

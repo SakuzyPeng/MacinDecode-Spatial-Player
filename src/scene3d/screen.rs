@@ -37,7 +37,10 @@ pub fn place(
         return (camera, None);
     };
     let p = layer.pose;
-    if p.physical <= 0. {
+    // The outside display has its own camera-facing region. It is never
+    // culled, projected through the listener, or affected by orbit and zoom.
+    let strength = p.inset();
+    if strength <= 0. {
         return (camera, None);
     }
     let (lo, hi) = room.map_or(PANNER_BOX, |inside| {
@@ -48,33 +51,22 @@ pub fn place(
     let width = hi[0] - lo[0];
     let height = hi[1] - lo[1];
     let depth = hi[2] - lo[2];
-    let thickness =
-        depth * mix(layer.style.depths[0], layer.style.depths[1], p.outside).clamp(0.5, 6.) / 100.;
+    let thickness = depth * layer.style.depths[0].clamp(0.5, 6.) / 100.;
     let centre = f32::midpoint(lo[0], hi[0]);
-    let z = lo[2] - depth * p.outside * 0.48;
-    let bottom = mix(
-        hi[1] - height * mix(0.37, 1., p.full),
-        hi[1] + height * 0.04,
-        p.outside,
-    );
-    let top = mix(hi[1], bottom + height * mix(0.49, 1.44, p.full), p.outside);
-    let width = width * mix(1., mix(1.34, 1.90, p.full), p.outside);
-    let camera = camera.frame_display(
-        layer.aspect,
-        [centre, f32::midpoint(top, lo[1]), f32::midpoint(z, hi[2])],
-        [width, top - lo[1], hi[2] - z],
-        p.physical,
-        p.outside,
-    );
+    let z = lo[2];
+    let bottom = hi[1] - height * mix(0.37, 1., p.full);
+    let top = hi[1];
+    let aspect = layer.aspect * layer.scene_uv.aspect_ratio();
+    let camera = camera.frame_display(aspect, [width, height, depth], strength);
     let facing = camera.direction()[2];
     if facing < -0.0001 {
-        layer.visible = p.physical < 1.;
+        layer.visible = strength < 1.;
         return (camera, None);
     }
     let rim = (thickness * 0.25)
         .min((top - bottom) * 0.045)
         .min(width * 0.04);
-    let matrix = camera.view_projection(layer.aspect);
+    let matrix = camera.view_projection(aspect);
     let x = width * 0.5 - rim;
     let corner = |u: f32, y: f32| {
         std::array::from_fn(|k| {
@@ -95,14 +87,19 @@ pub fn place(
     let screen = layer.plane;
     let norm = glass.corners[0][3].max(0.01);
     layer.plane = Plane {
-        aspect: mix(screen.aspect, glass.aspect, p.physical),
+        aspect: mix(screen.aspect, glass.aspect, strength),
         corners: std::array::from_fn(|i| {
             std::array::from_fn(|k| {
-                mix(screen.corners[i][k], glass.corners[i][k] / norm, p.physical)
+                let mut projected = glass.corners[i][k];
+                if k == 1 {
+                    projected = projected * layer.scene_uv.height()
+                        + (1. - 2. * layer.scene_uv.center().y) * glass.corners[i][3];
+                }
+                mix(screen.corners[i][k], projected / norm, strength)
             })
         }),
     };
-    layer.visible = facing > 0.0001 || p.physical < 1.;
+    layer.visible = facing > 0.0001 || strength < 1.;
     layer.arrange(page);
     let board = Board {
         centre,
@@ -112,13 +109,13 @@ pub fn place(
         width,
         depth: thickness,
         rim,
-        cut: (bottom < hi[1] && p.physical > 0.99).then_some(bottom),
+        cut: (strength > 0.99).then_some(bottom),
         plane: layer.plane,
         reading: layer
             .active_area()
             .filter(|_| layer.style.fade && layer.visible),
         aspect: layer.aspect,
-        strength: p.physical,
+        strength,
     };
     (camera, Some(board))
 }
@@ -192,6 +189,43 @@ mod tests {
     use super::*;
     use crate::lyrics::{Assets, LyricsDocument, Mode, Style, layout::Pose};
     #[test]
+    fn floating_plane_stays_readable_under_orbit_pan_zoom_and_projection_changes() {
+        let data = std::sync::Arc::new(Assets {
+            lyrics: LyricsDocument::parse(b"[00:00]sample"),
+            ..Default::default()
+        });
+        for mode in [Mode::Screen, Mode::Wall] {
+            for aspect in [0.5625, 1., 1.78, 2.5] {
+                let style = Style {
+                    mode,
+                    outside: true,
+                    ..Default::default()
+                };
+                let mut camera = Camera::default();
+                let mut layer = Frame::new(data.clone(), style, Pose::of(style), 890, 0, aspect);
+                let expected = layer.plane.corners;
+                for yaw in (0_u16..=360).step_by(15) {
+                    camera =
+                        camera.with_angles(f32::from(yaw), if yaw % 2 == 0 { 89. } else { -80. });
+                    camera.toggle_projection();
+                    camera.pan([300., -200.], 300.);
+                    camera.zoom(if yaw % 2 == 0 { 5000. } else { -5000. });
+                    let _ = place(camera, None, Some(&mut layer), 0);
+                    assert!(layer.visible);
+                    assert_eq!(layer.plane.corners, expected);
+                    assert!(
+                        layer
+                            .plane
+                            .corners
+                            .iter()
+                            .all(|p| p[0].abs() < 1. && p[1].abs() < 1.)
+                    );
+                    assert!(!layer.rows.is_empty());
+                }
+            }
+        }
+    }
+    #[test]
     fn camera_never_changes_the_chosen_mode() {
         let data = std::sync::Arc::new(Assets {
             lyrics: LyricsDocument::parse(b"[00:00]one"),
@@ -213,11 +247,17 @@ mod tests {
                         let (_, board) =
                             place(camera.with_angles(angle, 10.), None, Some(&mut frame), 0);
                         assert_eq!(frame.style.mode, mode);
-                        assert_eq!(frame.visible, visible);
-                        if visible {
+                        assert_eq!(frame.visible, outside || visible);
+                        if outside {
+                            assert!(board.is_none());
+                            assert!(frame.scene_uv.top() > 0.);
+                            assert!(frame.plane.corners[2][1] > 1. - 2. * frame.scene_uv.top());
+                        } else if visible {
                             let board = board.unwrap();
-                            assert!((board.depth - if outside { 0.03 } else { 0.06 }).abs() < 1e-5);
-                            assert_eq!(board.cut.is_some(), !outside);
+                            assert!((board.depth - 0.06).abs() < 1e-5);
+                            assert!(board.cut.is_some());
+                        }
+                        if frame.visible {
                             let q = frame.plane.map(eframe::egui::pos2(0.55, 0.31));
                             let pos = eframe::egui::pos2(
                                 f32::midpoint(q[0] / q[3], 1.),

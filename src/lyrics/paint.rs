@@ -61,6 +61,25 @@ impl Batch<'_> {
     fn cover(&mut self, r: Rect) {
         self.quad(r, rect(0., 0., 1., 1.), [1.; 3], 3., 1.);
     }
+    fn floating_shell(&mut self, frame: &Frame) {
+        let strength = frame.pose.floating();
+        if strength <= 0. {
+            return;
+        }
+        // The floating display stays aligned to the viewer. Project its
+        // narrow lower return and the front rim in the same local coordinates.
+        let h = frame.style.depths[1].clamp(0.5, 6.) * 0.004 * strength;
+        let rim = 0.007 * strength;
+        let pad = rim / self.plane.aspect;
+        self.solid(
+            rect(-pad, h - rim, 1. + 2. * pad, 1. + 2. * rim),
+            [0.39, 0.35, 0.30],
+        );
+        self.solid(
+            rect(-pad, -rim, 1. + 2. * pad, 1. + 2. * rim),
+            [0.23, 0.24, 0.27],
+        );
+    }
     fn marker(&mut self, area: Rect, colour: [f32; 3]) {
         let h = (area.height() / 15.).min(area.left() * self.plane.aspect / 12.);
         let w = h / self.plane.aspect;
@@ -272,7 +291,7 @@ pub fn paint(frame: &Frame, viewport: [f32; 2], fonts: &mut Fonts, vertices: &mu
     let top = plane.corners[0];
     let bottom = plane.corners[2];
     let h = ((bottom[1] / bottom[3] - top[1] / top[3]).abs() * viewport_height * 0.5).max(1.);
-    let h = mix(h, (1440. / plane.aspect).max(240.), frame.pose.physical);
+    let h = mix(h, (1440. / plane.aspect).max(240.), frame.pose.inset());
     let mut batch = Batch {
         plane,
         vertices,
@@ -297,6 +316,7 @@ pub fn paint(frame: &Frame, viewport: [f32; 2], fonts: &mut Fonts, vertices: &mu
         };
         let area = rect(0., 0., 1., 1.);
         batch.alpha *= solid;
+        batch.floating_shell(frame);
         batch.solid(area, ink);
         if let Some(r) = frame.cover {
             batch.light = frame.lights[1];

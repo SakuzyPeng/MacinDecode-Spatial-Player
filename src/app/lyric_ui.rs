@@ -283,6 +283,7 @@ impl PlayerApp {
         &mut self,
         ui: &egui::Ui,
         response: &egui::Response,
+        canvas: egui::Rect,
         frame: &Frame,
     ) {
         let Some(doc) = &frame.assets.lyrics else {
@@ -308,7 +309,7 @@ impl PlayerApp {
         }
         let Some(target) = ui
             .input(|i| i.pointer.hover_pos())
-            .and_then(|pos| frame.hit(pos, response.rect))
+            .and_then(|pos| frame.hit(pos, canvas))
         else {
             return;
         };

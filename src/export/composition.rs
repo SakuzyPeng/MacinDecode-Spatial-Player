@@ -93,7 +93,7 @@ impl Composition<'_> {
             let edge = stage.width().min(stage.height());
             let w = edge / stage.width();
             let h = edge / stage.height();
-            layer.badge = Some(area(0.022 * w, 0.022 * h, 0.133 * w, 0.133 * h));
+            layer.add_badge(area(0.022 * w, 0.022 * h, 0.133 * w, 0.133 * h));
         }
         (camera, board, Some(layer))
     }
@@ -162,6 +162,7 @@ impl Composition<'_> {
     pub fn geometry(&self, rect: Rect, mesh: &mut MeshBuilder) -> SceneCallback {
         let stage = self.stage_rect(rect);
         let (camera, board, layer) = self.layers(stage);
+        let scene_rect = layer.as_ref().map_or(stage, |f| f.scene_rect(stage));
         if self.page() {
             mesh.clear();
             return SceneCallback::new(mesh, camera.view_projection(stage.aspect_ratio()))
@@ -179,7 +180,7 @@ impl Composition<'_> {
         scene::build(
             mesh,
             &camera,
-            stage.height() / Self::scale(rect),
+            scene_rect.height() / Self::scale(rect),
             SceneInput {
                 board,
                 objects: &objects,
@@ -195,7 +196,8 @@ impl Composition<'_> {
                 room: self.room(),
             },
         );
-        SceneCallback::new(mesh, camera.view_projection(stage.aspect_ratio())).with_lyrics(layer)
+        SceneCallback::new(mesh, camera.view_projection(scene_rect.aspect_ratio()))
+            .with_lyrics(layer)
     }
     fn db(&self, level: f32) -> String {
         if level < 0.00001 {
@@ -219,6 +221,7 @@ impl Composition<'_> {
         let stage_painter = painter.with_clip_rect(stage);
         let mono = FontId::monospace(10.5 * scale);
         let (camera, _, layer) = self.layers(stage);
+        let scene_rect = layer.as_ref().map_or(stage, |f| f.scene_rect(stage));
         if self.settings.labels && self.settings.db {
             let lfes = self.frame.scene.lfes().count();
             let plates: Vec<_> = (0..self.frame.scene.objects().len())
@@ -249,7 +252,7 @@ impl Composition<'_> {
             meter_paint::nameplates(
                 &stage_painter,
                 &camera,
-                stage,
+                scene_rect,
                 &plates,
                 self.room(),
                 self.settings.readout,
