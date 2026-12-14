@@ -9,7 +9,8 @@ use super::{
     layout::{Frame, Plane, Row, contain, ease, mix, rect},
 };
 use crate::theme;
-use eframe::egui::{Color32, Rect, Vec2, epaint::text::Fonts, pos2, vec2};
+use eframe::egui::{Color32, Galley, Rect, Vec2, epaint::text::Fonts, pos2, text::LayoutJob, vec2};
+use std::sync::Arc;
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable, Debug)]
@@ -27,6 +28,53 @@ const DARK: [f32; 3] = [0.19, 0.15, 0.115];
 fn srgb(colour: Color32) -> [f32; 3] {
     let [r, g, b, _] = colour.to_normalized_gamma_f32();
     [r, g, b]
+}
+
+/// Measured once per caption block, in physical pixels. Wrapped rows keep
+/// the same scale and use the actual glyphs for optical centering.
+struct Credit {
+    galley: Arc<Galley>,
+    scale: f32,
+    em: f32,
+}
+impl Credit {
+    fn layout(fonts: &mut Fonts, text: &str, pixel: bool, em: f32, width: f32) -> Self {
+        let face = fonts::face(pixel, fonts::japanese(text));
+        let mut view = fonts.with_pixels_per_point(1.);
+        let mut scale = em / face.size;
+        if pixel && scale >= 1. {
+            scale = scale.round();
+        }
+        let mut wrap = |scale: f32| {
+            let mut job = LayoutJob::simple(
+                text.trim().into(),
+                face.clone(),
+                Color32::WHITE,
+                width / scale,
+            );
+            job.wrap.max_rows = 2;
+            view.layout_job(job)
+        };
+        let mut galley = wrap(scale);
+        // Try a smaller step only if two lines cannot show the whole name.
+        // Never sacrifice readability for an arbitrarily long metadata tag.
+        if galley.elided && (!pixel || scale > 2.) {
+            let smaller = if pixel { scale - 1. } else { scale * 0.84 };
+            let candidate = wrap(smaller);
+            if !candidate.elided {
+                scale = smaller;
+                galley = candidate;
+            }
+        }
+        Self {
+            galley,
+            scale,
+            em: face.size * scale,
+        }
+    }
+    fn height(&self) -> f32 {
+        self.galley.mesh_bounds.height().max(0.) * self.scale
+    }
 }
 
 struct Batch<'a> {
@@ -65,6 +113,56 @@ impl Batch<'_> {
     }
     fn cover(&mut self, r: Rect) {
         self.quad(r, rect(0., 0., 1., 1.), [1.; 3], 3., 1.);
+    }
+    fn credits(&mut self, frame: &Frame, cover: Rect, base: [f32; 3], sub: [f32; 3]) {
+        let pixel = frame.style.pixel;
+        let wide = self.plane.aspect >= 1.12;
+        let width = self.units.x * if wide { 0.305 } else { 0.9 };
+        let top = cover.bottom() + if wide { 0.025 } else { 0.012 };
+        let available = ((if wide { 0.97 } else { 0.326 }) - top) * self.units.y;
+        let nominal = (width * 0.078).min(self.units.y * if wide { 0.041 } else { 0.028 });
+        let title = Credit::layout(self.fonts, &frame.assets.title, pixel, nominal, width);
+        let artist_em = (title.em * 0.70).max(title.em.min(12.));
+        let artist = Credit::layout(self.fonts, &frame.assets.artist, pixel, artist_em, width);
+        let gap = if title.height() > 0. && artist.height() > 0. {
+            title.em * 0.38
+        } else {
+            0.
+        };
+        let fit = (available / (title.height() + gap + artist.height()).max(1.)).min(1.);
+        let mut y = top * self.units.y;
+        self.light = frame.lights[0];
+        for (credit, colour) in [(title, base), (artist, sub)] {
+            let scale = credit.scale * fit;
+            let unit = Vec2::splat(scale) / self.units;
+            for line in &credit.galley.rows {
+                let bounds = line.visuals.mesh_bounds;
+                if !bounds.is_positive() {
+                    continue;
+                }
+                let mut origin = vec2(
+                    cover.center().x * self.units.x - bounds.center().x * scale,
+                    y + (line.pos.y - credit.galley.mesh_bounds.top()) * scale,
+                );
+                if pixel {
+                    origin = origin.round();
+                }
+                for glyph in &line.glyphs {
+                    let uv = glyph.uv_rect;
+                    if uv.is_nothing() {
+                        continue;
+                    }
+                    let pos = origin / self.units + (glyph.pos.to_vec2() + uv.offset) * unit;
+                    let area = Rect::from_min_size(pos.to_pos2(), uv.size * unit);
+                    let texels = Rect::from_min_max(
+                        uv.min.map(f32::from).into(),
+                        uv.max.map(f32::from).into(),
+                    );
+                    self.quad(area, texels, colour, if pixel { 1. } else { 2. }, 1.);
+                }
+            }
+            y += (credit.height() + gap) * fit;
+        }
     }
     fn video_card(&mut self, card: Rect, viewport: [f32; 2]) {
         let stroke = (viewport[0].min(viewport[1]) / 540.).max(1.);
@@ -139,7 +237,7 @@ impl Batch<'_> {
         clippy::too_many_lines,
         reason = "clip, word progress and transition all operate on the same positioned glyph"
     )]
-    fn text(&mut self, frame: &Frame, row: Row, text: &str, base: [f32; 3], credit: bool) {
+    fn text(&mut self, frame: &Frame, row: Row, text: &str, base: [f32; 3]) {
         if text.is_empty() || row.alpha <= 0. {
             return;
         }
@@ -166,7 +264,7 @@ impl Batch<'_> {
         };
         let unit = vec2(scale / units.x, scale / units.y);
         let beside_cover = style.cover && frame.assets.art.is_some() && self.plane.aspect >= 1.12;
-        let centred = if !credit && beside_cover {
+        let centred = if beside_cover {
             1. - frame.pose.full
         } else {
             1.
@@ -192,7 +290,7 @@ impl Batch<'_> {
             }
         };
         let origin = pos2(align(x, units.x), align(y, units.y));
-        if !credit && !row.outgoing && galley.mesh_bounds.is_positive() {
+        if !row.outgoing && galley.mesh_bounds.is_positive() {
             self.resting_ink = self.resting_ink.union(Rect::from_min_max(
                 origin + galley.mesh_bounds.min.to_vec2() * unit,
                 origin + galley.mesh_bounds.max.to_vec2() * unit,
@@ -204,7 +302,7 @@ impl Batch<'_> {
             .lyrics
             .as_ref()
             .and_then(|d| d.lines.get(row.index));
-        let karaoke = !credit && row.active && !row.translated && style.karaoke;
+        let karaoke = row.active && !row.translated && style.karaoke;
         let spans = line
             .filter(|_| karaoke)
             .map_or(&[][..], |l| l.spans.as_slice());
@@ -213,11 +311,7 @@ impl Batch<'_> {
             ((frame.ms - s.start) as f32 / (s.end - s.start).max(1) as f32).clamp(0., 1.)
         });
         let full = frame.pose.full;
-        let fx = if credit || full > 0. {
-            Effect::Cut
-        } else {
-            style.effect
-        };
+        let fx = if full > 0. { Effect::Cut } else { style.effect };
         let shift = row.shift(fx);
         let mut clip = row
             .area
@@ -239,11 +333,11 @@ impl Batch<'_> {
             Effect::Dissolve | Effect::Glitch => row.phase,
             _ => 1.,
         };
-        let whole_line = karaoke && spans.is_empty()
-            || row.active && !style.karaoke && !row.translated && !credit;
+        let whole_line =
+            karaoke && spans.is_empty() || row.active && !style.karaoke && !row.translated;
         let active_ink = if whole_line { highlight } else { base };
         self.alpha = row.alpha * frame.pose.shown;
-        if row.active && !row.translated && style.arrow && !credit && full > 0. {
+        if row.active && !row.translated && style.arrow && full > 0. {
             self.light = frame.lights[2];
             self.alpha *= full;
             let mut marker = row.area;
@@ -377,26 +471,7 @@ pub fn paint(frame: &Frame, viewport: [f32; 2], fonts: &mut Fonts, vertices: &mu
             batch.light = frame.lights[1];
             batch.alpha = frame.pose.full * frame.pose.shown;
             batch.cover(r);
-            let wide = plane.aspect >= 1.12;
-            let w = if wide { 0.305 } else { 0.90 };
-            let x = r.center().x - w * 0.5;
-            let y = r.bottom() + if wide { 0.021 } else { 0.012 };
-            let scale = if wide { 1. } else { 0.75 };
-            for (value, y, size, colour) in [
-                (&frame.assets.title, y, 0.062 * scale, base),
-                (&frame.assets.artist, y + 0.072 * scale, 0.045 * scale, sub),
-            ] {
-                let row = Row {
-                    index: 0,
-                    area: rect(x, y, w, size),
-                    alpha: frame.pose.full,
-                    active: false,
-                    translated: false,
-                    phase: 1.,
-                    outgoing: false,
-                };
-                batch.text(frame, row, value, colour, true);
-            }
+            batch.credits(frame, r, base, sub);
         }
         let start = batch.vertices.len();
         for &row in &frame.rows {
@@ -405,7 +480,6 @@ pub fn paint(frame: &Frame, viewport: [f32; 2], fonts: &mut Fonts, vertices: &mu
                 row,
                 row.text(frame),
                 if row.translated { sub } else { base },
-                false,
             );
         }
         batch.center_captions(frame, start);
@@ -524,6 +598,25 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+    #[test]
+    fn long_mixed_title_wraps_at_a_larger_size_than_the_artist() {
+        let mut fonts = fonts::atlas();
+        let title = "アンノウン・マザーグース ～FANTASONIC IMMERSIVE～";
+        for pixel in [true, false] {
+            let name = Credit::layout(&mut fonts, title, pixel, 42., 539.);
+            let artist =
+                Credit::layout(&mut fonts, "wowaka、初音ミク", pixel, name.em * 0.70, 539.);
+            assert!(!name.galley.elided);
+            assert_eq!(name.galley.rows.len(), 2);
+            assert_eq!(artist.galley.rows.len(), 1);
+            assert!(
+                name.em > artist.em && name.em >= 30.,
+                "{} vs {}",
+                name.em,
+                artist.em
+            );
         }
     }
     #[test]
