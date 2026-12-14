@@ -3220,14 +3220,14 @@ impl PlayerApp {
         }
         let nameplates = &objects[..nameplate_count];
         let objects = &objects[..object_count];
-        // The GPU composites both regions in one pass. Only the scene
-        // owns the framed background, camera, readout and object labels.
+        // The camera and captions have separate cards and hit regions.
+        // Their contents share a single GPU pass.
         let inset = 19.;
-        let canvas = outer.shrink(inset);
-        let mut lyrics = self.playback_lyrics(ui.ctx(), canvas.aspect_ratio());
-        if let Some(layer) = &mut lyrics {
-            layer.fit_player(canvas.height(), inset, self.lyrics.page);
-        }
+        let base = outer.shrink(inset);
+        let mut lyrics = self.playback_lyrics(ui.ctx(), base.aspect_ratio());
+        let (canvas, caption_card) = lyrics.as_mut().map_or((base, None), |layer| {
+            layer.fit_player(outer, inset, self.lyrics.page)
+        });
         let rect = lyrics.as_ref().map_or(canvas, |f| f.scene_rect(canvas));
         let page = lyrics.as_ref().is_some_and(|f| f.pose.page >= 1.);
         let mut surround = outer;
@@ -3239,6 +3239,15 @@ impl PlayerApp {
             Stroke::new(1., theme::BORDER),
             egui::StrokeKind::Inside,
         );
+        if let Some(card) = caption_card {
+            ui.painter().rect(
+                card,
+                0.,
+                theme::SURFACE,
+                Stroke::new(1., theme::BORDER),
+                egui::StrokeKind::Inside,
+            );
+        }
         let camera_response = ui.interact(
             rect,
             ui.id().with("object-camera"),
@@ -3258,10 +3267,7 @@ impl PlayerApp {
                     "floating-display",
                     egui::Rect::from_min_max(canvas.min, rect.right_top()),
                 ),
-                (
-                    "subtitles",
-                    egui::Rect::from_min_max(surround.left_bottom(), outer.max),
-                ),
+                ("subtitles", caption_card.unwrap_or(egui::Rect::NOTHING)),
             ] {
                 if region.height() > 0.5 {
                     let response = ui.interact(region, ui.id().with(key), egui::Sense::click());

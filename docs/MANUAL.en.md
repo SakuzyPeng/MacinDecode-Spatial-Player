@@ -262,11 +262,13 @@ the library leaves the playing track's lyrics in place.
 | Layout | Display | Artwork |
 |---|---|---|
 | Off | Lyrics hidden | Transport |
-| Subtitles | Light caption area below the object frame | Transport |
+| Subtitles | Separate light card below the object frame | Transport |
 | Screen | Two-line display in 3D | Transport |
 | Lyrics Wall | Full page in 3D | Inside the display |
 | Lyrics | Light lyrics-only page | Left in wide views, above in narrow views |
 
+The caption card vertically centers the original and translation together, or a single line on
+its own. The lyric highlights and pixel arrow use the same orange as the scene counters.
 Full pages center the title and artist beneath the cover in the selected lyric typeface.
 When artwork is missing or hidden, each line and its translation are centered across the page.
 

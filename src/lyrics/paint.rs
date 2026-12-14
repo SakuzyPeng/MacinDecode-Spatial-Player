@@ -37,6 +37,7 @@ struct Batch<'a> {
     alpha: f32,
     light: f32,
     pattern_offset: Vec2,
+    resting_ink: Rect,
 }
 impl Batch<'_> {
     fn quad(&mut self, area: Rect, uv: Rect, colour: [f32; 3], kind: f32, mask: f32) {
@@ -64,6 +65,38 @@ impl Batch<'_> {
     }
     fn cover(&mut self, r: Rect) {
         self.quad(r, rect(0., 0., 1., 1.), [1.; 3], 3., 1.);
+    }
+    fn video_card(&mut self, card: Rect, viewport: [f32; 2]) {
+        let stroke = (viewport[0].min(viewport[1]) / 540.).max(1.);
+        self.solid(card, srgb(theme::BORDER));
+        self.solid(
+            card.shrink2(Vec2::splat(stroke) / self.units),
+            srgb(theme::SURFACE),
+        );
+    }
+    fn center_captions(&mut self, frame: &Frame, start: usize) {
+        if frame.pose.subtitle() <= 0. || !self.resting_ink.is_positive() {
+            return;
+        }
+        // Keep both slots in place while the translated line is delayed.
+        // Do not recenter on a partial reveal, a rolling line or a raised word.
+        let mut lines = frame.rows.iter().filter(|r| !r.outgoing);
+        if let Some(row) = lines.next()
+            && lines.next().is_none()
+            && (row.area.center().y - 0.5).abs() > 0.1
+        {
+            return;
+        }
+        let mut offset = (0.5 - self.resting_ink.center().y) * frame.pose.subtitle();
+        if frame.style.pixel {
+            offset = (offset * self.units.y).round() / self.units.y;
+        }
+        let [top, _, bottom] = self.plane.corners;
+        for vertex in &mut self.vertices[start..] {
+            for (k, coordinate) in vertex.clip.iter_mut().enumerate() {
+                *coordinate += (bottom[k] - top[k]) * offset;
+            }
+        }
     }
     fn floating_shell(&mut self, frame: &Frame) {
         let strength = frame.pose.floating();
@@ -159,6 +192,12 @@ impl Batch<'_> {
             }
         };
         let origin = pos2(align(x, units.x), align(y, units.y));
+        if !credit && !row.outgoing && galley.mesh_bounds.is_positive() {
+            self.resting_ink = self.resting_ink.union(Rect::from_min_max(
+                origin + galley.mesh_bounds.min.to_vec2() * unit,
+                origin + galley.mesh_bounds.max.to_vec2() * unit,
+            ));
+        }
         let highlight = srgb(theme::ACCENT);
         let line = frame
             .assets
@@ -312,7 +351,11 @@ pub fn paint(frame: &Frame, viewport: [f32; 2], fonts: &mut Fonts, vertices: &mu
         alpha: frame.pose.shown,
         light: frame.lights[0],
         pattern_offset: Vec2::ZERO,
+        resting_ink: Rect::NOTHING,
     };
+    if let Some(card) = frame.video_card {
+        batch.video_card(card, viewport);
+    }
     let dark = frame.pose.physical >= 0.5;
     let base = if dark { WHITE } else { DARK };
     let sub = if dark { SUB } else { [0.4, 0.31, 0.22] };
@@ -355,6 +398,7 @@ pub fn paint(frame: &Frame, viewport: [f32; 2], fonts: &mut Fonts, vertices: &mu
                 batch.text(frame, row, value, colour, true);
             }
         }
+        let start = batch.vertices.len();
         for &row in &frame.rows {
             batch.text(
                 frame,
@@ -364,6 +408,7 @@ pub fn paint(frame: &Frame, viewport: [f32; 2], fonts: &mut Fonts, vertices: &mu
                 false,
             );
         }
+        batch.center_captions(frame, start);
     }
     if let Some(r) = frame.badge
         && let Some(art) = &frame.assets.art
@@ -380,6 +425,74 @@ mod tests {
     use super::*;
     use crate::lyrics::{Assets, LyricsDocument, Style, layout::Pose};
     use std::sync::Arc;
+    #[test]
+    fn subtitle_ink_is_centered_as_one_block_in_player_and_video_cards() {
+        let mut atlas = fonts::atlas();
+        let mut vertices = Vec::new();
+        for text in ["[00:00]Somewhere", "[00:00]星が見える\n[00:00]看得见星星"] {
+            let data = Arc::new(Assets {
+                lyrics: LyricsDocument::parse(text.as_bytes()),
+                ..Assets::default()
+            });
+            for pixel in [true, false] {
+                let style = Style {
+                    pixel,
+                    ..Default::default()
+                };
+                for (width, height, density) in [
+                    (960., 530., 2.),
+                    (342., 302., 1.),
+                    (1100., 445., 1.5),
+                    (1080., 1920., 1.),
+                ] {
+                    let outer = rect(0., 0., width, height);
+                    let mut f = Frame::new(
+                        data.clone(),
+                        style,
+                        Pose::of(style),
+                        1500,
+                        0,
+                        outer.aspect_ratio(),
+                    );
+                    for player in [false, true] {
+                        let (canvas, card) = if player {
+                            let (canvas, card) = f.fit_player(outer, 19., 0);
+                            (canvas, card.unwrap())
+                        } else {
+                            let r = f.video_card.unwrap();
+                            let pos = |p| {
+                                let [x, y, _, _] = f.plane.map(p);
+                                pos2(f32::midpoint(1., x) * width, (1. - y) * 0.5 * height)
+                            };
+                            (outer, Rect::from_min_max(pos(r.min), pos(r.max)))
+                        };
+                        paint(
+                            &f,
+                            [canvas.width() * density, canvas.height() * density],
+                            &mut atlas,
+                            &mut vertices,
+                        );
+                        let mut ink = Rect::NOTHING;
+                        for v in &vertices {
+                            if v.material[0] > 0.5 {
+                                ink.extend_with(
+                                    canvas.min
+                                        + vec2(1. + v.clip[0], 1. - v.clip[1])
+                                            * canvas.size()
+                                            * 0.5,
+                                );
+                            }
+                        }
+                        assert!(ink.is_positive() && card.contains_rect(ink));
+                        assert!(
+                            (card.center().y - ink.center().y).abs() * density <= 0.55,
+                            "player={player} pixel={pixel} card={card:?} ink={ink:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
     #[test]
     fn badge_accent_is_shared_by_timed_ink_whole_lines_and_cues() {
         use crate::lyrics::Mode;

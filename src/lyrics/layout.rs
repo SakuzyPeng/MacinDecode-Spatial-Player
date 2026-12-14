@@ -75,7 +75,7 @@ impl Pose {
     pub fn inset(self) -> f32 {
         self.physical * (1. - self.outside)
     }
-    fn subtitle(self) -> f32 {
+    pub fn subtitle(self) -> f32 {
         (self.shown - self.physical - self.page).clamp(0., 1.)
     }
     pub fn of(s: Style) -> Self {
@@ -109,6 +109,9 @@ pub struct Frame {
     /// The camera's own region in the composite. Captions and floating
     /// displays have independent space, including during instrumental gaps.
     pub scene_uv: Rect,
+    /// Video has no egui panel behind the lyrics. Its card is drawn in
+    /// the scene pass below the glyphs, using the same paper and border.
+    pub video_card: Option<Rect>,
     pub aspect: f32,
     pub rows: Vec<Row>,
     pub cover: Option<Rect>,
@@ -132,18 +135,21 @@ pub fn contain(size: [u32; 2], area: Rect, aspect: f32) -> Rect {
 /// The live player leaves room for the object frame's lower border and
 /// camera buttons. Video sizes scale with the shorter edge of the picture.
 fn regions(p: Pose, aspect: f32, player: Option<(f32, f32)>) -> (Plane, Rect) {
-    let (caption, gap, head) = if let Some((height, inset)) = player {
+    let (caption, gap, head, foot) = if let Some((height, separation)) = player {
         let h = height.max(1.);
         (
             (h * 0.185).clamp(78., 112.).min(h * 0.30) / h,
-            (inset / h).min(0.12),
+            (separation / h).min(0.5),
             (36. / h).min(0.18),
+            0.,
         )
     } else {
+        let margin = 0.018 * aspect.min(1.);
         (
             (aspect * 0.117).clamp(0.10, 0.21),
-            0.,
+            2. * margin,
             0.084 * aspect.min(1.),
+            margin,
         )
     };
     let floating_h = mix((aspect * 0.14).clamp(0.125, 0.215), 0.455, p.full);
@@ -152,7 +158,7 @@ fn regions(p: Pose, aspect: f32, player: Option<(f32, f32)>) -> (Plane, Rect) {
     let top = p.floating() * (floating.bottom() + 0.025);
     let bottom = 1. - p.subtitle() * (caption + gap);
     let scene = rect(0., top, 1., bottom - top);
-    let flat = rect(0., 1. - caption, 1., caption).lerp_towards(
+    let flat = rect(0., 1. - caption - foot, 1., caption).lerp_towards(
         &rect(0., 0., 1., 1.),
         (p.page / (1. - p.physical).max(0.00001)).clamp(0., 1.),
     );
@@ -173,6 +179,10 @@ impl Frame {
         aspect: f32,
     ) -> Self {
         let (plane, scene_uv) = regions(pose, aspect, None);
+        let video_card = (pose.subtitle() >= 1.).then(|| {
+            let dx = 0.018 / aspect.max(1.);
+            rect(dx, 0., 1. - 2. * dx, 1.)
+        });
         let mut frame = Self {
             assets,
             style,
@@ -180,6 +190,7 @@ impl Frame {
             ms,
             plane,
             scene_uv,
+            video_card,
             aspect,
             rows: Vec::new(),
             cover: None,
@@ -190,11 +201,29 @@ impl Frame {
         frame.arrange(page);
         frame
     }
-    pub fn fit_player(&mut self, height: f32, inset: f32, page: usize) {
-        (self.plane, self.scene_uv) = regions(self.pose, self.aspect, Some((height, inset)));
+    pub fn fit_player(&mut self, outer: Rect, inset: f32, page: usize) -> (Rect, Option<Rect>) {
+        const CARD_PADDING: f32 = 8.;
+        const CARD_GAP: f32 = 10.;
+        let amount = self.pose.subtitle();
+        let mut canvas = outer.shrink(inset);
+        // The object frame and the caption card have different insets.
+        // Give the text the same padding above and below its own plane.
+        canvas.max.y += (inset - CARD_PADDING) * amount;
+        self.aspect = canvas.aspect_ratio();
+        self.video_card = None;
+        let separation = inset + CARD_GAP + CARD_PADDING;
+        (self.plane, self.scene_uv) =
+            regions(self.pose, self.aspect, Some((canvas.height(), separation)));
         if self.pose.full > 0. {
             self.arrange(page);
         }
+        let card = (amount > 0.)
+            .then(|| {
+                let top = self.scene_rect(canvas).bottom() + inset + amount * CARD_GAP;
+                Rect::from_min_max(pos2(outer.left(), top), outer.max)
+            })
+            .filter(|r| r.height() >= 1.);
+        (canvas, card)
     }
     #[cfg(video_export)]
     pub fn add_badge(&mut self, badge: Rect) {
@@ -503,7 +532,7 @@ mod tests {
             ..Default::default()
         });
         for (w, h) in [(291., 260.), (780., 410.), (1200., 330.), (1080., 1920.)] {
-            let canvas = rect(20., 46., w, h);
+            let outer = rect(20., 46., w, h);
             let style = Style::default();
             let mut frame = Frame::new(
                 data.clone(),
@@ -511,12 +540,22 @@ mod tests {
                 Pose::of(style),
                 1300,
                 0,
-                canvas.aspect_ratio(),
+                outer.aspect_ratio(),
             );
             for inset in [0., 19.] {
-                if inset > 0. {
-                    frame.fit_player(h, inset, 0);
-                }
+                let canvas = if inset > 0. {
+                    let (canvas, card) = frame.fit_player(outer, inset, 0);
+                    let card = card.unwrap();
+                    let bottom = frame.scene_rect(canvas).bottom() + inset;
+                    assert!((card.top() - bottom - 10.).abs() < 0.001);
+                    assert!((card.width() - outer.width()).abs() < 0.001);
+                    let center = frame.plane.map(pos2(0.5, 0.5));
+                    let y = canvas.top() + canvas.height() * (1. - center[1]) * 0.5;
+                    assert!((card.center().y - y).abs() < 0.001);
+                    canvas
+                } else {
+                    outer
+                };
                 let border = frame.scene_rect(canvas).bottom() + inset;
                 for r in &frame.rows {
                     let [x, y, _, _] = frame.plane.map(r.area.center());
