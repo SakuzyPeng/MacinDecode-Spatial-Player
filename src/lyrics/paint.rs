@@ -585,10 +585,9 @@ mod tests {
             let mut frame = Frame::new(assets.clone(), style, Pose::of(style), ms, 0, 1.6);
             frame.lights[2] = 2.;
             paint(&frame, [960., 600.], &mut atlas, &mut vertices);
-            let hot = vertices
-                .chunks_exact(6)
-                .filter(|q| q[0].material[1] > 1.)
-                .count();
+            let (quads, remainder) = vertices.as_chunks::<6>();
+            assert!(remainder.is_empty());
+            let hot = quads.iter().filter(|q| q[0].material[1] > 1.).count();
             assert_eq!(hot, expected, "at {ms} ms");
         }
     }
