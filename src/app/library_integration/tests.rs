@@ -3766,3 +3766,95 @@ fn lyrics_follow_playback_across_browsing_seek_reload_and_demo() {
     app.activate_demo(false);
     assert!(Arc::ptr_eq(&original, export_copy.get().unwrap()));
 }
+
+#[test]
+fn lyric_header_keeps_controls_in_one_row_and_reclaims_only_the_active_metric_strip() {
+    use crate::lyrics::Mode;
+    let directory = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(directory.path());
+    crate::theme::install(&ctx);
+    settle(&mut app, &ctx);
+    let path = directory.path().join("header.ac4");
+    std::fs::write(&path, [0xac, 0x40, 0]).unwrap();
+    std::fs::write(path.with_extension("lrc"), "[00:00]line").unwrap();
+    let id = app.library.desired_browse.unwrap();
+    app.library.mutate(Mutation::Add(id, vec![path]));
+    settle(&mut app, &ctx);
+    let entry = app.library.browse.as_ref().unwrap().entries[0].clone();
+    app.cursor = Some(PlaybackCursor::new(id, entry));
+    app.sync_lyrics(&ctx);
+    let deadline = Instant::now() + Duration::from_secs(4);
+    while app.lyrics.load.pending() {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    app.scene_renderer_ready = true;
+    app.fade_silent_objects = true;
+    app.room_view_enabled = false;
+    #[cfg(macinrender_output)]
+    {
+        let mut settings = app.output.settings().clone();
+        settings.mode = crate::backend::SpatialBackendKind::SafBinaural;
+        settings.null_output = true;
+        app.output.install_settings(settings);
+    }
+    let frame = crate::scene_view::SceneViewFrame::default();
+    for (mode, menu) in [
+        (Mode::Off, "Off"),
+        (Mode::Subtitles, "Subtitles"),
+        (Mode::Page, "Lyrics"),
+        (Mode::Screen, "Screen"),
+        (Mode::Wall, "Lyrics Wall"),
+    ] {
+        app.preferences.lyrics.style.mode = mode;
+        for w in [330., 535., 570., 625., 670., 795., 830., 945., 975., 1080.] {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(w + 40., 600.),
+                    )),
+                    ..Default::default()
+                },
+                |ui| app.draw_scene(ui, Some(&frame)),
+            );
+            output.textures_delta.clear();
+            let labels = painted_text(&output);
+            assert!(!labels.iter().any(|(text, ..)| text.contains("planar f32")));
+            let find = |name: &str| {
+                labels
+                    .iter()
+                    .find(|(s, _, _)| s == name)
+                    .map(|(_, r, _)| *r)
+            };
+            assert_eq!(find("OBJECTS").is_some(), mode == Mode::Off);
+            let seat = find("Sit down").unwrap();
+            for name in [menu, "..."] {
+                assert!(find(name).is_some(), "{w}: {name} {labels:?}");
+            }
+            if w >= 795. {
+                for name in ["Scene relative", "Head locked", "Silent"] {
+                    assert!(find(name).is_some(), "{w}: {name}");
+                }
+            }
+            let mut controls = labels
+                .iter()
+                .filter(|(_, r, _)| r.center().y < seat.center().y + 18.)
+                .collect::<Vec<_>>();
+            controls.sort_by(|a, b| a.1.left().total_cmp(&b.1.left()));
+            for (label, bounds, clip) in &controls {
+                assert!(
+                    clip.expand(1.).contains_rect(*bounds) && bounds.right() < w + 22.,
+                    "{w}: {label} {bounds:?} {clip:?}"
+                );
+                assert!(
+                    (bounds.center().y - seat.center().y).abs() < 6.,
+                    "{w}: {label} {bounds:?} {seat:?}"
+                );
+            }
+            for pair in controls.windows(2) {
+                assert!(pair[0].1.right() <= pair[1].1.left() + 1., "{w}: {pair:?}");
+            }
+        }
+    }
+}

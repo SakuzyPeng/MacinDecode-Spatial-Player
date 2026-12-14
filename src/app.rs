@@ -2948,69 +2948,12 @@ impl PlayerApp {
                     .inner_margin(egui::Margin::same(20)),
             )
             .show(root, |ui| {
-                ui.horizontal(|ui| {
-                    ui.heading(RichText::new("Object scene").color(theme::TEXT));
-                    // Beside the title rather than in the status group on the
-                    // right: it says which way this picture is turned, and it
-                    // should not move when the format text changes width.
-                    ui.add_space(10.0);
-                    head_command = self.draw_head_puck(ui);
-                    if self.scene_renderer_ready && target_room.is_none() {
-                        let action = if self.listener_seated {
-                            "Stand up"
-                        } else {
-                            "Sit down"
-                        };
-                        if ui.button(action).clicked() {
-                            self.listener_seated = !self.listener_seated;
-                            ui.ctx().request_repaint();
-                        }
-                    }
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let warning = mirror_frame.is_some_and(|frame| {
-                            let tracking = frame.tracking();
-                            tracking.unsupported > 0
-                                || (tracking.head_relative > 0
-                                    && self.output.settings().mode.resolved()
-                                        == SpatialBackendKind::SystemSpatial)
-                        });
-                        ui.menu_button(
-                            RichText::new("...").color(if warning {
-                                theme::WARNING
-                            } else {
-                                theme::TEXT
-                            }),
-                            |ui| {
-                                ui.set_max_width(320.0);
-                                if ui.button("Playback diagnostics").clicked() {
-                                    self.diagnostics_open = true;
-                                    ui.close();
-                                }
-                                if warning {
-                                    ui.separator();
-                                    self.draw_tracking_status(ui, mirror_frame);
-                                }
-                            },
-                        )
-                        .response
-                        .on_hover_text(if warning {
-                            "Scene options · output compatibility warning"
-                        } else {
-                            "Scene options and diagnostics"
-                        });
-                        ui.add_space(4.0);
-                        let format = decoder.metrics().map_or_else(
-                            || "48 kHz · planar f32".to_owned(),
-                            |metrics| format!("{} Hz · planar f32", metrics.sample_rate()),
-                        );
-                        ui.label(RichText::new(format).size(11.0).color(theme::MUTED));
-                    });
-                });
+                head_command = self.scene_header(ui, mirror_frame, target_room.is_none());
                 ui.add_space(10.0);
-
-                metric_strip(ui, &decoder);
-
-                ui.add_space(16.0);
+                if !self.lyrics_enabled() {
+                    metric_strip(ui, &decoder);
+                    ui.add_space(16.0);
+                }
                 self.draw_stage(ui, &decoder, mirror_frame, target_room);
             });
         if let Some(command) = head_command {
@@ -3067,71 +3010,106 @@ impl PlayerApp {
         }
     }
 
-    fn draw_tracking_toolbar(
+    fn scene_header(
         &mut self,
         ui: &mut egui::Ui,
-        tracking: Option<crate::decoder::TrackingSummary>,
-        silent: Option<usize>,
-    ) {
-        let scene_relative =
-            tracking.map(|value| value.scene_relative + value.unspecified + value.unsupported);
-        let head_locked = tracking.map(|value| value.head_relative);
-        ui.horizontal_wrapped(|ui| {
-            for (label, count, colour, hint) in [
-                ("Scene relative", scene_relative, Color32::BLACK, "Objects fixed in the scene at the current playback position, including unspecified policies and scene-relative fallbacks. Includes objects beyond the view limit; excludes LFE."),
-                ("Head locked", head_locked, Color32::WHITE, "Objects with a head-relative policy at the current playback position. Includes objects beyond the view limit; excludes LFE."),
-            ] {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(label).size(11.0).color(theme::MUTED));
-                    draw_tracking_count_badge(ui, count, theme::ACCENT, colour);
-                }).response.on_hover_text(hint);
-            }
-            // Deliberately a different fill from the two above. Those split the
-            // objects by reference frame and add up to the scene; this one reports
-            // a level state that a scene-relative and a head-locked object can both
-            // be in, so a reader who saw three accent badges in a row would be
-            // right to try to add them up and wrong about what they got.
-            if let Some(silent) = silent {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Silent").size(11.0).color(theme::MUTED));
-                    draw_tracking_count_badge(ui, Some(silent), theme::MUTED, theme::BACKGROUND);
-                })
-                .response
-                .on_hover_text(
-                    "Objects with sustained zero post-gain samples in the selected meter window. Counts only the objects the view can draw; excludes LFE. Their gain rings stay on the floor.",
+        frame: Option<&crate::scene_view::SceneViewFrame>,
+        posture: bool,
+    ) -> Option<head_puck::Command> {
+        let tracking = frame.map(crate::scene_view::SceneViewFrame::tracking);
+        let silent = frame.and_then(|f| {
+            self.fade_silent_objects.then(|| {
+                self.object_meters
+                    .faded_out(f.objects().len(), self.meter_readout)
+            })
+        });
+        let warning = tracking.is_some_and(|t| {
+            t.unsupported > 0
+                || (t.head_relative > 0
+                    && self.output.settings().mode.resolved() == SpatialBackendKind::SystemSpatial)
+        });
+        let width = ui.available_width();
+        let compact = width < 795.;
+        let overflow = width < 535.;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = if compact { 4. } else { 6. };
+            ui.spacing_mut().button_padding.x = if compact { 5. } else { 7. };
+            if width >= 670. {
+                ui.heading(
+                    RichText::new(if compact { "Scene" } else { "Object scene" })
+                        .color(theme::TEXT),
                 );
+            }
+            let command = self.draw_head_puck(ui);
+            if self.scene_renderer_ready && posture {
+                let action = if self.listener_seated {
+                    "Stand up"
+                } else {
+                    "Sit down"
+                };
+                if ui.button(action).clicked() {
+                    self.listener_seated = !self.listener_seated;
+                    ui.ctx().request_repaint();
+                }
+            }
+            if !overflow {
+                tracking_counts(ui, tracking, silent, compact);
             }
             self.lyric_menu(ui);
             #[cfg(video_export)]
             {
                 let open = self.export_window.is_some();
+                let label = if width < 625. {
+                    "Export…"
+                } else {
+                    "Export Video…"
+                };
                 if ui
                     .add_enabled(
                         open || self.decoder.snapshot().metrics().is_some(),
-                        egui::Button::new("Export Video…").selected(open),
+                        egui::Button::new(label).selected(open),
                     )
                     .clicked()
                 {
                     self.toggle_export();
                 }
             }
-            if self.owns_head_orientation() {
-                let button_size = egui::vec2(72.0, 28.0);
-                let width = ui.available_size_before_wrap().x.max(button_size.x);
-                ui.allocate_ui_with_layout(
-                    egui::vec2(width, button_size.y),
-                    Layout::right_to_left(Align::Center),
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.menu_button(
+                    RichText::new("...").color(if warning { theme::WARNING } else { theme::TEXT }),
                     |ui| {
-                        if ui.add_sized(button_size, egui::Button::new("Recenter"))
-                            .on_hover_text("Recenter listening direction (R)")
-                            .clicked()
-                        {
-                            self.recenter_listener();
+                        ui.set_max_width(320.);
+                        if overflow {
+                            ui.horizontal(|ui| tracking_counts(ui, tracking, silent, false));
+                        }
+                        if ui.button("Playback diagnostics").clicked() {
+                            self.diagnostics_open = true;
+                            ui.close();
+                        }
+                        if warning {
+                            ui.separator();
+                            self.draw_tracking_status(ui, frame);
                         }
                     },
-                );
-            }
-        });
+                )
+                .response
+                .on_hover_text(if warning {
+                    "Scene options · output compatibility warning"
+                } else {
+                    "Scene options and diagnostics"
+                });
+                if self.owns_head_orientation()
+                    && ui
+                        .button("Recenter")
+                        .on_hover_text("Recenter listening direction (R)")
+                        .clicked()
+                {
+                    self.recenter_listener();
+                }
+            });
+            command
+        })
+        .inner
     }
 
     /// The object scene stage.
@@ -3174,18 +3152,6 @@ impl PlayerApp {
             None
         };
         let mirror_frame = rotated.as_ref().or(mirror_frame);
-        let silent_objects = mirror_frame.and_then(|mirrored| {
-            self.fade_silent_objects.then(|| {
-                self.object_meters
-                    .faded_out(mirrored.objects().len(), self.meter_readout)
-            })
-        });
-        self.draw_tracking_toolbar(
-            ui,
-            mirror_frame.map(crate::scene_view::SceneViewFrame::tracking),
-            silent_objects,
-        );
-        ui.add_space(6.0);
         let available_height = ui.available_height();
         let frame = egui::Frame::NONE
             .fill(theme::STAGE)
@@ -5482,6 +5448,46 @@ const fn output_phase_label(phase: OutputPhase) -> &'static str {
     }
 }
 
+/// Keep each label and its badge together in the scene title row. On
+/// narrow stages the same counts are available in the options menu.
+fn tracking_counts(
+    ui: &mut egui::Ui,
+    tracking: Option<crate::decoder::TrackingSummary>,
+    silent: Option<usize>,
+    compact: bool,
+) {
+    let scene = tracking.map(|t| t.scene_relative + t.unspecified + t.unsupported);
+    let locked = tracking.map(|t| t.head_relative);
+    let mut pair = |label, count, fill, ink, hint| {
+        let name = ui.label(RichText::new(label).size(11.).color(theme::MUTED));
+        let badge = draw_tracking_count_badge(ui, count, fill, ink);
+        name.union(badge).on_hover_text(hint);
+    };
+    pair(
+        if compact { "Scene" } else { "Scene relative" },
+        scene,
+        theme::ACCENT,
+        Color32::BLACK,
+        "Objects fixed in the scene at the current playback position, including unspecified policies and scene-relative fallbacks. Includes objects beyond the view limit; excludes LFE.",
+    );
+    pair(
+        if compact { "Head" } else { "Head locked" },
+        locked,
+        theme::ACCENT,
+        Color32::WHITE,
+        "Objects with a head-relative policy at the current playback position. Includes objects beyond the view limit; excludes LFE.",
+    );
+    if let Some(count) = silent {
+        pair(
+            "Silent",
+            Some(count),
+            theme::MUTED,
+            theme::BACKGROUND,
+            "Objects with sustained zero post-gain samples in the selected meter window. Counts only the objects the view can draw; excludes LFE. Their gain rings stay on the floor.",
+        );
+    }
+}
+
 /// The count strip above the stage.
 ///
 /// `silent` is `None` when there is nothing to report — the badge is then left
@@ -5492,7 +5498,7 @@ fn draw_tracking_count_badge(
     count: Option<usize>,
     fill: Color32,
     colour: Color32,
-) {
+) -> egui::Response {
     let text = count.map_or_else(|| "—".to_owned(), |value| value.to_string());
     let (rect, response) = ui.allocate_exact_size(egui::Vec2::splat(28.0), egui::Sense::hover());
     response
@@ -5515,6 +5521,7 @@ fn draw_tracking_count_badge(
     // Centre the visible digits, including font bearings, rather than the line's leading.
     let origin = rect.center() - galley.mesh_bounds.center().to_vec2();
     ui.painter().galley(origin, galley, colour);
+    response
 }
 
 fn section_title(ui: &mut egui::Ui, title: &str) {

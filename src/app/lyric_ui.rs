@@ -222,6 +222,12 @@ impl PlayerApp {
             .link(&self.lyrics.load.path)
             .map_or(0, |l| l.offset)
     }
+    pub(super) fn lyrics_enabled(&self) -> bool {
+        self.preferences.lyrics.style.mode != Mode::Off
+            && self
+                .current_assets()
+                .is_some_and(|assets| assets.lyrics.is_some())
+    }
     fn current_assets(&self) -> Option<&Arc<crate::lyrics::Assets>> {
         if self.demo
             || self.lyrics.load.request != Some(self.decoder.request_id())
