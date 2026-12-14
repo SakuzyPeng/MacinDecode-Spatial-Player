@@ -498,7 +498,9 @@ fn hdr_levels(ui: &mut egui::Ui, c: &mut Config) {
             !*linked
         });
         let highlight = HIGHLIGHT_FLOOR_NITS..=peak;
-        lyric_levels(ui, l, peak);
+        if c.lyrics.mode != crate::lyrics::Mode::Off || c.cover_badge {
+            lyric_levels(ui, l, peak);
+        }
         let trail = egui::Color32::from_rgb(220, 181, 146);
         level_row(
             ui,
