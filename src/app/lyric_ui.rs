@@ -535,6 +535,7 @@ impl PlayerApp {
                         ui.close();
                     }
                 }
+                style.screen_options(ui);
             }
             if let Some(doc) = self
                 .lyrics

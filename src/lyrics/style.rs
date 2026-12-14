@@ -54,6 +54,8 @@ pub struct Style {
     pub outside: bool,
     pub depths: [f32; 2],
     pub fade: bool,
+    pub hide_objects: bool,
+    pub dark_screen: bool,
     pub cover: bool,
     pub pixel: bool,
     pub effect: Effect,
@@ -73,6 +75,8 @@ impl Default for Style {
             outside: false,
             depths: [3., 1.5],
             fade: true,
+            hide_objects: false,
+            dark_screen: true,
             cover: true,
             pixel: true,
             effect: Effect::Slide,
@@ -105,6 +109,24 @@ fn choices<T: Copy + PartialEq>(ui: &mut egui::Ui, label: &str, value: &mut T, l
     });
 }
 impl Style {
+    pub fn embedded(self) -> bool {
+        self.mode.physical() && !self.outside
+    }
+
+    pub fn hides_objects(self) -> bool {
+        self.hide_objects && self.embedded()
+    }
+
+    pub fn screen_options(&mut self, ui: &mut egui::Ui) {
+        if self.mode.physical() {
+            ui.checkbox(&mut self.dark_screen, "Dark screen");
+        }
+        if self.embedded() {
+            ui.checkbox(&mut self.hide_objects,"Hide objects")
+                .on_hover_text("Hide object cubes, trails, labels and LFE cabinets on the embedded display. Audio and meters keep running.");
+        }
+    }
+
     pub fn controls(&mut self, ui: &mut egui::Ui, export: bool) {
         choices(
             ui,
@@ -141,7 +163,8 @@ impl Style {
                 );
                 ui.weak("of room depth");
             });
-            if !self.outside {
+            self.screen_options(ui);
+            if self.embedded() && !self.hide_objects {
                 ui.checkbox(&mut self.fade, "Fade objects over lyrics");
             }
         }

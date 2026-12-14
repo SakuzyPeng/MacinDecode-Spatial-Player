@@ -183,6 +183,7 @@ impl Composition<'_> {
             scene_rect.height() / Self::scale(rect),
             SceneInput {
                 board,
+                hide_objects: layer.as_ref().is_some_and(|f| f.style.hides_objects()),
                 objects: &objects,
                 show_element_numbers: self.settings.labels,
                 show_loudness: true,
@@ -222,7 +223,10 @@ impl Composition<'_> {
         let mono = FontId::monospace(10.5 * scale);
         let (camera, _, layer) = self.layers(stage);
         let scene_rect = layer.as_ref().map_or(stage, |f| f.scene_rect(stage));
-        if self.settings.labels && self.settings.db {
+        if self.settings.labels
+            && self.settings.db
+            && !layer.as_ref().is_some_and(|f| f.style.hides_objects())
+        {
             let lfes = self.frame.scene.lfes().count();
             let plates: Vec<_> = (0..self.frame.scene.objects().len())
                 .map(|i| SceneObject {

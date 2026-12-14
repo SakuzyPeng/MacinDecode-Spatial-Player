@@ -76,6 +76,8 @@ pub struct SceneObject<'a> {
 )]
 pub struct SceneInput<'a> {
     pub board: Option<super::screen::Board>,
+    /// A visual-only switch: the listener and room are always built.
+    pub hide_objects: bool,
     pub objects: &'a [SceneObject<'a>],
     /// Print source channel names or scene object numbers on all faces.
     pub show_element_numbers: bool,
@@ -186,6 +188,10 @@ pub fn build(
         skin.draw(mesh, input.figure, stance, &view);
     } else {
         add_figure(mesh, input.figure, stance, &view);
+    }
+    if input.hide_objects {
+        mesh.sort_transparent(view.direction);
+        return;
     }
     // The room view omits LFE cabinets, so only the panner's box
     // has a slot for it, and the switch into the room shrinks it away.
@@ -1565,6 +1571,41 @@ mod tests {
             && same(&a.line, &b.line)
             && same(&a.decal, &b.decal)
             && a.transparent.len() == b.transparent.len()
+    }
+
+    #[test]
+    fn hiding_objects_preserves_room_and_listener_but_removes_cubes_and_lfe() {
+        let room = reference_room();
+        let track = [[0.2, 0.25, 0.3], [0.4, 0.4, 0.4]];
+        let objects = [SceneObject {
+            trail: &track,
+            ..sounding([0.45, 0.4, 0.6])
+        }];
+        for space in [None, Some(InRoom::settled(&room))] {
+            let input = SceneInput {
+                room: space,
+                objects: &objects,
+                has_lfe: true,
+                lfe_count: 2,
+                show_element_numbers: true,
+                show_loudness: true,
+                ..Default::default()
+            };
+            let visible = with_input(input);
+            let hidden = with_input(SceneInput {
+                hide_objects: true,
+                ..input
+            });
+            let empty = with_input(SceneInput {
+                room: space,
+                hide_objects: true,
+                ..Default::default()
+            });
+            assert!(!hidden.solid.is_empty() && !hidden.line.is_empty());
+            assert!(visible.solid.len() > hidden.solid.len());
+            assert!(same_mesh(&hidden, &empty));
+            assert!(same_mesh(&visible, &with_input(input)));
+        }
     }
 
     fn switching<'a>(

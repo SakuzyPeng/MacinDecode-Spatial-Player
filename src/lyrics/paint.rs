@@ -450,7 +450,7 @@ pub fn paint(frame: &Frame, viewport: [f32; 2], fonts: &mut Fonts, vertices: &mu
     if let Some(card) = frame.video_card {
         batch.video_card(card, viewport);
     }
-    let dark = frame.pose.physical >= 0.5;
+    let dark = frame.style.dark_screen && frame.pose.physical >= 0.5;
     let base = if dark { WHITE } else { DARK };
     let sub = if dark { SUB } else { [0.4, 0.31, 0.22] };
     if frame.visible
@@ -596,6 +596,41 @@ mod tests {
                         v.tint.map(f32::to_bits),
                         theme::ACCENT.to_normalized_gamma_f32().map(f32::to_bits)
                     );
+                }
+            }
+        }
+    }
+    #[test]
+    fn screen_preferences_survive_reload_and_only_hide_objects_when_embedded() {
+        use crate::lyrics::Mode;
+        let mut atlas = fonts::atlas();
+        let mut vertices = Vec::new();
+        let data = Arc::new(Assets {
+            lyrics: LyricsDocument::parse(b"[00:00]song"),
+            ..Assets::default()
+        });
+        let old: Style = serde_json::from_str("{}").unwrap();
+        assert!(old.dark_screen && !old.hide_objects);
+        for mode in [Mode::Screen, Mode::Wall, Mode::Page, Mode::Subtitles] {
+            for outside in [false, true] {
+                for dark_screen in [true, false] {
+                    let style = Style {
+                        mode,
+                        outside,
+                        hide_objects: true,
+                        dark_screen,
+                        ..old
+                    };
+                    let stored: Style =
+                        serde_json::from_str(&serde_json::to_string(&style).unwrap()).unwrap();
+                    assert_eq!(stored.hides_objects(), mode.physical() && !outside);
+                    let frame = Frame::new(data.clone(), stored, Pose::of(stored), 1200, 0, 1.6);
+                    paint(&frame, [960., 600.], &mut atlas, &mut vertices);
+                    let paper = vertices
+                        .iter()
+                        .filter(|v| v.material[0] < 0.5 && v.tint[2] > v.tint[0])
+                        .any(|v| v.tint[0] < 0.10);
+                    assert_eq!(paper, dark_screen && mode.physical());
                 }
             }
         }

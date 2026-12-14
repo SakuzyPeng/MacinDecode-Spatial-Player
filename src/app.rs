@@ -3259,6 +3259,7 @@ impl PlayerApp {
         let (camera, board) =
             scene3d::screen::place(self.camera, room, lyrics.as_mut(), self.lyrics.page);
         let protected = lyrics.as_ref().and_then(|f| f.protected(canvas));
+        let hide_objects = lyrics.as_ref().is_some_and(|f| f.style.hides_objects());
         if let Some(f) = &mut lyrics {
             self.move_cover(ui.ctx(), canvas, f);
             self.interact_lyrics(ui, &camera_response, canvas, f);
@@ -3285,6 +3286,7 @@ impl PlayerApp {
                     rect.height(),
                     scene3d::scene::SceneInput {
                         board,
+                        hide_objects,
                         objects,
                         show_element_numbers: self.object_numbers_visible,
                         hide_floor_marks: false,
@@ -3321,7 +3323,7 @@ impl PlayerApp {
         if page {
             return;
         }
-        if self.object_loudness_visible {
+        if self.object_loudness_visible && !hide_objects {
             meter_paint::nameplates(
                 ui.painter(),
                 &camera,
@@ -3334,7 +3336,7 @@ impl PlayerApp {
             );
         }
         self.draw_camera_presets(ui, egui::Rect::from_min_max(canvas.min, rect.max));
-        self.draw_camera_readout(ui, rect, hidden_objects);
+        self.draw_camera_readout(ui, rect, if hide_objects { 0 } else { hidden_objects });
     }
 
     /// Live camera state, bottom-left of the stage.

@@ -878,12 +878,14 @@ impl Window {
     fn stage_controls(&self, ui: &mut egui::Ui, c: &mut Config) {
         ui_kit::section_title(ui, "Stage overlays");
         ui_kit::card(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.checkbox(&mut c.labels, "Object IDs")
-                    .on_hover_text("Show channel names or object numbers on the faces.");
-                ui.add_enabled_ui(c.labels, |ui| ui.checkbox(&mut c.db, "Include level"));
+            ui.add_enabled_ui(!c.lyrics.hides_objects(), |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.checkbox(&mut c.labels, "Object IDs")
+                        .on_hover_text("Show channel names or object numbers on the faces.");
+                    ui.add_enabled_ui(c.labels, |ui| ui.checkbox(&mut c.db, "Include level"));
+                });
+                ui.checkbox(&mut c.trails, "Trails and ground marks");
             });
-            ui.checkbox(&mut c.trails, "Trails and ground marks");
             ui.horizontal_wrapped(|ui| {
                 ui.checkbox(&mut c.meters, "Meters");
                 ui.selectable_value(&mut c.right, false, "Bottom");

@@ -45,9 +45,12 @@ pub fn preview_peak(c: &Config) -> f32 {
         measure(rgb, false) / measure(rgb, l.luminance)
     };
     let accent = primary(theme::ACCENT);
-    let mut peak = (l.objects * accent).max(lyrics);
-    if c.trails {
-        peak = peak.max(l.trails * accent);
+    let mut peak = lyrics;
+    if !c.lyrics.hides_objects() {
+        peak = peak.max(l.objects * accent);
+        if c.trails {
+            peak = peak.max(l.trails * accent);
+        }
     }
     if c.meters {
         // The bottom fill changes colour at full scale. The right bank's
