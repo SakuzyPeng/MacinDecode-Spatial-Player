@@ -8,9 +8,10 @@ struct Out {
     @location(0) uv:vec2f,
     @location(1) tint:vec4f,
     @location(2) @interpolate(flat) material:vec4f,
+    @location(3) pattern:vec2f,
 }
-@vertex fn vertex(@location(0) p:vec4f,@location(1) uv:vec2f,@location(2) tint:vec4f,@location(3) material:vec4f)->Out{
-    return Out(p,uv,tint,material);
+@vertex fn vertex(@location(0) p:vec4f,@location(1) uv:vec2f,@location(2) tint:vec4f,@location(3) material:vec4f,@location(4) pattern:vec2f)->Out{
+    return Out(p,uv,tint,material,pattern);
 }
 fn pixel(in:Out)->vec4f{
     let kind=in.material.x;
@@ -25,11 +26,12 @@ fn pixel(in:Out)->vec4f{
             ink.a*=textureSampleLevel(glyphs,filtering,in.uv/vec2f(textureDimensions(glyphs)),0.).a;
         }
         // Integer hash is stable across adapters, seek and export order.
-        var h=pos.x*374761393u+pos.y*668265263u;
+        let grid=vec2u(floor(max(in.pattern,vec2f(0.0))));
+        var h=grid.x*374761393u+grid.y*668265263u;
         h=(h^(h>>13u))*1274126177u;
         let rank=f32((h^(h>>16u))&65535u)/65536.;
         let edge=in.material.z;
-        if select(rank>=edge,rank< -edge,edge<0.) {ink.a=0.;}
+        if select(rank>=edge,rank< -1.-edge,edge<0.) {ink.a=0.;}
     }
     return ink;
 }

@@ -17,6 +17,7 @@ pub struct Vertex {
     uv: [f32; 2],
     tint: [f32; 4],
     material: [f32; 4],
+    pattern: [f32; 2],
 }
 const WHITE: [f32; 3] = [0.95, 0.96, 1.];
 const SUB: [f32; 3] = [0.75, 0.81, 0.93];
@@ -31,6 +32,7 @@ struct Batch<'a> {
     units: Vec2,
     alpha: f32,
     light: f32,
+    pattern_offset: Vec2,
 }
 impl Batch<'_> {
     fn quad(&mut self, area: Rect, uv: Rect, colour: [f32; 3], kind: f32, mask: f32) {
@@ -49,6 +51,7 @@ impl Batch<'_> {
                 uv: select(uv).into(),
                 tint: [colour[0], colour[1], colour[2], self.alpha],
                 material: [kind, self.light, mask, 0.],
+                pattern: (select(uv).to_vec2() + self.pattern_offset).into(),
             });
         }
     }
@@ -155,14 +158,8 @@ impl Batch<'_> {
             row.phase
         };
         let mask = match fx {
-            Effect::Dissolve => {
-                if row.outgoing {
-                    -row.phase
-                } else {
-                    row.phase
-                }
-            }
-            Effect::Glitch => 0.5 + phase * 0.5,
+            Effect::Dissolve | Effect::Glitch if row.outgoing => -1. - row.phase,
+            Effect::Dissolve | Effect::Glitch => row.phase,
             _ => 1.,
         };
         let whole_line = karaoke && spans.is_empty()
@@ -222,6 +219,10 @@ impl Batch<'_> {
                 continue;
             }
             let start = pos2(f32::from(uv.min[0]), f32::from(uv.min[1]));
+            // Atlas coordinates depend on what has already played. Seed
+            // the mask in glyph-local texels and logical line coordinates.
+            self.pattern_offset =
+                vec2((i % 1024) as f32 * 17., (row.index % 1024) as f32 * 29.) - start.to_vec2();
             let split = if sung >= 1. {
                 bounds.right()
             } else if sung <= 0. {
@@ -270,6 +271,7 @@ pub fn paint(frame: &Frame, viewport: [f32; 2], fonts: &mut Fonts, vertices: &mu
         units: vec2(h * plane.aspect, h),
         alpha: frame.pose.shown,
         light: frame.lights[0],
+        pattern_offset: Vec2::ZERO,
     };
     let dark = frame.style.dark || frame.pose.page < 0.5;
     let base = if dark { WHITE } else { DARK };
@@ -325,5 +327,52 @@ pub fn paint(frame: &Frame, viewport: [f32; 2], fonts: &mut Fonts, vertices: &mu
         batch.light = frame.lights[1];
         batch.alpha = 1.;
         batch.cover(contain(art.size, r, frame.aspect));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lyrics::{Assets, LyricsDocument, Style, layout::Pose};
+    use std::sync::Arc;
+    #[test]
+    fn effects_are_independent_of_prior_frames_and_atlas_placement() {
+        let data = Arc::new(Assets {
+            lyrics: LyricsDocument::parse(
+                "[00:01]前奏\n[00:03]日[00:04]本語[00:05]\n[00:06]一二三".as_bytes(),
+            ),
+            ..Default::default()
+        });
+        let mut atlas = fonts::atlas();
+        let mut vertices = Vec::new();
+        let mut picture = |style, ms| {
+            let f = Frame::new(data.clone(), style, Pose::of(style), ms, 0, 16. / 9.);
+            paint(&f, [1920., 1080.], &mut atlas, &mut vertices);
+            vertices
+                .iter()
+                .map(|v| (v.clip, v.material, v.pattern))
+                .collect::<Vec<_>>()
+        };
+        for pixel in [true, false] {
+            for effect in [
+                Effect::Cut,
+                Effect::Type,
+                Effect::Wipe,
+                Effect::Glitch,
+                Effect::Dissolve,
+                Effect::Slide,
+            ] {
+                let style = Style {
+                    effect,
+                    pixel,
+                    ..Default::default()
+                };
+                let expected = picture(style, 3150);
+                assert!(expected.len() > 6, "{effect:?}");
+                let _ = picture(style, 6820);
+                let _ = picture(style, 1200);
+                assert_eq!(expected, picture(style, 3150));
+            }
+        }
     }
 }
