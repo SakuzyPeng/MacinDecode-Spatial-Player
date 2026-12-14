@@ -12,6 +12,10 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 pub use style::{Effect, Lift, Mode, Style, Translation};
 
+// Applies to each rendered line as well as each input line. Translations at
+// the same timestamp are joined before shaping.
+const MAX_LINE_BYTES: usize = 16_384;
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Link {
     #[serde(with = "crate::playlist::native_path")]
@@ -203,7 +207,7 @@ impl LyricsDocument {
             .map(str::trim)
             .filter(|s| !s.is_empty())
         {
-            if raw.len() > 16_384 || plain.len() >= 50_000 {
+            if raw.len() > MAX_LINE_BYTES || plain.len() >= 50_000 {
                 return None;
             }
             let mut s = raw;
@@ -264,9 +268,15 @@ impl LyricsDocument {
             {
                 if !line.text.is_empty() && prev.text != line.text && prev.translation != line.text
                 {
-                    if !prev.translation.is_empty() {
-                        prev.translation.push_str("  ");
+                    let separator = if prev.translation.is_empty() {
+                        ""
+                    } else {
+                        "  "
+                    };
+                    if prev.translation.len() + separator.len() + line.text.len() > MAX_LINE_BYTES {
+                        return None;
                     }
+                    prev.translation.push_str(separator);
                     prev.translation.push_str(&line.text);
                 }
             } else {
@@ -331,6 +341,17 @@ impl LyricsDocument {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn merged_translation_obeys_the_line_limit_including_separators() {
+        let first = "a".repeat(MAX_LINE_BYTES / 2);
+        let second = "b".repeat(MAX_LINE_BYTES / 2 - 2);
+        let mut text = format!("[00:00]song\n[00:00]{first}\n[00:00]{second}");
+        let doc = LyricsDocument::parse(text.as_bytes()).unwrap();
+        assert_eq!(doc.lines[0].translation.len(), MAX_LINE_BYTES);
+        text.push('b');
+        assert!(LyricsDocument::parse(text.as_bytes()).is_none());
+    }
+
     #[test]
     fn repeats_translations_credits_and_gaps() {
         let d=LyricsDocument::parse("\u{feff}[offset:+200]\r[00:00.00-1]credit\r[00:03.0]\r[00:01.00]♪ 译文\r[00:01.000][00:05]歌詞\r[00:05][tr:zh-Hans]翻译".as_bytes()).unwrap();

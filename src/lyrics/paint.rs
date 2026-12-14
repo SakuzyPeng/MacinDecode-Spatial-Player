@@ -21,6 +21,10 @@ pub struct Vertex {
     material: [f32; 4],
     pattern: [f32; 2],
 }
+// The page can include several long lines and each partially filled glyph
+// can emit two quads. Bound the entire batch to 24 MiB, in complete quads.
+const MAX_VERTICES: usize = 6 * 65_536;
+
 const WHITE: [f32; 3] = [0.95, 0.96, 1.];
 const SUB: [f32; 3] = [0.75, 0.81, 0.93];
 const DARK: [f32; 3] = [0.19, 0.15, 0.115];
@@ -92,7 +96,7 @@ struct Batch<'a> {
 }
 impl Batch<'_> {
     fn quad(&mut self, area: Rect, uv: Rect, colour: [f32; 3], kind: f32, mask: f32) {
-        if !area.is_positive() || self.alpha <= 0. {
+        if !area.is_positive() || self.alpha <= 0. || self.vertices.len() >= MAX_VERTICES {
             return;
         }
         for corner in [0, 1, 2, 2, 3, 0] {
@@ -279,7 +283,7 @@ impl Batch<'_> {
         reason = "clip, word progress and transition all operate on the same positioned glyph"
     )]
     fn text(&mut self, frame: &Frame, row: Row, text: &str, base: [f32; 3]) {
-        if text.is_empty() || row.alpha <= 0. {
+        if text.is_empty() || row.alpha <= 0. || self.vertices.len() >= MAX_VERTICES {
             return;
         }
         let style = frame.style;
@@ -542,6 +546,25 @@ mod tests {
     use super::*;
     use crate::lyrics::{Assets, LyricsDocument, Style, layout::Pose};
     use std::sync::Arc;
+    #[test]
+    fn dense_pages_stop_at_a_complete_quad_before_the_gpu_upload() {
+        let text = format!("{}\n", "X".repeat(crate::lyrics::MAX_LINE_BYTES)).repeat(6);
+        let data = Arc::new(Assets {
+            lyrics: LyricsDocument::parse(text.as_bytes()),
+            ..Default::default()
+        });
+        let style = Style {
+            mode: crate::lyrics::Mode::Page,
+            ..Default::default()
+        };
+        let frame = Frame::new(data, style, Pose::of(style), 0, 0, 1.6);
+        let mut vertices = Vec::new();
+        paint(&frame, [960., 600.], &mut fonts::atlas(), &mut vertices);
+        assert_eq!(vertices.len(), MAX_VERTICES);
+        let bytes = std::mem::size_of_val(vertices.as_slice()).next_power_of_two();
+        assert!(bytes as u64 <= eframe::wgpu::Limits::default().max_buffer_size);
+    }
+
     #[test]
     fn subtitle_ink_is_centered_as_one_block_in_player_and_video_cards() {
         let mut atlas = fonts::atlas();
