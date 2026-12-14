@@ -262,15 +262,29 @@ the library leaves the playing track's lyrics in place.
 | Layout | Display | Artwork |
 |---|---|---|
 | Off | Lyrics hidden | Transport |
-| Subtitles | Separate light card below the object frame | Transport |
-| Screen | Two-line display in 3D | Transport |
+| Subtitles | Separate light card below the object frame | Transport or front wall |
+| Screen | Two-line display in 3D | Transport or left side of the display |
 | Lyrics Wall | Full page in 3D | Inside the display |
 | Lyrics | Light lyrics-only page | Left in wide views, above in narrow views |
 
 The caption card vertically centers the original and translation together, or a single line on
 its own. The lyric highlights and pixel arrow use the same orange as the scene counters.
-Full pages center the title and artist beneath the cover in the selected lyric typeface.
+The title and artist are centered beneath the cover in the selected lyric typeface. Long titles
+wrap first. The artist's size follows the title. Each field has room for two lines with an
+ellipsis for any remaining text.
 When artwork is missing or hidden, each line and its translation are centered across the page.
+
+Open the layout menu or **Lyrics settings…** to move artwork from the transport.
+
+- **Subtitles → Cover on wall** places the cover, title and artist on the front wall. Captions
+  remain visible below the scene even when you turn the camera behind the wall.
+- **Screen → Cover on screen** places the same details on the left of the display and lyrics
+  on the right. Missing artwork leaves the whole width for lyrics.
+
+**Dark screen** switches both displays and the album wall between dark and light. The caption
+card and standalone page stay light. On embedded displays, **Hide objects** hides cubes, IDs,
+trails, floor marks, level labels and LFE cabinets. The room, listener, screen, audio and meters
+stay active. Switching to the floating display brings the objects back.
 
 For **Screen** and **Lyrics Wall**, choose **In front wall** or **Floating outside**. Each mount
 remembers its own **Thickness** from 0.5% to 6% of room depth. The defaults are 3% and 1.5%
@@ -1027,7 +1041,9 @@ to this export window. Choose one layout per video. Use **Subtitles** or **Float
 for lyrics that stay visible throughout an orbit. **Lyrics** hides the 3D scene,
 camera controls, object labels and meters. For plain text select a **Static line**.
 
-**Cover in upper left** is off by default for Off, Subtitles and Screen. Full pages use the
+**Cover in upper left** is off by default for Off, Subtitles and Screen. The badge stays hidden
+when **Cover on wall** or **Cover on screen** is active. The export window has its own
+**Dark screen** and **Hide objects** settings. Full pages use the
 **Album cover** switch. A clip starts at the matching lyric time in the original track.
 After export starts, switching tracks or reloading lyrics leaves the video unchanged.
 
