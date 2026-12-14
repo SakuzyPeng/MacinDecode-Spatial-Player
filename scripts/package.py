@@ -146,7 +146,13 @@ def license_report(destination):
                     "used_by": [{"crate": {"name": "SQLite (embedded by libsqlite3-sys)", "version": "", "repository": "https://sqlite.org"}}]})
     native = Path(os.environ["MACINRENDER_SOURCE_DIR"])
     legal_files = [ROOT / "LICENSE", ROOT / "assets/fonts/OFL.txt", native / "LICENSE", native / "docs/THIRD_PARTY_LICENSES.md"]
-    legal_files += sorted((ROOT / "assets/fonts/fusion-pixel").rglob("*.txt"))
+    fonts = ROOT / "assets/fonts/fusion-pixel"
+    for path in sorted(fonts.rglob("*.txt")):
+        source = path.parent.name
+        cleaned.append({"id": f"fusion-pixel-{source}", "name": f"Fusion Pixel · {source} · OFL 1.1",
+                        "text": path.read_text(encoding="utf-8"),
+                        "used_by": [{"crate": {"name": "Fusion Pixel 12px Proportional", "version": "2026.11.10",
+                                               "repository": "https://github.com/TakWolf/fusion-pixel-font"}}]})
     legal_files += sorted(path for path in (native / "third_party/licenses").rglob("*") if path.is_file())
     for index, path in enumerate(legal_files):
         cleaned.append({"id":f"native-{index}", "name":path.name, "text":path.read_text(encoding="utf-8", errors="replace"),
