@@ -887,7 +887,8 @@ MP4 和 MOV 都可选 **AAC 320k** 或 **ALAC 24**。MP4 还支持 **FLAC 24**�
     **Lyric highlight** 默认 320 nit，范围为 80 nit 到 **Peak**，遵循高光滚降设置。HDR 仅影响导出与导出预览，
     主播放窗口继续使用 SDR。
   - **Objects peak**、**Trails peak** 和 **Meter tips**（80 nit 至 Peak）是满刻度信号达到的亮度。低于满刻度时，高光从纸面开始，
-    按电平的分贝数等比例增加光档：−60 dB 不提亮，0 dBFS 达到上限。方块各面一起缩放，明暗关系保持可读。超过 Peak 的值显示
+    按电平的分贝数等比例增加光档：−60 dB 不提亮，0 dBFS 达到上限。方块各面、编号、声道名称和整块点阵一起调亮，
+    垂线和地面足迹仍跟随 **Stage paper**。超过 Peak 的值显示
     *capped*，并保留到 Peak 调高时使用。若元素在纸面上已经比上限亮，静音时也会受上限约束。
     右侧电平表出现红色削波标记时，高光留在标记左侧。
   - **Highlight roll-off**：**Pure hue** 让最强的原色达到设定值，颜色准确，但饱和的橙色看起来比数字暗。**True nit (warm glow)**

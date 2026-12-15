@@ -193,6 +193,13 @@ fn hdr_preview_scales_ui_and_limits_highlights_across_resizes_and_sdr_switch() {
 const POSITION: [f32; 3] = [0.5, 0.5, 0.0];
 
 fn full_scale_object() -> crate::backend::offline::Picture {
+    labelled_object(None, crate::decoder::ContentHeadTracking::Unspecified)
+}
+
+fn labelled_object(
+    channel_label: Option<&'static str>,
+    tracking: crate::decoder::ContentHeadTracking,
+) -> crate::backend::offline::Picture {
     use crate::{
         backend::offline::Picture,
         decoder::PlaybackKey,
@@ -201,6 +208,8 @@ fn full_scale_object() -> crate::backend::offline::Picture {
     let mirror = SceneViewMirror::new();
     let key = PlaybackKey::new(1, 0);
     let object = ObjectView {
+        channel_label,
+        tracking,
         active: true,
         gain: 1.,
         position: POSITION,
@@ -220,6 +229,104 @@ fn full_scale_object() -> crate::backend::offline::Picture {
         .meters
         .advance(&frame.scene, key, 48000, std::time::Instant::now());
     frame
+}
+
+#[test]
+#[ignore = "requires a GPU with float render targets"]
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "the projected object is inside the fixed 640 by 512 target"
+)]
+fn rotating_hdr_labels_follow_the_cube_across_the_lamp_detail_threshold() {
+    use crate::{
+        decoder::ContentHeadTracking::{HeadRelative, SceneRelative},
+        export::config::{Motion, REFERENCE_WHITE_NITS, Rolloff},
+        scene3d::{params, scene::object_world_position},
+    };
+    let gpu = gpu();
+    let mut renderer = Renderer::new(
+        &gpu.device,
+        wgpu::TextureFormat::Bgra8Unorm,
+        eframe::egui_wgpu::RendererOptions::default(),
+    );
+    renderer.prepare_format(&gpu.device, HDR_FORMAT);
+    let mut preview = PreviewRenderer::default();
+    let ctx = egui::Context::default();
+    let rect = Rect::from_min_size(egui::Pos2::ZERO, vec2(640., 512.));
+    let surface = HdrState::Active(HdrTarget {
+        format: HDR_FORMAT,
+        sdr_white: 1.,
+        headroom: 5.,
+    });
+    let mut sample = |frame: &crate::backend::offline::Picture, yaw, nits, rolloff| {
+        let mut settings = Config {
+            hdr: true,
+            peak: 1000,
+            meters: false,
+            hud: false,
+            trails: false,
+            motion: Motion::Static,
+            labels: true,
+            ..Default::default()
+        };
+        settings.levels.objects = nits;
+        settings.levels.rolloff = rolloff;
+        let mut stage = Stage::default();
+        stage.camera = stage.camera.with_angles(yaw, 0.);
+        let picture = Composition {
+            settings: &settings,
+            stage: &stage,
+            frame,
+            seconds: 0.,
+            source_seconds: 0.,
+            duration: 1.,
+        };
+        let out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(rect),
+                ..Default::default()
+            },
+            |ui| {
+                preview.paint(ui.painter(), rect, &picture, &gpu, surface, Some(4));
+            },
+        );
+        let red = render_red(&gpu, &mut renderer, &ctx, out);
+        // Sample the interior, including glyphs and unlit cells but excluding
+        // the silhouette, whose coverage changes as the camera turns.
+        let p = stage.camera.project(object_world_position(POSITION), rect);
+        std::array::from_fn::<_, 144, _>(|i| {
+            let x = p.x as usize + i % 12 - 6;
+            let y = p.y as usize + i / 12 - 6;
+            red[y * SIZE.width as usize + x] * REFERENCE_WHITE_NITS
+        })
+    };
+    let letters = labelled_object(Some("Ltf"), SceneRelative);
+    let number = labelled_object(None, HeadRelative);
+    // At one projected point per cell the unlit cells stop being emitted.
+    let pitch = params::OBJECT_EDGE * params::CHANNEL_LABEL_FACE_FILL / 17.;
+    let boundary = (params::DEFAULT_ORTHO_HEIGHT / (540. * pitch))
+        .acos()
+        .to_degrees();
+    for rolloff in [Rolloff::Hue, Rolloff::Luminance] {
+        let before = sample(&letters, boundary - 0.001, 320, rolloff);
+        let after = sample(&letters, boundary + 0.001, 320, rolloff);
+        let change = before
+            .iter()
+            .zip(after)
+            .map(|(a, b)| (a - b).abs())
+            .sum::<f32>()
+            / 144.;
+        eprintln!("{rolloff:?}: mean absolute red change at {boundary}° = {change} nit");
+        assert!(change < 4., "lamp grid flashed by {change} nit");
+        for (object, yaw) in [(&letters, 0.), (&letters, 45.), (&number, 0.)] {
+            let low = sample(object, yaw, 80, rolloff);
+            let high = sample(object, yaw, 320, rolloff);
+            for (a, b) in low.into_iter().zip(high) {
+                assert!((4. * a - b).abs() < 2., "{rolloff:?} at {yaw}°: {a} -> {b}");
+            }
+        }
+    }
 }
 
 #[test]

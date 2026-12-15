@@ -214,7 +214,6 @@ pub fn build(
     for object in input.objects.iter().filter(|object| object.active) {
         add_trail(mesh, object, input.show_loudness, input.room, &view);
         let first = mesh.solid.len();
-        mesh.emission = OBJECT_EMISSION + highlight(object.loudness);
         add_object(
             mesh,
             object,
@@ -731,8 +730,11 @@ fn add_object(
     let floor = floor_of(room);
     let edge = params::OBJECT_EDGE;
     let base = receded(object_colour(object, view), object, view);
+    // The digits and every channel lamp share the cube's HDR level. Unlit
+    // cells approach the face colour as their projected size falls below a
+    // point, so drawing them at stage brightness would flash when they vanish.
+    mesh.emission = OBJECT_EMISSION + highlight(object.loudness);
     mesh.add_box([x, y, z], [edge; 3], base, view);
-    mesh.emission = 0.0;
     if show_label {
         let ink = number_colour(object.head_locked);
         let fade = silence_fade(object.presence);
@@ -753,6 +755,7 @@ fn add_object(
         );
     }
 
+    mesh.emission = 0.0;
     if mesh.hide_floor_marks {
         return;
     }
@@ -2035,6 +2038,59 @@ mod tests {
             OBJECT_FACES.len() * strokes * 6,
             "one seven-stroke eight should be repeated on every face"
         );
+    }
+
+    #[test]
+    fn face_numbers_and_channel_grids_follow_object_light_but_floor_marks_do_not() {
+        let view = ViewContext {
+            direction: Camera::default().direction(),
+            degeneracy: 0.,
+            world_units_per_point: 0.001,
+            ink: Rgb::from_color32(theme::INK),
+            stage: Rgb::from_color32(theme::STAGE),
+        };
+        // A mixed label exercises both the solid lamp grid and line digits.
+        for (channel_label, loudness, head_locked) in [
+            (None, 0.03, false),
+            (Some("L1"), 1., true),
+            (Some("L1"), 0., false),
+        ] {
+            let object = SceneObject {
+                channel_label,
+                loudness,
+                head_locked,
+                ..sounding([0.3, 0.4, -0.2])
+            };
+            let draw = |hide_floor_marks| {
+                let mut mesh = MeshBuilder {
+                    hide_floor_marks,
+                    ..Default::default()
+                };
+                add_object(&mut mesh, &object, true, true, None, &view);
+                assert_eq!(mesh.emission.to_bits(), 0.0_f32.to_bits());
+                mesh
+            };
+            let face = draw(true);
+            assert!(!face.line.is_empty());
+            assert_eq!(face.solid.len() > 6 * 6, channel_label.is_some());
+            let light = OBJECT_EMISSION + highlight(loudness);
+            assert!(
+                face.solid
+                    .iter()
+                    .chain(&face.line)
+                    .all(|v| v.emission.to_bits() == light.to_bits())
+            );
+
+            let floor = draw(false);
+            let drop_line = &floor.line[face.line.len()..];
+            assert!(!drop_line.is_empty() && !floor.decal.is_empty());
+            assert!(
+                drop_line
+                    .iter()
+                    .chain(&floor.decal)
+                    .all(|v| v.emission == 0.)
+            );
+        }
     }
 
     #[test]
