@@ -3638,7 +3638,7 @@ impl PlayerApp {
                         .max_rect(status_rect)
                         .layout(Layout::left_to_right(Align::Center)),
                     |ui| {
-                        ui.colored_label(self.status.color(), "●");
+                        ui.colored_label(self.status.color(), "■");
                         #[cfg(feature = "openjoc")]
                         if let Some(mode) = self
                             .decoder
