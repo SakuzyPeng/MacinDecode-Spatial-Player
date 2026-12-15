@@ -213,20 +213,15 @@ pub fn build(
     // honest reading of "we do not know where this is".
     for object in input.objects.iter().filter(|object| object.active) {
         add_trail(mesh, object, input.show_loudness, input.room, &view);
-        let first = mesh.solid.len();
         add_object(
             mesh,
             object,
             input.show_element_numbers,
             input.show_loudness,
             input.room,
+            input.board.as_ref().map(|board| (board, camera)),
             &view,
         );
-        if let Some(board) = input.board
-            && board.obstructs(camera, object_position(object, object.position, input.room))
-        {
-            super::screen::Board::fade(mesh, first);
-        }
     }
     mesh.emission = 0.0;
     mesh.sort_transparent(view.direction);
@@ -724,12 +719,14 @@ fn add_object(
     show_label: bool,
     show_loudness: bool,
     room: Option<InRoom<'_>>,
+    screen: Option<(&super::screen::Board, &Camera)>,
     view: &ViewContext,
 ) {
     let [x, y, z] = object_position(object, object.position, room);
     let floor = floor_of(room);
     let edge = params::OBJECT_EDGE;
     let base = receded(object_colour(object, view), object, view);
+    mesh.object_fade = screen.map_or(0, |(board, camera)| board.object_fade(camera, [x, y, z]));
     // The digits and every channel lamp share the cube's HDR level. Unlit
     // cells approach the face colour as their projected size falls below a
     // point, so drawing them at stage brightness would flash when they vanish.
@@ -756,6 +753,7 @@ fn add_object(
     }
 
     mesh.emission = 0.0;
+    mesh.object_fade = 0;
     if mesh.hide_floor_marks {
         return;
     }
@@ -1365,8 +1363,8 @@ mod tests {
     fn assert_number_contrasts_with_its_faces(object: SceneObject<'_>, view: &ViewContext) {
         let mut labelled = MeshBuilder::default();
         let mut plain = MeshBuilder::default();
-        add_object(&mut labelled, &object, true, false, None, view);
-        add_object(&mut plain, &object, false, false, None, view);
+        add_object(&mut labelled, &object, true, false, None, None, view);
+        add_object(&mut plain, &object, false, false, None, None, view);
         // Labels precede the drop line. Counting the plain object's vertices
         // also handles axis-aligned views where that line has no screen extent.
         let labels = &labelled.line[..labelled.line.len() - plain.line.len()];
@@ -1381,6 +1379,7 @@ mod tests {
                 },
                 true,
                 false,
+                None,
                 None,
                 view,
             );
@@ -1573,6 +1572,7 @@ mod tests {
         same(&a.solid, &b.solid)
             && same(&a.line, &b.line)
             && same(&a.decal, &b.decal)
+            && same(&a.faded, &b.faded)
             && a.transparent.len() == b.transparent.len()
     }
 
@@ -2066,7 +2066,7 @@ mod tests {
                     hide_floor_marks,
                     ..Default::default()
                 };
-                add_object(&mut mesh, &object, true, true, None, &view);
+                add_object(&mut mesh, &object, true, true, None, None, &view);
                 assert_eq!(mesh.emission.to_bits(), 0.0_f32.to_bits());
                 mesh
             };

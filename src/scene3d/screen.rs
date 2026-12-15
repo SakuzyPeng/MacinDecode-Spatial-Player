@@ -3,11 +3,12 @@
 use super::{
     camera::Camera,
     mesh::{MeshBuilder, Rgb, ViewContext},
+    params,
     scene::PANNER_BOX,
     switch::{InRoom, mix, mix3},
 };
-use crate::lyrics::layout::{Frame, Plane, rect};
-use eframe::egui::{Color32, Rect};
+use crate::lyrics::layout::{Frame, Plane, ease, rect};
+use eframe::egui::{Color32, Pos2, Rect};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Board {
@@ -19,10 +20,9 @@ pub struct Board {
     depth: f32,
     rim: f32,
     pub cut: Option<f32>,
-    plane: Plane,
-    reading: Option<Rect>,
+    reading: Option<[Pos2; 4]>,
     viewport: Rect,
-    canvas: Rect,
+    fade_strength: f32,
     strength: f32,
 }
 
@@ -104,6 +104,11 @@ pub fn place(
         layer.arrange(page);
     }
     let canvas = rect(0., 0., layer.aspect, 1.);
+    let reading = if album && layer.album_plane.is_none() {
+        None
+    } else {
+        layer.protected_quad(canvas)
+    };
     let board = Board {
         centre,
         bottom,
@@ -113,12 +118,11 @@ pub fn place(
         depth: thickness,
         rim,
         cut: (strength > 0.99).then_some(bottom),
-        plane,
-        reading: layer
-            .active_area()
-            .filter(|_| layer.style.fade && layer.visible),
+        reading,
         viewport: layer.scene_rect(canvas),
-        canvas,
+        // Restore opacity before the front wall is cut away, including in
+        // perspective where the glass can still project to a visible sliver.
+        fade_strength: strength * ease(facing / 0.12),
         strength,
     };
     (camera, Some(board))
@@ -186,24 +190,28 @@ impl Board {
             );
         }
     }
-    pub fn obstructs(self, camera: &Camera, position: [f32; 3]) -> bool {
-        let Some(area) = self.reading else {
-            return false;
+    /// Approximate the fraction of a projected cube covering the current
+    /// line. Work in screen space so a grazing view cannot turn a small
+    /// camera movement into a jump across the display's local coordinates.
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "the fade removes at most 207 of 255 alpha levels"
+    )]
+    pub(super) fn object_fade(&self, camera: &Camera, position: [f32; 3]) -> u8 {
+        let Some(corners) = self.reading else {
+            return 0;
         };
-        self.plane
-            .unproject(camera.project(position, self.viewport), self.canvas)
-            .is_some_and(|pos| area.expand2(eframe::egui::vec2(0.032, 0.065)).contains(pos))
-    }
-    pub fn fade(mesh: &mut MeshBuilder, first: usize) {
-        let quads = mesh.solid[first..].as_chunks::<6>();
-        debug_assert!(quads.1.is_empty());
-        for mut quad in quads.0.iter().copied() {
-            for v in &mut quad {
-                v.colour[3] = 48;
-            }
-            mesh.transparent.push(quad);
-        }
-        mesh.solid.truncate(first);
+        let centre = camera.project(position, self.viewport);
+        let edge = params::OBJECT_EDGE * self.viewport.height() / camera.ortho_height();
+        let inside = |i: usize| {
+            let inward = (corners[i] - corners[(i + 1) % 4]).rot90().normalized();
+            ease(0.5 + (centre - corners[i]).dot(inward) / edge)
+        };
+        // Opposing edges converge as the display turns edge-on.
+        let vertical = (inside(0) + inside(2) - 1.).max(0.);
+        let horizontal = (inside(1) + inside(3) - 1.).max(0.);
+        (207. * self.fade_strength * vertical * horizontal).round() as u8
     }
 }
 
@@ -229,6 +237,53 @@ mod tests {
         let [x, y, _, w] = plane.map(local);
         canvas.min + eframe::egui::vec2(1. + x / w, 1. - y / w) * canvas.size() * 0.5
     }
+    #[test]
+    fn embedded_displays_fade_gradually_across_the_reading_area_and_side_view() {
+        let data = song(true);
+        let mut camera = Camera::default();
+        for _ in 0..2 {
+            for (mode, y) in [
+                (Mode::Screen, 0.28),
+                (Mode::Wall, 0.13),
+                (Mode::Subtitles, 0.10),
+            ] {
+                let mut style = Style {
+                    mode,
+                    wall_cover: true,
+                    ..Style::default()
+                };
+                let fade_at = |style, yaw, z| {
+                    let mut layer = Frame::new(data.clone(), style, Pose::of(style), 1000, 0, 1.7);
+                    let (view, board) =
+                        place(camera.with_angles(yaw, 0.), None, Some(&mut layer), 0);
+                    board.map_or(0, |b| b.object_fade(&view, [0.5, y, z]))
+                };
+                // A cube on the front wall can stay over the display right
+                // up to the cutaway. One mid-room crosses its side first.
+                for z in [0., PANNER_BOX.0[2]] {
+                    let mut previous = fade_at(style, 0., z);
+                    assert!(
+                        previous > 180,
+                        "{mode:?}: expected a faded cube over the display"
+                    );
+                    for step in 1..=728_u16 {
+                        let yaw = f32::from(step) / 8.;
+                        let fade = fade_at(style, yaw, z);
+                        assert!(
+                            previous.abs_diff(fade) < 20,
+                            "{mode:?} {yaw}°: fade jumped from {previous} to {fade}"
+                        );
+                        previous = fade;
+                    }
+                    assert_eq!(previous, 0);
+                }
+                style.fade = false;
+                assert_eq!(fade_at(style, 0., 0.), 0);
+            }
+            camera.toggle_projection();
+        }
+    }
+
     #[test]
     fn album_wall_and_subtitle_card_keep_separate_projection_and_hit_areas() {
         use crate::lyrics::layout::Target;

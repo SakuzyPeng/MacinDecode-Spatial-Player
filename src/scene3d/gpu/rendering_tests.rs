@@ -477,6 +477,106 @@ fn square_lamp_letters_remain_distinct_at_two_viewing_scales() {
 }
 
 #[test]
+#[ignore = "requires a GPU for the depth-tested embedded display"]
+fn rotating_past_the_embedded_caption_edge_does_not_pop_a_cube() {
+    use crate::lyrics::{
+        Assets, LyricsDocument, Mode, Style,
+        layout::{Frame, Pose},
+    };
+    use crate::scene3d::screen;
+    let (device, queue) = device_and_queue();
+    let rect = Rect::from_min_max(pos2(0., 0.), pos2(168., 124.));
+    let data = std::sync::Arc::new(Assets {
+        lyrics: LyricsDocument::parse(b"[00:00]A"),
+        ..Default::default()
+    });
+    let capture = |yaw, label, active, fade| {
+        let style = Style {
+            mode: Mode::Screen,
+            fade,
+            ..Default::default()
+        };
+        let mut layer = Frame::new(
+            data.clone(),
+            style,
+            Pose::of(style),
+            1000,
+            0,
+            rect.aspect_ratio(),
+        );
+        let (camera, board) = screen::place(
+            Camera::default().with_angles(yaw, 0.),
+            None,
+            Some(&mut layer),
+            0,
+        );
+        let object = SceneObject {
+            position: [0.5, 0.55, 0.],
+            active,
+            gain: 1.,
+            presence: 1.,
+            display_number: 8,
+            channel_label: label,
+            ..Default::default()
+        };
+        let mut mesh = MeshBuilder::default();
+        scene::build(
+            &mut mesh,
+            &camera,
+            rect.height(),
+            SceneInput {
+                board,
+                objects: &[object],
+                show_element_numbers: true,
+                hide_floor_marks: true,
+                ..Default::default()
+            },
+        );
+        let callback = scene_callback(rect, &camera, &mesh).with_lyrics(Some(layer));
+        render(
+            &device,
+            &queue,
+            wgpu::TextureFormat::Rgba8Unorm,
+            &callback,
+            false,
+        )
+    };
+    // The old centre test toggled the entire cube where its projection
+    // crossed x = 0.003 on the glass. Camera travel here is subpixel.
+    let yaw = 55.556_618;
+    for label in [None, Some("Ltf")] {
+        let before = capture(yaw - 0.001, label, true, true);
+        let after = capture(yaw + 0.001, label, true, true);
+        let changed = before
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(after.as_chunks::<4>().0)
+            .filter(|(a, b)| (0..3).any(|c| a[c].abs_diff(b[c]) > 20))
+            .count();
+        eprintln!("{label:?} at {yaw}°: {changed} pixels jumped");
+        assert!(
+            changed <= 6,
+            "{label:?}: {changed} pixels jumped on a subpixel turn"
+        );
+
+        // Fully inside the reading area the entire object, including its
+        // marks, should be a single 48/255 blend against the display.
+        let empty = capture(0., label, false, true);
+        let opaque = capture(0., label, true, false);
+        let faded = capture(0., label, true, true);
+        assert!(opaque.iter().zip(&empty).any(|(a, b)| a.abs_diff(*b) > 20));
+        for ((a, b), c) in empty.into_iter().zip(opaque).zip(faded) {
+            let expected = (u16::from(a) * 207 + u16::from(b) * 48 + 127) / 255;
+            assert!(
+                expected.abs_diff(u16::from(c)) <= 3,
+                "{label:?}: {a} -> {b}, got {c}"
+            );
+        }
+    }
+}
+
+#[test]
 #[ignore = "requires a GPU for the lyric texture and compositing pipeline"]
 fn lyrics_render_timed_text_onto_the_scene() {
     use crate::lyrics::{

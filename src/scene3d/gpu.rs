@@ -25,6 +25,8 @@ pub struct SceneRenderer {
     line: wgpu::RenderPipeline,
     decal: wgpu::RenderPipeline,
     transparent: wgpu::RenderPipeline,
+    faded_depth: wgpu::RenderPipeline,
+    faded_colour: wgpu::RenderPipeline,
     uniforms: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
     vertices: wgpu::Buffer,
@@ -108,55 +110,28 @@ impl SceneRenderer {
             immediate_size: 0,
         });
 
-        let build =
-            |label: &str, cull: Option<wgpu::Face>, bias: wgpu::DepthBiasState, transparent| {
-                build_pipeline(
-                    device,
-                    &layout,
-                    &module,
-                    target_format,
-                    label,
-                    cull,
-                    bias,
-                    transparent,
-                    samples,
-                )
-            };
+        let build = |label, pass| {
+            build_pipeline(
+                device,
+                &layout,
+                &module,
+                target_format,
+                label,
+                pass,
+                samples,
+            )
+        };
 
         let composite_layout = composite_bind_group_layout(device);
         let composite = composite_pipeline(device, &composite_layout, target_format);
         Self {
             lyrics: None,
-            solid: build(
-                "scene3d_solid",
-                Some(wgpu::Face::Back),
-                wgpu::DepthBiasState::default(),
-                false,
-            ),
-            // Culling must be off for both of these. A camera-facing line quad's
-            // winding flips with the view direction, and a floor decal only ever
-            // faces one way.
-            line: build("scene3d_line", None, wgpu::DepthBiasState::default(), false),
-            decal: build(
-                "scene3d_decal",
-                None,
-                // Floor geometry is all coplanar at y = -1, so without a bias it
-                // z-fights. The slope term matters as much as the constant: a
-                // free camera can graze the floor plane, where a constant-only
-                // bias stops being enough.
-                wgpu::DepthBiasState {
-                    constant: -2,
-                    slope_scale: -1.0,
-                    clamp: 0.0,
-                },
-                false,
-            ),
-            transparent: build(
-                "scene3d_transparent",
-                Some(wgpu::Face::Back),
-                wgpu::DepthBiasState::default(),
-                true,
-            ),
+            solid: build("scene3d_solid", ScenePass::Solid),
+            line: build("scene3d_line", ScenePass::Line),
+            decal: build("scene3d_decal", ScenePass::Decal),
+            transparent: build("scene3d_transparent", ScenePass::Transparent),
+            faded_depth: build("scene3d_faded_depth", ScenePass::FadedDepth),
+            faded_colour: build("scene3d_faded_colour", ScenePass::FadedColour),
             uniforms,
             bind_group,
             vertices: device.create_buffer(&wgpu::BufferDescriptor {
@@ -323,23 +298,43 @@ fn composite_pipeline(
     })
 }
 
-/// The scene pipelines share the scene target's format and sample count;
-/// they differ in culling, depth bias and skin overlay blending.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "a pipeline descriptor's inputs do not group into meaningful structs"
-)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ScenePass {
+    Solid,
+    Line,
+    Decal,
+    Transparent,
+    FadedDepth,
+    FadedColour,
+}
+
+/// All passes use the same projection, vertex layout and MSAA sample count.
 fn build_pipeline(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
     module: &wgpu::ShaderModule,
     target_format: wgpu::TextureFormat,
     label: &str,
-    cull: Option<wgpu::Face>,
-    bias: wgpu::DepthBiasState,
-    transparent: bool,
+    pass: ScenePass,
     samples: u32,
 ) -> wgpu::RenderPipeline {
+    // Camera-facing lines can have either winding. The faded stream
+    // includes line digits, so its depth pass also handles the back faces.
+    let cull = match pass {
+        ScenePass::Solid | ScenePass::Transparent => Some(wgpu::Face::Back),
+        ScenePass::Line | ScenePass::Decal | ScenePass::FadedDepth | ScenePass::FadedColour => None,
+    };
+    let blend = matches!(pass, ScenePass::Transparent | ScenePass::FadedColour);
+    let bias = if pass == ScenePass::Decal {
+        // Coplanar floor marks need slope bias at grazing angles.
+        wgpu::DepthBiasState {
+            constant: -2,
+            slope_scale: -1.0,
+            clamp: 0.0,
+        }
+    } else {
+        wgpu::DepthBiasState::default()
+    };
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(label),
         layout: Some(layout),
@@ -364,8 +359,12 @@ fn build_pipeline(
         },
         depth_stencil: Some(wgpu::DepthStencilState {
             format: DEPTH_FORMAT,
-            depth_write_enabled: Some(!transparent),
-            depth_compare: Some(wgpu::CompareFunction::Less),
+            depth_write_enabled: Some(!blend),
+            depth_compare: Some(if pass == ScenePass::FadedColour {
+                wgpu::CompareFunction::Equal
+            } else {
+                wgpu::CompareFunction::Less
+            }),
             stencil: wgpu::StencilState::default(),
             bias,
         }),
@@ -385,10 +384,12 @@ fn build_pipeline(
             }),
             targets: &[Some(wgpu::ColorTargetState {
                 format: target_format,
-                // Skin overlays may carry partial alpha; their quads are
-                // sorted and drawn after all opaque scene geometry.
-                blend: transparent.then_some(wgpu::BlendState::ALPHA_BLENDING),
-                write_mask: wgpu::ColorWrites::ALL,
+                blend: blend.then_some(wgpu::BlendState::ALPHA_BLENDING),
+                write_mask: if pass == ScenePass::FadedDepth {
+                    wgpu::ColorWrites::empty()
+                } else {
+                    wgpu::ColorWrites::ALL
+                },
             })],
             compilation_options: wgpu::PipelineCompilationOptions::default(),
         }),
@@ -407,6 +408,7 @@ pub struct SceneCallback {
     line: Range<u32>,
     decal: Range<u32>,
     transparent: Range<u32>,
+    faded: Range<u32>,
 }
 
 /// `fragment_linear`'s light levels, relative to 203-nit diffuse white. The
@@ -447,12 +449,14 @@ impl SceneCallback {
         let line = to_range(solid.end, mesh.line.len());
         let decal = to_range(line.end, mesh.decal.len());
         let transparent = to_range(decal.end, mesh.transparent.len() * 6);
+        let faded = to_range(transparent.end, mesh.faded.len());
 
-        let mut vertices = Vec::with_capacity(transparent.end as usize);
+        let mut vertices = Vec::with_capacity(faded.end as usize);
         vertices.extend_from_slice(&mesh.solid);
         vertices.extend_from_slice(&mesh.line);
         vertices.extend_from_slice(&mesh.decal);
         vertices.extend(mesh.transparent.iter().flatten().copied());
+        vertices.extend_from_slice(&mesh.faded);
 
         Self {
             lyrics: None,
@@ -463,6 +467,7 @@ impl SceneCallback {
             line,
             decal,
             transparent,
+            faded,
         }
     }
 
@@ -592,10 +597,20 @@ impl SceneCallback {
             layer.paint(&mut pass);
             scene_viewport(&mut pass);
         }
-        if !self.transparent.is_empty() {
-            pass.set_pipeline(&renderer.transparent);
+        if !self.faded.is_empty() || !self.transparent.is_empty() {
             pass.set_bind_group(0, &renderer.bind_group, &[]);
             pass.set_vertex_buffer(0, renderer.vertices.slice(..));
+        }
+        if !self.faded.is_empty() {
+            // Select the nearest surface per MSAA sample before blending.
+            // Its face, lamps and numbers must never accumulate opacity.
+            for pipeline in [&renderer.faded_depth, &renderer.faded_colour] {
+                pass.set_pipeline(pipeline);
+                pass.draw(self.faded.clone(), 0..1);
+            }
+        }
+        if !self.transparent.is_empty() {
+            pass.set_pipeline(&renderer.transparent);
             pass.draw(self.transparent.clone(), 0..1);
         }
         if !physical

@@ -296,7 +296,9 @@ For **Screen** and **Lyrics Wall**, choose **In front wall** or **Floating outsi
 remembers its own **Thickness** from 0.5% to 6% of room depth. The defaults are 3% and 1.5%
 respectively. Moving the camera keeps the layout fixed. The embedded screen cuts away with
 the front wall. Choose **BACK** to look over the listener's shoulder. **Fade objects over lyrics**
-dims cubes crossing its current line. The floating display faces the viewer above the objects
+gradually fades cubes, numbers and channel lettering as they cover the current line or album
+details. They return to full opacity as they move clear or the display turns edge-on.
+The floating display faces the viewer above the objects
 through pans, zooms and orbits. It holds the previous line at lower brightness during rests
 and shows the first line before singing starts. Screen geometry only affects the picture.
 

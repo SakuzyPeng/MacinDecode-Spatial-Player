@@ -304,7 +304,7 @@ impl Frame {
             ));
         }
     }
-    pub fn active_area(&self) -> Option<Rect> {
+    fn active_area(&self) -> Option<Rect> {
         if self.assets.lyrics.is_none() {
             return self
                 .cover
@@ -322,23 +322,28 @@ impl Frame {
             .reduce(Rect::union)
     }
     pub fn protected(&self, stage: Rect) -> Option<Rect> {
+        self.protected_quad(stage)
+            .map(|quad| Rect::from_points(&quad))
+    }
+    /// Clockwise in screen coordinates. Use the same projection for the
+    /// object's fade and the bounding box reserved by the nameplates.
+    pub fn protected_quad(&self, stage: Rect) -> Option<[Pos2; 4]> {
         if !self.visible
             || (!self.style.fade && (self.pose.physical > 0. || self.album_plane.is_some()))
         {
             return None;
         }
         let area = self.active_area()?;
-        let mut bounds = Rect::NOTHING;
-        for point in [
+        let corners = [
             area.left_top(),
             area.right_top(),
-            area.left_bottom(),
             area.right_bottom(),
-        ] {
+            area.left_bottom(),
+        ];
+        Some(corners.map(|point| {
             let [x, y, _, w] = self.cover_plane().map(point);
-            bounds.extend_with(stage.min + vec2(1. + x / w, 1. - y / w) * stage.size() * 0.5);
-        }
-        Some(bounds)
+            stage.min + vec2(1. + x / w, 1. - y / w) * stage.size() * 0.5
+        }))
     }
     fn reserve_cover(&mut self) -> (f32, f32) {
         self.cover = None;

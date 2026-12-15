@@ -92,6 +92,7 @@ pub struct ViewContext {
 #[derive(Debug, Default)]
 pub struct MeshBuilder {
     pub(super) emission: f32,
+    pub(super) object_fade: u8,
     pub(super) hide_floor_marks: bool,
     /// Back-face culled boxes.
     pub solid: Vec<Vertex>,
@@ -102,6 +103,9 @@ pub struct MeshBuilder {
     pub decal: Vec<Vertex>,
     /// Translucent skin texel quads, sorted far to near after posing.
     pub transparent: Vec<[Vertex; 6]>,
+    /// Faded cubes and their face markings share a depth prepass. Sorting
+    /// their quads individually would blend the grid on top of its own face.
+    pub faded: Vec<Vertex>,
 }
 
 /// An annotation arrow's proportions, all in screen points except the head
@@ -142,10 +146,12 @@ const EDGES: [(usize, usize); 12] = [
 impl MeshBuilder {
     pub fn clear(&mut self) {
         self.emission = 0.0;
+        self.object_fade = 0;
         self.solid.clear();
         self.line.clear();
         self.decal.clear();
         self.transparent.clear();
+        self.faded.clear();
     }
 
     fn stream(&mut self, layer: Layer) -> &mut Vec<Vertex> {
@@ -156,9 +162,21 @@ impl MeshBuilder {
         }
     }
 
-    fn triangle(&mut self, layer: Layer, a: [f32; 3], b: [f32; 3], c: [f32; 3], colour: [u8; 4]) {
+    fn triangle(
+        &mut self,
+        layer: Layer,
+        a: [f32; 3],
+        b: [f32; 3],
+        c: [f32; 3],
+        mut colour: [u8; 4],
+    ) {
         let emission = self.emission;
-        let stream = self.stream(layer);
+        let stream = if self.object_fade == 0 {
+            self.stream(layer)
+        } else {
+            colour[3] = 255 - self.object_fade;
+            &mut self.faded
+        };
         for position in [a, b, c] {
             stream.push(Vertex {
                 position,
