@@ -225,14 +225,36 @@ impl Batch<'_> {
         wall.credits(frame, cover, primary, secondary);
     }
     fn credits(&mut self, frame: &Frame, cover: Rect, base: [f32; 3], sub: [f32; 3]) {
+        // Moving the text along a straight line would drag it over the art.
+        // Crossfade in the two separate slots and shape only visible blocks.
+        let alpha = self.alpha;
+        let side = frame.side_credit_amount();
+        for (beside, weight) in [(false, 1. - side), (true, side)] {
+            self.alpha = alpha * weight;
+            if self.alpha > 0. {
+                self.credit_block(frame, cover, base, sub, beside);
+            }
+        }
+        self.alpha = alpha;
+    }
+    fn credit_block(
+        &mut self,
+        frame: &Frame,
+        cover: Rect,
+        base: [f32; 3],
+        sub: [f32; 3],
+        beside: bool,
+    ) {
         let pixel = frame.style.pixel;
-        let beside = frame.screen_album_beside();
         let (axis, column, limit, top, bottom) = if beside {
             let left = cover.right() + 0.014;
-            let right = 0.376;
+            let right = frame
+                .rows
+                .first()
+                .map_or(0.376, |r| (r.area.left() - 0.014).min(0.376));
             (
                 f32::midpoint(left, right),
-                (right - left).max(0.06),
+                (right - left).max(0.01),
                 0.145,
                 cover.top(),
                 cover.bottom(),
@@ -241,18 +263,21 @@ impl Batch<'_> {
             (cover.center().x, 0.84, 0.09, cover.bottom() + 0.025, 0.96)
         } else if frame.album_plane.is_some() {
             (cover.center().x, 0.64, 0.062, cover.bottom() + 0.025, 0.96)
-        } else if frame.style.screen_album() {
+        } else {
+            let full = if frame.compact_album() {
+                frame.pose.full
+            } else {
+                1.
+            };
+            let above = frame.cover_above();
+            let column = mix(mix(0.28, 0.305, full), 0.90, above);
             (
                 cover.center().x,
-                mix(0.28, 0.305, frame.pose.full),
-                mix(0.091, 0.041, frame.pose.full),
-                cover.bottom() + 0.025,
-                0.97,
+                column.min(2. * (cover.center().x - 0.01)),
+                mix(mix(0.091, 0.041, full), 0.028, above),
+                cover.bottom() + mix(0.025, 0.012, above),
+                mix(0.97, 0.326, above),
             )
-        } else if self.plane.aspect >= 1.12 {
-            (cover.center().x, 0.305, 0.041, cover.bottom() + 0.025, 0.97)
-        } else {
-            (cover.center().x, 0.90, 0.028, cover.bottom() + 0.012, 0.326)
         };
         let width = self.units.x * column;
         let available = (bottom - top).max(0.) * self.units.y;
@@ -313,6 +338,34 @@ impl Batch<'_> {
             }
             y += (credit.height() + gap) * fit;
         }
+    }
+    fn album_divider(&mut self, frame: &Frame, dark: bool) {
+        let Some(row) = frame.rows.first() else {
+            return;
+        };
+        if self.plane.aspect < 1.12 {
+            return;
+        }
+        let side = frame.side_credit_amount();
+        let (x, y, opacity) = if side > 0. {
+            (0.388, 0.14, side)
+        } else {
+            (0.340, 0.11, ease((frame.pose.full - 0.9) / 0.1))
+        };
+        let width = (1. / self.units.x.max(1.)).max(0.0012);
+        // All rows share a left edge. Fade the line in only once the moving
+        // lyric column has cleared the full width of the divider.
+        let clearance = ease((row.area.left() - x - width) / 0.03);
+        let colour = if dark {
+            [0.32, 0.29, 0.26]
+        } else {
+            [0.86, 0.82, 0.76]
+        };
+        self.poly(
+            corners(rect(x, y, width, 1. - 2. * y)),
+            colour,
+            opacity * clearance,
+        );
     }
     fn video_card(&mut self, card: Rect, viewport: [f32; 2]) {
         let stroke = (viewport[0].min(viewport[1]) / 540.).max(1.);
@@ -451,9 +504,8 @@ impl Batch<'_> {
             ideal
         };
         let unit = vec2(scale / units.x, scale / units.y);
-        let beside_cover = style.cover && frame.assets.art.is_some() && self.plane.aspect >= 1.12;
-        let centred = if beside_cover {
-            1. - frame.pose.full
+        let centred = if style.cover && frame.assets.art.is_some() {
+            1. - frame.pose.full * (1. - frame.cover_above())
         } else {
             1.
         };
@@ -674,23 +726,7 @@ pub fn paint(frame: &Frame, viewport: [f32; 2], fonts: &mut Fonts, vertices: &mu
             batch.light = frame.lights[0];
             batch.alpha = frame.cover_amount() * frame.display_alpha();
             batch.cover_frame(r, dark);
-            let rule_x = if !frame.rows.is_empty() && frame.screen_album_beside() {
-                Some((0.388, 0.14, 0.72))
-            } else if !frame.rows.is_empty() && frame.pose.full > 0.5 && batch.plane.aspect >= 1.12
-            {
-                Some((0.340, 0.11, 0.78))
-            } else {
-                None
-            };
-            if let Some((x, y, h)) = rule_x {
-                let rule_w = (1.0 / batch.units.x.max(1.)).max(0.0012);
-                let rule_col = if dark {
-                    [0.32, 0.29, 0.26]
-                } else {
-                    [0.86, 0.82, 0.76]
-                };
-                batch.solid(rect(x, y, rule_w, h), rule_col);
-            }
+            batch.album_divider(frame, dark);
             batch.light = frame.lights[1];
             batch.cover(r);
             batch.credits(frame, r, base, sub);
@@ -947,7 +983,7 @@ mod tests {
             lyrics: LyricsDocument::parse(b"[00:00]line\n[00:00]translation"),
             ..Default::default()
         });
-        for aspect in [0.5625, 1.0, 1.78, 2.4] {
+        for aspect in [0.28, 0.5625, 1.0, 1.78, 2.4] {
             let style = Style {
                 mode: Mode::Screen,
                 outside: true,
@@ -971,7 +1007,7 @@ mod tests {
                         bounds.extend_with(local);
                     }
                 }
-                if frame.screen_album_beside() {
+                if frame.side_credit_amount() > 0. {
                     let expected_axis = f32::midpoint(art.right() + 0.014, 0.376);
                     assert!(bounds.is_positive() && bounds.left() > art.right());
                     assert!(bounds.right() < frame.rows[0].area.left());
@@ -987,6 +1023,152 @@ mod tests {
             }
         }
     }
+    fn album_song() -> Arc<Assets> {
+        Arc::new(Assets {
+            title: "Title".into(),
+            artist: "Artist".into(),
+            art: Some(Arc::new(crate::lyrics::TrackArtwork {
+                size: [800, 800],
+                rgba: Vec::new(),
+            })),
+            lyrics: LyricsDocument::parse(
+                "[00:00]这是一行歌词用来检查布局切换时的分隔线".as_bytes(),
+            ),
+            ..Default::default()
+        })
+    }
+
+    fn page_transition(style: Style, full: f32) -> Pose {
+        Pose {
+            full,
+            page: full,
+            physical: 1. - full,
+            ..Pose::of(style)
+        }
+    }
+
+    #[test]
+    fn album_credits_crossfade_in_both_directions_without_moving_onto_the_cover() {
+        use crate::lyrics::Mode;
+        let data = album_song();
+        let mut atlas = fonts::atlas();
+        let mut vertices = Vec::new();
+        for mode in [Mode::Screen, Mode::Wall] {
+            let style = Style {
+                mode,
+                outside: true,
+                screen_cover: true,
+                ..Default::default()
+            };
+            for full in [0.4999, 0.5001] {
+                let pose = Pose {
+                    full,
+                    ..Pose::of(style)
+                };
+                let mut frame = Frame::new(data.clone(), style, pose, 1000, 0, 16. / 9.);
+                let (canvas, _) = frame.fit_player(rect(0., 0., 1318., 758.), 19., 0);
+                let cover = frame.cover.unwrap();
+                assert!(frame.cover_amount() >= 1.);
+                paint(&frame, canvas.size().into(), &mut atlas, &mut vertices);
+                for ink in [WHITE, SUB] {
+                    let mut below = 0_f32;
+                    let mut beside = 0_f32;
+                    for v in vertices.iter().filter(|v| v.tint[..3] == ink) {
+                        let p = pos2(f32::midpoint(1., v.clip[0]), (1. - v.clip[1]) * 0.5);
+                        let local = frame.plane.unproject(p, rect(0., 0., 1., 1.)).unwrap();
+                        if local.y > cover.bottom() {
+                            below = below.max(v.tint[3]);
+                        } else {
+                            assert!(local.x > cover.right() && local.x < frame.rows[0].area.left());
+                            beside = beside.max(v.tint[3]);
+                        }
+                    }
+                    assert!((below - 0.5).abs() < 0.01, "{mode:?} {full} below={below}");
+                    assert!(
+                        (beside - 0.5).abs() < 0.01,
+                        "{mode:?} {full} beside={beside}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn compact_credits_reach_the_portrait_page_header_continuously() {
+        use crate::lyrics::Mode;
+        let data = album_song();
+        let mut atlas = fonts::atlas();
+        let mut vertices = Vec::new();
+        for mode in [Mode::Screen, Mode::Page] {
+            let style = Style {
+                mode,
+                outside: true,
+                screen_cover: true,
+                dark_screen: false,
+                ..Default::default()
+            };
+            let mut last: Option<Rect> = None;
+            for step in 0..=100_u16 {
+                let full = f32::from(step) / 100.;
+                let pose = page_transition(style, full);
+                let frame = Frame::new(data.clone(), style, pose, 1000, 0, 9. / 16.);
+                let art = frame.cover.unwrap();
+                if let Some(previous) = last {
+                    assert!(
+                        previous.center().distance(art.center()) < 0.055,
+                        "{mode:?} step={step}"
+                    );
+                }
+                last = Some(art);
+                if step >= 99 {
+                    paint(&frame, [1080., 1920.], &mut atlas, &mut vertices);
+                    let mut bounds = Rect::NOTHING;
+                    for v in vertices
+                        .iter()
+                        .filter(|v| v.tint[..3] == DARK || v.tint[..3] == SECONDARY)
+                    {
+                        bounds.extend_with(pos2(v.clip[0], v.clip[1]));
+                    }
+                    assert!(bounds.is_positive() && bounds.center().x.abs() < 0.01);
+                    assert!(bounds.min.y > frame.plane.map(frame.rows[0].area.left_top())[1]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn album_divider_clears_the_lyric_column_throughout_page_transitions() {
+        use crate::lyrics::Mode;
+        let data = album_song();
+        let mut atlas = fonts::atlas();
+        let mut vertices = Vec::new();
+        for screen_cover in [false, true] {
+            let style = Style {
+                mode: Mode::Page,
+                outside: true,
+                dark_screen: false,
+                screen_cover,
+                ..Default::default()
+            };
+            for step in 0..=100_u16 {
+                let full = f32::from(step) / 100.;
+                let pose = page_transition(style, full);
+                let frame = Frame::new(data.clone(), style, pose, 1000, 0, 16. / 9.);
+                paint(&frame, [1280., 720.], &mut atlas, &mut vertices);
+                let divider = vertices
+                    .iter()
+                    .filter(|v| v.tint[..3] == [0.86, 0.82, 0.76]);
+                if step == 100 || (step == 0 && screen_cover) {
+                    assert!(divider.clone().next().is_some());
+                }
+                let left = frame.plane.map(frame.rows[0].area.left_top())[0];
+                for v in divider {
+                    assert!(v.clip[0] < left, "full={full}, screen_cover={screen_cover}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn long_mixed_title_wraps_at_a_larger_size_than_the_artist() {
         let mut fonts = fonts::atlas();

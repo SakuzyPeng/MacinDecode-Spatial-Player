@@ -275,9 +275,10 @@ lyrics nor artwork keep the object view.
 
 The caption card vertically centers the original and translation together, or a single line on
 its own. The lyric highlights and pixel arrow use the same orange as the scene counters.
-The title and artist are centered beneath the cover in the selected lyric typeface. Long titles
-wrap first. The artist's size follows the title. Each field has room for two lines with an
-ellipsis for any remaining text.
+The title and artist normally sit centered beneath the cover in the selected lyric typeface,
+with up to two lines each. In **Screen** mode with lyrics, wide displays center them to the
+right of the cover and allow up to three lines for the title. The artist's size follows the
+title. Long text wraps first, then ends with an ellipsis if it still doesn't fit.
 When artwork is missing or hidden, each line and its translation are centered across the page.
 
 Open the layout menu or **Lyrics settings…** to move artwork from the transport.

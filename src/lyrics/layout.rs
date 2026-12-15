@@ -295,7 +295,7 @@ impl Frame {
             amount,
             Some((canvas.height(), separation)),
         );
-        if self.pose.full > 0. || self.style.screen_album() {
+        if self.pose.full > 0. || self.compact_album() {
             self.arrange(page);
         }
         let card = (amount > 0.)
@@ -356,7 +356,7 @@ impl Frame {
         self.pose.shown * mix(1., self.wall_opacity, self.pose.inset())
     }
     pub fn cover_amount(&self) -> f32 {
-        if self.style.screen_album() || self.album_plane.is_some() {
+        if self.compact_album() || self.album_plane.is_some() {
             1.
         } else {
             self.pose.full
@@ -413,48 +413,77 @@ impl Frame {
             stage.min + vec2(1. + x / w, 1. - y / w) * stage.size() * 0.5
         }))
     }
-    pub fn screen_album_beside(&self) -> bool {
-        self.assets.lyrics.is_some()
-            && self.style.screen_album()
-            && self.pose.full < 0.5
-            && self.plane.aspect >= 2.2
+    pub(super) fn compact_album(&self) -> bool {
+        // The style already names the destination. Keep the compact cover
+        // on stage on the return trip too. Physical + page includes Screen,
+        // Wall and Page, while full accounts for just Wall and Page.
+        self.style.screen_album()
+            || (self.style.mode.full()
+                && self.style.cover
+                && self.style.screen_cover
+                && self.pose.physical + self.pose.page > self.pose.full)
+    }
+    fn compact_side(&self) -> f32 {
+        // A morphing display can cross the wide-screen breakpoint. Taper
+        // the blend range to zero so a settled screen has one layout.
+        const WIDE: f32 = 2.2;
+        if self.pose.full <= 0. {
+            f32::from(self.plane.aspect >= WIDE)
+        } else {
+            let span = 1.2 * (self.pose.full / 0.1).min(1.);
+            ease(0.5 + (self.plane.aspect - WIDE) / span)
+        }
+    }
+    pub(super) fn side_credit_amount(&self) -> f32 {
+        if self.assets.lyrics.is_none() || self.album_plane.is_some() || !self.compact_album() {
+            return 0.;
+        }
+        self.compact_side() * ease((0.7 - self.pose.full) / 0.4)
+    }
+    pub(super) fn cover_above(&self) -> f32 {
+        let full = self.pose.full;
+        if !self.compact_album() || full >= 1. {
+            return f32::from(self.plane.aspect < 1.12);
+        }
+        // A portrait page ends with the album above the lyrics. Move it
+        // there after the side credits have faded and the rows have shrunk.
+        ease((full - 0.7) / 0.3) * ease((1.12 - self.plane.aspect) / (1. - full))
     }
     fn reserve_cover(&mut self) -> (f32, f32) {
         self.cover = None;
         let full = self.pose.full;
         let aspect = self.plane.aspect;
-        let wide = aspect >= 1.12;
-        let mut margin = 0.;
-        let mut top = 0.;
+        let compact = self.compact_album();
         let Some(art) = self.assets.art.as_ref().filter(|_| self.style.cover) else {
-            return (margin, top);
+            return (0., 0.);
         };
-        if self.assets.lyrics.is_none() && (self.style.screen_album() || full > 0.) {
-            self.cover = Some(contain(art.size, rect(0.08, 0.06, 0.84, 0.56), aspect));
-        } else if self.style.screen_album() {
-            let full_cover = contain(art.size, rect(0.036, 0.12, 0.267, 0.59), aspect);
-            if aspect >= 2.2 {
-                margin = mix(0.39, 0.338, full);
-                let compact_slot = rect(0.022, 0.10, 0.185, 0.80);
-                let fitted = contain(art.size, compact_slot, aspect);
-                let compact_cover =
-                    Rect::from_min_size(pos2(compact_slot.left(), fitted.top()), fitted.size());
-                self.cover = Some(compact_cover.lerp_towards(&full_cover, full));
-            } else {
-                margin = mix(0.30, 0.338, full);
-                let compact_cover = contain(art.size, rect(0.02, 0.065, 0.26, 0.50), aspect);
-                self.cover = Some(compact_cover.lerp_towards(&full_cover, full));
-            }
-        } else if full > 0. {
-            if wide {
-                margin = 0.338 * full;
-                self.cover = Some(contain(art.size, rect(0.036, 0.12, 0.267, 0.59), aspect));
-            } else {
-                top = 0.345 * full;
-                self.cover = Some(contain(art.size, rect(0.18, 0.025, 0.64, 0.185), aspect));
-            }
+        if !compact && full <= 0. {
+            return (0., 0.);
         }
-        (margin, top)
+        if self.assets.lyrics.is_none() {
+            self.cover = Some(contain(art.size, rect(0.08, 0.06, 0.84, 0.56), aspect));
+            return (0., 0.);
+        }
+        let mut cover = contain(art.size, rect(0.036, 0.12, 0.267, 0.59), aspect);
+        let mut margin = 0.338 * full;
+        if compact {
+            let side = self.compact_side();
+            let stacked = contain(art.size, rect(0.02, 0.065, 0.26, 0.50), aspect);
+            let slot = rect(0.022, 0.10, 0.185, 0.80);
+            let fitted = contain(art.size, slot, aspect);
+            let beside = Rect::from_min_size(pos2(slot.left(), fitted.top()), fitted.size());
+            cover = stacked
+                .lerp_towards(&beside, side)
+                .lerp_towards(&cover, full);
+            margin += mix(0.30, 0.39, side) * (1. - full);
+        }
+        let above = self.cover_above();
+        if above > 0. {
+            let header = contain(art.size, rect(0.18, 0.025, 0.64, 0.185), aspect);
+            cover = cover.lerp_towards(&header, above);
+        }
+        self.cover = Some(cover);
+        (margin * (1. - above), 0.345 * full * above)
     }
     pub fn arrange(&mut self, page: usize) {
         let (margin, top) = self.reserve_cover();
