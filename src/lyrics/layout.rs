@@ -353,6 +353,12 @@ impl Frame {
             stage.min + vec2(1. + x / w, 1. - y / w) * stage.size() * 0.5
         }))
     }
+    pub fn screen_album_beside(&self) -> bool {
+        self.assets.lyrics.is_some()
+            && self.style.screen_album()
+            && self.pose.full < 0.5
+            && self.plane.aspect >= 2.2
+    }
     fn reserve_cover(&mut self) -> (f32, f32) {
         self.cover = None;
         let full = self.pose.full;
@@ -366,10 +372,19 @@ impl Frame {
         if self.assets.lyrics.is_none() && (self.style.screen_album() || full > 0.) {
             self.cover = Some(contain(art.size, rect(0.08, 0.06, 0.84, 0.56), aspect));
         } else if self.style.screen_album() {
-            margin = mix(0.30, 0.338, full);
-            let slot =
-                rect(0.02, 0.065, 0.26, 0.50).lerp_towards(&rect(0.036, 0.12, 0.267, 0.59), full);
-            self.cover = Some(contain(art.size, slot, aspect));
+            let full_cover = contain(art.size, rect(0.036, 0.12, 0.267, 0.59), aspect);
+            if aspect >= 2.2 {
+                margin = mix(0.39, 0.338, full);
+                let compact_slot = rect(0.022, 0.10, 0.185, 0.80);
+                let fitted = contain(art.size, compact_slot, aspect);
+                let compact_cover =
+                    Rect::from_min_size(pos2(compact_slot.left(), fitted.top()), fitted.size());
+                self.cover = Some(compact_cover.lerp_towards(&full_cover, full));
+            } else {
+                margin = mix(0.30, 0.338, full);
+                let compact_cover = contain(art.size, rect(0.02, 0.065, 0.26, 0.50), aspect);
+                self.cover = Some(compact_cover.lerp_towards(&full_cover, full));
+            }
         } else if full > 0. {
             if wide {
                 margin = 0.338 * full;
@@ -413,9 +428,9 @@ impl Frame {
         };
         let opacity = |distance: f32| {
             if self.style.dim {
-                (0.83 - distance * 0.2).clamp(0.17, 0.72)
+                (0.85 - distance * 0.18).clamp(0.24, 0.76)
             } else {
-                0.69
+                0.72
             }
         };
         let tr = self.style.translation;

@@ -21,6 +21,44 @@ fn pixel(in:Out)->vec4f{
     var ink=in.tint;
     if kind==3.0 {
         ink*=textureSampleLevel(cover,filtering,in.uv,0.);
+    } else if kind<0.0 {
+        // Architectural slate / paper niche backing: subtle top cove wash,
+        // perspective-uniform recess shadow around all four edges, and an
+        // inner hairline reveal. Output stays bounded in sRGB [0, 1] before
+        // HDR paper scaling.
+        let aspect=max(in.pattern.x,0.2);
+        let niche=clamp(in.pattern.y,0.0,1.0);
+        let dark=in.material.z>0.5;
+        let sx=select(1.0,aspect,aspect>1.0);
+        let sy=select(1.0/aspect,1.0,aspect>1.0);
+        let left=in.uv.x*sx;
+        let right=(1.0-in.uv.x)*sx;
+        let top=in.uv.y*sy;
+        let bottom=(1.0-in.uv.y)*sy;
+        let edge=0.045;
+        let sh_top=pow(clamp(1.0-top/(edge*1.15),0.0,1.0),2.2);
+        let sh_bot=pow(clamp(1.0-bottom/(edge*0.72),0.0,1.0),2.2)*0.60;
+        let sh_side=pow(clamp(1.0-min(left,right)/(edge*0.85),0.0,1.0),2.2)*0.72;
+        let recess=clamp(max(max(sh_top,sh_bot),sh_side),0.0,1.0)*niche;
+        let y=clamp(in.uv.y,0.0,1.0);
+        var rgb=ink.rgb;
+        if dark {
+            let wash=(1.0-smoothstep(0.0,0.42,y))*0.024*niche;
+            let falloff=smoothstep(0.62,1.0,y)*0.020*niche;
+            rgb=rgb+vec3f(wash,wash*0.92,wash*0.80)-vec3f(falloff);
+            rgb=mix(rgb,rgb*vec3f(0.52,0.50,0.48),recess*0.52);
+        } else {
+            let top_wash=(1.0-smoothstep(0.0,0.11,y))*0.015*niche;
+            let bot_wash=smoothstep(0.86,1.0,y)*0.010*niche;
+            let tone=vec3f(0.75,0.88,1.05);
+            rgb=rgb-tone*(top_wash+bot_wash);
+            rgb=mix(rgb,vec3f(0.76,0.71,0.64),recess*0.36);
+        }
+        let min_d=min(min(left,right),min(top,bottom));
+        let hairline=(1.0-smoothstep(0.0,0.0055,min_d))*niche;
+        let rim_col=select(vec3f(0.45,0.39,0.32),vec3f(0.58,0.52,0.46),dark);
+        let rim_mix=select(0.28,0.16,dark);
+        ink=vec4f(clamp(mix(rgb,rim_col,hairline*rim_mix),vec3f(0.0),vec3f(1.0)),ink.a);
     } else if kind!=0.0 {
         let pos=vec2u(floor(in.uv));
         if kind==1.0 {

@@ -356,7 +356,7 @@ fn add_switching_room(
     inside: InRoom<'_>,
     stages: Stages,
     view: &ViewContext,
-    cut: Option<f32>,
+    cut: Option<super::screen::Cutout>,
 ) -> Stance {
     let room = inside.view;
     let floor = floor_of(Some(inside));
@@ -420,6 +420,64 @@ fn grown(centre: [f32; 3], size: [f32; 3], amount: f32, floor: f32) -> ([f32; 3]
     )
 }
 
+/// Carve an axis-aligned rectangular hole out of `[x0, x1, y0, y1]`, returning
+/// up to four non-overlapping strips surrounding the opening.
+fn subtract_cutout(
+    rect: [f32; 4],
+    hole: super::screen::Cutout,
+    min_span: f32,
+) -> [Option<[f32; 4]>; 4] {
+    let [x0, x1, y0, y1] = rect;
+    if hole.right <= x0 || hole.left >= x1 || hole.top <= y0 || hole.bottom >= y1 {
+        return [Some(rect), None, None, None];
+    }
+    let hx0 = hole.left.max(x0);
+    let hx1 = hole.right.min(x1);
+    let hy0 = hole.bottom.max(y0);
+    let hy1 = hole.top.min(y1);
+    let piece = |a: f32, b: f32, c: f32, d: f32| {
+        (b - a > min_span && d - c > min_span).then_some([a, b, c, d])
+    };
+    [
+        piece(x0, x1, y0, hy0),
+        piece(x0, x1, hy1, y1),
+        piece(x0, hx0, hy0, hy1),
+        piece(hx1, x1, hy0, hy1),
+    ]
+}
+
+fn add_wall_with_cutout(
+    mesh: &mut MeshBuilder,
+    corners: [[f32; 3]; 4],
+    inward: [f32; 3],
+    bare: Rgb,
+    hole: super::screen::Cutout,
+    view: &ViewContext,
+) {
+    let x0 = corners.iter().map(|p| p[0]).fold(f32::INFINITY, f32::min);
+    let x1 = corners
+        .iter()
+        .map(|p| p[0])
+        .fold(f32::NEG_INFINITY, f32::max);
+    let y0 = corners.iter().map(|p| p[1]).fold(f32::INFINITY, f32::min);
+    let y1 = corners
+        .iter()
+        .map(|p| p[1])
+        .fold(f32::NEG_INFINITY, f32::max);
+    let z = corners[0][2];
+    for [rx0, rx1, ry0, ry1] in subtract_cutout([x0, x1, y0, y1], hole, 0.0001)
+        .into_iter()
+        .flatten()
+    {
+        mesh.add_surface(
+            [[rx0, ry0, z], [rx1, ry0, z], [rx1, ry1, z], [rx0, ry1, z]],
+            inward,
+            bare,
+            view,
+        );
+    }
+}
+
 /// The modelled room, cut away towards the camera.
 ///
 /// The surfaces between the camera and the room are left as edges. Far
@@ -434,7 +492,7 @@ fn add_room_view(
     floor: f32,
     rise: f32,
     view: &ViewContext,
-    cut: Option<f32>,
+    cut: Option<super::screen::Cutout>,
 ) {
     let fade = 1.0 - rise;
     let room_floor = room.floor_y();
@@ -482,36 +540,39 @@ fn add_room_view(
                 );
                 return;
             }
-            let limit = cut.filter(|_| surface == Surface::Front);
-            if limit.is_some_and(|y| y <= floor + 0.0001) {
-                return;
+            let opening = cut.filter(|_| surface == Surface::Front);
+            let corners = room.corners(surface).map(lift);
+            if let Some(hole) = opening {
+                add_wall_with_cutout(mesh, corners, inward, bare, hole, view);
+            } else {
+                mesh.add_surface(corners, inward, bare, view);
             }
-            mesh.add_surface(
-                room.corners(surface).map(lift).map(|mut p| {
-                    if let Some(y) = limit {
-                        p[1] = p[1].min(y);
-                    }
-                    p
-                }),
-                inward,
-                bare,
-                view,
-            );
             for panel in room.panels(surface) {
                 let mut size = panel.size;
                 if rise < 1.0 {
                     size[1] *= rise;
                 }
-                let mut centre = lift(panel.centre);
-                if let Some(y) = limit {
-                    let bottom = centre[1] - size[1] / 2.;
-                    size[1] = size[1].min(y - bottom);
-                    if size[1] <= 0. {
-                        continue;
+                let centre = lift(panel.centre);
+                if let Some(hole) = opening {
+                    let rect = [
+                        centre[0] - size[0] * 0.5,
+                        centre[0] + size[0] * 0.5,
+                        centre[1] - size[1] * 0.5,
+                        centre[1] + size[1] * 0.5,
+                    ];
+                    for [rx0, rx1, ry0, ry1] in
+                        subtract_cutout(rect, hole, 0.004).into_iter().flatten()
+                    {
+                        mesh.add_box(
+                            [f32::midpoint(rx0, rx1), f32::midpoint(ry0, ry1), centre[2]],
+                            [rx1 - rx0, ry1 - ry0, size[2]],
+                            fabric,
+                            view,
+                        );
                     }
-                    centre[1] = bottom + size[1] / 2.;
+                } else {
+                    mesh.add_box(centre, size, fabric, view);
                 }
-                mesh.add_box(centre, size, fabric, view);
             }
         });
     }
@@ -2534,5 +2595,30 @@ mod tests {
                 .any(|e| (*e - (TRAIL_EMISSION + 1.0)).abs() < 1e-6),
             "the newest trail mark is tagged as a trail at full emission"
         );
+    }
+
+    #[test]
+    fn front_wall_cutout_preserves_surrounding_border_and_acoustic_panels() {
+        let wall = [-1.0, 1.0, -0.7, 0.5];
+        let hole = super::super::screen::Cutout {
+            left: -0.89,
+            right: 0.89,
+            bottom: -0.59,
+            top: 0.43,
+        };
+        let pieces: Vec<_> = subtract_cutout(wall, hole, 0.001)
+            .into_iter()
+            .flatten()
+            .collect();
+        assert_eq!(pieces.len(), 4);
+        let wall_area = (wall[1] - wall[0]) * (wall[3] - wall[2]);
+        let hole_area = (hole.right - hole.left) * (hole.top - hole.bottom);
+        let kept_area: f32 = pieces.iter().map(|p| (p[1] - p[0]) * (p[3] - p[2])).sum();
+        assert!((kept_area - (wall_area - hole_area)).abs() < 1e-4);
+        for p in &pieces {
+            let overlaps =
+                p[0] < hole.right && p[1] > hole.left && p[2] < hole.top && p[3] > hole.bottom;
+            assert!(!overlaps, "strip {p:?} overlaps cutout {hole:?}");
+        }
     }
 }

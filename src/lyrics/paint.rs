@@ -25,11 +25,12 @@ pub struct Vertex {
 // can emit two quads. Bound the entire batch to 24 MiB, in complete quads.
 const MAX_VERTICES: usize = 6 * 65_536;
 
-const WHITE: [f32; 3] = [0.95, 0.96, 1.];
-const SUB: [f32; 3] = [0.75, 0.81, 0.93];
-const DARK: [f32; 3] = [0.19, 0.15, 0.115];
-const SECONDARY: [f32; 3] = [0.4, 0.31, 0.22];
-const NIGHT: [f32; 3] = [0.083, 0.117, 0.20];
+// Warm architectural palette aligned with the paper-and-ink room theme.
+const WHITE: [f32; 3] = [0.988, 0.973, 0.945];
+const SUB: [f32; 3] = [0.831, 0.788, 0.729];
+const DARK: [f32; 3] = [0.13, 0.105, 0.08];
+const SECONDARY: [f32; 3] = [0.38, 0.32, 0.26];
+const SLATE: [f32; 3] = [0.227, 0.204, 0.180];
 
 fn srgb(colour: Color32) -> [f32; 3] {
     let [r, g, b, _] = colour.to_normalized_gamma_f32();
@@ -45,6 +46,16 @@ struct Credit {
 }
 impl Credit {
     fn layout(fonts: &mut Fonts, text: &str, pixel: bool, em: f32, width: f32) -> Self {
+        Self::layout_rows(fonts, text, pixel, em, width, 2)
+    }
+    fn layout_rows(
+        fonts: &mut Fonts,
+        text: &str,
+        pixel: bool,
+        em: f32,
+        width: f32,
+        max_rows: usize,
+    ) -> Self {
         let face = fonts::face(pixel, fonts::japanese(text));
         let mut view = fonts.with_pixels_per_point(1.);
         let mut scale = em / face.size;
@@ -58,13 +69,14 @@ impl Credit {
                 Color32::WHITE,
                 width / scale,
             );
-            job.wrap.max_rows = 2;
+            job.wrap.max_rows = max_rows;
             view.layout_job(job)
         };
         let mut galley = wrap(scale);
-        // Try a smaller step only if two lines cannot show the whole name.
+        // Try a smaller step only if the allowed rows cannot show the whole name.
         // Never sacrifice readability for an arbitrarily long metadata tag.
-        if galley.elided && (!pixel || scale > 2.) {
+        let min_pixel = if max_rows > 2 { 1. } else { 2. };
+        if galley.elided && (!pixel || scale > min_pixel) {
             let smaller = if pixel { scale - 1. } else { scale * 0.84 };
             let candidate = wrap(smaller);
             if !candidate.elided {
@@ -118,6 +130,53 @@ impl Batch<'_> {
     fn solid(&mut self, r: Rect, colour: [f32; 3]) {
         self.quad(r, Rect::ZERO, colour, 0., 1.);
     }
+    fn poly(&mut self, corners: [eframe::egui::Pos2; 4], colour: [f32; 3], alpha: f32) {
+        let a = self.alpha * alpha;
+        if a <= 0. || self.vertices.len() + 6 > MAX_VERTICES {
+            return;
+        }
+        for idx in [0, 1, 2, 2, 3, 0] {
+            self.vertices.push(Vertex {
+                clip: self.plane.map(corners[idx]),
+                uv: [0., 0.],
+                tint: [colour[0], colour[1], colour[2], a],
+                material: [0., self.light, 1., self.clip_bottom],
+                pattern: [0., 0.],
+            });
+        }
+    }
+    fn panel(&mut self, r: Rect, colour: [f32; 3], dark: bool, niche: f32) {
+        if !r.is_positive() || self.alpha <= 0. || self.vertices.len() >= MAX_VERTICES {
+            return;
+        }
+        let aspect = self.plane.aspect;
+        let dark_flag = f32::from(dark);
+        for corner in [0, 1, 2, 2, 3, 0] {
+            let select = |rect: Rect| match corner {
+                0 => rect.left_top(),
+                1 => rect.right_top(),
+                2 => rect.right_bottom(),
+                _ => rect.left_bottom(),
+            };
+            let p = select(r);
+            self.vertices.push(Vertex {
+                clip: self.plane.map(p),
+                uv: [p.x, p.y],
+                tint: [colour[0], colour[1], colour[2], self.alpha],
+                material: [-1.0, self.light, dark_flag, self.clip_bottom],
+                pattern: [aspect, niche],
+            });
+        }
+    }
+    fn cover_frame(&mut self, r: Rect, dark: bool) {
+        let pad = vec2(1.0 / self.units.x.max(1.), 1.0 / self.units.y.max(1.));
+        let edge = if dark {
+            [0.33, 0.30, 0.27]
+        } else {
+            [0.82, 0.77, 0.70]
+        };
+        self.solid(r.expand2(pad), edge);
+    }
     fn cover(&mut self, r: Rect) {
         self.quad(r, rect(0., 0., 1., 1.), [1.; 3], 3., 1.);
     }
@@ -134,10 +193,13 @@ impl Batch<'_> {
             pattern_offset: Vec2::ZERO,
             resting_ink: Rect::NOTHING,
         };
-        wall.solid(
+        wall.panel(
             rect(0., 0., 1., 1.),
-            if dark { NIGHT } else { srgb(theme::STAGE) },
+            if dark { SLATE } else { srgb(theme::SURFACE) },
+            dark,
+            1.0,
         );
+        wall.cover_frame(cover, dark);
         wall.light = frame.lights[1];
         wall.cover(cover);
         let (primary, secondary) = if dark {
@@ -149,26 +211,47 @@ impl Batch<'_> {
     }
     fn credits(&mut self, frame: &Frame, cover: Rect, base: [f32; 3], sub: [f32; 3]) {
         let pixel = frame.style.pixel;
-        let (column, limit, bottom) = if frame.assets.lyrics.is_none() {
-            (0.84, 0.09, 0.96)
+        let beside = frame.screen_album_beside();
+        let (axis, column, limit, top, bottom) = if beside {
+            let left = cover.right() + 0.014;
+            let right = 0.376;
+            (
+                f32::midpoint(left, right),
+                (right - left).max(0.06),
+                0.145,
+                cover.top(),
+                cover.bottom(),
+            )
+        } else if frame.assets.lyrics.is_none() {
+            (cover.center().x, 0.84, 0.09, cover.bottom() + 0.025, 0.96)
         } else if frame.album_plane.is_some() {
-            (0.64, 0.062, 0.96)
+            (cover.center().x, 0.64, 0.062, cover.bottom() + 0.025, 0.96)
         } else if frame.style.screen_album() {
             (
+                cover.center().x,
                 mix(0.28, 0.305, frame.pose.full),
                 mix(0.091, 0.041, frame.pose.full),
+                cover.bottom() + 0.025,
                 0.97,
             )
         } else if self.plane.aspect >= 1.12 {
-            (0.305, 0.041, 0.97)
+            (cover.center().x, 0.305, 0.041, cover.bottom() + 0.025, 0.97)
         } else {
-            (0.90, 0.028, 0.326)
+            (cover.center().x, 0.90, 0.028, cover.bottom() + 0.012, 0.326)
         };
         let width = self.units.x * column;
-        let top = cover.bottom() + if bottom < 0.5 { 0.012 } else { 0.025 };
         let available = (bottom - top).max(0.) * self.units.y;
-        let nominal = (width * 0.078).min(self.units.y * limit);
-        let title = Credit::layout(self.fonts, &frame.assets.title, pixel, nominal, width);
+        let width_ratio = if beside { 0.105 } else { 0.078 };
+        let nominal = (width * width_ratio).min(self.units.y * limit);
+        let title_rows = if beside { 3 } else { 2 };
+        let title = Credit::layout_rows(
+            self.fonts,
+            &frame.assets.title,
+            pixel,
+            nominal,
+            width,
+            title_rows,
+        );
         let artist_em = (title.em * 0.70).max(title.em.min(12.));
         let artist = Credit::layout(self.fonts, &frame.assets.artist, pixel, artist_em, width);
         let gap = if title.height() > 0. && artist.height() > 0. {
@@ -176,8 +259,13 @@ impl Batch<'_> {
         } else {
             0.
         };
-        let fit = (available / (title.height() + gap + artist.height()).max(1.)).min(1.);
-        let mut y = top * self.units.y;
+        let total = title.height() + gap + artist.height();
+        let fit = (available / total.max(1.)).min(1.);
+        let mut y = if beside {
+            cover.center().y * self.units.y - total * fit * 0.5
+        } else {
+            top * self.units.y
+        };
         self.light = frame.lights[0];
         for (credit, colour) in [(title, base), (artist, sub)] {
             let scale = credit.scale * fit;
@@ -188,7 +276,7 @@ impl Batch<'_> {
                     continue;
                 }
                 let mut origin = vec2(
-                    cover.center().x * self.units.x - bounds.center().x * scale,
+                    axis * self.units.x - bounds.center().x * scale,
                     y + (line.pos.y - credit.galley.mesh_bounds.top()) * scale,
                 );
                 if pixel {
@@ -248,18 +336,136 @@ impl Batch<'_> {
         if strength <= 0. {
             return;
         }
-        // The floating display stays aligned to the viewer. Project its
-        // narrow lower return and the front rim in the same local coordinates.
-        let h = frame.style.depths[1].clamp(0.5, 6.) * 0.004 * strength;
-        let rim = 0.007 * strength;
-        let pad = rim / self.plane.aspect;
-        self.solid(
-            rect(-pad, h - rim, 1. + 2. * pad, 1. + 2. * rim),
-            [0.39, 0.35, 0.30],
+        // Build a stepped architectural slab with oblique 3D thickness,
+        // directional bevel lighting, a recessed inner shadow collar, and
+        // soft ambient drop shadows so the floating display reads as solid.
+        let aspect = self.plane.aspect.max(0.2);
+        let full = frame.pose.full;
+        let depth_pct = frame.style.depths[1].clamp(0.5, 6.);
+        let scale_y = mix(2.2, 1.0, full);
+        let extrude_y = (depth_pct * 0.011 * scale_y * strength).min(0.11 * strength);
+        let extrude_x = (extrude_y * 0.72) / aspect;
+
+        let outer_y = (0.014 * scale_y * strength).min(0.036 * strength);
+        let inner_y = outer_y * 0.48;
+        let outer_x = outer_y / aspect;
+        let inner_x = inner_y / aspect;
+
+        let scale_col = |c: [f32; 3], k: f32| c.map(|v| (v * k).clamp(0., 1.));
+        let (base_trim, base_reveal) = if frame.style.dark_screen {
+            ([0.478, 0.431, 0.376], [0.165, 0.145, 0.125])
+        } else {
+            ([0.525, 0.471, 0.400], [0.295, 0.255, 0.215])
+        };
+
+        let outer = [
+            pos2(-outer_x, -outer_y),
+            pos2(1. + outer_x, -outer_y),
+            pos2(1. + outer_x, 1. + outer_y),
+            pos2(-outer_x, 1. + outer_y),
+        ];
+        let shift = vec2(extrude_x, extrude_y);
+        let rear = outer.map(|p| p + shift);
+
+        // 1. Soft multi-layer drop shadow cast behind the floating slab.
+        let shadow = [0.14, 0.11, 0.08];
+        for (spread, alpha) in [(1.45, 0.055), (0.85, 0.085), (0.35, 0.11)] {
+            let sx = extrude_x * 0.35 + (outer_x * 0.85 * spread);
+            let sy = extrude_y * 0.45 + (outer_y * 0.85 * spread);
+            let offset = vec2(
+                extrude_x * (0.9 + 0.35 * spread),
+                extrude_y * (1.05 + 0.45 * spread),
+            );
+            let r = Rect::from_min_max(
+                outer[0] + offset - vec2(sx * 0.25, sy * 0.15),
+                outer[2] + offset + vec2(sx * 0.65, sy * 0.75),
+            );
+            self.poly(
+                [
+                    r.left_top(),
+                    r.right_top(),
+                    r.right_bottom(),
+                    r.left_bottom(),
+                ],
+                shadow,
+                alpha * strength,
+            );
+        }
+
+        // 2. Extruded 3D thickness faces (shaded underface + right flank).
+        self.poly(
+            [outer[3], outer[2], rear[2], rear[3]],
+            scale_col(base_trim, 0.54),
+            1.0,
         );
-        self.solid(
-            rect(-pad, -rim, 1. + 2. * pad, 1. + 2. * rim),
-            [0.23, 0.24, 0.27],
+        self.poly(
+            [outer[1], rear[1], rear[2], outer[2]],
+            scale_col(base_trim, 0.72),
+            1.0,
+        );
+        // Subtle crisp corner seam along the rear bottom-right bevel.
+        let seam_x = (0.002 / aspect).min(extrude_x * 0.25);
+        let seam_y = 0.002_f32.min(extrude_y * 0.25);
+        self.poly(
+            [
+                outer[2] - vec2(seam_x, 0.),
+                outer[2] + vec2(0., seam_y),
+                rear[2] + vec2(0., seam_y),
+                rear[2] - vec2(seam_x, 0.),
+            ],
+            scale_col(base_trim, 0.40),
+            0.85,
+        );
+
+        // 3. Front mitered architectural surround with directional top-left lighting.
+        let inner = [
+            pos2(-inner_x, -inner_y),
+            pos2(1. + inner_x, -inner_y),
+            pos2(1. + inner_x, 1. + inner_y),
+            pos2(-inner_x, 1. + inner_y),
+        ];
+        self.poly(
+            [outer[0], outer[1], inner[1], inner[0]],
+            scale_col(base_trim, 1.12),
+            1.0,
+        );
+        self.poly(
+            [outer[0], inner[0], inner[3], outer[3]],
+            scale_col(base_trim, 1.04),
+            1.0,
+        );
+        self.poly(
+            [inner[1], outer[1], outer[2], inner[2]],
+            scale_col(base_trim, 0.90),
+            1.0,
+        );
+        self.poly(
+            [inner[3], inner[2], outer[2], outer[3]],
+            scale_col(base_trim, 0.82),
+            1.0,
+        );
+
+        // 4. Stepped inner recessed shadow collar (inverted lighting: dark top, lit bottom sill).
+        let panel = [pos2(0., 0.), pos2(1., 0.), pos2(1., 1.), pos2(0., 1.)];
+        self.poly(
+            [inner[0], inner[1], panel[1], panel[0]],
+            scale_col(base_reveal, 0.72),
+            1.0,
+        );
+        self.poly(
+            [inner[0], panel[0], panel[3], inner[3]],
+            scale_col(base_reveal, 0.88),
+            1.0,
+        );
+        self.poly(
+            [panel[1], inner[1], inner[2], panel[2]],
+            scale_col(base_reveal, 1.12),
+            1.0,
+        );
+        self.poly(
+            [panel[3], panel[2], inner[2], inner[3]],
+            scale_col(base_reveal, 1.32),
+            1.0,
         );
     }
     fn marker(&mut self, area: Rect, colour: [f32; 3]) {
@@ -518,16 +724,40 @@ pub fn paint(frame: &Frame, viewport: [f32; 2], fonts: &mut Fonts, vertices: &mu
         && (!frame.rows.is_empty() || frame.pose.page > 0. || frame.pose.physical > 0.)
     {
         let solid = (frame.pose.page + frame.pose.physical).min(1.);
-        let ink = if dark { NIGHT } else { srgb(theme::STAGE) };
+        let light_paper = if frame.pose.physical >= 0.5 {
+            srgb(theme::SURFACE)
+        } else {
+            srgb(theme::STAGE)
+        };
+        let ink = if dark { SLATE } else { light_paper };
         let area = rect(0., 0., 1., 1.);
         batch.alpha *= solid;
         batch.floating_shell(frame);
-        batch.solid(area, ink);
+        batch.panel(area, ink, dark, frame.pose.physical);
         if let Some(r) = frame.cover
             && frame.album_plane.is_none()
         {
-            batch.light = frame.lights[1];
+            batch.light = frame.lights[0];
             batch.alpha = frame.cover_amount() * frame.display_alpha();
+            batch.cover_frame(r, dark);
+            let rule_x = if !frame.rows.is_empty() && frame.screen_album_beside() {
+                Some((0.388, 0.14, 0.72))
+            } else if !frame.rows.is_empty() && frame.pose.full > 0.5 && batch.plane.aspect >= 1.12
+            {
+                Some((0.340, 0.11, 0.78))
+            } else {
+                None
+            };
+            if let Some((x, y, h)) = rule_x {
+                let rule_w = (1.0 / batch.units.x.max(1.)).max(0.0012);
+                let rule_col = if dark {
+                    [0.32, 0.29, 0.26]
+                } else {
+                    [0.86, 0.82, 0.76]
+                };
+                batch.solid(rect(x, y, rule_w, h), rule_col);
+            }
+            batch.light = frame.lights[1];
             batch.cover(r);
             batch.credits(frame, r, base, sub);
         }
@@ -754,9 +984,16 @@ mod tests {
                     paint(&frame, [960., 600.], &mut atlas, &mut vertices);
                     let paper = vertices
                         .iter()
-                        .filter(|v| v.material[0] < 0.5 && v.tint[2] > v.tint[0])
-                        .any(|v| v.tint[0] < 0.10);
+                        .filter(|v| v.material[0] < -0.5)
+                        .any(|v| v.tint[..3] == SLATE && v.material[2] > 0.5);
                     assert_eq!(paper, dark_screen && mode.physical());
+                    if !dark_screen && mode.physical() {
+                        assert!(
+                            vertices.iter().any(
+                                |v| v.material[0] < -0.5 && v.tint[..3] == srgb(theme::SURFACE)
+                            )
+                        );
+                    }
                 }
             }
         }
@@ -800,9 +1037,19 @@ mod tests {
                         bounds.extend_with(local);
                     }
                 }
-                assert!(bounds.is_positive() && bounds.top() > art.bottom());
-                assert!((bounds.center().x - art.center().x).abs() < 0.005);
-                assert!(bounds.right() < 0.30);
+                if frame.screen_album_beside() {
+                    let expected_axis = f32::midpoint(art.right() + 0.014, 0.376);
+                    assert!(bounds.is_positive() && bounds.left() > art.right());
+                    assert!(bounds.right() < frame.rows[0].area.left());
+                    assert!((bounds.center().x - expected_axis).abs() < 0.005);
+                    assert!(
+                        bounds.top() >= art.top() - 0.02 && bounds.bottom() <= art.bottom() + 0.02
+                    );
+                } else {
+                    assert!(bounds.is_positive() && bounds.top() > art.bottom());
+                    assert!((bounds.center().x - art.center().x).abs() < 0.005);
+                    assert!(bounds.right() < 0.30);
+                }
             }
         }
     }
@@ -865,7 +1112,7 @@ mod tests {
                     assert!(center.abs() < 0.001);
                     assert!(frame.rows.is_empty());
                 }
-                for ink in [DARK, [0.4, 0.31, 0.22]] {
+                for ink in [DARK, SECONDARY] {
                     let mut bounds = Rect::NOTHING;
                     for v in &vertices {
                         if v.tint[..3] == ink {
@@ -916,7 +1163,7 @@ mod tests {
                 if art && show {
                     assert!(glyphs.iter().any(|v| v.clip[0] < -0.38));
                 } else {
-                    for text in [srgb(theme::ACCENT), [0.4, 0.31, 0.22]] {
+                    for text in [srgb(theme::ACCENT), SECONDARY] {
                         let mut bounds = Rect::NOTHING;
                         for v in glyphs.iter().filter(|v| v.tint[..3] == text) {
                             bounds.extend_with(pos2(v.clip[0], v.clip[1]));
@@ -968,6 +1215,58 @@ mod tests {
                 let _ = picture(style, 1200);
                 assert_eq!(expected, picture(style, 3150));
             }
+        }
+    }
+
+    #[test]
+    fn floating_shell_extrudes_with_thickness_and_shades_bevel_faces() {
+        use crate::lyrics::Mode;
+        let data = Arc::new(Assets {
+            lyrics: LyricsDocument::parse(b"[00:00]sample"),
+            ..Default::default()
+        });
+        let mut atlas = fonts::atlas();
+        let mut thin = Vec::new();
+        let mut thick = Vec::new();
+        for (depth, out) in [(1.0, &mut thin), (5.0, &mut thick)] {
+            let style = Style {
+                mode: Mode::Wall,
+                outside: true,
+                depths: [3.0, depth],
+                ..Default::default()
+            };
+            let f = Frame::new(data.clone(), style, Pose::of(style), 500, 0, 16. / 9.);
+            paint(&f, [1280., 720.], &mut atlas, out);
+        }
+        let lowest = |vs: &[Vertex]| {
+            vs.iter()
+                .filter(|v| v.material[0] == 0. && v.tint[3] > 0.9)
+                .map(|v| v.clip[1])
+                .fold(f32::INFINITY, f32::min)
+        };
+        let rightmost = |vs: &[Vertex]| {
+            vs.iter()
+                .filter(|v| v.material[0] == 0. && v.tint[3] > 0.9)
+                .map(|v| v.clip[0])
+                .fold(f32::NEG_INFINITY, f32::max)
+        };
+        assert!(lowest(&thick) < lowest(&thin));
+        assert!(rightmost(&thick) > rightmost(&thin));
+        assert!(thin.iter().any(|v| v.material[0] == 0. && v.tint[3] < 0.2));
+    }
+
+    #[test]
+    fn side_by_side_dual_screen_wraps_long_titles_without_premature_ellipsis() {
+        let mut fonts = fonts::atlas();
+        let title = "Hortus Regis Alti ~FANTASONIC IMMERSIVE~";
+        for pixel in [true, false] {
+            let credit = Credit::layout_rows(&mut fonts, title, pixel, 24., 180., 3);
+            assert!(
+                !credit.galley.elided,
+                "pixel={pixel}: title unexpectedly elided at {} rows",
+                credit.galley.rows.len()
+            );
+            assert!(credit.galley.rows.len() <= 3);
         }
     }
 }

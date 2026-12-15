@@ -12,6 +12,15 @@ use crate::lyrics::layout::{Frame, Plane, ease, rect};
 use crate::room_package::Surface;
 use eframe::egui::{Color32, Pos2, Rect};
 
+/// Opening carved into the room's front wall for an embedded display niche.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cutout {
+    pub left: f32,
+    pub right: f32,
+    pub bottom: f32,
+    pub top: f32,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Board {
     centre: f32,
@@ -21,12 +30,30 @@ pub struct Board {
     width: f32,
     depth: f32,
     rim: f32,
-    pub cut: Option<f32>,
+    dark: bool,
+    pub cut: Option<Cutout>,
     reading: Option<[Pos2; 4]>,
     viewport: Rect,
     fade_strength: f32,
     pub(super) opacity: f32,
     strength: f32,
+}
+
+/// Inset the architectural niche from the room's edges so the front wall's
+/// border, skirting, and flanking acoustic panels remain visible.
+fn niche_bounds(lo: [f32; 3], hi: [f32; 3], album: bool, full: f32) -> (f32, f32, f32, f32) {
+    let room_width = hi[0] - lo[0];
+    let room_height = hi[1] - lo[1];
+    let width = room_width * (1. - 2. * 0.055);
+    let top = hi[1] - room_height * 0.055;
+    let full_bottom = lo[1] + room_height * 0.09;
+    let compact_bottom = top - (top - full_bottom) * 0.40;
+    let bottom = if album {
+        full_bottom
+    } else {
+        mix(compact_bottom, full_bottom, full)
+    };
+    (f32::midpoint(lo[0], hi[0]), width, bottom, top)
 }
 
 /// Derive a framing camera without changing the user's camera. One matrix
@@ -57,20 +84,12 @@ pub fn place(
         let f = inside.stages().morph;
         (mix3(PANNER_BOX.0, min, f), mix3(PANNER_BOX.1, max, f))
     });
-    let width = hi[0] - lo[0];
-    let height = hi[1] - lo[1];
     let depth = hi[2] - lo[2];
     let thickness = depth * layer.style.depths[0].clamp(0.5, 6.) / 100.;
-    let centre = f32::midpoint(lo[0], hi[0]);
+    let (centre, width, bottom, top) = niche_bounds(lo, hi, album, p.full);
     let z = lo[2];
-    let bottom = if album {
-        lo[1]
-    } else {
-        hi[1] - height * mix(0.37, 1., p.full)
-    };
-    let top = hi[1];
     let aspect = layer.aspect * layer.scene_uv.aspect_ratio();
-    let camera = camera.frame_display(aspect, [width, height, depth], strength);
+    let camera = camera.frame_display(aspect, [hi[0] - lo[0], hi[1] - lo[1], depth], strength);
     let direction = camera.direction();
     let facing = direction[2];
     if let Some(room) = room {
@@ -81,8 +100,9 @@ pub fn place(
         layer.visible = album || strength < 1.;
         return (camera, None);
     }
-    let rim = (thickness * 0.25)
-        .min((top - bottom) * 0.045)
+    let rim = (thickness * 0.35)
+        .max((top - bottom).min(width) * 0.022)
+        .min((top - bottom) * 0.048)
         .min(width * 0.04);
     let matrix = camera.view_projection(aspect);
     let x = width * 0.5 - rim;
@@ -90,7 +110,7 @@ pub fn place(
         std::array::from_fn(|k| {
             matrix[k] * (centre + u)
                 + matrix[4 + k] * y
-                + matrix[8 + k] * (z - thickness * 0.24)
+                + matrix[8 + k] * (z - thickness * 0.44)
                 + matrix[12 + k]
         })
     };
@@ -126,7 +146,13 @@ pub fn place(
         width,
         depth: thickness,
         rim,
-        cut: (strength > 0.99).then_some(bottom),
+        dark: layer.style.dark_screen,
+        cut: (strength > 0.99).then_some(Cutout {
+            left: centre - width * 0.5,
+            right: centre + width * 0.5,
+            bottom,
+            top,
+        }),
         reading,
         viewport: layer.scene_rect(canvas),
         // Restore opacity before the front wall is cut away, including in
@@ -168,34 +194,76 @@ impl Board {
             width,
             depth,
             rim,
+            dark,
             strength,
             ..
         } = self;
         let height = top - bottom;
         let mid = f32::midpoint(top, bottom);
-        let frame = Rgb::from_color32(Color32::from_rgb(92, 85, 76));
-        let lip = Rgb::from_color32(Color32::from_rgb(34, 38, 51));
-        // Thin returns remain visible edge-on. The glass occupies the
-        // opening only, with the back plate on the far side of the glass.
+        let (outer_trim, inner_reveal, back_plate) = if dark {
+            (
+                Rgb::from_color32(Color32::from_rgb(122, 110, 96)),
+                Rgb::from_color32(Color32::from_rgb(38, 33, 28)),
+                Rgb::from_color32(Color32::from_rgb(48, 43, 38)),
+            )
+        } else {
+            (
+                Rgb::from_color32(Color32::from_rgb(132, 118, 100)),
+                Rgb::from_color32(Color32::from_rgb(72, 62, 52)),
+                Rgb::from_color32(Color32::from_rgb(88, 78, 66)),
+            )
+        };
+        // Back plate sits behind the recessed glass plane (z - 0.44 * depth).
         if strength > 0.998 {
             mesh.add_box(
-                [centre, mid, z - depth * 0.75],
-                [width, height, depth * 0.5],
-                lip,
+                [centre, mid, z - depth * 0.84],
+                [width, height, depth * 0.32],
+                back_plate,
                 view,
             );
         }
+        // Outer architectural surround flush with the front wall plane.
+        let trim = rim * 0.58;
+        let trim_depth = depth * 0.48;
         for sign in [-1., 1.] {
             mesh.add_box(
-                [centre + sign * (width - rim) * 0.5, mid, z - depth * 0.5],
-                [rim * strength, height, depth],
-                frame,
+                [
+                    centre + sign * (width - trim) * 0.5,
+                    mid,
+                    z - trim_depth * 0.5,
+                ],
+                [trim * strength, height, trim_depth],
+                outer_trim,
                 view,
             );
             mesh.add_box(
-                [centre, mid + sign * (height - rim) * 0.5, z - depth * 0.5],
-                [width - 2. * rim, rim * strength, depth],
-                frame,
+                [
+                    centre,
+                    mid + sign * (height - trim) * 0.5,
+                    z - trim_depth * 0.5,
+                ],
+                [width - 2. * trim, trim * strength, trim_depth],
+                outer_trim,
+                view,
+            );
+        }
+        // Stepped inner shadow reveal framing the recessed slate / paper panel.
+        let reveal = rim - trim;
+        let inner_w = width - 2. * trim;
+        let inner_h = height - 2. * trim;
+        let reveal_depth = depth * 0.60;
+        let reveal_z = z - depth * 0.38;
+        for sign in [-1., 1.] {
+            mesh.add_box(
+                [centre + sign * (inner_w - reveal) * 0.5, mid, reveal_z],
+                [reveal * strength, inner_h, reveal_depth],
+                inner_reveal,
+                view,
+            );
+            mesh.add_box(
+                [centre, mid + sign * (inner_h - reveal) * 0.5, reveal_z],
+                [inner_w - 2. * reveal, reveal * strength, reveal_depth],
+                inner_reveal,
                 view,
             );
         }
@@ -291,10 +359,10 @@ mod tests {
         let data = song(true);
         let mut camera = Camera::default();
         for _ in 0..2 {
-            for (mode, y) in [
-                (Mode::Screen, 0.28),
-                (Mode::Wall, 0.13),
-                (Mode::Subtitles, 0.10),
+            for (mode, x, y) in [
+                (Mode::Screen, 0.5, 0.25),
+                (Mode::Wall, 0.5, 0.09),
+                (Mode::Subtitles, 0.25, 0.06),
             ] {
                 let mut style = Style {
                     mode,
@@ -305,7 +373,7 @@ mod tests {
                     let mut layer = Frame::new(data.clone(), style, Pose::of(style), 1000, 0, 1.7);
                     let (view, board) =
                         place(camera.with_angles(yaw, 0.), None, Some(&mut layer), 0);
-                    board.map_or(0, |b| b.object_fade(&view, [0.5, y, z]))
+                    board.map_or(0, |b| b.object_fade(&view, [x, y, z]))
                 };
                 // A cube on the front wall can stay over the display right
                 // up to the cutaway. One mid-room crosses its side first.
@@ -534,6 +602,43 @@ mod tests {
                     }
                     camera.toggle_projection();
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn embedded_niche_leaves_wall_margins_and_builds_stepped_warm_shell() {
+        let data = song(true);
+        let camera = Camera::default().with_angles(0., 10.);
+        for dark_screen in [true, false] {
+            let style = Style {
+                mode: Mode::Wall,
+                dark_screen,
+                ..Style::default()
+            };
+            let mut frame = Frame::new(data.clone(), style, Pose::of(style), 900, 0, 1.78);
+            let (_, board) = place(camera, None, Some(&mut frame), 0);
+            let board = board.unwrap();
+            let cut = board.cut.unwrap();
+            assert!(cut.left > PANNER_BOX.0[0] && cut.right < PANNER_BOX.1[0]);
+            assert!(cut.bottom > PANNER_BOX.0[1] && cut.top < PANNER_BOX.1[1]);
+            let mut mesh = MeshBuilder::default();
+            let view = ViewContext {
+                direction: camera.direction(),
+                degeneracy: 0.0,
+                world_units_per_point: 0.005,
+                ink: Rgb::from_color32(crate::theme::INK),
+                stage: Rgb::from_color32(crate::theme::STAGE),
+            };
+            board.shell(&mut mesh, &view);
+            // Back plate + 4 outer trim bars + 4 inner reveal bars = 9 boxes.
+            assert!(!mesh.solid.is_empty());
+            for v in &mesh.solid {
+                assert!(
+                    v.colour[0] >= v.colour[2],
+                    "shell colour {:?} should stay warm",
+                    v.colour
+                );
             }
         }
     }
