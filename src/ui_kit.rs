@@ -76,7 +76,6 @@ pub fn stage_box<R>(ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> R) -> R {
         .inner
 }
 
-#[allow(dead_code)]
 pub fn card_header(ui: &mut Ui, title: &str, right: impl FnOnce(&mut Ui)) {
     egui::Frame::NONE
         .fill(theme::STAGE)
@@ -278,6 +277,67 @@ pub fn danger_button(ui: &mut Ui, text: &str) -> Response {
             .corner_radius(CornerRadius::ZERO)
             .min_size(egui::vec2(0.0, 28.0)),
     )
+}
+
+/// An exclusive choice with a small diagram above its label.
+pub fn icon_choice<T: PartialEq + Copy>(
+    ui: &mut Ui,
+    current: &mut T,
+    value: T,
+    label: &str,
+    width: f32,
+    icon: impl FnOnce(&egui::Painter, Rect, Color32),
+) -> Response {
+    let (rect, mut response) = ui.allocate_exact_size(egui::vec2(width, 46.), Sense::click());
+    if response.clicked() && *current != value {
+        *current = value;
+        response.mark_changed();
+    }
+    let selected = *current == value;
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::WidgetType::RadioButton,
+            ui.is_enabled(),
+            selected,
+            label,
+        )
+    });
+    if ui.is_rect_visible(rect) {
+        let (fill, border, ink) = if selected {
+            (theme::ACCENT_SOFT, theme::ACCENT, theme::INK)
+        } else if response.hovered() || response.has_focus() {
+            (theme::HOVER, theme::ACCENT, theme::TEXT)
+        } else {
+            (theme::SURFACE, BORDER_STRONG, theme::MUTED)
+        };
+        let painter = ui.painter();
+        painter.rect(
+            rect,
+            CornerRadius::ZERO,
+            fill,
+            Stroke::new(1., border),
+            StrokeKind::Inside,
+        );
+        let image = Rect::from_center_size(
+            rect.center_top() + egui::vec2(0., 14.),
+            egui::vec2(24., 14.),
+        );
+        icon(painter, image, ink);
+        painter.text(
+            rect.center_bottom() - egui::vec2(0., 5.),
+            egui::Align2::CENTER_BOTTOM,
+            label,
+            FontId::proportional(11.),
+            ink,
+        );
+    }
+    response
+}
+
+pub fn toggle_row(ui: &mut Ui, label: &str, subtitle: Option<&str>, on: &mut bool) -> Response {
+    setting_row(ui, label, subtitle, |ui| {
+        toggle_switch_with_label(ui, on, label)
+    })
 }
 
 /// Sharp `0 px` mechanical toggle switch.

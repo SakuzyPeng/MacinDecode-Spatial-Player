@@ -988,7 +988,7 @@ impl Window {
                 });
             }
             if assets.art.is_some() && !c.lyrics.mode.full() && !c.lyrics.cover_on_stage() {
-                ui.checkbox(&mut c.cover_badge, "Cover in upper left");
+                ui_kit::toggle_row(ui, "Cover in upper left", None, &mut c.cover_badge);
             }
         });
     }

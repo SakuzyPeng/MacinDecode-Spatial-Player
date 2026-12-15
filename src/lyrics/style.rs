@@ -1,4 +1,5 @@
-use eframe::egui;
+use crate::ui_kit;
+use eframe::egui::{self, Rect, Stroke, pos2, vec2};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -96,22 +97,6 @@ impl Default for Style {
     }
 }
 
-fn choices<T: Copy + PartialEq>(ui: &mut egui::Ui, label: &str, value: &mut T, list: &[(T, &str)]) {
-    ui.horizontal_wrapped(|ui| {
-        ui.label(label);
-        let name = list
-            .iter()
-            .find(|v| v.0 == *value)
-            .map_or("Default", |v| v.1);
-        egui::ComboBox::from_id_salt(label)
-            .selected_text(name)
-            .show_ui(ui, |ui| {
-                for &(key, name) in list {
-                    ui.selectable_value(value, key, name);
-                }
-            });
-    });
-}
 impl Style {
     pub(super) const MAX_DEPTH: f32 = 6.;
 
@@ -144,168 +129,192 @@ impl Style {
         self.hide_objects && self.embedded()
     }
 
-    pub fn screen_options(&mut self, ui: &mut egui::Ui, choose_cover: bool) {
-        let option = match self.mode {
-            Mode::Subtitles if choose_cover => Some((&mut self.wall_cover, "Cover on wall")),
-            Mode::Screen if choose_cover => Some((&mut self.screen_cover, "Cover on screen")),
-            _ => None,
-        };
-        if let Some((value, label)) = option {
-            let mut enabled = self.cover && *value;
-            if ui.checkbox(&mut enabled, label).changed() {
-                *value = enabled;
-                if enabled {
-                    self.cover = true;
-                }
+    pub fn mode_buttons(&mut self, ui: &mut egui::Ui, album: bool) {
+        let modes = [
+            (Mode::Off, "Off", "Keep the object scene only"),
+            (
+                Mode::Subtitles,
+                if album { "Front" } else { "Subtitles" },
+                "Subtitles below the scene or album on the front wall",
+            ),
+            (Mode::Screen, "Screen", "Compact two-line display"),
+            (Mode::Wall, "Wall", "Full display in the 3D scene"),
+            (Mode::Page, "Page", "Full page without the 3D scene"),
+        ];
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.;
+            let width = (ui.available_width() - 16.) / 5.;
+            for (mode, label, hint) in modes {
+                ui_kit::icon_choice(ui, &mut self.mode, mode, label, width, |p, r, ink| {
+                    let stroke = Stroke::new(1., ink);
+                    p.rect_stroke(r, 0., stroke, egui::StrokeKind::Inside);
+                    let bar = |x, y, w| {
+                        p.rect_filled(
+                            Rect::from_min_size(r.min + vec2(x, y), vec2(w, 1.5)),
+                            0.,
+                            ink,
+                        );
+                    };
+                    match mode {
+                        Mode::Off => {
+                            p.line_segment(
+                                [r.shrink(3.).left_bottom(), r.shrink(3.).right_top()],
+                                stroke,
+                            );
+                        }
+                        Mode::Subtitles if !album => bar(4., 10., 16.),
+                        Mode::Screen => {
+                            bar(5., 5., 14.);
+                            bar(7., 8., 10.);
+                        }
+                        Mode::Wall => {
+                            bar(4., 3., 12.);
+                            bar(4., 6., 16.);
+                            bar(4., 9., 13.);
+                        }
+                        Mode::Subtitles | Mode::Page => {
+                            p.rect_filled(
+                                Rect::from_min_size(
+                                    pos2(r.left() + 3., r.top() + 4.),
+                                    vec2(6., 6.),
+                                ),
+                                0.,
+                                ink,
+                            );
+                            bar(11., 4., 10.);
+                            bar(11., 8., 7.);
+                        }
+                    }
+                })
+                .on_hover_text(hint);
             }
-        }
-        if self.mode.physical() || self.album_wall() {
-            ui.checkbox(&mut self.dark_screen, "Dark screen");
-            if self.embedded() {
-                ui.checkbox(&mut self.hide_objects, "Hide objects")
-                    .on_hover_text(
-                        "Hide cubes, trails, labels and LFE cabinets. Audio and meters keep running.",
-                    );
-            }
-        }
+        });
     }
 
-    // An export with only artwork needs one placement selector. Reuse the
-    // corresponding display geometry and mount settings from lyric layouts.
-    fn album_layout(&mut self, ui: &mut egui::Ui) {
-        choices(
-            ui,
-            "Album display",
-            &mut self.mode,
-            &[
-                (Mode::Off, "Off"),
-                (Mode::Subtitles, "Front wall"),
-                (Mode::Screen, "Compact screen"),
-                (Mode::Wall, "Full screen"),
-                (Mode::Page, "Album page"),
-            ],
-        );
-        if self.mode != Mode::Off {
+    /// Player choices survive track changes. Export only offers controls
+    /// applicable to its fixed assets, including a dedicated album layout.
+    pub fn display_controls(
+        &mut self,
+        ui: &mut egui::Ui,
+        export: Option<&super::Assets>,
+        quick: bool,
+    ) {
+        let album = export.is_some_and(|a| a.lyrics.is_none());
+        if album {
+            ui.label("Album display");
+        }
+        self.mode_buttons(ui, album);
+        if self.mode == Mode::Off {
+            return;
+        }
+        if album {
             self.cover = true;
             self.wall_cover = self.mode == Mode::Subtitles;
             self.screen_cover = self.mode == Mode::Screen;
         }
-    }
-
-    fn lyric_layout(&mut self, ui: &mut egui::Ui, export: Option<&super::Assets>) {
-        choices(
-            ui,
-            "Layout",
-            &mut self.mode,
-            &[
-                (Mode::Off, "Off"),
-                (Mode::Subtitles, "Subtitles"),
-                (Mode::Screen, "Screen"),
-                (Mode::Wall, "Lyrics Wall"),
-                (Mode::Page, "Lyrics"),
-            ],
-        );
-        if export.is_none() || (self.mode.full() && export.is_some_and(|a| a.art.is_some())) {
-            ui.checkbox(&mut self.cover, "Album cover");
-        }
-    }
-
-    pub fn controls(&mut self, ui: &mut egui::Ui, export: Option<&super::Assets>) {
-        // Player preferences apply to future songs. An export has fixed assets.
-        let album_only = export.is_some_and(|a| a.lyrics.is_none());
-        if album_only {
-            self.album_layout(ui);
-        } else {
-            self.lyric_layout(ui, export);
-        }
-        if self.mode == Mode::Off {
-            return;
-        }
         if self.mode.physical() {
-            choices(
+            ui_kit::hairline(ui);
+            segments(
                 ui,
                 "Mount",
                 &mut self.outside,
-                &[(false, "In front wall"), (true, "Floating outside")],
+                &[(false, "In front wall"), (true, "Floating")],
             );
         }
-        self.screen_options(ui, !album_only && export.is_none_or(|a| a.art.is_some()));
-        if self.mode.physical() || self.album_wall() {
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Thickness");
-                ui.add(
-                    egui::DragValue::new(&mut self.depths[usize::from(!self.embedded())])
-                        .speed(0.1)
-                        .range(0.5..=Self::MAX_DEPTH)
-                        .suffix("%"),
-                );
-                ui.weak("of room depth");
-            });
-            if self.embedded() && !self.hide_objects {
-                let label = if album_only {
-                    "Fade objects over album"
-                } else {
-                    "Fade objects over lyrics"
-                };
-                ui.checkbox(&mut self.fade, label);
+        if !album && export.is_none_or(|a| a.art.is_some()) {
+            if export.is_none() || self.mode.full() {
+                ui_kit::toggle_row(ui, "Album cover", None, &mut self.cover);
+            }
+            let placement = match self.mode {
+                Mode::Subtitles => Some((&mut self.wall_cover, "Cover on wall")),
+                Mode::Screen => Some((&mut self.screen_cover, "Cover on screen")),
+                _ => None,
+            };
+            if let Some((place, label)) = placement {
+                let mut enabled = self.cover && *place;
+                if ui_kit::toggle_row(ui, label, None, &mut enabled).changed() {
+                    *place = enabled;
+                    self.cover |= enabled;
+                }
             }
         }
-        choices(
+        if self.mode.physical() || self.album_wall() {
+            ui_kit::hairline(ui);
+            segments(
+                ui,
+                "Surface",
+                &mut self.dark_screen,
+                &[(true, "Warm Slate"), (false, "Warm White")],
+            );
+            let inset = self.embedded();
+            if !quick {
+                slider(
+                    ui,
+                    if inset {
+                        "Niche depth"
+                    } else {
+                        "Slab thickness"
+                    },
+                    egui::Slider::new(&mut self.depths[usize::from(!inset)], 0.5..=Self::MAX_DEPTH)
+                        .step_by(0.1)
+                        .fixed_decimals(1)
+                        .suffix("%"),
+                )
+                .on_hover_text("Percentage of room depth");
+            }
+            if inset {
+                ui_kit::toggle_row(ui, "Hide objects", None, &mut self.hide_objects).on_hover_text(
+                    "Hide cubes, trails, labels and LFE cabinets. Audio and meters keep running.",
+                );
+                if !quick && !self.hide_objects {
+                    let label = if album {
+                        "Fade objects over album"
+                    } else {
+                        "Fade objects over lyrics"
+                    };
+                    ui_kit::toggle_row(ui, label, None, &mut self.fade);
+                }
+            }
+        }
+    }
+
+    #[cfg(video_export)]
+    pub fn controls(&mut self, ui: &mut egui::Ui, export: Option<&super::Assets>) {
+        ui.scope(|ui| {
+            control_spacing(ui);
+            self.display_controls(ui, export, false);
+            if self.mode != Mode::Off {
+                ui_kit::hairline(ui);
+                self.motion_controls(ui, export.is_some_and(|a| a.lyrics.is_none()));
+            }
+        });
+    }
+
+    pub fn motion_controls(&mut self, ui: &mut egui::Ui, album: bool) {
+        segments(
             ui,
             "Typeface",
             &mut self.pixel,
             &[(true, "Fusion Pixel"), (false, "Noto Sans")],
         );
-        if album_only {
+        if album {
             return;
         }
-        choices(
+        ui.label("Translation");
+        ui_kit::segmented(
             ui,
-            "Translation",
             &mut self.translation,
             &[
-                (Translation::All, "All lines"),
-                (Translation::Current, "Current line"),
+                (Translation::All, "All"),
+                (Translation::Current, "Current"),
                 (Translation::None, "Off"),
-                (Translation::Only, "Translation only"),
+                (Translation::Only, "Only"),
             ],
         );
-        ui.checkbox(&mut self.karaoke, "Highlight timed words");
-        if self.mode.full() {
-            ui.horizontal_wrapped(|ui| {
-                ui.checkbox(&mut self.arrow, "Pixel arrow");
-                ui.checkbox(&mut self.dim, "Dim distant lines");
-            });
-            ui.checkbox(&mut self.scroll, "Pixel-step scrolling");
-        } else {
-            choices(
-                ui,
-                "Transition",
-                &mut self.effect,
-                &[
-                    (Effect::Cut, "Cut"),
-                    (Effect::Type, "Typewriter"),
-                    (Effect::Wipe, "Scan line"),
-                    (Effect::Glitch, "Glitch"),
-                    (Effect::Dissolve, "Pixel dissolve"),
-                    (Effect::Slide, "Pixel slide"),
-                ],
-            );
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Translation delay");
-                ui.add(
-                    egui::DragValue::new(&mut self.delay)
-                        .speed(10)
-                        .range(0..=600)
-                        .suffix(" ms"),
-                );
-            });
-        }
-        self.lift_controls(ui);
-    }
-    fn lift_controls(&mut self, ui: &mut egui::Ui) {
+        ui_kit::hairline(ui);
+        ui_kit::toggle_row(ui, "Highlight timed words", None, &mut self.karaoke);
         if self.karaoke {
-            choices(
+            segments(
                 ui,
                 "Word lift",
                 &mut self.lift,
@@ -316,15 +325,68 @@ impl Style {
                 ],
             );
             if self.lift != Lift::Off {
-                ui.horizontal(|ui| {
-                    ui.label("Height");
-                    ui.add(
-                        egui::DragValue::new(&mut self.height)
-                            .range(1..=4)
-                            .suffix(" dots"),
-                    );
-                });
+                segments(
+                    ui,
+                    "Height (dots)",
+                    &mut self.height,
+                    &[(1, "1"), (2, "2"), (3, "3"), (4, "4")],
+                );
             }
         }
+        ui_kit::hairline(ui);
+        if self.mode.full() {
+            ui_kit::toggle_row(ui, "Pixel arrow", None, &mut self.arrow);
+            ui_kit::toggle_row(ui, "Dim distant lines", None, &mut self.dim);
+            ui_kit::toggle_row(ui, "Pixel-step scrolling", None, &mut self.scroll);
+        } else {
+            ui.label("Line transition");
+            ui_kit::segmented_sized(
+                ui,
+                &mut self.effect,
+                &[
+                    (Effect::Cut, "Cut"),
+                    (Effect::Type, "Typewriter"),
+                    (Effect::Wipe, "Scan line"),
+                    (Effect::Glitch, "Glitch"),
+                    (Effect::Dissolve, "Dissolve"),
+                    (Effect::Slide, "Slide"),
+                ],
+                vec2((ui.available_width() - 12.) / 3., 26.),
+            );
+            slider(
+                ui,
+                "Translation delay",
+                egui::Slider::new(&mut self.delay, 0..=600)
+                    .step_by(10.)
+                    .suffix(" ms"),
+            );
+        }
     }
+}
+
+pub fn control_spacing(ui: &mut egui::Ui) {
+    ui.spacing_mut().item_spacing = vec2(6., 6.);
+    ui.spacing_mut().button_padding = vec2(6., 3.);
+    ui.spacing_mut().interact_size.y = 24.;
+}
+
+fn segments<T: Copy + PartialEq>(
+    ui: &mut egui::Ui,
+    title: &str,
+    value: &mut T,
+    choices: &[(T, &str)],
+) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label(title);
+        ui_kit::segmented(ui, value, choices);
+    });
+}
+
+fn slider(ui: &mut egui::Ui, title: &str, slider: egui::Slider<'_>) -> egui::Response {
+    ui.horizontal(|ui| {
+        let label = ui.label(title);
+        ui.spacing_mut().slider_width = (ui.available_width() - 72.).max(60.);
+        ui.add(slider).labelled_by(label.id)
+    })
+    .inner
 }

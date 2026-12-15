@@ -3943,3 +3943,152 @@ fn lyric_header_keeps_controls_in_one_row_and_reclaims_only_the_active_metric_st
         }
     }
 }
+
+#[test]
+fn lyric_inspector_shares_quick_controls_and_preserves_the_playing_track() {
+    use crate::lyrics::Mode;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = load_display_track(dir.path(), true);
+    app.scene_renderer_ready = true;
+    let pos = |app: &mut PlayerApp, time, label: &str| {
+        let frame = ui_frame(app, &ctx, time, vec![]);
+        let labels = painted_text(&frame);
+        labels
+            .iter()
+            .find(|(s, r, clip)| s == label && clip.contains(r.center()))
+            .unwrap_or_else(|| panic!("missing {label} in {labels:?}"))
+            .1
+            .center()
+    };
+    let click = |app: &mut PlayerApp, time, label: &str| {
+        let p = pos(app, time, label);
+        click_widget(app, &ctx, p, time + 0.05);
+    };
+    click(&mut app, 0., "Subtitles");
+    click(&mut app, 0.2, "+100");
+    click(&mut app, 0.4, "+500");
+    assert_eq!(app.lyric_offset(), 600);
+    click(&mut app, 0.6, "Full panel →");
+    assert!(app.lyrics.open);
+    click(&mut app, 0.8, "Slate niche");
+    assert_eq!(app.preferences.lyrics.style.mode, Mode::Wall);
+    assert!(app.preferences.lyrics.style.embedded());
+    click(&mut app, 1., "Floating");
+    assert!(app.preferences.lyrics.style.outside);
+    click(&mut app, 1.2, "Reset");
+    assert_eq!(
+        app.preferences.lyrics.style,
+        crate::lyrics::Style::default()
+    );
+    assert_eq!(app.lyric_offset(), 0);
+    click(&mut app, 1.4, "Panel");
+    assert!(!app.lyrics.open);
+}
+
+#[test]
+fn lyric_inspector_keeps_stage_and_controls_separate_at_supported_widths() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = load_display_track(dir.path(), true);
+    app.scene_renderer_ready = true;
+    app.lyrics.open = true;
+    app.meter_bank_open = true;
+    app.preferences.lyrics.style.mode = crate::lyrics::Mode::Wall;
+    for w in [920., 1100., 1180., 1360., 1500.] {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(w, 1100.),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                app.draw_source_sidebar(ui);
+                app.draw_transport(ui);
+                app.draw_meter_bank(ui, None);
+                app.draw_scene(ui, None);
+            },
+        );
+        output.textures_delta.clear();
+        let labels = painted_text(&output);
+        let bounds = |label: &str| {
+            labels
+                .iter()
+                .find(|(s, ..)| s == label)
+                .unwrap_or_else(|| panic!("missing {label} at {w} in {labels:?}"))
+                .1
+        };
+        let left = bounds("LYRICS INSPECTOR").left() - 14.;
+        for name in ["Panel", "...", "ISO", "RESET"] {
+            assert!(bounds(name).right() < left, "{name} at {w}");
+        }
+        for name in [
+            "Subtitles",
+            "Immersive page",
+            "Warm White",
+            "SOURCE & SYNC",
+            "+500",
+            "0",
+            "Reveal",
+        ] {
+            let r = bounds(name);
+            assert!(
+                r.left() >= left && r.right() <= left + 368.,
+                "{name} at {w}: {r:?} {left}"
+            );
+        }
+        for (name, r, clip) in labels
+            .iter()
+            .filter(|(_, r, _)| r.center().x > left && r.center().x < left + 368.)
+        {
+            if clip.contains(r.center()) {
+                assert!(
+                    clip.expand(1.).contains_rect(*r),
+                    "clipped {name} at {w}: {r:?} {clip:?}"
+                );
+            }
+        }
+        assert_eq!(labels.iter().any(|(s, ..)| s == "METER BANK"), w >= 1360.);
+        assert!(app.meter_bank_open);
+    }
+}
+
+#[test]
+fn lyric_drop_keeps_offsets_and_never_imports_subtitles_as_media() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = load_display_track(dir.path(), true);
+    let song = app.lyrics.load.path.clone();
+    let file = dir.path().join("manual.LrCx");
+    std::fs::write(&file, "[00:01]manual lyrics").unwrap();
+    app.preferences.lyrics.update(crate::lyrics::Link {
+        song: song.clone(),
+        file: PathBuf::new(),
+        offset: -120,
+    });
+    app.lyrics.drop_zone = Some(egui::Rect::EVERYTHING);
+    let mut mixed = vec![song.clone(), file.clone()];
+    app.handle_lyric_drop(&ctx, &mut mixed);
+    assert_eq!(mixed, std::slice::from_ref(&song));
+    assert!(
+        app.preferences
+            .lyrics
+            .link(&song)
+            .unwrap()
+            .file
+            .as_os_str()
+            .is_empty()
+    );
+    let mut single = vec![file.clone()];
+    app.handle_lyric_drop(&ctx, &mut single);
+    assert!(single.is_empty());
+    app.sync_lyrics(&ctx);
+    assert_eq!(app.lyric_offset(), -120);
+    let deadline = Instant::now() + Duration::from_secs(4);
+    while app.lyrics.load.pending() {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(app.lyrics.load.get().unwrap().origin, Some(file));
+    app.preferences.lyrics.set_file(song, PathBuf::new());
+    assert_eq!(app.lyric_offset(), -120);
+}

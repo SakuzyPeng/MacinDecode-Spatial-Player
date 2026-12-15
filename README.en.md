@@ -68,7 +68,8 @@ For object audio, choose SAF VBAP or Triple Balance under **Speakers → Speaker
 
 Play a track with lyrics to see the current line and its translation below the scene. Open
 **Subtitles** in the scene toolbar to switch to a 3D screen, a lyric wall or a lyrics-only page.
-Choose **Lyrics settings…** to link a local file. Video export can include both lyrics and artwork.
+Choose **Panel** to adjust appearance and timing, or drop a lyrics file onto the stage.
+Video export can include both lyrics and artwork.
 See [Lyrics and covers](docs/MANUAL.en.md#lyrics-and-covers).
 
 ## Exporting the object view

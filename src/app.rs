@@ -44,6 +44,8 @@ use crate::scene3d;
 use crate::theme;
 use crate::ui_kit::{self, BadgeTone};
 
+const SOURCE_WIDTH: f32 = 310.;
+
 #[allow(
     clippy::struct_excessive_bools,
     reason = "independent UI toggles and pointer interaction flags are not one state machine"
@@ -1428,7 +1430,7 @@ impl PlayerApp {
     }
 
     fn accept_dropped_files(&mut self, context: &egui::Context) {
-        let paths = context.input(|input| {
+        let mut paths = context.input(|input| {
             input
                 .raw
                 .dropped_files
@@ -1439,6 +1441,7 @@ impl PlayerApp {
                 })
                 .collect::<Vec<_>>()
         });
+        self.handle_lyric_drop(context, &mut paths);
         if !paths.is_empty() {
             self.append_sources(paths);
             // The synchronisation that opens the file runs in `logic`, which is
@@ -2621,7 +2624,11 @@ impl PlayerApp {
         root: &mut egui::Ui,
         mirror_frame: Option<&crate::scene_view::SceneViewFrame>,
     ) {
-        if !self.meter_bank_open {
+        if !self.meter_bank_open
+            || self.lyrics_need_space(
+                root.ctx().content_rect().width() - SOURCE_WIDTH - meter_paint::BANK_WIDTH,
+            )
+        {
             return;
         }
         let readout = self.meter_readout;
@@ -2759,8 +2766,11 @@ impl PlayerApp {
     }
 
     fn draw_source_sidebar(&mut self, root: &mut egui::Ui) {
+        if self.lyrics_need_space(root.available_width() - SOURCE_WIDTH) {
+            return;
+        }
         egui::Panel::left("source-sidebar")
-            .exact_size(310.0)
+            .exact_size(SOURCE_WIDTH)
             .resizable(false)
             .frame(
                 egui::Frame::NONE
@@ -2937,6 +2947,8 @@ impl PlayerApp {
         root: &mut egui::Ui,
         mirror_frame: Option<&crate::scene_view::SceneViewFrame>,
     ) {
+        self.lyrics.drop_zone = None;
+        self.lyrics_panel(root);
         let decoder = self.decoder.snapshot().clone();
         let context = root.ctx().clone();
         let target_room = self.room_view();
@@ -2959,7 +2971,6 @@ impl PlayerApp {
         if let Some(command) = head_command {
             self.apply_head_command(command, &context);
         }
-        self.lyrics_window(&context);
     }
 
     fn draw_tracking_status(
@@ -3030,11 +3041,11 @@ impl PlayerApp {
         });
         let width = ui.available_width();
         let compact = width < 795.;
-        let overflow = width < 535.;
+        let overflow = width < 600.;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = if compact { 4. } else { 6. };
             ui.spacing_mut().button_padding.x = if compact { 5. } else { 7. };
-            if width >= 730. {
+            if width >= 855. {
                 ui.heading(RichText::new("Object scene").color(theme::TEXT));
             }
             let command = self.draw_head_puck(ui);
@@ -3053,6 +3064,15 @@ impl PlayerApp {
                 tracking_counts(ui, tracking, silent, compact);
             }
             self.lyric_menu(ui);
+            if width >= 395.
+                && ui
+                    .add(egui::Button::new("Panel").selected(self.lyrics.open))
+                    .on_hover_text("Show or hide the lyrics inspector")
+                    .clicked()
+            {
+                self.lyrics.open = !self.lyrics.open;
+                ui.ctx().request_repaint();
+            }
             #[cfg(video_export)]
             {
                 let open = self.export_window.is_some();
@@ -3150,6 +3170,7 @@ impl PlayerApp {
         };
         let mirror_frame = rotated.as_ref().or(mirror_frame);
         let outer = ui.available_rect_before_wrap();
+        self.lyric_drop_zone(ui, outer);
         if outer.width() <= 40. || outer.height() <= 40. {
             return;
         }
@@ -3432,6 +3453,9 @@ impl PlayerApp {
                 .max_rect(strip)
                 .layout(Layout::right_to_left(Align::Min)),
             |ui| {
+                if stage.width() < 390. {
+                    ui.spacing_mut().item_spacing.x = 4.;
+                }
                 if ui
                     .add_sized(
                         [58.0, 26.0],
@@ -4130,10 +4154,6 @@ impl eframe::App for PlayerApp {
         {
             context.request_repaint_after(delay);
         }
-        // Deliberately not in `logic`: while the window is hidden the input is
-        // frozen at the last shown pass, so re-reading the drop list there would
-        // append the same files again on every tick.
-        self.accept_dropped_files(&context);
         // Before the panels, so a key that belongs to the listener is consumed
         // rather than left for whichever widget happens to be drawn under the
         // pointer. Focus is resolved at the end of a pass, so the guard inside
@@ -4195,8 +4215,11 @@ impl eframe::App for PlayerApp {
             self.handle_playlist_action(action);
         }
 
+        // Resolve the drop against this pass's stage and inspector. Hidden
+        // windows keep their last input in logic, so only read drops in ui.
+        self.accept_dropped_files(&context);
         if context.input(|input| !input.raw.hovered_files.is_empty()) {
-            draw_drop_overlay(&context);
+            self.drop_overlay(&context);
         }
     }
 
@@ -5838,12 +5861,11 @@ fn draw_diagnostics_content(
         });
 }
 
-fn draw_drop_overlay(context: &egui::Context) {
+fn draw_drop_overlay(context: &egui::Context, rect: egui::Rect, message: &str) {
     let painter = context.layer_painter(egui::LayerId::new(
         egui::Order::Foreground,
         egui::Id::new("drop-overlay"),
     ));
-    let rect = context.content_rect().shrink(24.0);
     painter.rect_filled(
         rect,
         0.0,
@@ -5858,8 +5880,8 @@ fn draw_drop_overlay(context: &egui::Context) {
     painter.text(
         rect.center(),
         egui::Align2::CENTER_CENTER,
-        "Drop AC-4 / APAC / E-AC-3 media files",
-        egui::FontId::proportional(22.0),
+        message,
+        egui::FontId::proportional((rect.width() / 23.).clamp(11., 22.)),
         theme::TEXT,
     );
 }

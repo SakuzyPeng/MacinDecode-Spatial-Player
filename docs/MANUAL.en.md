@@ -258,10 +258,17 @@ widths the counters move into **…**. Showing lyrics or album details on stage 
 **OBJECTS**, **LFE**, **POSITION** and **BUFFER** strip. The first track with lyrics opens
 in **Subtitles**. Browsing the library leaves the playing track's lyrics and artwork in place.
 
+Click the current layout name for quick display and timing controls. Choose **Panel** or
+**Full panel →** to adjust settings beside the live stage. Narrow windows temporarily hide
+the meter bank first, then the playlist. Closing the inspector restores them.
+**Quick presets** offers minimal subtitles, a slate niche and an immersive page.
+**Reset** restores display and motion defaults and clears this track’s manual offset.
+It keeps your file links and lyrics folder.
+
 **For tracks with artwork and no lyrics**, the cover starts in the transport by default.
 Open **Lyrics** in the scene title row and choose **Subtitles → Cover on wall** or
 **Screen → Cover on screen** to center the cover, title and artist on the display. You can
-also enable **Album cover** in **Lyrics Wall** or **Lyrics**. The menu then reads **Album**.
+also enable **Album cover** in **Wall** or **Page**. The menu then reads **Album**.
 The caption card disappears, freeing up space for the scene.
 Lyrics return in the selected layout on the next track that has them. Tracks with neither
 lyrics nor artwork keep the object view.
@@ -271,8 +278,8 @@ lyrics nor artwork keep the object view.
 | Off | Lyrics hidden | Transport |
 | Subtitles | Separate light card below the object frame | Transport or front wall |
 | Screen | Two-line display in 3D | Transport or left side of the display |
-| Lyrics Wall | Full page in 3D | Inside the display |
-| Lyrics | Light lyrics-only page | Left in wide views, above in narrow views |
+| Wall | Full page in 3D | Inside the display |
+| Page | Light lyrics-only page | Left in wide views, above in narrow views |
 
 The caption card vertically centers the original and translation together, or a single line on
 its own. The lyric highlights and pixel arrow use the same orange as the scene counters.
@@ -282,20 +289,20 @@ right of the cover and allow up to three lines for the title. The artist's size 
 title. Long text wraps first, then ends with an ellipsis if it still doesn't fit.
 When artwork is missing or hidden, each line and its translation are centered across the page.
 
-Open the layout menu or **Lyrics settings…** to move artwork from the transport.
+Open the layout menu or **Panel** to move artwork from the transport.
 
 - **Subtitles → Cover on wall** places the cover, title and artist on the front wall. Captions
   remain visible below the scene even when you turn the camera behind the wall.
 - **Screen → Cover on screen** places the same details on the left of the display and lyrics
   on the right. Missing artwork leaves the whole width for lyrics.
 
-**Dark screen** switches both displays and the album wall between dark and light. The caption
+**Surface** sets both displays and the album wall to **Warm Slate** or **Warm White**. The caption
 card and standalone page stay light. On embedded displays, **Hide objects** hides cubes, IDs,
 trails, floor marks, level labels and LFE cabinets. The room, listener, screen, audio and meters
 stay active. Switching to the floating display brings the objects back.
 
-For **Screen** and **Lyrics Wall**, choose **In front wall** or **Floating outside**. Each mount
-remembers its own **Thickness** from 0.5% to 6% of room depth. The defaults are 3% and 1.5%
+For **Screen** and **Wall**, choose **In front wall** or **Floating**. Each mount
+remembers its own **Niche depth** or **Slab thickness** from 0.5% to 6% of room depth. The defaults are 3% and 1.5%
 respectively. Moving the camera keeps the layout fixed. The embedded screen cuts away with
 the front wall. Choose **BACK** to look over the listener's shoulder. **Fade objects over lyrics**
 gradually fades cubes, numbers and channel lettering as they cover the current line or album
@@ -311,15 +318,21 @@ front or album images beside the track.
 
 ### Source and timing
 
-Open **Lyrics settings…** in the layout menu. The player uses the first available source in this order.
+Open **Panel → Source & sync**. The player uses the first available source in this order.
 
 1. A local file chosen with **Link lyrics…** for this track. **Unlink** restores automatic lookup.
 2. Embedded MP4 lyrics.
 3. A matching `.lrc`, `.lrcx` or `.txt` file beside the audio.
 4. A matching file in the directory chosen with **Lyrics folder…**.
 
-Click **Reload** after editing an external file. **Offset** adjusts this track in milliseconds.
-Positive values show the words earlier. Negative values delay them.
+Drop one `.lrc`, `.lrcx` or `.txt` file on the stage or the source card to link it to the playing
+track. If the link fails, the player warns you and resumes automatic lookup. **Reveal** locates
+the active file, or the media file for embedded lyrics. Click **Reload** after editing a file.
+
+Change **Offset** in steps of 100 or 500 ms or enter an exact value. Positive values show the
+words earlier. Negative values delay them. **0** clears the manual adjustment. **File** shows
+the offset in the lyrics file and **Effective** shows the sum. Click **Align next line to now**
+as you hear the line shown under **Next** begin.
 The reader accepts UTF-8, Unicode with a BOM and GBK. It supports line timing, inline square
 or angle brackets for words, same-time translations and LyricsX translation rows.
 Lines without word timing light up together. Browse plain text with **Line** in the menu,
@@ -327,13 +340,13 @@ scroll on the lyrics-only page, or hold Alt or Option while scrolling over the o
 
 ### Type and motion
 
-Choose Fusion Pixel or Noto Sans under **Typeface**. **Translation** shows all translations,
+Expand **Typography & motion** and choose Fusion Pixel or Noto Sans under **Typeface**. **Translation** shows all translations,
 the current one, none or translations only. **Highlight timed words** fills the original
 in time with the singing. **Word lift** offers Off, Single or Wave and defaults to two dots
 of lift on the active character.
 
-The two-line **Transition** choices are Cut, Typewriter, Scan line, Glitch, Pixel dissolve
-and Pixel slide. The default is Pixel slide with a 180 ms translation delay. Full pages offer
+The **Line transition** choices are Cut, Typewriter, Scan line, Glitch, Dissolve
+and Slide. The default is Slide with a 180 ms translation delay. Full pages offer
 a pixel arrow, distance dimming and pixel-step scrolling. **View transition** defaults to
 620 ms. Set it to zero to disable layout animation. You can reverse a move without interrupting
 playback. The player reads the system reduced-motion preference at startup.
@@ -1048,18 +1061,18 @@ again in the scene toolbar cancels the running export.
 ### Exporting lyrics and covers
 
 Opening the window copies the active lyric settings. Edits under **Lyrics & cover** apply
-to this export window. Choose one layout per video. Use **Subtitles** or **Floating outside**
-for lyrics that stay visible throughout an orbit. **Lyrics** hides the 3D scene,
+to this export window. Choose one layout per video. Use **Subtitles** or **Floating**
+for lyrics that stay visible throughout an orbit. **Page** hides the 3D scene,
 camera controls, object labels and meters. For plain text select a **Static line**.
 
-For tracks with artwork and no lyrics, choose **Front wall**, **Compact screen**, **Full screen**
-or **Album page** under **Lyrics & cover → Album display**. Select **Off** to use the corner
+For tracks with artwork and no lyrics, choose **Front**, **Screen**, **Wall**
+or **Page** under **Lyrics & cover → Album display**. Select **Off** to use the corner
 badge alone. In HDR, **Credits white** controls the title and artist brightness, and
 **Cover white** controls artwork brightness.
 
 **Cover in upper left** is off by default for Off, Subtitles and Screen. The badge stays hidden
 when **Cover on wall** or **Cover on screen** is active. The export window has its own
-**Dark screen** and **Hide objects** settings. Full pages use the
+**Surface** and **Hide objects** settings. Full pages use the
 **Album cover** switch. A clip starts at the matching lyric time in the original track.
 After export starts, switching tracks or reloading lyrics leaves the video unchanged.
 

@@ -1,0 +1,499 @@
+//! The inspector and toolbar edit the same preferences and playback cursor.
+//! Opening either must never switch the track or start a second lyrics clock.
+use super::{Loader, Picker, PlayerApp, egui};
+use crate::lyrics::{self, Assets, Lift, LyricsDocument, Mode, Style, Translation};
+use crate::ui_kit::{self, BadgeTone, BannerTone};
+use egui::{Align, Layout, RichText};
+use std::path::{Path, PathBuf};
+
+const WIDTH: f32 = 368.;
+const OFFSET_LIMIT: i32 = 600_000;
+
+impl PlayerApp {
+    /// Leave room for the camera controls even at the minimum window width.
+    pub(in crate::app) fn lyrics_need_space(&self, width_after_sidebar: f32) -> bool {
+        self.lyrics.open && width_after_sidebar < WIDTH + 440.
+    }
+
+    pub(in crate::app) fn lyrics_panel(&mut self, root: &mut egui::Ui) {
+        if !self.lyrics.open {
+            return;
+        }
+        egui::Panel::right("lyrics-inspector")
+            .exact_size(WIDTH)
+            .resizable(false)
+            .show_separator_line(false)
+            .frame(
+                egui::Frame::NONE
+                    .fill(crate::theme::BACKGROUND)
+                    .stroke(egui::Stroke::new(1., crate::theme::BORDER)),
+            )
+            .show(root, |ui| {
+                lyrics::control_spacing(ui);
+                ui_kit::card_header(ui, "Lyrics Inspector", |ui| {
+                    if ui_kit::secondary_button(ui, "×")
+                        .on_hover_text("Close lyrics panel")
+                        .clicked()
+                    {
+                        self.lyrics.open = false;
+                        ui.ctx().request_repaint();
+                    }
+                    if ui_kit::secondary_button(ui, "Reset")
+                        .on_hover_text(
+                            "Reset display, motion and this track’s offset. Keep linked files.",
+                        )
+                        .clicked()
+                    {
+                        let defaults = lyrics::Preferences::default();
+                        self.preferences.lyrics.style = defaults.style;
+                        self.preferences.lyrics.switch_ms = defaults.switch_ms;
+                        self.set_lyric_offset(0);
+                    }
+                });
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        egui::Frame::NONE.inner_margin(10.).show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            presets(ui, &mut self.preferences.lyrics.style);
+                            ui_kit::section_title(ui, "Display & surface");
+                            ui_kit::card(ui, |ui| {
+                                self.preferences
+                                    .lyrics
+                                    .style
+                                    .display_controls(ui, None, false);
+                            });
+                            ui_kit::section_title(ui, "Source & sync");
+                            self.lyric_source(ui);
+                            let album = self
+                                .current_assets()
+                                .is_some_and(|a| a.lyrics.is_none() && a.art.is_some());
+                            if self.preferences.lyrics.style.mode != Mode::Off {
+                                motion(ui, &mut self.preferences.lyrics, album);
+                            }
+                        });
+                    });
+            });
+    }
+
+    pub(in crate::app) fn lyric_menu(&mut self, ui: &mut egui::Ui) {
+        let assets = self.current_assets().cloned();
+        let style = self.preferences.lyrics.style;
+        let name = if assets.as_ref().is_some_and(|a| a.lyrics.is_some()) {
+            match style.mode {
+                Mode::Off => "Off",
+                Mode::Subtitles => "Subtitles",
+                Mode::Screen => "Screen",
+                Mode::Wall => "Lyrics Wall",
+                Mode::Page => "Lyrics",
+            }
+        } else if assets.as_ref().is_some_and(|a| a.art.is_some()) && style.cover_on_stage() {
+            "Album"
+        } else {
+            "Lyrics"
+        };
+        let button = ui.button(name).on_hover_text("Lyrics quick controls");
+        egui::Popup::from_toggle_button_response(&button)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .width(326.)
+            .show(|ui| {
+                ui.set_width(312.);
+                lyrics::control_spacing(ui);
+                ui.horizontal(|ui| {
+                    ui_kit::section_title(ui, "Lyrics");
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        source_badge(ui, &self.lyrics.load);
+                    });
+                });
+                self.preferences
+                    .lyrics
+                    .style
+                    .display_controls(ui, None, true);
+                if let Some(doc) = assets.as_ref().and_then(|a| a.lyrics.as_ref()) {
+                    ui_kit::hairline(ui);
+                    self.lyric_sync(ui, doc, true);
+                }
+                ui_kit::hairline(ui);
+                ui.horizontal(|ui| {
+                    if ui_kit::primary_button(ui, "Full panel →").clicked() {
+                        self.lyrics.open = true;
+                        ui.close();
+                        ui.ctx().request_repaint();
+                    }
+                    if let Some(a) = &assets {
+                        origin(ui, a, &self.lyrics.load.path, &self.preferences.lyrics);
+                    }
+                });
+            });
+    }
+
+    fn lyric_source(&mut self, ui: &mut egui::Ui) {
+        let song = self.lyrics.load.path.clone();
+        let has_track = !song.as_os_str().is_empty();
+        let assets = self.current_assets().cloned();
+        let linked = self
+            .preferences
+            .lyrics
+            .link(&song)
+            .is_some_and(|l| !l.file.as_os_str().is_empty());
+        let mut reload = false;
+        let card = ui.scope(|ui| {
+            ui_kit::card(ui, |ui| {
+            if assets.as_ref().is_some_and(|a| a.manual_failed) {
+                ui_kit::banner(ui, BannerTone::Warning, |ui| {
+                    ui.label("Linked lyrics unavailable. Using automatic lookup. Drop a replacement or unlink.");
+                });
+            }
+            ui.horizontal(|ui| {
+                source_badge(ui, &self.lyrics.load);
+                if let Some(a) = &assets {
+                    truncate(ui, &a.title);
+                }
+            });
+            if let Some(a) = &assets {
+                origin(ui, a, &song, &self.preferences.lyrics);
+            }
+            if has_track {
+                ui.horizontal_wrapped(|ui| {
+                    if ui_kit::secondary_button(ui, "Link lyrics…").clicked() {
+                        self.lyrics.picker = Some(Picker {
+                            track: Some(song.clone()),
+                            future: Box::pin(rfd::AsyncFileDialog::new()
+                                .add_filter("Lyrics", &["lrc", "lrcx", "txt"]).pick_file()),
+                        });
+                    }
+                    if linked && ui_kit::danger_button(ui, "Unlink").clicked() {
+                        self.preferences.lyrics.set_file(song.clone(), PathBuf::new());
+                        reload = true;
+                    }
+                    reload |= ui_kit::secondary_button(ui, "Reload").clicked();
+                    if ui_kit::secondary_button(ui, "Reveal").on_hover_text("Show the active source in its folder").clicked() {
+                        let file = assets.as_ref().and_then(|a| a.origin.as_ref()).unwrap_or(&song);
+                        self.library.open_containing_folder(file.clone());
+                    }
+                });
+                ui.weak("Drop .lrc, .lrcx or .txt here or on the stage");
+            }
+            if let Some(doc) = assets.as_ref().and_then(|a| a.lyrics.as_ref()) {
+                ui_kit::hairline(ui);
+                self.lyric_sync(ui, doc, false);
+            }
+            ui_kit::hairline(ui);
+            let folder = &mut self.preferences.lyrics.folder;
+            ui.horizontal(|ui| {
+                if ui_kit::secondary_button(ui, "Lyrics folder…").clicked() {
+                    self.lyrics.picker = Some(Picker {
+                        track: None,
+                        future: Box::pin(rfd::AsyncFileDialog::new().pick_folder()),
+                    });
+                }
+                if !folder.as_os_str().is_empty() {
+                    if ui_kit::secondary_button(ui, "Clear").clicked() {
+                        folder.clear();
+                        reload = true;
+                    }
+                    truncate(ui, &folder.to_string_lossy());
+                }
+            });
+            });
+        });
+        self.lyric_drop_zone(ui, card.response.rect.intersect(ui.clip_rect()));
+        if reload {
+            self.lyrics.load = Loader::default();
+            ui.ctx().request_repaint();
+        }
+    }
+
+    fn lyric_sync(&mut self, ui: &mut egui::Ui, doc: &LyricsDocument, quick: bool) {
+        if !doc.timed {
+            plain_pager(ui, &mut self.lyrics.page, doc.lines.len());
+            return;
+        }
+        let mut offset = self.lyric_offset();
+        ui.horizontal(|ui| {
+            ui.label("Offset");
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.weak(format!(
+                    "File {:+} · Effective {:+} ms",
+                    doc.offset,
+                    doc.clock(0, offset)
+                ));
+            });
+        })
+        .response
+        .on_hover_text("Positive shows lyrics earlier. Reset keeps the file offset.");
+        offset_controls(ui, &mut offset);
+        if !quick && let Some(ms) = self.lyric_media_ms() {
+            live_cues(ui, doc, ms, &mut offset);
+        }
+        self.set_lyric_offset(offset);
+    }
+}
+
+fn presets(ui: &mut egui::Ui, style: &mut Style) {
+    ui_kit::section_title(ui, "Quick presets");
+    ui.horizontal_wrapped(|ui| {
+        if ui_kit::secondary_button(ui, "Minimal subtitles").clicked() {
+            *style = Style {
+                mode: Mode::Subtitles,
+                wall_cover: false,
+                pixel: false,
+                translation: Translation::Current,
+                karaoke: true,
+                lift: Lift::Off,
+                ..*style
+            };
+        }
+        if ui_kit::secondary_button(ui, "Slate niche").clicked() {
+            *style = Style {
+                mode: Mode::Wall,
+                outside: false,
+                dark_screen: true,
+                pixel: true,
+                cover: true,
+                translation: Translation::All,
+                karaoke: true,
+                lift: Lift::Single,
+                dim: true,
+                ..*style
+            };
+        }
+        if ui_kit::secondary_button(ui, "Immersive page").clicked() {
+            *style = Style {
+                mode: Mode::Page,
+                pixel: false,
+                cover: true,
+                translation: Translation::All,
+                karaoke: true,
+                lift: Lift::Wave,
+                dim: true,
+                ..*style
+            };
+        }
+    });
+}
+
+fn motion(ui: &mut egui::Ui, prefs: &mut lyrics::Preferences, album: bool) {
+    let s = &mut prefs.style;
+    let font = if s.pixel { "Pixel" } else { "Sans" };
+    let summary = if album {
+        font.to_owned()
+    } else {
+        let lift = if s.karaoke { s.lift } else { Lift::Off };
+        format!("{font} · {:?} · {lift:?}", s.translation)
+    };
+    ui_kit::card_flush(ui, |ui| {
+        egui::CollapsingHeader::new(
+            RichText::new(format!("Typography & motion     {summary}"))
+                .size(12.)
+                .strong(),
+        )
+        .id_salt("lyric-motion")
+        .icon(|ui, openness, response| {
+            ui_kit::paint_disclosure_icon(ui, response, response.rect.center(), openness >= 0.5);
+        })
+        .show_background(true)
+        .show_unindented(ui, |ui| {
+            egui::Frame::NONE.inner_margin(12.).show(ui, |ui| {
+                s.motion_controls(ui, album);
+                ui_kit::hairline(ui);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("View transition");
+                    ui.add(
+                        egui::DragValue::new(&mut prefs.switch_ms)
+                            .speed(10.)
+                            .range(0..=2480)
+                            .suffix(" ms"),
+                    );
+                    ui_kit::segmented(
+                        ui,
+                        &mut prefs.switch_ms,
+                        &[(0, "Off"), (620, "1×"), (1240, "½×")],
+                    );
+                });
+            });
+        });
+    });
+}
+
+fn source_badge(ui: &mut egui::Ui, load: &Loader) {
+    let Some(assets) = load.get() else {
+        ui_kit::badge(
+            ui,
+            if load.pending() {
+                "Loading…"
+            } else {
+                "Open a track to link lyrics"
+            },
+            BadgeTone::Neutral,
+        );
+        return;
+    };
+    if let Some(doc) = &assets.lyrics {
+        let (kind, tone) = if !doc.timed {
+            ("Plain text", BadgeTone::Accent)
+        } else if doc.lines.iter().any(|l| !l.spans.is_empty()) {
+            ("Word timing", BadgeTone::Success)
+        } else {
+            ("Line timing", BadgeTone::Success)
+        };
+        ui_kit::badge(ui, &format!("{kind} · {}", doc.lines.len()), tone);
+    } else {
+        ui_kit::badge(
+            ui,
+            if assets.art.is_some() {
+                "Album only"
+            } else {
+                "No lyrics found"
+            },
+            BadgeTone::Neutral,
+        );
+    }
+}
+
+fn truncate(ui: &mut egui::Ui, text: &str) {
+    ui.add(egui::Label::new(text).truncate())
+        .on_hover_text(text);
+}
+
+fn origin(ui: &mut egui::Ui, assets: &Assets, song: &Path, prefs: &lyrics::Preferences) {
+    let path = assets.origin.as_deref().unwrap_or(song);
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let source = if assets.manual_failed {
+        "Link failed · Fallback"
+    } else if prefs.link(song).is_some_and(|link| link.file == path) {
+        "Linked"
+    } else if assets.origin.is_some() {
+        "File"
+    } else if assets.lyrics.is_some() {
+        "Embedded"
+    } else {
+        "Track"
+    };
+    ui.add(egui::Label::new(RichText::new(format!("{source} · {name}")).weak()).truncate())
+        .on_hover_text(path.display().to_string());
+}
+
+fn plain_pager(ui: &mut egui::Ui, page: &mut usize, count: usize) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Line");
+        let mut line = page.saturating_add(1);
+        if ui_kit::secondary_button(ui, "↑ Prev").clicked() {
+            line = line.saturating_sub(1);
+        }
+        ui.add(egui::DragValue::new(&mut line).range(1..=count));
+        ui.weak(format!("/ {count}"));
+        if ui_kit::secondary_button(ui, "Next ↓").clicked() {
+            line += 1;
+        }
+        *page = line.saturating_sub(1).min(count.saturating_sub(1));
+    });
+}
+
+pub(super) fn step_offset(offset: i32, step: i32) -> i32 {
+    offset
+        .saturating_add(step)
+        .clamp(-OFFSET_LIMIT, OFFSET_LIMIT)
+}
+
+fn offset_controls(ui: &mut egui::Ui, offset: &mut i32) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.;
+        ui.spacing_mut().button_padding.x = 4.;
+        for step in [-500, -100, 100, 500] {
+            if step == 100 {
+                ui.add_sized(
+                    [88., 28.],
+                    egui::DragValue::new(offset)
+                        .range(-OFFSET_LIMIT..=OFFSET_LIMIT)
+                        .speed(10)
+                        .suffix(" ms"),
+                )
+                .on_hover_text("Drag or enter an exact offset in milliseconds");
+            }
+            if ui_kit::secondary_button(ui, &format!("{step:+}")).clicked() {
+                *offset = step_offset(*offset, step);
+            }
+        }
+        if ui_kit::secondary_button(ui, "0")
+            .on_hover_text("Reset this track’s offset")
+            .clicked()
+        {
+            *offset = 0;
+        }
+    });
+}
+
+fn next_cue(doc: &LyricsDocument, ms: i64, offset: i32) -> Option<(&str, i64)> {
+    let now = doc.clock(ms, offset);
+    let first = doc.lines.partition_point(|line| line.start <= now);
+    let cue = doc.lines[first..]
+        .iter()
+        .find(|line| !line.text.is_empty())?;
+    Some((&cue.text, cue.start.saturating_sub(doc.clock(ms, 0))))
+}
+
+pub(super) fn stamp(ms: i64) -> String {
+    let ms = ms.max(0);
+    format!("{:02}:{:02}.{:03}", ms / 60_000, ms / 1000 % 60, ms % 1000)
+}
+
+fn live_cues(ui: &mut egui::Ui, doc: &LyricsDocument, ms: i64, offset: &mut i32) {
+    ui_kit::stage_box(ui, |ui| {
+        ui.set_width(ui.available_width());
+        let now = doc.at(doc.clock(ms, *offset));
+        ui.horizontal(|ui| {
+            ui.strong("Now");
+            if let Some(i) = now {
+                let line = &doc.lines[i];
+                ui.monospace(stamp(line.start));
+                truncate(ui, &line.text);
+            } else {
+                ui.weak("—");
+            }
+        });
+        let next = next_cue(doc, ms, *offset);
+        ui.horizontal(|ui| {
+            ui.weak("Next");
+            truncate(ui, next.map_or("—", |(text, _)| text));
+        });
+        let target = next
+            .and_then(|(_, delta)| i32::try_from(delta).ok())
+            .filter(|v| (-OFFSET_LIMIT..=OFFSET_LIMIT).contains(v));
+        ui.add_enabled_ui(target.is_some(), |ui| {
+            if ui_kit::primary_button(ui, "Align next line to now")
+                .on_hover_text("Click when you hear the next line begin")
+                .clicked()
+                && let Some(delta) = target
+            {
+                *offset = delta;
+            }
+        });
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tap_sync_seeks_the_next_sung_cue_without_adding_an_old_adjustment_twice() {
+        let doc =
+            LyricsDocument::parse(b"[offset:200]\n[00:01.00]First\n[00:02.00]\n[00:04.00]Second")
+                .unwrap();
+        for (ms, old, text, delta) in [
+            (0, 0, "First", 800),
+            (1100, 450, "Second", 2700),
+            (2700, -200, "Second", 1100),
+        ] {
+            assert_eq!(next_cue(&doc, ms, old), Some((text, delta)));
+            let index = doc
+                .at(doc.clock(ms, i32::try_from(delta).unwrap()))
+                .unwrap();
+            assert_eq!(doc.lines[index].text, text);
+        }
+        assert_eq!(next_cue(&doc, 3900, -100), None);
+        assert_eq!(step_offset(599_900, 500), OFFSET_LIMIT);
+        assert_eq!(step_offset(-600_000, -100), -OFFSET_LIMIT);
+    }
+}

@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 pub use source::{Assets, Loader, TrackArtwork};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-pub use style::{Effect, Lift, Mode, Style, Translation};
+pub use style::{Effect, Lift, Mode, Style, Translation, control_spacing};
 
 // Applies to each rendered line as well as each input line. Translations at
 // the same timestamp are joined before shaping.
@@ -44,6 +44,10 @@ impl Default for Preferences {
     }
 }
 impl Preferences {
+    pub fn set_file(&mut self, song: PathBuf, file: PathBuf) {
+        let offset = self.link(&song).map_or(0, |l| l.offset);
+        self.update(Link { song, file, offset });
+    }
     pub fn link(&self, path: &Path) -> Option<&Link> {
         self.links.iter().find(|l| l.song == path)
     }
