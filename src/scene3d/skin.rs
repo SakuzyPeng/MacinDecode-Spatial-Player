@@ -115,7 +115,7 @@ impl Skin {
     fn rebuild(&mut self) {
         self.patches.clear();
         for part in model_parts(self.model, self.legacy()) {
-            for face in faces(part.size, part.uv) {
+            for face in part_faces(part) {
                 self.add_face(part, face);
             }
         }
@@ -197,7 +197,7 @@ impl Skin {
             } else {
                 (
                     patch.corners.map(|point| stance.place(patch.limb, point)),
-                    figure::orient(patch.normal, stance.pose.joint(patch.limb).1),
+                    figure::orient(patch.normal, stance.pose.axes(patch.limb)),
                 )
             };
             mesh.add_skin_quad(corners, normal, patch.colour, patch.overlay, view);
@@ -231,70 +231,146 @@ fn legacy_hat_is_unused(image: &RgbaImage) -> bool {
     (0..16).all(|y| (32..64).all(|x| image.get_pixel(x, y)[3] == 255))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LegSegment {
+    Whole,
+    Upper,
+    Lower,
+}
+
 #[derive(Clone, Copy)]
 struct ModelPart {
     centre: [f32; 3],
     size: [u8; 3],
     uv: [u8; 2],
     limb: Limb,
+    segment: LegSegment,
     overlay: bool,
     mirror: bool,
 }
 
-fn model_parts(model: BodyType, legacy: bool) -> Vec<ModelPart> {
+struct PartSpec {
+    centre: [f32; 3],
+    size: [u8; 3],
+    uv: [u8; 2],
+    overlay_uv: [u8; 2],
+    limb: Limb,
+    segment: LegSegment,
+    left_side: bool,
+}
+
+fn body_specs(model: BodyType) -> [PartSpec; 8] {
     let arm = model.arm_width();
-    let shoulder = 4.0 + f32::from(arm) / 2.0;
-    // The figure faces -Z, so its right is +X.
-    let base = [
-        ([0.0, 4.0, 0.0], [8, 8, 8], [0, 0], [32, 0], Limb::Head),
-        ([0.0, -6.0, 0.0], [8, 12, 4], [16, 16], [16, 32], Limb::Body),
-        (
-            [shoulder, -6.0, 0.0],
+    let sh = 4.0 + f32::from(arm) / 2.0;
+    let spec = |centre, size, uv, overlay_uv, limb, segment, left_side| PartSpec {
+        centre,
+        size,
+        uv,
+        overlay_uv,
+        limb,
+        segment,
+        left_side,
+    };
+    [
+        spec(
+            [0.0, 4.0, 0.0],
+            [8, 8, 8],
+            [0, 0],
+            [32, 0],
+            Limb::Head,
+            LegSegment::Whole,
+            false,
+        ),
+        spec(
+            [0.0, -6.0, 0.0],
+            [8, 12, 4],
+            [16, 16],
+            [16, 32],
+            Limb::Body,
+            LegSegment::Whole,
+            false,
+        ),
+        spec(
+            [sh, -6.0, 0.0],
             [arm, 12, 4],
             [40, 16],
             [40, 32],
             Limb::RightArm,
+            LegSegment::Whole,
+            false,
         ),
-        (
-            [-shoulder, -6.0, 0.0],
+        spec(
+            [-sh, -6.0, 0.0],
             [arm, 12, 4],
             [32, 48],
             [48, 48],
             Limb::LeftArm,
+            LegSegment::Whole,
+            true,
         ),
-        (
-            [2.0, -18.0, 0.0],
-            [4, 12, 4],
+        spec(
+            [2.0, -15.0, 0.0],
+            [4, 6, 4],
             [0, 16],
             [0, 32],
-            Limb::RightLeg,
+            Limb::RightThigh,
+            LegSegment::Upper,
+            false,
         ),
-        (
-            [-2.0, -18.0, 0.0],
-            [4, 12, 4],
+        spec(
+            [2.0, -21.0, 0.0],
+            [4, 6, 4],
+            [0, 16],
+            [0, 32],
+            Limb::RightShin,
+            LegSegment::Lower,
+            false,
+        ),
+        spec(
+            [-2.0, -15.0, 0.0],
+            [4, 6, 4],
             [16, 48],
             [0, 48],
-            Limb::LeftLeg,
+            Limb::LeftThigh,
+            LegSegment::Upper,
+            true,
         ),
-    ];
-    let mut parts = Vec::with_capacity(12);
-    for (index, (centre, size, mut uv, overlay_uv, limb)) in base.into_iter().enumerate() {
-        let mirror = legacy && matches!(index, 3 | 5);
-        if mirror {
-            uv = if index == 3 { [40, 16] } else { [0, 16] };
-        }
+        spec(
+            [-2.0, -21.0, 0.0],
+            [4, 6, 4],
+            [16, 48],
+            [0, 48],
+            Limb::LeftShin,
+            LegSegment::Lower,
+            true,
+        ),
+    ]
+}
+
+fn model_parts(model: BodyType, legacy: bool) -> Vec<ModelPart> {
+    let mut parts = Vec::with_capacity(16);
+    for spec in body_specs(model) {
+        let mirror = legacy && spec.left_side;
+        let uv = if !mirror {
+            spec.uv
+        } else if spec.limb == Limb::LeftArm {
+            [40, 16]
+        } else {
+            [0, 16]
+        };
         let part = ModelPart {
-            centre,
-            size,
+            centre: spec.centre,
+            size: spec.size,
             uv,
-            limb,
+            limb: spec.limb,
+            segment: spec.segment,
             overlay: false,
             mirror,
         };
         parts.push(part);
         if !legacy || part.limb == Limb::Head {
             parts.push(ModelPart {
-                uv: overlay_uv,
+                uv: spec.overlay_uv,
                 overlay: true,
                 ..part
             });
@@ -324,11 +400,83 @@ impl Face {
         let u = f32::from(x) / f32::from(self.extent[0]) - 0.5;
         let v = f32::from(y) / f32::from(self.extent[1]) - 0.5;
         std::array::from_fn(|axis| {
-            let size = f32::from(part.size[axis]) + inflate;
-            part.centre[axis]
-                + size * (self.normal[axis] * 0.5 + self.right[axis] * u + self.down[axis] * v)
+            // Keep split leg overlays flush at the knee seam (y = -18u) so the
+            // two halves match a single 12u sleeve when standing and never overlap.
+            let (centre, size) = if axis == 1 && part.overlay && part.segment != LegSegment::Whole {
+                let half = inflate * 0.5;
+                let shift = if part.segment == LegSegment::Upper {
+                    half * 0.5
+                } else {
+                    -half * 0.5
+                };
+                (part.centre[1] + shift, f32::from(part.size[1]) + half)
+            } else {
+                (part.centre[axis], f32::from(part.size[axis]) + inflate)
+            };
+            centre + size * (self.normal[axis] * 0.5 + self.right[axis] * u + self.down[axis] * v)
         })
     }
+}
+
+fn part_faces(part: ModelPart) -> Vec<Face> {
+    if part.segment == LegSegment::Whole {
+        return faces(part.size, part.uv).to_vec();
+    }
+    let [width, height, depth] = part.size;
+    let [ox, oy] = part.uv;
+    let upper = part.segment == LegSegment::Upper;
+    let side_y = oy + depth + if upper { 0 } else { 6 };
+    let cap = |uv, normal| Face {
+        uv,
+        extent: [width, depth],
+        normal,
+        right: [-1.0, 0.0, 0.0],
+        down: [0.0, 0.0, -1.0],
+    };
+    let mut list = vec![
+        if upper {
+            cap([ox + depth, oy], [0.0, 1.0, 0.0])
+        } else {
+            cap([ox + depth + width, oy], [0.0, -1.0, 0.0])
+        },
+        Face {
+            uv: [ox, side_y],
+            extent: [depth, height],
+            normal: [1.0, 0.0, 0.0],
+            right: [0.0, 0.0, -1.0],
+            down: [0.0, -1.0, 0.0],
+        },
+        Face {
+            uv: [ox + depth, side_y],
+            extent: [width, height],
+            normal: [0.0, 0.0, -1.0],
+            right: [-1.0, 0.0, 0.0],
+            down: [0.0, -1.0, 0.0],
+        },
+        Face {
+            uv: [ox + depth + width, side_y],
+            extent: [depth, height],
+            normal: [-1.0, 0.0, 0.0],
+            right: [0.0, 0.0, 1.0],
+            down: [0.0, -1.0, 0.0],
+        },
+        Face {
+            uv: [ox + 2 * depth + width, side_y],
+            extent: [width, height],
+            normal: [0.0, 0.0, 1.0],
+            right: [1.0, 0.0, 0.0],
+            down: [0.0, -1.0, 0.0],
+        },
+    ];
+    if !part.overlay {
+        let seam = if upper {
+            cap([ox + depth, oy + depth + 2], [0.0, -1.0, 0.0])
+        } else {
+            cap([ox + depth, side_y], [0.0, 1.0, 0.0])
+        };
+        list.push(seam);
+    }
+    list
 }
 
 fn faces([width, height, depth]: [u8; 3], [origin_x, origin_y]: [u8; 2]) -> [Face; 6] {

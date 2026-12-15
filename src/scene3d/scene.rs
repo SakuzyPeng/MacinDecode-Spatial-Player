@@ -255,15 +255,21 @@ pub(super) fn add_figure_part(
         PartTone::Hat => skin.lerp(view.ink, 0.16),
         PartTone::Eye => view.ink.lerp(Rgb::from_color32(theme::TEXT), 0.20),
         PartTone::Facing => Rgb::from_color32(theme::ACCENT),
-        PartTone::Seat => seat_colour(),
+        PartTone::Seat | PartTone::SeatFrame | PartTone::SeatWood => seat_tone_colour(part.tone),
     };
     mesh.add_oriented_box(part.centre, part.size, part.axes, base, view);
 }
 
-/// The listening seat: lighter than the listener, so the figure always reads on
-/// top of it, and nowhere near the accent the objects and the facing wedge use.
-fn seat_colour() -> Rgb {
-    Rgb::from_color32(theme::BORDER).lerp(Rgb::from_color32(theme::MUTED), 0.45)
+/// Warm oatmeal linen cushions, muted taupe upholstery shell, and walnut wood
+/// plinth/brackets — matching the listening room's warm paper & slate palette
+/// while staying distinct from the figure and terracotta audio objects.
+fn seat_tone_colour(tone: PartTone) -> Rgb {
+    match tone {
+        PartTone::Seat => Rgb::from_color32(eframe::egui::Color32::from_rgb(212, 198, 178)),
+        PartTone::SeatFrame => Rgb::from_color32(eframe::egui::Color32::from_rgb(138, 120, 100)),
+        PartTone::SeatWood => Rgb::from_color32(eframe::egui::Color32::from_rgb(86, 68, 52)),
+        _ => Rgb::from_color32(theme::BORDER).lerp(Rgb::from_color32(theme::MUTED), 0.45),
+    }
 }
 
 /// The cabinet sunk into the front wall. Its mesh and loudness plate share
@@ -400,7 +406,7 @@ fn add_listener_seat(
     let seated = Stance::seated(standing.unit);
     for part in seated.seat(floor) {
         let (centre, size) = grown(part.centre, part.size, stages.seat, floor);
-        mesh.add_oriented_box(centre, size, part.axes, seat_colour(), view);
+        mesh.add_oriented_box(centre, size, part.axes, seat_tone_colour(part.tone), view);
     }
     Stance::sitting(standing, seated, stages.sit, floor)
 }

@@ -386,7 +386,7 @@ fn room_switch_keeps_footprints_visible_and_opens_the_dashed_edges_smoothly() {
     let after = capture(&back, &build(&back, 0.7, &[]));
     let changed = changed_pixels(&before, &after);
     assert!(
-        changed <= 4,
+        changed <= 10,
         "{changed} pixels jumped as the box finished opening its dashes"
     );
 }

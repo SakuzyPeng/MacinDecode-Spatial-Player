@@ -16,7 +16,7 @@ pub(crate) fn sample_image(model: BodyType, legacy: bool) -> RgbaImage {
         .into_iter()
         .filter(|part| !part.overlay)
     {
-        for face in faces(part.size, part.uv) {
+        for face in part_faces(part) {
             for y in face.uv[1]..face.uv[1] + face.extent[1] {
                 for x in face.uv[0]..face.uv[0] + face.extent[0] {
                     image.put_pixel(
@@ -193,12 +193,14 @@ fn a_skin_sits_on_the_figure_s_own_limbs() {
     let stance = Stance::seated(0.01);
     let parts = Figure::default().parts_in(stance);
     let part_of = |limb| match limb {
-        Limb::LeftLeg => parts[0],
-        Limb::RightLeg => parts[1],
-        Limb::Body => parts[2],
-        Limb::LeftArm => parts[3],
-        Limb::RightArm => parts[4],
-        Limb::Head => parts[5],
+        Limb::LeftThigh => parts[0],
+        Limb::RightThigh => parts[1],
+        Limb::LeftShin => parts[2],
+        Limb::RightShin => parts[3],
+        Limb::Body => parts[4],
+        Limb::LeftArm => parts[5],
+        Limb::RightArm => parts[6],
+        Limb::Head => parts[7],
     };
     let mut checked = 0;
     for patch in skin

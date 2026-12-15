@@ -23,9 +23,9 @@
 
 use super::params;
 
-/// Boxes produced per figure: 7 model parts plus 2 eye insets and the facing
-/// wedge. Fixed so the caller never allocates.
-pub const PART_COUNT: usize = 10;
+/// Boxes produced per figure: 9 model parts (with split thighs and shins)
+/// plus 2 eye insets and the facing wedge. Fixed so the caller never allocates.
+pub const PART_COUNT: usize = 12;
 
 /// Which palette entry a part takes. The mapping lives in `scene.rs`, which owns
 /// the theme; this module stays pure geometry.
@@ -33,8 +33,12 @@ pub const PART_COUNT: usize = 10;
 pub enum PartTone {
     Skin,
     Cloth,
-    /// The seat under a seated figure: furniture, not the listener.
+    /// Soft upholstered sofa cushions and headrest pad.
     Seat,
+    /// Secondary upholstery: sofa shell, armrests, and neck bolster.
+    SeatFrame,
+    /// Walnut wood plinth, legs, and Eames-style headrest brackets/shell.
+    SeatWood,
     Hat,
     Eye,
     Facing,
@@ -102,43 +106,100 @@ pub(super) enum Limb {
     Body,
     RightArm,
     LeftArm,
-    RightLeg,
-    LeftLeg,
+    RightThigh,
+    LeftThigh,
+    RightShin,
+    LeftShin,
 }
 
-/// Leg pitch of the riding pose: 1.4137167 rad, as Minecraft writes it.
-const SEATED_LEG_PITCH_DEGREES: f32 = 81.0;
-/// Outward leg splay of the riding pose: π/10.
-const SEATED_LEG_SPLAY_DEGREES: f32 = 18.0;
-/// Arm pitch of the riding pose: π/5.
-const SEATED_ARM_PITCH_DEGREES: f32 = 36.0;
+/// Slight backward torso recline against the lounge sofa backrest while
+/// keeping the neck pivot — and thus the ears — locked on the origin.
+const SEATED_TORSO_RECLINE_DEGREES: f32 = 9.5;
+/// Thigh pitch when seated on the lounge armchair.
+const SEATED_THIGH_PITCH_DEGREES: f32 = 88.0;
+/// Gentle natural outward leg splay.
+const SEATED_LEG_SPLAY_DEGREES: f32 = 6.0;
+/// Relaxed forward shin angle dropping from the knee onto the ottoman.
+const SEATED_SHIN_PITCH_DEGREES: f32 = 6.0;
+/// Forward arm pitch resting toward the armrests.
+const SEATED_ARM_PITCH_DEGREES: f32 = 34.0;
+/// Outward arm angle so forearms rest cleanly atop the sofa armrests.
+const SEATED_ARM_OUTWARD_DEGREES: f32 = 14.0;
 
 impl Pose {
-    /// A limb's joint, in model units from the neck, and the axes the pose
-    /// holds the limb at. The joints are Minecraft's: shoulders two units
-    /// below the neck, hips at the bottom of the torso. The figure's right is
-    /// `+X`, because it faces `-Z`.
-    pub(super) fn joint(self, limb: Limb) -> ([f32; 3], [[f32; 3]; 3]) {
-        let (pivot, pitch, splay) = match limb {
-            Limb::Head | Limb::Body => return ([0.0; 3], IDENTITY_AXES),
-            Limb::RightArm => ([5.0, -2.0, 0.0], SEATED_ARM_PITCH_DEGREES, 0.0),
-            Limb::LeftArm => ([-5.0, -2.0, 0.0], SEATED_ARM_PITCH_DEGREES, 0.0),
-            Limb::RightLeg => (
-                [2.0, -12.0, 0.0],
-                SEATED_LEG_PITCH_DEGREES,
-                -SEATED_LEG_SPLAY_DEGREES,
-            ),
-            Limb::LeftLeg => (
-                [-2.0, -12.0, 0.0],
-                SEATED_LEG_PITCH_DEGREES,
-                SEATED_LEG_SPLAY_DEGREES,
-            ),
-        };
+    fn amount(self) -> f32 {
         match self {
-            Self::Standing => (pivot, IDENTITY_AXES),
-            Self::Seated => (pivot, limb_axes(pitch, splay)),
-            Self::Sitting(amount) => (pivot, limb_axes(pitch * amount, splay * amount)),
+            Self::Standing => 0.0,
+            Self::Seated => 1.0,
+            Self::Sitting(amount) => amount,
         }
+    }
+
+    /// Rigid transform `(from_pivot, to_pivot, axes)` for `limb` in model units
+    /// relative to the neck. `from_pivot` is the joint point in the standing
+    /// figure and `to_pivot` is where that joint lands in `self`.
+    fn transform(self, limb: Limb) -> ([f32; 3], [f32; 3], [[f32; 3]; 3]) {
+        let t = self.amount();
+        if t <= 0.0 {
+            return ([0.0; 3], [0.0; 3], IDENTITY_AXES);
+        }
+        let torso_axes = limb_axes(SEATED_TORSO_RECLINE_DEGREES * t, 0.0);
+        let on_torso = |p: [f32; 3]| orient(p, torso_axes);
+        match limb {
+            Limb::Head => ([0.0; 3], [0.0; 3], IDENTITY_AXES),
+            Limb::Body => ([0.0; 3], [0.0; 3], torso_axes),
+            Limb::RightArm => {
+                let from = [5.0, -2.0, 0.0];
+                (
+                    from,
+                    on_torso(from),
+                    arm_axes(SEATED_ARM_PITCH_DEGREES * t, SEATED_ARM_OUTWARD_DEGREES * t),
+                )
+            }
+            Limb::LeftArm => {
+                let from = [-5.0, -2.0, 0.0];
+                (
+                    from,
+                    on_torso(from),
+                    arm_axes(
+                        SEATED_ARM_PITCH_DEGREES * t,
+                        -SEATED_ARM_OUTWARD_DEGREES * t,
+                    ),
+                )
+            }
+            Limb::RightThigh | Limb::LeftThigh => {
+                let side = if limb == Limb::RightThigh { 1.0 } else { -1.0 };
+                let from = [side * 2.0, -12.0, 0.0];
+                let axes = limb_axes(
+                    SEATED_THIGH_PITCH_DEGREES * t,
+                    -side * SEATED_LEG_SPLAY_DEGREES * t,
+                );
+                (from, on_torso(from), axes)
+            }
+            Limb::RightShin | Limb::LeftShin => {
+                let side = if limb == Limb::RightShin { 1.0 } else { -1.0 };
+                let hip = on_torso([side * 2.0, -12.0, 0.0]);
+                let thigh_axes = limb_axes(
+                    SEATED_THIGH_PITCH_DEGREES * t,
+                    -side * SEATED_LEG_SPLAY_DEGREES * t,
+                );
+                // Weld the knee along the outer-front edge (`[0, -6, -2]` from
+                // the hip) so thigh and shin form a seamless L-bend at every angle.
+                let knee_offset = orient([0.0, -6.0, -2.0], thigh_axes);
+                let to = std::array::from_fn(|axis| hip[axis] + knee_offset[axis]);
+                let from = [side * 2.0, -18.0, -2.0];
+                let axes = limb_axes(
+                    SEATED_SHIN_PITCH_DEGREES * t,
+                    -side * SEATED_LEG_SPLAY_DEGREES * t,
+                );
+                (from, to, axes)
+            }
+        }
+    }
+
+    /// Rotation basis for `limb` in `self`.
+    pub(super) fn axes(self, limb: Limb) -> [[f32; 3]; 3] {
+        self.transform(limb).2
     }
 
     /// A point on `limb`, in model units from the neck, where the pose puts it.
@@ -150,10 +211,10 @@ impl Pose {
         if self == Self::Standing {
             return local;
         }
-        let (pivot, axes) = self.joint(limb);
-        let offset: [f32; 3] = std::array::from_fn(|axis| local[axis] - pivot[axis]);
+        let (from, to, axes) = self.transform(limb);
+        let offset: [f32; 3] = std::array::from_fn(|axis| local[axis] - from[axis]);
         let turned = orient(offset, axes);
-        std::array::from_fn(|axis| pivot[axis] + turned[axis])
+        std::array::from_fn(|axis| to[axis] + turned[axis])
     }
 }
 
@@ -167,6 +228,23 @@ fn limb_axes(pitch_degrees: f32, splay_degrees: f32) -> [[f32; 3]; 3] {
         [splay_cos, 0.0, -splay_sin],
         [pitch_sin * splay_sin, pitch_cos, pitch_sin * splay_cos],
         [pitch_cos * splay_sin, -pitch_sin, pitch_cos * splay_cos],
+    ]
+}
+
+/// An arm's axes after pitching forward then rolling outward around Z.
+/// Positive `outward_degrees` swings the hanging end towards `+X` (figure's right).
+fn arm_axes(pitch_degrees: f32, outward_degrees: f32) -> [[f32; 3]; 3] {
+    let pitch = limb_axes(pitch_degrees, 0.0);
+    let (roll_sin, roll_cos) = outward_degrees.to_radians().sin_cos();
+    let roll = [
+        [roll_cos, roll_sin, 0.0],
+        [-roll_sin, roll_cos, 0.0],
+        [0.0, 0.0, 1.0],
+    ];
+    [
+        orient(pitch[0], roll),
+        orient(pitch[1], roll),
+        orient(pitch[2], roll),
     ]
 }
 
@@ -188,8 +266,8 @@ pub struct Stance {
     pub neck: f32,
 }
 
-/// Boxes in the seat under a seated figure: seat, back and four legs.
-pub const SEAT_PART_COUNT: usize = 6;
+/// Boxes in the lounge armchair, split headrest, and matching ottoman.
+pub const SEAT_PART_COUNT: usize = 23;
 
 impl Stance {
     /// The ordinary scene's listener, standing on `floor_y` at the actor size
@@ -268,39 +346,128 @@ impl Stance {
         )
     }
 
-    /// The seat a seated figure rests on, down to `floor_y`.
-    ///
-    /// Shaped to the pose rather than to furniture: its top is exactly where
-    /// the thighs' underside meets the hip joint, its back meets the torso's,
-    /// and it stops below the shoulders so that from the default camera, which
-    /// looks over the listener's left shoulder, it covers only the torso. It
-    /// is not in the room model and has no acoustic effect.
+    fn seat_box(self, x: [f32; 2], y: [f32; 2], z: [f32; 2], tone: PartTone) -> Part {
+        let u = self.unit;
+        Part::axis_aligned(
+            [
+                f32::midpoint(x[0], x[1]) * u,
+                f32::midpoint(y[0], y[1]),
+                f32::midpoint(z[0], z[1]) * u,
+            ],
+            [(x[1] - x[0]) * u, (y[1] - y[0]).max(0.0), (z[1] - z[0]) * u],
+            tone,
+        )
+    }
+
+    fn seat_angled(self, centre_mu: [f32; 3], size_mu: [f32; 3], tone: PartTone) -> Part {
+        let u = self.unit;
+        Part::oriented(
+            [
+                centre_mu[0] * u,
+                self.neck + centre_mu[1] * u,
+                centre_mu[2] * u,
+            ],
+            size_mu.map(|v| v * u),
+            limb_axes(SEATED_TORSO_RECLINE_DEGREES, 0.0),
+            tone,
+        )
+    }
+
+    fn seated_sole_y(self) -> f32 {
+        let shin = Pose::Seated.posed(Limb::RightShin, [2.0, -21.0, 0.0]);
+        let axes = Pose::Seated.axes(Limb::RightShin);
+        let reach = axes[0][1].abs() * 2.0 + axes[1][1].abs() * 3.0 + axes[2][1].abs() * 2.0;
+        self.neck + (shin[1] - reach) * self.unit
+    }
+
+    /// The single-seat lounge armchair with an Eames-style split headrest and
+    /// matching ottoman under a seated figure, grounded to `floor_y`.
     pub fn seat(self, floor_y: f32) -> [Part; SEAT_PART_COUNT] {
-        const HIP: f32 = -12.0;
-        const THICKNESS: f32 = 1.5;
-        let top = HIP - 2.0 * SEATED_LEG_PITCH_DEGREES.to_radians().sin();
-        let unit = self.unit;
-        let world_y = |y: f32| self.neck + y * unit;
-        let part = |x: [f32; 2], y: [f32; 2], z: [f32; 2]| {
-            Part::axis_aligned(
-                [
-                    f32::midpoint(x[0], x[1]) * unit,
-                    f32::midpoint(y[0], y[1]),
-                    f32::midpoint(z[0], z[1]) * unit,
-                ],
-                [(x[1] - x[0]) * unit, y[1] - y[0], (z[1] - z[0]) * unit],
-                PartTone::Seat,
-            )
+        let u = self.unit;
+        let wy = |y: f32| self.neck + y * u;
+        let hip_y = -12.0 * SEATED_TORSO_RECLINE_DEGREES.to_radians().cos();
+        let top_mu = hip_y - 2.0 * SEATED_THIGH_PITCH_DEGREES.to_radians().sin();
+        let (top, back_top, arm_top, front) = (wy(top_mu), wy(-2.6), wy(-8.8), -4.0);
+        let cushion_bot = top - 2.6 * u;
+        let base_bot = (cushion_bot - 1.6 * u).max(floor_y + 0.4 * u);
+        let ot_top = self.seated_sole_y();
+        let ot_cush_bot = (ot_top - 1.5 * u).max(floor_y + 0.9 * u);
+        let ot_base_bot = (ot_cush_bot - 0.9 * u).max(floor_y + 0.3 * u);
+        let leg = |x: f32, z: f32, w: f32, top_y: f32| {
+            self.seat_box([x, x + w], [floor_y, top_y], [z, z + w], PartTone::SeatWood)
         };
-        let seat_bottom = world_y(top - THICKNESS);
-        let leg = |x: f32, z: f32| part([x, x + 1.0], [floor_y, seat_bottom], [z, z + 1.0]);
+        let back_mid = f32::midpoint(top_mu, -2.6);
+        let back_h = (-2.6 - top_mu) * 1.02;
+
         [
-            part([-6.0, 6.0], [seat_bottom, world_y(top)], [-3.0, 3.0]),
-            part([-6.0, 6.0], [world_y(top), world_y(HIP + 8.0)], [2.0, 3.0]),
-            leg(-6.0, -3.0),
-            leg(5.0, -3.0),
-            leg(-6.0, 2.0),
-            leg(5.0, 2.0),
+            self.seat_box(
+                [-8.2, 8.2],
+                [cushion_bot, top],
+                [front, 3.2],
+                PartTone::Seat,
+            ),
+            self.seat_box(
+                [-10.8, 10.8],
+                [base_bot, cushion_bot],
+                [front + 0.4, 5.6],
+                PartTone::SeatWood,
+            ),
+            leg(-10.2, front + 0.6, 1.6, base_bot),
+            leg(8.6, front + 0.6, 1.6, base_bot),
+            leg(-10.2, 4.0, 1.6, base_bot),
+            leg(8.6, 4.0, 1.6, base_bot),
+            self.seat_box(
+                [-11.0, 11.0],
+                [base_bot, back_top - 0.8 * u],
+                [3.8, 6.0],
+                PartTone::SeatFrame,
+            ),
+            self.seat_angled([0.0, back_mid, 2.7], [16.0, back_h, 2.4], PartTone::Seat),
+            self.seat_box(
+                [-11.2, -8.2],
+                [cushion_bot, arm_top],
+                [front + 0.2, 5.6],
+                PartTone::SeatFrame,
+            ),
+            self.seat_box(
+                [8.2, 11.2],
+                [cushion_bot, arm_top],
+                [front + 0.2, 5.6],
+                PartTone::SeatFrame,
+            ),
+            self.seat_box(
+                [-11.35, -8.05],
+                [arm_top - 0.8 * u, arm_top + 0.4 * u],
+                [front, 5.7],
+                PartTone::Seat,
+            ),
+            self.seat_box(
+                [8.05, 11.35],
+                [arm_top - 0.8 * u, arm_top + 0.4 * u],
+                [front, 5.7],
+                PartTone::Seat,
+            ),
+            self.seat_angled([-2.4, 0.2, 6.9], [0.9, 4.8, 0.8], PartTone::SeatWood),
+            self.seat_angled([2.4, 0.2, 6.9], [0.9, 4.8, 0.8], PartTone::SeatWood),
+            self.seat_angled([0.0, 3.4, 7.0], [10.6, 5.4, 1.0], PartTone::SeatWood),
+            self.seat_angled([0.0, 3.4, 6.1], [10.2, 5.0, 1.6], PartTone::Seat),
+            self.seat_angled([0.0, -0.4, 5.5], [8.8, 2.2, 1.8], PartTone::SeatFrame),
+            self.seat_box(
+                [-7.6, 7.6],
+                [ot_cush_bot, ot_top],
+                [-10.2, -4.6],
+                PartTone::Seat,
+            ),
+            self.seat_box(
+                [-7.2, 7.2],
+                [ot_base_bot, ot_cush_bot],
+                [-9.8, -5.0],
+                PartTone::SeatWood,
+            ),
+            leg(-6.8, -9.4, 1.2, ot_base_bot),
+            leg(5.6, -9.4, 1.2, ot_base_bot),
+            leg(-6.8, -6.2, 1.2, ot_base_bot),
+            leg(5.6, -6.2, 1.2, ot_base_bot),
         ]
     }
 }
@@ -354,7 +521,7 @@ impl Figure {
         let limb = |limb: Limb, centre: [f32; 3], size: [f32; 3], tone: PartTone| Part {
             centre: stance.place(limb, centre),
             size: size.map(|edge| edge * u),
-            axes: stance.pose.joint(limb).1,
+            axes: stance.pose.axes(limb),
             tone,
         };
 
@@ -376,15 +543,27 @@ impl Figure {
 
         [
             limb(
-                Limb::LeftLeg,
-                [-2.0, -18.0, 0.0],
-                [4.0, 12.0, 4.0],
+                Limb::LeftThigh,
+                [-2.0, -15.0, 0.0],
+                [4.0, 6.0, 4.0],
                 PartTone::Cloth,
             ),
             limb(
-                Limb::RightLeg,
-                [2.0, -18.0, 0.0],
-                [4.0, 12.0, 4.0],
+                Limb::RightThigh,
+                [2.0, -15.0, 0.0],
+                [4.0, 6.0, 4.0],
+                PartTone::Cloth,
+            ),
+            limb(
+                Limb::LeftShin,
+                [-2.0, -21.0, 0.0],
+                [4.0, 6.0, 4.0],
+                PartTone::Cloth,
+            ),
+            limb(
+                Limb::RightShin,
+                [2.0, -21.0, 0.0],
+                [4.0, 6.0, 4.0],
                 PartTone::Cloth,
             ),
             limb(
@@ -551,13 +730,14 @@ mod tests {
             .filter(|part| {
                 part.tone == PartTone::Cloth
                     && close(part.size[0], 4.0 * unit)
-                    && close(part.size[1], 12.0 * unit)
+                    && close(part.size[1], 6.0 * unit)
             })
             .map(|part| part.centre[0])
             .collect();
         legs.sort_by(f32::total_cmp);
-        assert_eq!(legs.len(), 2);
-        assert!(close(legs[0], -2.0 * unit) && close(legs[1], 2.0 * unit));
+        assert_eq!(legs.len(), 4);
+        assert!(close(legs[0], -2.0 * unit) && close(legs[1], -2.0 * unit));
+        assert!(close(legs[2], 2.0 * unit) && close(legs[3], 2.0 * unit));
 
         for part in parts
             .iter()
@@ -619,16 +799,16 @@ mod tests {
         }
         .parts_in(Stance::standing(FLOOR));
 
-        for (before, after) in still[..5].iter().zip(&turned[..5]) {
+        for (before, after) in still[..7].iter().zip(&turned[..7]) {
             assert_eq!(before, after, "body moved: {before:?}");
         }
-        for (before, after) in still[5..].iter().zip(&turned[5..]) {
+        for (before, after) in still[7..].iter().zip(&turned[7..]) {
             assert!(
                 !same_axes(before.axes, after.axes),
                 "head part did not rotate: {before:?}"
             );
         }
-        for (before, after) in still[7..].iter().zip(&turned[7..]) {
+        for (before, after) in still[9..].iter().zip(&turned[9..]) {
             assert!(
                 !same_point(before.centre, after.centre),
                 "cue did not turn: {before:?}"
@@ -688,9 +868,9 @@ mod tests {
         // Pitch is about the neck rather than the cube's own centre, so the
         // head and hat move with the cues instead of staying behind as a fixed
         // shell.
-        assert!(up[5].centre[2] > level[5].centre[2]);
-        assert!(down[5].centre[2] < level[5].centre[2]);
-        for index in 5..PART_COUNT {
+        assert!(up[7].centre[2] > level[7].centre[2]);
+        assert!(down[7].centre[2] < level[7].centre[2]);
+        for index in 7..PART_COUNT {
             assert!(!same_axes(level[index].axes, up[index].axes));
             assert!(!same_axes(level[index].axes, down[index].axes));
         }
@@ -783,8 +963,8 @@ mod tests {
     #[test]
     fn the_seated_figure_keeps_its_head_on_the_listening_position() {
         let (_, parts) = seated();
-        assert!(same_point(parts[5].centre, [0.0; 3]), "{:?}", parts[5]);
-        assert!(same_point(parts[6].centre, [0.0; 3]));
+        assert!(same_point(parts[7].centre, [0.0; 3]), "{:?}", parts[7]);
+        assert!(same_point(parts[8].centre, [0.0; 3]));
         // Head tracking still turns only the head assembly.
         let turned = Figure {
             head_yaw: 40.0,
@@ -792,66 +972,86 @@ mod tests {
             head_roll: 5.0,
         }
         .parts_in(Stance::seated(0.01));
-        assert_eq!(parts[..5], turned[..5]);
+        assert_eq!(parts[..7], turned[..7]);
     }
 
     #[test]
-    fn seated_legs_reach_forward_and_out_and_the_arms_forward() {
+    fn seated_legs_bend_seamlessly_at_the_knee_and_arms_rest_outward() {
         let (stance, parts) = seated();
         let unit = stance.unit;
-        let hip = stance.neck - 12.0 * unit;
-        let (pitch_sin, pitch_cos) = 81.0_f32.to_radians().sin_cos();
-        let (splay_sin, splay_cos) = 18.0_f32.to_radians().sin_cos();
-        let reach = 12.0 * unit * pitch_sin;
-        for (leg, side) in [(&parts[0], -1.0), (&parts[1], 1.0)] {
-            // The joint stays at the hip; the foot goes forward, out and a
-            // little down.
-            assert!(same_point(joint_end(leg), [side * 2.0 * unit, hip, 0.0]));
-            let foot = hanging_end(leg);
-            assert!(close(foot[0], side * reach.mul_add(splay_sin, 2.0 * unit)));
-            assert!(close(foot[1], (-12.0 * unit).mul_add(pitch_cos, hip)));
-            assert!(close(foot[2], -reach * splay_cos));
+        let torso = &parts[4];
+        let (recline_sin, recline_cos) = SEATED_TORSO_RECLINE_DEGREES.to_radians().sin_cos();
+        let hip_y = stance.neck - 12.0 * unit * recline_cos;
+        let hip_z = -12.0 * unit * recline_sin;
+        // Torso reclines slightly back while keeping its neck top at [0, neck, 0].
+        assert!(same_point(joint_end(torso), [0.0, stance.neck, 0.0]));
+        assert!(torso.centre[2] < 0.0);
+
+        for (thigh, shin, side) in [(&parts[0], &parts[2], -1.0), (&parts[1], &parts[3], 1.0)] {
+            assert!(same_point(
+                joint_end(thigh),
+                [side * 2.0 * unit, hip_y, hip_z]
+            ));
+            // Outer-front knee edge is welded between thigh and shin (no gap!).
+            let thigh_outer: [f32; 3] = std::array::from_fn(|axis| {
+                thigh.centre[axis]
+                    - thigh.axes[1][axis] * thigh.size[1] / 2.0
+                    - thigh.axes[2][axis] * thigh.size[2] / 2.0
+            });
+            let shin_outer: [f32; 3] = std::array::from_fn(|axis| {
+                shin.centre[axis] + shin.axes[1][axis] * shin.size[1] / 2.0
+                    - shin.axes[2][axis] * shin.size[2] / 2.0
+            });
+            assert!(
+                same_point(thigh_outer, shin_outer),
+                "knee separated: {thigh_outer:?} vs {shin_outer:?}"
+            );
+            // Shin hangs below the thigh toward the ottoman.
+            assert!(hanging_end(shin)[1] < thigh.centre[1]);
         }
-        for arm in &parts[3..5] {
+        // Arms reach forward and splay outward onto the armrests.
+        for (arm, side) in [(&parts[5], -1.0), (&parts[6], 1.0)] {
             let hand = hanging_end(arm);
             assert!(hand[2] < 0.0, "the hand is not in front: {hand:?}");
-            assert!(hand[1] > hip, "the hand reaches below the hip: {hand:?}");
+            assert!(
+                side * hand[0] > 7.0 * unit,
+                "the hand did not splay onto the armrest: {hand:?}"
+            );
         }
-        // The torso does not move between the poses.
-        let standing = Figure::default().parts_in(Stance {
-            pose: Pose::Standing,
-            ..stance
-        });
-        assert_eq!(parts[2], standing[2]);
     }
 
     #[test]
-    fn the_seat_meets_the_thighs_at_the_hip_and_the_back_at_the_torso() {
+    fn the_seat_meets_the_thighs_at_the_hip_and_grounds_sofa_and_ottoman() {
         let (stance, parts) = seated();
         let floor = -0.4;
         let seat = stance.seat(floor);
         let top = seat[0].centre[1] + seat[0].size[1] / 2.0;
-        for leg in &parts[..2] {
-            // The lowest edge of the leg's joint end.
-            let joint = joint_end(leg);
+        for thigh in &parts[..2] {
+            let joint = joint_end(thigh);
             let underside = [-1.0_f32, 1.0]
                 .into_iter()
-                .map(|z| joint[1] + leg.axes[2][1] * z * leg.size[2] / 2.0)
+                .map(|z| joint[1] + thigh.axes[2][1] * z * thigh.size[2] / 2.0)
                 .fold(f32::INFINITY, f32::min);
             assert!(close(underside, top), "{underside} vs {top}");
         }
-        let torso = parts[2];
-        let back = seat[1];
-        assert!(close(
-            torso.centre[2] + torso.size[2] / 2.0,
-            back.centre[2] - back.size[2] / 2.0
-        ));
-        // It stops below the shoulder joints, two units under the neck.
-        assert!(back.centre[1] + back.size[1] / 2.0 < 2.0f32.mul_add(-stance.unit, stance.neck));
-        for leg in &seat[2..] {
+        // Armchair legs (2..6) and ottoman legs (19..23) touch the floor.
+        for leg in seat[2..6].iter().chain(&seat[19..23]) {
             assert!(close(leg.centre[1] - leg.size[1] / 2.0, floor));
         }
-        assert!(seat.iter().all(|part| part.tone == PartTone::Seat));
+        // Split headrest cushion sits behind the head with yaw clearance.
+        let headrest = seat[15];
+        assert!(headrest.centre[2] - headrest.size[2] / 2.0 > 4.5 * stance.unit);
+        // Ottoman cushion meets the lowest edge of the shins.
+        let ot_top = seat[17].centre[1] + seat[17].size[1] / 2.0;
+        let shin = parts[3];
+        let shin_reach: f32 = (0..3)
+            .map(|axis| shin.axes[axis][1].abs() * shin.size[axis] / 2.0)
+            .sum();
+        assert!(close(shin.centre[1] - shin_reach, ot_top));
+        assert!(seat.iter().all(|part| matches!(
+            part.tone,
+            PartTone::Seat | PartTone::SeatFrame | PartTone::SeatWood
+        )));
     }
 
     #[test]

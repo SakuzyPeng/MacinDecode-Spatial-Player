@@ -874,15 +874,18 @@ mod tests {
             .map(|part| part.centre[1] - part.size[1] / 2.0)
             .fold(f32::INFINITY, f32::min);
         assert!((lowest - view.floor_y()).abs() < 1e-6);
-        // Seat top: 1.2 m less 16 units to the hip and the thighs' underside.
+        // Seat top: 1.2 m less 4u neck, reclined 12u torso, and thigh underside.
         let top = seat[0].centre[1] + seat[0].size[1] / 2.0;
-        let expected = narrow(1.2 - 0.05 * (16.0 + 2.0 * 81.0_f64.to_radians().sin()));
+        let expected = narrow(
+            1.2 - 0.05
+                * (4.0 + 12.0 * 9.5_f64.to_radians().cos() + 2.0 * 88.0_f64.to_radians().sin()),
+        );
         assert!(
             (top - view.floor_y() - expected * k()).abs() < 1e-5,
             "{top}"
         );
         // The head is centred on the listening position.
-        let head = Figure::default().parts_in(stance)[5];
+        let head = Figure::default().parts_in(stance)[7];
         assert!(close(head.centre, [0.0; 3]));
 
         // A listening position half a metre up still leaves room for the seat.
