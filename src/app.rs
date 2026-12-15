@@ -3351,6 +3351,7 @@ impl PlayerApp {
         }
 
         self.lyric_return_button(ui, canvas);
+        self.lyrics.draw_notice(ui, canvas);
         if page {
             return;
         }

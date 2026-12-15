@@ -3746,6 +3746,7 @@ fn lyrics_follow_playback_across_browsing_seek_reload_and_demo() {
     let (mut app, ctx) = open(dir.path());
     settle(&mut app, &ctx);
     let mut settings = app.output.settings().clone();
+    crate::backend::TEST_SOFA.clone_into(&mut settings.sofa);
     settings.null_output = true;
     settings.mode = crate::backend::SpatialBackendKind::SafBinaural;
     settings.head_source = crate::head_tracking::HeadSource::Off;
@@ -3933,7 +3934,10 @@ fn lyric_header_keeps_controls_in_one_row_and_reclaims_only_the_active_metric_st
         (Mode::Wall, "Lyrics Wall"),
     ] {
         app.preferences.lyrics.style.mode = mode;
-        for w in [330., 535., 570., 625., 670., 795., 830., 945., 975., 1080.] {
+        for w in [
+            330., 395., 400., 462., 535., 570., 600., 625., 670., 795., 830., 855., 945., 975.,
+            1080.,
+        ] {
             let mut output = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
@@ -4119,17 +4123,39 @@ fn lyric_drop_keeps_offsets_and_never_imports_subtitles_as_media() {
             .as_os_str()
             .is_empty()
     );
-    let mut single = vec![file.clone()];
-    app.handle_lyric_drop(&ctx, &mut single);
-    assert!(single.is_empty());
-    app.sync_lyrics(&ctx);
-    assert_eq!(app.lyric_offset(), -120);
-    let deadline = Instant::now() + Duration::from_secs(4);
-    while app.lyrics.load.pending() {
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(5));
+    app.scene_renderer_ready = true;
+    for (drop, expected, notice) in [
+        (file.clone(), file, "Lyrics linked to current track"),
+        (
+            dir.path().join("missing.lrc"),
+            song.with_extension("lrc"),
+            "Link unavailable · Using automatic lookup",
+        ),
+    ] {
+        let mut single = vec![drop];
+        app.handle_lyric_drop(&ctx, &mut single);
+        assert!(single.is_empty());
+        app.sync_lyrics(&ctx);
+        assert_eq!(app.lyric_offset(), -120);
+        let deadline = Instant::now() + Duration::from_secs(4);
+        while app.lyrics.load.pending() {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        app.sync_lyrics(&ctx);
+        assert_eq!(app.lyrics.load.get().unwrap().origin, Some(expected));
+        let time = ctx.input(|i| i.time);
+        assert!(
+            painted_text(&ui_frame(&mut app, &ctx, time + 0.1, vec![]))
+                .iter()
+                .any(|(text, ..)| text == notice)
+        );
+        assert!(
+            !painted_text(&ui_frame(&mut app, &ctx, time + 3., vec![]))
+                .iter()
+                .any(|(text, ..)| text == notice)
+        );
     }
-    assert_eq!(app.lyrics.load.get().unwrap().origin, Some(file));
     app.preferences.lyrics.set_file(song, PathBuf::new());
     assert_eq!(app.lyric_offset(), -120);
 }
@@ -4214,4 +4240,83 @@ fn lyric_stage_return_and_context_actions_use_the_current_playback_link() {
     let advance = find(&labels, "Advance lyrics   +100 ms");
     click(&mut app, advance, PointerButton::Primary);
     assert_eq!(app.lyric_offset(), 100);
+}
+
+#[test]
+fn lyric_inspector_motion_is_reachable_in_the_smallest_window() {
+    use egui::{Event, Pos2, Rect, pos2, vec2};
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = load_display_track(dir.path(), true);
+    app.lyrics.open = true;
+    app.meter_bank_open = true;
+    let mut time = 0.;
+    let mut render = |app: &mut PlayerApp, events, scroll| {
+        time += 0.3;
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(920., 620.))),
+                time: Some(time),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                ui.input_mut(|i| i.smooth_scroll_delta.y = scroll);
+                app.draw_header(ui);
+                app.draw_source_sidebar(ui);
+                app.draw_transport(ui);
+                app.draw_meter_bank(ui, None);
+                app.draw_scene(ui, None);
+            },
+        );
+        output.textures_delta.clear();
+        painted_text(&output)
+            .into_iter()
+            .filter(|(_, r, clip)| clip.contains(r.center()))
+            .collect::<Vec<_>>()
+    };
+    let position = |labels: &[(String, Rect, Rect)], name: &str| {
+        labels
+            .iter()
+            .find(|(s, ..)| s.starts_with(name))
+            .unwrap_or_else(|| panic!("missing {name} in {labels:?}"))
+            .1
+            .center()
+    };
+    let over_panel = Event::PointerMoved(pos2(820., 360.));
+    let click = |pos, pressed| Event::PointerButton {
+        pos,
+        pressed,
+        button: egui::PointerButton::Primary,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let initial = render(&mut app, vec![], 0.);
+    position(&initial, "Panel");
+    position(&initial, "Subtitles");
+    assert!(
+        !initial
+            .iter()
+            .any(|(s, ..)| s == "METER BANK" || s == "SOURCE")
+    );
+    render(&mut app, vec![over_panel.clone()], -2000.);
+    let controls = render(&mut app, vec![], 0.);
+    let header = position(&controls, "Typography & motion");
+    assert!(!controls.iter().any(|(s, ..)| s == "Word lift"));
+    render(
+        &mut app,
+        vec![Event::PointerMoved(header), click(header, true)],
+        0.,
+    );
+    render(&mut app, vec![click(header, false)], 0.);
+    render(&mut app, vec![], 0.);
+    render(&mut app, vec![over_panel], -2000.);
+    let expanded = render(&mut app, vec![], 0.);
+    position(&expanded, "View transition");
+    let wave = position(&expanded, "Wave");
+    render(
+        &mut app,
+        vec![Event::PointerMoved(wave), click(wave, true)],
+        0.,
+    );
+    render(&mut app, vec![click(wave, false)], 0.);
+    assert_eq!(app.preferences.lyrics.style.lift, crate::lyrics::Lift::Wave);
 }

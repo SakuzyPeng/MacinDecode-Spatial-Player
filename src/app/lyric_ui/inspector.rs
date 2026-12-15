@@ -48,6 +48,8 @@ impl PlayerApp {
                         self.preferences.lyrics.style = defaults.style;
                         self.preferences.lyrics.switch_ms = defaults.switch_ms;
                         self.set_lyric_offset(0);
+                        self.lyrics
+                            .notify(ui.ctx(), BadgeTone::Success, "Lyrics settings reset");
                     }
                 });
                 egui::ScrollArea::vertical()
@@ -55,7 +57,13 @@ impl PlayerApp {
                     .show(ui, |ui| {
                         egui::Frame::NONE.inner_margin(10.).show(ui, |ui| {
                             ui.set_width(ui.available_width());
-                            presets(ui, &mut self.preferences.lyrics.style);
+                            if let Some(label) = presets(ui, &mut self.preferences.lyrics.style) {
+                                self.lyrics.notify(
+                                    ui.ctx(),
+                                    BadgeTone::Success,
+                                    format!("{label} applied"),
+                                );
+                            }
                             ui_kit::section_title(ui, "Display & surface");
                             ui_kit::card(ui, |ui| {
                                 self.preferences
@@ -128,6 +136,15 @@ impl PlayerApp {
     }
 
     fn lyric_source(&mut self, ui: &mut egui::Ui) {
+        let card = ui.scope(|ui| ui_kit::card(ui, |ui| self.source_controls(ui)));
+        self.lyric_drop_zone(ui, card.response.rect.intersect(ui.clip_rect()));
+        if card.inner {
+            self.lyrics.load = Loader::default();
+            ui.ctx().request_repaint();
+        }
+    }
+
+    fn source_controls(&mut self, ui: &mut egui::Ui) -> bool {
         let song = self.lyrics.load.path.clone();
         let has_track = !song.as_os_str().is_empty();
         let assets = self.current_assets().cloned();
@@ -137,71 +154,74 @@ impl PlayerApp {
             .link(&song)
             .is_some_and(|l| !l.file.as_os_str().is_empty());
         let mut reload = false;
-        let card = ui.scope(|ui| {
-            ui_kit::card(ui, |ui| {
-            if assets.as_ref().is_some_and(|a| a.manual_failed) {
-                ui_kit::banner(ui, BannerTone::Warning, |ui| {
-                    ui.label("Linked lyrics unavailable. Using automatic lookup. Drop a replacement or unlink.");
-                });
-            }
-            ui.horizontal(|ui| {
-                source_badge(ui, &self.lyrics.load);
-                if let Some(a) = &assets {
-                    truncate(ui, &a.title);
-                }
+        if assets.as_ref().is_some_and(|a| a.manual_failed) {
+            ui_kit::banner(ui, BannerTone::Warning, |ui| {
+                ui.label("Linked lyrics unavailable. Using automatic lookup. Drop a replacement or unlink.");
             });
+        }
+        ui.horizontal(|ui| {
+            source_badge(ui, &self.lyrics.load);
             if let Some(a) = &assets {
-                origin(ui, a, &song, &self.preferences.lyrics);
+                truncate(ui, &a.title);
             }
-            if has_track {
-                ui.horizontal_wrapped(|ui| {
-                    if ui_kit::secondary_button(ui, "Link lyrics…").clicked() {
-                        self.lyrics.picker = Some(Picker {
-                            track: Some(song.clone()),
-                            future: Box::pin(rfd::AsyncFileDialog::new()
-                                .add_filter("Lyrics", &["lrc", "lrcx", "txt"]).pick_file()),
-                        });
-                    }
-                    if linked && ui_kit::danger_button(ui, "Unlink").clicked() {
-                        self.preferences.lyrics.set_file(song.clone(), PathBuf::new());
-                        reload = true;
-                    }
-                    reload |= ui_kit::secondary_button(ui, "Reload").clicked();
-                    if ui_kit::secondary_button(ui, "Reveal").on_hover_text("Show the active source in its folder").clicked() {
-                        let file = assets.as_ref().and_then(|a| a.origin.as_ref()).unwrap_or(&song);
-                        self.library.open_containing_folder(file.clone());
-                    }
-                });
-                ui.weak("Drop .lrc, .lrcx or .txt here or on the stage");
-            }
-            if let Some(doc) = assets.as_ref().and_then(|a| a.lyrics.as_ref()) {
-                ui_kit::hairline(ui);
-                self.lyric_sync(ui, doc, false);
-            }
-            ui_kit::hairline(ui);
-            let folder = &mut self.preferences.lyrics.folder;
-            ui.horizontal(|ui| {
-                if ui_kit::secondary_button(ui, "Lyrics folder…").clicked() {
+        });
+        if let Some(a) = &assets {
+            origin(ui, a, &song, &self.preferences.lyrics);
+        }
+        if has_track {
+            ui.horizontal_wrapped(|ui| {
+                if ui_kit::secondary_button(ui, "Link lyrics…").clicked() {
                     self.lyrics.picker = Some(Picker {
-                        track: None,
-                        future: Box::pin(rfd::AsyncFileDialog::new().pick_folder()),
+                        track: Some(song.clone()),
+                        future: Box::pin(
+                            rfd::AsyncFileDialog::new()
+                                .add_filter("Lyrics", &["lrc", "lrcx", "txt"])
+                                .pick_file(),
+                        ),
                     });
                 }
-                if !folder.as_os_str().is_empty() {
-                    if ui_kit::secondary_button(ui, "Clear").clicked() {
-                        folder.clear();
-                        reload = true;
-                    }
-                    truncate(ui, &folder.to_string_lossy());
+                if linked && ui_kit::danger_button(ui, "Unlink").clicked() {
+                    self.preferences
+                        .lyrics
+                        .set_file(song.clone(), PathBuf::new());
+                    reload = true;
+                }
+                reload |= ui_kit::secondary_button(ui, "Reload").clicked();
+                if ui_kit::secondary_button(ui, "Reveal")
+                    .on_hover_text("Show the active source in its folder")
+                    .clicked()
+                {
+                    let file = assets
+                        .as_ref()
+                        .and_then(|a| a.origin.as_ref())
+                        .unwrap_or(&song);
+                    self.library.open_containing_folder(file.clone());
                 }
             });
-            });
-        });
-        self.lyric_drop_zone(ui, card.response.rect.intersect(ui.clip_rect()));
-        if reload {
-            self.lyrics.load = Loader::default();
-            ui.ctx().request_repaint();
+            ui.weak("Drop .lrc, .lrcx or .txt here or on the stage");
         }
+        if let Some(doc) = assets.as_ref().and_then(|a| a.lyrics.as_ref()) {
+            ui_kit::hairline(ui);
+            self.lyric_sync(ui, doc, false);
+        }
+        ui_kit::hairline(ui);
+        let folder = &mut self.preferences.lyrics.folder;
+        ui.horizontal(|ui| {
+            if ui_kit::secondary_button(ui, "Lyrics folder…").clicked() {
+                self.lyrics.picker = Some(Picker {
+                    track: None,
+                    future: Box::pin(rfd::AsyncFileDialog::new().pick_folder()),
+                });
+            }
+            if !folder.as_os_str().is_empty() {
+                if ui_kit::secondary_button(ui, "Clear").clicked() {
+                    folder.clear();
+                    reload = true;
+                }
+                truncate(ui, &folder.to_string_lossy());
+            }
+        });
+        reload
     }
 
     fn lyric_sync(&mut self, ui: &mut egui::Ui, doc: &LyricsDocument, quick: bool) {
@@ -224,17 +244,26 @@ impl PlayerApp {
         .on_hover_text("Positive shows lyrics earlier. Reset keeps the file offset.");
         offset_controls(ui, &mut offset);
         if !quick && let Some(ms) = self.lyric_media_ms() {
+            let previous = offset;
             live_cues(ui, doc, ms, &mut offset);
+            if previous != offset {
+                self.lyrics.notify(
+                    ui.ctx(),
+                    BadgeTone::Success,
+                    format!("Next line aligned · {offset:+} ms"),
+                );
+            }
         }
         self.set_lyric_offset(offset);
     }
 }
 
-fn presets(ui: &mut egui::Ui, style: &mut Style) {
+fn presets(ui: &mut egui::Ui, style: &mut Style) -> Option<&'static str> {
     ui_kit::section_title(ui, "Quick presets");
-    ui.horizontal_wrapped(|ui| {
-        if ui_kit::secondary_button(ui, "Minimal subtitles").clicked() {
-            *style = Style {
+    let options = [
+        (
+            "Minimal subtitles",
+            Style {
                 mode: Mode::Subtitles,
                 wall_cover: false,
                 pixel: false,
@@ -242,10 +271,11 @@ fn presets(ui: &mut egui::Ui, style: &mut Style) {
                 karaoke: true,
                 lift: Lift::Off,
                 ..*style
-            };
-        }
-        if ui_kit::secondary_button(ui, "Slate niche").clicked() {
-            *style = Style {
+            },
+        ),
+        (
+            "Slate niche",
+            Style {
                 mode: Mode::Wall,
                 outside: false,
                 dark_screen: true,
@@ -256,10 +286,11 @@ fn presets(ui: &mut egui::Ui, style: &mut Style) {
                 lift: Lift::Single,
                 dim: true,
                 ..*style
-            };
-        }
-        if ui_kit::secondary_button(ui, "Immersive page").clicked() {
-            *style = Style {
+            },
+        ),
+        (
+            "Immersive page",
+            Style {
                 mode: Mode::Page,
                 pixel: false,
                 cover: true,
@@ -268,9 +299,20 @@ fn presets(ui: &mut egui::Ui, style: &mut Style) {
                 lift: Lift::Wave,
                 dim: true,
                 ..*style
-            };
+            },
+        ),
+    ];
+    ui.horizontal_wrapped(|ui| {
+        let mut applied = None;
+        for (name, preset) in options {
+            if ui_kit::secondary_button(ui, name).clicked() {
+                *style = preset;
+                applied = Some(name);
+            }
         }
-    });
+        applied
+    })
+    .inner
 }
 
 fn motion(ui: &mut egui::Ui, prefs: &mut lyrics::Preferences, album: bool) {

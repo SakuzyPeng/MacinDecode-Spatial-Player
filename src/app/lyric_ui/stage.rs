@@ -2,7 +2,7 @@
 //! decoder or writes a temporary position into the exported song.
 use super::{Frame, PlayerApp, PlayerLyrics, egui, inspector};
 use crate::lyrics::{LyricsDocument, Mode, layout::Target};
-use crate::ui_kit;
+use crate::ui_kit::{self, BadgeTone};
 use std::time::Duration;
 
 const RETURN_SECONDS: f64 = 4.;
@@ -205,7 +205,13 @@ impl PlayerApp {
                     ("Advance lyrics   +100 ms", 100),
                 ] {
                     if ui.button(label).clicked() {
-                        self.set_lyric_offset(inspector::step_offset(self.lyric_offset(), step));
+                        let offset = inspector::step_offset(self.lyric_offset(), step);
+                        self.set_lyric_offset(offset);
+                        self.lyrics.notify(
+                            ui.ctx(),
+                            BadgeTone::Accent,
+                            format!("Lyrics offset {offset:+} ms"),
+                        );
                         ui.close();
                     }
                 }
@@ -220,6 +226,8 @@ impl PlayerApp {
                 && let Some(line) = line
             {
                 ui.ctx().copy_text(line.text.clone());
+                self.lyrics
+                    .notify(ui.ctx(), BadgeTone::Success, "Current line copied");
                 ui.close();
             }
         }

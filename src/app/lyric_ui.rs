@@ -7,6 +7,7 @@ use crate::lyrics::{
     layout::{Frame, Pose},
     milliseconds,
 };
+use crate::ui_kit::{self, BadgeTone};
 use std::{
     future::Future,
     path::PathBuf,
@@ -24,6 +25,8 @@ struct Picker {
 pub(super) struct PlayerLyrics {
     pub open: bool,
     pub drop_zone: Option<egui::Rect>,
+    pending_link: Option<PathBuf>,
+    notice: Option<(f64, BadgeTone, String)>,
     pub load: Loader,
     picker: Option<Picker>,
     pub page: usize,
@@ -35,6 +38,32 @@ pub(super) struct PlayerLyrics {
     dock: Option<egui::Rect>,
     on_stage: bool,
     motion: crate::lyrics::motion::Motion,
+}
+
+impl PlayerLyrics {
+    fn notify(&mut self, ctx: &egui::Context, tone: BadgeTone, text: impl Into<String>) {
+        self.notice = Some((ctx.input(|i| i.time) + 2.6, tone, text.into()));
+        ctx.request_repaint();
+    }
+
+    pub(super) fn draw_notice(&mut self, ui: &mut egui::Ui, canvas: egui::Rect) {
+        let Some((until, tone, text)) = &self.notice else {
+            return;
+        };
+        let remaining = until - ui.input(|i| i.time);
+        if remaining <= 0. {
+            self.notice = None;
+            return;
+        }
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_secs_f64(remaining));
+        let mut area = canvas;
+        area.min.y += 32.;
+        ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
+            ui.style_mut().interaction.selectable_labels = false;
+            ui_kit::badge(ui, text, *tone);
+        });
+    }
 }
 
 impl PlayerApp {
@@ -62,6 +91,7 @@ impl PlayerApp {
             {
                 if let Some(file) = answer {
                     if let Some(song) = picker.track.take() {
+                        state.pending_link = Some(song.clone());
                         prefs.set_file(song, file.path().to_owned());
                     } else {
                         file.path().clone_into(&mut prefs.folder);
@@ -77,6 +107,7 @@ impl PlayerApp {
             .filter(|_| !self.demo)
             .map(|c| c.entry.source.path())
         else {
+            state.pending_link = None;
             if state.load.request.is_some() {
                 state.load = Loader::default();
                 state.follow_playback();
@@ -85,6 +116,21 @@ impl PlayerApp {
         };
         let id = self.decoder.request_id();
         if state.load.request == Some(id) && state.load.path == path {
+            // A picker may complete after the user switched songs. Announce
+            // only the active track's result, once the worker has published it.
+            if let Some(assets) = state.load.get()
+                && state.pending_link.take().as_deref() == Some(path)
+            {
+                if assets.manual_failed || assets.lyrics.is_none() {
+                    state.notify(
+                        ctx,
+                        BadgeTone::Warning,
+                        "Link unavailable · Using automatic lookup",
+                    );
+                } else {
+                    state.notify(ctx, BadgeTone::Success, "Lyrics linked to current track");
+                }
+            }
             return;
         }
         let manual = prefs.link(path).map(|l| l.file.clone()).unwrap_or_default();
@@ -402,22 +448,26 @@ impl PlayerApp {
         }
         if paths.len() != 1 {
             paths.retain(|path| !lyric_file(path));
-            self.status = super::StatusLine::warning("Drop one lyrics file at a time to link it.");
+            self.lyrics
+                .notify(ctx, BadgeTone::Warning, "Drop one lyrics file at a time");
         } else if let Some(song) = self.cursor.as_ref().filter(|_| !self.demo)
             && (self.lyrics.drop_zone.is_some() || ctx.pointer_hover_pos().is_none())
         {
+            self.lyrics.pending_link = Some(song.entry.source.path().to_owned());
             self.preferences
                 .lyrics
                 .set_file(song.entry.source.path().to_owned(), paths.remove(0));
             self.lyrics.load = Loader::default();
-            self.status = super::StatusLine::idle("Loading linked lyrics…");
+            self.lyrics
+                .notify(ctx, BadgeTone::Neutral, "Loading linked lyrics…");
         } else {
             paths.clear();
-            self.status = super::StatusLine::warning(
-                "Open a track and drop lyrics on the stage or source card.",
+            self.lyrics.notify(
+                ctx,
+                BadgeTone::Warning,
+                "Open a track and drop lyrics on the stage or source card",
             );
         }
-        ctx.request_repaint();
     }
 
     pub(super) fn drop_overlay(&self, ctx: &egui::Context) {
