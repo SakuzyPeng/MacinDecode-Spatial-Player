@@ -6,10 +6,12 @@
 )]
 use super::{
     Effect, Lift, Translation, fonts,
-    layout::{Frame, Plane, Row, contain, ease, mix, rect},
+    layout::{FloatingShell, Frame, Plane, Row, contain, ease, mix, rect},
 };
 use crate::theme;
-use eframe::egui::{Color32, Galley, Rect, Vec2, epaint::text::Fonts, pos2, text::LayoutJob, vec2};
+use eframe::egui::{
+    Color32, Galley, Pos2, Rect, Vec2, epaint::text::Fonts, pos2, text::LayoutJob, vec2,
+};
 use std::sync::Arc;
 
 #[repr(C)]
@@ -35,6 +37,19 @@ const SLATE: [f32; 3] = [0.227, 0.204, 0.180];
 fn srgb(colour: Color32) -> [f32; 3] {
     let [r, g, b, _] = colour.to_normalized_gamma_f32();
     [r, g, b]
+}
+
+fn corners(r: Rect) -> [Pos2; 4] {
+    [
+        r.left_top(),
+        r.right_top(),
+        r.right_bottom(),
+        r.left_bottom(),
+    ]
+}
+
+fn shade(colour: [f32; 3], tone: f32) -> [f32; 3] {
+    colour.map(|v| (v * tone).clamp(0., 1.))
 }
 
 /// Measured once per caption block, in physical pixels. Wrapped rows keep
@@ -130,7 +145,7 @@ impl Batch<'_> {
     fn solid(&mut self, r: Rect, colour: [f32; 3]) {
         self.quad(r, Rect::ZERO, colour, 0., 1.);
     }
-    fn poly(&mut self, corners: [eframe::egui::Pos2; 4], colour: [f32; 3], alpha: f32) {
+    fn poly(&mut self, corners: [Pos2; 4], colour: [f32; 3], alpha: f32) {
         let a = self.alpha * alpha;
         if a <= 0. || self.vertices.len() + 6 > MAX_VERTICES {
             return;
@@ -332,141 +347,60 @@ impl Batch<'_> {
         }
     }
     fn floating_shell(&mut self, frame: &Frame) {
-        let strength = frame.pose.floating();
-        if strength <= 0. {
+        if frame.pose.floating() <= 0. {
             return;
         }
-        // Build a stepped architectural slab with oblique 3D thickness,
-        // directional bevel lighting, a recessed inner shadow collar, and
-        // soft ambient drop shadows so the floating display reads as solid.
-        let aspect = self.plane.aspect.max(0.2);
-        let full = frame.pose.full;
-        let depth_pct = frame.style.depths[1].clamp(0.5, 6.);
-        let scale_y = mix(2.2, 1.0, full);
-        let extrude_y = (depth_pct * 0.011 * scale_y * strength).min(0.11 * strength);
-        let extrude_x = (extrude_y * 0.72) / aspect;
-
-        let outer_y = (0.014 * scale_y * strength).min(0.036 * strength);
-        let inner_y = outer_y * 0.48;
-        let outer_x = outer_y / aspect;
-        let inner_x = inner_y / aspect;
-
-        let scale_col = |c: [f32; 3], k: f32| c.map(|v| (v * k).clamp(0., 1.));
-        let (base_trim, base_reveal) = if frame.style.dark_screen {
+        let shell = FloatingShell::new(frame.pose, self.plane.aspect, frame.style.depths[1]);
+        let (trim, reveal) = if frame.style.dark_screen {
             ([0.478, 0.431, 0.376], [0.165, 0.145, 0.125])
         } else {
             ([0.525, 0.471, 0.400], [0.295, 0.255, 0.215])
         };
-
-        let outer = [
-            pos2(-outer_x, -outer_y),
-            pos2(1. + outer_x, -outer_y),
-            pos2(1. + outer_x, 1. + outer_y),
-            pos2(-outer_x, 1. + outer_y),
-        ];
-        let shift = vec2(extrude_x, extrude_y);
-        let rear = outer.map(|p| p + shift);
-
-        // 1. Soft multi-layer drop shadow cast behind the floating slab.
-        let shadow = [0.14, 0.11, 0.08];
-        for (spread, alpha) in [(1.45, 0.055), (0.85, 0.085), (0.35, 0.11)] {
-            let sx = extrude_x * 0.35 + (outer_x * 0.85 * spread);
-            let sy = extrude_y * 0.45 + (outer_y * 0.85 * spread);
-            let offset = vec2(
-                extrude_x * (0.9 + 0.35 * spread),
-                extrude_y * (1.05 + 0.45 * spread),
-            );
-            let r = Rect::from_min_max(
-                outer[0] + offset - vec2(sx * 0.25, sy * 0.15),
-                outer[2] + offset + vec2(sx * 0.65, sy * 0.75),
-            );
-            self.poly(
-                [
-                    r.left_top(),
-                    r.right_top(),
-                    r.right_bottom(),
-                    r.left_bottom(),
-                ],
-                shadow,
-                alpha * strength,
-            );
+        for (area, alpha) in shell.shadows {
+            self.poly(corners(area), [0.14, 0.11, 0.08], alpha);
         }
 
-        // 2. Extruded 3D thickness faces (shaded underface + right flank).
+        let front = corners(shell.outer);
+        let rear = corners(shell.outer.translate(shell.shift));
         self.poly(
-            [outer[3], outer[2], rear[2], rear[3]],
-            scale_col(base_trim, 0.54),
-            1.0,
+            [front[3], front[2], rear[2], rear[3]],
+            shade(trim, 0.54),
+            1.,
         );
         self.poly(
-            [outer[1], rear[1], rear[2], outer[2]],
-            scale_col(base_trim, 0.72),
-            1.0,
+            [front[1], rear[1], rear[2], front[2]],
+            shade(trim, 0.72),
+            1.,
         );
-        // Subtle crisp corner seam along the rear bottom-right bevel.
-        let seam_x = (0.002 / aspect).min(extrude_x * 0.25);
-        let seam_y = 0.002_f32.min(extrude_y * 0.25);
+        let dx = vec2(shell.seam.x, 0.);
+        let dy = vec2(0., shell.seam.y);
         self.poly(
-            [
-                outer[2] - vec2(seam_x, 0.),
-                outer[2] + vec2(0., seam_y),
-                rear[2] + vec2(0., seam_y),
-                rear[2] - vec2(seam_x, 0.),
-            ],
-            scale_col(base_trim, 0.40),
+            [front[2] - dx, front[2] + dy, rear[2] + dy, rear[2] - dx],
+            shade(trim, 0.40),
             0.85,
         );
 
-        // 3. Front mitered architectural surround with directional top-left lighting.
-        let inner = [
-            pos2(-inner_x, -inner_y),
-            pos2(1. + inner_x, -inner_y),
-            pos2(1. + inner_x, 1. + inner_y),
-            pos2(-inner_x, 1. + inner_y),
-        ];
-        self.poly(
-            [outer[0], outer[1], inner[1], inner[0]],
-            scale_col(base_trim, 1.12),
-            1.0,
+        // Top, right, bottom, left. The inset reverses the rim lighting.
+        self.bevel(shell.outer, shell.inner, trim, [1.12, 0.90, 0.82, 1.04]);
+        self.bevel(
+            shell.inner,
+            rect(0., 0., 1., 1.),
+            reveal,
+            [0.72, 1.12, 1.32, 0.88],
         );
-        self.poly(
-            [outer[0], inner[0], inner[3], outer[3]],
-            scale_col(base_trim, 1.04),
-            1.0,
-        );
-        self.poly(
-            [inner[1], outer[1], outer[2], inner[2]],
-            scale_col(base_trim, 0.90),
-            1.0,
-        );
-        self.poly(
-            [inner[3], inner[2], outer[2], outer[3]],
-            scale_col(base_trim, 0.82),
-            1.0,
-        );
+    }
 
-        // 4. Stepped inner recessed shadow collar (inverted lighting: dark top, lit bottom sill).
-        let panel = [pos2(0., 0.), pos2(1., 0.), pos2(1., 1.), pos2(0., 1.)];
-        self.poly(
-            [inner[0], inner[1], panel[1], panel[0]],
-            scale_col(base_reveal, 0.72),
-            1.0,
-        );
-        self.poly(
-            [inner[0], panel[0], panel[3], inner[3]],
-            scale_col(base_reveal, 0.88),
-            1.0,
-        );
-        self.poly(
-            [panel[1], inner[1], inner[2], panel[2]],
-            scale_col(base_reveal, 1.12),
-            1.0,
-        );
-        self.poly(
-            [panel[3], panel[2], inner[2], inner[3]],
-            scale_col(base_reveal, 1.32),
-            1.0,
-        );
+    fn bevel(&mut self, outer: Rect, inner: Rect, colour: [f32; 3], tones: [f32; 4]) {
+        let outer = corners(outer);
+        let inner = corners(inner);
+        for (i, tone) in tones.into_iter().enumerate() {
+            let j = (i + 1) % 4;
+            self.poly(
+                [outer[i], outer[j], inner[j], inner[i]],
+                shade(colour, tone),
+                1.,
+            );
+        }
     }
     fn marker(&mut self, area: Rect, colour: [f32; 3]) {
         let h = (area.height() / 15.).min(area.left() * self.plane.aspect / 12.);
@@ -1219,6 +1153,60 @@ mod tests {
     }
 
     #[test]
+    fn floating_shell_and_shadow_stay_inside_their_own_region() {
+        use crate::lyrics::Mode;
+        let data = Arc::new(Assets {
+            lyrics: LyricsDocument::parse(b"[00:00]sample"),
+            ..Default::default()
+        });
+        let mut atlas = fonts::atlas();
+        let mut vertices = Vec::new();
+        for mode in [Mode::Wall, Mode::Screen] {
+            // Include the narrow video stage left by right-hand meters.
+            for (w, h) in [
+                (1080., 1920.),
+                (648., 1920.),
+                (1080., 1080.),
+                (1920., 1080.),
+            ] {
+                for player in [None, Some(0.15), Some(0.5), Some(0.8), Some(1.)] {
+                    let style = Style {
+                        mode,
+                        outside: true,
+                        depths: [3., 6.],
+                        ..Default::default()
+                    };
+                    let mut pose = Pose::of(style);
+                    if let Some(progress) = player {
+                        pose.physical = progress;
+                        pose.page = 1. - progress;
+                        pose.full = mix(1., pose.full, progress);
+                    }
+                    let mut frame = Frame::new(data.clone(), style, pose, 500, 0, w / h);
+                    if player.is_some() {
+                        frame.fit_player(rect(0., 0., w + 38., h + 38.), 19., 0);
+                    }
+                    paint(&frame, [w, h], &mut atlas, &mut vertices);
+                    // While leaving the page the display can still cover the scene.
+                    let bottom = if pose.page > 0. {
+                        -1.
+                    } else {
+                        1. - 2. * frame.scene_uv.top()
+                    };
+                    for v in &vertices {
+                        let [x, y, _, _] = v.clip;
+                        assert!(
+                            x.abs() <= 1. && y <= 1. && y > bottom,
+                            "{mode:?} {w}x{h} player={player:?} {:?} crosses canvas or scene at {bottom}",
+                            v.clip
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn floating_shell_extrudes_with_thickness_and_shades_bevel_faces() {
         use crate::lyrics::Mode;
         let data = Arc::new(Assets {
@@ -1226,33 +1214,42 @@ mod tests {
             ..Default::default()
         });
         let mut atlas = fonts::atlas();
-        let mut thin = Vec::new();
-        let mut thick = Vec::new();
-        for (depth, out) in [(1.0, &mut thin), (5.0, &mut thick)] {
-            let style = Style {
-                mode: Mode::Wall,
-                outside: true,
-                depths: [3.0, depth],
-                ..Default::default()
-            };
-            let f = Frame::new(data.clone(), style, Pose::of(style), 500, 0, 16. / 9.);
-            paint(&f, [1280., 720.], &mut atlas, out);
+        let mut vertices = Vec::new();
+        for mode in [Mode::Screen, Mode::Wall] {
+            let mut last = (f32::NEG_INFINITY, f32::INFINITY);
+            let mut layout = None;
+            for step in 5_u16..=60 {
+                let depth = f32::from(step) / 10.;
+                let style = Style {
+                    mode,
+                    outside: true,
+                    depths: [3., depth],
+                    ..Default::default()
+                };
+                let f = Frame::new(data.clone(), style, Pose::of(style), 500, 0, 9. / 16.);
+                let current = (f.plane.corners, f.scene_uv);
+                assert_eq!(*layout.get_or_insert(current), current);
+                paint(&f, [1080., 1920.], &mut atlas, &mut vertices);
+                let shell = vertices
+                    .iter()
+                    .filter(|v| v.material[0] == 0. && v.tint[3] > 0.9);
+                let right = shell
+                    .clone()
+                    .map(|v| v.clip[0])
+                    .fold(f32::NEG_INFINITY, f32::max);
+                let bottom = shell.map(|v| v.clip[1]).fold(f32::INFINITY, f32::min);
+                assert!(
+                    right > last.0 && bottom < last.1,
+                    "{mode:?} stopped extruding at {depth}%"
+                );
+                assert!(
+                    vertices
+                        .iter()
+                        .any(|v| v.material[0] == 0. && v.tint[3] < 0.2)
+                );
+                last = (right, bottom);
+            }
         }
-        let lowest = |vs: &[Vertex]| {
-            vs.iter()
-                .filter(|v| v.material[0] == 0. && v.tint[3] > 0.9)
-                .map(|v| v.clip[1])
-                .fold(f32::INFINITY, f32::min)
-        };
-        let rightmost = |vs: &[Vertex]| {
-            vs.iter()
-                .filter(|v| v.material[0] == 0. && v.tint[3] > 0.9)
-                .map(|v| v.clip[0])
-                .fold(f32::NEG_INFINITY, f32::max)
-        };
-        assert!(lowest(&thick) < lowest(&thin));
-        assert!(rightmost(&thick) > rightmost(&thin));
-        assert!(thin.iter().any(|v| v.material[0] == 0. && v.tint[3] < 0.2));
     }
 
     #[test]

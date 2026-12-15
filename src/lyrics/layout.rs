@@ -145,6 +145,69 @@ pub fn contain(size: [u32; 2], area: Rect, aspect: f32) -> Rect {
     Rect::from_center_size(area.center(), vec2(w, w / ratio))
 }
 
+/// Coordinates relative to the glass. Layout and painting must agree on the
+/// entire silhouette, including the translucent part of the shadow.
+pub(super) struct FloatingShell {
+    pub outer: Rect,
+    pub inner: Rect,
+    pub shift: Vec2,
+    pub seam: Vec2,
+    pub shadows: [(Rect, f32); 3],
+}
+
+impl FloatingShell {
+    pub fn new(pose: Pose, aspect: f32, depth: f32) -> Self {
+        let strength = pose.floating();
+        let scale = mix(2.2, 1., pose.full) * strength;
+        let unit = vec2(1. / aspect.max(0.2), 1.);
+        let rim = unit * (0.014 * scale);
+        let shift = unit * vec2(0.72, 1.) * (depth.clamp(0.5, Style::MAX_DEPTH) * 0.011 * scale);
+        let glass = rect(0., 0., 1., 1.);
+        let outer = glass.expand2(rim);
+        let shadows = [(1.45, 0.055), (0.85, 0.085), (0.35, 0.11)].map(|(spread, alpha)| {
+            let blur = shift * vec2(0.35, 0.45) + rim * (0.85 * spread);
+            let offset = shift * vec2(0.9 + 0.35 * spread, 1.05 + 0.45 * spread);
+            let area = Rect::from_min_max(
+                outer.min + offset - blur * vec2(0.25, 0.15),
+                outer.max + offset + blur * vec2(0.65, 0.75),
+            );
+            (area, alpha * strength)
+        });
+        Self {
+            outer,
+            inner: glass.expand2(rim * 0.48),
+            shift,
+            seam: (unit * 0.002).min(shift * 0.25),
+            shadows,
+        }
+    }
+
+    fn bounds(&self) -> Rect {
+        let rear = self.outer.translate(self.shift + vec2(0., self.seam.y));
+        self.shadows
+            .iter()
+            .fold(self.outer.union(rear), |bounds, &(r, _)| bounds.union(r))
+    }
+}
+
+fn floating_region(pose: Pose, aspect: f32, head: f32, flat: Rect) -> (Rect, f32) {
+    let h = mix((aspect * 0.14).clamp(0.125, 0.215), 0.455, pose.full);
+    let w = (h * mix(5.0, 2.48, pose.full) / aspect).clamp(0.66, 0.92);
+    let share = (pose.floating() / (1. - pose.inset()).max(0.00001)).clamp(0., 1.);
+    let glass = flat.lerp_towards(&rect((1. - w) * 0.5, head, w, h), share);
+    // Reserve the thickest shell so changing thickness never moves the
+    // camera or reflows the lyrics. Fit the interpolated glass as well
+    // since the page fills the canvas at the start of a transition.
+    let bounds = FloatingShell::new(pose, aspect * glass.aspect_ratio(), Style::MAX_DEPTH).bounds();
+    let margin = 0.01 * pose.floating();
+    let scale = ((1. - 2. * margin) / (glass.width() * bounds.width())).min(1.);
+    let size = glass.size() * scale;
+    let x = ((1. - size.x) * 0.5).min(1. - margin - size.x * bounds.right());
+    let panel = Rect::from_min_size(pos2(x, glass.top() - size.y * bounds.top()), size);
+    let top = pose.floating() * (head + h * scale * bounds.height() + 0.008);
+    (panel, top)
+}
+
 /// Lay out in normalized canvas coordinates, before evaluating the camera.
 /// The live player leaves room for the object frame's lower border and
 /// camera buttons. Video sizes scale with the shorter edge of the picture.
@@ -166,21 +229,17 @@ fn regions(p: Pose, aspect: f32, card: f32, player: Option<(f32, f32)>) -> (Plan
             margin,
         )
     };
-    let floating_h = mix((aspect * 0.14).clamp(0.125, 0.215), 0.455, p.full);
-    let floating_w = (floating_h * mix(5.0, 2.48, p.full) / aspect).clamp(0.66, 0.92);
-    let floating = rect((1. - floating_w) * 0.5, head, floating_w, floating_h);
-    let top = p.floating() * (floating.bottom() + 0.025);
     let bottom = 1. - card * (caption + gap);
-    let scene = rect(0., top, 1., bottom - top);
     let flat = rect(0., 1. - caption - foot, 1., caption).lerp_towards(
         &rect(0., 0., 1., 1.),
         (p.page / (1. - p.physical).max(0.00001)).clamp(0., 1.),
     );
-    let share = (p.floating() / (1. - p.inset()).max(0.00001)).clamp(0., 1.);
-    (
-        Plane::flat(flat.lerp_towards(&floating, share), aspect),
-        scene,
-    )
+    if p.floating() <= 0. {
+        return (Plane::flat(flat, aspect), rect(0., 0., 1., bottom));
+    }
+    let (floating, top) = floating_region(p, aspect, head, flat);
+    let scene = rect(0., top, 1., bottom - top);
+    (Plane::flat(floating, aspect), scene)
 }
 
 impl Frame {
@@ -253,7 +312,8 @@ impl Frame {
         if self.pose.floating() <= 0. {
             return;
         }
-        let [x, y, _, _] = self.plane.corners[0];
+        let shell = FloatingShell::new(self.pose, self.plane.aspect, self.style.depths[1]);
+        let [x, y, _, _] = self.plane.map(shell.bounds().min);
         if f32::midpoint(1., x) < badge.right() + 0.012 {
             let advance = (badge.bottom() + 0.02 - 0.5 * (1. - y)).max(0.);
             for pt in &mut self.plane.corners {

@@ -113,6 +113,8 @@ fn choices<T: Copy + PartialEq>(ui: &mut egui::Ui, label: &str, value: &mut T, l
     });
 }
 impl Style {
+    pub(super) const MAX_DEPTH: f32 = 6.;
+
     /// Resolve the saved choices for this track without overwriting them.
     pub fn for_assets(mut self, assets: Option<&super::Assets>) -> Self {
         self.cover &= assets.is_some_and(|a| a.art.is_some());
@@ -234,7 +236,7 @@ impl Style {
                 ui.add(
                     egui::DragValue::new(&mut self.depths[usize::from(!self.embedded())])
                         .speed(0.1)
-                        .range(0.5..=6.)
+                        .range(0.5..=Self::MAX_DEPTH)
                         .suffix("%"),
                 );
                 ui.weak("of room depth");
