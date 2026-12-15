@@ -392,6 +392,85 @@ fn room_switch_keeps_footprints_visible_and_opens_the_dashed_edges_smoothly() {
 }
 
 #[test]
+#[ignore = "requires a GPU to sample the room cutaway across a grazing angle"]
+fn room_surfaces_leave_the_view_without_a_step_during_orbit() {
+    use crate::scene3d::{room::RoomView, switch::InRoom};
+    let (device, queue) = device_and_queue();
+    let geometry =
+        crate::room_package::RoomGeometry::parse(crate::room_package::BUILTIN_MANIFEST).unwrap();
+    let room = RoomView::new(&geometry, Some(1.5));
+    let rect = Rect::from_min_max(pos2(4., 4.), pos2(164., 124.));
+    let capture = |camera: Camera, alpha: Option<u8>| {
+        let mut mesh = MeshBuilder::default();
+        scene::build(
+            &mut mesh,
+            &camera,
+            rect.height(),
+            SceneInput {
+                room: Some(InRoom::settled(&room)),
+                ..Default::default()
+            },
+        );
+        if let Some(alpha) = alpha {
+            for vertex in &mut mesh.faded {
+                vertex.colour[3] = alpha;
+            }
+        }
+        render(
+            &device,
+            &queue,
+            wgpu::TextureFormat::Rgba8Unorm,
+            &scene_callback(rect, &camera, &mesh),
+            false,
+        )
+    };
+    let mut camera = Camera::default();
+    for _ in 0..2 {
+        for (yaw, pitch, dx, dy) in [
+            (0., 15., 0.001, 0.),
+            (90., 15., 0.001, 0.),
+            (35., 0., 0., 0.001),
+        ] {
+            let before = capture(camera.with_angles(yaw - dx, pitch - dy), None);
+            let after = capture(camera.with_angles(yaw + dx, pitch + dy), None);
+            let changed = before
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(after.as_chunks::<4>().0)
+                .filter(|(a, b)| (0..3).any(|c| a[c].abs_diff(b[c]) > 10))
+                .count();
+            eprintln!(
+                "{:?} at {yaw}° / {pitch}°: {changed} pixels changed",
+                camera.projection_mode()
+            );
+            assert!(
+                changed <= 24,
+                "room cutaway changed {changed} pixels on a subpixel turn"
+            );
+        }
+        // At this angle only the front wall is in the transition. Compare
+        // its actual pixels with the same geometry forced clear and opaque.
+        let mid = camera.with_angles(82.5, 20.);
+        let clear = capture(mid, Some(0));
+        let opaque = capture(mid, Some(255));
+        let actual = capture(mid, None);
+        let mut samples = 0.;
+        let mut coverage = 0.;
+        for ((a, b), c) in clear.into_iter().zip(opaque).zip(actual) {
+            if a.abs_diff(b) > 40 {
+                samples += 1.;
+                coverage += f32::from(a.abs_diff(c)) / f32::from(a.abs_diff(b));
+            }
+        }
+        assert!(samples > 100.);
+        let mean = coverage / samples;
+        assert!((0.42..0.51).contains(&mean), "mid-fade opacity {mean}");
+        camera.toggle_projection();
+    }
+}
+
+#[test]
 #[ignore = "requires a GPU adapter to sample the rendered LFE face"]
 #[allow(
     clippy::cast_possible_truncation,

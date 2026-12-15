@@ -153,6 +153,17 @@ impl SceneRenderer {
         }
     }
 
+    /// Select the nearest surface per MSAA sample so details and their
+    /// backing blend only once, both for wall panels and for cube markings.
+    fn draw_faded(&self, pass: &mut wgpu::RenderPass<'_>, range: &Range<u32>) {
+        if !range.is_empty() {
+            for pipeline in [&self.faded_depth, &self.faded_colour] {
+                pass.set_pipeline(pipeline);
+                pass.draw(range.clone(), 0..1);
+            }
+        }
+    }
+
     fn reserve(&mut self, device: &wgpu::Device, vertices: u64) {
         if vertices <= self.vertex_capacity {
             return;
@@ -408,7 +419,8 @@ pub struct SceneCallback {
     line: Range<u32>,
     decal: Range<u32>,
     transparent: Range<u32>,
-    faded: Range<u32>,
+    faded_room: Range<u32>,
+    faded_objects: Range<u32>,
 }
 
 /// `fragment_linear`'s light levels, relative to 203-nit diffuse white. The
@@ -449,9 +461,10 @@ impl SceneCallback {
         let line = to_range(solid.end, mesh.line.len());
         let decal = to_range(line.end, mesh.decal.len());
         let transparent = to_range(decal.end, mesh.transparent.len() * 6);
-        let faded = to_range(transparent.end, mesh.faded.len());
+        let faded_room = to_range(transparent.end, mesh.faded_room_len);
+        let faded_objects = to_range(faded_room.end, mesh.faded.len() - mesh.faded_room_len);
 
-        let mut vertices = Vec::with_capacity(faded.end as usize);
+        let mut vertices = Vec::with_capacity(faded_objects.end as usize);
         vertices.extend_from_slice(&mesh.solid);
         vertices.extend_from_slice(&mesh.line);
         vertices.extend_from_slice(&mesh.decal);
@@ -467,7 +480,8 @@ impl SceneCallback {
             line,
             decal,
             transparent,
-            faded,
+            faded_room,
+            faded_objects,
         }
     }
 
@@ -588,6 +602,9 @@ impl SceneCallback {
                 pass.draw(range.clone(), 0..1);
             }
         }
+        // The wall and its panels fade as one surface behind the embedded
+        // display. Its foreground objects need their own depth selection.
+        renderer.draw_faded(&mut pass, &self.faded_room);
         let physical = self
             .lyrics
             .as_ref()
@@ -597,18 +614,11 @@ impl SceneCallback {
             layer.paint(&mut pass);
             scene_viewport(&mut pass);
         }
-        if !self.faded.is_empty() || !self.transparent.is_empty() {
+        if !self.faded_objects.is_empty() || !self.transparent.is_empty() {
             pass.set_bind_group(0, &renderer.bind_group, &[]);
             pass.set_vertex_buffer(0, renderer.vertices.slice(..));
         }
-        if !self.faded.is_empty() {
-            // Select the nearest surface per MSAA sample before blending.
-            // Its face, lamps and numbers must never accumulate opacity.
-            for pipeline in [&renderer.faded_depth, &renderer.faded_colour] {
-                pass.set_pipeline(pipeline);
-                pass.draw(self.faded.clone(), 0..1);
-            }
-        }
+        renderer.draw_faded(&mut pass, &self.faded_objects);
         if !self.transparent.is_empty() {
             pass.set_pipeline(&renderer.transparent);
             pass.draw(self.transparent.clone(), 0..1);

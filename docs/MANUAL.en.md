@@ -453,8 +453,9 @@ restarts. Choose **Default figure** to restore the original listener. **Remove**
 
 When the [Room binaural renderer](#room-binaural) is selected, **Visual settings → Draw the modelled room** shows the listening room to scale.
 
-- **The walls are cut away.** The walls and ceiling between the camera and the room are drawn as
-  edges only, and the far surfaces whole, so the inside is visible from any angle.
+- **Walls fade as the camera turns.** Each wall and its panels fade out over the last 15° before
+  the view turns edge-on. Turning back brings them into view gradually. The ceiling, floor fill
+  and embedded display follow their surfaces. Room edges and the floor ruler stay visible.
 - **The treatment reads the absorption and nothing else.** Walls carry vertical panels at a 0.6 m
   pitch, each as wide as the surface's mean absorption times the pitch, so the reference room (0.94)
   is almost fully covered; the ceiling carries square tiles; the floor's tone deepens with its

@@ -92,7 +92,7 @@ pub struct ViewContext {
 #[derive(Debug, Default)]
 pub struct MeshBuilder {
     pub(super) emission: f32,
-    pub(super) object_fade: u8,
+    pub(super) fade: u8,
     pub(super) hide_floor_marks: bool,
     /// Back-face culled boxes.
     pub solid: Vec<Vertex>,
@@ -103,8 +103,10 @@ pub struct MeshBuilder {
     pub decal: Vec<Vertex>,
     /// Translucent skin texel quads, sorted far to near after posing.
     pub transparent: Vec<[Vertex; 6]>,
-    /// Faded cubes and their face markings share a depth prepass. Sorting
-    /// their quads individually would blend the grid on top of its own face.
+    /// Fading walls and panels precede the screen, faded objects follow it.
+    pub(super) faded_room_len: usize,
+    /// Each group shares a depth prepass so a surface and its details are
+    /// blended only once, even where the individual quads overlap.
     pub faded: Vec<Vertex>,
 }
 
@@ -146,12 +148,28 @@ const EDGES: [(usize, usize); 12] = [
 impl MeshBuilder {
     pub fn clear(&mut self) {
         self.emission = 0.0;
-        self.object_fade = 0;
+        self.fade = 0;
+        self.faded_room_len = 0;
         self.solid.clear();
         self.line.clear();
         self.decal.clear();
         self.transparent.clear();
         self.faded.clear();
+    }
+
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "unit opacity rounded to an 8-bit alpha"
+    )]
+    pub(super) fn room_surface(&mut self, opacity: f32, draw: impl FnOnce(&mut Self)) {
+        let alpha = (opacity.clamp(0., 1.) * 255.).round() as u8;
+        if alpha > 0 {
+            self.fade = 255 - alpha;
+            draw(self);
+            self.fade = 0;
+            self.faded_room_len = self.faded.len();
+        }
     }
 
     fn stream(&mut self, layer: Layer) -> &mut Vec<Vertex> {
@@ -171,10 +189,10 @@ impl MeshBuilder {
         mut colour: [u8; 4],
     ) {
         let emission = self.emission;
-        let stream = if self.object_fade == 0 {
+        let stream = if self.fade == 0 {
             self.stream(layer)
         } else {
-            colour[3] = 255 - self.object_fade;
+            colour[3] = 255 - self.fade;
             &mut self.faded
         };
         for position in [a, b, c] {

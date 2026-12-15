@@ -182,7 +182,7 @@ pub fn build(
         add_listener_seat(mesh, Stance::standing(FLOOR_Y), FLOOR_Y, stages, &view)
     };
     if let Some(board) = input.board {
-        board.shell(mesh, &view);
+        mesh.room_surface(board.opacity, |mesh| board.shell(mesh, &view));
     }
     if let Some(skin) = input.skin {
         skin.draw(mesh, input.figure, stance, &view);
@@ -422,10 +422,9 @@ fn grown(centre: [f32; 3], size: [f32; 3], amount: f32, floor: f32) -> ([f32; 3]
 
 /// The modelled room, cut away towards the camera.
 ///
-/// The surfaces between the camera and the room are left as edges, so the
-/// inside stays visible from any angle; the far ones are drawn whole, with the
-/// treatment their absorption reads as. The metric floor ruler and the room's
-/// twelve edges follow those surfaces.
+/// The surfaces between the camera and the room are left as edges. Far
+/// surfaces fade with their treatment as the view approaches the cutaway.
+/// The metric ruler and the twelve edges stay visible throughout.
 ///
 /// `rise` is how far up from its floor the room has grown, and out of the
 /// stage it has come, while the switch builds it; `1.0` is the room.
@@ -461,60 +460,60 @@ fn add_room_view(
         view,
     );
     for surface in Surface::ALL {
-        if !RoomView::shows_inner_face(surface, view.direction) {
-            continue;
-        }
-        let inward = RoomView::inward(surface);
-        if surface == Surface::Floor {
-            // A hair below the floor, so the ruler and the footprints, which
-            // are decals on it, always win.
-            let corners = room
-                .corners(surface)
-                .map(|[x, _, z]| [x, floor - params::ROOM_VIEW_FLOOR_SINK, z]);
-            let tone = params::ROOM_VIEW_FLOOR_TONE * room.coverage(surface);
-            mesh.add_surface(
-                corners,
-                inward,
-                faded(
-                    view.stage.lerp(Rgb::from_color32(theme::MUTED), tone),
-                    fade,
+        let opacity = RoomView::surface_opacity(surface, view.direction);
+        mesh.room_surface(opacity, |mesh| {
+            let inward = RoomView::inward(surface);
+            if surface == Surface::Floor {
+                // A hair below the floor, so the ruler and the footprints, which
+                // are decals on it, always win.
+                let corners = room
+                    .corners(surface)
+                    .map(|[x, _, z]| [x, floor - params::ROOM_VIEW_FLOOR_SINK, z]);
+                let tone = params::ROOM_VIEW_FLOOR_TONE * room.coverage(surface);
+                mesh.add_surface(
+                    corners,
+                    inward,
+                    faded(
+                        view.stage.lerp(Rgb::from_color32(theme::MUTED), tone),
+                        fade,
+                        view,
+                    ),
                     view,
-                ),
+                );
+                return;
+            }
+            let limit = cut.filter(|_| surface == Surface::Front);
+            if limit.is_some_and(|y| y <= floor + 0.0001) {
+                return;
+            }
+            mesh.add_surface(
+                room.corners(surface).map(lift).map(|mut p| {
+                    if let Some(y) = limit {
+                        p[1] = p[1].min(y);
+                    }
+                    p
+                }),
+                inward,
+                bare,
                 view,
             );
-            continue;
-        }
-        let limit = cut.filter(|_| surface == Surface::Front);
-        if limit.is_some_and(|y| y <= floor + 0.0001) {
-            continue;
-        }
-        mesh.add_surface(
-            room.corners(surface).map(lift).map(|mut p| {
+            for panel in room.panels(surface) {
+                let mut size = panel.size;
+                if rise < 1.0 {
+                    size[1] *= rise;
+                }
+                let mut centre = lift(panel.centre);
                 if let Some(y) = limit {
-                    p[1] = p[1].min(y);
+                    let bottom = centre[1] - size[1] / 2.;
+                    size[1] = size[1].min(y - bottom);
+                    if size[1] <= 0. {
+                        continue;
+                    }
+                    centre[1] = bottom + size[1] / 2.;
                 }
-                p
-            }),
-            inward,
-            bare,
-            view,
-        );
-        for panel in room.panels(surface) {
-            let mut size = panel.size;
-            if rise < 1.0 {
-                size[1] *= rise;
+                mesh.add_box(centre, size, fabric, view);
             }
-            let mut centre = lift(panel.centre);
-            if let Some(y) = limit {
-                let bottom = centre[1] - size[1] / 2.;
-                size[1] = size[1].min(y - bottom);
-                if size[1] <= 0. {
-                    continue;
-                }
-                centre[1] = bottom + size[1] / 2.;
-            }
-            mesh.add_box(centre, size, fabric, view);
-        }
+        });
     }
     add_room_lines(mesh, room, fade, lift, view);
 }
@@ -726,7 +725,7 @@ fn add_object(
     let floor = floor_of(room);
     let edge = params::OBJECT_EDGE;
     let base = receded(object_colour(object, view), object, view);
-    mesh.object_fade = screen.map_or(0, |(board, camera)| board.object_fade(camera, [x, y, z]));
+    mesh.fade = screen.map_or(0, |(board, camera)| board.object_fade(camera, [x, y, z]));
     // The digits and every channel lamp share the cube's HDR level. Unlit
     // cells approach the face colour as their projected size falls below a
     // point, so drawing them at stage brightness would flash when they vanish.
@@ -753,7 +752,7 @@ fn add_object(
     }
 
     mesh.emission = 0.0;
-    mesh.object_fade = 0;
+    mesh.fade = 0;
     if mesh.hide_floor_marks {
         return;
     }
@@ -1573,6 +1572,7 @@ mod tests {
             && same(&a.line, &b.line)
             && same(&a.decal, &b.decal)
             && same(&a.faded, &b.faded)
+            && a.faded_room_len == b.faded_room_len
             && a.transparent.len() == b.transparent.len()
     }
 
@@ -1753,6 +1753,56 @@ mod tests {
             ..SceneInput::default()
         });
         assert_eq!(rising.solid.len(), without_lfe.solid.len());
+    }
+
+    #[test]
+    fn cutaway_fades_the_wall_and_its_panels_together_but_keeps_both_rulers() {
+        let room = reference_room();
+        let mut mesh = MeshBuilder::default();
+        let mut edge_on = None;
+        let front = 6 + room.panels(Surface::Front).len() * 36;
+        let mut previous = 0;
+        for step in 0..=160_u16 {
+            let yaw = 90. - f32::from(step) / 10.;
+            let camera = Camera::default().with_angles(yaw, 20.);
+            build(
+                &mut mesh,
+                &camera,
+                600.,
+                SceneInput {
+                    room: Some(InRoom::settled(&room)),
+                    ..Default::default()
+                },
+            );
+            // The floor and other visible wall remain fully opaque at this pitch.
+            let baseline = *edge_on.get_or_insert(mesh.solid.len());
+            let alpha = if mesh.solid.len() == baseline + front {
+                assert!(mesh.faded.is_empty());
+                255
+            } else if mesh.faded.is_empty() {
+                assert_eq!(mesh.solid.len(), baseline);
+                0
+            } else {
+                assert_eq!(mesh.solid.len(), baseline);
+                assert_eq!(mesh.faded.len(), front);
+                let alpha = mesh.faded[0].colour[3];
+                assert!(mesh.faded.iter().all(|v| v.colour[3] == alpha));
+                alpha
+            };
+            assert_eq!(mesh.faded_room_len, mesh.faded.len());
+            assert!(
+                alpha >= previous && alpha - previous <= 3,
+                "yaw {yaw}: {previous} -> {alpha}"
+            );
+            assert!(
+                mesh.decal
+                    .iter()
+                    .chain(&mesh.line)
+                    .all(|v| v.colour[3] == 255)
+            );
+            previous = alpha;
+        }
+        assert_eq!(previous, 255);
     }
 
     #[test]

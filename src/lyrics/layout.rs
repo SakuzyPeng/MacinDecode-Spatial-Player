@@ -127,6 +127,8 @@ pub struct Frame {
     /// Subtitle cards keep their own plane and clock when album details
     /// are projected on the front wall above them.
     pub album_plane: Option<Plane>,
+    /// Opacity of the modelled room's front wall at this camera angle.
+    pub wall_opacity: f32,
     pub badge: Option<Rect>,
     pub visible: bool,
     pub lights: [f32; 3],
@@ -209,6 +211,7 @@ impl Frame {
             rows: Vec::new(),
             cover: None,
             album_plane: None,
+            wall_opacity: 1.,
             badge: None,
             visible: true,
             lights: [1.; 3],
@@ -266,10 +269,11 @@ impl Frame {
         )
     }
     pub fn hit(&self, point: Pos2, stage: Rect) -> Option<Target> {
-        if !self.visible {
+        if !self.visible || self.display_alpha() < 0.2 {
             return None;
         }
         if let Some(cover) = self.cover
+            && self.wall_opacity >= 0.2
             && (self.album_plane.is_none() || self.scene_rect(stage).contains(point))
             && self
                 .cover_plane()
@@ -286,6 +290,10 @@ impl Frame {
     }
     pub fn cover_plane(&self) -> Plane {
         self.album_plane.unwrap_or(self.plane)
+    }
+    pub fn display_alpha(&self) -> f32 {
+        // The caption under an album wall and floating screens stay legible.
+        self.pose.shown * mix(1., self.wall_opacity, self.pose.inset())
     }
     pub fn cover_amount(&self) -> f32 {
         if self.style.screen_album() || self.album_plane.is_some() {

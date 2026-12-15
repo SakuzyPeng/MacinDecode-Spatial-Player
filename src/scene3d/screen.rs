@@ -4,10 +4,12 @@ use super::{
     camera::Camera,
     mesh::{MeshBuilder, Rgb, ViewContext},
     params,
+    room::RoomView,
     scene::PANNER_BOX,
     switch::{InRoom, mix, mix3},
 };
 use crate::lyrics::layout::{Frame, Plane, ease, rect};
+use crate::room_package::Surface;
 use eframe::egui::{Color32, Pos2, Rect};
 
 #[derive(Clone, Copy, Debug)]
@@ -23,6 +25,7 @@ pub struct Board {
     reading: Option<[Pos2; 4]>,
     viewport: Rect,
     fade_strength: f32,
+    pub(super) opacity: f32,
     strength: f32,
 }
 
@@ -38,6 +41,7 @@ pub fn place(
         return (camera, None);
     };
     let p = layer.pose;
+    layer.wall_opacity = 1.;
     if layer.album_plane.take().is_some() {
         layer.cover = None;
     }
@@ -67,7 +71,12 @@ pub fn place(
     let top = hi[1];
     let aspect = layer.aspect * layer.scene_uv.aspect_ratio();
     let camera = camera.frame_display(aspect, [width, height, depth], strength);
-    let facing = camera.direction()[2];
+    let direction = camera.direction();
+    let facing = direction[2];
+    if let Some(room) = room {
+        let opacity = RoomView::surface_opacity(Surface::Front, direction);
+        layer.wall_opacity = mix(1., opacity, room.stages().rise);
+    }
     if facing < -0.0001 {
         layer.visible = album || strength < 1.;
         return (camera, None);
@@ -122,7 +131,8 @@ pub fn place(
         viewport: layer.scene_rect(canvas),
         // Restore opacity before the front wall is cut away, including in
         // perspective where the glass can still project to a visible sliver.
-        fade_strength: strength * ease(facing / 0.12),
+        fade_strength: strength * ease(facing / 0.12) * layer.wall_opacity,
+        opacity: layer.wall_opacity,
         strength,
     };
     (camera, Some(board))
@@ -237,6 +247,45 @@ mod tests {
         let [x, y, _, w] = plane.map(local);
         canvas.min + eframe::egui::vec2(1. + x / w, 1. - y / w) * canvas.size() * 0.5
     }
+    #[test]
+    fn room_cutaway_only_fades_content_attached_to_the_front_wall() {
+        let geometry =
+            crate::room_package::RoomGeometry::parse(crate::room_package::BUILTIN_MANIFEST)
+                .unwrap();
+        let view = RoomView::new(&geometry, Some(1.5));
+        let camera = Camera::default().with_angles(82.5, 0.);
+        let room = Some(InRoom::settled(&view));
+        let opacity = RoomView::surface_opacity(Surface::Front, camera.direction());
+        assert!((0.45..0.55).contains(&opacity));
+        for (mode, outside) in [
+            (Mode::Screen, false),
+            (Mode::Wall, false),
+            (Mode::Subtitles, false),
+            (Mode::Wall, true),
+        ] {
+            let style = Style {
+                mode,
+                outside,
+                wall_cover: true,
+                ..Default::default()
+            };
+            let mut frame = Frame::new(song(true), style, Pose::of(style), 1000, 0, 1.7);
+            let (_, board) = place(camera, room, Some(&mut frame), 0);
+            if outside {
+                assert!(board.is_none());
+            } else {
+                assert!((board.unwrap().opacity - opacity).abs() < 1e-6);
+                assert!((frame.wall_opacity - opacity).abs() < 1e-6);
+            }
+            let expected = if outside || mode == Mode::Subtitles {
+                1.
+            } else {
+                opacity
+            };
+            assert!((frame.display_alpha() - expected).abs() < 1e-6);
+        }
+    }
+
     #[test]
     fn embedded_displays_fade_gradually_across_the_reading_area_and_side_view() {
         let data = song(true);

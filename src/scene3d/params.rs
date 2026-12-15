@@ -343,6 +343,8 @@ pub const ROOM_VIEW_FLOOR_SINK: f32 = 0.001;
 /// How far a fully absorptive floor's fill leans from `STAGE` towards `MUTED`;
 /// a reflective floor stays the stage itself.
 pub const ROOM_VIEW_FLOOR_TONE: f32 = 0.10;
+/// A room surface fades out over the last 15 degrees before it turns edge-on.
+pub const ROOM_CUTAWAY_DEGREES: f32 = 15.0;
 /// Dash and gap of the room view's unit box, in world units: broken, so it can
 /// never be read as one of the room's own edges.
 pub const ROOM_VIEW_DASH: f32 = 0.035;

@@ -339,21 +339,12 @@ impl RoomView {
         })
     }
 
-    /// Whether the camera sees this surface from inside the room.
-    ///
-    /// A surface turned towards the camera is the one between the camera and
-    /// the room, so it is cut away to its edges; the far surfaces are the ones
-    /// drawn whole. `towards_eye` is the view target's direction to the eye,
-    /// which decides it exactly for the orthographic camera and, at the
-    /// perspective camera's distance, all but exactly for that one too.
-    pub fn shows_inner_face(surface: Surface, towards_eye: [f32; 3]) -> bool {
-        let inward = world_direction(inward_normal(surface));
-        let dot = inward
-            .iter()
-            .zip(towards_eye)
-            .map(|(a, b)| a * f64::from(b))
-            .sum::<f64>();
-        dot > 0.0
+    /// A wall and its treatment reach zero opacity at the cutaway. Sampling
+    /// the view direction keeps an orbit reversible and independent of FPS.
+    pub fn surface_opacity(surface: Surface, towards_eye: [f32; 3]) -> f32 {
+        let facing = super::mesh::dot(Self::inward(surface), towards_eye);
+        let t = (facing / params::ROOM_CUTAWAY_DEGREES.to_radians().sin()).clamp(0., 1.);
+        t * t * (3. - 2. * t)
     }
 
     /// The surface's absorption averaged over its bands: how much of each
@@ -758,11 +749,12 @@ mod tests {
         // From behind the listener's left shoulder and above, as the default
         // camera looks: back, left and ceiling face the camera.
         let towards_eye = [-0.36_f32, 0.52, 0.86];
-        let drawn = Surface::ALL.map(|surface| RoomView::shows_inner_face(surface, towards_eye));
+        let drawn =
+            Surface::ALL.map(|surface| RoomView::surface_opacity(surface, towards_eye) >= 1.);
         assert_eq!(drawn, [false, true, true, false, true, false]);
         // From below and in front, the reverse.
         let opposite = towards_eye.map(|value| -value);
-        let drawn = Surface::ALL.map(|surface| RoomView::shows_inner_face(surface, opposite));
+        let drawn = Surface::ALL.map(|surface| RoomView::surface_opacity(surface, opposite) >= 1.);
         assert_eq!(drawn, [true, false, false, true, false, true]);
     }
 

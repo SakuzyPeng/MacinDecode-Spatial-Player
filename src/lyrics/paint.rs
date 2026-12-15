@@ -128,7 +128,7 @@ impl Batch<'_> {
             vertices: self.vertices,
             fonts: self.fonts,
             units: vec2(1440., 1440. / plane.aspect),
-            alpha: frame.pose.subtitle(),
+            alpha: frame.pose.subtitle() * frame.wall_opacity,
             clip_bottom: frame.scene_uv.bottom() * height,
             light: frame.lights[0],
             pattern_offset: Vec2::ZERO,
@@ -392,14 +392,14 @@ impl Batch<'_> {
         } else {
             sub
         };
-        self.alpha = row.alpha * frame.pose.shown;
+        self.alpha = row.alpha * frame.display_alpha();
         if row.active && primary && style.arrow && full > 0. {
             self.light = frame.lights[2];
             self.alpha *= full;
             let mut marker = row.area;
             marker.min.x = origin.x;
             self.marker(marker, highlight);
-            self.alpha = row.alpha * frame.pose.shown;
+            self.alpha = row.alpha * frame.display_alpha();
         }
         for (i, glyph) in glyphs.iter().enumerate() {
             let uv = glyph.uv_rect;
@@ -498,7 +498,7 @@ pub fn paint(frame: &Frame, viewport: [f32; 2], fonts: &mut Fonts, vertices: &mu
         vertices,
         fonts,
         units: vec2(h * plane.aspect, h),
-        alpha: frame.pose.shown,
+        alpha: frame.display_alpha(),
         clip_bottom: 0.,
         light: frame.lights[0],
         pattern_offset: Vec2::ZERO,
@@ -514,7 +514,7 @@ pub fn paint(frame: &Frame, viewport: [f32; 2], fonts: &mut Fonts, vertices: &mu
     let base = if dark { WHITE } else { DARK };
     let sub = if dark { SUB } else { SECONDARY };
     if frame.visible
-        && frame.pose.shown > 0.
+        && frame.display_alpha() > 0.
         && (!frame.rows.is_empty() || frame.pose.page > 0. || frame.pose.physical > 0.)
     {
         let solid = (frame.pose.page + frame.pose.physical).min(1.);
@@ -527,7 +527,7 @@ pub fn paint(frame: &Frame, viewport: [f32; 2], fonts: &mut Fonts, vertices: &mu
             && frame.album_plane.is_none()
         {
             batch.light = frame.lights[1];
-            batch.alpha = frame.cover_amount() * frame.pose.shown;
+            batch.alpha = frame.cover_amount() * frame.display_alpha();
             batch.cover(r);
             batch.credits(frame, r, base, sub);
         }
