@@ -123,6 +123,10 @@ pub struct Frame {
     pub video_card: Option<Rect>,
     pub aspect: f32,
     pub rows: Vec<Row>,
+    /// Only the live player can pin the viewport or point to a row.
+    /// Neither changes the singing clock or the export's static line.
+    pub browse: Option<usize>,
+    pub hovered: Option<usize>,
     pub cover: Option<Rect>,
     /// Subtitle cards keep their own plane and clock when album details
     /// are projected on the front wall above them.
@@ -268,6 +272,8 @@ impl Frame {
             video_card,
             aspect,
             rows: Vec::new(),
+            browse: None,
+            hovered: None,
             cover: None,
             album_plane: None,
             wall_opacity: 1.,
@@ -347,6 +353,13 @@ impl Frame {
             .iter()
             .find(|r| r.area.contains(p) && r.alpha > 0.2 && !r.outgoing)
             .map(|r| Target::Line(r.index))
+    }
+    pub fn can_browse(&self, point: Pos2, stage: Rect) -> bool {
+        self.style.mode.full()
+            && self.assets.lyrics.is_some()
+            && self.visible
+            && self.display_alpha() >= 0.2
+            && self.plane.unproject(point, stage).is_some()
     }
     pub fn cover_plane(&self) -> Plane {
         self.album_plane.unwrap_or(self.plane)
@@ -485,6 +498,16 @@ impl Frame {
         self.cover = Some(cover);
         (margin * (1. - above), 0.345 * full * above)
     }
+    pub fn follow_line(&self, doc: &super::LyricsDocument) -> usize {
+        if self.pose.floating() > 0. {
+            doc.context_line(self.ms)
+        } else {
+            doc.lines
+                .partition_point(|l| l.start <= self.ms)
+                .saturating_sub(1)
+        }
+    }
+
     pub fn arrange(&mut self, page: usize) {
         let (margin, top) = self.reserve_cover();
         self.rows.clear();
@@ -495,12 +518,10 @@ impl Frame {
             return;
         }
         let full = self.pose.full;
-        let cursor = if doc.timed && self.pose.floating() > 0. {
-            doc.context_line(self.ms)
-        } else if doc.timed {
-            doc.lines
-                .partition_point(|l| l.start <= self.ms)
-                .saturating_sub(1)
+        let cursor = if doc.timed {
+            self.browse
+                .unwrap_or_else(|| self.follow_line(doc))
+                .min(doc.lines.len() - 1)
         } else {
             page.min(doc.lines.len() - 1)
         };
@@ -510,7 +531,7 @@ impl Frame {
             Some(cursor)
         };
         let t = self.ms.saturating_sub(doc.lines[cursor].start);
-        let mut scroll = if doc.timed && cursor > 0 && self.style.scroll {
+        let mut scroll = if doc.timed && self.browse.is_none() && cursor > 0 && self.style.scroll {
             (1. - (t as f32 / 450.).clamp(0., 1.)).powi(3)
         } else {
             0.

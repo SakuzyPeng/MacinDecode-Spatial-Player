@@ -3796,6 +3796,47 @@ fn lyrics_follow_playback_across_browsing_seek_reload_and_demo() {
     let after = app.playback_lyrics(&ctx, 1.8).unwrap();
     assert_eq!(after.ms, 5250);
     assert_eq!(after.assets.lyrics.as_ref().unwrap().at(after.ms), Some(1));
+
+    // A click on the 5 s cue must subtract this song's +250 ms adjustment.
+    app.preferences.lyrics.style.mode = crate::lyrics::Mode::Page;
+    app.preferences.lyrics.switch_ms = 0;
+    let mut layer = app.playback_lyrics(&ctx, 1.8).unwrap();
+    let canvas = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900., 500.));
+    let row = layer.rows.iter().find(|r| r.active).unwrap();
+    let pos = canvas.left_top() + row.area.center().to_vec2() * canvas.size();
+    let press = |pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    for events in [
+        vec![egui::Event::PointerMoved(pos)],
+        vec![press(true)],
+        vec![press(false)],
+    ] {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(canvas),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                let r = ui.interact(
+                    canvas,
+                    ui.id().with("lyrics"),
+                    egui::Sense::click_and_drag(),
+                );
+                app.interact_lyrics(ui, &r, canvas, &mut layer);
+            },
+        );
+        output.textures_delta.clear();
+    }
+    let clicked = (u64::from(rate) * 4750).div_ceil(1000);
+    until(&mut app, &ctx, |a| {
+        a.output.snapshot().playhead_frames() == clicked
+            && a.output.snapshot().phase() == crate::backend::OutputPhase::Paused
+    });
     app.activate_demo(true);
     assert!(app.playback_lyrics(&ctx, 1.8).is_none());
     app.activate_demo(false);
@@ -4091,4 +4132,86 @@ fn lyric_drop_keeps_offsets_and_never_imports_subtitles_as_media() {
     assert_eq!(app.lyrics.load.get().unwrap().origin, Some(file));
     app.preferences.lyrics.set_file(song, PathBuf::new());
     assert_eq!(app.lyric_offset(), -120);
+}
+
+#[test]
+fn lyric_stage_return_and_context_actions_use_the_current_playback_link() {
+    use crate::lyrics::{
+        Assets, LyricsDocument, Mode, Style,
+        layout::{Frame, Pose},
+    };
+    use egui::{Event, PointerButton, Pos2, Rect};
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = load_display_track(dir.path(), true);
+    let canvas = Rect::from_min_size(Pos2::ZERO, egui::vec2(800., 500.));
+    let style = Style {
+        mode: Mode::Page,
+        ..Default::default()
+    };
+    app.preferences.lyrics.style = style;
+    let mut f = Frame::new(
+        Arc::new(Assets {
+            lyrics: LyricsDocument::parse(b"[offset:200]\n[00:01]First\n[00:04]Next"),
+            ..Default::default()
+        }),
+        style,
+        Pose::of(style),
+        1500,
+        0,
+        1.6,
+    );
+    let pos = canvas.min + f.rows[0].area.center().to_vec2() * canvas.size();
+    let mut render = |app: &mut PlayerApp, events, scroll| {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(canvas),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                let r = ui.interact(
+                    canvas,
+                    ui.id().with("camera"),
+                    egui::Sense::click_and_drag(),
+                );
+                ui.input_mut(|i| i.smooth_scroll_delta.y = scroll);
+                app.interact_lyrics(ui, &r, canvas, &mut f);
+                app.lyric_return_button(ui, canvas);
+            },
+        );
+        output.textures_delta.clear();
+        painted_text(&output)
+    };
+    let find = |labels: &[(String, Rect, Rect)], name: &str| {
+        labels
+            .iter()
+            .find(|(s, ..)| s == name)
+            .unwrap_or_else(|| panic!("{name} absent: {labels:?}"))
+            .1
+            .center()
+    };
+    render(&mut app, vec![Event::PointerMoved(pos)], 0.);
+    render(&mut app, vec![], -32.);
+    let labels = render(&mut app, vec![], 0.);
+    let back = find(&labels, "Back to current line");
+    find(&labels, "00:00.800 · Seek unavailable");
+    let mut click = |app: &mut PlayerApp, pos, button| {
+        let press = |pressed| Event::PointerButton {
+            pos,
+            button,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        render(app, vec![Event::PointerMoved(pos), press(true)], 0.);
+        render(app, vec![press(false)], 0.);
+        render(app, vec![], 0.)
+    };
+    let labels = click(&mut app, back, PointerButton::Primary);
+    assert!(!labels.iter().any(|(s, ..)| s == "Back to current line"));
+    let labels = click(&mut app, pos, PointerButton::Secondary);
+    find(&labels, "Copy current line");
+    assert!(!labels.iter().any(|(s, ..)| s == "Hide objects"));
+    let advance = find(&labels, "Advance lyrics   +100 ms");
+    click(&mut app, advance, PointerButton::Primary);
+    assert_eq!(app.lyric_offset(), 100);
 }

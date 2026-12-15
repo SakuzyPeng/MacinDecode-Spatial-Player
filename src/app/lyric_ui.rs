@@ -1,9 +1,10 @@
 mod inspector;
+mod stage;
 use super::{DialogWake, PlayerApp, egui};
 use crate::lyrics::{Link, Loader};
 use crate::lyrics::{
     Mode, TrackArtwork,
-    layout::{Frame, Pose, Target},
+    layout::{Frame, Pose},
     milliseconds,
 };
 use std::{
@@ -27,6 +28,7 @@ pub(super) struct PlayerLyrics {
     picker: Option<Picker>,
     pub page: usize,
     scroll: f32,
+    browse: Option<stage::Browse>,
     art: Option<(Arc<TrackArtwork>, egui::TextureHandle)>,
     zoom: bool,
     origin: Option<[egui::Pos2; 4]>,
@@ -47,6 +49,7 @@ impl PlayerApp {
         if self.lyrics.load.get().is_none() {
             self.lyrics.art = None;
             self.lyrics.zoom = false;
+            self.lyrics.follow_playback();
         }
         let prefs = &mut self.preferences.lyrics;
         let state = &mut self.lyrics;
@@ -76,6 +79,7 @@ impl PlayerApp {
         else {
             if state.load.request.is_some() {
                 state.load = Loader::default();
+                state.follow_playback();
             }
             return;
         };
@@ -89,7 +93,7 @@ impl PlayerApp {
             self.lyrics.art = None;
             self.lyrics.zoom = false;
             self.lyrics.page = 0;
-            self.lyrics.scroll = 0.;
+            self.lyrics.follow_playback();
             self.lyrics.on_stage = false;
             self.lyrics.motion = crate::lyrics::motion::Motion::default();
             self.lyrics
@@ -102,6 +106,7 @@ impl PlayerApp {
         self.output.pause();
         match self.decoder.seek(target) {
             Ok(()) => {
+                self.lyrics.follow_playback();
                 self.playback_restore_pending = true;
                 self.status = super::StatusLine::idle(format!(
                     "Seeking to {}",
@@ -169,6 +174,7 @@ impl PlayerApp {
     pub(super) fn playback_lyrics(&mut self, ctx: &egui::Context, aspect: f32) -> Option<Frame> {
         let assets = self.current_assets()?.clone();
         let mut style = self.display_style();
+        self.lyrics.expire_browse(ctx, style.mode);
         let duration = self.motion_duration(ctx);
         if reduced(ctx) {
             style.effect = crate::lyrics::Effect::Cut;
@@ -190,69 +196,12 @@ impl PlayerApp {
         } else {
             0
         };
-        Some(Frame::new(
-            assets,
-            style,
-            pose,
-            ms,
-            self.lyrics.page,
-            aspect,
-        ))
-    }
-    pub(super) fn interact_lyrics(
-        &mut self,
-        ui: &egui::Ui,
-        response: &egui::Response,
-        canvas: egui::Rect,
-        frame: &Frame,
-    ) {
-        if !response.hovered() {
-            return;
+        let mut frame = Frame::new(assets, style, pose, ms, self.lyrics.page, aspect);
+        if let Some(browse) = self.lyrics.browse {
+            frame.browse = Some(browse.line);
+            frame.arrange(self.lyrics.page);
         }
-        let doc = frame.assets.lyrics.as_ref();
-        if let Some(doc) = doc
-            && !doc.timed
-            && (frame.style.mode == Mode::Page || ui.input(|i| i.modifiers.alt))
-        {
-            self.lyrics.scroll += ui.input(|i| i.smooth_scroll_delta.y);
-            let scroll = self.lyrics.scroll;
-            if scroll.abs() >= 28. {
-                self.lyrics.scroll = 0.;
-                self.lyrics.page = self
-                    .lyrics
-                    .page
-                    .saturating_add_signed(if scroll > 0. { -1 } else { 1 })
-                    .min(doc.lines.len() - 1);
-            }
-        }
-        let Some(target) = ui
-            .input(|i| i.pointer.hover_pos())
-            .and_then(|pos| frame.hit(pos, canvas))
-        else {
-            return;
-        };
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        if !response.clicked() {
-            return;
-        }
-        match (target, doc) {
-            (Target::Cover, _) => self.lyrics.zoom = true,
-            (Target::Line(_), None) => {}
-            (Target::Line(i), Some(doc)) if !doc.timed => self.lyrics.page = i,
-            (Target::Line(i), Some(doc)) => {
-                if let Some(m) = self.decoder.snapshot().metrics() {
-                    let start = doc.lines[i].start - doc.clock(0, self.lyric_offset());
-                    let rate = m.sample_rate();
-                    let sample = u64::try_from(start)
-                        .unwrap_or(0)
-                        .saturating_mul(u64::from(rate))
-                        .div_ceil(1000);
-                    if m.can_seek_to(sample) {
-                        self.seek_to_frame(sample, rate);
-                    }
-                }
-            }
-        }
+        Some(frame)
     }
 
     fn cover_texture(&mut self, ctx: &egui::Context) -> Option<egui::TextureHandle> {

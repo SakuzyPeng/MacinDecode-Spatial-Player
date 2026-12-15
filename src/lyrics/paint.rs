@@ -731,6 +731,19 @@ pub fn paint(frame: &Frame, viewport: [f32; 2], fonts: &mut Fonts, vertices: &mu
             batch.cover(r);
             batch.credits(frame, r, base, sub);
         }
+        if let Some(index) = frame.hovered
+            && let Some(bounds) = frame
+                .rows
+                .iter()
+                .filter(|row| row.index == index && !row.outgoing && row.alpha > 0.2)
+                .map(|row| row.area)
+                .reduce(Rect::union)
+        {
+            // Paint on the display plane so the highlight tracks the wall
+            // through perspective, including the translation below the line.
+            batch.alpha = frame.display_alpha() * if dark { 0.22 } else { 0.13 };
+            batch.solid(bounds.expand(0.008).intersect(area), srgb(theme::ACCENT));
+        }
         let start = batch.vertices.len();
         for &row in &frame.rows {
             batch.text(frame, row, base, sub);

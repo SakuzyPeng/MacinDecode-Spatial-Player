@@ -311,7 +311,13 @@ The floating display faces the viewer above the objects
 through pans, zooms and orbits. It holds the previous line at lower brightness during rests
 and shows the first line before singing starts. Screen geometry only affects the picture.
 
-Click a timed line to seek. Drag to turn the scene. Click artwork to enlarge it and click again
+Hover over a timed line to highlight it and see its adjusted seek time. Click to jump there.
+Scroll over **Wall** or **Page** to browse while playback and highlighting continue. The display
+follows the current line again after four seconds or when you click **Back to current line**.
+Scroll outside the display to zoom the scene. Drag to orbit. Right-click the stage to copy the
+current line, fine-tune timing or change the screen settings available in this layout.
+
+Click artwork to enlarge it and click again
 or press Esc to return. **Album cover** toggles artwork. The player keeps its aspect ratio
 and square corners. It uses embedded JPEG or PNG artwork first, then looks for cover, folder,
 front or album images beside the track.
@@ -336,7 +342,8 @@ as you hear the line shown under **Next** begin.
 The reader accepts UTF-8, Unicode with a BOM and GBK. It supports line timing, inline square
 or angle brackets for words, same-time translations and LyricsX translation rows.
 Lines without word timing light up together. Browse plain text with **Line** in the menu,
-scroll on the lyrics-only page, or hold Alt or Option while scrolling over the object scene.
+scroll over **Wall** or **Page**, or hold Alt or Option while scrolling over the object scene.
+Plain text stays on the selected line.
 
 ### Type and motion
 

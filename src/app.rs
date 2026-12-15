@@ -3277,8 +3277,17 @@ impl PlayerApp {
         if !page {
             self.drive_camera(ui, &camera_response);
         }
-        let (camera, board) =
+        let (mut camera, mut board) =
             scene3d::screen::place(self.camera, room, lyrics.as_mut(), self.lyrics.page);
+        // Only the projected glass claims the wheel. A zoom elsewhere changes
+        // the projection, so fit it again from the flat player layout.
+        if !page && self.zoom_camera(ui, &camera_response, canvas, lyrics.as_ref()) {
+            if let Some(f) = &mut lyrics {
+                f.fit_player(outer, inset, self.lyrics.page);
+            }
+            (camera, board) =
+                scene3d::screen::place(self.camera, room, lyrics.as_mut(), self.lyrics.page);
+        }
         let protected = lyrics.as_ref().and_then(|f| f.protected(canvas));
         let hide_objects = lyrics.as_ref().is_some_and(|f| f.style.hides_objects());
         if let Some(f) = &mut lyrics {
@@ -3341,6 +3350,7 @@ impl PlayerApp {
             }
         }
 
+        self.lyric_return_button(ui, canvas);
         if page {
             return;
         }
@@ -3400,7 +3410,7 @@ impl PlayerApp {
         );
     }
 
-    /// Orbit, zoom and pan. Every angle stays reachable — this is an inspection
+    /// Orbit and pan. Every angle stays reachable — this is an inspection
     /// tool, and a single fixed viewpoint leaves object positions ambiguous.
     fn drive_camera(&mut self, ui: &egui::Ui, response: &egui::Response) {
         let viewport_height = response.rect.height();
@@ -3413,18 +3423,33 @@ impl PlayerApp {
                 self.camera.orbit([delta.x, delta.y]);
             }
         }
-        if response.hovered() && !ui.input(|i| i.modifiers.alt) {
-            let scroll = ui.input(|input| input.smooth_scroll_delta.y);
-            if scroll.abs() > f32::EPSILON {
-                self.camera.cancel_animation();
-                self.camera.zoom(-scroll);
-            }
-        }
-
         let delta_seconds = ui.input(|input| input.stable_dt);
         if self.camera.advance(delta_seconds) {
             ui.ctx().request_repaint();
         }
+    }
+
+    fn zoom_camera(
+        &mut self,
+        ui: &egui::Ui,
+        response: &egui::Response,
+        canvas: egui::Rect,
+        lyrics: Option<&crate::lyrics::layout::Frame>,
+    ) -> bool {
+        let Some(point) = response.hover_pos() else {
+            return false;
+        };
+        let (alt, scroll) = ui.input(|i| (i.modifiers.alt, i.smooth_scroll_delta.y));
+        if alt
+            || scroll.abs() <= f32::EPSILON
+            || lyrics.is_some_and(|f| f.can_browse(point, canvas))
+        {
+            return false;
+        }
+        ui.input_mut(|i| i.smooth_scroll_delta.y = 0.);
+        self.camera.cancel_animation();
+        self.camera.zoom(-scroll);
+        true
     }
 
     /// Named viewpoints, in the theme's own square hairline idiom — no floating

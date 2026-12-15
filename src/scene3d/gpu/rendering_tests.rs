@@ -681,7 +681,7 @@ fn lyrics_render_timed_text_onto_the_scene() {
             outside,
             ..Style::default()
         };
-        let image = |ms| {
+        let image = |ms, hovered| {
             let mut layer = Frame::new(
                 data.clone(),
                 style,
@@ -690,6 +690,7 @@ fn lyrics_render_timed_text_onto_the_scene() {
                 0,
                 rect.aspect_ratio(),
             );
+            layer.hovered = hovered;
             let (camera, board) =
                 crate::scene3d::screen::place(Camera::default(), None, Some(&mut layer), 0);
             let mut mesh = MeshBuilder::default();
@@ -716,9 +717,10 @@ fn lyrics_render_timed_text_onto_the_scene() {
                 false,
             )
         };
-        let before = image(510);
-        let after = image(1650);
+        let before = image(510, None);
+        let after = image(1650, None);
         assert_ne!(before, after);
-        assert_eq!(before, image(510));
+        assert_ne!(before, image(510, Some(0)), "{mode:?}, floating={outside}");
+        assert_eq!(before, image(510, None));
     }
 }
