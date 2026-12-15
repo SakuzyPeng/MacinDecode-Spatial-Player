@@ -2349,6 +2349,41 @@ fn pending_audio_settings_do_not_replace_committed_preferences() {
 }
 
 #[test]
+fn releasing_a_small_scene_drag_preserves_the_dragged_angles() {
+    let directory = tempfile::tempdir().unwrap();
+    let (mut app, context) = open(directory.path());
+    settle(&mut app, &context);
+    app.scene_renderer_ready = true;
+    let start = egui::pos2(700., 350.);
+    let end = start + egui::vec2(10., 10.);
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let _ = ui_frame(&mut app, &context, 0.0, vec![]);
+    let mut expected = app.camera;
+    expected.orbit([end.x - start.x, end.y - start.y]);
+    let _ = ui_frame(
+        &mut app,
+        &context,
+        0.1,
+        vec![egui::Event::PointerMoved(start), button(start, true)],
+    );
+    let _ = ui_frame(
+        &mut app,
+        &context,
+        0.2,
+        vec![egui::Event::PointerMoved(end)],
+    );
+    assert_eq!(app.camera, expected);
+    let _ = ui_frame(&mut app, &context, 0.3, vec![button(end, false)]);
+    let _ = ui_frame(&mut app, &context, 0.6, vec![]);
+    assert_eq!(app.camera, expected);
+}
+
+#[test]
 fn the_scene_button_seats_and_stands_the_idle_listener() {
     let directory = tempfile::tempdir().unwrap();
     let (mut app, context) = open(directory.path());

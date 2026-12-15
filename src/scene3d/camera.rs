@@ -64,27 +64,6 @@ impl Preset {
     }
 }
 
-/// Angles a release will settle onto when it lands close enough.
-const CANONICAL_AZIMUTHS: [f32; 9] = [
-    0.0,
-    45.0,
-    90.0,
-    135.0,
-    180.0,
-    225.0,
-    270.0,
-    315.0,
-    params::ISO_AZIMUTH_DEGREES,
-];
-const CANONICAL_ELEVATIONS: [f32; 6] = [
-    0.0,
-    params::ISO_ELEVATION_DEGREES,
-    30.0,
-    35.264,
-    60.0,
-    params::MAX_ELEVATION_DEGREES,
-];
-
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Animation {
     from: (f32, f32, f32, [f32; 3]),
@@ -365,37 +344,6 @@ impl Camera {
         ));
     }
 
-    /// Settle onto a canonical angle if the view came to rest near one.
-    ///
-    /// The tolerance never blocks an angle — it only makes the clean readings
-    /// easy to land on, so the default look stays crisp without the camera
-    /// fighting the user.
-    pub fn snap_if_near(&mut self) -> bool {
-        let (azimuth_distance, azimuth) = nearest(self.azimuth_degrees, &CANONICAL_AZIMUTHS);
-        let (elevation_distance, elevation) =
-            nearest(self.elevation_degrees, &CANONICAL_ELEVATIONS);
-        let takes_azimuth = azimuth_distance <= params::SNAP_TOLERANCE_DEGREES;
-        let takes_elevation = elevation_distance <= params::SNAP_TOLERANCE_DEGREES;
-        if !takes_azimuth && !takes_elevation {
-            return false;
-        }
-        self.animate_to((
-            if takes_azimuth {
-                self.azimuth_degrees + angle_delta(self.azimuth_degrees, azimuth)
-            } else {
-                self.azimuth_degrees
-            },
-            if takes_elevation {
-                elevation
-            } else {
-                self.elevation_degrees
-            },
-            self.ortho_height,
-            self.target,
-        ));
-        true
-    }
-
     fn animate_to(&mut self, to: (f32, f32, f32, [f32; 3])) {
         self.animation = Some(Animation {
             from: (
@@ -406,11 +354,7 @@ impl Camera {
             ),
             to,
             elapsed_seconds: 0.0,
-            #[allow(
-                clippy::cast_precision_loss,
-                reason = "the damping duration is a small millisecond count"
-            )]
-            duration_seconds: params::SNAP_DAMPING_MILLISECONDS as f32 / 1000.0,
+            duration_seconds: params::CAMERA_TRANSITION_SECONDS,
         });
     }
 
@@ -565,20 +509,6 @@ pub fn angle_delta(from: f32, to: f32) -> f32 {
         delta += 360.0;
     }
     delta
-}
-
-/// Distance to, and value of, the closest entry in `candidates`.
-fn nearest(value: f32, candidates: &[f32]) -> (f32, f32) {
-    candidates
-        .iter()
-        .fold((f32::INFINITY, value), |best, &candidate| {
-            let distance = angle_delta(value, candidate).abs();
-            if distance < best.0 {
-                (distance, candidate)
-            } else {
-                best
-            }
-        })
 }
 
 /// Bring one persisted scalar back inside `min..=max`.

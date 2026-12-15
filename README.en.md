@@ -138,10 +138,10 @@ or **Fast** to listen immediately and fade in the gain when ready. Both target â
 reuse whole-track measurements for each output configuration. To scan a playlist in advance,
 use **Manage playlists â†’ Measure loudness**. [How the first scan and playback paths work](docs/MANUAL.en.md#volume-leveling)
 
-**The 3D scene** (center of the window): drag to orbit, `Shift` + drag to pan, scroll to zoom. The
-`ISO` / `TOP` / `BACK` / `SIDE` / `RESET` buttons jump to fixed viewpoints, with a separate
-perspective/orthographic projection toggle. The scene draws at most 22 objects at once and says at
-the bottom left how many it left out.
+Drag in the **3D scene** at the center of the window to orbit. The view stays where you release it.
+Use `Shift` + drag to pan and scroll to zoom. Select `ISO` / `TOP` / `BACK` / `SIDE` for a preset view
+or `RESET` to restore the default view. A separate button toggles perspective and orthographic projection.
+The scene draws at most 22 objects at once and says at the bottom left how many it left out.
 
 **Visual settings**, next to **Audio settings**, decides how the scene is drawn: element numbers
 (IDs), object loudness (LVL), fading persistently silent objects, and the meter bank strip to the

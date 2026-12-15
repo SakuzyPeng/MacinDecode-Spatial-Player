@@ -175,9 +175,10 @@ watch how much more, or less, of that height contour you can actually hear.
 
 ## The 3D scene
 
-**Moving the view:** drag to orbit, `Shift` + drag to pan, scroll to zoom. The `ISO` / `TOP` /
-`BACK` / `SIDE` / `RESET` buttons jump to fixed viewpoints, and a separate button switches between
-perspective (`PERSP`) and orthographic (`ORTHO`) projection.
+Drag to **orbit the scene**. Both azimuth and elevation stay where you release the pointer.
+Use `Shift` + drag to pan and scroll to zoom. Select `ISO` / `TOP` / `BACK` / `SIDE` in the upper
+right for a preset view. `RESET` restores the default angles, zoom and pan. The adjacent button
+switches between perspective (`PERSP`) and orthographic (`ORTHO`) projection.
 
 **That switch is not a matter of taste; it answers a specific problem.** The footprint carries gain
 by growing, so an object quieter than **−18.8 dB** has a footprint narrower than its own cube — and

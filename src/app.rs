@@ -3392,9 +3392,6 @@ impl PlayerApp {
                 self.camera.orbit([delta.x, delta.y]);
             }
         }
-        if response.drag_stopped() && !ui.input(|input| input.modifiers.shift) {
-            self.camera.snap_if_near();
-        }
         if response.hovered() && !ui.input(|i| i.modifiers.alt) {
             let scroll = ui.input(|input| input.smooth_scroll_delta.y);
             if scroll.abs() > f32::EPSILON {

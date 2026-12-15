@@ -369,13 +369,8 @@ pub const ISO_AZIMUTH_DEGREES: f32 = 325.0;
 /// Default camera elevation in degrees; lower than a geometric isometric view.
 pub const ISO_ELEVATION_DEGREES: f32 = 20.0;
 
-/// How close a released drag has to land before the view settles onto a
-/// canonical angle. This never blocks an angle — it only makes the clean
-/// readings easy to hit.
-pub const SNAP_TOLERANCE_DEGREES: f32 = 6.0;
-
-/// Easing time for a snap or a preset.
-pub const SNAP_DAMPING_MILLISECONDS: u64 = 220;
+/// Easing time for camera presets and reset.
+pub const CAMERA_TRANSITION_SECONDS: f32 = 0.22;
 
 /// Elevation limit. Deliberately short of 90 degrees: looking exactly down the
 /// Y axis degenerates the view matrix's up vector. This is a numerical guard,
