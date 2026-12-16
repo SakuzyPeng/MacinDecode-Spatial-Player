@@ -281,8 +281,7 @@ impl PlayerApp {
                     label.on_hover_text(&settings.room);
                 }
             });
-            ui.horizontal_wrapped(|ui| {
-                ui_kit::control_row(ui);
+            ui_kit::horizontal_controls(ui, |ui| {
                 if ui.button("Import room package…").clicked() {
                     self.pick_room_package(RoomPackage::Room, "", context);
                 }
@@ -358,7 +357,7 @@ impl PlayerApp {
         ui.add_space(12.0);
         ui_kit::section_title(ui, "Scene Unit & Room Geometry");
         ui_kit::card(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
+            ui_kit::horizontal_controls(ui, |ui| {
                 ui.label(
                     egui::RichText::new("Scene unit")
                         .size(12.5)
@@ -609,7 +608,7 @@ impl PlayerApp {
         } else {
             "Room package default".to_owned()
         };
-        ui.horizontal(|ui| {
+        ui_kit::horizontal_controls(ui, |ui| {
             ui.label(
                 egui::RichText::new("Room HRIR")
                     .size(12.5)
@@ -621,8 +620,7 @@ impl PlayerApp {
                 label.on_hover_text(&settings.room_hrir);
             }
         });
-        ui.horizontal_wrapped(|ui| {
-            ui_kit::control_row(ui);
+        ui_kit::horizontal_controls(ui, |ui| {
             if ui.button("Choose HRIR…").clicked() {
                 self.pick_room_package(RoomPackage::Hrir, &settings.room_hrir, context);
             }
@@ -676,7 +674,7 @@ impl PlayerApp {
             });
         }
         ui.add_space(6.0);
-        ui.horizontal_wrapped(|ui| {
+        ui_kit::horizontal_controls(ui, |ui| {
             ui.label(
                 egui::RichText::new("Reference screen")
                     .size(12.0)
@@ -965,12 +963,11 @@ fn draw_global_field_box(
             );
         };
         let label_id = if ui.available_width() >= 224.0 {
-            ui.horizontal(|ui| {
+            ui_kit::horizontal_controls(ui, |ui| {
                 let id = title_label(ui);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), controls);
                 id
             })
-            .inner
         } else {
             let id = title_label(ui);
             ui.horizontal(|ui| {
@@ -2008,7 +2005,7 @@ const CARTESIAN_ROWS: [ScreenRow; 5] = [
 /// One screen's form: its coordinate system, where it is, how big, and the
 /// edges that come out of those, or why there are none.
 fn draw_screen_geometry(ui: &mut egui::Ui, id: &str, screen: &mut ScreenGeometry) {
-    ui.horizontal(|ui| {
+    ui_kit::horizontal_controls(ui, |ui| {
         ui.label("Coordinates");
         let mut coordinates = screen.coordinates;
         ui.selectable_value(&mut coordinates, ScreenCoordinates::Polar, "Polar");

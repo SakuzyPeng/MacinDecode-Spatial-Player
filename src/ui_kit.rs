@@ -125,11 +125,17 @@ fn badge_colours(tone: BadgeTone) -> (Color32, Color32, Color32) {
 
 pub const CONTROL_HEIGHT: f32 = 32.0;
 pub const COMPACT_CONTROL_WIDTH: f32 = 52.0;
+// Each side of the group has a one-point border and two points of padding.
+pub const SEGMENT_HEIGHT: f32 = CONTROL_HEIGHT - 6.;
 
 /// Applied locally so compact lists and toolbar popups keep their own metrics.
 pub fn control_row(ui: &mut Ui) {
     ui.spacing_mut().interact_size.y = CONTROL_HEIGHT;
     ui.spacing_mut().button_padding.y = 3.0;
+    disable_expansion(ui);
+}
+
+fn disable_expansion(ui: &mut Ui) {
     let widgets = &mut ui.visuals_mut().widgets;
     for state in [
         &mut widgets.inactive,
@@ -141,6 +147,20 @@ pub fn control_row(ui: &mut Ui) {
     }
 }
 
+/// Reserve the final height before placing the first label. A horizontal
+/// layout growing to fit a later control won't recenter earlier widgets.
+pub fn horizontal_controls<R>(ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.allocate_ui_with_layout(
+        egui::vec2(ui.available_width(), CONTROL_HEIGHT),
+        Layout::left_to_right(Align::Center).with_main_wrap(true),
+        |ui| {
+            control_row(ui);
+            contents(ui)
+        },
+    )
+    .inner
+}
+
 /// A passive value aligned with a form control, including its painted border.
 pub fn control_badge(ui: &mut Ui, text: &str, tone: BadgeTone) -> Response {
     let (fill, stroke, fg) = badge_colours(tone);
@@ -149,7 +169,7 @@ pub fn control_badge(ui: &mut Ui, text: &str, tone: BadgeTone) -> Response {
         .into_galley(
             ui,
             Some(egui::TextWrapMode::Truncate),
-            (ui.available_width() - 2.0 * padding).max(1.0),
+            (ui.available_size_before_wrap().x - 2.0 * padding).max(1.0),
             egui::TextStyle::Body,
         );
     let (rect, response) = ui.allocate_exact_size(
@@ -228,16 +248,19 @@ pub fn setting_row<R>(
 ) -> R {
     let text_width = (ui.available_width() - 72.0).max(110.0);
     ui.horizontal(|ui| {
-        ui.vertical(|ui| {
-            ui.set_max_width(text_width);
-            ui.add(
-                egui::Label::new(RichText::new(title).size(12.5).strong().color(theme::TEXT))
-                    .wrap(),
-            );
-            if let Some(sub) = subtitle {
+        let title =
+            egui::Label::new(RichText::new(title).size(12.5).strong().color(theme::TEXT)).wrap();
+        if let Some(sub) = subtitle {
+            ui.vertical(|ui| {
+                ui.set_max_width(text_width);
+                ui.add(title);
                 ui.add(egui::Label::new(RichText::new(sub).size(11.0).color(theme::MUTED)).wrap());
-            }
-        });
+            });
+        } else {
+            ui.allocate_ui(egui::vec2(text_width, ui.spacing().interact_size.y), |ui| {
+                ui.add(title);
+            });
+        }
         ui.with_layout(Layout::right_to_left(Align::Center), control)
             .inner
     })
@@ -435,7 +458,7 @@ pub fn field_on_off(ui: &mut Ui, on: &mut bool) -> Response {
 
 /// Sharp segmented control (`STAGE` container, active button with `ACCENT` border).
 pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, current: &mut T, items: &[(T, &str)]) -> bool {
-    segmented_sized(ui, current, items, egui::vec2(0.0, 26.0))
+    segmented_sized(ui, current, items, egui::vec2(0.0, SEGMENT_HEIGHT))
 }
 
 pub fn segmented_sized<T: PartialEq + Copy>(
@@ -450,6 +473,11 @@ pub fn segmented_sized<T: PartialEq + Copy>(
         .stroke(Stroke::new(1.0, theme::BORDER))
         .inner_margin(egui::Margin::same(2))
         .show(ui, |ui| {
+            // The parent row height includes the frame. Only the interior
+            // belongs to the buttons, including when nested in a control row.
+            disable_expansion(ui);
+            ui.spacing_mut().interact_size.y = size.y;
+            ui.spacing_mut().button_padding.y = 1.;
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
                 for &(value, label) in items {
@@ -462,7 +490,7 @@ pub fn segmented_sized<T: PartialEq + Copy>(
                     let stroke = if active {
                         Stroke::new(1.0, theme::ACCENT)
                     } else {
-                        Stroke::NONE
+                        Stroke::new(1.0, Color32::TRANSPARENT)
                     };
                     let text = if active {
                         RichText::new(label).size(12.0).strong().color(theme::INK)

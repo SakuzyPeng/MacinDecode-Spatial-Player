@@ -869,7 +869,7 @@ impl PlayerApp {
         ui_kit::section_title(ui, "Backend Policy");
         ui_kit::card(ui, |ui| {
             ui.add_enabled_ui(editable, |ui| {
-                ui.horizontal(|ui| {
+                ui_kit::horizontal_controls(ui, |ui| {
                     ui.label(RichText::new("Playback mode").strong());
                     egui::ComboBox::from_id_salt("unified-spatial-output-mode")
                         .selected_text(settings.mode.label())

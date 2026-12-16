@@ -355,7 +355,7 @@ impl PlayerApp {
                         (Some(BodyType::Steve), "Steve"),
                         (Some(BodyType::Alex), "Alex"),
                     ],
-                    egui::vec2(84.0, ui_kit::CONTROL_HEIGHT),
+                    egui::vec2(84.0, ui_kit::SEGMENT_HEIGHT),
                 )
             })
             .inner
@@ -364,11 +364,10 @@ impl PlayerApp {
             label(ui);
             choices(ui)
         } else {
-            ui.horizontal(|ui| {
+            ui_kit::horizontal_controls(ui, |ui| {
                 label(ui);
                 choices(ui)
             })
-            .inner
         };
         if changed && let (Some(entry), Some(skin)) = (entry, skin) {
             entry.model = model;

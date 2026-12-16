@@ -4510,7 +4510,7 @@ fn draw_speakers_page(
     offers_8144: bool,
 ) {
     ui_kit::card(ui, |ui| {
-        ui.horizontal_wrapped(|ui| {
+        ui_kit::horizontal_controls(ui, |ui| {
             ui.label(RichText::new("Speaker renderer").strong());
             egui::ComboBox::from_id_salt("speaker-renderer")
                 .selected_text(settings.speaker_renderer.label())
@@ -4543,7 +4543,7 @@ fn draw_speakers_page(
                 });
         });
         ui.add_space(4.0);
-        ui.horizontal_wrapped(|ui| {
+        ui_kit::horizontal_controls(ui, |ui| {
             ui.label(RichText::new("Speaker layout").strong());
             let choices: Vec<_> = SpeakerLayout::ALL
                 .into_iter()
@@ -4596,7 +4596,7 @@ fn draw_speakers_page(
             ui.add_space(8.0);
             ui_kit::hairline(ui);
             ui.add_space(8.0);
-            ui.horizontal_wrapped(|ui| {
+            ui_kit::horizontal_controls(ui, |ui| {
                 ui.label(RichText::new("LFE routing").strong());
                 ui_kit::segmented(
                     ui,
@@ -4637,7 +4637,7 @@ fn draw_head_page(
     }
 
     ui_kit::card(ui, |ui| {
-        ui.horizontal_wrapped(|ui| {
+        ui_kit::horizontal_controls(ui, |ui| {
             ui.label(RichText::new("Head orientation").strong());
             egui::ComboBox::from_id_salt("head-source")
                 .selected_text(settings.head_source.label())

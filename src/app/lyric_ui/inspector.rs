@@ -339,8 +339,10 @@ fn motion(ui: &mut egui::Ui, prefs: &mut lyrics::Preferences, album: bool) {
             egui::Frame::NONE.inner_margin(12.).show(ui, |ui| {
                 s.motion_controls(ui, album);
                 ui_kit::hairline(ui);
-                ui.horizontal_wrapped(|ui| {
+                ui_kit::horizontal_controls(ui, |ui| {
                     ui.label("View transition");
+                    // Reserve the four-digit readout even when switching to Off.
+                    ui.spacing_mut().interact_size.x = 68.;
                     ui.add(
                         egui::DragValue::new(&mut prefs.switch_ms)
                             .speed(10.)
@@ -517,6 +519,90 @@ fn live_cues(ui: &mut egui::Ui, doc: &LyricsDocument, ms: i64, offset: &mut i32)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn motion_controls_align_with_their_labels_and_keep_fixed_bounds() {
+        use crate::theme;
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        ctx.memory_mut(|m| m.set_everything_is_visible(true));
+        let mut prefs = lyrics::Preferences::default();
+        prefs.style.lift = Lift::Wave;
+        for density in [1., 1.25, 2.] {
+            let mut previous = None;
+            for ms in [620, 0, 1240, 2480] {
+                prefs.switch_ms = ms;
+                let mut raw = egui::RawInput::default();
+                raw.viewports
+                    .get_mut(&egui::ViewportId::ROOT)
+                    .unwrap()
+                    .native_pixels_per_point = Some(density);
+                let mut output = ctx.run_ui(raw, |ui| {
+                    ui.set_width(346.);
+                    lyrics::control_spacing(ui);
+                    motion(ui, &mut prefs, false);
+                });
+                output.textures_delta.clear();
+                let text = |name: &str| {
+                    output
+                        .shapes
+                        .iter()
+                        .find_map(|s| match &s.shape {
+                            egui::Shape::Text(t) if t.galley.text() == name => {
+                                Some(t.pos + t.galley.rect.center().to_vec2())
+                            }
+                            _ => None,
+                        })
+                        .unwrap_or_else(|| panic!("missing {name}"))
+                };
+                let group = |choice: &str| {
+                    let point = text(choice);
+                    output
+                        .shapes
+                        .iter()
+                        .find_map(|s| match &s.shape {
+                            egui::Shape::Rect(r)
+                                if r.fill == theme::STAGE && r.rect.contains(point) =>
+                            {
+                                Some(r.rect)
+                            }
+                            _ => None,
+                        })
+                        .unwrap_or_else(|| panic!("missing group for {choice}"))
+                };
+                let switch = output
+                    .shapes
+                    .iter()
+                    .find_map(|s| match &s.shape {
+                        egui::Shape::Rect(r) if r.fill == theme::ACCENT_SOFT => Some(r.rect),
+                        _ => None,
+                    })
+                    .unwrap();
+                let speed = group("1×");
+                for (label, control) in [
+                    ("Typeface", group("Fusion Pixel")),
+                    ("Highlight timed words", switch),
+                    ("Word lift", group("Wave")),
+                    ("Height (dots)", group("2")),
+                    ("View transition", speed),
+                ] {
+                    let center = text(label).y;
+                    assert!(
+                        (center - control.center().y).abs() <= 0.5,
+                        "{density}× {label}: {center} / {control:?}"
+                    );
+                }
+                let field = ui_kit::tests::painted_frame_at(&output, text(&ms.to_string()));
+                assert_eq!(field.y_range(), speed.y_range());
+                assert!((speed.height() - ui_kit::CONTROL_HEIGHT).abs() < 0.5);
+                assert!(field.right() < speed.left() && speed.right() <= 346.);
+                if let Some(bounds) = previous {
+                    assert_eq!((field, speed), bounds, "{density}× {ms} ms");
+                }
+                previous = Some((field, speed));
+            }
+        }
+    }
 
     #[test]
     fn tap_sync_seeks_the_next_sung_cue_without_adding_an_old_adjustment_twice() {

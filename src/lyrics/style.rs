@@ -351,7 +351,7 @@ impl Style {
                     (Effect::Dissolve, "Dissolve"),
                     (Effect::Slide, "Slide"),
                 ],
-                vec2((ui.available_width() - 12.) / 3., 26.),
+                vec2((ui.available_width() - 12.) / 3., ui_kit::SEGMENT_HEIGHT),
             );
             slider(
                 ui,
@@ -365,9 +365,10 @@ impl Style {
 }
 
 pub fn control_spacing(ui: &mut egui::Ui) {
+    ui_kit::control_row(ui);
     ui.spacing_mut().item_spacing = vec2(6., 6.);
-    ui.spacing_mut().button_padding = vec2(6., 3.);
-    ui.spacing_mut().interact_size.y = 24.;
+    ui.spacing_mut().button_padding.x = 6.;
+    ui.spacing_mut().interact_size.y = 28.;
 }
 
 fn segments<T: Copy + PartialEq>(
@@ -376,7 +377,7 @@ fn segments<T: Copy + PartialEq>(
     value: &mut T,
     choices: &[(T, &str)],
 ) {
-    ui.horizontal_wrapped(|ui| {
+    ui_kit::horizontal_controls(ui, |ui| {
         ui.label(title);
         ui_kit::segmented(ui, value, choices);
     });

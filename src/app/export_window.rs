@@ -383,13 +383,13 @@ const PAPER_PRESETS: [u32; 4] = [80, 100, 120, 203];
 
 fn hdr_controls(ui: &mut egui::Ui, c: &mut Config, stage: &Stage) {
     ui.add_enabled_ui(c.hdr, |ui| {
-        ui.horizontal_wrapped(|ui| {
+        ui_kit::horizontal_controls(ui, |ui| {
             ui.label(RichText::new("Peak").color(theme::MUTED));
             for n in [400, 600, 1000] {
                 ui.selectable_value(&mut c.peak, n, format!("{n} nit"));
             }
         });
-        ui.horizontal_wrapped(|ui| {
+        ui_kit::horizontal_controls(ui, |ui| {
             ui.label(RichText::new("Paper").color(theme::MUTED))
                 .on_hover_text("Sets the stage and meter panel papers together.");
             for n in PAPER_PRESETS {
@@ -958,7 +958,7 @@ impl Window {
             if let Some(doc) = &assets.lyrics
                 && c.lyrics.mode != Mode::Off
             {
-                ui.horizontal_wrapped(|ui| {
+                ui_kit::horizontal_controls(ui, |ui| {
                     if doc.timed {
                         ui.label("Offset");
                         ui.add(
@@ -1055,7 +1055,7 @@ impl Window {
                     ui.selectable_value(&mut c.fps, fps, format!("{fps} fps"));
                 }
             });
-            ui.horizontal_wrapped(|ui| {
+            ui_kit::horizontal_controls(ui, |ui| {
                 ui.label("MSAA");
                 for n in [4, 8] {
                     ui.add_enabled_ui(supports_msaa(n), |ui| {
@@ -1077,7 +1077,7 @@ impl Window {
                     ui.selectable_value(&mut c.software, false, "Auto · hardware first");
                     ui.selectable_value(&mut c.software, true, "External x265");
                 });
-                ui.horizontal_wrapped(|ui| {
+                ui_kit::horizontal_controls(ui, |ui| {
                     ui.label("ffmpeg");
                     let mut path = c.ffmpeg.to_string_lossy().into_owned();
                     if ui

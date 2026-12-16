@@ -196,7 +196,7 @@ impl Window {
                         });
 
                         ui.add_space(14.0);
-                        ui.horizontal(|ui| {
+                        ui_kit::horizontal_controls(ui, |ui| {
                             let lic_tab_label = format!("Third-party Licenses ({total_licenses})");
                             ui_kit::segmented(
                                 ui,

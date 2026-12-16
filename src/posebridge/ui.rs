@@ -484,7 +484,7 @@ impl Panel {
             .check
             .capturing
             .filter(|(current, ..)| *current == motion);
-        ui.horizontal(|ui| {
+        crate::ui_kit::horizontal_controls(ui, |ui| {
             ui.label(motion.label());
             if let Some((_, _, until)) = capturing {
                 if ui.button("Stop").clicked() {

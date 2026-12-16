@@ -758,7 +758,7 @@ impl PlayerApp {
     pub(super) fn draw_leveling_settings(&mut self, ui: &mut egui::Ui) {
         ui.add_space(14.);
         crate::ui_kit::card(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
+            crate::ui_kit::horizontal_controls(ui, |ui| {
                 ui.strong(LABEL);
                 if crate::ui_kit::segmented(ui, &mut self.preferences.volume_leveling, &MODES) {
                     ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
