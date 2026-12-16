@@ -386,7 +386,58 @@ fn slider(ui: &mut egui::Ui, title: &str, slider: egui::Slider<'_>) -> egui::Res
     ui.horizontal(|ui| {
         let label = ui.label(title);
         ui.spacing_mut().slider_width = (ui.available_width() - 72.).max(60.);
-        ui.add(slider).labelled_by(label.id)
+        ui.add(ui_kit::slider(slider)).labelled_by(label.id)
     })
     .inner
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme;
+
+    #[test]
+    fn depth_and_delay_rails_are_visible_without_hovering_on_paper() {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        for outside in [false, true] {
+            let mut style = Style {
+                mode: Mode::Screen,
+                outside,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                ui.set_width(346.);
+                control_spacing(ui);
+                ui_kit::card(ui, |ui| {
+                    style.display_controls(ui, None, false);
+                    style.motion_controls(ui, false);
+                    assert_eq!(ui.visuals().widgets.inactive.bg_fill, theme::SURFACE);
+                    assert_eq!(ui.visuals().selection.bg_fill, theme::ACCENT_SOFT);
+                });
+            });
+            output.textures_delta.clear();
+            let tracks = |colour| {
+                output
+                    .shapes
+                    .iter()
+                    .filter_map(|item| match &item.shape {
+                        egui::Shape::Rect(r)
+                            if r.fill == colour && (r.rect.height() - 4.).abs() < f32::EPSILON =>
+                        {
+                            Some(r.rect.intersect(item.clip_rect))
+                        }
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let rails = tracks(theme::MUTED);
+            let fills = tracks(theme::ACCENT);
+            assert_eq!((rails.len(), fills.len()), (2, 2));
+            for (rail, fill) in rails.iter().zip(fills) {
+                assert!(rail.contains_rect(fill));
+                assert!(fill.width() > 10. && rail.right() - fill.right() > 10.);
+            }
+        }
+    }
 }

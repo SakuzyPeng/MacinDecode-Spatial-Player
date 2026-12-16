@@ -4007,19 +4007,12 @@ fn format_timestamp(frames: u64, sample_rate: u32) -> String {
     }
 }
 
-/// Both transport sliders live on the same paper-coloured panel. Give the
-/// unfilled rail and the portion up to the handle their own visible colours.
 fn transport_slider(ui: &mut egui::Ui, value: &mut f32, width: f32) -> egui::Response {
     ui.spacing_mut().interact_size.y = 18.0;
     ui.spacing_mut().slider_width = width;
-    ui.spacing_mut().slider_rail_height = 4.0;
-    ui.visuals_mut().widgets.inactive.bg_fill = theme::MUTED;
-    ui.visuals_mut().selection.bg_fill = theme::ACCENT;
-    ui.add(
-        egui::Slider::new(value, 0.0..=1.0)
-            .show_value(false)
-            .trailing_fill(true),
-    )
+    ui.add(ui_kit::slider(
+        egui::Slider::new(value, 0.0..=1.0).show_value(false),
+    ))
 }
 
 fn volume_control(ui: &mut egui::Ui, rect: egui::Rect, volume: &mut f32, muted: &mut bool) {
@@ -4331,16 +4324,13 @@ fn draw_hptf_knobs(ui: &mut egui::Ui, settings: &mut OutputSettings, can_save: b
     );
     let mut save_requested = false;
     ui.add_enabled_ui(ready, |ui| {
-        // egui paints the whole slider rail with the inactive widget fill.
-        ui.visuals_mut().widgets.inactive.bg_fill = theme::MUTED;
-        ui.spacing_mut().slider_rail_height = 4.0;
         // Reserve the widest signed readout so crossing zero cannot move either label.
         let readout_width = ui.painter().layout_no_wrap("−2.00 dB/oct".into(),
             egui::TextStyle::Monospace.resolve(ui.style()), theme::TEXT).size().x.ceil()
             + 2.0 * ui.spacing().button_padding.x;
         ui.spacing_mut().interact_size.x = readout_width;
         ui.spacing_mut().slider_width = ui.spacing().slider_width.min((ui.available_width() - readout_width - 58.0).max(60.0));
-        ui.add(
+        ui.add(ui_kit::slider(
             egui::Slider::new(
                 &mut tuning.bass_db,
                 -crate::hptf_profile::BASS_LIMIT_DB
@@ -4349,11 +4339,11 @@ fn draw_hptf_knobs(ui: &mut egui::Ui, settings: &mut OutputSettings, can_save: b
             .text("Bass")
             .suffix(" dB")
             .fixed_decimals(1),
-        )
+        ))
         .on_hover_text(
             "A low shelf at 105 Hz, Q 0.70 — the shape behind AutoEq's own --bass-boost, so +6 dB on a bass-free profile gives the published preset rather than something like it.",
         );
-        ui.add(
+        ui.add(ui_kit::slider(
             egui::Slider::new(
                 &mut tuning.tilt_db,
                 -crate::hptf_profile::TILT_LIMIT_DB
@@ -4362,7 +4352,7 @@ fn draw_hptf_knobs(ui: &mut egui::Ui, settings: &mut OutputSettings, can_save: b
             .text("Tilt")
             .suffix(" dB/oct")
             .fixed_decimals(2),
-        )
+        ))
         .on_hover_text(format!(
             "A straight slope turning about {:.0} Hz, held within a quarter of a decibel of straight across 20 Hz–20 kHz. A diffuse-field target sits roughly -1 dB/oct from a Harman one.",
             crate::hptf_profile::TILT_PIVOT_HZ

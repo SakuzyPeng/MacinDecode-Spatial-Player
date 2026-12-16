@@ -442,8 +442,12 @@ impl Panel {
             },
         );
         ui.add_space(8.0);
-        ui.add(egui::Slider::new(&mut prefs.smoothing_ms, 0.0..=50.0).text("Smoothing · ms"));
-        ui.add(egui::Slider::new(&mut prefs.max_age_ms, 50..=500).text("Freeze after · ms"));
+        ui.add(crate::ui_kit::slider(
+            egui::Slider::new(&mut prefs.smoothing_ms, 0.0..=50.0).text("Smoothing · ms"),
+        ));
+        ui.add(crate::ui_kit::slider(
+            egui::Slider::new(&mut prefs.max_age_ms, 50..=500).text("Freeze after · ms"),
+        ));
         ui.small(if prefs.enhanced_tracking {
             "Expiry uses host age and trusted mapped age. Fixed link and audio delay remain unknown."
         } else {

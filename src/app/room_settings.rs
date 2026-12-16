@@ -991,9 +991,11 @@ fn draw_global_field_box(
             );
             ui.add_enabled(
                 !level.muted,
-                egui::Slider::new(&mut level.db, RoomFieldLevel::RANGE)
-                    .show_value(false)
-                    .suffix(" dB"),
+                ui_kit::slider(
+                    egui::Slider::new(&mut level.db, RoomFieldLevel::RANGE)
+                        .show_value(false)
+                        .suffix(" dB"),
+                ),
             )
             .labelled_by(label_id)
             .on_hover_text(help);

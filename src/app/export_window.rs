@@ -312,12 +312,7 @@ fn motion_slider(
         ui.spacing_mut().slider_width = (ui.available_width() - reserved)
             .max(32.0)
             .min(ui.spacing().slider_width);
-        ui.visuals_mut().widgets.inactive.bg_fill = theme::BORDER;
-        ui.add(
-            egui::Slider::new(value, range)
-                .text(label)
-                .trailing_fill(true),
-        );
+        ui.add(ui_kit::slider(egui::Slider::new(value, range).text(label)));
     });
 }
 
@@ -457,11 +452,8 @@ fn level_row(
     });
     ui.scope(|ui| {
         ui.spacing_mut().slider_width = ui.available_width();
-        ui.visuals_mut().widgets.inactive.bg_fill = theme::BORDER;
-        let slider = egui::Slider::new(&mut shown, range)
-            .show_value(false)
-            .trailing_fill(true);
-        if ui.add_enabled(enabled, slider).changed() {
+        let slider = egui::Slider::new(&mut shown, range).show_value(false);
+        if ui.add_enabled(enabled, ui_kit::slider(slider)).changed() {
             *value = shown;
         }
     });

@@ -340,6 +340,20 @@ pub fn toggle_row(ui: &mut Ui, label: &str, subtitle: Option<&str>, on: &mut boo
     })
 }
 
+/// egui uses the inactive widget fill for the rail, which normally matches
+/// the card. Keep the contrasting colours local to this slider.
+pub fn slider(slider: egui::Slider<'_>) -> impl egui::Widget + '_ {
+    move |ui: &mut Ui| {
+        ui.scope(|ui| {
+            ui.spacing_mut().slider_rail_height = 4.0;
+            ui.visuals_mut().widgets.inactive.bg_fill = theme::MUTED;
+            ui.visuals_mut().selection.bg_fill = theme::ACCENT;
+            ui.add(slider.trailing_fill(true))
+        })
+        .inner
+    }
+}
+
 /// Sharp `0 px` mechanical toggle switch.
 #[allow(dead_code)]
 pub fn toggle_switch(ui: &mut Ui, on: &mut bool) -> Response {
