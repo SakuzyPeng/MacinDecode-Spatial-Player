@@ -1,6 +1,7 @@
 //! The inspector and toolbar edit the same preferences and playback cursor.
 //! Opening either must never switch the track or start a second lyrics clock.
 use super::{Loader, Picker, PlayerApp, egui};
+use crate::i18n::tr;
 use crate::lyrics::{self, Assets, Lift, LyricsDocument, Mode, Style, Translation};
 use crate::ui_kit::{self, BadgeTone, BannerTone};
 use egui::{Align, Layout, RichText};
@@ -30,18 +31,16 @@ impl PlayerApp {
             )
             .show(root, |ui| {
                 ui_kit::compact_controls(ui);
-                ui_kit::card_header(ui, "Lyrics Inspector", |ui| {
+                ui_kit::card_header(ui, &tr::lyrics_inspector(), |ui| {
                     if ui_kit::secondary_button(ui, "×")
-                        .on_hover_text("Close lyrics panel")
+                        .on_hover_text(tr::lyrics_close_panel())
                         .clicked()
                     {
                         self.lyrics.open = false;
                         ui.ctx().request_repaint();
                     }
-                    if ui_kit::secondary_button(ui, "Reset")
-                        .on_hover_text(
-                            "Reset display, motion and this track’s offset. Keep linked files.",
-                        )
+                    if ui_kit::secondary_button(ui, &tr::lyrics_reset())
+                        .on_hover_text(tr::lyrics_reset_hint())
                         .clicked()
                     {
                         let defaults = lyrics::Preferences::default();
@@ -49,7 +48,7 @@ impl PlayerApp {
                         self.preferences.lyrics.switch_ms = defaults.switch_ms;
                         self.set_lyric_offset(0);
                         self.lyrics
-                            .notify(ui.ctx(), BadgeTone::Success, "Lyrics settings reset");
+                            .notify(ui.ctx(), BadgeTone::Success, tr::lyrics_reset_done());
                     }
                 });
                 egui::ScrollArea::vertical()
@@ -61,17 +60,17 @@ impl PlayerApp {
                                 self.lyrics.notify(
                                     ui.ctx(),
                                     BadgeTone::Success,
-                                    format!("{label} applied"),
+                                    tr::lyrics_preset_applied(label),
                                 );
                             }
-                            ui_kit::section_title(ui, "Display & surface");
+                            ui_kit::section_title(ui, &tr::lyrics_display_surface());
                             ui_kit::card(ui, |ui| {
                                 self.preferences
                                     .lyrics
                                     .style
                                     .display_controls(ui, None, false);
                             });
-                            ui_kit::section_title(ui, "Source & sync");
+                            ui_kit::section_title(ui, &tr::lyrics_source_sync());
                             self.lyric_source(ui);
                             let album = self
                                 .current_assets()
@@ -89,18 +88,18 @@ impl PlayerApp {
         let style = self.preferences.lyrics.style;
         let name = if assets.as_ref().is_some_and(|a| a.lyrics.is_some()) {
             match style.mode {
-                Mode::Off => "Off",
-                Mode::Subtitles => "Subtitles",
-                Mode::Screen => "Screen",
-                Mode::Wall => "Lyrics Wall",
-                Mode::Page => "Lyrics",
+                Mode::Off => tr::lyrics_mode_off(),
+                Mode::Subtitles => tr::lyrics_mode_subtitles(),
+                Mode::Screen => tr::lyrics_mode_screen(),
+                Mode::Wall => tr::lyrics_menu_wall(),
+                Mode::Page => tr::lyrics_title(),
             }
         } else if assets.as_ref().is_some_and(|a| a.art.is_some()) && style.cover_on_stage() {
-            "Album"
+            tr::lyrics_menu_album()
         } else {
-            "Lyrics"
+            tr::lyrics_title()
         };
-        let button = ui.button(name).on_hover_text("Lyrics quick controls");
+        let button = ui.button(name).on_hover_text(tr::lyrics_quick_controls());
         egui::Popup::from_toggle_button_response(&button)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .width(326.)
@@ -108,7 +107,7 @@ impl PlayerApp {
                 ui.set_width(312.);
                 ui_kit::compact_controls(ui);
                 ui.horizontal(|ui| {
-                    ui_kit::section_title(ui, "Lyrics");
+                    ui_kit::section_title(ui, &tr::lyrics_title());
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         source_badge(ui, &self.lyrics.load);
                     });
@@ -123,7 +122,7 @@ impl PlayerApp {
                 }
                 ui_kit::hairline(ui);
                 ui.horizontal(|ui| {
-                    if ui_kit::primary_button(ui, "Full panel →").clicked() {
+                    if ui_kit::primary_button(ui, &tr::lyrics_full_panel()).clicked() {
                         self.lyrics.open = true;
                         ui.close();
                         ui.ctx().request_repaint();
@@ -156,7 +155,7 @@ impl PlayerApp {
         let mut reload = false;
         if assets.as_ref().is_some_and(|a| a.manual_failed) {
             ui_kit::banner(ui, BannerTone::Warning, |ui| {
-                ui.label("Linked lyrics unavailable. Using automatic lookup. Drop a replacement or unlink.");
+                ui.label(tr::lyrics_link_unavailable());
             });
         }
         ui.horizontal(|ui| {
@@ -170,25 +169,25 @@ impl PlayerApp {
         }
         if has_track {
             ui.horizontal_wrapped(|ui| {
-                if ui_kit::secondary_button(ui, "Link lyrics…").clicked() {
+                if ui_kit::secondary_button(ui, &tr::lyrics_link()).clicked() {
                     self.lyrics.picker = Some(Picker {
                         track: Some(song.clone()),
                         future: Box::pin(
                             rfd::AsyncFileDialog::new()
-                                .add_filter("Lyrics", &["lrc", "lrcx", "txt"])
+                                .add_filter(tr::lyrics_title(), &["lrc", "lrcx", "txt"])
                                 .pick_file(),
                         ),
                     });
                 }
-                if linked && ui_kit::danger_button(ui, "Unlink").clicked() {
+                if linked && ui_kit::danger_button(ui, &tr::lyrics_unlink()).clicked() {
                     self.preferences
                         .lyrics
                         .set_file(song.clone(), PathBuf::new());
                     reload = true;
                 }
-                reload |= ui_kit::secondary_button(ui, "Reload").clicked();
-                if ui_kit::secondary_button(ui, "Reveal")
-                    .on_hover_text("Show the active source in its folder")
+                reload |= ui_kit::secondary_button(ui, &tr::lyrics_reload()).clicked();
+                if ui_kit::secondary_button(ui, &tr::lyrics_reveal())
+                    .on_hover_text(tr::lyrics_reveal_hint())
                     .clicked()
                 {
                     let file = assets
@@ -198,7 +197,7 @@ impl PlayerApp {
                     self.library.open_containing_folder(file.clone());
                 }
             });
-            ui.weak("Drop .lrc, .lrcx or .txt here or on the stage");
+            ui.weak(tr::lyrics_drop_here());
         }
         if let Some(doc) = assets.as_ref().and_then(|a| a.lyrics.as_ref()) {
             ui_kit::hairline(ui);
@@ -207,14 +206,14 @@ impl PlayerApp {
         ui_kit::hairline(ui);
         let folder = &mut self.preferences.lyrics.folder;
         ui.horizontal(|ui| {
-            if ui_kit::secondary_button(ui, "Lyrics folder…").clicked() {
+            if ui_kit::secondary_button(ui, &tr::lyrics_folder()).clicked() {
                 self.lyrics.picker = Some(Picker {
                     track: None,
                     future: Box::pin(rfd::AsyncFileDialog::new().pick_folder()),
                 });
             }
             if !folder.as_os_str().is_empty() {
-                if ui_kit::secondary_button(ui, "Clear").clicked() {
+                if ui_kit::secondary_button(ui, &tr::lyrics_clear()).clicked() {
                     folder.clear();
                     reload = true;
                 }
@@ -231,17 +230,16 @@ impl PlayerApp {
         }
         let mut offset = self.lyric_offset();
         ui.horizontal(|ui| {
-            ui.label("Offset");
+            ui.label(tr::lyrics_offset());
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.weak(format!(
-                    "File {:+} · Effective {:+} ms",
-                    doc.offset,
-                    doc.clock(0, offset)
+                ui.weak(tr::lyrics_offset_detail(
+                    format!("{:+}", doc.clock(0, offset)),
+                    format!("{:+}", doc.offset),
                 ));
             });
         })
         .response
-        .on_hover_text("Positive shows lyrics earlier. Reset keeps the file offset.");
+        .on_hover_text(tr::lyrics_offset_hint());
         offset_controls(ui, &mut offset);
         if !quick && let Some(ms) = self.lyric_media_ms() {
             let previous = offset;
@@ -250,7 +248,7 @@ impl PlayerApp {
                 self.lyrics.notify(
                     ui.ctx(),
                     BadgeTone::Success,
-                    format!("Next line aligned · {offset:+} ms"),
+                    tr::lyrics_next_aligned(format!("{offset:+}")),
                 );
             }
         }
@@ -258,11 +256,11 @@ impl PlayerApp {
     }
 }
 
-fn presets(ui: &mut egui::Ui, style: &mut Style) -> Option<&'static str> {
-    ui_kit::section_title(ui, "Quick presets");
+fn presets(ui: &mut egui::Ui, style: &mut Style) -> Option<String> {
+    ui_kit::section_title(ui, &tr::lyrics_quick_presets());
     let options = [
         (
-            "Minimal subtitles",
+            tr::lyrics_preset_minimal(),
             Style {
                 mode: Mode::Subtitles,
                 wall_cover: false,
@@ -274,7 +272,7 @@ fn presets(ui: &mut egui::Ui, style: &mut Style) -> Option<&'static str> {
             },
         ),
         (
-            "Slate niche",
+            tr::lyrics_preset_slate(),
             Style {
                 mode: Mode::Wall,
                 outside: false,
@@ -289,7 +287,7 @@ fn presets(ui: &mut egui::Ui, style: &mut Style) -> Option<&'static str> {
             },
         ),
         (
-            "Immersive page",
+            tr::lyrics_preset_immersive(),
             Style {
                 mode: Mode::Page,
                 pixel: false,
@@ -305,7 +303,7 @@ fn presets(ui: &mut egui::Ui, style: &mut Style) -> Option<&'static str> {
     ui.horizontal_wrapped(|ui| {
         let mut applied = None;
         for (name, preset) in options {
-            if ui_kit::secondary_button(ui, name).clicked() {
+            if ui_kit::secondary_button(ui, &name).clicked() {
                 *style = preset;
                 applied = Some(name);
             }
@@ -317,16 +315,24 @@ fn presets(ui: &mut egui::Ui, style: &mut Style) -> Option<&'static str> {
 
 fn motion(ui: &mut egui::Ui, prefs: &mut lyrics::Preferences, album: bool) {
     let s = &mut prefs.style;
-    let font = if s.pixel { "Pixel" } else { "Sans" };
+    let font = if s.pixel {
+        tr::lyrics_font_pixel()
+    } else {
+        tr::lyrics_font_sans()
+    };
     let summary = if album {
-        font.to_owned()
+        font
     } else {
         let lift = if s.karaoke { s.lift } else { Lift::Off };
-        format!("{font} · {:?} · {lift:?}", s.translation)
+        format!(
+            "{font} · {} · {}",
+            lyrics::translation_name(s.translation),
+            lyrics::lift_name(lift)
+        )
     };
     ui_kit::card_flush(ui, |ui| {
         egui::CollapsingHeader::new(
-            RichText::new(format!("Typography & motion     {summary}"))
+            RichText::new(format!("{}     {summary}", tr::lyrics_typography()))
                 .size(12.)
                 .strong(),
         )
@@ -340,7 +346,7 @@ fn motion(ui: &mut egui::Ui, prefs: &mut lyrics::Preferences, album: bool) {
                 s.motion_controls(ui, album);
                 ui_kit::hairline(ui);
                 ui_kit::horizontal_controls(ui, |ui| {
-                    ui.label("View transition");
+                    ui.label(tr::lyrics_view_transition());
                     // Reserve the four-digit readout even when switching to Off.
                     ui.spacing_mut().interact_size.x = 68.;
                     ui.add(
@@ -349,10 +355,11 @@ fn motion(ui: &mut egui::Ui, prefs: &mut lyrics::Preferences, album: bool) {
                             .range(0..=2480)
                             .suffix(" ms"),
                     );
+                    let off = tr::lyrics_off();
                     ui_kit::segmented(
                         ui,
                         &mut prefs.switch_ms,
-                        &[(0, "Off"), (620, "1×"), (1240, "½×")],
+                        &[(0, off.as_str()), (620, "1×"), (1240, "½×")],
                     );
                 });
             });
@@ -364,31 +371,32 @@ fn source_badge(ui: &mut egui::Ui, load: &Loader) {
     let Some(assets) = load.get() else {
         ui_kit::badge(
             ui,
-            if load.pending() {
-                "Loading…"
+            &if load.pending() {
+                tr::lyrics_loading()
             } else {
-                "Open a track to link lyrics"
+                tr::lyrics_open_track()
             },
             BadgeTone::Neutral,
         );
         return;
     };
     if let Some(doc) = &assets.lyrics {
+        let lines = doc.lines.len();
         let (kind, tone) = if !doc.timed {
-            ("Plain text", BadgeTone::Accent)
+            (tr::lyrics_plain_text(lines), BadgeTone::Accent)
         } else if doc.lines.iter().any(|l| !l.spans.is_empty()) {
-            ("Word timing", BadgeTone::Success)
+            (tr::lyrics_word_timing(lines), BadgeTone::Success)
         } else {
-            ("Line timing", BadgeTone::Success)
+            (tr::lyrics_line_timing(lines), BadgeTone::Success)
         };
-        ui_kit::badge(ui, &format!("{kind} · {}", doc.lines.len()), tone);
+        ui_kit::badge(ui, &kind, tone);
     } else {
         ui_kit::badge(
             ui,
-            if assets.art.is_some() {
-                "Album only"
+            &if assets.art.is_some() {
+                tr::lyrics_album_only()
             } else {
-                "No lyrics found"
+                tr::lyrics_none_found()
             },
             BadgeTone::Neutral,
         );
@@ -404,30 +412,30 @@ fn origin(ui: &mut egui::Ui, assets: &Assets, song: &Path, prefs: &lyrics::Prefe
     let path = assets.origin.as_deref().unwrap_or(song);
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let source = if assets.manual_failed {
-        "Link failed · Fallback"
+        tr::lyrics_origin_failed(name)
     } else if prefs.link(song).is_some_and(|link| link.file == path) {
-        "Linked"
+        tr::lyrics_origin_linked(name)
     } else if assets.origin.is_some() {
-        "File"
+        tr::lyrics_origin_file(name)
     } else if assets.lyrics.is_some() {
-        "Embedded"
+        tr::lyrics_origin_embedded(name)
     } else {
-        "Track"
+        tr::lyrics_origin_track(name)
     };
-    ui.add(egui::Label::new(RichText::new(format!("{source} · {name}")).weak()).truncate())
+    ui.add(egui::Label::new(RichText::new(source).weak()).truncate())
         .on_hover_text(path.display().to_string());
 }
 
 pub(in crate::app) fn plain_pager(ui: &mut egui::Ui, page: &mut usize, count: usize) {
     ui.horizontal_wrapped(|ui| {
-        ui.label("Line");
+        ui.label(tr::lyrics_line());
         let mut line = page.saturating_add(1);
-        if ui_kit::secondary_button(ui, "↑ Prev").clicked() {
+        if ui_kit::secondary_button(ui, &tr::lyrics_previous_line()).clicked() {
             line = line.saturating_sub(1);
         }
         ui.add(egui::DragValue::new(&mut line).range(1..=count));
         ui.weak(format!("/ {count}"));
-        if ui_kit::secondary_button(ui, "Next ↓").clicked() {
+        if ui_kit::secondary_button(ui, &tr::lyrics_next_line()).clicked() {
             line += 1;
         }
         *page = line.saturating_sub(1).min(count.saturating_sub(1));
@@ -454,14 +462,14 @@ pub(in crate::app) fn offset_controls(ui: &mut egui::Ui, offset: &mut i32) {
                         .speed(10)
                         .suffix(" ms"),
                 )
-                .on_hover_text("Drag or enter an exact offset in milliseconds");
+                .on_hover_text(tr::lyrics_offset_drag_hint());
             }
             if ui_kit::secondary_button(ui, &format!("{step:+}")).clicked() {
                 *offset = step_offset(*offset, step);
             }
         }
         if ui_kit::secondary_button(ui, "0")
-            .on_hover_text("Reset this track’s offset")
+            .on_hover_text(tr::lyrics_offset_reset_hint())
             .clicked()
         {
             *offset = 0;
@@ -488,7 +496,7 @@ fn live_cues(ui: &mut egui::Ui, doc: &LyricsDocument, ms: i64, offset: &mut i32)
         ui.set_width(ui.available_width());
         let now = doc.at(doc.clock(ms, *offset));
         ui.horizontal(|ui| {
-            ui.strong("Now");
+            ui.strong(tr::lyrics_now());
             if let Some(i) = now {
                 let line = &doc.lines[i];
                 ui.monospace(stamp(line.start));
@@ -499,15 +507,15 @@ fn live_cues(ui: &mut egui::Ui, doc: &LyricsDocument, ms: i64, offset: &mut i32)
         });
         let next = next_cue(doc, ms, *offset);
         ui.horizontal(|ui| {
-            ui.weak("Next");
+            ui.weak(tr::lyrics_next());
             truncate(ui, next.map_or("—", |(text, _)| text));
         });
         let target = next
             .and_then(|(_, delta)| i32::try_from(delta).ok())
             .filter(|v| (-OFFSET_LIMIT..=OFFSET_LIMIT).contains(v));
         ui.add_enabled_ui(target.is_some(), |ui| {
-            if ui_kit::primary_button(ui, "Align next line to now")
-                .on_hover_text("Click when you hear the next line begin")
+            if ui_kit::primary_button(ui, &tr::lyrics_align())
+                .on_hover_text(tr::lyrics_align_hint())
                 .clicked()
                 && let Some(delta) = target
             {

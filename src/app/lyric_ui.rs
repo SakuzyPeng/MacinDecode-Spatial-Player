@@ -3,6 +3,7 @@ mod inspector;
 pub(super) use inspector::{offset_controls, plain_pager};
 mod stage;
 use super::{DialogWake, PlayerApp, egui};
+use crate::i18n::tr;
 use crate::lyrics::{Link, Loader};
 use crate::lyrics::{
     Mode, TrackArtwork,
@@ -124,13 +125,9 @@ impl PlayerApp {
                 && state.pending_link.take().as_deref() == Some(path)
             {
                 if assets.manual_failed || assets.lyrics.is_none() {
-                    state.notify(
-                        ctx,
-                        BadgeTone::Warning,
-                        "Link unavailable · Using automatic lookup",
-                    );
+                    state.notify(ctx, BadgeTone::Warning, tr::lyrics_link_fallback());
                 } else {
-                    state.notify(ctx, BadgeTone::Success, "Lyrics linked to current track");
+                    state.notify(ctx, BadgeTone::Success, tr::lyrics_linked());
                 }
             }
             return;
@@ -156,10 +153,8 @@ impl PlayerApp {
             Ok(()) => {
                 self.lyrics.follow_playback();
                 self.playback_restore_pending = true;
-                self.status = super::StatusLine::idle(format!(
-                    "Seeking to {}",
-                    super::format_timestamp(target, rate)
-                ));
+                let time = super::format_timestamp(target, rate);
+                self.status = super::StatusLine::idle(move || tr::status_seeking_to(time.as_str()));
             }
             Err(e) => {
                 self.playback_restore_pending = false;
@@ -451,7 +446,7 @@ impl PlayerApp {
         if paths.len() != 1 {
             paths.retain(|path| !lyric_file(path));
             self.lyrics
-                .notify(ctx, BadgeTone::Warning, "Drop one lyrics file at a time");
+                .notify(ctx, BadgeTone::Warning, tr::lyrics_drop_one());
         } else if let Some(song) = self.cursor.as_ref().filter(|_| !self.demo)
             && (self.lyrics.drop_zone.is_some() || ctx.pointer_hover_pos().is_none())
         {
@@ -461,14 +456,11 @@ impl PlayerApp {
                 .set_file(song.entry.source.path().to_owned(), paths.remove(0));
             self.lyrics.load = Loader::default();
             self.lyrics
-                .notify(ctx, BadgeTone::Neutral, "Loading linked lyrics…");
+                .notify(ctx, BadgeTone::Neutral, tr::lyrics_loading_linked());
         } else {
             paths.clear();
-            self.lyrics.notify(
-                ctx,
-                BadgeTone::Warning,
-                "Open a track and drop lyrics on the stage or source card",
-            );
+            self.lyrics
+                .notify(ctx, BadgeTone::Warning, tr::lyrics_drop_needs_track());
         }
     }
 
@@ -481,16 +473,16 @@ impl PlayerApp {
                 .any(|f| f.path.as_deref().is_some_and(lyric_file))
         });
         let (rect, message) = if !lyric {
-            (area, "Drop AC-4 / APAC / E-AC-3 media files")
+            (area, tr::lyrics_drop_media())
         } else if self.demo || self.cursor.is_none() {
-            (area, "Open a track to link lyrics")
+            (area, tr::lyrics_open_track())
         } else if ctx.input(|i| i.raw.hovered_files.len() != 1) {
-            (area, "Drop a single lyrics file to link it")
+            (area, tr::lyrics_drop_single())
         } else if let Some(zone) = self.lyrics.drop_zone {
-            (zone, "Link lyrics to the current track")
+            (zone, tr::lyrics_drop_link())
         } else {
-            (area, "Drop lyrics on the stage or source card")
+            (area, tr::lyrics_drop_on_stage())
         };
-        super::draw_drop_overlay(ctx, rect, message);
+        super::draw_drop_overlay(ctx, rect, &message);
     }
 }

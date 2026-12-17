@@ -3,6 +3,7 @@
 
 status-add-or-drop = 添加或拖入 AC-4 / APAC / E-AC-3 媒体文件
 status-replaying = 从头重新播放
+status-seeking-to = 正在跳转到 { $time }
 status-settings-applied = 音频设置已应用
 status-settings-unchanged = 音频设置未更改：{ $error }
 status-restoring-output = 正在恢复先前的输出：{ $error }

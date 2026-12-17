@@ -1,6 +1,7 @@
 //! Interactions in the player only. Previewing nearby lyrics never seeks the
 //! decoder or writes a temporary position into the exported song.
 use super::{Frame, PlayerApp, PlayerLyrics, egui, inspector};
+use crate::i18n::tr;
 use crate::lyrics::{LyricsDocument, Mode, layout::Target};
 use crate::ui_kit::{self, BadgeTone};
 use std::time::Duration;
@@ -103,9 +104,9 @@ impl PlayerApp {
                     .max(0);
                 let target = doc.timed.then(|| self.lyric_seek_target(start)).flatten();
                 let tooltip = match (doc.timed, target) {
-                    (false, _) => format!("Go to line {}", i + 1),
-                    (true, Some(_)) => format!("Seek to {}", inspector::stamp(start)),
-                    (true, None) => format!("{} · Seek unavailable", inspector::stamp(start)),
+                    (false, _) => tr::lyrics_go_to_line(i + 1),
+                    (true, Some(_)) => tr::lyrics_seek_to(inspector::stamp(start)),
+                    (true, None) => tr::lyrics_seek_unavailable(inspector::stamp(start)),
                 };
                 if !doc.timed || target.is_some() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -151,8 +152,8 @@ impl PlayerApp {
                 .max_rect(area)
                 .layout(egui::Layout::right_to_left(egui::Align::Min)),
             |ui| {
-                if ui_kit::primary_button(ui, "Back to current line")
-                    .on_hover_text("Browsing lyrics · follows playback again after 4 seconds")
+                if ui_kit::primary_button(ui, &tr::lyrics_back())
+                    .on_hover_text(tr::lyrics_back_hint())
                     .clicked()
                 {
                     self.lyrics.follow_playback();
@@ -166,9 +167,9 @@ impl PlayerApp {
         let style = &mut self.preferences.lyrics.style;
         if style.mode.physical() || style.album_wall() {
             let surface = if style.dark_screen {
-                "Use Warm White"
+                tr::lyrics_use_white()
             } else {
-                "Use Warm Slate"
+                tr::lyrics_use_slate()
             };
             if ui.button(surface).clicked() {
                 style.dark_screen = !style.dark_screen;
@@ -176,9 +177,9 @@ impl PlayerApp {
             }
             if style.mode.physical() {
                 let mount = if style.outside {
-                    "Mount in front wall"
+                    tr::lyrics_mount_in_front()
                 } else {
-                    "Float display"
+                    tr::lyrics_float()
                 };
                 if ui.button(mount).clicked() {
                     style.outside = !style.outside;
@@ -187,9 +188,9 @@ impl PlayerApp {
             }
             if style.embedded() {
                 let objects = if style.hide_objects {
-                    "Show objects"
+                    tr::lyrics_show_objects()
                 } else {
-                    "Hide objects"
+                    tr::lyrics_hide_objects()
                 };
                 if ui.button(objects).clicked() {
                     style.hide_objects = !style.hide_objects;
@@ -200,17 +201,14 @@ impl PlayerApp {
         }
         if let Some(doc) = &frame.assets.lyrics {
             let current = if doc.timed {
-                for (label, step) in [
-                    ("Delay lyrics   −100 ms", -100),
-                    ("Advance lyrics   +100 ms", 100),
-                ] {
+                for (label, step) in [(tr::lyrics_delay(), -100), (tr::lyrics_advance(), 100)] {
                     if ui.button(label).clicked() {
                         let offset = inspector::step_offset(self.lyric_offset(), step);
                         self.set_lyric_offset(offset);
                         self.lyrics.notify(
                             ui.ctx(),
                             BadgeTone::Accent,
-                            format!("Lyrics offset {offset:+} ms"),
+                            tr::lyrics_offset_now(format!("{offset:+}")),
                         );
                         ui.close();
                     }
@@ -221,21 +219,21 @@ impl PlayerApp {
             };
             let line = current.and_then(|i| doc.lines.get(i));
             if ui
-                .add_enabled(line.is_some(), egui::Button::new("Copy current line"))
+                .add_enabled(line.is_some(), egui::Button::new(tr::lyrics_copy_line()))
                 .clicked()
                 && let Some(line) = line
             {
                 ui.ctx().copy_text(line.text.clone());
                 self.lyrics
-                    .notify(ui.ctx(), BadgeTone::Success, "Current line copied");
+                    .notify(ui.ctx(), BadgeTone::Success, tr::lyrics_line_copied());
                 ui.close();
             }
         }
-        if frame.assets.art.is_some() && ui.button("Enlarge cover").clicked() {
+        if frame.assets.art.is_some() && ui.button(tr::lyrics_enlarge_cover()).clicked() {
             self.lyrics.zoom = true;
             ui.close();
         }
-        if ui.button("Lyrics inspector").clicked() {
+        if ui.button(tr::lyrics_open_inspector()).clicked() {
             self.lyrics.open = true;
             ui.close();
         }

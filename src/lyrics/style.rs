@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use crate::ui_kit;
 use eframe::egui::{self, Rect, Stroke, pos2, vec2};
 use serde::{Deserialize, Serialize};
@@ -35,6 +36,9 @@ pub enum Lift {
     Single,
     Wave,
 }
+impl Lift {
+    pub const ALL: [Self; 3] = [Self::Off, Self::Single, Self::Wave];
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Translation {
@@ -42,6 +46,9 @@ pub enum Translation {
     Current,
     None,
     Only,
+}
+impl Translation {
+    pub const ALL: [Self; 4] = [Self::All, Self::Current, Self::None, Self::Only];
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -131,21 +138,37 @@ impl Style {
 
     pub fn mode_buttons(&mut self, ui: &mut egui::Ui, album: bool) {
         let modes = [
-            (Mode::Off, "Off", "Keep the object scene only"),
+            (Mode::Off, tr::lyrics_mode_off(), tr::lyrics_mode_off_hint()),
             (
                 Mode::Subtitles,
-                if album { "Front" } else { "Subtitles" },
-                "Subtitles below the scene or album on the front wall",
+                if album {
+                    tr::lyrics_mode_front()
+                } else {
+                    tr::lyrics_mode_subtitles()
+                },
+                tr::lyrics_mode_subtitles_hint(),
             ),
-            (Mode::Screen, "Screen", "Compact two-line display"),
-            (Mode::Wall, "Wall", "Full display in the 3D scene"),
-            (Mode::Page, "Page", "Full page without the 3D scene"),
+            (
+                Mode::Screen,
+                tr::lyrics_mode_screen(),
+                tr::lyrics_mode_screen_hint(),
+            ),
+            (
+                Mode::Wall,
+                tr::lyrics_mode_wall(),
+                tr::lyrics_mode_wall_hint(),
+            ),
+            (
+                Mode::Page,
+                tr::lyrics_mode_page(),
+                tr::lyrics_mode_page_hint(),
+            ),
         ];
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.;
             let width = (ui.available_width() - 16.) / 5.;
             for (mode, label, hint) in modes {
-                ui_kit::icon_choice(ui, &mut self.mode, mode, label, width, |p, r, ink| {
+                ui_kit::icon_choice(ui, &mut self.mode, mode, &label, width, |p, r, ink| {
                     let stroke = Stroke::new(1., ink);
                     p.rect_stroke(r, 0., stroke, egui::StrokeKind::Inside);
                     let bar = |x, y, w| {
@@ -201,7 +224,7 @@ impl Style {
     ) {
         let album = export.is_some_and(|a| a.lyrics.is_none());
         if album {
-            ui.label("Album display");
+            ui.label(tr::lyrics_album_display());
         }
         self.mode_buttons(ui, album);
         if self.mode == Mode::Off {
@@ -216,23 +239,26 @@ impl Style {
             ui_kit::hairline(ui);
             segments(
                 ui,
-                "Mount",
+                &tr::lyrics_mount(),
                 &mut self.outside,
-                &[(false, "In front wall"), (true, "Floating")],
+                &[
+                    (false, tr::lyrics_mount_in_wall()),
+                    (true, tr::lyrics_mount_floating()),
+                ],
             );
         }
         if !album && export.is_none_or(|a| a.art.is_some()) {
             if export.is_none() || self.mode.full() {
-                ui_kit::toggle_row(ui, "Album cover", None, &mut self.cover);
+                ui_kit::toggle_row(ui, &tr::lyrics_album_cover(), None, &mut self.cover);
             }
             let placement = match self.mode {
-                Mode::Subtitles => Some((&mut self.wall_cover, "Cover on wall")),
-                Mode::Screen => Some((&mut self.screen_cover, "Cover on screen")),
+                Mode::Subtitles => Some((&mut self.wall_cover, tr::lyrics_cover_on_wall())),
+                Mode::Screen => Some((&mut self.screen_cover, tr::lyrics_cover_on_screen())),
                 _ => None,
             };
             if let Some((place, label)) = placement {
                 let mut enabled = self.cover && *place;
-                if ui_kit::toggle_row(ui, label, None, &mut enabled).changed() {
+                if ui_kit::toggle_row(ui, &label, None, &mut enabled).changed() {
                     *place = enabled;
                     self.cover |= enabled;
                 }
@@ -242,37 +268,39 @@ impl Style {
             ui_kit::hairline(ui);
             segments(
                 ui,
-                "Surface",
+                &tr::lyrics_surface(),
                 &mut self.dark_screen,
-                &[(true, "Warm Slate"), (false, "Warm White")],
+                &[
+                    (true, tr::lyrics_surface_slate()),
+                    (false, tr::lyrics_surface_white()),
+                ],
             );
             let inset = self.embedded();
             if !quick {
                 slider(
                     ui,
-                    if inset {
-                        "Niche depth"
+                    &if inset {
+                        tr::lyrics_niche_depth()
                     } else {
-                        "Slab thickness"
+                        tr::lyrics_slab_thickness()
                     },
                     egui::Slider::new(&mut self.depths[usize::from(!inset)], 0.5..=Self::MAX_DEPTH)
                         .step_by(0.1)
                         .fixed_decimals(1)
                         .suffix("%"),
                 )
-                .on_hover_text("Percentage of room depth");
+                .on_hover_text(tr::lyrics_depth_hint());
             }
             if inset {
-                ui_kit::toggle_row(ui, "Hide objects", None, &mut self.hide_objects).on_hover_text(
-                    "Hide cubes, trails, labels and LFE cabinets. Audio and meters keep running.",
-                );
+                ui_kit::toggle_row(ui, &tr::lyrics_hide_objects(), None, &mut self.hide_objects)
+                    .on_hover_text(tr::lyrics_hide_objects_hint());
                 if !quick && !self.hide_objects {
                     let label = if album {
-                        "Fade objects over album"
+                        tr::lyrics_fade_over_album()
                     } else {
-                        "Fade objects over lyrics"
+                        tr::lyrics_fade_over_lyrics()
                     };
-                    ui_kit::toggle_row(ui, label, None, &mut self.fade);
+                    ui_kit::toggle_row(ui, &label, None, &mut self.fade);
                 }
             }
         }
@@ -285,7 +313,7 @@ impl Style {
             self.display_controls(ui, export, false);
             if self.mode != Mode::Off {
                 ui_kit::hairline(ui);
-                egui::CollapsingHeader::new("Typography & motion").show_unindented(ui, |ui| {
+                egui::CollapsingHeader::new(tr::lyrics_typography()).show_unindented(ui, |ui| {
                     self.motion_controls(ui, export.is_some_and(|a| a.lyrics.is_none()));
                 });
             }
@@ -295,69 +323,58 @@ impl Style {
     pub fn motion_controls(&mut self, ui: &mut egui::Ui, album: bool) {
         segments(
             ui,
-            "Typeface",
+            &tr::lyrics_typeface(),
             &mut self.pixel,
-            &[(true, "Fusion Pixel"), (false, "Noto Sans")],
+            &[(true, "Fusion Pixel".into()), (false, "Noto Sans".into())],
         );
         if album {
             return;
         }
-        ui.label("Translation");
-        ui_kit::segmented(
-            ui,
-            &mut self.translation,
-            &[
-                (Translation::All, "All"),
-                (Translation::Current, "Current"),
-                (Translation::None, "Off"),
-                (Translation::Only, "Only"),
-            ],
-        );
+        ui.label(tr::lyrics_translation());
+        let translations = Translation::ALL.map(|t| (t, translation_name(t)));
+        ui_kit::segmented(ui, &mut self.translation, &borrowed(&translations));
         ui_kit::hairline(ui);
-        ui_kit::toggle_row(ui, "Highlight timed words", None, &mut self.karaoke);
+        ui_kit::toggle_row(ui, &tr::lyrics_highlight_words(), None, &mut self.karaoke);
         if self.karaoke {
             segments(
                 ui,
-                "Word lift",
+                &tr::lyrics_word_lift(),
                 &mut self.lift,
-                &[
-                    (Lift::Off, "Off"),
-                    (Lift::Single, "Single"),
-                    (Lift::Wave, "Wave"),
-                ],
+                &Lift::ALL.map(|lift| (lift, lift_name(lift))),
             );
             if self.lift != Lift::Off {
                 segments(
                     ui,
-                    "Height (dots)",
+                    &tr::lyrics_lift_height(),
                     &mut self.height,
-                    &[(1, "1"), (2, "2"), (3, "3"), (4, "4")],
+                    &[1, 2, 3, 4].map(|dots| (dots, dots.to_string())),
                 );
             }
         }
         ui_kit::hairline(ui);
         if self.mode.full() {
-            ui_kit::toggle_row(ui, "Pixel arrow", None, &mut self.arrow);
-            ui_kit::toggle_row(ui, "Dim distant lines", None, &mut self.dim);
-            ui_kit::toggle_row(ui, "Pixel-step scrolling", None, &mut self.scroll);
+            ui_kit::toggle_row(ui, &tr::lyrics_pixel_arrow(), None, &mut self.arrow);
+            ui_kit::toggle_row(ui, &tr::lyrics_dim_distant(), None, &mut self.dim);
+            ui_kit::toggle_row(ui, &tr::lyrics_pixel_scroll(), None, &mut self.scroll);
         } else {
-            ui.label("Line transition");
+            ui.label(tr::lyrics_line_transition());
+            let effects = [
+                (Effect::Cut, tr::lyrics_effect_cut()),
+                (Effect::Type, tr::lyrics_effect_typewriter()),
+                (Effect::Wipe, tr::lyrics_effect_scan_line()),
+                (Effect::Glitch, tr::lyrics_effect_glitch()),
+                (Effect::Dissolve, tr::lyrics_effect_dissolve()),
+                (Effect::Slide, tr::lyrics_effect_slide()),
+            ];
             ui_kit::segmented_sized(
                 ui,
                 &mut self.effect,
-                &[
-                    (Effect::Cut, "Cut"),
-                    (Effect::Type, "Typewriter"),
-                    (Effect::Wipe, "Scan line"),
-                    (Effect::Glitch, "Glitch"),
-                    (Effect::Dissolve, "Dissolve"),
-                    (Effect::Slide, "Slide"),
-                ],
+                &borrowed(&effects),
                 vec2((ui.available_width() - 12.) / 3., ui_kit::SEGMENT_HEIGHT),
             );
             slider(
                 ui,
-                "Translation delay",
+                &tr::lyrics_translation_delay(),
                 egui::Slider::new(&mut self.delay, 0..=600)
                     .step_by(10.)
                     .suffix(" ms"),
@@ -370,12 +387,37 @@ fn segments<T: Copy + PartialEq>(
     ui: &mut egui::Ui,
     title: &str,
     value: &mut T,
-    choices: &[(T, &str)],
+    choices: &[(T, String)],
 ) {
     ui_kit::horizontal_controls(ui, |ui| {
         ui.label(title);
-        ui_kit::segmented(ui, value, choices);
+        ui_kit::segmented(ui, value, &borrowed(choices));
     });
+}
+
+/// `ui_kit`'s segmented controls take borrowed labels; translated ones are owned.
+pub(crate) fn borrowed<T: Copy>(items: &[(T, String)]) -> Vec<(T, &str)> {
+    items
+        .iter()
+        .map(|(value, label)| (*value, label.as_str()))
+        .collect()
+}
+
+pub(crate) fn translation_name(translation: Translation) -> String {
+    match translation {
+        Translation::All => tr::lyrics_translation_all(),
+        Translation::Current => tr::lyrics_translation_current(),
+        Translation::None => tr::lyrics_off(),
+        Translation::Only => tr::lyrics_translation_only(),
+    }
+}
+
+pub(crate) fn lift_name(lift: Lift) -> String {
+    match lift {
+        Lift::Off => tr::lyrics_off(),
+        Lift::Single => tr::lyrics_lift_single(),
+        Lift::Wave => tr::lyrics_lift_wave(),
+    }
 }
 
 fn slider(ui: &mut egui::Ui, title: &str, slider: egui::Slider<'_>) -> egui::Response {

@@ -7,6 +7,7 @@ use macindecode_ac4_inspect::{
     InspectSourceKind, ReportedField,
 };
 
+use crate::i18n::tr;
 use crate::inspection::{
     FieldReport, InspectionReport, InspectionSnapshot, InspectionState, field_summary_text,
     field_text,
@@ -27,13 +28,22 @@ struct DetailsFilterState {
     hide_absent: bool,
 }
 
-const APAC_LABELS: [&str; 3] = [
-    "Codec / sample rate",
-    "Channel layout",
-    "Metadata processing",
-];
+fn apac_labels() -> [String; 3] {
+    [
+        tr::bitstream_apac_codec(),
+        tr::bitstream_apac_layout(),
+        tr::bitstream_apac_metadata(),
+    ]
+}
+
 #[cfg(feature = "openjoc")]
-const EAC3_LABELS: [&str; 3] = ["Decoder", "Encoded layout", "Playback"];
+fn eac3_labels() -> [String; 3] {
+    [
+        tr::bitstream_eac3_decoder(),
+        tr::bitstream_eac3_layout(),
+        tr::bitstream_eac3_playback(),
+    ]
+}
 
 pub fn draw_card(
     ui: &mut egui::Ui,
@@ -60,7 +70,7 @@ fn draw_empty_card(ui: &mut egui::Ui) -> Option<BitstreamAction> {
     ui.separator();
     ui.horizontal(|ui| {
         ui.label(
-            RichText::new("Select a playlist item")
+            RichText::new(tr::bitstream_select_item())
                 .size(11.0)
                 .color(theme::MUTED),
         );
@@ -74,7 +84,7 @@ fn draw_pending_card(ui: &mut egui::Ui) -> Option<BitstreamAction> {
     ui.horizontal(|ui| {
         ui.spinner();
         ui.label(
-            RichText::new("Inspecting bitstream…")
+            RichText::new(tr::bitstream_inspecting())
                 .size(11.0)
                 .color(theme::MUTED),
         );
@@ -92,40 +102,50 @@ fn draw_ready_card(
     match &snapshot.report {
         InspectionReport::Apac(report) => {
             let [codec, layout, _] = &report.summary;
-            compact_key_value(ui, APAC_LABELS[0], codec, 11.5);
-            compact_key_value(ui, APAC_LABELS[1], layout, 11.5);
-            compact_key_value(ui, "Loudness / peak", apac_loudness.unwrap_or("Not measured"), 10.0)
-                .on_hover_text("Whole-track loudness and true peak before volume leveling, measured for the current output settings.");
+            let [codec_label, layout_label, _] = apac_labels();
+            compact_key_value(ui, &codec_label, codec, 11.5);
+            compact_key_value(ui, &layout_label, layout, 11.5);
+            let not_measured = tr::bitstream_not_measured();
+            compact_key_value(
+                ui,
+                &tr::bitstream_loudness_peak(),
+                apac_loudness.unwrap_or(&not_measured),
+                10.0,
+            )
+            .on_hover_text(tr::bitstream_loudness_peak_hint());
         }
         #[cfg(feature = "openjoc")]
-        InspectionReport::Eac3(report) => summary_rows(ui, EAC3_LABELS, &report.summary),
+        InspectionReport::Eac3(report) => summary_rows(ui, eac3_labels(), &report.summary),
         InspectionReport::Ac4(report) => {
             let presentation = report.presentations.first();
             let values = [
                 bit_rate_and_core_text(report),
                 content_summary_text(report),
-                presentation.map_or_else(
-                    || "Not present".to_owned(),
-                    |presentation| {
-                        format!(
-                            "{} · {}",
-                            field_summary_text(&presentation.loudness.loudness),
-                            field_summary_text(&presentation.loudness.maximum_true_peak)
-                        )
-                    },
-                ),
+                presentation.map_or_else(tr::bitstream_not_present, |presentation| {
+                    format!(
+                        "{} · {}",
+                        field_summary_text(&presentation.loudness.loudness),
+                        field_summary_text(&presentation.loudness.maximum_true_peak)
+                    )
+                }),
             ];
             summary_rows(
                 ui,
-                ["Bit rate / core", "Content", "Loudness / peak"],
+                [
+                    tr::bitstream_bit_rate_core(),
+                    tr::bitstream_content(),
+                    tr::bitstream_loudness_peak(),
+                ],
                 &values,
             );
             let presentation_count = report.presentations.len();
             let substream_count = report.audio_substreams.len();
             let issue_count = report.issues.len();
             ui.label(
-                RichText::new(format!(
-                    "{presentation_count} P · {substream_count} SS · {issue_count} issues"
+                RichText::new(tr::bitstream_counts(
+                    issue_count,
+                    presentation_count,
+                    substream_count,
                 ))
                 .size(10.5)
                 .monospace()
@@ -145,10 +165,14 @@ fn draw_ready_card(
             if ui
                 .add_sized(
                     [74.0, 24.0],
-                    egui::Button::new(RichText::new("Details…").size(11.5).color(theme::TEXT))
-                        .fill(theme::SURFACE)
-                        .stroke(Stroke::new(1.0, ui_kit::BORDER_STRONG))
-                        .corner_radius(egui::CornerRadius::ZERO),
+                    egui::Button::new(
+                        RichText::new(tr::bitstream_details())
+                            .size(11.5)
+                            .color(theme::TEXT),
+                    )
+                    .fill(theme::SURFACE)
+                    .stroke(Stroke::new(1.0, ui_kit::BORDER_STRONG))
+                    .corner_radius(egui::CornerRadius::ZERO),
                 )
                 .clicked()
             {
@@ -166,14 +190,14 @@ fn draw_failed_card(ui: &mut egui::Ui, error: &str) -> Option<BitstreamAction> {
     let mut action = None;
     ui.horizontal(|ui| {
         ui.label(
-            RichText::new("Inspection failed")
+            RichText::new(tr::bitstream_failed())
                 .size(11.0)
                 .color(theme::WARNING),
         )
         .on_hover_text(error);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if ui
-                .add_sized([76.0, 28.0], egui::Button::new("Retry"))
+                .add_sized([76.0, 28.0], egui::Button::new(tr::bitstream_retry()))
                 .clicked()
             {
                 action = Some(BitstreamAction::Retry);
@@ -184,12 +208,20 @@ fn draw_failed_card(ui: &mut egui::Ui, error: &str) -> Option<BitstreamAction> {
 }
 
 fn placeholder_rows(ui: &mut egui::Ui) {
-    summary_rows(ui, ["Codec", "Content", "Metadata"], &["—"; 3]);
+    summary_rows(
+        ui,
+        [
+            tr::bitstream_codec(),
+            tr::bitstream_content(),
+            tr::bitstream_metadata(),
+        ],
+        &["—"; 3],
+    );
 }
 
-fn summary_rows(ui: &mut egui::Ui, labels: [&str; 3], values: &[impl AsRef<str>; 3]) {
+fn summary_rows(ui: &mut egui::Ui, labels: [String; 3], values: &[impl AsRef<str>; 3]) {
     for (label, value) in labels.into_iter().zip(values) {
-        compact_key_value(ui, label, value.as_ref(), 11.5);
+        compact_key_value(ui, &label, value.as_ref(), 11.5);
     }
 }
 
@@ -259,7 +291,7 @@ fn has_object_coded_audio(report: &InspectReport) -> bool {
 
 fn content_summary_text(report: &InspectReport) -> String {
     let Some(presentation) = report.presentations.first() else {
-        return "Not present".to_owned();
+        return tr::bitstream_not_present();
     };
     let content = compact_content_summary(&field_summary_text(&presentation.summary));
     if !has_object_coded_audio(report) {
@@ -369,9 +401,9 @@ fn details_header(ui: &mut egui::Ui, source: &SelectedSource, state: Option<&Ins
                         ui_kit::badge(
                             ui,
                             &if count == 0 {
-                                "✓ 0 issues".into()
+                                tr::bitstream_issues_none()
                             } else {
-                                format!("! {count} issues")
+                                tr::bitstream_issues(count)
                             },
                             if count == 0 {
                                 BadgeTone::Success
@@ -399,11 +431,11 @@ fn details_header(ui: &mut egui::Ui, source: &SelectedSource, state: Option<&Ins
                 Layout::right_to_left(Align::Center),
                 |ui| {
                     let copied = snapshot.is_some_and(|snapshot| copy_report(ui, source, snapshot));
-                    if ui_kit::secondary_button(ui, "Reveal file").clicked() {
+                    if ui_kit::secondary_button(ui, &tr::bitstream_reveal_file()).clicked() {
                         let _ = opener::reveal(source.path());
                     }
                     if copied {
-                        ui.colored_label(theme::SUCCESS, "Copied to clipboard");
+                        ui.colored_label(theme::SUCCESS, tr::bitstream_copied());
                     }
                 },
             );
@@ -419,7 +451,7 @@ fn copy_report(ui: &mut egui::Ui, source: &SelectedSource, snapshot: &Inspection
     let feedback_id = ui.make_persistent_id("copy-report-feedback");
     let source_id = egui::Id::new(source.path());
     let now = ui.input(|input| input.time);
-    if ui_kit::primary_button(ui, "Copy report").clicked() {
+    if ui_kit::primary_button(ui, &tr::bitstream_copy_report()).clicked() {
         let duration = Duration::from_secs(2);
         ui.ctx().copy_text(snapshot.full_text.clone());
         ui.data_mut(|data| {
@@ -445,31 +477,25 @@ fn draw_kpi_strip(ui: &mut egui::Ui, report: &InspectionReport) {
                 || "—".to_owned(),
                 |p| field_summary_text(&p.loudness.loudness),
             );
-            let peak = presentation.map_or_else(
-                || "No peak metadata".to_owned(),
-                |p| {
-                    format!(
-                        "{} true peak",
-                        field_summary_text(&p.loudness.maximum_true_peak)
-                    )
-                },
-            );
+            let peak = presentation.map_or_else(tr::bitstream_no_peak, |p| {
+                tr::bitstream_true_peak(field_summary_text(&p.loudness.maximum_true_peak))
+            });
             let rate_info = format!(
                 "{} · {}",
                 field_summary_text(&ac4.stream.sample_rate),
                 field_summary_text(&ac4.stream.frame_rate)
             );
-            let frames = format!("{} frames", ac4.source.frame_count);
+            let frames = tr::bitstream_frames(ac4.source.frame_count);
             ui.columns(4, |cols| {
                 ui_kit::kpi_tile(
                     &mut cols[0],
-                    "Bit rate / Core",
+                    &tr::bitstream_tile_bit_rate(),
                     &bit_rate_and_core_text(ac4),
                     &ac4.stream.codec,
                 );
                 ui_kit::kpi_tile(
                     &mut cols[1],
-                    "Content / Profile",
+                    &tr::bitstream_tile_content(),
                     &content_summary_text(ac4),
                     &format!(
                         "{} P · {} SS",
@@ -477,16 +503,31 @@ fn draw_kpi_strip(ui: &mut egui::Ui, report: &InspectionReport) {
                         ac4.audio_substreams.len()
                     ),
                 );
-                ui_kit::kpi_tile(&mut cols[2], "Loudness / Peak", &loudness, &peak);
-                ui_kit::kpi_tile(&mut cols[3], "Stream Health", &rate_info, &frames);
+                ui_kit::kpi_tile(
+                    &mut cols[2],
+                    &tr::bitstream_tile_loudness(),
+                    &loudness,
+                    &peak,
+                );
+                ui_kit::kpi_tile(
+                    &mut cols[3],
+                    &tr::bitstream_tile_health(),
+                    &rate_info,
+                    &frames,
+                );
             });
         }
         InspectionReport::Apac(apac) => {
-            field_report_tiles(ui, apac, APAC_LABELS, ["", "Channel array", ""]);
+            field_report_tiles(
+                ui,
+                apac,
+                &apac_labels(),
+                ["", &tr::bitstream_channel_array(), ""],
+            );
         }
         #[cfg(feature = "openjoc")]
         InspectionReport::Eac3(eac3) => {
-            field_report_tiles(ui, eac3, EAC3_LABELS, ["OpenJOC", "E-AC-3 + JOC", ""]);
+            field_report_tiles(ui, eac3, &eac3_labels(), ["OpenJOC", "E-AC-3 + JOC", ""]);
         }
     }
 }
@@ -494,12 +535,12 @@ fn draw_kpi_strip(ui: &mut egui::Ui, report: &InspectionReport) {
 fn field_report_tiles(
     ui: &mut egui::Ui,
     report: &FieldReport,
-    labels: [&str; 3],
+    labels: &[String; 3],
     notes: [&str; 3],
 ) {
     ui.columns(labels.len(), |cols| {
         for (i, col) in cols.iter_mut().enumerate() {
-            ui_kit::kpi_tile(col, labels[i], &report.summary[i], notes[i]);
+            ui_kit::kpi_tile(col, &labels[i], &report.summary[i], notes[i]);
         }
     });
 }
@@ -531,20 +572,24 @@ fn draw_ready_details(ui: &mut egui::Ui, report: &InspectionReport) {
                 |ui| {
                     ui.add(
                         egui::TextEdit::singleline(&mut filter.query)
-                            .hint_text("Filter fields (e.g. peak, DRC, CRC)…")
+                            .hint_text(tr::bitstream_filter_hint())
                             .desired_width(f32::INFINITY),
                     );
                 },
                 |ui| {
-                    if ui_kit::secondary_button(ui, "Collapse all").clicked() {
+                    if ui_kit::secondary_button(ui, &tr::bitstream_collapse_all()).clicked() {
                         set_all_open = Some(false);
                     }
-                    if ui_kit::secondary_button(ui, "Expand all").clicked() {
+                    if ui_kit::secondary_button(ui, &tr::bitstream_expand_all()).clicked() {
                         set_all_open = Some(true);
                     }
-                    ui_kit::badge(ui, &format!("{field_count} fields"), BadgeTone::Neutral);
-                    ui.checkbox(&mut filter.hide_absent, "Hide absent");
-                    show_clear && ui.small_button("Clear").clicked()
+                    ui_kit::badge(
+                        ui,
+                        &tr::bitstream_field_count(field_count),
+                        BadgeTone::Neutral,
+                    );
+                    ui.checkbox(&mut filter.hide_absent, tr::bitstream_hide_absent());
+                    show_clear && ui.small_button(tr::bitstream_clear()).clicked()
                 },
             );
             if clear {
@@ -567,7 +612,7 @@ fn draw_ready_details(ui: &mut egui::Ui, report: &InspectionReport) {
                 .show(ui, |ui| {
                     ui.centered_and_justified(|ui| {
                         ui.label(
-                            RichText::new("No matching bitstream fields.")
+                            RichText::new(tr::bitstream_no_match())
                                 .size(12.0)
                                 .color(theme::MUTED),
                         );
@@ -591,7 +636,7 @@ fn draw_details_pending(ui: &mut egui::Ui) {
     ui.vertical_centered(|ui| {
         ui.add_space(80.0);
         ui.spinner();
-        ui.label(RichText::new("Inspecting bitstream…").color(theme::MUTED));
+        ui.label(RichText::new(tr::bitstream_inspecting()).color(theme::MUTED));
     });
 }
 
@@ -599,14 +644,14 @@ fn draw_details_error(ui: &mut egui::Ui, error: &str) -> Option<BitstreamAction>
     let mut action = None;
     ui_kit::banner(ui, ui_kit::BannerTone::Warning, |ui| {
         ui.label(
-            RichText::new("Inspection failed")
+            RichText::new(tr::bitstream_failed())
                 .strong()
                 .color(theme::WARNING),
         );
         ui.add(egui::Label::new(RichText::new(error).size(11.5).color(theme::TEXT)).wrap());
         ui.add_space(8.0);
         if ui
-            .add_sized([96.0, 30.0], egui::Button::new("Retry"))
+            .add_sized([96.0, 30.0], egui::Button::new(tr::bitstream_retry()))
             .clicked()
         {
             action = Some(BitstreamAction::Retry);
@@ -1136,7 +1181,7 @@ fn draw_table_header(ui: &mut egui::Ui) {
     draw_cell_label(
         ui,
         table_cell_rect(rect, rect.left() + 14.0, divider_x - 10.0),
-        RichText::new("FIELD")
+        RichText::new(tr::bitstream_column_field().to_uppercase())
             .size(11.0)
             .strong()
             .color(theme::MUTED),
@@ -1144,7 +1189,7 @@ fn draw_table_header(ui: &mut egui::Ui) {
     draw_cell_label(
         ui,
         table_cell_rect(rect, divider_x + 14.0, rect.right() - 10.0),
-        RichText::new("VALUE")
+        RichText::new(tr::bitstream_column_value().to_uppercase())
             .size(11.0)
             .strong()
             .color(theme::MUTED),
@@ -1449,8 +1494,8 @@ mod tests {
                 draw_details(ui, &source, Some(&state));
             });
             output.textures_delta.clear();
-            let cards = APAC_LABELS.map(|label| {
-                let title = text_bounds(&output, label).expect(label);
+            let cards = apac_labels().map(|label| {
+                let title = text_bounds(&output, &label).expect(&label);
                 ui_kit::tests::painted_frame_at(&output, title.center())
             });
             for card in &cards[1..] {

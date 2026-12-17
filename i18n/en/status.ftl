@@ -3,6 +3,7 @@
 
 status-add-or-drop = Add or drop AC-4 / APAC / E-AC-3 media files
 status-replaying = Replaying from the beginning
+status-seeking-to = Seeking to { $time }
 status-settings-applied = Audio settings applied
 status-settings-unchanged = Audio settings unchanged: { $error }
 status-restoring-output = Restoring previous output: { $error }

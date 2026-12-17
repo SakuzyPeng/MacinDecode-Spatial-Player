@@ -3568,7 +3568,7 @@ impl PlayerApp {
         let remains_open = context.show_viewport_immediate(
             egui::ViewportId::from_hash_of("bitstream-details"),
             egui::ViewportBuilder::default()
-                .with_title("MacinDecode Bitstream Details")
+                .with_title(tr::bitstream_window_title())
                 .with_icon(crate::app_icon::load())
                 .with_inner_size([760.0, 680.0])
                 .with_min_inner_size([560.0, 420.0]),
