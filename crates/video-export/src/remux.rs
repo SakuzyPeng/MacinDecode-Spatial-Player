@@ -1,0 +1,251 @@
+//! Finalize an already encoded movie with one untouched source audio track.
+//! Only Original/Dual exports and the installer probe load GPAC.
+use crate::bridge::load_bundled;
+use std::{
+    ffi::{CStr, CString, c_char, c_void},
+    io::{Read, Seek, SeekFrom},
+    path::Path,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+// GPAC setup, progress callbacks and teardown are process-global.
+static SESSION: Mutex<()> = Mutex::new(());
+
+#[derive(Clone, Copy)]
+#[repr(u32)]
+pub enum Format {
+    Ac4Mp4,
+    Ec3Mp4,
+    ApacMp4,
+    RawAc4,
+    RawEc3,
+}
+
+pub trait Reader: Read + Seek + Send {}
+impl<T: Read + Seek + Send> Reader for T {}
+
+/// Use a seekable reader for ISO BMFF and syncframes. For CAF, the player
+/// already has a validated packet reader and knows the priming/padding.
+pub enum Source<'a> {
+    File {
+        format: Format,
+        size: u64,
+        reader: &'a mut dyn Reader,
+    },
+    Caf {
+        cookie: &'a [u8],
+        priming: u32,
+        next: &'a mut (dyn FnMut() -> Result<Option<Vec<u8>>, String> + Send),
+    },
+}
+
+#[derive(Clone, Copy)]
+pub struct Layout {
+    pub rate: u32,
+    pub frames: u64,
+    pub dual: bool,
+    pub original_first: bool,
+    pub original_default: bool,
+}
+
+#[repr(C)]
+struct Input {
+    kind: u32,
+    rate: u32,
+    dual: u32,
+    original_first: u32,
+    original_default: u32,
+    size: u64,
+    frames: u64,
+    opaque: *const c_void,
+    read_at: unsafe extern "C" fn(*const c_void, u64, *mut u8, u32) -> i32,
+    next_packet: unsafe extern "C" fn(*const c_void, *mut *const u8, *mut u32) -> i32,
+    cookie: *const u8,
+    cookie_size: u32,
+    priming: u32,
+}
+
+struct Stream<'a> {
+    source: Source<'a>,
+    stop: &'a AtomicBool,
+    position: Option<u64>,
+    packet: Vec<u8>,
+    error: Option<String>,
+}
+
+fn callback(
+    opaque: *const c_void,
+    action: impl FnOnce(&mut Stream<'_>) -> Result<(), String>,
+) -> i32 {
+    // SAFETY: mux holds the stream and all borrows until GPAC has closed.
+    // No reader is shared with C between calls except the CAF packet below.
+    let state = unsafe { &*opaque.cast::<Mutex<Stream<'_>>>() };
+    let mut stream = state
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if stream.error.is_some() || stream.stop.load(Ordering::Relaxed) {
+        return -1;
+    }
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| action(&mut stream))) {
+        Ok(Ok(())) => 0,
+        failure => {
+            stream.error = Some(match failure {
+                Ok(Err(e)) => e,
+                _ => "Original audio reader failed".into(),
+            });
+            -1
+        }
+    }
+}
+
+unsafe extern "C" fn read_at(opaque: *const c_void, offset: u64, buf: *mut u8, len: u32) -> i32 {
+    callback(opaque, |stream| {
+        let Source::File { reader, .. } = &mut stream.source else {
+            return Err("Not a byte stream".into());
+        };
+        if stream.position != Some(offset) {
+            reader
+                .seek(SeekFrom::Start(offset))
+                .map_err(|e| e.to_string())?;
+        }
+        // SAFETY: the synchronous file callback supplies len writable bytes.
+        let bytes = unsafe { std::slice::from_raw_parts_mut(buf, len as usize) };
+        reader.read_exact(bytes).map_err(|e| e.to_string())?;
+        stream.position = offset.checked_add(u64::from(len));
+        Ok(())
+    })
+}
+
+unsafe extern "C" fn next_packet(opaque: *const c_void, ptr: *mut *const u8, len: *mut u32) -> i32 {
+    callback(opaque, |stream| {
+        let Source::Caf { next, .. } = &mut stream.source else {
+            return Err("Not a packet stream".into());
+        };
+        stream.packet = next()?.unwrap_or_default();
+        let size = u32::try_from(stream.packet.len()).map_err(|e| e.to_string())?;
+        // SAFETY: both out-pointers point to stack locals in import_caf.
+        // The synchronous add_sample copies packet data before asking for more.
+        unsafe {
+            *ptr = stream.packet.as_ptr();
+            *len = size;
+        }
+        Ok(())
+    })
+}
+
+fn path_string(path: &Path) -> Result<CString, String> {
+    CString::new(path.to_str().ok_or("Invalid export path")?).map_err(|e| e.to_string())
+}
+
+type Mux = unsafe extern "C" fn(
+    *const Input,
+    *const c_char,
+    *const c_char,
+    *const c_char,
+    *mut c_char,
+    u32,
+) -> i32;
+
+fn library() -> Result<libloading::Library, String> {
+    let lib = load_bundled("remux")?;
+    // SAFETY: these signatures match the bundled remux.c bridge.
+    let abi = unsafe {
+        lib.get::<unsafe extern "C" fn() -> u32>(b"remux_abi\0")
+            .map_err(|e| e.to_string())?()
+    };
+    if abi != 16 {
+        return Err(format!("Unsupported GPAC ABI {abi}"));
+    }
+    Ok(lib)
+}
+
+pub fn verify_runtime() -> Result<(), String> {
+    library().map(drop)
+}
+
+/// Both paths must be distinct, disposable scratch files. Only the caller
+/// can publish a verified result to the user's destination.
+pub fn mux<'a>(
+    video: &Path,
+    output: &Path,
+    source: Source<'a>,
+    layout: Layout,
+    stop: &'a AtomicBool,
+) -> Result<(), String> {
+    if video == output || layout.rate == 0 || layout.frames == 0 {
+        return Err("Invalid original-track request".into());
+    }
+    let directory = path_string(output.parent().ok_or("Missing output directory")?)?;
+    let video = path_string(video)?;
+    let output = path_string(output)?;
+    let _guard = SESSION
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if stop.load(Ordering::Relaxed) {
+        return Err("Export cancelled".into());
+    }
+    let lib = library()?;
+    // SAFETY: the function belongs to the loaded versioned bridge, which
+    // stays loaded through all calls, including error cleanup.
+    let remux = unsafe { lib.get::<Mux>(b"remux_original\0") }.map_err(|e| e.to_string())?;
+    let (kind, size, cookie, priming) = match &source {
+        Source::File { format, size, .. } => (*format as u32, *size, &[][..], 0),
+        Source::Caf {
+            cookie, priming, ..
+        } => (5, 0, *cookie, *priming),
+    };
+    let state = Mutex::new(Stream {
+        source,
+        stop,
+        position: None,
+        packet: Vec::new(),
+        error: None,
+    });
+    let input = Input {
+        kind,
+        rate: layout.rate,
+        frames: layout.frames,
+        size,
+        dual: layout.dual.into(),
+        original_first: layout.original_first.into(),
+        original_default: layout.original_default.into(),
+        cookie: cookie.as_ptr(),
+        cookie_size: u32::try_from(cookie.len()).map_err(|e| e.to_string())?,
+        priming,
+        opaque: std::ptr::from_ref(&state).cast(),
+        read_at,
+        next_packet,
+    };
+    let mut error = [0 as c_char; 512];
+    // SAFETY: input, paths and callbacks live until the synchronous call
+    // returns. The bridge bounds and NUL-terminates its error message.
+    let result = unsafe {
+        remux(
+            &input,
+            video.as_ptr(),
+            directory.as_ptr(),
+            output.as_ptr(),
+            error.as_mut_ptr(),
+            error.len() as u32,
+        )
+    };
+    if stop.load(Ordering::Relaxed) {
+        return Err("Export cancelled".into());
+    }
+    if let Some(e) = state
+        .into_inner()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .error
+    {
+        return Err(e);
+    }
+    if result == 0 {
+        return Ok(());
+    }
+    // SAFETY: error starts zeroed and the bridge preserves its final NUL.
+    let message = unsafe { CStr::from_ptr(error.as_ptr()) }.to_string_lossy();
+    Err(format!("Original audio mux failed ({result}): {message}"))
+}

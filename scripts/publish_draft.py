@@ -23,6 +23,12 @@ def publish(tag, folder):
         checksum = installer.with_suffix(installer.suffix + ".sha256")
         require(checksum.read_text().strip() == f"{manifest['installer_sha256']}  {name}", "Checksum file mismatch")
         assets.extend([str(installer), str(checksum), str(installer.with_suffix(".json"))])
+        source_name = manifest["gpac_source"]
+        require(Path(source_name).name == source_name, "Invalid GPAC source filename")
+        source = folder / source_name
+        require(sha256(source) == manifest["gpac_source_sha256"], "GPAC source checksum mismatch")
+        if str(source) not in assets:
+            assets.append(str(source))
     lookup = subprocess.run(["gh", "release", "view", tag, "--json", "isDraft"], text=True, capture_output=True)
     if lookup.returncode == 0:
         require(json.loads(lookup.stdout)["isDraft"], "Refusing to replace assets of a published release")

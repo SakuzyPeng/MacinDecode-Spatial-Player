@@ -69,15 +69,21 @@ Windows 打包回归还使用独立产品 GUID、注册表键和临时安装目�
 压缩包，核对脚本里固定的 SHA-256 后解到被忽略的 `.ci-inputs/video-export/`，命中标记时直接复用；再以 SDK 头文件
 编译 `native.c` 为 `writer` 垫片，与 FFmpeg 9.1 的 LGPL 动态库一起放进 Cargo `OUT_DIR/video-export`。CI 将
 `.ci-inputs/video-export/` 与 Cargo 构建目录一起缓存。缓存键包含目标平台、Xcode 版本标记以及
-`crates/macinrender/Cargo.toml` 和 `scripts/prepare_video_export.py` 的哈希。没有网络又没有缓存时，
+`crates/macinrender/Cargo.toml` 、`scripts/prepare_video_export.py`、`scripts/prepare_gpac.py` 和 GPAC 构建配方的哈希。没有网络又没有缓存时，
 默认 feature 的构建会失败。去掉 `video-export` 即可构建不含导出的版本。
+
+`scripts/prepare_gpac.py` 校验并缓存 GPAC 26.02.0 源码压缩包，用 CMake 原生编译 `libgpac` 和独立的 `remux` 动态库。
+只保留本地文件、ISO BMFF 编辑和所需的帧解析器，关闭网络、动态插件和 GPAC 的 FFmpeg 依赖。
+构建配方保留 MOV 中 ALAC 的 QuickTime v1 配置。解压目录及中间文件在构建结束时清理。
+安装包旁的 `gpac-*-source.zip` 包含校验过的上游源码、修改、构建脚本及替换说明。发布脚本核对清单中的 SHA-256 并一同上传。
+原轨和双轨导出按需加载这个模块，播放和普通双耳导出沿用原有路径。
 
 `package.py` 从本次 Cargo 调用的构建脚本输出里找到这一目录（`export_runtime.build`），按 `NAMES` 精确复制到载荷：
 Windows 为 EXE 旁的 `video-export/`，macOS 为 `Contents/Frameworks/video-export/` 并逐个 ad-hoc 签名。MSI、`.app`
 和解包后的载荷都要求文件集合与 `NAMES` 完全一致。运行时加载证据检查只放行这一目录里的这些文件，其他应用旁、
 构建目录或 Homebrew 中的动态库仍然拒绝。
 
-图形窗口检查（`--smoke-test`）会校验打包的 ProRes 编码器，
+图形窗口检查（`--smoke-test`）会校验打包的 ProRes 编码器、GPAC 动态库加载及 ABI 版本，
 再用内置 Demo 导出一段 256×144 的 ProRes SDR 短片（`prores: true`、`hdr: false`）。任一步失败，报告中的
 `video_export` 都会设为 `false`，打包失败。这项检查不覆盖 HEVC 或 Dolby Vision。要验证这两条路径，可在具备 GPU、
 HEVC Main 10 编码器、`ffmpeg` 和 `ffprobe` 的机器上单独运行

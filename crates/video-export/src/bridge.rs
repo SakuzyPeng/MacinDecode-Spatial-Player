@@ -29,15 +29,8 @@ macro_rules! api {
         }
         impl Api {
             pub fn load() -> Result<Arc<Self>,String> {
-                let path = runtime()?.join(if cfg!(windows) {"writer.dll"} else {"writer.dylib"});
-                // SAFETY: resolve only the bridge installed with this build. Its dependent DLLs
-                // must be loaded from the same package, even if other apps installed FFmpeg.
-                #[cfg(windows)]
-                let lib = unsafe { libloading::os::windows::Library::load_with_flags(&path,0x1100) }.map(libloading::Library::from);
-                #[cfg(not(windows))]
-                let lib = unsafe { libloading::Library::new(&path) };
-                let lib=lib.map_err(|e| format!("Load {}: {e}",path.display()))?;
-                // SAFETY: signatures match the C bridge compiled by this crate, held by _lib.
+                let lib = load_bundled("writer")?;
+            // SAFETY: signatures match the C bridge compiled by this crate, held by _lib.
                 unsafe { Ok(Arc::new(Self {
                     $($f:*lib.get(concat!("writer_",stringify!($f),"\0").as_bytes()).map_err(|e|e.to_string())?,)*
                     _lib:lib,
@@ -100,4 +93,20 @@ pub fn runtime() -> Result<PathBuf, String> {
         "The video export runtime is missing from {}",
         bundled.display()
     ))
+}
+
+/// Only the two bridges compiled with the application are entry points.
+pub(super) fn load_bundled(stem: &str) -> Result<libloading::Library, String> {
+    let path = runtime()?.join(format!(
+        "{stem}.{}",
+        if cfg!(windows) { "dll" } else { "dylib" }
+    ));
+    // SAFETY: Resolve private libraries by absolute path. On Windows restrict
+    // further DLL resolution to the DLL directory and default search directories.
+    #[cfg(windows)]
+    let lib = unsafe { libloading::os::windows::Library::load_with_flags(&path, 0x1100) }
+        .map(libloading::Library::from);
+    #[cfg(not(windows))]
+    let lib = unsafe { libloading::Library::new(&path) };
+    lib.map_err(|e| format!("Load {}: {e}", path.display()))
 }

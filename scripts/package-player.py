@@ -38,6 +38,7 @@ def main():
     from package import (BINARY, ROOT, TOOLS, MAC_MINIMUM, license_report, make_app,
                          output, run, sha256, verify_app)
     import export_runtime
+    import prepare_gpac
     from prepare_inputs import prepare
     from verify_runtime import require, run_smoke, verify_binary
 
@@ -75,6 +76,7 @@ def main():
         export_runtime.stage(video_runtime, package / "video-export", "windows")
     else:
         raise SystemExit("Packaging is supported on macOS ARM64 and Windows x64")
+    prepare_gpac.source_bundle(args.output)
     dependencies = verify_binary(executable, target)
     with tempfile.TemporaryDirectory(prefix="macindecode-bundle-check-") as data:
         runtime = run_smoke(executable, pathlib.Path(data))

@@ -18,6 +18,7 @@ import xml.etree.ElementTree as ET
 
 import export_runtime
 import prepare_video_export
+import prepare_gpac
 from verify_runtime import require, run_smoke, verify_binary
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -168,6 +169,14 @@ def license_report(destination):
                     "text": "FFmpeg 9.1 · LGPL-2.1-or-later\nCorresponding source and build instructions: " + source_url
                             + "\n\n" + "\n\n".join(path.name + "\n" + path.read_text(encoding="utf-8", errors="replace") for path in notices),
                     "used_by": [{"crate": {"name": "FFmpeg shared libraries", "version": "9.1", "repository": source_url}}]})
+    gpac = prepare_gpac.prepare(target)
+    cleaned.append({"id": "LGPL-2.1-or-later", "name": f"GPAC {prepare_gpac.VERSION}",
+                    "text": "GPAC © Telecom Paris. Modified to retain QuickTime ALAC data (2026-12-16). "
+                            "The corresponding source and build instructions "
+                            "are in the gpac-*-source.zip archive next to the installer.\n"
+                            + prepare_gpac.SOURCE + "\n\n" + (gpac / "COPYING").read_text(encoding="utf-8"),
+                    "used_by": [{"crate": {"name": "GPAC", "version": prepare_gpac.VERSION,
+                                            "repository": "https://github.com/gpac/gpac"}}]})
     serialized = json.dumps({"licenses": cleaned}, ensure_ascii=False, indent=2)
     if not destination.exists() or destination.read_text(encoding="utf-8") != serialized:
         destination.write_text(serialized, encoding="utf-8")
@@ -390,7 +399,9 @@ def build(target, tag):
         runtime = run_smoke(executable, work / "isolated profile")
         # Local paths used during verification are not distributed in manifests.
         runtime.pop("loaded_modules", None)
-        manifest = {"version": version, "artifact_version": artifact_version, "target": target,
+        gpac_source = prepare_gpac.source_bundle(dist)
+        manifest = {"gpac_source": gpac_source.name, "gpac_source_sha256": sha256(gpac_source),
+                    "version": version, "artifact_version": artifact_version, "target": target,
                     "source_commit": commit, "working_tree_dirty": dirty, "installer": installer.name,
                     "installer_sha256": sha256(installer), "executable_sha256": sha256(executable),
                     "cargo_lock_sha256": sha256(ROOT / "Cargo.lock"), "rustc": output(["rustc", "--version"]),

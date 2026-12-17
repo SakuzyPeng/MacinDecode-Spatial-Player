@@ -5,6 +5,7 @@
 
 mod bridge;
 mod external;
+pub mod remux;
 
 pub use bridge::runtime;
 use bridge::{Api, Handle, Options};

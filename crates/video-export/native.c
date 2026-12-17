@@ -254,7 +254,14 @@ static int write_header(Writer *w) {
     }
     w->file->strict_std_compliance = FF_COMPLIANCE_UNOFFICIAL;
   }
-  int rc = avformat_write_header(w->file, NULL);
+  // The default millisecond movie clock rounds AAC priming edits before
+  // remux. Keep exact sample and frame boundaries for the second track.
+  int rate = w->opt.audio_rate > 0 ? w->opt.audio_rate : 48000;
+  int rc = av_opt_set_int(w->file->priv_data, "movie_timescale",
+                          rate / av_gcd(rate, w->opt.fps) * w->opt.fps, 0);
+  if (rc < 0)
+    return rc;
+  rc = avformat_write_header(w->file, NULL);
   if (rc < 0)
     return rc;
   w->header = 1;

@@ -5,9 +5,9 @@ import shutil
 import subprocess
 
 NAMES = {
-    "windows": {"writer.dll", "avcodec-63.dll", "avformat-63.dll", "avutil-61.dll",
+    "windows": {"libgpac.dll", "remux.dll", "writer.dll", "avcodec-63.dll", "avformat-63.dll", "avutil-61.dll",
                 "swresample-7.dll", "swscale-10.dll", "libvpl.dll"},
-    "macos": {"writer.dylib", "libavcodec.63.dylib", "libavformat.63.dylib",
+    "macos": {"libgpac.dylib", "remux.dylib", "writer.dylib", "libavcodec.63.dylib", "libavformat.63.dylib",
               "libavutil.61.dylib", "libswresample.7.dylib", "libswscale.10.dylib"},
 }
 

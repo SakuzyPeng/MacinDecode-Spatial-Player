@@ -15,21 +15,31 @@ fn main() {
     println!("cargo:rerun-if-changed=native.c");
     println!("cargo:rerun-if-changed=../../scripts/native/video-export/rpu_nal.h");
     println!("cargo:rerun-if-changed=../../scripts/prepare_video_export.py");
+    println!("cargo:rerun-if-changed=../../scripts/native/video-export/gpac");
+    println!("cargo:rerun-if-changed=../../scripts/prepare_gpac.py");
     let windows = target.ends_with("msvc");
     let python = if cfg!(windows) { "python" } else { "python3" };
-    let sdk = Command::new(python)
-        .args(["../../scripts/prepare_video_export.py", "--target", &target])
-        .output()
-        .expect("run SDK fetcher");
-    assert!(
-        sdk.status.success(),
-        "SDK preparation failed: {}",
-        String::from_utf8_lossy(&sdk.stderr)
-    );
-    let sdk = PathBuf::from(String::from_utf8(sdk.stdout).unwrap().trim());
+    let prepare = |script: &str| {
+        let sdk = Command::new(python)
+            .args([script, "--target", &target])
+            .output()
+            .expect("run SDK fetcher");
+        assert!(
+            sdk.status.success(),
+            "SDK preparation failed: {}",
+            String::from_utf8_lossy(&sdk.stderr)
+        );
+        PathBuf::from(String::from_utf8(sdk.stdout).unwrap().trim())
+    };
+    let sdk = prepare("../../scripts/prepare_video_export.py");
+    let gpac = prepare("../../scripts/prepare_gpac.py");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let runtime = out.join("video-export");
     fs::create_dir_all(&runtime).unwrap();
+    for stem in ["libgpac", "remux"] {
+        let file = format!("{stem}.{}", if windows { "dll" } else { "dylib" });
+        fs::copy(gpac.join(&file), runtime.join(&file)).unwrap();
+    }
     let lib = sdk.join("lib");
     let bin = if windows {
         sdk.join("bin")

@@ -65,7 +65,7 @@ jobs:
           # ADM Core, its islands and codecs are Cargo dependencies built in
           # the target directory; they follow the renderer revision. The
           # license tool has an independent cache below.
-          key: ${{ matrix.target }}-static-v1-xcode26.3-${{ hashFiles('crates/macinrender/Cargo.toml', 'scripts/prepare_video_export.py') }}
+          key: ${{ matrix.target }}-static-v1-xcode26.3-${{ hashFiles('crates/macinrender/Cargo.toml', 'scripts/prepare_video_export.py', 'scripts/prepare_gpac.py', 'scripts/native/video-export/gpac/*') }}
           # v3: the islands are built per Cargo profile by mradm-islands-sys.
           prefix-key: v3-cargo-native
           cache-workspace-crates: true
@@ -154,6 +154,7 @@ jobs:
           name: installer-${{ matrix.target }}
           path: |
             dist/*.msi
+            dist/gpac-*-source.zip
             dist/*.pkg
             dist/*.sha256
             dist/*.json
