@@ -1333,11 +1333,15 @@ fn draw_field_row(
         child_ui.spacing_mut().interact_size.y = 20.0;
         if child_ui
             .add(
-                egui::Button::new(RichText::new("Copy").size(10.5).color(theme::TEXT))
-                    .fill(theme::SURFACE)
-                    .stroke(Stroke::new(1.0, ui_kit::BORDER_STRONG))
-                    .corner_radius(egui::CornerRadius::ZERO)
-                    .min_size(egui::vec2(44.0, 20.0)),
+                egui::Button::new(
+                    RichText::new(tr::bitstream_copy_value())
+                        .size(10.5)
+                        .color(theme::TEXT),
+                )
+                .fill(theme::SURFACE)
+                .stroke(Stroke::new(1.0, ui_kit::BORDER_STRONG))
+                .corner_radius(egui::CornerRadius::ZERO)
+                .min_size(egui::vec2(44.0, 20.0)),
             )
             .clicked()
         {
@@ -1604,8 +1608,15 @@ mod tests {
 
     #[test]
     fn the_copy_button_stays_clickable_under_the_pointer() {
+        use crate::i18n::{self, Language};
+        i18n::with_language(Language::English, || check_copy_button("Copy"));
+        i18n::with_language(Language::SimplifiedChinese, || check_copy_button("复制"));
+    }
+
+    fn check_copy_button(label: &str) {
         use super::*;
         let ctx = egui::Context::default();
+        theme::install(&ctx);
         let pos = egui::pos2(475.0, 20.0);
         let mut copied = Vec::new();
         for frame in 0..9 {
@@ -1635,6 +1646,9 @@ mod tests {
                 },
             );
             output.textures_delta.clear();
+            if frame == 5 {
+                text_bounds(&output, label).expect(label);
+            }
             for command in output.platform_output.commands {
                 if let egui::OutputCommand::CopyText(text) = command {
                     copied.push(text);

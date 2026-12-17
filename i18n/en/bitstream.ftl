@@ -54,3 +54,4 @@ bitstream-clear = Clear
 bitstream-no-match = No matching bitstream fields.
 bitstream-column-field = Field
 bitstream-column-value = Value
+bitstream-copy-value = Copy

@@ -54,3 +54,4 @@ bitstream-clear = 清除
 bitstream-no-match = 没有匹配的位流字段。
 bitstream-column-field = 字段
 bitstream-column-value = 值
+bitstream-copy-value = 复制
