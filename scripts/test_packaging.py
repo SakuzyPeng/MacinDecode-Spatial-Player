@@ -1,13 +1,15 @@
 import struct
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from unittest.mock import patch
 from zipfile import ZipFile
 
+import export_runtime
 import prepare_gpac
 from verify_runtime import clean_environment, pe_imports, verify_binary, verify_modules
-from package import APP_ID, BINARY, build_msi, guid, verify_app
+from package import APP_ID, BINARY, ROOT, build_msi, guid, verify_app
 
 
 def pe_fixture(direct="kernel32.dll", delayed=None):
@@ -59,6 +61,15 @@ class InstallerIdentityTests(unittest.TestCase):
 
 
 class RuntimeAuditTests(unittest.TestCase):
+    def test_msi_includes_every_staged_export_library(self):
+        wix = ET.parse(ROOT / "packaging/windows/player.wxs")
+        files = wix.findall(".//w:Directory[@Id='EXPORTFOLDER']/w:Component/w:File",
+                            {"w": "http://wixtoolset.org/schemas/v4/wxs"})
+        self.assertCountEqual(
+            [file.attrib["Source"] for file in files],
+            [f"$(var.ExportRuntime)\\{name}" for name in export_runtime.NAMES["windows"]],
+        )
+
     def test_system_dxil_converter_is_distinct_from_the_dxc_runtime(self):
         with tempfile.TemporaryDirectory() as folder:
             binary = Path(folder) / "player.exe"

@@ -27,6 +27,8 @@
             <Component Id="VideoExportRuntime" Guid="{70E55A98-7E44-4D34-B2C7-C208B0AB272D}">
               <RegistryValue Root="HKCU" Key="Software\MacinDecode\SpatialPlayer\Installer" Name="VideoExport" Type="integer" Value="2" KeyPath="yes" />
               <File Source="$(var.ExportRuntime)\writer.dll" />
+              <File Source="$(var.ExportRuntime)\remux.dll" />
+              <File Source="$(var.ExportRuntime)\libgpac.dll" />
               <File Source="$(var.ExportRuntime)\avcodec-63.dll" />
               <File Source="$(var.ExportRuntime)\avformat-63.dll" />
               <File Source="$(var.ExportRuntime)\avutil-61.dll" />
