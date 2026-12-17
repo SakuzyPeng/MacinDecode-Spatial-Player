@@ -224,6 +224,7 @@ impl Window {
                 egui::DragValue::new(&mut value)
                     .speed(0.01)
                     .max_decimals(6)
+                    .update_while_editing(false)
                     .custom_formatter(move |s, _| {
                         if editing {
                             format!("{s:.6}")
@@ -234,8 +235,27 @@ impl Window {
                     .custom_parser(parse_position),
             )
             .on_hover_text(format!("{seconds:.6} s · Drag or enter seconds or mm:ss"));
-        if response.changed() {
-            self.set_position(c, target, (value * f64::from(t.rate)).round() as u64, 1);
+        if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            // egui reports lost focus for two passes. Discard the draft before
+            // DragValue can commit it on the pass after Escape.
+            ui.data_mut(|data| data.remove::<String>(id));
+        } else if !editing && response.clicked() {
+            // DragValue selects the length of the compact clock on click.
+            // The text editor opens with the full-precision seconds instead.
+            use egui::text::{CCursor, CCursorRange};
+            let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+            state.cursor.set_char_range(Some(CCursorRange::two(
+                CCursor::default(),
+                CCursor::new(format!("{seconds:.6}").len()),
+            )));
+            state.store(ui.ctx(), id);
+            self.playing = false;
+        }
+        // TextEdit also marks intermediate keystrokes as changed. Only move
+        // the playhead when a drag or a committed edit changes the sample.
+        let updated = (value * f64::from(t.rate)).round() as u64;
+        if response.changed() && updated != sample {
+            self.set_position(c, target, updated, 1);
         }
         response.dragged()
     }
@@ -450,6 +470,68 @@ mod tests {
             pressed,
             repeat: false,
             modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    #[test]
+    fn typing_a_trim_replaces_the_whole_value_and_retimes_once_on_commit() {
+        for (input, commit, end, frame) in [
+            ("2", egui::Key::Enter, 2, 119),
+            ("00:30.00", egui::Key::Enter, 30, 900),
+            ("12", egui::Key::Escape, 42, 900),
+        ] {
+            let ctx = egui::Context::default();
+            theme::install(&ctx);
+            let mut w = window();
+            let c = Config::default();
+            w.clip = true;
+            w.frame = 900;
+            let draw = |w: &mut Window, events| {
+                let mut out = ctx.run_ui(
+                    egui::RawInput {
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        ui_kit::compact_controls(ui);
+                        w.transport(ui, &c, false);
+                    },
+                );
+                out.textures_delta.clear();
+                out
+            };
+            let pos = draw(&mut w, vec![])
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text() == "00:42.00" => {
+                        Some(t.visual_bounding_rect().center())
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            for pressed in [true, false] {
+                draw(
+                    &mut w,
+                    vec![
+                        Event::PointerMoved(pos),
+                        Event::PointerButton {
+                            pos,
+                            pressed,
+                            button: egui::PointerButton::Primary,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                );
+            }
+            draw(&mut w, vec![]);
+            for ch in input.chars() {
+                draw(&mut w, vec![Event::Text(ch.to_string())]);
+                assert_eq!((w.bounds[1], w.frame), (w.total, 900));
+            }
+            draw(&mut w, vec![key(commit, true)]);
+            draw(&mut w, vec![key(commit, false)]);
+            assert_eq!((w.bounds[1], w.frame), (end * 44_100, frame), "{input}");
         }
     }
 
