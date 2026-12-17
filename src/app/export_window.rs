@@ -37,6 +37,7 @@ use std::{
 };
 
 mod inspector;
+mod timeline;
 
 struct PanEdit {
     endpoint: usize,
@@ -373,6 +374,37 @@ fn preview_heading(ui: &mut egui::Ui, c: &Config, stage: &Stage, surface: HdrSta
     });
 }
 
+fn picture_rect(space: Rect, [width, height]: [u32; 2]) -> Rect {
+    let aspect = width as f32 / height as f32;
+    let w = space.width().min(space.height() * aspect);
+    Rect::from_center_size(space.center(), vec2(w, w / aspect))
+}
+
+fn output_summary(ui: &mut egui::Ui, c: &Config, page: bool) {
+    let codec = if c.prores { "ProRes 422" } else { "HEVC 10" };
+    let color = match (c.hdr, c.prores) {
+        (false, _) => "SDR Rec.709",
+        (true, true) => "HDR HLG",
+        (true, false) => "DV 8.4 HLG",
+    };
+    let spec = format!(
+        "{}×{} · {} fps · {codec} · {color}",
+        c.size[0], c.size[1], c.fps
+    );
+    ui.horizontal(|ui| {
+        ui_kit::badge(ui, &spec, ui_kit::BadgeTone::Neutral);
+        let hint = if page {
+            "Lyrics page"
+        } else {
+            "Drag to orbit · Scroll to zoom"
+        };
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.add(egui::Label::new(RichText::new(hint).size(11.).color(theme::MUTED)).truncate())
+                .on_hover_text(hint);
+        });
+    });
+}
+
 fn preview_camera_input(ui: &egui::Ui, rect: Rect, camera: &mut Camera) {
     let response = ui.interact(rect, ui.id().with("camera-drag"), egui::Sense::drag());
     if response.dragged() {
@@ -382,7 +414,7 @@ fn preview_camera_input(ui: &egui::Ui, rect: Rect, camera: &mut Camera) {
     if response.hovered() {
         let scroll = ui.input(|i| i.smooth_scroll_delta.y);
         if scroll != 0. {
-            camera.zoom(scroll);
+            camera.zoom(-scroll);
         }
     }
 }
@@ -546,11 +578,13 @@ fn idle_controls<'a>(
     completed: Option<&'a Path>,
 ) -> Option<FooterAction<'a>> {
     let mut action = None;
+    ui_kit::control_row(ui);
     ui.horizontal(|ui| {
-        if ui.button("Choose…").clicked() {
+        if ui_kit::secondary_button(ui, "Choose…").clicked() {
             action = Some(FooterAction::Choose);
         }
-        ui.add(egui::Label::new(path.to_string_lossy()).truncate());
+        ui.add(egui::Label::new(path.to_string_lossy()).truncate())
+            .on_hover_text(path.display().to_string());
     });
     // Reserve the action buttons first. The estimate and result share the
     // remaining width so a status change never adds a third row.
@@ -580,7 +614,8 @@ fn idle_controls<'a>(
             ui.monospace(estimate);
             if !message.is_empty() {
                 ui.separator();
-                ui.add(egui::Label::new(message).truncate());
+                ui.add(egui::Label::new(message).truncate())
+                    .on_hover_text(message);
             }
         });
     });
@@ -594,9 +629,20 @@ fn progress_controls(
 ) -> egui::Response {
     if let Some(p) = progress {
         let fraction = (p.frames as f64 / p.total.max(1) as f64).min(1.);
-        ui.add(
+        ui.visuals_mut().extreme_bg_color = theme::STAGE;
+        let bar = ui.add(
             egui::ProgressBar::new(fraction as f32)
+                .fill(theme::ACCENT_SOFT)
+                .corner_radius(0.)
                 .text(format!("{} · {} / {} frames", p.stage, p.frames, p.total)),
+        );
+        let rail = bar.rect;
+        ui.painter()
+            .hline(rail.x_range(), rail.bottom(), Stroke::new(3., theme::MUTED));
+        ui.painter().hline(
+            rail.left()..=rail.left() + rail.width() * fraction as f32,
+            rail.bottom(),
+            Stroke::new(3., theme::ACCENT),
         );
     } else {
         ui.label("Preparing export…");
@@ -699,8 +745,11 @@ impl Window {
             self.stage.assets = Some(assets.clone());
             c.lyrics = self.stage.lyric_style(c);
         }
+        self.shortcuts(root.ctx(), c);
         footer_panel().show(root, |ui| self.footer(ui, c, gpu));
+        let previous = self.timeline(c);
         self.settings_panel(root, c, |samples| gpu.supports(samples), live_camera);
+        self.retime(previous, c);
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(theme::BACKGROUND).inner_margin(12.))
             .show(root, |ui| self.canvas(ui, c, gpu, hdr));
@@ -713,7 +762,99 @@ impl Window {
         }
     }
 
-    fn canvas(&mut self, ui: &mut egui::Ui, c: &Config, gpu: &Gpu, hdr: &HdrSurfaces) {
+    fn preview_matches(&self, t: Timeline) -> bool {
+        self.preview.as_ref().is_some_and(|p| {
+            p.timeline.start == t.start && p.timeline.end == t.end && p.timeline.fps == t.fps
+        })
+    }
+
+    fn advance_preview(&mut self, t: Timeline) {
+        let now = Instant::now();
+        let delta = (now - self.last).as_secs_f64();
+        self.last = now;
+        if self.playing
+            && self.preview_matches(t)
+            && self.preview.as_ref().is_some_and(|p| p.picture().is_some())
+        {
+            self.carry += delta.min(0.25) * f64::from(t.fps);
+            self.frame = (self.frame + self.carry as u64) % t.frame_count().max(1);
+            self.carry = self.carry.fract();
+        }
+    }
+
+    fn pan_banner(&mut self, ui: &mut egui::Ui, c: &mut Config) {
+        let Some(edit) = &self.editing_pan else {
+            return;
+        };
+        let point = if edit.endpoint == 0 { "Start" } else { "End" };
+        let camera = self.stage.camera;
+        egui::Frame::NONE
+            .fill(theme::ACCENT_SOFT)
+            .stroke(Stroke::new(1., theme::ACCENT))
+            .inner_margin(5.)
+            .show(ui, |ui| {
+                ui_kit::horizontal_controls(ui, |ui| {
+                    ui.strong(format!("Pan · {point}"));
+                    ui.monospace(format!(
+                        "Az {:+.0}° / El {:+.0}°",
+                        camera.azimuth_degrees(),
+                        camera.elevation_degrees()
+                    ));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui_kit::secondary_button(ui, "Cancel")
+                            .on_hover_text("Discard this angle (Esc)")
+                            .clicked()
+                        {
+                            self.finish_pan(c, false);
+                        }
+                        if ui_kit::primary_button(ui, "Use this angle").clicked() {
+                            self.finish_pan(c, true);
+                        }
+                    });
+                });
+            });
+    }
+
+    fn preview_layout(
+        &mut self,
+        ui: &mut egui::Ui,
+        c: &mut Config,
+        surface: HdrState,
+    ) -> Option<(Rect, bool)> {
+        ui_kit::compact_controls(ui);
+        preview_heading(ui, c, &self.stage, surface);
+        let page = self.stage.lyric_style(c).mode == crate::lyrics::Mode::Page;
+        output_summary(ui, c, page);
+        if self.total == 0 {
+            ui.label(if self.probe.is_some() {
+                "Reading source duration…"
+            } else {
+                "Source duration unavailable"
+            });
+            return None;
+        }
+        self.pan_banner(ui, c);
+        self.advance_preview(self.timeline(c));
+        // Reserve exactly four compact rows plus the gaps below the picture.
+        let height = (ui.available_height() - 144.).max(64.);
+        let (monitor, _) =
+            ui.allocate_exact_size(vec2(ui.available_width(), height), egui::Sense::hover());
+        let trimming = self.transport(ui, c, page);
+        let rect = picture_rect(monitor.shrink(7.), c.size);
+        ui.painter().rect(
+            monitor,
+            0.,
+            theme::STAGE,
+            Stroke::new(1., ui_kit::BORDER_STRONG),
+            egui::StrokeKind::Inside,
+        );
+        if !page && self.job.is_none() {
+            preview_camera_input(ui, rect, &mut self.stage.camera);
+        }
+        Some((rect, trimming))
+    }
+
+    fn canvas(&mut self, ui: &mut egui::Ui, c: &mut Config, gpu: &Gpu, hdr: &HdrSurfaces) {
         let viewport = ui.ctx().viewport_id();
         let surface = hdr.state(viewport);
         let samples = if c.hdr || matches!(surface, HdrState::Active(_)) {
@@ -722,20 +863,14 @@ impl Window {
             None
         };
         hdr.request(viewport, c.hdr && samples.is_some());
-        let now = Instant::now();
-        let delta = (now - self.last).as_secs_f64();
-        self.last = now;
-        preview_heading(ui, c, &self.stage, hdr.state(viewport));
-        if self.total == 0 {
-            ui.label("Reading source duration…");
+        let Some((rect, trimming)) = self.preview_layout(ui, c, hdr.state(viewport)) else {
             return;
-        }
+        };
         let t = self.timeline(c);
-        if self.preview.as_ref().is_none_or(|p| {
-            p.timeline.start != t.start || p.timeline.end != t.end || p.timeline.fps != t.fps
-        }) {
+        let painter = ui.painter().with_clip_rect(rect);
+        painter.rect_filled(rect, 0., theme::BACKGROUND);
+        if !trimming && !self.preview_matches(t) {
             self.preview = None;
-            self.frame = 0;
             self.carry = 0.;
             match Preview::new(self.source.clone(), t) {
                 Ok(p) => self.preview = Some(p),
@@ -745,27 +880,13 @@ impl Window {
                 }
             }
         }
-        let preview = self.preview.as_ref().unwrap();
-        // Do not run the clock ahead of the first decoded picture during preroll.
+        let Some(preview) = self.preview.as_ref() else {
+            return;
+        };
+        if !trimming {
+            preview.seek(self.frame);
+        }
         let frame = preview.picture();
-        if self.playing && frame.is_some() {
-            self.carry += delta.min(0.25) * f64::from(c.fps);
-            self.frame = (self.frame + self.carry as u64) % t.frame_count().max(1);
-            self.carry = self.carry.fract();
-        }
-        preview.seek(self.frame);
-        let width = ui.available_width();
-        let height = (ui.available_height() - 135.).max(100.);
-        let aspect = c.size[0] as f32 / c.size[1] as f32;
-        let (space, _) = ui.allocate_exact_size(vec2(width, height), egui::Sense::hover());
-        let w = width.min(height * aspect);
-        let rect = Rect::from_center_size(space.center(), vec2(w, w / aspect));
-        let page = self.stage.lyric_style(c).mode == crate::lyrics::Mode::Page;
-        if !page {
-            preview_camera_input(ui, rect, &mut self.stage.camera);
-        }
-        let painter = ui.painter().with_clip_rect(rect);
-        painter.rect_filled(rect, 0., theme::BACKGROUND);
         let static_pose;
         let c = if self.editing_pan.is_some() {
             static_pose = Config {
@@ -781,9 +902,9 @@ impl Window {
                 settings: c,
                 stage: &self.stage,
                 frame: &pic,
-                seconds: index as f64 / f64::from(t.fps),
-                source_seconds: t.sample(index) as f64 / f64::from(t.rate),
-                duration: t.motion_duration(),
+                seconds: index as f64 / f64::from(preview.timeline.fps),
+                source_seconds: preview.timeline.sample(index) as f64 / f64::from(t.rate),
+                duration: preview.timeline.motion_duration(),
             };
             self.preview_renderer
                 .paint(&painter, rect, &picture, gpu, surface, samples);
@@ -801,169 +922,15 @@ impl Window {
         painter.rect_stroke(
             rect,
             0.,
-            Stroke::new(1., theme::BORDER),
+            if self.editing_pan.is_some() {
+                Stroke::new(2., theme::ACCENT)
+            } else {
+                Stroke::new(1., theme::BORDER)
+            },
             egui::StrokeKind::Inside,
         );
-        self.preview_controls(ui, c, t);
-        self.trim_timeline(ui, c);
-        if !page {
-            self.motion_readout(ui, c, t);
-        }
     }
 
-    fn preview_controls(&mut self, ui: &mut egui::Ui, c: &Config, t: Timeline) {
-        ui.horizontal(|ui| {
-            if ui
-                .button(if self.playing { "Pause" } else { "Play" })
-                .clicked()
-            {
-                self.playing = !self.playing;
-            }
-            if ui.button("Reset").clicked() {
-                self.frame = 0;
-            }
-            ui.monospace(timecode(
-                t.sample(self.frame) as f64 / f64::from(t.rate),
-                c.fps,
-            ));
-            ui.selectable_value(&mut self.clip, false, "Full");
-            ui.selectable_value(&mut self.clip, true, "Clip");
-        });
-    }
-
-    fn motion_readout(&self, ui: &mut egui::Ui, c: &Config, t: Timeline) {
-        let duration = t.motion_duration();
-        let seconds = self.frame as f64 / f64::from(c.fps);
-        let camera = c.camera(self.stage.camera, seconds, duration);
-        ui.horizontal(|ui| {
-            let (wave, _) = ui.allocate_exact_size(vec2(145., 22.), egui::Sense::hover());
-            let interval = match c.motion {
-                Motion::Sway => f64::from(c.sway_period),
-                Motion::Orbit => f64::from(c.orbit_period),
-                _ => duration,
-            };
-            let points = (0..=50)
-                .map(|i| {
-                    let frac = i as f32 / 50.;
-                    let a = c.camera(self.stage.camera, interval * f64::from(frac), duration);
-                    egui::pos2(
-                        wave.left() + wave.width() * frac,
-                        wave.center().y
-                            - crate::scene3d::camera::angle_delta(
-                                self.stage.camera.azimuth_degrees(),
-                                a.azimuth_degrees(),
-                            ) / 180.
-                                * wave.height()
-                                * 0.45,
-                    )
-                })
-                .collect();
-            ui.painter()
-                .add(egui::Shape::line(points, Stroke::new(1., theme::ACCENT)));
-            ui.monospace(format!(
-                "Az {:+.1}°   El {:+.1}°",
-                camera.azimuth_degrees(),
-                camera.elevation_degrees()
-            ));
-        });
-    }
-    #[allow(
-        clippy::many_single_char_names,
-        reason = "two clip endpoints and a horizontal screen coordinate"
-    )]
-    fn trim_timeline(&mut self, ui: &mut egui::Ui, c: &Config) {
-        let (rect, response) = ui.allocate_exact_size(
-            vec2(ui.available_width(), 20.),
-            egui::Sense::click_and_drag(),
-        );
-        let track = rect.shrink2(vec2(5., 5.));
-        let total = self.total;
-        let x = |s: u64| track.left() + track.width() * (s as f64 / total as f64) as f32;
-        let t = self.timeline(c);
-        let painter = ui.painter();
-        painter.rect_filled(track, 0., theme::HOVER);
-        painter.rect_filled(
-            Rect::from_min_max(
-                egui::pos2(x(t.start), track.top()),
-                egui::pos2(x(t.end), track.bottom()),
-            ),
-            0.,
-            theme::ACCENT_SOFT,
-        );
-        let handle = ui.id().with("trim-handle");
-        if let Some(p) = response.interact_pointer_pos() {
-            if response.drag_started() {
-                let nearest = if self.clip && (p.x - x(t.start)).abs() < 8. {
-                    1u8
-                } else if self.clip && (p.x - x(t.end)).abs() < 8. {
-                    2
-                } else {
-                    0
-                };
-                ui.data_mut(|d| d.insert_temp(handle, nearest));
-            }
-            if response.clicked() || response.dragged() {
-                self.playing = false;
-                let sample = ((f64::from(((p.x - track.left()) / track.width()).clamp(0., 1.)))
-                    * total as f64)
-                    .round() as u64;
-                match if response.clicked() {
-                    0
-                } else {
-                    ui.data(|d| d.get_temp::<u8>(handle)).unwrap_or(0)
-                } {
-                    1 => self.bounds[0] = sample.min(self.bounds[1] - 1),
-                    2 => self.bounds[1] = sample.max(self.bounds[0] + 1).min(total),
-                    _ => {
-                        self.frame = ((u128::from(sample.saturating_sub(t.start))
-                            * u128::from(c.fps)
-                            / u128::from(t.rate)) as u64)
-                            .min(t.frame_count().saturating_sub(1));
-                    }
-                }
-            }
-        }
-        for boundary in [t.start, t.end] {
-            painter.vline(x(boundary), rect.y_range(), Stroke::new(3., theme::ACCENT));
-        }
-        painter.vline(
-            x(t.sample(self.frame)),
-            rect.y_range(),
-            Stroke::new(1., theme::INK),
-        );
-        ui.add_enabled_ui(self.clip, |ui| {
-            ui.horizontal(|ui| {
-                let mut a = self.bounds[0] as f64 / f64::from(self.rate);
-                let mut b = self.bounds[1] as f64 / f64::from(self.rate);
-                ui.label("Start");
-                if ui
-                    .add(
-                        egui::DragValue::new(&mut a)
-                            .speed(0.01)
-                            .max_decimals(6)
-                            .suffix(" s"),
-                    )
-                    .changed()
-                {
-                    self.bounds[0] =
-                        ((a * f64::from(self.rate)).round() as u64).min(self.bounds[1] - 1);
-                }
-                ui.label("End");
-                if ui
-                    .add(
-                        egui::DragValue::new(&mut b)
-                            .speed(0.01)
-                            .max_decimals(6)
-                            .suffix(" s"),
-                    )
-                    .changed()
-                {
-                    self.bounds[1] = ((b * f64::from(self.rate)).round() as u64)
-                        .clamp(self.bounds[0] + 1, total);
-                }
-            })
-        });
-    }
     fn footer(&mut self, ui: &mut egui::Ui, c: &mut Config, gpu: &Gpu) {
         if let Some(job) = &self.job {
             let progress = job.progress.lock().unwrap().clone();
@@ -981,22 +948,26 @@ impl Window {
             c.bitrate() as f64 / 1e6
         };
         let estimate = format!(
-            "{} frames · ~{:.0} MB",
+            "{} frames · {} · ~{:.0} MB",
             t.frame_count(),
+            timeline::elapsed(seconds),
             (mbps + if c.sound { 1.0 } else { 0. }) * seconds / 8.
         );
         let editing = self.editing_pan.is_some();
+        let supported = gpu.supports(c.samples);
         match idle_controls(
             ui,
             &self.path,
             &estimate,
             if editing {
-                "Capture the edited camera angle before exporting."
+                "Confirm or cancel the angle before exporting."
+            } else if !supported {
+                "Unsupported MSAA. Change it in Output → Advanced encoder."
             } else {
                 &self.message
             },
             self.total > 0
-                && gpu.supports(c.samples)
+                && supported
                 && (self.lyrics.request.is_none() || self.stage.assets.is_some())
                 && !editing,
             self.completed.as_deref(),
@@ -1074,6 +1045,34 @@ impl Window {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    pub(super) fn window() -> Window {
+        Window {
+            source: PlaybackSource::Demo,
+            lyrics: crate::lyrics::Loader::default(),
+            stage: Stage::default(),
+            audio: OutputSettings::default(),
+            rate: 44_100,
+            total: 44_100 * 42,
+            bounds: [0, 44_100 * 42],
+            clip: false,
+            playing: false,
+            editing_pan: None,
+            tab: inspector::Tab::Scene,
+            closing: false,
+            frame: 0,
+            last: Instant::now(),
+            carry: 0.,
+            preview: None,
+            preview_renderer: PreviewRenderer::default(),
+            path: "test.mp4".into(),
+            job: None,
+            message: String::new(),
+            completed: None,
+            probe: None,
+            probe_stop: Arc::default(),
+        }
+    }
 
     #[test]
     fn album_export_offers_placement_and_credits_without_word_controls() {

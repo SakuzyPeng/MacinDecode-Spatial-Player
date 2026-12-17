@@ -442,8 +442,9 @@ pub(super) fn step_offset(offset: i32, step: i32) -> i32 {
 
 pub(in crate::app) fn offset_controls(ui: &mut egui::Ui, offset: &mut i32) {
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.;
-        ui.spacing_mut().button_padding.x = 4.;
+        let compact = ui.available_width() < 265.;
+        ui.spacing_mut().item_spacing.x = if compact { 2. } else { 4. };
+        ui.spacing_mut().button_padding.x = if compact { 3. } else { 4. };
         for step in [-500, -100, 100, 500] {
             if step == 100 {
                 ui.add_sized(

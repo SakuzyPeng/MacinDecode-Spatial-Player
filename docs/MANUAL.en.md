@@ -1095,11 +1095,20 @@ After export starts, switching tracks or reloading lyrics leaves the video uncha
 
 ### Preview and clip
 
-The left side of the window is the composition preview: drag to change the view, scroll to zoom. **Play /
-Pause** and **Reset** below it drive the preview, next to a timecode. **Full** exports the whole track and
-**Clip** a range: drag the handles on the time bar, or type into **Start** and **End**. When a clip starts
-mid-track, the player first runs through what comes before it, so meters, trails and object state match
-what normal playback would show at that point; progress reads **Preparing clip history** meanwhile.
+The preview keeps the output aspect ratio and shows resolution, frame rate, codec and color mode.
+Drag to orbit and scroll to zoom. **Play / Pause** or Space toggles playback. Text and number
+fields keep keyboard input while focused. **−1f** and **+1f** pause and step one output frame.
+**Reset** returns to the first frame of the range. Timecode follows the source. The motion
+graph and camera angles follow the clip.
+
+**Full** exports the entire track. In **Clip**, drag the orange handles or move the playhead
+and click **Set In** or **Set Out**. Enter seconds or `mm:ss.sss` directly in **In** and **Out**.
+**Dur** shows the clip length. Dragging and the shortcut buttons keep at least half a second
+for ordinary clips. Type the endpoints for a shorter range. **Reset clip** restores the entire
+track. Changes to the frame rate or trim preserve the source position where possible.
+
+When a clip starts mid-track, the player processes earlier frames first so that meter levels,
+trails and objects match normal playback. Progress reads **Preparing clip history** during this pass.
 
 ### Camera & motion
 
@@ -1107,10 +1116,12 @@ what normal playback would show at that point; progress reads **Preparing clip h
   **Back**, **Side** and **Top** are presets.
 - Pick one motion: **Static** holds the view you dragged to; **Sway** swings left–right (**Yaw ±°**)
   and up–down (**Pitch ±°**) with a period and a **Sine / Ease² / Linear** curve; **360° orbit** circles the
-  scene with a period, a pitch wave and **Clockwise**; **2-point pan** moves between two views: click **Edit
-  start** (or **Edit end**) to turn the preview to that point, adjust it, then **Use this angle** to keep it.
-  Export cannot start while a point is being edited. Switching to the standalone **Lyrics** page
-  cancels an unconfirmed camera edit and keeps both saved endpoints.
+  scene with a period, a pitch wave and **Clockwise**; **2-point pan** moves between two views.
+  Use **View** to preview the first or last frame. **Swap start & end** reverses the move.
+  Click **Edit start** or **Edit end** and drag in the preview. The banner shows the endpoint
+  and current angles. Click **Use this angle** to confirm or **Cancel** or Esc to restore the
+  original view. Finish the edit before exporting. Changing motion or switching to **Page**
+  discards an unconfirmed edit.
 
 ### Stage overlays
 
@@ -1177,7 +1188,7 @@ In that case the player keeps the original level and skips the true peak limit.
 ### Saving
 
 **Choose…** in the footer picks the destination, by default your Movies folder (Videos on Windows) and then
-the last folder used. The footer also estimates frame count and file size. Click **Export Video** to start.
+the last folder used. The footer shows the frame count, duration and estimated file size. Click **Export Video** to start.
 The player asks before replacing an existing file and prevents overwriting the source. Click **Stop** beside
 the progress bar to cancel. A cancelled or failed export leaves no partial video at the destination.
 When the export finishes, **Reveal in Finder** (**Show in Explorer** on Windows)

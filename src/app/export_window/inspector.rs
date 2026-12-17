@@ -238,7 +238,7 @@ impl Window {
         });
     }
 
-    fn begin_pan(&mut self, c: &Config, endpoint: usize) {
+    pub(super) fn begin_pan(&mut self, c: &Config, endpoint: usize) {
         let original = self
             .editing_pan
             .as_ref()
@@ -654,5 +654,92 @@ impl ExportPreset {
             c.quality = Quality::High;
             c.mp4_audio = if c.hdr { Sound::Alac } else { Sound::Aac };
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lyrics::{Assets, LyricsDocument, Style, TrackArtwork};
+    use std::sync::Arc;
+
+    #[test]
+    fn lyric_controls_fit_the_smallest_export_card_and_edit_a_local_offset() {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        ctx.all_styles_mut(|style| style.animation_time = 0.);
+        let mut window = super::super::tests::window();
+        window.stage.assets = Some(Arc::new(Assets {
+            lyrics: LyricsDocument::parse(b"[00:00]line"),
+            art: Some(Arc::new(TrackArtwork {
+                size: [1, 1],
+                rgba: vec![255; 4],
+            })),
+            ..Assets::default()
+        }));
+        let mut c = Config {
+            lyrics: Style {
+                mode: Mode::Screen,
+                ..Style::default()
+            },
+            lyric_offset: -599_500,
+            ..Config::default()
+        };
+        let draw = |c: &mut Config, events, label| {
+            let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(276., 1400.));
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(bounds),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    ui_kit::compact_controls(ui);
+                    window.lyric_controls(ui, c);
+                    assert!(
+                        ui.min_rect().right() <= bounds.right() + 1.,
+                        "card bounds: {:?}",
+                        ui.min_rect()
+                    );
+                },
+            );
+            out.textures_delta.clear();
+            let mut target = None;
+            for s in &out.shapes {
+                if let egui::Shape::Text(t) = &s.shape {
+                    let r = t.visual_bounding_rect();
+                    if r.is_positive() {
+                        assert!(
+                            bounds.expand(1.).contains_rect(r),
+                            "{} at {r:?}",
+                            t.galley.text()
+                        );
+                    }
+                    if t.galley.text() == label {
+                        target = Some(r.center());
+                    }
+                }
+            }
+            target.unwrap()
+        };
+        for label in ["Typography & motion", "+500"] {
+            let pos = draw(&mut c, vec![], label);
+            for pressed in [true, false] {
+                draw(
+                    &mut c,
+                    vec![
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton {
+                            pos,
+                            pressed,
+                            button: egui::PointerButton::Primary,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                    label,
+                );
+            }
+        }
+        assert_eq!(c.lyric_offset, -599_000);
     }
 }
