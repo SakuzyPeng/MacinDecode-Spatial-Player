@@ -3,7 +3,7 @@ mod inspector;
 pub(super) use inspector::{offset_controls, plain_pager};
 mod stage;
 use super::{DialogWake, PlayerApp, egui};
-use crate::i18n::tr;
+use crate::i18n::{Text, tr};
 use crate::lyrics::{Link, Loader};
 use crate::lyrics::{
     Mode, TrackArtwork,
@@ -29,7 +29,7 @@ pub(super) struct PlayerLyrics {
     pub open: bool,
     pub drop_zone: Option<egui::Rect>,
     pending_link: Option<PathBuf>,
-    notice: Option<(f64, BadgeTone, String)>,
+    notice: Option<(f64, BadgeTone, Text)>,
     pub load: Loader,
     picker: Option<Picker>,
     pub page: usize,
@@ -44,7 +44,12 @@ pub(super) struct PlayerLyrics {
 }
 
 impl PlayerLyrics {
-    fn notify(&mut self, ctx: &egui::Context, tone: BadgeTone, text: impl Into<String>) {
+    fn notify(
+        &mut self,
+        ctx: &egui::Context,
+        tone: BadgeTone,
+        text: impl Fn() -> String + 'static,
+    ) {
         self.notice = Some((ctx.input(|i| i.time) + 2.6, tone, text.into()));
         ctx.request_repaint();
     }
@@ -64,7 +69,7 @@ impl PlayerLyrics {
         area.min.y += 32.;
         ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
             ui.style_mut().interaction.selectable_labels = false;
-            ui_kit::badge(ui, text, *tone);
+            ui_kit::badge(ui, &text.get(), *tone);
         });
     }
 }
@@ -125,9 +130,9 @@ impl PlayerApp {
                 && state.pending_link.take().as_deref() == Some(path)
             {
                 if assets.manual_failed || assets.lyrics.is_none() {
-                    state.notify(ctx, BadgeTone::Warning, tr::lyrics_link_fallback());
+                    state.notify(ctx, BadgeTone::Warning, tr::lyrics_link_fallback);
                 } else {
-                    state.notify(ctx, BadgeTone::Success, tr::lyrics_linked());
+                    state.notify(ctx, BadgeTone::Success, tr::lyrics_linked);
                 }
             }
             return;
@@ -446,7 +451,7 @@ impl PlayerApp {
         if paths.len() != 1 {
             paths.retain(|path| !lyric_file(path));
             self.lyrics
-                .notify(ctx, BadgeTone::Warning, tr::lyrics_drop_one());
+                .notify(ctx, BadgeTone::Warning, tr::lyrics_drop_one);
         } else if let Some(song) = self.cursor.as_ref().filter(|_| !self.demo)
             && (self.lyrics.drop_zone.is_some() || ctx.pointer_hover_pos().is_none())
         {
@@ -456,11 +461,11 @@ impl PlayerApp {
                 .set_file(song.entry.source.path().to_owned(), paths.remove(0));
             self.lyrics.load = Loader::default();
             self.lyrics
-                .notify(ctx, BadgeTone::Neutral, tr::lyrics_loading_linked());
+                .notify(ctx, BadgeTone::Neutral, tr::lyrics_loading_linked);
         } else {
             paths.clear();
             self.lyrics
-                .notify(ctx, BadgeTone::Warning, tr::lyrics_drop_needs_track());
+                .notify(ctx, BadgeTone::Warning, tr::lyrics_drop_needs_track);
         }
     }
 

@@ -205,11 +205,9 @@ impl PlayerApp {
                     if ui.button(label).clicked() {
                         let offset = inspector::step_offset(self.lyric_offset(), step);
                         self.set_lyric_offset(offset);
-                        self.lyrics.notify(
-                            ui.ctx(),
-                            BadgeTone::Accent,
-                            tr::lyrics_offset_now(format!("{offset:+}")),
-                        );
+                        self.lyrics.notify(ui.ctx(), BadgeTone::Accent, move || {
+                            tr::lyrics_offset_now(format!("{offset:+}"))
+                        });
                         ui.close();
                     }
                 }
@@ -225,7 +223,7 @@ impl PlayerApp {
             {
                 ui.ctx().copy_text(line.text.clone());
                 self.lyrics
-                    .notify(ui.ctx(), BadgeTone::Success, tr::lyrics_line_copied());
+                    .notify(ui.ctx(), BadgeTone::Success, tr::lyrics_line_copied);
                 ui.close();
             }
         }

@@ -4156,6 +4156,11 @@ fn lyric_inspector_shares_quick_controls_and_preserves_the_playing_track() {
     click(&mut app, 0.8, "Slate niche");
     assert_eq!(app.preferences.lyrics.style.mode, Mode::Wall);
     assert!(app.preferences.lyrics.style.embedded());
+    // Both the notice and the preset name follow the language while it is visible.
+    pos(&mut app, 0.9, "Slate niche applied");
+    crate::i18n::with_language(crate::i18n::Language::SimplifiedChinese, || {
+        pos(&mut app, 0.95, "已应用“石板壁龛”");
+    });
     click(&mut app, 1., "Floating");
     assert!(app.preferences.lyrics.style.outside);
     click(&mut app, 1.2, "Reset");
@@ -4262,6 +4267,14 @@ fn lyric_drop_keeps_offsets_and_never_imports_subtitles_as_media() {
             .is_empty()
     );
     app.scene_renderer_ready = true;
+    crate::i18n::with_language(crate::i18n::Language::SimplifiedChinese, || {
+        let time = ctx.input(|i| i.time);
+        assert!(
+            painted_text(&ui_frame(&mut app, &ctx, time + 0.1, vec![]))
+                .iter()
+                .any(|(text, ..)| text == "一次只能拖入一个歌词文件")
+        );
+    });
     for (drop, expected, notice) in [
         (file.clone(), file, "Lyrics linked to current track"),
         (

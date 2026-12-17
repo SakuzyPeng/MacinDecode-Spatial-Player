@@ -48,7 +48,7 @@ impl PlayerApp {
                         self.preferences.lyrics.switch_ms = defaults.switch_ms;
                         self.set_lyric_offset(0);
                         self.lyrics
-                            .notify(ui.ctx(), BadgeTone::Success, tr::lyrics_reset_done());
+                            .notify(ui.ctx(), BadgeTone::Success, tr::lyrics_reset_done);
                     }
                 });
                 egui::ScrollArea::vertical()
@@ -57,11 +57,9 @@ impl PlayerApp {
                         egui::Frame::NONE.inner_margin(10.).show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             if let Some(label) = presets(ui, &mut self.preferences.lyrics.style) {
-                                self.lyrics.notify(
-                                    ui.ctx(),
-                                    BadgeTone::Success,
-                                    tr::lyrics_preset_applied(label),
-                                );
+                                self.lyrics.notify(ui.ctx(), BadgeTone::Success, move || {
+                                    tr::lyrics_preset_applied(label())
+                                });
                             }
                             ui_kit::section_title(ui, &tr::lyrics_display_surface());
                             ui_kit::card(ui, |ui| {
@@ -245,22 +243,20 @@ impl PlayerApp {
             let previous = offset;
             live_cues(ui, doc, ms, &mut offset);
             if previous != offset {
-                self.lyrics.notify(
-                    ui.ctx(),
-                    BadgeTone::Success,
-                    tr::lyrics_next_aligned(format!("{offset:+}")),
-                );
+                self.lyrics.notify(ui.ctx(), BadgeTone::Success, move || {
+                    tr::lyrics_next_aligned(format!("{offset:+}"))
+                });
             }
         }
         self.set_lyric_offset(offset);
     }
 }
 
-fn presets(ui: &mut egui::Ui, style: &mut Style) -> Option<String> {
+fn presets(ui: &mut egui::Ui, style: &mut Style) -> Option<fn() -> String> {
     ui_kit::section_title(ui, &tr::lyrics_quick_presets());
-    let options = [
+    let options: [(fn() -> String, Style); 3] = [
         (
-            tr::lyrics_preset_minimal(),
+            tr::lyrics_preset_minimal,
             Style {
                 mode: Mode::Subtitles,
                 wall_cover: false,
@@ -272,7 +268,7 @@ fn presets(ui: &mut egui::Ui, style: &mut Style) -> Option<String> {
             },
         ),
         (
-            tr::lyrics_preset_slate(),
+            tr::lyrics_preset_slate,
             Style {
                 mode: Mode::Wall,
                 outside: false,
@@ -287,7 +283,7 @@ fn presets(ui: &mut egui::Ui, style: &mut Style) -> Option<String> {
             },
         ),
         (
-            tr::lyrics_preset_immersive(),
+            tr::lyrics_preset_immersive,
             Style {
                 mode: Mode::Page,
                 pixel: false,
@@ -303,7 +299,7 @@ fn presets(ui: &mut egui::Ui, style: &mut Style) -> Option<String> {
     ui.horizontal_wrapped(|ui| {
         let mut applied = None;
         for (name, preset) in options {
-            if ui_kit::secondary_button(ui, &name).clicked() {
+            if ui_kit::secondary_button(ui, &name()).clicked() {
                 *style = preset;
                 applied = Some(name);
             }
