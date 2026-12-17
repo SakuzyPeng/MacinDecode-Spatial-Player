@@ -17,7 +17,7 @@ use std::{
 const JOC: &[u8] = include_bytes!("../../../tests/fixtures/openjoc/seek-history.ec3");
 const SAMPLES: u64 = 96 * 1536;
 
-fn video(path: &Path, audio: Audio, prores: bool, hdr: bool) {
+fn video(path: &Path, audio: Audio, prores: bool, hdr: bool, samples: u64) {
     let c = Config {
         width: 256,
         height: 144,
@@ -32,7 +32,7 @@ fn video(path: &Path, audio: Audio, prores: bool, hdr: bool) {
     };
     let mut writer = Writer::open(path, &c, Arc::new(false.into())).unwrap();
     let picture = vec![64; 256 * 144 * if prores { 4 } else { 3 }];
-    for i in 0..SAMPLES.div_ceil(1600) {
+    for i in 0..samples.div_ceil(1600) {
         writer
             .video_with_levels(
                 &picture,
@@ -44,7 +44,7 @@ fn video(path: &Path, audio: Audio, prores: bool, hdr: bool) {
             .unwrap();
         if audio != Audio::Silent {
             writer
-                .audio(&vec![0.05; 2 * (SAMPLES - i * 1600).min(1600) as usize])
+                .audio(&vec![0.05; 2 * (samples - i * 1600).min(1600) as usize])
                 .unwrap();
         }
     }
@@ -61,14 +61,20 @@ fn layout() -> Layout {
     }
 }
 
-fn copy_audio(base: &Path, dest: &Path, layout: Layout, stop: &AtomicBool) -> Result<(), String> {
+fn copy_audio(
+    base: &Path,
+    dest: &Path,
+    input: &[u8],
+    layout: Layout,
+    stop: &AtomicBool,
+) -> Result<(), String> {
     remux::mux(
         base,
         dest,
         Source::File {
             format: Format::RawEc3,
-            size: JOC.len() as u64,
-            reader: &mut Cursor::new(JOC),
+            size: input.len() as u64,
+            reader: &mut Cursor::new(input),
         },
         layout,
         stop,
@@ -112,7 +118,7 @@ fn ac4_import_uses_the_selected_trak_even_with_other_audio_first() {
 
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path().join("base.mov");
-    video(&base, Audio::Alac, true, false);
+    video(&base, Audio::Alac, true, false, 1096);
     for (track_index, marker, other) in [(1, 0xab, 0xcd), (2, 0xcd, 0xab)] {
         let dest = dir.path().join(format!("track-{track_index}.mov"));
         remux::mux(
@@ -137,11 +143,55 @@ fn ac4_import_uses_the_selected_trak_even_with_other_audio_first() {
 }
 
 #[test]
+fn one_raw_ec3_unit_keeps_exactly_one_packet_and_its_joc_signaling() {
+    let dir = tempfile::tempdir().unwrap();
+    let single = include_bytes!("../../../tests/fixtures/openjoc/idx2.ec3");
+    let stereo = include_bytes!("../../../tests/fixtures/openjoc/non-joc-addbsi.ec3");
+    for audio in [Audio::Silent, Audio::Alac] {
+        let base = dir.path().join("base.mov");
+        video(&base, audio, true, false, 1536);
+        let layout = Layout {
+            frames: 1536,
+            dual: audio != Audio::Silent,
+            ..layout()
+        };
+        for (input, joc) in [(single.as_slice(), true), (stereo.as_slice(), false)] {
+            let dest = dir.path().join("mux.mov");
+            copy_audio(&base, &dest, input, layout, &AtomicBool::new(false)).unwrap();
+            let bytes = std::fs::read(dest).unwrap();
+            assert_eq!(
+                bytes.windows(input.len()).filter(|b| *b == input).count(),
+                1
+            );
+            let dec3 = bytes.windows(4).position(|b| b == b"dec3").unwrap() - 4;
+            let size = u32::from_be_bytes(bytes[dec3..dec3 + 4].try_into().unwrap());
+            if joc {
+                assert_eq!(size, 16);
+                assert_eq!(&bytes[dec3 + 14..dec3 + 16], &[1, 16]);
+            } else {
+                assert_eq!(size, 13);
+            }
+        }
+        let bad = dir.path().join("truncated.mov");
+        assert!(
+            copy_audio(
+                &base,
+                &bad,
+                &single[..single.len() - 1],
+                layout,
+                &AtomicBool::new(false)
+            )
+            .is_err()
+        );
+    }
+}
+
+#[test]
 fn raw_joc_keeps_its_signal_and_has_independent_order_and_default() {
     remux::verify_runtime().unwrap();
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path().join("base.mov");
-    video(&base, Audio::Alac, true, false);
+    video(&base, Audio::Alac, true, false, SAMPLES);
     for original_first in [true, false] {
         for original_default in [true, false] {
             let dest = dir
@@ -150,6 +200,7 @@ fn raw_joc_keeps_its_signal_and_has_independent_order_and_default() {
             copy_audio(
                 &base,
                 &dest,
+                JOC,
                 Layout {
                     original_first,
                     original_default,
@@ -170,7 +221,7 @@ fn raw_joc_keeps_its_signal_and_has_independent_order_and_default() {
         }
     }
     let dest = dir.path().join("cancelled.mov");
-    assert!(copy_audio(&base, &dest, layout(), &AtomicBool::new(true)).is_err());
+    assert!(copy_audio(&base, &dest, JOC, layout(), &AtomicBool::new(true)).is_err());
     assert!(!dest.exists());
 }
 
@@ -197,13 +248,14 @@ fn track_order_and_defaults_preserve_video_rpu_and_both_audio_payloads() {
     ] {
         let ext = if prores { "mov" } else { "mp4" };
         let base = dir.path().join(format!("base.{ext}"));
-        video(&base, audio, prores, hdr);
+        video(&base, audio, prores, hdr, SAMPLES);
         let dual = audio != Audio::Silent;
         for (first, default) in [(true, false), (false, true), (true, true), (false, false)] {
             let dest = dir.path().join(format!("mux.{ext}"));
             copy_audio(
                 &base,
                 &dest,
+                JOC,
                 Layout {
                     dual,
                     original_first: first,

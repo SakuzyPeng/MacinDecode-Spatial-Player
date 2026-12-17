@@ -1,5 +1,6 @@
 // A synchronous bridge to one private libgpac instance per export. All paths
 // passed here are export scratch files. The source is the player's open file.
+#include <gpac/avparse.h>
 #include <gpac/media_tools.h>
 #include <gpac/version.h>
 #include <stdint.h>
@@ -151,6 +152,49 @@ static GF_Err align_clock(GF_ISOFile *file, u32 scale) {
   return gf_isom_set_timescale(file, (u32)common);
 }
 
+// The streaming importer needs another independent header to delimit the
+// first E-AC-3 access unit. A one-unit file has no such lookahead. Give the
+// parser just the header and write only the validated original bytes.
+static GF_Err import_single_ec3(GF_ISOFile *file, const Input *in) {
+  // Same bound as OpenJOC: six blocks, each with I0 and up to eight dependents.
+  enum { HEADER = 6, MAX_UNIT = 6 * 9 * 4096 };
+  if (in->size < HEADER || in->size > MAX_UNIT)
+    return GF_NON_COMPLIANT_BITSTREAM;
+  u32 size = (u32)in->size;
+  u8 *data = gf_malloc(size + HEADER);
+  if (!data)
+    return GF_OUT_OF_MEM;
+  GF_AC3Config cfg = {0};
+  GF_ISOSample sample = {0};
+  u32 pos = 0, track, di;
+  GF_Err e = GF_IO_ERR;
+  if (in->read_at(in->opaque, 0, data, size))
+    goto done;
+  memcpy(data + size, data, HEADER);
+  e = GF_NON_COMPLIANT_BITSTREAM;
+  if (data[0] != 0x0b || data[1] != 0x77 ||
+      !gf_eac3_parser(data, size + HEADER, &pos, &cfg, GF_TRUE) || pos ||
+      !cfg.is_ec3 || cfg.framesize != size || cfg.sample_rate != in->rate)
+    goto done;
+  track = gf_isom_new_track(file, 0, GF_ISOM_MEDIA_AUDIO, in->rate);
+  if (!track) {
+    e = GF_ISOM_INVALID_FILE;
+    goto done;
+  }
+  e = gf_isom_ac3_config_new(file, track, &cfg, NULL, NULL, &di);
+  if (e)
+    goto done;
+  sample.IsRAP = SAP_TYPE_1;
+  sample.data = data;
+  sample.dataLength = size;
+  e = gf_isom_add_sample(file, track, di, &sample);
+  if (!e)
+    e = gf_isom_set_last_sample_duration(file, track, 1536);
+done:
+  gf_free(data);
+  return e;
+}
+
 static GF_Err import_audio(GF_ISOFile *file, Source *s, GF_FileIO *io,
                            u32 tag) {
   const Input *in = s->input;
@@ -164,9 +208,13 @@ static GF_Err import_audio(GF_ISOFile *file, Source *s, GF_FileIO *io,
   imp.dest = file;
   imp.in_name = (char *)gf_fileio_url(io);
   if (in->kind == RAW_EC3 || in->kind == RAW_AC4) {
-    imp.force_ext = in->kind == RAW_EC3 ? ".ec3" : ".ac4";
-    imp.moov_timescale = (s32)gf_isom_get_timescale(file);
-    e = gf_media_import(&imp);
+    if (in->kind == RAW_EC3 && in->frames == 1536) {
+      e = import_single_ec3(file, in);
+    } else {
+      imp.force_ext = in->kind == RAW_EC3 ? ".ec3" : ".ac4";
+      imp.moov_timescale = (s32)gf_isom_get_timescale(file);
+      e = gf_media_import(&imp);
+    }
     if (e)
       return e;
     // MOV defaults to QuickTime v1 plus wave. Keep the same ISO sample
