@@ -1,11 +1,103 @@
 use super::*;
 
-const ENGINES: [ActiveEngine; 4] = [
-    ActiveEngine::SafHrtf,
-    ActiveEngine::Room,
-    ActiveEngine::Speakers,
-    ActiveEngine::WindowsPassthrough,
-];
+#[test]
+fn language_navigation_stays_above_the_signal_chain_and_accepts_clicks() {
+    for language in Language::ALL {
+        i18n::with_language(language, || {
+            // Include the Windows row and the wrapped Windows signal chain on every host.
+            for count in [3, 4] {
+                for height in [500., 580., 640.] {
+                    click_language_row(&ENGINES[..count], height);
+                }
+            }
+        });
+    }
+}
+
+fn click_language_row(engines: &[ActiveEngine], height: f32) {
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    let mut section = SettingsSection::Output;
+    let settings = OutputSettings::default();
+    let mut frame = |time, events| {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(660., height),
+                )),
+                time: Some(time),
+                events,
+                ..Default::default()
+            },
+            |root| {
+                draw_sidebar(
+                    root,
+                    &mut section,
+                    &settings,
+                    engines.last().copied(),
+                    None,
+                    false,
+                    engines,
+                );
+            },
+        );
+        output.textures_delta.clear();
+        output
+    };
+    let _ = frame(0., vec![]);
+    // At the default height the entire navigation should fit without scrolling.
+    if height < 640. {
+        let _ = frame(
+            0.1,
+            vec![
+                egui::Event::PointerMoved(egui::pos2(100., 200.)),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0., -500.),
+                    modifiers: egui::Modifiers::NONE,
+                    phase: egui::TouchPhase::Move,
+                },
+            ],
+        );
+    }
+    let output = frame(0.3, vec![]);
+    let label = tr::language_nav();
+    let (bounds, clip) = output
+        .shapes
+        .iter()
+        .find_map(|shape| match &shape.shape {
+            egui::Shape::Text(t) if t.galley.job.text == label => {
+                Some((t.visual_bounding_rect(), shape.clip_rect))
+            }
+            _ => None,
+        })
+        .expect("visible language entry");
+    let card = output
+        .shapes
+        .iter()
+        .find_map(|shape| match &shape.shape {
+            egui::Shape::Rect(r) if r.fill == theme::SURFACE && r.rect.height() > 40. => {
+                Some(r.rect)
+            }
+            _ => None,
+        })
+        .expect("signal chain");
+    assert!(
+        clip.contains_rect(bounds) && clip.bottom() <= card.top() && card.bottom() <= height,
+        "{height}: {bounds:?} clipped by {clip:?}, card {card:?}"
+    );
+    let pos = bounds.center();
+    let click = |pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let _ = frame(0.4, vec![egui::Event::PointerMoved(pos), click(true)]);
+    let _ = frame(0.45, vec![click(false)]);
+    assert_eq!(section, SettingsSection::Language);
+}
 
 #[test]
 fn engine_cards_align_at_narrow_and_wide_widths_in_every_language() {

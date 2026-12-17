@@ -268,6 +268,214 @@ fn draw_engine_cards(
     clicked
 }
 
+const ENGINES: [ActiveEngine; 4] = [
+    ActiveEngine::SafHrtf,
+    ActiveEngine::Room,
+    ActiveEngine::Speakers,
+    ActiveEngine::WindowsPassthrough,
+];
+
+fn available_engines() -> &'static [ActiveEngine] {
+    if SpatialBackendKind::WindowsSpatialAudio.supported() {
+        &ENGINES
+    } else {
+        &ENGINES[..3]
+    }
+}
+
+fn draw_sidebar(
+    root: &mut egui::Ui,
+    section: &mut SettingsSection,
+    settings: &OutputSettings,
+    active_engine: Option<ActiveEngine>,
+    direct: Option<crate::backend::SystemBed>,
+    fixed_bed: bool,
+    engines: &[ActiveEngine],
+) {
+    egui::Panel::left("settings-sidebar")
+        .resizable(false)
+        .exact_size(216.0)
+        .frame(
+            egui::Frame::NONE
+                .fill(theme::STAGE)
+                .stroke(Stroke::new(1.0, theme::BORDER))
+                .inner_margin(egui::Margin::same(12)),
+        )
+        .show(root, |ui| {
+            // Reserve the actual (possibly wrapped) signal chain first. The
+            // navigation can then scroll without ever painting under the card.
+            ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
+                let layout =
+                    direct.map_or(settings.layout.label(), crate::backend::SystemBed::label);
+                draw_signal_chain(ui, active_engine, layout, direct.is_some(), fixed_bed);
+                ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                    egui::ScrollArea::vertical()
+                        .id_salt("settings-navigation")
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            draw_navigation(
+                                ui,
+                                section,
+                                settings,
+                                active_engine,
+                                fixed_bed,
+                                engines,
+                            );
+                        });
+                });
+            });
+        });
+}
+
+fn draw_navigation(
+    ui: &mut egui::Ui,
+    section: &mut SettingsSection,
+    settings: &OutputSettings,
+    active_engine: Option<ActiveEngine>,
+    fixed_bed: bool,
+    engines: &[ActiveEngine],
+) {
+    // Fit all four engine rows at the default height, retaining 34-point targets.
+    ui.spacing_mut().item_spacing.y = 4.0;
+    let (head_tag, head_hint) = if fixed_bed {
+        (
+            tr::settings_nav_head_fixed(),
+            tr::settings_nav_head_fixed_hint(),
+        )
+    } else {
+        (
+            settings.head_source.short_label().to_owned(),
+            settings.head_source.label().to_owned(),
+        )
+    };
+
+    let mut row = |ui: &mut egui::Ui, target, label: &str, tag: (&str, _), dot| {
+        let response = ui_kit::nav_item(ui, *section == target, label, Some(tag), dot);
+        if response.clicked() {
+            *section = target;
+        }
+        response
+    };
+
+    ui_kit::section_title(ui, &tr::settings_nav_render_mode());
+    row(
+        ui,
+        SettingsSection::Output,
+        &tr::settings_nav_output(),
+        (&tr::settings_nav_output_tag(), theme::MUTED),
+        None,
+    );
+    for &engine in engines {
+        let label = match engine {
+            ActiveEngine::WindowsPassthrough => tr::settings_nav_windows_passthrough(),
+            _ => engine.label(),
+        };
+        let active = active_engine == Some(engine);
+        let (dot, tag_colour) = if active {
+            (theme::SUCCESS, theme::SUCCESS)
+        } else {
+            (ui_kit::BORDER_STRONG, theme::MUTED)
+        };
+        row(
+            ui,
+            engine.section(),
+            &label,
+            (&active_or_standby(active), tag_colour),
+            Some(dot),
+        );
+    }
+
+    ui.add_space(10.0);
+    ui_kit::section_title(ui, &tr::settings_nav_headphones_pose());
+    let hptf_tag = if settings.headphones.bypassed {
+        (tr::settings_nav_headphones_bypassed(), theme::ACCENT)
+    } else {
+        ("HpTF".to_owned(), theme::MUTED)
+    };
+    row(
+        ui,
+        SettingsSection::Headphones,
+        &tr::settings_nav_headphones(),
+        (&hptf_tag.0, hptf_tag.1),
+        None,
+    );
+    row(
+        ui,
+        SettingsSection::Head,
+        &tr::settings_nav_head(),
+        (&head_tag, theme::MUTED),
+        None,
+    )
+    .on_hover_text(&head_hint);
+
+    ui.add_space(10.0);
+    ui_kit::section_title(ui, &tr::settings_nav_visual_section());
+    row(
+        ui,
+        SettingsSection::Visual,
+        &tr::settings_nav_visual(),
+        ("3D", theme::MUTED),
+        None,
+    );
+
+    ui.add_space(10.0);
+    ui_kit::section_title(ui, &tr::language_nav_section());
+    row(
+        ui,
+        SettingsSection::Language,
+        &tr::language_nav(),
+        (i18n::language().native_name(), theme::MUTED),
+        None,
+    );
+}
+
+fn draw_signal_chain(
+    ui: &mut egui::Ui,
+    active_engine: Option<ActiveEngine>,
+    layout: &str,
+    direct: bool,
+    fixed_bed: bool,
+) {
+    ui_kit::card(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(tr::chain_title().to_uppercase())
+                    .size(10.5)
+                    .strong()
+                    .color(theme::MUTED),
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(
+                    RichText::new(match active_engine {
+                        None => tr::chain_no_output(),
+                        Some(ActiveEngine::Speakers) => layout.to_owned(),
+                        Some(ActiveEngine::WindowsPassthrough) if fixed_bed => tr::chain_discrete(),
+                        Some(ActiveEngine::WindowsPassthrough) => tr::chain_objects_lfe(),
+                        Some(ActiveEngine::SafHrtf | ActiveEngine::Room) => tr::chain_stereo(),
+                    })
+                    .size(10.5)
+                    .monospace()
+                    .color(theme::ACCENT),
+                );
+            });
+        });
+        ui.add_space(3.0);
+        ui.label(
+            RichText::new(match active_engine {
+                None => tr::settings_no_backend(),
+                Some(ActiveEngine::SafHrtf) => tr::chain_saf_hrtf(),
+                Some(ActiveEngine::Room) => tr::chain_room(),
+                Some(ActiveEngine::Speakers) if direct => tr::chain_speakers_discrete(),
+                Some(ActiveEngine::Speakers) => tr::chain_speakers(),
+                Some(ActiveEngine::WindowsPassthrough) if fixed_bed => tr::chain_windows_discrete(),
+                Some(ActiveEngine::WindowsPassthrough) => tr::chain_windows(),
+            })
+            .size(11.0)
+            .color(theme::TEXT),
+        );
+    });
+}
+
 impl PlayerApp {
     fn settings_viewport_id() -> egui::ViewportId {
         egui::ViewportId::from_hash_of("unified-settings")
@@ -366,199 +574,17 @@ impl PlayerApp {
     ) {
         let editable = !busy && !self.hptf.busy() && !self.output.settings_pending();
         let active_engine = ActiveEngine::of(settings);
-        let direct = self.discrete_bed();
-        let layout = direct.map_or(settings.layout.label(), crate::backend::SystemBed::label);
         let fixed_bed = self.output.fixed_discrete_bed();
-        let (head_tag, head_hint) = if fixed_bed {
-            (
-                tr::settings_nav_head_fixed(),
-                tr::settings_nav_head_fixed_hint(),
-            )
-        } else {
-            (
-                settings.head_source.short_label().to_owned(),
-                settings.head_source.label().to_owned(),
-            )
-        };
-
-        egui::Panel::left("settings-sidebar")
-            .resizable(false)
-            .exact_size(216.0)
-            .frame(
-                egui::Frame::NONE
-                    .fill(theme::STAGE)
-                    .stroke(Stroke::new(1.0, theme::BORDER))
-                    .inner_margin(egui::Margin::same(12)),
-            )
-            .show(root, |ui| {
-                ui_kit::section_title(ui, &tr::settings_nav_render_mode());
-                if ui_kit::nav_item(
-                    ui,
-                    self.settings_section == SettingsSection::Output,
-                    &tr::settings_nav_output(),
-                    Some((&tr::settings_nav_output_tag(), theme::MUTED)),
-                    None,
-                )
-                .clicked()
-                {
-                    self.settings_section = SettingsSection::Output;
-                }
-                let mut engine_nav = vec![
-                    (
-                        SettingsSection::SafHrtf,
-                        ActiveEngine::SafHrtf,
-                        tr::engine_saf_hrtf(),
-                    ),
-                    (SettingsSection::Room, ActiveEngine::Room, tr::engine_room()),
-                    (
-                        SettingsSection::Speakers,
-                        ActiveEngine::Speakers,
-                        tr::engine_speakers(),
-                    ),
-                ];
-                if SpatialBackendKind::WindowsSpatialAudio.supported() {
-                    engine_nav.push((
-                        SettingsSection::WindowsPassthrough,
-                        ActiveEngine::WindowsPassthrough,
-                        tr::settings_nav_windows_passthrough(),
-                    ));
-                }
-                for (sec, eng, label) in engine_nav {
-                    let is_active = active_engine == Some(eng);
-                    let dot = if is_active {
-                        theme::SUCCESS
-                    } else {
-                        ui_kit::BORDER_STRONG
-                    };
-                    let tag = active_or_standby(is_active);
-                    let tag_colour = if is_active {
-                        theme::SUCCESS
-                    } else {
-                        theme::MUTED
-                    };
-                    if ui_kit::nav_item(
-                        ui,
-                        self.settings_section == sec,
-                        &label,
-                        Some((&tag, tag_colour)),
-                        Some(dot),
-                    )
-                    .clicked()
-                    {
-                        self.settings_section = sec;
-                    }
-                }
-
-                ui.add_space(14.0);
-                ui_kit::section_title(ui, &tr::settings_nav_headphones_pose());
-                let hptf_tag = if settings.headphones.bypassed {
-                    (tr::settings_nav_headphones_bypassed(), theme::ACCENT)
-                } else {
-                    ("HpTF".to_owned(), theme::MUTED)
-                };
-                if ui_kit::nav_item(
-                    ui,
-                    self.settings_section == SettingsSection::Headphones,
-                    &tr::settings_nav_headphones(),
-                    Some((&hptf_tag.0, hptf_tag.1)),
-                    None,
-                )
-                .clicked()
-                {
-                    self.settings_section = SettingsSection::Headphones;
-                }
-                if ui_kit::nav_item(
-                    ui,
-                    self.settings_section == SettingsSection::Head,
-                    &tr::settings_nav_head(),
-                    Some((&head_tag, theme::MUTED)),
-                    None,
-                )
-                .on_hover_text(&head_hint)
-                .clicked()
-                {
-                    self.settings_section = SettingsSection::Head;
-                }
-
-                ui.add_space(14.0);
-                ui_kit::section_title(ui, &tr::settings_nav_visual_section());
-                if ui_kit::nav_item(
-                    ui,
-                    self.settings_section == SettingsSection::Visual,
-                    &tr::settings_nav_visual(),
-                    Some(("3D", theme::MUTED)),
-                    None,
-                )
-                .clicked()
-                {
-                    self.settings_section = SettingsSection::Visual;
-                }
-
-                ui.add_space(14.0);
-                ui_kit::section_title(ui, &tr::language_nav_section());
-                if ui_kit::nav_item(
-                    ui,
-                    self.settings_section == SettingsSection::Language,
-                    &tr::language_nav(),
-                    Some((i18n::language().native_name(), theme::MUTED)),
-                    None,
-                )
-                .clicked()
-                {
-                    self.settings_section = SettingsSection::Language;
-                }
-
-                ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-                    ui_kit::card(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new(tr::chain_title().to_uppercase())
-                                    .size(10.5)
-                                    .strong()
-                                    .color(theme::MUTED),
-                            );
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                ui.label(
-                                    RichText::new(match active_engine {
-                                        None => tr::chain_no_output(),
-                                        Some(ActiveEngine::Speakers) => layout.to_owned(),
-                                        Some(ActiveEngine::WindowsPassthrough) if fixed_bed => {
-                                            tr::chain_discrete()
-                                        }
-                                        Some(ActiveEngine::WindowsPassthrough) => {
-                                            tr::chain_objects_lfe()
-                                        }
-                                        Some(ActiveEngine::SafHrtf | ActiveEngine::Room) => {
-                                            tr::chain_stereo()
-                                        }
-                                    })
-                                    .size(10.5)
-                                    .monospace()
-                                    .color(theme::ACCENT),
-                                );
-                            });
-                        });
-                        ui.add_space(3.0);
-                        ui.label(
-                            RichText::new(match active_engine {
-                                None => tr::settings_no_backend(),
-                                Some(ActiveEngine::SafHrtf) => tr::chain_saf_hrtf(),
-                                Some(ActiveEngine::Room) => tr::chain_room(),
-                                Some(ActiveEngine::Speakers) if direct.is_some() => {
-                                    tr::chain_speakers_discrete()
-                                }
-                                Some(ActiveEngine::Speakers) => tr::chain_speakers(),
-                                Some(ActiveEngine::WindowsPassthrough) if fixed_bed => {
-                                    tr::chain_windows_discrete()
-                                }
-                                Some(ActiveEngine::WindowsPassthrough) => tr::chain_windows(),
-                            })
-                            .size(11.0)
-                            .color(theme::TEXT),
-                        );
-                    });
-                });
-            });
+        let direct = self.discrete_bed();
+        draw_sidebar(
+            root,
+            &mut self.settings_section,
+            settings,
+            active_engine,
+            direct,
+            fixed_bed,
+            available_engines(),
+        );
 
         let waiting_for_playback = self.output.room_switch_pending() && !self.playback_intent;
         let preparing = self.output.renderer_change_pending();
@@ -864,19 +890,8 @@ impl PlayerApp {
         ui.add_space(12.0);
 
         ui_kit::section_title(ui, &tr::output_engine_section());
-        let engines = [
-            ActiveEngine::SafHrtf,
-            ActiveEngine::Room,
-            ActiveEngine::Speakers,
-            ActiveEngine::WindowsPassthrough,
-        ];
-        let count = if SpatialBackendKind::WindowsSpatialAudio.supported() {
-            4
-        } else {
-            3
-        };
         ui.add_enabled_ui(editable, |ui| {
-            if let Some(engine) = draw_engine_cards(ui, &engines[..count], active) {
+            if let Some(engine) = draw_engine_cards(ui, available_engines(), active) {
                 if Some(engine) == active {
                     self.settings_section = engine.section();
                 } else {
