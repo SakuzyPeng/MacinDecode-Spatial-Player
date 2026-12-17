@@ -1,5 +1,83 @@
 use super::*;
 
+#[path = "../../build/i18n.rs"]
+mod compiler;
+
+fn generate(files: &[(&str, &str)]) -> Result<String, String> {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, source) in files {
+        let path = dir.path().join("i18n").join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, source).unwrap();
+    }
+    compiler::generate(dir.path(), dir.path())?;
+    Ok(std::fs::read_to_string(dir.path().join("i18n_messages.rs")).unwrap())
+}
+
+#[test]
+fn messages_and_terms_share_one_namespace_across_files() {
+    let error = generate(&[
+        ("en/common.ftl", "-app-name = Player"),
+        ("en/title.ftl", "app-name = Player"),
+    ])
+    .unwrap_err();
+    assert!(error.contains("app-name is already defined"), "{error}");
+    assert!(error.contains("common.ftl") && error.contains("title.ftl"));
+}
+
+#[test]
+fn invalid_references_fail_during_generation_even_in_unused_patterns() {
+    for (source, expected) in [
+        (
+            "-first = { -second }\n-second = { -first }",
+            "-first -> -second -> -first",
+        ),
+        (
+            "title = { -name }\n-name = { title }",
+            "-name -> title -> -name",
+        ),
+        (
+            "title = { title.hint }\n    .hint = { title }",
+            "title -> title.hint -> title",
+        ),
+        ("-name = { -missing }", "undefined -missing"),
+        (
+            "-name = Player\n    .hint = { missing }",
+            "undefined missing",
+        ),
+        (
+            "-name = Player\ntitle = { -name.gender ->\n   *[other] Player\n}",
+            "undefined -name.gender",
+        ),
+        (
+            "title = Player\n    .hint = One\n    .hint = Two",
+            "duplicate attribute title.hint",
+        ),
+        ("title = { MISSING(1) }", "unregistered function MISSING"),
+    ] {
+        let error = generate(&[("en/test.ftl", source)]).unwrap_err();
+        assert!(
+            error.contains("en/test.ftl") && error.contains(expected),
+            "{source}: {error}"
+        );
+    }
+}
+
+#[test]
+fn attributes_inherit_message_arguments_but_terms_keep_local_arguments() {
+    let generated = generate(&[
+        ("en/common.ftl", "-brand = { $style }\n    .gender = other"),
+        ("en/title.ftl", "title = { $name }\n    .hint = { title } { -brand(style: \"short\") }\ncaption = { title.hint }"),
+        ("zh-CN/common.ftl", "-brand = 品牌"),
+        ("zh-CN/title.ftl", "title = { $name }\n    .hint = { $name } { -brand }\ncaption = { $name }"),
+    ]).unwrap();
+    for function in ["title", "title_hint", "caption"] {
+        let signature =
+            format!("pub fn {function}<'a>(name: impl Into<FluentValue<'a>>) -> String");
+        assert!(generated.contains(&signature), "{generated}");
+    }
+}
+
 #[test]
 fn catalogs_are_in_language_order() {
     let tags: Vec<&str> = CATALOGS.iter().map(|(tag, _)| *tag).collect();

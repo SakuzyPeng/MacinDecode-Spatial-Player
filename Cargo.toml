@@ -100,6 +100,8 @@ embed-resource = "=3.0.11"
 sha2 = "0.10"
 
 [dev-dependencies]
+# Exercise the build script's catalog checks against small test resources.
+fluent-syntax = "0.12"
 # Decode Rgba16Float preview readbacks with the half crate already used by naga.
 half = { version = "2", default-features = false }
 pollster = "0.4"

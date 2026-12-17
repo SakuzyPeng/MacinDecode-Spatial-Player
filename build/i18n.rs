@@ -32,11 +32,21 @@ const KEYWORDS: &[&str] = &[
     "unsafe", "unsized", "use", "virtual", "where", "while", "yield",
 ];
 
-/// One translatable pattern: a message's value or one of its attributes.
+/// A message or term value, or one specific attribute.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct PatternKey {
-    message: String,
+    /// Terms retain their leading hyphen for references and diagnostics.
+    id: String,
     attribute: Option<String>,
+}
+
+impl PatternKey {
+    fn new(id: impl Into<String>, attribute: Option<&str>) -> Self {
+        Self {
+            id: id.into(),
+            attribute: attribute.map(str::to_owned),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -111,8 +121,6 @@ fn load(directory: &Path, tag: &str) -> Result<Language, String> {
         files,
         ..Language::default()
     };
-    let mut messages = BTreeMap::new();
-    let mut terms = BTreeMap::new();
     let mut sources = Vec::new();
     for (name, path) in &language.files {
         let source = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -122,63 +130,51 @@ fn load(directory: &Path, tag: &str) -> Result<Language, String> {
         .iter()
         .map(|(file, source)| parse(file, source).map(|resource| (file, resource)))
         .collect::<Result<Vec<_>, _>>()?;
+    let mut patterns = BTreeMap::new();
+    let mut ids = BTreeMap::new();
     for (file, resource) in &resources {
         for entry in &resource.body {
-            let (table, id) = match entry {
-                ast::Entry::Message(message) => (&mut messages, message.id.name),
-                ast::Entry::Term(term) => (&mut terms, term.id.name),
+            let (id, value, attributes) = match entry {
+                ast::Entry::Message(m) => (m.id.name.to_owned(), m.value.as_ref(), &m.attributes),
+                ast::Entry::Term(t) => (format!("-{}", t.id.name), Some(&t.value), &t.attributes),
                 _ => continue,
             };
-            if let Some(previous) = table.insert(id, (*file).clone()) {
+            // FluentBundle inserts messages and terms into the same table
+            // keyed by the bare name, even across different resources.
+            if let Some(previous) = ids.insert(id.trim_start_matches('-').to_owned(), file) {
                 return Err(format!(
                     "i18n/{file}: {id} is already defined in i18n/{previous}"
                 ));
             }
-        }
-    }
-    let entries: BTreeMap<&str, &ast::Entry<&str>> = resources
-        .iter()
-        .flat_map(|(_, resource)| &resource.body)
-        .filter_map(|entry| match entry {
-            ast::Entry::Message(message) => Some((message.id.name, entry)),
-            ast::Entry::Term(term) => Some((term.id.name, entry)),
-            _ => None,
-        })
-        .collect();
-    let lookup = Lookup {
-        tag,
-        entries: &entries,
-        terms: &terms,
-        messages: &messages,
-    };
-    for (file, resource) in &resources {
-        for entry in &resource.body {
-            let ast::Entry::Message(message) = entry else {
-                continue;
-            };
-            let patterns = message.value.iter().map(|value| (None, value)).chain(
-                message
-                    .attributes
-                    .iter()
-                    .map(|attribute| (Some(attribute.id.name.to_owned()), &attribute.value)),
-            );
-            for (attribute, value) in patterns {
-                let mut variables = BTreeSet::new();
-                lookup.pattern(value, &mut variables, &mut vec![message.id.name])?;
-                language.patterns.insert(
-                    PatternKey {
-                        message: message.id.name.to_owned(),
-                        attribute,
-                    },
-                    Pattern {
-                        file: (*file).clone(),
-                        variables,
-                        preview: preview(value),
-                    },
-                );
+            if let Some(value) = value {
+                patterns.insert(PatternKey::new(&id, None), (file.as_str(), value));
+            }
+            for attribute in attributes {
+                let key = PatternKey::new(&id, Some(attribute.id.name));
+                if patterns
+                    .insert(key, (file.as_str(), &attribute.value))
+                    .is_some()
+                {
+                    return Err(format!(
+                        "i18n/{file}: duplicate attribute {id}.{}",
+                        attribute.id.name
+                    ));
+                }
             }
         }
     }
+
+    // Validate even unreferenced terms and attributes. Only messages expose
+    // functions and participate in the cross-language signature check.
+    let mut lookup = Lookup {
+        patterns: &patterns,
+        stack: Vec::new(),
+        resolved: &mut language.patterns,
+    };
+    for key in patterns.keys() {
+        lookup.resolve(key)?;
+    }
+    language.patterns.retain(|key, _| !key.id.starts_with('-'));
     Ok(language)
 }
 
@@ -193,128 +189,135 @@ fn parse<'s>(file: &str, source: &'s str) -> Result<ast::Resource<&'s str>, Stri
     })
 }
 
-/// Resolves references inside one language while collecting variables.
+/// Resolve each value and attribute once. A reference to another attribute
+/// on the same entry is legal unless it leads back to the original pattern.
 struct Lookup<'a> {
-    tag: &'a str,
-    entries: &'a BTreeMap<&'a str, &'a ast::Entry<&'a str>>,
-    terms: &'a BTreeMap<&'a str, String>,
-    messages: &'a BTreeMap<&'a str, String>,
+    patterns: &'a BTreeMap<PatternKey, (&'a str, &'a ast::Pattern<&'a str>)>,
+    stack: Vec<PatternKey>,
+    resolved: &'a mut BTreeMap<PatternKey, Pattern>,
 }
 
-impl<'a> Lookup<'a> {
-    /// A message's variables include those of the messages it references,
-    /// since they read the same arguments. A term's do not: inside a term a
-    /// variable names one of the term's own call arguments.
+impl Lookup<'_> {
+    fn resolve(&mut self, key: &PatternKey) -> Result<&Pattern, String> {
+        if !self.resolved.contains_key(key) {
+            if let Some(start) = self.stack.iter().position(|ancestor| ancestor == key) {
+                let chain = self.stack[start..]
+                    .iter()
+                    .chain([key])
+                    .map(describe)
+                    .collect::<Vec<_>>();
+                return Err(format!(
+                    "i18n/{}: cyclic reference: {}",
+                    self.patterns[key].0,
+                    chain.join(" -> ")
+                ));
+            }
+            let &(file, value) = self.patterns.get(key).ok_or_else(|| {
+                let caller = self
+                    .stack
+                    .last()
+                    .expect("root patterns come from the lookup");
+                format!(
+                    "i18n/{}: {} refers to undefined {}",
+                    self.patterns[caller].0,
+                    describe(caller),
+                    describe(key)
+                )
+            })?;
+            self.stack.push(key.clone());
+            let mut variables = BTreeSet::new();
+            self.pattern(value, &mut variables)?;
+            self.stack.pop();
+            self.resolved.insert(
+                key.clone(),
+                Pattern {
+                    file: file.to_owned(),
+                    variables,
+                    preview: preview(value),
+                },
+            );
+        }
+        Ok(&self.resolved[key])
+    }
+
     fn pattern(
-        &self,
-        pattern: &ast::Pattern<&'a str>,
+        &mut self,
+        pattern: &ast::Pattern<&str>,
         variables: &mut BTreeSet<String>,
-        stack: &mut Vec<&'a str>,
     ) -> Result<(), String> {
         for element in &pattern.elements {
             if let ast::PatternElement::Placeable { expression } = element {
-                self.expression(expression, variables, stack)?;
+                self.expression(expression, variables)?;
             }
         }
         Ok(())
     }
 
     fn expression(
-        &self,
-        expression: &ast::Expression<&'a str>,
+        &mut self,
+        expression: &ast::Expression<&str>,
         variables: &mut BTreeSet<String>,
-        stack: &mut Vec<&'a str>,
     ) -> Result<(), String> {
         match expression {
             ast::Expression::Select { selector, variants } => {
-                self.inline(selector, variables, stack)?;
+                self.inline(selector, variables)?;
                 for variant in variants {
-                    self.pattern(&variant.value, variables, stack)?;
+                    self.pattern(&variant.value, variables)?;
                 }
                 Ok(())
             }
-            ast::Expression::Inline(inline) => self.inline(inline, variables, stack),
+            ast::Expression::Inline(inline) => self.inline(inline, variables),
         }
     }
 
     fn inline(
-        &self,
-        inline: &ast::InlineExpression<&'a str>,
+        &mut self,
+        inline: &ast::InlineExpression<&str>,
         variables: &mut BTreeSet<String>,
-        stack: &mut Vec<&'a str>,
     ) -> Result<(), String> {
-        let tag = self.tag;
         match inline {
             ast::InlineExpression::VariableReference { id } => {
                 variables.insert(id.name.to_owned());
             }
-            ast::InlineExpression::FunctionReference { arguments, .. } => {
-                for argument in arguments
-                    .positional
-                    .iter()
-                    .chain(arguments.named.iter().map(|named| &named.value))
-                {
-                    self.inline(argument, variables, stack)?;
-                }
+            ast::InlineExpression::FunctionReference { id, .. } => {
+                // The runtime bundle does not register any Fluent functions.
+                let caller = self
+                    .stack
+                    .last()
+                    .expect("a function call belongs to a pattern");
+                return Err(format!(
+                    "i18n/{}: {} calls unregistered function {}",
+                    self.patterns[caller].0,
+                    describe(caller),
+                    id.name
+                ));
             }
-            ast::InlineExpression::TermReference { id, arguments, .. } => {
-                if !self.terms.contains_key(id.name) {
-                    return Err(format!(
-                        "{tag}: {} refers to the undefined term -{}",
-                        stack[0], id.name
-                    ));
-                }
+            ast::InlineExpression::TermReference {
+                id,
+                attribute,
+                arguments,
+            } => {
+                // Only the arguments are evaluated in the caller's variable
+                // scope. Variables in the term body are local to that call.
                 if let Some(arguments) = arguments {
                     for argument in arguments
                         .positional
                         .iter()
                         .chain(arguments.named.iter().map(|named| &named.value))
                     {
-                        self.inline(argument, variables, stack)?;
+                        self.inline(argument, variables)?;
                     }
                 }
+                let key =
+                    PatternKey::new(format!("-{}", id.name), attribute.as_ref().map(|a| a.name));
+                self.resolve(&key)?;
             }
             ast::InlineExpression::MessageReference { id, attribute } => {
-                if !self.messages.contains_key(id.name) {
-                    return Err(format!(
-                        "{tag}: {} refers to the undefined message {}",
-                        stack[0], id.name
-                    ));
-                }
-                if stack.contains(&id.name) {
-                    return Err(format!(
-                        "{tag}: {} refers to itself through {}",
-                        stack[0], id.name
-                    ));
-                }
-                let Some(ast::Entry::Message(message)) = self.entries.get(id.name) else {
-                    unreachable!("every message id has an entry");
-                };
-                let pattern = match attribute {
-                    Some(attribute) => message
-                        .attributes
-                        .iter()
-                        .find(|candidate| candidate.id.name == attribute.name)
-                        .map(|attribute| &attribute.value)
-                        .ok_or_else(|| {
-                            format!(
-                                "{tag}: {} refers to the undefined attribute {}.{}",
-                                stack[0], id.name, attribute.name
-                            )
-                        })?,
-                    None => message.value.as_ref().ok_or_else(|| {
-                        format!(
-                            "{tag}: {} refers to {}, which has no value",
-                            stack[0], id.name
-                        )
-                    })?,
-                };
-                stack.push(id.name);
-                self.pattern(pattern, variables, stack)?;
-                stack.pop();
+                let key = PatternKey::new(id.name, attribute.as_ref().map(|a| a.name));
+                variables.extend(self.resolve(&key)?.variables.iter().cloned());
             }
             ast::InlineExpression::Placeable { expression } => {
-                self.expression(expression, variables, stack)?;
+                self.expression(expression, variables)?;
             }
             ast::InlineExpression::StringLiteral { .. }
             | ast::InlineExpression::NumberLiteral { .. } => {}
@@ -390,8 +393,8 @@ fn compare(reference: &Language, language: &Language) -> Result<(), String> {
 
 fn describe(key: &PatternKey) -> String {
     match &key.attribute {
-        Some(attribute) => format!("{}.{attribute}", key.message),
-        None => key.message.clone(),
+        Some(attribute) => format!("{}.{attribute}", key.id),
+        None => key.id.clone(),
     }
 }
 
@@ -418,7 +421,7 @@ fn catalogs(languages: &[Language]) -> String {
         let _ = writeln!(
             out,
             "    ({:?}, {:?}, &{:?}),",
-            key.message,
+            key.id,
             key.attribute,
             pattern.variables.iter().collect::<Vec<_>>()
         );
@@ -432,8 +435,8 @@ fn functions(reference: &Language) -> Result<String, String> {
     let mut seen = BTreeMap::new();
     for (key, pattern) in &reference.patterns {
         let name = match &key.attribute {
-            Some(attribute) => format!("{}_{}", identifier(&key.message)?, identifier(attribute)?),
-            None => identifier(&key.message)?,
+            Some(attribute) => format!("{}_{}", identifier(&key.id)?, identifier(attribute)?),
+            None => identifier(&key.id)?,
         };
         if let Some(previous) = seen.insert(name.clone(), describe(key)) {
             return Err(format!(
@@ -461,11 +464,7 @@ fn functions(reference: &Language) -> Result<String, String> {
         out.push_str("#[must_use]\n");
         if parameters.is_empty() {
             let _ = writeln!(out, "pub fn {name}() -> String {{");
-            let _ = writeln!(
-                out,
-                "    super::format({:?}, {attribute}, None)",
-                key.message
-            );
+            let _ = writeln!(out, "    super::format({:?}, {attribute}, None)", key.id);
         } else {
             let _ = writeln!(
                 out,
@@ -483,7 +482,7 @@ fn functions(reference: &Language) -> Result<String, String> {
             let _ = writeln!(
                 out,
                 "    super::format({:?}, {attribute}, Some(&args))",
-                key.message
+                key.id
             );
         }
         out.push_str("}\n");
