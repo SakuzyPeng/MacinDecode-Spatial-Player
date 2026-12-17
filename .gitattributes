@@ -4,3 +4,6 @@
 /assets/rooms/**/*.f64 binary
 /assets/rooms/**/*.f32 binary
 /assets/rooms/**/*.u32 binary
+
+# Both desktop builds publish the same GPAC source archive.
+/scripts/native/video-export/gpac/* text eol=lf

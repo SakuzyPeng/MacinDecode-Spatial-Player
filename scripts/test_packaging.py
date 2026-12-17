@@ -2,7 +2,10 @@ import struct
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
+from zipfile import ZipFile
 
+import prepare_gpac
 from verify_runtime import clean_environment, pe_imports, verify_binary, verify_modules
 from package import APP_ID, BINARY, build_msi, guid, verify_app
 
@@ -30,6 +33,23 @@ def pe_fixture(direct="kernel32.dll", delayed=None):
 
 
 class InstallerIdentityTests(unittest.TestCase):
+    def test_gpac_source_bundle_is_identical_on_both_desktop_platforms(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            source = root / prepare_gpac.ARCHIVE.name
+            source.write_bytes(b"stand-in for the verified upstream archive")
+            archives = []
+            for platform in ("darwin", "win32"):
+                with patch.object(prepare_gpac, "source_archive", return_value=source), \
+                        patch("sys.platform", platform):
+                    archive = prepare_gpac.source_bundle(root)
+                archives.append((archive.name, archive.read_bytes()))
+            self.assertEqual(archives[0], archives[1])
+            with ZipFile(archive) as bundle:
+                self.assertEqual(bundle.read(source.name), source.read_bytes())
+                for name in ("CMakeLists.txt", "remux.c", "README.md"):
+                    self.assertEqual(bundle.read(name), (prepare_gpac.RECIPE / name).read_bytes())
+
     def test_renamed_msi_still_replaces_the_ac4_player_install(self):
         # Every MSI released as MacinDecode AC-4 Player carried this UpgradeCode;
         # a different one would install beside it rather than over it.

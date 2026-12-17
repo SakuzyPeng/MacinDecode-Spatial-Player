@@ -85,7 +85,12 @@ def source_bundle(folder):
     dest = folder / f"gpac-{VERSION}-{digest.hexdigest()[:12]}-source.zip"
     with zipfile.ZipFile(dest, "w") as bundle:
         for path in files:
-            bundle.writestr(zipfile.ZipInfo(path.name), path.read_bytes())
+            # Release assembly merges the two platforms' same-named archives.
+            # Fix the creator OS and permissions as well as the timestamp.
+            info = zipfile.ZipInfo(path.name)
+            info.create_system = 3
+            info.external_attr = 0o100644 << 16
+            bundle.writestr(info, path.read_bytes())
     return dest
 
 
