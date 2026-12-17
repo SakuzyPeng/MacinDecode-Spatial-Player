@@ -165,8 +165,12 @@ impl PlayerApp {
         for notice in notices {
             match notice {
                 Notice::Boot(prefs, session) => {
+                    // Before the first snapshot persist_state leaves the initial
+                    // preference baseline untouched. Keep any intervening edit.
+                    let edited_language = (self.preferences.language
+                        != self.preferences_observed.language)
+                        .then_some(self.preferences.language);
                     self.preferences = *prefs;
-                    crate::i18n::set_language(self.preferences.language.resolve());
                     self.output.manual_head(self.preferences.manual_head);
                     self.output
                         .install_settings(self.preferences.output.clone());
@@ -184,6 +188,12 @@ impl PlayerApp {
                     self.meter_readout = self.preferences.meter_readout;
                     self.restore_skin(context);
                     self.preferences_observed = self.preferences.clone();
+                    // Apply the edit after recording what came from disk so the
+                    // regular preference writer will also save it.
+                    if let Some(language) = edited_language {
+                        self.preferences.language = language;
+                    }
+                    crate::i18n::set_language(self.preferences.language.resolve());
                     self.cursor.clone_from(&session.cursor);
                     self.checkpoint = session.clone();
                     self.resume = self.cursor.as_ref().map(|_| session);

@@ -263,6 +263,70 @@ fn click_with_modifiers(
 }
 
 #[test]
+fn changing_language_before_boot_survives_loading_and_the_next_launch() {
+    use crate::i18n::{self, Language, LanguagePreference, tr};
+
+    for (saved, chosen) in [
+        (
+            LanguagePreference::System,
+            LanguagePreference::Fixed(Language::SimplifiedChinese),
+        ),
+        (
+            LanguagePreference::Fixed(Language::SimplifiedChinese),
+            LanguagePreference::System,
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let document = serde_json::json!({
+            "version": 3, "preferences": { "language": saved, "muted": true }
+        });
+        std::fs::write(&path, document.to_string()).unwrap();
+        let (mut app, ctx) = open(dir.path());
+        crate::theme::install(&ctx);
+        assert_eq!(app.preferences.language, saved);
+        assert_eq!(i18n::language(), saved.resolve());
+
+        // Drive only the UI until the click, leaving Boot queued regardless
+        // of how quickly the library thread started up.
+        app.settings_open = true;
+        app.settings_section = SettingsSection::Language;
+        let label = match chosen {
+            LanguagePreference::Fixed(language) => language.native_name().to_owned(),
+            LanguagePreference::System => {
+                tr::language_system_current(Language::system().native_name())
+            }
+        };
+        let _ = ui_frame(&mut app, &ctx, 0., vec![]);
+        let output = ui_frame(&mut app, &ctx, 0.1, vec![]);
+        let (_, button, _) = painted_text(&output)
+            .into_iter()
+            .find(|(text, bounds, _)| text == &label && bounds.left() > 216.)
+            .expect("language choice");
+        click_widget(&mut app, &ctx, button.center(), 0.2);
+        assert!(!app.library.ready);
+        assert_eq!(i18n::language(), chosen.resolve());
+
+        settle(&mut app, &ctx);
+        assert!(app.muted, "the rest of the saved preferences must load");
+        assert_eq!(app.preferences.language, chosen);
+        assert_eq!(i18n::language(), chosen.resolve());
+        // Exercise the debounced save without a forced flush on exit.
+        if let Some(at) = &mut app.preferences_dirty_at {
+            *at -= Duration::from_secs(1);
+        }
+        app.persist_state(&ctx, false);
+        app.library.shutdown();
+        drop(app);
+        let (mut reopened, ctx) = open(dir.path());
+        assert_eq!(reopened.preferences.language, chosen);
+        settle(&mut reopened, &ctx);
+        assert_eq!(reopened.preferences.language, chosen);
+        assert!(reopened.muted);
+    }
+}
+
+#[test]
 fn the_selected_settings_section_survives_an_automatic_backend() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, context) = open(dir.path());

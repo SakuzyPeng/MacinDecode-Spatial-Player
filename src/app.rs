@@ -828,9 +828,6 @@ impl PlayerApp {
         directory: Arc<DataDirectory>,
     ) -> Self {
         theme::install(&creation_context.egui_ctx);
-        // The library thread delivers the preferences a moment later. Reading
-        // the language now keeps the first frames from flashing another one.
-        crate::i18n::set_language(crate::preferences::saved_language(&directory.path).resolve());
         let scene_renderer_ready = creation_context
             .wgpu_render_state
             .as_ref()
@@ -873,7 +870,7 @@ impl PlayerApp {
                 scene3d::camera::Camera::default,
                 scene3d::camera::Camera::from_state,
             );
-        let preferences = AppPreferences {
+        let mut preferences = AppPreferences {
             output: settings.validated(),
             camera: camera.state(),
             ..Default::default()
@@ -890,7 +887,12 @@ impl PlayerApp {
         let rooms = room_settings::RoomFolder::new(
             directory.path.join(crate::room_package::storage::DIRECTORY),
         );
+        // Match the first labels and radio selection to the saved choice while
+        // the library loads. Keep its recovery defaults independent of this read.
+        let language = crate::preferences::saved_language(&directory.path);
         let library = LibraryController::new(directory, preferences.clone(), context.clone());
+        preferences.language = language;
+        crate::i18n::set_language(language.resolve());
         Self {
             library,
             #[cfg(video_export)]
