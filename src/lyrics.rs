@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 pub use source::{Assets, Loader, TrackArtwork};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-pub use style::{Effect, Lift, Mode, Style, Translation, control_spacing};
+pub use style::{Effect, Lift, Mode, Style, Translation};
 
 // Applies to each rendered line as well as each input line. Translations at
 // the same timestamp are joined before shaping.

@@ -12,7 +12,7 @@ use crate::{
     export::{
         self,
         composition::{Composition, Stage, timecode},
-        config::{Config, Curve, Motion, Quality, SIZES, Sound},
+        config::{Config, Motion},
         monitor::{PreviewRenderer, preview_peak, preview_samples},
         preview::Preview,
         render::Gpu,
@@ -35,6 +35,13 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+
+mod inspector;
+
+struct PanEdit {
+    endpoint: usize,
+    original: Camera,
+}
 
 struct Job {
     stop: Arc<AtomicBool>,
@@ -61,7 +68,8 @@ pub(super) struct Window {
     bounds: [u64; 2],
     clip: bool,
     playing: bool,
-    editing_pan: Option<usize>,
+    editing_pan: Option<PanEdit>,
+    tab: inspector::Tab,
     closing: bool,
     frame: u64,
     last: Instant,
@@ -198,6 +206,7 @@ impl PlayerApp {
             clip: false,
             playing: true,
             editing_pan: None,
+            tab: inspector::Tab::Scene,
             closing: false,
             frame: 0,
             last: Instant::now(),
@@ -224,7 +233,7 @@ impl PlayerApp {
         let open = ctx.show_viewport_immediate(
             egui::ViewportId::from_hash_of("export-video"),
             egui::ViewportBuilder::default()
-                .with_title("Export Video")
+                .with_title(format!("Export Video — {}", w.stage.title))
                 .with_inner_size([1170., 780.])
                 .with_min_inner_size([900., 620.]),
             |ui, _| {
@@ -379,36 +388,7 @@ fn preview_camera_input(ui: &egui::Ui, rect: Rect, camera: &mut Camera) {
 }
 
 /// The Paper row's presets, in nits.
-const PAPER_PRESETS: [u32; 4] = [80, 100, 120, 203];
-
-fn hdr_controls(ui: &mut egui::Ui, c: &mut Config, stage: &Stage) {
-    ui.add_enabled_ui(c.hdr, |ui| {
-        ui_kit::horizontal_controls(ui, |ui| {
-            ui.label(RichText::new("Peak").color(theme::MUTED));
-            for n in [400, 600, 1000] {
-                ui.selectable_value(&mut c.peak, n, format!("{n} nit"));
-            }
-        });
-        ui_kit::horizontal_controls(ui, |ui| {
-            ui.label(RichText::new("Paper").color(theme::MUTED))
-                .on_hover_text("Sets the stage and meter panel papers together.");
-            for n in PAPER_PRESETS {
-                let on = c.levels.stage == n && c.levels.panel() == n;
-                let text = if n == 203 {
-                    "203 nit".to_owned()
-                } else {
-                    n.to_string()
-                };
-                if ui.selectable_label(on, text).clicked() {
-                    c.levels.stage = n;
-                    c.levels.panel = n;
-                }
-            }
-        });
-        ui_kit::hairline(ui);
-        hdr_levels(ui, c, stage);
-    });
-}
+const PAPER_PRESETS: [(u32, &str); 4] = [(80, "80"), (100, "100"), (120, "120"), (203, "203")];
 
 /// One row of "HDR element levels": a swatch, a name, the nit readout and a
 /// full-width slider under them. A highlight above Peak shows at Peak and says
@@ -492,99 +472,55 @@ fn lyric_levels(ui: &mut egui::Ui, c: &mut Config, stage: &Stage) {
 
 /// Per-element HDR papers and highlight ceilings.
 fn hdr_levels(ui: &mut egui::Ui, c: &mut Config, stage: &Stage) {
-    use export::config::{HIGHLIGHT_FLOOR_NITS, Levels, PAPER_NITS, Rolloff};
+    use export::config::{HIGHLIGHT_FLOOR_NITS, PAPER_NITS, Rolloff};
     let peak = c.peak;
-    let l = &c.levels;
-    let summary = format!(
-        "{} / {} / {} / {}",
-        l.stage,
-        l.objects.min(peak),
-        l.trails.min(peak),
-        l.tips.min(peak)
-    );
-    egui::collapsing_header::CollapsingState::load_with_default_open(
-        ui.ctx(),
-        ui.id().with("hdr-element-levels"),
-        true,
-    )
-    .show_header(ui, |ui| {
-        ui.label("HDR element levels");
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.add(
-                egui::Label::new(RichText::new(summary).monospace().color(theme::MUTED)).truncate(),
-            );
-        });
-    })
-    .body(|ui| {
-        let l = &mut c.levels;
-        let paper = (theme::SURFACE, theme::MUTED);
-        level_row(ui, paper, "Stage paper", &mut l.stage, PAPER_NITS, |_| true);
-        if l.linked {
-            l.panel = l.stage;
+    let paper = (theme::SURFACE, theme::MUTED);
+    let l = &mut c.levels;
+    level_row(ui, paper, "Stage paper", &mut l.stage, PAPER_NITS, |_| true);
+    if l.linked {
+        l.panel = l.stage;
+    }
+    let linked = &mut l.linked;
+    level_row(ui, paper, "Meter panel", &mut l.panel, PAPER_NITS, |ui| {
+        if ui
+            .selectable_label(*linked, "Link")
+            .on_hover_text("Follow the stage paper.")
+            .clicked()
+        {
+            *linked = !*linked;
         }
-        let linked = &mut l.linked;
-        level_row(ui, paper, "Meter panel", &mut l.panel, PAPER_NITS, |ui| {
-            ui.checkbox(linked, RichText::new("Link").color(theme::MUTED))
-                .on_hover_text("Follow the stage paper.");
-            !*linked
-        });
-        lyric_levels(ui, c, stage);
-        let highlight = HIGHLIGHT_FLOOR_NITS..=peak;
-        let l = &mut c.levels;
-        let trail = egui::Color32::from_rgb(220, 181, 146);
-        level_row(
-            ui,
-            (theme::ACCENT, theme::INK),
-            "Objects peak",
-            &mut l.objects,
-            highlight.clone(),
-            |_| true,
-        );
-        level_row(
-            ui,
-            (trail, theme::MUTED),
+        !*linked
+    });
+    if l.linked {
+        l.panel = l.stage;
+    }
+    lyric_levels(ui, c, stage);
+    let highlight = HIGHLIGHT_FLOOR_NITS..=peak;
+    let l = &mut c.levels;
+    for (label, swatch, value) in [
+        ("Objects peak", (theme::ACCENT, theme::INK), &mut l.objects),
+        (
             "Trails peak",
+            (egui::Color32::from_rgb(220, 181, 146), theme::MUTED),
             &mut l.trails,
-            highlight.clone(),
-            |_| true,
-        );
-        level_row(
-            ui,
-            (theme::WARNING, theme::INK),
-            "Meter tips",
-            &mut l.tips,
-            highlight,
-            |_| true,
-        );
-        ui_kit::hairline(ui);
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Highlight roll-off").color(theme::MUTED));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.label(
-                    RichText::new(match l.rolloff {
-                        Rolloff::Hue => "Hue-preserving",
-                        Rolloff::Luminance => "Luminance-matched",
-                    })
-                    .color(theme::MUTED),
-                );
-            });
-        });
-        ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(&mut l.rolloff, Rolloff::Hue, "Pure hue")
-                .on_hover_text("The strongest primary reaches the level; colours stay exact.");
-            ui.selectable_value(&mut l.rolloff, Rolloff::Luminance, "True nit (warm glow)")
-                .on_hover_text(
-                    "The luminance reaches the level; past Peak a colour warms toward white.",
-                );
-        });
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Peak caps all element sliders").color(theme::MUTED));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.button("Reset").clicked() {
-                    *l = Levels::default();
-                }
-            });
-        });
+        ),
+        ("Meter tips", (theme::WARNING, theme::INK), &mut l.tips),
+    ] {
+        level_row(ui, swatch, label, value, highlight.clone(), |_| true);
+    }
+    ui_kit::hairline(ui);
+    ui.label("Highlight roll-off");
+    ui_kit::segmented(
+        ui,
+        &mut l.rolloff,
+        &[
+            (Rolloff::Hue, "Pure hue"),
+            (Rolloff::Luminance, "True nit (warm glow)"),
+        ],
+    );
+    ui.weak(match l.rolloff {
+        Rolloff::Hue => "Preserve hue as the strongest primary reaches Peak.",
+        Rolloff::Luminance => "Match luminance by adding white above Peak.",
     });
 }
 
@@ -775,325 +711,6 @@ impl Window {
             root.ctx()
                 .request_repaint_after(Duration::from_millis(if self.playing { 16 } else { 100 }));
         }
-    }
-
-    pub(super) fn settings_panel(
-        &mut self,
-        root: &mut egui::Ui,
-        c: &mut Config,
-        supports_msaa: impl Fn(u32) -> bool,
-        live_camera: Camera,
-    ) {
-        let busy = self.job.is_some();
-        egui::Panel::right("export-controls")
-            .exact_size((root.available_width() * 0.4).min(430.0))
-            .resizable(false)
-            .frame(egui::Frame::NONE.fill(theme::BACKGROUND).inner_margin(8.))
-            .show(root, |ui| {
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        ui.add_enabled_ui(!busy, |ui| {
-                            if c.lyrics.mode != crate::lyrics::Mode::Page {
-                                self.camera_controls(ui, c, live_camera);
-                                self.stage_controls(ui, c);
-                            }
-                            self.lyric_controls(ui, c);
-                            if c.lyrics.mode == crate::lyrics::Mode::Page
-                                && self.editing_pan.take().is_some()
-                            {
-                                // The angle was only a draft. Restore the camera from
-                                // before the edit without changing either pan endpoint.
-                                self.stage.camera =
-                                    c.base_camera.map_or(live_camera, Camera::from_state);
-                            }
-                            self.audio_controls(ui, c);
-                            self.video_controls(ui, c, &supports_msaa);
-                        });
-                    });
-            });
-    }
-    fn camera_controls(&mut self, ui: &mut egui::Ui, c: &mut Config, live_camera: Camera) {
-        ui_kit::section_title(ui, "Camera & motion");
-        ui_kit::card(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                let persp = self.stage.camera.projection_mode() == ProjectionMode::Perspective;
-                let ortho_clicked = ui.selectable_label(!persp, "Ortho").clicked();
-                let persp_clicked = ui.selectable_label(persp, "Persp").clicked();
-                if (ortho_clicked && persp) || (persp_clicked && !persp) {
-                    self.stage.camera.toggle_projection();
-                }
-                if ui.button("Sync from player").clicked() {
-                    self.stage.camera = live_camera;
-                }
-            });
-            ui.horizontal_wrapped(|ui| {
-                for (p, name) in [
-                    (Preset::Iso, "Iso"),
-                    (Preset::Back, "Back"),
-                    (Preset::Side, "Side"),
-                    (Preset::Top, "Top"),
-                ] {
-                    if ui.button(name).clicked() {
-                        self.stage
-                            .camera
-                            .apply_preset(p, c.size[0] as f32 / c.size[1] as f32);
-                        self.stage.camera.advance(1.);
-                    }
-                }
-            });
-            ui.horizontal_wrapped(|ui| {
-                for (m, name) in [
-                    (Motion::Static, "Static"),
-                    (Motion::Sway, "Gentle sway"),
-                    (Motion::Orbit, "360° orbit"),
-                    (Motion::Pan, "2-point pan"),
-                ] {
-                    if ui.selectable_value(&mut c.motion, m, name).changed() {
-                        self.editing_pan = None;
-                    }
-                }
-            });
-            ui.allocate_ui(vec2(ui.available_width(), 100.), |ui| match c.motion {
-                Motion::Static => {
-                    ui.label("Drag the preview to set the view.");
-                }
-                Motion::Sway => {
-                    motion_slider(ui, &mut c.sway[0], 0.0..=60., "Yaw ±°");
-                    motion_slider(ui, &mut c.sway[1], 0.0..=20., "Pitch ±°");
-                    motion_slider(ui, &mut c.sway_period, 4.0..=60., "Period (s)");
-                    ui.horizontal_wrapped(|ui| {
-                        for (v, n) in [
-                            (Curve::Sine, "Sine"),
-                            (Curve::EaseSquared, "Ease²"),
-                            (Curve::Linear, "Linear"),
-                        ] {
-                            ui.selectable_value(&mut c.curve, v, n);
-                        }
-                    });
-                }
-                Motion::Orbit => {
-                    motion_slider(ui, &mut c.orbit_period, 12.0..=120., "Period (s)");
-                    motion_slider(ui, &mut c.orbit_pitch, 0.0..=18., "Pitch wave °");
-                    ui.checkbox(&mut c.clockwise, "Clockwise");
-                }
-                Motion::Pan => {
-                    for (i, point) in c.pan.iter_mut().enumerate() {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.monospace(format!("{:+.0}° / {:+.0}°", point[0], point[1]));
-                            let editing = self.editing_pan == Some(i);
-                            if ui
-                                .button(if editing {
-                                    "Use this angle"
-                                } else if i == 0 {
-                                    "Edit start"
-                                } else {
-                                    "Edit end"
-                                })
-                                .clicked()
-                            {
-                                if editing {
-                                    *point = [
-                                        self.stage.camera.azimuth_degrees(),
-                                        self.stage.camera.elevation_degrees(),
-                                    ];
-                                    self.editing_pan = None;
-                                } else {
-                                    if self.editing_pan.is_none() {
-                                        c.base_camera = Some(self.stage.camera.state());
-                                    }
-                                    self.stage.camera =
-                                        self.stage.camera.with_angles(point[0], point[1]);
-                                    self.editing_pan = Some(i);
-                                    self.playing = false;
-                                }
-                            }
-                        });
-                    }
-                }
-            });
-        });
-    }
-    fn stage_controls(&self, ui: &mut egui::Ui, c: &mut Config) {
-        ui_kit::section_title(ui, "Stage overlays");
-        ui_kit::card(ui, |ui| {
-            ui.add_enabled_ui(!self.stage.lyric_style(c).hides_objects(), |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.checkbox(&mut c.labels, "Object IDs")
-                        .on_hover_text("Show channel names or object numbers on the faces.");
-                    ui.add_enabled_ui(c.labels, |ui| ui.checkbox(&mut c.db, "Include level"));
-                });
-                ui.checkbox(&mut c.trails, "Trails and ground marks");
-            });
-            ui.horizontal_wrapped(|ui| {
-                ui.checkbox(&mut c.meters, "Meters");
-                ui.selectable_value(&mut c.right, false, "Bottom");
-                ui.selectable_value(&mut c.right, true, "Right");
-            });
-            ui.horizontal_wrapped(|ui| {
-                ui.selectable_value(&mut c.readout, super::MeterReadout::Momentary, "LUFS-M");
-                ui.selectable_value(&mut c.readout, super::MeterReadout::Fast, "Fast");
-            });
-            ui.checkbox(&mut c.hud, "Title and timecode");
-            ui.add_enabled_ui(self.stage.room.is_some(), |ui| {
-                ui.checkbox(&mut c.room, "Physical room")
-            });
-        });
-    }
-    fn lyric_controls(&self, ui: &mut egui::Ui, c: &mut Config) {
-        use crate::lyrics::Mode;
-        if self.lyrics.pending() {
-            ui.label("Loading lyrics and cover…");
-            return;
-        }
-        let Some(assets) = &self.stage.assets else {
-            return;
-        };
-        if assets.art.is_none() && assets.lyrics.is_none() {
-            return;
-        }
-        ui_kit::section_title(ui, "Lyrics & cover");
-        ui_kit::card(ui, |ui| {
-            c.lyrics.controls(ui, Some(assets));
-            if let Some(doc) = &assets.lyrics
-                && c.lyrics.mode != Mode::Off
-            {
-                ui_kit::horizontal_controls(ui, |ui| {
-                    if doc.timed {
-                        ui.label("Offset");
-                        ui.add(
-                            egui::DragValue::new(&mut c.lyric_offset)
-                                .speed(10.)
-                                .range(-600_000..=600_000)
-                                .suffix(" ms"),
-                        );
-                    } else {
-                        ui.label("Static line");
-                        let mut line = c.lyric_page + 1;
-                        if ui
-                            .add(egui::DragValue::new(&mut line).range(1..=doc.lines.len()))
-                            .changed()
-                        {
-                            c.lyric_page = line.saturating_sub(1);
-                        }
-                    }
-                });
-            }
-            if assets.art.is_some() && !c.lyrics.mode.full() && !c.lyrics.cover_on_stage() {
-                ui_kit::toggle_row(ui, "Cover in upper left", None, &mut c.cover_badge);
-            }
-        });
-    }
-    fn audio_controls(&self, ui: &mut egui::Ui, c: &mut Config) {
-        ui_kit::section_title(ui, "Audio track");
-        ui_kit::card(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.selectable_value(&mut c.sound, true, "Binaural stereo");
-                ui.selectable_value(&mut c.sound, false, "Video only");
-            });
-            ui.add_enabled_ui(c.sound, |ui| {
-                ui.label(format!("Renderer · {:?}", self.audio.binaural_renderer));
-                ui.add_enabled_ui(self.audio.headphones.ready(), |ui| {
-                    ui.checkbox(&mut c.headphones, "Include headphone HpTF")
-                });
-                ui.horizontal_wrapped(|ui| {
-                    let mode = if c.prores {
-                        &mut c.mov_audio
-                    } else {
-                        &mut c.mp4_audio
-                    };
-                    ui.selectable_value(mode, Sound::Aac, "AAC 320k");
-                    ui.selectable_value(mode, Sound::Alac, "ALAC 24");
-                    if !c.prores {
-                        ui.selectable_value(mode, Sound::Flac, "FLAC 24");
-                    }
-                });
-                ui.checkbox(&mut c.normalize, "Normalize clip to −14 LUFS");
-            });
-        });
-    }
-    fn video_controls(
-        &mut self,
-        ui: &mut egui::Ui,
-        c: &mut Config,
-        supports_msaa: &impl Fn(u32) -> bool,
-    ) {
-        ui_kit::section_title(ui, "Video format, color & encoder");
-        ui_kit::card(ui, |ui| {
-            let was = c.prores;
-            ui.horizontal_wrapped(|ui| {
-                ui.selectable_value(&mut c.prores, false, "MP4 · HEVC Main 10");
-                ui.selectable_value(&mut c.prores, true, "MOV · ProRes 422");
-            });
-            if c.prores != was {
-                self.path
-                    .set_extension(if c.prores { "mov" } else { "mp4" });
-                if c.prores && c.mp4_audio == Sound::Flac {
-                    c.mov_audio = Sound::Alac;
-                    self.message = "MOV lossless track · ALAC 24-bit".into();
-                }
-            }
-            ui.horizontal_wrapped(|ui| {
-                ui.selectable_value(&mut c.hdr, false, "SDR · Rec.709");
-                let label = if c.prores {
-                    "HDR · HLG"
-                } else {
-                    "Dolby Vision 8.4 · HLG"
-                };
-                ui.selectable_value(&mut c.hdr, true, label);
-            });
-            hdr_controls(ui, c, &self.stage);
-            egui::ComboBox::from_label("Resolution")
-                .selected_text(format!("{} × {}", c.size[0], c.size[1]))
-                .show_ui(ui, |ui| {
-                    for s in SIZES {
-                        ui.selectable_value(&mut c.size, s, format!("{} × {}", s[0], s[1]));
-                    }
-                });
-            ui.horizontal_wrapped(|ui| {
-                for fps in [30, 60, 120] {
-                    ui.selectable_value(&mut c.fps, fps, format!("{fps} fps"));
-                }
-            });
-            ui_kit::horizontal_controls(ui, |ui| {
-                ui.label("MSAA");
-                for n in [4, 8] {
-                    ui.add_enabled_ui(supports_msaa(n), |ui| {
-                        ui.selectable_value(&mut c.samples, n, format!("{n}×"))
-                    });
-                }
-            });
-            ui.add_enabled_ui(!c.prores, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    for (q, n) in [
-                        (Quality::Standard, "Standard"),
-                        (Quality::High, "High"),
-                        (Quality::Archival, "Archival"),
-                    ] {
-                        ui.selectable_value(&mut c.quality, q, n);
-                    }
-                });
-                ui.horizontal_wrapped(|ui| {
-                    ui.selectable_value(&mut c.software, false, "Auto · hardware first");
-                    ui.selectable_value(&mut c.software, true, "External x265");
-                });
-                ui_kit::horizontal_controls(ui, |ui| {
-                    ui.label("ffmpeg");
-                    let mut path = c.ffmpeg.to_string_lossy().into_owned();
-                    if ui
-                        .add(egui::TextEdit::singleline(&mut path).desired_width(150.))
-                        .changed()
-                    {
-                        c.ffmpeg = path.into();
-                    }
-                    if ui.button("Browse…").clicked()
-                        && let Some(p) = rfd::FileDialog::new().pick_file()
-                    {
-                        c.ffmpeg = p;
-                    }
-                });
-            });
-        });
     }
 
     fn canvas(&mut self, ui: &mut egui::Ui, c: &Config, gpu: &Gpu, hdr: &HdrSurfaces) {

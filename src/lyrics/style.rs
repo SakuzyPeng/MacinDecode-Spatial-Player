@@ -281,11 +281,13 @@ impl Style {
     #[cfg(video_export)]
     pub fn controls(&mut self, ui: &mut egui::Ui, export: Option<&super::Assets>) {
         ui.scope(|ui| {
-            control_spacing(ui);
+            ui_kit::compact_controls(ui);
             self.display_controls(ui, export, false);
             if self.mode != Mode::Off {
                 ui_kit::hairline(ui);
-                self.motion_controls(ui, export.is_some_and(|a| a.lyrics.is_none()));
+                egui::CollapsingHeader::new("Typography & motion").show_unindented(ui, |ui| {
+                    self.motion_controls(ui, export.is_some_and(|a| a.lyrics.is_none()));
+                });
             }
         });
     }
@@ -364,13 +366,6 @@ impl Style {
     }
 }
 
-pub fn control_spacing(ui: &mut egui::Ui) {
-    ui_kit::control_row(ui);
-    ui.spacing_mut().item_spacing = vec2(6., 6.);
-    ui.spacing_mut().button_padding.x = 6.;
-    ui.spacing_mut().interact_size.y = 28.;
-}
-
 fn segments<T: Copy + PartialEq>(
     ui: &mut egui::Ui,
     title: &str,
@@ -409,7 +404,7 @@ mod tests {
             };
             let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
                 ui.set_width(346.);
-                control_spacing(ui);
+                ui_kit::compact_controls(ui);
                 ui_kit::card(ui, |ui| {
                     style.display_controls(ui, None, false);
                     style.motion_controls(ui, false);

@@ -29,7 +29,7 @@ impl PlayerApp {
                     .stroke(egui::Stroke::new(1., crate::theme::BORDER)),
             )
             .show(root, |ui| {
-                lyrics::control_spacing(ui);
+                ui_kit::compact_controls(ui);
                 ui_kit::card_header(ui, "Lyrics Inspector", |ui| {
                     if ui_kit::secondary_button(ui, "×")
                         .on_hover_text("Close lyrics panel")
@@ -106,7 +106,7 @@ impl PlayerApp {
             .width(326.)
             .show(|ui| {
                 ui.set_width(312.);
-                lyrics::control_spacing(ui);
+                ui_kit::compact_controls(ui);
                 ui.horizontal(|ui| {
                     ui_kit::section_title(ui, "Lyrics");
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -418,7 +418,7 @@ fn origin(ui: &mut egui::Ui, assets: &Assets, song: &Path, prefs: &lyrics::Prefe
         .on_hover_text(path.display().to_string());
 }
 
-fn plain_pager(ui: &mut egui::Ui, page: &mut usize, count: usize) {
+pub(in crate::app) fn plain_pager(ui: &mut egui::Ui, page: &mut usize, count: usize) {
     ui.horizontal_wrapped(|ui| {
         ui.label("Line");
         let mut line = page.saturating_add(1);
@@ -440,7 +440,7 @@ pub(super) fn step_offset(offset: i32, step: i32) -> i32 {
         .clamp(-OFFSET_LIMIT, OFFSET_LIMIT)
 }
 
-fn offset_controls(ui: &mut egui::Ui, offset: &mut i32) {
+pub(in crate::app) fn offset_controls(ui: &mut egui::Ui, offset: &mut i32) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.;
         ui.spacing_mut().button_padding.x = 4.;
@@ -539,7 +539,7 @@ mod tests {
                     .native_pixels_per_point = Some(density);
                 let mut output = ctx.run_ui(raw, |ui| {
                     ui.set_width(346.);
-                    lyrics::control_spacing(ui);
+                    ui_kit::compact_controls(ui);
                     motion(ui, &mut prefs, false);
                 });
                 output.textures_delta.clear();

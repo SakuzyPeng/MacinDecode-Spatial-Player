@@ -1065,12 +1065,22 @@ playback and needs no audio device.
 **Keep the export window open until the export finishes.** Closing the window or clicking **Export Video…**
 again in the scene toolbar cancels the running export.
 
+The three tabs on the right each remember their scroll position. **Scene** groups the camera,
+overlays, lyrics and artwork. **Color & HDR** hides HDR levels in SDR mode and preserves their
+values. **Output** contains format and audio controls. Expand **Advanced encoder** for MSAA
+and HEVC encoder options.
+
+**Quick export presets** offers Web 1080p60 SDR, 4K60 Dolby Vision (600 nits), vertical
+1080 × 1920 SDR and 4K60 ProRes 422 HLG (1000 nits). All four use 60 fps. Web and vertical
+use AAC and the other two use ALAC. Presets keep the current **Video only** selection,
+camera motion and trim range.
+
 ### Exporting lyrics and covers
 
 Opening the window copies the active lyric settings. Edits under **Lyrics & cover** apply
 to this export window. Choose one layout per video. Use **Subtitles** or **Floating**
 for lyrics that stay visible throughout an orbit. **Page** hides the 3D scene,
-camera controls, object labels and meters. For plain text select a **Static line**.
+camera controls, object labels and meters. For plain text select a **Static line**. For timed lyrics, adjust **Export timing offset** in 100 or 500 ms steps or enter an exact value.
 
 For tracks with artwork and no lyrics, choose **Front**, **Screen**, **Wall**
 or **Page** under **Lyrics & cover → Album display**. Select **Off** to use the corner
@@ -1095,7 +1105,7 @@ what normal playback would show at that point; progress reads **Preparing clip h
 
 - **Ortho / Persp** switches projection; **Sync from player** copies the main window's current view; **Iso**,
   **Back**, **Side** and **Top** are presets.
-- Pick one motion: **Static** holds the view you dragged to; **Gentle sway** swings left–right (**Yaw ±°**)
+- Pick one motion: **Static** holds the view you dragged to; **Sway** swings left–right (**Yaw ±°**)
   and up–down (**Pitch ±°**) with a period and a **Sine / Ease² / Linear** curve; **360° orbit** circles the
   scene with a period, a pitch wave and **Clockwise**; **2-point pan** moves between two views: click **Edit
   start** (or **Edit end**) to turn the preview to that point, adjust it, then **Use this angle** to keep it.
@@ -1104,8 +1114,8 @@ what normal playback would show at that point; progress reads **Preparing clip h
 
 ### Stage overlays
 
-**Object IDs** puts channel names or object numbers on the cubes, and **Include level** adds the level;
-**Trails and ground marks** draws trails and floor marks; **Meters** places the meter bank at the **Bottom**
+**Object IDs** puts channel names or object numbers on the cubes, and **+ dB** adds the level.
+**Trails** draws trails and floor marks. **Meters** places the meter bank at the **Bottom**
 or **Right**, in **LUFS-M** or **Fast**, as in the main window's [meter bank](#the-meter-bank); **Title and
 timecode** adds both; with a room loaded, **Physical room** draws it.
 
@@ -1134,8 +1144,8 @@ In that case the player keeps the original level and skips the true peak limit.
 - **Paper** (80, 100, 120 or 203 nits) sets how bright the stage and the meter panel sit. 203 nits is BT.2408's
   graphics white; a lower paper keeps the cream background from glaring beside the highlights, at the cost of
   a darker picture on players that show HLG as SDR.
-- **HDR element levels** adjusts each part on its own, in nits on the HLG reference display. The header sums
-  them up as stage / objects / trails / meter tips.
+- **HDR element levels** adjusts each part on its own, in nits on the HLG reference display. Each slider shows
+  the effective value.
   - **Stage paper** and **Meter panel** (50–203 nits) are where unlit surfaces, text and panels sit. With
     **Link** on, the panel follows the stage.
   - **Lyric white** and **Cover white** each span 50–203 nits and default to 160 and 100 nits.
@@ -1152,11 +1162,11 @@ In that case the player keeps the original level and skips the true peak limit.
     and a saturated orange is dimmer than the number says. **True nit (warm glow)** makes the luminance
     reach the level; where a primary would pass Peak, the colour gives up saturation instead, warming
     toward white. A ceiling at Peak therefore turns a full-scale object white.
-  - **Reset** restores 100 / 600 / 220 / 320 nits, linked, True nit.
+  - **Reset levels** restores the default brightness levels, linked papers and True nit.
 - The preview heading shows current headroom and **1:1** when the display can show the brightest level
   as exported. Otherwise it shows **compressed** and the headroom needed. **SDR preview** means HDR
   level adjustments appear only in the exported file.
-- **Resolution**: 1920 × 1080, 2560 × 1440, 3840 × 2160, 1080 × 1080 (square) or 1080 × 1920 (vertical); 30,
+- **Resolution**: 1920 × 1080, 2560 × 1440, 3840 × 2160, 1080 × 1080, 1440 × 1440 (square) or 1080 × 1920 (vertical); 30,
   60 or 120 fps; **MSAA** 4× or 8× (options your GPU cannot do are greyed out).
 - HEVC **Standard / High / Archival** quality is about 10 / 18 / 30 Mb/s at 1080p60, scaled with resolution and
   frame rate, up to 240 Mb/s.

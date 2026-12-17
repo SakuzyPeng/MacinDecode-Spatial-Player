@@ -1,4 +1,6 @@
 mod inspector;
+#[cfg(video_export)]
+pub(super) use inspector::{offset_controls, plain_pager};
 mod stage;
 use super::{DialogWake, PlayerApp, egui};
 use crate::lyrics::{Link, Loader};

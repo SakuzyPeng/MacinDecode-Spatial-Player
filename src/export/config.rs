@@ -245,11 +245,12 @@ impl Default for Config {
         }
     }
 }
-pub const SIZES: [[u32; 2]; 5] = [
+pub const SIZES: [[u32; 2]; 6] = [
     [1920, 1080],
     [2560, 1440],
     [3840, 2160],
     [1080, 1080],
+    [1440, 1440],
     [1080, 1920],
 ];
 impl Config {

@@ -75,7 +75,10 @@ fn settings_ui(
         };
         let pos = labels
             .into_iter()
-            .find(|(text, rect, clip)| text == label && clip.contains(rect.center()))
+            .find(|(text, rect, clip)| {
+                (text == label || text.starts_with(&format!("{label}\n")))
+                    && clip.contains(rect.center())
+            })
             .unwrap_or_else(|| panic!("missing visible option {label}"))
             .1
             .center();
@@ -143,22 +146,26 @@ fn export_formats_and_hdr_peaks_are_selectable_and_survive_reload() {
         assert_eq!(&loaded.video_export, config);
     };
 
+    click(&mut config, "Color & HDR");
     click(&mut config, "Dolby Vision 8.4 · HLG");
     assert!(config.hdr && !config.prores);
     click(&mut config, "1000 nit");
     assert_eq!(config.peak, 1000);
     check_saved(&config);
+    click(&mut config, "Output");
     click(&mut config, "MOV · ProRes 422");
     assert!(config.prores && config.hdr);
-    click(&mut config, "SDR · Rec.709");
+    click(&mut config, "Color & HDR");
+    let sdr = click(&mut config, "SDR · Rec.709");
     assert!(!config.hdr);
-    click(&mut config, "400 nit");
+    assert!(!sdr.contains("400 nit") && !sdr.contains("Stage paper"));
     assert_eq!(config.peak, 1000);
     click(&mut config, "HDR · HLG");
     click(&mut config, "400 nit");
     assert!(config.hdr && config.prores);
     assert_eq!(config.peak, 400);
     check_saved(&config);
+    click(&mut config, "Output");
     click(&mut config, "MP4 · HEVC Main 10");
     assert!(config.hdr && !config.prores);
 }
@@ -167,13 +174,15 @@ fn export_formats_and_hdr_peaks_are_selectable_and_survive_reload() {
 fn export_controls_fit_beside_the_preview_at_supported_window_sizes() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = open_demo_export(dir.path());
-    let window = app.export_window.as_mut().unwrap();
     for (width, height, density, motion) in [
         (900., 620., 2., Motion::Sway),
         (1170., 780., 1., Motion::Orbit),
         (750., 517., 2., Motion::Pan),
         (900., 620., 1., Motion::Static),
     ] {
+        app.export_window = None;
+        app.open_export();
+        let window = app.export_window.as_mut().unwrap();
         let ctx = egui::Context::default();
         crate::theme::install(&ctx);
         let mut config = Config {
@@ -181,51 +190,45 @@ fn export_controls_fit_beside_the_preview_at_supported_window_sizes() {
             ..Config::default()
         };
         let mut seen = HashSet::new();
-        for pass in 0..16 {
+        let mut time = 0.;
+        let draw = |events| {
+            time += 0.25;
             let mut raw = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
                     egui::vec2(width, height),
                 )),
-                time: Some(f64::from(pass) * 0.1),
+                time: Some(time),
+                events,
                 ..Default::default()
             };
             raw.viewports
                 .get_mut(&egui::ViewportId::ROOT)
                 .unwrap()
                 .native_pixels_per_point = Some(density);
-            if pass > 2 {
-                raw.events = vec![
-                    egui::Event::PointerMoved(egui::pos2(width - 100., height / 2.)),
-                    egui::Event::MouseWheel {
-                        unit: egui::MouseWheelUnit::Point,
-                        delta: egui::vec2(0., -150.),
-                        modifiers: egui::Modifiers::NONE,
-                        phase: egui::TouchPhase::Move,
-                    },
-                ];
-            }
             let mut preview_right = 0.;
             let mut output = ctx.run_ui(raw, |ui| {
                 crate::app::export_window::footer_panel().show(ui, |_| {});
                 window.settings_panel(ui, &mut config, |_| true, app.camera);
                 preview_right = ui.available_rect_before_wrap().right();
             });
-            if pass > 0 {
-                for (label, bounds, clip) in painted_text(&output) {
-                    if clip.y_range().contains(bounds.center().y) {
-                        let left = preview_right.max(clip.left());
-                        assert!(
-                            bounds.left() >= left - 1. && bounds.right() <= clip.right() + 1.,
-                            "{label:?} occupies {bounds:?}, sidebar visible from {left} to {} at {width} × {height}",
-                            clip.right()
-                        );
-                        seen.insert(label);
-                    }
+            output.textures_delta.clear();
+            let mut visible = Vec::new();
+            for (label, bounds, clip) in painted_text(&output) {
+                if clip.y_range().contains(bounds.center().y) {
+                    let left = preview_right.max(clip.left());
+                    assert!(
+                        bounds.left() >= left - 1. && bounds.right() <= clip.right() + 1.,
+                        "{label:?} occupies {bounds:?}, sidebar visible from {left} to {} at {width} × {height}",
+                        clip.right()
+                    );
+                    seen.insert(label.clone());
+                    visible.push((label, bounds.center()));
                 }
             }
-            output.textures_delta.clear();
-        }
+            visible
+        };
+        visit_export_tabs(width, height, draw);
         let motion_label = match motion {
             Motion::Sway => "Pitch ±°",
             Motion::Orbit => "Pitch wave °",
@@ -237,10 +240,124 @@ fn export_controls_fit_beside_the_preview_at_supported_window_sizes() {
             "CAMERA & MOTION",
             "Object IDs",
             "AUDIO TRACK",
-            "VIDEO FORMAT, COLOR & ENCODER",
+            "VIDEO FORMAT",
+            "HDR ELEMENT LEVELS",
+            "Meter tips",
+            "QUICK EXPORT PRESETS",
             "Browse…",
         ] {
-            assert!(seen.contains(label), "could not scroll to {label}");
+            assert!(
+                seen.contains(label),
+                "could not reach {label} at {width} × {height}: {seen:?}"
+            );
         }
+    }
+}
+
+fn visit_export_tabs(
+    width: f32,
+    height: f32,
+    mut draw: impl FnMut(Vec<egui::Event>) -> Vec<(String, egui::Pos2)>,
+) {
+    let wheel = |delta| {
+        vec![
+            egui::Event::PointerMoved(egui::pos2(width - 100., height / 2.)),
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0., delta),
+                modifiers: egui::Modifiers::NONE,
+                phase: egui::TouchPhase::Move,
+            },
+        ]
+    };
+    let mut visible = draw(vec![]);
+    for target in [
+        "Scene",
+        "Color & HDR",
+        "Dolby Vision 8.4 · HLG",
+        "Output",
+        "Advanced encoder",
+    ] {
+        if target == "Advanced encoder" {
+            for _ in 0..6 {
+                visible = draw(wheel(-150.));
+            }
+        }
+        let pos = visible
+            .iter()
+            .find(|(label, _)| label.starts_with(target))
+            .unwrap_or_else(|| panic!("Cannot reach {target} at {width} × {height}: {visible:?}"))
+            .1;
+        for pressed in [true, false] {
+            draw(vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]);
+        }
+        visible = draw(vec![]);
+        if !matches!(target, "Color & HDR" | "Output") {
+            for _ in 0..9 {
+                visible = draw(wheel(-150.));
+            }
+        }
+        for tab in ["Scene", "Color & HDR", "Output"] {
+            assert!(visible.iter().any(|(label, p)| label == tab && p.y < 45.));
+        }
+    }
+}
+
+#[test]
+fn export_presets_update_format_and_codec_without_resetting_composition() {
+    use crate::export::config::Sound;
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = open_demo_export(dir.path());
+    let mut controls = settings_ui(&mut app);
+    let mut c = Config {
+        fps: 30,
+        motion: Motion::Orbit,
+        meters: false,
+        lyric_offset: 320,
+        ..Config::default()
+    };
+    let output = controls(&mut c, Some("Output"));
+    assert!(!output.contains("Browse…"));
+    controls(&mut c, Some("FLAC 24"));
+    controls(&mut c, Some("MOV · ProRes 422"));
+    assert_eq!(c.mov_audio, Sound::Alac);
+    assert_eq!(c.mp4_audio, Sound::Flac);
+    for (name, size, peak, mov, codec) in [
+        ("Vertical 9:16", [1080, 1920], None, false, Sound::Aac),
+        (
+            "4K60 Dolby Vision",
+            [3840, 2160],
+            Some(600),
+            false,
+            Sound::Alac,
+        ),
+        (
+            "ProRes 422 Master",
+            [3840, 2160],
+            Some(1000),
+            true,
+            Sound::Alac,
+        ),
+        ("Web 1080p60 SDR", [1920, 1080], None, false, Sound::Aac),
+    ] {
+        controls(&mut c, Some(name));
+        assert_eq!(
+            (c.size, c.fps, c.hdr.then_some(c.peak), c.prores),
+            (size, 60, peak, mov),
+            "{name}"
+        );
+        assert_eq!(if mov { c.mov_audio } else { c.mp4_audio }, codec);
+        assert_eq!(
+            (c.motion, c.meters, c.lyric_offset),
+            (Motion::Orbit, false, 320)
+        );
     }
 }

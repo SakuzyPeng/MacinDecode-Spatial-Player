@@ -844,11 +844,17 @@ OpenJOC 验证。听到对象位置与声音不符时，先看这一行。
 
 **导出完成前请保持导出窗口打开。** 关闭窗口或再次点击场景顶栏的 **Export Video…** 都会取消正在进行的导出。
 
+右侧固定三个页签，各自记住滚动位置。**Scene** 调整镜头、叠层、歌词与封面。**Color & HDR** 切换色彩模式，
+在 SDR 下隐藏 HDR 参数并保留原值。**Output** 选择格式和音轨，展开 **Advanced encoder** 可设置 MSAA 和 HEVC 编码器。
+
+**Quick export presets** 提供 Web 1080p60 SDR、4K60 Dolby Vision（600 nit）、竖屏 1080 × 1920 和 4K60 ProRes 422 HLG（1000 nit）。
+四个预设均为 60 fps。Web 和竖屏使用 AAC，另两个使用 ALAC。选择预设保留当前的 **Video only** 选择、运镜和裁剪范围。
+
 ### 歌词与封面导出
 
 打开窗口时继承当前歌词设置。**Lyrics & cover** 中的修改只影响本次导出窗口。每段视频使用一种布局，
 要让歌词在所有视角都可见，选 **Subtitles** 或将三维屏幕设为 **Floating**。**Page** 会隐藏三维场景、
-镜头控件、对象标注和电平表。纯文本可选 **Static line** 固定浏览位置。
+镜头控件、对象标注和电平表。纯文本可选 **Static line** 固定浏览位置。有时间轴时可用 **Export timing offset** 按 100 或 500 毫秒微调或输入精确值。
 
 只有封面时，在 **Lyrics & cover → Album display** 选择 **Front**（前墙）、**Screen**（紧凑屏）、
 **Wall**（整面屏）或 **Page**（独立专辑页）。选 **Off** 可单独使用左上角封面角标。
@@ -867,14 +873,14 @@ HDR 下，**Credits white** 调整歌名和歌手的白色亮度，**Cover white
 ### Camera & motion
 
 - **Ortho／Persp** 切换正交和透视；**Sync from player** 把主窗口当前的视角搬过来；**Iso**、**Back**、**Side**、**Top** 是预设视角。
-- 运镜四选一：**Static** 固定在拖好的视角；**Gentle sway** 左右（**Yaw ±°**）上下（**Pitch ±°**）摆动，可设周期和
+- 运镜四选一：**Static** 固定在拖好的视角；**Sway** 左右（**Yaw ±°**）上下（**Pitch ±°**）摆动，可设周期和
   **Sine／Ease²／Linear** 曲线；**360° orbit** 绕场景一周，可设周期、俯仰起伏和 **Clockwise**；**2-point pan** 在两个视角间平移：
   点 **Edit start**（或 **Edit end**）把预览转到该点，拖好后点 **Use this angle** 记下。还在编辑时不能开始导出。
   切换到独立的 **Page** 页会取消未确认的角度调整，保留已保存的起点和终点。
 
 ### Stage overlays
 
-**Object IDs** 在方块上显示声道名或对象编号，**Include level** 再加上电平；**Trails and ground marks** 是轨迹和地面标记；
+**Object IDs** 在方块上显示声道名或对象编号，**+ dB** 加上电平，**Trails** 是轨迹和地面标记；
 **Meters** 把表带放在画面 **Bottom** 或 **Right**，单位可选 **LUFS-M** 或 **Fast**，含义同主窗口的[表带](#表带meter-bank)；
 **Title and timecode** 显示标题和时间码；载入房间后可用 **Physical room** 画出房间。
 
@@ -896,7 +902,7 @@ MP4 和 MOV 都可选 **AAC 320k** 或 **ALAC 24**。MP4 还支持 **FLAC 24**�
 - 两种 HDR 模式都可在 **Peak** 选择 400、600 或 1000 nit。预览高光会适应显示器当前的亮度余量，SDR 屏幕也能导出 HDR 文件。
 - **Paper**（80、100、120 或 203 nit）决定舞台和电平面板的亮度。203 nit 是 BT.2408 的图形白；纸面调低能避免米色背景在高光旁边刺眼，
   代价是在把 HLG 当 SDR 显示的播放器上画面偏暗。
-- **HDR element levels** 分别调整各部分的亮度，单位是 HLG 参考显示器上的 nit。标题右侧依次汇总舞台／对象／轨迹／电平尖端。
+- **HDR element levels** 分别调整各部分的亮度，单位是 HLG 参考显示器上的 nit。各滑轨上方显示当前生效值。
   - **Stage paper** 和 **Meter panel**（50–203 nit）是不发光的表面、文字和面板所在的亮度。勾选 **Link** 时面板跟随舞台。
   - **Lyric white** 和 **Cover white** 分别控制歌词与封面的白色亮度，范围为 50–203 nit，默认 160 和 100 nit。
     **Lyric highlight** 默认 320 nit，范围为 80 nit 到 **Peak**，遵循高光滚降设置。HDR 仅影响导出与导出预览，
@@ -908,10 +914,10 @@ MP4 和 MOV 都可选 **AAC 320k** 或 **ALAC 24**。MP4 还支持 **FLAC 24**�
     右侧电平表出现红色削波标记时，高光留在标记左侧。
   - **Highlight roll-off**：**Pure hue** 让最强的原色达到设定值，颜色准确，但饱和的橙色看起来比数字暗。**True nit (warm glow)**
     让亮度本身达到设定值；某个原色会超过 Peak 时改为降低饱和度，颜色向白色变暖。因此上限设在 Peak 时，满刻度的对象会变白。
-  - **Reset** 恢复为 100／600／220／320 nit、联动、True nit。
+  - **Reset levels** 恢复默认亮度、面板联动和 True nit。
 - 预览标题旁会显示当前亮度余量。能按导出亮度显示最亮的元素时显示 **1:1**，否则显示 **compressed** 和所需余量。
   **SDR preview** 表示预览无法呈现 HDR 亮度设置，导出仍使用这些设置。
-- **Resolution**：1920 × 1080、2560 × 1440、3840 × 2160、1080 × 1080（方形）或 1080 × 1920（竖屏）；帧率 30、60 或 120 fps；
+- **Resolution**：1920 × 1080、2560 × 1440、3840 × 2160、1080 × 1080、1440 × 1440（方形）或 1080 × 1920（竖屏）；帧率 30、60 或 120 fps；
   **MSAA** 4× 或 8×（显卡不支持的选项为灰色）。
 - HEVC 质量 **Standard／High／Archival** 在 1080p60 下约为 10／18／30 Mb/s，随分辨率和帧率等比缩放，最高 240 Mb/s。
 - **Auto · hardware first** 依次尝试硬件编码器（macOS 为 VideoToolbox，Windows 为 NVIDIA、Intel、AMD 或 Media Foundation），都不可用时

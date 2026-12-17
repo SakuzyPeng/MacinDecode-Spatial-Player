@@ -74,7 +74,7 @@ See [Lyrics and covers](docs/MANUAL.en.md#lyrics-and-covers).
 
 ## Exporting the object view
 
-Open a track or the built-in demo and choose **Export Video…** in the scene toolbar. Drag and zoom the preview, choose a camera motion and trim the range, then select the output path. Export runs offline in the background. Keep the export window open until it finishes. Closing the window or clicking **Stop** in the footer cancels the export.
+Open a track or the built-in demo and choose **Export Video…** in the scene toolbar. Drag and zoom the preview, then trim the range. Use **Scene** for framing, **Color & HDR** for brightness and **Output** for format and audio presets. Export runs offline in the background. Keep the export window open until it finishes. Closing the window or clicking **Stop** in the footer cancels the export.
 
 | Video format | Color | Binaural audio options |
 |---|---|---|

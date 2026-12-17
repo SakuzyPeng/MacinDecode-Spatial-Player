@@ -135,6 +135,13 @@ pub fn control_row(ui: &mut Ui) {
     disable_expansion(ui);
 }
 
+pub fn compact_controls(ui: &mut Ui) {
+    control_row(ui);
+    ui.spacing_mut().item_spacing = egui::vec2(6., 6.);
+    ui.spacing_mut().button_padding.x = 6.;
+    ui.spacing_mut().interact_size.y = 28.;
+}
+
 fn disable_expansion(ui: &mut Ui) {
     let widgets = &mut ui.visuals_mut().widgets;
     for state in [
