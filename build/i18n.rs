@@ -471,17 +471,19 @@ fn functions(reference: &Language) -> Result<String, String> {
                 "pub fn {name}<'a>({}) -> String {{",
                 parameters.join(", ")
             );
-            out.push_str("    let mut args = FluentArgs::new();\n");
+            // Fluent identifiers start with a letter, so this local can
+            // never shadow a generated parameter (including `$args`).
+            out.push_str("    let mut __fluent_args = FluentArgs::new();\n");
             for variable in &pattern.variables {
                 let _ = writeln!(
                     out,
-                    "    args.set({variable:?}, {});",
+                    "    __fluent_args.set({variable:?}, {});",
                     identifier(variable)?
                 );
             }
             let _ = writeln!(
                 out,
-                "    super::format({:?}, {attribute}, Some(&args))",
+                "    super::format({:?}, {attribute}, Some(&__fluent_args))",
                 key.id
             );
         }

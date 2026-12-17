@@ -79,6 +79,14 @@ fn attributes_inherit_message_arguments_but_terms_keep_local_arguments() {
 }
 
 #[test]
+fn generated_locals_cannot_shadow_fluent_parameters() {
+    let functions = generate(&[("en/test.ftl", "note = { $args } { $fluent-args }")]).unwrap();
+    assert!(functions.contains(r#"__fluent_args.set("args", args);"#));
+    assert!(functions.contains(r#"__fluent_args.set("fluent-args", fluent_args);"#));
+    assert!(functions.contains("Some(&__fluent_args)"));
+}
+
+#[test]
 fn catalogs_are_in_language_order() {
     let tags: Vec<&str> = CATALOGS.iter().map(|(tag, _)| *tag).collect();
     let expected: Vec<&str> = Language::ALL
