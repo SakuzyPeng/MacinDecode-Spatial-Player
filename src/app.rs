@@ -3542,7 +3542,7 @@ impl PlayerApp {
         let remains_open = context.show_viewport_immediate(
             egui::ViewportId::from_hash_of("playback-diagnostics"),
             egui::ViewportBuilder::default()
-                .with_title("MacinDecode Spatial Player Diagnostics")
+                .with_title(tr::diag_window_title())
                 .with_icon(crate::app_icon::load())
                 .with_inner_size([460.0, 390.0])
                 .with_min_inner_size([400.0, 300.0]),
@@ -5528,16 +5528,57 @@ fn decode_phase_label(phase: DecodePhase) -> String {
     }
 }
 
-const fn output_phase_label(phase: OutputPhase) -> &'static str {
+fn output_phase_label(phase: OutputPhase) -> String {
     match phase {
-        OutputPhase::Unavailable => "Unavailable",
-        OutputPhase::Idle => "Idle",
-        OutputPhase::Initializing => "Initializing",
-        OutputPhase::Ready => "Ready",
-        OutputPhase::Playing => "Playing",
-        OutputPhase::Paused => "Paused",
-        OutputPhase::Ended => "End of stream",
-        OutputPhase::Failed => "Failed",
+        OutputPhase::Unavailable => tr::diag_phase_unavailable(),
+        OutputPhase::Idle => tr::diag_phase_idle(),
+        OutputPhase::Initializing => tr::diag_phase_initializing(),
+        OutputPhase::Ready => tr::diag_phase_ready(),
+        OutputPhase::Playing => tr::diag_phase_playing(),
+        OutputPhase::Paused => tr::diag_phase_paused(),
+        OutputPhase::Ended => tr::diag_phase_ended(),
+        OutputPhase::Failed => tr::diag_phase_failed(),
+    }
+}
+
+fn output_clock_label(clock: crate::backend::OutputClock) -> String {
+    use crate::backend::OutputClock;
+    match clock {
+        OutputClock::Unknown => tr::diag_clock_unknown(),
+        OutputClock::Callback => tr::diag_clock_callback(),
+        OutputClock::SystemMedia => tr::diag_clock_system_media(),
+        OutputClock::Preview => tr::diag_clock_preview(),
+    }
+}
+
+/// What a policy outputs, for the diagnostics footer.
+fn backend_availability(mode: SpatialBackendKind) -> String {
+    match mode {
+        SpatialBackendKind::Automatic => tr::diag_availability_automatic(),
+        SpatialBackendKind::WindowsSpatialAudio => tr::diag_availability_windows(),
+        SpatialBackendKind::SystemSpatial => tr::diag_availability_system(),
+        SpatialBackendKind::SafBinaural => tr::diag_availability_binaural(),
+    }
+}
+
+fn tracking_issue_text(issue: crate::decoder::TrackingIssue) -> String {
+    use crate::decoder::TrackingIssue;
+    match issue {
+        TrackingIssue::ReservedOperationMode(value) => tr::diag_issue_reserved_operation(value),
+        TrackingIssue::ReservedObjectMode(value) => tr::diag_issue_reserved_object(value),
+        TrackingIssue::MissingGlobalControl => tr::diag_issue_missing_global(),
+        TrackingIssue::UnboundSource => tr::diag_issue_unbound(),
+        TrackingIssue::ConflictingGroups => tr::diag_issue_conflicting(),
+        TrackingIssue::Unknown => tr::diag_issue_unknown(),
+    }
+}
+
+/// Container names are technical and stay as the decoder gives them; the
+/// demo's label says it was synthesised, so that one is translated.
+fn container_label(container: crate::decoder::DecodeContainer) -> String {
+    match container {
+        crate::decoder::DecodeContainer::Generated => tr::diag_container_demo(),
+        other => other.label().to_owned(),
     }
 }
 
@@ -5771,48 +5812,69 @@ fn draw_diagnostics_content(
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    ui.heading(RichText::new("Playback diagnostics").color(theme::TEXT));
+                    ui.heading(RichText::new(tr::diag_title()).color(theme::TEXT));
                     ui.label(
-                        RichText::new(
-                            "Live status for the decoder and native spatial output path.",
-                        )
-                        .size(11.0)
-                        .color(theme::MUTED),
+                        RichText::new(tr::diag_subtitle())
+                            .size(11.0)
+                            .color(theme::MUTED),
                     );
                     ui.add_space(16.0);
                     if let Some(tracking) = tracking {
-                        section_title(ui, "CONTENT TRACKING");
+                        section_title(ui, &tr::diag_content_tracking().to_uppercase());
                         card(ui, |ui| {
-                            key_value(ui, "Scene / head relative", &format!("{} / {}", tracking.scene_relative, tracking.head_relative));
-                            key_value(ui, "Unspecified · scene default", &tracking.unspecified.to_string());
-                            key_value(ui, "Unsupported · scene fallback", &tracking.unsupported.to_string());
+                            key_value(
+                                ui,
+                                &tr::diag_scene_head(),
+                                &format!(
+                                    "{} / {}",
+                                    tracking.scene_relative, tracking.head_relative
+                                ),
+                            );
+                            key_value(
+                                ui,
+                                &tr::diag_unspecified(),
+                                &tracking.unspecified.to_string(),
+                            );
+                            key_value(
+                                ui,
+                                &tr::diag_unsupported(),
+                                &tracking.unsupported.to_string(),
+                            );
                             if let Some((element, issue)) = tracking.first_issue {
-                                ui.colored_label(theme::WARNING, format!("Object {element}: {issue}"));
+                                ui.colored_label(
+                                    theme::WARNING,
+                                    tr::diag_issue(element, tracking_issue_text(issue)),
+                                );
                             }
                         });
                         ui.add_space(16.0);
                     }
-                    section_title(ui, "SESSION");
+                    section_title(ui, &tr::diag_session().to_uppercase());
                     card(ui, |ui| {
                         let metrics = decoder.metrics();
                         key_value(
                             ui,
-                            "Container",
-                            metrics.map_or("Not connected", |value| value.container().label()),
+                            &tr::diag_container(),
+                            &metrics.map_or_else(tr::diag_not_connected, |value| {
+                                container_label(value.container())
+                            }),
                         );
-                        ui.separator();
-                        key_value(ui, "Decoder session", &decode_phase_label(decoder.phase()));
                         ui.separator();
                         key_value(
                             ui,
-                            "Scene elements",
+                            &tr::diag_decoder_session(),
+                            &decode_phase_label(decoder.phase()),
+                        );
+                        ui.separator();
+                        key_value(
+                            ui,
+                            &tr::diag_scene_elements(),
                             &metrics.map_or_else(
                                 || "—".to_owned(),
                                 |value| {
-                                    format!(
-                                        "{} objects + {} LFE",
+                                    tr::diag_scene_elements_value(
+                                        value.lfe_count(),
                                         value.object_count(),
-                                        value.lfe_count()
                                     )
                                 },
                             ),
@@ -5820,7 +5882,7 @@ fn draw_diagnostics_content(
                         ui.separator();
                         key_value(
                             ui,
-                            "Decoded AUs / frames",
+                            &tr::diag_decoded(),
                             &metrics.map_or_else(
                                 || "0 / 0".to_owned(),
                                 |value| {
@@ -5835,43 +5897,69 @@ fn draw_diagnostics_content(
                         ui.separator();
                         key_value(
                             ui,
-                            "Scene buffer",
+                            &tr::diag_scene_buffer(),
                             &metrics.map_or_else(
                                 || "0 ms".to_owned(),
                                 |value| format!("{} ms", value.buffered_milliseconds()),
                             ),
                         );
                         ui.separator();
-                        key_value(ui, "Backend policy", backend.label());
+                        key_value(ui, &tr::diag_backend_policy(), &backend_mode_name(backend));
                         ui.separator();
                         key_value(
                             ui,
-                            "Available playback modes",
-                            &SpatialBackendKind::ALL.into_iter().filter(|mode| *mode != SpatialBackendKind::Automatic && mode.supported()).count().to_string(),
+                            &tr::diag_available_modes(),
+                            &SpatialBackendKind::ALL
+                                .into_iter()
+                                .filter(|mode| {
+                                    *mode != SpatialBackendKind::Automatic && mode.supported()
+                                })
+                                .count()
+                                .to_string(),
                         );
                         ui.separator();
-                        key_value(ui, "Spatial stream", output_phase_label(output.phase()));
-                        ui.separator();
-                        key_value(ui, "Endpoint", output.device_label());
-                        ui.separator();
                         key_value(
                             ui,
-                            if backend.resolved() == SpatialBackendKind::WindowsSpatialAudio { "Dynamic objects" } else { "Scene objects" },
-                            &if backend.resolved() == SpatialBackendKind::WindowsSpatialAudio { format!(
-                                "{} active / {} reserved / {} max",
-                                output.active_dynamic_objects(),
-                                output.reserved_dynamic_objects(),
-                                output.max_dynamic_objects()
-                            ) } else { format!("{} active / {} total", output.active_dynamic_objects(), output.reserved_dynamic_objects()) },
+                            &tr::diag_spatial_stream(),
+                            &output_phase_label(output.phase()),
                         );
                         ui.separator();
-                        key_value(ui, "Playback clock", output.clock_label());
-                        ui.separator();
-                        key_value(ui, "Queued output frames", &output.queued_output_frames().map_or_else(|| "Not reported".into(), |n| n.to_string()));
+                        key_value(ui, &tr::diag_endpoint(), output.device_label());
                         ui.separator();
                         key_value(
                             ui,
-                            "Render updates / frames",
+                            &if backend.resolved() == SpatialBackendKind::WindowsSpatialAudio {
+                                tr::diag_dynamic_objects()
+                            } else {
+                                tr::diag_scene_objects()
+                            },
+                            &if backend.resolved() == SpatialBackendKind::WindowsSpatialAudio {
+                                tr::diag_dynamic_objects_value(
+                                    output.active_dynamic_objects(),
+                                    output.max_dynamic_objects(),
+                                    output.reserved_dynamic_objects(),
+                                )
+                            } else {
+                                tr::diag_scene_objects_value(
+                                    output.active_dynamic_objects(),
+                                    output.reserved_dynamic_objects(),
+                                )
+                            },
+                        );
+                        ui.separator();
+                        key_value(ui, &tr::diag_clock(), &output_clock_label(output.clock()));
+                        ui.separator();
+                        key_value(
+                            ui,
+                            &tr::diag_queued(),
+                            &output
+                                .queued_output_frames()
+                                .map_or_else(tr::diag_not_reported, |n| n.to_string()),
+                        );
+                        ui.separator();
+                        key_value(
+                            ui,
+                            &tr::diag_render_updates(),
                             &format!(
                                 "{} / {}",
                                 output.render_updates(),
@@ -5881,7 +5969,7 @@ fn draw_diagnostics_content(
                         ui.separator();
                         key_value(
                             ui,
-                            "Object buffers / positions",
+                            &tr::diag_object_buffers(),
                             &format!(
                                 "{} / {}",
                                 output.object_buffer_submissions(),
@@ -5889,22 +5977,33 @@ fn draw_diagnostics_content(
                             ),
                         );
                         ui.separator();
-                        key_value(ui, "Underruns", &output.underruns().to_string());
+                        key_value(ui, &tr::diag_underruns(), &output.underruns().to_string());
                         #[cfg(all(target_os = "macos", macinrender_output))]
                         if let Some(status) = output.atmos_assist_status() {
                             ui.separator();
-                            ui.label(RichText::new("Atmos label helper").size(11.0).color(theme::MUTED));
-                            ui.add(egui::Label::new(RichText::new(status).size(11.0).color(theme::TEXT)).wrap());
+                            ui.label(
+                                RichText::new(tr::diag_atmos_helper())
+                                    .size(11.0)
+                                    .color(theme::MUTED),
+                            );
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(status).size(11.0).color(theme::TEXT),
+                                )
+                                .wrap(),
+                            );
                         }
                     });
                     ui.add_space(12.0);
                     ui.label(
                         RichText::new(format!(
-                            "{} Decoder ownership remains independent of the native output stream.{}",
-                            backend.availability(),
-                            output
-                                .error()
-                                .map_or_else(String::new, |error| format!(" Error: {error}"))
+                            "{} {}{}",
+                            backend_availability(backend),
+                            tr::diag_independent(),
+                            output.error().map_or_else(String::new, |error| format!(
+                                " {}",
+                                tr::diag_error(error)
+                            ))
                         ))
                         .size(10.0)
                         .color(theme::MUTED),

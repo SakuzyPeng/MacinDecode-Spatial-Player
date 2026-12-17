@@ -77,9 +77,9 @@ change applies at once, without a restart, and is saved with your settings.
 So far the main window (the header, the playlist sidebar, the scene header and camera buttons, the
 metric strip, the meter bank, the transport and the status line), the **Manage playlists** window,
 lyrics (the display settings, the Lyrics Inspector, the quick menu and the stage's context menu),
-the bitstream card and the **Bitstream Details** window, the **Visual settings** page and the frame
-of the settings window are translated. The field names and values in Bitstream Details are specification terms and stay in
-English. The diagnostics window, Export Video and the remaining windows stay in English for now.
+the bitstream card and the **Bitstream Details** window, the **Visual settings** page, the playback
+diagnostics window and the frame of the settings window are translated. The field names and values in Bitstream Details are specification terms and stay in
+English. Export Video and the remaining windows stay in English for now.
 
 ## Volume leveling
 

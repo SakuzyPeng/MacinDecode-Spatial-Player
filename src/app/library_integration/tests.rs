@@ -2907,6 +2907,62 @@ fn removing_the_selected_skin_keeps_the_original_png_and_restores_the_default() 
 }
 
 #[test]
+fn diagnostics_follow_the_interface_language() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, context) = open(dir.path());
+    settle(&mut app, &context);
+    let decoder = app.decoder.snapshot().clone();
+    let output = app.output.snapshot().clone();
+    let shown = || {
+        let mut frame = context.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(460., 1200.),
+                )),
+                ..Default::default()
+            },
+            |ui| super::super::draw_diagnostics_content(ui, app.backend, &decoder, &output, None),
+        );
+        frame.textures_delta.clear();
+        painted_text(&frame)
+            .into_iter()
+            .map(|(text, ..)| text)
+            .collect::<Vec<_>>()
+    };
+    let has = |texts: &[String], expected: &str| {
+        assert!(
+            texts.iter().any(|t| t.contains(expected)),
+            "{expected}: {texts:?}"
+        );
+    };
+    let english = shown();
+    for expected in [
+        "Playback diagnostics",
+        "SESSION",
+        "Not connected",
+        "Spatial stream",
+        "Playback clock",
+        "Decoder ownership remains independent",
+    ] {
+        has(&english, expected);
+    }
+    crate::i18n::with_language(crate::i18n::Language::SimplifiedChinese, || {
+        let chinese = shown();
+        for expected in [
+            "播放诊断",
+            "会话",
+            "未连接",
+            "空间流",
+            "播放时钟",
+            "相互独立",
+        ] {
+            has(&chinese, expected);
+        }
+    });
+}
+
+#[test]
 fn a_saved_skin_missing_from_the_list_is_reported_in_the_current_language() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, context) = open(dir.path());

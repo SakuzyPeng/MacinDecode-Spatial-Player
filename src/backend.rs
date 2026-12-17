@@ -224,15 +224,6 @@ impl SpatialBackendKind {
         }
     }
 
-    pub const fn availability(self) -> &'static str {
-        match self {
-            Self::Automatic => "Windows object passthrough / macOS system spatial audio",
-            Self::WindowsSpatialAudio => "Dynamic objects, discrete speakers and one static LFE",
-            Self::SystemSpatial => "Speaker bed through the system spatializer",
-            Self::SafBinaural => "Stereo headphone output with SAF HRTF or Room",
-        }
-    }
-
     pub const fn resolved(self) -> Self {
         match self {
             Self::Automatic if cfg!(windows_spatial_output) => Self::WindowsSpatialAudio,
@@ -291,7 +282,7 @@ pub enum OutputPhase {
     dead_code,
     reason = "clock variants depend on the compiled output backends"
 )]
-enum OutputClock {
+pub enum OutputClock {
     Unknown,
     Callback,
     SystemMedia,
@@ -625,13 +616,8 @@ impl OutputSnapshot {
     pub const fn is_buffering(&self) -> bool {
         self.buffering
     }
-    pub const fn clock_label(&self) -> &'static str {
-        match self.clock {
-            OutputClock::Unknown => "Unavailable",
-            OutputClock::Callback => "Callback estimate",
-            OutputClock::SystemMedia => "System media clock",
-            OutputClock::Preview => "Scene preview clock",
-        }
+    pub const fn clock(&self) -> OutputClock {
+        self.clock
     }
 
     pub fn error(&self) -> Option<&str> {

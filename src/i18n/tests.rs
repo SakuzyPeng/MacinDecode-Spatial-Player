@@ -236,6 +236,12 @@ fn several_arguments_land_in_their_own_places() {
         tr::output_playing(16, 480, 2),
         "Spatial playback at frame 480: 16 object buffers, 2 underruns"
     );
+    assert_eq!(tr::diag_scene_elements_value(1, 12), "12 objects + 1 LFE");
+    assert_eq!(
+        tr::diag_dynamic_objects_value(3, 32, 16),
+        "3 active / 16 reserved / 32 max"
+    );
+    assert_eq!(tr::diag_scene_objects_value(3, 16), "3 active / 16 total");
     assert_eq!(
         tr::output_playing_queued(480, 1024, 2),
         "Spatial playback at frame 480: 1024 queued output frames, 2 underruns"

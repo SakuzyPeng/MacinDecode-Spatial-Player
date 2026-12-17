@@ -1,5 +1,4 @@
 //! Content reference frames, independent of the sensor and output-device policy.
-use std::fmt;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(not(feature = "decode"), allow(dead_code))]
@@ -10,23 +9,6 @@ pub enum TrackingIssue {
     UnboundSource,
     ConflictingGroups,
     Unknown,
-}
-
-impl fmt::Display for TrackingIssue {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::ReservedOperationMode(value) => {
-                write!(f, "Reserved headphone operation mode {value}")
-            }
-            Self::ReservedObjectMode(value) => write!(f, "Reserved object headphone mode {value}"),
-            Self::MissingGlobalControl => f.write_str("Missing global tracking control"),
-            Self::UnboundSource => f.write_str("No associated audio group"),
-            Self::ConflictingGroups => {
-                f.write_str("Audio groups specify conflicting content policies")
-            }
-            Self::Unknown => f.write_str("Unrecognized content tracking policy"),
-        }
-    }
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
