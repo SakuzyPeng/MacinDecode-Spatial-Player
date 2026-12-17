@@ -21,6 +21,8 @@ use std::path::Path;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
+use crate::i18n::tr;
+
 pub mod storage;
 
 pub const BUILTIN_MANIFEST: &str =
@@ -126,17 +128,6 @@ impl Surface {
         Self::Ceiling,
     ];
 
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Back => "back",
-            Self::Front => "front",
-            Self::Right => "right",
-            Self::Left => "left",
-            Self::Floor => "floor",
-            Self::Ceiling => "ceiling",
-        }
-    }
-
     /// The room axis this surface is perpendicular to.
     pub const fn axis(self) -> usize {
         self as usize / 2
@@ -179,7 +170,9 @@ pub struct RoomGeometry {
 /// One recommendation, held against this room.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Criterion {
-    pub label: &'static str,
+    /// Worded in the interface language: criteria are only built for the
+    /// settings page, on the UI thread.
+    pub label: String,
     /// The room's own numbers for it, so a reader can check the verdict.
     pub detail: String,
     pub met: bool,
@@ -362,29 +355,34 @@ impl RoomGeometry {
             .filter_map(|(name, ratio)| {
                 let integer = ratio.round();
                 let off = (ratio - integer).abs() / integer;
-                (integer >= 1.0 && off < 0.05)
-                    .then(|| format!("{name} {ratio:.2} is {:.1} % from {integer}", off * 100.0))
+                (integer >= 1.0 && off < 0.05).then(|| {
+                    tr::room_criterion_near_integer(
+                        format!("{integer}"),
+                        format!("{:.1}", off * 100.0),
+                        format!("{name} {ratio:.2}"),
+                    )
+                })
             })
             .collect::<Vec<_>>();
         let off_centre = (self.listener[1] - self.dimensions[1] / 2.0).abs();
         [
             Criterion {
-                label: "Floor area 30–70 m² for multichannel",
+                label: tr::room_criterion_floor_area(),
                 detail: format!("{area:.1} m²"),
                 met: (30.0..=70.0).contains(&area),
             },
             Criterion {
-                label: "1.1·w/h ≤ l/h ≤ 4.5·w/h − 4",
+                label: "1.1·w/h ≤ l/h ≤ 4.5·w/h − 4".to_owned(),
                 detail: format!("{lower:.2} ≤ {l_h:.2} ≤ {upper:.2}"),
                 met: lower <= l_h && l_h <= upper,
             },
             Criterion {
-                label: "l/h < 3 and w/h < 3",
+                label: "l/h < 3 · w/h < 3".to_owned(),
                 detail: format!("l/h {l_h:.2} · w/h {w_h:.2}"),
                 met: l_h < 3.0 && w_h < 3.0,
             },
             Criterion {
-                label: "No ratio within ±5 % of an integer",
+                label: tr::room_criterion_integer(),
                 detail: if near_integer.is_empty() {
                     format!("l/w {l_w:.2} · l/h {l_h:.2} · w/h {w_h:.2}")
                 } else {
@@ -393,8 +391,8 @@ impl RoomGeometry {
                 met: near_integer.is_empty(),
             },
             Criterion {
-                label: "Listener on the left–right centre line",
-                detail: format!("{off_centre:.2} m off centre"),
+                label: tr::room_criterion_centre(),
+                detail: tr::room_criterion_off_centre(format!("{off_centre:.2}")),
                 met: off_centre <= CENTRE_LINE_TOLERANCE,
             },
         ]
@@ -425,17 +423,17 @@ impl RoomGeometry {
     /// How far one Scene unit reaches in each direction under automatic
     /// mapping (`metres_per_unit` 0): from the listener to that wall, less
     /// the boundary clearance. Room axes run x to the front and y to the left.
-    pub fn wall_reach(&self) -> [(&'static str, f64); 6] {
+    pub fn wall_reach(&self) -> [(Surface, f64); 6] {
         let [x, y, z] = self.listener;
         let [front, side, height] = self.dimensions;
         let clearance = self.boundary_clearance;
         [
-            ("Front", front - clearance - x),
-            ("Back", x - clearance),
-            ("Left", side - clearance - y),
-            ("Right", y - clearance),
-            ("Up", height - clearance - z),
-            ("Down", z - clearance),
+            (Surface::Front, front - clearance - x),
+            (Surface::Back, x - clearance),
+            (Surface::Left, side - clearance - y),
+            (Surface::Right, y - clearance),
+            (Surface::Ceiling, height - clearance - z),
+            (Surface::Floor, z - clearance),
         ]
     }
 

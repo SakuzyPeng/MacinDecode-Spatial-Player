@@ -22,6 +22,7 @@ use crate::backend::{
     RoomChannelOverride, RoomFieldLevel, RoomLevels, RoomQuality, RoomScale, ScreenCoordinates,
     ScreenGeometry,
 };
+use crate::i18n::tr;
 use crate::room_package::{
     BUILTIN_MANIFEST, REVERBERATION_TOLERANCE, RoomGeometry, Surface, storage,
 };
@@ -54,7 +55,27 @@ pub(super) struct RoomFolder {
     root: PathBuf,
     worker: Option<JoinHandle<Result<RoomSelection, String>>>,
     cancelled: Arc<AtomicBool>,
-    message: String,
+    notice: RoomNotice,
+}
+
+/// What the importer is doing, worded by the page when it draws.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+enum RoomNotice {
+    #[default]
+    None,
+    Working(RoomPackage),
+    Imported(String),
+}
+
+impl RoomNotice {
+    fn text(&self) -> Option<String> {
+        match self {
+            Self::None => None,
+            Self::Working(RoomPackage::Room) => Some(tr::room_notice_importing()),
+            Self::Working(RoomPackage::Hrir) => Some(tr::room_notice_preparing_hrir()),
+            Self::Imported(name) => Some(tr::room_notice_imported(name.as_str())),
+        }
+    }
 }
 
 impl RoomFolder {
@@ -63,7 +84,7 @@ impl RoomFolder {
             root,
             worker: None,
             cancelled: Arc::default(),
-            message: String::new(),
+            notice: RoomNotice::None,
         }
     }
 
@@ -80,7 +101,7 @@ impl RoomFolder {
         if self.busy() {
             return Err("A room import is already running".into());
         }
-        self.message.clear();
+        self.notice = RoomNotice::None;
         let root = self.root.clone();
         let cancelled = self.cancelled.clone();
         self.worker = Some(
@@ -110,11 +131,7 @@ impl RoomFolder {
                 })
                 .map_err(|e| e.to_string())?,
         );
-        self.message = match package {
-            RoomPackage::Room => "Importing room package…",
-            RoomPackage::Hrir => "Preparing HRIR selection…",
-        }
-        .into();
+        self.notice = RoomNotice::Working(package);
         Ok(())
     }
 
@@ -128,17 +145,13 @@ impl RoomFolder {
             .take()?
             .join()
             .unwrap_or_else(|_| Err("Room import stopped unexpectedly".into()));
-        self.message = result
+        self.notice = result
             .as_ref()
             .ok()
             .filter(|selection| selection.imported)
-            .map(|selection| {
-                format!(
-                    "Imported {}",
-                    package_label(&selection.path.to_string_lossy())
-                )
-            })
-            .unwrap_or_default();
+            .map_or(RoomNotice::None, |selection| {
+                RoomNotice::Imported(package_label(&selection.path.to_string_lossy()))
+            });
         Some(result)
     }
 
@@ -246,16 +259,16 @@ impl PlayerApp {
         context: &egui::Context,
     ) {
         // Card 1: Room Package & Personal HRIR
-        ui_kit::section_title(ui, "Room Package & HRIR");
+        ui_kit::section_title(ui, &tr::room_package_section());
         ui_kit::card(ui, |ui| {
             ui.horizontal(|ui| {
                 let builtin = settings.room.is_empty();
                 ui_kit::control_badge(
                     ui,
-                    if builtin {
-                        "Built-in · 48 kHz"
+                    &if builtin {
+                        tr::room_builtin_badge()
                     } else {
-                        "Custom package"
+                        tr::room_custom_badge()
                     },
                     if builtin {
                         BadgeTone::Accent
@@ -264,7 +277,7 @@ impl PlayerApp {
                     },
                 );
                 let name = if builtin {
-                    "Balanced reference listening room v1".to_owned()
+                    tr::room_builtin_name()
                 } else {
                     package_label(&settings.room)
                 };
@@ -282,11 +295,11 @@ impl PlayerApp {
                 }
             });
             ui_kit::horizontal_controls(ui, |ui| {
-                if ui.button("Import room package…").clicked() {
+                if ui.button(tr::room_import()).clicked() {
                     self.pick_room_package(RoomPackage::Room, "", context);
                 }
                 if ui
-                    .button("Open rooms folder")
+                    .button(tr::room_open_folder())
                     .on_hover_text(self.rooms.root.display().to_string())
                     .clicked()
                     && let Err(error) = opener::open(&self.rooms.root)
@@ -294,22 +307,18 @@ impl PlayerApp {
                     self.audio_settings_error =
                         Some(format!("Cannot open the rooms folder: {error}"));
                 }
-                if !settings.room.is_empty() && ui.button("Use built-in room").clicked() {
+                if !settings.room.is_empty() && ui.button(tr::room_use_builtin()).clicked() {
                     settings.room.clear();
                 }
             });
             ui.label(
-                egui::RichText::new("Switching rooms works during playback.")
+                egui::RichText::new(tr::room_switch_note())
                     .size(11.0)
                     .color(theme::MUTED),
             );
-            if !self.rooms.message.is_empty() {
+            if let Some(notice) = self.rooms.notice.text() {
                 ui.add_space(4.0);
-                ui.label(
-                    egui::RichText::new(&self.rooms.message)
-                        .size(11.0)
-                        .color(theme::MUTED),
-                );
+                ui.label(egui::RichText::new(notice).size(11.0).color(theme::MUTED));
             }
 
             ui.add_space(8.0);
@@ -324,25 +333,24 @@ impl PlayerApp {
             ui.add_space(8.0);
 
             ui.label(
-                egui::RichText::new("Room quality")
+                egui::RichText::new(tr::room_quality())
                     .size(12.5)
                     .strong()
                     .color(theme::INK),
             );
+            let (light, realtime) = (tr::room_quality_light(), tr::room_quality_realtime());
             ui_kit::segmented(
                 ui,
                 &mut settings.room_quality,
                 &[
-                    (RoomQuality::Light, RoomQuality::Light.label()),
-                    (RoomQuality::Realtime, RoomQuality::Realtime.label()),
+                    (RoomQuality::Light, light.as_str()),
+                    (RoomQuality::Realtime, realtime.as_str()),
                 ],
             );
             ui.label(
                 egui::RichText::new(match settings.room_quality {
-                    RoomQuality::Realtime => "Full room filters with staggered reflection updates.",
-                    RoomQuality::Light => {
-                        "Reduces CPU use with shorter filters and fewer early reflections."
-                    }
+                    RoomQuality::Realtime => tr::room_quality_realtime_note(),
+                    RoomQuality::Light => tr::room_quality_light_note(),
                 })
                 .size(11.0)
                 .color(theme::MUTED),
@@ -355,11 +363,11 @@ impl PlayerApp {
 
         // Card 3: Scene Unit & Room Geometry
         ui.add_space(12.0);
-        ui_kit::section_title(ui, "Scene Unit & Room Geometry");
+        ui_kit::section_title(ui, &tr::room_scene_section());
         ui_kit::card(ui, |ui| {
             ui_kit::horizontal_controls(ui, |ui| {
                 ui.label(
-                    egui::RichText::new("Scene unit")
+                    egui::RichText::new(tr::room_scene_unit())
                         .size(12.5)
                         .strong()
                         .color(theme::INK),
@@ -370,7 +378,7 @@ impl PlayerApp {
                             .add_enabled(
                                 settings.room_metres_per_unit.to_bits()
                                     != ROOM_METRES_PER_UNIT_DEFAULT.to_bits(),
-                                egui::Button::new("Reset"),
+                                egui::Button::new(tr::room_reset()),
                             )
                             .clicked()
                         {
@@ -383,28 +391,23 @@ impl PlayerApp {
                                 .max_decimals(2)
                                 .suffix(" m"),
                         )
-                        .on_hover_text(
-                            "How many metres one unit of Scene distance spans in the room.",
-                        );
+                        .on_hover_text(tr::room_scene_unit_hint());
                     }
+                    let (automatic, fixed) = (tr::room_scale_automatic(), tr::room_scale_fixed());
                     ui_kit::segmented(
                         ui,
                         &mut settings.room_scale,
                         &[
-                            (RoomScale::Automatic, RoomScale::Automatic.label()),
-                            (RoomScale::Fixed, RoomScale::Fixed.label()),
+                            (RoomScale::Automatic, automatic.as_str()),
+                            (RoomScale::Fixed, fixed.as_str()),
                         ],
                     );
                 });
             });
             ui.label(
                 egui::RichText::new(match settings.room_scale {
-                    RoomScale::Automatic => {
-                        "Each direction maps from listener to wall, less boundary clearance."
-                    }
-                    RoomScale::Fixed => {
-                        "One distance in every direction; sources are kept inside the walls."
-                    }
+                    RoomScale::Automatic => tr::room_scale_automatic_note(),
+                    RoomScale::Fixed => tr::room_scale_fixed_note(),
                 })
                 .size(11.0)
                 .color(theme::MUTED),
@@ -430,7 +433,7 @@ impl PlayerApp {
                         icon,
                         egui::vec2(ui.spacing().indent, ui.spacing().icon_width),
                     ),
-                    egui::RichText::new("Screen mapping")
+                    egui::RichText::new(tr::room_screen_mapping())
                         .size(12.5)
                         .strong()
                         .color(theme::INK),
@@ -446,17 +449,17 @@ impl PlayerApp {
                     ui_kit::paint_disclosure_icon(ui, &toggle.response, rect.center(), open);
                 }
                 ui.label(
-                    egui::RichText::new("Move screen-referenced objects onto reproduction screen")
+                    egui::RichText::new(tr::room_screen_mapping_note())
                         .size(11.0)
                         .color(theme::MUTED),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui_kit::badge(
                         ui,
-                        if settings.room_screen.maps() {
-                            "ON"
+                        &if settings.room_screen.maps() {
+                            tr::room_on()
                         } else {
-                            "OFF"
+                            tr::room_off()
                         },
                         if settings.room_screen.maps() {
                             BadgeTone::Success
@@ -468,7 +471,7 @@ impl PlayerApp {
                 toggle.response
             });
             ui.ctx().accesskit_node_builder(header.inner.id, |node| {
-                node.set_label("Screen mapping");
+                node.set_label(tr::room_screen_mapping());
                 node.set_expanded(open);
             });
             if open {
@@ -481,11 +484,9 @@ impl PlayerApp {
 
         ui.add_space(8.0);
         ui.label(
-            egui::RichText::new(
-                "Audio is resampled to the room’s native rate when needed. Changing the room rate, quality, HRIR or scene units prepares a new output.",
-            )
-            .size(11.0)
-            .color(theme::MUTED),
+            egui::RichText::new(tr::room_footer())
+                .size(11.0)
+                .color(theme::MUTED),
         );
     }
 
@@ -498,18 +499,18 @@ impl PlayerApp {
         let dirty = draft != settings.room_levels;
 
         ui.horizontal(|ui| {
-            ui_kit::section_title(ui, "Early & Late Field Controls");
+            ui_kit::section_title(ui, &tr::room_levels_section());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if draft.early.muted && draft.late.muted {
-                    ui_kit::badge(ui, "Direct only (Early & Late OFF)", BadgeTone::Warning);
+                    ui_kit::badge(ui, &tr::room_direct_only(), BadgeTone::Warning);
                 } else if !draft.channels.is_empty() {
                     ui_kit::badge(
                         ui,
-                        &format!("{} ch overrides", draft.channels.len()),
+                        &tr::room_overrides(draft.channels.len()),
                         BadgeTone::Accent,
                     );
                 } else {
-                    ui_kit::badge(ui, "Global only", BadgeTone::Neutral);
+                    ui_kit::badge(ui, &tr::room_global_only(), BadgeTone::Neutral);
                 }
             });
         });
@@ -517,18 +518,16 @@ impl PlayerApp {
         ui_kit::card(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.label(
-                    egui::RichText::new("Global acoustic fields")
+                    egui::RichText::new(tr::room_global_fields())
                         .size(12.0)
                         .strong()
                         .color(theme::INK),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(
-                        egui::RichText::new(
-                            "Toggle either field off directly for dry auditioning, or trim -30..+6 dB",
-                        )
-                        .size(11.0)
-                        .color(theme::MUTED),
+                        egui::RichText::new(tr::room_global_fields_note())
+                            .size(11.0)
+                            .color(theme::MUTED),
                     );
                 });
             });
@@ -538,19 +537,19 @@ impl PlayerApp {
             ui.columns(2, |cols| {
                 draw_global_field_box(
                     &mut cols[0],
-                    "Early reflections",
-                    "Per bounce & early scatter",
-                    "Enable early reflections",
+                    &tr::room_early(),
+                    &tr::room_early_sub(),
+                    &tr::room_early_enable(),
                     &mut draft.early,
-                    "Per reflection, relative to the room materials, up to full reflection. Also scales the room’s early scatter.",
+                    &tr::room_early_hint(),
                 );
                 draw_global_field_box(
                     &mut cols[1],
-                    "Late field",
-                    "Reverberant tail energy",
-                    "Enable late field",
+                    &tr::room_late(),
+                    &tr::room_late_sub(),
+                    &tr::room_late_enable(),
                     &mut draft.late,
-                    "Reverberant tail level relative to the room package.",
+                    &tr::room_late_hint(),
                 );
             });
 
@@ -566,22 +565,25 @@ impl PlayerApp {
             ui.add_space(8.0);
             ui.horizontal_wrapped(|ui| {
                 let apply = if dirty {
-                    ui_kit::primary_button(ui, "Apply levels")
+                    ui_kit::primary_button(ui, &tr::room_apply_levels())
                 } else {
-                    ui.add_enabled(false, egui::Button::new("Apply levels"))
+                    ui.add_enabled(false, egui::Button::new(tr::room_apply_levels()))
                 };
                 if apply.clicked() {
                     draft.normalize();
                     settings.room_levels = draft.clone();
                 }
-                if ui.add_enabled(dirty, egui::Button::new("Revert")).clicked() {
+                if ui
+                    .add_enabled(dirty, egui::Button::new(tr::room_revert()))
+                    .clicked()
+                {
                     draft = settings.room_levels.clone();
                 }
                 if ui
                     .add_enabled(
                         draft != RoomLevels::default()
                             || settings.room_levels != RoomLevels::default(),
-                        egui::Button::new("Reset levels"),
+                        egui::Button::new(tr::room_reset_levels()),
                     )
                     .clicked()
                 {
@@ -604,13 +606,13 @@ impl PlayerApp {
         let name = if !settings.room_hrir.is_empty() {
             package_label(&settings.room_hrir)
         } else if settings.room.is_empty() {
-            "Built-in SADIE II D1".to_owned()
+            tr::room_hrir_builtin()
         } else {
-            "Room package default".to_owned()
+            tr::room_hrir_default()
         };
         ui_kit::horizontal_controls(ui, |ui| {
             ui.label(
-                egui::RichText::new("Room HRIR")
+                egui::RichText::new(tr::room_hrir())
                     .size(12.5)
                     .strong()
                     .color(theme::INK),
@@ -621,13 +623,13 @@ impl PlayerApp {
             }
         });
         ui_kit::horizontal_controls(ui, |ui| {
-            if ui.button("Choose HRIR…").clicked() {
+            if ui.button(tr::room_choose_hrir()).clicked() {
                 self.pick_room_package(RoomPackage::Hrir, &settings.room_hrir, context);
             }
             if ui
                 .add_enabled(
                     !settings.room_hrir.is_empty(),
-                    egui::Button::new("Use room default"),
+                    egui::Button::new(tr::room_use_default()),
                 )
                 .clicked()
             {
@@ -635,7 +637,7 @@ impl PlayerApp {
             }
         });
         ui.label(
-            egui::RichText::new("Accepts SOFA, prepared HRIR, or multi-distance index.")
+            egui::RichText::new(tr::room_hrir_accepts())
                 .size(11.0)
                 .color(theme::MUTED),
         );
@@ -651,19 +653,17 @@ impl PlayerApp {
         let mut draft = self.room_screen_draft.unwrap_or(settings.room_screen);
         ui.horizontal(|ui| {
             ui.label(
-                egui::RichText::new("Reproduction screen")
+                egui::RichText::new(tr::room_reproduction())
                     .size(12.0)
                     .strong()
                     .color(theme::INK),
             )
-            .on_hover_text(
-                "The screen this programme is watched on. Screen-referenced objects move from the reference screen onto it; everything else stays where it is.",
-            );
+            .on_hover_text(tr::room_reproduction_hint());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui_kit::toggle_switch_with_label(
                     ui,
                     &mut draft.reproduction_enabled,
-                    "Reproduction screen",
+                    &tr::room_reproduction(),
                 );
             });
         });
@@ -676,19 +676,19 @@ impl PlayerApp {
         ui.add_space(6.0);
         ui_kit::horizontal_controls(ui, |ui| {
             ui.label(
-                egui::RichText::new("Reference screen")
+                egui::RichText::new(tr::room_reference())
                     .size(12.0)
                     .strong()
                     .color(theme::INK),
             )
-            .on_hover_text(
-                "The screen the programme was mixed against. Standard is the ITU-R reference: straight ahead, 58° wide, 1.78:1.",
-            );
+            .on_hover_text(tr::room_reference_hint());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let (standard, custom) =
+                    (tr::room_reference_standard(), tr::room_reference_custom());
                 ui_kit::segmented(
                     ui,
                     &mut draft.reference_custom,
-                    &[(false, "Standard (ITU-R 58°)"), (true, "Custom")],
+                    &[(false, standard.as_str()), (true, custom.as_str())],
                 );
             });
         });
@@ -706,24 +706,22 @@ impl PlayerApp {
         ui.add_space(8.0);
         ui.horizontal_wrapped(|ui| {
             let apply = if changed && problem.is_none() {
-                ui_kit::primary_button(ui, "Apply")
+                ui_kit::primary_button(ui, &tr::room_apply())
             } else {
-                ui.add_enabled(false, egui::Button::new("Apply"))
+                ui.add_enabled(false, egui::Button::new(tr::room_apply()))
             };
             if apply.clicked() {
                 settings.room_screen = draft;
             }
             if ui
-                .add_enabled(changed, egui::Button::new("Revert"))
+                .add_enabled(changed, egui::Button::new(tr::room_revert()))
                 .clicked()
             {
                 draft = settings.room_screen;
             }
             if ui
-                .add_enabled(problem.is_none(), egui::Button::new("Copy as JSON"))
-                .on_hover_text(
-                    "mradm.screen-config v1, the form MacinRender's --screen-config option reads",
-                )
+                .add_enabled(problem.is_none(), egui::Button::new(tr::room_copy_json()))
+                .on_hover_text(tr::room_copy_json_hint())
                 .clicked()
             {
                 ui.ctx().copy_text(draft.config_json());
@@ -732,20 +730,15 @@ impl PlayerApp {
         if let Some(problem) = &problem {
             ui.colored_label(theme::WARNING, problem);
         } else if changed {
-            ui.colored_label(theme::MUTED, "Not applied yet.");
+            ui.colored_label(theme::MUTED, tr::room_not_applied());
         }
         if draft.reproduction_enabled && !draft.maps() {
-            ui.colored_label(
-                theme::MUTED,
-                "The reproduction screen matches the reference, so nothing moves.",
-            );
+            ui.colored_label(theme::MUTED, tr::room_screens_match());
         }
         ui.label(
-            egui::RichText::new(
-                "Applies only to screen-referenced objects. Screens are fixed for an output, so applying prepares a new one.",
-            )
-            .size(11.0)
-            .color(theme::MUTED),
+            egui::RichText::new(tr::room_screens_note())
+                .size(11.0)
+                .color(theme::MUTED),
         );
         self.room_screen_draft = (draft != settings.room_screen).then_some(draft);
     }
@@ -786,7 +779,7 @@ impl PlayerApp {
                 let total = criteria.len();
                 ui.horizontal(|ui| {
                     ui.label(
-                        egui::RichText::new("BS.1116-3 · EBU Tech 3276 room geometry")
+                        egui::RichText::new(tr::room_geometry_title())
                             .size(12.5)
                             .strong()
                             .color(theme::INK),
@@ -794,7 +787,7 @@ impl PlayerApp {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui_kit::badge(
                             ui,
-                            &format!("{passed} / {total} passed"),
+                            &tr::room_passed(passed, total),
                             if passed == total {
                                 BadgeTone::Success
                             } else {
@@ -807,44 +800,42 @@ impl PlayerApp {
                 let [front, side, height] = room.dimensions;
                 let area = front * side;
                 let volume = area * height;
-                let clearance_text = if let Some(m) = settings.room_fixed_scale() {
-                    let pulled = room.reach().iter().filter(|r| m > r.metres).count();
-                    if pulled == 0 {
-                        "Clears all walls".to_owned()
-                    } else {
-                        format!("Pulled ({pulled})")
-                    }
+                let pulled = settings
+                    .room_fixed_scale()
+                    .map_or(0, |m| room.reach().iter().filter(|r| m > r.metres).count());
+                let (clearance_text, clearance_sub) = if pulled == 0 {
+                    (tr::room_clears_walls(), tr::room_unit_clear())
                 } else {
-                    "Clears all walls".to_owned()
-                };
-                let clearance_sub = if clearance_text == "Clears all walls" {
-                    "Unit distance clear"
-                } else {
-                    "Pulled in by walls"
+                    (tr::room_pulled(pulled), tr::room_pulled_in())
                 };
                 ui.columns(4, |cols| {
                     ui_kit::kpi_tile(
                         &mut cols[0],
-                        "Dimensions",
+                        &tr::room_dimensions(),
                         &format!("{front:.1} × {side:.1} × {height:.1} m"),
-                        "L × W × H",
+                        &tr::room_lwh(),
                     );
                     ui_kit::kpi_tile(
                         &mut cols[1],
-                        "Floor area",
+                        &tr::room_floor_area(),
                         &format!("{area:.1} m²"),
                         "BS.1116-3",
                     );
                     ui_kit::kpi_tile(
                         &mut cols[2],
-                        "Volume",
+                        &tr::room_volume(),
                         &format!("{volume:.1} m³"),
-                        "Acoustic volume",
+                        &tr::room_acoustic_volume(),
                     );
-                    ui_kit::kpi_tile(&mut cols[3], "Clearance", &clearance_text, clearance_sub);
+                    ui_kit::kpi_tile(
+                        &mut cols[3],
+                        &tr::room_clearance(),
+                        &clearance_text,
+                        &clearance_sub,
+                    );
                 });
                 ui.add_space(6.0);
-                egui::CollapsingHeader::new("Room geometry details")
+                egui::CollapsingHeader::new(tr::room_details())
                     .id_salt("room-geometry")
                     .default_open(cfg!(test))
                     .show(ui, |ui| {
@@ -862,11 +853,11 @@ impl PlayerApp {
         dialog = match package {
             RoomPackage::Room => dialog
                 .set_directory(&self.rooms.root)
-                .add_filter("Room package", &["json"]),
+                .add_filter(tr::room_filter_package(), &["json"]),
             // The renderer prepares a SOFA itself when the session is created.
             RoomPackage::Hrir => dialog
                 .set_directory(&self.rooms.root)
-                .add_filter("SOFA, HRIR or multi-distance index", &["sofa", "json"]),
+                .add_filter(tr::room_filter_hrir(), &["sofa", "json"]),
         };
         if package == RoomPackage::Hrir
             && let Some(folder) = Path::new(current).parent().and_then(Path::parent)
@@ -954,7 +945,11 @@ fn draw_global_field_box(
             }
             ui_kit::control_badge(
                 ui,
-                if level.muted { "OFF" } else { "ON" },
+                &if level.muted {
+                    tr::room_off()
+                } else {
+                    tr::room_on()
+                },
                 if level.muted {
                     BadgeTone::Warning
                 } else {
@@ -998,7 +993,7 @@ fn draw_global_field_box(
             .on_hover_text(help);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let readout = if level.muted {
-                    "OFF".to_owned()
+                    tr::room_off()
                 } else if level.db > 0 {
                     format!("+{} dB", level.db)
                 } else {
@@ -1388,13 +1383,29 @@ impl RoomMatrixLayout {
         }
     }
 
-    const fn lfe_note(self) -> &'static str {
+    /// The layout's name and how many full-range channels it has.
+    const fn shape(self) -> (&'static str, usize) {
         match self {
-            Self::FiveOne => "5.1 · 5 full-range + LFE1",
-            Self::SevenOneFour => "7.1.4 · 11 full-range + LFE1",
-            Self::NineOneSix => "9.1.6 · 15 full-range + LFE1",
-            Self::TwentyTwoTwo => "22.2 · 22 full-range + LFE1/LFE2",
+            Self::FiveOne => ("5.1", 5),
+            Self::SevenOneFour => ("7.1.4", 11),
+            Self::NineOneSix => ("9.1.6", 15),
+            Self::TwentyTwoTwo => ("22.2", 22),
         }
+    }
+
+    fn tab(self) -> String {
+        let (layout, channels) = self.shape();
+        tr::room_layout_tab(channels, layout)
+    }
+
+    fn lfe_note(self) -> String {
+        let (layout, channels) = self.shape();
+        let lfe = if self == Self::TwentyTwoTwo {
+            "LFE1/LFE2"
+        } else {
+            "LFE1"
+        };
+        tr::room_lfe_note(channels, layout, lfe)
     }
 }
 
@@ -1431,18 +1442,16 @@ fn draw_per_channel_matrix(
         ui.spacing_mut().icon_width_inner = 14.0;
         ui.checkbox(
             &mut state.open,
-            egui::RichText::new("Per-channel Early / Late")
+            egui::RichText::new(tr::room_per_channel())
                 .size(12.0)
                 .strong()
                 .color(theme::INK),
         );
-        ui.checkbox(&mut state.link_lr, "Link L/R pairs")
-            .on_hover_text(
-                "Adjusting a left or right speaker automatically mirrors its symmetric pair.",
-            );
+        ui.checkbox(&mut state.link_lr, tr::room_link_lr())
+            .on_hover_text(tr::room_link_lr_hint());
     });
     ui.label(
-        egui::RichText::new("Bed speakers by BS.2051 label · dynamic objects follow global")
+        egui::RichText::new(tr::room_bed_note())
             .size(11.0)
             .color(theme::MUTED),
     );
@@ -1450,24 +1459,31 @@ fn draw_per_channel_matrix(
     if state.open {
         ui.add_space(6.0);
         let tab_size = egui::vec2(104.0, ui.spacing().interact_size.y.max(32.0));
-        if ui_kit::segmented_sized(
-            ui,
-            &mut state.layout,
-            &[
-                (RoomMatrixLayout::FiveOne, "5.1 (5 ch)"),
-                (RoomMatrixLayout::SevenOneFour, "7.1.4 (11 ch)"),
-                (RoomMatrixLayout::NineOneSix, "9.1.6 (15 ch)"),
-                (RoomMatrixLayout::TwentyTwoTwo, "22.2 (22 ch)"),
-            ],
-            tab_size,
-        ) {
+        let tabs = [
+            RoomMatrixLayout::FiveOne,
+            RoomMatrixLayout::SevenOneFour,
+            RoomMatrixLayout::NineOneSix,
+            RoomMatrixLayout::TwentyTwoTwo,
+        ]
+        .map(|layout| (layout, layout.tab()));
+        let tabs: Vec<_> = tabs
+            .iter()
+            .map(|(layout, tab)| (*layout, tab.as_str()))
+            .collect();
+        if ui_kit::segmented_sized(ui, &mut state.layout, &tabs, tab_size) {
             state.layer = RoomMatrixLayer::All;
         }
+        let layer_names = [
+            tr::room_layer_all(),
+            tr::room_layer_mid(),
+            tr::room_layer_upper(),
+            tr::room_layer_bottom(),
+        ];
         let layers = [
-            (RoomMatrixLayer::All, "All"),
-            (RoomMatrixLayer::Mid, "Mid"),
-            (RoomMatrixLayer::Upper, "Upper"),
-            (RoomMatrixLayer::Bottom, "Bottom"),
+            (RoomMatrixLayer::All, layer_names[0].as_str()),
+            (RoomMatrixLayer::Mid, layer_names[1].as_str()),
+            (RoomMatrixLayer::Upper, layer_names[2].as_str()),
+            (RoomMatrixLayer::Bottom, layer_names[3].as_str()),
         ];
         let layer_count = match state.layout {
             RoomMatrixLayout::FiveOne => 0,
@@ -1488,11 +1504,9 @@ fn draw_per_channel_matrix(
             ui.spacing_mut().item_spacing.y = 3.0;
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
             ui.label(
-                egui::RichText::new(
-                    "Overrides are keyed by BS.2051 speaker label (shared across layouts). LFE bypasses room reflections.",
-                )
-                .size(10.5)
-                .color(theme::MUTED),
+                egui::RichText::new(tr::room_overrides_note())
+                    .size(10.5)
+                    .color(theme::MUTED),
             );
             ui.label(
                 egui::RichText::new(state.layout.lfe_note())
@@ -1515,7 +1529,7 @@ fn draw_speaker_table_header(ui: &mut egui::Ui, open: &mut bool) {
             icon,
             egui::vec2(ui.spacing().indent, ui.spacing().icon_width),
         ),
-        egui::RichText::new("Speaker table")
+        egui::RichText::new(tr::room_speaker_table())
             .strong()
             .color(theme::INK),
     ))
@@ -1574,25 +1588,25 @@ fn draw_speaker_table(ui: &mut egui::Ui, draft: &mut RoomLevels, state: RoomMatr
                     .spacing([6.0, ROW_GAP])
                     .show(ui, |ui| {
                         ui.label(
-                            egui::RichText::new("Speaker")
+                            egui::RichText::new(tr::room_column_speaker())
                                 .size(11.0)
                                 .strong()
                                 .color(theme::MUTED),
                         );
                         ui.label(
-                            egui::RichText::new("Early")
+                            egui::RichText::new(tr::room_column_early())
                                 .size(11.0)
                                 .strong()
                                 .color(theme::MUTED),
                         );
                         ui.label(
-                            egui::RichText::new("Late")
+                            egui::RichText::new(tr::room_column_late())
                                 .size(11.0)
                                 .strong()
                                 .color(theme::MUTED),
                         );
                         ui.label(
-                            egui::RichText::new("Reset")
+                            egui::RichText::new(tr::room_column_reset())
                                 .size(11.0)
                                 .strong()
                                 .color(theme::MUTED),
@@ -1657,10 +1671,12 @@ fn draw_speaker_table(ui: &mut egui::Ui, draft: &mut RoomLevels, state: RoomMatr
                             if ui
                                 .add_enabled(
                                     overridden,
-                                    egui::Button::new(egui::RichText::new("Reset").size(11.5))
-                                        .min_size(ui.spacing().interact_size),
+                                    egui::Button::new(
+                                        egui::RichText::new(tr::room_reset()).size(11.5),
+                                    )
+                                    .min_size(ui.spacing().interact_size),
                                 )
-                                .on_hover_text("Reset speaker to unity")
+                                .on_hover_text(tr::room_reset_speaker())
                                 .clicked()
                             {
                                 ov = RoomChannelOverride::default();
@@ -1700,8 +1716,8 @@ fn mark(ui: &mut egui::Ui, met: bool) {
 
 fn elevation_label(elevation: i32) -> String {
     match elevation {
-        0 => "ear level".into(),
-        90 => "overhead".into(),
+        0 => tr::room_ear_level(),
+        90 => tr::room_overhead(),
         _ => format!("{elevation:+}°"),
     }
 }
@@ -1709,7 +1725,7 @@ fn elevation_label(elevation: i32) -> String {
 fn draw_room_card(ui: &mut egui::Ui, room: &RoomGeometry, metres_per_unit: Option<f64>) {
     draw_room_facts(ui, room);
     ui.add_space(4.0);
-    ui.strong("BS.1116-3 · EBU Tech 3276 room geometry");
+    ui.strong(tr::room_geometry_title());
     for criterion in room.criteria() {
         ui.horizontal_wrapped(|ui| {
             mark(ui, criterion.met);
@@ -1717,13 +1733,10 @@ fn draw_room_card(ui: &mut egui::Ui, room: &RoomGeometry, metres_per_unit: Optio
             ui.colored_label(theme::MUTED, criterion.detail);
         });
     }
-    ui.colored_label(
-        theme::MUTED,
-        "Geometry only. Decay and early reflections are for the package's acoustic report to state; background noise, room response and listening level belong to the headphones and the room you listen in.",
-    );
+    ui.colored_label(theme::MUTED, tr::room_geometry_only());
 
     ui.add_space(4.0);
-    ui.strong("Scene unit in this room");
+    ui.strong(tr::room_unit_in_room());
     let Some(metres_per_unit) = metres_per_unit else {
         draw_automatic_scale(ui, room);
         return;
@@ -1736,35 +1749,29 @@ fn draw_room_card(ui: &mut egui::Ui, room: &RoomGeometry, metres_per_unit: Optio
         .collect::<Vec<_>>();
     ui.horizontal_wrapped(|ui| {
         mark(ui, pulled.is_empty());
+        let metres = format!("{metres_per_unit:.2}");
         ui.label(if pulled.is_empty() {
-            format!("At {metres_per_unit:.2} m, unit distance clears every wall")
+            tr::room_unit_clears_every_wall(metres)
         } else {
-            format!(
-                "At {metres_per_unit:.2} m, the walls pull in unit distance at {}",
-                pulled.join(", ")
-            )
+            tr::room_unit_pulled(pulled.join(", "), metres)
         });
     });
     ui.colored_label(
         theme::MUTED,
-        format!(
-            "Clear up to {}",
+        tr::room_clear_up_to(
             reach
                 .iter()
                 .map(|reach| format!("{} {:.2} m", elevation_label(reach.elevation), reach.metres))
                 .collect::<Vec<_>>()
-                .join(" · ")
+                .join(" · "),
         ),
     )
-    .on_hover_text(
-        "The farthest a source can sit in that direction, at its worst azimuth, before the renderer moves it inside the walls along its own direction.",
-    );
+    .on_hover_text(tr::room_clear_up_to_hint());
     ui.colored_label(
         theme::MUTED,
-        format!(
-            "Unit distance plays {:+.1} dB against the room's {:.2} m reference",
-            room.unit_distance_gain_db(metres_per_unit),
-            room.reference_distance
+        tr::room_unit_gain(
+            format!("{:+.1}", room.unit_distance_gain_db(metres_per_unit)),
+            format!("{:.2}", room.reference_distance),
         ),
     );
 }
@@ -1775,16 +1782,16 @@ fn draw_automatic_scale(ui: &mut egui::Ui, room: &RoomGeometry) {
     let walls = room.wall_reach();
     ui.horizontal_wrapped(|ui| {
         mark(ui, true);
-        ui.label(format!(
-            "Automatic: unit distance reaches each wall, {:.2} m short of it",
+        ui.label(tr::room_automatic_reach(format!(
+            "{:.2}",
             room.boundary_clearance
-        ));
+        )));
     });
     ui.colored_label(
         theme::MUTED,
         walls
             .iter()
-            .map(|(direction, metres)| format!("{direction} {metres:.2} m"))
+            .map(|(wall, metres)| format!("{} {metres:.2} m", wall_direction(*wall)))
             .collect::<Vec<_>>()
             .join(" · "),
     );
@@ -1795,11 +1802,10 @@ fn draw_automatic_scale(ui: &mut egui::Ui, room: &RoomGeometry) {
         });
     ui.colored_label(
         theme::MUTED,
-        format!(
-            "Unit distance plays {:+.1} to {:+.1} dB against the room's {:.2} m reference",
-            room.unit_distance_gain_db(far),
-            room.unit_distance_gain_db(near),
-            room.reference_distance
+        tr::room_unit_gain_range(
+            format!("{:+.1}", room.unit_distance_gain_db(far)),
+            format!("{:+.1}", room.unit_distance_gain_db(near)),
+            format!("{:.2}", room.reference_distance),
         ),
     );
 }
@@ -1813,7 +1819,7 @@ fn draw_room_facts(ui: &mut egui::Ui, room: &RoomGeometry) {
         .num_columns(2)
         .max_col_width(ui.available_width() * 0.68)
         .show(ui, |ui| {
-            ui.label("Room");
+            ui.label(tr::room_fact_room());
             ui.label(if room.name.is_empty() {
                 &room.id
             } else {
@@ -1821,69 +1827,71 @@ fn draw_room_facts(ui: &mut egui::Ui, room: &RoomGeometry) {
             })
             .on_hover_text(&room.id);
             ui.end_row();
-            ui.label("Package");
+            ui.label(tr::room_fact_package());
             match room.known_preset() {
-                Some(id) => ui.colored_label(theme::SUCCESS, format!("✓ Published preset {id}")),
-                None => ui.colored_label(theme::MUTED, "Not a published preset"),
+                Some(id) => ui.colored_label(theme::SUCCESS, tr::room_published(id)),
+                None => ui.colored_label(theme::MUTED, tr::room_not_published()),
             }
-            .on_hover_text(
-                "Recognised by the SHA-256 of room.json, byte for byte. The manifest pins the hash of every component, and the renderer checks them when it loads the room.",
-            );
+            .on_hover_text(tr::room_fact_package_hint());
             ui.end_row();
             ui.label("SHA-256");
             ui.horizontal(|ui| {
                 ui.monospace(format!("{}…", &room.manifest_sha256[..16]))
                     .on_hover_text(&room.manifest_sha256);
-                if ui.small_button("Copy").clicked() {
+                if ui.small_button(tr::room_copy()).clicked() {
                     ui.ctx().copy_text(room.manifest_sha256.clone());
                 }
             });
             ui.end_row();
-            ui.label("Size");
+            ui.label(tr::room_fact_size());
             ui.label(format!("{front:.2} × {side:.2} × {height:.2} m"))
-                .on_hover_text("Front–back × left–right × height");
+                .on_hover_text(tr::room_fact_size_hint());
             ui.end_row();
-            ui.label("Listener");
+            ui.label(tr::room_fact_listener());
             ui.label(format!("({x:.2}, {y:.2}, {z:.2}) m"))
-                .on_hover_text("From the room's corner: front–back, left–right, height");
+                .on_hover_text(tr::room_fact_listener_hint());
             ui.end_row();
-            ui.label("Floor · volume");
+            ui.label(tr::room_fact_floor_volume());
             ui.label(format!(
                 "{:.1} m² · {:.1} m³",
                 room.floor_area(),
                 room.volume()
             ));
             ui.end_row();
-            ui.label("Absorption");
-            ui.label(if room.treatment_regions>0 {
-                format!("{} local treatment regions",room.treatment_regions)
+            ui.label(tr::room_fact_absorption());
+            ui.label(if room.treatment_regions > 0 {
+                tr::room_treatment_regions(room.treatment_regions)
             } else if room.uniform_absorption() {
-                format!("{:.2} on every surface and band", room.absorption[0][0])
+                tr::room_uniform_absorption(format!("{:.2}", room.absorption[0][0]))
             } else {
                 Surface::ALL
                     .map(|surface| {
-                        format!("{} {:.2}", surface.label(), room.mean_absorption(surface))
+                        format!(
+                            "{} {:.2}",
+                            surface_name(surface),
+                            room.mean_absorption(surface)
+                        )
                     })
                     .join(" · ")
             })
-            .on_hover_text(
-                "The share of early-reflection energy each surface absorbs in the room model, averaged over its eight bands. A parameter of the hybrid model, not a building material.",
-            );
+            .on_hover_text(tr::room_fact_absorption_hint());
             ui.end_row();
             if !room.calibrated_layouts.is_empty() {
-                ui.label("Speaker calibration");
-                ui.label(format!("{} · {} kHz",room.calibrated_layouts.join(" / "),room.sample_rate/1000));
+                ui.label(tr::room_fact_calibration());
+                ui.label(format!(
+                    "{} · {} kHz",
+                    room.calibrated_layouts.join(" / "),
+                    room.sample_rate / 1000
+                ));
                 ui.end_row();
             }
-            ui.label("Nominal Tm");
+            ui.label(tr::room_fact_tm());
             ui.label(format!(
                 "{nominal:.3} s ({:.3}–{:.3} s)",
                 nominal - REVERBERATION_TOLERANCE,
                 nominal + REVERBERATION_TOLERANCE
             ))
-            .on_hover_text(
-                "0.25 · (V / 100 m³)^⅓, the centre of the BS.1116-3 / EBU Tech 3276 tolerance mask; the range is its 200 Hz – 4 kHz part. A target for the package's decay, not a measurement of it.",
-            );
+            .on_hover_text(tr::room_fact_tm_hint());
             ui.end_row();
         });
 }
@@ -1896,9 +1904,10 @@ enum ScreenField {
     AspectRatio,
 }
 
+/// Labels and hints are functions so each row is worded when it is drawn.
 struct ScreenRow {
-    label: &'static str,
-    hover: &'static str,
+    label: fn() -> String,
+    hover: fn() -> String,
     field: ScreenField,
     range: (f64, f64),
     speed: f64,
@@ -1906,8 +1915,8 @@ struct ScreenRow {
 }
 
 const fn row(
-    label: &'static str,
-    hover: &'static str,
+    label: fn() -> String,
+    hover: fn() -> String,
     field: ScreenField,
     range: (f64, f64),
     speed: f64,
@@ -1924,8 +1933,8 @@ const fn row(
 }
 
 const ASPECT_RATIO: ScreenRow = row(
-    "Aspect ratio",
-    "Width over height.",
+    tr::room_aspect_ratio,
+    tr::room_aspect_ratio_hint,
     ScreenField::AspectRatio,
     (0.1, 10.0),
     0.01,
@@ -1933,32 +1942,32 @@ const ASPECT_RATIO: ScreenRow = row(
 );
 const POLAR_ROWS: [ScreenRow; 5] = [
     row(
-        "Azimuth",
-        "Of the screen's centre; positive is to the left.",
+        tr::room_azimuth,
+        tr::room_azimuth_hint,
         ScreenField::Centre(0),
         (-180.0, 180.0),
         0.5,
         "°",
     ),
     row(
-        "Elevation",
-        "Of the screen's centre; positive is up.",
+        tr::room_elevation,
+        tr::room_elevation_hint,
         ScreenField::Centre(1),
         (-89.9, 89.9),
         0.5,
         "°",
     ),
     row(
-        "Distance",
-        "From the listener to the screen's centre, in Scene units.",
+        tr::room_distance,
+        tr::room_distance_hint,
         ScreenField::Centre(2),
         (0.01, 100.0),
         0.01,
         "",
     ),
     row(
-        "Width",
-        "The angle the screen spans, seen from the listener.",
+        tr::room_width,
+        tr::room_width_angle,
         ScreenField::Width,
         (0.1, 179.9),
         0.5,
@@ -1968,32 +1977,32 @@ const POLAR_ROWS: [ScreenRow; 5] = [
 ];
 const CARTESIAN_ROWS: [ScreenRow; 5] = [
     row(
-        "X",
-        "Of the screen's centre; positive is to the right.",
+        axis_x,
+        tr::room_x_hint,
         ScreenField::Centre(0),
         (-100.0, 100.0),
         0.01,
         "",
     ),
     row(
-        "Y",
-        "Of the screen's centre; positive is to the front.",
+        axis_y,
+        tr::room_y_hint,
         ScreenField::Centre(1),
         (-100.0, 100.0),
         0.01,
         "",
     ),
     row(
-        "Z",
-        "Of the screen's centre; positive is up.",
+        axis_z,
+        tr::room_z_hint,
         ScreenField::Centre(2),
         (-100.0, 100.0),
         0.01,
         "",
     ),
     row(
-        "Width",
-        "Along X, in Scene units.",
+        tr::room_width,
+        tr::room_width_along_x,
         ScreenField::Width,
         (0.001, 100.0),
         0.01,
@@ -2006,10 +2015,14 @@ const CARTESIAN_ROWS: [ScreenRow; 5] = [
 /// edges that come out of those, or why there are none.
 fn draw_screen_geometry(ui: &mut egui::Ui, id: &str, screen: &mut ScreenGeometry) {
     ui_kit::horizontal_controls(ui, |ui| {
-        ui.label("Coordinates");
+        ui.label(tr::room_coordinates());
         let mut coordinates = screen.coordinates;
-        ui.selectable_value(&mut coordinates, ScreenCoordinates::Polar, "Polar");
-        ui.selectable_value(&mut coordinates, ScreenCoordinates::Cartesian, "Cartesian");
+        ui.selectable_value(&mut coordinates, ScreenCoordinates::Polar, tr::room_polar());
+        ui.selectable_value(
+            &mut coordinates,
+            ScreenCoordinates::Cartesian,
+            tr::room_cartesian(),
+        );
         if coordinates != screen.coordinates {
             *screen = screen.converted(coordinates);
         }
@@ -2020,7 +2033,7 @@ fn draw_screen_geometry(ui: &mut egui::Ui, id: &str, screen: &mut ScreenGeometry
     };
     egui::Grid::new(id).num_columns(2).show(ui, |ui| {
         for row in rows {
-            ui.label(row.label).on_hover_text(row.hover);
+            ui.label((row.label)()).on_hover_text((row.hover)());
             let value = match row.field {
                 ScreenField::Centre(index) => &mut screen.centre[index],
                 ScreenField::Width => &mut screen.width,
@@ -2040,15 +2053,52 @@ fn draw_screen_geometry(ui: &mut egui::Ui, id: &str, screen: &mut ScreenGeometry
         Ok(edges) => {
             ui.colored_label(
                 theme::MUTED,
-                format!(
-                    "Spans azimuth {:+.1}° to {:+.1}°, elevation {:+.1}° to {:+.1}°",
-                    edges.right, edges.left, edges.bottom, edges.top
+                tr::room_spans(
+                    format!("{:+.1}", edges.bottom),
+                    format!("{:+.1}", edges.left),
+                    format!("{:+.1}", edges.right),
+                    format!("{:+.1}", edges.top),
                 ),
             );
         }
         Err(error) => {
             ui.colored_label(theme::WARNING, error);
         }
+    }
+}
+
+fn axis_x() -> String {
+    "X".to_owned()
+}
+
+fn axis_y() -> String {
+    "Y".to_owned()
+}
+
+fn axis_z() -> String {
+    "Z".to_owned()
+}
+
+fn surface_name(surface: Surface) -> String {
+    match surface {
+        Surface::Back => tr::room_surface_back(),
+        Surface::Front => tr::room_surface_front(),
+        Surface::Right => tr::room_surface_right(),
+        Surface::Left => tr::room_surface_left(),
+        Surface::Floor => tr::room_surface_floor(),
+        Surface::Ceiling => tr::room_surface_ceiling(),
+    }
+}
+
+/// The direction a source travels to reach a wall, from the listener.
+fn wall_direction(wall: Surface) -> String {
+    match wall {
+        Surface::Front => tr::room_wall_front(),
+        Surface::Back => tr::room_wall_back(),
+        Surface::Left => tr::room_wall_left(),
+        Surface::Right => tr::room_wall_right(),
+        Surface::Ceiling => tr::room_wall_up(),
+        Surface::Floor => tr::room_wall_down(),
     }
 }
 

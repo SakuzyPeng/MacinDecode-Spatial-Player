@@ -242,8 +242,42 @@ fn several_arguments_land_in_their_own_places() {
         "3 active / 16 reserved / 32 max"
     );
     assert_eq!(tr::diag_scene_objects_value(3, 16), "3 active / 16 total");
+    assert_eq!(tr::room_layout_tab(11, "7.1.4"), "7.1.4 (11 ch)");
+    assert_eq!(
+        tr::room_lfe_note(22, "22.2", "LFE1/LFE2"),
+        "22.2 · 22 full-range + LFE1/LFE2"
+    );
+    assert_eq!(
+        tr::room_unit_pulled("ear level, overhead", "1.80"),
+        "At 1.80 m, the walls pull in unit distance at ear level, overhead"
+    );
+    assert_eq!(
+        tr::room_unit_gain_range("-1.5", "+2.0", "1.20"),
+        "Unit distance plays -1.5 to +2.0 dB against the room's 1.20 m reference"
+    );
+    assert_eq!(
+        tr::room_spans("-5.0", "+29.0", "-29.0", "+8.0"),
+        "Spans azimuth -29.0° to +29.0°, elevation -5.0° to +8.0°"
+    );
+    assert_eq!(
+        tr::room_criterion_near_integer("2", "1.5", "l/w 2.03"),
+        "l/w 2.03 is 1.5 % from 2"
+    );
+    assert_eq!(tr::room_passed(4, 5), "4 / 5 passed");
     assert_eq!(
         tr::output_playing_queued(480, 1024, 2),
         "Spatial playback at frame 480: 1024 queued output frames, 2 underruns"
     );
+}
+
+/// English counts its catalog entries in the singular and the plural.
+#[test]
+fn catalog_counts_follow_english_plurals() {
+    assert_eq!(tr::catalog_sofa_count(1), "1 SOFA entry");
+    assert_eq!(tr::catalog_sofa_count(3), "3 SOFA entries");
+    assert_eq!(tr::catalog_hptf_count(1), "1 AutoEq profile entry");
+    assert_eq!(tr::catalog_hptf_count(0), "0 AutoEq profile entries");
+    with_language(Language::SimplifiedChinese, || {
+        assert_eq!(tr::catalog_sofa_count(1), "1 个 SOFA 条目");
+    });
 }

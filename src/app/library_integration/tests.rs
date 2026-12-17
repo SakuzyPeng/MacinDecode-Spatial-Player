@@ -3463,7 +3463,11 @@ fn missing_catalog_rows_can_be_forgotten_individually_or_together_across_restart
     assert_eq!(paths, ["b.txt", "c.txt", "live.txt"].map(Path::new));
     click(&mut app, &context, "Clear missing (2)", 1.0);
     assert_eq!(app.hptf.files.len(), 1);
-    assert_eq!(app.hptf.message, "1 AutoEq profile entry");
+    assert_eq!(app.hptf.notice, crate::file_catalog::Notice::Count(1));
+    assert_eq!(
+        super::super::catalog_notice(&app.hptf),
+        "1 AutoEq profile entry"
+    );
     assert!(app.sofa.files[0].is_missing());
     assert_eq!(app.output.settings(), &settings);
     app.flush_persistence();
@@ -3696,7 +3700,11 @@ fn failed_profile_save_releases_staging_and_preserves_later_import_adjustments()
     app.hptf.refresh(vec![saved], &context);
     settle_file_catalogs(&mut app, &context);
 
-    assert!(app.hptf.message.contains("regular"), "{}", app.hptf.message);
+    assert!(
+        matches!(&app.hptf.notice, crate::file_catalog::Notice::Error(e) if e.contains("regular")),
+        "{:?}",
+        app.hptf.notice
+    );
     assert!(app.hptf_saving.is_none());
     assert!(
         !staged_path.exists(),

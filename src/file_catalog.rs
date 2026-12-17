@@ -58,13 +58,44 @@ impl Entry {
         self.status == "unverified"
     }
 
-    pub fn display_status(&self, active: bool) -> &str {
+    /// What a row says about the file; the page words it. `status` itself is
+    /// a stored code, saved in the library's index, so it stays as it is.
+    pub fn display_status(&self, active: bool) -> FileStatus<'_> {
         if self.selectable() {
-            if active { "in use" } else { "available" }
+            if active {
+                FileStatus::InUse
+            } else {
+                FileStatus::Available
+            }
+        } else if self.is_missing() {
+            FileStatus::Missing
+        } else if self.status == "unreadable" {
+            FileStatus::Unreadable
         } else {
-            &self.status
+            FileStatus::Other(&self.status)
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileStatus<'a> {
+    InUse,
+    Available,
+    Missing,
+    Unreadable,
+    /// A code this build does not know, shown as stored.
+    Other(&'a str),
+}
+
+/// What the catalog reports about itself. The page words it when it draws, so
+/// it follows the interface language; an error is the worker's English text.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Notice {
+    #[default]
+    None,
+    Count(usize),
+    Scanning,
+    Error(String),
 }
 
 struct CatalogWorker {
@@ -76,7 +107,7 @@ pub struct Catalog {
     pub kind: Kind,
     pub root: PathBuf,
     pub files: Vec<Entry>,
-    pub message: String,
+    pub notice: Notice,
     pub started: bool,
     worker: Option<CatalogWorker>,
     receiver: mpsc::Receiver<Result<(Vec<Entry>, Vec<PathBuf>)>>,
@@ -90,7 +121,7 @@ impl Catalog {
             kind,
             root,
             files: Vec::new(),
-            message: String::new(),
+            notice: Notice::None,
             started: false,
             worker: None,
             receiver,
@@ -122,9 +153,7 @@ impl Catalog {
     }
 
     fn update_count(&mut self) {
-        let count = self.files.len();
-        let unit = if count == 1 { "entry" } else { "entries" };
-        self.message = format!("{count} {} {unit}", self.kind.noun);
+        self.notice = Notice::Count(self.files.len());
     }
 
     /// Rescan the folder, importing `imports` into it first, in order. The
@@ -134,7 +163,7 @@ impl Catalog {
             return;
         }
         self.started = true;
-        self.message = format!("Scanning / importing {}…", self.kind.noun);
+        self.notice = Notice::Scanning;
         let (kind, root, previous, sender, cancelled, context) = (
             self.kind,
             self.root.clone(),
@@ -152,7 +181,7 @@ impl Catalog {
                 context.request_repaint();
             }) {
             Ok(handle) => self.worker = Some(CatalogWorker { handle, importing }),
-            Err(error) => self.message = error.to_string(),
+            Err(error) => self.notice = Notice::Error(error.to_string()),
         }
     }
     pub fn poll(&mut self) -> Option<(Vec<Entry>, Vec<PathBuf>)> {
@@ -167,7 +196,7 @@ impl Catalog {
                 Some((entries, imported))
             }
             Err(error) => {
-                self.message = error.to_string();
+                self.notice = Notice::Error(error.to_string());
                 None
             }
         }
@@ -403,8 +432,8 @@ mod tests {
         assert_eq!(files.len(), 2);
         for file in &files {
             assert!(file.selectable());
-            assert_eq!(file.display_status(false), "available");
-            assert_eq!(file.display_status(true), "in use");
+            assert_eq!(file.display_status(false), FileStatus::Available);
+            assert_eq!(file.display_status(true), FileStatus::InUse);
         }
         fs::remove_file(first).unwrap();
         let rescanned = scan(SOFA, &root, files, &cancelled).unwrap();
@@ -413,9 +442,9 @@ mod tests {
             .find(|file| file.status == "missing")
             .unwrap();
         assert!(!missing.selectable());
-        assert_eq!(missing.display_status(true), "missing");
+        assert_eq!(missing.display_status(true), FileStatus::Missing);
         let available = rescanned.iter().find(|file| file.selectable()).unwrap();
-        assert_eq!(available.display_status(true), "in use");
+        assert_eq!(available.display_status(true), FileStatus::InUse);
         cancelled.store(true, Ordering::Relaxed);
         assert!(import_file(SOFA, &root, &source, &cancelled).is_err());
         assert!(fs::read_dir(&root).unwrap().all(|entry| {

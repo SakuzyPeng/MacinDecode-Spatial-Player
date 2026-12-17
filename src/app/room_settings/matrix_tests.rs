@@ -320,7 +320,7 @@ fn matrix_footer_keeps_the_explanation_and_layout_summary_separate() {
             rect
         };
         let explanation = visible_bounds("Overrides are keyed by BS.2051");
-        let summary = visible_bounds(layout.lfe_note());
+        let summary = visible_bounds(&layout.lfe_note());
         assert!(
             explanation.bottom() <= summary.top(),
             "width={width}: {explanation:?} overlaps {summary:?}"

@@ -1968,14 +1968,11 @@ impl PlayerApp {
     fn draw_speaker_settings(&self, ui: &mut egui::Ui, settings: &mut OutputSettings) {
         if let Some(layout) = self.discrete_bed() {
             ui_kit::card(ui, |ui| {
-                ui.label(RichText::new(format!("Discrete channels → {}", layout.label())).strong());
-                ui.label("The source determines the speaker layout. Object renderer and LFE copy settings do not apply.");
+                ui.label(RichText::new(tr::speakers_discrete(layout.label())).strong());
+                ui.label(tr::speakers_discrete_note());
                 #[cfg(all(target_os = "macos", macinrender_output))]
                 if layout == crate::backend::SystemBed::Immersive(SpeakerLayout::SevenOneFour) {
-                    ui.checkbox(
-                        &mut settings.atmos_label_assist,
-                        "Control Center Atmos label",
-                    );
+                    ui.checkbox(&mut settings.atmos_label_assist, tr::speakers_atmos_label());
                 }
             });
             return;
@@ -2054,30 +2051,29 @@ impl PlayerApp {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(
                         RichText::new(if settings.sofa.is_empty() {
-                            "HRTF: built-in SADIE II D1".to_owned()
+                            tr::hrtf_current_builtin()
                         } else {
-                            format!(
-                                "HRTF: {}",
+                            tr::hrtf_current(
                                 Path::new(&settings.sofa)
                                     .file_name()
                                     .unwrap_or_default()
-                                    .to_string_lossy()
+                                    .to_string_lossy(),
                             )
                         })
                         .strong(),
                     );
                     ui_kit::badge(
                         ui,
-                        if settings.sofa.is_empty() {
-                            "Built-in"
+                        &if settings.sofa.is_empty() {
+                            tr::hrtf_builtin()
                         } else {
-                            "Custom SOFA"
+                            tr::hrtf_custom()
                         },
                         BadgeTone::Accent,
                     );
                 });
                 ui.horizontal_wrapped(|ui| {
-                    if ui.button("Choose SOFA…").clicked() {
+                    if ui.button(tr::hrtf_choose()).clicked() {
                         self.sofa_picker = Some(Box::pin(
                             rfd::AsyncFileDialog::new()
                                 .set_directory(&self.sofa.root)
@@ -2086,14 +2082,14 @@ impl PlayerApp {
                         ));
                         context.request_repaint();
                     }
-                    if ui.button("Use SADIE II D1").clicked() {
+                    if ui.button(tr::hrtf_use_sadie()).clicked() {
                         settings.sofa.clear();
                     }
-                    if ui.button("Refresh SOFA folder").clicked() {
+                    if ui.button(tr::hrtf_refresh()).clicked() {
                         self.sofa.refresh(Vec::new(), context);
                     }
                     if ui
-                        .button("Folder")
+                        .button(tr::hrtf_folder())
                         .on_hover_text(self.sofa.root.display().to_string())
                         .clicked()
                         && let Err(error) = opener::open(&self.sofa.root)
@@ -2107,7 +2103,7 @@ impl PlayerApp {
         if self.sofa.files.len() > 4 || !self.sofa_filter.is_empty() {
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
-                ui_kit::search_bar(ui, &mut self.sofa_filter, "Filter SOFA files…", 170.0);
+                ui_kit::search_bar(ui, &mut self.sofa_filter, &tr::hrtf_filter(), 170.0);
             });
         }
         let (action, _) = egui::Frame::NONE
@@ -4546,7 +4542,7 @@ fn draw_speakers_page(
 ) {
     ui_kit::card(ui, |ui| {
         ui_kit::horizontal_controls(ui, |ui| {
-            ui.label(RichText::new("Speaker renderer").strong());
+            ui.label(RichText::new(tr::speakers_renderer()).strong());
             egui::ComboBox::from_id_salt("speaker-renderer")
                 .selected_text(settings.speaker_renderer.label())
                 .show_ui(ui, |ui| {
@@ -4566,12 +4562,10 @@ fn draw_speakers_page(
                         .inner;
                     match triple_balance {
                         Some(Err(error)) => {
-                            response.on_hover_text(format!(
-                                "Triple Balance playback is unavailable in this Core build: {error}"
-                            ));
+                            response.on_hover_text(tr::speakers_triple_unavailable(error));
                         }
                         None => {
-                            response.on_hover_text("Checking renderer support…");
+                            response.on_hover_text(tr::speakers_checking());
                         }
                         Some(Ok(())) => {}
                     }
@@ -4579,7 +4573,7 @@ fn draw_speakers_page(
         });
         ui.add_space(4.0);
         ui_kit::horizontal_controls(ui, |ui| {
-            ui.label(RichText::new("Speaker layout").strong());
+            ui.label(RichText::new(tr::speakers_layout()).strong());
             let choices: Vec<_> = SpeakerLayout::ALL
                 .into_iter()
                 .filter(|layout| *layout != SpeakerLayout::EightOneFourFour || offers_8144)
@@ -4588,21 +4582,24 @@ fn draw_speakers_page(
             ui_kit::segmented(ui, &mut settings.layout, &choices);
         });
         if settings.layout == SpeakerLayout::EightOneFourFour && !offers_8144 {
-            ui.label("Saved layout: 8.1.4.4 · the default endpoint has not confirmed all 17 static speakers. Select another layout or reconnect a compatible endpoint.");
+            ui.label(tr::speakers_8144_unconfirmed());
         }
         ui.add_space(4.0);
         ui.label(
-            RichText::new(format!("{geometry} · system default output"))
+            RichText::new(tr::speakers_geometry(geometry))
                 .size(11.0)
                 .color(theme::MUTED),
         );
         if settings.speaker_renderer == SpeakerRenderer::TripleBalance {
             ui.checkbox(
                 &mut settings.triple_balance_metadata_compatibility,
-                "Metadata compatibility",
+                tr::speakers_metadata_compatibility(),
             );
-            ui.label(RichText::new("Clamp out-of-range object positions to this layout and render head-locked objects as scene-relative. Source metadata stays available in the scene view.")
-                .size(11.5).color(theme::MUTED));
+            ui.label(
+                RichText::new(tr::speakers_metadata_compatibility_hint())
+                    .size(11.5)
+                    .color(theme::MUTED),
+            );
         }
         #[cfg(all(target_os = "macos", macinrender_output))]
         {
@@ -4610,40 +4607,31 @@ fn draw_speakers_page(
             ui_kit::hairline(ui);
             ui.add_space(8.0);
             let applicable = settings.atmos_label_applicable(None);
-            ui_kit::setting_row(
-                ui,
-                "Control Center Atmos label",
-                Some(
-                    "Available only for 7.1.4 system spatial output. Changes system content identification; decoded audio stays the same.",
-                ),
-                |ui| {
-                    ui.add_enabled_ui(applicable, |ui| {
-                        ui_kit::toggle_switch_with_label(
-                            ui,
-                            &mut settings.atmos_label_assist,
-                            "Control Center Atmos label",
-                        );
-                    });
-                },
-            );
+            let label = tr::speakers_atmos_label();
+            ui_kit::setting_row(ui, &label, Some(&tr::speakers_atmos_label_hint()), |ui| {
+                ui.add_enabled_ui(applicable, |ui| {
+                    ui_kit::toggle_switch_with_label(ui, &mut settings.atmos_label_assist, &label);
+                });
+            });
         }
         if settings.offers_lfe_routing() {
             ui.add_space(8.0);
             ui_kit::hairline(ui);
             ui.add_space(8.0);
             ui_kit::horizontal_controls(ui, |ui| {
-                ui.label(RichText::new("LFE routing").strong());
+                ui.label(RichText::new(tr::speakers_lfe_routing()).strong());
+                let (copy, direct) = (tr::speakers_lfe_copy(), tr::speakers_lfe_direct());
                 ui_kit::segmented(
                     ui,
                     &mut settings.split_lfe,
-                    &[(true, "Equal-power copy"), (false, "Direct")],
+                    &[(true, copy.as_str()), (false, direct.as_str())],
                 );
             });
             if lfe_count > 1 {
                 ui.label(
-                    RichText::new("Equal-power copy duplicates only one audible LFE. When both have signal, each passes through at its original level.")
-                    .size(11.0)
-                    .color(theme::MUTED),
+                    RichText::new(tr::speakers_lfe_note())
+                        .size(11.0)
+                        .color(theme::MUTED),
                 );
             }
         }
@@ -4813,6 +4801,32 @@ struct HoveredCatalogFile {
 /// the panel re-asserts every frame. It is cleared when the selection is not
 /// one of the rows, so a file that comes back — reimported, or dropped into
 /// the folder again — is scrolled to instead of being taken for already shown.
+/// The catalog's own line: how many entries, a scan in progress, or the
+/// worker's error, worded when it is drawn.
+fn catalog_notice(catalog: &crate::file_catalog::Catalog) -> String {
+    use crate::file_catalog::{HPTF, Notice};
+    let hptf = catalog.kind == HPTF;
+    match &catalog.notice {
+        Notice::None => String::new(),
+        Notice::Count(count) if hptf => tr::catalog_hptf_count(*count),
+        Notice::Count(count) => tr::catalog_sofa_count(*count),
+        Notice::Scanning if hptf => tr::catalog_hptf_scanning(),
+        Notice::Scanning => tr::catalog_sofa_scanning(),
+        Notice::Error(error) => error.clone(),
+    }
+}
+
+fn catalog_file_status(status: crate::file_catalog::FileStatus<'_>) -> String {
+    use crate::file_catalog::FileStatus;
+    match status {
+        FileStatus::InUse => tr::catalog_in_use(),
+        FileStatus::Available => tr::catalog_available(),
+        FileStatus::Missing => tr::catalog_missing(),
+        FileStatus::Unreadable => tr::catalog_unreadable(),
+        FileStatus::Other(code) => code.to_owned(),
+    }
+}
+
 fn draw_catalog_files(
     ui: &mut egui::Ui,
     catalog: &crate::file_catalog::Catalog,
@@ -4830,16 +4844,17 @@ fn draw_catalog_files(
         .iter()
         .filter(|entry| entry.is_missing())
         .count();
-    if !catalog.message.is_empty() || missing > 0 {
+    let notice = catalog_notice(catalog);
+    if !notice.is_empty() || missing > 0 {
         ui.horizontal_wrapped(|ui| {
-            ui.label(&catalog.message);
+            ui.label(notice);
             if missing > 0
                 && ui
                     .add_enabled(
                         !catalog.busy(),
-                        egui::Button::new(format!("Clear missing ({missing})")).small(),
+                        egui::Button::new(tr::catalog_clear_missing(missing)).small(),
                     )
-                    .on_hover_text("Remove all missing records from this catalog.")
+                    .on_hover_text(tr::catalog_clear_missing_hint())
                     .clicked()
             {
                 action = Some(CatalogAction::ForgetMissing(None));
@@ -4865,14 +4880,20 @@ fn draw_catalog_files(
                 let active = in_use.iter().any(|path| Path::new(path) == full_path);
                 let row = egui::Button::selectable(
                     is_selected,
-                    format!("{display_name} · {}", file.display_status(active)),
+                    format!(
+                        "{display_name} · {}",
+                        catalog_file_status(file.display_status(active))
+                    ),
                 );
                 let response = if file.is_missing() {
                     ui.horizontal_wrapped(|ui| {
                         let label = ui.add_enabled(false, row);
                         if ui
-                            .add_enabled(!catalog.busy(), egui::Button::new("Forget").small())
-                            .on_hover_text(format!("Remove {} from this list", file.path.display()))
+                            .add_enabled(
+                                !catalog.busy(),
+                                egui::Button::new(tr::catalog_forget()).small(),
+                            )
+                            .on_hover_text(tr::catalog_forget_hint(file.path.display().to_string()))
                             .clicked()
                         {
                             action = Some(CatalogAction::ForgetMissing(Some(file.path.clone())));
