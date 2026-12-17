@@ -4,6 +4,7 @@ use super::{
     DecodePhase, OutputDeviceSelection, OutputSettings, PlaybackMode, PlaybackSource, PlayerApp,
     SpatialBackendKind, StatusLine, egui,
 };
+use crate::i18n::tr;
 use crate::preferences::LevelingMode;
 use crate::{
     backend::offline, decoder::SceneQueueReader, library::LoudnessCache, playlist::encode_path,
@@ -58,11 +59,11 @@ impl Measurement {
     fn summary(self) -> String {
         let level = self
             .lufs
-            .map_or_else(|| "Below gate".to_string(), |l| format!("{l:.1} LUFS"));
+            .map_or_else(tr::bitstream_below_gate, |l| format!("{l:.1} LUFS"));
         let peak = if self.peak > 0. {
             format!("{:.1} dBTP", 20. * self.peak.log10())
         } else {
-            "Silent".into()
+            tr::bitstream_silent()
         };
         format!("{level} · {peak}")
     }
@@ -264,10 +265,18 @@ impl State {
     fn summary(&self) -> String {
         match self {
             Self::Ready(report) => report.measurement.summary(),
-            Self::Scanning(_) => "Measuring…".into(),
-            Self::Failed(_) => "Measurement failed".into(),
+            Self::Scanning(_) => tr::bitstream_loudness_measuring(),
+            Self::Failed(_) => tr::bitstream_loudness_failed(),
         }
     }
+}
+
+// The lookup runs off the UI thread. Keep the result independent of language
+// so changing languages never requires a second lookup.
+enum PreviewResult {
+    Measured(Measurement),
+    NotMeasured,
+    Unavailable,
 }
 
 // Browsing only reads saved results. Each selection owns its result slot so
@@ -275,7 +284,7 @@ impl State {
 struct Preview {
     path: PathBuf,
     profile: Profile,
-    result: Arc<OnceLock<String>>,
+    result: Arc<OnceLock<PreviewResult>>,
 }
 
 impl Preview {
@@ -292,19 +301,28 @@ impl Preview {
                     .key(&source)
                     .and_then(|key| Measurement::lookup(&cache, &key));
                 let _ = slot.set(match measurement {
-                    Ok(Some(m)) => m.summary(),
-                    Ok(None) => "Not measured".into(),
-                    Err(_) => "Unavailable".into(),
+                    Ok(Some(m)) => PreviewResult::Measured(m),
+                    Ok(None) => PreviewResult::NotMeasured,
+                    Err(_) => PreviewResult::Unavailable,
                 });
                 ctx.request_repaint();
             });
         if worker.is_err() {
-            let _ = result.set("Unavailable".into());
+            let _ = result.set(PreviewResult::Unavailable);
         }
         Self {
             path: path.to_owned(),
             profile,
             result,
+        }
+    }
+
+    fn summary(&self) -> String {
+        match self.result.get() {
+            None => tr::bitstream_loudness_checking(),
+            Some(PreviewResult::Measured(m)) => m.summary(),
+            Some(PreviewResult::NotMeasured) => tr::bitstream_not_measured(),
+            Some(PreviewResult::Unavailable) => tr::bitstream_loudness_unavailable(),
         }
     }
 }
@@ -458,7 +476,7 @@ impl Leveling {
         }
         if self.scheduler.measuring(path, &profile) {
             self.preview = None;
-            return "Measuring…".into();
+            return tr::bitstream_loudness_measuring();
         }
         if self
             .preview
@@ -467,14 +485,9 @@ impl Leveling {
         {
             self.preview = None;
         }
-        let preview = self
-            .preview
-            .get_or_insert_with(|| Preview::lookup(path, profile, cache, ctx));
-        preview
-            .result
-            .get()
-            .cloned()
-            .unwrap_or_else(|| "Checking…".into())
+        self.preview
+            .get_or_insert_with(|| Preview::lookup(path, profile, cache, ctx))
+            .summary()
     }
 }
 

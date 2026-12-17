@@ -169,7 +169,7 @@ fn read_sidebar(
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     loop {
         let text = leveling.sidebar_summary(&ctx, path, profile.clone(), false, cache.clone());
-        if text != "Checking…" {
+        if text != tr::bitstream_loudness_checking() {
             return text;
         }
         assert!(std::time::Instant::now() < deadline);
@@ -210,6 +210,19 @@ fn sidebar_reads_only_the_selected_track_and_output_without_starting_analysis() 
         read_sidebar(&mut leveling, &path, &headphones, &cache),
         "Not measured"
     );
+    // The existing lookup must translate immediately without checking the cache again.
+    crate::i18n::with_language(crate::i18n::Language::SimplifiedChinese, || {
+        assert_eq!(
+            leveling.sidebar_summary(
+                &egui::Context::default(),
+                &path,
+                headphones,
+                false,
+                cache.clone()
+            ),
+            "未测量"
+        );
+    });
     assert_eq!(
         read_sidebar(&mut leveling, &other, &speakers, &cache),
         "Not measured"
@@ -249,6 +262,9 @@ fn reading_the_upcoming_measurement_never_applies_its_gain() {
         leveling.sidebar_summary(&ctx, path, profile.clone(), playing, owner.loudness_cache())
     };
     assert_eq!(read(path, false), "Measuring…");
+    crate::i18n::with_language(crate::i18n::Language::SimplifiedChinese, || {
+        assert_eq!(read(path, false), "正在测量…");
+    });
     send.send(Ok(report(-12.))).unwrap();
     assert_eq!(read(path, false), "-12.0 LUFS · -6.0 dBTP");
     assert_eq!(

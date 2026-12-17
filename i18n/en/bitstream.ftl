@@ -9,6 +9,12 @@ bitstream-retry = Retry
 bitstream-details = Details…
 bitstream-not-present = Not present
 bitstream-not-measured = Not measured
+bitstream-loudness-checking = Checking…
+bitstream-loudness-measuring = Measuring…
+bitstream-loudness-failed = Measurement failed
+bitstream-loudness-unavailable = Unavailable
+bitstream-below-gate = Below gate
+bitstream-silent = Silent
 
 ## Summary rows. AC-4 shows the first three; APAC and E-AC-3 their own.
 

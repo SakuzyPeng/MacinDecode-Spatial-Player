@@ -9,6 +9,12 @@ bitstream-retry = 重试
 bitstream-details = 详情…
 bitstream-not-present = 无
 bitstream-not-measured = 未测量
+bitstream-loudness-checking = 正在查询…
+bitstream-loudness-measuring = 正在测量…
+bitstream-loudness-failed = 测量失败
+bitstream-loudness-unavailable = 不可用
+bitstream-below-gate = 低于门限
+bitstream-silent = 静音
 
 ## 摘要行。
 
