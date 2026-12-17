@@ -6,6 +6,9 @@ use std::process::Command;
 
 use sha2::{Digest, Sha256};
 
+#[path = "build/i18n.rs"]
+mod i18n;
+
 const FONT_FILE_NAME: &str = "NotoSansCJKsc-Regular.otf";
 const FONT_OVERRIDE_ENV: &str = "MACINDECODE_UI_FONT_PATH";
 const FONT_CACHE_ENV: &str = "MACINDECODE_UI_FONT_CACHE_DIR";
@@ -33,6 +36,11 @@ fn main() {
     declare_spatial_output();
     embed_windows_icon();
     embed_licenses();
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    let root = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap());
+    if let Err(error) = i18n::generate(&root, &out) {
+        panic!("the interface translations under i18n/ are inconsistent:\n{error}");
+    }
 
     if let Err(error) = prepare_ui_font() {
         panic!("failed to prepare the UI font: {error}");

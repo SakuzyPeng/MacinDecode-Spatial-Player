@@ -1,0 +1,9 @@
+## Settings → Interface → Language.
+## A language's own name is never translated: it is in language::Language::native_name.
+
+language-nav-section = Interface
+language-nav = Language
+language-title = Language
+language-subtitle = Choose the language of the interface. It changes at once, without restarting.
+language-system-current = Follow the system ({ $language })
+language-partial = Some parts of the interface are not translated yet and stay in English.

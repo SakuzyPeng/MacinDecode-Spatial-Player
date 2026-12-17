@@ -7,6 +7,7 @@ use eframe::egui::{self, Align, Layout, RichText, Stroke};
 
 use super::{PlayerApp, draw_head_page, theme};
 use crate::backend::{BinauralRenderer, OutputSettings, SpatialBackendKind};
+use crate::i18n::{self, Language, LanguagePreference, tr};
 use crate::ui_kit::{self, BadgeTone};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -20,6 +21,7 @@ pub(super) enum SettingsSection {
     Headphones,
     Head,
     Visual,
+    Language,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,32 +45,23 @@ impl ActiveEngine {
         }
     }
 
-    pub(crate) const fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> String {
         match self {
-            Self::SafHrtf => "SAF HRTF",
-            Self::Room => "Room Renderer",
-            Self::Speakers => "Speakers / System",
-            Self::WindowsPassthrough => "Windows Object Passthrough",
+            Self::SafHrtf => tr::engine_saf_hrtf(),
+            Self::Room => tr::engine_room(),
+            Self::Speakers => tr::engine_speakers(),
+            Self::WindowsPassthrough => tr::engine_windows_passthrough(),
         }
     }
 
-    const fn overview(self) -> (&'static str, &'static str) {
+    fn overview(self) -> (String, String) {
         match self {
-            Self::SafHrtf => (
-                "Free-field binaural audio with a SOFA dataset and no room reflections.",
-                "Stereo · SOFA",
-            ),
-            Self::Room => (
-                "Direct sound, early reflections and reverb at the room’s native rate.",
-                "Stereo · MacinRender",
-            ),
-            Self::Speakers => (
-                "SAF VBAP or Triple Balance for object audio. Discrete channels follow their source layout.",
-                "Multichannel · System",
-            ),
+            Self::SafHrtf => (tr::engine_saf_hrtf_summary(), tr::engine_saf_hrtf_format()),
+            Self::Room => (tr::engine_room_summary(), tr::engine_room_format()),
+            Self::Speakers => (tr::engine_speakers_summary(), tr::engine_speakers_format()),
             Self::WindowsPassthrough => (
-                "Sends objects and discrete channels directly to Windows Spatial Audio.",
-                "Objects + LFE · WASAPI",
+                tr::engine_windows_passthrough_summary(),
+                tr::engine_windows_passthrough_format(),
             ),
         }
     }
@@ -133,23 +126,20 @@ fn draw_output_status(
         .show(root, |ui| {
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 let (text, colour) = if let Some(error) = error {
-                    (error, theme::WARNING)
+                    (error.to_owned(), theme::WARNING)
                 } else if waiting {
-                    (
-                        "Room change pending. Resume playback to apply it.",
-                        theme::TEXT,
-                    )
+                    (tr::settings_status_room_pending(), theme::TEXT)
                 } else if preparing {
                     ui.add(egui::Spinner::new().size(14.0));
-                    ("Preparing audio settings…", theme::TEXT)
+                    (tr::settings_status_preparing(), theme::TEXT)
                 } else {
                     ui.label(
-                        RichText::new("Current output")
+                        RichText::new(tr::settings_status_current())
                             .size(11.5)
                             .color(theme::MUTED),
                     );
                     (
-                        active.map_or("No playback backend available", ActiveEngine::label),
+                        active.map_or_else(tr::settings_no_backend, ActiveEngine::label),
                         theme::INK,
                     )
                 };
@@ -162,7 +152,7 @@ fn draw_output_status(
                     )
                     .truncate(),
                 )
-                .on_hover_text(text);
+                .on_hover_text(&text);
             });
         });
 }
@@ -237,7 +227,7 @@ fn draw_engine_cards(
                             ui.spacing_mut().item_spacing.y = 7.0;
                             ui_kit::badge(
                                 ui,
-                                if selected { "Active" } else { "Standby" },
+                                &active_or_standby(selected),
                                 if selected {
                                     BadgeTone::Success
                                 } else {
@@ -251,9 +241,9 @@ fn draw_engine_cards(
                                 });
                             }
                             let label = if selected {
-                                "Configure →"
+                                tr::engine_configure()
                             } else {
-                                "Select mode"
+                                tr::engine_select()
                             };
                             let mut button = egui::Button::new(
                                 RichText::new(label).size(12.0).color(theme::INK),
@@ -322,7 +312,7 @@ impl PlayerApp {
 
         let id = Self::settings_viewport_id();
         let mut builder = egui::ViewportBuilder::default()
-            .with_title("MacinDecode Spatial Player — Settings")
+            .with_title(tr::settings_window_title())
             .with_icon(crate::app_icon::load())
             .with_min_inner_size([660.0, 500.0]);
         // Seed a new window once. Sending size commands back during a native
@@ -380,11 +370,14 @@ impl PlayerApp {
         let layout = direct.map_or(settings.layout.label(), crate::backend::SystemBed::label);
         let fixed_bed = self.output.fixed_discrete_bed();
         let (head_tag, head_hint) = if fixed_bed {
-            ("Fixed", "Tracking paused for static speakers")
+            (
+                tr::settings_nav_head_fixed(),
+                tr::settings_nav_head_fixed_hint(),
+            )
         } else {
             (
-                settings.head_source.short_label(),
-                settings.head_source.label(),
+                settings.head_source.short_label().to_owned(),
+                settings.head_source.label().to_owned(),
             )
         };
 
@@ -398,12 +391,12 @@ impl PlayerApp {
                     .inner_margin(egui::Margin::same(12)),
             )
             .show(root, |ui| {
-                ui_kit::section_title(ui, "Render Mode");
+                ui_kit::section_title(ui, &tr::settings_nav_render_mode());
                 if ui_kit::nav_item(
                     ui,
                     self.settings_section == SettingsSection::Output,
-                    "Output & Mode",
-                    Some(("Route", theme::MUTED)),
+                    &tr::settings_nav_output(),
+                    Some((&tr::settings_nav_output_tag(), theme::MUTED)),
                     None,
                 )
                 .clicked()
@@ -411,19 +404,23 @@ impl PlayerApp {
                     self.settings_section = SettingsSection::Output;
                 }
                 let mut engine_nav = vec![
-                    (SettingsSection::SafHrtf, ActiveEngine::SafHrtf, "SAF HRTF"),
-                    (SettingsSection::Room, ActiveEngine::Room, "Room Renderer"),
+                    (
+                        SettingsSection::SafHrtf,
+                        ActiveEngine::SafHrtf,
+                        tr::engine_saf_hrtf(),
+                    ),
+                    (SettingsSection::Room, ActiveEngine::Room, tr::engine_room()),
                     (
                         SettingsSection::Speakers,
                         ActiveEngine::Speakers,
-                        "Speakers / System",
+                        tr::engine_speakers(),
                     ),
                 ];
                 if SpatialBackendKind::WindowsSpatialAudio.supported() {
                     engine_nav.push((
                         SettingsSection::WindowsPassthrough,
                         ActiveEngine::WindowsPassthrough,
-                        "Object Passthrough",
+                        tr::settings_nav_windows_passthrough(),
                     ));
                 }
                 for (sec, eng, label) in engine_nav {
@@ -433,16 +430,17 @@ impl PlayerApp {
                     } else {
                         ui_kit::BORDER_STRONG
                     };
-                    let tag = if is_active {
-                        ("Active", theme::SUCCESS)
+                    let tag = active_or_standby(is_active);
+                    let tag_colour = if is_active {
+                        theme::SUCCESS
                     } else {
-                        ("Standby", theme::MUTED)
+                        theme::MUTED
                     };
                     if ui_kit::nav_item(
                         ui,
                         self.settings_section == sec,
-                        label,
-                        Some(tag),
+                        &label,
+                        Some((&tag, tag_colour)),
                         Some(dot),
                     )
                     .clicked()
@@ -452,17 +450,17 @@ impl PlayerApp {
                 }
 
                 ui.add_space(14.0);
-                ui_kit::section_title(ui, "Headphones & Pose");
+                ui_kit::section_title(ui, &tr::settings_nav_headphones_pose());
                 let hptf_tag = if settings.headphones.bypassed {
-                    ("Bypass", theme::ACCENT)
+                    (tr::settings_nav_headphones_bypassed(), theme::ACCENT)
                 } else {
-                    ("HpTF", theme::MUTED)
+                    ("HpTF".to_owned(), theme::MUTED)
                 };
                 if ui_kit::nav_item(
                     ui,
                     self.settings_section == SettingsSection::Headphones,
-                    "Headphones (HpTF)",
-                    Some(hptf_tag),
+                    &tr::settings_nav_headphones(),
+                    Some((&hptf_tag.0, hptf_tag.1)),
                     None,
                 )
                 .clicked()
@@ -472,22 +470,22 @@ impl PlayerApp {
                 if ui_kit::nav_item(
                     ui,
                     self.settings_section == SettingsSection::Head,
-                    "Head Tracking",
-                    Some((head_tag, theme::MUTED)),
+                    &tr::settings_nav_head(),
+                    Some((&head_tag, theme::MUTED)),
                     None,
                 )
-                .on_hover_text(head_hint)
+                .on_hover_text(&head_hint)
                 .clicked()
                 {
                     self.settings_section = SettingsSection::Head;
                 }
 
                 ui.add_space(14.0);
-                ui_kit::section_title(ui, "Visual");
+                ui_kit::section_title(ui, &tr::settings_nav_visual_section());
                 if ui_kit::nav_item(
                     ui,
                     self.settings_section == SettingsSection::Visual,
-                    "Visual & Stage",
+                    &tr::settings_nav_visual(),
                     Some(("3D", theme::MUTED)),
                     None,
                 )
@@ -496,11 +494,25 @@ impl PlayerApp {
                     self.settings_section = SettingsSection::Visual;
                 }
 
+                ui.add_space(14.0);
+                ui_kit::section_title(ui, &tr::language_nav_section());
+                if ui_kit::nav_item(
+                    ui,
+                    self.settings_section == SettingsSection::Language,
+                    &tr::language_nav(),
+                    Some((i18n::language().native_name(), theme::MUTED)),
+                    None,
+                )
+                .clicked()
+                {
+                    self.settings_section = SettingsSection::Language;
+                }
+
                 ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
                     ui_kit::card(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.label(
-                                RichText::new("SIGNAL CHAIN")
+                                RichText::new(tr::chain_title().to_uppercase())
                                     .size(10.5)
                                     .strong()
                                     .color(theme::MUTED),
@@ -508,13 +520,17 @@ impl PlayerApp {
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 ui.label(
                                     RichText::new(match active_engine {
-                                        None => "No audio output",
-                                        Some(ActiveEngine::Speakers) => layout,
+                                        None => tr::chain_no_output(),
+                                        Some(ActiveEngine::Speakers) => layout.to_owned(),
                                         Some(ActiveEngine::WindowsPassthrough) if fixed_bed => {
-                                            "Discrete"
+                                            tr::chain_discrete()
                                         }
-                                        Some(ActiveEngine::WindowsPassthrough) => "Objects + LFE",
-                                        Some(ActiveEngine::SafHrtf | ActiveEngine::Room) => "2 ch",
+                                        Some(ActiveEngine::WindowsPassthrough) => {
+                                            tr::chain_objects_lfe()
+                                        }
+                                        Some(ActiveEngine::SafHrtf | ActiveEngine::Room) => {
+                                            tr::chain_stereo()
+                                        }
                                     })
                                     .size(10.5)
                                     .monospace()
@@ -525,19 +541,17 @@ impl PlayerApp {
                         ui.add_space(3.0);
                         ui.label(
                             RichText::new(match active_engine {
-                                None => "No playback backend available",
-                                Some(ActiveEngine::SafHrtf) => "SAF HRTF → HpTF → Stereo Out",
-                                Some(ActiveEngine::Room) => "Room Renderer → HpTF → Stereo Out",
+                                None => tr::settings_no_backend(),
+                                Some(ActiveEngine::SafHrtf) => tr::chain_saf_hrtf(),
+                                Some(ActiveEngine::Room) => tr::chain_room(),
                                 Some(ActiveEngine::Speakers) if direct.is_some() => {
-                                    "Discrete channels → System Spatial"
+                                    tr::chain_speakers_discrete()
                                 }
-                                Some(ActiveEngine::Speakers) => "Speaker Panner → System Spatial",
+                                Some(ActiveEngine::Speakers) => tr::chain_speakers(),
                                 Some(ActiveEngine::WindowsPassthrough) if fixed_bed => {
-                                    "Channels → Windows Spatial Audio"
+                                    tr::chain_windows_discrete()
                                 }
-                                Some(ActiveEngine::WindowsPassthrough) => {
-                                    "Objects + LFE → Windows Spatial Audio"
-                                }
+                                Some(ActiveEngine::WindowsPassthrough) => tr::chain_windows(),
                             })
                             .size(11.0)
                             .color(theme::TEXT),
@@ -584,8 +598,8 @@ impl PlayerApp {
                             SettingsSection::SafHrtf => {
                                 Self::draw_engine_section_header(
                                     ui,
-                                    "SAF HRTF",
-                                    "Free-field binaural convolution directly from a SOFA dataset. Independent of Room Renderer.",
+                                    &tr::engine_saf_hrtf(),
+                                    &tr::settings_saf_hrtf_subtitle(),
                                     ActiveEngine::SafHrtf,
                                     active_engine,
                                     settings,
@@ -598,8 +612,8 @@ impl PlayerApp {
                             SettingsSection::Room => {
                                 Self::draw_engine_section_header(
                                     ui,
-                                    "Room Renderer",
-                                    "Independent physical listening-room acoustic renderer (direct + early + late). Replaces SAF HRTF.",
+                                    &tr::engine_room(),
+                                    &tr::settings_room_subtitle(),
                                     ActiveEngine::Room,
                                     active_engine,
                                     settings,
@@ -612,8 +626,8 @@ impl PlayerApp {
                             SettingsSection::Speakers => {
                                 Self::draw_engine_section_header(
                                     ui,
-                                    "Speakers / System Spatial",
-                                    "Multi-channel speaker bed handed to the OS spatialiser or multichannel output.",
+                                    &tr::settings_speakers_title(),
+                                    &tr::settings_speakers_subtitle(),
                                     ActiveEngine::Speakers,
                                     active_engine,
                                     settings,
@@ -626,25 +640,26 @@ impl PlayerApp {
                             SettingsSection::WindowsPassthrough => {
                                 Self::draw_engine_section_header(
                                     ui,
-                                    "Windows Object Passthrough",
-                                    "Sends objects and discrete channels directly to Windows Spatial Audio without local speaker panning or binaural convolution.",
+                                    &tr::engine_windows_passthrough(),
+                                    &tr::settings_windows_subtitle(),
                                     ActiveEngine::WindowsPassthrough,
                                     active_engine,
                                     settings,
                                     editable,
                                 );
                                 ui_kit::card(ui, |ui| {
-                                    ui_kit::section_title(ui, "Passthrough Pipeline");
+                                    ui_kit::section_title(ui, &tr::settings_windows_pipeline());
                                     ui.label(
-                                        RichText::new(
-                                            "When dynamic slots run short, discrete channels use matching static speakers. The entire layout stays fixed and player head tracking pauses until all channels can use dynamic objects again.",
-                                        )
-                                        .size(11.5)
-                                        .color(theme::MUTED),
+                                        RichText::new(tr::settings_windows_pipeline_body())
+                                            .size(11.5)
+                                            .color(theme::MUTED),
                                     );
                                     ui.add_space(10.0);
-                                    if ui_kit::primary_button(ui, "Configure Head Tracking →")
-                                        .clicked()
+                                    if ui_kit::primary_button(
+                                        ui,
+                                        &tr::settings_windows_configure_head(),
+                                    )
+                                    .clicked()
                                     {
                                         self.settings_section = SettingsSection::Head;
                                     }
@@ -653,7 +668,7 @@ impl PlayerApp {
                             SettingsSection::Headphones => {
                                 ui.horizontal_wrapped(|ui| {
                                     ui.label(
-                                        RichText::new("Headphones (HpTF)")
+                                        RichText::new(tr::settings_headphones_title())
                                             .size(16.0)
                                             .strong()
                                             .color(theme::INK),
@@ -668,13 +683,15 @@ impl PlayerApp {
                                                     ui_kit::toggle_switch_with_label(
                                                         ui,
                                                         &mut settings.headphones.bypassed,
-                                                        "Bypass HpTF",
+                                                        &tr::settings_headphones_bypass(),
                                                     );
                                                 });
                                                 ui.label(
-                                                    RichText::new("Bypass HpTF (A/B)")
-                                                        .size(12.0)
-                                                        .strong(),
+                                                    RichText::new(
+                                                        tr::settings_headphones_bypass_ab(),
+                                                    )
+                                                    .size(12.0)
+                                                    .strong(),
                                                 );
                                             },
                                         );
@@ -684,14 +701,15 @@ impl PlayerApp {
                                 ui_kit::hairline(ui);
                                 ui.add_space(10.0);
                                 // Headphone-only edits can supersede an in-flight filter revision.
-                                let can_edit_profiles = !busy && !self.output.renderer_change_pending();
+                                let can_edit_profiles =
+                                    !busy && !self.output.renderer_change_pending();
                                 self.draw_headphones_page(ui, settings, context, can_edit_profiles);
                             }
                             SettingsSection::Head => {
                                 let mode = settings.mode.resolved();
                                 if fixed_bed {
                                     ui_kit::card(ui, |ui| {
-                                        ui.label("Head tracking is paused while discrete channels use static speakers. Your tracking settings are preserved.");
+                                        ui.label(tr::settings_head_paused());
                                     });
                                     return;
                                 }
@@ -725,6 +743,9 @@ impl PlayerApp {
                             SettingsSection::Visual => {
                                 self.draw_visual_settings_contents(ui, context);
                             }
+                            SettingsSection::Language => {
+                                self.draw_language_page(ui, context);
+                            }
                         }
                     });
             });
@@ -733,16 +754,16 @@ impl PlayerApp {
     #[cfg(windows_spatial_output)]
     fn draw_spatial_endpoint_capabilities(&self, ui: &mut egui::Ui) {
         ui.add_space(14.0);
-        ui_kit::section_title(ui, "Windows endpoint capabilities");
+        ui_kit::section_title(ui, &tr::endpoints_title());
         ui_kit::card(ui, |ui| {
             let devices = match self.output.spatial_endpoint_catalog() {
                 Ok(Some(devices)) if !devices.is_empty() => devices,
                 Ok(Some(_)) => {
-                    ui.label("No active render endpoints.");
+                    ui.label(tr::endpoints_none());
                     return;
                 }
                 Ok(None) => {
-                    ui.label("Checking audio endpoints…");
+                    ui.label(tr::endpoints_checking());
                     return;
                 }
                 Err(error) => {
@@ -756,7 +777,7 @@ impl PlayerApp {
                 .chain(devices.iter().filter(|d| !d.is_default()))
             {
                 let title = if device.is_default() {
-                    format!("{} · system default", device.label())
+                    tr::endpoints_system_default(device.label())
                 } else {
                     device.label().to_owned()
                 };
@@ -765,20 +786,24 @@ impl PlayerApp {
                     .default_open(device.is_default())
                     .show(ui, |ui| {
                         if let Some(count) = device.max_dynamic_objects() {
-                            ui_kit::key_value(ui, "Maximum dynamic objects", &count.to_string());
+                            ui_kit::key_value(ui, &tr::endpoints_max_dynamic(), &count.to_string());
                         } else {
                             ui.label(
                                 device
                                     .spatial_error()
-                                    .unwrap_or("Dynamic object capacity unavailable"),
+                                    .map_or_else(tr::endpoints_dynamic_unavailable, str::to_owned),
                             );
                         }
                         match device.active_format.as_ref() {
                             Some(Ok(format)) => {
-                                ui_kit::key_value(ui, "Active spatial format", format.label());
+                                ui_kit::key_value(
+                                    ui,
+                                    &tr::endpoints_active_format(),
+                                    format.label(),
+                                );
                             }
                             Some(Err(error)) => {
-                                ui.label(format!("Active spatial format unavailable · {error}"));
+                                ui.label(tr::endpoints_active_format_unavailable(error.as_str()));
                             }
                             None => {}
                         }
@@ -786,20 +811,20 @@ impl PlayerApp {
                             Some(Ok(mask)) => {
                                 ui_kit::key_value(
                                     ui,
-                                    "Native static mask",
+                                    &tr::endpoints_static_mask(),
                                     &format!("{:#X}", mask.0),
                                 );
                                 for (name, supported) in [
-                                    ("7.1.4 static bed", mask.supports_7_1_4()),
-                                    ("8.1.4.4 static bed", mask.supports_8_1_4_4()),
+                                    (tr::endpoints_static_7_1_4(), mask.supports_7_1_4()),
+                                    (tr::endpoints_static_8_1_4_4(), mask.supports_8_1_4_4()),
                                 ] {
                                     ui_kit::key_value(
                                         ui,
-                                        name,
-                                        if supported {
-                                            "Supported"
+                                        &name,
+                                        &if supported {
+                                            tr::endpoints_supported()
                                         } else {
-                                            "Not supported"
+                                            tr::endpoints_not_supported()
                                         },
                                     );
                                 }
@@ -808,7 +833,7 @@ impl PlayerApp {
                                 ui.label(error);
                             }
                             None => {
-                                ui.label("Static speaker capability not queried");
+                                ui.label(tr::endpoints_static_not_queried());
                             }
                         }
                     });
@@ -824,13 +849,13 @@ impl PlayerApp {
     ) {
         let active = ActiveEngine::of(settings);
         ui.label(
-            RichText::new("Output & Render Mode")
+            RichText::new(tr::output_title())
                 .size(16.0)
                 .strong()
                 .color(theme::INK),
         );
         ui.label(
-            RichText::new("Select an engine for playback, or configure the active engine.")
+            RichText::new(tr::output_subtitle())
                 .size(11.5)
                 .color(theme::MUTED),
         );
@@ -838,7 +863,7 @@ impl PlayerApp {
         ui_kit::hairline(ui);
         ui.add_space(12.0);
 
-        ui_kit::section_title(ui, "Spatial rendering engine");
+        ui_kit::section_title(ui, &tr::output_engine_section());
         let engines = [
             ActiveEngine::SafHrtf,
             ActiveEngine::Room,
@@ -866,11 +891,11 @@ impl PlayerApp {
         self.draw_signal_flow(ui, active);
 
         ui.add_space(14.0);
-        ui_kit::section_title(ui, "Backend Policy");
+        ui_kit::section_title(ui, &tr::output_policy_section());
         ui_kit::card(ui, |ui| {
             ui.add_enabled_ui(editable, |ui| {
                 ui_kit::horizontal_controls(ui, |ui| {
-                    ui.label(RichText::new("Playback mode").strong());
+                    ui.label(RichText::new(tr::output_playback_mode()).strong());
                     egui::ComboBox::from_id_salt("unified-spatial-output-mode")
                         .selected_text(settings.mode.label())
                         .show_ui(ui, |ui| {
@@ -887,35 +912,39 @@ impl PlayerApp {
 
     fn draw_signal_flow(&self, ui: &mut egui::Ui, active: Option<ActiveEngine>) {
         ui.add_space(14.0);
-        ui_kit::section_title(ui, "Active Signal Flow");
+        ui_kit::section_title(ui, &tr::output_flow_section());
         ui_kit::stage_box(ui, |ui| {
-            let steps: &[&str] = match active {
-                None => &["No playback backend available"],
-                Some(ActiveEngine::SafHrtf) => &[
-                    "Decoder",
-                    "SAF HRTF (Free-field)",
-                    "Headphone HpTF",
-                    "Stereo Out",
+            let steps: Vec<String> = match active {
+                None => vec![tr::settings_no_backend()],
+                Some(ActiveEngine::SafHrtf) => vec![
+                    tr::flow_decoder(),
+                    tr::flow_saf_hrtf(),
+                    tr::flow_hptf(),
+                    tr::flow_stereo_out(),
                 ],
-                Some(ActiveEngine::Room) => &[
-                    "Decoder",
-                    "Room Renderer (Direct + Early + Late)",
-                    "Headphone HpTF",
-                    "Stereo Out",
+                Some(ActiveEngine::Room) => vec![
+                    tr::flow_decoder(),
+                    tr::flow_room(),
+                    tr::flow_hptf(),
+                    tr::flow_stereo_out(),
                 ],
-                Some(ActiveEngine::Speakers) if self.discrete_bed().is_some() => {
-                    &["Decoder", "Discrete channels", "System Spatialiser"]
-                }
-                Some(ActiveEngine::Speakers) => {
-                    &["Decoder", "Speaker Panner", "System Spatialiser"]
-                }
+                Some(ActiveEngine::Speakers) if self.discrete_bed().is_some() => vec![
+                    tr::flow_decoder(),
+                    tr::flow_discrete(),
+                    tr::flow_system_spatialiser(),
+                ],
+                Some(ActiveEngine::Speakers) => vec![
+                    tr::flow_decoder(),
+                    tr::flow_speaker_panner(),
+                    tr::flow_system_spatialiser(),
+                ],
                 Some(ActiveEngine::WindowsPassthrough) if self.output.fixed_discrete_bed() => {
-                    &["Decoder", "Discrete channels", "Windows Spatial Audio"]
+                    vec![tr::flow_decoder(), tr::flow_discrete(), tr::flow_windows()]
                 }
-                Some(ActiveEngine::WindowsPassthrough) => &[
-                    "Decoder",
-                    "Windows Spatial Audio (Objects + LFE)",
-                    "WASAPI Endpoint",
+                Some(ActiveEngine::WindowsPassthrough) => vec![
+                    tr::flow_decoder(),
+                    tr::flow_windows_objects(),
+                    tr::flow_wasapi(),
                 ],
             };
             ui.horizontal_wrapped(|ui| {
@@ -953,7 +982,7 @@ impl PlayerApp {
             ui.label(RichText::new(title).size(16.0).strong().color(theme::INK));
             ui_kit::badge(
                 ui,
-                if is_active { "Active" } else { "Standby" },
+                &active_or_standby(is_active),
                 if is_active {
                     BadgeTone::Success
                 } else {
@@ -963,7 +992,7 @@ impl PlayerApp {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if !is_active {
                     ui.add_enabled_ui(editable && page_engine.supported(), |ui| {
-                        if ui_kit::primary_button(ui, &format!("Switch to {}", page_engine.label()))
+                        if ui_kit::primary_button(ui, &tr::engine_switch_to(page_engine.label()))
                             .clicked()
                         {
                             page_engine.apply_to(settings);
@@ -976,6 +1005,59 @@ impl PlayerApp {
         ui.add_space(10.0);
         ui_kit::hairline(ui);
         ui.add_space(10.0);
+    }
+}
+
+fn active_or_standby(active: bool) -> String {
+    if active {
+        tr::common_active()
+    } else {
+        tr::common_standby()
+    }
+}
+
+impl PlayerApp {
+    fn draw_language_page(&mut self, ui: &mut egui::Ui, context: &egui::Context) {
+        ui.label(
+            RichText::new(tr::language_title())
+                .size(16.0)
+                .strong()
+                .color(theme::INK),
+        );
+        ui.label(
+            RichText::new(tr::language_subtitle())
+                .size(11.5)
+                .color(theme::MUTED),
+        );
+        ui.add_space(10.0);
+        ui_kit::hairline(ui);
+        ui.add_space(12.0);
+        let mut chosen = self.preferences.language;
+        ui_kit::card(ui, |ui| {
+            let system = tr::language_system_current(Language::system().native_name());
+            ui.radio_value(&mut chosen, LanguagePreference::System, system);
+            for language in Language::ALL {
+                ui.radio_value(
+                    &mut chosen,
+                    LanguagePreference::Fixed(language),
+                    language.native_name(),
+                );
+            }
+        });
+        if i18n::language() != Language::English {
+            ui.add_space(8.0);
+            ui.label(
+                RichText::new(tr::language_partial())
+                    .size(11.5)
+                    .color(theme::MUTED),
+            );
+        }
+        if chosen != self.preferences.language {
+            self.preferences.language = chosen;
+            i18n::set_language(chosen.resolve());
+            // The main window draws in the old language until its next pass.
+            context.request_repaint();
+        }
     }
 }
 

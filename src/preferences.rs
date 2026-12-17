@@ -91,6 +91,7 @@ pub struct AppPreferences {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub video_export: Option<serde_json::Value>,
     pub output: OutputSettings,
+    pub language: crate::i18n::LanguagePreference,
     pub volume: f32,
     pub muted: bool,
     pub volume_leveling: LevelingMode,
@@ -117,6 +118,7 @@ impl Default for AppPreferences {
             #[cfg(not(video_export))]
             video_export: None,
             output: OutputSettings::default(),
+            language: crate::i18n::LanguagePreference::System,
             volume: 0.8,
             muted: false,
             volume_leveling: LevelingMode::Off,
@@ -268,6 +270,22 @@ impl PreferencesStore {
     }
 }
 
+/// The interface language saved in `directory`, read ahead of the full load
+/// so the window opens in it. Anything unreadable follows the system; the
+/// full load reports the problem.
+pub fn saved_language(directory: &Path) -> crate::i18n::LanguagePreference {
+    fs::read(directory.join("settings.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .and_then(|mut value| {
+            value
+                .pointer_mut("/preferences/language")
+                .map(serde_json::Value::take)
+        })
+        .and_then(|language| serde_json::from_value(language).ok())
+        .unwrap_or_default()
+}
+
 pub(crate) fn read_document(path: &Path) -> Result<AppPreferences, String> {
     let bytes = fs::read(path).map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
     let mut value: serde_json::Value =
@@ -340,6 +358,37 @@ mod tests {
             future
         );
     }
+    #[test]
+    fn the_language_is_saved_and_read_ahead_of_the_full_load() {
+        use crate::i18n::{Language, LanguagePreference};
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(saved_language(dir.path()), LanguagePreference::System);
+        let (mut store, mut prefs, _) =
+            PreferencesStore::load(dir.path(), AppPreferences::default());
+        assert_eq!(prefs.language, LanguagePreference::System);
+        prefs.language = LanguagePreference::Fixed(Language::SimplifiedChinese);
+        store.save(&prefs).unwrap();
+        assert_eq!(saved_language(dir.path()), prefs.language);
+        assert_eq!(
+            read_document(&dir.path().join("settings.json"))
+                .unwrap()
+                .language,
+            prefs.language
+        );
+        // Neither an unknown language nor a damaged file is an error here:
+        // the full load decides what a damaged file means.
+        let file = dir.path().join("settings.json");
+        fs::write(
+            &file,
+            r#"{"version":3,"preferences":{"language":"tlh","muted":true}}"#,
+        )
+        .unwrap();
+        assert_eq!(saved_language(dir.path()), LanguagePreference::System);
+        assert!(read_document(&file).unwrap().muted);
+        fs::write(&file, b"{").unwrap();
+        assert_eq!(saved_language(dir.path()), LanguagePreference::System);
+    }
+
     #[test]
     fn old_leveling_switch_migrates_without_opting_into_fast_start() {
         let dir = tempfile::tempdir().unwrap();

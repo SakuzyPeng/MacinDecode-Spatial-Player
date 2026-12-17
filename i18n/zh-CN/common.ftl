@@ -1,0 +1,6 @@
+## 界面各处共用的名称和词语。
+
+-app-name = MacinDecode Spatial Player
+
+common-active = 使用中
+common-standby = 待命

@@ -166,6 +166,7 @@ impl PlayerApp {
             match notice {
                 Notice::Boot(prefs, session) => {
                     self.preferences = *prefs;
+                    crate::i18n::set_language(self.preferences.language.resolve());
                     self.output.manual_head(self.preferences.manual_head);
                     self.output
                         .install_settings(self.preferences.output.clone());

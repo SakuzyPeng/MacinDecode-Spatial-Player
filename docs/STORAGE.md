@@ -9,6 +9,13 @@
 
 设置文件从 v2 起将 HpTF 的共享方案、分耳方案和双耳旁路状态保存在 `preferences.output.headphones`。加载 v1 或 v2 后，下一次保存会写入 v3，并按原有流程备份旧文件。
 
+## 界面语言
+
+`settings.json` 中的 `preferences.language` 取 `"system"`（默认）或语言目录标签 `"en"`、`"zh-CN"`。
+本构建不认识的值（可能由更新的版本写入）按 `"system"` 读入，不会把设置文件当成损坏；新增该字段不改变
+设置文件版本。启动时 `preferences::saved_language` 先只读出这一项，让窗口一打开就是该语言，完整读入仍走
+曲库线程。约定见 [I18N.md](I18N.md)。
+
 ## 音量均衡
 
 `settings.json` v3 中的 `preferences.volume_leveling` 取 `off`（默认）、`wait` 或 `fast`。

@@ -17,6 +17,7 @@ mod export;
 mod file_catalog;
 mod head_tracking;
 mod hptf_profile;
+mod i18n;
 mod inspection;
 mod install_check;
 mod library;

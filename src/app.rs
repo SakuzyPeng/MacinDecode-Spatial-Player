@@ -828,6 +828,9 @@ impl PlayerApp {
         directory: Arc<DataDirectory>,
     ) -> Self {
         theme::install(&creation_context.egui_ctx);
+        // The library thread delivers the preferences a moment later. Reading
+        // the language now keeps the first frames from flashing another one.
+        crate::i18n::set_language(crate::preferences::saved_language(&directory.path).resolve());
         let scene_renderer_ready = creation_context
             .wgpu_render_state
             .as_ref()

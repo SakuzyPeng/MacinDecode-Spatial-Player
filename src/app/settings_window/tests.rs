@@ -8,6 +8,12 @@ const ENGINES: [ActiveEngine; 4] = [
 ];
 
 #[test]
+fn engine_cards_align_at_narrow_and_wide_widths_in_every_language() {
+    for language in Language::ALL {
+        i18n::with_language(language, engine_cards_align_at_narrow_and_wide_widths);
+    }
+}
+
 fn engine_cards_align_at_narrow_and_wide_widths() {
     let ctx = egui::Context::default();
     theme::install(&ctx);
@@ -80,20 +86,20 @@ fn card_action_offset(
     let (description, format) = engine.overview();
     let mut bottom = card.top();
     for name in [
-        if selected { "Active" } else { "Standby" },
+        active_or_standby(selected),
         engine.label(),
         description,
         format,
         if selected {
-            "Configure →"
+            tr::engine_configure()
         } else {
-            "Select mode"
+            tr::engine_select()
         },
     ] {
         let text = labels
             .iter()
             .find(|t| t.galley.job.text == name)
-            .expect(name);
+            .expect(&name);
         assert!(!text.galley.elided && !text.galley.job.justify, "{name}");
         let bounds = text.visual_bounding_rect();
         assert!(bounds.top() >= bottom, "{name} overlaps preceding content");

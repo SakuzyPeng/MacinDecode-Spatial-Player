@@ -14,6 +14,7 @@ headphone compensation appears in only one of them, see [playback modes](#playba
 ## Contents
 
 - [The window](#the-window)
+- [Interface language](#interface-language)
 - [Volume leveling](#volume-leveling)
 - [The built-in demo](#the-built-in-demo)
 - [The 3D scene](#the-3d-scene)
@@ -57,6 +58,21 @@ Four regions, all in fixed positions:
 
 Opening the **meter bank** takes a strip from the right of the scene; see
 [the meter bank](#the-meter-bank).
+
+## Interface language
+
+Choose the interface language under **Audio settings → Interface → Language**:
+
+- **Follow the system** (the default) — goes down the system's list of preferred languages and takes
+  the first one it knows, or English if it knows none. Every Chinese locale, Traditional Chinese ones
+  included, shows Simplified Chinese. The parentheses name the language it has picked.
+- **English** or **简体中文** — always that language, whatever the system says.
+
+Each language is listed in its own script, so you can find yours without reading the current one. The
+change applies at once, without a restart, and is saved with your settings.
+
+So far only the frame of the settings window is translated; the rest of the interface stays in
+English for now.
 
 ## Volume leveling
 

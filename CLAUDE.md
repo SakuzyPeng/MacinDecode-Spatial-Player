@@ -54,7 +54,8 @@ they describe: `docs/ARCHITECTURE.md`, `docs/MACINRENDER.md` (output, Atmos labe
 control, native build), `docs/WINDOWS_DECODE.md`, `docs/WINDOWS_SPATIAL_AUDIO.md`,
 `docs/PLAYLISTS.md` (persistence), `docs/STORAGE.md` (data directory, managed folders), `docs/PACKAGING.md`
 (installers, CI), `docs/POSEBRIDGE-ENHANCEMENT.md` (sensor-side enhancement),
-`docs/POSEBRIDGE-MAGNETIC.md` (magnetic calibration guidance, the coverage grid, the Magnetic page).
+`docs/POSEBRIDGE-MAGNETIC.md` (magnetic calibration guidance, the coverage grid, the Magnetic page),
+`docs/I18N.md` (interface translations: the catalogs, `tr`, the UI-thread language).
 
 Two user-facing pairs, each of which a user-visible change lands in both halves of: `README.md` /
 `README.en.md` (install, quickstart, platform support, FAQ, building) and `docs/MANUAL.md` /
@@ -240,6 +241,20 @@ each frame.
   The window-wide listener keys in `app/head_puck.rs` are the program's only keyboard shortcuts:
   read before the panels and only while `egui_wants_keyboard_input()` is false, so a bare letter
   never reaches a shortcut and a text field at once.
+
+### Interface translations
+
+`i18n/<tag>/*.ftl` are compiled in. `build/i18n.rs` (run from `build.rs`, with `fluent-syntax` as a
+build dependency) checks that every language has the reference's files, messages, attributes and
+variables, then generates `i18n::tr` — one function per message or attribute, `engine-switch-to` →
+`tr::engine_switch_to(engine)` — so a wrong id or argument is a compile error. The current language is
+**thread-local to the UI thread**: workers and controllers hand the UI data, never formatted text, and
+error strings stay English until they become typed errors (several are matched by English prefix, see
+"Stream reuse vs rebuild"). Isolation marks are off because egui draws them as boxes.
+`Language::system()` is English under `cfg(test)`, so a developer's locale can't change an assertion;
+`i18n::with_language` runs a test body in another language. `PlayerApp::new` reads the saved language
+ahead of the library thread's `Boot` so the first frames don't flash. `docs/I18N.md` carries the
+contract.
 
 ### Worker threads
 
@@ -606,5 +621,9 @@ side of the trade.
   `UPSTREAM.md` lists them. Bumping eframe means reapplying it to the new egui-wgpu.
 - `.cargo/config.toml` sets `+crt-static` and `/STACK:8000000` on both MSVC targets and pins
   `MACOSX_DEPLOYMENT_TARGET=14.0`; the decoder depends on the stack size and packaging on the rest.
-- UI strings are English. `docs/` is Chinese; `README.md` is Chinese with `README.en.md` alongside it.
+- UI strings live in the Fluent catalogs under `i18n/` (`en` is the reference, `zh-CN` the second
+  language) and reach code through the generated `i18n::tr` functions; a new string goes into every
+  language in the same change, or `build.rs` fails. Most of the UI still carries English literals and
+  migrates file by file — don't add new ones to a file that already uses `tr`. `docs/` is Chinese;
+  `README.md` is Chinese with `README.en.md` alongside it.
 - Commits follow Conventional Commits (`feat(gui):`, `fix:`, `docs:`).
