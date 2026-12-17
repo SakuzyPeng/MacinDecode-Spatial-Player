@@ -10,6 +10,7 @@ use std::sync::{
 };
 use std::thread::{self, JoinHandle};
 
+use crate::i18n::{Text, tr};
 use crate::playlist::{
     EntryId, MediaId, PlaybackMode, PlaylistId, PlaylistSnapshot, PlaylistSummary, SavedBrowse,
     SessionState,
@@ -134,11 +135,9 @@ pub struct LibraryController {
     pub desired_playing: Option<PlaylistId>,
     pub ready: bool,
     pub error: Option<String>,
-    /// Formatted when drawn. The worker's own messages arrive in English.
-    pub message: crate::i18n::Text,
-    /// Whether anything has replaced the loading message, which the first
-    /// snapshot then leaves alone.
-    message_replaced: bool,
+    /// Session restoration can post a warning before the first snapshot.
+    /// Loading and ready are only defaults while there is no message.
+    message: Option<Text>,
     pub sofa_index: Option<Vec<crate::file_catalog::Entry>>,
     pub hptf_index: Option<Vec<crate::file_catalog::Entry>>,
 }
@@ -189,8 +188,7 @@ impl LibraryController {
             desired_playing: None,
             ready: false,
             error,
-            message: crate::i18n::tr::library_loading.into(),
-            message_replaced: false,
+            message: None,
             sofa_index: None,
             hptf_index: None,
         }
@@ -205,6 +203,16 @@ impl LibraryController {
     }
     pub fn busy(&self) -> bool {
         self.pending > 0 || (!self.ready && self.error.is_none())
+    }
+    pub fn message(&self) -> String {
+        match &self.message {
+            Some(text) => text.get(),
+            None if self.ready => tr::library_ready(),
+            None => tr::library_loading(),
+        }
+    }
+    pub fn set_message(&mut self, message: impl Into<Text>) {
+        self.message = Some(message.into());
     }
     pub fn mutate(&mut self, mutation: Mutation) {
         self.send(Command::Mutate(mutation));
@@ -293,9 +301,6 @@ impl LibraryController {
                     self.browse = snapshot.browse;
                     self.desired_browse = self.browse.as_ref().map(|p| p.summary.id);
                     self.desired_playing = self.playing.as_ref().map(|p| p.summary.id);
-                    if !self.ready && !self.message_replaced {
-                        self.message = crate::i18n::tr::library_ready.into();
-                    }
                     self.ready = true;
                     notices.push(Notice::PlayingChanged {
                         old,
@@ -304,8 +309,7 @@ impl LibraryController {
                 }
                 Event::Message(message) => {
                     if !message.is_empty() {
-                        self.message = message.into();
-                        self.message_replaced = true;
+                        self.set_message(message);
                     }
                 }
                 Event::FileIndex(kind, files) => *self.index_slot(kind) = Some(files),
@@ -322,8 +326,7 @@ impl LibraryController {
                 }
                 Event::Recovered => {
                     self.error = None;
-                    self.message = crate::i18n::tr::library_recovered.into();
-                    self.message_replaced = true;
+                    self.set_message(tr::library_recovered);
                 }
                 Event::Done => self.pending = self.pending.saturating_sub(1),
             }

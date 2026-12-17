@@ -37,7 +37,7 @@ fn until_with_timeout(
         assert!(
             Instant::now() < deadline,
             "timeout: {} / {:?}, output: {:?}",
-            app.library.message,
+            app.library.message(),
             app.library.error,
             app.output.snapshot()
         );
@@ -263,6 +263,23 @@ fn click_with_modifiers(
 }
 
 #[test]
+fn first_library_snapshot_preserves_an_early_restore_warning() {
+    use crate::i18n::{self, Language};
+
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    // Leave the first snapshot queued. Session restoration can finish after
+    // Boot but before the worker has read a large playlist.
+    assert_eq!(app.library.message(), tr::library_loading());
+    app.library.set_message(tr::status_media_changed);
+    settle(&mut app, &ctx);
+    assert_eq!(app.library.message(), tr::status_media_changed());
+    i18n::with_language(Language::SimplifiedChinese, || {
+        assert_eq!(app.library.message(), tr::status_media_changed());
+    });
+}
+
+#[test]
 fn changing_language_before_boot_survives_loading_and_the_next_launch() {
     use crate::i18n::{self, Language, LanguagePreference, tr};
 
@@ -306,8 +323,10 @@ fn changing_language_before_boot_survives_loading_and_the_next_launch() {
         click_widget(&mut app, &ctx, button.center(), 0.2);
         assert!(!app.library.ready);
         assert_eq!(i18n::language(), chosen.resolve());
+        assert_eq!(app.library.message(), tr::library_loading());
 
         settle(&mut app, &ctx);
+        assert_eq!(app.library.message(), tr::library_ready());
         assert!(app.muted, "the rest of the saved preferences must load");
         assert_eq!(app.preferences.language, chosen);
         assert_eq!(i18n::language(), chosen.resolve());
@@ -1131,12 +1150,9 @@ fn open_containing_folder_targets_the_right_clicked_item_in_a_multiselection() {
         0.5,
     );
     until(&mut app, &context, |app| {
-        app.library
-            .message
-            .get()
-            .contains("Cannot open the folder for")
+        app.library.message().contains("Cannot open the folder for")
     });
-    assert!(app.library.message.get().contains("右, side.ec3"));
+    assert!(app.library.message().contains("右, side.ec3"));
     assert_eq!(app.browse.selected, selected);
     assert_eq!(app.browse.saved.focus, Some(first));
     assert!(app.cursor.is_none());
@@ -1440,7 +1456,7 @@ fn sidebar_titles_and_status_fit_at_default_and_minimum_window_sizes() {
             .collect(),
     ));
     settle(&mut app, &context);
-    app.library.message = "Library ready".into();
+    app.library.set_message(tr::library_ready);
     for size in [egui::vec2(1180.0, 760.0), egui::vec2(920.0, 620.0)] {
         for error in [
             None,

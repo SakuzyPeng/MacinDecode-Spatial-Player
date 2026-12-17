@@ -2851,7 +2851,7 @@ impl PlayerApp {
             self.handle_playlist_action(action);
         }
         ui.separator();
-        let message = self.library.message.get();
+        let message = self.library.message();
         let status_text = self
             .library
             .error
@@ -2922,10 +2922,10 @@ impl PlayerApp {
                 self.handle_playlist_action(action);
             }
         });
-        self.draw_library_status(&mut footer_ui, status_height);
+        self.draw_library_status(&mut footer_ui, status_height, message);
     }
 
-    fn draw_library_status(&mut self, ui: &mut egui::Ui, status_height: f32) {
+    fn draw_library_status(&mut self, ui: &mut egui::Ui, status_height: f32, message: String) {
         if let Some(error) = self.library.error.clone() {
             ui.spacing_mut().interact_size.y = status_height;
             ui.spacing_mut().button_padding.y = 2.0;
@@ -2947,7 +2947,6 @@ impl PlayerApp {
                 .on_hover_text(error);
             });
         } else {
-            let message = self.library.message.get();
             ui.add(
                 egui::Label::new(RichText::new(&message).size(10.0).color(theme::MUTED)).truncate(),
             )

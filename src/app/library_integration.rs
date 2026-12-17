@@ -667,7 +667,7 @@ impl PlayerApp {
             } else {
                 tr::status_position_lost
             });
-            self.library.message = self.status.text.clone();
+            self.library.set_message(self.status.text.clone());
             self.playback_intent = false;
         } else if saved.frame > 0 {
             match self.decoder.seek(saved.frame) {
@@ -675,7 +675,7 @@ impl PlayerApp {
                 Err(error) => {
                     self.status = StatusLine::warning(error);
                     self.checkpoint.frame = 0;
-                    self.library.message = self.status.text.clone();
+                    self.library.set_message(self.status.text.clone());
                     self.playback_intent = false;
                 }
             }
