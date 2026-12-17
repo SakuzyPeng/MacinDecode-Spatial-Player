@@ -6,7 +6,6 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
-import tarfile
 import tempfile
 import zipfile
 
@@ -46,8 +45,11 @@ def prepare(target):
     dest.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=CACHE, prefix="build-gpac-") as tmp:
         work = Path(tmp)
-        with tarfile.open(archive, "r:gz") as tar:
-            tar.extractall(work, filter="data")
+        # The Windows build host also has a Python without tarfile filters.
+        # Feed the checksum-pinned archive over stdin so Git's tar never
+        # interprets a Windows drive letter as a remote host.
+        with archive.open("rb") as data:
+            subprocess.run(["tar", "-xzf", "-"], cwd=work, stdin=data, check=True)
         source = work / f"gpac-{VERSION}"
         build = work / "build"
         sdk = work / "sdk"
