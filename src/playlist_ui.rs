@@ -553,10 +553,10 @@ pub fn management(
             crate::ui_kit::section_title(ui, &tr::playlist_create_or_rename());
             ui.horizontal(|ui| {
                 ui.text_edit_singleline(&mut state.name);
-                let submit_label = if state.editing.is_some() {
-                    tr::playlist_rename()
+                let (submit_label, draft_label) = if state.editing.is_some() {
+                    (tr::playlist_rename(), tr::playlist_new_short())
                 } else {
-                    tr::playlist_create()
+                    (tr::playlist_create(), tr::playlist_reset_name())
                 };
                 if ui
                     .add_enabled(
@@ -578,7 +578,7 @@ pub fn management(
                     state.name.clear();
                     state.editing = None;
                 }
-                if ui.button(tr::playlist_new_short()).clicked() {
+                if ui.button(draft_label).clicked() {
                     state.editing = None;
                     state.name = tr::playlist_new();
                 }

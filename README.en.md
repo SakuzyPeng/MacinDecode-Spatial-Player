@@ -129,8 +129,9 @@ the checksum and build information attachments do not need to be installed. You 
 1. Launch the app. No AC-4 or APAC file to hand? Press **Demo** in the top right and there is immediately
    something to look at and listen to.
 2. Click **Add files** in the sidebar, or drag files onto the window.
-3. Pick a playlist at the top of the sidebar (`+` creates one, `⋯` manages them). **Single-click** an
-   item to inspect it; **double-click** (or press Enter, or right-click → Play) to start playback.
+3. Pick a playlist at the top of the sidebar or click `⋯` to manage your lists. To add a playlist,
+   click `+`, enter a name and click **Create**. **Single-click** an item to inspect it.
+   **Double-click** (or press Enter, or right-click → Play) to start playback.
 4. Choose a playback mode under **Audio settings**, top right, and an output device in the dropdown
    next to it.
 5. The transport at the bottom has previous / play / next, the timeline, volume, mute, and the

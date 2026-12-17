@@ -1097,6 +1097,57 @@ fn actual_widgets_select_on_single_click_play_on_double_click_and_create_lists()
 }
 
 #[test]
+fn chinese_playlist_buttons_distinguish_create_reset_and_rename() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    crate::theme::install(&ctx);
+    settle(&mut app, &ctx);
+    crate::i18n::set_language(crate::i18n::Language::SimplifiedChinese);
+    let original = app.library.summaries[0].name.clone();
+    let position = |frame: &egui::FullOutput, label: &str| {
+        painted_text(frame)
+            .into_iter()
+            .find(|(s, rect, clip)| s == label && clip.contains(rect.center()))
+            .unwrap_or_else(|| panic!("missing {label}"))
+            .1
+            .center()
+    };
+    let _ = ui_frame(&mut app, &ctx, 0.0, vec![]);
+    let frame = ui_frame(&mut app, &ctx, 0.1, vec![]);
+    click_widget(&mut app, &ctx, position(&frame, "+"), 0.2);
+    let frame = ui_frame(&mut app, &ctx, 0.4, vec![]);
+    click_widget(&mut app, &ctx, position(&frame, "新建播放列表"), 0.5);
+    let frame = ui_frame(&mut app, &ctx, 0.6, vec![egui::Event::Text("草稿".into())]);
+    assert!(
+        painted_text(&frame)
+            .iter()
+            .any(|(s, ..)| s.contains("草稿"))
+    );
+    click_widget(&mut app, &ctx, position(&frame, "重置名称"), 0.7);
+    settle(&mut app, &ctx);
+    let frame = ui_frame(&mut app, &ctx, 0.9, vec![]);
+    assert_eq!(app.library.summaries.len(), 1);
+    assert!(
+        !painted_text(&frame)
+            .iter()
+            .any(|(s, ..)| s.contains("草稿"))
+    );
+
+    click_widget(&mut app, &ctx, position(&frame, &original), 1.0);
+    let frame = ui_frame(&mut app, &ctx, 1.2, vec![]);
+    position(&frame, "重命名");
+    click_widget(&mut app, &ctx, position(&frame, "新建"), 1.3);
+    let frame = ui_frame(&mut app, &ctx, 1.5, vec![]);
+    click_widget(&mut app, &ctx, position(&frame, "创建"), 1.6);
+    settle(&mut app, &ctx);
+    assert_eq!(app.library.summaries.len(), 2);
+    assert_eq!(
+        app.library.browse.as_ref().unwrap().summary.name,
+        "新建播放列表"
+    );
+}
+
+#[test]
 fn open_containing_folder_targets_the_right_clicked_item_in_a_multiselection() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, context) = open(dir.path());

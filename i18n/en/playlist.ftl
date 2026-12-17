@@ -22,4 +22,5 @@ playlist-cancel = Cancel
 playlist-create-or-rename = Create or Rename
 playlist-rename = Rename
 playlist-create = Create
+playlist-reset-name = Reset name
 playlist-new-short = New
