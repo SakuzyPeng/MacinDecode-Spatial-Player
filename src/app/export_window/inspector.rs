@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     app::{MeterReadout, lyric_ui},
-    export::config::{Curve, Levels, Quality, SIZES, Sound},
+    export::config::{AudioMode, AudioTrack, Curve, Levels, Quality, SIZES, Sound},
     lyrics::Mode,
 };
 use eframe::egui::{self, Align, Layout, RichText, Ui, vec2};
@@ -475,17 +475,55 @@ impl Window {
         });
     }
 
+    /// A temporary restriction should not discard the saved full-track choice.
+    pub(super) fn audio_mode(&self, config: &Config) -> AudioMode {
+        if config.audio_mode.original() && (self.clip || self.source.path().is_none()) {
+            AudioMode::Binaural
+        } else {
+            config.audio_mode
+        }
+    }
+
     fn audio_controls(&self, ui: &mut Ui, c: &mut Config) {
         ui_kit::section_title(ui, "Audio track");
         ui_kit::card(ui, |ui| {
-            ui_kit::segmented(
+            let available = !self.clip && self.source.path().is_some();
+            let mut mode = self.audio_mode(c);
+            if ui_kit::segmented_enabled(
                 ui,
-                &mut c.sound,
-                &[(true, "Binaural stereo"), (false, "Video only")],
-            );
-            if !c.sound {
+                &mut mode,
+                &[
+                    (AudioMode::Binaural, "Binaural"),
+                    (AudioMode::Original, "Original"),
+                    (AudioMode::Dual, "Dual"),
+                    (AudioMode::VideoOnly, "Video only"),
+                ],
+                vec2(0., ui_kit::SEGMENT_HEIGHT),
+                |option| available || !option.original(),
+            ) {
+                c.audio_mode = mode;
+            }
+            if !available {
+                ui.weak(if self.source.path().is_none() {
+                    "The demo has no original audio stream."
+                } else {
+                    "Original and Dual require Full to preserve spatial audio across frame boundaries."
+                });
+            }
+            if mode == AudioMode::Dual {
+                track_order(ui, c);
+            }
+            if mode.original() {
+                ui.weak(if mode.binaural() {
+                    "Original audio is copied. The controls below affect only the binaural track."
+                } else {
+                    "Copy the original audio without re-encoding, normalization or headphone processing."
+                });
+            }
+            if !mode.binaural() {
                 return;
             }
+            ui_kit::hairline(ui);
             ui_kit::key_value(ui, "Renderer", self.audio.binaural_renderer.label());
             let mode = if c.prores {
                 &mut c.mov_audio
@@ -509,6 +547,40 @@ impl Window {
             ui_kit::toggle_row(ui, "Normalize clip to −14 LUFS", None, &mut c.normalize);
         });
     }
+}
+
+fn track_order(ui: &mut Ui, c: &mut Config) {
+    ui_kit::hairline(ui);
+    // Both selectors edit one permutation. The default follows its audio
+    // content even when the tracks swap places.
+    for (kind, label) in [
+        (AudioTrack::Binaural, "Binaural"),
+        (AudioTrack::Original, "Original"),
+    ] {
+        ui_kit::horizontal_controls(ui, |ui| {
+            ui.label(label);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui_kit::segmented(
+                    ui,
+                    &mut c.first_audio,
+                    &[(kind.other(), "Track 2"), (kind, "Track 1")],
+                );
+            });
+        });
+    }
+    ui_kit::horizontal_controls(ui, |ui| {
+        ui.label("Default");
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui_kit::segmented(
+                ui,
+                &mut c.default_audio,
+                &[
+                    (AudioTrack::Original, "Original"),
+                    (AudioTrack::Binaural, "Binaural"),
+                ],
+            );
+        });
+    });
 }
 
 fn resolution([w, h]: [u32; 2]) -> String {
@@ -663,11 +735,141 @@ mod tests {
     use crate::lyrics::{Assets, LyricsDocument, Style, TrackArtwork};
     use std::sync::Arc;
 
-    #[test]
-    fn lyric_controls_fit_the_smallest_export_card_and_edit_a_local_offset() {
+    fn card_context() -> egui::Context {
         let ctx = egui::Context::default();
         theme::install(&ctx);
         ctx.all_styles_mut(|style| style.animation_time = 0.);
+        ctx
+    }
+
+    fn draw_card(
+        ctx: &egui::Context,
+        events: Vec<egui::Event>,
+        mut draw: impl FnMut(&mut Ui),
+    ) -> Vec<(String, egui::Pos2)> {
+        let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(276., 1400.));
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(bounds),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                ui_kit::compact_controls(ui);
+                draw(ui);
+                assert!(
+                    ui.min_rect().right() <= bounds.right() + 1.,
+                    "card bounds: {:?}",
+                    ui.min_rect()
+                );
+            },
+        );
+        out.textures_delta.clear();
+        let mut text = Vec::new();
+        for s in &out.shapes {
+            if let egui::Shape::Text(t) = &s.shape {
+                let r = t.visual_bounding_rect();
+                if r.is_positive() {
+                    assert!(
+                        bounds.expand(1.).contains_rect(r),
+                        "{} at {r:?}",
+                        t.galley.text()
+                    );
+                }
+                // Use the line box for alignment, as letters with descenders
+                // extend below the ink bounds of e.g. "Binaural".
+                text.push((
+                    t.galley.text().to_owned(),
+                    t.pos + t.galley.rect.center().to_vec2(),
+                ));
+            }
+        }
+        text
+    }
+
+    fn click(ctx: &egui::Context, label: &str, index: usize, mut draw: impl FnMut(&mut Ui)) {
+        let text = draw_card(ctx, vec![], &mut draw);
+        let pos = text
+            .iter()
+            .filter(|(s, _)| s == label)
+            .nth(index)
+            .unwrap_or_else(|| panic!("missing {label}[{index}] in {text:?}"))
+            .1;
+        for pressed in [true, false] {
+            draw_card(
+                ctx,
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        pressed,
+                        button: egui::PointerButton::Primary,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+                &mut draw,
+            );
+        }
+    }
+
+    #[test]
+    fn dual_track_buttons_swap_the_pair_and_keep_the_default_by_content() {
+        use crate::{decoder::PlaybackSource, media::MediaSource};
+        use std::path::Path;
+        let ctx = card_context();
+        let mut window = super::super::tests::window();
+        window.source = PlaybackSource::Media(MediaSource::new(Path::new("sample.ec3")));
+        let mut c = Config::default();
+        click(&ctx, "Dual", 0, |ui| window.audio_controls(ui, &mut c));
+        assert_eq!(c.audio_mode, AudioMode::Dual);
+        let text = draw_card(&ctx, vec![], |ui| window.audio_controls(ui, &mut c));
+        let positions = |label: &str| {
+            text.iter()
+                .filter_map(|(s, pos)| (s == label).then_some(*pos))
+                .collect::<Vec<_>>()
+        };
+        let first = positions("Track 1");
+        let second = positions("Track 2");
+        assert_eq!((first.len(), second.len()), (2, 2));
+        for i in 0..2 {
+            assert!(
+                first[i].x < second[i].x && (first[i].y - second[i].y).abs() < 1.,
+                "{text:?}"
+            );
+        }
+        assert!(
+            (positions("Binaural")[0].y - positions("Video only")[0].y).abs() < 1.,
+            "{text:?}"
+        );
+        // Move Binaural to track 2, then use the Original row to move it back.
+        click(&ctx, "Track 2", 0, |ui| window.audio_controls(ui, &mut c));
+        assert_eq!(c.first_audio, AudioTrack::Original);
+        assert_eq!(c.default_audio, AudioTrack::Binaural);
+        click(&ctx, "Track 2", 1, |ui| window.audio_controls(ui, &mut c));
+        assert_eq!(c.first_audio, AudioTrack::Binaural);
+        click(&ctx, "Original", 2, |ui| window.audio_controls(ui, &mut c));
+        assert_eq!(c.default_audio, AudioTrack::Original);
+        assert_eq!(c.first_audio, AudioTrack::Binaural);
+
+        window.clip = true;
+        click(&ctx, "Original", 0, |ui| window.audio_controls(ui, &mut c));
+        assert_eq!(window.audio_mode(&c), AudioMode::Binaural);
+        assert_eq!(c.audio_mode, AudioMode::Dual);
+        window.clip = false;
+        assert_eq!(window.audio_mode(&c), AudioMode::Dual);
+        assert_eq!(c.default_audio, AudioTrack::Original);
+        window.source = PlaybackSource::Demo;
+        assert_eq!(window.audio_mode(&c), AudioMode::Binaural);
+        click(&ctx, "Video only", 0, |ui| {
+            window.audio_controls(ui, &mut c);
+        });
+        click(&ctx, "Dual", 0, |ui| window.audio_controls(ui, &mut c));
+        assert_eq!(c.audio_mode, AudioMode::VideoOnly);
+    }
+
+    #[test]
+    fn lyric_controls_fit_the_smallest_export_card_and_edit_a_local_offset() {
+        let ctx = card_context();
         let mut window = super::super::tests::window();
         window.stage.assets = Some(Arc::new(Assets {
             lyrics: LyricsDocument::parse(b"[00:00]line"),
@@ -685,60 +887,8 @@ mod tests {
             lyric_offset: -599_500,
             ..Config::default()
         };
-        let draw = |c: &mut Config, events, label| {
-            let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(276., 1400.));
-            let mut out = ctx.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(bounds),
-                    events,
-                    ..Default::default()
-                },
-                |ui| {
-                    ui_kit::compact_controls(ui);
-                    window.lyric_controls(ui, c);
-                    assert!(
-                        ui.min_rect().right() <= bounds.right() + 1.,
-                        "card bounds: {:?}",
-                        ui.min_rect()
-                    );
-                },
-            );
-            out.textures_delta.clear();
-            let mut target = None;
-            for s in &out.shapes {
-                if let egui::Shape::Text(t) = &s.shape {
-                    let r = t.visual_bounding_rect();
-                    if r.is_positive() {
-                        assert!(
-                            bounds.expand(1.).contains_rect(r),
-                            "{} at {r:?}",
-                            t.galley.text()
-                        );
-                    }
-                    if t.galley.text() == label {
-                        target = Some(r.center());
-                    }
-                }
-            }
-            target.unwrap()
-        };
         for label in ["Typography & motion", "+500"] {
-            let pos = draw(&mut c, vec![], label);
-            for pressed in [true, false] {
-                draw(
-                    &mut c,
-                    vec![
-                        egui::Event::PointerMoved(pos),
-                        egui::Event::PointerButton {
-                            pos,
-                            pressed,
-                            button: egui::PointerButton::Primary,
-                            modifiers: egui::Modifiers::NONE,
-                        },
-                    ],
-                    label,
-                );
-            }
+            click(&ctx, label, 0, |ui| window.lyric_controls(ui, &mut c));
         }
         assert_eq!(c.lyric_offset, -599_000);
     }

@@ -81,7 +81,9 @@ Open a track or the built-in demo and choose **Export Video…** in the scene to
 | MP4 · HEVC Main 10 | Rec.709 SDR or Dolby Vision 8.4 · HLG | AAC 320 kb/s, 24-bit ALAC, 24-bit FLAC |
 | MOV · ProRes 422 | Rec.709 SDR or BT.2020 HLG | AAC 320 kb/s, 24-bit ALAC |
 
-The default is MP4 in SDR. Select HDR to adjust highlight brightness under **Peak**. Both formats support **Video only**. The Room or SAF HRTF setting supplies the binaural mix. Headphone HpTF is off by default. HEVC uses an available hardware encoder or an external FFmpeg with 10-bit libx265. The installers include the LGPL export libraries. Source builds reuse a checksum-pinned SDK. [Export SDK and corresponding source](https://github.com/SakuzyPeng/MacinDecode-Spatial-Player/releases/tag/video-export-sdk-ffmpeg-9.1-r3)
+Under **Output → Audio track**, choose **Binaural** or **Video only**. For a full track, **Original** copies the source audio without re-encoding and **Dual** includes both tracks. Set their order and choose the default track independently. **Clip** and the built-in demo offer only **Binaural** and **Video only**.
+
+The default is MP4 in SDR. Select HDR to adjust highlight brightness under **Peak**. The Room or SAF HRTF setting supplies the binaural mix. Headphone HpTF is off by default. HEVC uses an available hardware encoder or an external FFmpeg with 10-bit libx265. The installers include the GPAC and FFmpeg libraries. Source builds verify the GPAC source and the prebuilt FFmpeg SDK against pinned SHA-256 hashes. [Export SDK and corresponding source](https://github.com/SakuzyPeng/MacinDecode-Spatial-Player/releases/tag/video-export-sdk-ffmpeg-9.1-r3)
 
 Every option is described in the [user manual](docs/MANUAL.en.md#exporting-the-object-view).
 
@@ -292,8 +294,8 @@ current track — the app keeps using the file handle it already opened.
 
 - **Rust 1.98** — pinned in `rust-toolchain.toml`, so rustup installs it for you.
 - **Python 3.11+** — to prepare build inputs (the Windows MSI inspection needs 3.12).
-- **CMake and a C++20 toolchain** — macOS/Windows only: Cargo runs CMake to build MacinRender's
-  C/C++ parts. Not needed on Linux.
+- **CMake and a C++20 toolchain** — on macOS and Windows, Cargo uses CMake to build
+  MacinRender's C/C++ components and GPAC.
 - **Network access** — the build script downloads and verifies Noto Sans CJK and Fusion Pixel.
   For offline builds set `MACINDECODE_UI_FONT_PATH` and `MACINDECODE_PIXEL_FONT_ARCHIVE`
   to [local copies](assets/fonts/README.md).

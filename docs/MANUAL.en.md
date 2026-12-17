@@ -1072,8 +1072,8 @@ and HEVC encoder options.
 
 **Quick export presets** offers Web 1080p60 SDR, 4K60 Dolby Vision (600 nits), vertical
 1080 × 1920 SDR and 4K60 ProRes 422 HLG (1000 nits). All four use 60 fps. Web and vertical
-use AAC and the other two use ALAC. Presets keep the current **Video only** selection,
-camera motion and trim range.
+use AAC for the binaural track and the other two use ALAC. Presets keep the audio mode,
+track order, default track, camera motion and trim range.
 
 ### Exporting lyrics and covers
 
@@ -1132,10 +1132,27 @@ timecode** adds both; with a room loaded, **Physical room** draws it.
 
 ### Audio track
 
-**Binaural stereo** exports a headphone mix, **Video only** pictures alone. The binaural track uses the
-renderer currently selected — Room when a room is chosen, at the room's sample rate, otherwise SAF HRTF with
-the current SOFA — shown as **Renderer** in the window. Headphone compensation is left out by default; with an
-HpTF profile loaded, tick **Include headphone HpTF**. Both formats offer **AAC 320k** and **ALAC 24**.
+Under **Output → Audio track**, choose the audio to include in the MP4 or MOV.
+
+- **Binaural** exports a stereo mix for headphones.
+- **Original** uses the bundled GPAC library to copy AC-4, E-AC-3 or APAC audio packets with their spatial data, without re-encoding.
+- **Dual** includes both as separate, selectable tracks.
+- **Video only** exports the picture alone.
+
+In **Dual**, choose **Track 1** or **Track 2** on either the **Binaural** or **Original** row.
+The other track switches places automatically. Only audio tracks count toward these numbers.
+**Default** marks which track should play initially. Binaural starts as the first and default track.
+For the original first and binaural playback by default, set **Original** to **Track 1** and keep
+**Default → Binaural**. Playback depends on the player's codec support and handling of track selection and defaults.
+
+**Original** and **Dual** require **Full**. Spatial audio can rely on object information from earlier frames.
+To avoid losing that context at a cut, **Clip** offers **Binaural** and **Video only**. If you were using the
+original track, switching to **Clip** temporarily selects **Binaural**. Switch directly back to **Full** to
+restore your choice. The built-in demo has no original audio stream.
+
+The settings below apply only to the binaural track. **Renderer** shows the selected renderer.
+Room uses the room's sample rate and SAF HRTF uses the current SOFA. Headphone compensation is off by default.
+With an HpTF profile loaded, tick **Include headphone HpTF**. Both formats offer **AAC 320k** and **ALAC 24**.
 MP4 also supports **FLAC 24**.
 
 **Normalize clip to −14 LUFS** measures the selected range's integrated loudness and applies one gain to the

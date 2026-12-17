@@ -3,6 +3,7 @@ mod analysis;
 pub mod composition;
 pub mod config;
 pub mod monitor;
+mod original;
 pub mod preview;
 pub mod render;
 
@@ -38,6 +39,8 @@ const AUDIO_CHUNK_FRAMES: usize = 4096;
 pub struct Request {
     pub source: PlaybackSource,
     pub timeline: Timeline,
+    /// None for Clip, even if both trim handles happen to be at the extremes.
+    pub full_length: Option<u64>,
     pub stage: Stage,
     pub settings: Config,
     pub audio: OutputSettings,
@@ -280,16 +283,22 @@ fn run_with_cache(
     {
         return Err("Choose a destination different from the source file".into());
     }
+    offline::check_cancel(stop)?;
+    if job.settings.audio_mode.original() {
+        original::validate(&job.source, t, job.full_length)?;
+        macindecode_video_export::remux::verify_runtime()?;
+    }
     let mut audio = job.audio.clone();
     audio.mode = SpatialBackendKind::SafBinaural;
     audio.headphones.bypassed = !job.settings.headphones;
     // The encoder and the loudness pass consume the rendered stereo clock.
     // Resolve it on this worker, even for a clip starting mid-programme.
-    let rate = if job.settings.sound && audio.room_selected() && !audio.room.is_empty() {
-        crate::room_package::RoomGeometry::read(Path::new(&audio.room))?.sample_rate
-    } else {
-        48_000
-    };
+    let rate =
+        if job.settings.audio_mode.binaural() && audio.room_selected() && !audio.room.is_empty() {
+            crate::room_package::RoomGeometry::read(Path::new(&audio.room))?.sample_rate
+        } else {
+            48_000
+        };
     let total = t.frame_count();
     let mut epoch = Instant::now();
     let mut progress = |stage: &str, frames, epoch: Instant| {
@@ -340,7 +349,8 @@ fn run_with_cache(
     epoch = Instant::now();
     let mut last = Instant::now();
     progress(&name, 0, epoch);
-    let walk_audio = (job.settings.sound && cached_audio.is_none()).then_some(&audio);
+    let walk_audio =
+        (job.settings.audio_mode.binaural() && cached_audio.is_none()).then_some(&audio);
     offline::walk(&job.source, t, walk_audio, true, stop, |event| {
         match event {
             Event::Stereo(pcm) => {
@@ -373,6 +383,27 @@ fn run_with_cache(
     renderer.finish(|pixels| writer.video(pixels))?;
     writer.finish()?;
     offline::check_cancel(stop)?;
+    // Both the GPAC scratch file and its result live beside the destination.
+    // Keep the original transaction intact until the extra track is verified.
+    let mux_dir;
+    let file = if job.settings.audio_mode.original() {
+        progress("Muxing original audio", total, Instant::now());
+        mux_dir = tempfile::Builder::new()
+            .prefix(".spatial-mux-")
+            .tempdir_in(parent)
+            .map_err(|e| e.to_string())?;
+        let result = tempfile::Builder::new()
+            .suffix(if job.settings.prores { ".mov" } else { ".mp4" })
+            .tempfile_in(mux_dir.path())
+            .map_err(|e| e.to_string())?
+            .into_temp_path();
+        let muxed = original::mux(job, &file, &result, stop);
+        offline::check_cancel(stop)?;
+        muxed?;
+        result
+    } else {
+        file
+    };
     if job.replace {
         file.persist(&job.output)
     } else {

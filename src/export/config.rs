@@ -25,6 +25,54 @@ pub enum Sound {
     Flac,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AudioMode {
+    VideoOnly,
+    Binaural,
+    Original,
+    Dual,
+}
+
+impl AudioMode {
+    pub const fn binaural(self) -> bool {
+        matches!(self, Self::Binaural | Self::Dual)
+    }
+    pub const fn original(self) -> bool {
+        matches!(self, Self::Original | Self::Dual)
+    }
+}
+
+// Older preferences stored a single "sound" boolean.
+fn read_audio_mode<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<AudioMode, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Stored {
+        Mode(AudioMode),
+        Legacy(bool),
+    }
+    Ok(match Stored::deserialize(deserializer)? {
+        Stored::Mode(mode) => mode,
+        Stored::Legacy(true) => AudioMode::Binaural,
+        Stored::Legacy(false) => AudioMode::VideoOnly,
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AudioTrack {
+    Binaural,
+    Original,
+}
+impl AudioTrack {
+    pub const fn other(self) -> Self {
+        match self {
+            Self::Binaural => Self::Original,
+            Self::Original => Self::Binaural,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Quality {
     Standard,
     High,
@@ -177,7 +225,10 @@ pub struct Config {
     pub software: bool,
     #[serde(with = "crate::playlist::native_path")]
     pub ffmpeg: PathBuf,
-    pub sound: bool,
+    #[serde(alias = "sound", deserialize_with = "read_audio_mode")]
+    pub audio_mode: AudioMode,
+    pub first_audio: AudioTrack,
+    pub default_audio: AudioTrack,
     pub mp4_audio: Sound,
     pub mov_audio: Sound,
     pub headphones: bool,
@@ -221,7 +272,9 @@ impl Default for Config {
             quality: Quality::High,
             software: false,
             ffmpeg: "ffmpeg".into(),
-            sound: true,
+            audio_mode: AudioMode::Binaural,
+            first_audio: AudioTrack::Binaural,
+            default_audio: AudioTrack::Binaural,
             mp4_audio: Sound::Aac,
             mov_audio: Sound::Alac,
             headphones: false,
@@ -339,7 +392,7 @@ impl Config {
             bitrate: self.bitrate(),
             prores: self.prores,
             hdr: self.hdr,
-            audio: if self.sound {
+            audio: if self.audio_mode.binaural() {
                 match codec {
                     Sound::Aac => Audio::Aac,
                     Sound::Alac => Audio::Alac,
@@ -358,6 +411,27 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn migrate_legacy_audio_and_remember_track_order_separately_from_default() {
+        for (old, mode) in [(true, AudioMode::Binaural), (false, AudioMode::VideoOnly)] {
+            let loaded: Config = serde_json::from_value(serde_json::json!({"sound": old})).unwrap();
+            assert_eq!(loaded.audio_mode, mode);
+            assert_eq!(loaded.first_audio, AudioTrack::Binaural);
+            assert_eq!(loaded.default_audio, AudioTrack::Binaural);
+        }
+        let config = Config {
+            audio_mode: AudioMode::Dual,
+            first_audio: AudioTrack::Original,
+            default_audio: AudioTrack::Binaural,
+            ..Default::default()
+        };
+        let loaded: Config =
+            serde_json::from_value(serde_json::to_value(&config).unwrap()).unwrap();
+        assert_eq!(loaded.audio_mode, config.audio_mode);
+        assert_eq!(loaded.first_audio, config.first_audio);
+        assert_eq!(loaded.default_audio, config.default_audio);
+    }
 
     #[test]
     fn highlights_are_capped_by_peak_but_stored_as_set() {

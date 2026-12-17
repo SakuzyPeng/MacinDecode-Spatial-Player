@@ -105,7 +105,7 @@ pub(super) fn measure(
     mut report: impl FnMut(&str, u64),
 ) -> Result<Measurements, String> {
     let hdr = job.settings.hdr && !job.settings.prores;
-    let normalize = job.settings.sound && job.settings.normalize;
+    let normalize = job.settings.audio_mode.binaural() && job.settings.normalize;
     let stage = match (hdr, normalize) {
         (true, true) => "Measuring Dolby Vision and stereo loudness",
         (true, false) => "Measuring Dolby Vision",

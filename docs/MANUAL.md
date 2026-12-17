@@ -848,7 +848,7 @@ OpenJOC 验证。听到对象位置与声音不符时，先看这一行。
 在 SDR 下隐藏 HDR 参数并保留原值。**Output** 选择格式和音轨，展开 **Advanced encoder** 可设置 MSAA 和 HEVC 编码器。
 
 **Quick export presets** 提供 Web 1080p60 SDR、4K60 Dolby Vision（600 nit）、竖屏 1080 × 1920 和 4K60 ProRes 422 HLG（1000 nit）。
-四个预设均为 60 fps。Web 和竖屏使用 AAC，另两个使用 ALAC。选择预设保留当前的 **Video only** 选择、运镜和裁剪范围。
+四个预设均为 60 fps。双耳音轨在 Web 和竖屏预设下使用 AAC，另两个预设使用 ALAC。切换预设会保留音轨模式、轨序、默认播放轨、运镜和裁剪范围。
 
 ### 歌词与封面导出
 
@@ -895,9 +895,22 @@ HDR 下，**Credits white** 调整歌名和歌手的白色亮度，**Cover white
 
 ### Audio track
 
-**Binaural stereo** 导出双耳立体声，**Video only** 只导出画面。双耳音轨沿用当前选择的渲染器（选了 Room 就用 Room，采样率跟随房间；
-否则用 SAF HRTF 和当前 SOFA），窗口里会显示 **Renderer**。耳机补偿默认不进导出，已载入 HpTF 时可勾选 **Include headphone HpTF**。
-MP4 和 MOV 都可选 **AAC 320k** 或 **ALAC 24**。MP4 还支持 **FLAC 24**。
+在 **Output → Audio track** 选择要写入 MP4 或 MOV 的音轨。
+
+- **Binaural** 导出双耳立体声，适合耳机播放。
+- **Original** 用随附的 GPAC 直接封装原曲的 AC-4、E-AC-3 或 APAC 音频包，保留空间音频数据，无需重新编码。
+- **Dual** 同时写入双耳和原曲两条可切换的音轨。
+- **Video only** 只导出画面。
+
+选 **Dual** 后，在 **Binaural** 或 **Original** 行点 **Track 1** 或 **Track 2**，另一行自动交换位置。编号只计算音轨。
+用 **Default** 单独标记默认播放的音轨。初始设置为双耳第 1 轨且默认播放。要把原曲排在前面、仍默认播放双耳，
+把 **Original** 设为 **Track 1**，保留 **Default → Binaural**。实际播放取决于播放器是否支持原曲编码、切轨及默认标记。
+
+**Original** 和 **Dual** 仅限 **Full**。有些空间音频帧会沿用前面帧的对象信息。为避免片段开头缺少这些信息，
+**Clip** 和内置 Demo 只提供双耳和纯视频。若之前选了原曲或双轨，切到 **Clip** 会暂用双耳，直接切回 **Full** 会恢复原选择。
+
+以下设置只影响双耳音轨。**Renderer** 显示当前渲染器。选择 Room 时采样率跟随房间，选择 SAF HRTF 时沿用当前 SOFA。
+耳机补偿默认关闭，载入 HpTF 后可勾选 **Include headphone HpTF**。MP4 和 MOV 都可选 **AAC 320k** 或 **ALAC 24**，MP4 还支持 **FLAC 24**。
 
 **Normalize clip to −14 LUFS** 根据所选片段的综合响度，为整段双耳音轨计算一个增益。目标是 −14 LUFS，
 增益受编码前 0 dBTP 的真峰值上限约束，因此部分片段会低于目标响度。这个选项和播放时的[音量均衡](#音量均衡)互不影响。

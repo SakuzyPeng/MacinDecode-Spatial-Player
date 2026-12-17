@@ -474,6 +474,17 @@ pub fn segmented_sized<T: PartialEq + Copy>(
     items: &[(T, &str)],
     size: Vec2,
 ) -> bool {
+    segmented_enabled(ui, current, items, size, |_| true)
+}
+
+/// Preserve a fixed position for choices unavailable in the current context.
+pub fn segmented_enabled<T: PartialEq + Copy>(
+    ui: &mut Ui,
+    current: &mut T,
+    items: &[(T, &str)],
+    size: Vec2,
+    enabled: impl Fn(T) -> bool,
+) -> bool {
     let mut changed = false;
     egui::Frame::NONE
         .fill(theme::STAGE)
@@ -504,7 +515,8 @@ pub fn segmented_sized<T: PartialEq + Copy>(
                     } else {
                         RichText::new(label).size(12.0).color(theme::MUTED)
                     };
-                    let btn = ui.add(
+                    let btn = ui.add_enabled(
+                        enabled(value),
                         egui::Button::new(text)
                             .fill(fill)
                             .stroke(stroke)

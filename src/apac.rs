@@ -5,6 +5,9 @@ use std::sync::Arc;
 
 use apac_core::model::ChannelLayout;
 
+#[cfg(all(test, feature = "decode"))]
+pub(crate) mod test_media;
+
 use crate::media::{MediaCursor, OpenedMedia};
 
 pub(crate) struct Source {

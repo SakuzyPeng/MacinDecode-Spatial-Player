@@ -67,7 +67,9 @@ APAC 支持单声道、立体声、5.1、7.1、7.1.4、9.1.6、22.2，以及按�
 | MP4 · HEVC Main 10 | Rec.709 SDR 或 Dolby Vision 8.4 · HLG | AAC 320 kb/s、ALAC 24-bit、FLAC 24-bit |
 | MOV · ProRes 422 | Rec.709 SDR 或 BT.2020 HLG | AAC 320 kb/s、ALAC 24-bit |
 
-默认导出 MP4 SDR。选中 HDR 后可在 **Peak** 调整高光峰值。两种格式都可选 **Video only** 仅导出画面。双耳音频沿用当前选择的 Room 或 SAF HRTF 设置，耳机 HpTF 默认关闭。HEVC 默认尝试系统硬编，也可选择本机带有 10-bit `libx265` 的 FFmpeg。安装包包含导出需要的 LGPL 动态库，源码构建按 SHA-256 校验并复用预构建 SDK。[导出 SDK 与对应源码](https://github.com/SakuzyPeng/MacinDecode-Spatial-Player/releases/tag/video-export-sdk-ffmpeg-9.1-r3)
+在 **Output → Audio track** 选择双耳立体声（**Binaural**）或纯视频（**Video only**）。整曲导出还可选择原曲直封（**Original**）或双轨（**Dual**）。双轨下可指定双耳和原曲各排第几轨，默认播放哪一轨可以单独设置。**Clip** 和内置 Demo 暂不提供原曲及双轨。
+
+默认导出 MP4 SDR。选中 HDR 后可在 **Peak** 调整高光峰值。双耳音频沿用当前选择的 Room 或 SAF HRTF 设置，耳机 HpTF 默认关闭。HEVC 默认尝试系统硬编，也可选择本机带有 10-bit `libx265` 的 FFmpeg。安装包内含 GPAC 和 FFmpeg 动态库。源码构建会校验 GPAC 源码和预构建 FFmpeg SDK 的 SHA-256。[导出 SDK 与对应源码](https://github.com/SakuzyPeng/MacinDecode-Spatial-Player/releases/tag/video-export-sdk-ffmpeg-9.1-r3)
 
 每个选项的说明见[用户手册](docs/MANUAL.md#导出对象视图)。
 
@@ -234,7 +236,7 @@ AC-4 可以边建索引边播放。扫描结束并找到安全跳转点后，进
 
 - **Rust 1.98**——`rust-toolchain.toml` 已锁定版本，rustup 会自动安装。
 - **Python 3.11+**——用于准备构建输入（Windows 上的 MSI 检查需要 3.12）。
-- **CMake 和 C++20 工具链**——仅 macOS/Windows 需要：Cargo 会调用 CMake 编译 MacinRender 的 C/C++ 部分；Linux 不需要。
+- **CMake 和 C++20 工具链**——仅 macOS/Windows 需要：Cargo 会调用 CMake 编译 MacinRender 和 GPAC 的 C/C++ 部分；Linux 不需要。
 - **网络**——构建脚本下载并校验 Noto Sans CJK 和 Fusion Pixel。离线构建可用
   `MACINDECODE_UI_FONT_PATH` 和 `MACINDECODE_PIXEL_FONT_ARCHIVE` 指定[本地字体文件](assets/fonts/README.md)。
 

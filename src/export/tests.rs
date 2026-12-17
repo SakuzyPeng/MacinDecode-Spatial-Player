@@ -3,6 +3,7 @@ use eframe::wgpu;
 use std::{process::Command, sync::atomic::Ordering};
 
 mod hdr_preview;
+mod original_audio;
 
 fn gpu() -> Gpu {
     let mut setup = eframe::egui_wgpu::WgpuSetupCreateNew::without_display_handle();
@@ -186,6 +187,7 @@ fn export_demo_and_real_media() {
             fps: 60,
         };
         let job = Request {
+            full_length: None,
             source,
             timeline: t,
             stage: Stage {
@@ -250,6 +252,7 @@ fn normalized_export_recovers_from_audio_cache_failures() {
     let read_only = dir.path().join("read-only");
     File::create(&read_only).unwrap();
     let mut job = Request {
+        full_length: None,
         source: PlaybackSource::Demo,
         timeline: Timeline {
             rate: 48_000,
@@ -425,6 +428,7 @@ fn export_landscape_square_and_vertical_including_4k120() {
     for (size, hdr) in sdr.chain([([3840, 2160], true)]) {
         let samples = if gpu.supports(8) { 8 } else { 4 };
         let job = Request {
+            full_length: None,
             source: PlaybackSource::Demo,
             timeline: Timeline {
                 rate: 48000,
@@ -438,7 +442,7 @@ fn export_landscape_square_and_vertical_including_4k120() {
                 fps: 120,
                 samples,
                 hdr,
-                sound: false,
+                audio_mode: config::AudioMode::VideoOnly,
                 ..Default::default()
             },
             audio: OutputSettings::default(),
@@ -844,6 +848,7 @@ fn lyric_exports_share_cover_and_clock_across_formats() {
             ..Default::default()
         };
         let job = Request {
+            full_length: None,
             source: PlaybackSource::Demo,
             timeline: Timeline {
                 start: 72_000,
@@ -862,7 +867,7 @@ fn lyric_exports_share_cover_and_clock_across_formats() {
                 fps,
                 hdr,
                 prores,
-                sound: false,
+                audio_mode: config::AudioMode::VideoOnly,
                 ..Default::default()
             },
             audio: OutputSettings::default(),

@@ -947,11 +947,19 @@ impl Window {
         } else {
             c.bitrate() as f64 / 1e6
         };
+        let audio_mode = self.audio_mode(c);
         let estimate = format!(
-            "{} frames · {} · ~{:.0} MB",
+            "{} frames · {} · ~{:.0} MB{}",
             t.frame_count(),
             timeline::elapsed(seconds),
-            (mbps + if c.sound { 1.0 } else { 0. }) * seconds / 8.
+            (mbps + if audio_mode.binaural() { 1.0 } else { 0. }) * seconds / 8.,
+            if audio_mode.original() {
+                " + original audio"
+            } else if audio_mode != c.audio_mode {
+                " · Binaural only"
+            } else {
+                ""
+            }
         );
         let editing = self.editing_pan.is_some();
         let supported = gpu.supports(c.samples);
@@ -963,6 +971,8 @@ impl Window {
                 "Confirm or cancel the angle before exporting."
             } else if !supported {
                 "Unsupported MSAA. Change it in Output → Advanced encoder."
+            } else if audio_mode != c.audio_mode && self.message.is_empty() {
+                "Original audio requires a full source track."
             } else {
                 &self.message
             },
@@ -1008,10 +1018,14 @@ impl Window {
             return;
         }
         let request = export::Request {
+            full_length: (!self.clip).then_some(self.total),
             source: self.source.clone(),
             timeline: self.timeline(c),
             stage: self.stage.clone(),
-            settings: c.clone(),
+            settings: Config {
+                audio_mode: self.audio_mode(c),
+                ..c.clone()
+            },
             audio: self.audio.clone(),
             output: self.path.clone(),
             replace,
@@ -1228,7 +1242,7 @@ mod tests {
         let destination = format!("{}object view.mp4", "导出目录/".repeat(40));
         let path = Path::new(&destination);
         let error = format!("Cannot save {destination}\nAccess denied");
-        let estimate = "4600 frames · ~105 MB";
+        let estimate = "4600 frames · 01:16 · ~105 MB + original audio";
         for (size, density) in [
             (vec2(1170., 793.), 1.),
             (vec2(900., 620.), 1.25),

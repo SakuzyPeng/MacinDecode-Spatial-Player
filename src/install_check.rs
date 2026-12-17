@@ -240,6 +240,7 @@ fn check_video_export(
     macindecode_video_export::remux::verify_runtime()?;
     let scratch = tempfile::tempdir_in(root).map_err(|e| e.to_string())?;
     let job = export::Request {
+        full_length: None,
         source: PlaybackSource::Demo,
         timeline: Timeline {
             start: 0,
