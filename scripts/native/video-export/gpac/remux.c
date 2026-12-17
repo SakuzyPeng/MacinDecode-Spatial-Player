@@ -16,7 +16,7 @@
 enum { ISO_AC4, ISO_EC3, ISO_APAC, RAW_AC4, RAW_EC3, CAF_APAC };
 
 typedef struct {
-  uint32_t kind, rate, dual, original_first, original_default;
+  uint32_t kind, rate, dual, original_first, original_default, ac4_track_index;
   uint64_t size, frames;
   void *opaque;
   int (*read_at)(void *, uint64_t, uint8_t *, uint32_t);
@@ -181,6 +181,10 @@ static GF_Err import_audio(GF_ISOFile *file, Source *s, GF_FileIO *io,
   u32 count = gf_isom_get_track_count(orig);
   u32 selected = 0;
   for (u32 i = 1; i <= count; ++i) {
+    // The decoder indexes all trak boxes from zero. Resolve that position
+    // to the original track ID even if several programmes use AC-4.
+    if (in->kind == ISO_AC4 && i - 1 != in->ac4_track_index)
+      continue;
     if (gf_isom_get_media_type(orig, i) != GF_ISOM_MEDIA_AUDIO ||
         gf_isom_get_media_subtype(orig, i, 1) != tag)
       continue;

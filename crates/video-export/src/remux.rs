@@ -15,9 +15,11 @@ use std::{
 static SESSION: Mutex<()> = Mutex::new(());
 
 #[derive(Clone, Copy)]
-#[repr(u32)]
 pub enum Format {
-    Ac4Mp4,
+    /// Zero-based position among all trak boxes, as selected by the decoder.
+    Ac4Mp4 {
+        track_index: u32,
+    },
     Ec3Mp4,
     ApacMp4,
     RawAc4,
@@ -58,6 +60,7 @@ struct Input {
     dual: u32,
     original_first: u32,
     original_default: u32,
+    ac4_track_index: u32,
     size: u64,
     frames: u64,
     opaque: *const c_void,
@@ -191,11 +194,21 @@ pub fn mux<'a>(
     // SAFETY: the function belongs to the loaded versioned bridge, which
     // stays loaded through all calls, including error cleanup.
     let remux = unsafe { lib.get::<Mux>(b"remux_original\0") }.map_err(|e| e.to_string())?;
-    let (kind, size, cookie, priming) = match &source {
-        Source::File { format, size, .. } => (*format as u32, *size, &[][..], 0),
+    // Wire tags follow the enum in remux.c.
+    let (kind, ac4_track_index, size, cookie, priming) = match &source {
+        Source::File { format, size, .. } => {
+            let (tag, index) = match *format {
+                Format::Ac4Mp4 { track_index } => (0, track_index),
+                Format::Ec3Mp4 => (1, 0),
+                Format::ApacMp4 => (2, 0),
+                Format::RawAc4 => (3, 0),
+                Format::RawEc3 => (4, 0),
+            };
+            (tag, index, *size, &[][..], 0)
+        }
         Source::Caf {
             cookie, priming, ..
-        } => (5, 0, *cookie, *priming),
+        } => (5, 0, 0, *cookie, *priming),
     };
     let state = Mutex::new(Stream {
         source,
@@ -206,6 +219,7 @@ pub fn mux<'a>(
     });
     let input = Input {
         kind,
+        ac4_track_index,
         rate: layout.rate,
         frames: layout.frames,
         size,

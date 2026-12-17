@@ -76,6 +76,67 @@ fn copy_audio(base: &Path, dest: &Path, layout: Layout, stop: &AtomicBool) -> Re
 }
 
 #[test]
+fn ac4_import_uses_the_selected_trak_even_with_other_audio_first() {
+    // Reuse the fixture's three-sample table and 1096-sample edit. Its mdat
+    // precedes moov, so appending tracks leaves the chunk offsets intact.
+    let mut input =
+        include_bytes!("../../../tests/fixtures/openjoc/edited-screen-joc.m4a").to_vec();
+    let at = |data: &[u8], tag: &[u8; 4]| data.windows(4).position(|s| s == tag).unwrap();
+    let moov = at(&input, b"moov") - 4;
+    let payload = at(&input, b"mdat") + 4;
+    let first = at(&input, b"trak") - 4;
+    let end = at(&input, b"udta") - 4;
+    let mut track = input[first..end].to_vec();
+    // Container selection only: give the two AC-4 tracks distinct opaque
+    // packets and a minimal v1 dac4 header in the former bitrate box.
+    let entry = at(&track, b"ec-3");
+    track[entry..entry + 4].copy_from_slice(b"ac-4");
+    let dec3 = at(&track, b"dec3");
+    track[dec3..dec3 + 4].copy_from_slice(b"free");
+    let dsi = at(&track, b"btrt");
+    track[dsi..dsi + 4].copy_from_slice(b"dac4");
+    track[dsi + 4..dsi + 16].fill(0);
+    track[dsi + 4..dsi + 6].copy_from_slice(&[0x20, 0xba]);
+    let id = at(&track, b"tkhd") + 16;
+    let size = at(&track, b"stsz") + 8;
+    let chunk = at(&track, b"stco") + 12;
+    track[size..size + 4].copy_from_slice(&32_u32.to_be_bytes());
+    for (track_id, offset, marker) in [(7_u32, payload, 0xab), (4, payload + 96, 0xcd)] {
+        input[offset..offset + 96].fill(marker);
+        track[id..id + 4].copy_from_slice(&track_id.to_be_bytes());
+        track[chunk..chunk + 4].copy_from_slice(&(offset as u32).to_be_bytes());
+        input.extend_from_slice(&track);
+    }
+    let length = (input.len() - moov) as u32;
+    input[moov..moov + 4].copy_from_slice(&length.to_be_bytes());
+
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().join("base.mov");
+    video(&base, Audio::Alac, true, false);
+    for (track_index, marker, other) in [(1, 0xab, 0xcd), (2, 0xcd, 0xab)] {
+        let dest = dir.path().join(format!("track-{track_index}.mov"));
+        remux::mux(
+            &base,
+            &dest,
+            Source::File {
+                format: Format::Ac4Mp4 { track_index },
+                size: input.len() as u64,
+                reader: &mut Cursor::new(&input),
+            },
+            Layout {
+                frames: 1096,
+                ..layout()
+            },
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        let output = std::fs::read(dest).unwrap();
+        assert!(output.windows(32).any(|b| b == [marker; 32]));
+        assert!(!output.windows(32).any(|b| b == [other; 32]));
+    }
+}
+
+#[test]
 fn raw_joc_keeps_its_signal_and_has_independent_order_and_default() {
     remux::verify_runtime().unwrap();
     let dir = tempfile::tempdir().unwrap();

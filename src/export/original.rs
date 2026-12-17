@@ -47,7 +47,14 @@ pub(super) fn mux(
     };
     let format = match file.codec()? {
         MediaCodec::Ac4 if file.is_raw() => Format::RawAc4,
-        MediaCodec::Ac4 => Format::Ac4Mp4,
+        MediaCodec::Ac4 => {
+            let metadata = file.mp4_metadata()?;
+            let selected = macindecode_ac4_mp4::Ac4Mp4Metadata::parse(&metadata.bytes)
+                .map_err(|e| e.to_string())?;
+            Format::Ac4Mp4 {
+                track_index: selected.track().index,
+            }
+        }
         MediaCodec::Eac3 if file.is_mp4() => Format::Ec3Mp4,
         MediaCodec::Eac3 => Format::RawEc3,
         MediaCodec::Apac if file.is_mp4() => Format::ApacMp4,
