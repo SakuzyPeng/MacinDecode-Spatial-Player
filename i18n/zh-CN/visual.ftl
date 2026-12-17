@@ -34,4 +34,5 @@ visual-loading-skin = 正在加载皮肤…
 visual-skin-format = 64×64 或旧版 64×32 PNG
 visual-body-model = 体型
 visual-body-auto = 自动
-visual-body-auto-detected = 自动（{ $body }）
+# 使用半角括号，让“自动 (Steve)”也能放进 84 点宽的按钮。
+visual-body-auto-detected = 自动 ({ $body })

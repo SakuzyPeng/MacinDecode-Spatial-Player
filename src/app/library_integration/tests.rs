@@ -2760,15 +2760,25 @@ fn skin_import_switch_override_and_restore_use_the_visual_settings_widgets() {
 
 #[test]
 fn avatar_card_and_selector_keep_their_bounds_through_skin_changes() {
+    for language in crate::i18n::Language::ALL {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, context) = open(dir.path());
+        crate::theme::install(&context);
+        settle(&mut app, &context);
+        crate::i18n::with_language(language, || {
+            check_avatar_layout(&mut app, &context, dir.path());
+        });
+    }
+}
+
+fn check_avatar_layout(app: &mut PlayerApp, context: &egui::Context, dir: &Path) {
     use crate::scene3d::skin::{
         BodyType,
         tests::{png, sample_image},
     };
 
-    let dir = tempfile::tempdir().unwrap();
-    let (mut app, context) = open(dir.path());
-    crate::theme::install(&context);
-    settle(&mut app, &context);
+    let remove = tr::visual_remove();
+    let import = tr::visual_import_png();
     let layout = |app: &mut PlayerApp, width, selected: &str, status: &str| {
         let mut frame = context.run_ui(
             egui::RawInput {
@@ -2778,7 +2788,7 @@ fn avatar_card_and_selector_keep_their_bounds_through_skin_changes() {
                 )),
                 ..Default::default()
             },
-            |ui| app.draw_visual_settings_contents(ui, &context),
+            |ui| app.draw_visual_settings_contents(ui, context),
         );
         frame.textures_delta.clear();
         let text = painted_text(&frame);
@@ -2797,7 +2807,7 @@ fn avatar_card_and_selector_keep_their_bounds_through_skin_changes() {
                 egui::Shape::Rect(r)
                     if r.fill == crate::theme::SURFACE
                         && r.rect.width() > 300.
-                        && r.rect.contains(at("Remove")) =>
+                        && r.rect.contains(at(&remove)) =>
                 {
                     Some(r.rect)
                 }
@@ -2808,47 +2818,47 @@ fn avatar_card_and_selector_keep_their_bounds_through_skin_changes() {
         [
             card,
             control(selected),
-            control("Import PNG…"),
-            control("Remove"),
+            control(&import),
+            control(&remove),
             control("Steve"),
             control("Alex"),
         ]
     };
-    let hint = "64×64 or legacy 64×32 PNG";
+    let hint = tr::visual_skin_format();
+    let loading = tr::visual_loading_skin();
     let widths = [368., 560.];
-    let expected = widths.map(|w| layout(&mut app, w, "Default figure", hint));
+    let mut selected = tr::visual_default_figure();
+    let expected = widths.map(|w| layout(app, w, &selected, &hint));
+    let check = |app: &mut PlayerApp, selected: &str, status: &str| {
+        assert_eq!(
+            widths.map(|w| layout(app, w, selected, status)),
+            expected,
+            "{:?} {selected} {status}",
+            crate::i18n::language()
+        );
+    };
     let long = "很长的皮肤文件名".repeat(7);
-    let mut selected = "Default figure".to_owned();
     for (name, model, legacy) in [
         ("s", BodyType::Steve, false),
         (long.as_str(), BodyType::Alex, false),
         ("old", BodyType::Steve, true),
     ] {
-        let path = dir.path().join(format!("{name}.png"));
+        let path = dir.join(format!("{name}.png"));
         std::fs::write(&path, png(&sample_image(model, legacy))).unwrap();
-        app.skins.import(path, &context);
-        assert_eq!(
-            widths.map(|w| layout(&mut app, w, &selected, "Loading skin…")),
-            expected
-        );
-        until(&mut app, &context, |a| !a.skins.busy());
+        app.skins.import(path, context);
+        check(app, &selected, &loading);
+        until(app, context, |a| !a.skins.busy());
         selected = format!("{name}.png (64×{})", if legacy { 32 } else { 64 });
-        assert_eq!(
-            widths.map(|w| layout(&mut app, w, &selected, hint)),
-            expected
-        );
+        check(app, &selected, &hint);
     }
-    app.skins.import(dir.path().join("missing.png"), &context);
-    until(&mut app, &context, |a| !a.skins.busy());
+    app.skins.import(dir.join("missing.png"), context);
+    until(app, context, |a| !a.skins.busy());
     let error = app
         .skins
         .error
         .clone()
         .expect("missing skin reports an error");
-    assert_eq!(
-        widths.map(|w| layout(&mut app, w, &selected, &error)),
-        expected
-    );
+    check(app, &selected, &error);
 }
 
 #[test]
