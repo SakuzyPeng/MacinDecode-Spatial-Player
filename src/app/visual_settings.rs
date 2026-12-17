@@ -1,21 +1,21 @@
 use super::{Arc, Context, DialogWake, PlayerApp, Poll, RichText, Waker, egui, theme};
+use crate::i18n::tr;
 use crate::scene3d::skin::BodyType;
 use crate::ui_kit::{self, BadgeTone};
 
 impl PlayerApp {
     pub(super) fn restore_skin(&mut self, context: &egui::Context) {
-        if let Some(id) = &self.preferences.skins.selected {
-            if let Some(entry) = self
+        // A selection that is not in the list is reported by the page itself
+        // (`skin_missing_from_list`), so the message follows the language.
+        if let Some(id) = &self.preferences.skins.selected
+            && let Some(entry) = self
                 .preferences
                 .skins
                 .entries
                 .iter()
                 .find(|entry| &entry.id == id)
-            {
-                self.skins.select(entry.clone(), context);
-            } else {
-                self.skins.error = Some("The saved skin is missing from the import list".into());
-            }
+        {
+            self.skins.select(entry.clone(), context);
         }
     }
 
@@ -63,7 +63,7 @@ impl PlayerApp {
         ui: &mut egui::Ui,
         context: &egui::Context,
     ) {
-        ui_kit::section_title(ui, "Listener Avatar");
+        ui_kit::section_title(ui, &tr::visual_listener_avatar());
         egui::Frame::NONE
             .fill(theme::SURFACE)
             .stroke(egui::Stroke::new(1.0, theme::BORDER))
@@ -74,49 +74,50 @@ impl PlayerApp {
             });
 
         ui.add_space(6.0);
-        ui_kit::section_title(ui, "Scene Overlays");
+        ui_kit::section_title(ui, &tr::visual_scene_overlays());
         ui_kit::card_flush(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
             egui::Frame::NONE
                 .inner_margin(egui::Margin::symmetric(12, 4))
                 .show(ui, |ui| {
-                    ui_kit::setting_row(ui, "Element labels (IDs)", None, |ui| {
+                    let label = tr::visual_element_labels();
+                    ui_kit::setting_row(ui, &label, None, |ui| {
                         ui_kit::toggle_switch_with_label(
                             ui,
                             &mut self.object_numbers_visible,
-                            "Element labels (IDs)",
+                            &label,
                         )
-                        .on_hover_text("Show source channel names for channel audio and numbers for spatial objects.");
+                        .on_hover_text(tr::visual_element_labels_hint());
                     });
                 });
             ui_kit::hairline(ui);
             egui::Frame::NONE
                 .inner_margin(egui::Margin::symmetric(12, 4))
                 .show(ui, |ui| {
-                    ui_kit::setting_row(ui, "Object loudness (LVL)", None, |ui| {
+                    let label = tr::visual_object_loudness();
+                    ui_kit::setting_row(ui, &label, None, |ui| {
                         ui_kit::toggle_switch_with_label(
                             ui,
                             &mut self.object_loudness_visible,
-                            "Object loudness (LVL)",
+                            &label,
                         )
-                        .on_hover_text(
-                            "Show measured levels above objects, in their footprints and along their trails.",
-                        );
+                        .on_hover_text(tr::visual_object_loudness_hint());
                     });
                 });
             ui_kit::hairline(ui);
             egui::Frame::NONE
                 .inner_margin(egui::Margin::symmetric(12, 4))
                 .show(ui, |ui| {
+                    let label = tr::visual_fade_silent();
                     ui_kit::setting_row(
                         ui,
-                        "Fade persistently silent objects",
-                        Some("Quiet objects fade after ~2 s and return when sound resumes."),
+                        &label,
+                        Some(&tr::visual_fade_silent_subtitle()),
                         |ui| {
                             ui_kit::toggle_switch_with_label(
                                 ui,
                                 &mut self.fade_silent_objects,
-                                "Fade persistently silent objects",
+                                &label,
                             );
                         },
                     );
@@ -124,57 +125,42 @@ impl PlayerApp {
         });
 
         ui.add_space(6.0);
-        ui_kit::section_title(ui, "Workspace & Room View");
+        ui_kit::section_title(ui, &tr::visual_workspace());
         let room_active = self.output.settings().room_selected();
         ui_kit::card_flush(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
             egui::Frame::NONE
                 .inner_margin(egui::Margin::symmetric(12, 4))
                 .show(ui, |ui| {
-                    ui_kit::setting_row(
-                        ui,
-                        "Meter bank (side panel)",
-                        Some("A row per object beside the scene: level, metadata gain, peak and clipping."),
-                        |ui| {
-                            ui_kit::toggle_switch_with_label(
-                                ui,
-                                &mut self.meter_bank_open,
-                                "Meter bank (side panel)",
-                            )
-                            .on_hover_text(
-                                "A row per object beside the scene: level, metadata gain, peak and clipping.",
-                            );
-                        },
-                    );
+                    let label = tr::visual_meter_bank();
+                    let subtitle = tr::visual_meter_bank_subtitle();
+                    ui_kit::setting_row(ui, &label, Some(&subtitle), |ui| {
+                        ui_kit::toggle_switch_with_label(ui, &mut self.meter_bank_open, &label)
+                            .on_hover_text(&subtitle);
+                    });
                 });
             ui_kit::hairline(ui);
             egui::Frame::NONE
                 .inner_margin(egui::Margin::symmetric(12, 4))
                 .show(ui, |ui| {
-                    ui_kit::setting_row(
-                        ui,
-                        "Draw the modelled room",
-                        Some("Draws the room at real proportions while Room Renderer is active."),
-                        |ui| {
-                            ui_kit::toggle_switch_with_label(
-                                ui,
-                                &mut self.room_view_enabled,
-                                "Draw the modelled room",
-                            )
-                            .on_hover_text(
-                                "While the room renderer forms the headphone feed, draw its room at real proportions instead of the panner's box.",
-                            );
-                            ui_kit::badge(
-                                ui,
-                                if room_active { "Room active" } else { "Room off" },
-                                if room_active {
-                                    BadgeTone::Success
-                                } else {
-                                    BadgeTone::Neutral
-                                },
-                            );
-                        },
-                    );
+                    let label = tr::visual_room();
+                    ui_kit::setting_row(ui, &label, Some(&tr::visual_room_subtitle()), |ui| {
+                        ui_kit::toggle_switch_with_label(ui, &mut self.room_view_enabled, &label)
+                            .on_hover_text(tr::visual_room_hint());
+                        ui_kit::badge(
+                            ui,
+                            &if room_active {
+                                tr::visual_room_active()
+                            } else {
+                                tr::visual_room_off()
+                            },
+                            if room_active {
+                                BadgeTone::Success
+                            } else {
+                                BadgeTone::Neutral
+                            },
+                        );
+                    });
                 });
         });
     }
@@ -192,9 +178,9 @@ impl PlayerApp {
                     let remove = ui
                         .add_enabled(
                             self.preferences.skins.selected.is_some(),
-                            egui::Button::new("Remove"),
+                            egui::Button::new(tr::visual_remove()),
                         )
-                        .on_hover_text("Remove this import from the skin library");
+                        .on_hover_text(tr::visual_remove_hint());
                     if remove.clicked()
                         && let Some(id) = self.preferences.skins.selected.as_deref()
                     {
@@ -212,13 +198,15 @@ impl PlayerApp {
                     self.draw_skin_body_type(ui);
                 });
                 let (status, colour) = if self.skin_picker.is_some() {
-                    ("Choosing skin…", theme::TEXT)
+                    (tr::visual_choosing_skin(), theme::TEXT)
                 } else if self.skins.busy() {
-                    ("Loading skin…", theme::TEXT)
+                    (tr::visual_loading_skin(), theme::TEXT)
                 } else if let Some(error) = &self.skins.error {
-                    (error.as_str(), theme::WARNING)
+                    (error.clone(), theme::WARNING)
+                } else if self.skin_missing_from_list() {
+                    (tr::visual_skin_missing_from_list(), theme::WARNING)
                 } else {
-                    ("64×64 or legacy 64×32 PNG", theme::MUTED)
+                    (tr::visual_skin_format(), theme::MUTED)
                 };
                 ui.add(
                     egui::Label::new(
@@ -256,6 +244,15 @@ impl PlayerApp {
         }
     }
 
+    /// The saved selection names an import that is no longer in the list.
+    fn skin_missing_from_list(&self) -> bool {
+        let saved = &self.preferences.skins;
+        saved
+            .selected
+            .as_ref()
+            .is_some_and(|id| !saved.entries.iter().any(|entry| &entry.id == id))
+    }
+
     fn draw_skin_selector(&mut self, ui: &mut egui::Ui, context: &egui::Context) {
         let saved = &mut self.preferences.skins;
         let selected = saved
@@ -269,8 +266,8 @@ impl PlayerApp {
                 if skin.legacy() { 32 } else { 64 }
             ),
             (Some(entry), None) => format!("{}.png", entry.name),
-            (None, _) if saved.selected.is_some() => "Missing skin".into(),
-            _ => "Default figure".into(),
+            (None, _) if saved.selected.is_some() => tr::visual_missing_skin(),
+            _ => tr::visual_default_figure(),
         };
         ui.horizontal(|ui| {
             let menu_style = ui.style().clone();
@@ -288,7 +285,10 @@ impl PlayerApp {
                         .show_ui(ui, |ui| {
                             ui.set_style(menu_style);
                             if ui
-                                .selectable_label(saved.selected.is_none(), "Default figure")
+                                .selectable_label(
+                                    saved.selected.is_none(),
+                                    tr::visual_default_figure(),
+                                )
                                 .clicked()
                             {
                                 saved.selected = None;
@@ -316,11 +316,11 @@ impl PlayerApp {
                         .on_hover_text(name);
                 },
             );
-            if ui_kit::secondary_button(ui, "Import PNG…").clicked() {
+            if ui_kit::secondary_button(ui, &tr::visual_import_png()).clicked() {
                 self.skin_picker = Some(Box::pin(
                     rfd::AsyncFileDialog::new()
-                        .set_title("Import Minecraft skin")
-                        .add_filter("Minecraft skin PNG", &["png"])
+                        .set_title(tr::visual_import_title())
+                        .add_filter(tr::visual_import_filter(), &["png"])
                         .pick_file(),
                 ));
             }
@@ -335,14 +335,17 @@ impl PlayerApp {
             .find(|entry| Some(&entry.id) == saved.selected.as_ref());
         let skin = self.skins.active.as_mut();
         let mut model = entry.as_ref().and_then(|entry| entry.model);
-        let auto = skin.as_ref().map_or_else(
-            || "Auto".to_owned(),
-            |skin| format!("Auto ({})", skin.detected.name()),
-        );
+        let auto = skin.as_ref().map_or_else(tr::visual_body_auto, |skin| {
+            tr::visual_body_auto_detected(skin.detected.name())
+        });
         let editable = entry.is_some() && skin.as_ref().is_some_and(|skin| !skin.legacy());
         // The same row remains visible for the built-in figure and legacy skins.
         let label = |ui: &mut egui::Ui| {
-            ui.label(RichText::new("Body model").size(11.5).color(theme::MUTED));
+            ui.label(
+                RichText::new(tr::visual_body_model())
+                    .size(11.5)
+                    .color(theme::MUTED),
+            );
         };
         let mut choices = |ui: &mut egui::Ui| {
             ui.add_enabled_ui(editable, |ui| {

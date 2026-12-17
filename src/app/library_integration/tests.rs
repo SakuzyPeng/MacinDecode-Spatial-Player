@@ -2897,6 +2897,46 @@ fn removing_the_selected_skin_keeps_the_original_png_and_restores_the_default() 
 }
 
 #[test]
+fn a_saved_skin_missing_from_the_list_is_reported_in_the_current_language() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, context) = open(dir.path());
+    settle(&mut app, &context);
+    app.preferences.skins.selected = Some("gone".into());
+    app.restore_skin(&context);
+    // The page derives the message from the saved selection, so it is not
+    // frozen in the language that was current when the app started.
+    assert!(app.skins.error.is_none());
+    app.settings_open = true;
+    app.settings_section = SettingsSection::Visual;
+    let shown = |app: &mut PlayerApp, time| {
+        let _ = ui_frame(app, &context, time, vec![]);
+        painted_text(&ui_frame(app, &context, time + 0.1, vec![]))
+            .into_iter()
+            .map(|(text, ..)| text)
+            .collect::<Vec<_>>()
+    };
+    let english = shown(&mut app, 0.);
+    for expected in [
+        "Missing skin",
+        "The saved skin is missing from the import list",
+    ] {
+        assert!(
+            english.iter().any(|t| t == expected),
+            "{expected}: {english:?}"
+        );
+    }
+    crate::i18n::with_language(crate::i18n::Language::SimplifiedChinese, || {
+        let chinese = shown(&mut app, 1.);
+        for expected in ["皮肤缺失", "保存的皮肤不在导入列表中"] {
+            assert!(
+                chinese.iter().any(|t| t == expected),
+                "{expected}: {chinese:?}"
+            );
+        }
+    });
+}
+
+#[test]
 fn meter_unit_switches_lfe_and_object_rows_and_scene_readouts() {
     use super::super::MeterReadout;
     use crate::scene_view::ObjectView;
