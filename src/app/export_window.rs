@@ -12,7 +12,7 @@ use crate::{
     export::{
         self,
         composition::{Composition, Stage, timecode},
-        config::{Config, Motion},
+        config::{AudioMode, Config, Motion},
         monitor::{PreviewRenderer, preview_peak, preview_samples},
         preview::Preview,
         render::Gpu,
@@ -569,6 +569,28 @@ enum FooterAction<'a> {
     Reveal(&'a Path),
 }
 
+fn export_estimate(t: Timeline, c: &Config, audio_mode: AudioMode) -> String {
+    let seconds = (t.end - t.start) as f64 / f64::from(t.rate);
+    let mbps = if c.prores {
+        147.0 * f64::from(c.size[0]) * f64::from(c.size[1]) / 2_073_600. * f64::from(c.fps) / 30.
+    } else {
+        c.bitrate() as f64 / 1e6
+    };
+    format!(
+        "{} frames · {} · ~{:.0} MB{}",
+        t.frame_count(),
+        timeline::elapsed(seconds),
+        (mbps + if audio_mode.binaural() { 1.0 } else { 0. }) * seconds / 8.,
+        if audio_mode.original() {
+            " + original audio"
+        } else if audio_mode != c.audio_mode {
+            " · Binaural only"
+        } else {
+            ""
+        }
+    )
+}
+
 fn idle_controls<'a>(
     ui: &mut egui::Ui,
     path: &Path,
@@ -583,11 +605,29 @@ fn idle_controls<'a>(
         if ui_kit::secondary_button(ui, "Choose…").clicked() {
             action = Some(FooterAction::Choose);
         }
-        ui.add(egui::Label::new(path.to_string_lossy()).truncate())
-            .on_hover_text(path.display().to_string());
+        // Keep file actions on the path row so the result has room beside
+        // the frame count, precise duration and original-audio estimate.
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if let Some(saved) = completed
+                && ui_kit::secondary_button(
+                    ui,
+                    if cfg!(windows) {
+                        "Show in Explorer"
+                    } else {
+                        "Reveal in Finder"
+                    },
+                )
+                .on_hover_text(saved.display().to_string())
+                .clicked()
+            {
+                action = Some(FooterAction::Reveal(saved));
+            }
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                ui.add(egui::Label::new(path.to_string_lossy()).truncate())
+                    .on_hover_text(path.display().to_string());
+            });
+        });
     });
-    // Reserve the action buttons first. The estimate and result share the
-    // remaining width so a status change never adds a third row.
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
         if ui
             .add_enabled(
@@ -598,17 +638,6 @@ fn idle_controls<'a>(
             .clicked()
         {
             action = Some(FooterAction::Start);
-        }
-        if let Some(path) = completed
-            && ui
-                .button(if cfg!(windows) {
-                    "Show in Explorer"
-                } else {
-                    "Reveal in Finder"
-                })
-                .clicked()
-        {
-            action = Some(FooterAction::Reveal(path));
         }
         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
             ui.monospace(estimate);
@@ -940,27 +969,8 @@ impl Window {
             return;
         }
         let t = self.timeline(c);
-        let seconds = (t.end - t.start) as f64 / f64::from(t.rate);
-        let mbps = if c.prores {
-            147.0 * f64::from(c.size[0]) * f64::from(c.size[1]) / 2_073_600. * f64::from(c.fps)
-                / 30.
-        } else {
-            c.bitrate() as f64 / 1e6
-        };
         let audio_mode = self.audio_mode(c);
-        let estimate = format!(
-            "{} frames · {} · ~{:.0} MB{}",
-            t.frame_count(),
-            timeline::elapsed(seconds),
-            (mbps + if audio_mode.binaural() { 1.0 } else { 0. }) * seconds / 8.,
-            if audio_mode.original() {
-                " + original audio"
-            } else if audio_mode != c.audio_mode {
-                " · Binaural only"
-            } else {
-                ""
-            }
-        );
+        let estimate = export_estimate(t, c, audio_mode);
         let editing = self.editing_pan.is_some();
         let supported = gpu.supports(c.samples);
         match idle_controls(
@@ -1242,7 +1252,19 @@ mod tests {
         let destination = format!("{}object view.mp4", "导出目录/".repeat(40));
         let path = Path::new(&destination);
         let error = format!("Cannot save {destination}\nAccess denied");
-        let estimate = "4600 frames · 01:16 · ~105 MB + original audio";
+        let config = Config {
+            prores: true,
+            size: [3840, 2160],
+            audio_mode: AudioMode::Dual,
+            ..Config::default()
+        };
+        let timeline = Timeline {
+            start: 0,
+            end: 48_000 * 3600 + 32_000,
+            rate: 48_000,
+            fps: config.fps,
+        };
+        let estimate = export_estimate(timeline, &config, config.audio_mode);
         for (size, density) in [
             (vec2(1170., 793.), 1.),
             (vec2(900., 620.), 1.25),
@@ -1266,7 +1288,7 @@ mod tests {
                 let mut out = ctx.run_ui(raw, |root| {
                     footer_panel().show(root, |ui| {
                         footer = ui.max_rect().intersect(ui.clip_rect()).intersect(screen);
-                        idle_controls(ui, path, estimate, message, true, completed);
+                        idle_controls(ui, path, &estimate, message, true, completed);
                     });
                 });
                 out.textures_delta.clear();
@@ -1283,7 +1305,8 @@ mod tests {
                                 assert_eq!(t.galley.rows.len(), 1);
                                 assert_eq!(
                                     t.galley.elided,
-                                    expected == destination || expected == error
+                                    expected == destination || expected == error,
+                                    "unexpected truncation for {expected} at {size:?}"
                                 );
                                 Some(bounds)
                             }
@@ -1292,16 +1315,16 @@ mod tests {
                         .unwrap_or_else(|| panic!("missing {expected} at {size:?}"))
                 };
                 assert!(label("Choose…").right() < label(&destination).left());
-                assert!(label(estimate).right() < label(message).left());
-                let mut actions = label("Export Video");
+                assert!(label(&estimate).right() < label(message).left());
+                assert!(label(message).right() < label("Export Video").left());
                 if completed.is_some() {
-                    actions |= label(if cfg!(windows) {
+                    let reveal = label(if cfg!(windows) {
                         "Show in Explorer"
                     } else {
                         "Reveal in Finder"
                     });
+                    assert!(label(&destination).right() < reveal.left());
                 }
-                assert!(label(message).right() < actions.left());
             }
         }
     }
