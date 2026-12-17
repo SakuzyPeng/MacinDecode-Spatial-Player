@@ -313,9 +313,11 @@ impl Style {
             self.display_controls(ui, export, false);
             if self.mode != Mode::Off {
                 ui_kit::hairline(ui);
-                egui::CollapsingHeader::new(tr::lyrics_typography()).show_unindented(ui, |ui| {
-                    self.motion_controls(ui, export.is_some_and(|a| a.lyrics.is_none()));
-                });
+                egui::CollapsingHeader::new(tr::lyrics_typography())
+                    .id_salt("export-lyrics-motion")
+                    .show_unindented(ui, |ui| {
+                        self.motion_controls(ui, export.is_some_and(|a| a.lyrics.is_none()));
+                    });
             }
         });
     }

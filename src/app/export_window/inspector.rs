@@ -891,5 +891,12 @@ mod tests {
             click(&ctx, label, 0, |ui| window.lyric_controls(ui, &mut c));
         }
         assert_eq!(c.lyric_offset, -599_000);
+
+        // Switching languages must leave the expanded section open.
+        crate::i18n::with_language(crate::i18n::Language::SimplifiedChinese, || {
+            let text = draw_card(&ctx, vec![], |ui| window.lyric_controls(ui, &mut c));
+            assert!(text.iter().any(|(label, _)| label == "字体与动效"));
+            assert!(text.iter().any(|(label, _)| label == "字体"));
+        });
     }
 }
