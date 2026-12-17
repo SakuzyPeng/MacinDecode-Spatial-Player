@@ -13,6 +13,7 @@
 //! its own language without racing the others.
 
 use std::cell::Cell;
+use std::rc::Rc;
 
 use fluent_bundle::{FluentArgs, FluentBundle, FluentResource, FluentValue};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -153,6 +154,54 @@ impl<'de> Deserialize<'de> for LanguagePreference {
 
 const _: () = assert!(CATALOGS.len() == Language::ALL.len());
 
+/// Text that is formatted when it is drawn rather than when it is set.
+///
+/// A status line or a library message is written by an event and then shown
+/// for as long as nothing replaces it. Holding the formatting instead of its
+/// result lets a change of language reach that line without the event
+/// happening again. Text that arrived already formatted, such as an error from
+/// a worker, converts from `String` or `&str` and is shown as it is.
+#[derive(Clone)]
+pub struct Text(Rc<dyn Fn() -> String>);
+
+impl Text {
+    /// The text in this thread's current language.
+    pub fn get(&self) -> String {
+        (self.0)()
+    }
+}
+
+impl std::fmt::Display for Text {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.get())
+    }
+}
+
+impl std::fmt::Debug for Text {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&self.get(), formatter)
+    }
+}
+
+/// `Fn` is a fundamental trait, so this does not overlap the two impls below.
+impl<F: Fn() -> String + 'static> From<F> for Text {
+    fn from(format: F) -> Self {
+        Self(Rc::new(format))
+    }
+}
+
+impl From<String> for Text {
+    fn from(text: String) -> Self {
+        Self(Rc::new(move || text.clone()))
+    }
+}
+
+impl From<&str> for Text {
+    fn from(text: &str) -> Self {
+        text.to_owned().into()
+    }
+}
+
 thread_local! {
     static CURRENT: Cell<Language> = const { Cell::new(Language::English) };
     static BUNDLES: Vec<FluentBundle<FluentResource>> = bundles();
@@ -220,7 +269,10 @@ fn try_format(
 }
 
 /// Runs `body` with this thread's language set to `language`, then restores it.
-#[cfg(test)]
+///
+/// Besides tests, this is how text that outlives the session is written: a
+/// message stored in the library is read back after the language may have
+/// changed, so it is stored in English like every other worker's text.
 pub fn with_language<R>(language: Language, body: impl FnOnce() -> R) -> R {
     let previous = self::language();
     set_language(language);

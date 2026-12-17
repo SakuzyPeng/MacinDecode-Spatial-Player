@@ -40,14 +40,6 @@ impl PlaybackMode {
             Self::Shuffle => "Shuffle",
         }
     }
-    pub const fn description(self) -> &'static str {
-        match self {
-            Self::Sequential => "Play the list once, then stop",
-            Self::RepeatOne => "Repeat the current item",
-            Self::RepeatAll => "Repeat the entire playlist",
-            Self::Shuffle => "Choose a different item at random",
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

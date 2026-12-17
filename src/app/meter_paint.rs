@@ -11,6 +11,13 @@ use eframe::egui::{self, Align2, Stroke};
 
 pub(crate) const BANK_WIDTH: f32 = 240.;
 pub(crate) const ROW_HEIGHT: f32 = 18.;
+#[cfg_attr(
+    not(video_export),
+    allow(
+        dead_code,
+        reason = "the exported video keeps an English legend; the window draws tr::bank_legend"
+    )
+)]
 pub(crate) const LEGEND: &str = "tick = gain · line = peak · red = clip";
 
 pub(crate) fn object_label(slot: usize, object: &ObjectView) -> String {

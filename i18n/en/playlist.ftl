@@ -1,0 +1,25 @@
+## The playlist sidebar and the Manage playlists window (src/playlist_ui.rs).
+
+playlist-new = New playlist
+playlist-manage = Manage playlists
+playlist-loading = Loading…
+playlist-empty = Playlist is empty
+playlist-play = Play
+playlist-retry-media = Retry media
+playlist-open-folder = Open containing folder
+playlist-locate = Locate file…
+playlist-move-up = Move up
+playlist-move-down = Move down
+playlist-remove-selected = Remove selected
+playlist-add-files = Add files
+playlist-remove = Remove
+playlist-copy-to = Copy to
+playlist-move-to = Move to
+playlist-delete = Delete
+playlist-delete-confirm = Delete this playlist? Media files will be kept.
+playlist-delete-playlist = Delete playlist
+playlist-cancel = Cancel
+playlist-create-or-rename = Create or Rename
+playlist-rename = Rename
+playlist-create = Create
+playlist-new-short = New

@@ -1,4 +1,5 @@
 //! Playlist widgets emit commands; they never open media or write storage.
+use crate::i18n::tr;
 use crate::library::Mutation;
 use crate::playlist::{
     BrowseState, EntryId, MediaId, PlaybackCursor, PlaybackMode, PlaylistId, PlaylistSnapshot,
@@ -55,6 +56,8 @@ pub struct State {
     deleting: Option<PlaylistId>,
 }
 
+/// The window's egui id, kept English so its remembered position survives a
+/// language change; the title bar shows `tr::playlist_manage`.
 const MANAGEMENT_TITLE: &str = "Manage playlists";
 
 impl State {
@@ -75,7 +78,7 @@ impl State {
         self.opened_from = Some(entry);
         if entry == ManagementEntry::New {
             self.editing = None;
-            self.name = "New playlist".into();
+            self.name = tr::playlist_new();
         }
     }
 }
@@ -97,10 +100,9 @@ pub fn header(
         let title = summaries
             .iter()
             .find(|p| Some(p.id) == selected)
-            .map_or_else(
-                || "Loading…".into(),
-                |p| format!("{} · {}", p.name, p.count),
-            );
+            .map_or_else(tr::playlist_loading, |p| {
+                format!("{} · {}", p.name, p.count)
+            });
         let selector_width = (ui.available_width() - 100.0).max(80.0);
         ui.allocate_ui(
             egui::vec2(selector_width, ui.spacing().interact_size.y),
@@ -124,10 +126,14 @@ pub fn header(
                     });
             },
         );
-        if ui.button("+").on_hover_text("New playlist").clicked() {
+        if ui.button("+").on_hover_text(tr::playlist_new()).clicked() {
             state.toggle_management(ManagementEntry::New, ui);
         }
-        if ui.button("⋯").on_hover_text("Manage playlists").clicked() {
+        if ui
+            .button("⋯")
+            .on_hover_text(tr::playlist_manage())
+            .clicked()
+        {
             state.toggle_management(ManagementEntry::Manage, ui);
         }
     });
@@ -164,12 +170,10 @@ pub fn contents(
                 return;
             }
             if list.entries.is_empty() {
-                ui.label("Playlist is empty");
+                ui.label(tr::playlist_empty());
                 ui.add(
-                    egui::Label::new(
-                        RichText::new(crate::model::ADD_OR_DROP_HINT).color(theme::MUTED),
-                    )
-                    .wrap(),
+                    egui::Label::new(RichText::new(tr::status_add_or_drop()).color(theme::MUTED))
+                        .wrap(),
                 );
                 return;
             }
@@ -251,31 +255,34 @@ pub fn contents(
                         browse.select(list, entry.id, false, false);
                     }
                     response.context_menu(|ui| {
-                        if ui.button("Play").clicked() {
+                        if ui.button(tr::playlist_play()).clicked() {
                             actions.push(Action::Play(entry.id));
                             ui.close();
                         }
-                        if ui.button("Retry media").clicked() {
+                        if ui.button(tr::playlist_retry_media()).clicked() {
                             actions.push(Action::Retry(entry.id));
                             ui.close();
                         }
-                        if ui.button("Open containing folder").clicked() {
+                        if ui.button(tr::playlist_open_folder()).clicked() {
                             actions
                                 .push(Action::OpenContainingFolder(entry.source.path().to_owned()));
                             ui.close();
                         }
-                        if ui.button("Locate file…").clicked() {
+                        if ui.button(tr::playlist_locate()).clicked() {
                             actions.push(Action::Relocate(entry.media));
                             ui.close();
                         }
                         ui.separator();
-                        for (label, up) in [("Move up", true), ("Move down", false)] {
+                        for (label, up) in [
+                            (tr::playlist_move_up(), true),
+                            (tr::playlist_move_down(), false),
+                        ] {
                             if ui.button(label).clicked() {
                                 actions.push(Action::MoveSelection(up));
                                 ui.close();
                             }
                         }
-                        if ui.button("Remove selected").clicked() {
+                        if ui.button(tr::playlist_remove_selected()).clicked() {
                             actions.push(Action::Remove);
                             ui.close();
                         }
@@ -362,15 +369,18 @@ pub fn actions(
 ) -> Vec<Action> {
     let mut actions = Vec::new();
     ui.horizontal(|ui| {
-        if ui.button("Add files").clicked() {
+        if ui.button(tr::playlist_add_files()).clicked() {
             actions.push(Action::Add);
         }
         ui.add_enabled_ui(!browse.selected.is_empty(), |ui| {
-            if ui.button("Remove").clicked() {
+            if ui.button(tr::playlist_remove()).clicked() {
                 actions.push(Action::Remove);
             }
             ui.menu_button("⋯", |ui| {
-                for (label, remove) in [("Copy to", false), ("Move to", true)] {
+                for (label, remove) in [
+                    (tr::playlist_copy_to(), false),
+                    (tr::playlist_move_to(), true),
+                ] {
                     ui.menu_button(label, |ui| {
                         for p in summaries.iter().filter(|p| Some(p.id) != browse.playlist) {
                             if ui.button(&p.name).clicked() {
@@ -380,7 +390,10 @@ pub fn actions(
                         }
                     });
                 }
-                for (label, up) in [("Move up", true), ("Move down", false)] {
+                for (label, up) in [
+                    (tr::playlist_move_up(), true),
+                    (tr::playlist_move_down(), false),
+                ] {
                     if ui.button(label).clicked() {
                         actions.push(Action::MoveSelection(up));
                         ui.close();
@@ -406,7 +419,7 @@ pub fn management(
         return actions;
     }
     let mut open = true;
-    let mut window = egui::Window::new(MANAGEMENT_TITLE);
+    let mut window = egui::Window::new(tr::playlist_manage());
     if let Some(position) = state.open_position.take() {
         window = window.current_pos(position);
     }
@@ -440,7 +453,11 @@ pub fn management(
                                     ui.with_layout(
                                         egui::Layout::right_to_left(egui::Align::Center),
                                         |ui| {
-                                            if crate::ui_kit::danger_button(ui, "Delete").clicked()
+                                            if crate::ui_kit::danger_button(
+                                                ui,
+                                                &tr::playlist_delete(),
+                                            )
+                                            .clicked()
                                             {
                                                 state.deleting = Some(p.id);
                                             }
@@ -470,13 +487,17 @@ pub fn management(
                                             }
                                             let mut mode = p.mode;
                                             egui::ComboBox::from_id_salt("playlist-mode")
-                                                .selected_text(mode.label())
+                                                .selected_text(crate::app::playback_mode_label(
+                                                    mode, false,
+                                                ))
                                                 .show_ui(ui, |ui| {
                                                     for value in PlaybackMode::ALL {
                                                         ui.selectable_value(
                                                             &mut mode,
                                                             value,
-                                                            value.label(),
+                                                            crate::app::playback_mode_label(
+                                                                value, false,
+                                                            ),
                                                         );
                                                     }
                                                 });
@@ -500,12 +521,12 @@ pub fn management(
                                         |ui| {
                                             ui.horizontal_wrapped(|ui| {
                                                 ui.colored_label(
-                                                crate::theme::WARNING,
-                                                "Delete this playlist? Media files will be kept.",
-                                            );
+                                                    crate::theme::WARNING,
+                                                    tr::playlist_delete_confirm(),
+                                                );
                                                 if crate::ui_kit::danger_button(
                                                     ui,
-                                                    "Delete playlist",
+                                                    &tr::playlist_delete_playlist(),
                                                 )
                                                 .clicked()
                                                 {
@@ -514,7 +535,7 @@ pub fn management(
                                                     )));
                                                     state.deleting = None;
                                                 }
-                                                if ui.button("Cancel").clicked() {
+                                                if ui.button(tr::playlist_cancel()).clicked() {
                                                     state.deleting = None;
                                                 }
                                             });
@@ -529,13 +550,13 @@ pub fn management(
             ui.add_space(6.0);
             crate::ui_kit::hairline(ui);
             ui.add_space(8.0);
-            crate::ui_kit::section_title(ui, "Create or Rename");
+            crate::ui_kit::section_title(ui, &tr::playlist_create_or_rename());
             ui.horizontal(|ui| {
                 ui.text_edit_singleline(&mut state.name);
                 let submit_label = if state.editing.is_some() {
-                    "Rename"
+                    tr::playlist_rename()
                 } else {
-                    "Create"
+                    tr::playlist_create()
                 };
                 if ui
                     .add_enabled(
@@ -557,9 +578,9 @@ pub fn management(
                     state.name.clear();
                     state.editing = None;
                 }
-                if ui.button("New").clicked() {
+                if ui.button(tr::playlist_new_short()).clicked() {
                     state.editing = None;
-                    state.name = "New playlist".into();
+                    state.name = tr::playlist_new();
                 }
             });
         });

@@ -71,8 +71,10 @@ Choose the interface language under **Audio settings → Interface → Language*
 Each language is listed in its own script, so you can find yours without reading the current one. The
 change applies at once, without a restart, and is saved with your settings.
 
-So far only the frame of the settings window is translated; the rest of the interface stays in
-English for now.
+So far the main window (the header, the playlist sidebar, the scene header and camera buttons, the
+metric strip, the meter bank, the transport and the status line), the **Manage playlists** window
+and the frame of the settings window are translated. Lyrics, the bitstream panel, the diagnostics
+window, Visual settings, Export Video and the remaining windows stay in English for now.
 
 ## Volume leveling
 

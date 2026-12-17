@@ -912,11 +912,15 @@ impl PlayerApp {
                 ui_kit::horizontal_controls(ui, |ui| {
                     ui.label(RichText::new(tr::output_playback_mode()).strong());
                     egui::ComboBox::from_id_salt("unified-spatial-output-mode")
-                        .selected_text(settings.mode.label())
+                        .selected_text(super::backend_mode_name(settings.mode))
                         .show_ui(ui, |ui| {
                             for mode in SpatialBackendKind::ALL {
                                 ui.add_enabled_ui(mode.supported(), |ui| {
-                                    ui.selectable_value(&mut settings.mode, mode, mode.label());
+                                    ui.selectable_value(
+                                        &mut settings.mode,
+                                        mode,
+                                        super::backend_mode_name(mode),
+                                    );
                                 });
                             }
                         });

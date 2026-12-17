@@ -247,7 +247,10 @@ each frame.
 `i18n/<tag>/*.ftl` are compiled in. `build/i18n.rs` (run from `build.rs`, with `fluent-syntax` as a
 build dependency) checks that every language has the reference's files, messages, attributes and
 variables, then generates `i18n::tr` — one function per message or attribute, `engine-switch-to` →
-`tr::engine_switch_to(engine)` — so a wrong id or argument is a compile error. The current language is
+`tr::engine_switch_to(engine)` — so a wrong id or argument is a compile error, but parameters come in
+the variables' *alphabetical* order, so two same-typed arguments can still be swapped silently. Text
+set once on an event and shown later (the status line, the library message) is an `i18n::Text`, a
+closure formatted at draw time, so it follows a language switch. The current language is
 **thread-local to the UI thread**: workers and controllers hand the UI data, never formatted text, and
 error strings stay English until they become typed errors (several are matched by English prefix, see
 "Stream reuse vs rebuild"). Isolation marks are off because egui draws them as boxes.

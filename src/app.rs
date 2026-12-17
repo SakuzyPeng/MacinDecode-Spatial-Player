@@ -17,6 +17,7 @@ use crate::decoder::{
     DecodeMetrics, DecodePhase, DecoderController, DecoderSnapshot, PREBUFFER_MILLISECONDS,
     PlaybackSource,
 };
+use crate::i18n::{self, tr};
 use crate::inspection::InspectionController;
 use crate::library::{LibraryController, Mutation};
 use crate::media::MediaSource;
@@ -273,14 +274,10 @@ impl MeterReadout {
             Self::Momentary => "LUFS-M",
         }
     }
-    const fn description(self) -> &'static str {
+    fn description(self) -> String {
         match self {
-            Self::Fast => {
-                "dBFS, a 30 ms window with meter ballistics — the same reading the scene draws."
-            }
-            Self::Momentary => {
-                "LUFS-M, 400 ms momentary channel loudness for the scene and meter bank."
-            }
+            Self::Fast => tr::bank_fast(),
+            Self::Momentary => tr::bank_momentary(),
         }
     }
     const fn other(self) -> Self {
@@ -534,25 +531,21 @@ fn meter_row_tooltip(
     let (gain_sign, gain_magnitude) = decibel_cells(
         (object.gain > 0.0).then(|| readout_decibels(object.gain, MeterReadout::Fast)),
     );
-    format!(
-        "{} {label} · element {}\npeak {}{} {} · gain {}{} dB{}",
-        if object.channel_label.is_some() {
-            "Channel"
-        } else {
-            "Object"
-        },
-        object.element_id,
-        peak_sign.trim(),
-        peak_magnitude,
+    let heading = if object.channel_label.is_some() {
+        tr::bank_row_channel(object.element_id, label)
+    } else {
+        tr::bank_row_object(object.element_id, label)
+    };
+    let levels = tr::bank_row_levels(
+        format!("{}{gain_magnitude}", gain_sign.trim()),
+        format!("{}{peak_magnitude}", peak_sign.trim()),
         readout.unit(),
-        gain_sign.trim(),
-        gain_magnitude,
-        if clipped {
-            "\nclipped: a sample reached full scale"
-        } else {
-            ""
-        }
-    )
+    );
+    if clipped {
+        format!("{heading}\n{levels}\n{}", tr::bank_row_clipped())
+    } else {
+        format!("{heading}\n{levels}")
+    }
 }
 
 /// A linear level in decibels, on the unit `readout` reads in.
@@ -926,7 +919,7 @@ impl PlayerApp {
             output,
             output_revision: 0,
             backend: SpatialBackendKind::Automatic,
-            status: StatusLine::idle(crate::model::ADD_OR_DROP_HINT),
+            status: StatusLine::idle(tr::status_add_or_drop),
             timeline_preview: 0.0,
             lyrics: lyric_ui::PlayerLyrics::default(),
             timeline_dragging: false,
@@ -999,7 +992,7 @@ impl PlayerApp {
             Ok(()) => {
                 self.timeline_preview = 0.0;
                 self.playback_restore_pending = true;
-                self.status = StatusLine::idle("Replaying from the beginning");
+                self.status = StatusLine::idle(tr::status_replaying);
             }
             Err(error) => {
                 self.playback_intent = false;
@@ -1149,8 +1142,10 @@ impl PlayerApp {
         if let Some(result) = self.output.take_settings_result() {
             self.audio_settings_error = result.as_ref().err().cloned();
             self.status = match result {
-                Ok(()) => StatusLine::idle("Audio settings applied"),
-                Err(error) => StatusLine::warning(format!("Audio settings unchanged: {error}")),
+                Ok(()) => StatusLine::idle(tr::status_settings_applied),
+                Err(error) => {
+                    StatusLine::warning(move || tr::status_settings_unchanged(error.as_str()))
+                }
             };
         }
         if self
@@ -1171,8 +1166,9 @@ impl PlayerApp {
                         self.output.reset();
                         self.output.install_settings(previous);
                         self.playback_restore_pending = true;
-                        self.status =
-                            StatusLine::warning(format!("Restoring previous output: {error}"));
+                        self.status = StatusLine::warning(move || {
+                            tr::status_restoring_output(error.as_str())
+                        });
                         context.request_repaint_after(Duration::from_millis(20));
                         return;
                     }
@@ -1235,14 +1231,13 @@ impl PlayerApp {
                     Ok(()) => {
                         self.waiting_for_device = None;
                         self.playback_restore_pending = true;
-                        self.status =
-                            StatusLine::idle("Compatible audio endpoint restored; resuming");
+                        self.status = StatusLine::idle(tr::status_endpoint_restored);
                         context.request_repaint_after(Duration::from_millis(20));
                     }
                     Err(error) => {
-                        self.status = StatusLine::warning(format!(
-                            "Compatible endpoint restored, but playback cannot resume yet: {error}"
-                        ));
+                        self.status = StatusLine::warning(move || {
+                            tr::status_endpoint_restored_blocked(error.as_str())
+                        });
                         context.request_repaint_after(Duration::from_millis(50));
                     }
                 }
@@ -1280,8 +1275,7 @@ impl PlayerApp {
                 match self.decoder.seek(target) {
                     Ok(()) => {
                         self.playback_restore_pending = true;
-                        self.status =
-                            StatusLine::idle("Adapting output to a Scene topology change");
+                        self.status = StatusLine::idle(tr::status_adapting_topology);
                         context.request_repaint_after(Duration::from_millis(20));
                         return;
                     }
@@ -1304,7 +1298,7 @@ impl PlayerApp {
                 .min(metrics.duration_frames().unwrap_or(u64::MAX));
             match self.seek_for_endpoint_switch(target) {
                 Ok(()) => {
-                    self.status = StatusLine::idle("Switching Windows audio endpoint");
+                    self.status = StatusLine::idle(tr::status_switching_endpoint);
                     context.request_repaint_after(Duration::from_millis(20));
                     return;
                 }
@@ -1469,16 +1463,16 @@ impl PlayerApp {
                 output.device_label().to_owned()
             }
             OutputDeviceSelection::SystemDefault => match output.phase() {
-                OutputPhase::Unavailable => "Spatial output unavailable".to_owned(),
-                OutputPhase::Idle => "System default".to_owned(),
-                _ => format!("System default · {}", output.device_label()),
+                OutputPhase::Unavailable => tr::device_output_unavailable(),
+                OutputPhase::Idle => tr::device_system_default(),
+                _ => tr::device_system_default_with(output.device_label()),
             },
             #[cfg(all(windows_spatial_output, macinrender_output))]
-            OutputDeviceSelection::WindowsSystemDefault { .. } => "System default".to_owned(),
+            OutputDeviceSelection::WindowsSystemDefault { .. } => tr::device_system_default(),
             OutputDeviceSelection::EndpointId(id)
             | OutputDeviceSelection::WindowsDiscrete { id, .. } => {
                 devices.iter().find(|device| device.id() == id).map_or_else(
-                    || format!("Preferred unavailable · {}", output.device_label()),
+                    || tr::device_preferred_unavailable(output.device_label()),
                     |device| device.label().to_owned(),
                 )
             }
@@ -1508,22 +1502,14 @@ impl PlayerApp {
             .configured_device()
             .and_then(OutputDeviceSelection::static_channels)
         {
-            format!(
-                "{} static + {} dynamic · fixed orientation",
-                static_channels.len(),
-                output.reserved_dynamic_objects()
-            )
+            tr::device_static_dynamic(output.reserved_dynamic_objects(), static_channels.len())
         } else if output.max_dynamic_objects() > 0 {
-            format!(
-                "{} dynamic-object slots available",
-                output.max_dynamic_objects()
-            )
+            tr::device_dynamic_slots(output.max_dynamic_objects())
         } else {
             output
                 .error()
                 .or_else(|| self.output.device_catalog_error())
-                .unwrap_or("Select a decoded scene to activate")
-                .to_owned()
+                .map_or_else(tr::device_select_scene, str::to_owned)
         };
         let mut selected = preferred.clone();
         egui::Panel::top("header")
@@ -1544,100 +1530,121 @@ impl PlayerApp {
                                 .color(theme::TEXT),
                         );
                         ui.label(
-                            RichText::new(self.output.settings().mode.resolved().label())
-                                .size(12.0)
-                                .color(theme::MUTED),
+                            RichText::new(backend_mode_name(
+                                self.output.settings().mode.resolved(),
+                            ))
+                            .size(12.0)
+                            .color(theme::MUTED),
                         );
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let popup_style = ui.style().clone();
                         ui_kit::control_row(ui);
-                        if ui.button("About").clicked() { self.about.open = !self.about.open; }
-                        let demo_button = egui::Button::new("Demo").selected(self.demo);
-                        if ui.add_enabled(self.library.ready && cfg!(feature = "decode"), demo_button).clicked() {
+                        if ui.button(tr::header_about()).clicked() {
+                            self.about.open = !self.about.open;
+                        }
+                        let demo_button = egui::Button::new(tr::header_demo()).selected(self.demo);
+                        if ui
+                            .add_enabled(
+                                self.library.ready && cfg!(feature = "decode"),
+                                demo_button,
+                            )
+                            .clicked()
+                        {
                             self.activate_demo(!self.demo);
                         }
-                        if ui.button("Visual settings").clicked() {
+                        if ui.button(tr::header_visual_settings()).clicked() {
                             self.toggle_settings(true, ui.ctx());
                         }
-                        if ui.button("Audio settings").clicked() {
+                        if ui.button(tr::header_audio_settings()).clicked() {
                             self.toggle_settings(false, ui.ctx());
                         }
                         let device_width = if compact_header { 160.0 } else { 220.0 };
-                        ui.allocate_ui_with_layout(egui::vec2(device_width, ui_kit::CONTROL_HEIGHT), Layout::left_to_right(Align::Center), |ui| {
-                        if system_output { ui.disable(); }
-                        egui::ComboBox::from_id_salt("output-device")
-                            .selected_text(preferred_label)
-                            .width(device_width)
-                            .truncate()
-                            .show_ui(ui, |ui| {
-                                ui.set_style(popup_style);
-                                let default_response = ui
-                                    .add_enabled_ui(default_eligible, |ui| {
-                                        ui.selectable_value(
-                                            &mut selected,
-                                            OutputDeviceSelection::SystemDefault,
-                                            "System default",
-                                        )
-                                    })
-                                    .inner;
-                                if !default_eligible {
-                                    let reason = default_device
-                                        .and_then(|device| device.spatial_error())
-                                        .map_or_else(
-                                            || {
-                                                format!(
-                                                    "System default cannot provide {} dynamic objects", required_objects.unwrap_or(0)
-                                                )
-                                            },
-                                            str::to_owned,
-                                        );
-                                    default_response.on_hover_text(reason);
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(device_width, ui_kit::CONTROL_HEIGHT),
+                            Layout::left_to_right(Align::Center),
+                            |ui| {
+                                if system_output {
+                                    ui.disable();
                                 }
-                                ui.separator();
-                                for device in &devices {
-                                    let required_objects = self.output.required_dynamic_objects(
-                                        source_objects, self.scene_signature(), Some(device),
-                                    );
-                                    let capacity = device.max_dynamic_objects();
-                                    let eligible = required_objects.is_none() || capacity
-                                        .is_some_and(|available| available >= required_objects.unwrap_or(0));
-                                    let label = if device.is_default() {
-                                        format!("{} · default", device.label())
-                                    } else {
-                                        device.label().to_owned()
-                                    };
-                                    let response = ui
-                                        .add_enabled_ui(eligible, |ui| {
-                                            ui.selectable_value(
-                                                &mut selected,
-                                                OutputDeviceSelection::EndpointId(
-                                                    device.id().to_owned(),
-                                                ),
-                                                label,
-                                            )
-                                        })
-                                        .inner;
-                                    if !eligible {
-                                        let reason = device.spatial_error().map_or_else(
-                                            || {
-                                                format!(
-                                                    "Needs {} dynamic objects; endpoint provides {}", required_objects.unwrap_or(0),
-                                                    capacity.unwrap_or(0)
+                                egui::ComboBox::from_id_salt("output-device")
+                                    .selected_text(preferred_label)
+                                    .width(device_width)
+                                    .truncate()
+                                    .show_ui(ui, |ui| {
+                                        ui.set_style(popup_style);
+                                        let default_response = ui
+                                            .add_enabled_ui(default_eligible, |ui| {
+                                                ui.selectable_value(
+                                                    &mut selected,
+                                                    OutputDeviceSelection::SystemDefault,
+                                                    tr::device_system_default(),
                                                 )
-                                            },
-                                            str::to_owned,
-                                        );
-                                        response.on_hover_text(reason);
-                                    }
-                                }
-                                ui.separator();
-                                ui.add_enabled(false, egui::Label::new(device_detail));
-                            });
-                        });
+                                            })
+                                            .inner;
+                                        if !default_eligible {
+                                            let reason = default_device
+                                                .and_then(|device| device.spatial_error())
+                                                .map_or_else(
+                                                    || {
+                                                        tr::device_default_too_small(
+                                                            required_objects.unwrap_or(0),
+                                                        )
+                                                    },
+                                                    str::to_owned,
+                                                );
+                                            default_response.on_hover_text(reason);
+                                        }
+                                        ui.separator();
+                                        for device in &devices {
+                                            let required_objects =
+                                                self.output.required_dynamic_objects(
+                                                    source_objects,
+                                                    self.scene_signature(),
+                                                    Some(device),
+                                                );
+                                            let capacity = device.max_dynamic_objects();
+                                            let eligible = required_objects.is_none()
+                                                || capacity.is_some_and(|available| {
+                                                    available >= required_objects.unwrap_or(0)
+                                                });
+                                            let label = if device.is_default() {
+                                                tr::device_default_suffix(device.label())
+                                            } else {
+                                                device.label().to_owned()
+                                            };
+                                            let response = ui
+                                                .add_enabled_ui(eligible, |ui| {
+                                                    ui.selectable_value(
+                                                        &mut selected,
+                                                        OutputDeviceSelection::EndpointId(
+                                                            device.id().to_owned(),
+                                                        ),
+                                                        label,
+                                                    )
+                                                })
+                                                .inner;
+                                            if !eligible {
+                                                let reason = device.spatial_error().map_or_else(
+                                                    || {
+                                                        tr::device_too_small(
+                                                            capacity.unwrap_or(0),
+                                                            required_objects.unwrap_or(0),
+                                                        )
+                                                    },
+                                                    str::to_owned,
+                                                );
+                                                response.on_hover_text(reason);
+                                            }
+                                        }
+                                        ui.separator();
+                                        ui.add_enabled(false, egui::Label::new(device_detail));
+                                    });
+                            },
+                        );
                         if !compact_header {
                             ui.label(
-                                RichText::new("OUTPUT DEVICE")
+                                RichText::new(tr::header_output_device().to_uppercase())
                                     .size(10.0)
                                     .strong()
                                     .color(theme::MUTED),
@@ -1782,12 +1789,13 @@ impl PlayerApp {
                 });
                 match result {
                     Ok(()) => {
-                        self.status = StatusLine::idle("Preparing audio settings");
+                        self.status = StatusLine::idle(tr::status_preparing_settings);
                     }
                     Err(error) => {
                         self.audio_settings_error = Some(error.clone());
-                        self.status =
-                            StatusLine::warning(format!("Audio settings unchanged: {error}"));
+                        self.status = StatusLine::warning(move || {
+                            tr::status_settings_unchanged(error.as_str())
+                        });
                     }
                 }
                 context.request_repaint_after(Duration::from_millis(20));
@@ -1800,12 +1808,12 @@ impl PlayerApp {
                     self.output.reset();
                     self.output.install_settings(settings);
                     self.playback_restore_pending = true;
-                    self.status =
-                        StatusLine::idle("Reconfiguring audio from the current playback position");
+                    self.status = StatusLine::idle(tr::status_reconfiguring);
                 }
                 Err(error) => {
                     self.audio_settings_error = Some(error.clone());
-                    self.status = StatusLine::warning(format!("Audio settings unchanged: {error}"));
+                    self.status =
+                        StatusLine::warning(move || tr::status_settings_unchanged(error.as_str()));
                 }
             }
         } else {
@@ -1944,13 +1952,14 @@ impl PlayerApp {
         });
         match result {
             Ok(()) => {
-                self.status = StatusLine::idle("Applying prepared audio settings");
+                self.status = StatusLine::idle(tr::status_applying_prepared);
                 context.request_repaint_after(Duration::from_millis(20));
                 true
             }
             Err(error) => {
                 self.audio_settings_error = Some(error.clone());
-                self.status = StatusLine::warning(format!("Audio settings unchanged: {error}"));
+                self.status =
+                    StatusLine::warning(move || tr::status_settings_unchanged(error.as_str()));
                 false
             }
         }
@@ -2656,7 +2665,7 @@ impl PlayerApp {
             .show(root, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(
-                        RichText::new("METER BANK")
+                        RichText::new(tr::bank_title().to_uppercase())
                             .size(10.0)
                             .strong()
                             .color(theme::MUTED),
@@ -2674,10 +2683,9 @@ impl PlayerApp {
                                         .color(theme::TEXT),
                                 ),
                             )
-                            .on_hover_text(format!(
-                                "Showing {}\n\nClick for {}",
+                            .on_hover_text(tr::bank_unit_hint(
                                 readout.description(),
-                                readout.other().description()
+                                readout.other().description(),
                             ))
                             .clicked()
                         {
@@ -2686,7 +2694,7 @@ impl PlayerApp {
                     });
                 });
                 ui.label(
-                    RichText::new(meter_paint::LEGEND)
+                    RichText::new(tr::bank_legend())
                         .size(10.0)
                         .color(theme::MUTED),
                 );
@@ -2696,7 +2704,7 @@ impl PlayerApp {
                     mirror_frame.map_or(&[][..], crate::scene_view::SceneViewFrame::objects);
                 if objects.is_empty() && lfes.is_empty() {
                     ui.label(
-                        RichText::new("Nothing playing")
+                        RichText::new(tr::bank_nothing())
                             .size(11.0)
                             .color(theme::MUTED),
                     );
@@ -2714,7 +2722,7 @@ impl PlayerApp {
                         if hidden > 0 {
                             ui.add_space(8.0);
                             ui.label(
-                                RichText::new(format!("+{hidden} beyond the view limit"))
+                                RichText::new(tr::bank_beyond_limit(hidden))
                                     .size(10.0)
                                     .color(theme::MUTED),
                             );
@@ -2761,7 +2769,7 @@ impl PlayerApp {
                     || format!("LFE {}", slot - crate::scene_view::LFE_METER_SLOT + 1),
                     str::to_owned,
                 );
-                response.on_hover_text(format!("{name} · independent low-frequency channel"));
+                response.on_hover_text(tr::bank_lfe_hint(name));
             } else {
                 response.on_hover_text(meter_row_tooltip(
                     &label, &object, reading.1, reading.2, readout,
@@ -2802,7 +2810,7 @@ impl PlayerApp {
                         .max_rect(source_rect)
                         .layout(Layout::top_down(Align::Min)),
                     |ui| {
-                        section_title(ui, "SOURCE");
+                        section_title(ui, &tr::sidebar_source().to_uppercase());
                         card(ui, |ui| self.draw_source_card(ui));
                     },
                 );
@@ -2816,7 +2824,7 @@ impl PlayerApp {
     }
 
     fn draw_bitstream_info(&mut self, ui: &mut egui::Ui) {
-        section_title(ui, "BITSTREAM INFO");
+        section_title(ui, &tr::sidebar_bitstream_info().to_uppercase());
         #[cfg(macinrender_output)]
         let loudness = self.apac_loudness(ui.ctx());
         #[cfg(not(macinrender_output))]
@@ -2843,11 +2851,12 @@ impl PlayerApp {
             self.handle_playlist_action(action);
         }
         ui.separator();
+        let message = self.library.message.get();
         let status_text = self
             .library
             .error
             .as_deref()
-            .unwrap_or(&self.library.message)
+            .unwrap_or(&message)
             .lines()
             .next()
             .unwrap_or_default();
@@ -2897,7 +2906,7 @@ impl PlayerApp {
                 self.handle_playlist_action(action);
             }
         } else {
-            ui.put(rows, egui::Label::new("Loading playlist…"));
+            ui.put(rows, egui::Label::new(tr::sidebar_loading_playlist()));
         }
         let mut footer_ui = ui.new_child(
             egui::UiBuilder::new()
@@ -2921,7 +2930,10 @@ impl PlayerApp {
             ui.spacing_mut().interact_size.y = status_height;
             ui.spacing_mut().button_padding.y = 2.0;
             ui.horizontal(|ui| {
-                if ui.button(RichText::new("Retry").size(10.0)).clicked() {
+                if ui
+                    .button(RichText::new(tr::sidebar_retry()).size(10.0))
+                    .clicked()
+                {
                     self.library.retry();
                 }
                 ui.add(
@@ -2935,15 +2947,11 @@ impl PlayerApp {
                 .on_hover_text(error);
             });
         } else {
+            let message = self.library.message.get();
             ui.add(
-                egui::Label::new(
-                    RichText::new(&self.library.message)
-                        .size(10.0)
-                        .color(theme::MUTED),
-                )
-                .truncate(),
+                egui::Label::new(RichText::new(&message).size(10.0).color(theme::MUTED)).truncate(),
             )
-            .on_hover_text(&self.library.message);
+            .on_hover_text(message);
         }
     }
 
@@ -2990,11 +2998,8 @@ impl PlayerApp {
         if tracking.unsupported > 0 {
             ui.add(
                 egui::Label::new(
-                    RichText::new(format!(
-                        "{} object(s) use fixed-scene fallback · see diagnostics",
-                        tracking.unsupported
-                    ))
-                    .color(theme::WARNING),
+                    RichText::new(tr::scene_fallback_objects(tracking.unsupported))
+                        .color(theme::WARNING),
                 )
                 .wrap(),
             );
@@ -3003,18 +3008,13 @@ impl PlayerApp {
             && self.output.settings().mode.resolved() == SpatialBackendKind::SystemSpatial
         {
             ui.add(
-                egui::Label::new(
-                    RichText::new(
-                        "This output cannot keep individual sounds attached to your head.",
-                    )
-                    .color(theme::WARNING),
-                )
-                .wrap(),
+                egui::Label::new(RichText::new(tr::scene_head_unsupported()).color(theme::WARNING))
+                    .wrap(),
             );
             if ui
                 .add_enabled(
                     !self.output.settings_pending() && self.pending_output_change.is_none(),
-                    egui::Button::new("Use software binaural"),
+                    egui::Button::new(tr::scene_use_binaural()),
                 )
                 .clicked()
             {
@@ -3051,14 +3051,14 @@ impl PlayerApp {
             ui.spacing_mut().item_spacing.x = if compact { 4. } else { 6. };
             ui.spacing_mut().button_padding.x = if compact { 5. } else { 7. };
             if width >= 855. {
-                ui.heading(RichText::new("Object scene").color(theme::TEXT));
+                ui.heading(RichText::new(tr::scene_title()).color(theme::TEXT));
             }
             let command = self.draw_head_puck(ui);
             if self.scene_renderer_ready && posture {
                 let action = if self.listener_seated {
-                    "Stand up"
+                    tr::scene_stand_up()
                 } else {
-                    "Sit down"
+                    tr::scene_sit_down()
                 };
                 if ui.button(action).clicked() {
                     self.listener_seated = !self.listener_seated;
@@ -3071,8 +3071,8 @@ impl PlayerApp {
             self.lyric_menu(ui);
             if width >= 395.
                 && ui
-                    .add(egui::Button::new("Panel").selected(self.lyrics.open))
-                    .on_hover_text("Show or hide the lyrics inspector")
+                    .add(egui::Button::new(tr::scene_panel()).selected(self.lyrics.open))
+                    .on_hover_text(tr::scene_panel_hint())
                     .clicked()
             {
                 self.lyrics.open = !self.lyrics.open;
@@ -3082,9 +3082,9 @@ impl PlayerApp {
             {
                 let open = self.export_window.is_some();
                 let label = if width < 625. {
-                    "Export…"
+                    tr::scene_export_short()
                 } else {
-                    "Export Video…"
+                    tr::scene_export()
                 };
                 if ui
                     .add_enabled(
@@ -3104,7 +3104,7 @@ impl PlayerApp {
                         if overflow {
                             ui.horizontal(|ui| tracking_counts(ui, tracking, silent, false));
                         }
-                        if ui.button("Playback diagnostics").clicked() {
+                        if ui.button(tr::scene_diagnostics()).clicked() {
                             self.diagnostics_open = true;
                             ui.close();
                         }
@@ -3116,14 +3116,14 @@ impl PlayerApp {
                 )
                 .response
                 .on_hover_text(if warning {
-                    "Scene options · output compatibility warning"
+                    tr::scene_options_warning()
                 } else {
-                    "Scene options and diagnostics"
+                    tr::scene_options()
                 });
                 if self.owns_head_orientation()
                     && ui
-                        .button("Recenter")
-                        .on_hover_text("Recenter listening direction (R)")
+                        .button(tr::scene_recenter())
+                        .on_hover_text(tr::scene_recenter_hint())
                         .clicked()
                 {
                     self.recenter_listener();
@@ -3391,7 +3391,7 @@ impl PlayerApp {
             ui.painter().text(
                 egui::pos2(stage.left(), stage.bottom() - 18.0),
                 Align2::LEFT_BOTTOM,
-                format!("+{hidden_objects} more not shown"),
+                tr::stage_more_not_shown(hidden_objects),
                 egui::FontId::monospace(10.0),
                 theme::WARNING,
             );
@@ -3465,15 +3465,15 @@ impl PlayerApp {
 
         let projection_mode = self.camera.projection_mode();
         let projection_hint = match projection_mode {
-            ProjectionMode::Orthographic => "Switch to perspective projection",
-            ProjectionMode::Perspective => "Switch to orthographic projection",
+            ProjectionMode::Orthographic => tr::camera_to_perspective(),
+            ProjectionMode::Perspective => tr::camera_to_orthographic(),
         };
         let buttons = [
-            ("ISO", Some(Preset::Iso)),
-            ("TOP", Some(Preset::Top)),
-            ("BACK", Some(Preset::Back)),
-            ("SIDE", Some(Preset::Side)),
-            ("RESET", None),
+            (tr::camera_iso(), Some(Preset::Iso)),
+            (tr::camera_top(), Some(Preset::Top)),
+            (tr::camera_back(), Some(Preset::Back)),
+            (tr::camera_side(), Some(Preset::Side)),
+            (tr::camera_reset(), None),
         ];
         let strip = egui::Rect::from_min_size(
             egui::pos2(stage.left(), stage.top()),
@@ -3658,10 +3658,10 @@ impl PlayerApp {
                                 ))
                                 .selectable(false),
                             )
-                            .on_hover_text("Experimental third-party E-AC-3 decoder");
+                            .on_hover_text(tr::transport_openjoc_hint());
                         }
                         ui.add(
-                            egui::Label::new(RichText::new(&self.status.text).color(
+                            egui::Label::new(RichText::new(self.status.text.get()).color(
                                 if matches!(self.status.kind, StatusKind::Warning) {
                                     theme::WARNING
                                 } else {
@@ -3751,10 +3751,10 @@ impl PlayerApp {
             if !self.demo {
                 self.shuffle_history.clear();
             }
-            self.status = StatusLine::idle(format!(
-                "Playback mode: {}",
-                playback_mode_label(selected_mode, self.demo)
-            ));
+            let demo = self.demo;
+            self.status = StatusLine::idle(move || {
+                tr::status_playback_mode(playback_mode_label(selected_mode, demo))
+            });
         }
 
         self.timeline_dragging = timeline.dragging;
@@ -3829,7 +3829,7 @@ fn transport_buttons(
                         .min_size(button_size)
                         .fill(theme::HOVER),
                 )
-                .on_hover_text("Previous playlist item")
+                .on_hover_text(tr::transport_previous())
                 .clicked()
             {
                 action = Some(TransportAction::Previous);
@@ -3841,7 +3841,11 @@ fn transport_buttons(
                         .min_size(button_size)
                         .fill(theme::HOVER),
                 )
-                .on_hover_text(if playing { "Pause" } else { "Play" });
+                .on_hover_text(if playing {
+                    tr::transport_pause()
+                } else {
+                    tr::transport_play()
+                });
             if playing {
                 paint_pause_icon(ui, toggle_response.rect, can_toggle);
             }
@@ -3855,7 +3859,7 @@ fn transport_buttons(
                         .min_size(button_size)
                         .fill(theme::HOVER),
                 )
-                .on_hover_text("Next playlist item")
+                .on_hover_text(tr::transport_next())
                 .clicked()
             {
                 action = Some(TransportAction::Next);
@@ -3865,11 +3869,36 @@ fn transport_buttons(
     action
 }
 
-fn playback_mode_label(mode: PlaybackMode, demo: bool) -> &'static str {
-    if demo && mode == PlaybackMode::Sequential {
-        "Play once"
-    } else {
-        mode.label()
+/// The interface's name for a playback mode. `PlaybackMode::label` stays
+/// English for the library worker's messages.
+pub(crate) fn playback_mode_label(mode: PlaybackMode, demo: bool) -> String {
+    match mode {
+        PlaybackMode::Sequential if demo => tr::transport_play_once(),
+        PlaybackMode::Sequential => tr::playback_sequential(),
+        PlaybackMode::RepeatOne => tr::playback_repeat_one(),
+        PlaybackMode::RepeatAll => tr::playback_repeat_all(),
+        PlaybackMode::Shuffle => tr::playback_shuffle(),
+    }
+}
+
+fn playback_mode_hint(mode: PlaybackMode, demo: bool) -> String {
+    match mode {
+        PlaybackMode::Sequential if demo => tr::transport_play_once_hint(),
+        PlaybackMode::Sequential => tr::playback_sequential_hint(),
+        PlaybackMode::RepeatOne => tr::playback_repeat_one_hint(),
+        PlaybackMode::RepeatAll => tr::playback_repeat_all_hint(),
+        PlaybackMode::Shuffle => tr::playback_shuffle_hint(),
+    }
+}
+
+/// The interface's name for an output mode. `SpatialBackendKind::label`
+/// stays English: the renderer also writes it into its device label.
+pub(crate) fn backend_mode_name(mode: SpatialBackendKind) -> String {
+    match mode {
+        SpatialBackendKind::Automatic => tr::mode_automatic(),
+        SpatialBackendKind::WindowsSpatialAudio => tr::mode_windows_passthrough(),
+        SpatialBackendKind::SystemSpatial => tr::mode_system_spatial(),
+        SpatialBackendKind::SafBinaural => tr::mode_software_binaural(),
     }
 }
 
@@ -3891,11 +3920,7 @@ fn playback_mode_control(ui: &mut egui::Ui, rect: egui::Rect, mode: &mut Playbac
                             continue;
                         }
                         ui.selectable_value(mode, option, playback_mode_label(option, demo))
-                            .on_hover_text(if demo && option == PlaybackMode::Sequential {
-                                "Play the demo once, then stop"
-                            } else {
-                                option.description()
-                            });
+                            .on_hover_text(playback_mode_hint(option, demo));
                     }
                 });
         },
@@ -4042,14 +4067,18 @@ fn volume_control(ui: &mut egui::Ui, rect: egui::Rect, volume: &mut f32, muted: 
             if response.changed() {
                 *muted = *volume <= f32::EPSILON;
             }
-            response.on_hover_text(format!("Volume: {:.0}%", *volume * 100.0));
+            response.on_hover_text(tr::transport_volume(format!("{:.0}", *volume * 100.0)));
         },
     );
 }
 
 fn speaker_button(ui: &mut egui::Ui, muted: bool, volume: f32) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(28.0, 28.0), egui::Sense::click());
-    let response = response.on_hover_text(if muted { "Unmute" } else { "Mute" });
+    let response = response.on_hover_text(if muted {
+        tr::transport_unmute()
+    } else {
+        tr::transport_mute()
+    });
     let fill = if response.hovered() {
         theme::HOVER
     } else {
@@ -4269,27 +4298,29 @@ impl eframe::App for PlayerApp {
     }
 }
 
+/// The line under the transport. Its text is formatted when drawn, so the
+/// line an event left follows a change of language (see [`i18n::Text`]).
 struct StatusLine {
     kind: StatusKind,
-    text: String,
+    text: i18n::Text,
 }
 
 impl StatusLine {
-    fn idle(text: impl Into<String>) -> Self {
+    fn idle(text: impl Into<i18n::Text>) -> Self {
         Self {
             kind: StatusKind::Idle,
             text: text.into(),
         }
     }
 
-    fn ready(text: impl Into<String>) -> Self {
+    fn ready(text: impl Into<i18n::Text>) -> Self {
         Self {
             kind: StatusKind::Ready,
             text: text.into(),
         }
     }
 
-    fn warning(text: impl Into<String>) -> Self {
+    fn warning(text: impl Into<i18n::Text>) -> Self {
         Self {
             kind: StatusKind::Warning,
             text: text.into(),
@@ -5339,56 +5370,60 @@ fn is_reconfigurable_scene_error(error: &str) -> bool {
     .any(|prefix| error.starts_with(prefix))
 }
 
+/// Every line here captures plain data and formats when drawn, so it
+/// follows a change of language while the decoder's state stands still.
 fn decoder_status_line(decoder: &DecoderSnapshot) -> StatusLine {
-    let source = decoder
+    let source: Option<String> = decoder
         .path()
         .and_then(Path::file_name)
         .and_then(|name| name.to_str())
-        .unwrap_or("Audio source");
+        .map(str::to_owned);
+    let source = move || source.clone().unwrap_or_else(tr::decoder_source);
+    let detail = decoder.detail().map(str::to_owned);
     match decoder.phase() {
-        DecodePhase::Unavailable => StatusLine::idle(
-            decoder
-                .detail()
-                .unwrap_or("The Windows decode worker is unavailable"),
-        ),
-        DecodePhase::Idle => StatusLine::idle("Add or select an AC-4 / APAC / E-AC-3 media file"),
-        DecodePhase::Opening => StatusLine::idle(format!("Opening {source}")),
+        DecodePhase::Unavailable => StatusLine::idle(move || {
+            detail
+                .clone()
+                .unwrap_or_else(tr::decoder_worker_unavailable)
+        }),
+        DecodePhase::Idle => StatusLine::idle(tr::decoder_idle),
+        DecodePhase::Opening => StatusLine::idle(move || tr::decoder_opening(source())),
         DecodePhase::Seeking => {
             let target = decoder.metrics().map_or(0, DecodeMetrics::target_frame);
-            StatusLine::idle(format!("Seeking {source} to frame {target}"))
+            StatusLine::idle(move || tr::decoder_seeking(target, source()))
         }
         DecodePhase::Buffering => {
             let buffered = decoder
                 .metrics()
                 .map_or(0, DecodeMetrics::buffered_milliseconds);
-            StatusLine::idle(format!(
-                "Decoder buffered {buffered} / {PREBUFFER_MILLISECONDS} ms"
-            ))
+            StatusLine::idle(move || tr::decoder_buffering(buffered, PREBUFFER_MILLISECONDS))
         }
         DecodePhase::Ready => {
             let metrics = decoder.metrics().expect("ready decode state has metrics");
-            StatusLine::ready(format!(
-                "Decoder ready: {} objects + {} LFE, {} ms buffered{}",
+            let (objects, lfe, buffered) = (
                 metrics.object_count(),
                 metrics.lfe_count(),
                 metrics.buffered_milliseconds(),
-                seek_index_suffix(decoder)
-            ))
+            );
+            let suffix = seek_index_suffix(decoder);
+            StatusLine::ready(move || tr::decoder_ready(buffered, lfe, objects) + &suffix.get())
         }
         DecodePhase::EndOfStream => {
             let metrics = decoder
                 .metrics()
                 .expect("end-of-stream decode state has metrics");
-            StatusLine::ready(format!(
-                "Decoded {source} to end: {} AUs, {} ms of scene PCM",
+            let (units, milliseconds) = (
                 metrics.decoded_access_units(),
-                metrics.decoded_milliseconds()
-            ))
+                metrics.decoded_milliseconds(),
+            );
+            StatusLine::ready(move || tr::decoder_ended(milliseconds, source(), units))
         }
-        DecodePhase::Failed => StatusLine::warning(format!(
-            "Decode failed for {source}: {}. Press Play to retry from the beginning.",
-            decoder.detail().unwrap_or("unknown decode error")
-        )),
+        DecodePhase::Failed => StatusLine::warning(move || {
+            tr::decoder_failed(
+                detail.clone().unwrap_or_else(tr::decoder_unknown_error),
+                source(),
+            )
+        }),
     }
 }
 
@@ -5396,48 +5431,41 @@ fn output_status_line(output: &OutputSnapshot, decoder: &DecoderSnapshot) -> Sta
     if output.is_preview() {
         return preview_status_line(output, decoder);
     }
+    let frame = output.playhead_frames();
+    let suffix = seek_index_suffix(decoder);
+    let error = output.error().map(str::to_owned);
     match output.phase() {
         OutputPhase::Unavailable | OutputPhase::Idle => decoder_status_line(decoder),
-        OutputPhase::Initializing => StatusLine::idle(format!("Opening {}", output.device_label())),
-        OutputPhase::Ready => StatusLine::ready(format!(
-            "Windows Spatial Audio ready: {} of {} dynamic slots reserved{}",
-            output.reserved_dynamic_objects(),
-            output.max_dynamic_objects(),
-            seek_index_suffix(decoder)
-        )),
-        OutputPhase::Playing if output.is_buffering() => StatusLine::idle(format!(
-            "Buffering audio output at frame {}{}",
-            output.playhead_frames(),
-            seek_index_suffix(decoder)
-        )),
-        OutputPhase::Playing if output.queued_output_frames().is_some() => {
-            StatusLine::ready(format!(
-                "Spatial playback at frame {}: {} queued output frames, {} underruns{}",
-                output.playhead_frames(),
-                output.queued_output_frames().unwrap_or(0),
-                output.underruns(),
-                seek_index_suffix(decoder)
-            ))
+        OutputPhase::Initializing => {
+            let device = output.device_label().to_owned();
+            StatusLine::idle(move || tr::output_opening(device.as_str()))
         }
-        OutputPhase::Playing => StatusLine::ready(format!(
-            "Spatial playback at frame {}: {} object buffers, {} underruns{}",
-            output.playhead_frames(),
-            output.object_buffer_submissions(),
-            output.underruns(),
-            seek_index_suffix(decoder)
-        )),
-        OutputPhase::Paused => StatusLine::idle(format!(
-            "Spatial playback paused at {} frames",
-            output.playhead_frames()
-        )),
-        OutputPhase::Ended => StatusLine::ready(format!(
-            "Spatial playback ended at frame {}",
-            output.playhead_frames()
-        )),
-        OutputPhase::Failed => StatusLine::warning(format!(
-            "Spatial audio output failed: {}",
-            output.error().unwrap_or("unknown native output error")
-        )),
+        OutputPhase::Ready => {
+            let (reserved, available) = (
+                output.reserved_dynamic_objects(),
+                output.max_dynamic_objects(),
+            );
+            StatusLine::ready(move || tr::output_ready(available, reserved) + &suffix.get())
+        }
+        OutputPhase::Playing if output.is_buffering() => {
+            StatusLine::idle(move || tr::output_buffering(frame) + &suffix.get())
+        }
+        OutputPhase::Playing if output.queued_output_frames().is_some() => {
+            let queued = output.queued_output_frames().unwrap_or(0);
+            let underruns = output.underruns();
+            StatusLine::ready(move || {
+                tr::output_playing_queued(frame, queued, underruns) + &suffix.get()
+            })
+        }
+        OutputPhase::Playing => {
+            let (buffers, underruns) = (output.object_buffer_submissions(), output.underruns());
+            StatusLine::ready(move || tr::output_playing(buffers, frame, underruns) + &suffix.get())
+        }
+        OutputPhase::Paused => StatusLine::idle(move || tr::output_paused(frame)),
+        OutputPhase::Ended => StatusLine::ready(move || tr::output_ended(frame)),
+        OutputPhase::Failed => StatusLine::warning(move || {
+            tr::output_failed(error.clone().unwrap_or_else(tr::output_unknown_error))
+        }),
     }
 }
 
@@ -5446,57 +5474,58 @@ fn output_status_line(output: &OutputSnapshot, decoder: &DecoderSnapshot) -> Sta
 /// The preview walks the decoded scene without an audio device behind it, so
 /// every line here says so rather than borrowing playback's vocabulary.
 fn preview_status_line(output: &OutputSnapshot, decoder: &DecoderSnapshot) -> StatusLine {
+    let frame = output.playhead_frames();
+    let suffix = seek_index_suffix(decoder);
     match output.phase() {
-        OutputPhase::Playing => StatusLine::ready(format!(
-            "Scene preview at frame {} · no audio output{}",
-            output.playhead_frames(),
-            seek_index_suffix(decoder)
-        )),
-        OutputPhase::Paused => StatusLine::idle(format!(
-            "Scene preview paused at {} frames · no audio output",
-            output.playhead_frames()
-        )),
-        OutputPhase::Ended => StatusLine::ready(format!(
-            "Scene preview ended at frame {}",
-            output.playhead_frames()
-        )),
-        OutputPhase::Failed => StatusLine::warning(format!(
-            "Scene preview failed: {}",
-            output.error().unwrap_or("unknown scene error")
-        )),
-        _ => StatusLine::ready(format!(
-            "Scene preview ready: {} objects, no audio output on this build{}",
-            output.reserved_dynamic_objects(),
-            seek_index_suffix(decoder)
-        )),
+        OutputPhase::Playing => {
+            StatusLine::ready(move || tr::preview_playing(frame) + &suffix.get())
+        }
+        OutputPhase::Paused => StatusLine::idle(move || tr::preview_paused(frame)),
+        OutputPhase::Ended => StatusLine::ready(move || tr::preview_ended(frame)),
+        OutputPhase::Failed => {
+            let error = output.error().map(str::to_owned);
+            StatusLine::warning(move || {
+                tr::preview_failed(error.clone().unwrap_or_else(tr::preview_unknown_error))
+            })
+        }
+        _ => {
+            let objects = output.reserved_dynamic_objects();
+            StatusLine::ready(move || tr::preview_ready(objects) + &suffix.get())
+        }
     }
 }
 
-fn seek_index_suffix(decoder: &DecoderSnapshot) -> String {
+/// How far seeking has come, appended to a status line. Empty when seeking
+/// needs no mention.
+fn seek_index_suffix(decoder: &DecoderSnapshot) -> i18n::Text {
     let Some(metrics) = decoder.metrics() else {
-        return String::new();
+        return String::new().into();
     };
     if metrics.waiting_for_seek_index() {
-        " · indexing seek map".to_owned()
+        tr::seek_indexing.into()
     } else if metrics.is_indexing() {
-        " · preparing seek checkpoints".to_owned()
+        tr::seek_checkpoints.into()
     } else {
-        metrics
-            .index_error()
-            .map_or_else(String::new, |error| format!(" · seek unavailable: {error}"))
+        let error = metrics.index_error().map(str::to_owned);
+        (move || {
+            error
+                .as_deref()
+                .map_or_else(String::new, tr::seek_unavailable)
+        })
+        .into()
     }
 }
 
-const fn decode_phase_label(phase: DecodePhase) -> &'static str {
+fn decode_phase_label(phase: DecodePhase) -> String {
     match phase {
-        DecodePhase::Unavailable => "Unavailable",
-        DecodePhase::Idle => "Idle",
-        DecodePhase::Opening => "Opening",
-        DecodePhase::Seeking => "Seeking",
-        DecodePhase::Buffering => "Buffering",
-        DecodePhase::Ready => "Ready",
-        DecodePhase::EndOfStream => "End of stream",
-        DecodePhase::Failed => "Failed",
+        DecodePhase::Unavailable => tr::phase_unavailable(),
+        DecodePhase::Idle => tr::phase_idle(),
+        DecodePhase::Opening => tr::phase_opening(),
+        DecodePhase::Seeking => tr::phase_seeking(),
+        DecodePhase::Buffering => tr::phase_buffering(),
+        DecodePhase::Ready => tr::phase_ready(),
+        DecodePhase::EndOfStream => tr::phase_end_of_stream(),
+        DecodePhase::Failed => tr::phase_failed(),
     }
 }
 
@@ -5529,26 +5558,34 @@ fn tracking_counts(
         name.union(badge).on_hover_text(hint);
     };
     pair(
-        if compact { "Scene" } else { "Scene relative" },
+        if compact {
+            tr::count_scene_short()
+        } else {
+            tr::count_scene()
+        },
         scene,
         theme::ACCENT,
         Color32::BLACK,
-        "Objects fixed in the scene at the current playback position, including unspecified policies and scene-relative fallbacks. Includes objects beyond the view limit; excludes LFE.",
+        tr::count_scene_hint(),
     );
     pair(
-        if compact { "Head" } else { "Head locked" },
+        if compact {
+            tr::count_head_short()
+        } else {
+            tr::count_head()
+        },
         locked,
         theme::ACCENT,
         Color32::WHITE,
-        "Objects with a head-relative policy at the current playback position. Includes objects beyond the view limit; excludes LFE.",
+        tr::count_head_hint(),
     );
     if let Some(count) = silent {
         pair(
-            "Silent",
+            tr::count_silent(),
             Some(count),
             theme::MUTED,
             theme::BACKGROUND,
-            "Objects with sustained zero post-gain samples in the selected meter window. Counts only the objects the view can draw; excludes LFE. Their gain rings stay on the floor.",
+            tr::count_silent_hint(),
         );
     }
 }
@@ -5612,57 +5649,47 @@ fn key_value(ui: &mut egui::Ui, key: &str, value: &str) {
     });
 }
 
-fn decode_metric_values(decoder: &DecoderSnapshot) -> [(&'static str, String, String); 4] {
+fn decode_metric_values(decoder: &DecoderSnapshot) -> [(String, String, String); 4] {
     let metrics = decoder.metrics();
     let phase = decode_phase_label(decoder.phase());
     [
         (
-            "OBJECTS",
+            tr::metric_objects(),
             metrics.map_or_else(|| "—".to_owned(), |value| value.object_count().to_string()),
-            metrics.map_or_else(
-                || phase.to_owned(),
-                |value| format!("presentation {}", value.presentation_index()),
-            ),
+            metrics.map_or(phase, |value| {
+                tr::metric_presentation(value.presentation_index())
+            }),
         ),
         (
-            "LFE",
+            tr::metric_lfe(),
             metrics.map_or_else(|| "—".to_owned(), |value| value.lfe_count().to_string()),
-            "Channel 0".to_owned(),
+            tr::metric_lfe_channel(),
         ),
         (
-            "POSITION",
+            tr::metric_position(),
             metrics.map_or_else(
                 || "—".to_owned(),
                 |value| {
                     if value.state_complete() {
-                        "READY"
+                        tr::metric_position_ready()
                     } else {
-                        "WAIT"
+                        tr::metric_position_wait()
                     }
-                    .to_owned()
                 },
             ),
-            metrics.map_or_else(
-                || "OAMD pending".to_owned(),
-                |value| format!("{} in-frame updates", value.metadata_updates()),
-            ),
+            metrics.map_or_else(tr::metric_oamd_pending, |value| {
+                tr::metric_updates(value.metadata_updates())
+            }),
         ),
         (
-            "BUFFER",
+            tr::metric_buffer(),
             metrics.map_or_else(
                 || "—".to_owned(),
                 |value| format!("{} ms", value.buffered_milliseconds()),
             ),
-            metrics.map_or_else(
-                || "Scene FIFO offline".to_owned(),
-                |value| {
-                    format!(
-                        "{} / {} frames",
-                        value.buffered_frames(),
-                        value.buffer_capacity_frames()
-                    )
-                },
-            ),
+            metrics.map_or_else(tr::metric_buffer_offline, |value| {
+                tr::metric_buffer_frames(value.buffered_frames(), value.buffer_capacity_frames())
+            }),
         ),
     ]
 }
@@ -5710,7 +5737,12 @@ fn metric_strip(ui: &mut egui::Ui, decoder: &DecoderSnapshot) {
                 .max_rect(cell)
                 .layout(Layout::top_down(Align::Min)),
             |ui| {
-                ui.label(RichText::new(title).size(10.0).strong().color(theme::MUTED));
+                ui.label(
+                    RichText::new(title.to_uppercase())
+                        .size(10.0)
+                        .strong()
+                        .color(theme::MUTED),
+                );
                 ui.label(RichText::new(&value).size(21.0).strong().color(theme::TEXT));
                 ui.label(RichText::new(&detail).size(10.0).color(theme::MUTED));
             },
@@ -5770,7 +5802,7 @@ fn draw_diagnostics_content(
                             metrics.map_or("Not connected", |value| value.container().label()),
                         );
                         ui.separator();
-                        key_value(ui, "Decoder session", decode_phase_label(decoder.phase()));
+                        key_value(ui, "Decoder session", &decode_phase_label(decoder.phase()));
                         ui.separator();
                         key_value(
                             ui,

@@ -6,6 +6,7 @@ use super::{
     decoder_status_line, egui, scene3d, should_handle_completed_item,
     should_replay_current_on_completion, shuffled_source_index,
 };
+use crate::i18n::tr;
 use crate::library::Notice;
 use crate::playlist::{Entry, reordered};
 use crate::playlist_ui::Action;
@@ -124,9 +125,9 @@ impl PlayerApp {
         }
         self.demo = on;
         self.status = StatusLine::idle(if on {
-            "Opening the built-in demo"
+            tr::status_demo_opening
         } else {
-            "Stopped the built-in demo"
+            tr::status_demo_stopped
         });
     }
 
@@ -442,7 +443,8 @@ impl PlayerApp {
             self.failed_candidates.clear();
             self.shuffle_history.clear();
         }
-        self.status = StatusLine::idle(format!("Opening {}", entry.source.display_name()));
+        let name = entry.source.display_name().to_string();
+        self.status = StatusLine::idle(move || tr::status_opening(name.as_str()));
         self.cursor = Some(PlaybackCursor::new(list, entry));
         self.checkpoint = SessionState {
             browse: self.library.desired_browse,
@@ -580,7 +582,11 @@ impl PlayerApp {
         if self.marked_failure_key != Some(key) {
             self.marked_failure_key = Some(key);
             if let Some(cursor) = &self.cursor {
-                let error = decoder_status_line(self.decoder.snapshot()).text;
+                // Stored with the media and read back in another session, so
+                // written in English like every other worker's message.
+                let error = crate::i18n::with_language(crate::i18n::Language::English, || {
+                    decoder_status_line(self.decoder.snapshot()).text.get()
+                });
                 self.library
                     .mutate(Mutation::MediaError(cursor.entry.media, Some(error)));
                 self.failed_candidates.insert(cursor.entry.id);
@@ -655,21 +661,21 @@ impl PlayerApp {
             self.checkpoint.frame = 0;
             self.checkpoint.stamp = stamp;
             self.status = StatusLine::warning(if changed || invalid_rate {
-                "Media changed; prepared from the beginning"
+                tr::status_media_changed
             } else if ended {
-                "Finished item prepared from the beginning"
+                tr::status_finished_item
             } else {
-                "Saved position cannot be restored; prepared from the beginning"
+                tr::status_position_lost
             });
-            self.library.message.clone_from(&self.status.text);
+            self.library.message = self.status.text.clone();
             self.playback_intent = false;
         } else if saved.frame > 0 {
             match self.decoder.seek(saved.frame) {
-                Ok(()) => self.status = StatusLine::idle("Restored saved position"),
+                Ok(()) => self.status = StatusLine::idle(tr::status_position_restored),
                 Err(error) => {
                     self.status = StatusLine::warning(error);
                     self.checkpoint.frame = 0;
-                    self.library.message.clone_from(&self.status.text);
+                    self.library.message = self.status.text.clone();
                     self.playback_intent = false;
                 }
             }

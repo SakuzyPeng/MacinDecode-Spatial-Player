@@ -207,3 +207,37 @@ fn the_preference_saves_as_a_tag_and_reads_anything() {
         );
     }
 }
+
+/// Generated parameters follow the variables' alphabetical order, not the
+/// order they appear in the text, so renaming a variable can move it to a
+/// different position without any compile error. These calls pass a distinct
+/// value to each parameter and check that each value lands where the call
+/// sites in `app.rs` expect it.
+#[test]
+fn several_arguments_land_in_their_own_places() {
+    assert_eq!(
+        tr::device_static_dynamic(5, 1),
+        "1 static + 5 dynamic · fixed orientation"
+    );
+    assert_eq!(
+        tr::device_too_small(4, 9),
+        "Needs 9 dynamic objects; endpoint provides 4"
+    );
+    assert_eq!(tr::metric_buffer_frames(3, 8), "3 / 8 frames");
+    assert_eq!(
+        tr::decoder_ready(300, 1, 12),
+        "Decoder ready: 12 objects + 1 LFE, 300 ms buffered"
+    );
+    assert_eq!(
+        tr::decoder_ended(2000, "a.m4a", 60),
+        "Decoded a.m4a to end: 60 AUs, 2000 ms of scene PCM"
+    );
+    assert_eq!(
+        tr::output_playing(16, 480, 2),
+        "Spatial playback at frame 480: 16 object buffers, 2 underruns"
+    );
+    assert_eq!(
+        tr::output_playing_queued(480, 1024, 2),
+        "Spatial playback at frame 480: 1024 queued output frames, 2 underruns"
+    );
+}

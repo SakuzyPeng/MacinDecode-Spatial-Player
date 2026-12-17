@@ -134,7 +134,11 @@ pub struct LibraryController {
     pub desired_playing: Option<PlaylistId>,
     pub ready: bool,
     pub error: Option<String>,
-    pub message: String,
+    /// Formatted when drawn. The worker's own messages arrive in English.
+    pub message: crate::i18n::Text,
+    /// Whether anything has replaced the loading message, which the first
+    /// snapshot then leaves alone.
+    message_replaced: bool,
     pub sofa_index: Option<Vec<crate::file_catalog::Entry>>,
     pub hptf_index: Option<Vec<crate::file_catalog::Entry>>,
 }
@@ -185,7 +189,8 @@ impl LibraryController {
             desired_playing: None,
             ready: false,
             error,
-            message: "Loading library…".into(),
+            message: crate::i18n::tr::library_loading.into(),
+            message_replaced: false,
             sofa_index: None,
             hptf_index: None,
         }
@@ -288,8 +293,8 @@ impl LibraryController {
                     self.browse = snapshot.browse;
                     self.desired_browse = self.browse.as_ref().map(|p| p.summary.id);
                     self.desired_playing = self.playing.as_ref().map(|p| p.summary.id);
-                    if !self.ready && self.message == "Loading library…" {
-                        self.message = "Library ready".into();
+                    if !self.ready && !self.message_replaced {
+                        self.message = crate::i18n::tr::library_ready.into();
                     }
                     self.ready = true;
                     notices.push(Notice::PlayingChanged {
@@ -299,7 +304,8 @@ impl LibraryController {
                 }
                 Event::Message(message) => {
                     if !message.is_empty() {
-                        self.message = message;
+                        self.message = message.into();
+                        self.message_replaced = true;
                     }
                 }
                 Event::FileIndex(kind, files) => *self.index_slot(kind) = Some(files),
@@ -316,7 +322,8 @@ impl LibraryController {
                 }
                 Event::Recovered => {
                     self.error = None;
-                    self.message = "Storage available; repeat any failed playlist operation".into();
+                    self.message = crate::i18n::tr::library_recovered.into();
+                    self.message_replaced = true;
                 }
                 Event::Done => self.pending = self.pending.saturating_sub(1),
             }

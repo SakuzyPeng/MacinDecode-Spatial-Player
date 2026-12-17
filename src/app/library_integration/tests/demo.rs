@@ -645,7 +645,12 @@ fn demo_preflight_and_metadata_compatibility_use_the_selected_renderer() {
     let request = app.decoder.request_id();
     for _ in 0..3 {
         app.tick(&ctx, true);
-        assert!(app.status.text.contains("object 4 at frame 0 has z=-0.35"));
+        assert!(
+            app.status
+                .text
+                .get()
+                .contains("object 4 at frame 0 has z=-0.35")
+        );
         assert_eq!(app.decoder.request_id(), request);
         assert!(app.decoder.snapshot().metrics().is_none());
     }
@@ -677,7 +682,7 @@ fn demo_preflight_and_metadata_compatibility_use_the_selected_renderer() {
     settings.triple_balance_metadata_compatibility = false;
     app.change_output_settings(settings.clone(), &ctx);
     app.tick(&ctx, true);
-    assert!(app.demo && app.status.text.contains("Demo incompatible"));
+    assert!(app.demo && app.status.text.get().contains("Demo incompatible"));
     settings.triple_balance_metadata_compatibility = true;
     app.change_output_settings(settings, &ctx);
     until(&mut app, &ctx, |a| {
