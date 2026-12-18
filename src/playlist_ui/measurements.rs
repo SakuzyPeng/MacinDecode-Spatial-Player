@@ -1,7 +1,7 @@
 //! Playlist cards keep selections and compact progress only. Closing the
 //! management window leaves the jobs owned by the application.
 use super::{Action, PlaylistId, PlaylistSummary, egui};
-use crate::{app::ActiveEngine, theme, ui_kit};
+use crate::{app::ActiveEngine, i18n::tr, theme, ui_kit};
 use std::collections::HashMap;
 
 #[derive(Default)]
@@ -33,16 +33,13 @@ impl ScanStatus {
 
     fn label(&self) -> String {
         let state = if self.pending {
-            format!("{} running", self.running)
+            tr::measure_running(self.running)
         } else if self.cancelled {
-            "Cancelled".into()
+            tr::measure_cancelled()
         } else {
-            "Done".into()
+            tr::measure_done()
         };
-        format!(
-            "{}/{} · {} cached · {} failed · {state}",
-            self.completed, self.total, self.cached, self.failed
-        )
+        tr::measure_progress(self.cached, self.completed, self.failed, state, self.total)
     }
 
     #[allow(clippy::cast_precision_loss, reason = "fraction for the progress bar")]
@@ -55,20 +52,24 @@ impl ScanStatus {
         );
         if self.failed > 0 {
             let label = if self.failed > self.errors.len() {
-                "First 20 errors"
+                tr::measure_first_errors()
             } else {
-                "Show errors"
+                tr::measure_show_errors()
             };
-            ui.collapsing(label, |ui| {
-                for message in &self.errors {
-                    ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(message).color(theme::WARNING).small(),
-                        )
-                        .wrap(),
-                    );
-                }
-            });
+            // A fixed id: the header's text follows the language and the count,
+            // and neither may close a list someone has opened.
+            egui::CollapsingHeader::new(label)
+                .id_salt("measure-errors")
+                .show(ui, |ui| {
+                    for message in &self.errors {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(message).color(theme::WARNING).small(),
+                            )
+                            .wrap(),
+                        );
+                    }
+                });
         }
     }
 }
@@ -89,7 +90,11 @@ impl Measurements {
         ui.add_space(4.);
         ui.horizontal_wrapped(|ui| {
             let expanded = self.expanded.contains_key(&id);
-            if ui.selectable_label(expanded, "Measure loudness").clicked() && !pending {
+            if ui
+                .selectable_label(expanded, tr::measure_loudness())
+                .clicked()
+                && !pending
+            {
                 if expanded {
                     self.expanded.remove(&id);
                 } else {
@@ -99,7 +104,7 @@ impl Measurements {
             if let Some(s) = status {
                 ui.small(s.label());
             }
-            if pending && ui.button("Cancel").clicked() {
+            if pending && ui.button(tr::measure_cancel()).clicked() {
                 action = Some(Action::CancelMeasurement(id));
             }
         });
@@ -130,22 +135,20 @@ impl Measurements {
                         }
                     }
                 });
-                ui.small("Uses each engine’s current settings. Saved measurements are skipped.");
+                ui.small(tr::measure_note());
                 if !pending {
                     ui.horizontal_wrapped(|ui| {
                         let count = list.count * selected.len();
                         if ui
-                            .add_enabled_ui(count > 0, |ui| ui_kit::primary_button(ui, "Start"))
+                            .add_enabled_ui(count > 0, |ui| {
+                                ui_kit::primary_button(ui, &tr::measure_start())
+                            })
                             .inner
                             .clicked()
                         {
                             action = Some(Action::Measure(id, selected.clone()));
                         }
-                        ui.small(format!(
-                            "{} tracks × {} outputs",
-                            list.count,
-                            selected.len()
-                        ));
+                        ui.small(tr::measure_tracks_outputs(selected.len(), list.count));
                     });
                 }
             });

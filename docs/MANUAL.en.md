@@ -79,9 +79,10 @@ metric strip, the meter bank, the transport and the status line), the **Manage p
 lyrics (the display settings, the Lyrics Inspector, the quick menu and the stage's context menu),
 the bitstream card and the **Bitstream Details** window, the **Visual settings** page, the playback
 diagnostics window, the SAF HRTF, Room and Speakers engine pages, the Headphones and Head tracking
-pages (with the head puck in the scene header) and the frame of the settings window are translated. The field names and values in Bitstream Details are specification terms and stay in
-English. Volume leveling, Export Video, the PoseBridge device window and the remaining windows stay
-in English for now.
+pages (with the head puck in the scene header), volume leveling (with Measure loudness) and the
+frame of the settings window are translated. The field names and values in Bitstream Details are specification terms and stay in
+English. Export Video, the PoseBridge device window and the remaining windows stay in English for
+now.
 
 ## Volume leveling
 

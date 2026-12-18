@@ -562,7 +562,9 @@ fn compact_transport_keeps_all_three_segments_on_one_line() {
         let mut line = Vec::new();
         for shape in output.shapes {
             if let egui::Shape::Text(text) = shape.shape
-                && MODES.iter().any(|(_, name)| *name == text.galley.job.text)
+                && modes()
+                    .iter()
+                    .any(|(_, name)| *name == text.galley.job.text)
             {
                 let bounds = text.visual_bounding_rect();
                 assert!(

@@ -1,0 +1,39 @@
+## Volume leveling: the switch above the volume slider, its card on the Output
+## & Mode page (src/app/leveling.rs), and Manage playlists → Measure loudness
+## (src/playlist_ui/measurements.rs). LUFS and true-peak are unit names.
+## Analysis errors come from the worker and stay as they are.
+
+leveling-title = Volume leveling
+leveling-off = Off
+leveling-wait = Wait
+leveling-fast = Fast
+leveling-target = Target −18 LUFS · 1 dB true-peak headroom · maximum boost 12 dB
+leveling-description = Wait measures before playback. Fast starts at the original level and fades in the measured gain over one second. Peak protection starts once the gain is applied. Both use saved results from the first frame.
+leveling-measurement = Measurement
+leveling-route-windows = Reference speaker render (7.1.4 for objects)
+leveling-route-system = Speaker signal before system spatialization
+leveling-route-binaural = Binaural · current HpTF · facing forward
+
+## The status line.
+
+leveling-ready-next = Ready to measure the next track
+leveling-measuring = Measuring track loudness…
+leveling-measuring-percent = Measuring track loudness · { $percent }%…
+leveling-result = { $summary } · Gain { $gain } dB
+leveling-saved = Saved result
+leveling-not-saved = Not saved ({ $error })
+leveling-failed = Original level · { $message }
+
+## Measure loudness, per playlist.
+
+measure-loudness = Measure loudness
+measure-cancel = Cancel
+measure-start = Start
+measure-note = Uses each engine’s current settings. Saved measurements are skipped.
+measure-tracks-outputs = { $tracks } tracks × { $outputs } outputs
+measure-progress = { $completed }/{ $total } · { $cached } cached · { $failed } failed · { $state }
+measure-running = { $count } running
+measure-cancelled = Cancelled
+measure-done = Done
+measure-first-errors = First 20 errors
+measure-show-errors = Show errors

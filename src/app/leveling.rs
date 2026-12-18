@@ -420,27 +420,27 @@ impl Leveling {
 
     pub(super) fn status(&self, duration: Option<u64>) -> String {
         match self.current.as_ref().map(|(_, state)| state) {
-            None => "Ready to measure the next track".into(),
+            None => tr::leveling_ready_next(),
             Some(State::Scanning(scan)) => {
                 let frames = scan.progress.frames.load(Ordering::Relaxed);
-                let percent = duration
+                duration
                     .filter(|&n| n > 0)
-                    .map(|n| format!(" · {}%", (frames.saturating_mul(100) / n).min(99)))
-                    .unwrap_or_default();
-                format!("Measuring track loudness{percent}…")
+                    .map_or_else(tr::leveling_measuring, |n| {
+                        tr::leveling_measuring_percent((frames.saturating_mul(100) / n).min(99))
+                    })
             }
             Some(State::Ready(report)) => {
                 let m = report.measurement;
-                let cache = if let Some(error) = &report.warning {
-                    format!(" · Not saved ({error})")
+                let result = tr::leveling_result(format!("{:+.1}", m.gain_db()), m.summary());
+                if let Some(error) = &report.warning {
+                    format!("{result} · {}", tr::leveling_not_saved(error.as_str()))
                 } else if report.cached {
-                    " · Saved result".to_string()
+                    format!("{result} · {}", tr::leveling_saved())
                 } else {
-                    String::new()
-                };
-                format!("{} · Gain {:+.1} dB{cache}", m.summary(), m.gain_db())
+                    result
+                }
             }
-            Some(State::Failed(message)) => format!("Original level · {message}"),
+            Some(State::Failed(message)) => tr::leveling_failed(message.as_str()),
         }
     }
 
@@ -700,14 +700,19 @@ struct Automatic {
     order: std::collections::VecDeque<EntryId>,
 }
 
-const LABEL: &str = "Volume leveling";
-const MODES: [(LevelingMode, &str); 3] = [
-    (LevelingMode::Off, "Off"),
-    (LevelingMode::Wait, "Wait"),
-    (LevelingMode::Fast, "Fast"),
-];
-const DESCRIPTION: &str = "Wait measures before playback. Fast starts at the original level and fades in the measured gain over one second. Peak protection starts once the gain is applied. Both use saved results from the first frame.";
-const TARGET_TEXT: &str = "Target −18 LUFS · 1 dB true-peak headroom · maximum boost 12 dB";
+/// The three modes with their names, worded when drawn.
+fn modes() -> [(LevelingMode, String); 3] {
+    [
+        (LevelingMode::Off, tr::leveling_off()),
+        (LevelingMode::Wait, tr::leveling_wait()),
+        (LevelingMode::Fast, tr::leveling_fast()),
+    ]
+}
+
+/// `ui_kit`'s segmented controls borrow their labels.
+fn borrowed(modes: &[(LevelingMode, String); 3]) -> [(LevelingMode, &str); 3] {
+    modes.each_ref().map(|(mode, name)| (*mode, name.as_str()))
+}
 
 impl PlayerApp {
     fn leveling_status(&self) -> String {
@@ -719,13 +724,11 @@ impl PlayerApp {
         self.leveling.status(duration)
     }
 
-    fn leveling_route(&self) -> &'static str {
+    fn leveling_route(&self) -> String {
         match self.output.settings().mode.resolved() {
-            SpatialBackendKind::WindowsSpatialAudio => {
-                "Reference speaker render (7.1.4 for objects)"
-            }
-            SpatialBackendKind::SystemSpatial => "Speaker signal before system spatialization",
-            _ => "Binaural · current HpTF · facing forward",
+            SpatialBackendKind::WindowsSpatialAudio => tr::leveling_route_windows(),
+            SpatialBackendKind::SystemSpatial => tr::leveling_route_system(),
+            _ => tr::leveling_route_binaural(),
         }
     }
 
@@ -743,14 +746,15 @@ impl PlayerApp {
                 ui.spacing_mut().button_padding = egui::vec2(2., 0.);
                 ui.spacing_mut().interact_size.y = 15.;
                 ui.label(
-                    egui::RichText::new(LABEL)
+                    egui::RichText::new(tr::leveling_title())
                         .size(10.5)
                         .color(crate::theme::MUTED),
                 );
+                let modes = modes();
                 crate::ui_kit::segmented_sized(
                     ui,
                     &mut self.preferences.volume_leveling,
-                    &MODES,
+                    &borrowed(&modes),
                     egui::vec2((volume.width() - 12.) / 3., 16.),
                 )
             },
@@ -759,8 +763,8 @@ impl PlayerApp {
             ui.ctx().request_repaint();
         }
         response.response.on_hover_ui(|ui| {
-            ui.label(TARGET_TEXT);
-            ui.label(DESCRIPTION);
+            ui.label(tr::leveling_target());
+            ui.label(tr::leveling_description());
             if self.preferences.volume_leveling != LevelingMode::Off {
                 ui.label(self.leveling_status());
                 ui.label(self.leveling_route());
@@ -772,14 +776,19 @@ impl PlayerApp {
         ui.add_space(14.);
         crate::ui_kit::card(ui, |ui| {
             crate::ui_kit::horizontal_controls(ui, |ui| {
-                ui.strong(LABEL);
-                if crate::ui_kit::segmented(ui, &mut self.preferences.volume_leveling, &MODES) {
+                ui.strong(tr::leveling_title());
+                let modes = modes();
+                if crate::ui_kit::segmented(
+                    ui,
+                    &mut self.preferences.volume_leveling,
+                    &borrowed(&modes),
+                ) {
                     ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
                 }
             });
-            ui.label(egui::RichText::new(TARGET_TEXT).size(11.5));
+            ui.label(egui::RichText::new(tr::leveling_target()).size(11.5));
             ui.label(
-                egui::RichText::new(DESCRIPTION)
+                egui::RichText::new(tr::leveling_description())
                     .size(11.5)
                     .color(crate::theme::MUTED),
             );
@@ -790,7 +799,7 @@ impl PlayerApp {
                         .size(11.5)
                         .color(crate::theme::TEXT),
                 );
-                crate::ui_kit::key_value(ui, "Measurement", self.leveling_route());
+                crate::ui_kit::key_value(ui, &tr::leveling_measurement(), &self.leveling_route());
             }
         });
     }

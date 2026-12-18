@@ -569,6 +569,24 @@ conjunctions by hand.
   Linux never compiles `posebridge_input`; to check it there, build a *copy* of the repository with
   `posebridge-core`'s target list extended to Linux and `RUSTFLAGS="--cfg posebridge_input"` (needs
   `libdbus-1-dev` and `libudev-dev`), never the repository itself.
+  To type-check the Windows side from Linux, including `macinrender_output`, `windows_spatial_output`
+  and `posebridge_input`, check `x86_64-pc-windows-gnu` with MinGW-w64
+  (`g++-mingw-w64-x86-64-posix`) and override the two native build scripts, which assume MSVC.
+  Nothing is linked, so it is a check, not a build; `video_export` stays off because its SDK is
+  MSVC-only:
+
+  ```bash
+  CC_x86_64_pc_windows_gnu=x86_64-w64-mingw32-gcc-posix CXX_x86_64_pc_windows_gnu=x86_64-w64-mingw32-g++-posix \
+  cargo clippy -p macindecode-spatial-player --target x86_64-pc-windows-gnu --all-targets \
+    --no-default-features --features decode,macinrender,posebridge,openjoc \
+    --config 'target.x86_64-pc-windows-gnu.mradm_islands.rustc-link-lib=[]' \
+    --config 'target.x86_64-pc-windows-gnu.macinrender.rustc-cfg=["native_macinrender"]' \
+    --config "target.x86_64-pc-windows-gnu.macinrender.source_dir=\"$MACINRENDER_SOURCE_DIR\"" \
+    --config 'target.x86_64-pc-windows-gnu.rustflags=["--check-cfg=cfg(native_macinrender)"]' -- -D warnings
+  ```
+
+  `MACINRENDER_SOURCE_DIR` is a MacinRender checkout at the pinned commit (the tests read its
+  fixtures by path). macOS-only code (`target_os = "macos"`) is still not covered.
 - **`spatial_output`** = the union, i.e. *some* real output exists. Deliberately rare now (a repaint
   cadence and one test) — prefer the specific gate that matches the code you are writing.
 
