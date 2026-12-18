@@ -36,12 +36,12 @@ openjoc-joc = { path = "vendor/openjoc-joc" }
 # Only the binding classifier is needed. The upstream session
 # API also pulls in openjoc-render, which enables RustFFT's default features.
 openjoc-api = { path = "vendor/openjoc-api", optional = true }
-openjoc-eac3 = { git = "https://github.com/SakuzyPeng/OpenJOC.git", rev = "0b94c5e5e9e053edc4097e75f0deb4861bdae36d", default-features = false, optional = true }
-openjoc-joc = { git = "https://github.com/SakuzyPeng/OpenJOC.git", rev = "0b94c5e5e9e053edc4097e75f0deb4861bdae36d", default-features = false, features = ["object-pcm"], optional = true }
-openjoc-scene = { git = "https://github.com/SakuzyPeng/OpenJOC.git", rev = "0b94c5e5e9e053edc4097e75f0deb4861bdae36d", default-features = false, optional = true }
-openjoc-oamd = { git = "https://github.com/SakuzyPeng/OpenJOC.git", rev = "0b94c5e5e9e053edc4097e75f0deb4861bdae36d", default-features = false, optional = true }
-openjoc-emdf = { git = "https://github.com/SakuzyPeng/OpenJOC.git", rev = "0b94c5e5e9e053edc4097e75f0deb4861bdae36d", default-features = false, optional = true }
-openjoc-container = { git = "https://github.com/SakuzyPeng/OpenJOC.git", rev = "0b94c5e5e9e053edc4097e75f0deb4861bdae36d", default-features = false, optional = true }
+openjoc-eac3 = { git = "https://github.com/SakuzyPeng/OpenJOC.git", rev = "9b4ec626256e2f797bb4f167c2157e1b5b27c34f", default-features = false, optional = true }
+openjoc-joc = { git = "https://github.com/SakuzyPeng/OpenJOC.git", rev = "9b4ec626256e2f797bb4f167c2157e1b5b27c34f", default-features = false, features = ["object-pcm"], optional = true }
+openjoc-scene = { git = "https://github.com/SakuzyPeng/OpenJOC.git", rev = "9b4ec626256e2f797bb4f167c2157e1b5b27c34f", default-features = false, optional = true }
+openjoc-oamd = { git = "https://github.com/SakuzyPeng/OpenJOC.git", rev = "9b4ec626256e2f797bb4f167c2157e1b5b27c34f", default-features = false, optional = true }
+openjoc-emdf = { git = "https://github.com/SakuzyPeng/OpenJOC.git", rev = "9b4ec626256e2f797bb4f167c2157e1b5b27c34f", default-features = false, optional = true }
+openjoc-container = { git = "https://github.com/SakuzyPeng/OpenJOC.git", rev = "9b4ec626256e2f797bb4f167c2157e1b5b27c34f", default-features = false, optional = true }
 eframe = { version = "=0.36.1", default-features = false, features = [
     "accesskit",
     "default_fonts",

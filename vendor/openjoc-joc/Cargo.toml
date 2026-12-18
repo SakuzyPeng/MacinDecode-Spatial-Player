@@ -1,6 +1,6 @@
 [package]
 name = "openjoc-joc"
-version = "0.21.1"
+version = "0.22.1"
 description = "ETSI JOC payload parsing and reconstruction-basis decoding"
 edition = "2024"
 license = "Apache-2.0"
@@ -12,8 +12,8 @@ object-pcm = []
 
 [dependencies]
 num-complex = "0.4"
-openjoc-bitio = { version = "0.21.1", git = "https://github.com/SakuzyPeng/OpenJOC.git", rev = "0b94c5e5e9e053edc4097e75f0deb4861bdae36d" }
-openjoc-qmf = { version = "0.21.1", git = "https://github.com/SakuzyPeng/OpenJOC.git", rev = "0b94c5e5e9e053edc4097e75f0deb4861bdae36d" }
+openjoc-bitio = { version = "0.22.1", git = "https://github.com/SakuzyPeng/OpenJOC.git", rev = "9b4ec626256e2f797bb4f167c2157e1b5b27c34f" }
+openjoc-qmf = { version = "0.22.1", git = "https://github.com/SakuzyPeng/OpenJOC.git", rev = "9b4ec626256e2f797bb4f167c2157e1b5b27c34f" }
 serde = { version = "1", features = ["derive"] }
 
 [lints.rust]

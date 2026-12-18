@@ -1,6 +1,6 @@
 [package]
 name = "openjoc-api"
-version = "0.21.1"
+version = "0.22.1"
 description = "OpenJOC binding classifier used by the player"
 edition = "2024"
 license = "Apache-2.0"
@@ -8,7 +8,7 @@ repository = "https://github.com/chyinan/OpenJOC"
 rust-version = "1.89"
 
 [dependencies]
-openjoc-eac3 = { git = "https://github.com/SakuzyPeng/OpenJOC.git", rev = "0b94c5e5e9e053edc4097e75f0deb4861bdae36d" }
-openjoc-emdf = { git = "https://github.com/SakuzyPeng/OpenJOC.git", rev = "0b94c5e5e9e053edc4097e75f0deb4861bdae36d" }
-openjoc-oamd = { git = "https://github.com/SakuzyPeng/OpenJOC.git", rev = "0b94c5e5e9e053edc4097e75f0deb4861bdae36d" }
-openjoc-scene = { git = "https://github.com/SakuzyPeng/OpenJOC.git", rev = "0b94c5e5e9e053edc4097e75f0deb4861bdae36d" }
+openjoc-eac3 = { git = "https://github.com/SakuzyPeng/OpenJOC.git", rev = "9b4ec626256e2f797bb4f167c2157e1b5b27c34f" }
+openjoc-emdf = { git = "https://github.com/SakuzyPeng/OpenJOC.git", rev = "9b4ec626256e2f797bb4f167c2157e1b5b27c34f" }
+openjoc-oamd = { git = "https://github.com/SakuzyPeng/OpenJOC.git", rev = "9b4ec626256e2f797bb4f167c2157e1b5b27c34f" }
+openjoc-scene = { git = "https://github.com/SakuzyPeng/OpenJOC.git", rev = "9b4ec626256e2f797bb4f167c2157e1b5b27c34f" }
