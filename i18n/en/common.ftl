@@ -8,3 +8,5 @@
 
 common-active = Active
 common-standby = Standby
+common-on = ON
+common-off = OFF

@@ -83,8 +83,6 @@ room-reset-speaker = Reset speaker to unity
 
 room-screen-mapping = Screen mapping
     .note = Move screen-referenced objects onto reproduction screen
-room-on = ON
-room-off = OFF
 room-reproduction = Reproduction screen
     .hint = The screen this programme is watched on. Screen-referenced objects move from the reference screen onto it; everything else stays where it is.
 room-reference = Reference screen

@@ -457,9 +457,9 @@ impl PlayerApp {
                     ui_kit::badge(
                         ui,
                         &if settings.room_screen.maps() {
-                            tr::room_on()
+                            tr::common_on()
                         } else {
-                            tr::room_off()
+                            tr::common_off()
                         },
                         if settings.room_screen.maps() {
                             BadgeTone::Success
@@ -946,9 +946,9 @@ fn draw_global_field_box(
             ui_kit::control_badge(
                 ui,
                 &if level.muted {
-                    tr::room_off()
+                    tr::common_off()
                 } else {
-                    tr::room_on()
+                    tr::common_on()
                 },
                 if level.muted {
                     BadgeTone::Warning
@@ -993,7 +993,7 @@ fn draw_global_field_box(
             .on_hover_text(help);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let readout = if level.muted {
-                    tr::room_off()
+                    tr::common_off()
                 } else if level.db > 0 {
                     format!("+{} dB", level.db)
                 } else {

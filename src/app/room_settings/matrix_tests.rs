@@ -6,6 +6,7 @@ struct Page {
     ctx: egui::Context,
     draft: RoomLevels,
     matrix: RoomMatrixUiState,
+    width: f32,
     time: f64,
 }
 
@@ -18,6 +19,7 @@ impl Page {
             ctx,
             draft: RoomLevels::default(),
             matrix: RoomMatrixUiState::default(),
+            width: 366.,
             time: 0.0,
         }
     }
@@ -29,7 +31,7 @@ impl Page {
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
-                    egui::vec2(366., 660.),
+                    egui::vec2(self.width, 660.),
                 )),
                 time: Some(self.time),
                 events,
@@ -83,15 +85,16 @@ impl Page {
     }
 
     fn open(&mut self) -> egui::FullOutput {
+        let label = tr::room_per_channel();
         let (closed, _) = self.frame(vec![]);
-        let checkbox = node(&closed, "Per-channel Early / Late");
+        let checkbox = node(&closed, &label);
         assert_eq!(checkbox.toggled(), Some(egui::accesskit::Toggled::False));
         let rect = bounds(checkbox);
         self.click(egui::pos2(rect.left() + 10., rect.center().y));
         self.frame(vec![]);
         let (open, _) = self.frame(vec![]);
         assert_eq!(
-            node(&open, "Per-channel Early / Late").toggled(),
+            node(&open, &label).toggled(),
             Some(egui::accesskit::Toggled::True)
         );
         open
@@ -121,6 +124,7 @@ fn bounds(node: &egui::accesskit::Node) -> egui::Rect {
 }
 
 fn first_toggle(output: &egui::FullOutput) -> egui::Rect {
+    let on = tr::common_on();
     output
         .platform_output
         .accesskit_update
@@ -128,7 +132,7 @@ fn first_toggle(output: &egui::FullOutput) -> egui::Rect {
         .unwrap()
         .nodes
         .iter()
-        .filter(|(_, n)| n.label() == Some("ON"))
+        .filter(|(_, n)| n.label() == Some(on.as_str()))
         .map(|(_, n)| bounds(n))
         .min_by(|a, b| {
             a.top()
@@ -206,23 +210,42 @@ fn matrix_controls_survive_restart_without_applying_levels() {
 
 #[test]
 fn matrix_shows_eight_rows_and_has_consistent_control_sizes() {
-    let mut page = Page::new();
+    for language in crate::i18n::Language::ALL {
+        crate::i18n::with_language(language, || {
+            check_matrix_controls(366.);
+            // A 460-point settings page leaves 430 points inside the card.
+            check_matrix_controls(430.);
+        });
+    }
+}
+
+fn check_matrix_controls(width: f32) {
+    let mut page = Page {
+        width,
+        ..Page::new()
+    };
     let open = page.open();
     assert!(
         visible_speakers(&open).len() >= 8,
         "{:?}",
         visible_speakers(&open)
     );
-    let tab_size = bounds(node(&open, "All")).size();
+    let tab_size = bounds(node(&open, &tr::room_layer_all())).size();
+    let first = bounds(node(&open, &tr::room_layout_tab(5, "5.1")));
+    assert_eq!(first.size(), tab_size);
     for name in [
-        "5.1 (5 ch)",
-        "7.1.4 (11 ch)",
-        "9.1.6 (15 ch)",
-        "22.2 (22 ch)",
-        "Mid",
-        "Upper",
+        tr::room_layout_tab(11, "7.1.4"),
+        tr::room_layout_tab(15, "9.1.6"),
+        tr::room_layout_tab(22, "22.2"),
     ] {
-        assert_eq!(bounds(node(&open, name)).size(), tab_size);
+        let tab = bounds(node(&open, &name));
+        assert_eq!(tab.size(), tab_size, "{name}");
+        if width >= 430. {
+            assert!((tab.top() - first.top()).abs() < 0.5, "{name} wrapped");
+        }
+    }
+    for name in [tr::room_layer_mid(), tr::room_layer_upper()] {
+        assert_eq!(bounds(node(&open, &name)).size(), tab_size);
     }
     let toggle = first_toggle(&open);
     let (_, trim) = open
@@ -236,6 +259,7 @@ fn matrix_shows_eight_rows_and_has_consistent_control_sizes() {
         .unwrap();
     assert_eq!(bounds(trim).size(), toggle.size());
     let painted = crate::ui_kit::tests::painted_frame_at(&open, toggle.center());
+    let reset = tr::room_reset();
     let mut peers = 0;
     let mut row_reset = None;
     for (_, widget) in &open
@@ -250,12 +274,12 @@ fn matrix_shows_eight_rows_and_has_consistent_control_sizes() {
             && (rect.center().y - toggle.center().y).abs() < 0.5
             && (widget.role() == egui::accesskit::Role::SpinButton
                 || (widget.role() == egui::accesskit::Role::Button
-                    && widget.label() == Some("Reset")))
+                    && widget.label() == Some(reset.as_str())))
         {
             let frame = crate::ui_kit::tests::painted_frame_at(&open, rect.center());
             assert_eq!(frame.size(), painted.size());
             assert!((frame.top() - painted.top()).abs() <= 0.5);
-            if widget.label() == Some("Reset") {
+            if widget.label() == Some(reset.as_str()) {
                 assert!(widget.is_disabled());
                 row_reset = Some(rect.center());
             }
@@ -265,19 +289,20 @@ fn matrix_shows_eight_rows_and_has_consistent_control_sizes() {
     assert_eq!(peers, 3);
     page.click(toggle.center());
     assert_eq!(
-        bounds(node(&page.frame(vec![]).0, "OFF")).size(),
+        bounds(node(&page.frame(vec![]).0, &tr::common_off())).size(),
         toggle.size()
     );
     assert!(page.draft.channel("M+030").early.muted && page.draft.channel("M-030").early.muted);
-    page.click(bounds(node(&open, "Per-channel Early / Late")).center());
+    let per_channel = tr::room_per_channel();
+    page.click(bounds(node(&open, &per_channel)).center());
     let closed = page.frame(vec![]).0;
     assert_eq!(
-        node(&closed, "Per-channel Early / Late").toggled(),
+        node(&closed, &per_channel).toggled(),
         Some(egui::accesskit::Toggled::False)
     );
     assert!(visible_speakers(&closed).is_empty());
     assert!(page.draft.channel("M+030").early.muted);
-    page.click(bounds(node(&closed, "Per-channel Early / Late")).center());
+    page.click(bounds(node(&closed, &per_channel)).center());
     page.frame(vec![]);
     page.click(row_reset.expect("first speaker's Reset button"));
     assert!(page.draft.channel("M+030").is_default());

@@ -7,6 +7,7 @@ use eframe::egui::{
     Stroke, StrokeKind, Ui, Vec2,
 };
 
+use crate::i18n::tr;
 use crate::theme;
 
 pub const BORDER_STRONG: Color32 = Color32::from_rgb(217, 204, 186);
@@ -439,9 +440,14 @@ pub fn toggle_switch_sized(ui: &mut Ui, on: &mut bool, label: &str, desired: Vec
 /// Sharp `ON / OFF` rectangular button for compact per-field toggles.
 pub fn field_on_off(ui: &mut Ui, on: &mut bool) -> Response {
     let (label, fill, border, fg) = if *on {
-        ("ON", SUCCESS_SOFT, theme::SUCCESS, SUCCESS_TEXT)
+        (tr::common_on(), SUCCESS_SOFT, theme::SUCCESS, SUCCESS_TEXT)
     } else {
-        ("OFF", WARNING_SOFT, theme::WARNING, theme::WARNING)
+        (
+            tr::common_off(),
+            WARNING_SOFT,
+            theme::WARNING,
+            theme::WARNING,
+        )
     };
     let mut response = ui.add(
         egui::Button::new(

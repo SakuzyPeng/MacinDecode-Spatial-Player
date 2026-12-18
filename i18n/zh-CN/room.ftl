@@ -64,7 +64,8 @@ room-per-channel = 按声道设置早期 / 后期
 room-link-lr = 联动左右成对声道
     .hint = 调整左侧或右侧扬声器时，自动镜像到对称的另一侧。
 room-bed-note = 床层扬声器按 BS.2051 标签 · 动态对象跟随全局
-room-layout-tab = { $layout }（{ $channels } 声道）
+# 半角括号让 7.1.4 和 9.1.6 的标签也能放进 104 点宽的按钮。
+room-layout-tab = { $layout } ({ $channels } 声道)
 room-layer-all = 全部
 room-layer-mid = 中层
 room-layer-upper = 上层
@@ -82,8 +83,6 @@ room-reset-speaker = 把扬声器重置为单位增益
 
 room-screen-mapping = 屏幕映射
     .note = 把以屏幕为参照的对象移到重放屏幕上
-room-on = 开
-room-off = 关
 room-reproduction = 重放屏幕
     .hint = 观看节目所用的屏幕。以屏幕为参照的对象从参考屏幕移到它上面，其余对象位置不变。
 room-reference = 参考屏幕
