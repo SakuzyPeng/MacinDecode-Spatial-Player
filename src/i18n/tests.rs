@@ -286,6 +286,28 @@ fn several_arguments_land_in_their_own_places() {
         "Reading filter 2's Q as 0.7, but the renderer reads 0.71."
     );
     assert_eq!(
+        tr::output_playing_queued(480, 1024, 2),
+        "Spatial playback at frame 480: 1024 queued output frames, 2 underruns"
+    );
+}
+
+/// English counts its catalog entries in the singular and the plural.
+#[test]
+fn catalog_counts_follow_english_plurals() {
+    assert_eq!(tr::catalog_sofa_count(1), "1 SOFA entry");
+    assert_eq!(tr::catalog_sofa_count(3), "3 SOFA entries");
+    assert_eq!(tr::catalog_hptf_count(1), "1 AutoEq profile entry");
+    assert_eq!(tr::catalog_hptf_count(0), "0 AutoEq profile entries");
+    with_language(Language::SimplifiedChinese, || {
+        assert_eq!(tr::catalog_sofa_count(1), "1 个 SOFA 条目");
+    });
+}
+
+/// The same check for the windows that compile only on macOS and Windows
+/// (`PoseBridge` and Export Video), whose call sites the Linux tests cannot run.
+#[test]
+fn platform_window_arguments_land_in_their_own_places() {
+    assert_eq!(
         tr::pb_capturing("Pitch", "92", "35", "2.4"),
         "2.4 s · 35° about Pitch · 92% clean"
     );
@@ -310,19 +332,23 @@ fn several_arguments_land_in_their_own_places() {
         "Prediction: 35.0 ms / 1.20° · gyro residual 0.40°"
     );
     assert_eq!(
-        tr::output_playing_queued(480, 1024, 2),
-        "Spatial playback at frame 480: 1024 queued output frames, 2 underruns"
+        tr::export_estimate("1:00.00", 3600, "45"),
+        "3600 frames · 1:00.00 · ~45 MB"
     );
-}
-
-/// English counts its catalog entries in the singular and the plural.
-#[test]
-fn catalog_counts_follow_english_plurals() {
-    assert_eq!(tr::catalog_sofa_count(1), "1 SOFA entry");
-    assert_eq!(tr::catalog_sofa_count(3), "3 SOFA entries");
-    assert_eq!(tr::catalog_hptf_count(1), "1 AutoEq profile entry");
-    assert_eq!(tr::catalog_hptf_count(0), "0 AutoEq profile entries");
-    with_language(Language::SimplifiedChinese, || {
-        assert_eq!(tr::catalog_sofa_count(1), "1 个 SOFA 条目");
-    });
+    assert_eq!(
+        tr::export_progress(120, "Finalizing", 3600),
+        "Finalizing · 120 / 3600 frames"
+    );
+    assert_eq!(
+        tr::export_speed("30", "1.50"),
+        "1.50× realtime   ·   30s remaining"
+    );
+    assert_eq!(
+        tr::export_headroom_compressed("2.0", "4.9"),
+        "Headroom 2.0× · compressed, needs 4.9×"
+    );
+    assert_eq!(
+        tr::export_advanced("x265", 8),
+        "Advanced encoder   ·   8× MSAA · x265"
+    );
 }

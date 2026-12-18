@@ -17,6 +17,7 @@ use crate::{
         preview::Preview,
         render::Gpu,
     },
+    i18n::tr,
     scene3d::camera::{Camera, Preset, ProjectionMode},
 };
 use eframe::{
@@ -79,7 +80,7 @@ pub(super) struct Window {
     preview_renderer: PreviewRenderer,
     path: PathBuf,
     job: Option<Job>,
-    message: String,
+    message: Notice,
     completed: Option<PathBuf>,
     probe: Option<thread::JoinHandle<Result<u64, String>>>,
     probe_stop: Arc<AtomicBool>,
@@ -216,7 +217,7 @@ impl PlayerApp {
             preview_renderer: PreviewRenderer::default(),
             path,
             job: None,
-            message: String::new(),
+            message: Notice::None,
             completed: None,
             probe,
             probe_stop: stop,
@@ -234,7 +235,7 @@ impl PlayerApp {
         let open = ctx.show_viewport_immediate(
             egui::ViewportId::from_hash_of("export-video"),
             egui::ViewportBuilder::default()
-                .with_title(format!("Export Video — {}", w.stage.title))
+                .with_title(tr::export_window_title(w.stage.title.as_str()))
                 .with_inner_size([1170., 780.])
                 .with_min_inner_size([900., 620.]),
             |ui, _| {
@@ -342,24 +343,21 @@ fn display_status(
             let needed = preview_peak(c, stage);
             if target.headroom >= needed {
                 (
-                    format!("Headroom {:.1}× · 1:1", target.headroom),
+                    tr::export_headroom_full(format!("{:.1}", target.headroom)),
                     BadgeTone::Success,
                 )
             } else {
                 (
-                    format!(
-                        "Headroom {:.1}× · compressed, needs {needed:.1}×",
-                        target.headroom
+                    tr::export_headroom_compressed(
+                        format!("{:.1}", target.headroom),
+                        format!("{needed:.1}"),
                     ),
                     BadgeTone::Warning,
                 )
             }
         }
-        HdrState::Pending => ("Requesting HDR display…".into(), BadgeTone::Neutral),
-        HdrState::Unsupported | HdrState::Off => (
-            "SDR preview · HDR levels unavailable".into(),
-            BadgeTone::Warning,
-        ),
+        HdrState::Pending => (tr::export_hdr_requesting(), BadgeTone::Neutral),
+        HdrState::Unsupported | HdrState::Off => (tr::export_sdr_preview(), BadgeTone::Warning),
     })
 }
 
@@ -367,7 +365,7 @@ fn display_status(
 // display status with the title, where even the long warning has room.
 fn preview_heading(ui: &mut egui::Ui, c: &Config, stage: &Stage, surface: HdrState) {
     ui.horizontal_wrapped(|ui| {
-        ui_kit::section_title(ui, "Composition preview");
+        ui_kit::section_title(ui, &tr::export_composition());
         if let Some((text, tone)) = display_status(c, stage, surface) {
             ui_kit::badge(ui, &text, tone);
         }
@@ -394,12 +392,12 @@ fn output_summary(ui: &mut egui::Ui, c: &Config, page: bool) {
     ui.horizontal(|ui| {
         ui_kit::badge(ui, &spec, ui_kit::BadgeTone::Neutral);
         let hint = if page {
-            "Lyrics page"
+            tr::export_lyrics_page()
         } else {
-            "Drag to orbit · Scroll to zoom"
+            tr::export_orbit_hint()
         };
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.add(egui::Label::new(RichText::new(hint).size(11.).color(theme::MUTED)).truncate())
+            ui.add(egui::Label::new(RichText::new(&hint).size(11.).color(theme::MUTED)).truncate())
                 .on_hover_text(hint);
         });
     });
@@ -451,14 +449,12 @@ fn level_row(
             ui.label(RichText::new(format!("{shown} nit")).monospace());
             if *value > top {
                 ui.label(
-                    RichText::new(format!("{value} → capped"))
+                    RichText::new(tr::export_capped(*value))
                         .monospace()
                         .small()
                         .color(theme::WARNING),
                 )
-                .on_hover_text(
-                    "Peak caps this level. The stored value returns with a higher Peak.",
-                );
+                .on_hover_text(tr::export_capped_hint());
             }
         });
     });
@@ -478,16 +474,21 @@ fn lyric_levels(ui: &mut egui::Ui, c: &mut Config, stage: &Stage) {
     let paper = (theme::SURFACE, theme::MUTED);
     if style.mode != crate::lyrics::Mode::Off {
         let label = if stage.has_lyrics() {
-            "Lyric white"
+            tr::export_lyric_white()
         } else {
-            "Credits white"
+            tr::export_credits_white()
         };
-        level_row(ui, paper, label, &mut l.lyrics, PAPER_NITS, |_| true);
+        level_row(ui, paper, &label, &mut l.lyrics, PAPER_NITS, |_| true);
     }
     if style.cover_on_stage() || (c.cover_badge && !style.mode.full()) {
-        level_row(ui, paper, "Cover white", &mut l.artwork, PAPER_NITS, |_| {
-            true
-        });
+        level_row(
+            ui,
+            paper,
+            &tr::export_cover_white(),
+            &mut l.artwork,
+            PAPER_NITS,
+            |_| true,
+        );
     }
     if style.mode == crate::lyrics::Mode::Off || !stage.has_lyrics() {
         return;
@@ -495,7 +496,7 @@ fn lyric_levels(ui: &mut egui::Ui, c: &mut Config, stage: &Stage) {
     level_row(
         ui,
         (theme::ACCENT, theme::INK),
-        "Lyric highlight",
+        &tr::export_lyric_highlight(),
         &mut l.sung,
         HIGHLIGHT_FLOOR_NITS..=c.peak,
         |_| true,
@@ -508,21 +509,35 @@ fn hdr_levels(ui: &mut egui::Ui, c: &mut Config, stage: &Stage) {
     let peak = c.peak;
     let paper = (theme::SURFACE, theme::MUTED);
     let l = &mut c.levels;
-    level_row(ui, paper, "Stage paper", &mut l.stage, PAPER_NITS, |_| true);
+    level_row(
+        ui,
+        paper,
+        &tr::export_stage_paper(),
+        &mut l.stage,
+        PAPER_NITS,
+        |_| true,
+    );
     if l.linked {
         l.panel = l.stage;
     }
     let linked = &mut l.linked;
-    level_row(ui, paper, "Meter panel", &mut l.panel, PAPER_NITS, |ui| {
-        if ui
-            .selectable_label(*linked, "Link")
-            .on_hover_text("Follow the stage paper.")
-            .clicked()
-        {
-            *linked = !*linked;
-        }
-        !*linked
-    });
+    level_row(
+        ui,
+        paper,
+        &tr::export_meter_panel(),
+        &mut l.panel,
+        PAPER_NITS,
+        |ui| {
+            if ui
+                .selectable_label(*linked, tr::export_link())
+                .on_hover_text(tr::export_link_hint())
+                .clicked()
+            {
+                *linked = !*linked;
+            }
+            !*linked
+        },
+    );
     if l.linked {
         l.panel = l.stage;
     }
@@ -530,30 +545,83 @@ fn hdr_levels(ui: &mut egui::Ui, c: &mut Config, stage: &Stage) {
     let highlight = HIGHLIGHT_FLOOR_NITS..=peak;
     let l = &mut c.levels;
     for (label, swatch, value) in [
-        ("Objects peak", (theme::ACCENT, theme::INK), &mut l.objects),
         (
-            "Trails peak",
+            tr::export_objects_peak(),
+            (theme::ACCENT, theme::INK),
+            &mut l.objects,
+        ),
+        (
+            tr::export_trails_peak(),
             (egui::Color32::from_rgb(220, 181, 146), theme::MUTED),
             &mut l.trails,
         ),
-        ("Meter tips", (theme::WARNING, theme::INK), &mut l.tips),
+        (
+            tr::export_meter_tips(),
+            (theme::WARNING, theme::INK),
+            &mut l.tips,
+        ),
     ] {
-        level_row(ui, swatch, label, value, highlight.clone(), |_| true);
+        level_row(ui, swatch, &label, value, highlight.clone(), |_| true);
     }
     ui_kit::hairline(ui);
-    ui.label("Highlight roll-off");
+    ui.label(tr::export_rolloff());
+    let (hue, luminance) = (tr::export_rolloff_hue(), tr::export_rolloff_luminance());
     ui_kit::segmented(
         ui,
         &mut l.rolloff,
         &[
-            (Rolloff::Hue, "Pure hue"),
-            (Rolloff::Luminance, "True nit (warm glow)"),
+            (Rolloff::Hue, hue.as_str()),
+            (Rolloff::Luminance, luminance.as_str()),
         ],
     );
     ui.weak(match l.rolloff {
-        Rolloff::Hue => "Preserve hue as the strongest primary reaches Peak.",
-        Rolloff::Luminance => "Match luminance by adding white above Peak.",
+        Rolloff::Hue => tr::export_rolloff_hue_note(),
+        Rolloff::Luminance => tr::export_rolloff_luminance_note(),
     });
+}
+
+/// What the footer reports. An error is the export's or a worker's own text and
+/// stays as sent; the window's own notices are worded when drawn.
+#[derive(Default)]
+enum Notice {
+    #[default]
+    None,
+    Error(String),
+    Complete,
+    Applied(fn() -> String),
+    MovLossless,
+}
+
+impl Notice {
+    fn is_empty(&self) -> bool {
+        matches!(self, Self::None)
+    }
+
+    fn text(&self) -> String {
+        match self {
+            Self::None => String::new(),
+            Self::Error(error) => error.clone(),
+            Self::Complete => tr::export_complete(),
+            Self::Applied(preset) => tr::export_preset_applied(preset()),
+            Self::MovLossless => tr::export_mov_lossless(),
+        }
+    }
+}
+
+/// An export stage in the interface language. The encoder thread names its
+/// stages in English, which stay its keys; an encoder's own name shows as it is.
+fn stage_name(stage: &str) -> String {
+    match stage {
+        "Measuring Dolby Vision and stereo loudness" => tr::export_stage_measuring_both(),
+        "Measuring Dolby Vision" => tr::export_stage_measuring_dv(),
+        "Measuring stereo loudness" => tr::export_stage_measuring_loudness(),
+        "Preparing encoder" => tr::export_stage_encoder(),
+        "Preparing clip history" => tr::export_stage_clip_history(),
+        "Finalizing" => tr::export_stage_finalizing(),
+        "Muxing original audio" => tr::export_stage_muxing(),
+        "Complete" => tr::export_stage_complete(),
+        other => other.to_owned(),
+    }
 }
 
 pub(super) fn footer_panel() -> egui::Panel {
@@ -576,19 +644,21 @@ fn export_estimate(t: Timeline, c: &Config, audio_mode: AudioMode) -> String {
     } else {
         c.bitrate() as f64 / 1e6
     };
-    format!(
-        "{} frames · {} · ~{:.0} MB{}",
-        t.frame_count(),
+    let estimate = tr::export_estimate(
         timeline::elapsed(seconds),
-        (mbps + if audio_mode.binaural() { 1.0 } else { 0. }) * seconds / 8.,
-        if audio_mode.original() {
-            " + original audio"
-        } else if audio_mode != c.audio_mode {
-            " · Binaural only"
-        } else {
-            ""
-        }
-    )
+        t.frame_count(),
+        format!(
+            "{:.0}",
+            (mbps + if audio_mode.binaural() { 1.0 } else { 0. }) * seconds / 8.
+        ),
+    );
+    if audio_mode.original() {
+        format!("{estimate} {}", tr::export_plus_original())
+    } else if audio_mode != c.audio_mode {
+        format!("{estimate} · {}", tr::export_binaural_only())
+    } else {
+        estimate
+    }
 }
 
 fn idle_controls<'a>(
@@ -602,7 +672,7 @@ fn idle_controls<'a>(
     let mut action = None;
     ui_kit::control_row(ui);
     ui.horizontal(|ui| {
-        if ui_kit::secondary_button(ui, "Choose…").clicked() {
+        if ui_kit::secondary_button(ui, &tr::export_choose()).clicked() {
             action = Some(FooterAction::Choose);
         }
         // Keep file actions on the path row so the result has room beside
@@ -611,10 +681,10 @@ fn idle_controls<'a>(
             if let Some(saved) = completed
                 && ui_kit::secondary_button(
                     ui,
-                    if cfg!(windows) {
-                        "Show in Explorer"
+                    &if cfg!(windows) {
+                        tr::export_show_in_explorer()
                     } else {
-                        "Reveal in Finder"
+                        tr::export_reveal_in_finder()
                     },
                 )
                 .on_hover_text(saved.display().to_string())
@@ -632,7 +702,7 @@ fn idle_controls<'a>(
         if ui
             .add_enabled(
                 can_export,
-                egui::Button::new(RichText::new("Export Video").color(theme::SURFACE))
+                egui::Button::new(RichText::new(tr::export_video()).color(theme::SURFACE))
                     .fill(theme::ACCENT),
             )
             .clicked()
@@ -663,7 +733,7 @@ fn progress_controls(
             egui::ProgressBar::new(fraction as f32)
                 .fill(theme::ACCENT_SOFT)
                 .corner_radius(0.)
-                .text(format!("{} · {} / {} frames", p.stage, p.frames, p.total)),
+                .text(tr::export_progress(p.frames, stage_name(&p.stage), p.total)),
         );
         let rail = bar.rect;
         ui.painter()
@@ -674,18 +744,20 @@ fn progress_controls(
             Stroke::new(3., theme::ACCENT),
         );
     } else {
-        ui.label("Preparing export…");
+        ui.label(tr::export_preparing());
     }
     ui.allocate_ui_with_layout(
         vec2(ui.available_width(), ui_kit::CONTROL_HEIGHT),
         Layout::right_to_left(Align::Center),
         |ui| {
-            let stop = ui_kit::danger_button(ui, "Stop");
+            let stop = ui_kit::danger_button(ui, &tr::export_stop());
             if let Some(p) = progress.filter(|p| p.elapsed > 0. && p.frames > 0) {
-                ui.monospace(format!(
-                    "{:.2}× realtime   ·   {:.0}s remaining",
-                    p.frames as f64 / p.elapsed / f64::from(fps),
-                    p.elapsed * p.total.saturating_sub(p.frames) as f64 / p.frames as f64
+                ui.monospace(tr::export_speed(
+                    format!(
+                        "{:.0}",
+                        p.elapsed * p.total.saturating_sub(p.frames) as f64 / p.frames as f64
+                    ),
+                    format!("{:.2}", p.frames as f64 / p.elapsed / f64::from(fps)),
                 ));
             }
             stop
@@ -739,7 +811,7 @@ impl Window {
                     self.total = n;
                     self.bounds = [0, n];
                 }
-                Err(e) => self.message = e,
+                Err(e) => self.message = Notice::Error(e),
             }
         }
         let mut done = None;
@@ -763,9 +835,9 @@ impl Window {
             match result {
                 Ok(()) => {
                     self.completed = Some(path);
-                    self.message = "Export complete".into();
+                    self.message = Notice::Complete;
                 }
-                Err(e) => self.message = e,
+                Err(e) => self.message = Notice::Error(e),
             }
         }
         if self.stage.assets.is_none()
@@ -815,7 +887,11 @@ impl Window {
         let Some(edit) = &self.editing_pan else {
             return;
         };
-        let point = if edit.endpoint == 0 { "Start" } else { "End" };
+        let point = if edit.endpoint == 0 {
+            tr::export_pan_start()
+        } else {
+            tr::export_pan_end()
+        };
         let camera = self.stage.camera;
         egui::Frame::NONE
             .fill(theme::ACCENT_SOFT)
@@ -823,20 +899,20 @@ impl Window {
             .inner_margin(5.)
             .show(ui, |ui| {
                 ui_kit::horizontal_controls(ui, |ui| {
-                    ui.strong(format!("Pan · {point}"));
+                    ui.strong(point);
                     ui.monospace(format!(
                         "Az {:+.0}° / El {:+.0}°",
                         camera.azimuth_degrees(),
                         camera.elevation_degrees()
                     ));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui_kit::secondary_button(ui, "Cancel")
-                            .on_hover_text("Discard this angle (Esc)")
+                        if ui_kit::secondary_button(ui, &tr::export_cancel())
+                            .on_hover_text(tr::export_discard_angle())
                             .clicked()
                         {
                             self.finish_pan(c, false);
                         }
-                        if ui_kit::primary_button(ui, "Use this angle").clicked() {
+                        if ui_kit::primary_button(ui, &tr::export_use_angle()).clicked() {
                             self.finish_pan(c, true);
                         }
                     });
@@ -856,9 +932,9 @@ impl Window {
         output_summary(ui, c, page);
         if self.total == 0 {
             ui.label(if self.probe.is_some() {
-                "Reading source duration…"
+                tr::export_reading_duration()
             } else {
-                "Source duration unavailable"
+                tr::export_duration_unavailable()
             });
             return None;
         }
@@ -904,7 +980,7 @@ impl Window {
             match Preview::new(self.source.clone(), t) {
                 Ok(p) => self.preview = Some(p),
                 Err(e) => {
-                    self.message = e;
+                    self.message = Notice::Error(e);
                     return;
                 }
             }
@@ -941,9 +1017,7 @@ impl Window {
             painter.text(
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
-                preview
-                    .error()
-                    .unwrap_or_else(|| "Preparing preview…".into()),
+                preview.error().unwrap_or_else(tr::export_preparing_preview),
                 egui::FontId::proportional(13.),
                 theme::MUTED,
             );
@@ -973,19 +1047,20 @@ impl Window {
         let estimate = export_estimate(t, c, audio_mode);
         let editing = self.editing_pan.is_some();
         let supported = gpu.supports(c.samples);
+        let message = if editing {
+            tr::export_confirm_angle()
+        } else if !supported {
+            tr::export_unsupported_msaa()
+        } else if audio_mode != c.audio_mode && self.message.is_empty() {
+            tr::export_original_needs_full()
+        } else {
+            self.message.text()
+        };
         match idle_controls(
             ui,
             &self.path,
             &estimate,
-            if editing {
-                "Confirm or cancel the angle before exporting."
-            } else if !supported {
-                "Unsupported MSAA. Change it in Output → Advanced encoder."
-            } else if audio_mode != c.audio_mode && self.message.is_empty() {
-                "Original audio requires a full source track."
-            } else {
-                &self.message
-            },
+            &message,
             self.total > 0
                 && supported
                 && (self.lyrics.request.is_none() || self.stage.assets.is_some())
@@ -995,7 +1070,7 @@ impl Window {
             Some(FooterAction::Choose) => {
                 let ext = if c.prores { "mov" } else { "mp4" };
                 if let Some(path) = rfd::FileDialog::new()
-                    .add_filter("Video", &[ext])
+                    .add_filter(tr::export_video_filter(), &[ext])
                     .set_file_name(self.path.file_name().unwrap_or_default().to_string_lossy())
                     .set_directory(self.path.parent().unwrap_or(Path::new(".")))
                     .save_file()
@@ -1009,7 +1084,7 @@ impl Window {
             Some(FooterAction::Start) => self.start(c, gpu),
             Some(FooterAction::Reveal(path)) => {
                 if let Err(e) = opener::reveal(path) {
-                    self.message = e.to_string();
+                    self.message = Notice::Error(e.to_string());
                 }
             }
             None => {}
@@ -1019,7 +1094,7 @@ impl Window {
         let replace = self.path.exists();
         if replace
             && rfd::MessageDialog::new()
-                .set_title("Replace video?")
+                .set_title(tr::export_replace())
                 .set_description(self.path.to_string_lossy())
                 .set_buttons(rfd::MessageButtons::YesNo)
                 .show()
@@ -1053,7 +1128,7 @@ impl Window {
             Ok(handle) => {
                 self.playing = false;
                 self.completed = None;
-                self.message.clear();
+                self.message = Notice::None;
                 self.job = Some(Job {
                     stop,
                     progress,
@@ -1061,7 +1136,7 @@ impl Window {
                     path: self.path.clone(),
                 });
             }
-            Err(e) => self.message = e.to_string(),
+            Err(e) => self.message = Notice::Error(e.to_string()),
         }
     }
 }
@@ -1091,7 +1166,7 @@ mod tests {
             preview_renderer: PreviewRenderer::default(),
             path: "test.mp4".into(),
             job: None,
-            message: String::new(),
+            message: Notice::None,
             completed: None,
             probe: None,
             probe_stop: Arc::default(),

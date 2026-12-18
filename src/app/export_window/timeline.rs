@@ -1,6 +1,7 @@
 //! The trim points are absolute source samples. Only the preview cursor
 //! uses clip-relative video frames, just like the offline compositor.
 use super::{Config, Timeline, Window, theme, timecode, ui_kit};
+use crate::i18n::tr;
 use eframe::egui::{self, Align, Layout, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -105,9 +106,12 @@ impl Window {
     }
 
     fn set_buttons(&mut self, ui: &mut Ui, c: &Config) {
-        for (label, target) in [("Set Out", Target::Out), ("Set In", Target::In)] {
-            if ui_kit::secondary_button(ui, label)
-                .on_hover_text("Use the current position as the trim point")
+        for (label, target) in [
+            (tr::export_set_out(), Target::Out),
+            (tr::export_set_in(), Target::In),
+        ] {
+            if ui_kit::secondary_button(ui, &label)
+                .on_hover_text(tr::export_set_hint())
                 .clicked()
             {
                 let sample = self.timeline(c).sample(self.frame);
@@ -125,7 +129,7 @@ impl Window {
             ui_kit::horizontal_controls(ui, |ui| {
                 let t = self.timeline(c);
                 if ui_kit::secondary_button(ui, "−1f")
-                    .on_hover_text("Previous frame")
+                    .on_hover_text(tr::export_previous_frame())
                     .clicked()
                 {
                     self.step(t, -1);
@@ -137,8 +141,13 @@ impl Window {
                         if self.editing_pan.is_some() {
                             ui.disable();
                         }
-                        if ui_kit::primary_button(ui, if self.playing { "Pause" } else { "Play" })
-                            .on_hover_text("Play or pause the preview (Space)")
+                        let label = if self.playing {
+                            tr::export_pause()
+                        } else {
+                            tr::export_play()
+                        };
+                        if ui_kit::primary_button(ui, &label)
+                            .on_hover_text(tr::export_play_hint())
                             .clicked()
                         {
                             self.toggle_playback();
@@ -146,13 +155,13 @@ impl Window {
                     },
                 );
                 if ui_kit::secondary_button(ui, "+1f")
-                    .on_hover_text("Next frame")
+                    .on_hover_text(tr::export_next_frame())
                     .clicked()
                 {
                     self.step(t, 1);
                 }
-                if ui_kit::secondary_button(ui, "Reset")
-                    .on_hover_text("Return to the start of the range")
+                if ui_kit::secondary_button(ui, &tr::export_reset())
+                    .on_hover_text(tr::export_reset_hint())
                     .clicked()
                 {
                     self.frame = 0;
@@ -166,7 +175,12 @@ impl Window {
                     if self.clip && !narrow {
                         self.set_buttons(ui, c);
                     }
-                    if ui_kit::segmented(ui, &mut self.clip, &[(true, "Clip"), (false, "Full")]) {
+                    let (clip, full) = (tr::export_clip(), tr::export_full());
+                    if ui_kit::segmented(
+                        ui,
+                        &mut self.clip,
+                        &[(true, clip.as_str()), (false, full.as_str())],
+                    ) {
                         self.retime(t, c);
                     }
                 });
@@ -178,13 +192,10 @@ impl Window {
                 let t = self.timeline(c);
                 ui_kit::badge(
                     ui,
-                    &format!(
-                        "Dur {}",
-                        elapsed((t.end - t.start) as f64 / f64::from(t.rate))
-                    ),
+                    &tr::export_duration(elapsed((t.end - t.start) as f64 / f64::from(t.rate))),
                     ui_kit::BadgeTone::Neutral,
                 );
-                if self.clip && ui_kit::secondary_button(ui, "Reset clip").clicked() {
+                if self.clip && ui_kit::secondary_button(ui, &tr::export_reset_clip()).clicked() {
                     self.bounds = [0, self.total];
                     self.retime(t, c);
                 }
@@ -206,9 +217,9 @@ impl Window {
     fn trim_field(&mut self, ui: &mut Ui, c: &Config, target: Target) -> bool {
         let t = self.timeline(c);
         let (name, sample) = if target == Target::In {
-            ("In", t.start)
+            (tr::export_in(), t.start)
         } else {
-            ("Out", t.end)
+            (tr::export_out(), t.end)
         };
         ui.label(RichText::new(name).size(12.).color(theme::MUTED));
         let seconds = sample as f64 / f64::from(t.rate);
@@ -234,7 +245,7 @@ impl Window {
                     })
                     .custom_parser(parse_position),
             )
-            .on_hover_text(format!("{seconds:.6} s · Drag or enter seconds or mm:ss"));
+            .on_hover_text(tr::export_position_hint(format!("{seconds:.6}")));
         if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
             // egui reports lost focus for two passes. Discard the draft before
             // DragValue can commit it on the pass after Escape.

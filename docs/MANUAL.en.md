@@ -81,8 +81,9 @@ the bitstream card and the **Bitstream Details** window, the **Visual settings**
 diagnostics window, the SAF HRTF, Room and Speakers engine pages, the Headphones and Head tracking
 pages (with the head puck in the scene header), volume leveling (with Measure loudness), the **About** window, the PoseBridge device window and the
 frame of the settings window are translated. The field names and values in Bitstream Details are specification terms and stay in
-English. The Export Video window stays in English for
-now.
+English. With the **Export Video** window that is the whole interface. Error messages, and what goes
+into an exported file (its default title and file name, and the text drawn into its frames), stay in
+English.
 
 ## Volume leveling
 

@@ -586,7 +586,10 @@ conjunctions by hand.
   ```
 
   `MACINRENDER_SOURCE_DIR` is a MacinRender checkout at the pinned commit (the tests read its
-  fixtures by path). macOS-only code (`target_os = "macos"`) is still not covered.
+  fixtures by path). macOS-only code (`target_os = "macos"`) is still not covered. The same check
+  reaches `video_export` too with the `video-export` feature on (drop `--no-default-features`),
+  `"--cfg=video_export"` added to that `rustflags` list, and `VIDEO_EXPORT_DEV_RUNTIME` set to any
+  path, since `crates/video-export` reads it with `env!` even where its SDK does not exist.
 - **`spatial_output`** = the union, i.e. *some* real output exists. Deliberately rare now (a repaint
   cadence and one test) — prefer the specific gate that matches the code you are writing.
 
@@ -644,7 +647,8 @@ side of the trade.
   `MACOSX_DEPLOYMENT_TARGET=14.0`; the decoder depends on the stack size and packaging on the rest.
 - UI strings live in the Fluent catalogs under `i18n/` (`en` is the reference, `zh-CN` the second
   language) and reach code through the generated `i18n::tr` functions; a new string goes into every
-  language in the same change, or `build.rs` fails. Most of the UI still carries English literals and
-  migrates file by file — don't add new ones to a file that already uses `tr`. `docs/` is Chinese;
+  language in the same change, or `build.rs` fails. Every window goes through `tr`; don't add English
+  UI literals. What stays English does so on purpose: errors, stored codes, names, and whatever goes
+  into an exported file (`docs/I18N.md` lists each case). `docs/` is Chinese;
   `README.md` is Chinese with `README.en.md` alongside it.
 - Commits follow Conventional Commits (`feat(gui):`, `fix:`, `docs:`).

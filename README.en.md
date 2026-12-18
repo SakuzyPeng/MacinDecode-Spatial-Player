@@ -54,6 +54,8 @@ Default builds include embedded PoseBridge BLE/USB head tracking and device cont
   playing once, and restores your file's saved position paused when stopped. It is synthesised in
   real time and never passes through the decoder, so it exercises the output path but says nothing
   about decoding; see [the manual](docs/MANUAL.en.md#the-built-in-demo).
+- **Use it in English or Simplified Chinese.** The whole interface switches at once, without a restart;
+  by default it follows the system. See [Interface language](docs/MANUAL.en.md#interface-language).
 
 Supported files include ordinary MP4/M4A with AC-4, APAC or E-AC-3, raw AC-4, raw E-AC-3 and APAC CAF. AC-4 playback supports **Full A-JOC** objects, native stereo, 5.1 and 5.1.4 beds supported by Core, and the compatible stereo mix of IMS.
 APAC supports mono, stereo, 5.1, 7.1, 7.1.4, 9.1.6 and 22.2 with frame-exact seeking; HOA playback is not yet supported.
