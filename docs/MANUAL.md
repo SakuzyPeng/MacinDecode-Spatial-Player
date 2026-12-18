@@ -877,7 +877,7 @@ OpenJOC 验证。听到对象位置与声音不符时，先看这一行。
 
 只有封面时，在 **Lyrics & cover → Album display** 选择 **Front**（前墙）、**Screen**（紧凑屏）、
 **Wall**（整面屏）或 **Page**（独立专辑页）。选 **Off** 可单独使用左上角封面角标。
-HDR 下，**Credits white** 调整歌名和歌手的白色亮度，**Cover white** 调整封面亮度。
+HDR 下，**Credits white**（曲目信息白）调整歌名和歌手名的白色亮度，**Cover white**（封面白）调整封面亮度。
 
 **Cover in upper left** 可在字幕、双行屏或关闭歌词时单独启用直角封面角标，默认关闭。
 选用 **Cover on wall** 或 **Cover on screen** 后不会重复添加角标。导出窗口可独立设置屏幕配色和 **Hide objects**。

@@ -1206,6 +1206,17 @@ mod tests {
 
     #[test]
     fn album_export_offers_placement_and_credits_without_word_controls() {
+        use crate::i18n::{Language, with_language};
+
+        for (language, label) in [
+            (Language::English, "Credits white"),
+            (Language::SimplifiedChinese, "曲目信息白"),
+        ] {
+            with_language(language, || check_album_controls(label));
+        }
+    }
+
+    fn check_album_controls(credits_white: &str) {
         use crate::lyrics::{Assets, Mode, TrackArtwork};
         let stage = Stage {
             assets: Some(Arc::new(Assets {
@@ -1218,6 +1229,7 @@ mod tests {
             ..Default::default()
         };
         let ctx = egui::Context::default();
+        theme::install(&ctx);
         let mut config = Config::default();
         for mode in [
             Mode::Off,
@@ -1232,16 +1244,16 @@ mod tests {
                 lyric_levels(ui, &mut config, &stage);
             });
             output.textures_delta.clear();
-            let visible = |label| {
+            let visible = |label: &str| {
                 output
                     .shapes
                     .iter()
                     .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == label))
             };
-            assert!(visible("Album display"));
-            assert!(!visible("Translation") && !visible("Lyric highlight"));
-            assert_eq!(visible("Cover white"), mode != Mode::Off);
-            assert_eq!(visible("Credits white"), mode != Mode::Off);
+            assert!(visible(&tr::lyrics_album_display()));
+            assert!(!visible(&tr::lyrics_translation()) && !visible(&tr::export_lyric_highlight()));
+            assert_eq!(visible(&tr::export_cover_white()), mode != Mode::Off);
+            assert_eq!(visible(credits_white), mode != Mode::Off);
             assert_eq!(stage.lyric_style(&config).mode, mode);
         }
     }
