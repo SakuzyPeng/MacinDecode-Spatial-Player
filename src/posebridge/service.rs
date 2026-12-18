@@ -46,16 +46,17 @@ impl Phase {
     /// What the phase means to whoever is wearing the sensor. The panel prints
     /// this rather than the variant name: `Inspecting` and `Stopping` name the
     /// worker's state, not what the player is waiting for.
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> String {
+        use crate::i18n::tr;
         match self {
-            Self::Idle => "Not connected",
-            Self::Scanning => "Looking for devices…",
-            Self::Inspecting => "Reading device configuration…",
-            Self::Tracking => "Connected · tracking",
-            Self::Operating => "Applying a device operation…",
-            Self::Magnetic => "Reading the magnetic field · not tracking",
-            Self::Stopping => "Finishing…",
-            Self::Failed => "Device operation failed",
+            Self::Idle => tr::pb_phase_idle(),
+            Self::Scanning => tr::head_bridge_scanning(),
+            Self::Inspecting => tr::head_bridge_inspecting(),
+            Self::Tracking => tr::pb_phase_tracking(),
+            Self::Operating => tr::head_bridge_operating(),
+            Self::Magnetic => tr::head_bridge_magnetic(),
+            Self::Stopping => tr::head_bridge_stopping(),
+            Self::Failed => tr::head_bridge_failed(),
         }
     }
 }

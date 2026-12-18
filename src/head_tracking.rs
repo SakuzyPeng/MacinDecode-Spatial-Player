@@ -184,36 +184,7 @@ pub enum HeadStatus {
     BridgeFrozen,
 }
 impl HeadStatus {
-    /// English, for the `PoseBridge` device window until it is translated; the
-    /// rest of the interface uses `name`.
-    #[cfg_attr(
-        not(posebridge_input),
-        allow(
-            dead_code,
-            reason = "only the PoseBridge device window still reads the English label"
-        )
-    )]
-    pub const fn label(self) -> &'static str {
-        match self {
-            #[cfg(posebridge_input)]
-            Self::BridgeActive => "PoseBridge tracking",
-            #[cfg(posebridge_input)]
-            Self::BridgeWaiting => "Connect a PoseBridge sensor",
-            #[cfg(posebridge_input)]
-            Self::BridgeFrozen => "PoseBridge stale · orientation frozen",
-            Self::Fixed => "Fixed orientation",
-            Self::Held => "Orientation held · H to resume",
-            Self::System => "Orientation controlled by the system",
-            Self::Manual => "Manual orientation",
-            Self::AirPods => "AirPods tracking",
-            Self::Waiting => "Waiting for AirPods · manual active",
-            Self::Denied => "Motion permission denied · manual active",
-            Self::Disconnected => "AirPods unavailable · manual active",
-            Self::MissingBundle => "AirPods motion requires the packaged app · manual active",
-        }
-    }
-
-    /// The status in the interface language, arm for arm with `label`.
+    /// The status in the interface language.
     pub fn name(self) -> String {
         match self {
             #[cfg(posebridge_input)]

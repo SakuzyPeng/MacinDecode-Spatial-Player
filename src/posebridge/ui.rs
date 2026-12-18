@@ -83,8 +83,9 @@ struct Check {
     /// What each motion came out as, so a wrong mounting can be shown as what
     /// happened rather than only as a verdict.
     results: [Option<mounting::Observation>; 3],
-    /// Why the last motion was not counted, until the next one starts.
-    refused: Option<&'static str>,
+    /// Why the last motion was not counted, until the next one starts. Worded
+    /// when drawn, so it follows the interface language.
+    refused: Option<fn() -> String>,
 }
 impl Check {
     fn start(&mut self, motion: mounting::Motion, pose: Quaternion) {
@@ -230,7 +231,7 @@ impl Panel {
         let remains_open = context.show_viewport_immediate(
             egui::ViewportId::from_hash_of("posebridge-device"),
             egui::ViewportBuilder::default()
-                .with_title("MacinDecode Spatial Player PoseBridge")
+                .with_title(tr::pb_window_title())
                 .with_icon(crate::app_icon::load())
                 .with_inner_size([1000.0, 700.0])
                 .with_min_inner_size([580.0, 440.0]),
@@ -277,17 +278,18 @@ impl Panel {
                 self.connection_bar(ui, prefs, head, service, &view, enabled)
             })
             .inner;
-        crate::ui_kit::segmented(
-            ui,
-            &mut self.tab,
-            &[
-                (Tab::Tracking, "Tracking"),
-                (Tab::Device, "Device"),
-                (Tab::Maintenance, "Maintenance"),
-                (Tab::Magnetic, "Magnetic"),
-                (Tab::Diagnostics, "Diagnostics"),
-            ],
-        );
+        let tabs = [
+            (Tab::Tracking, tr::pb_tab_tracking()),
+            (Tab::Device, tr::pb_tab_device()),
+            (Tab::Maintenance, tr::pb_tab_maintenance()),
+            (Tab::Magnetic, tr::pb_tab_magnetic()),
+            (Tab::Diagnostics, tr::pb_tab_diagnostics()),
+        ];
+        let tabs: Vec<_> = tabs
+            .iter()
+            .map(|(tab, name)| (*tab, name.as_str()))
+            .collect();
+        crate::ui_kit::segmented(ui, &mut self.tab, &tabs);
         self.advance_check(head, prefs, &view, enabled);
         ui.add_space(2.);
         let footer = if self.tab == Tab::Device {
@@ -314,19 +316,19 @@ impl Panel {
                 Tab::Tracking => {
                     if wide(ui) {
                         ui.columns(2, |columns| {
-                            section(&mut columns[0], "Listening direction", |ui| {
+                            section(&mut columns[0], &tr::pb_listening_direction(), |ui| {
                                 Self::tracking(ui, prefs, head, service, skin);
                             });
-                            section(&mut columns[1], "Mounting check", |ui| {
+                            section(&mut columns[1], &tr::pb_mounting_check(), |ui| {
                                 self.mounting_check(ui, prefs, head);
                             });
                         });
                     } else {
-                        section(ui, "Listening direction", |ui| {
+                        section(ui, &tr::pb_listening_direction(), |ui| {
                             Self::tracking(ui, prefs, head, service, skin);
                         });
                         ui.add_space(12.);
-                        section(ui, "Mounting check", |ui| {
+                        section(ui, &tr::pb_mounting_check(), |ui| {
                             self.mounting_check(ui, prefs, head);
                         });
                     }
@@ -337,19 +339,19 @@ impl Panel {
                 Tab::Diagnostics => {
                     if wide(ui) {
                         ui.columns(2, |columns| {
-                            section(&mut columns[0], "Sensor processing", |ui| {
+                            section(&mut columns[0], &tr::pb_sensor_processing(), |ui| {
                                 motion_diagnostics(ui, service);
                             });
-                            section(&mut columns[1], "Connection details", |ui| {
+                            section(&mut columns[1], &tr::pb_connection_details(), |ui| {
                                 diagnostics(ui, &view, service);
                             });
                         });
                     } else {
-                        section(ui, "Sensor processing", |ui| {
+                        section(ui, &tr::pb_sensor_processing(), |ui| {
                             motion_diagnostics(ui, service);
                         });
                         ui.add_space(12.);
-                        section(ui, "Connection details", |ui| {
+                        section(ui, &tr::pb_connection_details(), |ui| {
                             diagnostics(ui, &view, service);
                         });
                     }
@@ -385,19 +387,19 @@ impl Panel {
             ui.add_space(10.0);
             ui.vertical(|ui| {
                 for (axis, value) in [
-                    ("Yaw", format!("{yaw:+.1}°")),
-                    ("Pitch", format!("{pitch:+.1}°")),
-                    ("Roll", format!("{roll:+.1}°")),
+                    (tr::head_yaw(), format!("{yaw:+.1}°")),
+                    (tr::head_pitch(), format!("{pitch:+.1}°")),
+                    (tr::head_roll(), format!("{roll:+.1}°")),
                 ] {
                     crate::ui_kit::stage_box(ui, |ui| {
                         ui.set_width(120.0);
-                        crate::ui_kit::key_value(ui, axis, &value);
+                        crate::ui_kit::key_value(ui, &axis, &value);
                     });
                     ui.add_space(4.0);
                 }
                 crate::ui_kit::badge(
                     ui,
-                    head.status.label(),
+                    &head.status.name(),
                     if head.status == crate::head_tracking::HeadStatus::BridgeActive {
                         crate::ui_kit::BadgeTone::Success
                     } else {
@@ -415,30 +417,22 @@ impl Panel {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .state
             .label();
-        crate::ui_kit::setting_row(
-            ui,
-            "Sensor-side enhancement",
-            Some("Uses matched timestamps and gyro when reliable."),
-            |ui| {
-                crate::ui_kit::toggle_switch_with_label(
-                    ui,
-                    &mut prefs.enhanced_tracking,
-                    "Sensor-side enhancement",
-                );
-                crate::ui_kit::badge(ui, enhancement_label, crate::ui_kit::BadgeTone::Neutral);
-            },
-        );
+        let label = tr::pb_enhancement();
+        crate::ui_kit::setting_row(ui, &label, Some(&tr::pb_enhancement_hint()), |ui| {
+            crate::ui_kit::toggle_switch_with_label(ui, &mut prefs.enhanced_tracking, &label);
+            crate::ui_kit::badge(ui, &enhancement_label, crate::ui_kit::BadgeTone::Neutral);
+        });
         ui.add_space(8.0);
         ui.add(crate::ui_kit::slider(
-            egui::Slider::new(&mut prefs.smoothing_ms, 0.0..=50.0).text("Smoothing · ms"),
+            egui::Slider::new(&mut prefs.smoothing_ms, 0.0..=50.0).text(tr::pb_smoothing()),
         ));
         ui.add(crate::ui_kit::slider(
-            egui::Slider::new(&mut prefs.max_age_ms, 50..=500).text("Freeze after · ms"),
+            egui::Slider::new(&mut prefs.max_age_ms, 50..=500).text(tr::pb_freeze_after()),
         ));
         ui.small(if prefs.enhanced_tracking {
-            "Expiry uses host age and trusted mapped age. Fixed link and audio delay remain unknown."
+            tr::pb_age_enhanced()
         } else {
-            "Age starts at host reception. BLE may deliver samples in batches."
+            tr::pb_age_ordinary()
         });
     }
     /// Check the mounting by moving, rather than by reading three combo boxes
@@ -449,18 +443,16 @@ impl Panel {
     /// really used. Three motions name all three entries; see
     /// [`super::mounting`] for why that is the whole derivation.
     fn mounting_check(&mut self, ui: &mut egui::Ui, prefs: &mut Preferences, head: &HeadSnapshot) {
-        ui.small(
-                    "Which sensor axis points where cannot be read off the three combo boxes. Move, and each motion says which one it used.",
-                );
+        ui.small(tr::pb_mounting_intro());
         if self.check.source.is_none() {
-            ui.label("Connect or reconnect the selected sensor with these settings to check its mounting.");
+            ui.label(tr::pb_mounting_connect());
             return;
         }
         for motion in mounting::Motion::ALL {
             self.check_row(ui, motion, head);
         }
         if let Some(refused) = self.check.refused {
-            ui.colored_label(crate::theme::WARNING, refused);
+            ui.colored_label(crate::theme::WARNING, refused());
         }
         self.check_result(ui, prefs);
     }
@@ -474,24 +466,28 @@ impl Panel {
         crate::ui_kit::horizontal_controls(ui, |ui| {
             ui.label(motion.label());
             if let Some((_, _, until)) = capturing {
-                if ui.button("Stop").clicked() {
+                if ui.button(tr::pb_stop()).clicked() {
                     self.check.capturing = None;
                     self.check.peak = None;
                 }
                 let left = until
                     .saturating_duration_since(Instant::now())
                     .as_secs_f32();
+                let seconds = format!("{left:.1}");
                 ui.label(match self.check.peak {
-                    Some(peak) => format!(
-                        "{left:.1} s · {:.0}° about {} · {:.0}% clean",
-                        peak.degrees,
+                    Some(peak) => tr::pb_capturing(
                         mounting::Motion::angle_of(peak.axis),
-                        peak.purity * 100.0,
+                        format!("{:.0}", peak.purity * 100.0),
+                        format!("{:.0}", peak.degrees),
+                        seconds,
                     ),
-                    None => format!("{left:.1} s"),
+                    None => tr::pb_seconds(seconds),
                 });
             } else if ui
-                .add_enabled(self.check.capturing.is_none(), egui::Button::new("Start"))
+                .add_enabled(
+                    self.check.capturing.is_none(),
+                    egui::Button::new(tr::pb_start()),
+                )
                 .clicked()
                 && let Some(measured) = head.measurement
             {
@@ -507,7 +503,7 @@ impl Panel {
             return;
         };
         if !result.usable() {
-            ui.small("This motion was not counted. Repeat it.");
+            ui.small(tr::pb_not_counted());
             return;
         }
         let angle = mounting::Motion::angle_of(result.axis);
@@ -519,11 +515,11 @@ impl Panel {
                 crate::theme::WARNING
             },
             if correct {
-                format!("Turned {angle}, as it should")
+                tr::pb_turned_correct(angle)
             } else if result.axis == motion.axis() {
-                format!("Turned {angle} the other way — was the motion reversed?")
+                tr::pb_turned_reversed(angle)
             } else {
-                format!("Turned {angle}, not {}", motion.reads_as())
+                tr::pb_turned_wrong(angle, motion.reads_as())
             },
         );
     }
@@ -533,29 +529,21 @@ impl Panel {
         ui.separator();
         match self.check.calibration.resolve() {
             Ok(resolved) if resolved == prefs.device.mounting => {
-                ui.colored_label(
-                    crate::theme::SUCCESS,
-                    "All three motions agree with this mounting.",
-                );
+                ui.colored_label(crate::theme::SUCCESS, tr::pb_mounting_agrees());
             }
             Ok(resolved) => {
                 ui.colored_label(
                     crate::theme::WARNING,
-                    format!(
-                        "These motions describe {}.",
-                        mounting_words(resolved).join(" · ")
-                    ),
+                    tr::pb_mounting_describes(mounting_words(resolved).join(" · ")),
                 );
-                if ui.button("Use this mounting").clicked() {
+                if ui.button(tr::pb_use_mounting()).clicked() {
                     prefs.device.mounting = resolved;
                     self.check = Check::default();
                 }
-                ui.small(
-                    "This changes the setting only. Disconnect and connect again for the sensor to be read with it.",
-                );
+                ui.small(tr::pb_use_mounting_note());
             }
             Err(reason) => {
-                ui.small(reason);
+                ui.small(reason.text());
             }
         }
     }
@@ -578,8 +566,7 @@ impl Panel {
             let interrupted = self.check.capturing.is_some();
             self.check = Check {
                 source,
-                refused: interrupted
-                    .then_some("Tracking or device settings changed. Repeat all three motions."),
+                refused: interrupted.then_some(tr::pb_refused_changed as fn() -> String),
                 ..Check::default()
             };
         }
@@ -608,9 +595,9 @@ impl Panel {
         self.check.results[motion.axis()] = Some(peak);
         self.check.refused = (!self.check.calibration.record(mounting, motion, peak)).then_some(
             if peak.degrees < mounting::MINIMUM_DEGREES {
-                "That was too small to read. Move further and repeat it."
+                tr::pb_refused_small as fn() -> String
             } else {
-                "That turned about more than one axis. Move about one at a time and repeat it."
+                tr::pb_refused_mixed
             },
         );
     }
@@ -643,20 +630,40 @@ impl Panel {
             return;
         }
         let view = service.view();
-        egui::Window::new("Finish device operation before quitting").collapsible(false).show(context,|ui| {
-            if let Some(device)=&view.magnetic {
-                ui.label("Magnetic calibration may still be active. End it before quitting; this does not save calibration.");
-                let end=Command::Write(device.clone(),pb::DeviceCommand::MagStop);
-                if ui.add_enabled(view.admits(&end),egui::Button::new("End calibration and quit")).clicked() {
-                    self.send(service,end);
+        // A fixed id: the title follows the language, and a window's id would
+        // otherwise come from its title.
+        egui::Window::new(tr::pb_close_title())
+            .id(egui::Id::new("posebridge-close-prompt"))
+            .collapsible(false)
+            .show(context, |ui| {
+                if let Some(device) = &view.magnetic {
+                    ui.label(tr::pb_close_magnetic());
+                    let end = Command::Write(device.clone(), pb::DeviceCommand::MagStop);
+                    if ui
+                        .add_enabled(view.admits(&end), egui::Button::new(tr::pb_end_and_quit()))
+                        .clicked()
+                    {
+                        self.send(service, end);
+                    }
+                } else {
+                    ui.label(tr::pb_close_waiting());
+                    if ui
+                        .add_enabled(
+                            view.phase != Phase::Stopping,
+                            egui::Button::new(tr::pb_cancel_and_quit()),
+                        )
+                        .clicked()
+                    {
+                        self.send(service, Command::Stop);
+                    }
                 }
-            } else {
-                ui.label("Waiting for the device operation. Cancelling does not undo a command already sent.");
-                if ui.add_enabled(view.phase!=Phase::Stopping,egui::Button::new("Cancel operation and quit")).clicked() {self.send(service,Command::Stop);}
-            }
-            if let Some(error)=self.error.as_ref().or(view.error.as_ref()) {ui.label(error);}
-            if ui.button("Return to player").clicked() {self.closing=false;}
-        });
+                if let Some(error) = self.error.as_ref().or(view.error.as_ref()) {
+                    ui.label(error);
+                }
+                if ui.button(tr::pb_return()).clicked() {
+                    self.closing = false;
+                }
+            });
     }
 }
 /// A tracking sensor is read as fast as the panel can draw it; a scan or a
@@ -700,20 +707,20 @@ fn mounting_words(mounting: [i8; 3]) -> [String; 3] {
     std::array::from_fn(|index| {
         format!(
             "{} {}",
-            mounting::AXIS_ORDER[index],
+            mounting::direction(index),
             axis_name(mounting[index])
         )
     })
 }
-fn axis_name(axis: i8) -> &'static str {
+fn axis_name(axis: i8) -> String {
     match axis {
-        -3 => "−Z",
-        -2 => "−Y",
-        -1 => "−X",
-        1 => "+X",
-        2 => "+Y",
-        3 => "+Z",
-        _ => "Choose axis",
+        -3 => "−Z".into(),
+        -2 => "−Y".into(),
+        -1 => "−X".into(),
+        1 => "+X".into(),
+        2 => "+Y".into(),
+        3 => "+Z".into(),
+        _ => tr::pb_choose_axis(),
     }
 }
 fn enhanced_profile(rate_register: Option<u16>) -> pb::OutputProfile {
@@ -723,53 +730,39 @@ fn enhanced_profile(rate_register: Option<u16>) -> pb::OutputProfile {
         pb::OutputProfile::TimestampGyroQuaternion
     }
 }
-fn format_label(format: u16) -> &'static str {
+fn format_label(format: u16) -> String {
     match format {
-        0x61 => "Motion / Euler",
-        0x81 => "Timestamp + Euler",
-        0x84 => "Timestamp + quaternion",
-        0xa4 => "Timestamp + gyro + quaternion",
-        0xe4 => "Timestamp + acceleration + gyro + quaternion · 20 Hz",
-        _ => "Unknown current format",
+        0x61 => tr::pb_format_euler(),
+        0x81 => tr::pb_format_timestamp_euler(),
+        0x84 => tr::pb_format_timestamp_quaternion(),
+        0xa4 => tr::pb_format_gyro_quaternion(),
+        0xe4 => tr::pb_format_full_inertial(),
+        _ => tr::pb_format_unknown(),
     }
 }
-fn command_label(command: &pb::DeviceCommand) -> &'static str {
+fn command_label(command: &pb::DeviceCommand) -> String {
     match command {
-        pb::DeviceCommand::Algorithm { .. } => "Change fusion algorithm",
-        pb::DeviceCommand::ZeroYaw => "Zero device yaw",
-        pb::DeviceCommand::AngleReference => "Set device angle reference and save",
-        pb::DeviceCommand::AccelCalibrate => "Calibrate accelerometer",
-        pb::DeviceCommand::MagStart => "Start magnetic calibration",
-        pb::DeviceCommand::MagStop => "End magnetic calibration",
-        pb::DeviceCommand::Save => "Save current device settings",
-        pb::DeviceCommand::ResetDefaults => "Restore device defaults and save",
-        _ => "Apply device settings",
+        pb::DeviceCommand::Algorithm { .. } => tr::pb_command_algorithm(),
+        pb::DeviceCommand::ZeroYaw => tr::pb_command_zero_yaw(),
+        pb::DeviceCommand::AngleReference => tr::pb_command_angle_reference(),
+        pb::DeviceCommand::AccelCalibrate => tr::pb_command_accel(),
+        pb::DeviceCommand::MagStart => tr::pb_command_mag_start(),
+        pb::DeviceCommand::MagStop => tr::pb_command_mag_stop(),
+        pb::DeviceCommand::Save => tr::pb_command_save(),
+        pb::DeviceCommand::ResetDefaults => tr::pb_command_reset(),
+        _ => tr::pb_command_other(),
     }
 }
-fn command_effect(command: &pb::DeviceCommand) -> &'static str {
+fn command_effect(command: &pb::DeviceCommand) -> String {
     match command {
-        pb::DeviceCommand::AngleReference => {
-            "Sets the sensor's angle reference AND sends SAVE. Reference accuracy and power-cycle persistence require separate verification."
-        }
-        pb::DeviceCommand::ResetDefaults => {
-            "Restores and saves device defaults. This replaces the sensor configuration; readback verifies only known fields."
-        }
-        pb::DeviceCommand::Save => {
-            "Sends SAVE to the selected sensor. A sent command is not proof of power-cycle persistence."
-        }
-        pb::DeviceCommand::ZeroYaw => {
-            "Requires six-axis mode; the player will not switch it automatically. Changes sensor reference without SAVE."
-        }
-        pb::DeviceCommand::AccelCalibrate => {
-            "Keep the sensor level and motionless. Observed start/completion does not verify accuracy. No SAVE is sent."
-        }
-        pb::DeviceCommand::MagStart => {
-            "Starts magnetic calibration in the open session. It runs until you end it: turn the headset through every direction meanwhile. No SAVE is sent."
-        }
-        pb::DeviceCommand::Algorithm { .. } => {
-            "Changes six/nine-axis fusion and may change the reference direction. Verifies readback; no SAVE is sent."
-        }
-        _ => "Executes this operation on the selected sensor.",
+        pb::DeviceCommand::AngleReference => tr::pb_command_angle_reference_effect(),
+        pb::DeviceCommand::ResetDefaults => tr::pb_command_reset_effect(),
+        pb::DeviceCommand::Save => tr::pb_command_save_effect(),
+        pb::DeviceCommand::ZeroYaw => tr::pb_command_zero_yaw_effect(),
+        pb::DeviceCommand::AccelCalibrate => tr::pb_command_accel_effect(),
+        pb::DeviceCommand::MagStart => tr::pb_command_mag_start_effect(),
+        pb::DeviceCommand::Algorithm { .. } => tr::pb_command_algorithm_effect(),
+        _ => tr::pb_command_other_effect(),
     }
 }
 fn operation_result(ui: &mut egui::Ui, view: &View) {
@@ -784,16 +777,16 @@ fn operation_result(ui: &mut egui::Ui, view: &View) {
 /// readback, completion and persistence, none of which is accuracy.
 fn operation_lines(ui: &mut egui::Ui, op: &pb::OperationStatus) {
     ui.label(format!("{} · {:?}", op.action, op.outcome));
-    ui.small(format!(
-        "Source: {} · Operation {}",
-        op.source_id.as_deref().unwrap_or("unknown"),
-        op.id
+    ui.small(tr::pb_operation_source(
+        op.id,
+        op.source_id.clone().unwrap_or_else(tr::pb_unknown),
     ));
-    ui.label(format!(
-        "Sent: {} · Readback: {} · Completion observed: {}",
-        op.command_sent, op.register_verified, op.completion_observed
+    ui.label(tr::pb_operation_flags(
+        op.completion_observed.to_string(),
+        op.register_verified.to_string(),
+        op.command_sent.to_string(),
     ));
-    ui.label(format!("Persistence: {}", op.persistence));
+    ui.label(tr::pb_operation_persistence(op.persistence.as_str()));
     if let Some(message) = &op.message {
         ui.label(message);
     }
@@ -803,53 +796,41 @@ fn motion_diagnostics(ui: &mut egui::Ui, service: &Service) {
         .enhancement
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let dash = || "—".to_owned();
     ui.label(d.state.label());
-    ui.label(format!(
-        "Sensor attitude: {}",
-        if d.orientation_source.is_empty() {
-            "Unavailable"
-        } else {
-            d.orientation_source
-        }
-    ));
+    ui.label(tr::pb_attitude(if d.orientation_source.is_empty() {
+        tr::pb_unavailable()
+    } else {
+        d.orientation_source.to_owned()
+    }));
     if let Some(w) = d.gyro {
-        ui.label(format!(
-            "Head X/Y/Z gyro: {:.2}, {:.2}, {:.2} °/s",
-            w[0].to_degrees(),
-            w[1].to_degrees(),
-            w[2].to_degrees()
+        ui.label(tr::pb_gyro(
+            format!("{:.2}", w[0].to_degrees()),
+            format!("{:.2}", w[1].to_degrees()),
+            format!("{:.2}", w[2].to_degrees()),
         ));
     }
     if let Some([ax, ay, az]) = d.acceleration {
-        ui.label(format!(
-            "Head X/Y/Z acceleration: {ax:.3}, {ay:.3}, {az:.3} g"
+        ui.label(tr::pb_acceleration(
+            format!("{ax:.3}"),
+            format!("{ay:.3}"),
+            format!("{az:.3}"),
         ));
     }
-    ui.label(format!(
-        "Clock ready: {} · drift {} ppm",
-        d.clock_ready,
-        d.drift_ppm
-            .map_or_else(|| "—".into(), |v| format!("{v:.0}"))
+    ui.label(tr::pb_clock(
+        d.drift_ppm.map_or_else(dash, |v| format!("{v:.0}")),
+        d.clock_ready.to_string(),
     ));
-    ui.label(format!(
-        "Estimated excess holding: {} ms",
-        d.excess_age_ms
-            .map_or_else(|| "—".into(), |v| format!("{v:.1}"))
+    ui.label(tr::pb_excess(
+        d.excess_age_ms.map_or_else(dash, |v| format!("{v:.1}")),
     ));
-    ui.label(format!(
-        "Prediction: {:.1} ms / {:.2}° · gyro residual {}°",
-        d.prediction_ms,
-        d.prediction_degrees,
-        d.residual_degrees
-            .map_or_else(|| "—".into(), |v| format!("{v:.2}"))
+    ui.label(tr::pb_prediction(
+        format!("{:.2}", d.prediction_degrees),
+        format!("{:.1}", d.prediction_ms),
+        d.residual_degrees.map_or_else(dash, |v| format!("{v:.2}")),
     ));
-    ui.label(format!(
-        "Motion samples: {} · combined for presentation: {} · history overruns: {}",
-        d.samples, d.coalesced, d.overruns
-    ));
-    ui.small(
-        "Clock mapping cannot measure the unknown minimum link/fusion delay or audio output delay.",
-    );
+    ui.label(tr::pb_motion_samples(d.coalesced, d.overruns, d.samples));
+    ui.small(tr::pb_clock_note());
 }
 fn diagnostics(ui: &mut egui::Ui, view: &View, service: &Service) {
     if let Some(warning) = &view.timing_warning {
@@ -861,48 +842,47 @@ fn diagnostics(ui: &mut egui::Ui, view: &View, service: &Service) {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .clone();
     if let Some(p) = sample {
-        ui.label(format!(
-            "Host reception age: {:.1} ms",
+        ui.label(tr::pb_host_age(format!(
+            "{:.1}",
             (p.age + p.queried_at.elapsed()).as_secs_f64() * 1000.
-        ));
+        )));
     }
     if let Some(s) = &view.snapshot {
-        ui.label(format!("Acquisition: {:?}", s.status.state));
-        ui.label(format!(
-            "Samples: {:.1} Hz · {} this session",
-            s.status.actual_rate_hz, s.status.session_samples
+        ui.label(tr::pb_acquisition(format!("{:?}", s.status.state)));
+        ui.label(tr::pb_samples(
+            s.status.session_samples,
+            format!("{:.1}", s.status.actual_rate_hz),
         ));
-        ui.label(format!(
-            "Host deliveries: {:.1} Hz · {} total · up to {} frames per delivery",
-            view.delivery_hz, s.status.delivery.reads, s.status.delivery.max_frames_per_read
+        ui.label(tr::pb_deliveries(
+            s.status.delivery.max_frames_per_read,
+            format!("{:.1}", view.delivery_hz),
+            s.status.delivery.reads,
         ));
-        ui.label(format!(
-            "Reconnects: {} · Invalid poses: {}",
-            s.status.reconnect_count, s.status.invalid_poses
+        ui.label(tr::pb_reconnects(
+            s.status.invalid_poses,
+            s.status.reconnect_count,
         ));
         if let Some(time) = s.pose.as_ref().and_then(|p| p.sample_time) {
-            ui.label(format!(
-                "Sample clock: {:?} · {} ms · epoch {}",
-                time.kind, time.time_ms, time.clock_epoch
+            ui.label(tr::pb_sample_clock(
+                time.clock_epoch,
+                format!("{:?}", time.kind),
+                time.time_ms,
             ));
         } else {
-            ui.label("Device sample time: unavailable");
+            ui.label(tr::pb_sample_time_unavailable());
         }
-        ui.small(
-            "Device time is unsynchronized. Host age excludes sensor, USB/BLE and audio delay.",
-        );
-        ui.label(format!(
-            "Configuration observation valid: {} · firmware {}",
-            s.descriptor.device.valid,
+        ui.small(tr::pb_device_time_note());
+        ui.label(tr::pb_configuration_valid(
             s.descriptor
                 .device
                 .firmware_version
-                .as_deref()
-                .unwrap_or("unknown")
+                .clone()
+                .unwrap_or_else(tr::pb_unknown),
+            s.descriptor.device.valid.to_string(),
         ));
         operation_result(ui, view);
     } else {
-        ui.label("No device has been accessed.");
+        ui.label(tr::pb_no_device_accessed());
     }
 }
 
@@ -918,7 +898,7 @@ mod tests {
         assert_eq!(summary_detail(&view), None);
 
         view.phase = Phase::Magnetic;
-        assert_eq!(summary_detail(&view).as_deref(), Some(view.phase.label()));
+        assert_eq!(summary_detail(&view), Some(view.phase.label()));
         crate::i18n::with_language(crate::i18n::Language::SimplifiedChinese, || {
             assert_eq!(
                 summary_detail(&view).as_deref(),

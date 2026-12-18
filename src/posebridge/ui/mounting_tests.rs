@@ -58,7 +58,7 @@ fn capture_all(panel: &mut Panel, prefs: &Preferences, view: &View) {
 fn assert_empty(panel: &Panel) {
     assert_eq!(
         panel.check.calibration.resolve(),
-        Err("Perform all three motions.")
+        Err(mounting::Unresolved::Incomplete)
     );
     assert!(panel.check.results.iter().all(Option::is_none));
     assert!(panel.check.capturing.is_none());
@@ -88,7 +88,7 @@ fn retries_remove_the_previous_answer_before_they_finish() {
         panel.check.start(Motion::Nod, Quaternion::default());
         assert_eq!(
             panel.check.calibration.resolve(),
-            Err("Perform all three motions.")
+            Err(mounting::Unresolved::Incomplete)
         );
         assert!(panel.check.results[Motion::Nod.axis()].is_none());
         // Stop cannot restore the previous result.
@@ -98,7 +98,7 @@ fn retries_remove_the_previous_answer_before_they_finish() {
         assert!(!panel.check.results[Motion::Nod.axis()].unwrap().usable());
         assert_eq!(
             panel.check.calibration.resolve(),
-            Err("Perform all three motions.")
+            Err(mounting::Unresolved::Incomplete)
         );
         capture(&mut panel, &prefs, &view, Motion::Nod, [0., 40., 0.]);
         assert_eq!(panel.check.calibration.resolve(), Ok(IDENTITY));

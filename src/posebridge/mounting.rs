@@ -17,11 +17,18 @@
 //! Nothing here reaches a device, and nothing here writes a mounting: it
 //! reports one, and the listener applies it.
 use crate::head_tracking::Quaternion;
+use crate::i18n::tr;
 
-/// The head directions, in the order `Device::mounting` stores them. It is also
-/// the canonical pose order — X right, Y forward, Z up — which is the whole
-/// reason a motion's axis index can be used as a mounting index.
-pub const AXIS_ORDER: [&str; 3] = ["Right", "Forward", "Up"];
+/// The head directions, named in the order `Device::mounting` stores them. It
+/// is also the canonical pose order — X right, Y forward, Z up — which is the
+/// whole reason a motion's axis index can be used as a mounting index.
+pub fn direction(index: usize) -> String {
+    match index {
+        0 => tr::pb_axis_right(),
+        1 => tr::pb_axis_forward(),
+        _ => tr::pb_axis_up(),
+    }
+}
 
 /// How far a motion has to turn before it is allowed to name an axis. Below
 /// this the reading is mostly the listener breathing.
@@ -55,41 +62,65 @@ impl Motion {
         }
     }
 
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            Self::Nod => "Nod",
-            Self::Shake => "Shake",
-            Self::Tilt => "Tilt",
+            Self::Nod => tr::pb_motion_nod(),
+            Self::Shake => tr::pb_motion_shake(),
+            Self::Tilt => tr::pb_motion_tilt(),
         }
     }
 
     /// The positive direction, because the sign is half the answer: a motion
     /// performed the other way names the same axis with the wrong sign, and
     /// comes back as a left-handed basis rather than as a silent error.
-    pub const fn instruction(self) -> &'static str {
+    pub fn instruction(self) -> String {
         match self {
-            Self::Nod => "Look up, then return to level.",
-            Self::Shake => "Turn to look left, then return to centre.",
-            Self::Tilt => "Tip your head toward your right shoulder, then return.",
+            Self::Nod => tr::pb_motion_nod_instruction(),
+            Self::Shake => tr::pb_motion_shake_instruction(),
+            Self::Tilt => tr::pb_motion_tilt_instruction(),
         }
     }
 
     /// The angle this motion reads on when the mounting is correct.
-    pub const fn reads_as(self) -> &'static str {
-        match self {
-            Self::Nod => "Pitch",
-            Self::Shake => "Yaw",
-            Self::Tilt => "Roll",
-        }
+    pub fn reads_as(self) -> String {
+        Self::angle_of(self.axis())
     }
 
     /// What a turn about `axis` is called, so a wrong result can say what it
     /// came out as rather than only that it was wrong.
-    pub const fn angle_of(axis: usize) -> &'static str {
+    pub fn angle_of(axis: usize) -> String {
         match axis {
-            0 => "Pitch",
-            1 => "Roll",
-            _ => "Yaw",
+            0 => tr::pb_angle_pitch(),
+            1 => tr::pb_angle_roll(),
+            _ => tr::pb_angle_yaw(),
+        }
+    }
+}
+
+/// Why three motions do not describe a mounting yet. Each is a motion
+/// performed wrongly, so the page words each as what to do again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unresolved {
+    Incomplete,
+    NotAnAxis,
+    SameAxis,
+    LeftHanded,
+}
+
+impl Unresolved {
+    #[cfg_attr(
+        not(posebridge_input),
+        allow(
+            dead_code,
+            reason = "only the PoseBridge device window words a mounting check"
+        )
+    )]
+    pub fn text(self) -> String {
+        match self {
+            Self::Incomplete => tr::pb_unresolved_incomplete(),
+            Self::NotAnAxis => tr::pb_unresolved_not_an_axis(),
+            Self::SameAxis => tr::pb_unresolved_same_axis(),
+            Self::LeftHanded => tr::pb_unresolved_left_handed(),
         }
     }
 }
@@ -190,23 +221,23 @@ impl Calibration {
     ///
     /// Every rejection here is a motion performed wrongly rather than a
     /// mounting that cannot exist, so each says what to do again.
-    pub fn resolve(self) -> Result<[i8; 3], &'static str> {
+    pub fn resolve(self) -> Result<[i8; 3], Unresolved> {
         let [Some(right), Some(forward), Some(up)] = self.found else {
-            return Err("Perform all three motions.");
+            return Err(Unresolved::Incomplete);
         };
         let mounting = [right, forward, up];
         let mut seen = [false; 3];
         for axis in mounting {
             let Some(slot) = seen.get_mut(usize::from(axis.unsigned_abs()).wrapping_sub(1)) else {
-                return Err("A motion named an axis that is not X, Y or Z.");
+                return Err(Unresolved::NotAnAxis);
             };
             if *slot {
-                return Err("Two motions named the same sensor axis. Repeat them one at a time.");
+                return Err(Unresolved::SameAxis);
             }
             *slot = true;
         }
         if cross(unit(right), unit(forward)) != unit(up) {
-            return Err("These three are left-handed. Check the motion directions and repeat.");
+            return Err(Unresolved::LeftHanded);
         }
         Ok(mounting)
     }
@@ -298,7 +329,7 @@ mod tests {
         assert!(!mixed.usable());
         let mut calibration = Calibration::default();
         assert!(!calibration.record(IDENTITY, Motion::Nod, small));
-        assert_eq!(calibration.resolve(), Err("Perform all three motions."));
+        assert_eq!(calibration.resolve(), Err(Unresolved::Incomplete));
         // A still listener is a zero rotation, not a division by zero.
         let still = observe(Quaternion::default(), Quaternion::default());
         assert!(still.purity.abs() < f32::EPSILON);
@@ -322,7 +353,7 @@ mod tests {
                 Motion::Nod,
                 observe(Quaternion::default(), Quaternion::from_euler(angles)),
             ));
-            assert_eq!(calibration.resolve(), Err("Perform all three motions."));
+            assert_eq!(calibration.resolve(), Err(Unresolved::Incomplete));
             assert!(calibration.record(
                 IDENTITY,
                 Motion::Nod,
@@ -391,39 +422,48 @@ mod tests {
         reversed.record(IDENTITY, Motion::Nod, observation(0, false));
         reversed.record(IDENTITY, Motion::Shake, observation(2, true));
         reversed.record(IDENTITY, Motion::Tilt, observation(1, true));
-        assert_eq!(
-            reversed.resolve(),
-            Err("These three are left-handed. Check the motion directions and repeat.")
-        );
+        assert_eq!(reversed.resolve(), Err(Unresolved::LeftHanded));
         // Two motions that both came out on the same axis describe no basis.
         let mut repeated = Calibration::default();
         repeated.record(IDENTITY, Motion::Nod, observation(0, true));
         repeated.record(IDENTITY, Motion::Shake, observation(0, true));
         repeated.record(IDENTITY, Motion::Tilt, observation(1, true));
-        assert_eq!(
-            repeated.resolve(),
-            Err("Two motions named the same sensor axis. Repeat them one at a time.")
-        );
+        assert_eq!(repeated.resolve(), Err(Unresolved::SameAxis));
         // A mounting entry left unchosen cannot name an axis.
         let mut unset = Calibration::default();
         unset.record([0, 2, 3], Motion::Nod, observation(0, true));
         unset.record([0, 2, 3], Motion::Shake, observation(2, true));
         unset.record([0, 2, 3], Motion::Tilt, observation(1, true));
-        assert_eq!(
-            unset.resolve(),
-            Err("A motion named an axis that is not X, Y or Z.")
-        );
+        assert_eq!(unset.resolve(), Err(Unresolved::NotAnAxis));
         for motion in Motion::ALL {
             repeated.clear_motion(motion);
         }
         assert_eq!(repeated, Calibration::default());
     }
 
+    /// The check is drawn in the interface language: the motions, the angles
+    /// they read as, and why three motions describe no mounting yet.
+    #[test]
+    fn the_check_follows_the_interface_language() {
+        assert_eq!(Motion::Nod.reads_as(), "Pitch");
+        assert_eq!(
+            Unresolved::LeftHanded.text(),
+            "These three are left-handed. Check the motion directions and repeat."
+        );
+        crate::i18n::with_language(crate::i18n::Language::SimplifiedChinese, || {
+            assert_eq!(Motion::Nod.label(), "点头");
+            assert_eq!(Motion::Nod.reads_as(), "俯仰");
+            assert_eq!(direction(1), "前");
+            assert_eq!(Unresolved::Incomplete.text(), "请完成全部三个动作。");
+        });
+    }
+
     #[test]
     fn the_three_motions_name_three_directions_and_three_angles() {
         let axes: Vec<_> = Motion::ALL.map(Motion::axis).into();
         assert_eq!(axes.len(), 3);
-        for (axis, name) in AXIS_ORDER.iter().enumerate() {
+        for axis in 0..3 {
+            let name = direction(axis);
             assert!(axes.contains(&axis), "no motion turns about {name}");
             assert!(!name.is_empty());
             let motion = Motion::ALL[axes.iter().position(|a| *a == axis).unwrap()];

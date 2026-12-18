@@ -55,19 +55,20 @@ pub enum State {
 }
 #[cfg(posebridge_input)]
 impl State {
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> String {
+        use crate::i18n::tr;
         match self {
-            Self::Normal => "Ordinary tracking",
-            Self::Warming => "Warming up sensor timing",
-            Self::Predicting => "Enhanced tracking",
-            Self::Quiet => "Enhanced · low rotational activity",
-            Self::MissingTimestamp => "Ordinary · device timestamps unavailable",
-            Self::MissingGyro => "Ordinary · same-frame angular velocity unavailable",
-            Self::ClockUnstable => "Ordinary · device clock unstable",
-            Self::InconsistentMotion => "Ordinary · gyro/pose disagreement",
-            Self::Impact => "Ordinary · acceleration outside the prediction range",
-            Self::Stale => "Frozen · motion data expired",
-            Self::Held => "Orientation held",
+            Self::Normal => tr::pb_enhancement_normal(),
+            Self::Warming => tr::pb_enhancement_warming(),
+            Self::Predicting => tr::pb_enhancement_predicting(),
+            Self::Quiet => tr::pb_enhancement_quiet(),
+            Self::MissingTimestamp => tr::pb_enhancement_missing_timestamp(),
+            Self::MissingGyro => tr::pb_enhancement_missing_gyro(),
+            Self::ClockUnstable => tr::pb_enhancement_clock_unstable(),
+            Self::InconsistentMotion => tr::pb_enhancement_inconsistent(),
+            Self::Impact => tr::pb_enhancement_impact(),
+            Self::Stale => tr::pb_enhancement_stale(),
+            Self::Held => tr::pb_enhancement_held(),
         }
     }
 }

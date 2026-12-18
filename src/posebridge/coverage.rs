@@ -18,6 +18,7 @@
 //! One [`Coverage`] holds one sweep. Nothing here reaches a device or a
 //! listener.
 use super::mounting::{self, Motion};
+use crate::i18n::tr;
 use std::collections::VecDeque;
 use std::f64::consts::{PI, TAU};
 
@@ -186,14 +187,14 @@ pub struct Next {
 impl Next {
     /// The motion in words for a headset held in the hands, which is how a
     /// sweep is done: a neck reaches too few directions.
-    pub const fn instruction(self) -> &'static str {
+    pub fn instruction(self) -> String {
         match (self.motion, self.positive) {
-            (Motion::Nod, true) => "Tip its front up",
-            (Motion::Nod, false) => "Tip its front down",
-            (Motion::Shake, true) => "Turn it to its left",
-            (Motion::Shake, false) => "Turn it to its right",
-            (Motion::Tilt, true) => "Roll it toward its right",
-            (Motion::Tilt, false) => "Roll it toward its left",
+            (Motion::Nod, true) => tr::pb_next_nod_up(),
+            (Motion::Nod, false) => tr::pb_next_nod_down(),
+            (Motion::Shake, true) => tr::pb_next_shake_left(),
+            (Motion::Shake, false) => tr::pb_next_shake_right(),
+            (Motion::Tilt, true) => tr::pb_next_tilt_right(),
+            (Motion::Tilt, false) => tr::pb_next_tilt_left(),
         }
     }
 }

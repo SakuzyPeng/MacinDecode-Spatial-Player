@@ -10,6 +10,7 @@ use super::{
     Command, Panel, Phase, Preferences, Service, Tab, View, configuration, egui, mounting_words,
     operation_lines, pb, section, wide,
 };
+use crate::i18n::tr;
 use crate::posebridge::coverage::{self, CELLS, COLUMNS, ROWS};
 use crate::posebridge::magnetic::{self, Sweep, Units};
 use crate::theme;
@@ -161,14 +162,14 @@ impl Panel {
             let snapshot = session.sweep(sweep);
             let next = self.instruction.hold(sweep, snapshot, Instant::now());
             let title = match sweep {
-                Sweep::Before => "Before calibration",
-                Sweep::During => "During calibration",
-                Sweep::After => "After calibration",
+                Sweep::Before => tr::pb_mag_before_title(),
+                Sweep::During => tr::pb_mag_during_title(),
+                Sweep::After => tr::pb_mag_after_title(),
             };
             pair(
                 ui,
-                (title, |ui: &mut egui::Ui| sweep_view(ui, snapshot, next)),
-                ("Magnetic session", |ui: &mut egui::Ui| {
+                (&title, |ui: &mut egui::Ui| sweep_view(ui, snapshot, next)),
+                (&tr::pb_mag_session(), |ui: &mut egui::Ui| {
                     self.session(ui, service, view, stage, session);
                 }),
             );
@@ -179,23 +180,23 @@ impl Panel {
                 self.external(ui, service, view, session);
             }
             (Stage::Ended, Some(session)) => {
-                section(ui, "Magnetic session", |ui| {
+                section(ui, &tr::pb_mag_session(), |ui| {
                     self.ended(ui, prefs, service, view, session);
                 });
             }
             (Stage::Opening, _) => {
-                section(ui, "Magnetic session", |ui| {
+                section(ui, &tr::pb_mag_session(), |ui| {
                     ui.strong(device_name(view));
-                    ui.colored_label(MUTED_DEEP, "Opening the session and reading the sensor…");
-                    if action(ui, true, "Close session") {
+                    ui.colored_label(MUTED_DEEP, tr::pb_mag_opening());
+                    if action(ui, true, &tr::pb_close_session()) {
                         self.send(service, Command::Stop);
                     }
                 });
             }
             _ => pair(
                 ui,
-                ("Before you start", introduction),
-                ("Magnetic session", |ui: &mut egui::Ui| {
+                (&tr::pb_mag_intro_title(), introduction),
+                (&tr::pb_mag_session(), |ui: &mut egui::Ui| {
                     self.intro(ui, prefs, service, view);
                 }),
             ),
@@ -212,9 +213,9 @@ impl Panel {
         session: &magnetic::Session,
     ) {
         let headline = match session.phase {
-            pb::MagneticPhase::Starting => "Starting calibration · verifying by readback…",
-            pb::MagneticPhase::Stopping => "Ending calibration · verifying by readback…",
-            _ => "Calibrating",
+            pb::MagneticPhase::Starting => tr::pb_mag_starting(),
+            pb::MagneticPhase::Stopping => tr::pb_mag_ending(),
+            _ => tr::pb_mag_calibrating(),
         };
         banner(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -230,11 +231,12 @@ impl Panel {
                 service,
                 view,
                 session,
-                &[("End calibration", Action::Send(pb::DeviceCommand::MagStop))],
+                &[(
+                    tr::pb_end_calibration(),
+                    Action::Send(pb::DeviceCommand::MagStop),
+                )],
             );
-            ui.small(
-                "Ending is the only operation while it runs, and it never times out: quitting waits for an end verified by readback.",
-            );
+            ui.small(tr::pb_mag_end_only());
         });
     }
 
@@ -249,25 +251,25 @@ impl Panel {
         banner(ui, |ui| {
             ui.colored_label(
                 theme::WARNING,
-                egui::RichText::new("The sensor is calibrating, and this session did not start it")
-                    .strong(),
+                egui::RichText::new(tr::pb_mag_external()).strong(),
             );
-            ui.label(
-                "Its own procedure or another program is changing its calibration, so every sweep so far was discarded: they describe the device from before it.",
-            );
+            ui.label(tr::pb_mag_external_note());
             self.session_buttons(
                 ui,
                 service,
                 view,
                 session,
                 &[
-                    ("End calibration", Action::Send(pb::DeviceCommand::MagStop)),
-                    ("Close session", Action::Close),
+                    (
+                        tr::pb_end_calibration(),
+                        Action::Send(pb::DeviceCommand::MagStop),
+                    ),
+                    (tr::pb_close_session(), Action::Close),
                 ],
             );
-            ui.small("Ending it here ends that calibration too.");
+            ui.small(tr::pb_mag_external_end());
         });
-        section(ui, "Magnetic session", |ui| details(ui, session));
+        section(ui, &tr::pb_mag_session(), |ui| details(ui, session));
     }
 
     /// The session beside a sweep: what the readings say, and what can be done
@@ -291,17 +293,15 @@ impl Panel {
                     | pb::MagneticPhase::Saving
             )
         {
-            ui.colored_label(theme::WARNING, "No fresh readings are arriving.");
+            ui.colored_label(theme::WARNING, tr::pb_mag_no_fresh());
         }
         match stage {
             Stage::Before => {
-                ui.label("Reading the field · no calibration running");
+                ui.label(tr::pb_mag_reading());
                 readings(ui, session.sweep(Sweep::Before), units);
                 ui.add_space(6.);
-                ui.label(
-                    "Turn the headset until the grid fills. What a calibration changes is judged against this sweep.",
-                );
-                ui.small("Starting without it leaves the sweep after with nothing to compare.");
+                ui.label(tr::pb_mag_fill_grid());
+                ui.small(tr::pb_mag_without_before());
                 self.session_buttons(
                     ui,
                     service,
@@ -309,10 +309,10 @@ impl Panel {
                     session,
                     &[
                         (
-                            "Start calibration…",
+                            tr::pb_mag_start(),
                             Action::Confirm(pb::DeviceCommand::MagStart),
                         ),
-                        ("Close session", Action::Close),
+                        (tr::pb_close_session(), Action::Close),
                     ],
                 );
                 // A start the sensor refused says why only here.
@@ -323,9 +323,7 @@ impl Panel {
             }
             Stage::During => {
                 readings(ui, session.sweep(Sweep::During), units);
-                ui.small(
-                    "Turn it slowly through every direction, with the sensor on the headset and a metre clear of steel and electronics.",
-                );
+                ui.small(tr::pb_mag_turn_slowly());
                 if let Some(operation) = &session.operation {
                     ui.separator();
                     operation_lines(ui, operation);
@@ -348,19 +346,15 @@ impl Panel {
     ) {
         let operation = session.operation.as_ref();
         if session.end_verified {
-            ui.colored_label(SUCCESS_DEEP, "End verified by readback");
+            ui.colored_label(SUCCESS_DEEP, tr::pb_mag_end_verified());
         } else {
-            ui.label(
-                "The sensor reports the calibration over, but not through an end this session verified.",
-            );
+            ui.label(tr::pb_mag_end_unverified());
         }
         if let Some(operation) = operation {
             operation_lines(ui, operation);
         }
         ui.separator();
-        ui.label(
-            "Sweep the grid once more: only readings taken after the end can say what it changed.",
-        );
+        ui.label(tr::pb_mag_sweep_again());
         comparison(
             ui,
             session.sweep(Sweep::Before),
@@ -369,70 +363,63 @@ impl Panel {
         );
         ui.separator();
         if operation.is_some_and(|operation| operation.action == "save" && operation.command_sent) {
-            ui.colored_label(
-                MUTED_DEEP,
-                "SAVE sent. Whether it survives a power cycle is not verified.",
-            );
+            ui.colored_label(MUTED_DEEP, tr::pb_mag_save_sent());
         } else {
             ui.colored_label(
                 theme::WARNING,
-                egui::RichText::new("Nothing has been saved.").strong(),
+                egui::RichText::new(tr::pb_mag_nothing_saved()).strong(),
             );
         }
         let mut actions = vec![
+            (tr::pb_mag_save(), Action::Confirm(pb::DeviceCommand::Save)),
             (
-                "Save current device settings…",
-                Action::Confirm(pb::DeviceCommand::Save),
-            ),
-            (
-                "Calibrate again…",
+                tr::pb_mag_again(),
                 Action::Confirm(pb::DeviceCommand::MagStart),
             ),
-            ("Close session", Action::Close),
+            (tr::pb_close_session(), Action::Close),
         ];
         if view.magnetic.is_some() {
             // Only a verified end clears the warning, whatever the sensor says.
             actions.insert(
                 0,
-                ("End calibration", Action::Send(pb::DeviceCommand::MagStop)),
+                (
+                    tr::pb_end_calibration(),
+                    Action::Send(pb::DeviceCommand::MagStop),
+                ),
             );
         }
         self.session_buttons(ui, service, view, session, &actions);
-        ui.small(
-            "Then connect and check that the listening direction holds on Tracking. The spread says only that the readings agree with one another.",
-        );
+        ui.small(tr::pb_mag_then_check());
     }
 
     /// No session yet: which device, whether its mounting can carry the
     /// guidance, and the button that opens one.
     fn intro(&mut self, ui: &mut egui::Ui, prefs: &Preferences, service: &Service, view: &View) {
         ui.strong(if prefs.device.id.is_empty() {
-            "No device selected"
+            tr::pb_no_device_selected()
         } else if prefs.device.name.is_empty() {
-            &prefs.device.id
+            prefs.device.id.clone()
         } else {
-            &prefs.device.name
+            prefs.device.name.clone()
         });
         if coverage::proper(prefs.device.mounting) {
-            ui.label(format!(
-                "Mounting: {}",
-                mounting_words(prefs.device.mounting).join(" · ")
+            ui.label(tr::pb_mag_mounting(
+                mounting_words(prefs.device.mounting).join(" · "),
             ));
         }
-        ui.small(
-            "The grid and every instruction are drawn in headset axes, so a wrong mounting points each one the wrong way.",
-        );
-        if action(ui, true, "Check the mounting on Tracking") {
+        ui.small(tr::pb_mag_headset_axes());
+        if action(ui, true, &tr::pb_mag_check_mounting()) {
             self.tab = Tab::Tracking;
         }
         if let Some(device) = &view.magnetic {
             ui.add_space(6.);
             ui.colored_label(
                 theme::WARNING,
-                format!(
-                    "Calibration may still be active on {}. Open a session to watch it and end it there, or end it in the bar above.",
-                    if device.name.is_empty() { &device.id } else { &device.name }
-                ),
+                tr::pb_mag_still_active(if device.name.is_empty() {
+                    device.id.as_str()
+                } else {
+                    device.name.as_str()
+                }),
             );
         }
         ui.add_space(6.);
@@ -449,14 +436,12 @@ impl Panel {
         session: &magnetic::Session,
     ) {
         if view.phase == Phase::Stopping {
-            ui.label("Closing the session…");
-            ui.small(
-                "PoseBridge ends a calibration this session started before it lets go of the sensor.",
-            );
+            ui.label(tr::pb_mag_closing());
+            ui.small(tr::pb_mag_closing_note());
         } else if session.phase == pb::MagneticPhase::Failed {
-            ui.colored_label(theme::WARNING, "The session failed.");
+            ui.colored_label(theme::WARNING, tr::pb_mag_failed());
         } else {
-            ui.label("The session is closed.");
+            ui.label(tr::pb_mag_closed());
         }
         if let Some(error) = &session.last_error {
             ui.colored_label(theme::WARNING, error);
@@ -464,17 +449,14 @@ impl Panel {
         if let Some(cleanup) = &session.cleanup {
             ui.separator();
             ui.label(if cleanup.outcome == pb::OperationOutcome::Succeeded {
-                "Closing ended the calibration this session had started:"
+                tr::pb_mag_cleanup_ended()
             } else {
-                "Closing tried to end the calibration this session had started:"
+                tr::pb_mag_cleanup_tried()
             });
             operation_lines(ui, cleanup);
         }
         if view.magnetic.is_some() {
-            ui.colored_label(
-                theme::WARNING,
-                "End calibration once more, in the bar above: only an end verified by readback clears the warning.",
-            );
+            ui.colored_label(theme::WARNING, tr::pb_mag_end_once_more());
         }
         let units = unit(session.units);
         for sweep in Sweep::ALL {
@@ -482,23 +464,25 @@ impl Panel {
             if snapshot.readings == 0 {
                 continue;
             }
-            ui.label(format!(
-                "{} · {} / {CELLS} directions · spread {}{}",
-                match sweep {
-                    Sweep::Before => "Before",
-                    Sweep::During => "During",
-                    Sweep::After => "After",
-                },
+            let summary = tr::pb_mag_sweep_summary(
+                CELLS,
                 snapshot.covered(),
                 snapshot
                     .spread
                     .map_or_else(|| "—".into(), |spread| format!("{:.1} %", spread * 100.)),
-                match snapshot.centre {
-                    Some(coverage::Centre::Fitted(point)) =>
-                        format!(" · centre offset {:.1}{units}", length(point)),
-                    _ => String::new(),
+                match sweep {
+                    Sweep::Before => tr::pb_mag_before(),
+                    Sweep::During => tr::pb_mag_during(),
+                    Sweep::After => tr::pb_mag_after(),
                 },
-            ));
+            );
+            ui.label(match snapshot.centre {
+                Some(coverage::Centre::Fitted(point)) => format!(
+                    "{summary} · {}",
+                    tr::pb_mag_centre_suffix(format!("{:.1}{units}", length(point)))
+                ),
+                _ => summary,
+            });
         }
         details(ui, session);
         ui.add_space(6.);
@@ -514,7 +498,7 @@ impl Panel {
     ) {
         let open = Command::Magnetic(prefs.device.clone());
         let refusal = open_refusal(prefs, view, &open);
-        if action(ui, refusal.is_none(), "Open magnetic session") {
+        if action(ui, refusal.is_none(), &tr::pb_mag_open()) {
             self.send(service, open);
         }
         if let Some(reason) = refusal {
@@ -531,7 +515,7 @@ impl Panel {
         service: &Service,
         view: &View,
         session: &magnetic::Session,
-        actions: &[(&str, Action)],
+        actions: &[(String, Action)],
     ) {
         let Some(device) = view.device.clone() else {
             return;
@@ -544,17 +528,17 @@ impl Panel {
         ui.horizontal_wrapped(|ui| {
             for (label, action) in actions {
                 let (Action::Send(command) | Action::Confirm(command)) = action else {
-                    if ui.button(*label).clicked() {
+                    if ui.button(label.as_str()).clicked() {
                         self.send(service, Command::Stop);
                     }
                     continue;
                 };
                 let write = Command::Write(device.clone(), command.clone());
-                let refusal = view.refusal(&write).or_else(|| {
-                    running.then(|| "Waiting for the last operation to finish.".to_owned())
-                });
+                let refusal = view
+                    .refusal(&write)
+                    .or_else(|| running.then(tr::pb_mag_waiting));
                 if ui
-                    .add_enabled(refusal.is_none(), egui::Button::new(*label))
+                    .add_enabled(refusal.is_none(), egui::Button::new(label.as_str()))
                     .clicked()
                 {
                     if matches!(action, Action::Confirm(_)) {
@@ -579,10 +563,12 @@ impl Panel {
 /// Why the session cannot be opened, in the order a user would fix it.
 fn open_refusal(prefs: &Preferences, view: &View, open: &Command) -> Option<String> {
     if prefs.device.id.is_empty() {
-        return Some("Choose a sensor on the Device page.".into());
+        return Some(tr::pb_mag_choose_sensor());
     }
-    if let Err(error) = magnetic::check(&prefs.device) {
-        return Some(error);
+    // `check` explains itself in English for any other caller; the page says
+    // the same in the interface language.
+    if magnetic::check(&prefs.device).is_err() {
+        return Some(tr::pb_mag_mounting_first());
     }
     if let Err(error) = configuration(&prefs.device, false) {
         return Some(
@@ -597,23 +583,21 @@ fn open_refusal(prefs: &Preferences, view: &View, open: &Command) -> Option<Stri
 
 /// What the page says before anything is opened.
 fn introduction(ui: &mut egui::Ui) {
-    ui.label(
-        "A magnetic session reads the field the sensor reports while you turn the headset, and draws which directions it has come from.",
-    );
+    ui.label(tr::pb_mag_explain());
     ui.add_space(6.);
     for line in [
-        "Head tracking stops for the whole session. The listening direction holds where it was.",
-        "A calibration runs until you end it. Nothing times out, and quitting waits for an end verified by readback.",
-        "Nothing is saved on its own. Saving is a separate step after the end, and yours to confirm.",
+        tr::pb_mag_explain_tracking(),
+        tr::pb_mag_explain_runs(),
+        tr::pb_mag_explain_saving(),
     ] {
         ui.label(format!("• {line}"));
     }
     ui.add_space(6.);
-    ui.strong("To prepare");
+    ui.strong(tr::pb_mag_prepare());
     for line in [
-        "Leave the sensor on the headset. The drivers' magnets are calibrated in with it; calibrated alone, it is wrong again once remounted.",
-        "Take the headset off and turn it slowly in your hands. A neck reaches too few directions.",
-        "Keep a metre from steel furniture, monitor arms, speakers, phones and laptops, or they are calibrated in as if they were the Earth's field.",
+        tr::pb_mag_prepare_headset(),
+        tr::pb_mag_prepare_hands(),
+        tr::pb_mag_prepare_distance(),
     ] {
         ui.label(format!("• {line}"));
     }
@@ -626,39 +610,33 @@ fn sweep_view(ui: &mut egui::Ui, snapshot: &coverage::Snapshot, next: Option<cov
     ui.add_space(4.);
     if let Some(next) = next {
         ui.label(egui::RichText::new(next.instruction()).size(INSTRUCTION_SIZE));
-        ui.small(
-            "The marker is the field as the headset sees it, so it moves against the headset. Follow the words to bring it into the outlined cell.",
-        );
+        ui.small(tr::pb_mag_marker());
     } else if snapshot.complete() {
-        ui.label("Every direction has been read in this sweep.");
+        ui.label(tr::pb_mag_every_direction());
     } else if snapshot.centre.is_none() {
-        ui.label(format!(
-            "Collecting readings: {} so far. Turn slowly.",
-            snapshot.readings
-        ));
+        ui.label(tr::pb_mag_collecting(snapshot.readings));
     }
-    ui.label(format!(
-        "{} / {CELLS} directions · {} readings",
+    ui.label(tr::pb_mag_coverage(
+        CELLS,
         snapshot.covered(),
-        snapshot.readings
+        snapshot.readings,
     ));
-    ui.small(
-        "Coverage is not progress: a full grid says every direction was read, not that the sensor is calibrated.",
-    );
+    ui.small(tr::pb_mag_not_progress());
 }
 
 /// What one sweep's readings say, in their own unit.
 fn readings(ui: &mut egui::Ui, snapshot: &coverage::Snapshot, units: Option<Units>) {
-    spreads(ui, &[("Spread", snapshot.spread)]);
+    spreads(ui, "spread", &[(tr::pb_mag_spread(), snapshot.spread)]);
     match snapshot.centre {
         Some(coverage::Centre::Fitted(point)) => {
-            ui.label(format!("Centre offset {:.1}{}", length(point), unit(units)));
+            ui.label(tr::pb_mag_centre(format!(
+                "{:.1}{}",
+                length(point),
+                unit(units)
+            )));
         }
         Some(coverage::Centre::Mean(_)) => {
-            ui.colored_label(
-                ACCENT_DEEP,
-                "No centre yet: the readings lie close to one plane. Turn about another axis as well.",
-            );
+            ui.colored_label(ACCENT_DEEP, tr::pb_mag_no_centre());
         }
         None => {}
     }
@@ -674,64 +652,56 @@ fn comparison(
 ) {
     if before.readings == 0 {
         readings(ui, after, units);
-        ui.small("There was no sweep before this calibration, so this one has nothing to be compared with.");
+        ui.small(tr::pb_mag_no_before());
         return;
     }
     if !(before.complete() && after.complete()) {
         // Sweeps that cover different directions have spreads that do not compare.
         readings(ui, after, units);
-        ui.small(format!(
-            "Before and after compare once both have read every direction: before {} / {CELLS}, after {} / {CELLS}.",
+        ui.small(tr::pb_mag_compare_when(
+            after.covered(),
             before.covered(),
-            after.covered()
+            CELLS,
         ));
         return;
     }
     spreads(
         ui,
+        "spread-comparison",
         &[
-            ("Spread before", before.spread),
-            ("Spread after", after.spread),
+            (tr::pb_mag_spread_before(), before.spread),
+            (tr::pb_mag_spread_after(), after.spread),
         ],
     );
     if let (Some(coverage::Centre::Fitted(was)), Some(coverage::Centre::Fitted(is))) =
         (before.centre, after.centre)
     {
-        ui.label(format!(
-            "Centre offset {:.1} → {:.1}{}",
-            length(was),
-            length(is),
-            unit(units)
+        ui.label(tr::pb_mag_centre_change(
+            format!("{:.1}{}", length(is), unit(units)),
+            format!("{:.1}", length(was)),
         ));
-        ui.small(
-            "The centres say whether the device's own output changed: an offset that fell means it did. The spreads compare only if it did.",
-        );
+        ui.small(tr::pb_mag_centres_note());
     }
 }
 
 /// The session's own state, below everything else it reports.
 fn details(ui: &mut egui::Ui, session: &magnetic::Session) {
     if let Some(error) = &session.type_error {
-        ui.small(format!(
-            "Units unavailable ({error}): readings are in counts. Directions and spread are unaffected."
-        ));
+        ui.small(tr::pb_mag_units_unavailable(error.as_str()));
     }
     if session.overrun > 0 {
-        ui.small(format!(
-            "{} readings were dropped before the player read them.",
-            session.overrun
-        ));
+        ui.small(tr::pb_mag_dropped(session.overrun));
     }
     let mut parts = vec![format!("{:.1} Hz", session.statistics.actual_rate_hz)];
     if let Some(latest) = session.latest {
-        parts.push(format!(
-            "latest |B| {:.1}{}",
+        parts.push(tr::pb_mag_latest(format!(
+            "{:.1}{}",
             length(latest),
             unit(session.units)
-        ));
+        )));
     }
     if let Some(kind) = session.sensor_type {
-        parts.push(format!("magnetometer type {kind}"));
+        parts.push(tr::pb_mag_sensor_type(kind.to_string()));
     }
     if let Some(calsw) = session.calsw {
         parts.push(format!("CALSW {calsw}"));
@@ -777,21 +747,23 @@ fn banner(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui)) {
     ui.add_space(12.);
 }
 
-fn device_name(view: &View) -> &str {
-    view.device.as_ref().map_or("No device", |device| {
-        if device.name.is_empty() {
-            &device.id
-        } else {
-            &device.name
-        }
-    })
+fn device_name(view: &View) -> String {
+    view.device
+        .as_ref()
+        .map_or_else(tr::pb_mag_no_device, |device| {
+            if device.name.is_empty() {
+                device.id.clone()
+            } else {
+                device.name.clone()
+            }
+        })
 }
 
-fn unit(units: Option<Units>) -> &'static str {
+fn unit(units: Option<Units>) -> String {
     match units {
-        Some(Units::Microtesla) => " µT",
-        Some(Units::Counts) => " counts",
-        None => "",
+        Some(Units::Microtesla) => " µT".to_owned(),
+        Some(Units::Counts) => format!(" {}", tr::pb_mag_counts()),
+        None => String::new(),
     }
 }
 
@@ -807,25 +779,25 @@ fn clock(nanoseconds: u64) -> String {
 
 /// Spreads as numbers, toned by the provisional thresholds, each beside its
 /// scale.
-fn spreads(ui: &mut egui::Ui, rows: &[(&str, Option<f64>)]) {
+fn spreads(ui: &mut egui::Ui, id: &str, rows: &[(String, Option<f64>)]) {
     // One grid, so the numbers and scales of a before and an after line up.
-    egui::Grid::new(rows.first().map_or("", |row| row.0))
-        .num_columns(3)
-        .show(ui, |ui| {
-            for &(label, spread) in rows {
-                ui.label(label);
-                match spread {
-                    Some(spread) => {
-                        ui.colored_label(spread_tone(spread), format!("{:.1} %", spread * 100.));
-                        spread_scale(ui, spread);
-                    }
-                    None => {
-                        ui.colored_label(MUTED_DEEP, "—");
-                    }
+    // Its id is fixed: the labels follow the interface language.
+    egui::Grid::new(id).num_columns(3).show(ui, |ui| {
+        for (label, spread) in rows {
+            let (label, spread) = (label.as_str(), *spread);
+            ui.label(label);
+            match spread {
+                Some(spread) => {
+                    ui.colored_label(spread_tone(spread), format!("{:.1} %", spread * 100.));
+                    spread_scale(ui, spread);
                 }
-                ui.end_row();
+                None => {
+                    ui.colored_label(MUTED_DEEP, "—");
+                }
             }
-        });
+            ui.end_row();
+        }
+    });
 }
 
 /// A short scale from nothing to [`SPREAD_SCALE`], filled to `spread`, with
@@ -1001,11 +973,15 @@ fn grid(ui: &mut egui::Ui, snapshot: &coverage::Snapshot, target: Option<usize>)
     }
     let below = area.bottom() + 4.;
     for (column, label, anchor) in [
-        (0, "Back", egui::Align2::LEFT_TOP),
-        (COLUMNS / 4, "Left", egui::Align2::CENTER_TOP),
-        (COLUMNS / 2, "Forward", egui::Align2::CENTER_TOP),
-        (COLUMNS * 3 / 4, "Right", egui::Align2::CENTER_TOP),
-        (COLUMNS, "Back", egui::Align2::RIGHT_TOP),
+        (0, tr::pb_mag_back(), egui::Align2::LEFT_TOP),
+        (COLUMNS / 4, tr::pb_mag_left(), egui::Align2::CENTER_TOP),
+        (COLUMNS / 2, tr::pb_mag_forward(), egui::Align2::CENTER_TOP),
+        (
+            COLUMNS * 3 / 4,
+            tr::pb_mag_right(),
+            egui::Align2::CENTER_TOP,
+        ),
+        (COLUMNS, tr::pb_mag_back(), egui::Align2::RIGHT_TOP),
     ] {
         painter.text(
             egui::pos2(area.left() + cell * at(column), below),

@@ -3,6 +3,7 @@ use super::{
     axis_name, command_effect, command_label, configuration, egui, enhanced_profile, format_label,
     operation_result, pb, phase_tone, section, wide,
 };
+use crate::i18n::tr;
 use crate::posebridge::Input;
 
 impl Panel {
@@ -66,11 +67,11 @@ impl Panel {
         let mut recenter = false;
         ui.columns(2, |columns| {
             let name = if prefs.device.id.is_empty() {
-                "No device selected"
+                tr::pb_no_device_selected()
             } else if prefs.device.name.is_empty() {
-                &prefs.device.id
+                prefs.device.id.clone()
             } else {
-                &prefs.device.name
+                prefs.device.name.clone()
             };
             columns[0].add(egui::Label::new(egui::RichText::new(name).strong()).truncate());
             columns[0].horizontal_wrapped(|ui| {
@@ -84,7 +85,7 @@ impl Panel {
             columns[1].horizontal(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if view.phase == Phase::Tracking {
-                        if ui.button("Disconnect").clicked() {
+                        if ui.button(tr::pb_disconnect()).clicked() {
                             self.send(service, Command::Stop);
                         }
                     } else if view.phase.busy() {
@@ -92,9 +93,9 @@ impl Panel {
                         // also ends a calibration it started, but only an End
                         // calibration clears the warning.
                         let label = if view.phase == Phase::Magnetic {
-                            "Close session"
+                            tr::pb_close_session()
                         } else {
-                            "Cancel operation"
+                            tr::pb_cancel_operation()
                         };
                         if ui
                             .add_enabled(view.phase != Phase::Stopping, egui::Button::new(label))
@@ -107,7 +108,7 @@ impl Panel {
                             enabled
                                 && view.magnetic.is_none()
                                 && configuration(&prefs.device, true).is_ok(),
-                            egui::Button::new("Connect"),
+                            egui::Button::new(tr::pb_connect()),
                         )
                         .clicked()
                     {
@@ -117,7 +118,7 @@ impl Panel {
                     recenter = ui
                         .add_enabled(
                             head.status == crate::head_tracking::HeadStatus::BridgeActive,
-                            egui::Button::new("Recenter"),
+                            egui::Button::new(tr::head_recenter()),
                         )
                         .clicked();
                 });
@@ -125,24 +126,30 @@ impl Panel {
         });
         if let Some(device) = &view.magnetic {
             ui.horizontal_wrapped(|ui| {
-                ui.colored_label(crate::theme::WARNING, "Magnetic calibration may be active");
+                ui.colored_label(crate::theme::WARNING, tr::pb_magnetic_active());
                 // Also inside an open magnetic session, where the service sends
                 // the stop into the session instead of refusing it as busy.
                 let end = Command::Write(device.clone(), pb::DeviceCommand::MagStop);
                 if ui
-                    .add_enabled(view.admits(&end), egui::Button::new("End calibration"))
+                    .add_enabled(
+                        view.admits(&end),
+                        egui::Button::new(tr::pb_end_calibration()),
+                    )
                     .clicked()
                 {
                     self.send(service, end);
                 }
             });
         } else if !enabled {
-            ui.small("Choose PoseBridge sensor in Audio settings → Head and use software binaural or Windows object output to connect.");
+            ui.small(tr::pb_choose_output());
         } else if let Err(error) = configuration(&prefs.device, true) {
             ui.small(if prefs.device.id.is_empty() {
-                "Choose a sensor and mounting on the Device page."
+                tr::pb_choose_sensor_and_mounting()
             } else {
-                error.strip_prefix("invalid argument: ").unwrap_or(&error)
+                error
+                    .strip_prefix("invalid argument: ")
+                    .unwrap_or(&error)
+                    .to_owned()
             });
         }
         if let Some(error) = self.error.as_ref().or(view.error.as_ref()) {
@@ -194,13 +201,13 @@ impl Panel {
         view: &View,
     ) {
         let editable = !view.phase.busy() && view.magnetic.is_none();
-        section(ui, "Sensor", |ui| {
+        section(ui, &tr::pb_sensor(), |ui| {
             ui.add_enabled_ui(editable, |ui| {
                 let mut transport = prefs.device.transport;
                 ui.horizontal_wrapped(|ui| {
-                    ui.selectable_value(&mut transport, Transport::Ble, "Bluetooth LE");
-                    ui.selectable_value(&mut transport, Transport::Usb, "USB serial");
-                    if ui.button("Scan").clicked() {
+                    ui.selectable_value(&mut transport, Transport::Ble, tr::pb_bluetooth());
+                    ui.selectable_value(&mut transport, Transport::Usb, tr::pb_usb());
+                    if ui.button(tr::pb_scan()).clicked() {
                         self.send(service, Command::Scan(transport));
                     }
                 });
@@ -210,11 +217,11 @@ impl Panel {
                 egui::ComboBox::from_id_salt("posebridge-device")
                     .width(ui.available_width())
                     .selected_text(if prefs.device.id.is_empty() {
-                        "Choose device"
+                        tr::pb_choose_device()
                     } else if prefs.device.name.is_empty() {
-                        &prefs.device.id
+                        prefs.device.id.clone()
                     } else {
-                        &prefs.device.name
+                        prefs.device.name.clone()
                     })
                     .show_ui(ui, |ui| {
                         for d in &view.devices {
@@ -243,7 +250,7 @@ impl Panel {
                             if ui
                                 .selectable_label(
                                     prefs.device.id == d.id,
-                                    format!("Remembered: {}", d.id),
+                                    tr::pb_remembered(d.id.as_str()),
                                 )
                                 .clicked()
                             {
@@ -253,16 +260,13 @@ impl Panel {
                     });
                 if transport == Transport::Usb {
                     ui.horizontal(|ui| {
-                        ui.label("Baud");
+                        ui.label(tr::pb_baud());
                         ui.add(egui::DragValue::new(&mut prefs.device.baud).range(1..=921_600));
                     });
                 }
                 #[cfg(target_os = "windows")]
                 if transport == Transport::Ble {
-                    ui.checkbox(
-                        &mut prefs.device.throughput,
-                        "Request higher BLE throughput (Windows 11+)",
-                    );
+                    ui.checkbox(&mut prefs.device.throughput, tr::pb_ble_throughput());
                 }
             })
         });
@@ -270,15 +274,16 @@ impl Panel {
 
     fn mounting_input(ui: &mut egui::Ui, prefs: &mut Preferences, editable: bool) {
         ui.add_space(12.);
-        section(ui, "Mounting", |ui| {
+        section(ui, &tr::pb_mounting(), |ui| {
             ui.add_enabled_ui(editable, |ui| {
-                ui.small("Sensor axes pointing toward head right, forward and up");
+                ui.small(tr::pb_mounting_axes());
                 ui.horizontal_wrapped(|ui| {
-                    for (index, label) in ["Right", "Forward", "Up"].into_iter().enumerate() {
+                    for index in 0..3 {
                         egui::ComboBox::from_id_salt(("mount", index))
                             .width(110.)
                             .selected_text(format!(
-                                "{label}: {}",
+                                "{}: {}",
+                                crate::posebridge::mounting::direction(index),
                                 axis_name(prefs.device.mounting[index])
                             ))
                             .show_ui(ui, |ui| {
@@ -292,32 +297,32 @@ impl Panel {
                             });
                     }
                 });
-                ui.small("Use a right-handed mounting. Check the three motions on Tracking.");
+                ui.small(tr::pb_mounting_right_handed());
             })
         });
         ui.add_space(12.);
-        section(ui, "Acquisition", |ui| {
+        section(ui, &tr::pb_acquisition_section(), |ui| {
             ui.add_enabled_ui(editable, |ui| {
                 egui::ComboBox::from_id_salt("posebridge-input")
                     .width(ui.available_width())
                     .selected_text(if prefs.device.input == Input::Automatic {
-                        "Read current stream format"
+                        tr::pb_input_automatic()
                     } else {
-                        "Poll quaternion registers"
+                        tr::pb_input_registers()
                     })
                     .show_ui(ui, |ui| {
                         ui.selectable_value(
                             &mut prefs.device.input,
                             Input::Automatic,
-                            "Read current stream format",
+                            tr::pb_input_automatic(),
                         );
                         ui.selectable_value(
                             &mut prefs.device.input,
                             Input::RegisterQuaternion,
-                            "Poll quaternion registers",
+                            tr::pb_input_registers(),
                         );
                     });
-                ui.small("Device selection and mounting take effect on the next connection.");
+                ui.small(tr::pb_next_connection());
             })
         });
     }
@@ -327,10 +332,10 @@ impl Panel {
         let editable = self.baseline.is_some()
             && matches!(view.phase, Phase::Idle | Phase::Failed | Phase::Tracking)
             && view.magnetic.is_none();
-        section(ui, "Stream", |ui| {
+        section(ui, &tr::pb_stream(), |ui| {
             ui.add_enabled_ui(editable, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label("Sample rate");
+                    ui.label(tr::pb_sample_rate());
                     egui::ComboBox::from_id_salt("sensor-rate")
                         .width(140.)
                         .selected_text(choice(
@@ -351,7 +356,7 @@ impl Panel {
                             }
                         });
                 });
-                ui.label("Output format");
+                ui.label(tr::pb_output_format());
                 egui::ComboBox::from_id_salt("sensor-format")
                     .width(ui.available_width())
                     .selected_text(choice(
@@ -377,29 +382,27 @@ impl Panel {
             })
         });
         ui.add_space(12.);
-        section(ui, "Fusion", |ui| {
+        section(ui, &tr::pb_fusion(), |ui| {
             ui.add_enabled_ui(editable, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                for (mode, text) in [(false, "Nine-axis"), (true, "Six-axis")] {
-                    let label = choice(text, mode, self.draft.six_axis, current.map(|s| s.six_axis));
-                    ui.selectable_value(&mut self.draft.six_axis, mode, label);
-                }
-            });
-            ui.small("Nine-axis also uses the magnetometer. Applying a mode can change the sensor's reference direction.");
-        })
+                ui.horizontal_wrapped(|ui| {
+                    for (mode, text) in [(false, tr::pb_nine_axis()), (true, tr::pb_six_axis())] {
+                        let label =
+                            choice(text, mode, self.draft.six_axis, current.map(|s| s.six_axis));
+                        ui.selectable_value(&mut self.draft.six_axis, mode, label);
+                    }
+                });
+                ui.small(tr::pb_fusion_note());
+            })
         });
         ui.add_space(12.);
-        section(ui, "Enhanced tracking data", |ui| {
+        section(ui, &tr::pb_enhanced_data(), |ui| {
             let profile = enhanced_profile((self.draft.rate == 20).then_some(7)) as u16;
-            ui.small(format!(
-                "{} · keeps the selected rate",
-                format_label(profile)
-            ));
+            ui.small(tr::pb_keeps_rate(format_label(profile)));
             if ui
                 .add_enabled(
                     editable
                         && (self.draft.format != profile || prefs.device.input != Input::Automatic),
-                    egui::Button::new("Prepare enhanced data"),
+                    egui::Button::new(tr::pb_prepare_enhanced()),
                 )
                 .clicked()
             {
@@ -407,7 +410,7 @@ impl Panel {
                 self.prepare_stream = true;
                 self.prepare_request = None;
             }
-            ui.small("Stages the format and stream acquisition. Apply below to use them.");
+            ui.small(tr::pb_prepare_note());
         });
     }
 
@@ -427,13 +430,13 @@ impl Panel {
             + usize::from(self.prepare_stream && prefs.device.input != Input::Automatic);
         ui.horizontal_wrapped(|ui| {
             if ui
-                .add_enabled(idle && valid, egui::Button::new("Read settings"))
+                .add_enabled(idle && valid, egui::Button::new(tr::pb_read_settings()))
                 .clicked()
             {
                 self.send(service, Command::Inspect(prefs.device.clone()));
             }
             if ui
-                .add_enabled(count > 0 && idle, egui::Button::new("Discard edits"))
+                .add_enabled(count > 0 && idle, egui::Button::new(tr::pb_discard_edits()))
                 .clicked()
             {
                 if let Some(before) = self.baseline {
@@ -445,7 +448,7 @@ impl Panel {
             if ui
                 .add_enabled(
                     idle && valid && count > 0 && self.draft.validate().is_ok(),
-                    egui::Button::new("Apply changes"),
+                    egui::Button::new(tr::pb_apply_changes()),
                 )
                 .clicked()
             {
@@ -461,17 +464,17 @@ impl Panel {
                     self.prepare_request = Some(service.view().request);
                 }
             }
-            ui.small(format!("{count} pending"));
+            ui.small(tr::pb_pending(count));
         });
         ui.horizontal_wrapped(|ui| {
-            ui.colored_label(crate::theme::SUCCESS, "✓ Device value");
-            ui.colored_label(crate::theme::ACCENT, "• Pending change");
+            ui.colored_label(crate::theme::SUCCESS, tr::pb_device_value());
+            ui.colored_label(crate::theme::ACCENT, tr::pb_pending_change());
             ui.small(if self.baseline.is_none() {
-                "Read settings to edit."
+                tr::pb_read_to_edit()
             } else if view.phase == Phase::Tracking {
-                "Disconnect above to apply."
+                tr::pb_disconnect_to_apply()
             } else {
-                "Apply writes and verifies; Flash save stays separate."
+                tr::pb_apply_note()
             });
         });
         if let Some(progress) = &view.apply {
@@ -484,11 +487,16 @@ impl Panel {
                     } else {
                         crate::theme::MUTED
                     },
-                    progress.step,
+                    step_name(progress.step),
                 );
             }
             if !progress.verified.is_empty() && !progress.complete {
-                ui.small(format!("Readback passed: {}", progress.verified.join(", ")));
+                let verified: Vec<_> = progress
+                    .verified
+                    .iter()
+                    .map(|step| step_name(step))
+                    .collect();
+                ui.small(tr::pb_readback_passed(verified.join(", ")));
             }
         } else if let Err(error) = self.draft.validate() {
             ui.colored_label(crate::theme::WARNING, error);
@@ -520,16 +528,16 @@ impl Panel {
     ) {
         section(
             ui,
-            if persistent {
-                "Saved device settings"
+            &if persistent {
+                tr::pb_saved_settings()
             } else {
-                "Calibration and reference"
+                tr::pb_calibration_reference()
             },
             |ui| {
                 ui.small(if persistent {
-                    "These operations write the sensor's saved settings."
+                    tr::pb_saved_note()
                 } else {
-                    "These operations do not send Flash save. Listening Recenter is in the top bar."
+                    tr::pb_calibration_note()
                 });
                 let commands: &[pb::DeviceCommand] = if persistent {
                     &[
@@ -560,10 +568,10 @@ impl Panel {
                     // A start from here would calibrate blind: only the
                     // session shows the field while it runs.
                     ui.add_space(4.);
-                    if ui.button("Magnetic calibration…").clicked() {
+                    if ui.button(tr::pb_magnetic_calibration()).clicked() {
                         self.tab = Tab::Magnetic;
                     }
-                    ui.small("Has its own page, which reads the field while it runs.");
+                    ui.small(tr::pb_magnetic_own_page());
                 }
             },
         );
@@ -585,17 +593,17 @@ impl Panel {
             egui::Modal::new(egui::Id::new("pose-device-confirmation")).show(context, |ui| {
                 ui.set_max_width(420.);
                 ui.strong(command_label(&command));
-                ui.label(format!("Device: {}", device.id));
+                ui.label(tr::pb_device(device.id.as_str()));
                 ui.label(command_effect(&command));
                 ui.horizontal(|ui| {
                     if ui
-                        .add_enabled(refusal.is_none(), egui::Button::new("Confirm operation"))
+                        .add_enabled(refusal.is_none(), egui::Button::new(tr::pb_confirm()))
                         .clicked()
                     {
                         self.send(service, write);
                         self.confirmation = None;
                     }
-                    if ui.button("Cancel").clicked() {
+                    if ui.button(tr::pb_cancel()).clicked() {
                         self.confirmation = None;
                     }
                 });
@@ -606,6 +614,20 @@ impl Panel {
         if response.should_close() {
             self.confirmation = None;
         }
+    }
+}
+
+/// An apply step in the interface language. `configuration` names the steps in
+/// English, which stay its keys; one this build does not know shows as written.
+fn step_name(step: &str) -> String {
+    match step {
+        "Reading current settings" => tr::pb_step_reading(),
+        "Verifying all settings" => tr::pb_step_verifying(),
+        "All settings verified" => tr::pb_step_verified(),
+        "Sample rate" => tr::pb_setting_rate(),
+        "Output format" => tr::pb_setting_format(),
+        "Fusion mode" => tr::pb_setting_fusion(),
+        other => other.to_owned(),
     }
 }
 

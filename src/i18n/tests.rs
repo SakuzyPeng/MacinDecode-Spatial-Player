@@ -286,6 +286,30 @@ fn several_arguments_land_in_their_own_places() {
         "Reading filter 2's Q as 0.7, but the renderer reads 0.71."
     );
     assert_eq!(
+        tr::pb_capturing("Pitch", "92", "35", "2.4"),
+        "2.4 s · 35° about Pitch · 92% clean"
+    );
+    assert_eq!(
+        tr::pb_operation_flags("false", "true", "yes"),
+        "Sent: yes · Readback: true · Completion observed: false"
+    );
+    assert_eq!(
+        tr::pb_mag_compare_when(9, 48, 48),
+        "Before and after compare once both have read every direction: before 48 / 48, after 9 / 48."
+    );
+    assert_eq!(
+        tr::pb_mag_centre_change("3.0 µT", "12.5"),
+        "Centre offset 12.5 → 3.0 µT"
+    );
+    assert_eq!(
+        tr::pb_mag_sweep_summary(48, 30, "2.0 %", "After"),
+        "After · 30 / 48 directions · spread 2.0 %"
+    );
+    assert_eq!(
+        tr::pb_prediction("1.20", "35.0", "0.40"),
+        "Prediction: 35.0 ms / 1.20° · gyro residual 0.40°"
+    );
+    assert_eq!(
         tr::output_playing_queued(480, 1024, 2),
         "Spatial playback at frame 480: 1024 queued output frames, 2 underruns"
     );
