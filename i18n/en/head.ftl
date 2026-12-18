@@ -13,7 +13,7 @@ head-preset-right = Right
 head-preset-up = Up
 head-preset-tilt = Tilt
 head-recenter = Recenter
-head-drag-hint = Drag: Yaw / Pitch · Shift+Drag: Roll · Double-click: Reset
+head-drag-hint = Drag for yaw and pitch · Shift+drag for roll · Double-click to recenter
 
 ## Where the orientation comes from: the full name, then the settings sidebar's tag.
 

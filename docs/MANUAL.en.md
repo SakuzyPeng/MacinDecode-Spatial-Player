@@ -799,9 +799,10 @@ exactly what you last set, red when a sensor was asked for and is not arriving, 
 orientation wherever it was last seen. Hover for the three angles and the status, drag to turn,
 double-click to recentre, right-click to change the source. In software binaural and Windows object passthrough
 modes, you can also click **Recenter** above the top-right corner of the scene to reset the listening direction.
-The settings window's `Head` page draws
-the same puck larger, where it is also the drag target — it replaced a grey box labelled *Drag here to
-turn your head* — with the angle fields beside it.
+The **Head Tracking** settings page shows a 3D head preview. Drag it to adjust yaw and pitch,
+hold `Shift` while dragging to adjust roll, or double-click to recenter. You can also enter angles
+beside the preview. With PoseBridge selected, the preview and angles are read-only. The **Recenter**
+button remains available.
 
 **Keys**, window-wide whenever nothing holds keyboard focus, and again only where the orientation is
 this program's:
@@ -814,9 +815,8 @@ this program's:
 | `↑` `↓` | Look up or down 5°, or 1° with `Shift`, bounded at ±85° |
 
 Arrow keys and dragging both select Manual, which is how you take the orientation back from AirPods.
-With a PoseBridge sensor selected they do nothing, because its next sample would overwrite the pose —
-but `R` and double-click still work, since that re-references the sensor. Roll is on no key: only a
-sensor reports it.
+With PoseBridge selected, arrow keys and dragging have no effect. Press `R` or double-click the puck
+in the scene header to reset the sensor's reference orientation. There is no key for roll.
 
 Hold lasts only for the current session and does not change the saved orientation source. The status
 reads `Orientation held · H to resume`; the sensor keeps sampling, and resuming uses the same recenter

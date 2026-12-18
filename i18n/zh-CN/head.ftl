@@ -12,7 +12,7 @@ head-preset-right = 向右
 head-preset-up = 向上
 head-preset-tilt = 歪头
 head-recenter = 回中
-head-drag-hint = 拖动：偏航 / 俯仰 · Shift+拖动：翻滚 · 双击：重置
+head-drag-hint = 拖动调整偏航和俯仰 · Shift+拖动调整翻滚 · 双击回中
 
 ## 朝向来源：完整名称，然后是设置侧栏里的标签。
 

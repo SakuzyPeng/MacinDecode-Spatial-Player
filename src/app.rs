@@ -4670,14 +4670,14 @@ fn draw_head_page(
         ui.add_space(10.0);
         let mut angles = head.pose.euler();
         let mut changed = false;
-        let is_posebridge = settings.head_source == crate::head_tracking::HeadSource::PoseBridge;
+        let interactive = settings.head_source != crate::head_tracking::HeadSource::PoseBridge;
 
         ui.horizontal_top(|ui| {
             let head_out = ui_kit::draw_head_3d(
                 ui,
                 egui::vec2(228.0, 204.0),
                 &mut angles,
-                !is_posebridge,
+                interactive,
                 *camera,
                 skin,
             );
@@ -4687,7 +4687,7 @@ fn draw_head_page(
             ui.add_space(12.0);
             ui.vertical(|ui| {
                 ui_kit::section_title(ui, &tr::head_euler());
-                ui.add_enabled_ui(!is_posebridge, |ui| {
+                ui.add_enabled_ui(interactive, |ui| {
                     let axes = [tr::head_yaw(), tr::head_pitch(), tr::head_roll()];
                     for (index, label) in axes.into_iter().enumerate() {
                         ui.horizontal(|ui| {
@@ -4710,7 +4710,7 @@ fn draw_head_page(
                     }
                 });
                 ui.add_space(6.0);
-                if !is_posebridge {
+                if interactive {
                     ui.horizontal_wrapped(|ui| {
                         for (title, preset) in [
                             (tr::head_preset_left(), [45.0, 0.0, 0.0]),
@@ -4730,16 +4730,18 @@ fn draw_head_page(
                     recenter |= ui.button(tr::head_recenter()).clicked();
                     ui_kit::badge(ui, &head.status.name(), BadgeTone::Neutral);
                 });
-                ui.add_space(4.0);
-                ui.label(
-                    RichText::new(tr::head_drag_hint())
-                        .size(10.5)
-                        .color(theme::MUTED),
-                );
+                if interactive {
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new(tr::head_drag_hint())
+                            .size(10.5)
+                            .color(theme::MUTED),
+                    );
+                }
             });
         });
 
-        if changed && !is_posebridge {
+        if changed && interactive {
             manual = Some(angles);
             settings.head_source = crate::head_tracking::HeadSource::Manual;
         }

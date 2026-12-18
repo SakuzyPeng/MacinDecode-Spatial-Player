@@ -390,6 +390,43 @@ fn head_tracking_source_fits_beside_the_settings_sidebar_title() {
     }
 }
 
+#[test]
+fn head_preview_only_offers_gestures_when_interactive() {
+    use crate::backend::{OutputSettings, SpatialBackendKind};
+    use crate::head_tracking::{HeadSnapshot, HeadSource};
+
+    let context = egui::Context::default();
+    crate::theme::install(&context);
+    for language in crate::i18n::Language::ALL {
+        crate::i18n::with_language(language, || {
+            for head_source in [HeadSource::Manual, HeadSource::PoseBridge] {
+                let mut settings = OutputSettings {
+                    head_source,
+                    ..Default::default()
+                };
+                let mut output = context.run_ui(egui::RawInput::default(), |ui| {
+                    crate::app::draw_head_page(
+                        ui,
+                        &mut settings,
+                        SpatialBackendKind::SafBinaural,
+                        &HeadSnapshot::default(),
+                        &mut crate::ui_kit::HeadCamera::default(),
+                        None,
+                    );
+                });
+                output.textures_delta.clear();
+                let text = painted_text(&output);
+                let shown = |label: &str| text.iter().any(|(s, ..)| s == label);
+                assert_eq!(
+                    shown(&tr::head_drag_hint()),
+                    head_source == HeadSource::Manual
+                );
+                assert!(shown(&tr::head_recenter()));
+            }
+        });
+    }
+}
+
 #[cfg(all(posebridge_input, macinrender_output))]
 #[test]
 fn posebridge_summary_follows_the_interface_language() {
