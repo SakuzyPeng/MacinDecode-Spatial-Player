@@ -44,6 +44,18 @@ fn two_outputs_on_another_list_do_not_change_playback_and_skip_cached_results() 
             "{:?}",
             report.errors
         );
+        let error = report
+            .errors
+            .iter()
+            .find(|message| message.get().contains("missing.ec3 · Speakers / System · "))
+            .expect("the missing track should report the speaker engine");
+        let english = error.get();
+        crate::i18n::with_language(crate::i18n::Language::SimplifiedChinese, || {
+            assert_eq!(
+                error.get(),
+                english.replace("Speakers / System", "扬声器 / 系统")
+            );
+        });
         assert_eq!(report.running, 0);
         assert_eq!(app.library.desired_browse, browse);
         assert!(app.library.playing.is_none() && app.cursor.is_none());

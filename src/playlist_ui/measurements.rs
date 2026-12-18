@@ -1,7 +1,11 @@
 //! Playlist cards keep selections and compact progress only. Closing the
 //! management window leaves the jobs owned by the application.
 use super::{Action, PlaylistId, PlaylistSummary, egui};
-use crate::{app::ActiveEngine, i18n::tr, theme, ui_kit};
+use crate::{
+    app::ActiveEngine,
+    i18n::{Text, tr},
+    theme, ui_kit,
+};
 use std::collections::HashMap;
 
 #[derive(Default)]
@@ -20,14 +24,14 @@ pub(crate) struct ScanStatus {
     pub running: usize,
     pub pending: bool,
     pub cancelled: bool,
-    pub errors: Vec<String>,
+    pub errors: Vec<Text>,
 }
 
 impl ScanStatus {
-    pub fn fail(&mut self, error: String) {
+    pub fn fail(&mut self, error: impl Into<Text>) {
         self.failed += 1;
         if self.errors.len() < 20 {
-            self.errors.push(error);
+            self.errors.push(error.into());
         }
     }
 
@@ -64,7 +68,9 @@ impl ScanStatus {
                     for message in &self.errors {
                         ui.add(
                             egui::Label::new(
-                                egui::RichText::new(message).color(theme::WARNING).small(),
+                                egui::RichText::new(message.get())
+                                    .color(theme::WARNING)
+                                    .small(),
                             )
                             .wrap(),
                         );

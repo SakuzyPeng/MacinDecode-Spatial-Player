@@ -67,11 +67,11 @@ impl Batch {
                     State::Failed(message) => Some(message.as_str()),
                 };
                 if let Some(error) = failure {
-                    status.fail(format!(
-                        "{} · {} · {error}",
-                        track.path.display(),
-                        engine.label()
-                    ));
+                    let path = track.path.clone();
+                    let engine = *engine;
+                    let error = error.to_owned();
+                    status
+                        .fail(move || format!("{} · {} · {error}", path.display(), engine.label()));
                 }
                 status.completed += 1;
                 false
