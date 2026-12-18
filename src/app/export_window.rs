@@ -637,6 +637,13 @@ enum FooterAction<'a> {
     Reveal(&'a Path),
 }
 
+fn confirm_replace(show: impl FnOnce(rfd::MessageButtons) -> rfd::MessageDialogResult) -> bool {
+    // rfd returns the displayed label for either custom button, including Cancel.
+    let replace = tr::export_replace_action();
+    let buttons = rfd::MessageButtons::OkCancelCustom(replace.clone(), tr::export_cancel());
+    show(buttons) == rfd::MessageDialogResult::Custom(replace)
+}
+
 fn export_estimate(t: Timeline, c: &Config, audio_mode: AudioMode) -> String {
     let seconds = (t.end - t.start) as f64 / f64::from(t.rate);
     let mbps = if c.prores {
@@ -1092,15 +1099,13 @@ impl Window {
     }
     fn start(&mut self, c: &Config, gpu: &Gpu) {
         let replace = self.path.exists();
-        if replace
-            && rfd::MessageDialog::new()
+        if replace {
+            let dialog = rfd::MessageDialog::new()
                 .set_title(tr::export_replace())
-                .set_description(self.path.to_string_lossy())
-                .set_buttons(rfd::MessageButtons::YesNo)
-                .show()
-                != rfd::MessageDialogResult::Yes
-        {
-            return;
+                .set_description(self.path.to_string_lossy());
+            if !confirm_replace(|buttons| dialog.set_buttons(buttons).show()) {
+                return;
+            }
         }
         let request = export::Request {
             full_length: (!self.clip).then_some(self.total),
@@ -1170,6 +1175,32 @@ mod tests {
             completed: None,
             probe: None,
             probe_stop: Arc::default(),
+        }
+    }
+
+    #[test]
+    fn only_the_localized_replace_button_confirms_an_overwrite() {
+        use crate::i18n::{Language, with_language};
+        use rfd::{MessageButtons, MessageDialogResult};
+
+        for (language, replace, cancel) in [
+            (Language::English, "Replace", "Cancel"),
+            (Language::SimplifiedChinese, "替换", "取消"),
+        ] {
+            with_language(language, || {
+                assert!(confirm_replace(|buttons| {
+                    let MessageButtons::OkCancelCustom(ok, back) = buttons else {
+                        panic!("expected localized replacement buttons");
+                    };
+                    assert_eq!(ok, replace);
+                    assert_eq!(back, cancel);
+                    MessageDialogResult::Custom(ok)
+                }));
+                assert!(!confirm_replace(|_| MessageDialogResult::Custom(
+                    cancel.into()
+                )));
+                assert!(!confirm_replace(|_| MessageDialogResult::Cancel));
+            });
         }
     }
 

@@ -1233,8 +1233,9 @@ In that case the player keeps the original level and skips the true peak limit.
 
 **Choose…** in the footer picks the destination, by default your Movies folder (Videos on Windows) and then
 the last folder used. The footer shows the frame count, duration and estimated file size. Click **Export Video** to start.
-The player asks before replacing an existing file and prevents overwriting the source. Click **Stop** beside
-the progress bar to cancel. A cancelled or failed export leaves no partial video at the destination.
+If the file already exists, choose **Replace** to overwrite it or **Cancel** to return to the export window.
+The player prevents overwriting the source. Click **Stop** beside the progress bar to cancel an export in progress.
+A cancelled or failed export leaves no partial video at the destination.
 When the export finishes, **Reveal in Finder** (**Show in Explorer** on Windows)
 shows the result. Except for the clip range, export settings are kept across restarts.
 

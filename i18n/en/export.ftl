@@ -33,6 +33,7 @@ export-show-in-explorer = Show in Explorer
 export-reveal-in-finder = Reveal in Finder
 export-video-filter = Video
 export-replace = Replace video?
+    .action = Replace
 export-estimate = { $frames } frames · { $duration } · ~{ $size } MB
 export-plus-original = + original audio
 export-binaural-only = Binaural only

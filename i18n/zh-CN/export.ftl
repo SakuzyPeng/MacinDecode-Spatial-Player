@@ -31,6 +31,7 @@ export-show-in-explorer = 在资源管理器中显示
 export-reveal-in-finder = 在访达中显示
 export-video-filter = 视频
 export-replace = 替换视频？
+    .action = 替换
 export-estimate = { $frames } 帧 · { $duration } · 约 { $size } MB
 export-plus-original = + 原始音频
 export-binaural-only = 仅双耳
