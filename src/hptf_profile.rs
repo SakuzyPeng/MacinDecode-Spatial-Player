@@ -147,6 +147,39 @@ pub enum BandType {
     Notch,
 }
 
+/// The first thing two readings of one profile disagree about. Bands are
+/// numbered by their position in the cascade, one-based; the page words it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Disagreement {
+    Preamp {
+        ours: f64,
+        renderer: f64,
+    },
+    FilterCount {
+        ours: usize,
+        renderer: usize,
+    },
+    Kind {
+        band: usize,
+        ours: BandType,
+        renderer: BandType,
+    },
+    Value {
+        band: usize,
+        field: BandField,
+        ours: f64,
+        renderer: f64,
+    },
+}
+
+/// A band's numbers, named by the token each is read from.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum BandField {
+    Fc,
+    Gain,
+    Q,
+}
+
 impl BandType {
     /// The renderer's own token table. An unrecognised type is skipped rather
     /// than refused, because `AutoEq`'s vocabulary drifts.
@@ -412,41 +445,44 @@ impl Profile {
     /// picture is wrong, not the sound. Reported at the first difference and
     /// named down to the band, because "they disagree" is not something a
     /// person can act on and "filter 7's Q" is.
-    pub fn disagreement(&self, renderer: &Self) -> Option<String> {
+    pub fn disagreement(&self, renderer: &Self) -> Option<Disagreement> {
         // Both sides convert the same decimal text with a correctly rounded
         // parse, so this tolerance is not for rounding — it is there so a future
         // normalisation on either side shows up as itself rather than as noise.
         const SAME: f64 = 1e-9;
         if (self.preamp_db - renderer.preamp_db).abs() > SAME {
-            return Some(format!(
-                "Reading a preamp of {:+.3} dB, but the renderer reads {:+.3} dB.",
-                self.preamp_db, renderer.preamp_db
-            ));
+            return Some(Disagreement::Preamp {
+                ours: self.preamp_db,
+                renderer: renderer.preamp_db,
+            });
         }
         if self.bands.len() != renderer.bands.len() {
-            return Some(format!(
-                "Reading {} enabled filters, but the renderer reads {}.",
-                self.bands.len(),
-                renderer.bands.len()
-            ));
+            return Some(Disagreement::FilterCount {
+                ours: self.bands.len(),
+                renderer: renderer.bands.len(),
+            });
         }
         for (index, (ours, theirs)) in self.bands.iter().zip(&renderer.bands).enumerate() {
             let band = index + 1;
             if ours.kind != theirs.kind {
-                return Some(format!(
-                    "Reading filter {band} as {:?}, but the renderer reads {:?}.",
-                    ours.kind, theirs.kind
-                ));
+                return Some(Disagreement::Kind {
+                    band,
+                    ours: ours.kind,
+                    renderer: theirs.kind,
+                });
             }
-            for (label, ours, theirs) in [
-                ("Fc", ours.fc, theirs.fc),
-                ("gain", ours.gain_db, theirs.gain_db),
-                ("Q", ours.q, theirs.q),
+            for (field, ours, theirs) in [
+                (BandField::Fc, ours.fc, theirs.fc),
+                (BandField::Gain, ours.gain_db, theirs.gain_db),
+                (BandField::Q, ours.q, theirs.q),
             ] {
                 if (ours - theirs).abs() > SAME {
-                    return Some(format!(
-                        "Reading filter {band}'s {label} as {ours}, but the renderer reads {theirs}."
-                    ));
+                    return Some(Disagreement::Value {
+                        band,
+                        field,
+                        ours,
+                        renderer: theirs,
+                    });
                 }
             }
         }
@@ -908,23 +944,40 @@ Filter 10: ON HSC Fc 10000 Hz Gain -2.2 dB Q 0.70
         assert_eq!(ours.disagreement(&ours), None);
 
         let says = |other: &Profile| ours.disagreement(other).expect("must disagree");
-        assert!(says(&Profile::of_bands(-2.0, ours.bands.clone())).contains("preamp"));
-        assert!(
-            says(&Profile::of_bands(-3.0, vec![peak(1000.0, 6.0, 1.0)]))
-                .contains("enabled filters")
+        assert!(matches!(
+            says(&Profile::of_bands(-2.0, ours.bands.clone())),
+            Disagreement::Preamp { .. }
+        ));
+        assert_eq!(
+            says(&Profile::of_bands(-3.0, vec![peak(1000.0, 6.0, 1.0)])),
+            Disagreement::FilterCount {
+                ours: 2,
+                renderer: 1
+            }
         );
 
         // The band is named by its position in the cascade, one-based, and the
         // field by the token it was read from.
         let second = |band: Band| Profile::of_bands(-3.0, vec![ours.bands[0], band]);
-        assert!(says(&second(peak(81.0, -2.0, 0.7))).contains("filter 2's Fc"));
-        assert!(says(&second(peak(80.0, -2.5, 0.7))).contains("filter 2's gain"));
-        assert!(says(&second(peak(80.0, -2.0, 0.71))).contains("filter 2's Q"));
+        let field = |band: Band| match says(&second(band)) {
+            Disagreement::Value { band, field, .. } => (band, field),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(field(peak(81.0, -2.0, 0.7)), (2, BandField::Fc));
+        assert_eq!(field(peak(80.0, -2.5, 0.7)), (2, BandField::Gain));
+        assert_eq!(field(peak(80.0, -2.0, 0.71)), (2, BandField::Q));
         let shelf = Band {
             kind: BandType::LowShelf,
             ..ours.bands[1]
         };
-        assert!(says(&second(shelf)).contains("filter 2 as Peaking"));
+        assert_eq!(
+            says(&second(shelf)),
+            Disagreement::Kind {
+                band: 2,
+                ours: BandType::Peaking,
+                renderer: BandType::LowShelf
+            }
+        );
     }
 
     #[test]

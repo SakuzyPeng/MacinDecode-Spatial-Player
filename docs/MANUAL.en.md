@@ -78,10 +78,10 @@ So far the main window (the header, the playlist sidebar, the scene header and c
 metric strip, the meter bank, the transport and the status line), the **Manage playlists** window,
 lyrics (the display settings, the Lyrics Inspector, the quick menu and the stage's context menu),
 the bitstream card and the **Bitstream Details** window, the **Visual settings** page, the playback
-diagnostics window, the SAF HRTF, Room and Speakers engine pages and the frame of the settings window
-are translated. The field names and values in Bitstream Details are specification terms and stay in
-English. The Headphones and Head tracking pages, Export Video and the remaining windows stay in
-English for now.
+diagnostics window, the SAF HRTF, Room and Speakers engine pages, the Headphones and Head tracking
+pages (with the head puck in the scene header) and the frame of the settings window are translated. The field names and values in Bitstream Details are specification terms and stay in
+English. Volume leveling, Export Video, the PoseBridge device window and the remaining windows stay
+in English for now.
 
 ## Volume leveling
 

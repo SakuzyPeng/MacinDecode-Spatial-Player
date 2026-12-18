@@ -378,10 +378,10 @@ fn head_tracking_source_fits_beside_the_settings_sidebar_title() {
         let text = painted_text(&output);
         let (_, title, _) = text.iter().find(|(s, ..)| s == "Head Tracking").unwrap();
         let row = crate::ui_kit::tests::painted_frame_at(&output, title.center());
-        let tag = source.short_label();
+        let tag = source.tag();
         let (_, bounds, _) = text
             .iter()
-            .find(|(s, rect, _)| s == tag && row.contains(rect.center()))
+            .find(|(s, rect, _)| *s == tag && row.contains(rect.center()))
             .expect("head source in the selected row");
         assert!(
             bounds.left() >= title.right() + 6.0 && row.contains_rect(*bounds),

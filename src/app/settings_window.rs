@@ -343,10 +343,7 @@ fn draw_navigation(
             tr::settings_nav_head_fixed_hint(),
         )
     } else {
-        (
-            settings.head_source.short_label().to_owned(),
-            settings.head_source.label().to_owned(),
-        )
+        (settings.head_source.tag(), settings.head_source.name())
     };
 
     let mut row = |ui: &mut egui::Ui, target, label: &str, tag: (&str, _), dot| {

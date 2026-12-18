@@ -27,6 +27,7 @@
 //! are world-fixed and the line follows the head rather than opposing it.
 use super::{PlayerApp, RichText, Stroke, egui, theme};
 use crate::head_tracking::{Confidence, HeadSnapshot, HeadSource};
+use crate::i18n::tr;
 
 /// The puck in the scene header, in points. One line of the heading beside it.
 pub const HEADER_SIZE: f32 = 26.0;
@@ -226,7 +227,7 @@ pub fn draw(
             if ui
                 .add_enabled(
                     option.available(),
-                    egui::Button::selectable(option == source, option.label()),
+                    egui::Button::selectable(option == source, option.name()),
                 )
                 .clicked()
             {
@@ -235,25 +236,26 @@ pub fn draw(
             }
         }
         ui.separator();
-        if ui.button("Recenter").clicked() {
+        if ui.button(tr::head_recenter()).clicked() {
             command = Some(Command::Recenter);
             ui.close();
         }
     });
     response.on_hover_ui(|ui| {
-        ui.label(RichText::new(head.status.label()).color(theme::TEXT));
+        ui.label(RichText::new(head.status.name()).color(theme::TEXT));
         ui.label(
-            RichText::new(format!(
-                "Yaw {:.0}° · Pitch {:.0}° · Roll {:.0}°",
-                angles[0], angles[1], angles[2]
+            RichText::new(tr::head_angles(
+                format!("{:.0}", angles[1]),
+                format!("{:.0}", angles[2]),
+                format!("{:.0}", angles[0]),
             ))
             .color(theme::MUTED),
         );
         ui.separator();
         ui.small(if turnable(source) {
-            "Drag to turn · double-click to recentre · right-click for the source\nR recentre · H hold · arrow keys turn, with Shift by 1°"
+            tr::head_puck_hint_turnable()
         } else {
-            "Double-click to recentre the sensor · right-click for the source\nR recentre · H hold"
+            tr::head_puck_hint_sensor()
         });
     });
     command

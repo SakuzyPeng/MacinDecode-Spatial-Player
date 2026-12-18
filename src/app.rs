@@ -2171,7 +2171,7 @@ impl PlayerApp {
         // Name the file and nothing else. A ParametricEQ profile carries no
         // target or measurement provenance, so the player cannot tell what a
         // given one equalises towards and must not imply that it knows.
-        let provenance = "An AutoEq ParametricEQ profile, applied to the headphone feed exactly as written. Which target it equalises towards is decided by whoever generated it and is not recorded in the file; pair it with the reference field your SOFA was equalised to.";
+        let provenance = tr::hptf_provenance();
         let row_height = ui
             .spacing()
             .interact_size
@@ -2185,7 +2185,7 @@ impl PlayerApp {
             ui.columns(2, |cols| {
                 for (ui, ear) in cols.iter_mut().zip(Ear::BOTH) {
                     let path = ear.profile(settings);
-                    let name = format!("{}: {}", ear.label(), profile_or_none(path));
+                    let name = tr::hptf_ear_profile(ear.label(), profile_or_none(path));
                     let choice = egui::Button::selectable(
                         self.hptf_ear == ear,
                         RichText::new(&name).color(ear.text_colour()),
@@ -2193,10 +2193,7 @@ impl PlayerApp {
                     .truncate();
                     if ui
                         .add_sized([ui.available_width(), row_height], choice)
-                        .on_hover_text(format!(
-                            "{name}\nChoose the {} ear's profile from the list below. {provenance}",
-                            ear.label().to_lowercase()
-                        ))
+                        .on_hover_text(format!("{name}\n{} {provenance}", ear.choose_hint()))
                         .clicked()
                     {
                         self.hptf_ear = ear;
@@ -2204,10 +2201,7 @@ impl PlayerApp {
                 }
             });
         } else {
-            let name = format!(
-                "Profile: {}",
-                profile_or_none(&settings.headphones.shared.profile)
-            );
+            let name = tr::hptf_profile(profile_or_none(&settings.headphones.shared.profile));
             ui.allocate_ui_with_layout(
                 egui::vec2(ui.available_width(), row_height),
                 Layout::left_to_right(Align::Center),
@@ -2237,19 +2231,17 @@ impl PlayerApp {
             .inner_margin(egui::Margin::same(8))
             .show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
+                    let (shared, separate) = (tr::hptf_shared(), tr::hptf_separate());
                     ui_kit::segmented(
                         ui,
                         &mut settings.headphones.separate_ears,
-                        &[(false, "Shared profile"), (true, "Separate ears")],
+                        &[(false, shared.as_str()), (true, separate.as_str())],
                     );
                 });
                 self.draw_hptf_ear_selector(ui, settings);
                 ui.horizontal_wrapped(|ui| {
                     if ui
-                        .add_enabled(
-                            !self.hptf.busy(),
-                            egui::Button::new("Choose AutoEq profile…"),
-                        )
+                        .add_enabled(!self.hptf.busy(), egui::Button::new(tr::hptf_choose()))
                         .clicked()
                     {
                         self.hptf_picker = Some(Box::pin(
@@ -2261,10 +2253,7 @@ impl PlayerApp {
                         context.request_repaint();
                     }
                     if ui
-                        .add_enabled(
-                            !self.hptf.busy(),
-                            egui::Button::new("Refresh profile folder"),
-                        )
+                        .add_enabled(!self.hptf.busy(), egui::Button::new(tr::hptf_refresh()))
                         .clicked()
                     {
                         // The curves are read from the files this
@@ -2276,7 +2265,7 @@ impl PlayerApp {
                         self.hptf.refresh(Vec::new(), context);
                     }
                     if ui
-                        .button("Folder")
+                        .button(tr::hptf_folder())
                         .on_hover_text(self.hptf.root.display().to_string())
                         .clicked()
                         && let Err(error) = opener::open(&self.hptf.root)
@@ -2289,7 +2278,7 @@ impl PlayerApp {
         if self.hptf.files.len() > 4 || !self.hptf_filter.is_empty() {
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
-                ui_kit::search_bar(ui, &mut self.hptf_filter, "Search AutoEq profiles…", 180.0);
+                ui_kit::search_bar(ui, &mut self.hptf_filter, &tr::hptf_search(), 180.0);
             });
         }
         let edited = self.hptf_edited(settings);
@@ -2424,17 +2413,17 @@ impl PlayerApp {
         let any_curve = traces.iter().any(|trace| trace.curve.is_some());
         let any_reference = traces.iter().any(|trace| trace.reference.is_some());
         ui.horizontal(|ui| {
-            ui.label("Profile response");
+            ui.label(tr::hptf_response());
             if any_reference {
                 ui.add(
                     egui::Label::new(
-                        RichText::new("Dashed: profile alone")
+                        RichText::new(tr::hptf_dashed())
                             .size(11.5)
                             .color(theme::MUTED),
                     )
                     .truncate(),
                 )
-                .on_hover_text("The dashed curve excludes the Bass and Tilt adjustments.");
+                .on_hover_text(tr::hptf_dashed_hint());
             }
         });
         let main_axis = traces
@@ -2455,10 +2444,9 @@ impl PlayerApp {
                     for ((ui, ear), path) in cols.iter_mut().zip(Ear::BOTH).zip(ears) {
                         ui.add(
                             egui::Label::new(
-                                RichText::new(format!(
-                                    "{} · {}",
+                                RichText::new(tr::hptf_ear_line(
                                     ear.label(),
-                                    profile_or_none(path)
+                                    profile_or_none(path),
                                 ))
                                 .color(ear.text_colour()),
                             )
@@ -2488,23 +2476,23 @@ impl PlayerApp {
                     if (!any_curve && !any_reference) || extends_plot {
                         ui.set_width(240.);
                         if extends_plot && (any_curve || any_reference) {
-                            ui.label(format!(
-                                "Full comparison: {:+.0} to {:+.0} dB",
-                                full_axis.1, full_axis.0
+                            ui.label(tr::hptf_full_comparison(
+                                format!("{:+.0}", full_axis.0),
+                                format!("{:+.0}", full_axis.1),
                             ));
                         }
                         draw_hptf_curve(ui, &traces, ghost_curve, full_axis);
                     }
                 }
-                if let Some(note) = ghost.and_then(|drawing| drawing.disagreement.as_deref()) {
-                    ui.colored_label(theme::TEXT, note);
+                if let Some(check) = ghost.and_then(|drawing| drawing.disagreement.as_ref()) {
+                    ui.colored_label(theme::TEXT, profile_check_text(check));
                 }
             });
         }
         // Each ear's notes, named when there are two to tell apart.
         let named = |ear: Ear, text: String| {
             if separate {
-                format!("{}: {text}", ear.label())
+                tr::hptf_named(ear.label(), text)
             } else {
                 text
             }
@@ -2513,15 +2501,15 @@ impl PlayerApp {
             if let Some(Err(error)) = drawing.map(HptfDrawing::running) {
                 ui.colored_label(
                     theme::WARNING,
-                    named(ear, format!("Cannot read this profile: {error}")),
+                    named(ear, tr::hptf_cannot_read(error.as_str())),
                 );
             }
             // The parse comparison wins over the running one: it
             // names the band, it does not wait for playback, and
             // when the two parses differ the running comparison
             // would only report the same fault as a moved peak.
-            if let Some(note) = drawing.and_then(|drawing| drawing.disagreement.as_deref()) {
-                ui.colored_label(theme::WARNING, named(ear, note.to_owned()));
+            if let Some(check) = drawing.and_then(|drawing| drawing.disagreement.as_ref()) {
+                ui.colored_label(theme::WARNING, named(ear, profile_check_text(check)));
             } else if running
                 && let Some(curve) = &trace.curve
                 && let Some(note) = hptf_disagreement(curve, &readouts[ear as usize])
@@ -2546,17 +2534,17 @@ impl PlayerApp {
                 }
             } else {
                 let status = if !settings.headphones.ready() && separate {
-                    "Choose both ear profiles to apply headphone compensation."
+                    tr::hptf_status_both()
                 } else if settings.headphones.bypassed {
-                    "Compensation bypassed."
+                    tr::hptf_status_bypassed()
                 } else if preview_trim.is_some() {
-                    "Preview · estimated automatic trim."
+                    tr::hptf_status_preview()
                 } else if settings.headphones.ready() && settings.headphones.tuning().auto_trim {
-                    "Selected · response before automatic trim."
+                    tr::hptf_status_selected_trim()
                 } else if settings.headphones.ready() {
-                    "Selected; not yet running."
+                    tr::hptf_status_selected()
                 } else {
-                    "Choose an AutoEq profile from the list."
+                    tr::hptf_status_choose()
                 };
                 ui.add(egui::Label::new(status).truncate());
             }
@@ -4346,63 +4334,62 @@ enum StatusKind {
 fn draw_hptf_knobs(ui: &mut egui::Ui, settings: &mut OutputSettings, can_save: bool) -> bool {
     let ready = settings.headphones.ready();
     let tuning = settings.headphones.tuning_mut();
-    ui.checkbox(
-        &mut tuning.auto_trim,
-        "Trim further if the curve still peaks above 0 dB",
-    )
-    .on_hover_text(
-        "Off uses the profile's own Preamp line verbatim. This bounds the frequency response, not transient peaks.",
-    );
+    ui.checkbox(&mut tuning.auto_trim, tr::hptf_auto_trim())
+        .on_hover_text(tr::hptf_auto_trim_hint());
     let mut save_requested = false;
     ui.add_enabled_ui(ready, |ui| {
         // Reserve the widest signed readout so crossing zero cannot move either label.
-        let readout_width = ui.painter().layout_no_wrap("−2.00 dB/oct".into(),
-            egui::TextStyle::Monospace.resolve(ui.style()), theme::TEXT).size().x.ceil()
+        let readout_width = ui
+            .painter()
+            .layout_no_wrap(
+                "−2.00 dB/oct".into(),
+                egui::TextStyle::Monospace.resolve(ui.style()),
+                theme::TEXT,
+            )
+            .size()
+            .x
+            .ceil()
             + 2.0 * ui.spacing().button_padding.x;
         ui.spacing_mut().interact_size.x = readout_width;
-        ui.spacing_mut().slider_width = ui.spacing().slider_width.min((ui.available_width() - readout_width - 58.0).max(60.0));
+        ui.spacing_mut().slider_width = ui
+            .spacing()
+            .slider_width
+            .min((ui.available_width() - readout_width - 58.0).max(60.0));
         ui.add(ui_kit::slider(
             egui::Slider::new(
                 &mut tuning.bass_db,
-                -crate::hptf_profile::BASS_LIMIT_DB
-                    ..=crate::hptf_profile::BASS_LIMIT_DB,
+                -crate::hptf_profile::BASS_LIMIT_DB..=crate::hptf_profile::BASS_LIMIT_DB,
             )
-            .text("Bass")
+            .text(tr::hptf_bass())
             .suffix(" dB")
             .fixed_decimals(1),
         ))
-        .on_hover_text(
-            "A low shelf at 105 Hz, Q 0.70 — the shape behind AutoEq's own --bass-boost, so +6 dB on a bass-free profile gives the published preset rather than something like it.",
-        );
+        .on_hover_text(tr::hptf_bass_hint());
         ui.add(ui_kit::slider(
             egui::Slider::new(
                 &mut tuning.tilt_db,
-                -crate::hptf_profile::TILT_LIMIT_DB
-                    ..=crate::hptf_profile::TILT_LIMIT_DB,
+                -crate::hptf_profile::TILT_LIMIT_DB..=crate::hptf_profile::TILT_LIMIT_DB,
             )
-            .text("Tilt")
+            .text(tr::hptf_tilt())
             .suffix(" dB/oct")
             .fixed_decimals(2),
         ))
-        .on_hover_text(format!(
-            "A straight slope turning about {:.0} Hz, held within a quarter of a decibel of straight across 20 Hz–20 kHz. A diffuse-field target sits roughly -1 dB/oct from a Harman one.",
+        .on_hover_text(tr::hptf_tilt_hint(format!(
+            "{:.0}",
             crate::hptf_profile::TILT_PIVOT_HZ
-        ));
-        let moved =
-            tuning.bass_db != 0.0 || tuning.tilt_db != 0.0;
+        )));
+        let moved = tuning.bass_db != 0.0 || tuning.tilt_db != 0.0;
         ui.horizontal(|ui| {
             if ui
-                .add_enabled(moved, egui::Button::new("Reset"))
+                .add_enabled(moved, egui::Button::new(tr::hptf_reset()))
                 .clicked()
             {
                 tuning.bass_db = 0.0;
                 tuning.tilt_db = 0.0;
             }
             if ui
-                .add_enabled(can_save && moved, egui::Button::new("Save as profile…"))
-                .on_hover_text(
-                    "Writes the profile with the adjustment baked in into the hptf/ folder, selects it and returns the knobs to rest — one per ear while the ears are separate. A setting worth keeping becomes an ordinary, portable profile rather than a number in settings.json.",
-                )
+                .add_enabled(can_save && moved, egui::Button::new(tr::hptf_save()))
+                .on_hover_text(tr::hptf_save_hint())
                 .clicked()
             {
                 save_requested = true;
@@ -4426,17 +4413,20 @@ fn draw_ghost_legend(
     as_written: bool,
 ) {
     if let Some(Err(error)) = ghost.map(|drawing| &drawing.curve) {
-        ui.colored_label(theme::MUTED, format!("{}: {error}", profile_name(path)));
+        ui.colored_label(
+            theme::MUTED,
+            tr::hptf_named(profile_name(path), error.as_str()),
+        );
     } else {
         ui.horizontal_wrapped(|ui| {
             if let Some(drawn) = drawn {
                 ui.colored_label(theme::ACCENT, profile_name(drawn));
-                ui.label("vs");
+                ui.label(tr::hptf_versus());
             }
             ui.colored_label(
                 theme::MUTED,
                 if as_written {
-                    format!("{} · as written", profile_name(path))
+                    tr::hptf_as_written(profile_name(path))
                 } else {
                     profile_name(path)
                 },
@@ -4460,29 +4450,21 @@ fn draw_hptf_readout(
     // be told apart afterwards.
     let added = u32::try_from(adjustment.bands().len()).unwrap_or_default();
     let prefix = ear.map_or_else(String::new, |ear| format!("{} · ", ear.label()));
-    let text = format!(
-        "In use · {} · preamp {:+.1} dB{}",
-        if added == 0 {
-            format!("{} bands", hptf.bands)
-        } else {
-            format!(
-                "{} bands + {added} adjustment",
-                hptf.bands.saturating_sub(added)
-            )
-        },
-        hptf.preamp_db,
-        if hptf.auto_trim_db == 0.0 {
-            String::new()
-        } else {
-            format!(" · trimmed {:+.1} dB", hptf.auto_trim_db)
-        }
-    );
+    let bands = if added == 0 {
+        tr::hptf_bands(hptf.bands)
+    } else {
+        tr::hptf_bands_adjusted(added, hptf.bands.saturating_sub(added))
+    };
+    let mut text = tr::hptf_in_use(bands, format!("{:+.1}", hptf.preamp_db));
+    if hptf.auto_trim_db != 0.0 {
+        text = format!(
+            "{text} · {}",
+            tr::hptf_trimmed(format!("{:+.1}", hptf.auto_trim_db))
+        );
+    }
     let (text, colour) = if hptf.max_response_db > 0.0 {
         (
-            format!(
-                "Peaks {:+.1} dB above full scale; the output ceiling will pull it back. {text}",
-                hptf.max_response_db
-            ),
+            tr::hptf_peaks(format!("{:+.1}", hptf.max_response_db), text),
             theme::WARNING,
         )
     } else {
@@ -4642,6 +4624,10 @@ fn draw_speakers_page(
 ///
 /// Reports the orientation to apply and whether the listener asked to be
 /// recentred; under system spatial audio neither is ours to answer.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one card reads top to bottom: source, preview, angles, presets, status"
+)]
 fn draw_head_page(
     ui: &mut egui::Ui,
     settings: &mut OutputSettings,
@@ -4654,25 +4640,30 @@ fn draw_head_page(
     let mut recenter = false;
     if !mode.carries_head_orientation() {
         ui_kit::card(ui, |ui| {
-            ui.label("Head orientation is controlled by the system spatializer.");
+            ui.label(tr::head_system());
         });
         return (None, false);
     }
 
     ui_kit::card(ui, |ui| {
         ui_kit::horizontal_controls(ui, |ui| {
-            ui.label(RichText::new("Head orientation").strong());
+            ui.label(RichText::new(tr::head_orientation()).strong());
             egui::ComboBox::from_id_salt("head-source")
-                .selected_text(settings.head_source.label())
+                .selected_text(settings.head_source.name())
                 .show_ui(ui, |ui| {
                     for source in crate::head_tracking::HeadSource::ALL {
                         ui.add_enabled_ui(source.available(), |ui| {
-                            ui.selectable_value(&mut settings.head_source, source, source.label());
+                            ui.selectable_value(&mut settings.head_source, source, source.name());
                         });
                     }
                 });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui_kit::segmented(ui, camera, &ui_kit::HeadCamera::ALL);
+                let views = ui_kit::HeadCamera::ALL.map(|(view, _)| (view, head_camera_name(view)));
+                let views: Vec<_> = views
+                    .iter()
+                    .map(|(view, name)| (*view, name.as_str()))
+                    .collect();
+                ui_kit::segmented(ui, camera, &views);
             });
         });
 
@@ -4695,9 +4686,10 @@ fn draw_head_page(
 
             ui.add_space(12.0);
             ui.vertical(|ui| {
-                ui_kit::section_title(ui, "Orientation (Euler)");
+                ui_kit::section_title(ui, &tr::head_euler());
                 ui.add_enabled_ui(!is_posebridge, |ui| {
-                    for (index, label) in ["Yaw", "Pitch", "Roll"].into_iter().enumerate() {
+                    let axes = [tr::head_yaw(), tr::head_pitch(), tr::head_roll()];
+                    for (index, label) in axes.into_iter().enumerate() {
                         ui.horizontal(|ui| {
                             let limit = if index == 1 { 85.0 } else { 180.0 };
                             let axis_label = ui.add_sized(
@@ -4721,10 +4713,10 @@ fn draw_head_page(
                 if !is_posebridge {
                     ui.horizontal_wrapped(|ui| {
                         for (title, preset) in [
-                            ("Left", [45.0, 0.0, 0.0]),
-                            ("Right", [-45.0, 0.0, 0.0]),
-                            ("Up", [0.0, 30.0, 0.0]),
-                            ("Tilt", [15.0, -10.0, 22.0]),
+                            (tr::head_preset_left(), [45.0, 0.0, 0.0]),
+                            (tr::head_preset_right(), [-45.0, 0.0, 0.0]),
+                            (tr::head_preset_up(), [0.0, 30.0, 0.0]),
+                            (tr::head_preset_tilt(), [15.0, -10.0, 22.0]),
                         ] {
                             if ui.add(egui::Button::new(title).small()).clicked() {
                                 angles = preset;
@@ -4735,12 +4727,12 @@ fn draw_head_page(
                     ui.add_space(6.0);
                 }
                 ui.horizontal_wrapped(|ui| {
-                    recenter |= ui.button("Recenter").clicked();
-                    ui_kit::badge(ui, head.status.label(), BadgeTone::Neutral);
+                    recenter |= ui.button(tr::head_recenter()).clicked();
+                    ui_kit::badge(ui, &head.status.name(), BadgeTone::Neutral);
                 });
                 ui.add_space(4.0);
                 ui.label(
-                    RichText::new("Drag: Yaw / Pitch · Shift+Drag: Roll · Double-click: Reset")
+                    RichText::new(tr::head_drag_hint())
                         .size(10.5)
                         .color(theme::MUTED),
                 );
@@ -4753,6 +4745,15 @@ fn draw_head_page(
         }
     });
     (manual, recenter)
+}
+
+fn head_camera_name(view: ui_kit::HeadCamera) -> String {
+    match view {
+        ui_kit::HeadCamera::Iso => tr::head_camera_iso(),
+        ui_kit::HeadCamera::Front => tr::head_camera_front(),
+        ui_kit::HeadCamera::Side => tr::head_camera_side(),
+        ui_kit::HeadCamera::Top => tr::head_camera_top(),
+    }
 }
 
 /// How many rows of a managed folder the settings panel shows at once.
@@ -4955,10 +4956,17 @@ enum Ear {
 impl Ear {
     const BOTH: [Self; 2] = [Self::Left, Self::Right];
 
-    const fn label(self) -> &'static str {
+    fn label(self) -> String {
         match self {
-            Self::Left => "Left",
-            Self::Right => "Right",
+            Self::Left => tr::hptf_ear_left(),
+            Self::Right => tr::hptf_ear_right(),
+        }
+    }
+
+    fn choose_hint(self) -> String {
+        match self {
+            Self::Left => tr::hptf_choose_left(),
+            Self::Right => tr::hptf_choose_right(),
         }
     }
 
@@ -5001,7 +5009,7 @@ struct StagedSave {
 /// A profile's name, or that there is none.
 fn profile_or_none(path: &str) -> String {
     if path.is_empty() {
-        "none".to_owned()
+        tr::hptf_none()
     } else {
         profile_name(path)
     }
@@ -5029,7 +5037,7 @@ struct HptfDrawing {
     curve: Result<crate::hptf_profile::Curve, String>,
     /// What the renderer read differently, if anything. `None` also covers
     /// "there is no renderer in this binary to ask" — see `backend::hptf_parse`.
-    disagreement: Option<String>,
+    disagreement: Option<ProfileCheck>,
     /// The knobs `adjusted` was designed for. At rest there is nothing to
     /// design, and `curve` is what runs.
     adjustment: crate::hptf_profile::Adjustment,
@@ -5049,6 +5057,48 @@ impl HptfDrawing {
             return None;
         }
         self.adjusted.as_ref().and(self.curve.as_ref().ok())
+    }
+}
+
+/// How the renderer's parser read a profile differently from this side's.
+/// Cached with the file's drawing and worded each time it is drawn.
+enum ProfileCheck {
+    Differs(crate::hptf_profile::Disagreement),
+    RendererRejects(String),
+    OursWrong,
+}
+
+fn profile_check_text(check: &ProfileCheck) -> String {
+    use crate::hptf_profile::{BandField, Disagreement};
+    match check {
+        ProfileCheck::Differs(Disagreement::Preamp { ours, renderer }) => {
+            tr::hptf_reading_preamp(format!("{ours:+.3}"), format!("{renderer:+.3}"))
+        }
+        ProfileCheck::Differs(Disagreement::FilterCount { ours, renderer }) => {
+            tr::hptf_reading_filters(*ours, *renderer)
+        }
+        ProfileCheck::Differs(Disagreement::Kind {
+            band,
+            ours,
+            renderer,
+        }) => tr::hptf_reading_kind(*band, format!("{ours:?}"), format!("{renderer:?}")),
+        ProfileCheck::Differs(Disagreement::Value {
+            band,
+            field,
+            ours,
+            renderer,
+        }) => tr::hptf_reading_value(
+            *band,
+            match field {
+                BandField::Fc => tr::hptf_field_fc(),
+                BandField::Gain => tr::hptf_field_gain(),
+                BandField::Q => tr::hptf_field_q(),
+            },
+            format!("{ours}"),
+            format!("{renderer}"),
+        ),
+        ProfileCheck::RendererRejects(error) => tr::hptf_renderer_rejects(error.as_str()),
+        ProfileCheck::OursWrong => tr::hptf_ours_wrong(),
     }
 }
 
@@ -5108,14 +5158,11 @@ fn hptf_curve<'a>(
         // say something; only "both read it the same way" says nothing.
         let renderer = text.as_deref().ok().and_then(crate::backend::hptf_parse);
         let disagreement = match (&ours, &renderer) {
-            (Ok(ours), Some(Ok(renderer))) => ours.disagreement(renderer),
-            (Ok(_), Some(Err(error))) => {
-                Some(format!("The renderer will not read this profile: {error}"))
+            (Ok(ours), Some(Ok(renderer))) => {
+                ours.disagreement(renderer).map(ProfileCheck::Differs)
             }
-            (Err(_), Some(Ok(_))) => Some(
-                "The renderer reads this profile without complaint, so it is this side's reading of it that is wrong."
-                    .to_owned(),
-            ),
+            (Ok(_), Some(Err(error))) => Some(ProfileCheck::RendererRejects(error.clone())),
+            (Err(_), Some(Ok(_))) => Some(ProfileCheck::OursWrong),
             _ => None,
         };
         *slot = Some(HptfDrawing {
@@ -5215,7 +5262,7 @@ fn draw_hptf_curve(
         painter.text(
             rect.center(),
             Align2::CENTER_CENTER,
-            "No profile response",
+            tr::hptf_no_response(),
             egui::FontId::proportional(12.0),
             theme::MUTED,
         );
@@ -5355,22 +5402,19 @@ fn hptf_disagreement(
     readout: &crate::backend::HptfReadout,
 ) -> Option<String> {
     if readout.bands != curve.bands {
-        return Some(format!(
-            "Showing {} bands, but the renderer is running {}.",
-            curve.bands, readout.bands
-        ));
+        return Some(tr::hptf_showing_bands(readout.bands, curve.bands));
     }
     if (readout.preamp_db - curve.preamp_db).abs() > 0.01 {
-        return Some(format!(
-            "Showing a preamp of {:+.2} dB, but the renderer read {:+.2} dB.",
-            curve.preamp_db, readout.preamp_db
+        return Some(tr::hptf_showing_preamp(
+            format!("{:+.2}", readout.preamp_db),
+            format!("{:+.2}", curve.preamp_db),
         ));
     }
     // Both peaks include the file preamp and any additional output trim.
     if (readout.max_response_db - curve.max_response_db).abs() > 0.1 {
-        return Some(format!(
-            "Showing a peak of {:+.2} dB, but the renderer measured {:+.2} dB.",
-            curve.max_response_db, readout.max_response_db
+        return Some(tr::hptf_showing_peak(
+            format!("{:+.2}", readout.max_response_db),
+            format!("{:+.2}", curve.max_response_db),
         ));
     }
     None
@@ -6061,6 +6105,28 @@ fn draw_drop_overlay(context: &egui::Context, rect: egui::Rect, message: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A profile's check is cached with its drawing, once per file, so it has
+    /// to be worded when drawn or it would keep the language it was read in.
+    #[test]
+    fn a_cached_profile_check_follows_the_interface_language() {
+        let check = ProfileCheck::Differs(crate::hptf_profile::Disagreement::Value {
+            band: 2,
+            field: crate::hptf_profile::BandField::Gain,
+            ours: -2.0,
+            renderer: -2.5,
+        });
+        assert_eq!(
+            profile_check_text(&check),
+            "Reading filter 2's gain as -2, but the renderer reads -2.5."
+        );
+        crate::i18n::with_language(crate::i18n::Language::SimplifiedChinese, || {
+            assert_eq!(
+                profile_check_text(&check),
+                "这里把第 2 个滤波器的增益读作 -2，但渲染器读作 -2.5。"
+            );
+        });
+    }
 
     #[test]
     fn transport_rails_show_position_at_rest_and_respond_to_dragging() {

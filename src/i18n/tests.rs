@@ -265,6 +265,27 @@ fn several_arguments_land_in_their_own_places() {
     );
     assert_eq!(tr::room_passed(4, 5), "4 / 5 passed");
     assert_eq!(
+        tr::head_angles("-10", "5", "30"),
+        "Yaw 30° · Pitch -10° · Roll 5°"
+    );
+    assert_eq!(
+        tr::hptf_full_comparison("+3", "-18"),
+        "Full comparison: -18 to +3 dB"
+    );
+    assert_eq!(tr::hptf_bands_adjusted(2, 9), "9 bands + 2 adjustment");
+    assert_eq!(
+        tr::hptf_showing_bands(10, 9),
+        "Showing 9 bands, but the renderer is running 10."
+    );
+    assert_eq!(
+        tr::hptf_showing_peak("+1.00", "+0.50"),
+        "Showing a peak of +0.50 dB, but the renderer measured +1.00 dB."
+    );
+    assert_eq!(
+        tr::hptf_reading_value(2, "Q", "0.7", "0.71"),
+        "Reading filter 2's Q as 0.7, but the renderer reads 0.71."
+    );
+    assert_eq!(
         tr::output_playing_queued(480, 1024, 2),
         "Spatial playback at frame 480: 1024 queued output frames, 2 underruns"
     );

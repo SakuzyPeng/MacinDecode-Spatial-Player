@@ -1,6 +1,8 @@
 //! Listener pose in canonical X-right/Y-front/Z-up coordinates. The control clock
 //! is independent of egui repainting, including when the window is hidden.
 use serde::{Deserialize, Serialize};
+
+use crate::i18n::tr;
 #[cfg(macinrender_output)]
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -25,21 +27,24 @@ impl HeadSource {
         Self::PoseBridge,
         Self::Off,
     ];
-    pub const fn label(self) -> &'static str {
+    /// The source's name in the interface language.
+    pub fn name(self) -> String {
         match self {
-            Self::Automatic => "Auto · AirPods / manual",
-            Self::Manual => "Manual",
-            Self::AirPods => "AirPods",
-            Self::PoseBridge => "PoseBridge sensor",
-            Self::Off => "Fixed orientation",
+            Self::Automatic => tr::head_source_automatic(),
+            Self::Manual => tr::head_source_manual(),
+            Self::AirPods => tr::head_source_airpods(),
+            Self::PoseBridge => tr::head_source_posebridge(),
+            Self::Off => tr::head_source_off(),
         }
     }
-    pub const fn short_label(self) -> &'static str {
+
+    /// The short form the settings sidebar shows beside the Head entry.
+    pub fn tag(self) -> String {
         match self {
-            Self::Automatic => "Auto",
-            Self::PoseBridge => "PoseBridge",
-            Self::Off => "Fixed",
-            Self::Manual | Self::AirPods => self.label(),
+            Self::Automatic => tr::head_tag_automatic(),
+            Self::PoseBridge => tr::head_tag_posebridge(),
+            Self::Off => tr::head_tag_off(),
+            Self::Manual | Self::AirPods => self.name(),
         }
     }
 
@@ -179,6 +184,15 @@ pub enum HeadStatus {
     BridgeFrozen,
 }
 impl HeadStatus {
+    /// English, for the `PoseBridge` device window until it is translated; the
+    /// rest of the interface uses `name`.
+    #[cfg_attr(
+        not(posebridge_input),
+        allow(
+            dead_code,
+            reason = "only the PoseBridge device window still reads the English label"
+        )
+    )]
     pub const fn label(self) -> &'static str {
         match self {
             #[cfg(posebridge_input)]
@@ -196,6 +210,27 @@ impl HeadStatus {
             Self::Denied => "Motion permission denied · manual active",
             Self::Disconnected => "AirPods unavailable · manual active",
             Self::MissingBundle => "AirPods motion requires the packaged app · manual active",
+        }
+    }
+
+    /// The status in the interface language, arm for arm with `label`.
+    pub fn name(self) -> String {
+        match self {
+            #[cfg(posebridge_input)]
+            Self::BridgeActive => tr::head_status_bridge_active(),
+            #[cfg(posebridge_input)]
+            Self::BridgeWaiting => tr::head_status_bridge_waiting(),
+            #[cfg(posebridge_input)]
+            Self::BridgeFrozen => tr::head_status_bridge_frozen(),
+            Self::Fixed => tr::head_status_fixed(),
+            Self::Held => tr::head_status_held(),
+            Self::System => tr::head_status_system(),
+            Self::Manual => tr::head_status_manual(),
+            Self::AirPods => tr::head_status_airpods(),
+            Self::Waiting => tr::head_status_waiting(),
+            Self::Denied => tr::head_status_denied(),
+            Self::Disconnected => tr::head_status_disconnected(),
+            Self::MissingBundle => tr::head_status_missing_bundle(),
         }
     }
     pub const fn confidence(self) -> Confidence {
