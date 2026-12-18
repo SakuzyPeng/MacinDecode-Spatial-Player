@@ -6,4 +6,4 @@ language-nav = Language
 language-title = Language
 language-subtitle = Choose the language of the interface. It changes at once, without restarting.
 language-system-current = Follow the system ({ $language })
-language-partial = Some parts of the interface are not translated yet and stay in English.
+language-english-note = Error messages and specification terms in Bitstream Details stay in English.

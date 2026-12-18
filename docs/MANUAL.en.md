@@ -74,16 +74,9 @@ Choose the interface language under **Audio settings → Interface → Language*
 Each language is listed in its own script, so you can find yours without reading the current one. The
 change applies at once, without a restart, and is saved with your settings.
 
-So far the main window (the header, the playlist sidebar, the scene header and camera buttons, the
-metric strip, the meter bank, the transport and the status line), the **Manage playlists** window,
-lyrics (the display settings, the Lyrics Inspector, the quick menu and the stage's context menu),
-the bitstream card and the **Bitstream Details** window, the **Visual settings** page, the playback
-diagnostics window, the SAF HRTF, Room and Speakers engine pages, the Headphones and Head tracking
-pages (with the head puck in the scene header), volume leveling (with Measure loudness), the **About** window, the PoseBridge device window and the
-frame of the settings window are translated. The field names and values in Bitstream Details are specification terms and stay in
-English. With the **Export Video** window that is the whole interface. Error messages, and what goes
-into an exported file (its default title and file name, and the text drawn into its frames), stay in
-English.
+All windows follow the selected language, including **Export Video** if it is already open.
+Error messages and specification terms (field names and values) in **Bitstream Details** stay in English.
+Switching languages leaves the exported video's default title, default file name and on-screen text unchanged.
 
 ## Volume leveling
 

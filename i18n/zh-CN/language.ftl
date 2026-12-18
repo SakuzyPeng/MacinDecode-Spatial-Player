@@ -6,4 +6,4 @@ language-nav = 语言
 language-title = 语言
 language-subtitle = 选择界面语言。立即生效，无需重启。
 language-system-current = 跟随系统（{ $language }）
-language-partial = 界面的部分内容尚未翻译，暂时保持英文。
+language-english-note = 错误信息和“位流详情”中的规范术语保留英文。

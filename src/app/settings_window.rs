@@ -1063,7 +1063,7 @@ impl PlayerApp {
         if i18n::language() != Language::English {
             ui.add_space(8.0);
             ui.label(
-                RichText::new(tr::language_partial())
+                RichText::new(tr::language_english_note())
                     .size(11.5)
                     .color(theme::MUTED),
             );
