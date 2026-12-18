@@ -777,8 +777,9 @@ fn operation_result(ui: &mut egui::Ui, view: &View) {
 /// readback, completion and persistence, none of which is accuracy.
 fn operation_lines(ui: &mut egui::Ui, op: &pb::OperationStatus) {
     ui.label(format!("{} · {:?}", op.action, op.outcome));
+    // Fluent numbers use f64, which can round a 64-bit operation ID.
     ui.small(tr::pb_operation_source(
-        op.id,
+        op.id.to_string(),
         op.source_id.clone().unwrap_or_else(tr::pb_unknown),
     ));
     ui.label(tr::pb_operation_flags(

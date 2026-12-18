@@ -351,6 +351,31 @@ fn after_an_end_says_whether_it_was_verified_and_that_nothing_is_saved() {
     assert_eq!(service.view().request, 0);
 }
 
+#[test]
+fn operation_id_keeps_all_digits_across_languages() {
+    use crate::i18n::{Language, with_language};
+
+    let service = Service::new();
+    let prefs = Preferences {
+        device: device(),
+        ..Preferences::default()
+    };
+    let mut panel = Panel::default();
+    let mut ended = session(Vec::new(), Calibrated);
+    let mut save = pb::OperationStatus::new("save".into());
+    save.id = 1_234_567_890_123_456_789;
+    let id = save.id.to_string();
+    ended.operation = Some(save);
+    let view = view(Phase::Magnetic, Some(ended));
+    for language in Language::ALL {
+        let texts = with_language(language, || drawn(&mut panel, &prefs, &service, &view));
+        assert!(
+            texts.iter().any(|line| line.contains(&id)),
+            "missing exact operation ID {id} in {language:?}: {texts:?}"
+        );
+    }
+}
+
 /// Spreads over different directions do not compare, so the page compares
 /// the sweeps only once both have read every one.
 #[test]
