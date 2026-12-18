@@ -277,7 +277,7 @@ current track — the app keeps using the file handle it already opened.
   playback all ignore dialogue normalization (`dialnorm`). Authored object gains are preserved.
 - AC-4 playback depends on Core supporting the presentation’s coding tools and layout. IMS plays its compatible stereo mix.
 - **APAC HOA does not play yet**, though it can be inspected.
-- **APAC BWE2 is not decoded yet**: APAC Core v0.2.0's default build has no BWE2 numerical restoration
+- **APAC BWE2 is not decoded yet**: APAC Core v0.4.0's default build has no BWE2 numerical restoration
   (the LSF tables it needs are not distributed with the source), so a file with active BWE2 frames fails
   to decode with `bwe2-unavailable`.
 - **Triple Balance** needs 48 kHz input when an LFE is present or the output is 22.2. Dual-LFE object audio automatically folds onto one LFE bus for every supported layout. Discrete programmes automatically use direct channel routing.

@@ -222,7 +222,7 @@ AC-4 可以边建索引边播放。扫描结束并找到安全跳转点后，进
   E-AC-3 的普通声道、JOC 对象和 I0 兼容回放都忽略对白归一化（`dialnorm`），保留混音中的对象增益。
 - AC-4 播放取决于 Core 对该 presentation 的编码工具和布局的支持。IMS 使用兼容双声道播放。
 - **APAC 的 HOA 暂不播放**，但可以查看信息。
-- **APAC 的 BWE2 暂不解码**：APAC Core v0.2.0 的默认构建不含 BWE2 数值恢复（所需的 LSF 数值表不随源码分发），
+- **APAC 的 BWE2 暂不解码**：APAC Core v0.4.0 的默认构建不含 BWE2 数值恢复（所需的 LSF 数值表不随源码分发），
   带活跃 BWE2 帧的文件解码时报 `bwe2-unavailable`。
 - **Triple Balance** 带 LFE 或输出 22.2 时要求 48 kHz 输入，双 LFE 对象节目自动合并到一条低频总线，包括 22.2 输出。离散节目自动走声道直通。
 - **跳转有前提**：MP4/M4A 需要容器同步样本加上解码器报告的 Full random access；裸 `.ac4` 需要同步帧范围
