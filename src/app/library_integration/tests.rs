@@ -591,6 +591,30 @@ fn hovering_headphone_choices_keeps_rows_and_following_controls_in_place() {
 }
 
 #[test]
+fn sofa_filter_clear_button_follows_the_interface_language() {
+    use crate::i18n::{Language, with_language};
+
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, context) = open(dir.path());
+    crate::theme::install(&context);
+    let mut settings = app.output.settings().clone();
+    app.sofa_filter = "D1".into();
+    for (language, clear) in [
+        (Language::English, "Clear"),
+        (Language::SimplifiedChinese, "清除"),
+    ] {
+        let mut frame = with_language(language, || {
+            context.run_ui(egui::RawInput::default(), |ui| {
+                app.draw_hrtf_page(ui, &mut settings, &context);
+            })
+        });
+        frame.textures_delta.clear();
+        assert!(painted_text(&frame).iter().any(|(text, ..)| text == clear));
+        assert_eq!(app.sofa_filter, "D1");
+    }
+}
+
+#[test]
 fn shared_headphone_profile_is_left_aligned_with_uniform_folder_buttons() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, context) = open(dir.path());

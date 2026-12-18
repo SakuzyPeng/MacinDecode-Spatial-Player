@@ -622,7 +622,7 @@ pub fn search_bar(ui: &mut Ui, query: &mut String, hint: &str, width: f32) -> bo
                     .desired_width(width),
             )
             .changed();
-        if !query.is_empty() && ui.add(egui::Button::new("Clear").small()).clicked() {
+        if !query.is_empty() && ui.small_button(tr::common_clear()).clicked() {
             query.clear();
             changed = true;
         }
