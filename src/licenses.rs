@@ -2,6 +2,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Align, Layout, RichText, Stroke};
 
+use crate::i18n::tr;
 use crate::theme;
 use crate::ui_kit::{self, BadgeTone};
 
@@ -122,7 +123,7 @@ impl Window {
         let remains_open = context.show_viewport_immediate(
             egui::ViewportId::from_hash_of("about-macindecode"),
             egui::ViewportBuilder::default()
-                .with_title("About MacinDecode Spatial Player")
+                .with_title(tr::about_window_title())
                 .with_icon(crate::app_icon::load())
                 .with_inner_size([680.0, 580.0])
                 .with_min_inner_size([520.0, 440.0]),
@@ -186,24 +187,23 @@ impl Window {
                                 });
                                 ui.add_space(3.0);
                                 ui.label(
-                                    RichText::new(
-                                        "Object-based spatial audio decoder, 3D scene visualiser, and independent SAF HRTF / Room Renderer.",
-                                    )
-                                    .size(12.0)
-                                    .color(theme::MUTED),
+                                    RichText::new(tr::about_tagline())
+                                        .size(12.0)
+                                        .color(theme::MUTED),
                                 );
                             });
                         });
 
                         ui.add_space(14.0);
                         ui_kit::horizontal_controls(ui, |ui| {
-                            let lic_tab_label = format!("Third-party Licenses ({total_licenses})");
+                            let overview = tr::about_overview();
+                            let licenses = tr::about_licenses_tab(total_licenses);
                             ui_kit::segmented(
                                 ui,
                                 &mut self.tab,
                                 &[
-                                    (AboutTab::Overview, "Overview"),
-                                    (AboutTab::Licenses, lic_tab_label.as_str()),
+                                    (AboutTab::Overview, overview.as_str()),
+                                    (AboutTab::Licenses, licenses.as_str()),
                                 ],
                             );
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -211,9 +211,9 @@ impl Window {
                                     .copied_env_until
                                     .is_some_and(|until| Instant::now() < until);
                                 let label = if copied {
-                                    "Copied ✓"
+                                    tr::about_copied()
                                 } else {
-                                    "Copy environment info"
+                                    tr::about_copy_environment()
                                 };
                                 if ui.button(label).clicked() {
                                     ui.ctx().copy_text(environment_summary());
@@ -246,13 +246,13 @@ impl Window {
 
     #[allow(clippy::too_many_lines)]
     fn draw_overview(&mut self, ui: &mut egui::Ui) {
-        ui_kit::section_title(ui, "Compiled Capabilities");
+        ui_kit::section_title(ui, &tr::about_capabilities());
         ui_kit::card(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                for (name, enabled) in compiled_capabilities() {
+                for (capability, enabled) in compiled_capabilities() {
                     ui_kit::badge(
                         ui,
-                        name,
+                        &capability.name(),
                         if enabled {
                             BadgeTone::Success
                         } else {
@@ -266,25 +266,29 @@ impl Window {
             ui.add_space(8.0);
             ui.columns(3, |cols| {
                 cols[0].label(
-                    RichText::new("UI / Graphics")
+                    RichText::new(tr::about_graphics())
                         .size(11.0)
                         .color(theme::MUTED),
                 );
                 cols[0].label(RichText::new("eframe 0.36 · wgpu").size(12.0).monospace());
 
-                cols[1].label(RichText::new("License").size(11.0).color(theme::MUTED));
+                cols[1].label(
+                    RichText::new(tr::about_license())
+                        .size(11.0)
+                        .color(theme::MUTED),
+                );
                 cols[1].label(RichText::new("MIT License").size(12.0).monospace());
 
                 cols[2].label(
-                    RichText::new("Notice bundle")
+                    RichText::new(tr::about_notice_bundle())
                         .size(11.0)
                         .color(theme::MUTED),
                 );
                 cols[2].label(
                     RichText::new(if EMBEDDED {
-                        "Embedded (Release)"
+                        tr::about_embedded()
                     } else {
-                        "Development build"
+                        tr::about_development()
                     })
                     .size(12.0)
                     .monospace(),
@@ -293,7 +297,7 @@ impl Window {
         });
 
         ui.add_space(16.0);
-        ui_kit::section_title(ui, "Key Acknowledgements");
+        ui_kit::section_title(ui, &tr::about_acknowledgements());
         ui_kit::card_flush(ui, |ui| {
             #[cfg(feature = "openjoc")]
             {
@@ -306,7 +310,7 @@ impl Window {
                             Some("Apache License 2.0 · github.com/chyinan/OpenJOC"),
                             |ui| {
                                 ui.hyperlink_to(
-                                    "Open repository ↗",
+                                    tr::about_open_repository(),
                                     "https://github.com/chyinan/OpenJOC",
                                 );
                             },
@@ -319,10 +323,10 @@ impl Window {
                 .show(ui, |ui| {
                     ui_kit::setting_row(
                         ui,
-                        "SADIE II D1 HRIR Dataset",
-                        Some("University of York · Apache License 2.0"),
+                        &tr::about_sadie(),
+                        Some(&tr::about_sadie_credit()),
                         |ui| {
-                            if ui.button("View notice").clicked() {
+                            if ui.button(tr::about_view_notice()).clicked() {
                                 self.filter = "SADIE".into();
                                 self.tab = AboutTab::Licenses;
                             }
@@ -335,10 +339,10 @@ impl Window {
                 .show(ui, |ui| {
                     ui_kit::setting_row(
                         ui,
-                        "Canon per 3 Violini e Basso (Built-in Demo Score)",
-                        Some("Mutopia-2015/09/02-2047 · CC BY 4.0 · Synthesised in real time"),
+                        &tr::about_demo_score(),
+                        Some(&tr::about_demo_credit()),
                         |ui| {
-                            if ui.button("View notice").clicked() {
+                            if ui.button(tr::about_view_notice()).clicked() {
                                 self.filter = "CC BY".into();
                                 self.tab = AboutTab::Licenses;
                             }
@@ -351,11 +355,9 @@ impl Window {
             ui.add_space(12.0);
             ui_kit::banner(ui, ui_kit::BannerTone::Neutral, |ui| {
                 ui.label(
-                    RichText::new(
-                        "Development build: the installer build embeds the complete third-party dependency notices.",
-                    )
-                    .size(11.5)
-                    .color(theme::MUTED),
+                    RichText::new(tr::about_development_note())
+                        .size(11.5)
+                        .color(theme::MUTED),
                 );
             });
         }
@@ -376,12 +378,7 @@ impl Window {
 
         ui.horizontal(|ui| {
             let search_width = (ui.available_width() - 140.0).max(180.0);
-            ui_kit::search_bar(
-                ui,
-                &mut self.filter,
-                "Search dependencies, crates, or licenses…",
-                search_width,
-            );
+            ui_kit::search_bar(ui, &mut self.filter, &tr::about_search(), search_width);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui_kit::badge(
                     ui,
@@ -394,10 +391,7 @@ impl Window {
 
         if matched_count == 0 {
             ui_kit::card(ui, |ui| {
-                ui.label(
-                    RichText::new(format!("No licenses matching \"{}\".", self.filter.trim()))
-                        .color(theme::MUTED),
-                );
+                ui.label(RichText::new(tr::about_no_match(self.filter.trim())).color(theme::MUTED));
             });
             return;
         }
@@ -429,13 +423,16 @@ impl Window {
                     ui_kit::stage_box(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.label(
-                                RichText::new("LICENSE TEXT")
+                                RichText::new(tr::about_license_text().to_uppercase())
                                     .size(10.5)
                                     .strong()
                                     .color(theme::MUTED),
                             );
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if ui.add(egui::Button::new("Copy").small()).clicked() {
+                                if ui
+                                    .add(egui::Button::new(tr::about_copy()).small())
+                                    .clicked()
+                                {
                                     ui.ctx().copy_text(license.text.clone());
                                 }
                             });
@@ -459,20 +456,53 @@ impl Window {
     }
 }
 
-fn compiled_capabilities() -> [(&'static str, bool); 5] {
+/// What this binary was compiled with. The window names each one in the
+/// interface language; the copied environment summary keeps the English name.
+#[derive(Clone, Copy)]
+enum Capability {
+    Ac4,
+    Apac,
+    OpenJoc,
+    Room,
+    PoseBridge,
+}
+
+impl Capability {
+    const fn english(self) -> &'static str {
+        match self {
+            Self::Ac4 => "AC-4 Decode",
+            Self::Apac => "APAC / CAC",
+            Self::OpenJoc => "E-AC-3 JOC · OpenJOC",
+            Self::Room => "MacinRender Room",
+            Self::PoseBridge => "PoseBridge IMU",
+        }
+    }
+
+    fn name(self) -> String {
+        match self {
+            Self::Ac4 => tr::about_capability_ac4(),
+            Self::Apac => tr::about_capability_apac(),
+            Self::OpenJoc => tr::about_capability_openjoc(),
+            Self::Room => tr::about_capability_room(),
+            Self::PoseBridge => tr::about_capability_posebridge(),
+        }
+    }
+}
+
+fn compiled_capabilities() -> [(Capability, bool); 5] {
     [
-        ("AC-4 Decode", cfg!(feature = "decode")),
-        ("APAC / CAC", cfg!(feature = "decode")),
-        ("E-AC-3 JOC · OpenJOC", cfg!(feature = "openjoc")),
-        ("MacinRender Room", cfg!(macinrender_output)),
-        ("PoseBridge IMU", cfg!(posebridge_input)),
+        (Capability::Ac4, cfg!(feature = "decode")),
+        (Capability::Apac, cfg!(feature = "decode")),
+        (Capability::OpenJoc, cfg!(feature = "openjoc")),
+        (Capability::Room, cfg!(macinrender_output)),
+        (Capability::PoseBridge, cfg!(posebridge_input)),
     ]
 }
 
 fn environment_summary() -> String {
     let caps: Vec<&str> = compiled_capabilities()
         .into_iter()
-        .filter_map(|(name, on)| on.then_some(name))
+        .filter_map(|(capability, on)| on.then_some(capability.english()))
         .collect();
     format!(
         "MacinDecode Spatial Player v{}\nOS/Arch: {} ({})\nFeatures: {}\nNotices: {}",
@@ -487,6 +517,20 @@ fn environment_summary() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The window follows the interface language, but what it copies goes
+    /// into bug reports and stays English.
+    #[test]
+    fn the_copied_environment_stays_english_in_any_language() {
+        let english = environment_summary();
+        crate::i18n::with_language(crate::i18n::Language::SimplifiedChinese, || {
+            assert_eq!(environment_summary(), english);
+            assert_eq!(Capability::Ac4.name(), "AC-4 解码");
+        });
+        if cfg!(feature = "decode") {
+            assert!(english.contains("AC-4 Decode"), "{english}");
+        }
+    }
 
     #[test]
     fn the_demo_score_is_credited_in_every_build() {
