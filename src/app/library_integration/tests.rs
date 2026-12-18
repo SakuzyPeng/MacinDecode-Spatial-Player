@@ -392,6 +392,53 @@ fn head_tracking_source_fits_beside_the_settings_sidebar_title() {
 
 #[cfg(all(posebridge_input, macinrender_output))]
 #[test]
+fn posebridge_summary_follows_the_interface_language() {
+    use crate::backend::{OutputSettings, SpatialBackendKind};
+    use crate::head_tracking::{HeadSource, HeadStatus};
+    use crate::i18n::{Language, with_language};
+
+    let directory = tempfile::tempdir().unwrap();
+    let (mut app, context) = open(directory.path());
+    crate::theme::install(&context);
+    settle(&mut app, &context);
+    let mut settings = OutputSettings {
+        null_output: true,
+        mode: SpatialBackendKind::SafBinaural,
+        head_source: HeadSource::PoseBridge,
+        ..Default::default()
+    };
+    app.output.install_settings(settings.clone());
+    until(&mut app, &context, |app| {
+        app.output.head_snapshot().status == HeadStatus::BridgeWaiting
+    });
+    app.settings_open = true;
+    app.settings_section = SettingsSection::Head;
+    let _ = ui_frame(&mut app, &context, 0.0, vec![]);
+
+    with_language(Language::SimplifiedChinese, || {
+        let text = painted_text(&ui_frame(&mut app, &context, 0.1, vec![]));
+        let shown = |label: &str| text.iter().any(|(s, ..)| s == label);
+        assert!(shown("请连接 PoseBridge 传感器"));
+        assert!(!shown("Connect a PoseBridge sensor"));
+        assert!(shown("设备面板…"));
+        assert!(shown("重设聆听朝向"));
+
+        settings.mode = SpatialBackendKind::SystemSpatial;
+        app.output.install_settings(settings);
+        let text = painted_text(&ui_frame(&mut app, &context, 0.2, vec![]));
+        assert!(
+            text.iter().any(|(s, ..)| {
+                s.contains("软件双耳") && s.contains("Windows 对象直通")
+            })
+        );
+    });
+    let text = painted_text(&ui_frame(&mut app, &context, 0.3, vec![]));
+    assert!(text.iter().any(|(s, ..)| s == "Device panel…"));
+    assert_eq!(app.output.posebridge().view().request, 0);
+}
+
+#[cfg(all(posebridge_input, macinrender_output))]
+#[test]
 fn posebridge_device_window_requires_the_selected_head_source() {
     use crate::backend::{OutputSettings, SpatialBackendKind};
     use crate::head_tracking::HeadSource;

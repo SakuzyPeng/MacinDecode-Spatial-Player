@@ -48,6 +48,18 @@ head-status-denied = Motion permission denied · manual active
 head-status-disconnected = AirPods unavailable · manual active
 head-status-missing-bundle = AirPods motion requires the packaged app · manual active
 
+## PoseBridge summary on the Head tracking page. The device window is separate.
+
+head-bridge-output = To track a sensor, select { mode-software-binaural } or { mode-windows-passthrough }.
+head-bridge-panel = Device panel…
+head-bridge-recenter = Recenter listening direction
+head-bridge-scanning = Looking for devices…
+head-bridge-inspecting = Reading device configuration…
+head-bridge-operating = Applying a device operation…
+head-bridge-magnetic = Reading the magnetic field · not tracking
+head-bridge-stopping = Finishing…
+head-bridge-failed = Device operation failed
+
 ## The puck. Angles arrive rounded to whole degrees.
 
 head-angles = Yaw { $yaw }° · Pitch { $pitch }° · Roll { $roll }°

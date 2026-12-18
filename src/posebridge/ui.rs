@@ -3,6 +3,7 @@ use super::configuration::Settings;
 use super::service::{Command, Phase, Service, View, configuration};
 use super::{Device, Preferences, Transport, mounting};
 use crate::head_tracking::{HeadSnapshot, Quaternion};
+use crate::i18n::tr;
 use crate::scene3d::skin::Skin;
 use eframe::egui;
 use posebridge_core as pb;
@@ -172,29 +173,15 @@ impl Panel {
     ) -> bool {
         let view = service.view();
         if !enabled {
-            ui.label("Choose software binaural or Windows object output to track a sensor.");
+            ui.label(tr::head_bridge_output());
         }
-        ui.label(head.status.label());
-        // The head status already says what is being heard, so the phase earns
-        // a line only where it says something that one cannot: the rate it is
-        // arriving at, or work in progress.
-        match view.phase {
-            Phase::Tracking => {
-                if let Some(snapshot) = &view.snapshot {
-                    ui.colored_label(
-                        phase_tone(view.phase),
-                        format!("{:.0} Hz", snapshot.status.actual_rate_hz),
-                    );
-                }
-            }
-            Phase::Idle => {}
-            phase => {
-                ui.colored_label(phase_tone(phase), phase.label());
-            }
+        ui.label(head.status.name());
+        if let Some(detail) = summary_detail(&view) {
+            ui.colored_label(phase_tone(view.phase), detail);
         }
         let mut recenter = false;
         ui.horizontal(|ui| {
-            if ui.button("Device panel…").clicked() {
+            if ui.button(tr::head_bridge_panel()).clicked() {
                 self.open = true;
                 // The panel can already exist behind the player or minimized.
                 // Restore it only on an explicit click, never on every repaint.
@@ -210,7 +197,7 @@ impl Panel {
             recenter = ui
                 .add_enabled(
                     matches!(head.status, crate::head_tracking::HeadStatus::BridgeActive),
-                    egui::Button::new("Recenter listening direction"),
+                    egui::Button::new(tr::head_bridge_recenter()),
                 )
                 .clicked();
         });
@@ -681,6 +668,25 @@ fn repaint_interval(phase: Phase) -> Duration {
         Duration::from_millis(100)
     }
 }
+
+/// The head status already describes the pose. Only add the sample rate or
+/// device activity that the status cannot show.
+fn summary_detail(view: &View) -> Option<String> {
+    match view.phase {
+        Phase::Idle => None,
+        Phase::Tracking => view
+            .snapshot
+            .as_ref()
+            .map(|snapshot| format!("{:.0} Hz", snapshot.status.actual_rate_hz)),
+        Phase::Scanning => Some(tr::head_bridge_scanning()),
+        Phase::Inspecting => Some(tr::head_bridge_inspecting()),
+        Phase::Operating => Some(tr::head_bridge_operating()),
+        Phase::Magnetic => Some(tr::head_bridge_magnetic()),
+        Phase::Stopping => Some(tr::head_bridge_stopping()),
+        Phase::Failed => Some(tr::head_bridge_failed()),
+    }
+}
+
 fn phase_tone(phase: Phase) -> egui::Color32 {
     match phase {
         Phase::Failed => crate::theme::WARNING,
@@ -903,6 +909,24 @@ fn diagnostics(ui: &mut egui::Ui, view: &View, service: &Service) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn summary_translates_device_activity_without_a_new_sample() {
+        let mut view = View::default();
+        assert_eq!(summary_detail(&view), None);
+        view.phase = Phase::Tracking;
+        assert_eq!(summary_detail(&view), None);
+
+        view.phase = Phase::Magnetic;
+        assert_eq!(summary_detail(&view).as_deref(), Some(view.phase.label()));
+        crate::i18n::with_language(crate::i18n::Language::SimplifiedChinese, || {
+            assert_eq!(
+                summary_detail(&view).as_deref(),
+                Some("正在读取磁场 · 追踪已暂停")
+            );
+        });
+    }
+
     #[test]
     fn preparation_keeps_unvalidated_full_frames_out_of_presets() {
         for rate in [None, Some(3), Some(7), Some(9), Some(11)] {
