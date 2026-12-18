@@ -1,11 +1,12 @@
 # 曲库化改造方案
 
-**状态**：方案，尚未实现（2026-12-18）。确认后按阶段落地；每落地一个阶段，就把它定下的约定并入
+**状态**：方案，尚未实现（2026-12-18）。作者已同意把香农的代码直接移植进来，见[来源与许可](#来源与许可)。
+确认后按阶段落地；每落地一个阶段，就把它定下的约定并入
 [PLAYLISTS.md](PLAYLISTS.md)、[STORAGE.md](STORAGE.md)、[ARCHITECTURE.md](ARCHITECTURE.md) 与用户手册，
 并从本文删去已落地的部分。
 
 本文回答一个问题：把香农播放器（`shannon-player`）的曲库与元数据能力吸收进 Spatial Player，要做什么、
-按什么顺序做、哪些照搬、哪些必须按 Spatial 的约束改写。界面仍用 egui/eframe，三维场景仍在窗口中央；
+按什么顺序做、哪些代码直接移植、哪些必须按 Spatial 的约束改写。界面仍用 egui/eframe，三维场景仍在窗口中央；
 普通格式播放、无缝换曲和界面换肤不在本文范围内。
 
 ## 目标
@@ -62,6 +63,34 @@
 6. **同一作品的不同编码版本不折叠**：同一首歌的 AC-4、E-AC-3 JOC 与 APAC 版本常被并存对比，曲库把它们作为「版本」并列显示。这对应香农「规格一致才算副本」那一条：只有内容 ID 相同（同一段编码数据的拷贝）才合并成一项。
 7. **非空间编码不入曲库**：`.m4a` / `.mp4` 里很多是 AAC 或 ALAC。香农收宽扩展名，是因为它要播；Spatial 播不了，列出来只会把真正的空间音频淹没。扫描按 sample entry 判定编码（`ac-4`、`ec-3`、`apac`，加密的 `enca` 看 `frma`），其他编码只计数，报告「跳过 N 个非空间音频文件」。注意 `media::OpenedMedia::codec` 目前把既没有 AC-4 也没有 E-AC-3 轨道的 MP4 一律归到 APAC 分支，扫描需要更细的判定，不能直接复用它的结论。
 
+### 直接移植的代码
+
+香农的下列代码直接移植过来，再按本项目的约定改写。移植基准是香农 `main` 的 `41cec0c`。
+
+| 香农源文件 | 用在 | 阶段 | 改写要点 |
+| --- | --- | --- | --- |
+| `core/src/cover.rs`：正方形合成、Lanczos3 逐档缩小、中位色打底 | 封面缩略图 | 1 | 档位从 128 / 512 / 1024 改为 egui 实际显示的尺寸；内容指纹改用 SHA-256 |
+| `core/src/cache.rs`：`RawTrack::is_fresh` | 增量判据 | 2 | 版本号换成本项目的探测版本 |
+| `core/src/scan.rs`：`PACKAGE_DIR_EXTS`、`is_package_dir` | 扫描遍历 | 2 | 遍历沿用 `file_catalog::scan` 的写法（`symlink_metadata`，不跟随符号链接），不引入 `walkdir` |
+| `core/src/id.rs`：`sample_offsets`、`read_up_to` | 裸流的内容 ID | 2 | 去掉跳过文件头那一步，因为裸流没有标签区 |
+| `core/src/scan.rs`：`aggregate` 及 `album_group_key`、`majority`、`merge_groups_by_cover`、`strip_disc_suffix`、`folder_hint`，连同归组测试 | 专辑归组 | 3 | `Various Artists` 改为枚举值；专辑 ID 仍只在会话内使用 |
+| `core/src/scan.rs`：`dedupe_within_album` 里的 `title_key` | 版本并列 | 3 | 改用来匹配同一作品的不同编码版本，例如标题末尾多了「(Dolby Atmos)」的那一版 |
+| `core/src/overrides.rs` | 元数据覆盖 | 4 | 去掉 ts-rs；三态补丁的 serde 写法（数字字段用 `Option<Option<u16>>`）原样保留 |
+| `core/src/collections.rs`：收藏模型 | 收藏 | 4 | 曲目按内容 ID；专辑存收藏当时全部成员的内容 ID 分组快照；艺人只能按名字，改名会落空，香农已如实记下这一点。播放列表就在侧栏，不需要「收藏播放列表」 |
+
+不移植的部分：
+
+- `core/src/id.rs` 对 MP4 与 CAF 的做法：改为按访问单元取样，见[内容 ID](#内容-id)。
+- `core/src/scan.rs` 里 `dedupe_within_album` 的去重判据：它主要在弥补字节级 ID 对元数据敏感的问题——导入工具留下的拷贝
+  只差几十字节元数据，在香农里就是两个 ID。按访问单元取样后，这类拷贝天然同 ID，按 ID 合并即可；内容 ID 不同的，
+  按上面「按 Spatial 改写的部分」第 6 条作为版本并列，不再猜它是不是副本。
+- `core/src/db.rs`：本项目有自己的库结构、迁移规则和损坏策略。
+- `core/src/probe/`（lofty、Symphonia）、`audio/` 播放引擎、ts-rs 契约与整个前端。
+
+移植来的代码统一这样改写：注释译成英文（本项目的代码注释全是英文）；按 Rust 2024 和本项目的 `clippy::pedantic`
+（`-D warnings`）修正，必须压制的地方用带 `reason` 的 `#[allow]`；交给界面的字符串哨兵换成枚举；测试跟着代码一起移植，
+改用本项目的类型。香农注释里提到作者私有项目的地方（`core/src/cover.rs` 有两处）直接删去，不带进本项目，也不写出项目名。
+
 ## 数据模型
 
 `library.sqlite3` 从 v1 升到 v2。v1 的 `playlists`、`media`、`entries`、`session` 与 `metadata` 原样保留，只加列和加表。
@@ -96,8 +125,17 @@ CREATE TABLE track_overrides (
   fields TEXT NOT NULL,       -- 只含被改过的字段
   updated_at INTEGER NOT NULL
 );
-CREATE TABLE favorites (
+CREATE TABLE favorite_tracks (
   content_id TEXT PRIMARY KEY,
+  added_at INTEGER NOT NULL
+);
+CREATE TABLE favorite_album_groups (  -- 一笔专辑收藏 = 收藏当时全部成员的内容 ID
+  group_id INTEGER NOT NULL,
+  content_id TEXT NOT NULL,
+  PRIMARY KEY (group_id, content_id)
+);
+CREATE TABLE favorite_artists (       -- 只能按名字，改名会落空
+  name TEXT PRIMARY KEY,
   added_at INTEGER NOT NULL
 );
 
@@ -107,7 +145,7 @@ ALTER TABLE playlists ADD COLUMN kind TEXT NOT NULL DEFAULT 'user';  -- 'user' �
 几条约束：
 
 - **何时删除 `media` 行**：既不被任何条目引用、也不属于任何曲库根的行可以清掉，`media_probe` 随之级联删除；
-  `track_overrides` 与 `favorites` 不受影响，文件回来时按内容 ID 接上。被条目引用的行永远不自动删除
+  `track_overrides` 与三张收藏表不受影响，文件回来时按内容 ID 接上。被条目引用的行永远不自动删除
   （`entries.media_id` 本身就有外键）。
 - **移除曲库根**不删除任何 `media` 行，只把 `root_id` 置空；仍在播放列表里的文件照常可播。
 - **曲库根不互相嵌套**：新增的根落在已有根之内，或包含已有根时，提示合并，而不是重复扫描同一批文件。
@@ -135,7 +173,7 @@ ALTER TABLE playlists ADD COLUMN kind TEXT NOT NULL DEFAULT 'user';  -- 'user' �
   `media::ec3::track` 的现行规则：先选 AC-4；没有 AC-4 时，只要存在 APAC 轨道就选 APAC；最后才是未加密的 E-AC-3。
   规则一变，同一文件的 ID 就会变，所以改选轨规则等于改 ID 版本。
 
-版本规则：取样规则一经发布就冻结。要改时新增 `c2`，同时保留 `c1` 的计算函数，用来把 `track_overrides` 与 `favorites`
+版本规则：取样规则一经发布就冻结。要改时新增 `c2`，同时保留 `c1` 的计算函数，用来把 `track_overrides` 与收藏表
 里的旧键映射到新键：文件在场时在同一个事务里改写，不在场的旧键原样保留，等文件回来再映射。
 
 开销：每个文件读一次 `moov`（Spatial 已经限定在 64 MiB 以内，常见文件远小于此），再读 48 个访问单元，通常不到 2 MiB。
@@ -164,9 +202,9 @@ ALTER TABLE playlists ADD COLUMN kind TEXT NOT NULL DEFAULT 'user';  -- 'user' �
 
 **封面**：
 
-- 缩略图存为 `<数据目录>/covers/<SHA-256>-<档位>.png`，按图片内容去重；档位按实际显示尺寸乘以两倍屏推算
-  （列表行约 64 px，来源卡与专辑页约 256 px）。
-- 非正方形封面按香农的做法在后台合成正方形：原图完整居中，同一张图放大、模糊后铺满四周。只缩小，不放大。
+- 缩略图沿用香农的 JPEG，存为 `<数据目录>/covers/<SHA-256>-<档位>.jpg`，按图片内容去重；档位按实际显示尺寸
+  乘以两倍屏推算（列表行约 64 px，来源卡与专辑页约 256 px）。
+- 非正方形封面用移植来的合成在后台补成正方形：原图完整居中，同一张图放大、模糊后铺满四周。只缩小，不放大。
 - 解码沿用 `TrackArtwork::decode` 的上限：原始数据 24 MiB、边长 8192 px、分配 128 MiB。
 - egui 纹理只为可见行上传，按 LRU 封顶（例如 256 张小图），五万行的列表滚动时不常驻纹理。
 
@@ -246,10 +284,10 @@ ALTER TABLE playlists ADD COLUMN kind TEXT NOT NULL DEFAULT 'user';  -- 'user' �
 | 阶段 | 内容 | 验收 |
 | --- | --- | --- |
 | 0 | v2 结构、迁移与备份，文档 | 带多个列表、播放光标和 `track-loudness-v1/` 记录的 v1 夹具迁移后逐项相同；中途注入失败时 v1 完好；重复打开幂等；备份是可打开的 v1 库；旧版拒绝打开 v2 |
-| 1 | 手动添加的条目也读标签、格式与封面；列表行与来源卡改版；`ilst` 读取提成共用模块 | MP4 与 CAF 显示标签，裸流按文件名和目录回落并标明来源；删除 `covers/` 后自动重建；界面线程不做文件 IO；容量基准的断言成立 |
-| 2 | 内容 ID、曲库根、增量扫描、自动重连 | 改标签（等长与变长）、`moov` 头尾互换、增删 `free`、改名与移动后 ID 不变；开头相同的两首 ID 不同；没变的文件不重读；欠载时暂停；重连的三种情形各有测试，且列表与光标完好 |
-| 3 | 曲库页：专辑、艺人、歌曲、文件夹、搜索；归组规则；版本并列；「正在播放」 | 归组用例覆盖合辑、60% 多数决、封面只合并不拆分、`Disc N` 后缀；浏览与播放分离在「正在播放」下仍成立 |
-| 4 | 编辑元数据与收藏 | 三态补丁；文件移走再回来后修改与收藏仍在；编辑前后音频文件的大小与修改时间不变 |
+| 1 | 手动添加的条目也读标签、格式与封面；列表行与来源卡改版；`ilst` 读取提成共用模块；移植封面合成 | MP4 与 CAF 显示标签，裸流按文件名和目录回落并标明来源；删除 `covers/` 后自动重建；界面线程不做文件 IO；容量基准的断言成立 |
+| 2 | 内容 ID、曲库根、增量扫描、自动重连；移植增量判据、包目录清单与裸流取样 | 改标签（等长与变长）、`moov` 头尾互换、增删 `free`、改名与移动后 ID 不变；开头相同的两首 ID 不同；没变的文件不重读；欠载时暂停；重连的三种情形各有测试，且列表与光标完好 |
+| 3 | 曲库页：专辑、艺人、歌曲、文件夹、搜索；移植归组规则；版本并列；「正在播放」 | 移植来的归组测试全部通过（合辑、60% 多数决、封面只合并不拆分、`Disc N` 后缀等），另补版本并列的用例；浏览与播放分离在「正在播放」下仍成立 |
+| 4 | 编辑元数据与收藏；移植覆盖层与收藏模型 | 三态补丁；取消专辑收藏时删掉整组；文件移走再回来后修改与收藏仍在；编辑前后音频文件的大小与修改时间不变 |
 
 每个阶段同步更新 [PLAYLISTS.md](PLAYLISTS.md)、[STORAGE.md](STORAGE.md)、[ARCHITECTURE.md](ARCHITECTURE.md)、
 两种语言的用户手册、两种语言的 README（功能、数据目录内容、升级说明），以及 `CLAUDE.md` 的线程表和持久化一节。
@@ -262,11 +300,18 @@ ALTER TABLE playlists ADD COLUMN kind TEXT NOT NULL DEFAULT 'user';  -- 'user' �
 1. **曲库放在哪**：侧栏标签页（推荐，场景始终可见），还是独立窗口。
 2. **从曲库播放**：「正在播放」系统列表（推荐），还是独立队列。
 3. **非空间编码的 m4a**：只计数（推荐），还是列出并灰显。
-4. **收藏**：按内容 ID 的独立收藏（推荐），还是用一个普通播放列表代替。
+4. **收藏**：移植香农的收藏模型（推荐：曲目按内容 ID，专辑按成员快照，艺人按名字），还是用一个普通播放列表代替。
 5. **内容 ID 的取样参数**：先按每段 16 个访问单元实现，阶段 2 用真实曲库测一次耗时与碰撞再定稿；定稿后冻结。
 
 ## 来源与许可
 
-设计思路来自 `shannon-player` 的 `core/src/id.rs`、`scan.rs`、`cache.rs`、`overrides.rs`、`cover.rs`、`db.rs`、
-`collections.rs` 及其 `CLAUDE.md`。香农采用 AGPL-3.0-only，本项目采用 MIT。本方案按 Spatial 的约定重新实现，
-不复制香农的代码；若要直接搬代码，需要先由作者决定这部分代码在本项目里的许可。
+设计思路来自 `shannon-player` 的 `core/src/` 与它的 `CLAUDE.md`；[直接移植的代码](#直接移植的代码)一节列出的部分直接移植。
+
+2026-12-18，作者决定把香农的这些代码移植进本项目，按本项目的 MIT 许可发布。截至 `41cec0c`，香农的 163 个提交只出自
+作者本人与 Claude，移植范围内的源码也没有第三方版权声明，所以不涉及他人授权，About 页的第三方许可清单也不因此变化。
+`core/src/cover.rs` 的中位色打底与 2% 正方形容差参考的是作者自己的另一个项目，同样不涉及他人。
+
+代价要记清楚：同一份代码在香农里是 AGPL-3.0-only，在这里是 MIT，任何人都可以从本项目按 MIT 取用，包括用在闭源软件里。
+已经以 AGPL 发布的香农版本不受影响。
+
+为了日后能核对许可来源，每个移植来的模块都在模块注释里写明香农的源文件与提交号，移植提交的提交信息也同样写明。
