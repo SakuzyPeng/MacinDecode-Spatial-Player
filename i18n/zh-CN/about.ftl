@@ -13,7 +13,6 @@ about-copied = 已复制 ✓
 about-capabilities = 编译时功能
 about-capability-ac4 = AC-4 解码
 about-capability-apac = APAC / CAC
-about-capability-openjoc = E-AC-3 JOC · OpenJOC
 about-capability-room = MacinRender 房间
 about-capability-posebridge = PoseBridge IMU
 about-graphics = 界面 / 图形

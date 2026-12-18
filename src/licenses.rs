@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Align, Layout, RichText, Stroke};
 
-use crate::i18n::{Text, tr};
+use crate::i18n::{self, Language, Text, tr};
 use crate::theme;
 use crate::ui_kit::{self, BadgeTone};
 
@@ -476,21 +476,11 @@ enum Capability {
 }
 
 impl Capability {
-    const fn english(self) -> &'static str {
-        match self {
-            Self::Ac4 => "AC-4 Decode",
-            Self::Apac => "APAC / CAC",
-            Self::OpenJoc => "E-AC-3 JOC · OpenJOC",
-            Self::Room => "MacinRender Room",
-            Self::PoseBridge => "PoseBridge IMU",
-        }
-    }
-
     fn name(self) -> String {
         match self {
             Self::Ac4 => tr::about_capability_ac4(),
             Self::Apac => tr::about_capability_apac(),
-            Self::OpenJoc => tr::about_capability_openjoc(),
+            Self::OpenJoc => format!("E-AC-3 JOC · {}", crate::decoder::OPENJOC_LABEL),
             Self::Room => tr::about_capability_room(),
             Self::PoseBridge => tr::about_capability_posebridge(),
         }
@@ -508,16 +498,20 @@ fn compiled_capabilities() -> [(Capability, bool); 5] {
 }
 
 fn environment_summary() -> String {
-    let caps: Vec<&str> = compiled_capabilities()
-        .into_iter()
-        .filter_map(|(capability, on)| on.then_some(capability.english()))
-        .collect();
+    let caps = i18n::with_language(Language::English, || {
+        compiled_capabilities()
+            .into_iter()
+            .filter(|&(_, on)| on)
+            .map(|(capability, _)| capability.name())
+            .collect::<Vec<_>>()
+            .join(", ")
+    });
     format!(
         "MacinDecode Spatial Player v{}\nOS/Arch: {} ({})\nFeatures: {}\nNotices: {}",
         env!("CARGO_PKG_VERSION"),
         std::env::consts::OS,
         std::env::consts::ARCH,
-        caps.join(", "),
+        caps,
         if EMBEDDED { "embedded" } else { "dev" }
     )
 }
@@ -543,7 +537,7 @@ mod tests {
             group.matching_heading("dependencies").as_deref(),
             Some("Apache License 2.0 · 2 dependencies")
         );
-        crate::i18n::with_language(crate::i18n::Language::SimplifiedChinese, || {
+        i18n::with_language(Language::SimplifiedChinese, || {
             assert_eq!(
                 group.matching_heading("依赖项").as_deref(),
                 Some("Apache License 2.0 · 2 个依赖项")
@@ -560,12 +554,26 @@ mod tests {
     #[test]
     fn the_copied_environment_stays_english_in_any_language() {
         let english = environment_summary();
-        crate::i18n::with_language(crate::i18n::Language::SimplifiedChinese, || {
+        i18n::with_language(Language::SimplifiedChinese, || {
             assert_eq!(environment_summary(), english);
             assert_eq!(Capability::Ac4.name(), "AC-4 解码");
         });
         if cfg!(feature = "decode") {
             assert!(english.contains("AC-4 Decode"), "{english}");
+        }
+    }
+
+    #[test]
+    fn openjoc_keeps_its_experimental_label_even_on_a_disabled_badge() {
+        let expected = "E-AC-3 JOC · OpenJOC · Experimental third-party";
+        for language in Language::ALL {
+            i18n::with_language(language, || {
+                assert_eq!(Capability::OpenJoc.name(), expected);
+                assert_eq!(
+                    environment_summary().contains(expected),
+                    cfg!(feature = "openjoc")
+                );
+            });
         }
     }
 

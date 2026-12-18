@@ -6,6 +6,7 @@ mod seek;
 pub(super) mod stream;
 
 use super::DecodedSceneBlock;
+pub(crate) use super::OPENJOC_LABEL as LABEL;
 use crate::media::OpenedMedia;
 use openjoc_container::RawEac3AccessUnit as Au;
 use openjoc_eac3::{
@@ -16,7 +17,6 @@ use openjoc_eac3::{
 use std::sync::{Arc, LazyLock};
 
 use input::Input;
-pub(crate) const LABEL: &str = "OpenJOC · Experimental third-party";
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 // Match the pinned session's repeatable dither sequence on opens and seeks.

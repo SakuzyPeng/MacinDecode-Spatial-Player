@@ -13,7 +13,6 @@ about-copied = Copied ✓
 about-capabilities = Compiled Capabilities
 about-capability-ac4 = AC-4 Decode
 about-capability-apac = APAC / CAC
-about-capability-openjoc = E-AC-3 JOC · OpenJOC
 about-capability-room = MacinRender Room
 about-capability-posebridge = PoseBridge IMU
 about-graphics = UI / Graphics

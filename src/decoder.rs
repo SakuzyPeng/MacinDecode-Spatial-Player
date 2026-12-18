@@ -24,6 +24,9 @@ mod tracking;
 mod worker;
 pub use tracking::{ContentHeadTracking, TrackingIssue, TrackingSummary};
 
+// About also lists the decoder in builds where it is disabled.
+pub(crate) const OPENJOC_LABEL: &str = "OpenJOC · Experimental third-party";
+
 // Player metadata mask. These retained bits have the same values as Core's
 // published fields; neither the renderer nor the native crate depends on Core.
 pub const FIELD_ACTIVE: u32 = 1;
