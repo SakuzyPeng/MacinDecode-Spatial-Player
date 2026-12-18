@@ -1,4 +1,4 @@
-## “关于”窗口（src/licenses.rs）。许可证的名称、标题和正文保持原样；窗口复制的环境信息也
+## “关于”窗口（src/licenses.rs）。许可证的名称和正文保持原样；窗口复制的环境信息也
 ## 保持英文，它用于提交问题报告。
 
 about-window-title = 关于 MacinDecode Spatial Player
@@ -32,6 +32,7 @@ about-development-note = 开发构建：安装包构建会内嵌完整的第三�
 
 ## 许可证。
 
+about-license-group = { $name } · { $count } 个依赖项
 about-search = 搜索依赖、crate 或许可证…
 about-no-match = 没有与“{ $filter }”匹配的许可证。
 about-license-text = 许可证正文

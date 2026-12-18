@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Align, Layout, RichText, Stroke};
 
-use crate::i18n::tr;
+use crate::i18n::{Text, tr};
 use crate::theme;
 use crate::ui_kit::{self, BadgeTone};
 
@@ -10,9 +10,53 @@ pub const EMBEDDED: bool = matches!(env!("MACINDECODE_HAS_LICENSES").as_bytes(),
 
 pub struct License {
     pub name: String,
-    pub heading: String,
+    pub heading: Text,
     pub text: String,
     pub used_by: String,
+}
+
+impl License {
+    fn from_report(license: &serde_json::Value) -> Self {
+        let name = license["name"].as_str().unwrap_or("License");
+        let users = license["used_by"].as_array().map_or(&[][..], Vec::as_slice);
+        let heading = match users {
+            [] => name.into(),
+            [one] => {
+                let first = one["crate"]["name"].as_str().unwrap_or("dependency");
+                format!("{name} · {first}").into()
+            }
+            _ => {
+                let name = name.to_owned();
+                let count = users.len();
+                Text::from(move || tr::about_license_group(count, name.as_str()))
+            }
+        };
+        Self {
+            heading,
+            name: name.into(),
+            text: license["text"].as_str().unwrap_or_default().into(),
+            used_by: users
+                .iter()
+                .map(|used| {
+                    format!(
+                        "{} {}",
+                        used["crate"]["name"].as_str().unwrap_or_default(),
+                        used["crate"]["version"].as_str().unwrap_or_default()
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(", "),
+        }
+    }
+
+    fn matching_heading(&self, filter_lower: &str) -> Option<String> {
+        let heading = self.heading.get();
+        (filter_lower.is_empty()
+            || self.name.to_lowercase().contains(filter_lower)
+            || heading.to_lowercase().contains(filter_lower)
+            || self.used_by.to_lowercase().contains(filter_lower))
+        .then_some(heading)
+    }
 }
 
 /// An attribution that is not a crate, and so cannot come from cargo-about.
@@ -63,36 +107,7 @@ pub fn load() -> Vec<License> {
                 .as_array()
                 .into_iter()
                 .flatten()
-                .map(|license| {
-                    let first = license["used_by"][0]["crate"]["name"]
-                        .as_str()
-                        .unwrap_or("dependency");
-                    let count = license["used_by"].as_array().map_or(0, Vec::len);
-                    let name = license["name"].as_str().unwrap_or("License");
-                    let heading = if count > 1 {
-                        format!("{name} · {count} dependencies")
-                    } else {
-                        format!("{name} · {first}")
-                    };
-                    License {
-                        heading,
-                        name: license["name"].as_str().unwrap_or("License").into(),
-                        text: license["text"].as_str().unwrap_or_default().into(),
-                        used_by: license["used_by"]
-                            .as_array()
-                            .into_iter()
-                            .flatten()
-                            .map(|used| {
-                                format!(
-                                    "{} {}",
-                                    used["crate"]["name"].as_str().unwrap_or_default(),
-                                    used["crate"]["version"].as_str().unwrap_or_default()
-                                )
-                            })
-                            .collect::<Vec<_>>()
-                            .join(", "),
-                    }
-                }),
+                .map(License::from_report),
         )
         .collect()
 }
@@ -365,51 +380,44 @@ impl Window {
 
     fn draw_licenses(&mut self, ui: &mut egui::Ui) {
         let entries = self.entries.get_or_insert_with(load);
-        let filter_lower = self.filter.trim().to_lowercase();
-        let matched_count = entries
-            .iter()
-            .filter(|license| {
-                filter_lower.is_empty()
-                    || license.name.to_lowercase().contains(&filter_lower)
-                    || license.heading.to_lowercase().contains(&filter_lower)
-                    || license.used_by.to_lowercase().contains(&filter_lower)
+        let matches = ui
+            .horizontal(|ui| {
+                let search_width = (ui.available_width() - 140.0).max(180.0);
+                ui_kit::search_bar(ui, &mut self.filter, &tr::about_search(), search_width);
+                let filter = self.filter.trim().to_lowercase();
+                let matches: Vec<_> = entries
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, license)| {
+                        license
+                            .matching_heading(&filter)
+                            .map(|heading| (index, heading))
+                    })
+                    .collect();
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui_kit::badge(
+                        ui,
+                        &format!("{} / {}", matches.len(), entries.len()),
+                        BadgeTone::Neutral,
+                    );
+                });
+                matches
             })
-            .count();
-
-        ui.horizontal(|ui| {
-            let search_width = (ui.available_width() - 140.0).max(180.0);
-            ui_kit::search_bar(ui, &mut self.filter, &tr::about_search(), search_width);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui_kit::badge(
-                    ui,
-                    &format!("{matched_count} / {}", entries.len()),
-                    BadgeTone::Neutral,
-                );
-            });
-        });
+            .inner;
         ui.add_space(10.0);
 
-        if matched_count == 0 {
+        if matches.is_empty() {
             ui_kit::card(ui, |ui| {
                 ui.label(RichText::new(tr::about_no_match(self.filter.trim())).color(theme::MUTED));
             });
             return;
         }
 
-        for (index, license) in entries.iter().enumerate() {
-            if !filter_lower.is_empty()
-                && !license.name.to_lowercase().contains(&filter_lower)
-                && !license.heading.to_lowercase().contains(&filter_lower)
-                && !license.used_by.to_lowercase().contains(&filter_lower)
-            {
-                continue;
-            }
+        for (index, heading) in matches {
+            let license = &entries[index];
             ui_kit::card(ui, |ui| {
                 egui::CollapsingHeader::new(
-                    RichText::new(&license.heading)
-                        .size(12.5)
-                        .strong()
-                        .color(theme::INK),
+                    RichText::new(heading).size(12.5).strong().color(theme::INK),
                 )
                 .id_salt(("about-license", index))
                 .show(ui, |ui| {
@@ -517,6 +525,35 @@ fn environment_summary() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn license_groups_follow_the_language_in_headings_and_search() {
+        let mut report = serde_json::json!({
+            "name": "Apache License 2.0",
+            "text": "Original notice",
+            "used_by": [
+                {"crate": {"name": "first", "version": "1.0"}},
+                {"crate": {"name": "second", "version": "2.0"}}
+            ]
+        });
+        let group = License::from_report(&report);
+        report["used_by"].as_array_mut().unwrap().pop();
+        let single = License::from_report(&report);
+        assert_eq!(
+            group.matching_heading("dependencies").as_deref(),
+            Some("Apache License 2.0 · 2 dependencies")
+        );
+        crate::i18n::with_language(crate::i18n::Language::SimplifiedChinese, || {
+            assert_eq!(
+                group.matching_heading("依赖项").as_deref(),
+                Some("Apache License 2.0 · 2 个依赖项")
+            );
+            assert!(group.matching_heading("dependencies").is_none());
+            assert!(group.matching_heading("second").is_some());
+            assert_eq!(group.text, "Original notice");
+            assert_eq!(single.heading.get(), "Apache License 2.0 · first");
+        });
+    }
 
     /// The window follows the interface language, but what it copies goes
     /// into bug reports and stays English.

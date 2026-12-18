@@ -1,6 +1,5 @@
-## The About window (src/licenses.rs). License names, headings and texts are
-## the licences' own and stay as they are, and so does the environment summary
-## the window copies: it is meant for bug reports.
+## The About window (src/licenses.rs). Keep license names and texts intact.
+## The environment summary copied for bug reports stays in English.
 
 about-window-title = About MacinDecode Spatial Player
 about-tagline = Object-based spatial audio decoder, 3D scene visualiser, and independent SAF HRTF / Room Renderer.
@@ -33,6 +32,7 @@ about-development-note = Development build: the installer build embeds the compl
 
 ## Licenses.
 
+about-license-group = { $name } · { $count } dependencies
 about-search = Search dependencies, crates, or licenses…
 about-no-match = No licenses matching “{ $filter }”.
 about-license-text = License text
