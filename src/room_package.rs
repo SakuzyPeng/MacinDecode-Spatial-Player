@@ -377,7 +377,7 @@ impl RoomGeometry {
                 met: lower <= l_h && l_h <= upper,
             },
             Criterion {
-                label: "l/h < 3 · w/h < 3".to_owned(),
+                label: tr::room_criterion_height_ratios(),
                 detail: format!("l/h {l_h:.2} · w/h {w_h:.2}"),
                 met: l_h < 3.0 && w_h < 3.0,
             },
@@ -567,6 +567,21 @@ mod tests {
         assert!(!room([6.0, 6.0, 2.8], [3.0, 3.0, 1.2]).criteria()[3].met);
         // Off the centre line.
         assert!(!room([7.0, 6.0, 3.2], [3.4, 2.8, 1.2]).criteria()[4].met);
+    }
+
+    #[test]
+    fn height_ratio_limits_follow_the_language_and_require_both_ratios_below_three() {
+        use crate::i18n::{Language, with_language};
+
+        let boundary = room([9.0, 6.0, 3.0], [4.5, 3.0, 1.2]);
+        for (language, label) in [
+            (Language::English, "l/h < 3 and w/h < 3"),
+            (Language::SimplifiedChinese, "l/h < 3 且 w/h < 3"),
+        ] {
+            let criteria = with_language(language, || boundary.criteria());
+            assert_eq!(criteria[2].label, label);
+            assert!(!criteria[2].met);
+        }
     }
 
     #[test]

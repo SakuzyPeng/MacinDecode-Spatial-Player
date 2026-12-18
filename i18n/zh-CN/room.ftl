@@ -174,9 +174,10 @@ room-fact-calibration = 扬声器校准
 room-fact-tm = 标称 Tm
     .hint = 0.25 · (V / 100 m³)^⅓，即 BS.1116-3 / EBU Tech 3276 容差范围的中心；区间取其中 200 Hz – 4 kHz 部分。这是房间包衰减的目标，不是测量值。
 
-## 准则。两条比例准则是公式，不在目录里。
+## 房间几何准则。
 
 room-criterion-floor-area = 多声道房间地面面积 30–70 m²
+room-criterion-height-ratios = l/h < 3 且 w/h < 3
 room-criterion-integer = 没有任何比例落在整数 ±5 % 以内
 room-criterion-centre = 听者位于左右中线上
 room-criterion-near-integer = { $ratio } 与 { $integer } 相差 { $percent } %

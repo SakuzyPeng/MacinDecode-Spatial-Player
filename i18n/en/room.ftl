@@ -174,9 +174,10 @@ room-fact-calibration = Speaker calibration
 room-fact-tm = Nominal Tm
     .hint = 0.25 · (V / 100 m³)^⅓, the centre of the BS.1116-3 / EBU Tech 3276 tolerance mask; the range is its 200 Hz – 4 kHz part. A target for the package's decay, not a measurement of it.
 
-## Criteria. The two ratio criteria are formulas and are not in the catalog.
+## Room geometry criteria.
 
 room-criterion-floor-area = Floor area 30–70 m² for multichannel
+room-criterion-height-ratios = l/h < 3 and w/h < 3
 room-criterion-integer = No ratio within ±5 % of an integer
 room-criterion-centre = Listener on the left–right centre line
 room-criterion-near-integer = { $ratio } is { $percent } % from { $integer }
