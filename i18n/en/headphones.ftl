@@ -28,7 +28,7 @@ hptf-tilt = Tilt
 hptf-tilt-hint = A straight slope turning about { $pivot } Hz, held within a quarter of a decibel of straight across 20 Hz–20 kHz. A diffuse-field target sits roughly -1 dB/oct from a Harman one.
 hptf-reset = Reset
 hptf-save = Save as profile…
-    .hint = Writes the profile with the adjustment baked in into the hptf/ folder, selects it and returns the knobs to rest — one per ear while the ears are separate. A setting worth keeping becomes an ordinary, portable profile rather than a number in settings.json.
+    .hint = Saves the adjusted profile in hptf/, selects it and resets Bass and Tilt to zero. If both ears use the same file, the player saves one profile for both. If they use different files, it saves one per ear.
 
 ## The response.
 
