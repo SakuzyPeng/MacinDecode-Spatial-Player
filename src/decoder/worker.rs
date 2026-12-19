@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::Duration;
 
-use crate::media::{MediaSource, OpenedMedia};
+use crate::media::{MAX_MP4_EDIT_ENTRIES, MediaSource, OpenedMedia};
 
 use macindecode_ac4_bitstream::topology::{Ac4Topology, RandomAccess};
 use macindecode_ac4_bitstream::{Ac4Toc, SyncFrameIter};
@@ -43,7 +43,6 @@ use super::{
 /// trade, since a thread stack is reserved address space rather than committed
 /// memory.
 pub(super) const DECODE_STACK_BYTES: usize = 16 * 1024 * 1024;
-const MAX_MP4_EDIT_ENTRIES: usize = 8;
 const COMMAND_POLL_INTERVAL: Duration = Duration::from_millis(20);
 
 pub(super) fn spawn(queue: SharedSceneQueue, dsp: AjocFullDsp) -> Result<WorkerHandle, String> {

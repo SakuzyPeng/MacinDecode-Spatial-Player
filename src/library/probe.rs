@@ -21,7 +21,7 @@ use crate::media::{FileStamp, MediaSource};
 use crate::playlist::MediaId;
 
 /// Bump when the probe learns something new; every row is then read again.
-pub const PROBE_VERSION: u32 = 1;
+pub const PROBE_VERSION: u32 = 2;
 
 /// Results go back in batches, so a large first probe does not turn into one
 /// database transaction and one interface update per file.

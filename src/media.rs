@@ -18,6 +18,13 @@ pub(crate) const EC3_DISABLED: &str =
     "E-AC-3 playback requires the experimental third-party OpenJOC feature";
 
 pub const READER_BUFFER_BYTES: usize = 256 * 1024;
+pub(crate) const MAX_MP4_EDIT_ENTRIES: usize = 8;
+pub(crate) const MP4_EDIT_BUFFER: [macindecode_ac4_mp4::EditListEntry; MAX_MP4_EDIT_ENTRIES] =
+    [macindecode_ac4_mp4::EditListEntry {
+        segment_duration: 0,
+        media_time: 0,
+        media_rate: (1, 0),
+    }; MAX_MP4_EDIT_ENTRIES];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum MediaCodec {

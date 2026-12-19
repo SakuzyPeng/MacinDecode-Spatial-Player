@@ -178,11 +178,7 @@ impl Input {
             parse_header_timing(*b"mvhd", movie_header.payload).map_err(|e| e.to_string())?;
         let track_clock =
             parse_header_timing(*b"mdhd", track_header.payload).map_err(|e| e.to_string())?;
-        let mut edits = [EditListEntry {
-            segment_duration: 0,
-            media_time: 0,
-            media_rate: (1, 0),
-        }; 8];
+        let mut edits = crate::media::MP4_EDIT_BUFFER;
         let count = find_path(trak.payload, &[*b"edts", *b"elst"])
             .map(|b| parse_edit_list(b.payload, &mut edits))
             .transpose()

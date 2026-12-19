@@ -9,7 +9,8 @@ use std::io::{Read, Seek, SeekFrom};
 use std::sync::Arc;
 
 use macindecode_ac4_mp4::{
-    AUDIO_SAMPLE_ENTRY_LEN, Ac4Mp4Metadata, BoxIter, find_box, find_path, parse_header_timing,
+    AUDIO_SAMPLE_ENTRY_LEN, Ac4Mp4Metadata, BoxIter, HeaderTiming, Mp4Box, find_box, find_path,
+    parse_edit_list, parse_header_timing, presentation_timing,
 };
 use serde::{Deserialize, Serialize};
 
@@ -123,31 +124,20 @@ fn ac4_mp4(moov: &[u8]) -> Result<Format, String> {
     let dsi = metadata.dsi();
     format.sample_rate = Some(dsi.base_sampling_frequency.hz());
     format.presentations = Some(dsi.n_presentations);
-    let timing = metadata.media_timing();
-    format.duration_ms = milliseconds(timing.duration, timing.timescale);
+    let track = metadata.track();
+    format.duration_ms = mp4_duration_ms(moov, &track.trak, &track.mdia, metadata.media_timing());
     Ok(format)
 }
 
 fn eac3_mp4(moov: &[u8]) -> Result<Format, String> {
     let mut format = Format::new(MediaCodec::Eac3, Container::Mp4);
-    let Some((_, mdia, entry, _)) = ec3::track(moov)? else {
+    let Some((trak, mdia, entry, _)) = ec3::track(moov)? else {
         return Ok(format);
     };
     if let Some(mdhd) = find_box(mdia.payload, b"mdhd")
         && let Ok(timing) = parse_header_timing(*b"mdhd", mdhd.payload)
     {
-        // Some muxers leave the media header's duration at zero; the sample
-        // table always has it.
-        let duration = if timing.duration == 0 {
-            find_path(mdia.payload, &[*b"minf", *b"stbl", *b"stts"])
-                .and_then(|stts| stts_duration(stts.payload))
-                .unwrap_or(0)
-        } else {
-            timing.duration
-        };
-        format.duration_ms = (duration > 0)
-            .then(|| milliseconds(duration, timing.timescale))
-            .flatten();
+        format.duration_ms = mp4_duration_ms(moov, &trak, &mdia, timing);
     }
     if let Some(dec3) = entry
         .payload
@@ -168,18 +158,40 @@ fn eac3_mp4(moov: &[u8]) -> Result<Format, String> {
     Ok(format)
 }
 
+/// Use the same presentation timeline as playback. An edit can trim the
+/// track or add leading silence even when mdhd and stts both report zero.
+fn mp4_duration_ms(
+    moov: &[u8],
+    trak: &Mp4Box<'_>,
+    mdia: &Mp4Box<'_>,
+    clock: HeaderTiming,
+) -> Option<u64> {
+    if let Some(elst) = find_path(trak.payload, &[*b"edts", *b"elst"]) {
+        let mut edits = super::MP4_EDIT_BUFFER;
+        let count = parse_edit_list(elst.payload, &mut edits).ok()?;
+        if count > 0 {
+            let mvhd = find_path(moov, &[*b"moov", *b"mvhd"])?;
+            let movie = parse_header_timing(*b"mvhd", mvhd.payload).ok()?;
+            let timing = presentation_timing(clock, movie.timescale, &edits[..count]).ok()?;
+            return milliseconds(timing.presented_duration, clock.timescale);
+        }
+    }
+    let duration = if clock.duration == 0 {
+        let stts = find_path(mdia.payload, &[*b"minf", *b"stbl", *b"stts"])?;
+        stts_duration(stts.payload)?
+    } else {
+        clock.duration
+    };
+    milliseconds(duration, clock.timescale).filter(|_| duration > 0)
+}
+
 /// The sum of a time-to-sample table: `(count, delta)` pairs after the full
 /// box header and the entry count.
 fn stts_duration(payload: &[u8]) -> Option<u64> {
     let count = u32::from_be_bytes(payload.get(4..8)?.try_into().ok()?);
+    let entries = payload.get(8..)?.as_chunks::<8>().0;
     let mut total = 0u64;
-    for entry in payload
-        .get(8..)?
-        .as_chunks::<8>()
-        .0
-        .iter()
-        .take(usize::try_from(count).ok()?)
-    {
+    for entry in entries.get(..usize::try_from(count).ok()?)? {
         let (count, delta) = entry.split_at(4);
         let samples = u64::from(u32::from_be_bytes(count.try_into().ok()?));
         let delta = u64::from(u32::from_be_bytes(delta.try_into().ok()?));
@@ -257,9 +269,9 @@ impl Dec3 {
             None
         };
         let main = [2, 1, 2, 3, 3, 4, 4, 5][usize::try_from(acmod).ok()?];
-        // chan_loc, most significant bit first: Lc/Rc, Lrs/Rrs, Cs, Ts,
-        // Lsd/Rsd, Lw/Rw, Lvh/Rvh, Cvh, LFE2.
-        let bit = |n: u32| (chan_loc >> (8 - n)) & 1 == 1;
+        // TS 102 366 Table F.6.1 numbers from the least significant bit:
+        // Lc/Rc, Lrs/Rrs, Cs, Ts, Lsd/Rsd, Lw/Rw, Lvh/Rvh, Cvh, LFE2.
+        let bit = |n: u32| chan_loc & (1 << n) != 0;
         let pair = |n: u32| if bit(n) { 2 } else { 0 };
         let single = |n: u32| u16::from(bit(n));
         Some(Self {
@@ -477,14 +489,25 @@ mod tests {
     #[test]
     fn dec3_declares_layout_objects_and_rate() {
         // One dependent substream adds Lrs/Rrs; the JOC extension declares 16.
-        let mut fields = vec![(640, 13), (0, 3)];
-        fields.extend(substream(7, 1, 0b0_1000_0000));
-        fields.extend([(1, 8), (16, 8)]);
-        let dec3 = Dec3::parse(&pack(&fields)).unwrap();
+        let dec3 = Dec3::parse(&[0x18, 0x00, 0x20, 0x0f, 0x02, 0x02, 0x01, 0x10]).unwrap();
         assert_eq!(dec3.sample_rate, Some(48_000));
         assert_eq!((dec3.layout().as_str(), dec3.channels()), ("7.1", 8));
         assert!(dec3.joc);
         assert_eq!(dec3.objects, Some(16));
+    }
+
+    #[test]
+    fn dec3_channel_location_bits_distinguish_floor_height_and_lfe() {
+        for (bit, expected) in [
+            "7.1", "7.1", "6.1", "5.1.1", "7.1", "7.1", "5.1.2", "5.1.1", "5.2",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut fields = vec![(640, 13), (0, 3)];
+            fields.extend(substream(7, 1, 1 << bit));
+            assert_eq!(Dec3::parse(&pack(&fields)).unwrap().layout(), expected);
+        }
     }
 
     #[test]
@@ -526,6 +549,7 @@ mod tests {
             stts.extend(delta.to_be_bytes());
         }
         assert_eq!(stts_duration(&stts), Some(15_872));
+        assert_eq!(stts_duration(&stts[..stts.len() - 1]), None);
         assert_eq!(stts_duration(&[0; 3]), None);
     }
 
@@ -608,9 +632,12 @@ mod tests {
             (MediaCodec::Eac3, Container::Mp4)
         );
         assert_eq!(format.sample_rate, Some(48_000));
-        // Its one sample has a zero delta in both mdhd and stts, so the
-        // duration is unknown rather than zero.
-        assert_eq!(format.duration_ms, None);
+        // Both tracks present 96 silent frames followed by 1000 media frames.
+        // Their unedited media durations differ (zero and 4608 frames).
+        let (longer, _) = probe_file(&fixture("edited-screen-joc.m4a"));
+        let presented_ms = Some(1096 * 1000 / 48_000);
+        assert_eq!(format.duration_ms, presented_ms);
+        assert_eq!(longer.duration_ms, presented_ms);
         // Its dec3 declares a 5.1 core and no JOC extension.
         assert_eq!(format.layout.as_deref(), Some("5.1"));
         assert!(!format.joc);
