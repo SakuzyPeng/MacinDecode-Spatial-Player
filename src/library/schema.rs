@@ -137,7 +137,9 @@ fn back_up(source: &Connection, database: &Path) -> Result<PathBuf> {
         }
         copy.close().map_err(|(_, error)| error)?;
     }
-    fs::File::open(&partial)?.sync_all()?;
+    // Windows requires write access to flush a file. Reopen the completed
+    // copy without creating or truncating it.
+    fs::File::options().write(true).open(&partial)?.sync_all()?;
     verify_backup(&partial)?;
     let target = (1..=1000)
         .map(|n| {
