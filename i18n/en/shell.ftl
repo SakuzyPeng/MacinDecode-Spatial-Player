@@ -1,0 +1,28 @@
+# The navigation rail and the playback bar.
+nav-albums = Albums
+nav-songs = Songs
+nav-artists = Artists
+nav-playlists = Playlists
+nav-search = Search
+nav-stage = Stage
+nav-settings = Settings
+shell-back-to-library = Back to library
+shell-open-stage = Open the stage
+shell-demo-title = Built-in demo
+shell-demo-artist = Synthesised live
+shell-demo-badge = Live synthesis
+shell-nothing-playing = Nothing playing
+shell-objects = { $count ->
+    [one] { $count } object
+   *[other] { $count } objects
+}
+shell-queue = Show the list playback follows
+shell-output = Output
+stage-row-codec = Codec
+stage-row-render = Render
+stage-row-output = Output
+stage-row-head = Head
+stage-row-leveling = Leveling
+stage-bitstream-details = Bitstream details
+stage-diagnostics = Diagnostics
+stage-stop-demo = Stop demo

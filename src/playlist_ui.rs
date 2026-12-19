@@ -24,7 +24,6 @@ pub enum Action {
     Measure(PlaylistId, Vec<crate::app::ActiveEngine>),
     #[cfg(macinrender_output)]
     CancelMeasurement(PlaylistId),
-    Switch(PlaylistId),
     Add,
     Play(EntryId),
     Remove,
@@ -78,6 +77,14 @@ pub struct State {
 const MANAGEMENT_TITLE: &str = "Manage playlists";
 
 impl State {
+    /// Open the management window to name a new list.
+    pub fn new_playlist(&mut self, ui: &egui::Ui) {
+        self.toggle_management(ManagementEntry::New, ui);
+    }
+    /// Open or close the management window.
+    pub fn manage(&mut self, ui: &egui::Ui) {
+        self.toggle_management(ManagementEntry::Manage, ui);
+    }
     fn toggle_management(&mut self, entry: ManagementEntry, ui: &egui::Ui) {
         if self.opened_from == Some(entry) {
             self.opened_from = None;
@@ -104,57 +111,6 @@ impl State {
 struct DragEntries {
     playlist: PlaylistId,
     entries: HashSet<EntryId>,
-}
-
-pub fn header(
-    ui: &mut egui::Ui,
-    summaries: &[PlaylistSummary],
-    selected: Option<PlaylistId>,
-    state: &mut State,
-) -> Option<Action> {
-    let mut action = None;
-    ui.horizontal(|ui| {
-        let title = summaries
-            .iter()
-            .find(|p| Some(p.id) == selected)
-            .map_or_else(tr::playlist_loading, |p| {
-                format!("{} · {}", p.name, p.count)
-            });
-        let selector_width = (ui.available_width() - 100.0).max(80.0);
-        ui.allocate_ui(
-            egui::vec2(selector_width, ui.spacing().interact_size.y),
-            |ui| {
-                egui::ComboBox::from_id_salt("playlist-selector")
-                    .width(selector_width)
-                    .truncate()
-                    .selected_text(title)
-                    .show_ui(ui, |ui| {
-                        for p in summaries {
-                            if ui
-                                .selectable_label(
-                                    Some(p.id) == selected,
-                                    format!("{} · {}", p.name, p.count),
-                                )
-                                .clicked()
-                            {
-                                action = Some(Action::Switch(p.id));
-                            }
-                        }
-                    });
-            },
-        );
-        if ui.button("+").on_hover_text(tr::playlist_new()).clicked() {
-            state.toggle_management(ManagementEntry::New, ui);
-        }
-        if ui
-            .button("⋯")
-            .on_hover_text(tr::playlist_manage())
-            .clicked()
-        {
-            state.toggle_management(ManagementEntry::Manage, ui);
-        }
-    });
-    action
 }
 
 #[allow(
@@ -410,7 +366,7 @@ pub fn actions(
                 ] {
                     ui.menu_button(label, |ui| {
                         for p in summaries.iter().filter(|p| Some(p.id) != browse.playlist) {
-                            if ui.button(&p.name).clicked() {
+                            if ui.button(p.display_name()).clicked() {
                                 actions.push(Action::Transfer { to: p.id, remove });
                                 ui.close();
                             }
@@ -440,7 +396,6 @@ pub fn management(
     context: &egui::Context,
     summaries: &[PlaylistSummary],
     v1_backup: Option<&Path>,
-    folders: &Folders<'_>,
     state: &mut State,
 ) -> Vec<Action> {
     let mut actions = Vec::new();
@@ -468,9 +423,10 @@ pub fn management(
                                     if ui
                                         .selectable_label(
                                             state.editing == Some(p.id),
-                                            egui::RichText::new(&p.name).strong(),
+                                            egui::RichText::new(p.display_name()).strong(),
                                         )
                                         .clicked()
+                                        && !p.now_playing
                                     {
                                         state.editing = Some(p.id);
                                         state.name.clone_from(&p.name);
@@ -483,32 +439,52 @@ pub fn management(
                                     ui.with_layout(
                                         egui::Layout::right_to_left(egui::Align::Center),
                                         |ui| {
-                                            if crate::ui_kit::danger_button(
-                                                ui,
-                                                &tr::playlist_delete(),
-                                            )
-                                            .clicked()
+                                            let fixed = summaries
+                                                .iter()
+                                                .take_while(|p| p.now_playing)
+                                                .count();
+                                            let users = summaries.len() - fixed;
+                                            let index = index.checked_sub(fixed);
+                                            if index.is_some()
+                                                && crate::ui_kit::danger_button(
+                                                    ui,
+                                                    &tr::playlist_delete(),
+                                                )
+                                                .clicked()
                                             {
                                                 state.deleting = Some(p.id);
                                             }
-                                            for (label, destination) in [
-                                                (
-                                                    "↓",
-                                                    (index + 1 < summaries.len())
-                                                        .then_some(index + 1),
-                                                ),
-                                                ("↑", index.checked_sub(1)),
-                                            ] {
+                                            for (label, destination) in index
+                                                .map(|index| {
+                                                    [
+                                                        (
+                                                            "↓",
+                                                            (index + 1 < users)
+                                                                .then_some((index, index + 1)),
+                                                        ),
+                                                        (
+                                                            "↑",
+                                                            index
+                                                                .checked_sub(1)
+                                                                .map(|to| (index, to)),
+                                                        ),
+                                                    ]
+                                                })
+                                                .into_iter()
+                                                .flatten()
+                                            {
                                                 if ui
                                                     .add_enabled(
                                                         destination.is_some(),
                                                         egui::Button::new(label),
                                                     )
                                                     .clicked()
-                                                    && let Some(destination) = destination
+                                                    && let Some((index, destination)) = destination
                                                 {
-                                                    let mut ids: Vec<_> =
-                                                        summaries.iter().map(|p| p.id).collect();
+                                                    let mut ids: Vec<_> = summaries[fixed..]
+                                                        .iter()
+                                                        .map(|p| p.id)
+                                                        .collect();
                                                     ids.swap(index, destination);
                                                     actions.push(Action::Mutate(
                                                         Mutation::OrderPlaylists(ids),
@@ -613,7 +589,6 @@ pub fn management(
                     state.name = tr::playlist_new();
                 }
             });
-            folder_section(ui, folders, &mut actions);
             if let Some(path) = v1_backup
                 && let Some(name) = path.file_name()
             {
@@ -634,9 +609,13 @@ pub fn management(
 }
 
 /// Library folders, then any moved files that need the user's decision.
-fn folder_section(ui: &mut egui::Ui, folders: &Folders<'_>, actions: &mut Vec<Action>) {
-    ui.separator();
-    ui.label(RichText::new(tr::playlist_library_folders()).strong());
+pub fn folder_section(ui: &mut egui::Ui, folders: &Folders<'_>, actions: &mut Vec<Action>) {
+    ui.label(
+        RichText::new(tr::playlist_library_folders())
+            .size(16.0)
+            .strong()
+            .color(theme::INK),
+    );
     ui.label(
         RichText::new(tr::playlist_library_folders_note())
             .size(11.5)

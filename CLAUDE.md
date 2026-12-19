@@ -221,7 +221,7 @@ each frame.
   `leveling/scheduler.rs`'s thread and Room budgets; results live in the library's loudness cache
   (`docs/STORAGE.md`). Playback gets only an `Arc<AtomicU32>` gain on the `SceneQueueReader`, applied
   by `backend::track_gain` after LFE routing and ramped over one second; meters read the original
-  samples. `leveling/batch.rs` runs **Manage playlists → Measure loudness**.
+  samples. `leveling/batch.rs` runs **Manage playlists → Measure loudness** (the Manage playlists window opens from the playlists page).
 - `app::export_window::Window` (`video_export`) — the Export Video window: its own sample-accurate
   `export::preview`, then `export::run` on a `video-export` thread, which walks the source through
   `backend::offline::walk` and encodes through `crates/video-export`.
@@ -241,6 +241,21 @@ each frame.
   The window-wide listener keys in `app/head_puck.rs` are the program's only keyboard shortcuts:
   read before the panels and only while `egui_wants_keyboard_input()` is false, so a bare letter
   never reaches a shortcut and a text field at once.
+
+### Window shell and pages
+
+`ui()` draws one page at a time (`app::shell::Page`). The stage page (`app::stage_page` for its left
+column, plus `draw_meter_bank` and `draw_scene`) takes the whole window; every other page sits between
+the 84 px navigation rail and the 93 px playback bar (`app::shell`). `app::pages` draws the albums wall,
+an album, songs, artists, an artist, search and playlists from the immutable `library::catalog::Catalog`,
+which `player-library` rebuilds when it goes quiet (and at least every 2 s during a scan). Playing from
+the library goes through `Mutation::PlayNow`, which fills the system "Now Playing" list in one
+transaction; playback starts on `Notice::Play` after it commits. The settings page draws the old
+settings window's sections in place; there is no settings viewport any more. Design A's rules (no
+rounded corners or circles, ruled regions, the 57/93 px bands, boxed controls, `theme` tokens only) are
+in `docs/LIBRARY_PLAN.md`. The test harness draws pages exactly as `ui()` does (`draw_window`), and
+`open()` starts tests on the playlists page; `tests/screens.rs` (ignored) rasterises the pages to PNGs on
+the CPU when a layout needs looking at.
 
 ### Interface translations
 

@@ -1,5 +1,6 @@
 //! A single database owner. UI messages contain identities and immutable snapshots,
 //! never a SQLite connection or a media file handle.
+pub mod catalog;
 mod cover;
 mod folder;
 mod probe;
@@ -56,6 +57,11 @@ pub enum Mutation {
         prompt: Box<RelinkPrompt>,
         from: Option<MediaId>,
     },
+    /// Fill the Now Playing list with these rows and play the one at `start`.
+    PlayNow {
+        media: Vec<MediaId>,
+        start: usize,
+    },
 }
 enum Command {
     #[cfg(macinrender_output)]
@@ -74,7 +80,7 @@ enum Command {
         browse: Option<PlaylistId>,
         playing: Option<PlaylistId>,
     },
-    Mutate(Mutation),
+    Mutate(Mutation, u64),
     OpenContainingFolder(PathBuf),
     Browse(PlaylistId, SavedBrowse),
     Session(SessionState),
@@ -143,10 +149,14 @@ enum Event {
     Relink(Vec<store::RelinkPrompt>),
     PendingRelinks(Vec<store::RelinkPrompt>),
     FileIndex(crate::file_catalog::Kind, Vec<crate::file_catalog::Entry>),
+    Catalog(Arc<catalog::Catalog>),
+    Play(u64, PlaylistId, crate::playlist::Entry),
     Done,
 }
 pub enum Notice {
     Boot(Box<AppPreferences>, SessionState),
+    /// A `PlayNow` list was written: play this entry of it.
+    Play(PlaylistId, crate::playlist::Entry),
     CoversWritten(Vec<String>),
     PlayingChanged {
         old: Option<Arc<PlaylistSnapshot>>,
@@ -159,6 +169,9 @@ pub struct LibraryController {
     receiver: Receiver<Event>,
     worker: Option<JoinHandle<()>>,
     serial: u64,
+    /// A later explicit source choice supersedes a pending `PlayNow` even if
+    /// the user hasn't switched which playlists are being watched.
+    play_serial: u64,
     revision: u64,
     pending: usize,
     pub summaries: Vec<PlaylistSummary>,
@@ -184,6 +197,8 @@ pub struct LibraryController {
     pub relink_prompts: Vec<store::RelinkPrompt>,
     pub sofa_index: Option<Vec<crate::file_catalog::Entry>>,
     pub hptf_index: Option<Vec<crate::file_catalog::Entry>>,
+    /// Albums, songs and artists; rebuilt after the library settles.
+    pub catalog: Arc<catalog::Catalog>,
 }
 impl LibraryController {
     #[cfg(macinrender_output)]
@@ -233,6 +248,7 @@ impl LibraryController {
             receiver,
             worker,
             serial: 0,
+            play_serial: 0,
             revision: 0,
             pending: 0,
             summaries: Vec::new(),
@@ -252,6 +268,7 @@ impl LibraryController {
             last_underruns: None,
             roots: Vec::new(),
             relink_prompts: Vec::new(),
+            catalog: Arc::default(),
         }
     }
     pub fn rescan(&mut self) {
@@ -292,7 +309,13 @@ impl LibraryController {
         self.message = Some(message.into());
     }
     pub fn mutate(&mut self, mutation: Mutation) {
-        self.send(Command::Mutate(mutation));
+        if matches!(mutation, Mutation::PlayNow { .. }) {
+            self.cancel_pending_play();
+        }
+        self.send(Command::Mutate(mutation, self.play_serial));
+    }
+    pub fn cancel_pending_play(&mut self) {
+        self.play_serial = self.play_serial.wrapping_add(1);
     }
     pub fn open_containing_folder(&mut self, path: PathBuf) {
         self.send(Command::OpenContainingFolder(path));
@@ -356,6 +379,7 @@ impl LibraryController {
     }
     pub fn poll(&mut self) -> Vec<Notice> {
         let mut notices = Vec::new();
+        let mut play = None;
         while let Ok(event) = self.receiver.try_recv() {
             match event {
                 Event::Boot(prefs, session, v1_backup) => {
@@ -417,6 +441,12 @@ impl LibraryController {
                         self.relink_prompts.push(prompt);
                     }
                 }
+                Event::Catalog(catalog) => self.catalog = catalog,
+                Event::Play(serial, list, entry) => {
+                    if serial == self.play_serial {
+                        play = Some(Notice::Play(list, entry));
+                    }
+                }
                 Event::Recovered => {
                     self.error = None;
                     self.set_message(tr::library_recovered);
@@ -424,6 +454,9 @@ impl LibraryController {
                 Event::Done => self.pending = self.pending.saturating_sub(1),
             }
         }
+        // Reconcile the old cursor with its snapshots before activating the
+        // new one. Only the accepted play action can change the watched list.
+        notices.extend(play);
         notices
     }
     pub fn shutdown(&mut self) {
@@ -439,6 +472,55 @@ impl LibraryController {
 impl Drop for LibraryController {
     fn drop(&mut self) {
         self.shutdown();
+    }
+}
+
+/// When to rebuild the catalog: once the library thread has been quiet for
+/// `CATALOG_QUIET`, and during a long scan at least every `CATALOG_MAX_AGE`.
+const CATALOG_QUIET: std::time::Duration = std::time::Duration::from_millis(250);
+const CATALOG_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(2);
+
+struct CatalogSchedule {
+    dirty: bool,
+    built: Option<std::time::Instant>,
+}
+impl Default for CatalogSchedule {
+    fn default() -> Self {
+        Self {
+            dirty: true,
+            built: None,
+        }
+    }
+}
+enum Next {
+    Command(Box<Command>),
+    Rebuild,
+    Closed,
+}
+impl CatalogSchedule {
+    fn next(&self, commands: &Receiver<Command>) -> Next {
+        if !self.dirty {
+            return commands
+                .recv()
+                .map_or(Next::Closed, |c| Next::Command(Box::new(c)));
+        }
+        // A busy queue, such as a long scan, still gets a fresh catalog once
+        // per `CATALOG_MAX_AGE`; a single change after a quiet spell at once.
+        if self.built.is_none_or(|at| at.elapsed() >= CATALOG_MAX_AGE) {
+            return Next::Rebuild;
+        }
+        match commands.recv_timeout(CATALOG_QUIET) {
+            Ok(command) => Next::Command(Box::new(command)),
+            Err(mpsc::RecvTimeoutError::Timeout) => Next::Rebuild,
+            Err(mpsc::RecvTimeoutError::Disconnected) => Next::Closed,
+        }
+    }
+    fn touch(&mut self) {
+        self.dirty = true;
+    }
+    fn built(&mut self) {
+        self.dirty = false;
+        self.built = Some(std::time::Instant::now());
     }
 }
 
@@ -574,16 +656,48 @@ fn run(
     if let Some(store) = &store {
         scan_all(store, &watch);
     }
-    while let Ok(command) = commands.recv() {
+    let mut catalog = CatalogSchedule::default();
+    let mut unavailable = std::collections::HashMap::new();
+    loop {
+        let command = match catalog.next(commands) {
+            Next::Command(command) => *command,
+            Next::Rebuild => {
+                if let Some(store) = &store {
+                    match store.catalog_rows(&unavailable) {
+                        Ok((rows, roots)) => {
+                            emit(Event::Catalog(Arc::new(catalog::build(&rows, &roots))));
+                        }
+                        Err(e) => emit(Event::Error(format!("Cannot list the library: {e}"))),
+                    }
+                }
+                catalog.built();
+                continue;
+            }
+            Next::Closed => break,
+        };
         if matches!(command, Command::Shutdown) {
             break;
         }
-        // Probe results come from the scan thread: no interface command is
-        // waiting on them, so they do not count towards `Done`.
+        // Only successful changes to catalog inputs invalidate it. In
+        // particular loudness lookups and queue edits can be frequent.
+        if let Command::Scanned(probe::Scanned::Availability(changes)) = command {
+            for (media, path) in changes {
+                match path {
+                    Some(path) if unavailable.get(&media) != Some(&path) => {
+                        unavailable.insert(media, path);
+                        catalog.touch();
+                    }
+                    None if unavailable.remove(&media).is_some() => catalog.touch(),
+                    _ => {}
+                }
+            }
+            continue;
+        }
         if let Command::Scanned(probe::Scanned::Identified(found)) = command {
             if let Some(store) = &mut store {
                 match store.save_identified(found) {
                     Ok(change) => {
+                        catalog.touch();
                         prober.queue(change.retry);
                         if !change.prompts.is_empty() {
                             emit(Event::Relink(change.prompts));
@@ -595,10 +709,12 @@ fn run(
             continue;
         }
         if let Command::Scanned(probe::Scanned::Walked { root, known }) = command {
-            if let Some(store) = &mut store
-                && let Err(e) = store.attach_root(root, &known)
-            {
-                emit(Event::Error(format!("Cannot update a library folder: {e}")));
+            if let Some(store) = &mut store {
+                match store.attach_root(root, &known) {
+                    Ok(true) => catalog.touch(),
+                    Ok(false) => {}
+                    Err(e) => emit(Event::Error(format!("Cannot update a library folder: {e}"))),
+                }
             }
             continue;
         }
@@ -614,6 +730,7 @@ fn run(
             if let Some(store) = &mut store {
                 match store.save_discovered(found) {
                     Ok(change) => {
+                        catalog.touch();
                         prober.retry(change.retry_paths);
                         if !change.prompts.is_empty() {
                             emit(Event::Relink(change.prompts));
@@ -649,11 +766,17 @@ fn run(
             }
             if let Some(store) = &mut store {
                 match store.save_probes(batch, [watch.browse, watch.playing]) {
-                    Ok(items) if !items.is_empty() => emit(Event::Probed {
-                        revision: watch.revision,
-                        items,
-                    }),
-                    Ok(_) => {}
+                    Ok(items) => {
+                        // Only watched playlists receive deltas, but a
+                        // hidden playlist can change the catalog too.
+                        catalog.touch();
+                        if !items.is_empty() {
+                            emit(Event::Probed {
+                                revision: watch.revision,
+                                items,
+                            });
+                        }
+                    }
                     Err(e) => emit(Event::Error(format!("Cannot save tags: {e}"))),
                 }
             }
@@ -726,6 +849,7 @@ fn run(
                         ));
                         scan_all(&reopened, &watch);
                         store = Some(reopened);
+                        catalog.touch();
                     }
                     emit(Event::Recovered);
                     Ok(true)
@@ -745,7 +869,7 @@ fn run(
                             watch.playing = playing;
                             Ok(true)
                         }
-                        Command::Mutate(mutation) => {
+                        Command::Mutate(mutation, play_serial) => {
                             let folders = matches!(
                                 mutation,
                                 Mutation::AddRoot { .. } | Mutation::RemoveRoot(_)
@@ -754,6 +878,12 @@ fn run(
                                 || matches!(
                                     mutation,
                                     Mutation::ResolveRelink { .. } | Mutation::Relocate(..)
+                                );
+                            let affects_catalog = folders
+                                || matches!(
+                                    mutation,
+                                    Mutation::Relocate(..)
+                                        | Mutation::ResolveRelink { from: Some(_), .. }
                                 );
                             let change = store.mutate(mutation);
                             // Wait for the transaction. A rolled-back merge must
@@ -766,6 +896,9 @@ fn run(
                                 refresh_prompts(store);
                             }
                             let change = change?;
+                            if affects_catalog {
+                                catalog.touch();
+                            }
                             if folders {
                                 let roots = store.roots()?;
                                 prober.set_roots(roots.iter().map(|r| r.id));
@@ -780,6 +913,9 @@ fn run(
                             watch.revision = watch.revision.saturating_add(1);
                             if let Some(view) = change.view {
                                 watch.browse = Some(view);
+                            }
+                            if let Some((list, entry)) = change.play {
+                                emit(Event::Play(play_serial, list, store.entry(list, entry)?));
                             }
                             if let Some((media, error)) = change.media_error {
                                 emit(Event::MediaError {

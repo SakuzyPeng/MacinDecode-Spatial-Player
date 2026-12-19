@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
@@ -28,6 +28,8 @@ pub(super) struct Change {
     pub probes: Vec<Job>,
     /// A library folder to walk now.
     pub scan: Option<RootId>,
+    /// Start playing this entry of this list.
+    pub play: Option<(PlaylistId, EntryId)>,
 }
 
 #[derive(Default)]
@@ -415,23 +417,35 @@ impl Store {
         Ok(change)
     }
 
+    /// Fetch only the chosen entry while the UI decides whether this play
+    /// request is still current. Accepted requests subscribe to the list.
+    pub fn entry(&self, list: PlaylistId, entry: EntryId) -> Result<Entry> {
+        let mut query = self
+            .connection
+            .prepare_cached(&format!("{ENTRY_QUERY} WHERE e.playlist_id=?1 AND e.id=?2"))?;
+        let mut rows = query.query([list.0, entry.0])?;
+        read_entry(rows.next()?.ok_or("The requested entry no longer exists")?)
+    }
+
     pub fn summaries(&self) -> Result<Vec<PlaylistSummary>> {
-        let mut query = self.connection.prepare("SELECT p.id,p.name,p.mode,(SELECT count(*) FROM entries e WHERE e.playlist_id=p.id) FROM playlists p ORDER BY p.position,p.id")?;
+        let mut query = self.connection.prepare("SELECT p.id,p.name,p.mode,(SELECT count(*) FROM entries e WHERE e.playlist_id=p.id),p.kind FROM playlists p ORDER BY p.kind<>'now-playing',p.position,p.id")?;
         let rows = query.query_map([], |r| {
             Ok((
                 r.get::<_, i64>(0)?,
                 r.get::<_, String>(1)?,
                 r.get::<_, String>(2)?,
                 r.get::<_, i64>(3)?,
+                r.get::<_, String>(4)?,
             ))
         })?;
         rows.map(|row| {
-            let (id, name, mode, count) = row?;
+            let (id, name, mode, count, kind) = row?;
             Ok(PlaylistSummary {
                 id: PlaylistId(id),
                 name,
                 count: usize::try_from(count)?,
                 mode: serde_json::from_str(&mode)?,
+                now_playing: kind == NOW_PLAYING,
             })
         })
         .collect()
@@ -501,6 +515,7 @@ impl Store {
         let mut view = None;
         let mut probes = Vec::new();
         let mut scan = None;
+        let mut play = None;
         let message = match mutation {
             Mutation::Create(name) => {
                 let name = checked_name(&name)?;
@@ -509,6 +524,7 @@ impl Store {
                 "Playlist created".into()
             }
             Mutation::Rename(id, name) => {
+                refuse_now_playing(&tx, id, "renamed")?;
                 tx.execute(
                     "UPDATE playlists SET name=?1 WHERE id=?2",
                     params![checked_name(&name)?, id.0],
@@ -516,13 +532,14 @@ impl Store {
                 "Playlist renamed".into()
             }
             Mutation::Delete(id) => {
+                refuse_now_playing(&tx, id, "deleted")?;
                 tx.execute("DELETE FROM playlists WHERE id=?1", [id.0])?;
-                tx.execute("INSERT INTO playlists(name,position) SELECT 'Default',0 WHERE NOT EXISTS(SELECT 1 FROM playlists)", [])?;
+                tx.execute("INSERT INTO playlists(name,position) SELECT 'Default',0 WHERE NOT EXISTS(SELECT 1 FROM playlists WHERE kind='user')", [])?;
                 "Playlist deleted; media files were kept".into()
             }
             Mutation::OrderPlaylists(order) => {
                 let existing = tx
-                    .prepare("SELECT id FROM playlists ORDER BY position,id")?
+                    .prepare("SELECT id FROM playlists WHERE kind='user' ORDER BY position,id")?
                     .query_map([], |r| r.get::<_, i64>(0))?
                     .collect::<std::result::Result<Vec<_>, _>>()?;
                 validate_order(&existing, &order.iter().map(|id| id.0).collect::<Vec<_>>())?;
@@ -697,6 +714,11 @@ impl Store {
                 "Library folder removed; files in playlists were kept".into()
             }
             Mutation::ResolveRelink { prompt, from } => relink::resolve(&tx, &prompt, from)?,
+            Mutation::PlayNow { media, start } => {
+                let (list, entry) = play_now(&tx, &media, start)?;
+                play = Some((list, entry));
+                String::new()
+            }
         };
         if let Some(cursor) = &mut session.cursor {
             let new_playing = cursor
@@ -739,8 +761,55 @@ impl Store {
             message,
             probes,
             scan,
+            play,
             ..Change::default()
         })
+    }
+
+    /// Every probed row with a supported stream, and the library folders,
+    /// for [`super::catalog::build`].
+    pub fn catalog_rows(
+        &self,
+        unavailable: &HashMap<MediaId, PathBuf>,
+    ) -> Result<(Vec<super::catalog::Row>, Vec<PathBuf>)> {
+        let mut query = self.connection.prepare(
+            "SELECT m.id,m.path,m.root_id,m.content_id,p.tags,p.format,p.cover_key
+             FROM media m JOIN media_probe p ON p.media_id=m.id
+             WHERE p.format<>'null' ORDER BY m.id",
+        )?;
+        let rows = query.query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, Vec<u8>>(1)?,
+                r.get::<_, Option<i64>>(2)?,
+                r.get::<_, Option<String>>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, String>(5)?,
+                r.get::<_, Option<String>>(6)?,
+            ))
+        })?;
+        let mut catalog = Vec::new();
+        for row in rows {
+            let (media, path, root, content_id, tags, format, cover) = row?;
+            let info = stored_info(&tags, Some(&format), cover);
+            // A probe this build cannot read is left for the next probe.
+            if info.format.is_some() {
+                let media = MediaId(media);
+                let path = decode_path(path)?;
+                catalog.push(super::catalog::Row {
+                    media,
+                    // A late result for a path since relocated cannot mark
+                    // the replacement unavailable.
+                    unavailable: unavailable.get(&media) == Some(&path),
+                    path,
+                    root: root.map(RootId),
+                    content_id,
+                    info: Arc::new(info),
+                });
+            }
+        }
+        let roots = self.roots()?.into_iter().map(|r| r.path).collect();
+        Ok((catalog, roots))
     }
 
     pub fn roots(&self) -> Result<Vec<Root>> {
@@ -778,7 +847,8 @@ impl Store {
     }
 
     /// The folder that actually contains a path owns its row.
-    pub fn attach_root(&mut self, root: RootId, paths: &[PathBuf]) -> Result<()> {
+    pub fn attach_root(&mut self, root: RootId, paths: &[PathBuf]) -> Result<bool> {
+        let mut changed = false;
         let tx = self.connection.transaction()?;
         {
             let mut attach = tx.prepare(
@@ -786,11 +856,11 @@ impl Store {
                  AND EXISTS(SELECT 1 FROM library_roots WHERE id=?1)",
             )?;
             for path in paths {
-                attach.execute(params![root.0, encode_path(path)])?;
+                changed |= attach.execute(params![root.0, encode_path(path)])? > 0;
             }
         }
         tx.commit()?;
-        Ok(())
+        Ok(changed)
     }
 }
 
@@ -999,59 +1069,56 @@ fn stored_source(bytes: Vec<u8>) -> Result<SelectedSource> {
     Ok(SelectedSource::from_path(decode_path(bytes)?).map_err(|e| e.to_string())?)
 }
 
+const ENTRY_QUERY: &str = "SELECT e.id,m.id,m.path,m.error,p.tags,p.format,p.cover_key
+    FROM entries e JOIN media m ON e.media_id=m.id
+    LEFT JOIN media_probe p ON p.media_id=m.id";
+
+fn read_entry(row: &rusqlite::Row<'_>) -> Result<Entry> {
+    let tags: Option<String> = row.get(4)?;
+    let format: Option<String> = row.get(5)?;
+    let cover: Option<String> = row.get(6)?;
+    Ok(Entry {
+        id: EntryId(row.get(0)?),
+        media: MediaId(row.get(1)?),
+        source: stored_source(row.get(2)?)?,
+        error: row.get(3)?,
+        info: tags.map(|tags| Arc::new(stored_info(&tags, format.as_deref(), cover))),
+    })
+}
+
 fn read_list(connection: &Connection, id: PlaylistId) -> Result<Option<Arc<PlaylistSnapshot>>> {
     let row = connection
         .query_row(
-            "SELECT name,mode,browse FROM playlists WHERE id=?1",
+            "SELECT name,mode,browse,kind FROM playlists WHERE id=?1",
             [id.0],
             |r| {
                 Ok((
                     r.get::<_, String>(0)?,
                     r.get::<_, String>(1)?,
                     r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
                 ))
             },
         )
         .optional()?;
-    let Some((name, mode, browse)) = row else {
+    let Some((name, mode, browse, kind)) = row else {
         return Ok(None);
     };
-    let mut query = connection.prepare(
-        "SELECT e.id,m.id,m.path,m.error,p.tags,p.format,p.cover_key
-         FROM entries e JOIN media m ON e.media_id=m.id
-         LEFT JOIN media_probe p ON p.media_id=m.id
-         WHERE e.playlist_id=?1 ORDER BY e.position,e.id",
-    )?;
-    let rows = query.query_map([id.0], |r| {
-        Ok((
-            r.get::<_, i64>(0)?,
-            r.get::<_, i64>(1)?,
-            r.get::<_, Vec<u8>>(2)?,
-            r.get::<_, Option<String>>(3)?,
-            r.get::<_, Option<String>>(4)?,
-            r.get::<_, Option<String>>(5)?,
-            r.get::<_, Option<String>>(6)?,
-        ))
-    })?;
-    let entries: Vec<Entry> = rows
-        .map(|row| {
-            let (entry, media, path, error, tags, format, cover) = row?;
-            let source = stored_source(path)?;
-            Ok(Entry {
-                id: EntryId(entry),
-                media: MediaId(media),
-                source,
-                error,
-                info: tags.map(|tags| Arc::new(stored_info(&tags, format.as_deref(), cover))),
-            })
-        })
-        .collect::<Result<_>>()?;
+    let mut query = connection.prepare_cached(&format!(
+        "{ENTRY_QUERY} WHERE e.playlist_id=?1 ORDER BY e.position,e.id"
+    ))?;
+    let mut rows = query.query([id.0])?;
+    let mut entries = Vec::new();
+    while let Some(row) = rows.next()? {
+        entries.push(read_entry(row)?);
+    }
     Ok(Some(Arc::new(PlaylistSnapshot::new(
         PlaylistSummary {
             id,
             name,
             mode: serde_json::from_str(&mode)?,
             count: entries.len(),
+            now_playing: kind == NOW_PLAYING,
         },
         entries,
         serde_json::from_str(&browse)?,
@@ -1099,6 +1166,65 @@ fn validate_order(existing: &[i64], order: &[i64]) -> Result<()> {
     }
     Ok(())
 }
+const NOW_PLAYING: &str = "now-playing";
+
+fn refuse_now_playing(connection: &Connection, id: PlaylistId, verb: &str) -> Result<()> {
+    let kind: Option<String> = connection
+        .query_row("SELECT kind FROM playlists WHERE id=?1", [id.0], |r| {
+            r.get(0)
+        })
+        .optional()?;
+    if kind.as_deref() == Some(NOW_PLAYING) {
+        return Err(format!("The Now Playing list cannot be {verb}").into());
+    }
+    Ok(())
+}
+
+/// Replace the Now Playing list with `media`, creating it first at the top,
+/// and name the entry to start from. Rows that no longer exist are skipped;
+/// a row listed twice is kept once, as in every list.
+fn play_now(tx: &Connection, media: &[MediaId], start: usize) -> Result<(PlaylistId, EntryId)> {
+    let existing: Option<i64> = tx
+        .query_row(
+            "SELECT id FROM playlists WHERE kind=?1",
+            [NOW_PLAYING],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let list = if let Some(id) = existing {
+        id
+    } else {
+        tx.execute(
+            "INSERT INTO playlists(name,position,kind)
+             VALUES('Now Playing',(SELECT COALESCE(min(position),0)-1 FROM playlists),?1)",
+            [NOW_PLAYING],
+        )?;
+        tx.last_insert_rowid()
+    };
+    tx.execute("DELETE FROM entries WHERE playlist_id=?1", [list])?;
+    let mut insert = tx.prepare(
+        "INSERT OR IGNORE INTO entries(playlist_id,media_id,position)
+         SELECT ?1,id,?3 FROM media WHERE id=?2",
+    )?;
+    let mut entry_of = tx.prepare("SELECT id FROM entries WHERE playlist_id=?1 AND media_id=?2")?;
+    let mut first = None;
+    let mut chosen = None;
+    for (position, id) in media.iter().enumerate() {
+        insert.execute(params![list, id.0, i64::try_from(position)?])?;
+        let entry: Option<i64> = entry_of
+            .query_row(params![list, id.0], |r| r.get(0))
+            .optional()?;
+        first = first.or(entry);
+        if position == start {
+            chosen = entry;
+        }
+    }
+    let entry = chosen
+        .or(first)
+        .ok_or("None of these files are in the library any more")?;
+    Ok((PlaylistId(list), EntryId(entry)))
+}
+
 fn checked_name(name: &str) -> Result<&str> {
     let name = name.trim();
     if name.is_empty() || name.contains('\0') {
@@ -1964,5 +2090,130 @@ mod tests {
             "capacity: add 50k={inserted:?}, load 50k={loaded:?}, copy 50k={transferred:?}, reorder 50k={:?}",
             reorder.elapsed()
         );
+    }
+
+    #[test]
+    fn playing_from_the_library_replaces_the_now_playing_list_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(&dir.path().join("db")).unwrap();
+        let user = store.summaries().unwrap()[0].id;
+        let files: Vec<_> = (0..3)
+            .map(|i| dir.path().join(format!("{i}.ac4")))
+            .collect();
+        store.mutate(Mutation::Add(user, files)).unwrap();
+        let media: Vec<_> = store
+            .list(user)
+            .unwrap()
+            .unwrap()
+            .entries
+            .iter()
+            .map(|e| e.media)
+            .collect();
+        // A cursor in the user's list: browsing and playing stay separate.
+        let session = SessionState {
+            browse: Some(user),
+            ..SessionState::default()
+        };
+        store.save_session(&session).unwrap();
+
+        let (list, entry) = store
+            .mutate(Mutation::PlayNow {
+                media: vec![media[2], media[0], media[1]],
+                start: 1,
+            })
+            .unwrap()
+            .play
+            .unwrap();
+        let summaries = store.summaries().unwrap();
+        assert_eq!(summaries[0].id, list, "Now Playing is listed first");
+        assert!(summaries[0].now_playing && !summaries[1].now_playing);
+        let now = store.list(list).unwrap().unwrap();
+        let order: Vec<_> = now.entries.iter().map(|e| e.media).collect();
+        assert_eq!(order, [media[2], media[0], media[1]]);
+        assert_eq!(now.entry(entry).unwrap().media, media[0]);
+        assert_eq!(store.list(user).unwrap().unwrap().entries.len(), 3);
+        assert_eq!(store.session().unwrap().browse, Some(user));
+
+        // Played again, the same list is refilled, not a second one made.
+        let (again, entry) = store
+            .mutate(Mutation::PlayNow {
+                media: vec![media[1]],
+                start: 0,
+            })
+            .unwrap()
+            .play
+            .unwrap();
+        assert_eq!(again, list);
+        let now = store.list(list).unwrap().unwrap();
+        assert_eq!(now.entries.len(), 1);
+        assert_eq!(now.entries[0].id, entry);
+        assert_eq!(store.summaries().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn the_now_playing_list_cannot_be_renamed_deleted_or_reordered() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(&dir.path().join("db")).unwrap();
+        let user = store.summaries().unwrap()[0].id;
+        store
+            .mutate(Mutation::Add(user, vec![dir.path().join("a.ac4")]))
+            .unwrap();
+        let media = store.list(user).unwrap().unwrap().entries[0].media;
+        let (now, _) = store
+            .mutate(Mutation::PlayNow {
+                media: vec![media],
+                start: 0,
+            })
+            .unwrap()
+            .play
+            .unwrap();
+        assert!(store.mutate(Mutation::Rename(now, "x".into())).is_err());
+        assert!(store.mutate(Mutation::Delete(now)).is_err());
+        // The user's lists are ordered without it.
+        store.mutate(Mutation::OrderPlaylists(vec![user])).unwrap();
+        // Deleting the last user list still leaves a user list to add to.
+        store.mutate(Mutation::Delete(user)).unwrap();
+        let summaries = store.summaries().unwrap();
+        assert_eq!(summaries.len(), 2);
+        assert!(summaries[0].now_playing && !summaries[1].now_playing);
+    }
+
+    #[test]
+    fn the_catalog_lists_probed_rows_with_a_supported_stream() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(&dir.path().join("db")).unwrap();
+        let user = store.summaries().unwrap()[0].id;
+        let files: Vec<_> = ["a.m4a", "b.m4a", "c.m4a"]
+            .iter()
+            .map(|n| dir.path().join(n))
+            .collect();
+        store.mutate(Mutation::Add(user, files)).unwrap();
+        let entries = store.list(user).unwrap().unwrap().entries.clone();
+        let format = crate::media::format::Format::new(
+            crate::media::MediaCodec::Ac4,
+            crate::media::format::Container::Mp4,
+        );
+        for (entry, format) in entries.iter().zip([Some(format), None]) {
+            upsert_probe(
+                &store.connection,
+                entry.media,
+                "{}",
+                &MediaInfo {
+                    tags: crate::media::tags::Tags {
+                        title: Some("Song".into()),
+                        ..Default::default()
+                    },
+                    format,
+                    cover: None,
+                },
+            )
+            .unwrap();
+        }
+        // One supported, one unsupported and one not yet probed.
+        let (rows, roots) = store.catalog_rows(&HashMap::new()).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].media, entries[0].media);
+        assert_eq!(rows[0].info.tags.title.as_deref(), Some("Song"));
+        assert!(roots.is_empty());
     }
 }

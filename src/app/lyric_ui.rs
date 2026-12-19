@@ -269,52 +269,51 @@ impl PlayerApp {
         }
         self.lyrics.art.as_ref().map(|(_, t)| t.clone())
     }
-    pub(super) fn transport_art(&mut self, ui: &mut egui::Ui, pos: egui::Pos2, width: f32) {
-        let style = self.display_style();
-        self.lyrics.dock = None;
-        if !style.cover {
-            return;
+    fn cover_or_thumbnail(&mut self, ctx: &egui::Context) -> Option<egui::TextureHandle> {
+        self.cover_texture(ctx).or_else(|| {
+            let (_, info) = self.playing_info()?;
+            self.covers
+                .get(ctx, info.cover.as_deref()?, crate::library::COVER_SIZES[2])
+        })
+    }
+
+    pub(super) fn docked_cover(&mut self, ctx: &egui::Context) -> Option<egui::TextureHandle> {
+        if !self.preferences.lyrics.style.cover || self.cover_on_stage() {
+            return None;
         }
-        let center = pos + egui::vec2(17., 16.);
-        self.lyrics.dock = Some(egui::Rect::from_center_size(center, egui::Vec2::splat(32.)));
-        if style.cover_on_stage() {
-            return;
+        if std::mem::take(&mut self.lyrics.on_stage) && self.motion_duration(ctx) > 0 {
+            ctx.request_repaint();
+            return None;
         }
-        if std::mem::take(&mut self.lyrics.on_stage) && self.motion_duration(ui.ctx()) > 0 {
-            ui.ctx().request_repaint();
-            return;
-        }
-        let Some(texture) = self.cover_texture(ui.ctx()) else {
-            return;
-        };
-        let size = texture.size_vec2();
-        let r = egui::Rect::from_center_size(
-            pos + egui::vec2(17., 16.),
-            size * (32. / size.max_elem()),
-        );
-        self.lyrics.dock = Some(r);
-        self.lyrics.origin = Some(corners(r));
-        ui.painter().image(
-            texture.id(),
-            r,
-            egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
-            egui::Color32::WHITE,
-        );
+        self.cover_or_thumbnail(ctx)
+    }
+
+    pub(super) fn cover_zoom_button(&mut self, ui: &egui::Ui, rect: egui::Rect) {
         if ui
-            .interact(r, ui.id().with("album"), egui::Sense::click())
+            .interact(rect, ui.id().with("docked-cover"), egui::Sense::click())
             .on_hover_cursor(egui::CursorIcon::ZoomIn)
             .clicked()
         {
+            self.lyrics.origin = Some(corners(rect));
             self.lyrics.zoom = true;
         }
-        if let Some(a) = self.current_assets() {
-            let text =
-                egui::Rect::from_min_size(pos + egui::vec2(40., 4.), egui::vec2(width - 41., 24.));
-            ui.put(text, egui::Label::new(&a.title).truncate())
-                .on_hover_text(format!("{}\n{}", a.title, a.artist));
-        }
+    }
+
+    /// Whether lyrics are showing the cover on the stage right now.
+    pub(super) fn cover_on_stage(&self) -> bool {
+        let style = self.display_style();
+        style.cover && style.cover_on_stage()
+    }
+    /// Where the cover sits outside the stage: lyrics that show the cover
+    /// on the stage fly it from here.
+    pub(super) fn set_cover_dock(&mut self, rect: Option<egui::Rect>) {
+        self.lyrics.dock = rect;
     }
     pub(super) fn cover_dialog(&mut self, ctx: &egui::Context) {
+        if !self.preferences.lyrics.style.cover {
+            self.lyrics.zoom = false;
+            return;
+        }
         let amount = ctx.animate_bool_with_time(
             egui::Id::new("cover-expansion"),
             self.lyrics.zoom,
@@ -323,7 +322,8 @@ impl PlayerApp {
         if !self.lyrics.zoom && amount <= 0. {
             return;
         }
-        let Some(texture) = self.cover_texture(ctx) else {
+        let Some(texture) = self.cover_or_thumbnail(ctx) else {
+            self.lyrics.zoom = false;
             return;
         };
         let r = egui::Modal::new(egui::Id::new("album-zoom"))
@@ -416,7 +416,8 @@ impl PlayerApp {
             && let Some(tex) = self.cover_texture(ctx)
         {
             let size = tex.size_vec2();
-            let from = egui::Rect::from_center_size(r.center(), size * (32. / size.max_elem()));
+            let from =
+                egui::Rect::from_center_size(r.center(), size * (r.width() / size.max_elem()));
             let painter = ctx.layer_painter(egui::LayerId::new(
                 egui::Order::Middle,
                 egui::Id::new("moving-art"),

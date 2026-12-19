@@ -85,22 +85,17 @@ impl PlayerApp {
             .entry(self.browse.saved.focus?)
             .map(|e| &e.source)
     }
-    /// The selected entry's probe result, a newer one from the scan thread
-    /// first.
-    pub(super) fn selected_info(&self) -> Option<std::sync::Arc<crate::library::MediaInfo>> {
-        let entry = self
-            .library
-            .browse
-            .as_ref()?
-            .entry(self.browse.saved.focus?)?;
-        self.library
-            .media_info
-            .get(&entry.media)
-            .or(entry.info.as_ref())
-            .cloned()
+    /// What the bitstream window describes: the playing file on the stage,
+    /// the selected row elsewhere.
+    pub(super) fn inspected_source(&self) -> Option<&SelectedSource> {
+        if self.shell.page == super::shell::Page::Stage {
+            self.cursor.as_ref().map(|cursor| &cursor.entry.source)
+        } else {
+            self.selected_source()
+        }
     }
-    pub(super) fn selected_path(&self) -> Option<&Path> {
-        self.selected_source().map(SelectedSource::path)
+    pub(super) fn inspected_path(&self) -> Option<&Path> {
+        self.inspected_source().map(SelectedSource::path)
     }
     /// What playback should be drawing on right now.
     ///
@@ -117,6 +112,7 @@ impl PlayerApp {
     /// Start or stop the built-in demo, with the same source-change hygiene an
     /// ordinary track change gets.
     pub(super) fn activate_demo(&mut self, on: bool) {
+        self.library.cancel_pending_play();
         // Before parking the cursor, so the position being left is the one
         // that gets stored rather than the demo's absence of one.
         self.save_checkpoint();
@@ -165,8 +161,8 @@ impl PlayerApp {
         }
         self.media_source.clone()
     }
-    pub(super) fn browsed_media(&mut self) -> Option<MediaSource> {
-        let path = self.selected_path().map(Path::to_path_buf);
+    pub(super) fn inspected_media(&mut self) -> Option<MediaSource> {
+        let path = self.inspected_path().map(Path::to_path_buf);
         // The inspection-only build has no playback consumer. Let its worker
         // release the open file after publishing the report, as before.
         if !cfg!(feature = "decode") {
@@ -188,6 +184,7 @@ impl PlayerApp {
         for notice in notices {
             match notice {
                 Notice::CoversWritten(keys) => self.covers.written(&keys),
+                Notice::Play(list, entry) => self.activate_entry(list, entry, true, false),
                 Notice::Boot(prefs, session) => {
                     // Before the first snapshot persist_state leaves the initial
                     // preference baseline untouched. Keep any intervening edit.
@@ -355,7 +352,7 @@ impl PlayerApp {
         }
     }
 
-    fn choose_folder(&mut self) {
+    pub(super) fn choose_folder(&mut self) {
         if self.file_picker.is_some() {
             return;
         }
@@ -379,7 +376,6 @@ impl PlayerApp {
             Action::Measure(id, engines) => self.measure_playlist(id, &engines),
             #[cfg(macinrender_output)]
             Action::CancelMeasurement(id) => self.cancel_measurement(id),
-            Action::Switch(id) => self.switch_playlist(id),
             Action::Add => self.choose_sources(),
             Action::AddFolder => self.choose_folder(),
             Action::MergeFolders(path) => {
@@ -464,6 +460,13 @@ impl PlayerApp {
             }
         }
     }
+    /// Play from the library: the Now Playing list is replaced with `media`
+    /// and playback starts at `start` once the transaction has committed.
+    pub(super) fn play_now(&mut self, media: Vec<crate::playlist::MediaId>, start: usize) {
+        if !media.is_empty() {
+            self.library.mutate(Mutation::PlayNow { media, start });
+        }
+    }
     pub(super) fn play_browsed_entry(&mut self, id: EntryId) {
         if let Some(list) = self.library.browse.clone()
             && let Some(entry) = list.entry(id).cloned()
@@ -495,6 +498,7 @@ impl PlayerApp {
         self.marked_failure_key = None;
         self.automatic_candidate = automatic;
         if !automatic {
+            self.library.cancel_pending_play();
             self.failed_candidates.clear();
             self.shuffle_history.clear();
         }

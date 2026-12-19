@@ -1,0 +1,1215 @@
+//! The window around the pages: the navigation rail on the left and the
+//! playback bar along the bottom (`docs/LIBRARY_PLAN.md`, "窗口结构").
+//!
+//! The stage page takes the whole window and draws neither.
+use super::{
+    PlaybackMode, PlayerApp, TimelineInteraction, TransportAction, egui, theme, tr, ui_kit,
+};
+use crate::playlist_ui::codec_label;
+use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
+
+pub(super) const RAIL_WIDTH: f32 = 84.0;
+/// Every top toolbar; its line is at 56 px.
+pub(super) const TOP_BAND: f32 = 57.0;
+/// The playback bar and everything aligned with it, line included.
+pub(super) const BOTTOM_BAND: f32 = 93.0;
+/// Rail cells, playlist cells and settings sections, so their lines meet.
+pub(super) const CELL: f32 = 58.0;
+/// The playback controls, here and on the stage page.
+pub(super) const CONTROL_WIDTH: f32 = 330.0;
+const ICON_BUTTON: f32 = 30.0;
+const RIGHT_ZONE: f32 = 380.0;
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(super) enum Page {
+    #[default]
+    Albums,
+    /// An album by its session key (`library::catalog::Album::key`).
+    Album(String),
+    Songs,
+    Artists,
+    /// An artist by name.
+    Artist(String),
+    Playlists,
+    Search,
+    Stage,
+    Settings,
+}
+
+/// The rail cell a page belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Destination {
+    Albums,
+    Songs,
+    Artists,
+    Playlists,
+    Search,
+    Stage,
+    Settings,
+}
+
+impl Page {
+    fn destination(&self) -> Destination {
+        match self {
+            Self::Albums | Self::Album(_) => Destination::Albums,
+            Self::Songs => Destination::Songs,
+            Self::Artists | Self::Artist(_) => Destination::Artists,
+            Self::Playlists => Destination::Playlists,
+            Self::Search => Destination::Search,
+            Self::Stage => Destination::Stage,
+            Self::Settings => Destination::Settings,
+        }
+    }
+}
+
+#[cfg_attr(not(test), derive(Default))]
+pub(super) struct Shell {
+    pub page: Page,
+    pub pages: super::pages::State,
+    /// Pages to return to from a detail page.
+    back: Vec<Page>,
+    /// Where the stage page returns to.
+    before_stage: Option<Page>,
+    /// The size tests draw the settings page at.
+    #[cfg(test)]
+    pub settings_size: egui::Vec2,
+}
+
+#[cfg(test)]
+impl Default for Shell {
+    fn default() -> Self {
+        Self {
+            page: Page::default(),
+            pages: super::pages::State::default(),
+            back: Vec::new(),
+            before_stage: None,
+            settings_size: egui::vec2(820.0, 640.0),
+        }
+    }
+}
+
+impl Shell {
+    /// Go to a page from the rail: detail history is dropped.
+    pub fn open(&mut self, page: Page) {
+        if page == Page::Stage {
+            self.enter_stage();
+            return;
+        }
+        self.pages.leave_page();
+        self.back.clear();
+        self.page = page;
+    }
+    /// Open a detail page that can return to this one.
+    pub fn push(&mut self, page: Page) {
+        if page != self.page {
+            self.back.push(std::mem::replace(&mut self.page, page));
+        }
+    }
+    #[cfg(test)]
+    pub fn can_go_back(&self) -> bool {
+        !self.back.is_empty()
+    }
+    pub fn go_back(&mut self) {
+        if let Some(page) = self.back.pop() {
+            self.pages.leave_page();
+            self.page = page;
+        }
+    }
+    pub fn enter_stage(&mut self) {
+        if self.page != Page::Stage {
+            self.pages.leave_page();
+            self.before_stage = Some(std::mem::replace(&mut self.page, Page::Stage));
+        }
+    }
+    pub fn leave_stage(&mut self) {
+        if self.page == Page::Stage {
+            self.page = self.before_stage.take().unwrap_or_default();
+        }
+    }
+}
+
+/// The line icons. Square caps and corners, no curves (visual rule 1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Icon {
+    Albums,
+    Songs,
+    Artists,
+    Playlists,
+    Search,
+    Stage,
+    Settings,
+    Queue,
+    Shuffle,
+    Previous,
+    Play,
+    Pause,
+    Next,
+    Repeat,
+    RepeatOne,
+    Volume,
+    Muted,
+    Back,
+    Add,
+}
+
+/// Paint `icon` in a 16 px square around `center`.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one drawing per icon, kept side by side so they read as a set"
+)]
+pub(super) fn paint_icon(painter: &egui::Painter, center: Pos2, icon: Icon, color: Color32) {
+    let stroke = Stroke::new(1.5, color);
+    let p = |x: f32, y: f32| pos2(center.x + x, center.y + y);
+    let line = |points: &[Pos2]| {
+        painter.add(egui::Shape::line(points.to_vec(), stroke));
+    };
+    let square = |rect: Rect| {
+        painter.rect_stroke(rect, 0.0, stroke, StrokeKind::Middle);
+    };
+    let fill = |points: Vec<Pos2>| {
+        painter.add(egui::Shape::convex_polygon(points, color, Stroke::NONE));
+    };
+    match icon {
+        Icon::Albums => {
+            for (x, y) in [(-7.0, -7.0), (1.0, -7.0), (-7.0, 1.0), (1.0, 1.0)] {
+                square(Rect::from_min_size(p(x, y), vec2(6.0, 6.0)));
+            }
+        }
+        Icon::Songs | Icon::Queue => {
+            for y in [-5.0, 0.0, 5.0] {
+                painter.rect_filled(
+                    Rect::from_center_size(p(-6.0, y), vec2(2.5, 2.5)),
+                    0.0,
+                    color,
+                );
+                line(&[p(-3.0, y), p(7.0, y)]);
+            }
+        }
+        Icon::Artists => {
+            square(Rect::from_center_size(p(0.0, -3.5), vec2(6.0, 6.0)));
+            line(&[p(-7.0, 7.5), p(-5.0, 2.5), p(5.0, 2.5), p(7.0, 7.5)]);
+        }
+        Icon::Playlists => {
+            for (y, end) in [(-6.0, 7.0), (-1.5, 7.0), (3.0, 0.0), (7.0, 0.0)] {
+                line(&[p(-7.0, y), p(end, y)]);
+            }
+            fill(vec![p(3.0, 2.0), p(8.0, 5.0), p(3.0, 8.0)]);
+        }
+        Icon::Search => {
+            square(Rect::from_min_size(p(-7.0, -7.0), vec2(9.0, 9.0)));
+            line(&[p(2.0, 2.0), p(7.0, 7.0)]);
+        }
+        Icon::Stage => {
+            square(Rect::from_min_size(p(-7.0, -3.0), vec2(10.0, 10.0)));
+            line(&[p(-7.0, -3.0), p(-3.0, -7.0), p(7.0, -7.0), p(3.0, -3.0)]);
+            line(&[p(7.0, -7.0), p(7.0, 3.0), p(3.0, 7.0)]);
+        }
+        Icon::Settings => {
+            for (y, knob) in [(-5.0, 3.0), (0.0, -3.0), (5.0, 1.0)] {
+                line(&[p(-7.0, y), p(7.0, y)]);
+                painter.rect_filled(
+                    Rect::from_center_size(p(knob, y), vec2(3.5, 3.5)),
+                    0.0,
+                    color,
+                );
+            }
+        }
+        Icon::Shuffle => {
+            line(&[p(-7.0, -4.0), p(-3.0, -4.0), p(3.0, 4.0), p(6.0, 4.0)]);
+            line(&[p(-7.0, 4.0), p(-3.0, 4.0), p(3.0, -4.0), p(6.0, -4.0)]);
+            fill(vec![p(5.0, -7.0), p(8.5, -4.0), p(5.0, -1.0)]);
+            fill(vec![p(5.0, 1.0), p(8.5, 4.0), p(5.0, 7.0)]);
+        }
+        Icon::Previous => {
+            painter.rect_filled(
+                Rect::from_min_size(p(-6.0, -6.0), vec2(2.0, 12.0)),
+                0.0,
+                color,
+            );
+            fill(vec![p(6.0, -6.0), p(6.0, 6.0), p(-3.0, 0.0)]);
+        }
+        Icon::Next => {
+            painter.rect_filled(
+                Rect::from_min_size(p(4.0, -6.0), vec2(2.0, 12.0)),
+                0.0,
+                color,
+            );
+            fill(vec![p(-6.0, -6.0), p(3.0, 0.0), p(-6.0, 6.0)]);
+        }
+        Icon::Play => fill(vec![p(-4.0, -6.5), p(6.0, 0.0), p(-4.0, 6.5)]),
+        Icon::Pause => {
+            for x in [-4.5, 1.5] {
+                painter.rect_filled(Rect::from_min_size(p(x, -6.0), vec2(3.0, 12.0)), 0.0, color);
+            }
+        }
+        Icon::Repeat | Icon::RepeatOne => {
+            line(&[p(-7.0, 1.0), p(-7.0, -4.0), p(5.0, -4.0)]);
+            fill(vec![p(4.0, -7.0), p(8.0, -4.0), p(4.0, -1.0)]);
+            line(&[p(7.0, -1.0), p(7.0, 4.0), p(-5.0, 4.0)]);
+            fill(vec![p(-4.0, 1.0), p(-8.0, 4.0), p(-4.0, 7.0)]);
+            if icon == Icon::RepeatOne {
+                line(&[p(-1.0, -1.5), p(0.5, -2.0), p(0.5, 2.5)]);
+            }
+        }
+        Icon::Volume | Icon::Muted => {
+            painter.rect_filled(
+                Rect::from_min_size(p(-8.0, -2.5), vec2(3.0, 5.0)),
+                0.0,
+                color,
+            );
+            fill(vec![p(-5.0, -2.5), p(0.0, -6.5), p(0.0, 6.5), p(-5.0, 2.5)]);
+            if icon == Icon::Muted {
+                line(&[p(3.0, -3.0), p(8.0, 3.0)]);
+                line(&[p(8.0, -3.0), p(3.0, 3.0)]);
+            } else {
+                line(&[p(3.0, -3.0), p(5.0, 0.0), p(3.0, 3.0)]);
+                line(&[p(5.5, -6.0), p(8.5, 0.0), p(5.5, 6.0)]);
+            }
+        }
+        Icon::Back => line(&[p(2.0, -6.0), p(-4.0, 0.0), p(2.0, 6.0)]),
+        Icon::Add => {
+            line(&[p(-6.0, 0.0), p(6.0, 0.0)]);
+            line(&[p(0.0, -6.0), p(0.0, 6.0)]);
+        }
+    }
+}
+
+/// A 30 px boxed icon button (visual rule 7). `pressed` draws a toggle that
+/// is on; `primary` the one solid button of a group.
+pub(super) fn icon_button(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    icon: Icon,
+    enabled: bool,
+    pressed: bool,
+    primary: bool,
+    label: &str,
+) -> egui::Response {
+    let response = ui.interact(
+        rect,
+        ui.id()
+            .with(("icon-button", rect.min.x.to_bits(), rect.min.y.to_bits())),
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    let painter = ui.painter();
+    let (fill, ink) = match (enabled, primary, pressed) {
+        (false, _, _) => (theme::SURFACE, theme::MUTED),
+        (true, true, _) => (theme::ACCENT, theme::SURFACE),
+        (true, false, true) => (theme::PRESSED, theme::ACCENT_TEXT),
+        (true, false, false) if response.hovered() => (theme::HOVER, theme::TEXT),
+        (true, false, false) => (theme::SURFACE, theme::TEXT),
+    };
+    painter.rect(
+        rect,
+        0.0,
+        fill,
+        Stroke::new(
+            1.0,
+            if primary && enabled {
+                theme::ACCENT
+            } else {
+                theme::RULE
+            },
+        ),
+        StrokeKind::Inside,
+    );
+    paint_icon(painter, rect.center(), icon, ink);
+    // The name screen readers (and tests) find it by; also its tooltip.
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::Button, enabled, pressed, label)
+    });
+    response.on_hover_text(label)
+}
+
+fn hline(painter: &egui::Painter, left: f32, right: f32, y: f32, colour: Color32) {
+    painter.line_segment(
+        [pos2(left, y - 0.5), pos2(right, y - 0.5)],
+        Stroke::new(1.0, colour),
+    );
+}
+
+fn vline(painter: &egui::Painter, x: f32, top: f32, bottom: f32, colour: Color32) {
+    painter.line_segment(
+        [pos2(x - 0.5, top), pos2(x - 0.5, bottom)],
+        Stroke::new(1.0, colour),
+    );
+}
+
+/// Text cut to `width`, left aligned at `pos`'s vertical center.
+pub(super) fn text(
+    painter: &egui::Painter,
+    pos: Pos2,
+    width: f32,
+    text: &str,
+    font: FontId,
+    colour: Color32,
+) -> Rect {
+    let mut job = egui::text::LayoutJob::single_section(
+        text.to_owned(),
+        egui::TextFormat::simple(font, colour),
+    );
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(0.0));
+    let galley = painter.layout_job(job);
+    let rect = Align2::LEFT_CENTER.anchor_size(pos, galley.size());
+    painter.galley(rect.min, galley, colour);
+    rect
+}
+
+impl PlayerApp {
+    #[allow(
+        clippy::too_many_lines,
+        reason = "the rail's cells are laid out top to bottom in one place"
+    )]
+    /// The navigation rail. Its cells line up with the top band, the
+    /// 58 px list cells and, at the bottom, the playback bar.
+    pub(super) fn draw_rail(&mut self, root: &mut egui::Ui) {
+        let playing = self.demo || self.cursor.is_some();
+        let current = self.shell.page.destination();
+        let mut chosen = None;
+        egui::Panel::left("rail")
+            .exact_size(RAIL_WIDTH)
+            .resizable(false)
+            .show_separator_line(false)
+            .frame(egui::Frame::NONE.fill(theme::SIDE))
+            .show(root, |ui| {
+                let area = ui.max_rect();
+                let painter = ui.painter().clone();
+                vline(
+                    &painter,
+                    area.right(),
+                    area.top(),
+                    area.bottom(),
+                    theme::RULE,
+                );
+                let width = area.width() - 1.0;
+                // The mark: the window's identity, not a button.
+                let mark = Rect::from_min_size(area.min, vec2(width, TOP_BAND));
+                let tile = Rect::from_center_size(mark.center(), vec2(26.0, 26.0));
+                painter.rect_filled(tile, 0.0, theme::ACCENT);
+                painter.text(
+                    tile.center(),
+                    Align2::CENTER_CENTER,
+                    "M",
+                    FontId::proportional(15.0),
+                    theme::SURFACE,
+                );
+                hline(
+                    &painter,
+                    area.left(),
+                    area.right() - 1.0,
+                    mark.bottom(),
+                    theme::RULE,
+                );
+                let mut top = mark.bottom();
+                let cells = [
+                    (Destination::Albums, Icon::Albums, tr::nav_albums()),
+                    (Destination::Songs, Icon::Songs, tr::nav_songs()),
+                    (Destination::Artists, Icon::Artists, tr::nav_artists()),
+                    (Destination::Playlists, Icon::Playlists, tr::nav_playlists()),
+                    (Destination::Search, Icon::Search, tr::nav_search()),
+                ];
+                for (destination, icon, label) in cells {
+                    let rect = Rect::from_min_size(pos2(area.left(), top), vec2(width, CELL));
+                    if rail_cell(ui, rect, icon, &label, current == destination, false).clicked() {
+                        chosen = Some(destination);
+                    }
+                    top += CELL;
+                }
+                top += 12.0;
+                hline(
+                    &painter,
+                    area.left(),
+                    area.right() - 1.0,
+                    top,
+                    theme::RULE_SOFT,
+                );
+                let stage =
+                    Rect::from_min_size(pos2(area.left(), top + 1.0), vec2(width, CELL - 1.0));
+                if rail_cell(
+                    ui,
+                    stage,
+                    Icon::Stage,
+                    &tr::nav_stage(),
+                    current == Destination::Stage,
+                    playing,
+                )
+                .clicked()
+                {
+                    chosen = Some(Destination::Stage);
+                }
+                let settings = Rect::from_min_max(
+                    pos2(area.left(), area.bottom() - BOTTOM_BAND + 1.0),
+                    pos2(area.left() + width, area.bottom()),
+                );
+                hline(
+                    &painter,
+                    area.left(),
+                    area.right() - 1.0,
+                    settings.top(),
+                    theme::RULE,
+                );
+                if rail_cell(
+                    ui,
+                    settings,
+                    Icon::Settings,
+                    &tr::nav_settings(),
+                    current == Destination::Settings,
+                    false,
+                )
+                .clicked()
+                {
+                    chosen = Some(Destination::Settings);
+                }
+            });
+        if let Some(destination) = chosen {
+            self.shell.open(match destination {
+                Destination::Albums => Page::Albums,
+                Destination::Songs => Page::Songs,
+                Destination::Artists => Page::Artists,
+                Destination::Playlists => Page::Playlists,
+                Destination::Search => Page::Search,
+                Destination::Stage => Page::Stage,
+                Destination::Settings => Page::Settings,
+            });
+        }
+    }
+
+    /// The playback bar: what is playing, the controls, and the output.
+    pub(super) fn draw_playback_bar(&mut self, root: &mut egui::Ui) {
+        egui::Panel::bottom("playback-bar")
+            .exact_size(BOTTOM_BAND)
+            .resizable(false)
+            .show_separator_line(false)
+            .frame(egui::Frame::NONE.fill(theme::BACKGROUND))
+            .show(root, |ui| {
+                let area = ui.max_rect();
+                let painter = ui.painter().clone();
+                hline(
+                    &painter,
+                    area.left(),
+                    area.right(),
+                    area.top() + 1.0,
+                    theme::RULE,
+                );
+                let body = Rect::from_min_max(pos2(area.left(), area.top() + 1.0), area.max);
+                let right_width = RIGHT_ZONE
+                    .min((body.width() - CONTROL_WIDTH) * 0.5)
+                    .max(0.0);
+                // Centred in the window where there is room, never over the
+                // output table or the first 200 px of the title.
+                let centre = body
+                    .center()
+                    .x
+                    .min(body.right() - right_width - CONTROL_WIDTH * 0.5)
+                    .max(body.left() + 200.0 + CONTROL_WIDTH * 0.5);
+                let controls = Rect::from_center_size(
+                    pos2(centre, body.center().y),
+                    vec2(CONTROL_WIDTH, body.height()),
+                );
+                let left = Rect::from_min_max(body.min, pos2(controls.left(), body.bottom()));
+                let right = Rect::from_min_max(pos2(controls.right(), body.top()), body.max);
+                painter.rect_filled(controls, 0.0, theme::PANEL);
+                vline(
+                    &painter,
+                    controls.left() + 0.5,
+                    body.top(),
+                    body.bottom(),
+                    theme::RULE,
+                );
+                vline(
+                    &painter,
+                    controls.right() + 0.5,
+                    body.top(),
+                    body.bottom(),
+                    theme::RULE,
+                );
+                self.draw_now_playing(ui, left);
+                self.draw_controls(ui, controls);
+                self.draw_output_table(ui, right);
+            });
+    }
+
+    #[allow(
+        clippy::too_many_lines,
+        reason = "the zone's four lines are laid out in one place"
+    )]
+    /// Cover, title, artist and format of what is playing; the cover opens
+    /// the stage.
+    fn draw_now_playing(&mut self, ui: &mut egui::Ui, zone: Rect) {
+        let painter = ui.painter_at(zone);
+        let thumb = Rect::from_min_size(
+            pos2(zone.left() + 16.0, zone.center().y - 30.0),
+            vec2(60.0, 60.0),
+        );
+        let info = self.playing_info();
+        let texture = info
+            .as_ref()
+            .and_then(|(_, info)| info.cover.as_deref())
+            .and_then(|key| {
+                self.covers
+                    .get(ui.ctx(), key, crate::library::COVER_SIZES[0])
+            });
+        if let Some(texture) = texture {
+            painter.image(
+                texture.id(),
+                thumb,
+                Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)),
+                Color32::WHITE,
+            );
+        } else {
+            painter.rect_filled(thumb, 0.0, theme::STAGE);
+            paint_icon(&painter, thumb.center(), Icon::Stage, theme::LABEL);
+        }
+        painter.rect_stroke(
+            thumb,
+            0.0,
+            Stroke::new(1.0, theme::RULE),
+            StrokeKind::Inside,
+        );
+        if ui
+            .interact(thumb, ui.id().with("open-stage"), Sense::click())
+            .on_hover_text(tr::shell_open_stage())
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .clicked()
+        {
+            self.shell.enter_stage();
+        }
+        let left = thumb.right() + 12.0;
+        let width = zone.right() - left - 12.0;
+        let (title, artist, badge) = if self.demo {
+            (
+                tr::shell_demo_title(),
+                Some(tr::shell_demo_artist()),
+                Some(tr::shell_demo_badge()),
+            )
+        } else if let Some((path, info)) = &info {
+            (
+                info.title(path).0.into_owned(),
+                info.tags.performer().map(str::to_owned),
+                info.format.as_ref().map(codec_label),
+            )
+        } else {
+            (tr::shell_nothing_playing(), None, None)
+        };
+        let colour = if info.is_some() || self.demo {
+            theme::TEXT
+        } else {
+            theme::LABEL
+        };
+        text(
+            &painter,
+            pos2(left, zone.center().y - 18.0),
+            width,
+            &title,
+            FontId::proportional(13.5),
+            colour,
+        );
+        // A library that cannot save outranks the artist.
+        let library_error = self
+            .library
+            .error
+            .as_deref()
+            .map(|e| e.lines().next().unwrap_or_default().to_owned());
+        if let Some(error) = &library_error {
+            let line = Rect::from_min_size(pos2(left, zone.center().y - 8.0), vec2(width, 16.0));
+            text(
+                &painter,
+                line.left_center(),
+                width,
+                error,
+                FontId::proportional(11.0),
+                theme::WARNING,
+            );
+            if ui
+                .interact(line, ui.id().with("library-error"), Sense::click())
+                .on_hover_text(self.library.error.clone().unwrap_or_default())
+                .clicked()
+            {
+                self.shell.open(Page::Playlists);
+            }
+        } else if matches!(self.status.kind, super::StatusKind::Warning) {
+            // What went wrong with playback, wherever the user is.
+            let message = self.status.text.get();
+            let line = Rect::from_min_size(pos2(left, zone.center().y - 8.0), vec2(width, 16.0));
+            text(
+                &painter,
+                line.left_center(),
+                width,
+                &message,
+                FontId::proportional(11.0),
+                theme::WARNING,
+            );
+            ui.interact(line, ui.id().with("status-warning"), Sense::hover())
+                .on_hover_text(message);
+        } else if let Some(artist) = artist {
+            text(
+                &painter,
+                pos2(left, zone.center().y),
+                width,
+                &artist,
+                FontId::proportional(11.5),
+                theme::TEXT_SECONDARY,
+            );
+        }
+        let mut x = left;
+        if let Some(badge) = badge {
+            let galley =
+                painter.layout_no_wrap(badge, FontId::proportional(10.5), theme::ACCENT_TEXT);
+            let rect = Rect::from_min_size(
+                pos2(x, zone.center().y + 11.0),
+                galley.size() + vec2(10.0, 4.0),
+            );
+            if rect.right() <= zone.right() - 8.0 {
+                painter.rect_filled(rect, 0.0, theme::ACCENT_SOFT);
+                painter.galley(rect.min + vec2(5.0, 2.0), galley, theme::ACCENT_TEXT);
+                x = rect.right() + 8.0;
+            }
+        }
+        let objects = self
+            .decoder
+            .snapshot()
+            .metrics()
+            .map_or(0, crate::decoder::DecodeMetrics::object_count);
+        if objects > 0 {
+            text(
+                &painter,
+                pos2(x, zone.center().y + 20.0),
+                zone.right() - x - 8.0,
+                &tr::shell_objects(objects),
+                FontId::proportional(10.5),
+                theme::LABEL,
+            );
+        }
+    }
+
+    #[allow(
+        clippy::too_many_lines,
+        reason = "the progress row and the seven buttons share one layout"
+    )]
+    /// The progress row over seven boxed buttons, play/pause in the middle.
+    /// The stage page's control block is this same control.
+    pub(super) fn draw_controls(&mut self, ui: &mut egui::Ui, zone: Rect) {
+        let state = self.transport_state();
+        let mut selected_mode = self.effective_playback_mode();
+        let mut action = None;
+        let row = Rect::from_center_size(
+            pos2(zone.center().x, zone.top() + 22.0),
+            vec2(zone.width() - 32.0, 16.0),
+        );
+        let timeline = progress_row(
+            ui,
+            row,
+            &mut self.timeline_preview,
+            state.duration_frames.unwrap_or(0),
+            state.sample_rate,
+            state.seekable,
+        );
+
+        // Seven buttons, play/pause centred.
+        let gap = 8.0;
+        let y = zone.top() + 56.0;
+        let at = |i: f32| {
+            Rect::from_center_size(
+                pos2(zone.center().x + (i - 3.0) * (ICON_BUTTON + gap), y),
+                vec2(ICON_BUTTON, ICON_BUTTON),
+            )
+        };
+        let modes_enabled = self
+            .cursor
+            .as_ref()
+            .is_none_or(|cursor| cursor.playlist.is_some());
+        if icon_button(
+            ui,
+            at(0.0),
+            Icon::Queue,
+            true,
+            false,
+            false,
+            &tr::shell_queue(),
+        )
+        .clicked()
+        {
+            self.show_queue();
+        }
+        let shuffle = selected_mode == PlaybackMode::Shuffle;
+        if icon_button(
+            ui,
+            at(1.0),
+            Icon::Shuffle,
+            modes_enabled && !self.demo,
+            shuffle,
+            false,
+            &super::playback_mode_label(PlaybackMode::Shuffle, false),
+        )
+        .clicked()
+        {
+            selected_mode = if shuffle {
+                PlaybackMode::Sequential
+            } else {
+                PlaybackMode::Shuffle
+            };
+        }
+        if icon_button(
+            ui,
+            at(2.0),
+            Icon::Previous,
+            state.can_previous,
+            false,
+            false,
+            &tr::transport_previous(),
+        )
+        .clicked()
+        {
+            action = Some(TransportAction::Previous);
+        }
+        if icon_button(
+            ui,
+            at(3.0),
+            if state.playing {
+                Icon::Pause
+            } else {
+                Icon::Play
+            },
+            state.can_toggle,
+            false,
+            true,
+            &if state.playing {
+                tr::transport_pause()
+            } else {
+                tr::transport_play()
+            },
+        )
+        .clicked()
+        {
+            action = Some(TransportAction::Toggle);
+        }
+        if icon_button(
+            ui,
+            at(4.0),
+            Icon::Next,
+            state.can_next,
+            false,
+            false,
+            &tr::transport_next(),
+        )
+        .clicked()
+        {
+            action = Some(TransportAction::Next);
+        }
+        let (repeat_icon, repeating) = match selected_mode {
+            PlaybackMode::RepeatOne => (Icon::RepeatOne, true),
+            PlaybackMode::RepeatAll => (Icon::Repeat, true),
+            _ => (Icon::Repeat, false),
+        };
+        if icon_button(
+            ui,
+            at(5.0),
+            repeat_icon,
+            modes_enabled,
+            repeating,
+            false,
+            &super::playback_mode_label(selected_mode, self.demo),
+        )
+        .clicked()
+        {
+            selected_mode = next_repeat(selected_mode, self.demo);
+        }
+        let volume_icon = if self.muted || self.volume <= f32::EPSILON {
+            Icon::Muted
+        } else {
+            Icon::Volume
+        };
+        let volume = icon_button(
+            ui,
+            at(6.0),
+            volume_icon,
+            true,
+            false,
+            false,
+            &tr::transport_volume(format!("{:.0}", self.volume * 100.0)),
+        );
+        egui::Popup::menu(&volume)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
+                let (rect, _) = ui.allocate_exact_size(vec2(180.0, 28.0), Sense::hover());
+                super::volume_control(ui, rect, &mut self.volume, &mut self.muted);
+            });
+        self.apply_transport(action, &timeline, selected_mode);
+        self.timeline_dragging = timeline.dragging;
+    }
+
+    /// "Output | mode | device" over "Leveling | mode | state".
+    fn draw_output_table(&mut self, ui: &mut egui::Ui, zone: Rect) {
+        if zone.width() < 120.0 {
+            return;
+        }
+        let painter = ui.painter_at(zone);
+        let middle = zone.center().y;
+        hline(
+            &painter,
+            zone.left(),
+            zone.right(),
+            middle + 0.5,
+            theme::RULE_SOFT,
+        );
+        let label_width = 104.0;
+        let mode_width = ((zone.width() - label_width) * 0.38).max(0.0);
+        let columns = [
+            zone.left() + label_width,
+            zone.left() + label_width + mode_width,
+        ];
+        for x in columns {
+            vline(
+                &painter,
+                x + 0.5,
+                zone.top(),
+                zone.bottom(),
+                theme::RULE_SOFT,
+            );
+        }
+        let rows = [
+            zone.top() + (middle - zone.top()) * 0.5,
+            middle + (zone.bottom() - middle) * 0.5,
+        ];
+        for (y, label) in rows.iter().zip([tr::shell_output(), tr::leveling_title()]) {
+            text(
+                &painter,
+                pos2(zone.left() + 14.0, *y),
+                label_width - 18.0,
+                &label,
+                FontId::proportional(11.0),
+                theme::LABEL,
+            );
+        }
+        text(
+            &painter,
+            pos2(columns[0] + 10.0, rows[0]),
+            mode_width - 14.0,
+            &super::backend_mode_name(self.output.settings().mode.resolved()),
+            FontId::proportional(11.5),
+            theme::TEXT,
+        );
+        let device = Rect::from_min_max(
+            pos2(columns[1] + 6.0, zone.top() + 6.0),
+            pos2(zone.right() - 8.0, middle - 5.0),
+        );
+        let mut device_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(device)
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        ui_kit::control_row(&mut device_ui);
+        device_ui.spacing_mut().interact_size.y = device.height();
+        self.device_combo(&mut device_ui, device.width());
+        self.draw_leveling_cells(
+            ui,
+            Rect::from_min_max(
+                pos2(columns[0], middle + 1.0),
+                pos2(columns[1], zone.bottom()),
+            ),
+            Rect::from_min_max(pos2(columns[1], middle + 1.0), zone.max),
+        );
+    }
+
+    #[cfg(macinrender_output)]
+    pub(super) fn draw_leveling_cells(&mut self, ui: &mut egui::Ui, mode: Rect, state: Rect) {
+        let label = super::leveling::mode_label(self.preferences.volume_leveling);
+        let response = ui.interact(mode, ui.id().with("leveling-mode"), Sense::click());
+        let painter = ui.painter_at(mode.union(state));
+        if response.hovered() {
+            painter.rect_filled(mode.shrink(1.0), 0.0, theme::HOVER);
+        }
+        text(
+            &painter,
+            pos2(mode.left() + 10.0, mode.center().y),
+            mode.width() - 14.0,
+            &label,
+            FontId::proportional(11.5),
+            theme::TEXT,
+        );
+        egui::Popup::menu(&response).show(|ui| {
+            for (value, name) in super::leveling::modes() {
+                ui.selectable_value(&mut self.preferences.volume_leveling, value, name);
+            }
+        });
+        let apac = if self.shell.page == Page::Stage {
+            self.apac_loudness(ui.ctx())
+        } else {
+            None
+        };
+        let status = apac.unwrap_or_else(|| {
+            if self.preferences.volume_leveling == crate::preferences::LevelingMode::Off {
+                "—".to_owned()
+            } else {
+                self.leveling_status()
+            }
+        });
+        ui.interact(state, ui.id().with("leveling-status"), Sense::hover())
+            .on_hover_text(&status);
+        text(
+            &painter,
+            pos2(state.left() + 10.0, state.center().y),
+            state.width() - 16.0,
+            &status,
+            FontId::proportional(11.0),
+            theme::TEXT_SECONDARY,
+        );
+    }
+
+    #[cfg(not(macinrender_output))]
+    #[allow(
+        clippy::unused_self,
+        reason = "the same call as the build with leveling"
+    )]
+    pub(super) fn draw_leveling_cells(&mut self, ui: &mut egui::Ui, mode: Rect, state: Rect) {
+        let painter = ui.painter_at(mode.union(state));
+        for rect in [mode, state] {
+            text(
+                &painter,
+                pos2(rect.left() + 10.0, rect.center().y),
+                rect.width() - 14.0,
+                "—",
+                FontId::proportional(11.5),
+                theme::MUTED,
+            );
+        }
+    }
+
+    /// The path and probe result of what is playing.
+    pub(super) fn playing_info(
+        &self,
+    ) -> Option<(
+        std::path::PathBuf,
+        std::sync::Arc<crate::library::MediaInfo>,
+    )> {
+        if self.demo {
+            return None;
+        }
+        let cursor = self.cursor.as_ref()?;
+        let info = self
+            .library
+            .media_info
+            .get(&cursor.entry.media)
+            .cloned()
+            .or_else(|| {
+                self.library
+                    .playing
+                    .as_ref()
+                    .and_then(|list| list.entry(cursor.entry.id))
+                    .and_then(|entry| entry.info.clone())
+            })
+            .or_else(|| cursor.entry.info.clone())
+            .unwrap_or_default();
+        Some((cursor.entry.source.path().to_owned(), info))
+    }
+
+    /// The queue is the list playback follows: open it on the playlists page.
+    fn show_queue(&mut self) {
+        if let Some(list) = self.cursor.as_ref().and_then(|c| c.playlist) {
+            self.switch_playlist(list);
+        }
+        self.shell.open(Page::Playlists);
+    }
+}
+
+/// Time, a flat 4 px track with its filled part, and the duration. The
+/// track takes clicks and drags when the stream can seek; `preview` follows
+/// the pointer and the seek lands when the drag ends.
+pub(super) fn progress_row(
+    ui: &mut egui::Ui,
+    row: Rect,
+    preview: &mut f32,
+    duration: u64,
+    sample_rate: u32,
+    seekable: bool,
+) -> TimelineInteraction {
+    let painter = ui.painter_at(row.expand(8.0));
+    let at = super::normalized_frame(*preview, duration);
+    painter.text(
+        pos2(row.left(), row.center().y),
+        Align2::LEFT_CENTER,
+        super::format_timestamp(at, sample_rate),
+        FontId::monospace(10.5),
+        theme::LABEL,
+    );
+    painter.text(
+        pos2(row.right(), row.center().y),
+        Align2::RIGHT_CENTER,
+        if duration > 0 {
+            super::format_timestamp(duration, sample_rate)
+        } else {
+            "--:--".to_owned()
+        },
+        FontId::monospace(10.5),
+        theme::LABEL,
+    );
+    let track = Rect::from_min_max(
+        pos2(row.left() + 46.0, row.center().y - 2.0),
+        pos2(row.right() - 46.0, row.center().y + 2.0),
+    );
+    let can_seek = seekable && duration > 0;
+    let response = ui.interact(
+        track.expand2(vec2(0.0, 6.0)),
+        ui.id().with("progress"),
+        if can_seek {
+            Sense::click_and_drag()
+        } else {
+            Sense::hover()
+        },
+    );
+    let mut timeline = TimelineInteraction::default();
+    if let Some(pointer) = response.interact_pointer_pos()
+        && can_seek
+    {
+        *preview = ((pointer.x - track.left()) / track.width()).clamp(0.0, 1.0);
+    }
+    timeline.dragging = response.dragged() || response.is_pointer_button_down_on();
+    if can_seek && (response.drag_stopped() || response.clicked()) {
+        timeline.seek_target = Some(super::normalized_frame(*preview, duration));
+    }
+    painter.rect_filled(track, 0.0, theme::RULE_SOFT);
+    let done = track.left() + track.width() * preview.clamp(0.0, 1.0);
+    painter.rect_filled(
+        Rect::from_min_max(track.min, pos2(done, track.bottom())),
+        0.0,
+        if can_seek {
+            theme::ACCENT
+        } else {
+            theme::MUTED
+        },
+    );
+    if can_seek && (response.hovered() || timeline.dragging) {
+        painter.rect_filled(
+            Rect::from_center_size(pos2(done, track.center().y), vec2(8.0, 12.0)),
+            0.0,
+            theme::ACCENT,
+        );
+    }
+
+    timeline
+}
+
+/// Repeat cycles off → all → one → off. The demo has no "all".
+fn next_repeat(mode: PlaybackMode, demo: bool) -> PlaybackMode {
+    match mode {
+        PlaybackMode::RepeatOne => PlaybackMode::Sequential,
+        PlaybackMode::RepeatAll => PlaybackMode::RepeatOne,
+        PlaybackMode::Sequential | PlaybackMode::Shuffle if demo => PlaybackMode::RepeatOne,
+        PlaybackMode::Sequential | PlaybackMode::Shuffle => PlaybackMode::RepeatAll,
+    }
+}
+
+fn rail_cell(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    icon: Icon,
+    label: &str,
+    selected: bool,
+    dot: bool,
+) -> egui::Response {
+    let response = ui
+        .interact(rect, ui.id().with(("rail", label)), Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let painter = ui.painter();
+    let fill = if selected {
+        theme::SURFACE
+    } else if response.hovered() {
+        theme::HOVER
+    } else {
+        theme::SIDE
+    };
+    painter.rect_filled(rect, 0.0, fill);
+    if selected {
+        painter.rect_filled(
+            Rect::from_min_size(rect.min, vec2(3.0, rect.height())),
+            0.0,
+            theme::ACCENT,
+        );
+    }
+    let ink = if selected {
+        theme::ACCENT_TEXT
+    } else {
+        theme::TEXT_SECONDARY
+    };
+    let icon_center = pos2(rect.center().x, rect.top() + 22.0);
+    paint_icon(painter, icon_center, icon, ink);
+    if dot {
+        painter.rect_filled(
+            Rect::from_center_size(icon_center + vec2(12.0, -8.0), vec2(6.0, 6.0)),
+            0.0,
+            theme::ACCENT,
+        );
+    }
+    painter.text(
+        pos2(rect.center().x, rect.top() + 42.0),
+        Align2::CENTER_CENTER,
+        label,
+        FontId::proportional(11.0),
+        ink,
+    );
+    hline(
+        painter,
+        rect.left(),
+        rect.right(),
+        rect.bottom(),
+        theme::RULE_SOFT,
+    );
+    response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_stage_returns_to_the_page_it_was_entered_from() {
+        let mut shell = Shell::default();
+        shell.open(Page::Songs);
+        shell.open(Page::Stage);
+        assert_eq!(shell.page, Page::Stage);
+        shell.leave_stage();
+        assert_eq!(shell.page, Page::Songs);
+    }
+
+    #[test]
+    fn detail_pages_go_back_and_the_rail_forgets_them() {
+        let mut shell = Shell::default();
+        shell.push(Page::Album("a".into()));
+        assert!(shell.can_go_back());
+        shell.push(Page::Artist("x".into()));
+        shell.go_back();
+        assert_eq!(shell.page, Page::Album("a".into()));
+        shell.open(Page::Artists);
+        assert!(!shell.can_go_back());
+    }
+
+    #[test]
+    fn repeat_cycles_and_the_demo_skips_repeat_all() {
+        let mut mode = PlaybackMode::Sequential;
+        let mut seen = Vec::new();
+        for _ in 0..3 {
+            mode = next_repeat(mode, false);
+            seen.push(mode);
+        }
+        assert_eq!(
+            seen,
+            [
+                PlaybackMode::RepeatAll,
+                PlaybackMode::RepeatOne,
+                PlaybackMode::Sequential
+            ]
+        );
+        assert_eq!(
+            next_repeat(PlaybackMode::Sequential, true),
+            PlaybackMode::RepeatOne
+        );
+        assert_eq!(
+            next_repeat(PlaybackMode::RepeatOne, true),
+            PlaybackMode::Sequential
+        );
+    }
+}

@@ -119,7 +119,7 @@ fn waiting_for_an_endpoint_unlocks_the_layout_picker_and_keeps_the_rollback_sett
     };
     app.output.install_settings(candidate);
     app.pending_output_change = Some(previous.clone());
-    app.settings_open = true;
+    app.shell.page = crate::app::shell::Page::Settings;
     app.settings_section = SettingsSection::Speakers;
     let _ = ui_frame(&mut app, &context, 0.0, vec![]);
     let frame = ui_frame(&mut app, &context, 0.1, vec![]);
@@ -137,6 +137,29 @@ fn waiting_for_an_endpoint_unlocks_the_layout_picker_and_keeps_the_rollback_sett
 }
 
 #[cfg(feature = "decode")]
+/// A button by its accessible name, for buttons drawn as icons.
+#[allow(clippy::cast_possible_truncation, reason = "screen coordinates")]
+fn named(output: &egui::FullOutput, label: &str) -> egui::Pos2 {
+    let bounds = output
+        .platform_output
+        .accesskit_update
+        .as_ref()
+        .expect("accesskit enabled")
+        .nodes
+        .iter()
+        // The empty playlist also has a disabled Play button.
+        .find(|(_, node)| node.label() == Some(label) && !node.is_disabled())
+        .unwrap_or_else(|| panic!("missing button {label}"))
+        .1
+        .bounds()
+        .unwrap();
+    egui::pos2(
+        bounds.x0.midpoint(bounds.x1) as f32,
+        bounds.y0.midpoint(bounds.y1) as f32,
+    )
+}
+
+#[cfg(feature = "decode")]
 fn widget(output: &egui::FullOutput, label: &str) -> egui::Pos2 {
     painted_text(output)
         .into_iter()
@@ -148,41 +171,26 @@ fn widget(output: &egui::FullOutput, label: &str) -> egui::Pos2 {
 
 #[cfg(feature = "decode")]
 #[test]
-fn demo_button_toggles_without_moving_header_controls() {
-    use egui::accesskit::Toggled;
-
+fn the_demo_tile_starts_the_demo_on_the_stage_and_back_returns_to_albums() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, context) = open(dir.path());
+    crate::theme::install(&context);
     context.enable_accesskit();
     settle(&mut app, &context);
+    app.library.catalog = Arc::new(crate::library::catalog::Catalog::default());
+    app.shell.page = crate::app::shell::Page::Albums;
     let _ = ui_frame(&mut app, &context, 0.0, vec![]);
-    let mut initial_bounds = None;
-    for (time, active) in [(0.1, false), (1.1, true), (2.1, false)] {
-        let frame = ui_frame(&mut app, &context, time, vec![]);
-        let nodes = &frame
-            .platform_output
-            .accesskit_update
-            .as_ref()
-            .unwrap()
-            .nodes;
-        let button = |label| {
-            &nodes
-                .iter()
-                .find(|(_, node)| node.label() == Some(label))
-                .unwrap()
-                .1
-        };
-        let demo = button("Demo");
-        assert_eq!(app.demo, active);
-        assert_eq!(demo.toggled(), Some(Toggled::from(active)));
-        let bounds = ["Demo", "About", "Visual settings", "Audio settings"]
-            .map(|label| button(label).bounds().unwrap());
-        assert_eq!(initial_bounds.get_or_insert(bounds), &bounds);
-        if time < 2.0 {
-            let center = widget(&frame, "Demo");
-            click_widget(&mut app, &context, center, time + 0.1);
-        }
-    }
+    let output = ui_frame(&mut app, &context, 0.1, vec![]);
+    // An empty library shows the first steps; the demo filter shows the tile.
+    let _ = click_widget(&mut app, &context, widget(&output, "Demo"), 0.2);
+    let output = ui_frame(&mut app, &context, 0.3, vec![]);
+    let _ = click_widget(&mut app, &context, widget(&output, "Built-in demo"), 0.4);
+    assert!(app.demo);
+    assert_eq!(app.shell.page, crate::app::shell::Page::Stage);
+    let output = ui_frame(&mut app, &context, 0.5, vec![]);
+    let _ = click_widget(&mut app, &context, named(&output, "Back to library"), 0.6);
+    assert_eq!(app.shell.page, crate::app::shell::Page::Albums);
+    assert!(app.demo, "leaving the stage does not stop playback");
 }
 
 #[test]
@@ -229,9 +237,8 @@ fn demo_mode_widget_is_independent_and_play_once_can_replay() {
 
     let _ = ui_frame(&mut app, &context, 0.0, vec![]);
     let output = ui_frame(&mut app, &context, 0.1, vec![]);
-    let _ = click_widget(&mut app, &context, widget(&output, "Repeat one"), 1.0);
-    let popup = ui_frame(&mut app, &context, 1.1, vec![]);
-    let _ = click_widget(&mut app, &context, widget(&popup, "Play once"), 1.2);
+    // Repeat one is pressed; pressing it again plays the demo once.
+    let _ = click_widget(&mut app, &context, named(&output, "Repeat one"), 1.0);
     assert_eq!(app.effective_playback_mode(), PlaybackMode::Sequential);
     assert_eq!(
         app.library
@@ -257,7 +264,7 @@ fn demo_mode_widget_is_independent_and_play_once_can_replay() {
     });
     assert_ne!(app.decoder.snapshot().phase(), DecodePhase::Failed);
     let output = ui_frame(&mut app, &context, 2.0, vec![]);
-    let _ = click_widget(&mut app, &context, widget(&output, "▶"), 2.2);
+    let _ = click_widget(&mut app, &context, named(&output, "Play"), 2.2);
     until(&mut app, &context, |app| app.output.snapshot().is_playing());
     assert_eq!(app.decoder.playback_epoch(), ended_epoch + 1);
     assert_eq!(app.decoder.snapshot().metrics().unwrap().target_frame(), 0);
@@ -299,7 +306,17 @@ fn parked_file_tracks_library_edits_during_demo() {
     app.flush_persistence();
     assert_eq!(app.checkpoint.cursor.as_ref().unwrap().playlist, None);
     assert_eq!(app.checkpoint.frame, 480_000);
-    app.activate_demo(false);
+    app.shell.enter_stage();
+    let _ = ui_frame(&mut app, &context, 0.0, vec![]);
+    let frame = ui_frame(&mut app, &context, 0.1, vec![]);
+    let stop = painted_text(&frame)
+        .into_iter()
+        .find(|(text, _, _)| text == "Stop demo")
+        .unwrap()
+        .1
+        .center();
+    click_widget(&mut app, &context, stop, 0.3);
+    assert!(!app.demo && !app.playback_intent);
     assert_eq!(app.cursor.as_ref().unwrap().entry.id, entry);
     assert_eq!(app.cursor.as_ref().unwrap().playlist, None);
     assert_eq!(app.resume.as_ref().unwrap().frame, 480_000);
@@ -332,15 +349,12 @@ fn demo_pause_widget_pauses_without_a_library_item() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, context) = open(dir.path());
     crate::theme::install(&context);
+    context.enable_accesskit();
     settle(&mut app, &context);
     start_demo(&mut app, &context);
     let _ = ui_frame(&mut app, &context, 0.0, vec![]);
     let output = ui_frame(&mut app, &context, 0.1, vec![]);
-    let text = painted_text(&output);
-    let left = text.iter().find(|(s, _, _)| s == "◀◀").unwrap().1.center();
-    let right = text.iter().find(|(s, _, _)| s == "▶▶").unwrap().1.center();
-    let center = egui::pos2(left.x.midpoint(right.x), left.y.midpoint(right.y));
-    let _ = click_widget(&mut app, &context, center, 1.0);
+    let _ = click_widget(&mut app, &context, named(&output, "Pause"), 1.0);
     assert!(
         !app.playback_intent,
         "clicking the visible pause button left playback running"
@@ -350,7 +364,7 @@ fn demo_pause_widget_pauses_without_a_library_item() {
     });
     let paused_at = app.output.snapshot().playhead_frames();
     let output = ui_frame(&mut app, &context, 1.5, vec![]);
-    let _ = click_widget(&mut app, &context, widget(&output, "▶"), 1.7);
+    let _ = click_widget(&mut app, &context, named(&output, "Play"), 1.7);
     until(&mut app, &context, |app| app.output.snapshot().is_playing());
     assert!(app.output.snapshot().playhead_frames() >= paused_at);
 }
@@ -451,7 +465,7 @@ fn a_missing_room_hrir_can_be_reset_during_saf_playback() {
     app.change_output_settings(room, &context);
     until(&mut app, &context, |a| a.audio_settings_error.is_some());
 
-    app.settings_open = true;
+    app.shell.page = crate::app::shell::Page::Settings;
     app.settings_section = SettingsSection::Room;
     let _ = ui_frame(&mut app, &context, 0.0, vec![]);
     let page = ui_frame(&mut app, &context, 0.1, vec![]);
@@ -493,7 +507,7 @@ fn room_field_controls_apply_and_reset_on_the_running_demo() {
         a.output.snapshot().playhead_frames() > 0
     });
     let epoch = app.decoder.playback_epoch();
-    app.settings_open = true;
+    app.shell.page = crate::app::shell::Page::Settings;
     app.settings_section = SettingsSection::Room;
     let _ = ui_frame(&mut app, &context, 0.0, vec![]);
     let first = ui_frame(&mut app, &context, 0.2, vec![]);
@@ -591,7 +605,7 @@ fn room_is_selectable_and_uses_the_builtin_without_a_picker() {
     settings.mode = crate::backend::SpatialBackendKind::SafBinaural;
     app.output.install_settings(settings);
     app.settings_section = SettingsSection::Room;
-    app.settings_open = true;
+    app.shell.page = crate::app::shell::Page::Settings;
 
     let _ = ui_frame(&mut app, &context, 0.0, vec![]);
     let page = ui_frame(&mut app, &context, 0.1, vec![]);
@@ -655,7 +669,7 @@ fn demo_preflight_and_metadata_compatibility_use_the_selected_renderer() {
         assert!(app.decoder.snapshot().metrics().is_none());
     }
 
-    app.settings_open = true;
+    app.shell.page = crate::app::shell::Page::Settings;
     app.settings_section = SettingsSection::Speakers;
     let _ = ui_frame(&mut app, &ctx, 0.0, vec![]);
     let page = ui_frame(&mut app, &ctx, 0.1, vec![]);

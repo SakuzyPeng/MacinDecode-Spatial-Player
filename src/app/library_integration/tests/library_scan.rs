@@ -230,14 +230,15 @@ fn a_long_relink_offer_scrolls_to_its_last_candidate_and_dismiss_button() {
     app.library.mutate(Mutation::Add(list, vec![found]));
     until(&mut app, &ctx, |app| !app.library.relink_prompts.is_empty());
     assert_eq!(app.library.relink_prompts[0].missing.len(), 40);
-    let _ = ui_frame(&mut app, &ctx, 0., vec![]);
-    let header = painted_text(&ui_frame(&mut app, &ctx, 0.1, vec![]));
-    let button = header.iter().find(|(s, ..)| s == "⋯").unwrap().1.center();
-    click_widget(&mut app, &ctx, button, 0.2);
+    // The offer is on the settings page, under Library folders.
+    app.shell.page = crate::app::shell::Page::Settings;
+    app.settings_section = crate::app::settings_window::SettingsSection::Library;
     let _ = ui_frame(&mut app, &ctx, 0.5, vec![]);
     let painted = painted_text(&ui_frame(&mut app, &ctx, 0.8, vec![]));
+    // The section's heading, not its navigation row.
     let pos = painted
         .iter()
+        .rev()
         .find(|(s, ..)| s == &tr::playlist_library_folders())
         .unwrap()
         .1
@@ -265,4 +266,232 @@ fn a_long_relink_offer_scrolls_to_its_last_candidate_and_dismiss_button() {
     click_widget(&mut app, &ctx, dismiss, 2.7);
     settle(&mut app, &ctx);
     assert!(app.library.relink_prompts.is_empty());
+}
+
+fn scanned_album() -> (tempfile::TempDir, PlayerApp, egui::Context) {
+    let dir = tempfile::tempdir().unwrap();
+    let music = dir.path().join("Music").join("Album");
+    fs::create_dir_all(&music).unwrap();
+    // Two different streams: identical copies would be one song.
+    for (source, name) in [("48000-6ch.ec3", "01 a.ec3"), ("48000-2ch.ec3", "02 b.ec3")] {
+        fs::copy(fixture(source), music.join(name)).unwrap();
+    }
+    let (mut app, context) = open(dir.path());
+    settle(&mut app, &context);
+    let mut settings = app.output.settings().clone();
+    settings.null_output = true;
+    app.output.install_settings(settings);
+    app.library.mutate(Mutation::AddRoot {
+        path: dir.path().join("Music"),
+        merge: false,
+    });
+    until(&mut app, &context, |app| {
+        app.library.catalog.songs.len() == 2
+    });
+    (dir, app, context)
+}
+
+/// Files found in a library folder become songs on the library pages, and
+/// playing one fills the Now Playing list and starts there, leaving the
+/// browsed list alone.
+#[test]
+fn playing_from_the_library_goes_through_the_now_playing_list() {
+    let (_dir, mut app, context) = scanned_album();
+    let browsed = app.library.desired_browse.unwrap();
+    let catalog = Arc::clone(&app.library.catalog);
+    assert_eq!(catalog.albums.len(), 1);
+    let media: Vec<_> = catalog.albums[0]
+        .songs
+        .iter()
+        .map(|&s| catalog.songs[s].versions[0].media)
+        .collect();
+
+    app.play_now(media.clone(), 1);
+    until(&mut app, &context, |app| {
+        app.cursor
+            .as_ref()
+            .is_some_and(|c| c.entry.media == media[1])
+    });
+    settle(&mut app, &context);
+    let now = &app.library.summaries[0];
+    assert!(now.now_playing);
+    assert_eq!(now.count, 2);
+    assert_eq!(app.cursor.as_ref().unwrap().playlist, Some(now.id));
+    assert_eq!(app.library.desired_browse, Some(browsed));
+    assert!(app.playback_intent);
+}
+
+#[cfg(feature = "decode")]
+#[test]
+fn older_request_must_not_override_later_demo() {
+    let (_dir, mut app, ctx) = scanned_album();
+    let media = app.library.catalog.songs[0].versions[0].media;
+    app.play_now(vec![media], 0);
+    app.activate_demo(true);
+    assert!(app.demo);
+    settle(&mut app, &ctx);
+    assert!(
+        app.demo,
+        "the older play receipt switched to {:?}",
+        app.cursor.as_ref().map(|c| c.entry.media)
+    );
+}
+
+#[test]
+fn late_queue_replacement_keeps_a_newer_explicit_playlist_choice() {
+    let (dir, mut app, context) = scanned_album();
+    let user = app.library.desired_browse.unwrap();
+    let file = dir.path().join("Music/Album/01 a.ec3");
+    app.library.mutate(Mutation::Add(user, vec![file]));
+    settle(&mut app, &context);
+    let entry = app.library.browse.as_ref().unwrap().entries[0].id;
+    app.play_browsed_entry(entry);
+    settle(&mut app, &context);
+    let other = app.library.catalog.songs[1].versions[0].media;
+    app.play_now(vec![other], 0);
+    app.play_browsed_entry(entry);
+    settle(&mut app, &context);
+    let cursor = app.cursor.as_ref().unwrap();
+    assert_eq!(cursor.entry.id, entry);
+    assert_eq!(cursor.playlist, Some(user));
+    assert!(cursor.attached);
+    assert_eq!(app.library.desired_playing, Some(user));
+    assert!(app.library.summaries[0].now_playing);
+}
+
+#[test]
+fn successive_library_plays_use_the_last_queue_and_preserve_browsing() {
+    let (_dir, mut app, context) = scanned_album();
+    let media: Vec<_> = app
+        .library
+        .catalog
+        .songs
+        .iter()
+        .map(|s| s.versions[0].media)
+        .collect();
+    let user = app.library.desired_browse;
+    app.play_now(media.clone(), 0);
+    app.play_now(media.clone(), 1);
+    settle(&mut app, &context);
+    let now = app.library.playing.as_ref().unwrap();
+    assert!(now.summary.now_playing);
+    assert_eq!(app.cursor.as_ref().unwrap().entry.id, now.entries[1].id);
+    app.play_now(media, 0);
+    settle(&mut app, &context);
+    let now = app.library.playing.as_ref().unwrap();
+    let cursor = app.cursor.as_ref().unwrap();
+    assert_eq!(cursor.entry.id, now.entries[0].id);
+    assert!(cursor.attached);
+    assert!(app.can_select_neighbor(PlaylistStep::Next));
+    assert_eq!(app.library.desired_browse, user);
+}
+
+#[test]
+fn stage_inspects_playing_media_even_with_an_empty_browsed_list() {
+    let (_dir, mut app, ctx) = scanned_album();
+    let media = app.library.catalog.songs[0].versions[0].media;
+    app.play_now(vec![media], 0);
+    settle(&mut app, &ctx);
+    assert!(app.selected_source().is_none());
+    app.shell.enter_stage();
+    app.bitstream_details_open = true;
+    app.sync_inspection(&ctx);
+    let path = app.cursor.as_ref().unwrap().entry.source.path().to_owned();
+    assert_eq!(app.inspected_path(), Some(path.as_path()));
+    assert!(app.bitstream_details_open && app.inspection.state(&path).is_some());
+    #[cfg(feature = "openjoc")]
+    until(&mut app, &ctx, |app| {
+        matches!(
+            app.inspection.state(&path),
+            Some(crate::inspection::InspectionState::Ready(_))
+        )
+    });
+    app.shell.leave_stage();
+    app.sync_inspection(&ctx);
+    assert!(!app.bitstream_details_open);
+}
+
+#[test]
+fn keep_a_playable_copy_when_one_of_two_files_is_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let music = dir.path().join("Music");
+    fs::create_dir_all(&music).unwrap();
+    for file in ["a.ec3", "b.ec3"] {
+        fs::copy(fixture("48000-6ch.ec3"), music.join(file)).unwrap();
+    }
+    {
+        let (mut app, ctx) = open(dir.path());
+        settle(&mut app, &ctx);
+        app.library.mutate(Mutation::AddRoot {
+            path: music.clone(),
+            merge: false,
+        });
+        until(&mut app, &ctx, |a| a.library.catalog.copies == 1);
+        app.library.shutdown();
+    }
+    let parked = dir.path().join("offline.ec3");
+    fs::rename(music.join("a.ec3"), &parked).unwrap();
+    let (mut app, ctx) = open(dir.path());
+    settle(&mut app, &ctx);
+    let preferred = |app: &PlayerApp, suffix: &str| {
+        app.library.catalog.copies == 1
+            && app.library.catalog.songs[0].versions[0]
+                .path
+                .ends_with(suffix)
+    };
+    until(&mut app, &ctx, |app| preferred(app, "b.ec3"));
+    // A dismissed relink is independent of which copy is available.
+    let prompt = app.library.relink_prompts[0].clone();
+    app.library.mutate(Mutation::ResolveRelink {
+        prompt: Box::new(prompt),
+        from: None,
+    });
+    settle(&mut app, &ctx);
+    assert!(app.library.relink_prompts.is_empty());
+    fs::rename(&parked, music.join("a.ec3")).unwrap();
+    app.library.rescan();
+    until(&mut app, &ctx, |app| preferred(app, "a.ec3"));
+    fs::rename(music.join("a.ec3"), &parked).unwrap();
+    app.library.rescan();
+    until(&mut app, &ctx, |app| preferred(app, "b.ec3"));
+    assert!(app.library.relink_prompts.is_empty());
+}
+
+#[cfg(macinrender_output)]
+#[test]
+fn loudness_lookup_does_not_replace_the_catalog() {
+    let (_dir, mut app, ctx) = scanned_album();
+    let before = Arc::clone(&app.library.catalog);
+    app.library.loudness_cache().lookup("test-lookup").unwrap();
+    std::thread::sleep(Duration::from_millis(600));
+    app.poll_library(&ctx);
+    assert!(
+        Arc::ptr_eq(&before, &app.library.catalog),
+        "read-only cache lookup replaced the catalog"
+    );
+}
+
+#[test]
+fn album_double_click_plays_and_a_single_click_opens_details() {
+    let (_dir, mut app, ctx) = scanned_album();
+    app.shell.page = shell::Page::Albums;
+    let _ = ui_frame(&mut app, &ctx, 0., vec![]);
+    let wall = ui_frame(&mut app, &ctx, 0.1, vec![]);
+    let album = painted_text(&wall)
+        .into_iter()
+        .find(|(label, ..)| label == "Album")
+        .unwrap()
+        .1
+        .center();
+    click_widget(&mut app, &ctx, album, 0.2);
+    let _ = ui_frame(&mut app, &ctx, 0.26, vec![]);
+    click_widget(&mut app, &ctx, album, 0.3);
+    settle(&mut app, &ctx);
+    let _ = ui_frame(&mut app, &ctx, 0.9, vec![]);
+    assert_eq!(app.shell.page, shell::Page::Albums);
+    let now = app.library.playing.as_ref().unwrap();
+    assert_eq!(app.cursor.as_ref().unwrap().entry.id, now.entries[0].id);
+    click_widget(&mut app, &ctx, album, 1.1);
+    let _ = ui_frame(&mut app, &ctx, 1.6, vec![]);
+    assert!(matches!(app.shell.page, shell::Page::Album(_)));
 }

@@ -1,0 +1,366 @@
+//! Screenshots of the library pages without a GPU: egui's meshes are
+//! rasterised on the CPU into PNGs, to look at the layout. Ignored; run with
+//! `MACINDECODE_SCREEN_DIR=/some/dir cargo test screens -- --ignored`.
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss,
+    clippy::too_many_lines,
+    clippy::needless_range_loop,
+    reason = "a test rasteriser over pixel coordinates of a fixed-size window"
+)]
+use super::*;
+use crate::app::shell;
+use crate::library::catalog::{self, Row};
+use crate::media::MediaCodec;
+use crate::media::format::{Container, Format};
+use crate::media::tags::Tags;
+use crate::playlist::MediaId;
+use std::collections::HashMap;
+
+/// A small library: an album with versions, a compilation, loose files.
+fn sample_catalog() -> catalog::Catalog {
+    let mut rows = Vec::new();
+    let mut next = 1;
+    let mut row = |path: &str,
+                   title: &str,
+                   artist: &str,
+                   album: &str,
+                   codec: MediaCodec,
+                   track: u16,
+                   seconds: u64| {
+        next += 1;
+        let mut format = Format::new(codec, Container::Mp4);
+        format.duration_ms = Some(seconds * 1000);
+        match codec {
+            MediaCodec::Eac3 => {
+                format.joc = true;
+                format.objects = Some(15);
+            }
+            MediaCodec::Apac => format.layout = Some("7.1.4".into()),
+            MediaCodec::Ac4 => format.layout = Some("5.1.4".into()),
+        }
+        rows.push(Row {
+            media: MediaId(next),
+            path: path.into(),
+            root: None,
+            unavailable: false,
+            content_id: None,
+            info: Arc::new(crate::library::MediaInfo {
+                tags: Tags {
+                    title: Some(title.into()),
+                    artist: Some(artist.into()),
+                    album: Some(album.into()),
+                    year: Some(2023),
+                    genre: Some("Electronic".into()),
+                    track: Some(track),
+                    ..Tags::default()
+                },
+                format: Some(format),
+                cover: None,
+            }),
+        });
+    };
+    for (i, title) in [
+        "長夜",
+        "电波",
+        "Winter Alice",
+        "Kaleidoscope",
+        "Night Drive",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let n = u16::try_from(i).unwrap() + 1;
+        row(
+            &format!("/m/白鲸电台/长夜电波/{i}.m4a"),
+            title,
+            "白鲸电台",
+            "长夜电波",
+            MediaCodec::Ac4,
+            n,
+            200 + 13 * u64::from(n),
+        );
+        if i < 2 {
+            row(
+                &format!("/m/白鲸电台/长夜电波/{i} atmos.m4a"),
+                &format!("{title} (Dolby Atmos)"),
+                "白鲸电台",
+                "长夜电波",
+                MediaCodec::Eac3,
+                n,
+                200 + 13 * u64::from(n),
+            );
+        }
+    }
+    for i in 0..6u16 {
+        row(
+            &format!("/m/合辑/eclipse/{i}.caf"),
+            &format!("Track {i}"),
+            &format!("Singer {i}"),
+            "eclipse III",
+            MediaCodec::Apac,
+            i + 1,
+            180,
+        );
+    }
+    for album in [
+        "Greatest Hits",
+        "Live at the Hall",
+        "Rebirth Story 5",
+        "In Rainbows",
+        "Ambient Works",
+    ] {
+        for i in 0..3u16 {
+            row(
+                &format!("/m/Artist {album}/{album}/{i}.m4a"),
+                &format!("{album} {i}"),
+                &format!("Artist {album}"),
+                album,
+                MediaCodec::Ac4,
+                i + 1,
+                240,
+            );
+        }
+    }
+    catalog::build(&rows, &[PathBuf::from("/m")])
+}
+
+/// Rasterise egui's triangles: nearest texel, premultiplied blending in
+/// gamma space. Enough to judge a layout, not a renderer.
+fn rasterise(
+    primitives: &[egui::ClippedPrimitive],
+    textures: &HashMap<egui::TextureId, egui::ColorImage>,
+    size: [usize; 2],
+    scale: f32,
+) -> image::RgbaImage {
+    let mut out = image::RgbaImage::from_pixel(
+        u32::try_from(size[0]).unwrap(),
+        u32::try_from(size[1]).unwrap(),
+        image::Rgba([255, 255, 255, 255]),
+    );
+    for primitive in primitives {
+        let egui::epaint::Primitive::Mesh(mesh) = &primitive.primitive else {
+            continue;
+        };
+        let texture = textures.get(&mesh.texture_id);
+        let clip = primitive.clip_rect;
+        for triangle in mesh.indices.as_chunks::<3>().0 {
+            let v = [0, 1, 2].map(|k| mesh.vertices[triangle[k] as usize]);
+            let p = v.map(|v| v.pos * scale);
+            let min = p[0]
+                .min(p[1])
+                .min(p[2])
+                .max(clip.min * scale)
+                .max(egui::Pos2::ZERO);
+            let max = p[0].max(p[1]).max(p[2]).min(clip.max * scale);
+            let area = (p[1] - p[0]).x * (p[2] - p[0]).y - (p[1] - p[0]).y * (p[2] - p[0]).x;
+            if area.abs() < 1e-6 || min.x >= max.x || min.y >= max.y {
+                continue;
+            }
+            let (x0, y0) = (min.x.floor() as u32, min.y.floor() as u32);
+            let (x1, y1) = (
+                (max.x.ceil() as u32).min(out.width()),
+                (max.y.ceil() as u32).min(out.height()),
+            );
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let c = egui::pos2(x as f32 + 0.5, y as f32 + 0.5);
+                    let w0 = ((p[1] - c).x * (p[2] - c).y - (p[1] - c).y * (p[2] - c).x) / area;
+                    let w1 = ((p[2] - c).x * (p[0] - c).y - (p[2] - c).y * (p[0] - c).x) / area;
+                    let w2 = 1.0 - w0 - w1;
+                    if w0 < 0.0 || w1 < 0.0 || w2 < 0.0 {
+                        continue;
+                    }
+                    let mut colour = [0.0f32; 4];
+                    for (k, w) in [w0, w1, w2].into_iter().enumerate() {
+                        let c = v[k].color.to_array();
+                        for i in 0..4 {
+                            colour[i] += f32::from(c[i]) * w;
+                        }
+                    }
+                    if let Some(texture) = texture {
+                        let uv = v[0].uv.to_vec2() * w0
+                            + v[1].uv.to_vec2() * w1
+                            + v[2].uv.to_vec2() * w2;
+                        let tx =
+                            ((uv.x * texture.size[0] as f32) as usize).min(texture.size[0] - 1);
+                        let ty =
+                            ((uv.y * texture.size[1] as f32) as usize).min(texture.size[1] - 1);
+                        let t = texture.pixels[ty * texture.size[0] + tx].to_array();
+                        for i in 0..4 {
+                            colour[i] *= f32::from(t[i]) / 255.0;
+                        }
+                    }
+                    let dst = out.get_pixel_mut(x, y);
+                    let alpha = colour[3] / 255.0;
+                    for i in 0..3 {
+                        dst.0[i] = (colour[i] + f32::from(dst.0[i]) * (1.0 - alpha))
+                            .clamp(0.0, 255.0) as u8;
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+#[test]
+#[ignore = "writes PNGs for a person to look at"]
+fn screens() {
+    let directory = std::env::var_os("MACINDECODE_SCREEN_DIR").map_or_else(
+        || std::env::temp_dir().join("macindecode-screens"),
+        PathBuf::from,
+    );
+    std::fs::create_dir_all(&directory).unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let (mut app, context) = open(data.path());
+    crate::theme::install(&context);
+    settle(&mut app, &context);
+    app.library.catalog = Arc::new(sample_catalog());
+    let first_album = app.library.catalog.albums[0].key.clone();
+    let scale = 2.0;
+    let size = egui::vec2(1180.0, 760.0);
+    let mut textures: HashMap<egui::TextureId, egui::ColorImage> = HashMap::new();
+    let pages = [
+        ("albums", shell::Page::Albums),
+        ("album", shell::Page::Album(first_album)),
+        ("songs", shell::Page::Songs),
+        ("artists", shell::Page::Artists),
+        ("playlists", shell::Page::Playlists),
+        ("search", shell::Page::Search),
+        ("stage", shell::Page::Stage),
+        ("settings", shell::Page::Settings),
+    ];
+    for (name, page) in pages {
+        app.shell.page = page;
+        if name == "search" {
+            app.shell.pages.set_query("night");
+        }
+        let mut output = None;
+        for _ in 0..3 {
+            let mut full = context.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                    focused: true,
+                    viewports: std::iter::once((
+                        egui::ViewportId::ROOT,
+                        egui::ViewportInfo {
+                            native_pixels_per_point: Some(scale),
+                            ..Default::default()
+                        },
+                    ))
+                    .collect(),
+                    ..Default::default()
+                },
+                |ui| {
+                    if app.shell.page == shell::Page::Stage {
+                        app.draw_stage_column(ui);
+                        app.draw_meter_bank(ui, None);
+                        app.draw_scene(ui, None);
+                    } else {
+                        app.draw_rail(ui);
+                        app.draw_playback_bar(ui);
+                        app.draw_page(ui);
+                    }
+                },
+            );
+            for (id, deltas) in &full.textures_delta.set {
+                for delta in deltas {
+                    let egui::ImageData::Color(image) = &delta.image;
+                    match delta.pos {
+                        None => {
+                            textures.insert(*id, (**image).clone());
+                        }
+                        Some([x0, y0]) => {
+                            let target = textures.get_mut(id).unwrap();
+                            for y in 0..image.size[1] {
+                                for x in 0..image.size[0] {
+                                    target.pixels[(y0 + y) * target.size[0] + x0 + x] =
+                                        image.pixels[y * image.size[0] + x];
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            full.textures_delta.clear();
+            output = Some(full);
+        }
+        let full = output.unwrap();
+        let primitives = context.tessellate(full.shapes, full.pixels_per_point);
+        let image = rasterise(
+            &primitives,
+            &textures,
+            [(size.x * scale) as usize, (size.y * scale) as usize],
+            full.pixels_per_point,
+        );
+        image.save(directory.join(format!("{name}.png"))).unwrap();
+    }
+}
+
+#[test]
+fn non_default_version_has_its_own_badge() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    settle(&mut app, &ctx);
+    let catalog = sample_catalog();
+    let song = catalog
+        .songs
+        .iter()
+        .find(|s| s.versions.len() == 2)
+        .unwrap();
+    let v = &song.versions[1];
+    assert_eq!(v.format.codec, MediaCodec::Eac3);
+    app.cursor = Some(PlaybackCursor::new(
+        PlaylistId(2),
+        Entry {
+            id: EntryId(50),
+            media: v.media,
+            source: SelectedSource::from_path(v.path.clone()).unwrap(),
+            info: None,
+            error: None,
+        },
+    ));
+    app.shell.page = shell::Page::Album(catalog.albums[song.album].key.clone());
+    app.library.catalog = Arc::new(catalog);
+    let _ = ui_frame(&mut app, &ctx, 0.1, vec![]);
+    let output = ui_frame(&mut app, &ctx, 0.2, vec![]);
+    let badges: Vec<_> = painted_text(&output)
+        .into_iter()
+        .map(|(s, ..)| s)
+        .filter(|s| s.contains(" +1"))
+        .collect();
+    assert!(
+        badges.iter().any(|s| s.starts_with("E-AC-3 JOC")),
+        "badges {badges:?}"
+    );
+}
+
+#[test]
+fn list_view_contains_the_demo_if_filtered_for_demo() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    settle(&mut app, &ctx);
+    app.library.catalog = Arc::new(sample_catalog());
+    app.shell.page = shell::Page::Albums;
+    let _ = ui_frame(&mut app, &ctx, 0.0, vec![]);
+    for (time, label) in [(0.1, "Demo"), (0.6, "List")] {
+        let frame = ui_frame(&mut app, &ctx, time, vec![]);
+        let pos = painted_text(&frame)
+            .into_iter()
+            .find(|(s, ..)| s == label)
+            .unwrap()
+            .1
+            .center();
+        let _ = click_widget(&mut app, &ctx, pos, time + 0.1);
+    }
+    let output = ui_frame(&mut app, &ctx, 1.0, vec![]);
+    let labels: Vec<_> = painted_text(&output).into_iter().map(|(s, ..)| s).collect();
+    assert!(
+        labels
+            .iter()
+            .any(|s| s == "Built-in demo" || s == "Live synthesis"),
+        "labels {labels:?}"
+    );
+}

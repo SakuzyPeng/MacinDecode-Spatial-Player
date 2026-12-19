@@ -45,11 +45,14 @@ Default builds include embedded PoseBridge BLE/USB head tracking and device cont
   more — no playback required.
 - **Keep several playlists.** Create, rename, reorder, drag, copy or move items between lists. Close
   the app and it comes back to the same track and position, paused.
+- **Browse the library by album, song and artist.** Tags and covers come from the files; compilations,
+  discs and same-named albums are grouped by rule. One song's AC-4 and E-AC-3 releases are listed as its
+  versions, and identical copies appear once.
 - **Watch the scene in 3D.** Every audio object moves in space as playback advances, from any angle
   you like. One dBFS / LUFS-M button controls the scene and meter readings for all objects and LFE channel 0.
 - **Diagnose problems.** A diagnostics window shows buffering, decode and output state, so you can
   tell a file problem from a device problem.
-- **Play the built-in demo.** Press **Demo**, top right, and something is playing without a file of
+- **Play the built-in demo.** Click the **Built-in demo** tile on the Albums page and something is playing without a file of
   any kind — immersive AC-4 material is hard to come by. It loops by default, supports pause and
   playing once, and restores your file's saved position paused when stopped. It is synthesised in
   real time and never passes through the decoder, so it exercises the output path but says nothing
@@ -128,40 +131,40 @@ the checksum and build information attachments do not need to be installed. You 
 
 ## Five steps to your first playback
 
-1. Launch the app. No AC-4 or APAC file to hand? Press **Demo** in the top right and there is immediately
-   something to look at and listen to.
-2. Click **Add files** in the sidebar, or drag files onto the window.
-3. Pick a playlist at the top of the sidebar or click `⋯` to manage your lists. To add a playlist,
-   click `+`, enter a name and click **Create**. **Single-click** an item to inspect it.
-   **Double-click** (or press Enter, or right-click → Play) to start playback.
-4. Choose a playback mode under **Audio settings**, top right, and an output device in the dropdown
-   next to it.
-5. The transport at the bottom has previous / play / next, the timeline, volume, mute, and the
-   sequential, repeat-one, repeat-all and shuffle modes.
+1. Launch the app. No AC-4 or APAC file to hand? Click the **Built-in demo** tile on the Albums page and
+   there is immediately something to look at and listen to.
+2. Click **Add folder…** on the Albums page to scan a folder into the library, or **Add files** on the
+   Playlists page, or drag files onto the window.
+3. The navigation rail on the left switches between albums, songs, artists, playlists and search. In a song
+   table, **single-click** selects and **double-click** plays from that song. **New playlist** and
+   **Manage playlists** on the Playlists page create, rename, order and delete lists.
+4. Choose a playback mode on the **Settings** page, and an output device in the playback bar's device cell.
+5. The playback bar at the bottom has the queue, shuffle, previous, play/pause, next, repeat and volume;
+   click the cover on its left to open the **stage** and its 3D scene.
 
-Under **Volume leveling** above the volume slider, choose **Wait** to measure before playback
+Under **Volume leveling** in the playback bar, choose **Wait** to measure before playback
 or **Fast** to listen immediately and fade in the gain when ready. Both target −18 LUFS and
 reuse whole-track measurements for each output configuration. To scan a playlist in advance,
 use **Manage playlists → Measure loudness**. [How the first scan and playback paths work](docs/MANUAL.en.md#volume-leveling)
 
-Drag in the **3D scene** at the center of the window to orbit. The view stays where you release it.
+Drag in the 3D scene on the **stage** to orbit. The view stays where you release it.
 Use `Shift` + drag to pan and scroll to zoom. Select `ISO` / `TOP` / `BACK` / `SIDE` for a preset view
 or `RESET` to restore the default view. A separate button toggles perspective and orthographic projection.
 The scene draws at most 22 objects at once and says at the bottom left how many it left out.
 
-**Visual settings**, next to **Audio settings**, decides how the scene is drawn: element numbers
+**Settings → Visual & Stage** decides how the scene is drawn: element numbers
 (IDs), object loudness (LVL), fading persistently silent objects, and the meter bank strip to the
 right of the scene. The first three are on by default and the bank is off; all four are independent
 and remembered across restarts. What each one reads — the two rings on the floor, the nameplate above
 a cube, the four marks on a meter row — is in the
 [manual](docs/MANUAL.en.md#visual-settings).
 
-**For more detail:** **Details…** on the file card opens the bitstream details window, and the
+**For more detail:** **Bitstream details** on the playlists page or the stage opens the bitstream details window, and the
 **`...`** button next to the scene heading opens diagnostics.
 
 ## Choosing a playback mode
 
-Switch under **Audio settings**. Picking the wrong one costs nothing — mode changes are applied
+Switch on the **Settings** page. Picking the wrong one costs nothing — mode changes are applied
 live and do not interrupt decoding of the current track.
 
 ![Three playback paths. Windows object passthrough hands dynamic objects to Windows Spatial Audio; system spatial audio renders a speaker bed first and hands that over; Software binaural does HRTF, headphone compensation and limiting inside the player before producing two channels.](assets/readme/playback-paths.svg)
@@ -263,7 +266,7 @@ copies its directory (the one named `macindecode-ac4-player`) here; see
 
 **How do I go back to an earlier version after upgrading?**
 Earlier versions cannot open a v2 database. When upgrading from v1 the player saves a complete copy
-in the data folder. In the sidebar, open **⋯ → Manage playlists** and click **Open containing folder**
+in the data folder. On the Playlists page, open **Manage playlists** and click **Open containing folder**
 next to **v1 backup**. Note the selected filename. It may be `library.sqlite3.v1-backup` or have a
 suffix such as `.2` or `.3`. Use the exact name shown in the window. The numbers can be reused.
 
@@ -275,8 +278,8 @@ once you no longer need to go back.
 
 **A file was renamed or moved — now what?**
 If the player fingerprinted the full track before the move, the next scan of a library folder
-(**⋯ → Manage playlists → Add folder…**) can match its audio and relink every playlist.
-Manage playlists asks you to decide when several copies match. Fragmented MP4 files and files
+(**Settings → Library folders → Add folder…**) can match its audio and relink every playlist.
+**Settings → Library folders** asks you to decide when several copies match. Fragmented MP4 files and files
 moved before fingerprinting finished need manual location. Right-click the item → **Locate file…**
 to update the path in every playlist. Unreadable items stay in the list and can be retried at any time.
 

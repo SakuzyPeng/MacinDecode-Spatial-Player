@@ -1,5 +1,6 @@
 use super::*;
 use crate::app::settings_window::SettingsSection;
+use crate::app::shell;
 use crate::preferences::DataDirectory;
 
 mod demo;
@@ -8,16 +9,34 @@ mod export_layout;
 #[cfg(macinrender_output)]
 mod head_hold;
 mod library_scan;
+mod screens;
 
 fn open(path: &Path) -> (PlayerApp, egui::Context) {
     let context = egui::Context::default();
-    let app = PlayerApp::from_storage(
+    let mut app = PlayerApp::from_storage(
         &context,
         None,
         false,
         DataDirectory::at(path.into()).unwrap(),
     );
+    // Most of these tests act on a playlist; they start on its page.
+    app.shell.page = shell::Page::Playlists;
     (app, context)
+}
+
+/// Draw the window as `ui` does for the current page; the scene only when a
+/// renderer exists.
+fn draw_window(app: &mut PlayerApp, ui: &mut egui::Ui) {
+    if app.shell.page == shell::Page::Stage {
+        app.draw_stage_column(ui);
+        if app.scene_renderer_ready {
+            app.draw_scene(ui, None);
+        }
+    } else {
+        app.draw_rail(ui);
+        app.draw_playback_bar(ui);
+        app.draw_page(ui);
+    }
 }
 fn until(app: &mut PlayerApp, context: &egui::Context, predicate: impl Fn(&PlayerApp) -> bool) {
     until_with_timeout(app, context, Duration::from_secs(20), predicate);
@@ -153,37 +172,27 @@ fn viewport_frame(
         })
         .unwrap_or_default();
     events.insert(0, egui::Event::ModifiersChanged(modifiers));
-    // Deliver window-local input and collect shapes from the actual settings viewport.
-    let child_events = if app.settings_open {
-        std::mem::take(&mut events)
-    } else {
-        Vec::new()
-    };
-    let child_output = std::rc::Rc::new(std::cell::RefCell::new(None));
-    let capture = child_output.clone();
-    egui::Context::set_immediate_viewport_renderer(move |context, child| {
-        let size = resized.or(child.builder.inner_size).unwrap();
-        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
-        let mut raw = egui::RawInput {
-            viewport_id: child.ids.this,
-            screen_rect: Some(rect),
-            time: Some(time),
-            events: child_events.clone(),
-            focused: true,
-            ..Default::default()
-        };
-        raw.viewports.insert(
-            child.ids.this,
-            egui::ViewportInfo {
-                parent: Some(child.ids.parent),
-                inner_rect: Some(rect),
+    // The settings page is drawn on its own, at the size the settings
+    // window used to have, so its layout tests keep their geometry.
+    if app.shell.page == shell::Page::Settings {
+        let size = resized.unwrap_or(app.shell.settings_size);
+        let mut output = context.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                time: Some(time),
+                events,
+                focused: true,
                 ..Default::default()
             },
+            |ui| {
+                app.draw_settings_page(ui);
+                #[cfg(posebridge_input)]
+                app.draw_posebridge_window(context);
+            },
         );
-        let mut output = context.run_ui(raw, child.viewport_ui_cb);
         output.textures_delta.clear();
-        capture.replace(Some(output));
-    });
+        return output;
+    }
     let mut output = context.run_ui(
         egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
@@ -196,26 +205,14 @@ fn viewport_frame(
             ..Default::default()
         },
         |ui| {
-            app.draw_header(ui);
-            app.draw_source_sidebar(ui);
-            app.draw_transport(ui);
-            if app.scene_renderer_ready {
-                app.draw_scene(ui, None);
-            }
-            context.set_embed_viewports(false);
-            app.draw_unified_settings_window(context);
-            context.set_embed_viewports(true);
+            draw_window(app, ui);
+            app.cover_dialog(context);
             #[cfg(posebridge_input)]
             app.draw_posebridge_window(context);
             for action in crate::playlist_ui::management(
                 context,
                 &app.library.summaries,
                 app.library.v1_backup.as_deref(),
-                &crate::playlist_ui::Folders {
-                    roots: &app.library.roots,
-                    prompts: &app.library.relink_prompts,
-                    conflict: None,
-                },
                 &mut app.playlist_ui,
             ) {
                 app.handle_playlist_action(action);
@@ -223,7 +220,7 @@ fn viewport_frame(
         },
     );
     output.textures_delta.clear();
-    child_output.take().unwrap_or(output)
+    output
 }
 
 fn click_widget(
@@ -313,7 +310,7 @@ fn changing_language_before_boot_survives_loading_and_the_next_launch() {
 
         // Drive only the UI until the click, leaving Boot queued regardless
         // of how quickly the library thread started up.
-        app.settings_open = true;
+        app.shell.page = shell::Page::Settings;
         app.settings_section = SettingsSection::Language;
         let label = match chosen {
             LanguagePreference::Fixed(language) => language.native_name().to_owned(),
@@ -356,7 +353,7 @@ fn changing_language_before_boot_survives_loading_and_the_next_launch() {
 fn the_selected_settings_section_survives_an_automatic_backend() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, context) = open(dir.path());
-    app.settings_open = true;
+    app.shell.page = shell::Page::Settings;
     app.settings_section = SettingsSection::Headphones;
     for time in [0.0, 0.1] {
         let _ = ui_frame(&mut app, &context, time, vec![]);
@@ -371,9 +368,9 @@ fn head_tracking_source_fits_beside_the_settings_sidebar_title() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, context) = open(dir.path());
     crate::theme::install(&context);
-    app.settings_open = true;
+    app.shell.page = shell::Page::Settings;
     app.settings_section = SettingsSection::Head;
-    app.settings_size = egui::vec2(660.0, 500.0);
+    app.shell.settings_size = egui::vec2(660.0, 500.0);
     for (frame, source) in (0..).zip(HeadSource::ALL) {
         if !source.available() {
             continue;
@@ -455,7 +452,7 @@ fn posebridge_summary_follows_the_interface_language() {
     until(&mut app, &context, |app| {
         app.output.head_snapshot().status == HeadStatus::BridgeWaiting
     });
-    app.settings_open = true;
+    app.shell.page = shell::Page::Settings;
     app.settings_section = SettingsSection::Head;
     let _ = ui_frame(&mut app, &context, 0.0, vec![]);
 
@@ -502,7 +499,7 @@ fn posebridge_device_window_requires_the_selected_head_source() {
     settings.posebridge.device.id = "unused-test-port".into();
     settings.posebridge.device.mounting = [1, 2, 3];
     app.output.install_settings(settings.clone());
-    app.settings_open = true;
+    app.shell.page = shell::Page::Settings;
     app.settings_section = SettingsSection::Head;
     let _ = ui_frame(&mut app, &context, 0.0, vec![]);
     let output = ui_frame(&mut app, &context, 0.1, vec![]);
@@ -514,7 +511,7 @@ fn posebridge_device_window_requires_the_selected_head_source() {
         .center();
     let _ = click_widget(&mut app, &context, panel_button, 0.2);
     assert!(app.bridge_ui.is_open());
-    app.settings_open = false;
+    app.shell.page = shell::Page::Albums;
 
     let connect_enabled = |output: &egui::FullOutput| {
         !output
@@ -829,7 +826,7 @@ fn headphone_mode_switches_and_bypass_preserve_all_three_profile_choices() {
     let mut settings = app.output.settings().clone();
     settings.mode = SpatialBackendKind::SafBinaural;
     app.output.install_settings(settings);
-    app.settings_open = true;
+    app.shell.page = shell::Page::Settings;
     app.settings_section = SettingsSection::Headphones;
     let _ = ui_frame(&mut app, &context, 0.0, vec![]);
     let mut time = 0.2;
@@ -954,9 +951,9 @@ fn live_hptf_updates_keep_the_page_enabled_and_accept_the_next_edit() {
     until(&mut app, &context, |a| {
         a.output.hptf_is_applied(a.output.settings())
     });
-    app.settings_open = true;
+    app.shell.page = shell::Page::Settings;
     app.settings_section = SettingsSection::Headphones;
-    app.settings_size = egui::vec2(820., 1000.);
+    app.shell.settings_size = egui::vec2(820., 1000.);
     let _ = ui_frame(&mut app, &context, 0., vec![]);
 
     let bounds = |page: &egui::FullOutput, label: &str| {
@@ -1072,7 +1069,7 @@ fn the_pair_applies_both_profiles_and_their_common_trim_together() {
     until(&mut app, &context, |app| {
         app.output.active_hptf() == Some([left, right])
     });
-    app.settings_open = true;
+    app.shell.page = shell::Page::Settings;
     app.settings_section = SettingsSection::Headphones;
     let _ = ui_frame(&mut app, &context, 0.0, vec![]);
     let _ = ui_frame(&mut app, &context, 0.1, vec![]);
@@ -1101,7 +1098,7 @@ fn audio_page_round_trips_preserve_choices_until_a_tab_is_clicked() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, context) = open(dir.path());
     crate::theme::install(&context);
-    app.settings_open = true;
+    app.shell.page = shell::Page::Settings;
     let mut settings = OutputSettings {
         null_output: true,
         mode: SpatialBackendKind::SafBinaural,
@@ -1191,7 +1188,7 @@ fn actual_widgets_select_on_single_click_play_on_double_click_and_create_lists()
     assert_eq!(app.cursor.as_ref().unwrap().entry.id, second);
     let add = painted_text(&output)
         .iter()
-        .find(|(text, _, _)| text == "+")
+        .find(|(text, _, _)| text == "New playlist")
         .unwrap()
         .1
         .center();
@@ -1221,9 +1218,11 @@ fn chinese_playlist_buttons_distinguish_create_reset_and_rename() {
     settle(&mut app, &ctx);
     crate::i18n::set_language(crate::i18n::Language::SimplifiedChinese);
     let original = app.library.summaries[0].name.clone();
+    // The topmost match: the management window paints over the page.
     let position = |frame: &egui::FullOutput, label: &str| {
         painted_text(frame)
             .into_iter()
+            .rev()
             .find(|(s, rect, clip)| s == label && clip.contains(rect.center()))
             .unwrap_or_else(|| panic!("missing {label}"))
             .1
@@ -1231,7 +1230,7 @@ fn chinese_playlist_buttons_distinguish_create_reset_and_rename() {
     };
     let _ = ui_frame(&mut app, &ctx, 0.0, vec![]);
     let frame = ui_frame(&mut app, &ctx, 0.1, vec![]);
-    click_widget(&mut app, &ctx, position(&frame, "+"), 0.2);
+    click_widget(&mut app, &ctx, position(&frame, "新建播放列表"), 0.2);
     let frame = ui_frame(&mut app, &ctx, 0.4, vec![]);
     click_widget(&mut app, &ctx, position(&frame, "新建播放列表"), 0.5);
     let frame = ui_frame(&mut app, &ctx, 0.6, vec![egui::Event::Text("草稿".into())]);
@@ -1567,7 +1566,12 @@ fn playlist_management_shows_the_backup_chosen_on_retry_in_both_languages() {
 
     let _ = ui_frame(&mut app, &ctx, 0.0, vec![]);
     let header = painted_text(&ui_frame(&mut app, &ctx, 0.1, vec![]));
-    let button = header.iter().find(|(s, ..)| s == "⋯").unwrap().1.center();
+    let button = header
+        .iter()
+        .find(|(s, ..)| s == "Manage playlists")
+        .unwrap()
+        .1
+        .center();
     click_widget(&mut app, &ctx, button, 0.2);
     for (time, language) in [(0.5, Language::English), (0.8, Language::SimplifiedChinese)] {
         i18n::with_language(language, || {
@@ -1585,21 +1589,22 @@ fn playlist_management_shows_the_backup_chosen_on_retry_in_both_languages() {
 }
 
 #[test]
-fn playlist_header_buttons_toggle_the_management_window() {
+fn playlist_page_buttons_toggle_the_management_window() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, ctx) = open(dir.path());
     settle(&mut app, &ctx);
     let _ = ui_frame(&mut app, &ctx, 0.0, vec![]);
     let header = painted_text(&ui_frame(&mut app, &ctx, 0.1, vec![]));
     let button = |label| header.iter().find(|(s, ..)| s == label).unwrap().1.center();
+    let (new, manage) = ("New playlist", "Manage playlists");
     for (index, (label, open)) in [
-        ("+", true),
-        ("+", false),
-        ("⋯", true),
-        ("⋯", false),
-        ("⋯", true),
-        ("+", true),
-        ("+", false),
+        (new, true),
+        (new, false),
+        (manage, true),
+        (manage, false),
+        (manage, true),
+        (new, true),
+        (new, false),
     ]
     .into_iter()
     .enumerate()
@@ -1607,13 +1612,12 @@ fn playlist_header_buttons_toggle_the_management_window() {
         let time = f64::from(u32::try_from(index).unwrap()) + 1.0;
         click_widget(&mut app, &ctx, button(label), time);
         let frame = ui_frame(&mut app, &ctx, time + 0.5, vec![]);
-        assert_eq!(
-            painted_text(&frame)
-                .iter()
-                .any(|(s, ..)| s == "Manage playlists"),
-            open,
-            "{index}: {label}"
-        );
+        // The page's own button, and the window's title while it is open.
+        let titles = painted_text(&frame)
+            .iter()
+            .filter(|(s, ..)| s == manage)
+            .count();
+        assert_eq!(titles == 2, open, "{index}: {label}");
     }
 }
 
@@ -1630,7 +1634,7 @@ fn bitstream_details_button_toggles_the_details_window() {
     app.browse.saved.focus = Some(app.library.browse.as_ref().unwrap().entries[0].id);
     // Inspection is keyed by the library's canonical path, including the
     // verbatim prefix on Windows.
-    let inspected = app.selected_path().unwrap().to_owned();
+    let inspected = app.inspected_path().unwrap().to_owned();
     until(&mut app, &ctx, |a| {
         matches!(
             a.inspection.state(&inspected),
@@ -1641,7 +1645,7 @@ fn bitstream_details_button_toggles_the_details_window() {
     let frame = ui_frame(&mut app, &ctx, 0.1, vec![]);
     let details = painted_text(&frame)
         .into_iter()
-        .find(|(s, ..)| s == "Details…")
+        .find(|(s, ..)| s == "Bitstream details")
         .unwrap()
         .1
         .center();
@@ -1685,7 +1689,7 @@ fn playlist_rows_expose_the_title_and_selection_to_screen_readers() {
 }
 
 #[test]
-fn sidebar_titles_and_status_fit_at_default_and_minimum_window_sizes() {
+fn the_playlists_page_fits_its_rows_actions_and_status_at_default_and_minimum_sizes() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, context) = open(dir.path());
     crate::theme::install(&context);
@@ -1712,20 +1716,11 @@ fn sidebar_titles_and_status_fit_at_default_and_minimum_window_sizes() {
                         screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
                         ..Default::default()
                     },
-                    |ui| {
-                        app.draw_header(ui);
-                        app.draw_source_sidebar(ui);
-                        app.draw_transport(ui);
-                    },
+                    |ui| draw_window(&mut app, ui),
                 );
                 output.textures_delta.clear();
             }
             let text = painted_text(&output);
-            let title = text
-                .iter()
-                .find(|(value, _, _)| value == "BITSTREAM INFO")
-                .expect("bitstream title")
-                .1;
             let status = text
                 .iter()
                 .find(|(value, _, _)| value == "Library ready" || value.starts_with("Not saved:"))
@@ -1742,46 +1737,17 @@ fn sidebar_titles_and_status_fit_at_default_and_minimum_window_sizes() {
                     "{label} clipped at {size:?}: {frame:?} in {clip:?}"
                 );
             }
-            let source_card = output
-                .shapes
-                .iter()
-                .filter_map(|s| match &s.shape {
-                    egui::Shape::Rect(r)
-                        if r.fill == crate::theme::SURFACE
-                            && r.rect.width() > 200.0
-                            && r.rect.right() < 310.0 =>
-                    {
-                        Some(r.rect)
-                    }
-                    _ => None,
-                })
-                .min_by(|a, b| a.top().total_cmp(&b.top()))
-                .expect("playlist card");
-            assert!(
-                source_card.bottom() + 8.0 < title.top(),
-                "card overlaps title at {size:?}: {source_card:?}, {title:?}"
-            );
-            assert!(status.1.bottom() < source_card.bottom());
             assert!(
                 text.iter().any(|(label, rect, clip)| {
-                    label == "song-0"
-                        && source_card.contains_rect(*rect)
-                        && clip.contains_rect(*rect)
-                        && clip.height() >= 40.0
+                    label == "song-0" && clip.contains_rect(*rect) && clip.height() >= 40.0
                 }),
                 "no complete playlist row at {size:?}"
-            );
-            assert_eq!(
-                text.iter()
-                    .any(|(label, rect, _)| label == "song-0" && rect.top() > title.bottom()),
-                size.y > 620.0,
-                "the cover header should only appear when it fits"
             );
             assert!(
                 text.iter()
                     .filter(|(value, _, _)| value.contains("song-"))
                     .count()
-                    < 15,
+                    < 25,
                 "virtual rows painted offscreen songs"
             );
         }
@@ -1878,7 +1844,7 @@ fn inspection_and_playback_share_the_open_media_and_explicit_retry_opens_fresh()
     let list = app.library.desired_browse.unwrap();
     app.library.mutate(Mutation::Add(list, vec![path]));
     settle(&mut app, &context);
-    let inspected = app.browsed_media().unwrap().open().unwrap();
+    let inspected = app.inspected_media().unwrap().open().unwrap();
     let entry = app.library.browse.as_ref().unwrap().entries[0].id;
     app.play_browsed_entry(entry);
     let playing = app.playback_media().unwrap().open().unwrap();
@@ -1900,7 +1866,7 @@ fn inspection_only_releases_the_open_file_when_a_report_is_finished() {
     app.library.mutate(Mutation::Add(id, vec![path]));
     settle(&mut app, &context);
     until(&mut app, &context, |app| !app.inspection.has_pending());
-    let source = app.browsed_media().unwrap();
+    let source = app.inspected_media().unwrap();
     let opened = source.open().unwrap();
     let weak = Arc::downgrade(&opened);
     drop(opened);
@@ -2208,58 +2174,6 @@ fn screen_edits_reach_the_settings_only_when_applied_and_valid() {
 }
 
 #[test]
-fn toolbar_device_and_actions_paint_on_the_same_row() {
-    use crate::ui_kit::tests::painted_frame_at;
-    let directory = tempfile::tempdir().unwrap();
-    let (mut app, context) = open(directory.path());
-    crate::theme::install(&context);
-    context.enable_accesskit();
-    for width in [920., 1180.] {
-        let mut output = context.run_ui(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(width, 760.),
-                )),
-                ..Default::default()
-            },
-            |ui| app.draw_header(ui),
-        );
-        output.textures_delta.clear();
-        let combo = output
-            .platform_output
-            .accesskit_update
-            .as_ref()
-            .unwrap()
-            .nodes
-            .iter()
-            .find(|(_, n)| n.role() == egui::accesskit::Role::ComboBox)
-            .unwrap()
-            .1
-            .bounds()
-            .unwrap();
-        #[allow(clippy::cast_possible_truncation)]
-        let device = painted_frame_at(
-            &output,
-            egui::pos2(
-                combo.x0.midpoint(combo.x1) as f32,
-                combo.y0.midpoint(combo.y1) as f32,
-            ),
-        );
-        let text = painted_text(&output);
-        for label in ["Audio settings", "Visual settings", "About"] {
-            let pos = text.iter().find(|(s, ..)| s == label).unwrap().1.center();
-            let button = painted_frame_at(&output, pos);
-            assert!(
-                (button.top() - device.top()).abs() <= 0.5
-                    && (button.bottom() - device.bottom()).abs() <= 0.5,
-                "{width} {label}: {button:?} / {device:?}"
-            );
-        }
-    }
-}
-
-#[test]
 fn room_value_badges_actions_and_switches_have_equal_painted_heights() {
     use crate::ui_kit::{CONTROL_HEIGHT, tests::painted_frame_at};
     let directory = tempfile::tempdir().unwrap();
@@ -2504,7 +2418,7 @@ fn the_room_settings_can_scroll_to_apply_at_the_default_window_size() {
     app.room_screen_draft = Some(draft);
     app.output.install_settings(settings);
     app.settings_section = SettingsSection::Room;
-    app.settings_open = true;
+    app.shell.page = shell::Page::Settings;
 
     let visible = |output: &egui::FullOutput, label: &str| {
         painted_text(output)
@@ -2696,6 +2610,7 @@ fn releasing_a_small_scene_drag_preserves_the_dragged_angles() {
     let directory = tempfile::tempdir().unwrap();
     let (mut app, context) = open(directory.path());
     settle(&mut app, &context);
+    app.shell.page = shell::Page::Stage;
     app.scene_renderer_ready = true;
     let start = egui::pos2(700., 350.);
     let end = start + egui::vec2(10., 10.);
@@ -2731,6 +2646,7 @@ fn the_scene_button_seats_and_stands_the_idle_listener() {
     let directory = tempfile::tempdir().unwrap();
     let (mut app, context) = open(directory.path());
     settle(&mut app, &context);
+    app.shell.page = shell::Page::Stage;
     app.scene_renderer_ready = true;
     let settings = app.output.settings().clone();
     let button = |output: &egui::FullOutput, label: &str| {
@@ -2903,8 +2819,17 @@ fn skin_import_switch_override_and_restore_use_the_visual_settings_widgets() {
             .1
             .center()
     };
-    let _ = click_widget(&mut app, &context, widget(&output, "Visual settings"), 1.0);
-    assert!(app.settings_open);
+    // The rail's Settings cell, then the visual section.
+    let rail = painted_text(&output)
+        .into_iter()
+        .find(|(text, _, _)| text == "Settings")
+        .unwrap()
+        .1
+        .center();
+    let _ = click_widget(&mut app, &context, rail, 0.5);
+    assert_eq!(app.shell.page, shell::Page::Settings);
+    let output = ui_frame(&mut app, &context, 0.7, vec![]);
+    let _ = click_widget(&mut app, &context, widget(&output, "Visual & Stage"), 1.0);
     assert_eq!(app.settings_section, SettingsSection::Visual);
     let output = ui_frame(&mut app, &context, 1.2, vec![]);
     assert!(
@@ -2946,7 +2871,7 @@ fn skin_import_switch_override_and_restore_use_the_visual_settings_widgets() {
     assert_eq!(skin.detected, BodyType::Steve);
     assert_eq!(skin.model, BodyType::Alex);
     assert_eq!(app.preferences.skins.entries.len(), 2);
-    app.settings_open = true;
+    app.shell.page = shell::Page::Settings;
     app.settings_section = SettingsSection::Visual;
     let _ = ui_frame(&mut app, &context, 0.0, vec![]);
     let output = ui_frame(&mut app, &context, 0.1, vec![]);
@@ -3084,7 +3009,7 @@ fn removing_the_selected_skin_keeps_the_original_png_and_restores_the_default() 
         "{}.png",
         app.preferences.skins.selected.as_ref().unwrap()
     ));
-    app.settings_open = true;
+    app.shell.page = shell::Page::Settings;
     app.settings_section = SettingsSection::Visual;
     let _ = ui_frame(&mut app, &context, 0., vec![]);
     let output = ui_frame(&mut app, &context, 0.2, vec![]);
@@ -3177,7 +3102,7 @@ fn a_saved_skin_missing_from_the_list_is_reported_in_the_current_language() {
     // The page derives the message from the saved selection, so it is not
     // frozen in the language that was current when the app started.
     assert!(app.skins.error.is_none());
-    app.settings_open = true;
+    app.shell.page = shell::Page::Settings;
     app.settings_section = SettingsSection::Visual;
     let shown = |app: &mut PlayerApp, time| {
         let _ = ui_frame(app, &context, time, vec![]);
@@ -3332,9 +3257,7 @@ fn meter_bank_frame(
         },
         |ui| {
             // Reserve space using the actual panels, including the bottom bar.
-            app.draw_header(ui);
-            app.draw_source_sidebar(ui);
-            app.draw_transport(ui);
+            app.draw_stage_column(ui);
             bank_rect = ui.available_rect_before_wrap();
             bank_rect.min.x = bank_rect.right() - 240.0;
             let start = context.graphics(|layers| layers.get(ui.layer_id()).unwrap().next_idx().0);
@@ -3644,7 +3567,7 @@ fn missing_catalog_rows_can_be_forgotten_individually_or_together_across_restart
     settings.headphones.shared.profile = hptf.join("a.txt").to_str().unwrap().to_owned();
     settings.headphones.pair.left = hptf.join("b.txt").to_str().unwrap().to_owned();
     app.output.install_settings(settings.clone());
-    app.settings_open = true;
+    app.shell.page = shell::Page::Settings;
     app.settings_section = SettingsSection::Headphones;
     let click = |app: &mut PlayerApp, context: &egui::Context, label: &str, time| {
         let _ = ui_frame(app, context, time, vec![]);
@@ -3689,7 +3612,7 @@ fn missing_catalog_rows_can_be_forgotten_individually_or_together_across_restart
     );
     assert_eq!(app.output.settings().headphones, settings.headphones);
     assert!(app.sofa.files[0].is_missing());
-    app.settings_open = true;
+    app.shell.page = shell::Page::Settings;
     app.settings_section = SettingsSection::SafHrtf;
     click(&mut app, &context, "Clear missing (1)", 0.0);
     assert!(app.sofa.files.is_empty());
@@ -3935,26 +3858,6 @@ fn failed_profile_save_releases_staging_and_preserves_later_import_adjustments()
     app.library.shutdown();
 }
 
-#[test]
-fn settings_reopen_at_the_last_native_viewport_size() {
-    let directory = tempfile::tempdir().unwrap();
-    let (mut app, context) = open(directory.path());
-    let size = egui::vec2(930.0, 725.0);
-    app.toggle_settings(false, &context);
-    viewport_frame(&mut app, &context, 0.0, vec![], Some(size));
-    assert_eq!(app.settings_size, size);
-    app.toggle_settings(false, &context);
-    assert!(!app.settings_open);
-    ui_frame(&mut app, &context, 0.1, vec![]);
-    app.toggle_settings(true, &context);
-    ui_frame(&mut app, &context, 0.2, vec![]);
-    assert_eq!(app.settings_size, size);
-    assert_eq!(app.settings_section, SettingsSection::Visual);
-    app.toggle_settings(false, &context);
-    assert!(app.settings_open);
-    assert_eq!(app.settings_section, SettingsSection::Output);
-}
-
 #[cfg(macinrender_output)]
 #[test]
 fn volume_leveling_switch_shares_one_persisted_setting_without_changing_master_volume() {
@@ -3970,26 +3873,34 @@ fn volume_leveling_switch_shares_one_persisted_setting_without_changing_master_v
     app.muted = true;
     let _ = ui_frame(&mut app, &ctx, 0., vec![]);
     let before = ui_frame(&mut app, &ctx, 0.1, vec![]);
-    let (_, bounds, clip) = painted_text(&before)
+    // The playback bar's leveling cell names the mode and offers the others.
+    let (_, cell, clip) = painted_text(&before)
         .into_iter()
+        .find(|(s, _, _)| s == "Off")
+        .unwrap();
+    assert!(clip.contains_rect(cell));
+    click_widget(&mut app, &ctx, cell.center(), 0.15);
+    let menu = ui_frame(&mut app, &ctx, 0.20, vec![]);
+    let (_, bounds, _) = painted_text(&menu)
+        .into_iter()
+        .rev()
         .find(|(s, _, _)| s == "Fast")
         .unwrap();
-    assert!(clip.contains_rect(bounds));
-    click_widget(&mut app, &ctx, bounds.center(), 0.2);
+    click_widget(&mut app, &ctx, bounds.center(), 0.25);
     assert_eq!(
         app.preferences.volume_leveling,
         crate::preferences::LevelingMode::Fast
     );
     assert!(app.muted && (app.volume - 0.63).abs() < f32::EPSILON);
-    app.settings_open = true;
+    app.shell.page = shell::Page::Settings;
     app.settings_section = SettingsSection::Output;
     // Windows has a fourth engine card. Exercise the same two-row layout on
     // macOS and scroll the leveling card into view before inspecting its text.
-    app.settings_size = egui::vec2(720., 640.);
+    app.shell.settings_size = egui::vec2(720., 640.);
     let _ = ui_frame(&mut app, &ctx, 0.5, vec![]);
     let scroll = scroll_at(
-        app.settings_size.to_pos2() * 0.5,
-        -app.settings_size.y * 0.5,
+        app.shell.settings_size.to_pos2() * 0.5,
+        -app.shell.settings_size.y * 0.5,
     );
     let _ = ui_frame(&mut app, &ctx, 0.6, scroll);
     let settings = ui_frame(&mut app, &ctx, 0.8, vec![]);
@@ -4319,6 +4230,7 @@ fn load_display_track(directory: &Path, lyrics: bool) -> (PlayerApp, egui::Conte
     settle(&mut app, &ctx);
     let entry = app.library.browse.as_ref().unwrap().entries[0].clone();
     app.cursor = Some(PlaybackCursor::new(id, entry));
+    app.shell.page = shell::Page::Stage;
     app.sync_lyrics(&ctx);
     let deadline = Instant::now() + Duration::from_secs(4);
     while app.lyrics.load.pending() {
@@ -4326,6 +4238,64 @@ fn load_display_track(directory: &Path, lyrics: bool) -> (PlayerApp, egui::Conte
         std::thread::sleep(Duration::from_millis(5));
     }
     (app, ctx)
+}
+
+#[test]
+fn docked_cover_can_be_enlarged_and_hidden() {
+    let directory = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = load_display_track(directory.path(), false);
+    app.preferences.lyrics.switch_ms = 0;
+    let cover = |frame: &egui::FullOutput| {
+        frame.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Mesh(mesh) if mesh.texture_id != egui::TextureId::default() => {
+                Some(mesh.calc_bounds())
+            }
+            _ => None,
+        })
+    };
+    let _ = ui_frame(&mut app, &ctx, 0., vec![]);
+    let frame = ui_frame(&mut app, &ctx, 0.1, vec![]);
+    let rect = cover(&frame).unwrap();
+    assert!(rect.width() > rect.height());
+    click_widget(&mut app, &ctx, rect.center(), 0.2);
+    let _ = ui_frame(&mut app, &ctx, 0.4, vec![]);
+    assert!(ctx.memory(|m| m.top_modal_layer().is_some()));
+    click_widget(&mut app, &ctx, ctx.content_rect().center(), 0.6);
+    let _ = ui_frame(&mut app, &ctx, 0.9, vec![]);
+    assert!(ctx.memory(|m| m.top_modal_layer().is_none()));
+    app.preferences.lyrics.style.cover = false;
+    assert!(app.docked_cover(&ctx).is_none());
+    assert!(cover(&ui_frame(&mut app, &ctx, 1.0, vec![])).is_none());
+}
+
+#[cfg(macinrender_output)]
+#[test]
+fn stage_leveling_menu_changes_the_playback_bar_setting() {
+    let directory = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(directory.path());
+    settle(&mut app, &ctx);
+    app.shell.enter_stage();
+    let _ = ui_frame(&mut app, &ctx, 0., vec![]);
+    let frame = ui_frame(&mut app, &ctx, 0.1, vec![]);
+    let position = |frame: &egui::FullOutput, label: &str| {
+        painted_text(frame)
+            .into_iter()
+            .rev()
+            .find(|(text, _, _)| text == label)
+            .unwrap()
+            .1
+            .center()
+    };
+    click_widget(&mut app, &ctx, position(&frame, "Off"), 0.2);
+    let menu = ui_frame(&mut app, &ctx, 0.3, vec![]);
+    click_widget(&mut app, &ctx, position(&menu, "Fast"), 0.4);
+    assert_eq!(
+        app.preferences.volume_leveling,
+        crate::preferences::LevelingMode::Fast
+    );
+    app.shell.leave_stage();
+    let bar = ui_frame(&mut app, &ctx, 0.6, vec![]);
+    assert!(position(&bar, "Fast").y > ctx.content_rect().bottom() - shell::BOTTOM_BAND);
 }
 
 #[test]
@@ -4356,12 +4326,17 @@ fn cover_only_tracks_follow_the_selected_placement_and_return_to_the_transport()
         assert_eq!(frame.is_some(), expected);
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
             app.lyric_menu(ui);
-            app.transport_art(ui, egui::pos2(10., 100.), 140.);
+            app.draw_stage_column(ui);
         });
         output.textures_delta.clear();
         let labels = painted_text(&output);
         assert_eq!(labels.iter().any(|(s, ..)| s == "Album"), expected);
-        assert_eq!(labels.iter().any(|(s, ..)| s == "header"), !expected);
+        // The stage column keeps the cover unless lyrics put it on the stage.
+        let docked = output.shapes.iter().any(|shape| {
+            matches!(&shape.shape, egui::Shape::Mesh(mesh)
+                if mesh.texture_id != egui::TextureId::default())
+        });
+        assert_eq!(docked, !app.cover_on_stage(), "{mode:?} placed={placed}");
         app.preferences.lyrics.style.cover = false;
         assert!(app.playback_lyrics(&ctx, 1.6).is_none());
     }
@@ -4510,8 +4485,7 @@ fn lyric_inspector_keeps_stage_and_controls_separate_at_supported_widths() {
                 ..Default::default()
             },
             |ui| {
-                app.draw_source_sidebar(ui);
-                app.draw_transport(ui);
+                app.draw_stage_column(ui);
                 app.draw_meter_bank(ui, None);
                 app.draw_scene(ui, None);
             },
@@ -4555,7 +4529,8 @@ fn lyric_inspector_keeps_stage_and_controls_separate_at_supported_widths() {
                 );
             }
         }
-        assert_eq!(labels.iter().any(|(s, ..)| s == "METER BANK"), w >= 1360.);
+        // The stage column is 330 px: the bank fits beside the inspector from 1500.
+        assert_eq!(labels.iter().any(|(s, ..)| s == "METER BANK"), w >= 1500.);
         assert!(app.meter_bank_open);
     }
 }
@@ -4731,9 +4706,7 @@ fn lyric_inspector_motion_is_reachable_in_the_smallest_window() {
             },
             |ui| {
                 ui.input_mut(|i| i.smooth_scroll_delta.y = scroll);
-                app.draw_header(ui);
-                app.draw_source_sidebar(ui);
-                app.draw_transport(ui);
+                app.draw_stage_column(ui);
                 app.draw_meter_bank(ui, None);
                 app.draw_scene(ui, None);
             },

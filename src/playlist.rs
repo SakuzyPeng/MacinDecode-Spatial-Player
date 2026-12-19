@@ -62,6 +62,20 @@ pub struct PlaylistSummary {
     pub name: String,
     pub count: usize,
     pub mode: PlaybackMode,
+    /// The "Now Playing" list: filled by playing from the library, never
+    /// renamed or deleted, and named by the interface rather than by `name`.
+    pub now_playing: bool,
+}
+
+impl PlaylistSummary {
+    /// The name to show: the stored one, or the interface's for Now Playing.
+    pub fn display_name(&self) -> String {
+        if self.now_playing {
+            crate::i18n::tr::playlist_now_playing()
+        } else {
+            self.name.clone()
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -381,6 +395,7 @@ mod tests {
                 name: "A".into(),
                 count: ids.len(),
                 mode: PlaybackMode::Sequential,
+                now_playing: false,
             },
             ids.iter()
                 .map(|id| Entry {
