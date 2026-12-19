@@ -326,13 +326,18 @@ pub fn contents(
             browse.saved.scroll_entry = list.entries.get(top).map(|e| e.id);
             browse.saved.scroll_offset =
                 (output.state.offset.y - top as f32 * stride).clamp(0.0, stride);
-            if let Some(payload) = ui
-                .interact(
-                    rect,
-                    ui.id().with("playlist-drop-tail"),
-                    egui::Sense::hover(),
-                )
-                .dnd_release_payload::<DragEntries>()
+            // Only the empty space after the last row appends. The header
+            // and the scrollbar must never accept a drop.
+            let body = output.inner_rect;
+            let end = body.top() + output.content_size.y - output.state.offset.y;
+            if end < body.bottom()
+                && let Some(payload) = ui
+                    .interact(
+                        body.with_min_y(end.max(body.top())),
+                        ui.id().with("playlist-drop-tail"),
+                        egui::Sense::hover(),
+                    )
+                    .dnd_release_payload::<DragEntries>()
                 && payload.playlist == list.summary.id
             {
                 actions.push(Action::Drop {

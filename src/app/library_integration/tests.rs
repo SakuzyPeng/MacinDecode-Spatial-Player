@@ -1373,11 +1373,36 @@ fn enter_plays_the_focused_song_after_pointer_leaves_the_list() {
     );
 }
 
+fn drag_row(
+    app: &mut PlayerApp,
+    context: &egui::Context,
+    from: egui::Pos2,
+    to: egui::Pos2,
+    time: f64,
+) {
+    let mouse = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let _ = ui_frame(
+        app,
+        context,
+        time,
+        vec![egui::Event::PointerMoved(from), mouse(from, true)],
+    );
+    let _ = ui_frame(
+        app,
+        context,
+        time + 0.1,
+        vec![egui::Event::PointerMoved(to)],
+    );
+    let _ = ui_frame(app, context, time + 0.2, vec![mouse(to, false)]);
+    settle(app, context);
+}
+
 #[test]
-#[allow(
-    clippy::too_many_lines,
-    reason = "one input sequence carries selection and pointer state through the group drag"
-)]
 fn modifier_selection_select_all_and_group_drag_use_actual_row_events() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, context) = open(dir.path());
@@ -1449,49 +1474,32 @@ fn modifier_selection_select_all_and_group_drag_use_actual_row_events() {
     assert_eq!(app.browse.selected.len(), 4);
     let _ = click_widget(&mut app, &context, points[0], 5.0);
     let _ = click_with_modifiers(&mut app, &context, points[2], 6.0, command);
-    let target = points[3] + egui::vec2(0.0, 8.0);
-    let _ = ui_frame(
-        &mut app,
-        &context,
-        7.0,
-        vec![
-            egui::Event::PointerMoved(points[0]),
-            egui::Event::PointerButton {
-                pos: points[0],
-                button: egui::PointerButton::Primary,
-                pressed: true,
-                modifiers: egui::Modifiers::NONE,
-            },
-        ],
-    );
-    let _ = ui_frame(
-        &mut app,
-        &context,
-        7.1,
-        vec![egui::Event::PointerMoved(target)],
-    );
-    let _ = ui_frame(
-        &mut app,
-        &context,
-        7.2,
-        vec![egui::Event::PointerButton {
-            pos: target,
-            button: egui::PointerButton::Primary,
-            pressed: false,
-            modifiers: egui::Modifiers::NONE,
-        }],
-    );
-    settle(&mut app, &context);
-    let order: Vec<_> = app
-        .library
-        .browse
-        .as_ref()
-        .unwrap()
-        .entries
+    let order = |app: &PlayerApp| {
+        app.library
+            .browse
+            .as_ref()
+            .unwrap()
+            .entries
+            .iter()
+            .map(|entry| entry.id)
+            .collect::<Vec<_>>()
+    };
+    let header = text
         .iter()
-        .map(|entry| entry.id)
-        .collect();
-    assert_eq!(order, [ids[1], ids[3], ids[0], ids[2]]);
+        .find(|(s, ..)| s == &tr::library_column_title())
+        .unwrap()
+        .1
+        .center();
+    drag_row(&mut app, &context, points[0], header, 7.0);
+    assert_eq!(order(&app), ids, "dropping on the header must not reorder");
+    let target = points[3] + egui::vec2(0.0, 8.0);
+    drag_row(&mut app, &context, points[0], target, 8.0);
+    assert_eq!(order(&app), [ids[1], ids[3], ids[0], ids[2]]);
+    // Let egui register the new row positions after the reorder.
+    let _ = ui_frame(&mut app, &context, 8.5, vec![]);
+    let blank = points[3] + egui::vec2(0.0, 60.0);
+    drag_row(&mut app, &context, points[0], blank, 9.0);
+    assert_eq!(order(&app), [ids[3], ids[0], ids[2], ids[1]]);
     assert!(app.cursor.is_none(), "dragging must not start playback");
 }
 
