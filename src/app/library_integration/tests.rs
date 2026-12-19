@@ -965,10 +965,11 @@ fn live_hptf_updates_keep_the_page_enabled_and_accept_the_next_edit() {
         page.shapes
             .iter()
             .find_map(|item| match &item.shape {
-                egui::Shape::Circle(dot)
-                    if dot.fill == crate::theme::ACCENT && (dot.radius - 2.5).abs() < 0.01 =>
+                egui::Shape::Rect(mark)
+                    if mark.fill == crate::theme::ACCENT
+                        && mark.rect.size() == egui::vec2(5.0, 5.0) =>
                 {
-                    Some(dot.center.y)
+                    Some(mark.rect.center().y)
                 }
                 _ => None,
             })
