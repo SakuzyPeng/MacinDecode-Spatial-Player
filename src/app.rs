@@ -2771,13 +2771,15 @@ impl PlayerApp {
             .filter(|(slot, ..)| *slot < crate::scene_view::LFE_METER_SLOT)
             .collect();
         if object_rows.is_empty() {
-            ui.painter().text(
-                rows_area.center(),
-                Align2::CENTER_CENTER,
-                tr::bank_nothing(),
-                egui::FontId::proportional(11.0),
-                theme::MUTED,
-            );
+            if lfes.is_empty() {
+                ui.painter().text(
+                    rows_area.center(),
+                    Align2::CENTER_CENTER,
+                    tr::bank_nothing(),
+                    egui::FontId::proportional(11.0),
+                    theme::MUTED,
+                );
+            }
             return;
         }
         let notes = usize::from(hidden > 0);

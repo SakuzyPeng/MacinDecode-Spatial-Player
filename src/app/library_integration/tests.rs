@@ -3228,6 +3228,29 @@ fn meter_unit_switches_lfe_and_object_rows_and_scene_readouts() {
     }
 }
 
+#[test]
+fn meter_bank_only_shows_nothing_playing_when_all_channels_are_absent() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    crate::theme::install(&ctx);
+    settle(&mut app, &ctx);
+    app.meter_bank_open = true;
+    let key = app.decoder.playback_key();
+    for lfe in [None, Some(measured_lfe(0.5, 480))] {
+        app.output
+            .scene_view()
+            .write_with_lfe(key, [], lfe, 0, 48_000);
+        let frame = app.output.scene_view().read(key).unwrap_or_default();
+        let output = meter_bank_frame(&mut app, &ctx, &frame, egui::vec2(1180., 760.), 0.);
+        let labels = painted_text(&output);
+        assert_eq!(
+            labels.iter().any(|(s, ..)| *s == tr::bank_nothing()),
+            lfe.is_none()
+        );
+        assert_eq!(labels.iter().any(|(s, ..)| s == "0"), lfe.is_some());
+    }
+}
+
 fn measured_lfe(level: f32, frames: u32) -> crate::scene_view::LfeView {
     crate::scene_view::LfeView {
         element_id: 99,
