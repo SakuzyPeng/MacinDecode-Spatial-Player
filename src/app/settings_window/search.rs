@@ -5,6 +5,8 @@
 //! draws: a section that is not open draws nothing, and search has to find
 //! settings in exactly those.
 use super::{ActiveEngine, SettingsSection, available_engines};
+use crate::backend::SpatialBackendKind;
+use crate::head_tracking::HeadSource;
 use crate::i18n::tr;
 
 /// What a section is called, as in the navigation.
@@ -37,16 +39,67 @@ fn sections() -> Vec<SettingsSection> {
     sections
 }
 
-/// The settings a section holds, by their labels.
+fn output_terms() -> Vec<String> {
+    let mut labels = vec![
+        tr::output_title(),
+        tr::output_engine_section(),
+        tr::output_policy_section(),
+        tr::output_playback_mode(),
+        tr::output_flow_section(),
+    ];
+    labels.extend(
+        SpatialBackendKind::ALL
+            .into_iter()
+            .filter(|mode| mode.supported())
+            .map(crate::app::backend_mode_name),
+    );
+    #[cfg(macinrender_output)]
+    labels.extend([
+        tr::leveling_title(),
+        tr::leveling_off(),
+        tr::leveling_wait(),
+        tr::leveling_fast(),
+        tr::leveling_measurement(),
+    ]);
+    // Endpoint capabilities are displayed below the output overview, even
+    // when another renderer is selected.
+    #[cfg(windows_spatial_output)]
+    labels.extend([
+        tr::endpoints_title(),
+        tr::endpoints_max_dynamic(),
+        tr::endpoints_active_format(),
+        tr::endpoints_static_mask(),
+        tr::endpoints_static_7_1_4(),
+        tr::endpoints_static_8_1_4_4(),
+    ]);
+    labels
+}
+
+fn head_terms() -> Vec<String> {
+    let mut labels = vec![
+        tr::head_orientation(),
+        tr::head_euler(),
+        tr::head_yaw(),
+        tr::head_pitch(),
+        tr::head_roll(),
+        tr::head_recenter(),
+    ];
+    labels.extend(
+        HeadSource::ALL
+            .into_iter()
+            .filter(|source| source.available())
+            .map(HeadSource::name),
+    );
+    #[cfg(posebridge_input)]
+    labels.extend([tr::head_bridge_panel(), tr::head_bridge_recenter()]);
+    labels
+}
+
+/// Index the controls this build can show, including those behind a choice
+/// or a disclosure in the section.
 fn terms(section: SettingsSection) -> Vec<String> {
     match section {
-        SettingsSection::Output => vec![
-            tr::output_engine_section(),
-            tr::output_policy_section(),
-            tr::output_playback_mode(),
-            tr::output_flow_section(),
-            tr::leveling_title(),
-        ],
+        SettingsSection::Output => output_terms(),
         SettingsSection::SafHrtf => vec![
             tr::hrtf_custom(),
             tr::hrtf_choose(),
@@ -71,17 +124,19 @@ fn terms(section: SettingsSection) -> Vec<String> {
             tr::settings_speakers_title(),
             tr::speakers_renderer(),
             tr::speakers_layout(),
+            #[cfg(all(target_os = "macos", macinrender_output))]
             tr::speakers_atmos_label(),
             tr::speakers_metadata_compatibility(),
+            #[cfg(all(target_os = "macos", macinrender_output))]
             tr::speakers_lfe_routing(),
         ],
         SettingsSection::WindowsPassthrough => vec![
             tr::engine_windows_passthrough(),
             tr::settings_windows_pipeline(),
-            tr::endpoints_max_dynamic(),
-            tr::endpoints_active_format(),
+            tr::settings_windows_configure_head(),
         ],
         SettingsSection::Headphones => vec![
+            #[cfg(macinrender_output)]
             tr::settings_headphones_bypass(),
             tr::hptf_choose(),
             tr::hptf_search(),
@@ -91,18 +146,7 @@ fn terms(section: SettingsSection) -> Vec<String> {
             tr::hptf_save(),
             tr::hptf_response(),
         ],
-        SettingsSection::Head => vec![
-            tr::head_orientation(),
-            tr::head_yaw(),
-            tr::head_pitch(),
-            tr::head_roll(),
-            tr::head_recenter(),
-            tr::head_source_manual(),
-            tr::head_source_airpods(),
-            tr::head_source_posebridge(),
-            tr::head_source_off(),
-            tr::head_bridge_panel(),
-        ],
+        SettingsSection::Head => head_terms(),
         SettingsSection::Visual => vec![
             tr::visual_listener_avatar(),
             tr::visual_scene_overlays(),
@@ -157,6 +201,7 @@ pub(super) fn find(query: &str) -> Vec<Hit> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::i18n::{Language, with_language};
 
     #[test]
     fn finds_a_setting_in_its_section_and_a_section_by_name() {
@@ -179,14 +224,27 @@ mod tests {
     }
 
     #[test]
-    fn only_sections_this_build_shows_are_offered() {
-        let windows = SettingsSection::WindowsPassthrough;
-        let shown = available_engines().iter().any(|e| e.section() == windows);
-        assert_eq!(
-            find(&tr::settings_windows_pipeline())
-                .iter()
-                .any(|h| h.section == windows),
-            shown
-        );
+    fn platform_settings_lead_to_the_section_that_draws_them() {
+        use SettingsSection::{Head, Output, Speakers, WindowsPassthrough};
+        for language in Language::ALL {
+            with_language(language, || {
+                let windows = cfg!(windows_spatial_output);
+                let mac = cfg!(all(target_os = "macos", macinrender_output));
+                for (label, section, present) in [
+                    (tr::endpoints_title(), Output, windows),
+                    (tr::endpoints_max_dynamic(), Output, windows),
+                    (tr::endpoints_active_format(), Output, windows),
+                    (tr::endpoints_static_mask(), Output, windows),
+                    (tr::settings_windows_pipeline(), WindowsPassthrough, windows),
+                    (tr::leveling_title(), Output, cfg!(macinrender_output)),
+                    (tr::speakers_atmos_label(), Speakers, mac),
+                    (tr::speakers_lfe_routing(), Speakers, mac),
+                    (tr::head_bridge_panel(), Head, cfg!(posebridge_input)),
+                ] {
+                    let hits: Vec<_> = find(&label).into_iter().map(|h| h.section).collect();
+                    assert_eq!(hits, present.then_some(section).as_slice(), "{label}");
+                }
+            });
+        }
     }
 }
