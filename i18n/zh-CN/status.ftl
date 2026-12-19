@@ -68,4 +68,4 @@ preview-ready = 场景预览就绪：{ $objects } 个对象，此构建没有音
 library-loading = 正在载入曲库…
 library-ready = 曲库已就绪
 library-recovered = 存储已恢复，请重试失败的播放列表操作
-library-moved-waiting = { $count } 个被移走的文件等你在「管理播放列表」里决定
+library-moved-waiting = { $count } 个被移走的文件等你在「设置 → 曲库文件夹」里决定

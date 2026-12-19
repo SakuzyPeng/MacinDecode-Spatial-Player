@@ -228,6 +228,8 @@ fn screens() {
         ("artists", shell::Page::Artists),
         ("playlists", shell::Page::Playlists),
         ("search", shell::Page::Search),
+        ("stage", shell::Page::Stage),
+        ("settings", shell::Page::Settings),
     ];
     for (name, page) in pages {
         app.shell.page = page;
@@ -251,9 +253,15 @@ fn screens() {
                     ..Default::default()
                 },
                 |ui| {
-                    app.draw_rail(ui);
-                    app.draw_playback_bar(ui);
-                    app.draw_page(ui);
+                    if app.shell.page == shell::Page::Stage {
+                        app.draw_stage_column(ui);
+                        app.draw_meter_bank(ui, None);
+                        app.draw_scene(ui, None);
+                    } else {
+                        app.draw_rail(ui);
+                        app.draw_playback_bar(ui);
+                        app.draw_page(ui);
+                    }
                 },
             );
             for (id, deltas) in &full.textures_delta.set {

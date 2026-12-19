@@ -42,47 +42,87 @@ headphone compensation appears in only one of them, see [playback modes](#playba
 
 ## The window
 
-Four regions, all in fixed positions:
+Apart from the stage page, the window has three parts:
 
-- **The sidebar**, left — playlists and files. Pick a list at the top to see its items below.
-  Click `+`, enter a name and click **Create**. **Reset name** restores the default name in the field.
-  Click `⋯` to manage playlists. When editing an existing list, **Rename** saves the change and
-  **New** discards the edit and starts a new draft. After a v1 upgrade, **v1 backup** at the bottom of
-  **Manage playlists** names the copy made for this upgrade. Click **Open containing folder** to locate
-  it before returning to an earlier version. The [FAQ](../README.en.md#faq) covers the restore steps.
-  **Library folders** in the same window adds, removes and rescans folders. The player reads their files
-  in the background and fingerprints each one by its audio, pausing for ten seconds whenever playback
-  stutters. When a file moves into a library folder, the scan compares its full audio track against
-  the saved fingerprint and relinks every playlist on a unique match. Fragmented MP4 files cannot be
-  relinked automatically. When several copies match or the found file is already in a list, check
-  **Moved files**. Choose **Use the found file** to update the item's playlist entries, choose
-  **Dismiss**, or leave the decision for the next launch.
-  Each item shows its cover, title, artist, album, a codec badge and its duration, read from the file's
-  tags and container; a badge that declares JOC objects is drawn in the accent colour. An item without a
-  title tag shows its file name, and one without an album tag its folder's name, both in a lighter colour;
-  hover to see where a value came from. A file just added shows its file name until its tags have been read
-  in the background. The badge says what the container declares; how the stream actually plays is in the
-  inspection report and the playback status. The bitstream info card below the list starts with the
-  selected item's cover, title, artist and album. In shorter windows this header folds away to keep
-  the playlist visible.
-  **Single-click** an item to inspect it.
-  **Double-click** (or press Enter, or right-click → Play) to start playback. Choose **Open containing folder**
-  from the item’s context menu to locate it in your file manager.
-- **The centre** — the 3D scene, where every object's position is drawn live.
-- **The top right** — **Demo** plays the built-in demo track (see [below](#the-built-in-demo)),
-  **About** shows the version and the third-party licences, and two settings buttons follow.
-  **Audio settings** decides how sound leaves the app, **Visual settings** decides how the scene is
-  drawn. Those two are independent, and changing either one never interrupts decoding of the
-  current track.
-- **The bottom** — the transport: previous / play / next, the timeline, volume, mute, and the
-  sequential, repeat-one, repeat-all and shuffle modes.
+- **The navigation rail**, left — **Albums**, **Songs**, **Artists**, **Playlists**, **Search**, then
+  **Stage**, and **Settings** at the bottom. While something plays, the Stage cell carries a small accent square.
+- **The page** in the middle; each is described below.
+- **The playback bar** along the bottom. On the left, the cover, title, artist and codec badge of what is
+  playing; click the cover to open the stage. In the middle, the timeline over seven buttons: queue, shuffle,
+  previous, play/pause, next, repeat and volume. Repeat steps through repeat all, repeat one and off. On the
+  right, two rows: "Output | mode | device" and "Volume leveling | mode | state"; click the device to change
+  the output device and the mode to change leveling. When the library or playback fails, the line under the
+  title turns into the error, in red.
 
-Opening the **meter bank** takes a strip from the right of the scene; see
-[the meter bank](#the-meter-bank).
+### Albums, songs, artists and search
+
+- **Albums** is a poster wall: square covers, each over a band with the album, its codec badge ("+1" when it
+  has more than one codec), the artist and the year. The built-in demo has a tile of its own, badged
+  **Live synthesis** so it is never read as a decode. Along the top: a codec filter (All / AC-4 / E-AC-3 /
+  APAC / Demo), posters or a list, and **Add folder…**. Click an album to open it; double-click to play it.
+  An empty library lists the first steps instead: add a folder, add files, or play the demo.
+- **An album** shows its artist, year, genre, song count and duration, **Play** and **Shuffle play**, and
+  notes such as how many titles are file names. Its songs are ordered by disc and track number; a missing
+  track number shows as "—", never as the row's position.
+- **Songs** lists the whole library, in album order or by title or artist, filtered by codec, with
+  **Play all** and **Shuffle play**.
+- **Artists** lists album artists and song artists alike: a singer on a compilation who owns no album still
+  has a page of the songs they sing.
+- **Search** finds songs by title, artist or album across the library.
+
+In a song table, **single-click** selects and **double-click** plays the listed songs from that one. Playing
+from the library puts the listed songs into the system list **Now Playing** and starts at the chosen one:
+the cursor, playback mode and resume point follow the playlist rules, and the bottom controls keep following
+it while you browse another list. **Now Playing** stays at the top of the lists and cannot be renamed or
+deleted. When a song has several versions, such as AC-4 and E-AC-3 JOC encodings, the Version column shows
+the current one and "+1"; click that cell to play another. Only identical copies of one stream are folded
+into one item. How albums are grouped is in [PLAYLISTS.md](PLAYLISTS.md#曲库与归组).
+
+### Playlists
+
+The lists are on the left, each with its song count and playback mode, over **New playlist** and **Add files**.
+The chosen list is on the right, headed by its name, song count, missing files, **Play**, **Bitstream details**
+and **Manage playlists**. In the management window, enter a name and click **Create**; **Reset name** restores
+the default name in the field. When editing an existing list, **Rename** saves the change and **New** discards
+the edit and starts a new draft. After a v1 upgrade, **v1 backup** at the bottom of **Manage playlists** names
+the copy made for this upgrade. Click **Open containing folder** to locate it before returning to an earlier
+version. The [FAQ](../README.en.md#faq) covers the restore steps.
+Each item shows its cover, title, artist, album, a codec badge and its duration, read from the file's tags and
+container; a badge that declares JOC objects is drawn in the accent colour. An item without a title tag shows
+its file name, and one without an album tag its folder's name, both in a lighter colour; hover to see where a
+value came from. A file just added shows its file name until its tags have been read in the background. The
+badge says what the container declares; how the stream actually plays is in the inspection report and the
+playback status. **Single-click** an item to inspect it. **Double-click** (or press Enter, or right-click →
+Play) to start playback. Choose **Open containing folder** from the item's context menu to locate it in your
+file manager. The line under the list is the library's status, with **Retry** when the library failed.
+
+### The stage
+
+The stage page takes the whole window. Its left column holds **Back to library**, the cover and title of what
+is playing, a five-row table (codec, render, output, head, leveling; the output row changes the device),
+**Bitstream details** and **Diagnostics**, the status line, and at the bottom the same controls as the
+playback bar. The 3D scene is in the middle, where every object's position is drawn live; opening the
+**meter bank** takes a strip on the right, see [the meter bank](#the-meter-bank). In a narrow window with the
+lyrics panel open, the column gives way to the scene and the way back and the controls move to a band along
+the bottom.
+
+### Settings
+
+The **Settings** page replaces the Audio settings and Visual settings windows. Its sections are on the
+left: output and render mode, each renderer, headphones, head tracking, **Visual & Stage** (how the scene is
+drawn), language and **Library folders**; **About** at the bottom shows the version and opens the third-party
+licences. Changing anything never interrupts decoding of the current track.
+
+**Library folders** adds, removes and rescans folders. The player reads their files in the background and
+fingerprints each one by its audio, pausing for ten seconds whenever playback stutters. When a file moves into
+a library folder, the scan compares its full audio track against the saved fingerprint and relinks every
+playlist on a unique match. Fragmented MP4 files cannot be relinked automatically. When several copies match
+or the found file is already in a list, check **Moved files**. Choose **Use the found file** to update the
+item's playlist entries, choose **Dismiss**, or leave the decision for the next launch.
 
 ## Interface language
 
-Choose the interface language under **Audio settings → Interface → Language**:
+Choose the interface language under **Settings → Language**:
 
 - **Follow the system** (the default) — goes down the system's list of preferred languages and takes
   the first one it knows, or English if it knows none. Every Chinese locale, Traditional Chinese ones
@@ -98,7 +138,7 @@ Switching languages leaves the exported video's default title, default file name
 
 ## Volume leveling
 
-Choose **Volume leveling** above the volume slider or in **Audio settings → Output & Mode**.
+Choose **Volume leveling** in the playback bar's leveling cell, the stage page's leveling row, or **Settings → Output & Mode**.
 The player remembers your choice. Hover over the control or open settings to see integrated
 loudness, true peak, playback gain and the measurement path.
 
@@ -108,7 +148,7 @@ loudness, true peak, playback gain and the measurement path.
   the original level. The gain fades in over one second after measurement. True-peak headroom
   is not guaranteed until the gain has fully taken effect.
 
-For a selected APAC track, **Loudness / peak** in the sidebar shows integrated loudness (LUFS)
+For a selected APAC track (on the stage, the one playing), the second cell of the stage page's leveling row shows integrated loudness (LUFS)
 and true peak (dBTP) before leveling for the current output settings. Saved results remain visible
 with leveling off. If no result is available, the row reads **Not measured**. Selecting a track
 does not start a scan.
@@ -136,9 +176,9 @@ compensation, room or speaker settings trigger a fresh scan when no matching res
 
 ### Measuring a playlist in advance
 
-Open **⋯ → Manage playlists** and expand **Measure loudness** under a playlist. The current
+On the playlists page, open **Manage playlists** and expand **Measure loudness** under a playlist. The current
 output is selected by default. You can select **Speakers / System**, **SAF HRTF**, **Room Renderer**
-and, on Windows, **Windows Object Passthrough** together. Set up each engine in Audio settings
+and, on Windows, **Windows Object Passthrough** together. Set up each engine on the Settings page
 first, then click **Start**. You can do this with leveling off, while stopped or while browsing a different list.
 
 The count covers every track and output combination. Ten tracks and three outputs make 30 items.
@@ -153,18 +193,17 @@ reduce concurrency further. Quitting stops unfinished work.
 
 ## The built-in demo
 
-The **Demo** button in the top right plays a piece the application carries with it. It needs no
+The **Built-in demo** tile on the Albums page plays a piece the application carries with it, on the stage. It needs no
 file, so the 3D scene, the meter bank, HRTF switching and head tracking are all demonstrable the
-moment you install — AC-4 and APAC spatial material is hard to come by otherwise. The button stays highlighted while the demo is selected.
-Press it again to stop. The demo defaults to **Repeat one**; choose **Play once** in the bottom
-playback-mode control to stop after one run. Pause, resume, seeking and replay after the end use
+moment you install — AC-4 and APAC spatial material is hard to come by otherwise. Playing any track stops it. The demo defaults to **Repeat one**; press the repeat button in the
+playing controls for **Play once** to stop after one run. Pause, resume, seeking and replay after the end use
 the ordinary transport controls. The demo's mode does not change any playlist's mode.
 
 **It is not decoded.** The sound is synthesised by the application in real time and never passes
 through the decoder, which is why the container field in the status line reads `built-in demo`
 rather than `raw AC-4` or `ISO BMFF`. It can show you that the output path, the renderer, the scene
 view and the meters are working; it can say nothing about the decoder. That cuts the other way too,
-and usefully: when something misbehaves, pressing Demo separates a decoding problem from an output
+and usefully: when something misbehaves, playing the demo separates a decoding problem from an output
 problem in one step.
 
 The demo is not a playlist item and preserves your file's playback position. Stopping it restores
@@ -398,7 +437,7 @@ playback. The player reads the system reduced-motion preference at startup.
 
 ## Visual settings
 
-Four switches. The first three are on by default, the fourth is off. Each is independent of the
+Under **Settings → Visual & Stage**. Four switches. The first three are on by default, the fourth is off. Each is independent of the
 others, and all are remembered across restarts.
 
 ### Element labels (IDs)
@@ -498,7 +537,7 @@ place.
 
 ### Listener skins
 
-**Visual settings → Listener Avatar** sets the figure used in the scene and head orientation previews.
+**Settings → Visual & Stage → Listener Avatar** sets the figure used in the scene and head orientation previews.
 
 Use **Import PNG…** to import a standard 64×64 Minecraft skin. Transparent arm margins identify
 Steve (4 px arms) or Alex (3 px arms) automatically. Use **Body model** to override the detection for
@@ -511,7 +550,7 @@ restarts. Choose **Default figure** to restore the original listener. **Remove**
 
 ### The room view
 
-When the [Room binaural renderer](#room-binaural) is selected, **Visual settings → Draw the modelled room** shows the listening room to scale.
+When the [Room binaural renderer](#room-binaural) is selected, **Settings → Visual & Stage → Draw the modelled room** shows the listening room to scale.
 
 - **Walls fade as the camera turns.** Each wall and its panels fade out over the last 15° before
   the view turns edge-on. Turning back brings them into view gradually. The ceiling, floor fill
@@ -556,7 +595,7 @@ With the switch off, the panner's box is drawn even while the room renderer play
 
 ## Playback modes
 
-Switch under **Audio settings**. **Picking the wrong one costs nothing** — mode changes are applied
+Switch on the **Settings** page. **Picking the wrong one costs nothing** — mode changes are applied
 live and do not interrupt decoding of the current track.
 
 First, where the sound actually goes:
@@ -583,7 +622,7 @@ can offer.
 Windows object passthrough does have hard device requirements — see
 [what Windows spatial audio needs](../README.en.md#what-windows-spatial-audio-needs) in the README.
 
-On Windows, **Audio settings → Output & Mode → Windows endpoint capabilities** lists each render endpoint’s active spatial format, native static mask, support for the complete 7.1.4 and 8.1.4.4 static beds, and maximum dynamic object count. The default endpoint is expanded. You can inspect these values without opening a file or starting playback. The default endpoint must confirm all 17 static channels before 8.1.4.4 appears under Speakers / System.
+On Windows, **Settings → Output & Mode → Windows endpoint capabilities** lists each render endpoint’s active spatial format, native static mask, support for the complete 7.1.4 and 8.1.4.4 static beds, and maximum dynamic object count. The default endpoint is expanded. You can inspect these values without opening a file or starting playback. The default endpoint must confirm all 17 static channels before 8.1.4.4 appears under Speakers / System.
 
 ### Pages in the settings window
 
@@ -596,7 +635,7 @@ pages there are**:
 | Software binaural | `HRTF` / `Headphones` / `Head` |
 | Windows object passthrough | `Head` |
 
-Drag an edge or corner of Audio settings or Visual settings to resize it. The audio page tabs stay in view while the page scrolls.
+The Settings page keeps its sections in view while the selected one scrolls.
 
 ### System spatial audio
 
@@ -620,7 +659,7 @@ For object audio in system spatial mode, **Speakers → Speaker renderer** selec
 
 Triple Balance becomes available after the background playback probe succeeds. Its LFE is carried by a complete 7.1.2 bed with nine silent lanes; ordinary objects remain separate. LFE-bearing input and 22.2 output require 48 kHz. Triple Balance uses one LFE bus in all these layouts. After applying gain and mute, a lone audible input passes at its original level. Blocks with two audible inputs use `(LFE1 + LFE2) / √2`. In 22.2 the combined signal goes to the first LFE output. The routing selector is hidden. Source Z must be nonnegative for 7.1.4/9.1.6; 8.1.4.4 and 22.2 support lower channels. With **Metadata compatibility** off (the default), an unsupported position or head lock stops playback and the status line identifies the object and frame. Changing algorithms prepares a new output and resumes at the current position on success; a preparation failure keeps the previous settings.
 
-**Audio settings → Speakers / System → Metadata compatibility** keeps Triple Balance selected. It clamps finite object coordinates to the layout bounds and treats head-locked objects as scene-relative, so they no longer follow the listener’s head. The source file and scene inspector retain the authored metadata. Sample rate and LFE requirements still apply. The built-in demo checks its below-plane bass and head-locked violin before starting; enable compatibility to play it with Triple Balance. Other tracks are checked as their objects and updates arrive.
+**Settings → Speakers / System → Metadata compatibility** keeps Triple Balance selected. It clamps finite object coordinates to the layout bounds and treats head-locked objects as scene-relative, so they no longer follow the listener’s head. The source file and scene inspector retain the authored metadata. Sample rate and LFE requirements still apply. The built-in demo checks its below-plane bass and head-locked violin before starting; enable compatibility to play it with Triple Balance. Other tracks are checked as their objects and updates arrive.
 
 ### Software binaural and HRTFs
 
@@ -1070,13 +1109,13 @@ decoder, [a fork of OpenJOC](https://github.com/SakuzyPeng/OpenJOC/tree/9b4ec626
 also carries AC-4, the AC-4 track plays; an APAC track keeps the APAC route. Encrypted tracks are not supported.
 
 The **playback mode** is decided from the first access unit when the file opens and holds for the whole
-track. The playback status and the **Playback** row in **Details…** show it:
+track. The playback status and the **Playback** row in **Bitstream details** show it:
 
 | Shown as | Meaning |
 |---|---|
 | `JOC objects · N objects + LFE` | A 48 kHz JOC programme. Reconstructed objects are bound one-to-one to OAMD dynamic objects and play as objects, plus a separate LFE. The scene shows moving objects |
 | `E-AC-3 channels · layout` | Plain E-AC-3 without JOC, played as channels; each channel is a fixed cube in the scene |
-| `JOC compatibility layout` | JOC is present, but the first access unit's objects could not be bound, so the whole track plays the independent substream I0 (usually 5.1). **I0 compatibility playback** in Details… gives the reason |
+| `JOC compatibility layout` | JOC is present, but the first access unit's objects could not be bound, so the whole track plays the independent substream I0 (usually 5.1). **I0 compatibility playback** in Bitstream details gives the reason |
 
 All three modes **ignore bitstream dialogue normalization (`dialnorm`) and dynamic range control (DRC)**.
 JOC object playback preserves the object gains in the mix.
@@ -1254,7 +1293,7 @@ shows the result. Except for the clip range, export settings are kept across res
 
 **No playback required.** Two ways in:
 
-- **Details…** on the file card — the bitstream details window: container, presentation, object
+- **Bitstream details** on the playlists page (the selected item) or the stage (what is playing) — the bitstream details window: container, presentation, object
   count, LFE channel, bit rate and more. APAC files show their own metadata — layout, channels,
   sample rate — rather than AC-4's fields. E-AC-3 files show the decoder, container, encoded layout,
   actual playback mode and sample rate, plus **I0 compatibility playback** and **Object binding** when

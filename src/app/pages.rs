@@ -655,7 +655,7 @@ impl PlayerApp {
         self.paint_band(
             ui,
             band,
-            &tr::shell_demo_title(),
+            &tr::library_filter_demo(),
             &tr::shell_demo_badge(),
             &tr::shell_demo_artist(),
             &tr::library_demo_tag(),
@@ -909,8 +909,8 @@ impl PlayerApp {
             true,
             false,
             false,
+            &tr::library_back(),
         )
-        .on_hover_text(tr::library_back())
         .clicked()
         {
             requests.push(Request::Back);
@@ -1365,30 +1365,24 @@ impl PlayerApp {
             .pages
             .songs
             .get(catalog, format!("{filter:?}{order:?}"), || {
-                let mut songs: Vec<usize> = (0..catalog.songs.len())
-                    .filter(|&s| {
-                        filter == CodecFilter::Demo
-                            || passes(filter, song_codecs(&catalog.songs[s]))
-                    })
-                    .collect();
-                let key = |s: &usize| -> (String, usize) {
-                    let song = &catalog.songs[*s];
-                    match order {
-                        SongOrder::Album => (String::new(), *s),
-                        SongOrder::Title => (song.title.to_lowercase(), *s),
-                        SongOrder::Artist => (song_artist(&song.artist).to_lowercase(), *s),
-                    }
+                let wanted = |s: usize| {
+                    filter == CodecFilter::Demo || passes(filter, song_codecs(&catalog.songs[s]))
                 };
-                if order == SongOrder::Album {
-                    songs.sort_by_key(|&s| {
-                        let album = catalog.songs[s].album;
-                        (
-                            album,
-                            catalog.albums[album].songs.iter().position(|&x| x == s),
-                        )
-                    });
-                } else {
-                    songs.sort_by_cached_key(key);
+                // Album order is the albums' own order, each album's songs in turn.
+                let mut songs: Vec<usize> = catalog
+                    .albums
+                    .iter()
+                    .flat_map(|album| album.songs.iter().copied())
+                    .filter(|&s| wanted(s))
+                    .collect();
+                match order {
+                    SongOrder::Album => {}
+                    SongOrder::Title => {
+                        songs.sort_by_cached_key(|&s| (catalog.songs[s].title.to_lowercase(), s));
+                    }
+                    SongOrder::Artist => songs.sort_by_cached_key(|&s| {
+                        (song_artist(&catalog.songs[s].artist).to_lowercase(), s)
+                    }),
                 }
                 songs
             })
@@ -1553,8 +1547,8 @@ impl PlayerApp {
             true,
             false,
             false,
+            &tr::library_back(),
         )
-        .on_hover_text(tr::library_back())
         .clicked()
         {
             requests.push(Request::Back);
@@ -1813,6 +1807,16 @@ impl PlayerApp {
             foot.top(),
             theme::RULE,
         );
+        // The management window opens beside the list column, below the band,
+        // clear of this page's own buttons.
+        let mut anchor = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(
+            pos2(column.left(), head.bottom()),
+            pos2(column.right(), column.bottom()),
+        )));
+        anchor.set_clip_rect(Rect::from_min_max(
+            pos2(column.left(), head.bottom()),
+            pos2(column.right(), column.bottom()),
+        ));
         let half = (foot.height() - 1.0) / 2.0;
         for (i, label) in [tr::playlist_new(), tr::playlist_add_files()]
             .iter()
@@ -1857,7 +1861,7 @@ impl PlayerApp {
             }
             if response.clicked() {
                 if i == 0 {
-                    self.playlist_ui.new_playlist(ui);
+                    self.playlist_ui.new_playlist(&anchor);
                 } else {
                     self.choose_sources();
                 }
@@ -1929,7 +1933,23 @@ impl PlayerApp {
                 )
                 .clicked()
             {
-                self.playlist_ui.manage(ui);
+                self.playlist_ui.manage(&anchor);
+            }
+            // The selected row's bitstream, in its window.
+            let details = tr::stage_bitstream_details();
+            let w = button_width(ui, &details);
+            x -= w + 8.0;
+            if x > facts_rect.right()
+                && button(
+                    ui,
+                    Rect::from_min_size(pos2(x, band.center().y - 15.0), vec2(w, 30.0)),
+                    &details,
+                    false,
+                    self.selected_source().is_some(),
+                )
+                .clicked()
+            {
+                self.bitstream_details_open = !self.bitstream_details_open;
             }
             let play = tr::transport_play();
             let w = button_width(ui, &play).max(72.0);
@@ -1985,6 +2005,52 @@ impl PlayerApp {
                 self.handle_playlist_action(action);
             }
         });
+        let status = Rect::from_min_max(
+            pos2(child.min_rect().right() + 16.0, footer.top()),
+            footer.max,
+        );
+        self.library_status(ui, status);
+    }
+
+    /// The library's last message, or its error with a way to retry. Moved
+    /// files waiting for a decision come first.
+    pub(super) fn library_status(&mut self, ui: &mut egui::Ui, zone: Rect) {
+        if zone.width() < 60.0 {
+            return;
+        }
+        let painter = ui.painter_at(zone);
+        if let Some(error) = self.library.error.clone() {
+            let retry = tr::sidebar_retry();
+            let width = button_width(ui, &retry);
+            let rect =
+                Rect::from_min_size(pos2(zone.left(), zone.center().y - 13.0), vec2(width, 26.0));
+            if button(ui, rect, &retry, false, true).clicked() {
+                self.library.retry();
+            }
+            text(
+                &painter,
+                pos2(rect.right() + 8.0, zone.center().y),
+                zone.right() - rect.right() - 8.0,
+                error.lines().next().unwrap_or_default(),
+                FontId::proportional(11.0),
+                theme::WARNING,
+            );
+            ui.interact(zone, ui.id().with("library-error"), Sense::hover())
+                .on_hover_text(error);
+            return;
+        }
+        let message = match self.library.relink_prompts.len() {
+            0 => self.library.message(),
+            waiting => tr::library_moved_waiting(waiting),
+        };
+        text(
+            &painter,
+            pos2(zone.left(), zone.center().y),
+            zone.width(),
+            &message,
+            FontId::proportional(11.0),
+            theme::LABEL,
+        );
     }
 
     /// The settings page: the settings sections in the window's place.

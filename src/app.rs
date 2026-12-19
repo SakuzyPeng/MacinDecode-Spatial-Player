@@ -40,102 +40,13 @@ pub(crate) use room_settings::RoomMatrixUiState;
 mod pages;
 mod settings_window;
 mod shell;
+mod stage_page;
 #[cfg(macinrender_output)]
 pub(crate) use settings_window::ActiveEngine;
 mod visual_settings;
 use crate::scene3d;
 use crate::theme;
 use crate::ui_kit::{self, BadgeTone};
-
-const SOURCE_WIDTH: f32 = 310.;
-/// The cover and tags above the bitstream rows.
-const SOURCE_HEADER_HEIGHT: f32 = 58.;
-
-/// The selected file's cover, title, artist and album, with inferred values in
-/// the secondary colour, the way its list row shows them.
-fn source_header(
-    ui: &mut egui::Ui,
-    path: &std::path::Path,
-    info: Option<&crate::library::MediaInfo>,
-    covers: &mut crate::cover_textures::CoverTextures,
-) {
-    use crate::library::Origin;
-    let empty = crate::library::MediaInfo::default();
-    let info = info.unwrap_or(&empty);
-    let (rect, _) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width(), SOURCE_HEADER_HEIGHT - 10.0),
-        egui::Sense::hover(),
-    );
-    let painter = ui.painter_at(rect);
-    let cover = egui::Rect::from_min_size(rect.min, egui::vec2(48.0, 48.0));
-    match info
-        .cover
-        .as_deref()
-        .and_then(|key| covers.get(ui.ctx(), key, crate::library::COVER_SIZES[1]))
-    {
-        Some(texture) => painter.image(
-            texture.id(),
-            cover,
-            egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
-            egui::Color32::WHITE,
-        ),
-        None => painter.rect(
-            cover,
-            egui::CornerRadius::ZERO,
-            theme::STAGE,
-            egui::Stroke::new(1.0, theme::RULE_SOFT),
-            egui::StrokeKind::Inside,
-        ),
-    };
-    let left = cover.right() + 10.0;
-    let width = rect.right() - left;
-    let (title, title_from) = info.title(path);
-    let album = info.album(path);
-    let lines = [
-        Some((
-            title,
-            13.5,
-            if title_from == Origin::Tag {
-                theme::TEXT
-            } else {
-                theme::TEXT_SECONDARY
-            },
-        )),
-        info.tags.performer().map(|artist| {
-            (
-                std::borrow::Cow::Borrowed(artist),
-                11.5,
-                theme::TEXT_SECONDARY,
-            )
-        }),
-        album.map(|(album, from)| {
-            (
-                album,
-                11.0,
-                if from == Origin::Tag {
-                    theme::LABEL
-                } else {
-                    theme::MUTED
-                },
-            )
-        }),
-    ];
-    let mut y = rect.top() + 1.0;
-    for (text, size, color) in lines.into_iter().flatten() {
-        let mut job = egui::text::LayoutJob::single_section(
-            text.into_owned(),
-            egui::TextFormat::simple(egui::FontId::proportional(size), color),
-        );
-        job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(0.0));
-        let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
-        let height = galley.size().y;
-        painter.galley(egui::pos2(left, y), galley, color);
-        y += height + 1.0;
-    }
-    ui.add_space(4.0);
-    ui_kit::hairline(ui);
-    ui.add_space(4.0);
-}
 
 #[allow(
     clippy::struct_excessive_bools,
@@ -205,8 +116,6 @@ pub struct PlayerApp {
     leveling: leveling::Leveling,
     bitstream_details_open: bool,
     diagnostics_open: bool,
-    settings_open: bool,
-    settings_size: egui::Vec2,
     pending_output_change: Option<OutputSettings>,
     audio_settings_error: Option<String>,
     sofa_picker: Option<Pin<Box<dyn Future<Output = Option<rfd::FileHandle>>>>>,
@@ -1039,8 +948,6 @@ impl PlayerApp {
             leveling: leveling::Leveling::default(),
             bitstream_details_open: false,
             diagnostics_open: false,
-            settings_open: false,
-            settings_size: egui::vec2(820.0, 640.0),
             pending_output_change: None,
             audio_settings_error: None,
             sofa_picker: None,
@@ -1517,11 +1424,8 @@ impl PlayerApp {
 
     fn handle_bitstream_action(&mut self, action: Option<BitstreamAction>) {
         match action {
-            Some(BitstreamAction::ToggleDetails) => {
-                self.bitstream_details_open = !self.bitstream_details_open;
-            }
             Some(BitstreamAction::Retry) => {
-                if let Some(path) = self.selected_path().map(Path::to_path_buf) {
+                if let Some(path) = self.inspected_source().map(|s| s.path().to_path_buf()) {
                     self.inspection.retry(&path);
                 }
             }
@@ -1700,88 +1604,6 @@ impl PlayerApp {
             }
             self.change_output_settings(settings, ui.ctx());
         }
-    }
-
-    fn draw_header(&mut self, root: &mut egui::Ui) {
-        let compact_header = root.available_width() < 1_100.0;
-        egui::Panel::top("header")
-            .exact_size(72.0)
-            .frame(
-                egui::Frame::NONE
-                    .fill(theme::SURFACE)
-                    .inner_margin(egui::Margin::symmetric(20, 0)),
-            )
-            .show(root, |ui| {
-                ui.add_space(14.0);
-                ui.horizontal(|ui| {
-                    if ui
-                        .add(
-                            egui::Button::new(tr::shell_back_to_library())
-                                .min_size(egui::vec2(0.0, ui_kit::CONTROL_HEIGHT)),
-                        )
-                        .clicked()
-                    {
-                        self.shell.leave_stage();
-                    }
-                    ui.add_space(8.0);
-                    ui.vertical(|ui| {
-                        ui.label(
-                            RichText::new("MacinDecode Spatial Player")
-                                .size(21.0)
-                                .strong()
-                                .color(theme::TEXT),
-                        );
-                        ui.label(
-                            RichText::new(backend_mode_name(
-                                self.output.settings().mode.resolved(),
-                            ))
-                            .size(12.0)
-                            .color(theme::MUTED),
-                        );
-                    });
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui_kit::control_row(ui);
-                        if ui.button(tr::header_about()).clicked() {
-                            self.about.open = !self.about.open;
-                        }
-                        let demo_button = egui::Button::new(tr::header_demo()).selected(self.demo);
-                        if ui
-                            .add_enabled(
-                                self.library.ready && cfg!(feature = "decode"),
-                                demo_button,
-                            )
-                            .clicked()
-                        {
-                            self.activate_demo(!self.demo);
-                        }
-                        if ui.button(tr::header_visual_settings()).clicked() {
-                            self.toggle_settings(true, ui.ctx());
-                        }
-                        if ui.button(tr::header_audio_settings()).clicked() {
-                            self.toggle_settings(false, ui.ctx());
-                        }
-                        let device_width = if compact_header { 160.0 } else { 220.0 };
-                        self.device_combo(ui, device_width);
-                        if !compact_header {
-                            ui.label(
-                                RichText::new(tr::header_output_device().to_uppercase())
-                                    .size(10.0)
-                                    .strong()
-                                    .color(theme::MUTED),
-                            );
-                        }
-                    });
-                });
-                let clip = ui.clip_rect();
-                let bottom = ui.max_rect().bottom() - 0.5;
-                ui.painter().line_segment(
-                    [
-                        egui::pos2(clip.left(), bottom),
-                        egui::pos2(clip.right(), bottom),
-                    ],
-                    Stroke::new(1.0, theme::BORDER),
-                );
-            });
     }
 
     fn scene_signature(&self) -> Option<&crate::decoder::SceneSignature> {
@@ -2735,7 +2557,7 @@ impl PlayerApp {
     ) {
         if !self.meter_bank_open
             || self.lyrics_need_space(
-                root.ctx().content_rect().width() - SOURCE_WIDTH - meter_paint::BANK_WIDTH,
+                root.ctx().content_rect().width() - shell::CONTROL_WIDTH - meter_paint::BANK_WIDTH,
             )
         {
             return;
@@ -2870,205 +2692,6 @@ impl PlayerApp {
                     &label, &object, reading.1, reading.2, readout,
                 ));
             }
-        }
-    }
-
-    fn draw_source_sidebar(&mut self, root: &mut egui::Ui) {
-        if self.lyrics_need_space(root.available_width() - SOURCE_WIDTH) {
-            return;
-        }
-        egui::Panel::left("source-sidebar")
-            .exact_size(SOURCE_WIDTH)
-            .resizable(false)
-            .frame(
-                egui::Frame::NONE
-                    .fill(theme::BACKGROUND)
-                    .inner_margin(egui::Margin::same(18)),
-            )
-            .show(root, |ui| {
-                // Keep room for the playlist controls, status and at least one
-                // complete row. The optional header repeats the selected row.
-                const MIN_PLAYLIST_HEIGHT: f32 = 240.0;
-                const INFO_BLOCK_HEIGHT: f32 = 256.0;
-                const BLOCK_GAP: f32 = 18.0;
-
-                let available = ui.available_rect_before_wrap();
-                let show_header = available.height()
-                    >= MIN_PLAYLIST_HEIGHT + BLOCK_GAP + INFO_BLOCK_HEIGHT + SOURCE_HEADER_HEIGHT;
-                let info_height = INFO_BLOCK_HEIGHT
-                    + if show_header {
-                        SOURCE_HEADER_HEIGHT
-                    } else {
-                        0.0
-                    };
-                let info_rect = egui::Rect::from_min_max(
-                    egui::pos2(available.left(), available.bottom() - info_height),
-                    available.right_bottom(),
-                );
-                let source_rect = egui::Rect::from_min_max(
-                    available.min,
-                    egui::pos2(available.right(), info_rect.top() - BLOCK_GAP),
-                );
-
-                ui.scope_builder(
-                    egui::UiBuilder::new()
-                        .max_rect(source_rect)
-                        .layout(Layout::top_down(Align::Min)),
-                    |ui| {
-                        section_title(ui, &tr::sidebar_source().to_uppercase());
-                        card(ui, |ui| self.draw_source_card(ui));
-                    },
-                );
-                ui.scope_builder(
-                    egui::UiBuilder::new()
-                        .max_rect(info_rect)
-                        .layout(Layout::top_down(Align::Min)),
-                    |ui| self.draw_bitstream_info(ui, show_header),
-                );
-            });
-    }
-
-    fn draw_bitstream_info(&mut self, ui: &mut egui::Ui, show_header: bool) {
-        section_title(ui, &tr::sidebar_bitstream_info().to_uppercase());
-        #[cfg(macinrender_output)]
-        let loudness = self.apac_loudness(ui.ctx());
-        #[cfg(not(macinrender_output))]
-        let loudness: Option<String> = None;
-        let source = self.selected_source().cloned();
-        let info = self.selected_info();
-        let state = source
-            .as_ref()
-            .and_then(|source| self.inspection.state(source.path()));
-        let covers = &mut self.covers;
-        let action = card(ui, |ui| {
-            if show_header && let Some(source) = &source {
-                source_header(ui, source.path(), info.as_deref(), covers);
-            }
-            bitstream_ui::draw_card(ui, source.as_ref(), state, loudness.as_deref())
-        });
-        self.handle_bitstream_action(action);
-    }
-
-    fn draw_source_card(&mut self, ui: &mut egui::Ui) {
-        // Allocate the entire card once. The footer has its own fixed slot,
-        // so extra controls or virtual rows cannot push it into BITSTREAM INFO.
-        let bounds = ui.available_rect_before_wrap();
-        ui.set_min_size(bounds.size());
-        if let Some(action) = playlist_ui::header(
-            ui,
-            &self.library.summaries,
-            self.library.desired_browse,
-            &mut self.playlist_ui,
-        ) {
-            self.handle_playlist_action(action);
-        }
-        ui.separator();
-        // Moved files waiting for a decision outrank the last library message.
-        let message = match self.library.relink_prompts.len() {
-            0 => self.library.message(),
-            waiting => tr::library_moved_waiting(i64::try_from(waiting).unwrap_or(i64::MAX)),
-        };
-        let status_text = self
-            .library
-            .error
-            .as_deref()
-            .unwrap_or(&message)
-            .lines()
-            .next()
-            .unwrap_or_default();
-        let status_height = ui
-            .painter()
-            .layout_no_wrap(
-                status_text.to_owned(),
-                egui::FontId::proportional(10.0),
-                theme::MUTED,
-            )
-            .size()
-            .y
-            + if self.library.error.is_some() {
-                4.0
-            } else {
-                0.0
-            };
-        let button_height =
-            ui.text_style_height(&egui::TextStyle::Button) + 2.0 * ui.spacing().button_padding.y;
-        let footer_height = button_height.max(ui.spacing().interact_size.y)
-            + ui.spacing().item_spacing.y
-            + status_height
-            + 2.0;
-        let footer = egui::Rect::from_min_max(
-            egui::pos2(
-                bounds.left(),
-                (bounds.bottom() - footer_height).max(ui.cursor().top()),
-            ),
-            bounds.right_bottom(),
-        );
-        let rows = egui::Rect::from_min_max(
-            ui.cursor().min,
-            egui::pos2(
-                bounds.right(),
-                (footer.top() - ui.spacing().item_spacing.y).max(ui.cursor().top()),
-            ),
-        );
-        if let Some(list) = self.library.browse.clone() {
-            for action in playlist_ui::contents(
-                ui,
-                rows,
-                &list,
-                &mut self.browse,
-                self.cursor.as_ref(),
-                &self.library.media_errors,
-                &self.library.media_info,
-                &mut self.covers,
-            ) {
-                self.handle_playlist_action(action);
-            }
-        } else {
-            ui.put(rows, egui::Label::new(tr::sidebar_loading_playlist()));
-        }
-        let mut footer_ui = ui.new_child(
-            egui::UiBuilder::new()
-                .max_rect(footer)
-                .layout(Layout::top_down(Align::Min)),
-        );
-        // Button frames extend past their layout rectangles. Give them half
-        // the gutter to paint in, while the scrollable rows keep their own clip.
-        let paint_bounds = footer.expand2(ui.spacing().item_spacing * 0.5);
-        footer_ui.set_clip_rect(paint_bounds.intersect(ui.clip_rect()));
-        footer_ui.add_enabled_ui(self.library.ready, |ui| {
-            for action in playlist_ui::actions(ui, &self.library.summaries, &self.browse) {
-                self.handle_playlist_action(action);
-            }
-        });
-        self.draw_library_status(&mut footer_ui, status_height, message);
-    }
-
-    fn draw_library_status(&mut self, ui: &mut egui::Ui, status_height: f32, message: String) {
-        if let Some(error) = self.library.error.clone() {
-            ui.spacing_mut().interact_size.y = status_height;
-            ui.spacing_mut().button_padding.y = 2.0;
-            ui.horizontal(|ui| {
-                if ui
-                    .button(RichText::new(tr::sidebar_retry()).size(10.0))
-                    .clicked()
-                {
-                    self.library.retry();
-                }
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(error.lines().next().unwrap_or_default())
-                            .size(10.0)
-                            .color(theme::WARNING),
-                    )
-                    .truncate(),
-                )
-                .on_hover_text(error);
-            });
-        } else {
-            ui.add(
-                egui::Label::new(RichText::new(&message).size(10.0).color(theme::MUTED)).truncate(),
-            )
-            .on_hover_text(message);
         }
     }
 
@@ -3677,7 +3300,7 @@ impl PlayerApp {
         if !self.bitstream_details_open {
             return;
         }
-        let Some(source) = self.selected_source() else {
+        let Some(source) = self.inspected_source() else {
             self.bitstream_details_open = false;
             return;
         };
@@ -3752,139 +3375,6 @@ impl PlayerApp {
             sample_rate,
             seekable,
         }
-    }
-
-    #[allow(
-        clippy::too_many_lines,
-        reason = "the stage's transport is laid out in one place"
-    )]
-    fn draw_transport(&mut self, root: &mut egui::Ui) {
-        let TransportState {
-            playing,
-            can_previous,
-            can_toggle,
-            can_next,
-            duration_frames,
-            sample_rate,
-            seekable,
-            ..
-        } = self.transport_state();
-        let mut selected_mode = self.effective_playback_mode();
-        let (action, timeline) = egui::Panel::bottom("transport")
-            .exact_size(136.0)
-            .frame(
-                egui::Frame::NONE
-                    .fill(theme::SURFACE)
-                    .stroke(Stroke::new(1.0, theme::BORDER))
-                    .inner_margin(egui::Margin::symmetric(22, 14)),
-            )
-            .show(root, |ui| {
-                let mut action = None;
-                let mut timeline = TimelineInteraction::default();
-                let (content, _) =
-                    ui.allocate_exact_size(ui.available_size(), egui::Sense::hover());
-                let status_rect =
-                    egui::Rect::from_min_size(content.min, egui::vec2(content.width(), 20.0));
-                ui.scope_builder(
-                    egui::UiBuilder::new()
-                        .max_rect(status_rect)
-                        .layout(Layout::left_to_right(Align::Center)),
-                    |ui| {
-                        ui.colored_label(self.status.color(), "■");
-                        #[cfg(feature = "openjoc")]
-                        if let Some(mode) = self
-                            .decoder
-                            .snapshot()
-                            .metrics()
-                            .and_then(DecodeMetrics::openjoc_mode)
-                        {
-                            ui.add(
-                                egui::Label::new(format!(
-                                    "{} · {mode}",
-                                    crate::decoder::eac3::LABEL
-                                ))
-                                .selectable(false),
-                            )
-                            .on_hover_text(tr::transport_openjoc_hint());
-                        }
-                        ui.add(
-                            egui::Label::new(RichText::new(self.status.text.get()).color(
-                                if matches!(self.status.kind, StatusKind::Warning) {
-                                    theme::WARNING
-                                } else {
-                                    theme::MUTED
-                                },
-                            ))
-                            .truncate(),
-                        );
-                    },
-                );
-
-                let control_height = 34.0 + ui.spacing().item_spacing.y + 20.0;
-                let control_rect = egui::Rect::from_center_size(
-                    content.center(),
-                    egui::vec2(content.width(), control_height),
-                );
-                let volume_width = if content.width() >= 700.0 {
-                    150.0
-                } else {
-                    120.0
-                };
-                let side_reserve = volume_width + 20.0;
-                self.transport_art(
-                    ui,
-                    egui::pos2(content.left(), control_rect.top()),
-                    volume_width,
-                );
-                ui.scope_builder(
-                    egui::UiBuilder::new()
-                        .max_rect(control_rect)
-                        .layout(Layout::top_down(Align::Center)),
-                    |ui| {
-                        action =
-                            transport_buttons(ui, [can_previous, can_toggle, can_next], playing);
-                        timeline = transport_progress(
-                            ui,
-                            &mut self.timeline_preview,
-                            side_reserve,
-                            duration_frames,
-                            sample_rate,
-                            seekable,
-                        );
-                    },
-                );
-
-                let volume_rect = egui::Rect::from_center_size(
-                    egui::pos2(
-                        content.right() - volume_width / 2.0,
-                        control_rect.bottom() - 10.0,
-                    ),
-                    egui::vec2(volume_width, 28.0),
-                );
-                volume_control(ui, volume_rect, &mut self.volume, &mut self.muted);
-                #[cfg(macinrender_output)]
-                self.draw_leveling_switch(ui, volume_rect, control_rect.top() + 17.0);
-
-                let mode_rect = egui::Rect::from_center_size(
-                    egui::pos2(
-                        content.left() + volume_width / 2.0,
-                        control_rect.bottom() - 10.0,
-                    ),
-                    egui::vec2(volume_width, 28.0),
-                );
-                ui.add_enabled_ui(
-                    self.cursor
-                        .as_ref()
-                        .is_none_or(|cursor| cursor.playlist.is_some()),
-                    |ui| {
-                        playback_mode_control(ui, mode_rect, &mut selected_mode, self.demo);
-                    },
-                );
-                (action, timeline)
-            })
-            .inner;
-
-        self.apply_transport(action, &timeline, selected_mode);
     }
 
     /// Carry out what a transport control asked for: a button, a seek or a
@@ -3989,72 +3479,6 @@ pub(super) enum TransportAction {
     Next,
 }
 
-fn transport_buttons(
-    ui: &mut egui::Ui,
-    enabled: [bool; 3],
-    playing: bool,
-) -> Option<TransportAction> {
-    let [can_previous, can_toggle, can_next] = enabled;
-    let button_size = egui::vec2(44.0, 34.0);
-    let group_width = button_size.x * 3.0 + ui.spacing().item_spacing.x * 2.0;
-    let (row, _) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width(), button_size.y),
-        egui::Sense::hover(),
-    );
-    let group = egui::Rect::from_center_size(row.center(), egui::vec2(group_width, button_size.y));
-    let mut action = None;
-    ui.scope_builder(
-        egui::UiBuilder::new()
-            .max_rect(group)
-            .layout(Layout::left_to_right(Align::Center)),
-        |ui| {
-            if ui
-                .add_enabled(
-                    can_previous,
-                    egui::Button::new("◀◀")
-                        .min_size(button_size)
-                        .fill(theme::HOVER),
-                )
-                .on_hover_text(tr::transport_previous())
-                .clicked()
-            {
-                action = Some(TransportAction::Previous);
-            }
-            let toggle_response = ui
-                .add_enabled(
-                    can_toggle,
-                    egui::Button::new(if playing { "" } else { "▶" })
-                        .min_size(button_size)
-                        .fill(theme::HOVER),
-                )
-                .on_hover_text(if playing {
-                    tr::transport_pause()
-                } else {
-                    tr::transport_play()
-                });
-            if playing {
-                paint_pause_icon(ui, toggle_response.rect, can_toggle);
-            }
-            if toggle_response.clicked() {
-                action = Some(TransportAction::Toggle);
-            }
-            if ui
-                .add_enabled(
-                    can_next,
-                    egui::Button::new("▶▶")
-                        .min_size(button_size)
-                        .fill(theme::HOVER),
-                )
-                .on_hover_text(tr::transport_next())
-                .clicked()
-            {
-                action = Some(TransportAction::Next);
-            }
-        },
-    );
-    action
-}
-
 /// The interface's name for a playback mode. `PlaybackMode::label` stays
 /// English for the library worker's messages.
 pub(crate) fn playback_mode_label(mode: PlaybackMode, demo: bool) -> String {
@@ -4064,16 +3488,6 @@ pub(crate) fn playback_mode_label(mode: PlaybackMode, demo: bool) -> String {
         PlaybackMode::RepeatOne => tr::playback_repeat_one(),
         PlaybackMode::RepeatAll => tr::playback_repeat_all(),
         PlaybackMode::Shuffle => tr::playback_shuffle(),
-    }
-}
-
-fn playback_mode_hint(mode: PlaybackMode, demo: bool) -> String {
-    match mode {
-        PlaybackMode::Sequential if demo => tr::transport_play_once_hint(),
-        PlaybackMode::Sequential => tr::playback_sequential_hint(),
-        PlaybackMode::RepeatOne => tr::playback_repeat_one_hint(),
-        PlaybackMode::RepeatAll => tr::playback_repeat_all_hint(),
-        PlaybackMode::Shuffle => tr::playback_shuffle_hint(),
     }
 }
 
@@ -4088,111 +3502,10 @@ pub(crate) fn backend_mode_name(mode: SpatialBackendKind) -> String {
     }
 }
 
-fn playback_mode_control(ui: &mut egui::Ui, rect: egui::Rect, mode: &mut PlaybackMode, demo: bool) {
-    ui.scope_builder(
-        egui::UiBuilder::new()
-            .max_rect(rect)
-            .layout(Layout::left_to_right(Align::Center)),
-        |ui| {
-            ui.spacing_mut().interact_size.y = rect.height();
-            egui::ComboBox::from_id_salt("playback-mode")
-                .selected_text(playback_mode_label(*mode, demo))
-                .width(rect.width())
-                .show_ui(ui, |ui| {
-                    for option in PlaybackMode::ALL {
-                        if demo
-                            && !matches!(option, PlaybackMode::Sequential | PlaybackMode::RepeatOne)
-                        {
-                            continue;
-                        }
-                        ui.selectable_value(mode, option, playback_mode_label(option, demo))
-                            .on_hover_text(playback_mode_hint(option, demo));
-                    }
-                });
-        },
-    );
-}
-
-fn paint_pause_icon(ui: &egui::Ui, button_rect: egui::Rect, enabled: bool) {
-    let color = if enabled { theme::TEXT } else { theme::MUTED };
-    let center = button_rect.center();
-    let bar_size = egui::vec2(3.0, 14.0);
-    for offset in [-3.5, 3.5] {
-        let bar_center = egui::pos2(center.x + offset, center.y);
-        ui.painter().rect_filled(
-            egui::Rect::from_center_size(bar_center, bar_size),
-            0.0,
-            color,
-        );
-    }
-}
-
 #[derive(Default)]
 pub(super) struct TimelineInteraction {
     seek_target: Option<u64>,
     dragging: bool,
-}
-
-fn transport_progress(
-    ui: &mut egui::Ui,
-    timeline_preview: &mut f32,
-    side_reserve: f32,
-    duration_frames: Option<u64>,
-    sample_rate: u32,
-    seekable: bool,
-) -> TimelineInteraction {
-    let row_width = ui.available_width();
-    let time_width = 50.0;
-    let spacing = ui.spacing().item_spacing.x;
-    let max_group_width = (row_width - side_reserve * 2.0).max(260.0);
-    let max_progress_width = (max_group_width - time_width * 2.0 - spacing * 2.0).max(140.0);
-    let progress_width = (row_width * 0.45)
-        .clamp(160.0, 420.0)
-        .min(max_progress_width);
-    let group_width = progress_width + time_width * 2.0 + ui.spacing().item_spacing.x * 2.0;
-    let (row, _) = ui.allocate_exact_size(egui::vec2(row_width, 20.0), egui::Sense::hover());
-    let group = egui::Rect::from_center_size(row.center(), egui::vec2(group_width, row.height()));
-
-    let mut interaction = TimelineInteraction::default();
-    ui.scope_builder(
-        egui::UiBuilder::new()
-            .max_rect(group)
-            .layout(Layout::left_to_right(Align::Center)),
-        |ui| {
-            let duration = duration_frames.unwrap_or(0);
-            let preview_frame = normalized_frame(*timeline_preview, duration);
-            ui.add_sized(
-                [time_width, 18.0],
-                egui::Label::new(
-                    RichText::new(format_timestamp(preview_frame, sample_rate))
-                        .monospace()
-                        .color(theme::MUTED),
-                )
-                .halign(Align::RIGHT),
-            );
-            ui.add_enabled_ui(seekable && duration > 0, |ui| {
-                let response = transport_slider(ui, timeline_preview, progress_width);
-                interaction.dragging = response.dragged() || response.is_pointer_button_down_on();
-                if response.drag_stopped() || response.clicked() {
-                    interaction.seek_target = Some(normalized_frame(*timeline_preview, duration));
-                }
-            });
-            ui.add_sized(
-                [time_width, 18.0],
-                egui::Label::new(
-                    RichText::new(if duration > 0 {
-                        format_timestamp(duration, sample_rate)
-                    } else {
-                        "--:--".to_owned()
-                    })
-                    .monospace()
-                    .color(theme::MUTED),
-                )
-                .halign(Align::LEFT),
-            );
-        },
-    );
-    interaction
 }
 
 #[allow(
@@ -4420,9 +3733,7 @@ impl eframe::App for PlayerApp {
             );
         }
         if self.shell.page == shell::Page::Stage {
-            self.draw_header(root);
-            self.draw_source_sidebar(root);
-            self.draw_transport(root);
+            self.draw_stage_column(root);
             self.draw_meter_bank(root, mirror_frame.as_ref());
             self.draw_scene(root, mirror_frame.as_ref());
         } else {
@@ -4433,7 +3744,6 @@ impl eframe::App for PlayerApp {
         self.cover_dialog(&context);
         self.draw_bitstream_details_window(&context);
         self.draw_diagnostics_window(&context);
-        self.draw_unified_settings_window(&context);
         #[cfg(video_export)]
         if let Some(state) = frame.wgpu_render_state() {
             self.draw_export(&context, state);
@@ -4458,16 +3768,6 @@ impl eframe::App for PlayerApp {
             &context,
             &self.library.summaries,
             self.library.v1_backup.as_deref(),
-            &playlist_ui::Folders {
-                roots: &self.library.roots,
-                prompts: &self.library.relink_prompts,
-                conflict: self.folder_request.as_deref().filter(|_| {
-                    self.library
-                        .error
-                        .as_deref()
-                        .is_some_and(|error| error.contains(crate::library::CONTAINS_ROOTS))
-                }),
-            },
             &mut self.playlist_ui,
         ) {
             self.handle_playlist_action(action);
@@ -6374,8 +5674,15 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
-                    seek = transport_progress(ui, &mut progress, 170., Some(1000), 100, seekable)
-                        .seek_target;
+                    seek = shell::progress_row(
+                        ui,
+                        egui::Rect::from_min_size(egui::pos2(100., 40.), egui::vec2(400., 16.)),
+                        &mut progress,
+                        1000,
+                        100,
+                        seekable,
+                    )
+                    .seek_target;
                     volume_control(
                         ui,
                         egui::Rect::from_min_size(egui::pos2(750., 40.), egui::vec2(150., 28.)),
@@ -6388,22 +5695,26 @@ mod tests {
             (output, seek)
         };
         let (idle, _) = frame(vec![], true);
-        let tracks = |colour| {
-            idle.shapes
+        let tracks = |colours: &[egui::Color32]| {
+            let mut rects = idle
+                .shapes
                 .iter()
                 .filter_map(|item| match &item.shape {
                     egui::Shape::Rect(shape)
-                        if shape.fill == colour
+                        if colours.contains(&shape.fill)
                             && (shape.rect.height() - 4.0).abs() < f32::EPSILON =>
                     {
                         Some(shape.rect)
                     }
                     _ => None,
                 })
-                .collect::<Vec<_>>()
+                .collect::<Vec<_>>();
+            rects.sort_by(|a, b| a.left().total_cmp(&b.left()));
+            rects
         };
-        let rails = tracks(theme::MUTED);
-        let fills = tracks(theme::ACCENT);
+        // The progress track and the volume rail, each with its filled part.
+        let rails = tracks(&[theme::RULE_SOFT, theme::MUTED]);
+        let fills = tracks(&[theme::ACCENT]);
         assert_eq!((rails.len(), fills.len()), (2, 2));
         for (rail, fill) in rails.iter().zip(&fills) {
             assert!(rail.contains_rect(*fill) && fill.width() > 0. && fill.width() < rail.width());

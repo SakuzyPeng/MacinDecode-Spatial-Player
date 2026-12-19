@@ -62,7 +62,7 @@ impl Page {
     }
 }
 
-#[derive(Default)]
+#[cfg_attr(not(test), derive(Default))]
 pub(super) struct Shell {
     pub page: Page,
     pub pages: super::pages::State,
@@ -70,6 +70,22 @@ pub(super) struct Shell {
     back: Vec<Page>,
     /// Where the stage page returns to.
     before_stage: Option<Page>,
+    /// The size tests draw the settings page at.
+    #[cfg(test)]
+    pub settings_size: egui::Vec2,
+}
+
+#[cfg(test)]
+impl Default for Shell {
+    fn default() -> Self {
+        Self {
+            page: Page::default(),
+            pages: super::pages::State::default(),
+            back: Vec::new(),
+            before_stage: None,
+            settings_size: egui::vec2(820.0, 640.0),
+        }
+    }
 }
 
 impl Shell {
@@ -264,6 +280,7 @@ pub(super) fn icon_button(
     enabled: bool,
     pressed: bool,
     primary: bool,
+    label: &str,
 ) -> egui::Response {
     let response = ui.interact(
         rect,
@@ -298,7 +315,11 @@ pub(super) fn icon_button(
         StrokeKind::Inside,
     );
     paint_icon(painter, rect.center(), icon, ink);
-    response
+    // The name screen readers (and tests) find it by; also its tooltip.
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::Button, enabled, pressed, label)
+    });
+    response.on_hover_text(label)
 }
 
 fn hline(painter: &egui::Painter, left: f32, right: f32, y: f32, colour: Color32) {
@@ -584,7 +605,44 @@ impl PlayerApp {
             FontId::proportional(13.5),
             colour,
         );
-        if let Some(artist) = artist {
+        // A library that cannot save outranks the artist.
+        let library_error = self
+            .library
+            .error
+            .as_deref()
+            .map(|e| e.lines().next().unwrap_or_default().to_owned());
+        if let Some(error) = &library_error {
+            let line = Rect::from_min_size(pos2(left, zone.center().y - 8.0), vec2(width, 16.0));
+            text(
+                &painter,
+                line.left_center(),
+                width,
+                error,
+                FontId::proportional(11.0),
+                theme::WARNING,
+            );
+            if ui
+                .interact(line, ui.id().with("library-error"), Sense::click())
+                .on_hover_text(self.library.error.clone().unwrap_or_default())
+                .clicked()
+            {
+                self.shell.open(Page::Playlists);
+            }
+        } else if matches!(self.status.kind, super::StatusKind::Warning) {
+            // What went wrong with playback, wherever the user is.
+            let message = self.status.text.get();
+            let line = Rect::from_min_size(pos2(left, zone.center().y - 8.0), vec2(width, 16.0));
+            text(
+                &painter,
+                line.left_center(),
+                width,
+                &message,
+                FontId::proportional(11.0),
+                theme::WARNING,
+            );
+            ui.interact(line, ui.id().with("status-warning"), Sense::hover())
+                .on_hover_text(message);
+        } else if let Some(artist) = artist {
             text(
                 &painter,
                 pos2(left, zone.center().y),
@@ -633,76 +691,20 @@ impl PlayerApp {
     /// The stage page's control block is this same control.
     pub(super) fn draw_controls(&mut self, ui: &mut egui::Ui, zone: Rect) {
         let state = self.transport_state();
-        let painter = ui.painter_at(zone);
         let mut selected_mode = self.effective_playback_mode();
         let mut action = None;
-        // Progress: time, a flat track, duration.
         let row = Rect::from_center_size(
             pos2(zone.center().x, zone.top() + 22.0),
             vec2(zone.width() - 32.0, 16.0),
         );
-        let duration = state.duration_frames.unwrap_or(0);
-        let preview = super::normalized_frame(self.timeline_preview, duration);
-        painter.text(
-            pos2(row.left(), row.center().y),
-            Align2::LEFT_CENTER,
-            super::format_timestamp(preview, state.sample_rate),
-            FontId::monospace(10.5),
-            theme::LABEL,
+        let timeline = progress_row(
+            ui,
+            row,
+            &mut self.timeline_preview,
+            state.duration_frames.unwrap_or(0),
+            state.sample_rate,
+            state.seekable,
         );
-        painter.text(
-            pos2(row.right(), row.center().y),
-            Align2::RIGHT_CENTER,
-            if duration > 0 {
-                super::format_timestamp(duration, state.sample_rate)
-            } else {
-                "--:--".to_owned()
-            },
-            FontId::monospace(10.5),
-            theme::LABEL,
-        );
-        let track = Rect::from_min_max(
-            pos2(row.left() + 46.0, row.center().y - 2.0),
-            pos2(row.right() - 46.0, row.center().y + 2.0),
-        );
-        let can_seek = state.seekable && duration > 0;
-        let response = ui.interact(
-            track.expand2(vec2(0.0, 6.0)),
-            ui.id().with("progress"),
-            if can_seek {
-                Sense::click_and_drag()
-            } else {
-                Sense::hover()
-            },
-        );
-        let mut timeline = TimelineInteraction::default();
-        if let Some(pointer) = response.interact_pointer_pos()
-            && can_seek
-        {
-            self.timeline_preview = ((pointer.x - track.left()) / track.width()).clamp(0.0, 1.0);
-        }
-        timeline.dragging = response.dragged() || response.is_pointer_button_down_on();
-        if can_seek && (response.drag_stopped() || response.clicked()) {
-            timeline.seek_target = Some(super::normalized_frame(self.timeline_preview, duration));
-        }
-        painter.rect_filled(track, 0.0, theme::RULE_SOFT);
-        let done = track.left() + track.width() * self.timeline_preview.clamp(0.0, 1.0);
-        painter.rect_filled(
-            Rect::from_min_max(track.min, pos2(done, track.bottom())),
-            0.0,
-            if can_seek {
-                theme::ACCENT
-            } else {
-                theme::MUTED
-            },
-        );
-        if can_seek && (response.hovered() || timeline.dragging) {
-            painter.rect_filled(
-                Rect::from_center_size(pos2(done, track.center().y), vec2(8.0, 12.0)),
-                0.0,
-                theme::ACCENT,
-            );
-        }
 
         // Seven buttons, play/pause centred.
         let gap = 8.0;
@@ -717,9 +719,16 @@ impl PlayerApp {
             .cursor
             .as_ref()
             .is_none_or(|cursor| cursor.playlist.is_some());
-        if icon_button(ui, at(0.0), Icon::Queue, true, false, false)
-            .on_hover_text(tr::shell_queue())
-            .clicked()
+        if icon_button(
+            ui,
+            at(0.0),
+            Icon::Queue,
+            true,
+            false,
+            false,
+            &tr::shell_queue(),
+        )
+        .clicked()
         {
             self.show_queue();
         }
@@ -731,8 +740,8 @@ impl PlayerApp {
             modes_enabled && !self.demo,
             shuffle,
             false,
+            &super::playback_mode_label(PlaybackMode::Shuffle, false),
         )
-        .on_hover_text(super::playback_mode_label(PlaybackMode::Shuffle, false))
         .clicked()
         {
             selected_mode = if shuffle {
@@ -748,8 +757,8 @@ impl PlayerApp {
             state.can_previous,
             false,
             false,
+            &tr::transport_previous(),
         )
-        .on_hover_text(tr::transport_previous())
         .clicked()
         {
             action = Some(TransportAction::Previous);
@@ -765,19 +774,26 @@ impl PlayerApp {
             state.can_toggle,
             false,
             true,
+            &if state.playing {
+                tr::transport_pause()
+            } else {
+                tr::transport_play()
+            },
         )
-        .on_hover_text(if state.playing {
-            tr::transport_pause()
-        } else {
-            tr::transport_play()
-        })
         .clicked()
         {
             action = Some(TransportAction::Toggle);
         }
-        if icon_button(ui, at(4.0), Icon::Next, state.can_next, false, false)
-            .on_hover_text(tr::transport_next())
-            .clicked()
+        if icon_button(
+            ui,
+            at(4.0),
+            Icon::Next,
+            state.can_next,
+            false,
+            false,
+            &tr::transport_next(),
+        )
+        .clicked()
         {
             action = Some(TransportAction::Next);
         }
@@ -786,9 +802,16 @@ impl PlayerApp {
             PlaybackMode::RepeatAll => (Icon::Repeat, true),
             _ => (Icon::Repeat, false),
         };
-        if icon_button(ui, at(5.0), repeat_icon, modes_enabled, repeating, false)
-            .on_hover_text(super::playback_mode_label(selected_mode, self.demo))
-            .clicked()
+        if icon_button(
+            ui,
+            at(5.0),
+            repeat_icon,
+            modes_enabled,
+            repeating,
+            false,
+            &super::playback_mode_label(selected_mode, self.demo),
+        )
+        .clicked()
         {
             selected_mode = next_repeat(selected_mode, self.demo);
         }
@@ -797,8 +820,15 @@ impl PlayerApp {
         } else {
             Icon::Volume
         };
-        let volume = icon_button(ui, at(6.0), volume_icon, true, false, false)
-            .on_hover_text(tr::transport_volume(format!("{:.0}", self.volume * 100.0)));
+        let volume = icon_button(
+            ui,
+            at(6.0),
+            volume_icon,
+            true,
+            false,
+            false,
+            &tr::transport_volume(format!("{:.0}", self.volume * 100.0)),
+        );
         egui::Popup::menu(&volume)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| {
@@ -972,6 +1002,83 @@ impl PlayerApp {
         }
         self.shell.open(Page::Playlists);
     }
+}
+
+/// Time, a flat 4 px track with its filled part, and the duration. The
+/// track takes clicks and drags when the stream can seek; `preview` follows
+/// the pointer and the seek lands when the drag ends.
+pub(super) fn progress_row(
+    ui: &mut egui::Ui,
+    row: Rect,
+    preview: &mut f32,
+    duration: u64,
+    sample_rate: u32,
+    seekable: bool,
+) -> TimelineInteraction {
+    let painter = ui.painter_at(row.expand(8.0));
+    let at = super::normalized_frame(*preview, duration);
+    painter.text(
+        pos2(row.left(), row.center().y),
+        Align2::LEFT_CENTER,
+        super::format_timestamp(at, sample_rate),
+        FontId::monospace(10.5),
+        theme::LABEL,
+    );
+    painter.text(
+        pos2(row.right(), row.center().y),
+        Align2::RIGHT_CENTER,
+        if duration > 0 {
+            super::format_timestamp(duration, sample_rate)
+        } else {
+            "--:--".to_owned()
+        },
+        FontId::monospace(10.5),
+        theme::LABEL,
+    );
+    let track = Rect::from_min_max(
+        pos2(row.left() + 46.0, row.center().y - 2.0),
+        pos2(row.right() - 46.0, row.center().y + 2.0),
+    );
+    let can_seek = seekable && duration > 0;
+    let response = ui.interact(
+        track.expand2(vec2(0.0, 6.0)),
+        ui.id().with("progress"),
+        if can_seek {
+            Sense::click_and_drag()
+        } else {
+            Sense::hover()
+        },
+    );
+    let mut timeline = TimelineInteraction::default();
+    if let Some(pointer) = response.interact_pointer_pos()
+        && can_seek
+    {
+        *preview = ((pointer.x - track.left()) / track.width()).clamp(0.0, 1.0);
+    }
+    timeline.dragging = response.dragged() || response.is_pointer_button_down_on();
+    if can_seek && (response.drag_stopped() || response.clicked()) {
+        timeline.seek_target = Some(super::normalized_frame(*preview, duration));
+    }
+    painter.rect_filled(track, 0.0, theme::RULE_SOFT);
+    let done = track.left() + track.width() * preview.clamp(0.0, 1.0);
+    painter.rect_filled(
+        Rect::from_min_max(track.min, pos2(done, track.bottom())),
+        0.0,
+        if can_seek {
+            theme::ACCENT
+        } else {
+            theme::MUTED
+        },
+    );
+    if can_seek && (response.hovered() || timeline.dragging) {
+        painter.rect_filled(
+            Rect::from_center_size(pos2(done, track.center().y), vec2(8.0, 12.0)),
+            0.0,
+            theme::ACCENT,
+        );
+    }
+
+    timeline
 }
 
 /// Repeat cycles off → all → one → off. The demo has no "all".

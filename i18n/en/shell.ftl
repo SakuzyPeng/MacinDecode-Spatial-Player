@@ -18,3 +18,10 @@ shell-objects = { $count ->
 }
 shell-queue = Show the list playback follows
 shell-output = Output
+stage-row-codec = Codec
+stage-row-render = Render
+stage-row-output = Output
+stage-row-head = Head
+stage-row-leveling = Leveling
+stage-bitstream-details = Bitstream details
+stage-diagnostics = Diagnostics

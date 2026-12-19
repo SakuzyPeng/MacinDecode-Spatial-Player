@@ -39,6 +39,10 @@ fn click_language_row(engines: &[ActiveEngine], height: f32) {
                     None,
                     false,
                     engines,
+                    &mut NavExtras {
+                        library_folders: 0,
+                        about: false,
+                    },
                 );
             },
         );

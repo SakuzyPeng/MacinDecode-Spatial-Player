@@ -230,14 +230,15 @@ fn a_long_relink_offer_scrolls_to_its_last_candidate_and_dismiss_button() {
     app.library.mutate(Mutation::Add(list, vec![found]));
     until(&mut app, &ctx, |app| !app.library.relink_prompts.is_empty());
     assert_eq!(app.library.relink_prompts[0].missing.len(), 40);
-    let _ = ui_frame(&mut app, &ctx, 0., vec![]);
-    let header = painted_text(&ui_frame(&mut app, &ctx, 0.1, vec![]));
-    let button = header.iter().find(|(s, ..)| s == "⋯").unwrap().1.center();
-    click_widget(&mut app, &ctx, button, 0.2);
+    // The offer is on the settings page, under Library folders.
+    app.shell.page = crate::app::shell::Page::Settings;
+    app.settings_section = crate::app::settings_window::SettingsSection::Library;
     let _ = ui_frame(&mut app, &ctx, 0.5, vec![]);
     let painted = painted_text(&ui_frame(&mut app, &ctx, 0.8, vec![]));
+    // The section's heading, not its navigation row.
     let pos = painted
         .iter()
+        .rev()
         .find(|(s, ..)| s == &tr::playlist_library_folders())
         .unwrap()
         .1

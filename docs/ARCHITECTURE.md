@@ -46,7 +46,12 @@ MacinRender 系统空间音频／软件双耳输出。MacinRender 还在不打�
 由输出设备的呈现时钟驱动画面。独立 HRTF 加载线程不阻塞 producer 或状态查询。
 
 - `model` 校验媒体路径；`playlist` 定义稳定的媒体、列表和条目 ID、浏览状态与播放游标；
-- `library` 的独立工作线程持有 SQLite 连接，以事务提交列表操作并发布浏览/播放列表的共享快照；
+- `library` 的独立工作线程持有 SQLite 连接，以事务提交列表操作并发布浏览/播放列表的共享快照，
+  另在线程空闲时重建曲库快照 `library::catalog::Catalog`（专辑、歌曲、艺人；规则见
+  [曲库与归组](PLAYLISTS.md#曲库与归组)）；
+- 窗口外壳在 `app::shell`：左侧导航栏、底部播放条和页面切换（`Page`）。`app::pages` 画专辑、歌曲、艺人、搜索和播放列表页，
+  只读不可变的曲库快照，从曲库播放时经 `Mutation::PlayNow` 写入系统列表「正在播放」，事务提交后才开始播放；
+  `app::stage_page` 画舞台页左栏，场景和表带仍由 `draw_scene`、`draw_meter_bank` 画；设置页复用原设置窗口的各分区；
   `preferences` 管理版本化 JSON、原子替换、备份与应用数据目录锁，详见 [播放列表与持久化](PLAYLISTS.md)；
 - `inspection` 在常驻的 `media-inspection` 线程上按 `media::MediaCodec` 分派到 `macindecode-ac4-inspect`、
   APAC 容器元数据或 `decoder::eac3::inspect`，缓存 owned report，不阻塞 GUI；过期请求被取消；
@@ -208,7 +213,7 @@ MacinRender 路径的能量存在 `MetadataFrame` 里、**从 block 偏移 0 起
 听觉模型削顶的。
 
 表格与超出显示数量的提示共同放在受剩余高度约束的纵向滚动区域中，栏头保持固定。
-侧栏关闭 egui 的自动分隔线，只使用受侧栏裁剪的 Frame 边框，避免内容高度增长时把竖线画进底部播放控制区。
+表带关闭 egui 的自动分隔线，只使用受表带裁剪的 Frame 边框，避免内容高度增长时把竖线画进舞台左栏的播放控制。
 
 单位在两者之间切换：场景那份 30 ms 快表 dBFS，和整个 400 ms 环上的 BS.1770 动量响度 LUFS-M。
 切换改的是**条和数字一起测的东西**，不是给同一个值换个标签；动量那一档不带弹道，因为加上攻击和

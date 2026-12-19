@@ -24,7 +24,6 @@ pub enum Action {
     Measure(PlaylistId, Vec<crate::app::ActiveEngine>),
     #[cfg(macinrender_output)]
     CancelMeasurement(PlaylistId),
-    Switch(PlaylistId),
     Add,
     Play(EntryId),
     Remove,
@@ -112,57 +111,6 @@ impl State {
 struct DragEntries {
     playlist: PlaylistId,
     entries: HashSet<EntryId>,
-}
-
-pub fn header(
-    ui: &mut egui::Ui,
-    summaries: &[PlaylistSummary],
-    selected: Option<PlaylistId>,
-    state: &mut State,
-) -> Option<Action> {
-    let mut action = None;
-    ui.horizontal(|ui| {
-        let title = summaries
-            .iter()
-            .find(|p| Some(p.id) == selected)
-            .map_or_else(tr::playlist_loading, |p| {
-                format!("{} · {}", p.display_name(), p.count)
-            });
-        let selector_width = (ui.available_width() - 100.0).max(80.0);
-        ui.allocate_ui(
-            egui::vec2(selector_width, ui.spacing().interact_size.y),
-            |ui| {
-                egui::ComboBox::from_id_salt("playlist-selector")
-                    .width(selector_width)
-                    .truncate()
-                    .selected_text(title)
-                    .show_ui(ui, |ui| {
-                        for p in summaries {
-                            if ui
-                                .selectable_label(
-                                    Some(p.id) == selected,
-                                    format!("{} · {}", p.display_name(), p.count),
-                                )
-                                .clicked()
-                            {
-                                action = Some(Action::Switch(p.id));
-                            }
-                        }
-                    });
-            },
-        );
-        if ui.button("+").on_hover_text(tr::playlist_new()).clicked() {
-            state.toggle_management(ManagementEntry::New, ui);
-        }
-        if ui
-            .button("⋯")
-            .on_hover_text(tr::playlist_manage())
-            .clicked()
-        {
-            state.toggle_management(ManagementEntry::Manage, ui);
-        }
-    });
-    action
 }
 
 #[allow(
@@ -448,7 +396,6 @@ pub fn management(
     context: &egui::Context,
     summaries: &[PlaylistSummary],
     v1_backup: Option<&Path>,
-    folders: &Folders<'_>,
     state: &mut State,
 ) -> Vec<Action> {
     let mut actions = Vec::new();
@@ -642,7 +589,6 @@ pub fn management(
                     state.name = tr::playlist_new();
                 }
             });
-            folder_section(ui, folders, &mut actions);
             if let Some(path) = v1_backup
                 && let Some(name) = path.file_name()
             {
@@ -663,9 +609,13 @@ pub fn management(
 }
 
 /// Library folders, then any moved files that need the user's decision.
-fn folder_section(ui: &mut egui::Ui, folders: &Folders<'_>, actions: &mut Vec<Action>) {
-    ui.separator();
-    ui.label(RichText::new(tr::playlist_library_folders()).strong());
+pub fn folder_section(ui: &mut egui::Ui, folders: &Folders<'_>, actions: &mut Vec<Action>) {
+    ui.label(
+        RichText::new(tr::playlist_library_folders())
+            .size(16.0)
+            .strong()
+            .color(theme::INK),
+    );
     ui.label(
         RichText::new(tr::playlist_library_folders_note())
             .size(11.5)

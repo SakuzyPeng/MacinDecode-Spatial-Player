@@ -85,19 +85,16 @@ impl PlayerApp {
             .entry(self.browse.saved.focus?)
             .map(|e| &e.source)
     }
-    /// The selected entry's probe result, a newer one from the scan thread
-    /// first.
-    pub(super) fn selected_info(&self) -> Option<std::sync::Arc<crate::library::MediaInfo>> {
-        let entry = self
-            .library
-            .browse
-            .as_ref()?
-            .entry(self.browse.saved.focus?)?;
-        self.library
-            .media_info
-            .get(&entry.media)
-            .or(entry.info.as_ref())
-            .cloned()
+    /// What the bitstream window describes: the playing file on the stage,
+    /// the selected row elsewhere.
+    pub(super) fn inspected_source(&self) -> Option<&SelectedSource> {
+        if self.shell.page == super::shell::Page::Stage
+            && !self.demo
+            && let Some(cursor) = &self.cursor
+        {
+            return Some(&cursor.entry.source);
+        }
+        self.selected_source()
     }
     pub(super) fn selected_path(&self) -> Option<&Path> {
         self.selected_source().map(SelectedSource::path)
@@ -380,7 +377,6 @@ impl PlayerApp {
             Action::Measure(id, engines) => self.measure_playlist(id, &engines),
             #[cfg(macinrender_output)]
             Action::CancelMeasurement(id) => self.cancel_measurement(id),
-            Action::Switch(id) => self.switch_playlist(id),
             Action::Add => self.choose_sources(),
             Action::AddFolder => self.choose_folder(),
             Action::MergeFolders(path) => {

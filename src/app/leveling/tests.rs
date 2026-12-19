@@ -543,7 +543,7 @@ impl Leveling {
 }
 
 #[test]
-fn compact_transport_keeps_all_three_segments_on_one_line() {
+fn the_playback_bar_names_the_leveling_mode_in_its_output_table() {
     let dir = tempfile::tempdir().unwrap();
     let ctx = egui::Context::default();
     crate::theme::install(&ctx);
@@ -553,28 +553,29 @@ fn compact_transport_keeps_all_three_segments_on_one_line() {
         false,
         crate::preferences::DataDirectory::at(dir.path().into()).unwrap(),
     );
-    for width in [120., 150.] {
-        let rect = egui::Rect::from_min_size(egui::pos2(5., 10.), egui::vec2(width, 36.));
-        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            app.draw_leveling_switch(ui, rect, rect.center().y);
-        });
+    let size = egui::vec2(1180., 760.);
+    for mode in [LevelingMode::Off, LevelingMode::Wait, LevelingMode::Fast] {
+        app.preferences.volume_leveling = mode;
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                ..Default::default()
+            },
+            |ui| app.draw_playback_bar(ui),
+        );
         output.textures_delta.clear();
-        let mut line = Vec::new();
-        for shape in output.shapes {
-            if let egui::Shape::Text(text) = shape.shape
-                && modes()
-                    .iter()
-                    .any(|(_, name)| *name == text.galley.job.text)
-            {
-                let bounds = text.visual_bounding_rect();
-                assert!(
-                    rect.expand(1.).contains_rect(bounds),
-                    "{bounds:?} outside {rect:?}"
-                );
-                line.push(bounds.center().y);
-            }
-        }
-        assert_eq!(line.len(), 3);
-        assert!(line.iter().all(|y| (*y - line[0]).abs() < 2.));
+        let label = mode_label(mode);
+        let bounds = output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.job.text == label => {
+                    Some(text.visual_bounding_rect())
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing {label}"));
+        // The lower row of the table at the bar's right end.
+        assert!(bounds.left() > size.x - 380. && bounds.top() > size.y - 47.);
     }
 }

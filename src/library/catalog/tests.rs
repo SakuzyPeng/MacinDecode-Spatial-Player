@@ -619,3 +619,47 @@ fn title_keys_drop_trailing_notes_only() {
     assert_eq!(title_key("Alive ~rearranged~ (活着)"), "alive~rearranged~");
     assert_eq!(title_key("(Intro)"), "(intro)");
 }
+
+/// One hundred thousand rows in a thousand album folders, half of them with
+/// a second-codec version. Prints how long a rebuild takes; the library
+/// thread rebuilds at most every two seconds during a scan.
+#[test]
+#[ignore = "capacity measurement"]
+fn capacity_one_hundred_thousand_rows() {
+    let rows: Vec<Row> = (0..100_000u32)
+        .map(|i| {
+            let (album, track) = (i / 100, i % 100);
+            let codec = if track % 2 == 0 {
+                MediaCodec::Ac4
+            } else {
+                MediaCodec::Eac3
+            };
+            with(
+                covered(
+                    &format!("/m/Artist {}/Album {album}/{track}.m4a", album % 300),
+                    &format!("Song {}", track / 2),
+                    &format!("Artist {}", album % 300),
+                    &format!("Album {album}"),
+                    &format!("cover {album}"),
+                ),
+                |info| {
+                    info.tags.track = Some(u16::try_from(track / 2 + 1).unwrap());
+                    info.format = Some(format(codec, 200_000));
+                },
+            )
+        })
+        .collect();
+    let started = std::time::Instant::now();
+    let catalog = build_all(&rows);
+    let elapsed = started.elapsed();
+    assert_eq!(catalog.albums.len(), 1_000);
+    assert_eq!(catalog.songs.len(), 50_000);
+    assert!(catalog.songs.iter().all(|s| s.versions.len() == 2));
+    eprintln!(
+        "capacity: built {} albums, {} songs, {} artists from {} rows in {elapsed:?}",
+        catalog.albums.len(),
+        catalog.songs.len(),
+        catalog.artists.len(),
+        rows.len()
+    );
+}

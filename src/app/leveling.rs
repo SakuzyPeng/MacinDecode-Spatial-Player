@@ -495,7 +495,8 @@ impl PlayerApp {
     pub(super) fn apac_loudness(&mut self, ctx: &egui::Context) -> Option<String> {
         use crate::inspection::{InspectionReport, InspectionState};
         let Some(path) = self
-            .selected_path()
+            .inspected_source()
+            .map(crate::model::SelectedSource::path)
             .filter(|path| {
                 matches!(self.inspection.state(path), Some(InspectionState::Ready(snapshot))
                 if matches!(snapshot.report, InspectionReport::Apac(_)))
@@ -739,46 +740,6 @@ impl PlayerApp {
             SpatialBackendKind::SystemSpatial => tr::leveling_route_system(),
             _ => tr::leveling_route_binaural(),
         }
-    }
-
-    pub(super) fn draw_leveling_switch(&mut self, ui: &mut egui::Ui, volume: egui::Rect, y: f32) {
-        let rect = egui::Rect::from_center_size(
-            egui::pos2(volume.center().x, y),
-            egui::vec2(volume.width(), 36.),
-        );
-        let response = ui.scope_builder(
-            egui::UiBuilder::new()
-                .max_rect(rect)
-                .layout(egui::Layout::top_down(egui::Align::Center)),
-            |ui| {
-                ui.spacing_mut().item_spacing.y = 0.;
-                ui.spacing_mut().button_padding = egui::vec2(2., 0.);
-                ui.spacing_mut().interact_size.y = 15.;
-                ui.label(
-                    egui::RichText::new(tr::leveling_title())
-                        .size(10.5)
-                        .color(crate::theme::MUTED),
-                );
-                let modes = modes();
-                crate::ui_kit::segmented_sized(
-                    ui,
-                    &mut self.preferences.volume_leveling,
-                    &borrowed(&modes),
-                    egui::vec2((volume.width() - 12.) / 3., 16.),
-                )
-            },
-        );
-        if response.inner {
-            ui.ctx().request_repaint();
-        }
-        response.response.on_hover_ui(|ui| {
-            ui.label(tr::leveling_target());
-            ui.label(tr::leveling_description());
-            if self.preferences.volume_leveling != LevelingMode::Off {
-                ui.label(self.leveling_status());
-                ui.label(self.leveling_route());
-            }
-        });
     }
 
     pub(super) fn draw_leveling_settings(&mut self, ui: &mut egui::Ui) {

@@ -22,6 +22,8 @@ pub(super) enum SettingsSection {
     Head,
     Visual,
     Language,
+    /// Library folders and moved files waiting for a decision.
+    Library,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -283,6 +285,17 @@ fn available_engines() -> &'static [ActiveEngine] {
     }
 }
 
+/// What the navigation shows beyond the output: how many library folders
+/// there are, and whether About was asked for.
+struct NavExtras {
+    library_folders: usize,
+    about: bool,
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the sidebar draws from the settings and the app's own counts"
+)]
 fn draw_sidebar(
     root: &mut egui::Ui,
     section: &mut SettingsSection,
@@ -291,6 +304,7 @@ fn draw_sidebar(
     direct: Option<crate::backend::SystemBed>,
     fixed_bed: bool,
     engines: &[ActiveEngine],
+    extras: &mut NavExtras,
 ) {
     egui::Panel::left("settings-sidebar")
         .resizable(false)
@@ -320,6 +334,7 @@ fn draw_sidebar(
                                 active_engine,
                                 fixed_bed,
                                 engines,
+                                extras,
                             );
                         });
                 });
@@ -327,6 +342,10 @@ fn draw_sidebar(
         });
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "the navigation's rows are listed in their order on screen"
+)]
 fn draw_navigation(
     ui: &mut egui::Ui,
     section: &mut SettingsSection,
@@ -334,6 +353,7 @@ fn draw_navigation(
     active_engine: Option<ActiveEngine>,
     fixed_bed: bool,
     engines: &[ActiveEngine],
+    extras: &mut NavExtras,
 ) {
     // Fit all four engine rows at the default height, retaining 34-point targets.
     ui.spacing_mut().item_spacing.y = 4.0;
@@ -424,6 +444,22 @@ fn draw_navigation(
         (i18n::language().native_name(), theme::MUTED),
         None,
     );
+    row(
+        ui,
+        SettingsSection::Library,
+        &tr::playlist_library_folders(),
+        (&extras.library_folders.to_string(), theme::MUTED),
+        None,
+    );
+    // About opens its own window; the version is always in view here.
+    extras.about |= ui_kit::nav_item(
+        ui,
+        false,
+        &tr::header_about(),
+        Some((env!("CARGO_PKG_VERSION"), theme::MUTED)),
+        None,
+    )
+    .clicked();
 }
 
 fn draw_signal_chain(
@@ -474,30 +510,8 @@ fn draw_signal_chain(
 }
 
 impl PlayerApp {
-    fn settings_viewport_id() -> egui::ViewportId {
-        egui::ViewportId::from_hash_of("unified-settings")
-    }
-
-    pub(super) fn toggle_settings(&mut self, visual: bool, context: &egui::Context) {
-        let showing_visual = self.settings_section == SettingsSection::Visual;
-        if self.settings_open && showing_visual == visual {
-            self.settings_open = false;
-            return;
-        }
-        if visual {
-            self.settings_section = SettingsSection::Visual;
-        } else if showing_visual {
-            self.settings_section = SettingsSection::Output;
-        }
-        if self.settings_open {
-            context
-                .send_viewport_cmd_to(Self::settings_viewport_id(), egui::ViewportCommand::Focus);
-        }
-        self.settings_open = true;
-    }
-
-    /// The settings page: the same sections as the settings window, drawn
-    /// in the main window in the window's place.
+    /// The settings page: output, renderers, headphones, head tracking,
+    /// visuals and language, in the main window.
     pub(super) fn draw_settings_page(&mut self, ui: &mut egui::Ui) {
         let mut settings = self.output.settings().clone();
         let head = self.output.head_snapshot();
@@ -530,68 +544,6 @@ impl PlayerApp {
         }
     }
 
-    /// Unified native Settings viewport combining Audio & Visual settings.
-    pub(super) fn draw_unified_settings_window(&mut self, context: &egui::Context) {
-        if !self.settings_open {
-            return;
-        }
-        let mut settings = self.output.settings().clone();
-        let head = self.output.head_snapshot();
-        let mut manual = None;
-        let mut recenter = false;
-        // A device wait has no output left to acknowledge the pending settings.
-        // Keep the rollback choice until playback succeeds, but allow another selection.
-        let busy = (self.pending_output_change.is_some() && self.waiting_for_device.is_none())
-            || self.sofa_picker.is_some()
-            || self.sofa.busy()
-            || self.hptf_picker.is_some()
-            || self.hptf.importing()
-            || self.room_picker.is_some()
-            || self.rooms.busy();
-
-        let id = Self::settings_viewport_id();
-        let mut builder = egui::ViewportBuilder::default()
-            .with_title(tr::settings_window_title())
-            .with_icon(crate::app_icon::load())
-            .with_min_inner_size([660.0, 500.0]);
-        // Seed a new window once. Sending size commands back during a native
-        // resize would race the user's next drag event.
-        if !context.input(|i| i.raw.viewports.contains_key(&id)) {
-            builder = builder.with_inner_size(self.settings_size);
-        }
-        let remains_open = context.show_viewport_immediate(id, builder, |root, class| {
-            if class == egui::ViewportClass::Immediate
-                && let Some(rect) = root.ctx().input(|i| i.viewport().inner_rect)
-                && rect.is_finite()
-                && rect.is_positive()
-            {
-                self.settings_size = rect.size();
-            }
-            let close_requested = root.ctx().input(|input| input.viewport().close_requested());
-            self.draw_unified_settings_contents(
-                root,
-                &mut settings,
-                &head,
-                busy,
-                context,
-                &mut manual,
-                &mut recenter,
-            );
-            !close_requested
-        });
-        if !remains_open {
-            self.settings_open = false;
-        }
-        self.change_output_settings(settings, context);
-        if let Some(angles) = manual {
-            self.output.manual_head(angles);
-            self.preferences.manual_head = angles;
-        }
-        if recenter {
-            self.recenter_listener();
-        }
-    }
-
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     fn draw_unified_settings_contents(
         &mut self,
@@ -607,6 +559,10 @@ impl PlayerApp {
         let active_engine = ActiveEngine::of(settings);
         let fixed_bed = self.output.fixed_discrete_bed();
         let direct = self.discrete_bed();
+        let mut extras = NavExtras {
+            library_folders: self.library.roots.len(),
+            about: false,
+        };
         draw_sidebar(
             root,
             &mut self.settings_section,
@@ -615,7 +571,11 @@ impl PlayerApp {
             direct,
             fixed_bed,
             available_engines(),
+            &mut extras,
         );
+        if extras.about {
+            self.about.open = !self.about.open;
+        }
 
         let waiting_for_playback = self.output.room_switch_pending() && !self.playback_intent;
         let preparing = self.output.renderer_change_pending();
@@ -802,6 +762,22 @@ impl PlayerApp {
                             }
                             SettingsSection::Language => {
                                 self.draw_language_page(ui, context);
+                            }
+                            SettingsSection::Library => {
+                                let mut actions = Vec::new();
+                                let folders = crate::playlist_ui::Folders {
+                                    roots: &self.library.roots,
+                                    prompts: &self.library.relink_prompts,
+                                    conflict: self.folder_request.as_deref().filter(|_| {
+                                        self.library.error.as_deref().is_some_and(|error| {
+                                            error.contains(crate::library::CONTAINS_ROOTS)
+                                        })
+                                    }),
+                                };
+                                crate::playlist_ui::folder_section(ui, &folders, &mut actions);
+                                for action in actions {
+                                    self.handle_playlist_action(action);
+                                }
                             }
                         }
                     });

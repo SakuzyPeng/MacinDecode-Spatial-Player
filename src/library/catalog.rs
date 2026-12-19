@@ -294,6 +294,7 @@ pub fn build(rows: &[Row], roots: &[PathBuf]) -> Catalog {
     let mut merged: Vec<(String, Vec<usize>)> = merged.into_values().collect();
     merged.sort_by(|a, b| a.0.cmp(&b.0));
 
+    let copies_of: HashMap<MediaId, usize> = rows.iter().map(|(row, n)| (row.media, *n)).collect();
     let mut albums = Vec::with_capacity(merged.len());
     let mut songs = Vec::with_capacity(pending.len());
     for (key, mut members) in merged {
@@ -358,7 +359,7 @@ pub fn build(rows: &[Row], roots: &[PathBuf]) -> Catalog {
         let album = albums.len();
         let first_song = songs.len();
         for group in versions_of(&pending, &members) {
-            songs.push(song(&pending, &group, album, &rows));
+            songs.push(song(&pending, &group, album, &copies_of));
         }
         let mut indexes: Vec<usize> = (first_song..songs.len()).collect();
         indexes.sort_by(|&a, &b| {
@@ -544,8 +545,12 @@ fn same_song(a: &Pending, b: &Pending) -> bool {
     agree(tags.0.disc, tags.1.disc) && agree(tags.0.track, tags.1.track) && durations
 }
 
-fn song(pending: &[Pending], group: &[usize], album: usize, rows: &[(&Row, usize)]) -> Song {
-    let copies: HashMap<MediaId, usize> = rows.iter().map(|(row, n)| (row.media, *n)).collect();
+fn song(
+    pending: &[Pending],
+    group: &[usize],
+    album: usize,
+    copies: &HashMap<MediaId, usize>,
+) -> Song {
     let mut versions: Vec<&Pending> = group.iter().map(|&i| &pending[i]).collect();
     versions.sort_by(|a, b| {
         codec_rank(a.format.codec)
