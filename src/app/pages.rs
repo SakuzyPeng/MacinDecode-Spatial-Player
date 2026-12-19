@@ -13,7 +13,7 @@
     clippy::cast_precision_loss,
     reason = "positions are computed from small indexes on screen"
 )]
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use super::shell::{BOTTOM_BAND, CELL, Icon, Page, TOP_BAND, icon_button, paint_icon, text};
 use super::{PlayerApp, egui, theme, tr};
@@ -57,8 +57,10 @@ pub(super) struct State {
     order: SongOrder,
     query: String,
     focus_search: bool,
-    /// A song chosen in a table, by catalog identity and song index.
-    selected: Option<(usize, usize)>,
+    /// All indexes below refer to this one snapshot. A weak reference keeps
+    /// its identity unique without keeping the old songs and artwork alive.
+    catalog: Weak<Catalog>,
+    selected: Option<usize>,
     /// The song whose versions are offered, and where.
     versions: Option<(usize, Pos2)>,
     songs: Cache,
@@ -68,12 +70,22 @@ pub(super) struct State {
 /// Song indexes derived from one catalog under one key.
 #[derive(Default)]
 struct Cache {
-    catalog: usize,
     key: String,
-    songs: Vec<usize>,
+    songs: Arc<[usize]>,
 }
 
 impl State {
+    fn use_catalog(&mut self, catalog: &Arc<Catalog>) {
+        let current = Arc::downgrade(catalog);
+        if !self.catalog.ptr_eq(&current) {
+            self.catalog = current;
+            self.selected = None;
+            self.versions = None;
+            self.songs = Cache::default();
+            self.found = Cache::default();
+        }
+    }
+
     #[cfg(test)]
     pub fn set_query(&mut self, query: &str) {
         query.clone_into(&mut self.query);
@@ -81,19 +93,12 @@ impl State {
 }
 
 impl Cache {
-    fn get(
-        &mut self,
-        catalog: &Arc<Catalog>,
-        key: String,
-        make: impl FnOnce() -> Vec<usize>,
-    ) -> &[usize] {
-        let identity = Arc::as_ptr(catalog) as usize;
-        if self.catalog != identity || self.key != key {
-            self.songs = make();
-            self.catalog = identity;
+    fn get(&mut self, key: String, make: impl FnOnce() -> Vec<usize>) -> Arc<[usize]> {
+        if self.key != key {
+            self.songs = make().into();
             self.key = key;
         }
-        &self.songs
+        Arc::clone(&self.songs)
     }
 }
 
@@ -416,6 +421,7 @@ impl PlayerApp {
             .show(root, |ui| {
                 let area = ui.max_rect();
                 let catalog = Arc::clone(&self.library.catalog);
+                self.shell.pages.use_catalog(&catalog);
                 match self.shell.page.clone() {
                     Page::Albums => self.albums_page(ui, area, &catalog, &mut requests),
                     Page::Album(key) => self.album_page(ui, area, &catalog, &key, &mut requests),
@@ -1186,12 +1192,7 @@ impl PlayerApp {
                 .iter()
                 .any(|v| Some(v.media) == playing)
         });
-        let selected = self
-            .shell
-            .pages
-            .selected
-            .filter(|(c, _)| *c == Arc::as_ptr(catalog) as usize)
-            .map(|(_, s)| s);
+        let selected = self.shell.pages.selected;
         let events = table(
             ui,
             body,
@@ -1300,7 +1301,7 @@ impl PlayerApp {
             } else if event.double {
                 requests.push(Request::Play(defaults(catalog, songs), event.row));
             } else {
-                self.shell.pages.selected = Some((Arc::as_ptr(catalog) as usize, songs[event.row]));
+                self.shell.pages.selected = Some(songs[event.row]);
             }
         }
         self.version_menu(ui, catalog, songs, requests);
@@ -1318,6 +1319,7 @@ impl PlayerApp {
             return;
         };
         let Some(row) = songs.iter().position(|&s| s == song_index) else {
+            self.shell.pages.versions = None;
             return;
         };
         let song = &catalog.songs[song_index];
@@ -1364,7 +1366,7 @@ impl PlayerApp {
             .shell
             .pages
             .songs
-            .get(catalog, format!("{filter:?}{order:?}"), || {
+            .get(format!("{filter:?}{order:?}"), || {
                 let wanted = |s: usize| {
                     filter == CodecFilter::Demo || passes(filter, song_codecs(&catalog.songs[s]))
                 };
@@ -1385,8 +1387,7 @@ impl PlayerApp {
                     }),
                 }
                 songs
-            })
-            .to_vec();
+            });
         // Facts: how many, how long.
         let total: u64 = songs
             .iter()
@@ -1459,7 +1460,7 @@ impl PlayerApp {
                 requests.push(Request::Play(defaults(catalog, &songs), 0));
             }
             if button(ui, shuffle_rect, &shuffle, false, !songs.is_empty()).clicked() {
-                let mut order = songs.clone();
+                let mut order = songs.to_vec();
                 shuffle_in_place(&mut order);
                 requests.push(Request::Play(defaults(catalog, &order), 0));
             }
@@ -1589,12 +1590,11 @@ impl PlayerApp {
         if button(ui, play_rect, &play, true, !artist.songs.is_empty()).clicked() {
             requests.push(Request::Play(defaults(catalog, &artist.songs), 0));
         }
-        let songs = artist.songs.clone();
         self.song_table(
             ui,
             body,
             catalog,
-            &songs,
+            &artist.songs,
             true,
             &format!("artist-{name}"),
             requests,
@@ -1643,31 +1643,26 @@ impl PlayerApp {
             );
             return;
         }
-        let songs = self
-            .shell
-            .pages
-            .found
-            .get(catalog, query.clone(), || {
-                (0..catalog.songs.len())
-                    .filter(|&s| {
-                        let song = &catalog.songs[s];
-                        song.title.to_lowercase().contains(&query)
-                            || song
-                                .artist
-                                .named()
-                                .is_some_and(|a| a.to_lowercase().contains(&query))
-                            || catalog.albums[song.album]
-                                .title
-                                .named()
-                                .is_some_and(|a| a.to_lowercase().contains(&query))
-                            || song
-                                .versions
-                                .iter()
-                                .any(|v| v.title.to_lowercase().contains(&query))
-                    })
-                    .collect()
-            })
-            .to_vec();
+        let songs = self.shell.pages.found.get(query.clone(), || {
+            (0..catalog.songs.len())
+                .filter(|&s| {
+                    let song = &catalog.songs[s];
+                    song.title.to_lowercase().contains(&query)
+                        || song
+                            .artist
+                            .named()
+                            .is_some_and(|a| a.to_lowercase().contains(&query))
+                        || catalog.albums[song.album]
+                            .title
+                            .named()
+                            .is_some_and(|a| a.to_lowercase().contains(&query))
+                        || song
+                            .versions
+                            .iter()
+                            .any(|v| v.title.to_lowercase().contains(&query))
+                })
+                .collect()
+        });
         text(
             ui.painter(),
             pos2(field.right() + 16.0, band.center().y),
@@ -2197,4 +2192,30 @@ fn table(
             }
         });
     events
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replacing_the_catalog_expires_all_song_indexes_together() {
+        let mut pages = State::default();
+        let first = Arc::new(Catalog::default());
+        pages.use_catalog(&first);
+        pages.selected = Some(3);
+        pages.versions = Some((3, Pos2::ZERO));
+        pages.songs.get("all".into(), || vec![3, 1]);
+        pages.found.get("song".into(), || vec![3]);
+        pages.use_catalog(&first);
+        assert_eq!(pages.selected, Some(3));
+        assert_eq!(pages.songs.get("all".into(), || unreachable!()).len(), 2);
+        drop(first);
+        assert!(pages.catalog.upgrade().is_none());
+
+        pages.use_catalog(&Arc::new(Catalog::default()));
+        assert!(pages.selected.is_none() && pages.versions.is_none());
+        assert!(pages.songs.get("all".into(), Vec::new).is_empty());
+        assert!(pages.found.get("song".into(), Vec::new).is_empty());
+    }
 }
