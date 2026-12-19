@@ -7,6 +7,7 @@ mod demo;
 mod export_layout;
 #[cfg(macinrender_output)]
 mod head_hold;
+mod library_scan;
 
 fn open(path: &Path) -> (PlayerApp, egui::Context) {
     let context = egui::Context::default();
@@ -4789,59 +4790,4 @@ fn lyric_inspector_motion_is_reachable_in_the_smallest_window() {
     );
     render(&mut app, vec![click(wave, false)], 0.);
     assert_eq!(app.preferences.lyrics.style.lift, crate::lyrics::Lift::Wave);
-}
-
-#[test]
-fn a_moved_file_found_in_a_library_folder_is_relinked_in_its_playlist() {
-    let dir = tempfile::tempdir().unwrap();
-    let fixture =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/openjoc/48000-6ch.ec3");
-    let old = dir.path().join("Downloads").join("song.ec3");
-    std::fs::create_dir_all(old.parent().unwrap()).unwrap();
-    std::fs::copy(&fixture, &old).unwrap();
-    let (mut app, context) = open(dir.path());
-    settle(&mut app, &context);
-    let id = app.library.desired_browse.unwrap();
-    app.library.mutate(Mutation::Add(id, vec![old.clone()]));
-    settle(&mut app, &context);
-    let entry = app.library.browse.as_ref().unwrap().entries[0].clone();
-
-    // Wait until the scan thread has verified the file's content ID: only an
-    // ID read from the file itself may relink it later.
-    let database = dir.path().join("library.sqlite3");
-    let verified = || {
-        rusqlite::Connection::open(&database)
-            .unwrap()
-            .query_row(
-                "SELECT content_id FROM media WHERE id=?1",
-                [entry.media.0],
-                |r| r.get::<_, Option<String>>(0),
-            )
-            .unwrap()
-            .is_some()
-    };
-    until(&mut app, &context, |_| verified());
-
-    let music = dir.path().join("Music").join("Album");
-    std::fs::create_dir_all(&music).unwrap();
-    let moved = music.join("02 Song.ec3");
-    std::fs::rename(&old, &moved).unwrap();
-    app.library.mutate(Mutation::AddRoot {
-        path: dir.path().join("Music"),
-        merge: false,
-    });
-    until(&mut app, &context, |app| {
-        app.library
-            .browse
-            .as_ref()
-            .is_some_and(|list| list.entries[0].source.path().ends_with("Album/02 Song.ec3"))
-    });
-    let list = app.library.browse.as_ref().unwrap();
-    assert_eq!(list.entries.len(), 1);
-    assert_eq!(
-        (list.entries[0].id, list.entries[0].media),
-        (entry.id, entry.media)
-    );
-    assert_eq!(app.library.roots.len(), 1);
-    assert!(app.library.relink_prompts.is_empty());
 }

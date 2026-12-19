@@ -306,7 +306,7 @@ impl Store {
                 let old: Option<String> = previous
                     .query_row([result.media.0], |r| r.get(0))
                     .optional()?;
-                if old.is_some_and(|old| !probe::same_file(&old, &result.stamp)) {
+                if old.is_none_or(|old| !probe::same_file(&old, &result.stamp)) {
                     forget_id.execute([result.media.0])?;
                 }
                 save.execute(params![
@@ -1397,7 +1397,9 @@ mod tests {
         store
             .mutate(Mutation::Add(list, vec![path.clone()]))
             .unwrap();
-        let media = store.list(list).unwrap().unwrap().entries[0].media;
+        let entry = store.list(list).unwrap().unwrap().entries[0].clone();
+        let media = entry.media;
+        let path = entry.source.path().to_owned();
         let content_id = |store: &Store| -> Option<String> {
             store
                 .connection
@@ -1679,6 +1681,7 @@ mod tests {
             .mutate(Mutation::Add(list, vec![path.clone()]))
             .unwrap();
         let added = store.list(list).unwrap().unwrap().entries[1].clone();
+        let path = added.source.path().to_owned();
         let stamp = crate::media::FileStamp::of(&path).unwrap();
         store
             .save_probes(

@@ -314,8 +314,8 @@ fn run(
             }
         };
         match next {
-            Some(Work::Jobs(jobs)) => {
-                if !probe_all(&jobs, covers, cancel, deliver) {
+            Some(Work::Jobs(mut jobs)) => {
+                if !probe_all(&mut jobs, covers, cancel, deliver) {
                     return;
                 }
                 identify.extend(jobs.into_iter().filter(|job| job.content_id.is_none()));
@@ -397,7 +397,12 @@ fn discover_one(
 }
 
 /// Tags, format and cover for one queued batch. `false` when cancelled.
-fn probe_all(jobs: &[Job], covers: &Path, cancel: &AtomicBool, deliver: &dyn Fn(Scanned)) -> bool {
+fn probe_all(
+    jobs: &mut [Job],
+    covers: &Path,
+    cancel: &AtomicBool,
+    deliver: &dyn Fn(Scanned),
+) -> bool {
     let mut batch = Vec::new();
     let mut since = Instant::now();
     // Share the directory lookup across adjacent tracks of an album.
@@ -408,6 +413,15 @@ fn probe_all(jobs: &[Job], covers: &Path, cancel: &AtomicBool, deliver: &dyn Fn(
             return false;
         }
         if let Some(result) = sidecars.probe(job, covers) {
+            // save_probes invalidates the old ID for this change. Schedule
+            // its replacement in the same pass, even on the first startup.
+            if job
+                .known
+                .as_ref()
+                .is_none_or(|old| !same_file(&old.stamp, &result.stamp))
+            {
+                job.content_id = None;
+            }
             batch.push(result);
         }
         if !batch.is_empty() && (batch.len() >= BATCH || since.elapsed() >= BATCH_INTERVAL) {

@@ -713,6 +713,7 @@ fn run(
                             reopened.v1_backup.clone(),
                         ));
                         queue_all(&reopened, &watch);
+                        scan_all(&reopened);
                         store = Some(reopened);
                     }
                     emit(Event::Recovered);
@@ -777,6 +778,7 @@ fn run(
                             Ok(false)
                         }
                         Command::Rescan => {
+                            queue_all(store, &watch);
                             scan_all(store);
                             Ok(false)
                         }
