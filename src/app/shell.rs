@@ -558,7 +558,11 @@ impl PlayerApp {
     }
 
     /// The playback bar: what is playing, the controls, and the output.
-    pub(super) fn draw_playback_bar(&mut self, root: &mut egui::Ui) {
+    pub(super) fn draw_playback_bar(
+        &mut self,
+        root: &mut egui::Ui,
+        mirror_frame: Option<&crate::scene_view::SceneViewFrame>,
+    ) {
         egui::Panel::bottom("playback-bar")
             .exact_size(BOTTOM_BAND)
             .resizable(false)
@@ -606,7 +610,7 @@ impl PlayerApp {
                     body.bottom(),
                     theme::RULE,
                 );
-                self.draw_now_playing(ui, left);
+                self.draw_now_playing(ui, left, mirror_frame);
                 self.draw_controls(ui, controls);
                 self.draw_output_table(ui, right);
             });
@@ -616,32 +620,43 @@ impl PlayerApp {
         clippy::too_many_lines,
         reason = "the zone's four lines are laid out in one place"
     )]
-    /// Cover, title, artist and format of what is playing; the cover opens
-    /// the stage.
-    fn draw_now_playing(&mut self, ui: &mut egui::Ui, zone: Rect) {
+    /// Thumbnail, title, artist and format of the current source.
+    fn draw_now_playing(
+        &mut self,
+        ui: &mut egui::Ui,
+        zone: Rect,
+        mirror_frame: Option<&crate::scene_view::SceneViewFrame>,
+    ) {
         let painter = ui.painter_at(zone);
+        let side = crate::scene3d::thumbnail::SIDE;
         let thumb = Rect::from_min_size(
-            pos2(zone.left() + 16.0, zone.center().y - 30.0),
-            vec2(60.0, 60.0),
+            pos2(zone.left() + 16.0, zone.center().y - side / 2.0),
+            vec2(side, side),
         );
         let info = self.playing_info();
-        let texture = info
-            .as_ref()
-            .and_then(|(_, info)| info.cover.as_deref())
-            .and_then(|key| {
-                self.covers
-                    .get(ui.ctx(), key, crate::library::COVER_SIZES[0])
-            });
-        if let Some(texture) = texture {
-            painter.image(
-                texture.id(),
-                thumb,
-                Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)),
-                Color32::WHITE,
-            );
-        } else {
-            painter.rect_filled(thumb, 0.0, theme::STAGE);
-            paint_icon(&painter, thumb.center(), Icon::Stage, theme::LABEL);
+        painter.rect_filled(thumb, 0.0, theme::STAGE);
+        // Pausing and reaching the end both retain the source and the last
+        // mirrored frame. Only a running output makes that frame live.
+        if !self.output.snapshot().is_playing()
+            || !self.draw_stage_thumbnail(&painter, thumb, mirror_frame)
+        {
+            let texture = info
+                .as_ref()
+                .and_then(|(_, info)| info.cover.as_deref())
+                .and_then(|key| {
+                    self.covers
+                        .get(ui.ctx(), key, crate::library::COVER_SIZES[0])
+                });
+            if let Some(texture) = texture {
+                painter.image(
+                    texture.id(),
+                    thumb,
+                    Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)),
+                    Color32::WHITE,
+                );
+            } else {
+                paint_icon(&painter, thumb.center(), Icon::Stage, theme::LABEL);
+            }
         }
         painter.rect_stroke(
             thumb,

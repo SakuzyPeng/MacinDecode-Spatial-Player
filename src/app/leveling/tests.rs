@@ -561,7 +561,7 @@ fn the_playback_bar_names_the_leveling_mode_in_its_output_table() {
                 screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
                 ..Default::default()
             },
-            |ui| app.draw_playback_bar(ui),
+            |ui| app.draw_playback_bar(ui, None),
         );
         output.textures_delta.clear();
         let label = mode_label(mode);

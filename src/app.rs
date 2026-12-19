@@ -187,9 +187,6 @@ pub struct PlayerApp {
     /// Meter ballistics, the one part of the loudness picture that depends on
     /// time rather than on the current frame.
     object_meters: ObjectMeters,
-    /// Listener pose. Head tracking will drive the two angles; until then the
-    /// listener faces the room's front.
-    figure: scene3d::figure::Figure,
     /// The listener's chosen posture in the ordinary object scene.
     listener_seated: bool,
     /// The scene viewport's aspect ratio as last drawn, which the view
@@ -197,6 +194,8 @@ pub struct PlayerApp {
     scene_aspect: f32,
     /// Reused across frames so rebuilding the scene does not reallocate.
     scene_mesh: scene3d::mesh::MeshBuilder,
+    /// The playback bar thumbnail's own mesh, so it never rebuilds the stage's.
+    thumbnail_mesh: scene3d::mesh::MeshBuilder,
     /// False when eframe is not on the wgpu backend. The stage then draws
     /// nothing at all but its frame, which is why it is checked rather than
     /// assumed.
@@ -994,10 +993,10 @@ impl PlayerApp {
             meter_bank_open: false,
             meter_readout: MeterReadout::default(),
             object_meters: ObjectMeters::default(),
-            figure: scene3d::figure::Figure::default(),
             listener_seated: false,
             scene_aspect: 16. / 9.,
             scene_mesh: scene3d::mesh::MeshBuilder::default(),
+            thumbnail_mesh: scene3d::mesh::MeshBuilder::default(),
             scene_renderer_ready,
             // Assume the window is showing until a `logic` without a preceding
             // `ui` proves otherwise, so initial playback uses the visible cadence.
@@ -1147,10 +1146,6 @@ impl PlayerApp {
         }
         self.backend = self.output.settings().mode;
         let head = self.output.head_snapshot();
-        let [yaw, pitch, roll] = head.pose.euler();
-        self.figure.head_yaw = yaw;
-        self.figure.head_pitch = pitch;
-        self.figure.head_roll = roll;
         // A sensor turns whether or not anything is playing, and both the
         // listener figure and the header puck are drawn from it. Without this
         // a paused player redraws them on the two-second heartbeat below, so
@@ -3187,31 +3182,8 @@ impl PlayerApp {
         let levels = *self.object_meters.levels(self.meter_readout);
         if let Some(mirrored) = mirror_frame {
             hidden_objects = mirrored.hidden_objects();
-            for (slot, object) in mirrored.objects().iter().enumerate() {
-                objects[slot] = scene3d::scene::SceneObject {
-                    channel_label: object.channel_label,
-                    display_number: object_display_number(slot),
-                    element_id: object.element_id,
-                    lfe_slot: None,
-                    position: object.position,
-                    active: object.active,
-                    gain: object.gain,
-                    loudness: levels.get(slot).copied().unwrap_or(0.0),
-                    presence: self.object_meters.drawn_presence(
-                        slot,
-                        self.fade_silent_objects,
-                        self.meter_readout,
-                    ),
-                    head_locked: object.tracking.head_locked(),
-                    screen_reference: object.screen_reference,
-                    trail: mirrored.trail(slot),
-                    trail_jumps: mirrored.trail_jumps(slot),
-                    trail_loudness: if self.meter_readout == MeterReadout::Momentary {
-                        mirrored.trail_momentary(slot)
-                    } else {
-                        mirrored.trail_loudness(slot)
-                    },
-                };
+            for slot in 0..mirrored.objects().len() {
+                objects[slot] = self.scene_object(mirrored, slot, &levels, true);
                 object_count = object_count.saturating_add(1);
             }
         }
@@ -3324,7 +3296,11 @@ impl PlayerApp {
                         objects,
                         show_element_numbers: self.object_numbers_visible,
                         hide_floor_marks: false,
-                        show_loudness: self.object_loudness_visible,
+                        levels: if self.object_loudness_visible {
+                            scene3d::scene::LevelDisplay::Footprints
+                        } else {
+                            scene3d::scene::LevelDisplay::Off
+                        },
                         // Not from the mirror: the presentation's LFE layout is
                         // known as soon as the decoder reports metrics, well
                         // before the render callback produces a first quantum,
@@ -3335,7 +3311,7 @@ impl PlayerApp {
                             .and_then(DecodeMetrics::scene_signature)
                             .map_or([None; 2], |s| s.lfe_channel_labels),
                         lfe_count: decoder.metrics().map_or(0, DecodeMetrics::lfe_count),
-                        figure: self.figure,
+                        figure: scene3d::figure::Figure::from_pose(pose),
                         seating: ui.ctx().animate_bool_with_time(
                             egui::Id::new("listener-seated"),
                             self.listener_seated,
@@ -3374,6 +3350,87 @@ impl PlayerApp {
         let view = egui::Rect::from_min_max(canvas.min, rect.max);
         self.scene_aspect = view.width() / view.height().max(f32::EPSILON);
         self.draw_camera_readout(ui, rect, if hide_objects { 0 } else { hidden_objects });
+    }
+
+    /// One mirrored object as the scene draws it: the stage with its trail,
+    /// the playback bar's thumbnail without.
+    fn scene_object<'a>(
+        &self,
+        mirrored: &'a crate::scene_view::SceneViewFrame,
+        slot: usize,
+        levels: &[f32],
+        trail: bool,
+    ) -> scene3d::scene::SceneObject<'a> {
+        let object = &mirrored.objects()[slot];
+        let mut drawn = scene3d::scene::SceneObject {
+            channel_label: object.channel_label,
+            display_number: object_display_number(slot),
+            element_id: object.element_id,
+            lfe_slot: None,
+            position: object.position,
+            active: object.active,
+            gain: object.gain,
+            loudness: levels.get(slot).copied().unwrap_or(0.0),
+            presence: self.object_meters.drawn_presence(
+                slot,
+                self.fade_silent_objects,
+                self.meter_readout,
+            ),
+            head_locked: object.tracking.head_locked(),
+            screen_reference: object.screen_reference,
+            ..Default::default()
+        };
+        if trail {
+            drawn.trail = mirrored.trail(slot);
+            drawn.trail_jumps = mirrored.trail_jumps(slot);
+            drawn.trail_loudness = if self.meter_readout == MeterReadout::Momentary {
+                mirrored.trail_momentary(slot)
+            } else {
+                mirrored.trail_loudness(slot)
+            };
+        }
+        drawn
+    }
+
+    /// The playback bar's live thumbnail: the scene the stage would show, at a
+    /// fixed view, from the frame this pass read. `false` when there is
+    /// nothing live to draw and the cover should stand in.
+    pub(super) fn draw_stage_thumbnail(
+        &mut self,
+        painter: &egui::Painter,
+        rect: egui::Rect,
+        mirror_frame: Option<&crate::scene_view::SceneViewFrame>,
+    ) -> bool {
+        let Some(frame) = mirror_frame else {
+            return false;
+        };
+        let lfe_count = frame.lfes().count();
+        if !self.scene_renderer_ready || (frame.objects().is_empty() && lfe_count == 0) {
+            return false;
+        }
+        let pose = self.output.head_snapshot().pose;
+        let frame = (*frame).in_world_space(pose);
+        let levels = self.object_meters.levels(self.meter_readout);
+        let lfe_levels = &levels[crate::scene_view::LFE_METER_SLOT..][..lfe_count];
+        let mut objects =
+            [scene3d::scene::SceneObject::default(); crate::scene_view::MAX_VIEW_OBJECTS];
+        let count = frame.objects().len();
+        for (slot, object) in objects.iter_mut().enumerate().take(count) {
+            *object = self.scene_object(&frame, slot, levels, false);
+        }
+        let camera = scene3d::thumbnail::camera();
+        scene3d::scene::build(
+            &mut self.thumbnail_mesh,
+            &camera,
+            rect.height(),
+            scene3d::thumbnail::input(&objects[..count], lfe_levels, pose),
+        );
+        let callback = scene3d::gpu::SceneCallback::new(
+            &self.thumbnail_mesh,
+            camera.view_projection(rect.width() / rect.height()),
+        );
+        painter.add(callback.for_thumbnail().into_shape(rect));
+        true
     }
 
     /// Live camera state, bottom-left of the stage.
@@ -4040,7 +4097,7 @@ impl eframe::App for PlayerApp {
             self.draw_scene(root, mirror_frame.as_ref());
         } else {
             self.draw_rail(root);
-            self.draw_playback_bar(root);
+            self.draw_playback_bar(root, mirror_frame.as_ref());
             self.draw_queue(root);
             self.draw_page(root);
         }

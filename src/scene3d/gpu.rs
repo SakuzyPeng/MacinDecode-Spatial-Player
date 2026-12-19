@@ -36,7 +36,15 @@ pub struct SceneRenderer {
     sampler: wgpu::Sampler,
     target_format: wgpu::TextureFormat,
     samples: u32,
-    target: Option<SceneTarget>,
+    targets: [Option<SceneTarget>; 2],
+}
+
+/// The SDR export preview can repaint alongside the playback bar. Keep the
+/// small square allocated separately so neither viewport resizes the other.
+#[derive(Clone, Copy)]
+enum TargetSlot {
+    Scene,
+    Thumbnail,
 }
 
 struct SceneTarget {
@@ -148,7 +156,7 @@ impl SceneRenderer {
                 ..Default::default()
             }),
             target_format,
-            target: None,
+            targets: [None, None],
             samples,
         }
     }
@@ -178,12 +186,9 @@ impl SceneRenderer {
         self.vertex_capacity = capacity;
     }
 
-    fn resize_target(&mut self, device: &wgpu::Device, size: [u32; 2]) {
-        if self
-            .target
-            .as_ref()
-            .is_some_and(|target| target.size == size)
-        {
+    fn resize_target(&mut self, device: &wgpu::Device, size: [u32; 2], slot: TargetSlot) {
+        let target = &mut self.targets[slot as usize];
+        if target.as_ref().is_some_and(|target| target.size == size) {
             return;
         }
         let texture = |label, format, sample_count, usage| {
@@ -224,7 +229,7 @@ impl SceneRenderer {
                 },
             ],
         });
-        self.target = Some(SceneTarget {
+        *target = Some(SceneTarget {
             size,
             multisampled: texture(
                 "scene3d_msaa",
@@ -411,6 +416,7 @@ fn build_pipeline(
 
 /// One frame's geometry, handed to egui as a paint callback.
 pub struct SceneCallback {
+    slot: TargetSlot,
     lyrics: Option<crate::lyrics::layout::Frame>,
     rect: eframe::egui::Rect,
     view_projection: Matrix4,
@@ -472,6 +478,7 @@ impl SceneCallback {
         vertices.extend_from_slice(&mesh.faded);
 
         Self {
+            slot: TargetSlot::Scene,
             lyrics: None,
             rect: eframe::egui::Rect::NOTHING,
             view_projection,
@@ -491,6 +498,12 @@ impl SceneCallback {
     }
     pub fn with_lyrics(mut self, frame: Option<crate::lyrics::layout::Frame>) -> Self {
         self.lyrics = frame;
+        self
+    }
+
+    #[must_use]
+    pub fn for_thumbnail(mut self) -> Self {
+        self.slot = TargetSlot::Thumbnail;
         self
     }
 
@@ -538,7 +551,7 @@ impl SceneCallback {
         highlights: Highlights,
     ) -> wgpu::TextureView {
         renderer.reserve(device, self.vertices.len() as u64);
-        renderer.resize_target(device, size);
+        renderer.resize_target(device, size, self.slot);
         if let Some(frame) = &self.lyrics {
             renderer
                 .lyrics
@@ -560,7 +573,9 @@ impl SceneCallback {
         if !self.vertices.is_empty() {
             queue.write_buffer(&renderer.vertices, 0, bytemuck::cast_slice(&self.vertices));
         }
-        let target = renderer.target.as_ref().expect("scene target was prepared");
+        let target = renderer.targets[self.slot as usize]
+            .as_ref()
+            .expect("scene target was prepared");
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("scene3d_offscreen_pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -677,7 +692,7 @@ impl CallbackTrait for SceneCallback {
         let Some(renderer) = resources.get::<SceneRenderer>() else {
             return;
         };
-        if let Some(target) = &renderer.target {
+        if let Some(target) = &renderer.targets[self.slot as usize] {
             render_pass.set_pipeline(&renderer.composite);
             render_pass.set_bind_group(0, &target.composite, &[]);
             render_pass.draw(0..3, 0..1);

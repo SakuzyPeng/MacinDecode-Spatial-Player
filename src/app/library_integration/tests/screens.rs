@@ -368,7 +368,7 @@ fn screens() {
                         app.draw_scene(ui, None);
                     } else {
                         app.draw_rail(ui);
-                        app.draw_playback_bar(ui);
+                        app.draw_playback_bar(ui, None);
                         app.draw_queue(ui);
                         app.draw_page(ui);
                     }
