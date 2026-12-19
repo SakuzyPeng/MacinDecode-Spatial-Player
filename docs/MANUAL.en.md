@@ -95,8 +95,10 @@ the copy made for this upgrade. Click **Open containing folder** to locate it be
 version. The [FAQ](../README.en.md#faq) covers the restore steps.
 The items are a ruled table: number (a level mark on the playing row), cover and title, artist, album, version,
 duration and status; a narrow window drops the album column first, then the artist. Values come from the file's
-tags and container; a version that declares JOC objects is drawn in the accent colour. A missing file stays in
-place with **File not found** in its status cell; click **Locate file…** there to point it at the file again. An item without a title tag shows
+tags and container; a version that declares JOC objects is drawn in the accent colour. After a rescan, a missing file stays in
+place with **File not found** in its status cell. Click **Locate file…** to point it at a new location or
+rescan after restoring it to its original location. Decode errors appear separately and do not contribute to
+the missing file count. An item without a title tag shows
 its file name, and one without an album tag its folder's name, both in a lighter colour; hover to see where a
 value came from. A file just added shows its file name until its tags have been read in the background. The
 badge says what the container declares; how the stream actually plays is in the inspection report and the
@@ -112,7 +114,8 @@ is playing, a five-row table (codec, render, output, head, leveling; the output 
 playback bar. The middle column starts with a 57 px scene toolbar: the listener's heading (a square indicator
 and the yaw), sit down / stand up, the reference-frame counts, the lyrics menu and panel, video export, and the
 `...` menu (diagnostics, the meter bank switch, **Visual settings…**). The 3D scene fills the rest, where every
-object's position is drawn live. Opening the **meter bank** adds a 196 px column on the right: the title and both
+object's position is drawn live. When space is tight, **Panel** or **Recenter** moves into the `...` menu.
+Opening the **meter bank** adds a 196 px column on the right: the title and both
 units on top, one row per object sharing the height (scrolling when there are many), and a fixed 93 px block
 for two LFE channels at the bottom, "—" where a channel is absent; see [the meter bank](#the-meter-bank). In a narrow window with the
 lyrics panel open, the column gives way to the scene and the way back and the controls move to a band along
@@ -513,14 +516,13 @@ it is rather than restarting its hold.
 The only one of the four that is off by default, because it is the only one that takes width from
 the scene. It opens a strip to the right of the 3D view with one row per object.
 
-Channel audio uses source names such as **L**, **Rs** and **Ltf**. LFE rows come first, labelled **LFE2** and **LFE3** for APAC 22.2. Dynamic objects keep their numbers. An unnamed LFE appears as **0**, or **L1** and **L2** for two inputs. Each row shows level, metadata gain, peak hold and clipping.
+Channel audio uses source names such as **L**, **Rs** and **Ltf**. The bottom two rows are reserved for LFE, with “—” for an absent channel. APAC 22.2 labels them **LFE2** and **LFE3**. Dynamic objects keep their numbers. An unnamed LFE appears as **0**, or **L1** and **L2** for two inputs. Each row shows level, metadata gain, peak hold and clipping.
 It follows the selected unit just like every other row. All bars and readout columns stay aligned,
 and LFE does not consume any of the 22 object slots.
 
 ![One meter bank row's four marks: the bar is the measured level, a tick is the gain the metadata asked for on the same scale, a line is the peak marker, and a red segment at full scale means a sample clipped.](../assets/readme/meter-row.svg)
 
-A row carries four marks, and the bank's own header line — `tick = gain · line = peak · red = clip`
-— is their key:
+Each row has four marks. Hover over the **Meter bank** heading to see the legend.
 
 - **The bar** — the measured level, filling from the left.
 - **The tick** — the gain the metadata asked for, on **the same scale**.
@@ -639,15 +641,14 @@ On Windows, **Settings → Output & Mode → Windows endpoint capabilities** lis
 
 ### Sections of the settings page
 
-**The mode decides which renderer sections there are**:
+A green square in the sidebar marks the active renderer. You can inspect another renderer's settings before
+switching to it. The sidebar and the selected section scroll independently.
 
-| Mode | Sections |
+| Playback mode | Renderer section |
 | --- | --- |
-| System spatial audio | `Speakers` / `Head` |
-| Software binaural | `HRTF` / `Headphones` / `Head` |
-| Windows object passthrough | `Head` |
-
-The Settings page keeps its sections in view while the selected one scrolls.
+| System spatial audio | Speakers / System |
+| Software binaural | SAF HRTF or Room Renderer |
+| Windows object passthrough | Object Passthrough (on supported platforms) |
 
 ### System spatial audio
 
@@ -853,16 +854,14 @@ One arc breathes and one is rigid — **the one that breathes is the change your
 | Windows object passthrough | PoseBridge BLE/USB or manual |
 | System spatial audio | The operating system |
 
-**The orientation puck** sits beside the `Object scene` heading, and only where the orientation is
-this program's to hold — the first two rows above. Under system spatial audio the system holds it and
-never says where it put it, so a puck there would draw a confident zero. It is the listener seen from
-behind and above: the dot on the ring is the direction they face, front up, which is yaw and nothing
-else; the **eye line** across the middle rises when they look up and tips the way the head tips, which
-is pitch and roll. Three colours — green while a sensor is arriving, grey when the orientation is
+The **square orientation indicator** appears in the stage toolbar when the player controls the
+listener's orientation. A small square marks the direction the listener faces, with forward at the top.
+The number beside it gives the yaw. The **eye line** across the middle rises with pitch and tilts with roll.
+Three colours — green while a sensor is arriving, grey when the orientation is
 exactly what you last set, red when a sensor was asked for and is not arriving, leaving the
 orientation wherever it was last seen. Hover for the three angles and the status, drag to turn,
 double-click to recentre, right-click to change the source. In software binaural and Windows object passthrough
-modes, you can also click **Recenter** above the top-right corner of the scene to reset the listening direction.
+modes, you can also click **Recenter** in the toolbar or its `...` menu to reset the listening direction.
 The **Head Tracking** settings page shows a 3D head preview. Drag it to adjust yaw and pitch,
 hold `Shift` while dragging to adjust roll, or double-click to recenter. You can also enter angles
 beside the preview. With PoseBridge selected, the preview and angles are read-only. The **Recenter**
@@ -879,8 +878,8 @@ this program's:
 | `↑` `↓` | Look up or down 5°, or 1° with `Shift`, bounded at ±85° |
 
 Arrow keys and dragging both select Manual, which is how you take the orientation back from AirPods.
-With PoseBridge selected, arrow keys and dragging have no effect. Press `R` or double-click the puck
-in the scene header to reset the sensor's reference orientation. There is no key for roll.
+With PoseBridge selected, arrow keys and dragging have no effect. Press `R` or double-click the indicator
+in the stage toolbar to reset the sensor's reference orientation. There is no key for roll.
 
 Hold lasts only for the current session and does not change the saved orientation source. The status
 reads `Orientation held · H to resume`; the sensor keeps sampling, and resuming uses the same recenter
