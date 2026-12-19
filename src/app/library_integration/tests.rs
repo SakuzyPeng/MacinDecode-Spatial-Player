@@ -35,6 +35,7 @@ fn draw_window(app: &mut PlayerApp, ui: &mut egui::Ui) {
     } else {
         app.draw_rail(ui);
         app.draw_playback_bar(ui);
+        app.draw_queue(ui);
         app.draw_page(ui);
     }
 }
@@ -4768,4 +4769,36 @@ fn lyric_inspector_motion_is_reachable_in_the_smallest_window() {
     );
     render(&mut app, vec![click(wave, false)], 0.);
     assert_eq!(app.preferences.lyrics.style.lift, crate::lyrics::Lift::Wave);
+}
+
+#[test]
+fn the_queue_panel_lists_the_playing_list_and_jumps_on_double_click() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, context) = open(dir.path());
+    crate::theme::install(&context);
+    settle(&mut app, &context);
+    let id = app.library.desired_browse.unwrap();
+    app.library.mutate(Mutation::Add(
+        id,
+        vec![dir.path().join("first.ac4"), dir.path().join("second.ac4")],
+    ));
+    settle(&mut app, &context);
+    let list = app.library.browse.clone().unwrap();
+    app.play_browsed_entry(list.entries[0].id);
+    settle(&mut app, &context);
+    // The queue sits beside a library page, not the playlist itself.
+    app.shell.page = shell::Page::Albums;
+    app.shell.queue_open = true;
+    let _ = ui_frame(&mut app, &context, 0.0, vec![]);
+    let output = ui_frame(&mut app, &context, 0.1, vec![]);
+    let second = painted_text(&output)
+        .into_iter()
+        .find(|(text, ..)| text == "second")
+        .expect("the queue lists the playing list")
+        .1
+        .center();
+    let _ = click_widget(&mut app, &context, second, 1.0);
+    let _ = click_widget(&mut app, &context, second, 1.15);
+    assert_eq!(app.cursor.as_ref().unwrap().entry.id, list.entries[1].id);
+    assert_eq!(app.shell.page, shell::Page::Albums);
 }

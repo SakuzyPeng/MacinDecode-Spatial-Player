@@ -217,6 +217,25 @@ fn screens() {
     let (mut app, context) = open(data.path());
     crate::theme::install(&context);
     settle(&mut app, &context);
+    let list = app.library.desired_browse.unwrap();
+    app.library.mutate(Mutation::Add(
+        list,
+        [
+            "01 Night Drive.ac4",
+            "02 Kaleidoscope.ec3",
+            "03 Winter Alice.caf",
+        ]
+        .iter()
+        .map(|name| data.path().join(name))
+        .collect(),
+    ));
+    settle(&mut app, &context);
+    if let Some(entry) = app.library.browse.as_ref().map(|l| l.entries[1].clone()) {
+        app.library.media_errors.insert(
+            entry.media,
+            Some("Cannot open: No such file or directory (os error 2)".into()),
+        );
+    }
     app.library.catalog = Arc::new(sample_catalog());
     let first_album = app.library.catalog.albums[0].key.clone();
     // A few metered objects and one LFE for the stage's meter bank.
@@ -270,10 +289,21 @@ fn screens() {
         ("search", shell::Page::Search),
         ("stage", shell::Page::Stage),
         ("settings", shell::Page::Settings),
+        ("queue", shell::Page::Albums),
     ];
     for (name, page) in pages {
         app.shell.page = page;
         app.meter_bank_open = name == "stage";
+        app.shell.queue_open = name == "queue";
+        if name == "queue"
+            && let Some(list) = app.library.browse.clone()
+        {
+            app.cursor = Some(crate::playlist::PlaybackCursor::new(
+                list.summary.id,
+                list.entries[0].clone(),
+            ));
+            app.library.playing = Some(list);
+        }
         if name == "search" {
             app.shell.pages.set_query("night");
         }
@@ -301,6 +331,7 @@ fn screens() {
                     } else {
                         app.draw_rail(ui);
                         app.draw_playback_bar(ui);
+                        app.draw_queue(ui);
                         app.draw_page(ui);
                     }
                 },

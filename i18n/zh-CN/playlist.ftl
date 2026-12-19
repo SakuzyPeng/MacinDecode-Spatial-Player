@@ -43,3 +43,5 @@ playlist-moved-found = 找到：{ $path }
 playlist-moved-note = 它的音频与下面这些条目相同，而它们的文件已经不在了。选一个，把它在播放列表里的条目改指向找到的文件。
 playlist-moved-merge = 改用找到的文件
 playlist-moved-dismiss = 忽略
+playlist-column-status = 状态
+playlist-file-not-found = 找不到文件

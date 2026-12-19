@@ -474,7 +474,13 @@ impl PlayerApp {
             self.activate_entry(list.summary.id, entry, true, false);
         }
     }
-    fn activate_entry(&mut self, list: PlaylistId, entry: Entry, playing: bool, automatic: bool) {
+    pub(super) fn activate_entry(
+        &mut self,
+        list: PlaylistId,
+        entry: Entry,
+        playing: bool,
+        automatic: bool,
+    ) {
         self.save_checkpoint();
         self.demo = false;
         self.output.pause();

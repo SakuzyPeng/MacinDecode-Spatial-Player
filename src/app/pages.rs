@@ -66,6 +66,9 @@ pub(super) struct State {
     selected: Option<usize>,
     /// The song whose versions are offered, and where.
     versions: Option<(usize, Pos2)>,
+    /// The codec to play when a song has a version in it; otherwise each
+    /// song's first version.
+    preferred: Option<MediaCodec>,
     songs: Cache,
     found: Cache,
 }
@@ -102,7 +105,7 @@ impl State {
                 .as_ref()
                 .is_some_and(|(first, _)| *first == page)
         {
-            Request::Play(defaults(catalog, songs), 0)
+            Request::Play(defaults(catalog, songs, self.preferred), 0)
         } else {
             Request::Open(page)
         }
@@ -447,11 +450,19 @@ fn song_codecs(song: &Song) -> impl Iterator<Item = MediaCodec> + '_ {
     song.versions.iter().map(|v| v.format.codec)
 }
 
-/// The versions to play for these songs: each song's first.
-fn defaults(catalog: &Catalog, songs: &[usize]) -> Vec<MediaId> {
+/// The version a song plays: the preferred codec's where it has one, else
+/// its first.
+fn preferred_version(song: &Song, preferred: Option<MediaCodec>) -> &Version {
+    preferred
+        .and_then(|codec| song.versions.iter().find(|v| v.format.codec == codec))
+        .unwrap_or(&song.versions[0])
+}
+
+/// The versions to play for these songs.
+fn defaults(catalog: &Catalog, songs: &[usize], preferred: Option<MediaCodec>) -> Vec<MediaId> {
     songs
         .iter()
-        .map(|&s| catalog.songs[s].versions[0].media)
+        .map(|&s| preferred_version(&catalog.songs[s], preferred).media)
         .collect()
 }
 
@@ -1179,7 +1190,10 @@ impl PlayerApp {
             vec2(button_width(ui, &play).max(80.0), 30.0),
         );
         if button(ui, play_rect, &play, true, true).clicked() {
-            requests.push(Request::Play(defaults(catalog, &album.songs), 0));
+            requests.push(Request::Play(
+                defaults(catalog, &album.songs, self.shell.pages.preferred),
+                0,
+            ));
         }
         let shuffle = tr::library_shuffle_play();
         let shuffle_rect = Rect::from_min_size(
@@ -1189,7 +1203,10 @@ impl PlayerApp {
         if button(ui, shuffle_rect, &shuffle, false, true).clicked() {
             let mut order = album.songs.clone();
             shuffle_in_place(&mut order);
-            requests.push(Request::Play(defaults(catalog, &order), 0));
+            requests.push(Request::Play(
+                defaults(catalog, &order, self.shell.pages.preferred),
+                0,
+            ));
         }
         let mut notes = Vec::new();
         if album.untitled > 0 {
@@ -1200,6 +1217,27 @@ impl PlayerApp {
             notes.push(tr::library_songs_with_versions(versioned));
         }
         let mut note_x = shuffle_rect.right() + 16.0;
+        // Which version every song plays, when the album has more than one codec.
+        if album.codecs.len() > 1 {
+            let choices: Vec<Option<MediaCodec>> = std::iter::once(None)
+                .chain(album.codecs.iter().copied().map(Some))
+                .collect();
+            let labels: Vec<String> = choices
+                .iter()
+                .map(|c| c.map_or_else(tr::library_version_default, |c| codec_name(c).to_owned()))
+                .collect();
+            let chosen = choices
+                .iter()
+                .position(|c| *c == self.shell.pages.preferred)
+                .unwrap_or(0);
+            let (group, clicked) = tool_group(ui, pos2(note_x, y), &labels, chosen);
+            ui.interact(group, ui.id().with("album-version"), Sense::hover())
+                .on_hover_text(tr::library_version_hint());
+            if let Some(index) = clicked {
+                self.shell.pages.preferred = choices[index];
+            }
+            note_x = group.right() + 16.0;
+        }
         for note in notes {
             let r = text(
                 ui.painter(),
@@ -1279,6 +1317,7 @@ impl PlayerApp {
         });
         let lit = playing.map(|(row, _)| row);
         let selected = self.shell.pages.selected;
+        let preferred = self.shell.pages.preferred;
         let events = table(
             ui,
             body,
@@ -1291,7 +1330,7 @@ impl PlayerApp {
                 let is_playing = lit == Some(i);
                 let version = playing
                     .filter(|(row, _)| *row == i)
-                    .map_or(&song.versions[0], |(_, version)| version);
+                    .map_or(preferred_version(song, preferred), |(_, version)| version);
                 if selected == Some(songs[i]) && !is_playing {
                     painter.rect_filled(row.shrink2(vec2(0.0, 0.5)), 0.0, theme::HOVER);
                 }
@@ -1388,7 +1427,10 @@ impl PlayerApp {
                     ui.ctx().pointer_latest_pos().unwrap_or_default(),
                 ));
             } else if event.double {
-                requests.push(Request::Play(defaults(catalog, songs), event.row));
+                requests.push(Request::Play(
+                    defaults(catalog, songs, self.shell.pages.preferred),
+                    event.row,
+                ));
             } else {
                 self.shell.pages.selected = Some(songs[event.row]);
             }
@@ -1425,7 +1467,7 @@ impl PlayerApp {
                     );
                     for version in &song.versions {
                         if ui.button(version_choice(version)).clicked() {
-                            let mut media = defaults(catalog, songs);
+                            let mut media = defaults(catalog, songs, self.shell.pages.preferred);
                             media[row] = version.media;
                             requests.push(Request::Play(media, row));
                             close = true;
@@ -1546,12 +1588,18 @@ impl PlayerApp {
         );
         if shuffle_rect.left() > codec_rect.right() + 8.0 {
             if button(ui, play_rect, &play, true, !songs.is_empty()).clicked() {
-                requests.push(Request::Play(defaults(catalog, &songs), 0));
+                requests.push(Request::Play(
+                    defaults(catalog, &songs, self.shell.pages.preferred),
+                    0,
+                ));
             }
             if button(ui, shuffle_rect, &shuffle, false, !songs.is_empty()).clicked() {
                 let mut order = songs.to_vec();
                 shuffle_in_place(&mut order);
-                requests.push(Request::Play(defaults(catalog, &order), 0));
+                requests.push(Request::Play(
+                    defaults(catalog, &order, self.shell.pages.preferred),
+                    0,
+                ));
             }
         }
         self.song_table(ui, body, catalog, &songs, true, "songs", requests);
@@ -1678,7 +1726,10 @@ impl PlayerApp {
             vec2(button_width(ui, &play), 30.0),
         );
         if button(ui, play_rect, &play, true, !artist.songs.is_empty()).clicked() {
-            requests.push(Request::Play(defaults(catalog, &artist.songs), 0));
+            requests.push(Request::Play(
+                defaults(catalog, &artist.songs, self.shell.pages.preferred),
+                0,
+            ));
         }
         self.song_table(
             ui,
@@ -1988,22 +2039,24 @@ impl PlayerApp {
                 FontId::proportional(16.0),
                 theme::TEXT,
             );
-            let mut facts = tr::library_song_count(summary.count);
-            if missing > 0 {
-                facts = format!("{facts}   {}", tr::library_missing_count(missing));
-            }
-            let facts_rect = text(
+            let mut facts_rect = text(
                 painter,
                 pos2(title.right() + 16.0, band.center().y),
-                240.0,
-                &facts,
+                160.0,
+                &tr::library_song_count(summary.count),
                 FontId::proportional(11.5),
-                if missing > 0 {
-                    theme::WARNING
-                } else {
-                    theme::LABEL
-                },
+                theme::LABEL,
             );
+            if missing > 0 {
+                facts_rect = text(
+                    painter,
+                    pos2(facts_rect.right() + 14.0, band.center().y),
+                    180.0,
+                    &tr::library_missing_count(missing),
+                    FontId::proportional(11.5),
+                    theme::WARNING,
+                );
+            }
             let mut x = band.right() - 16.0;
             let manage = tr::playlist_manage();
             let w = button_width(ui, &manage);
@@ -2058,8 +2111,15 @@ impl PlayerApp {
             }
         }
         let rows = Rect::from_min_max(
-            pos2(content.left() + 12.0, band.bottom() + 8.0),
-            pos2(content.right() - 12.0, content.bottom() - 48.0),
+            pos2(content.left(), band.bottom()),
+            pos2(content.right(), content.bottom() - 48.0),
+        );
+        hline(
+            ui.painter(),
+            content.left(),
+            content.right(),
+            rows.bottom() + 1.0,
+            theme::RULE,
         );
         if let Some(list) = self.library.browse.clone() {
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rows));
@@ -2307,5 +2367,40 @@ mod tests {
         assert!(pages.selected.is_none() && pages.versions.is_none());
         assert!(pages.songs.get("all".into(), Vec::new).is_empty());
         assert!(pages.found.get("song".into(), Vec::new).is_empty());
+    }
+    use crate::media::format::Container;
+
+    fn version(media: i64, codec: MediaCodec) -> Version {
+        Version {
+            media: MediaId(media),
+            path: format!("/m/{media}").into(),
+            title: "Song".into(),
+            format: Format::new(codec, Container::Mp4),
+            copies: 0,
+        }
+    }
+
+    #[test]
+    fn the_preferred_codec_picks_a_version_only_where_the_song_has_one() {
+        let song = Song {
+            title: "Song".into(),
+            title_from: Origin::Tag,
+            artist: Name::Unknown,
+            artist_from: Origin::Tag,
+            album: 0,
+            disc: None,
+            track: None,
+            versions: vec![version(1, MediaCodec::Ac4), version(2, MediaCodec::Eac3)],
+        };
+        assert_eq!(preferred_version(&song, None).media, MediaId(1));
+        assert_eq!(
+            preferred_version(&song, Some(MediaCodec::Eac3)).media,
+            MediaId(2)
+        );
+        // No APAC version: the song keeps its first.
+        assert_eq!(
+            preferred_version(&song, Some(MediaCodec::Apac)).media,
+            MediaId(1)
+        );
     }
 }

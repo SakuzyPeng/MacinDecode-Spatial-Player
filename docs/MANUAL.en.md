@@ -28,7 +28,7 @@ headphone compensation appears in only one of them, see [playback modes](#playba
   - [The room view](#the-room-view)
 - [Playback modes](#playback-modes)
   - [The four modes](#the-four-modes)
-  - [Pages in the settings window](#pages-in-the-settings-window)
+  - [Sections of the settings page](#sections-of-the-settings-page)
   - [System spatial audio](#system-spatial-audio)
   - [Speaker renderer](#speaker-renderer)
   - [Software binaural and HRTFs](#software-binaural-and-hrtfs)
@@ -52,7 +52,10 @@ Apart from the stage page, the window has three parts:
   previous, play/pause, next, repeat and volume. Repeat steps through repeat all, repeat one and off. On the
   right, two rows: "Output | mode | device" and "Volume leveling | mode | state"; click the device to change
   the output device and the mode to change leveling. When the library or playback fails, the line under the
-  title turns into the error, in red.
+  title turns into the error, in red. On the library pages the queue button opens the **Queue** on the right:
+  the list playback follows, the playing row lit; double-click another row to jump to it, and **Open the whole
+  list** goes to the playlists page. The stage has no room for the panel, so there the button opens the
+  playlists page directly.
 
 ### Albums, songs, artists and search
 
@@ -63,7 +66,10 @@ Apart from the stage page, the window has three parts:
   An empty library lists the first steps instead: add a folder, add files, or play the demo.
 - **An album** shows its artist, year, genre, song count and duration, **Play** and **Shuffle play**, and
   notes such as how many titles are file names. Its songs are ordered by disc and track number; a missing
-  track number shows as "—", never as the row's position.
+  track number shows as "—", never as the row's position. When the album has more than one codec, the actions
+  row adds a version group (**First version** / AC-4 / E-AC-3 / APAC): choose a codec and every song with a version
+  in it plays that one, the others their first. The choice holds on the songs, artist and search pages too, until
+  the app restarts.
 - **Songs** lists the whole library, in album order or by title or artist, filtered by codec, with
   **Play all** and **Shuffle play**.
 - **Artists** lists album artists and song artists alike: a singer on a compilation who owns no album still
@@ -87,8 +93,10 @@ the default name in the field. When editing an existing list, **Rename** saves t
 the edit and starts a new draft. After a v1 upgrade, **v1 backup** at the bottom of **Manage playlists** names
 the copy made for this upgrade. Click **Open containing folder** to locate it before returning to an earlier
 version. The [FAQ](../README.en.md#faq) covers the restore steps.
-Each item shows its cover, title, artist, album, a codec badge and its duration, read from the file's tags and
-container; a badge that declares JOC objects is drawn in the accent colour. An item without a title tag shows
+The items are a ruled table: number (a level mark on the playing row), cover and title, artist, album, version,
+duration and status; a narrow window drops the album column first, then the artist. Values come from the file's
+tags and container; a version that declares JOC objects is drawn in the accent colour. A missing file stays in
+place with **File not found** in its status cell; click **Locate file…** there to point it at the file again. An item without a title tag shows
 its file name, and one without an album tag its folder's name, both in a lighter colour; hover to see where a
 value came from. A file just added shows its file name until its tags have been read in the background. The
 badge says what the container declares; how the stream actually plays is in the inspection report and the
@@ -101,17 +109,22 @@ file manager. The line under the list is the library's status, with **Retry** wh
 The stage page takes the whole window. Its left column holds **Back to library**, the cover and title of what
 is playing, a five-row table (codec, render, output, head, leveling; the output row changes the device),
 **Bitstream details** and **Diagnostics**, the status line, and at the bottom the same controls as the
-playback bar. The 3D scene is in the middle, where every object's position is drawn live; opening the
-**meter bank** takes a strip on the right, see [the meter bank](#the-meter-bank). In a narrow window with the
+playback bar. The middle column starts with a 57 px scene toolbar: the listener's heading (a square indicator
+and the yaw), sit down / stand up, the reference-frame counts, the lyrics menu and panel, video export, and the
+`...` menu (diagnostics, the meter bank switch, **Visual settings…**). The 3D scene fills the rest, where every
+object's position is drawn live. Opening the **meter bank** adds a 196 px column on the right: the title and both
+units on top, one row per object sharing the height (scrolling when there are many), and a fixed 93 px block
+for two LFE channels at the bottom, "—" where a channel is absent; see [the meter bank](#the-meter-bank). In a narrow window with the
 lyrics panel open, the column gives way to the scene and the way back and the controls move to a band along
 the bottom.
 
 ### Settings
 
-The **Settings** page replaces the Audio settings and Visual settings windows. Its sections are on the
-left: output and render mode, each renderer, headphones, head tracking, **Visual & Stage** (how the scene is
-drawn), language and **Library folders**; **About** at the bottom shows the version and opens the third-party
-licences. Changing anything never interrupts decoding of the current track.
+The **Settings** page replaces the Audio settings and Visual settings windows. Its sections are in a 200 px
+column on the left, one two-line cell each (the name and its state), lined up with the navigation rail: output
+and render mode, each renderer, headphones, head tracking, **Visual & Stage** (how the scene is drawn), language
+and **Library folders**. **About** is fixed at the bottom, shows the version and opens the third-party licences.
+The top line on the right is the current output, or what went wrong. Changing anything never interrupts decoding of the current track.
 
 **Library folders** adds, removes and rescans folders. The player reads their files in the background and
 fingerprints each one by its audio, pausing for ten seconds whenever playback stutters. When a file moves into
@@ -624,12 +637,11 @@ Windows object passthrough does have hard device requirements — see
 
 On Windows, **Settings → Output & Mode → Windows endpoint capabilities** lists each render endpoint’s active spatial format, native static mask, support for the complete 7.1.4 and 8.1.4.4 static beds, and maximum dynamic object count. The default endpoint is expanded. You can inspect these values without opening a file or starting playback. The default endpoint must confirm all 17 static channels before 8.1.4.4 appears under Speakers / System.
 
-### Pages in the settings window
+### Sections of the settings page
 
-The mode sits at the top of the window and a row of pages sits under it, **and the mode decides which
-pages there are**:
+**The mode decides which renderer sections there are**:
 
-| Mode | Pages |
+| Mode | Sections |
 | --- | --- |
 | System spatial audio | `Speakers` / `Head` |
 | Software binaural | `HRTF` / `Headphones` / `Head` |

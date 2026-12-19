@@ -57,3 +57,5 @@ library-copies = { $count ->
     [one] { $count } identical copy not listed
    *[other] { $count } identical copies not listed
 }
+library-version-default = First version
+library-version-hint = Which version every song plays when it has one in this codec

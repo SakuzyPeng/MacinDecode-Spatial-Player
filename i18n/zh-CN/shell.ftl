@@ -24,3 +24,6 @@ stage-bitstream-details = 码流详情
 stage-diagnostics = 诊断
 stage-stop-demo = 停止演示
 stage-visual-settings = 视觉设置…
+shell-queue-title = 播放队列
+shell-queue-close = 关闭队列
+shell-queue-open-list = 打开整张列表

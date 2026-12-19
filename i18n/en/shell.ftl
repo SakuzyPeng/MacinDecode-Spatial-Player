@@ -27,3 +27,6 @@ stage-bitstream-details = Bitstream details
 stage-diagnostics = Diagnostics
 stage-stop-demo = Stop demo
 stage-visual-settings = Visual settings…
+shell-queue-title = Queue
+shell-queue-close = Close the queue
+shell-queue-open-list = Open the whole list

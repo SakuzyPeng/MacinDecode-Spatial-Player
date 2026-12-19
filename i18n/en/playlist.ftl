@@ -47,3 +47,5 @@ playlist-moved-found = Found: { $path }
 playlist-moved-note = It has the same audio as the items below, whose files are gone. Choose one to point its playlist entries at the found file.
 playlist-moved-merge = Use the found file
 playlist-moved-dismiss = Dismiss
+playlist-column-status = Status
+playlist-file-not-found = File not found

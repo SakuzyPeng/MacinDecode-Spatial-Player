@@ -3927,6 +3927,7 @@ impl eframe::App for PlayerApp {
         } else {
             self.draw_rail(root);
             self.draw_playback_bar(root);
+            self.draw_queue(root);
             self.draw_page(root);
         }
         self.cover_dialog(&context);
