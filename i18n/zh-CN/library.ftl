@@ -39,3 +39,5 @@ library-order-artist = 艺人
 library-search-hint = 标题、艺人或专辑
 library-search-empty = 输入关键词，在整个曲库里搜索歌曲。
 library-copies = 另有 { $count } 份相同拷贝未列出
+library-version-default = 默认版本
+library-version-hint = 有这种编码版本的歌都播放这个版本

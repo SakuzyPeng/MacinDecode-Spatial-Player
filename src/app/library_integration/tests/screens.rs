@@ -217,8 +217,65 @@ fn screens() {
     let (mut app, context) = open(data.path());
     crate::theme::install(&context);
     settle(&mut app, &context);
+    let list = app.library.desired_browse.unwrap();
+    for name in ["01 Night Drive.ac4", "03 Winter Alice.caf"] {
+        std::fs::write(data.path().join(name), []).unwrap();
+    }
+    app.library.mutate(Mutation::Add(
+        list,
+        [
+            "01 Night Drive.ac4",
+            "02 Kaleidoscope.ec3",
+            "03 Winter Alice.caf",
+        ]
+        .iter()
+        .map(|name| data.path().join(name))
+        .collect(),
+    ));
+    settle(&mut app, &context);
+    let missing = app.library.browse.as_ref().unwrap().entries[1].clone();
+    until(&mut app, &context, |app| app.library.file_missing(&missing));
     app.library.catalog = Arc::new(sample_catalog());
     let first_album = app.library.catalog.albums[0].key.clone();
+    // A few metered objects and one LFE for the stage's meter bank.
+    let key = app.decoder.playback_key();
+    let bin = crate::scene_view::loudness_bin_frames(48_000);
+    let energy = |level: f64| crate::scene_view::ObjectEnergy {
+        sum_squares: level * level * f64::from(bin),
+        frames: bin,
+        #[allow(clippy::cast_possible_truncation, reason = "a test level")]
+        peak: level as f32,
+    };
+    let objects: Vec<_> = (0..8u32)
+        .map(|i| crate::scene_view::ObjectView {
+            element_id: u64::from(i) + 1,
+            active: true,
+            gain: 0.8,
+            energy: energy(0.5 / f64::from(i + 1)),
+            ..Default::default()
+        })
+        .collect();
+    let lfe = crate::scene_view::LfeView {
+        element_id: 99,
+        active: true,
+        gain: 1.0,
+        energy: energy(0.3),
+    };
+    app.output
+        .scene_view()
+        .write_with_lfe(key, objects, Some(lfe), 0, 48_000);
+    let mirror = app.output.scene_view().read(key);
+    if let Some(frame) = &mirror {
+        let start = std::time::Instant::now();
+        for step in 0..4 {
+            app.object_meters.advance(
+                frame,
+                key,
+                48_000,
+                start + std::time::Duration::from_secs(step),
+            );
+        }
+    }
     let scale = 2.0;
     let size = egui::vec2(1180.0, 760.0);
     let mut textures: HashMap<egui::TextureId, egui::ColorImage> = HashMap::new();
@@ -231,9 +288,21 @@ fn screens() {
         ("search", shell::Page::Search),
         ("stage", shell::Page::Stage),
         ("settings", shell::Page::Settings),
+        ("queue", shell::Page::Albums),
     ];
     for (name, page) in pages {
         app.shell.page = page;
+        app.meter_bank_open = name == "stage";
+        app.shell.queue_open = name == "queue";
+        if name == "queue"
+            && let Some(list) = app.library.browse.clone()
+        {
+            app.cursor = Some(crate::playlist::PlaybackCursor::new(
+                list.summary.id,
+                list.entries[0].clone(),
+            ));
+            app.library.playing = Some(list);
+        }
         if name == "search" {
             app.shell.pages.set_query("night");
         }
@@ -256,11 +325,12 @@ fn screens() {
                 |ui| {
                     if app.shell.page == shell::Page::Stage {
                         app.draw_stage_column(ui);
-                        app.draw_meter_bank(ui, None);
+                        app.draw_meter_bank(ui, mirror.as_ref());
                         app.draw_scene(ui, None);
                     } else {
                         app.draw_rail(ui);
                         app.draw_playback_bar(ui);
+                        app.draw_queue(ui);
                         app.draw_page(ui);
                     }
                 },
@@ -363,4 +433,78 @@ fn list_view_contains_the_demo_if_filtered_for_demo() {
             .any(|s| s == "Built-in demo" || s == "Live synthesis"),
         "labels {labels:?}"
     );
+}
+
+#[test]
+fn queue_leaves_playlist_status_album_versions_and_song_columns_visible() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    crate::theme::install(&ctx);
+    settle(&mut app, &ctx);
+    let id = app.library.desired_browse.unwrap();
+    app.library.mutate(Mutation::Add(
+        id,
+        vec![dir.path().join("playlist-title.ac4")],
+    ));
+    settle(&mut app, &ctx);
+    let list = app.library.browse.clone().unwrap();
+    until(&mut app, &ctx, |a| a.library.file_missing(&list.entries[0]));
+    app.library.playing = Some(list);
+    app.shell.queue_open = true;
+    let catalog = sample_catalog();
+    let album = catalog.albums.iter().find(|a| a.codecs.len() > 1).unwrap();
+    let album_page = shell::Page::Album(album.key.clone());
+    app.library.catalog = Arc::new(catalog);
+    for width in [920., 1024., 1160., 1180., 1400., 920.] {
+        for (page, required) in [
+            (
+                shell::Page::Playlists,
+                vec!["playlist-title", "File not found", "Locate file…"],
+            ),
+            (album_page.clone(), vec!["First version", "AC-4", "E-AC-3"]),
+            (
+                shell::Page::Songs,
+                vec!["Version", "Objects / channels", "Duration"],
+            ),
+        ] {
+            app.shell.page = page;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, 620.),
+                    )),
+                    ..Default::default()
+                },
+                |ui| draw_window(&mut app, ui),
+            );
+            output.textures_delta.clear();
+            let labels = painted_text(&output);
+            let (_, open, clip) = labels
+                .iter()
+                .find(|(s, ..)| s == &tr::shell_queue_open_list())
+                .unwrap();
+            assert!(clip.contains_rect(*open));
+            assert_eq!(clip.top() > 0., width < 1160.);
+            for label in required {
+                // Check the actual glyphs on the page, not the copy of the
+                // same song title in the queue or an ellipsis.
+                let visible = output.shapes.iter().any(|shape| {
+                    let egui::Shape::Text(t) = &shape.shape else {
+                        return false;
+                    };
+                    let r = t.visual_bounding_rect();
+                    t.galley.job.text == label
+                        && !t.galley.elided
+                        && shape.clip_rect.expand(0.5).contains_rect(r)
+                        && !clip.intersects(r)
+                });
+                assert!(
+                    visible,
+                    "{width} {:?}: {label} clipped, {labels:?}",
+                    app.shell.page
+                );
+            }
+        }
+    }
 }

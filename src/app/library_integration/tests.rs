@@ -35,6 +35,7 @@ fn draw_window(app: &mut PlayerApp, ui: &mut egui::Ui) {
     } else {
         app.draw_rail(ui);
         app.draw_playback_bar(ui);
+        app.draw_queue(ui);
         app.draw_page(ui);
     }
 }
@@ -380,16 +381,21 @@ fn head_tracking_source_fits_beside_the_settings_sidebar_title() {
         app.output.install_settings(settings);
         let output = ui_frame(&mut app, &context, f64::from(frame), vec![]);
         let text = painted_text(&output);
+        // The section cell: the name, and the source under it, inside the column.
         let (_, title, _) = text.iter().find(|(s, ..)| s == "Head Tracking").unwrap();
-        let row = crate::ui_kit::tests::painted_frame_at(&output, title.center());
         let tag = source.tag();
         let (_, bounds, _) = text
             .iter()
-            .find(|(s, rect, _)| *s == tag && row.contains(rect.center()))
-            .expect("head source in the selected row");
+            .find(|(s, rect, _)| {
+                *s == tag
+                    && (rect.left() - title.left()).abs() < 4.0
+                    && rect.top() >= title.bottom()
+            })
+            .expect("head source under its section name");
         assert!(
-            bounds.left() >= title.right() + 6.0 && row.contains_rect(*bounds),
-            "{source:?}: {title:?} and {tag} {bounds:?} in {row:?}"
+            bounds.top() - title.bottom() < 24.0
+                && bounds.right() <= crate::app::settings_window::SIDEBAR_WIDTH,
+            "{source:?}: {title:?} and {tag} {bounds:?}"
         );
     }
 }
@@ -1367,11 +1373,36 @@ fn enter_plays_the_focused_song_after_pointer_leaves_the_list() {
     );
 }
 
+fn drag_row(
+    app: &mut PlayerApp,
+    context: &egui::Context,
+    from: egui::Pos2,
+    to: egui::Pos2,
+    time: f64,
+) {
+    let mouse = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let _ = ui_frame(
+        app,
+        context,
+        time,
+        vec![egui::Event::PointerMoved(from), mouse(from, true)],
+    );
+    let _ = ui_frame(
+        app,
+        context,
+        time + 0.1,
+        vec![egui::Event::PointerMoved(to)],
+    );
+    let _ = ui_frame(app, context, time + 0.2, vec![mouse(to, false)]);
+    settle(app, context);
+}
+
 #[test]
-#[allow(
-    clippy::too_many_lines,
-    reason = "one input sequence carries selection and pointer state through the group drag"
-)]
 fn modifier_selection_select_all_and_group_drag_use_actual_row_events() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, context) = open(dir.path());
@@ -1443,49 +1474,32 @@ fn modifier_selection_select_all_and_group_drag_use_actual_row_events() {
     assert_eq!(app.browse.selected.len(), 4);
     let _ = click_widget(&mut app, &context, points[0], 5.0);
     let _ = click_with_modifiers(&mut app, &context, points[2], 6.0, command);
-    let target = points[3] + egui::vec2(0.0, 8.0);
-    let _ = ui_frame(
-        &mut app,
-        &context,
-        7.0,
-        vec![
-            egui::Event::PointerMoved(points[0]),
-            egui::Event::PointerButton {
-                pos: points[0],
-                button: egui::PointerButton::Primary,
-                pressed: true,
-                modifiers: egui::Modifiers::NONE,
-            },
-        ],
-    );
-    let _ = ui_frame(
-        &mut app,
-        &context,
-        7.1,
-        vec![egui::Event::PointerMoved(target)],
-    );
-    let _ = ui_frame(
-        &mut app,
-        &context,
-        7.2,
-        vec![egui::Event::PointerButton {
-            pos: target,
-            button: egui::PointerButton::Primary,
-            pressed: false,
-            modifiers: egui::Modifiers::NONE,
-        }],
-    );
-    settle(&mut app, &context);
-    let order: Vec<_> = app
-        .library
-        .browse
-        .as_ref()
-        .unwrap()
-        .entries
+    let order = |app: &PlayerApp| {
+        app.library
+            .browse
+            .as_ref()
+            .unwrap()
+            .entries
+            .iter()
+            .map(|entry| entry.id)
+            .collect::<Vec<_>>()
+    };
+    let header = text
         .iter()
-        .map(|entry| entry.id)
-        .collect();
-    assert_eq!(order, [ids[1], ids[3], ids[0], ids[2]]);
+        .find(|(s, ..)| s == &tr::library_column_title())
+        .unwrap()
+        .1
+        .center();
+    drag_row(&mut app, &context, points[0], header, 7.0);
+    assert_eq!(order(&app), ids, "dropping on the header must not reorder");
+    let target = points[3] + egui::vec2(0.0, 8.0);
+    drag_row(&mut app, &context, points[0], target, 8.0);
+    assert_eq!(order(&app), [ids[1], ids[3], ids[0], ids[2]]);
+    // Let egui register the new row positions after the reorder.
+    let _ = ui_frame(&mut app, &context, 8.5, vec![]);
+    let blank = points[3] + egui::vec2(0.0, 60.0);
+    drag_row(&mut app, &context, points[0], blank, 9.0);
+    assert_eq!(order(&app), [ids[3], ids[0], ids[2], ids[1]]);
     assert!(app.cursor.is_none(), "dragging must not start playback");
 }
 
@@ -3214,6 +3228,29 @@ fn meter_unit_switches_lfe_and_object_rows_and_scene_readouts() {
     }
 }
 
+#[test]
+fn meter_bank_only_shows_nothing_playing_when_all_channels_are_absent() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    crate::theme::install(&ctx);
+    settle(&mut app, &ctx);
+    app.meter_bank_open = true;
+    let key = app.decoder.playback_key();
+    for lfe in [None, Some(measured_lfe(0.5, 480))] {
+        app.output
+            .scene_view()
+            .write_with_lfe(key, [], lfe, 0, 48_000);
+        let frame = app.output.scene_view().read(key).unwrap_or_default();
+        let output = meter_bank_frame(&mut app, &ctx, &frame, egui::vec2(1180., 760.), 0.);
+        let labels = painted_text(&output);
+        assert_eq!(
+            labels.iter().any(|(s, ..)| *s == tr::bank_nothing()),
+            lfe.is_none()
+        );
+        assert_eq!(labels.iter().any(|(s, ..)| s == "0"), lfe.is_some());
+    }
+}
+
 fn measured_lfe(level: f32, frames: u32) -> crate::scene_view::LfeView {
     crate::scene_view::LfeView {
         element_id: 99,
@@ -3259,7 +3296,7 @@ fn meter_bank_frame(
             // Reserve space using the actual panels, including the bottom bar.
             app.draw_stage_column(ui);
             bank_rect = ui.available_rect_before_wrap();
-            bank_rect.min.x = bank_rect.right() - 240.0;
+            bank_rect.min.x = bank_rect.right() - crate::app::STAGE_BANK_WIDTH;
             let start = context.graphics(|layers| layers.get(ui.layer_id()).unwrap().next_idx().0);
             app.draw_meter_bank(ui, Some(frame));
             bank_shapes = context.graphics(|layers| {
@@ -3370,13 +3407,14 @@ fn every_meter_row_fits_inside_the_bank_and_reads_out_what_it_measured() {
         // Even clipped rows must keep their readouts within the column width.
         for (value, bounds, _) in text.iter().filter(|(value, ..)| !value.trim().is_empty()) {
             assert!(
-                bounds.left() >= size.x - 241.0 && bounds.right() <= size.x + 1.0,
+                bounds.left() >= size.x - crate::app::STAGE_BANK_WIDTH - 1.0
+                    && bounds.right() <= size.x + 1.0,
                 "{value:?} painted at {bounds:?}, outside the bank"
             );
         }
         let header = text
             .iter()
-            .find(|(value, ..)| value == "METER BANK")
+            .find(|(value, ..)| value == "Meter bank")
             .unwrap()
             .1;
         for _ in 0..8 {
@@ -3392,7 +3430,7 @@ fn every_meter_row_fits_inside_the_bank_and_reads_out_what_it_measured() {
         assert_eq!(
             scrolled
                 .iter()
-                .find(|(value, ..)| value == "METER BANK")
+                .find(|(value, ..)| value == "Meter bank")
                 .unwrap()
                 .1,
             header,
@@ -4529,8 +4567,8 @@ fn lyric_inspector_keeps_stage_and_controls_separate_at_supported_widths() {
                 );
             }
         }
-        // The stage column is 330 px: the bank fits beside the inspector from 1500.
-        assert_eq!(labels.iter().any(|(s, ..)| s == "METER BANK"), w >= 1500.);
+        // A 330 px stage column and a 196 px bank fit beside the inspector from 1360.
+        assert_eq!(labels.iter().any(|(s, ..)| s == "Meter bank"), w >= 1360.);
         assert!(app.meter_bank_open);
     }
 }
@@ -4738,7 +4776,7 @@ fn lyric_inspector_motion_is_reachable_in_the_smallest_window() {
     assert!(
         !initial
             .iter()
-            .any(|(s, ..)| s == "METER BANK" || s == "SOURCE")
+            .any(|(s, ..)| s == "Meter bank" || s == "SOURCE")
     );
     render(&mut app, vec![over_panel.clone()], -2000.);
     let controls = render(&mut app, vec![], 0.);
@@ -4762,4 +4800,128 @@ fn lyric_inspector_motion_is_reachable_in_the_smallest_window() {
     );
     render(&mut app, vec![click(wave, false)], 0.);
     assert_eq!(app.preferences.lyrics.style.lift, crate::lyrics::Lift::Wave);
+}
+
+#[test]
+fn the_queue_panel_lists_the_playing_list_and_jumps_on_double_click() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, context) = open(dir.path());
+    crate::theme::install(&context);
+    settle(&mut app, &context);
+    let id = app.library.desired_browse.unwrap();
+    app.library.mutate(Mutation::Add(
+        id,
+        vec![dir.path().join("first.ac4"), dir.path().join("second.ac4")],
+    ));
+    settle(&mut app, &context);
+    let list = app.library.browse.clone().unwrap();
+    app.play_browsed_entry(list.entries[0].id);
+    settle(&mut app, &context);
+    // The queue sits beside a library page, not the playlist itself.
+    app.shell.page = shell::Page::Albums;
+    app.shell.queue_open = true;
+    let _ = ui_frame(&mut app, &context, 0.0, vec![]);
+    let output = ui_frame(&mut app, &context, 0.1, vec![]);
+    let second = painted_text(&output)
+        .into_iter()
+        .find(|(text, ..)| text == "second")
+        .expect("the queue lists the playing list")
+        .1
+        .center();
+    let _ = click_widget(&mut app, &context, second, 1.0);
+    let _ = click_widget(&mut app, &context, second, 1.15);
+    assert_eq!(app.cursor.as_ref().unwrap().entry.id, list.entries[1].id);
+    assert_eq!(app.shell.page, shell::Page::Albums);
+}
+
+#[test]
+fn opening_the_queue_during_the_demo_uses_the_list_shown() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    crate::theme::install(&ctx);
+    settle(&mut app, &ctx);
+    let id = app.library.desired_browse.unwrap();
+    app.library
+        .mutate(Mutation::Add(id, vec![dir.path().join("parked.ac4")]));
+    settle(&mut app, &ctx);
+    let first = app.library.browse.as_ref().unwrap().entries[0].id;
+    app.play_browsed_entry(first);
+    settle(&mut app, &ctx);
+    app.library.mutate(Mutation::Create("Another list".into()));
+    settle(&mut app, &ctx);
+    assert_ne!(app.library.desired_browse, Some(id));
+
+    app.activate_demo(true);
+    app.shell.open(shell::Page::Albums);
+    app.shell.queue_open = true;
+    let _ = ui_frame(&mut app, &ctx, 0., vec![]);
+    let text = painted_text(&ui_frame(&mut app, &ctx, 0.1, vec![]));
+    assert!(text.iter().any(|(label, ..)| label == "parked"));
+    let open = text
+        .iter()
+        .find(|(label, ..)| *label == tr::shell_queue_open_list())
+        .unwrap()
+        .1
+        .center();
+    let _ = click_widget(&mut app, &ctx, open, 1.);
+    assert_eq!(app.shell.page, shell::Page::Playlists);
+    assert_eq!(app.library.desired_browse, Some(id));
+    assert!(!app.shell.queue_open);
+    assert!(app.demo && app.cursor.is_none());
+    assert_eq!(app.checkpoint.cursor.as_ref().unwrap().entry.id, first);
+}
+
+#[cfg(video_export)]
+#[test]
+fn scene_export_and_recenter_buttons_fit_beside_the_lyrics_wall_and_meter_bank() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = load_display_track(dir.path(), true);
+    app.scene_renderer_ready = true;
+    app.fade_silent_objects = true;
+    app.room_view_enabled = false;
+    app.meter_bank_open = true;
+    let mut settings = app.output.settings().clone();
+    settings.mode = crate::backend::SpatialBackendKind::SafBinaural;
+    settings.null_output = true;
+    app.output.install_settings(settings);
+    app.output.manual_head([125., 0., 0.]);
+    app.preferences.lyrics.style.mode = crate::lyrics::Mode::Wall;
+    let frame = crate::scene_view::SceneViewFrame::default();
+    for language in crate::i18n::Language::ALL {
+        crate::i18n::with_language(language, || {
+            for width in [920., 949., 1154., 1179., 1180., 1349., 1409.] {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(width, 760.),
+                        )),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        app.draw_stage_column(ui);
+                        app.draw_meter_bank(ui, Some(&frame));
+                        app.draw_scene(ui, Some(&frame));
+                    },
+                );
+                output.textures_delta.clear();
+                let labels = painted_text(&output);
+                let button = |names: &[String]| {
+                    let (_, rect, clip) = labels
+                        .iter()
+                        .find(|(s, ..)| names.contains(s))
+                        .unwrap_or_else(|| panic!("{language:?}, {width}: missing {names:?}"));
+                    let bounds = crate::ui_kit::tests::painted_frame_at(&output, rect.center());
+                    assert!(clip.contains_rect(bounds), "{width}: {names:?} clipped");
+                    bounds
+                };
+                let export = button(&[tr::scene_export_short(), tr::scene_export()]);
+                let recenter = button(&[tr::scene_recenter()]);
+                assert!(
+                    export.right() <= recenter.left(),
+                    "{language:?}, {width}: {export:?} {recenter:?}"
+                );
+            }
+        });
+    }
 }

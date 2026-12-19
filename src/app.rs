@@ -48,6 +48,10 @@ use crate::scene3d;
 use crate::theme;
 use crate::ui_kit::{self, BadgeTone};
 
+/// The meter bank on the stage page (design A's right column). The exported
+/// video composes its own bank at `meter_paint::BANK_WIDTH`.
+pub(super) const STAGE_BANK_WIDTH: f32 = 196.0;
+
 #[allow(
     clippy::struct_excessive_bools,
     reason = "independent UI toggles and pointer interaction flags are not one state machine"
@@ -2550,6 +2554,10 @@ impl PlayerApp {
     /// narrow window is the difference between a room and a corridor. The
     /// measurement itself runs regardless, so opening the panel mid-stream
     /// shows the objects as they are rather than starting from nothing.
+    /// The meter bank: the stage page's right column. A 57 px band with the
+    /// title and the unit, one row per object sharing the height between
+    /// them, and a fixed 93 px block for the two LFE channels at the bottom,
+    /// aligned with the stage column's controls.
     fn draw_meter_bank(
         &mut self,
         root: &mut egui::Ui,
@@ -2557,105 +2565,121 @@ impl PlayerApp {
     ) {
         if !self.meter_bank_open
             || self.lyrics_need_space(
-                root.ctx().content_rect().width() - shell::CONTROL_WIDTH - meter_paint::BANK_WIDTH,
+                root.ctx().content_rect().width() - shell::CONTROL_WIDTH - STAGE_BANK_WIDTH,
             )
         {
             return;
         }
-        let readout = self.meter_readout;
         let lfes: Vec<_> = mirror_frame
             .into_iter()
             .flat_map(crate::scene_view::SceneViewFrame::lfes)
             .collect();
         egui::Panel::right("meter-bank")
-            .exact_size(meter_paint::BANK_WIDTH)
+            .exact_size(STAGE_BANK_WIDTH)
             .resizable(false)
-            // The frame already provides a clipped border. The automatic
-            // separator is painted on the parent and can cross the transport.
             .show_separator_line(false)
-            .frame(
-                egui::Frame::NONE
-                    .fill(theme::SURFACE)
-                    .stroke(Stroke::new(1.0, theme::BORDER))
-                    .inner_margin(egui::Margin::same(18)),
-            )
+            .frame(egui::Frame::NONE.fill(theme::SURFACE))
             .show(root, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(tr::bank_title().to_uppercase())
-                            .size(10.0)
-                            .strong()
-                            .color(theme::MUTED),
-                    );
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        // The unit is the whole button: there are two of them,
-                        // and the one not shown is the one a click gives you.
-                        if ui
-                            .add_sized(
-                                [58.0, 22.0],
-                                egui::Button::new(
-                                    RichText::new(readout.unit())
-                                        .size(10.0)
-                                        .strong()
-                                        .color(theme::TEXT),
-                                ),
-                            )
-                            .on_hover_text(tr::bank_unit_hint(
-                                readout.description(),
-                                readout.other().description(),
-                            ))
-                            .clicked()
-                        {
-                            self.meter_readout = readout.other();
-                        }
-                    });
-                });
-                ui.label(
-                    RichText::new(tr::bank_legend())
-                        .size(10.0)
-                        .color(theme::MUTED),
+                let area = ui.max_rect();
+                let painter = ui.painter_at(area);
+                painter.line_segment(
+                    [
+                        egui::pos2(area.left() + 0.5, area.top()),
+                        egui::pos2(area.left() + 0.5, area.bottom()),
+                    ],
+                    Stroke::new(1.0, theme::RULE),
                 );
-                ui.add_space(10.0);
-
+                let band =
+                    egui::Rect::from_min_size(area.min, egui::vec2(area.width(), shell::TOP_BAND));
+                let lfe_block = egui::Rect::from_min_max(
+                    egui::pos2(area.left(), area.bottom() - shell::BOTTOM_BAND),
+                    area.max,
+                );
+                for y in [band.bottom() - 0.5, lfe_block.top() + 0.5] {
+                    painter.line_segment(
+                        [egui::pos2(area.left(), y), egui::pos2(area.right(), y)],
+                        Stroke::new(1.0, theme::RULE),
+                    );
+                }
+                self.draw_bank_band(ui, band);
                 let objects =
                     mirror_frame.map_or(&[][..], crate::scene_view::SceneViewFrame::objects);
-                if objects.is_empty() && lfes.is_empty() {
-                    ui.label(
-                        RichText::new(tr::bank_nothing())
-                            .size(11.0)
-                            .color(theme::MUTED),
-                    );
-                    return;
-                }
-                egui::ScrollArea::vertical()
-                    .id_salt("meter-bank-rows")
-                    .max_height(ui.available_height().max(0.0))
-                    .min_scrolled_height(0.0)
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        self.draw_meter_rows(ui, objects, &lfes, readout);
-                        let hidden = mirror_frame
-                            .map_or(0, crate::scene_view::SceneViewFrame::hidden_objects);
-                        if hidden > 0 {
-                            ui.add_space(8.0);
-                            ui.label(
-                                RichText::new(tr::bank_beyond_limit(hidden))
-                                    .size(10.0)
-                                    .color(theme::MUTED),
-                            );
-                        }
-                    });
+                let rows_area = egui::Rect::from_min_max(
+                    egui::pos2(area.left() + 1.0, band.bottom()),
+                    egui::pos2(area.right(), lfe_block.top()),
+                );
+                let hidden =
+                    mirror_frame.map_or(0, crate::scene_view::SceneViewFrame::hidden_objects);
+                self.draw_meter_rows(ui, rows_area, lfe_block, objects, &lfes, hidden);
             });
     }
 
-    /// One row per object, preceded by any LFE channels.
+    /// The bank's title, with the legend on hover, and the unit as a tool
+    /// group: both units in view, the one in use pressed.
+    fn draw_bank_band(&mut self, ui: &mut egui::Ui, band: egui::Rect) {
+        let readout = self.meter_readout;
+        let units = [MeterReadout::Fast, MeterReadout::Momentary];
+        let labels = units.map(|unit| unit.unit().to_owned());
+        let width: f32 = labels
+            .iter()
+            .map(|label| {
+                ui.painter()
+                    .layout_no_wrap(label.clone(), egui::FontId::proportional(12.0), theme::TEXT)
+                    .size()
+                    .x
+                    + 12.0
+            })
+            .sum();
+        let (group, clicked) = pages::tool_group_padded(
+            ui,
+            egui::pos2(band.right() - 10.0 - width, band.center().y - 15.0),
+            &labels,
+            usize::from(readout == MeterReadout::Momentary),
+            12.0,
+        );
+        let group = ui
+            .interact(group, ui.id().with("bank-unit"), egui::Sense::hover())
+            .on_hover_text(tr::bank_unit_hint(
+                readout.description(),
+                readout.other().description(),
+            ));
+        let _ = group;
+        if let Some(index) = clicked {
+            self.meter_readout = units[index];
+        }
+        let title = shell::text(
+            ui.painter(),
+            egui::pos2(band.left() + 12.0, band.center().y),
+            band.width() - width - 30.0,
+            &tr::bank_title(),
+            egui::FontId::proportional(12.5),
+            theme::TEXT,
+        );
+        ui.interact(title, ui.id().with("bank-title"), egui::Sense::hover())
+            .on_hover_text(tr::bank_legend());
+    }
+
+    /// The object rows share the height between the band and the LFE block,
+    /// scrolling only when a row would be shorter than a readable minimum;
+    /// the LFE block always has its two rows, "—" where a channel is absent.
+    #[allow(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        clippy::cast_precision_loss,
+        reason = "two regions of one bank share the painter and the label width"
+    )]
     fn draw_meter_rows(
         &self,
         ui: &mut egui::Ui,
+        rows_area: egui::Rect,
+        lfe_block: egui::Rect,
         objects: &[crate::scene_view::ObjectView],
         lfes: &[crate::scene_view::LfeView],
-        readout: MeterReadout,
+        hidden: usize,
     ) {
+        /// The shortest a shared row gets before the rows scroll.
+        const MIN_ROW: f32 = 24.0;
+        let readout = self.meter_readout;
         let signature = self
             .decoder
             .snapshot()
@@ -2674,13 +2698,19 @@ impl PlayerApp {
         });
         let rows = meter_paint::bank_rows(objects, lfes, lfe_names);
         let style = meter_paint::MeterPainter::for_bank(ui.painter(), 1.0, &rows);
-        for (slot, label, object) in rows {
-            let reading = self.object_meters.bank_row(slot, readout);
-            let (rect, response) = ui.allocate_exact_size(
-                egui::vec2(ui.available_width(), meter_paint::ROW_HEIGHT),
-                egui::Sense::hover(),
+        let paint_row = |ui: &egui::Ui,
+                         cell: egui::Rect,
+                         slot: usize,
+                         label: &str,
+                         object: &crate::scene_view::ObjectView| {
+            let inner = egui::Rect::from_center_size(
+                cell.center(),
+                egui::vec2(cell.width() - 24.0, meter_paint::ROW_HEIGHT),
             );
-            style.row(ui.painter(), rect, &label, &object, reading, readout);
+            let reading = self.object_meters.bank_row(slot, readout);
+            style.row(ui.painter(), inner, label, object, reading, readout);
+            let response =
+                ui.interact(cell, ui.id().with(("bank-row", slot)), egui::Sense::hover());
             if slot >= crate::scene_view::LFE_METER_SLOT {
                 let name = object.channel_label.map_or_else(
                     || format!("LFE {}", slot - crate::scene_view::LFE_METER_SLOT + 1),
@@ -2689,10 +2719,113 @@ impl PlayerApp {
                 response.on_hover_text(tr::bank_lfe_hint(name));
             } else {
                 response.on_hover_text(meter_row_tooltip(
-                    &label, &object, reading.1, reading.2, readout,
+                    label, object, reading.1, reading.2, readout,
                 ));
             }
+        };
+
+        // The LFE block: two rows, always.
+        let half = (lfe_block.height() - 1.0) / 2.0;
+        for index in 0..2 {
+            let cell = egui::Rect::from_min_size(
+                egui::pos2(
+                    lfe_block.left() + 1.0,
+                    lfe_block.top() + 1.0 + index as f32 * half,
+                ),
+                egui::vec2(lfe_block.width() - 1.0, half),
+            );
+            if index == 0 {
+                ui.painter().line_segment(
+                    [
+                        egui::pos2(cell.left(), cell.bottom() - 0.5),
+                        egui::pos2(cell.right(), cell.bottom() - 0.5),
+                    ],
+                    Stroke::new(1.0, theme::RULE_SOFT),
+                );
+            }
+            let slot = crate::scene_view::LFE_METER_SLOT + index;
+            if let Some((_, label, object)) = rows.iter().find(|(s, ..)| *s == slot) {
+                paint_row(ui, cell, slot, label, object);
+            } else {
+                let painter = ui.painter();
+                painter.text(
+                    egui::pos2(cell.left() + 12.0, cell.center().y),
+                    Align2::LEFT_CENTER,
+                    meter_paint::lfe_label(index, None, false),
+                    egui::FontId::monospace(scene3d::params::NAMEPLATE_TEXT_POINTS),
+                    theme::MUTED,
+                );
+                painter.text(
+                    egui::pos2(cell.right() - 12.0, cell.center().y),
+                    Align2::RIGHT_CENTER,
+                    "—",
+                    egui::FontId::monospace(scene3d::params::NAMEPLATE_TEXT_POINTS),
+                    theme::MUTED,
+                );
+            }
         }
+
+        // The object rows.
+        let object_rows: Vec<_> = rows
+            .iter()
+            .filter(|(slot, ..)| *slot < crate::scene_view::LFE_METER_SLOT)
+            .collect();
+        if object_rows.is_empty() {
+            if lfes.is_empty() {
+                ui.painter().text(
+                    rows_area.center(),
+                    Align2::CENTER_CENTER,
+                    tr::bank_nothing(),
+                    egui::FontId::proportional(11.0),
+                    theme::MUTED,
+                );
+            }
+            return;
+        }
+        let notes = usize::from(hidden > 0);
+        let count = object_rows.len() + notes;
+        let height = (rows_area.height() / count as f32).max(MIN_ROW);
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rows_area));
+        child.set_clip_rect(rows_area.intersect(ui.clip_rect()));
+        child.spacing_mut().item_spacing = egui::Vec2::ZERO;
+        egui::ScrollArea::vertical()
+            .id_salt("meter-bank-rows")
+            .auto_shrink([false, false])
+            .show(&mut child, |ui| {
+                let last = object_rows.len() + notes - 1;
+                for (index, (slot, label, object)) in object_rows.into_iter().enumerate() {
+                    let (cell, _) = ui.allocate_exact_size(
+                        egui::vec2(rows_area.width(), height),
+                        egui::Sense::hover(),
+                    );
+                    paint_row(ui, cell, *slot, label, object);
+                    // The last row ends on the LFE block's own rule when the
+                    // rows fill the column.
+                    if index == last && count as f32 * height <= rows_area.height() + 0.5 {
+                        continue;
+                    }
+                    ui.painter().line_segment(
+                        [
+                            egui::pos2(cell.left(), cell.bottom() - 0.5),
+                            egui::pos2(cell.right(), cell.bottom() - 0.5),
+                        ],
+                        Stroke::new(1.0, theme::RULE_SOFT),
+                    );
+                }
+                if hidden > 0 {
+                    let (cell, _) = ui.allocate_exact_size(
+                        egui::vec2(rows_area.width(), height),
+                        egui::Sense::hover(),
+                    );
+                    ui.painter().text(
+                        egui::pos2(cell.left() + 12.0, cell.center().y),
+                        Align2::LEFT_CENTER,
+                        tr::bank_beyond_limit(hidden),
+                        egui::FontId::proportional(10.5),
+                        theme::MUTED,
+                    );
+                }
+            });
     }
 
     fn draw_scene(
@@ -2707,19 +2840,57 @@ impl PlayerApp {
         let target_room = self.room_view();
         let mut head_command = None;
         egui::CentralPanel::default()
-            .frame(
-                egui::Frame::NONE
-                    .fill(theme::BACKGROUND)
-                    .inner_margin(egui::Margin::same(20)),
-            )
+            .frame(egui::Frame::NONE.fill(theme::BACKGROUND))
             .show(root, |ui| {
-                head_command = self.scene_header(ui, mirror_frame, target_room.is_none());
-                ui.add_space(10.0);
+                // The toolbar band, ruled at 56 px like every top band.
+                let area = ui.max_rect();
+                let band =
+                    egui::Rect::from_min_size(area.min, egui::vec2(area.width(), shell::TOP_BAND));
+                ui.painter().line_segment(
+                    [
+                        egui::pos2(band.left(), band.bottom() - 0.5),
+                        egui::pos2(band.right(), band.bottom() - 0.5),
+                    ],
+                    Stroke::new(1.0, theme::RULE),
+                );
+                let mut toolbar = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(band.shrink2(egui::vec2(14.0, 0.0)))
+                        .layout(Layout::left_to_right(Align::Center)),
+                );
+                ui_kit::control_row(&mut toolbar);
+                head_command = self.scene_header(&mut toolbar, mirror_frame, target_room.is_none());
+                // The scene fills the rest, flush against the rules; the
+                // metric strip, when shown, takes a ruled band above it.
+                let mut top = band.bottom();
                 if !self.display_enabled() {
-                    metric_strip(ui, &decoder);
-                    ui.add_space(16.0);
+                    let mut strip = ui.new_child(
+                        egui::UiBuilder::new()
+                            .max_rect(egui::Rect::from_min_max(
+                                egui::pos2(area.left() + 16.0, top + 12.0),
+                                egui::pos2(area.right() - 16.0, area.bottom()),
+                            ))
+                            .layout(Layout::top_down(Align::Min)),
+                    );
+                    metric_strip(&mut strip, &decoder);
+                    top = strip.min_rect().bottom() + 12.0;
+                    ui.painter().line_segment(
+                        [
+                            egui::pos2(area.left(), top - 0.5),
+                            egui::pos2(area.right(), top - 0.5),
+                        ],
+                        Stroke::new(1.0, theme::RULE),
+                    );
                 }
-                self.draw_stage(ui, &decoder, mirror_frame, target_room);
+                let mut stage = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(egui::Rect::from_min_max(
+                            egui::pos2(area.left(), top),
+                            area.max,
+                        ))
+                        .layout(Layout::top_down(Align::Min)),
+                );
+                self.draw_stage(&mut stage, &decoder, mirror_frame, target_room);
             });
         if let Some(command) = head_command {
             self.apply_head_command(command, &context);
@@ -2766,6 +2937,10 @@ impl PlayerApp {
         }
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "the scene toolbar's controls and its menu, in screen order"
+    )]
     fn scene_header(
         &mut self,
         ui: &mut egui::Ui,
@@ -2788,8 +2963,15 @@ impl PlayerApp {
         let compact = width < 795.;
         let overflow = width < 600.;
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = if compact { 4. } else { 6. };
-            ui.spacing_mut().button_padding.x = if compact { 5. } else { 7. };
+            let gap = if width < 430. {
+                3.
+            } else if compact {
+                4.
+            } else {
+                6.
+            };
+            ui.spacing_mut().item_spacing.x = gap;
+            ui.spacing_mut().button_padding.x = gap + 1.;
             if width >= 855. {
                 ui.heading(RichText::new(tr::scene_title()).color(theme::TEXT));
             }
@@ -2809,7 +2991,24 @@ impl PlayerApp {
                 tracking_counts(ui, tracking, silent, compact);
             }
             self.lyric_menu(ui);
-            if width >= 395.
+            // Budget the right-aligned controls against the space left by
+            // the actual pose, counts and localized lyrics button. Always
+            // leave room for the short export label on supported builds.
+            let options = scene_button_space(ui, "...");
+            let recenter = self.owns_head_orientation();
+            let right = options
+                + if recenter {
+                    scene_button_space(ui, &tr::scene_recenter())
+                } else {
+                    0.0
+                };
+            #[cfg(video_export)]
+            let export = scene_button_space(ui, &tr::scene_export_short());
+            #[cfg(not(video_export))]
+            let export = 0.0;
+            let inline_panel =
+                ui.available_width() >= right + export + scene_button_space(ui, &tr::scene_panel());
+            if inline_panel
                 && ui
                     .add(egui::Button::new(tr::scene_panel()).selected(self.lyrics.open))
                     .on_hover_text(tr::scene_panel_hint())
@@ -2821,10 +3020,12 @@ impl PlayerApp {
             #[cfg(video_export)]
             {
                 let open = self.export_window.is_some();
-                let label = if width < 625. {
-                    tr::scene_export_short()
-                } else {
+                let label = if ui.available_width()
+                    >= right + scene_button_space(ui, &tr::scene_export())
+                {
                     tr::scene_export()
+                } else {
+                    tr::scene_export_short()
                 };
                 if ui
                     .add_enabled(
@@ -2836,6 +3037,7 @@ impl PlayerApp {
                     self.toggle_export();
                 }
             }
+            let inline_recenter = recenter && ui.available_width() >= right;
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.menu_button(
                     RichText::new("...").color(if warning { theme::WARNING } else { theme::TEXT }),
@@ -2844,8 +3046,35 @@ impl PlayerApp {
                         if overflow {
                             ui.horizontal(|ui| tracking_counts(ui, tracking, silent, false));
                         }
+                        if !inline_panel
+                            && ui
+                                .toggle_value(&mut self.lyrics.open, tr::scene_panel())
+                                .clicked()
+                        {
+                            ui.close();
+                        }
+                        if recenter && !inline_recenter && ui.button(tr::scene_recenter()).clicked()
+                        {
+                            self.recenter_listener();
+                            ui.close();
+                        }
                         if ui.button(tr::scene_diagnostics()).clicked() {
                             self.diagnostics_open = true;
+                            ui.close();
+                        }
+                        if ui
+                            .add(egui::Button::selectable(
+                                self.meter_bank_open,
+                                tr::bank_title(),
+                            ))
+                            .clicked()
+                        {
+                            self.meter_bank_open = !self.meter_bank_open;
+                            ui.close();
+                        }
+                        if ui.button(tr::stage_visual_settings()).clicked() {
+                            self.settings_section = settings_window::SettingsSection::Visual;
+                            self.shell.open(shell::Page::Settings);
                             ui.close();
                         }
                         if warning {
@@ -2860,7 +3089,7 @@ impl PlayerApp {
                 } else {
                     tr::scene_options()
                 });
-                if self.owns_head_orientation()
+                if inline_recenter
                     && ui
                         .button(tr::scene_recenter())
                         .on_hover_text(tr::scene_recenter_hint())
@@ -3739,6 +3968,7 @@ impl eframe::App for PlayerApp {
         } else {
             self.draw_rail(root);
             self.draw_playback_bar(root);
+            self.draw_queue(root);
             self.draw_page(root);
         }
         self.cover_dialog(&context);
@@ -5172,6 +5402,18 @@ fn container_label(container: crate::decoder::DecodeContainer) -> String {
         crate::decoder::DecodeContainer::Generated => tr::diag_container_demo(),
         other => other.label().to_owned(),
     }
+}
+
+/// The text button, both insets and one gap to the next control.
+fn scene_button_space(ui: &egui::Ui, label: &str) -> f32 {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    ui.painter()
+        .layout_no_wrap(label.to_owned(), font, theme::TEXT)
+        .size()
+        .x
+        .ceil()
+        + 2.0 * ui.spacing().button_padding.x
+        + ui.spacing().item_spacing.x
 }
 
 /// Keep each label and its badge together in the scene title row. On

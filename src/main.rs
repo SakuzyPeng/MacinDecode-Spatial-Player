@@ -37,6 +37,8 @@ mod skin_library;
 mod theme;
 mod ui_kit;
 
+const MIN_WINDOW_WIDTH: f32 = 920.0;
+
 fn main() {
     if let Err(error) = run() {
         eprintln!("MacinDecode Spatial Player: {error}");
@@ -76,7 +78,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             .with_app_id(preferences::APP_ID)
             .with_icon(app_icon::load())
             .with_inner_size([1_180.0, 760.0])
-            .with_min_inner_size([920.0, 620.0])
+            .with_min_inner_size([MIN_WINDOW_WIDTH, 620.0])
             .with_title("MacinDecode Spatial Player"),
         persistence_path: Some(directory.path.join("app.ron")),
         ..Default::default()

@@ -127,8 +127,7 @@ pub fn contents(
     list: &PlaylistSnapshot,
     browse: &mut BrowseState,
     cursor: Option<&PlaybackCursor>,
-    media_errors: &std::collections::HashMap<MediaId, Option<String>>,
-    media_info: &std::collections::HashMap<MediaId, std::sync::Arc<MediaInfo>>,
+    library: &crate::library::LibraryController,
     covers: &mut CoverTextures,
 ) -> Vec<Action> {
     let mut actions = Vec::new();
@@ -155,10 +154,16 @@ pub fn contents(
             }
             // Ruled rows touch: the line between them is part of each row.
             ui.spacing_mut().item_spacing.y = 0.0;
+            let columns = Columns::of(rect.x_range());
+            paint_header(ui, rect, &columns);
+            ui.allocate_exact_size(
+                egui::vec2(rect.width(), HEADER_HEIGHT),
+                egui::Sense::hover(),
+            );
             let stride = ROW_HEIGHT;
             let mut scroll = egui::ScrollArea::vertical()
                 .id_salt(("playlist-rows", list.summary.id.0))
-                .max_height(rect.height())
+                .max_height((rect.height() - HEADER_HEIGHT).max(0.0))
                 .auto_shrink([false, false]);
             if browse.restore_scroll {
                 let index = browse
@@ -176,13 +181,16 @@ pub fn contents(
             let output = scroll.show_rows(ui, ROW_HEIGHT, list.entries.len(), |ui, range| {
                 for index in range {
                     let entry = &list.entries[index];
-                    let error = media_errors
+                    let missing = library.file_missing(entry);
+                    let error = library
+                        .media_errors
                         .get(&entry.media)
                         .map_or(entry.error.as_ref(), Option::as_ref);
                     let playing = cursor.is_some_and(|c| {
                         c.attached && c.playlist == Some(list.summary.id) && c.entry.id == entry.id
                     });
-                    let info = media_info
+                    let info = library
+                        .media_info
                         .get(&entry.media)
                         .or(entry.info.as_ref())
                         .map(std::sync::Arc::as_ref);
@@ -208,12 +216,15 @@ pub fn contents(
                                 paint_row(
                                     ui,
                                     rect,
+                                    &columns,
                                     &Row {
+                                        number: index + 1,
                                         path: entry.source.path(),
                                         info,
                                         selected,
                                         playing,
-                                        error: error.is_some(),
+                                        missing,
+                                        error,
                                         hovered: response.hovered() || response.has_focus(),
                                     },
                                     covers,
@@ -231,7 +242,15 @@ pub fn contents(
                             browse.select(list, entry.id, modifiers.command, modifiers.shift);
                         }
                     }
-                    if response.double_clicked() {
+                    // A second click on Locate must never start playback.
+                    if missing
+                        && response.clicked()
+                        && response
+                            .interact_pointer_pos()
+                            .is_some_and(|p| columns.status.contains(p.x))
+                    {
+                        actions.push(Action::Relocate(entry.media));
+                    } else if response.double_clicked() {
                         actions.push(Action::Play(entry.id));
                     }
                     if response.secondary_clicked() && !browse.selected.contains(&entry.id) {
@@ -304,17 +323,23 @@ pub fn contents(
                     }
                 }
             });
+            paint_column_lines(ui, rect, &columns);
             let top = (output.state.offset.y / stride).floor().max(0.0) as usize;
             browse.saved.scroll_entry = list.entries.get(top).map(|e| e.id);
             browse.saved.scroll_offset =
                 (output.state.offset.y - top as f32 * stride).clamp(0.0, stride);
-            if let Some(payload) = ui
-                .interact(
-                    rect,
-                    ui.id().with("playlist-drop-tail"),
-                    egui::Sense::hover(),
-                )
-                .dnd_release_payload::<DragEntries>()
+            // Only the empty space after the last row appends. The header
+            // and the scrollbar must never accept a drop.
+            let body = output.inner_rect;
+            let end = body.top() + output.content_size.y - output.state.offset.y;
+            if end < body.bottom()
+                && let Some(payload) = ui
+                    .interact(
+                        body.with_min_y(end.max(body.top())),
+                        ui.id().with("playlist-drop-tail"),
+                        egui::Sense::hover(),
+                    )
+                    .dnd_release_payload::<DragEntries>()
                 && payload.playlist == list.summary.id
             {
                 actions.push(Action::Drop {
@@ -700,28 +725,185 @@ pub fn folder_section(ui: &mut egui::Ui, folders: &Folders<'_>, actions: &mut Ve
     }
 }
 
-/// One ruled row: a square cover, the title over the artist and album, the
-/// codec over the duration.
+/// The playlist as a ruled table (design A's A5): number, title with its
+/// cover, artist, album, version, duration and status, under a header row.
 const ROW_HEIGHT: f32 = 40.0;
-const COVER_SIDE: f32 = 30.0;
-const RIGHT_COLUMN: f32 = 72.0;
+const HEADER_HEIGHT: f32 = 40.0;
+const COVER_SIDE: f32 = 28.0;
 
 #[allow(
     clippy::struct_excessive_bools,
     reason = "independent states of one row, each changing how it is painted"
 )]
 struct Row<'a> {
+    number: usize,
     path: &'a Path,
     info: Option<&'a MediaInfo>,
     selected: bool,
     playing: bool,
-    error: bool,
+    missing: bool,
+    error: Option<&'a String>,
     hovered: bool,
 }
 
-fn paint_row(ui: &egui::Ui, rect: egui::Rect, row: &Row<'_>, covers: &mut CoverTextures) {
+/// Where each column is; artist and album give way in a narrow table.
+struct Columns {
+    number: egui::Rangef,
+    title: egui::Rangef,
+    artist: Option<egui::Rangef>,
+    album: Option<egui::Rangef>,
+    version: egui::Rangef,
+    duration: egui::Rangef,
+    status: egui::Rangef,
+}
+
+impl Columns {
+    fn of(x: egui::Rangef) -> Self {
+        const NUMBER: f32 = 52.0;
+        const ARTIST: f32 = 150.0;
+        const ALBUM: f32 = 170.0;
+        const VERSION: f32 = 120.0;
+        const DURATION: f32 = 80.0;
+        const STATUS: f32 = 140.0;
+        const TITLE_MIN: f32 = 180.0;
+        let fixed = NUMBER + VERSION + DURATION + STATUS;
+        let room = x.span() - fixed;
+        let (artist, album) = if room - ARTIST - ALBUM >= TITLE_MIN {
+            (true, true)
+        } else {
+            (room - ARTIST >= TITLE_MIN, false)
+        };
+        let title_width =
+            room - if artist { ARTIST } else { 0.0 } - if album { ALBUM } else { 0.0 };
+        let mut left = x.min;
+        let mut next = |width: f32| {
+            let range = egui::Rangef::new(left, left + width.max(0.0));
+            left += width.max(0.0);
+            range
+        };
+        Self {
+            number: next(NUMBER),
+            title: next(title_width),
+            artist: artist.then(|| next(ARTIST)),
+            album: album.then(|| next(ALBUM)),
+            version: next(VERSION),
+            duration: next(DURATION),
+            status: next(STATUS),
+        }
+    }
+
+    /// The left edges of every column but the first, for the column lines.
+    fn lines(&self) -> Vec<f32> {
+        [
+            Some(self.title),
+            self.artist,
+            self.album,
+            Some(self.version),
+            Some(self.duration),
+            Some(self.status),
+        ]
+        .into_iter()
+        .flatten()
+        .map(|range| range.min)
+        .collect()
+    }
+}
+
+fn cell(range: egui::Rangef, rect: egui::Rect) -> egui::Rect {
+    egui::Rect::from_x_y_ranges(range, rect.y_range())
+}
+
+/// Text cut to fit a cell, inset from its left edge or right-aligned.
+fn cell_text(
+    ui: &egui::Ui,
+    painter: &egui::Painter,
+    cell: egui::Rect,
+    text: &str,
+    font: egui::FontId,
+    color: egui::Color32,
+    right: bool,
+) {
+    let inset = 10.0;
+    let mut job = egui::text::LayoutJob::single_section(
+        text.to_owned(),
+        egui::TextFormat::simple(font, color),
+    );
+    job.wrap = egui::text::TextWrapping::truncate_at_width((cell.width() - 2.0 * inset).max(0.0));
+    let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
+    let x = if right {
+        cell.right() - inset - galley.size().x
+    } else {
+        cell.left() + inset
+    };
+    painter.galley(
+        egui::pos2(x, cell.center().y - galley.size().y / 2.0),
+        galley,
+        color,
+    );
+}
+
+/// The header row, and the column lines down to the bottom of the table
+/// even below its last row.
+fn paint_header(ui: &egui::Ui, table: egui::Rect, columns: &Columns) {
+    let painter = ui.painter_at(table);
+    let header = egui::Rect::from_min_size(table.min, egui::vec2(table.width(), HEADER_HEIGHT));
+    painter.rect_filled(header, egui::CornerRadius::ZERO, theme::SIDE);
+    painter.hline(
+        header.x_range(),
+        header.bottom() - 0.5,
+        egui::Stroke::new(1.0, theme::RULE_SOFT),
+    );
+    let font = egui::FontId::proportional(12.0);
+    let label = |range: egui::Rangef, text: String, right: bool| {
+        cell_text(
+            ui,
+            &painter,
+            cell(range, header),
+            &text,
+            font.clone(),
+            theme::LABEL,
+            right,
+        );
+    };
+    label(columns.number, "#".into(), true);
+    label(columns.title, tr::library_column_title(), false);
+    if let Some(range) = columns.artist {
+        label(range, tr::library_column_artist(), false);
+    }
+    if let Some(range) = columns.album {
+        label(range, tr::library_column_album(), false);
+    }
+    label(columns.version, tr::library_column_version(), false);
+    label(columns.duration, tr::library_column_duration(), true);
+    label(columns.status, tr::playlist_column_status(), false);
+}
+
+fn paint_column_lines(ui: &egui::Ui, table: egui::Rect, columns: &Columns) {
+    let painter = ui.painter_at(table);
+    for x in columns.lines() {
+        painter.vline(
+            x + 0.5,
+            table.y_range(),
+            egui::Stroke::new(1.0, theme::RULE_SOFT),
+        );
+    }
+}
+
+#[allow(
+    clippy::too_many_lines,
+    reason = "one row's seven cells, painted left to right"
+)]
+fn paint_row(
+    ui: &egui::Ui,
+    rect: egui::Rect,
+    columns: &Columns,
+    row: &Row<'_>,
+    covers: &mut CoverTextures,
+) {
     let painter = ui.painter_at(rect);
-    let fill = if row.selected {
+    let fill = if row.playing {
+        theme::PRESSED
+    } else if row.selected {
         theme::ACCENT_SOFT
     } else if row.hovered {
         theme::HOVER
@@ -734,27 +916,44 @@ fn paint_row(ui: &egui::Ui, rect: egui::Rect, row: &Row<'_>, covers: &mut CoverT
         rect.bottom() - 0.5,
         egui::Stroke::new(1.0, theme::RULE_SOFT),
     );
+    // The number, or a level mark on the row that is playing.
+    let number = cell(columns.number, rect);
     if row.playing {
-        painter.rect_filled(
-            egui::Rect::from_min_size(rect.min, egui::vec2(3.0, rect.height())),
-            egui::CornerRadius::ZERO,
-            theme::ACCENT,
+        let base = egui::pos2(number.right() - 22.0, number.center().y + 6.0);
+        for (i, height) in [6.0_f32, 11.0, 8.0].into_iter().enumerate() {
+            #[allow(clippy::cast_precision_loss, reason = "three bars")]
+            let x = base.x + i as f32 * 4.0;
+            painter.rect_filled(
+                egui::Rect::from_min_max(
+                    egui::pos2(x, base.y - height),
+                    egui::pos2(x + 2.5, base.y),
+                ),
+                egui::CornerRadius::ZERO,
+                theme::ACCENT,
+            );
+        }
+    } else {
+        cell_text(
+            ui,
+            &painter,
+            number,
+            &row.number.to_string(),
+            egui::FontId::monospace(11.0),
+            theme::LABEL,
+            true,
         );
     }
-
+    let empty = MediaInfo::default();
+    let info = row.info.unwrap_or(&empty);
+    // The title, beside a small cover.
+    let title_cell = cell(columns.title, rect);
     let cover = egui::Rect::from_min_size(
-        egui::pos2(rect.left() + 6.0, rect.center().y - COVER_SIDE / 2.0),
+        egui::pos2(title_cell.left() + 8.0, rect.center().y - COVER_SIDE / 2.0),
         egui::vec2(COVER_SIDE, COVER_SIDE),
     );
     paint_cover(ui, &painter, cover, row.info, covers);
-
-    let left = cover.right() + 9.0;
-    let right = rect.right() - 6.0;
-    let text_right = (right - RIGHT_COLUMN - 8.0).max(left);
-    let empty = MediaInfo::default();
-    let info = row.info.unwrap_or(&empty);
     let (title, title_from) = info.title(row.path);
-    let title_color = if row.error {
+    let title_color = if row.missing || row.error.is_some() {
         theme::WARNING
     } else if row.playing {
         theme::ACCENT_TEXT
@@ -763,54 +962,102 @@ fn paint_row(ui: &egui::Ui, rect: egui::Rect, row: &Row<'_>, covers: &mut CoverT
     } else {
         theme::TEXT_SECONDARY
     };
-    let line = |text: &str, size: f32, color, width: f32| {
-        let mut job = egui::text::LayoutJob::single_section(
-            text.to_owned(),
-            egui::TextFormat::simple(egui::FontId::proportional(size), color),
-        );
-        job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(0.0));
-        ui.fonts_mut(|fonts| fonts.layout_job(job))
-    };
-    let top = rect.top() + 5.0;
-    let bottom = rect.top() + 22.0;
-    painter.galley(
-        egui::pos2(left, top),
-        line(&title, 12.5, title_color, text_right - left),
+    cell_text(
+        ui,
+        &painter,
+        title_cell.with_min_x(cover.right()),
+        &title,
+        egui::FontId::proportional(12.5),
         title_color,
+        false,
     );
-    // Artist, then album, as two cells split by a short rule rather than a
-    // separator character.
-    let mut x = left;
-    if let Some(artist) = info.tags.performer() {
-        let galley = line(artist, 11.0, theme::TEXT_SECONDARY, text_right - x);
-        let width = galley.size().x;
-        painter.galley(egui::pos2(x, bottom), galley, theme::TEXT_SECONDARY);
-        x += width + 7.0;
-    }
-    if let Some((album, from)) = info.album(row.path)
-        && x + 12.0 < text_right
+    if let Some(range) = columns.artist
+        && let Some(artist) = info.tags.performer()
     {
-        if x > left {
-            painter.vline(
-                x - 4.0,
-                egui::Rangef::new(bottom + 2.0, bottom + 11.0),
-                egui::Stroke::new(1.0, theme::RULE),
+        cell_text(
+            ui,
+            &painter,
+            cell(range, rect),
+            artist,
+            egui::FontId::proportional(12.0),
+            theme::TEXT_SECONDARY,
+            false,
+        );
+    }
+    if let Some(range) = columns.album
+        && let Some((album, from)) = info.album(row.path)
+    {
+        cell_text(
+            ui,
+            &painter,
+            cell(range, rect),
+            &album,
+            egui::FontId::proportional(12.0),
+            if from == Origin::Tag {
+                theme::TEXT_SECONDARY
+            } else {
+                theme::MUTED
+            },
+            false,
+        );
+    }
+    if let Some(format) = &info.format {
+        cell_text(
+            ui,
+            &painter,
+            cell(columns.version, rect),
+            &codec_label(format),
+            egui::FontId::proportional(12.0),
+            if format.joc || format.objects.is_some() {
+                theme::ACCENT_TEXT
+            } else {
+                theme::TEXT_SECONDARY
+            },
+            false,
+        );
+        if let Some(duration) = format.duration_ms {
+            cell_text(
+                ui,
+                &painter,
+                cell(columns.duration, rect),
+                &clock(duration),
+                egui::FontId::monospace(11.0),
+                theme::LABEL,
+                true,
             );
         }
-        let color = if from == Origin::Tag {
-            theme::LABEL
-        } else {
-            theme::MUTED
-        };
-        painter.galley(
-            egui::pos2(x, bottom),
-            line(&album, 11.0, color, text_right - x),
-            color,
-        );
     }
-
-    if let Some(format) = &info.format {
-        paint_badge(&painter, format, right, top, bottom, &line);
+    // What is wrong, and the way to fix it, where something is.
+    let status = cell(columns.status, rect);
+    if row.missing {
+        cell_text(
+            ui,
+            &painter,
+            status.with_max_y(rect.center().y + 2.0),
+            &tr::playlist_file_not_found(),
+            egui::FontId::proportional(11.0),
+            theme::WARNING,
+            false,
+        );
+        cell_text(
+            ui,
+            &painter,
+            status.with_min_y(rect.center().y - 2.0),
+            &tr::playlist_locate(),
+            egui::FontId::proportional(11.0),
+            theme::ACCENT_TEXT,
+            false,
+        );
+    } else if let Some(error) = row.error {
+        cell_text(
+            ui,
+            &painter,
+            status,
+            error.lines().next().unwrap_or_default(),
+            egui::FontId::proportional(11.0),
+            theme::WARNING,
+            false,
+        );
     }
 }
 
@@ -838,54 +1085,6 @@ fn paint_cover(
             theme::STAGE,
             egui::Stroke::new(1.0, theme::RULE_SOFT),
             egui::StrokeKind::Inside,
-        );
-    }
-}
-
-/// The codec over the duration, right-aligned. A badge declaring objects is
-/// drawn in the accent colour.
-fn paint_badge(
-    painter: &egui::Painter,
-    format: &Format,
-    right: f32,
-    top: f32,
-    bottom: f32,
-    line: &dyn Fn(&str, f32, egui::Color32, f32) -> std::sync::Arc<egui::Galley>,
-) {
-    let galley = line(
-        &codec_label(format),
-        10.0,
-        theme::TEXT_SECONDARY,
-        RIGHT_COLUMN,
-    );
-    let badge = egui::Rect::from_min_size(
-        egui::pos2(right - galley.size().x - 10.0, top),
-        galley.size() + egui::vec2(10.0, 4.0),
-    );
-    let (border, fill) = if format.joc || format.objects.is_some() {
-        (theme::ACCENT, theme::ACCENT_SOFT)
-    } else {
-        (theme::RULE, egui::Color32::TRANSPARENT)
-    };
-    painter.rect(
-        badge,
-        egui::CornerRadius::ZERO,
-        fill,
-        egui::Stroke::new(1.0, border),
-        egui::StrokeKind::Inside,
-    );
-    painter.galley(
-        badge.min + egui::vec2(5.0, 2.0),
-        galley,
-        theme::TEXT_SECONDARY,
-    );
-    if let Some(duration) = format.duration_ms {
-        painter.text(
-            egui::pos2(right, bottom),
-            egui::Align2::RIGHT_TOP,
-            clock(duration),
-            egui::FontId::monospace(10.5),
-            theme::LABEL,
         );
     }
 }
