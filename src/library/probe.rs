@@ -5,10 +5,17 @@
 //! file is read again when its stamp, sidecar images, the probe version
 //! or its cover thumbnails on disk say the stored result is stale,
 //! so deleting `covers/` rebuilds the thumbnails on the next start.
+//!
+//! Content IDs come second: once a batch's tags are delivered, the same
+//! thread reads each file still without a verified ID in full
+//! (`media::content_id`), one block at a time, and stops between blocks
+//! for ten seconds after any playback underrun. Tags for newly queued files
+//! always go before IDs still waiting.
 
 use std::borrow::Cow;
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -84,6 +91,65 @@ pub struct Job {
     pub media: MediaId,
     pub path: PathBuf,
     pub known: Option<Known>,
+    /// The row's verified content ID; `None` queues the file for one.
+    pub content_id: Option<String>,
+}
+
+/// A content ID read from a file that did not change while it was read.
+#[derive(Debug)]
+pub struct Identified {
+    pub media: MediaId,
+    pub path: PathBuf,
+    /// The file's stamp, the same JSON as `ProbeStamp::media`: the library
+    /// keeps the ID only while the stored probe describes this file state.
+    pub stamp: FileStamp,
+    pub content_id: String,
+}
+
+/// What the scan thread hands the library thread.
+#[derive(Debug)]
+pub enum Scanned {
+    Probed(Vec<Probed>),
+    Identified(Vec<Identified>),
+}
+
+/// How long reading audio waits after playback underruns.
+pub const PLAYBACK_QUIET: Duration = Duration::from_secs(10);
+
+/// Shared with the interface thread, which reports underruns. Reading whole
+/// tracks stops at its next block while this says playback needs the disk.
+#[derive(Debug)]
+pub struct Pressure {
+    origin: Instant,
+    quiet_until_ms: AtomicU64,
+}
+
+impl Default for Pressure {
+    fn default() -> Self {
+        Self {
+            origin: Instant::now(),
+            quiet_until_ms: AtomicU64::new(0),
+        }
+    }
+}
+
+impl Pressure {
+    /// Playback underran: keep off the disk for [`PLAYBACK_QUIET`] from now.
+    pub fn underrun(&self) {
+        let until = self.origin.elapsed() + PLAYBACK_QUIET;
+        self.quiet_until_ms.store(
+            u64::try_from(until.as_millis()).unwrap_or(u64::MAX),
+            Ordering::Release,
+        );
+    }
+
+    /// How long reading still has to wait.
+    pub fn wait(&self) -> Option<Duration> {
+        let until = Duration::from_millis(self.quiet_until_ms.load(Ordering::Acquire));
+        until
+            .checked_sub(self.origin.elapsed())
+            .filter(|left| !left.is_zero())
+    }
 }
 
 #[derive(Debug)]
@@ -98,6 +164,34 @@ pub struct Probed {
     pub wrote_cover: bool,
 }
 
+/// Whether two stored probe stamps describe the same state of the file
+/// itself (sidecar images aside). A change at the same path invalidates a
+/// verified content ID.
+pub fn same_file(old: &str, new: &str) -> bool {
+    match (
+        serde_json::from_str::<ProbeStamp>(old),
+        serde_json::from_str::<ProbeStamp>(new),
+    ) {
+        (Ok(old), Ok(new)) => old.media == new.media,
+        _ => false,
+    }
+}
+
+/// A stored probe stamp for a file without sidecar lookups, for tests.
+#[cfg(test)]
+pub fn stamp_json(media: FileStamp) -> String {
+    serde_json::to_string(&ProbeStamp {
+        media,
+        sidecars: None,
+    })
+    .unwrap()
+}
+
+/// Whether a stored probe stamp describes the file state an ID was read from.
+pub fn stamp_matches(probe: &str, file: &FileStamp) -> bool {
+    serde_json::from_str::<ProbeStamp>(probe).is_ok_and(|stamp| &stamp.media == file)
+}
+
 pub struct Prober {
     jobs: Option<Sender<Vec<Job>>>,
     cancel: Arc<AtomicBool>,
@@ -107,13 +201,17 @@ pub struct Prober {
 impl Prober {
     /// Starts the `library-scan` thread. `deliver` hands each batch to the
     /// library thread.
-    pub fn start(covers: PathBuf, deliver: impl Fn(Vec<Probed>) + Send + 'static) -> Self {
+    pub fn start(
+        covers: PathBuf,
+        pressure: Arc<Pressure>,
+        deliver: impl Fn(Scanned) + Send + 'static,
+    ) -> Self {
         let (jobs, receiver) = mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));
         let stop = Arc::clone(&cancel);
         let worker = thread::Builder::new()
             .name("library-scan".into())
-            .spawn(move || run(&receiver, &covers, &stop, &deliver))
+            .spawn(move || run(&receiver, &covers, &stop, &pressure, &deliver))
             .ok();
         Self {
             jobs: worker.is_some().then_some(jobs),
@@ -145,30 +243,99 @@ fn run(
     receiver: &Receiver<Vec<Job>>,
     covers: &Path,
     cancel: &AtomicBool,
-    deliver: &dyn Fn(Vec<Probed>),
+    pressure: &Pressure,
+    deliver: &dyn Fn(Scanned),
 ) {
-    for jobs in receiver {
-        let mut batch = Vec::new();
-        let mut since = Instant::now();
-        // Share the directory lookup across adjacent tracks of an album.
-        // A later Add or Locate request always gets a fresh lookup.
-        let mut sidecars = Sidecars::default();
-        for job in jobs {
-            if cancel.load(Ordering::Acquire) {
+    let mut identify: VecDeque<Job> = VecDeque::new();
+    loop {
+        // Tags first: new work preempts IDs still waiting.
+        let next = if identify.is_empty() {
+            receiver.recv().ok()
+        } else {
+            match receiver.try_recv() {
+                Ok(jobs) => Some(jobs),
+                Err(mpsc::TryRecvError::Empty) => None,
+                Err(mpsc::TryRecvError::Disconnected) => return,
+            }
+        };
+        if let Some(jobs) = next {
+            if !probe_all(&jobs, covers, cancel, deliver) {
                 return;
             }
-            if let Some(result) = sidecars.probe(&job, covers) {
-                batch.push(result);
-            }
-            if !batch.is_empty() && (batch.len() >= BATCH || since.elapsed() >= BATCH_INTERVAL) {
-                deliver(std::mem::take(&mut batch));
-                since = Instant::now();
-            }
+            identify.extend(jobs.into_iter().filter(|job| job.content_id.is_none()));
+            continue;
         }
-        if !batch.is_empty() {
-            deliver(batch);
+        let Some(job) = identify.pop_front() else {
+            return;
+        };
+        let mut gate = || {
+            while let Some(wait) = pressure.wait() {
+                if cancel.load(Ordering::Acquire) {
+                    return false;
+                }
+                thread::sleep(wait.min(Duration::from_millis(250)));
+            }
+            !cancel.load(Ordering::Acquire)
+        };
+        match identify_one(&job, &mut gate) {
+            Ok(Some(found)) => deliver(Scanned::Identified(vec![found])),
+            Err(crate::media::content_id::IdError::Cancelled) => return,
+            // A missing file keeps its ID; one that changed or cannot be read
+            // stays without one, and the next probe of it queues it again.
+            Ok(None) | Err(_) => {}
         }
     }
+}
+
+/// Tags, format and cover for one queued batch. `false` when cancelled.
+fn probe_all(jobs: &[Job], covers: &Path, cancel: &AtomicBool, deliver: &dyn Fn(Scanned)) -> bool {
+    let mut batch = Vec::new();
+    let mut since = Instant::now();
+    // Share the directory lookup across adjacent tracks of an album.
+    // A later Add or Locate request always gets a fresh lookup.
+    let mut sidecars = Sidecars::default();
+    for job in jobs {
+        if cancel.load(Ordering::Acquire) {
+            return false;
+        }
+        if let Some(result) = sidecars.probe(job, covers) {
+            batch.push(result);
+        }
+        if !batch.is_empty() && (batch.len() >= BATCH || since.elapsed() >= BATCH_INTERVAL) {
+            deliver(Scanned::Probed(std::mem::take(&mut batch)));
+            since = Instant::now();
+        }
+    }
+    if !batch.is_empty() {
+        deliver(Scanned::Probed(batch));
+    }
+    true
+}
+
+/// Reads a whole track. `Ok(None)` when the file is not there: a missing
+/// file keeps whatever ID it had. The stamp is checked around the read, on
+/// top of the per-read check inside `OpenedMedia`.
+fn identify_one(
+    job: &Job,
+    gate: &mut dyn FnMut() -> bool,
+) -> Result<Option<Identified>, crate::media::content_id::IdError> {
+    use crate::media::content_id::{self, IdError};
+    let Ok(before) = FileStamp::of(&job.path) else {
+        return Ok(None);
+    };
+    let opened = MediaSource::new(&job.path)
+        .open()
+        .map_err(IdError::Unreadable)?;
+    let content_id = content_id::compute(&opened, gate)?;
+    if FileStamp::of(&job.path).ok().as_ref() != Some(&before) {
+        return Err(IdError::Changed);
+    }
+    Ok(Some(Identified {
+        media: job.media,
+        path: job.path.clone(),
+        stamp: before,
+        content_id,
+    }))
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -306,6 +473,7 @@ mod tests {
             media: MediaId(1),
             path: path.to_owned(),
             known,
+            content_id: None,
         }
     }
 
@@ -522,16 +690,47 @@ mod tests {
         )
         .unwrap();
         let (sender, results) = mpsc::channel();
-        let prober = Prober::start(dir.path().join("covers"), move |batch| {
-            let _ = sender.send(batch);
-        });
+        let pressure = Arc::new(Pressure::default());
+        let prober = Prober::start(
+            dir.path().join("covers"),
+            Arc::clone(&pressure),
+            move |scanned| {
+                let _ = sender.send(scanned);
+            },
+        );
         prober.queue(vec![job(&path, None)]);
-        let batch = results.recv_timeout(Duration::from_secs(10)).unwrap();
+        let Scanned::Probed(batch) = results.recv_timeout(Duration::from_secs(10)).unwrap() else {
+            panic!("tags come before the content ID");
+        };
         assert_eq!(batch.len(), 1);
         assert_eq!(
             batch[0].info.format.as_ref().unwrap().sample_rate,
             Some(44_100)
         );
+        let Scanned::Identified(found) = results.recv_timeout(Duration::from_secs(10)).unwrap()
+        else {
+            panic!("then the content ID");
+        };
+        assert_eq!(
+            found[0].content_id,
+            crate::media::content_id::compute(
+                &MediaSource::new(&path).open().unwrap(),
+                &mut || true
+            )
+            .unwrap()
+        );
+
+        // After an underrun the tags still arrive, the ID waits, and
+        // dropping the prober does not wait out the quiet time.
+        pressure.underrun();
+        prober.queue(vec![job(&path, None)]);
+        assert!(matches!(
+            results.recv_timeout(Duration::from_secs(10)),
+            Ok(Scanned::Probed(_))
+        ));
+        assert!(results.recv_timeout(Duration::from_millis(600)).is_err());
+        let started = Instant::now();
         drop(prober);
+        assert!(started.elapsed() < Duration::from_secs(2));
     }
 }

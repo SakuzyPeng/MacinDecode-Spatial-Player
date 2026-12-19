@@ -43,6 +43,13 @@ impl PlayerApp {
                 self.sync_output(context, showing);
             }
         }
+        // Content IDs read whole files from the same disk playback reads.
+        let output = self.output.snapshot();
+        self.library.report_playback(
+            output.is_playing(),
+            self.decoder.request_id(),
+            output.underruns(),
+        );
         #[cfg(macinrender_output)]
         self.tick_leveling(context);
         self.sync_lyrics(context);

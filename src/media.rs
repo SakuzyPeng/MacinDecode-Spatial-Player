@@ -10,6 +10,7 @@ use std::time::SystemTime;
 
 use macindecode_ac4_mp4::reader::{MAX_METADATA_BYTES, Mp4MetadataBytes, read_mp4_metadata};
 
+pub(crate) mod content_id;
 pub(crate) mod ec3;
 pub(crate) mod format;
 pub(crate) mod sidecar;

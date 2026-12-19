@@ -68,7 +68,7 @@ enum Command {
     Preferences(Box<AppPreferences>),
     FileIndex(crate::file_catalog::Kind, Vec<crate::file_catalog::Entry>),
     /// A batch from the `library-scan` thread, not from the interface.
-    Probed(Vec<probe::Probed>),
+    Scanned(probe::Scanned),
     Retry,
     Shutdown,
 }
@@ -158,6 +158,8 @@ pub struct LibraryController {
     /// Session restoration can post a warning before the first snapshot.
     /// Loading and ready are only defaults while there is no message.
     message: Option<Text>,
+    pressure: Arc<probe::Pressure>,
+    last_underruns: Option<(u64, u64)>,
     pub sofa_index: Option<Vec<crate::file_catalog::Entry>>,
     pub hptf_index: Option<Vec<crate::file_catalog::Entry>>,
 }
@@ -185,10 +187,20 @@ impl LibraryController {
         let (sender, commands) = mpsc::channel();
         let (events, receiver) = mpsc::channel();
         let own = sender.clone();
+        let pressure = Arc::new(probe::Pressure::default());
+        let scan_pressure = Arc::clone(&pressure);
         let worker = thread::Builder::new()
             .name("player-library".into())
             .spawn(move || {
-                run(&directory, legacy, &commands, &own, &events, &context);
+                run(
+                    &directory,
+                    legacy,
+                    &commands,
+                    &own,
+                    &events,
+                    &context,
+                    scan_pressure,
+                );
             });
         let (worker, error) = match worker {
             Ok(worker) => (Some(worker), None),
@@ -214,7 +226,22 @@ impl LibraryController {
             message: None,
             sofa_index: None,
             hptf_index: None,
+            pressure,
+            last_underruns: None,
         }
+    }
+    /// Reading whole tracks for content IDs shares the disk with playback.
+    /// Called every tick: an underrun on the current request pauses that
+    /// reading for `probe::PLAYBACK_QUIET`.
+    pub fn report_playback(&mut self, playing: bool, request: u64, underruns: u64) {
+        if playing
+            && self
+                .last_underruns
+                .is_some_and(|(id, count)| id == request && underruns > count)
+        {
+            self.pressure.underrun();
+        }
+        self.last_underruns = Some((request, underruns));
     }
     fn send(&mut self, command: Command) {
         match self.sender.send(command) {
@@ -421,6 +448,7 @@ fn run(
     own: &Sender<Command>,
     events: &Sender<Event>,
     context: &eframe::egui::Context,
+    pressure: Arc<probe::Pressure>,
 ) {
     let emit = |event| {
         let _ = events.send(event);
@@ -476,8 +504,8 @@ fn run(
     }
     let prober = {
         let own = own.clone();
-        probe::Prober::start(directory.path.join("covers"), move |batch| {
-            let _ = own.send(Command::Probed(batch));
+        probe::Prober::start(directory.path.join("covers"), pressure, move |scanned| {
+            let _ = own.send(Command::Scanned(scanned));
         })
     };
     let queue_all = |store: &store::Store, watch: &Watch| match store
@@ -497,7 +525,15 @@ fn run(
         }
         // Probe results come from the scan thread: no interface command is
         // waiting on them, so they do not count towards `Done`.
-        if let Command::Probed(batch) = command {
+        if let Command::Scanned(probe::Scanned::Identified(found)) = command {
+            if let Some(store) = &mut store
+                && let Err(e) = store.save_identified(found)
+            {
+                emit(Event::Error(format!("Cannot save content IDs: {e}")));
+            }
+            continue;
+        }
+        if let Command::Scanned(probe::Scanned::Probed(batch)) = command {
             // Artwork is shared by content. Even an unwatched or relocated
             // entry can have rebuilt a thumbnail needed by a visible row.
             let written: Vec<_> = batch
@@ -641,7 +677,7 @@ fn run(
                         Command::Preferences(_)
                         | Command::OpenContainingFolder(_)
                         | Command::FileIndex(..)
-                        | Command::Probed(_)
+                        | Command::Scanned(_)
                         | Command::Retry
                         | Command::Shutdown => {
                             unreachable!()

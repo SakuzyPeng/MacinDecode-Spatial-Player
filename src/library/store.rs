@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use rusqlite::{Connection, OptionalExtension, params};
 
-use super::probe::{self, Job, Known, MediaInfo, Probed};
+use super::probe::{self, Identified, Job, Known, MediaInfo, Probed};
 use super::{Mutation, schema};
 use crate::model::SelectedSource;
 use crate::playlist::{
@@ -25,7 +25,11 @@ pub(super) struct Change {
     pub probes: Vec<Job>,
 }
 
-fn media_with_probe(row: &rusqlite::Row<'_>) -> rusqlite::Result<(MediaId, Option<Known>)> {
+/// A media row's ID, stored probe and verified content ID. The queries name
+/// `m.content_id` so it can be read by name.
+fn media_with_probe(
+    row: &rusqlite::Row<'_>,
+) -> rusqlite::Result<(MediaId, Option<Known>, Option<String>)> {
     let known = if let Some(version) = row.get(1)? {
         Some(Known {
             version,
@@ -35,7 +39,7 @@ fn media_with_probe(row: &rusqlite::Row<'_>) -> rusqlite::Result<(MediaId, Optio
     } else {
         None
     };
-    Ok((MediaId(row.get(0)?), known))
+    Ok((MediaId(row.get(0)?), known, row.get("content_id")?))
 }
 
 impl Store {
@@ -167,7 +171,7 @@ impl Store {
     /// At startup, probe the two watched playlists first.
     pub fn probe_jobs(&self, watched: [Option<PlaylistId>; 2]) -> Result<Vec<Job>> {
         let mut query = self.connection.prepare(
-            "SELECT m.id,p.probe_version,p.stamp,p.cover_key,m.path
+            "SELECT m.id,p.probe_version,p.stamp,p.cover_key,m.path,m.content_id
              FROM media m LEFT JOIN media_probe p ON p.media_id=m.id
              ORDER BY m.id IN (SELECT media_id FROM entries WHERE playlist_id IN (?1,?2)) DESC, m.id",
         )?;
@@ -175,11 +179,12 @@ impl Store {
             Ok((media_with_probe(row)?, row.get::<_, Vec<u8>>(4)?))
         })?;
         rows.map(|row| {
-            let ((media, known), path) = row?;
+            let ((media, known, content_id), path) = row?;
             Ok(Job {
                 media,
                 path: decode_path(path)?,
                 known,
+                content_id,
             })
         })
         .collect()
@@ -202,6 +207,8 @@ impl Store {
                     WHERE media_id=?1 AND playlist_id IN (?2,?3))
                  FROM media WHERE id=?1",
             )?;
+            let mut previous = tx.prepare("SELECT stamp FROM media_probe WHERE media_id=?1")?;
+            let mut forget_id = tx.prepare("UPDATE media SET content_id=NULL WHERE id=?1")?;
             let mut save = tx.prepare(
                 "INSERT INTO media_probe(media_id,probe_version,stamp,tags,format,cover_key)
                  VALUES(?1,?2,?3,?4,?5,?6)
@@ -221,6 +228,14 @@ impl Store {
                 if path != encode_path(&result.path) {
                     continue;
                 }
+                // The file at a confirmed path changed: the ID read from its
+                // old bytes no longer says what it is.
+                let old: Option<String> = previous
+                    .query_row([result.media.0], |r| r.get(0))
+                    .optional()?;
+                if old.is_some_and(|old| !probe::same_file(&old, &result.stamp)) {
+                    forget_id.execute([result.media.0])?;
+                }
                 save.execute(params![
                     result.media.0,
                     probe::PROBE_VERSION,
@@ -239,6 +254,39 @@ impl Store {
         }
         tx.commit()?;
         Ok(applied)
+    }
+
+    /// Stores content IDs read by the scan thread. An ID is kept only if its
+    /// row still has the path it was read from and the stored probe still
+    /// describes the same file state; otherwise it is dropped and the next
+    /// probe of the file queues it again. Returns the rows that got an ID.
+    pub fn save_identified(&mut self, batch: Vec<Identified>) -> Result<Vec<(MediaId, String)>> {
+        let tx = self.connection.transaction()?;
+        let mut saved = Vec::new();
+        {
+            let mut current = tx.prepare(
+                "SELECT m.path,p.stamp FROM media m JOIN media_probe p ON p.media_id=m.id
+                 WHERE m.id=?1",
+            )?;
+            let mut store = tx.prepare("UPDATE media SET content_id=?1 WHERE id=?2")?;
+            for found in batch {
+                let Some((path, stamp)) = current
+                    .query_row([found.media.0], |r| {
+                        Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, String>(1)?))
+                    })
+                    .optional()?
+                else {
+                    continue;
+                };
+                if path != encode_path(&found.path) || !probe::stamp_matches(&stamp, &found.stamp) {
+                    continue;
+                }
+                store.execute(params![found.content_id, found.media.0])?;
+                saved.push((found.media, found.content_id));
+            }
+        }
+        tx.commit()?;
+        Ok(saved)
     }
 
     pub fn summaries(&self) -> Result<Vec<PlaylistSummary>> {
@@ -391,7 +439,7 @@ impl Store {
                     "INSERT INTO media(path,name) VALUES(?1,?2) ON CONFLICT(path) DO NOTHING",
                 )?;
                 let mut media_id = tx.prepare(
-                    "SELECT m.id,p.probe_version,p.stamp,p.cover_key
+                    "SELECT m.id,p.probe_version,p.stamp,p.cover_key,m.content_id
                      FROM media m LEFT JOIN media_probe p ON p.media_id=m.id WHERE m.path=?1",
                 )?;
                 let mut insert = tx.prepare(
@@ -404,7 +452,8 @@ impl Store {
                     };
                     let encoded = encode_path(source.path());
                     media_insert.execute(params![encoded, source.display_name()])?;
-                    let (media, known) = media_id.query_row([encoded], media_with_probe)?;
+                    let (media, known, content_id) =
+                        media_id.query_row([encoded], media_with_probe)?;
                     if insert.execute(params![id.0, media.0, next])? == 0 {
                         duplicates += 1;
                     } else {
@@ -412,6 +461,7 @@ impl Store {
                             media,
                             path: source.path().to_owned(),
                             known,
+                            content_id,
                         });
                         added += 1;
                         next += 1;
@@ -493,7 +543,9 @@ impl Store {
                     return Err("That file is already a different library item; copy the existing item into the desired lists instead".into());
                 }
                 if tx.execute(
-                    "UPDATE media SET path=?1,name=?2,error=NULL WHERE id=?3",
+                    // The file at the new path is not known to be the same
+                    // content until its ID has been computed again.
+                    "UPDATE media SET path=?1,name=?2,error=NULL,content_id=NULL WHERE id=?3",
                     params![key, source.display_name(), id.0],
                 )? != 0
                 {
@@ -504,6 +556,7 @@ impl Store {
                         media: id,
                         path: source.path().to_owned(),
                         known: None,
+                        content_id: None,
                     });
                 }
                 "Media location updated in every playlist".into()
@@ -1001,6 +1054,92 @@ mod tests {
         );
         let startup = store.probe_jobs(watched).unwrap();
         assert_eq!([startup[0].media, startup[1].media], expected);
+    }
+
+    #[test]
+    fn content_ids_follow_the_probed_file_state() {
+        use crate::media::FileStamp;
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(&dir.path().join("db")).unwrap();
+        let list = store.summaries().unwrap()[0].id;
+        let path = dir.path().join("a.ec3");
+        std::fs::write(&path, [1u8; 16]).unwrap();
+        store
+            .mutate(Mutation::Add(list, vec![path.clone()]))
+            .unwrap();
+        let media = store.list(list).unwrap().unwrap().entries[0].media;
+        let content_id = |store: &Store| -> Option<String> {
+            store
+                .connection
+                .query_row("SELECT content_id FROM media WHERE id=?1", [media.0], |r| {
+                    r.get(0)
+                })
+                .unwrap()
+        };
+        let probe = |stamp: &FileStamp| Probed {
+            media,
+            path: path.clone(),
+            stamp: probe::stamp_json(stamp.clone()),
+            info: MediaInfo::default(),
+            wrote_cover: false,
+        };
+        let identified = |stamp: &FileStamp, id: &str| Identified {
+            media,
+            path: path.clone(),
+            stamp: stamp.clone(),
+            content_id: id.into(),
+        };
+        let first = FileStamp::of(&path).unwrap();
+
+        // No probe row yet: nothing says which file state the ID is for.
+        assert!(
+            store
+                .save_identified(vec![identified(&first, "c1-a")])
+                .unwrap()
+                .is_empty()
+        );
+        store
+            .save_probes(vec![probe(&first)], [None, None])
+            .unwrap();
+        assert_eq!(
+            store
+                .save_identified(vec![identified(&first, "c1-a")])
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(content_id(&store).as_deref(), Some("c1-a"));
+
+        // The same probe again keeps the ID.
+        store
+            .save_probes(vec![probe(&first)], [None, None])
+            .unwrap();
+        assert_eq!(content_id(&store).as_deref(), Some("c1-a"));
+
+        // The file changes at its path: the next probe forgets the ID, and
+        // an ID read from the old bytes is refused.
+        std::fs::write(&path, [2u8; 32]).unwrap();
+        let second = FileStamp::of(&path).unwrap();
+        store
+            .save_probes(vec![probe(&second)], [None, None])
+            .unwrap();
+        assert_eq!(content_id(&store), None);
+        assert!(
+            store
+                .save_identified(vec![identified(&first, "c1-a")])
+                .unwrap()
+                .is_empty()
+        );
+        store
+            .save_identified(vec![identified(&second, "c1-b")])
+            .unwrap();
+        assert_eq!(content_id(&store).as_deref(), Some("c1-b"));
+
+        // Locate file points the row at another file: its ID is unverified.
+        store
+            .mutate(Mutation::Relocate(media, dir.path().join("b.ec3")))
+            .unwrap();
+        assert_eq!(content_id(&store), None);
     }
 
     #[test]
