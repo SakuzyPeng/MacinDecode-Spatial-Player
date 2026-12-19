@@ -9,6 +9,11 @@ use crate::{
 };
 use eframe::egui::{self, Align2, Stroke};
 
+/// The bank composed into an exported video; the window's is `app::STAGE_BANK_WIDTH`.
+#[cfg_attr(
+    not(video_export),
+    allow(dead_code, reason = "only the exported video composes this bank")
+)]
 pub(crate) const BANK_WIDTH: f32 = 240.;
 pub(crate) const ROW_HEIGHT: f32 = 18.;
 #[cfg_attr(
@@ -226,10 +231,11 @@ fn draw_meter_track(
     /// The sliver of track at full scale that a clip lights up.
     const CLIP_SEGMENT: f32 = 3.0;
 
-    painter.rect_filled(track, scale, theme::HOVER);
+    // Square ends, like every mark in design A.
+    painter.rect_filled(track, 0.0, theme::HOVER);
     let filled = track.width() * loudness_fraction(level);
     let mut fill = egui::Rect::from_min_size(track.min, egui::vec2(filled, track.height()));
-    painter.rect_filled(fill, scale, theme::ACCENT);
+    painter.rect_filled(fill, 0.0, theme::ACCENT);
     // Gain on the same scale as the level, which is the whole point of putting
     // them on one track: a fill far short of the tick is an object that was
     // positioned and gained and has nothing in its track.
@@ -259,7 +265,7 @@ fn draw_meter_track(
                 egui::pos2(left, track.top()),
                 egui::vec2(CLIP_SEGMENT * scale, track.height()),
             ),
-            scale,
+            0.0,
             theme::WARNING,
         );
         fill.max.x = fill.right().min(left).max(fill.left());

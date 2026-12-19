@@ -16,8 +16,8 @@
 //!
 //! The glyph is the listener seen from behind and above:
 //!
-//! - the **bearing dot** rides the ring where they are facing, front up. That
-//!   is yaw and nothing else.
+//! - the **bearing mark**, a small square, rides a circle inside the square
+//!   frame where they are facing, front up. That is yaw and nothing else.
 //! - the **eye line** across the middle rises when they look up and tips the
 //!   way the head tips, which is pitch and roll.
 //!
@@ -25,6 +25,10 @@
 //! and tilting it *against* the motion. Half of this glyph cannot be head-fixed
 //! — yaw has no meaning in a frame that turns with the head — so both halves
 //! are world-fixed and the line follows the head rather than opposing it.
+//!
+//! Design A has no circles anywhere (`docs/LIBRARY_PLAN.md`, visual rule 1),
+//! so the frame and the bearing mark are squares; the geometry inside them,
+//! which the tests pin, is unchanged.
 use super::{PlayerApp, RichText, Stroke, egui, theme};
 use crate::head_tracking::{Confidence, HeadSnapshot, HeadSource};
 use crate::i18n::tr;
@@ -200,21 +204,27 @@ pub fn draw(
     let marks = marks(rect, angles);
     let tone = tone(head.status.confidence());
     let painter = ui.painter();
-    painter.circle_filled(marks.centre, marks.radius, theme::SURFACE);
-    painter.circle_stroke(
-        marks.centre,
-        marks.radius,
+    let frame = egui::Rect::from_center_size(marks.centre, egui::Vec2::splat(marks.radius * 2.0));
+    painter.rect(
+        frame,
+        0.0,
+        theme::SURFACE,
         Stroke::new(
             1.0,
             if response.hovered() {
                 tone
             } else {
-                theme::BORDER
+                theme::RULE
             },
         ),
+        egui::StrokeKind::Inside,
     );
     painter.line_segment(marks.eye_line, Stroke::new(marks.radius / 9.0, tone));
-    painter.circle_filled(marks.bearing, marks.dot, tone);
+    painter.rect_filled(
+        egui::Rect::from_center_size(marks.bearing, egui::Vec2::splat(marks.dot * 2.0)),
+        0.0,
+        tone,
+    );
     if turnable(source) && response.dragged() {
         let delta = response.drag_delta() * -DRAG_DEGREES_PER_POINT;
         command = Some(Command::Turn(turn(angles, [delta.x, delta.y])));
@@ -273,13 +283,22 @@ impl PlayerApp {
             && !self.output.fixed_discrete_bed()
     }
 
-    /// The puck in the scene header, drawn where the pose is ours to show.
+    /// The indicator in the scene toolbar and the bearing beside it, drawn
+    /// where the pose is ours to show.
     pub(super) fn draw_head_puck(&mut self, ui: &mut egui::Ui) -> Option<Command> {
         if !self.owns_head_orientation() {
             return None;
         }
         let head = self.output.head_snapshot();
-        draw(ui, &head, self.output.settings().head_source, HEADER_SIZE)
+        let command = draw(ui, &head, self.output.settings().head_source, HEADER_SIZE);
+        let yaw = head.pose.euler()[0];
+        ui.label(
+            RichText::new(format!("{yaw:+.0}°"))
+                .monospace()
+                .size(11.0)
+                .color(theme::LABEL),
+        );
+        command
     }
 
     /// Read the window-wide keys, where the pose is ours to set.
@@ -698,8 +717,8 @@ mod tests {
     fn the_puck_paints_the_marks_it_reports() {
         fn dots(shape: &egui::Shape, found: &mut Vec<egui::Pos2>) {
             match shape {
-                egui::Shape::Circle(circle) if circle.fill != egui::Color32::TRANSPARENT => {
-                    found.push(circle.center);
+                egui::Shape::Rect(rect) if rect.fill != egui::Color32::TRANSPARENT => {
+                    found.push(rect.rect.center());
                 }
                 egui::Shape::Vec(shapes) => {
                     for shape in shapes {

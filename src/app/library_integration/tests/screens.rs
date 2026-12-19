@@ -219,6 +219,45 @@ fn screens() {
     settle(&mut app, &context);
     app.library.catalog = Arc::new(sample_catalog());
     let first_album = app.library.catalog.albums[0].key.clone();
+    // A few metered objects and one LFE for the stage's meter bank.
+    let key = app.decoder.playback_key();
+    let bin = crate::scene_view::loudness_bin_frames(48_000);
+    let energy = |level: f64| crate::scene_view::ObjectEnergy {
+        sum_squares: level * level * f64::from(bin),
+        frames: bin,
+        #[allow(clippy::cast_possible_truncation, reason = "a test level")]
+        peak: level as f32,
+    };
+    let objects: Vec<_> = (0..8u32)
+        .map(|i| crate::scene_view::ObjectView {
+            element_id: u64::from(i) + 1,
+            active: true,
+            gain: 0.8,
+            energy: energy(0.5 / f64::from(i + 1)),
+            ..Default::default()
+        })
+        .collect();
+    let lfe = crate::scene_view::LfeView {
+        element_id: 99,
+        active: true,
+        gain: 1.0,
+        energy: energy(0.3),
+    };
+    app.output
+        .scene_view()
+        .write_with_lfe(key, objects, Some(lfe), 0, 48_000);
+    let mirror = app.output.scene_view().read(key);
+    if let Some(frame) = &mirror {
+        let start = std::time::Instant::now();
+        for step in 0..4 {
+            app.object_meters.advance(
+                frame,
+                key,
+                48_000,
+                start + std::time::Duration::from_secs(step),
+            );
+        }
+    }
     let scale = 2.0;
     let size = egui::vec2(1180.0, 760.0);
     let mut textures: HashMap<egui::TextureId, egui::ColorImage> = HashMap::new();
@@ -234,6 +273,7 @@ fn screens() {
     ];
     for (name, page) in pages {
         app.shell.page = page;
+        app.meter_bank_open = name == "stage";
         if name == "search" {
             app.shell.pages.set_query("night");
         }
@@ -256,7 +296,7 @@ fn screens() {
                 |ui| {
                     if app.shell.page == shell::Page::Stage {
                         app.draw_stage_column(ui);
-                        app.draw_meter_bank(ui, None);
+                        app.draw_meter_bank(ui, mirror.as_ref());
                         app.draw_scene(ui, None);
                     } else {
                         app.draw_rail(ui);

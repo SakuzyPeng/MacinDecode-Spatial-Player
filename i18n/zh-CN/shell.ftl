@@ -23,3 +23,4 @@ stage-row-leveling = 均衡
 stage-bitstream-details = 码流详情
 stage-diagnostics = 诊断
 stage-stop-demo = 停止演示
+stage-visual-settings = 视觉设置…

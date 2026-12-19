@@ -312,13 +312,27 @@ fn button_width(ui: &egui::Ui, label: &str) -> f32 {
 
 /// A tool group: a framed row of unframed choices, the chosen one lit, split
 /// by short rules. Returns the index clicked.
-fn tool_group(
+pub(super) fn tool_group(
     ui: &mut egui::Ui,
     origin: Pos2,
     labels: &[String],
     chosen: usize,
 ) -> (Rect, Option<usize>) {
-    let widths: Vec<f32> = labels.iter().map(|l| button_width(ui, l) - 4.0).collect();
+    tool_group_padded(ui, origin, labels, chosen, 20.0)
+}
+
+/// [`tool_group`] with `padding` around each label, for narrow columns.
+pub(super) fn tool_group_padded(
+    ui: &mut egui::Ui,
+    origin: Pos2,
+    labels: &[String],
+    chosen: usize,
+    padding: f32,
+) -> (Rect, Option<usize>) {
+    let widths: Vec<f32> = labels
+        .iter()
+        .map(|l| button_width(ui, l) - 24.0 + padding)
+        .collect();
     let total: f32 = widths.iter().sum();
     let outer = Rect::from_min_size(origin, vec2(total, 30.0));
     let mut clicked = None;

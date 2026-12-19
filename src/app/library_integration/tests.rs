@@ -3259,7 +3259,7 @@ fn meter_bank_frame(
             // Reserve space using the actual panels, including the bottom bar.
             app.draw_stage_column(ui);
             bank_rect = ui.available_rect_before_wrap();
-            bank_rect.min.x = bank_rect.right() - 240.0;
+            bank_rect.min.x = bank_rect.right() - crate::app::STAGE_BANK_WIDTH;
             let start = context.graphics(|layers| layers.get(ui.layer_id()).unwrap().next_idx().0);
             app.draw_meter_bank(ui, Some(frame));
             bank_shapes = context.graphics(|layers| {
@@ -3370,13 +3370,13 @@ fn every_meter_row_fits_inside_the_bank_and_reads_out_what_it_measured() {
         // Even clipped rows must keep their readouts within the column width.
         for (value, bounds, _) in text.iter().filter(|(value, ..)| !value.trim().is_empty()) {
             assert!(
-                bounds.left() >= size.x - 241.0 && bounds.right() <= size.x + 1.0,
+                bounds.left() >= size.x - crate::app::STAGE_BANK_WIDTH - 1.0 && bounds.right() <= size.x + 1.0,
                 "{value:?} painted at {bounds:?}, outside the bank"
             );
         }
         let header = text
             .iter()
-            .find(|(value, ..)| value == "METER BANK")
+            .find(|(value, ..)| value == "Meter bank")
             .unwrap()
             .1;
         for _ in 0..8 {
@@ -3392,7 +3392,7 @@ fn every_meter_row_fits_inside_the_bank_and_reads_out_what_it_measured() {
         assert_eq!(
             scrolled
                 .iter()
-                .find(|(value, ..)| value == "METER BANK")
+                .find(|(value, ..)| value == "Meter bank")
                 .unwrap()
                 .1,
             header,
@@ -4529,8 +4529,8 @@ fn lyric_inspector_keeps_stage_and_controls_separate_at_supported_widths() {
                 );
             }
         }
-        // The stage column is 330 px: the bank fits beside the inspector from 1500.
-        assert_eq!(labels.iter().any(|(s, ..)| s == "METER BANK"), w >= 1500.);
+        // A 330 px stage column and a 196 px bank fit beside the inspector from 1360.
+        assert_eq!(labels.iter().any(|(s, ..)| s == "Meter bank"), w >= 1360.);
         assert!(app.meter_bank_open);
     }
 }
@@ -4738,7 +4738,7 @@ fn lyric_inspector_motion_is_reachable_in_the_smallest_window() {
     assert!(
         !initial
             .iter()
-            .any(|(s, ..)| s == "METER BANK" || s == "SOURCE")
+            .any(|(s, ..)| s == "Meter bank" || s == "SOURCE")
     );
     render(&mut app, vec![over_panel.clone()], -2000.);
     let controls = render(&mut app, vec![], 0.);
