@@ -127,8 +127,7 @@ pub fn contents(
     list: &PlaylistSnapshot,
     browse: &mut BrowseState,
     cursor: Option<&PlaybackCursor>,
-    media_errors: &std::collections::HashMap<MediaId, Option<String>>,
-    media_info: &std::collections::HashMap<MediaId, std::sync::Arc<MediaInfo>>,
+    library: &crate::library::LibraryController,
     covers: &mut CoverTextures,
 ) -> Vec<Action> {
     let mut actions = Vec::new();
@@ -182,13 +181,16 @@ pub fn contents(
             let output = scroll.show_rows(ui, ROW_HEIGHT, list.entries.len(), |ui, range| {
                 for index in range {
                     let entry = &list.entries[index];
-                    let error = media_errors
+                    let missing = library.file_missing(entry);
+                    let error = library
+                        .media_errors
                         .get(&entry.media)
                         .map_or(entry.error.as_ref(), Option::as_ref);
                     let playing = cursor.is_some_and(|c| {
                         c.attached && c.playlist == Some(list.summary.id) && c.entry.id == entry.id
                     });
-                    let info = media_info
+                    let info = library
+                        .media_info
                         .get(&entry.media)
                         .or(entry.info.as_ref())
                         .map(std::sync::Arc::as_ref);
@@ -221,6 +223,7 @@ pub fn contents(
                                         info,
                                         selected,
                                         playing,
+                                        missing,
                                         error,
                                         hovered: response.hovered() || response.has_focus(),
                                     },
@@ -232,15 +235,6 @@ pub fn contents(
                         .inner
                         .on_hover_text(row_hover(entry.source.path(), info, error));
                     row_focused |= response.has_focus();
-                    // The status cell's link locates a file that went missing.
-                    if response.clicked()
-                        && error.is_some()
-                        && response
-                            .interact_pointer_pos()
-                            .is_some_and(|p| columns.status.contains(p.x))
-                    {
-                        actions.push(Action::Relocate(entry.media));
-                    }
                     if response.clicked() {
                         response.request_focus();
                         if !enter_pressed {
@@ -248,7 +242,15 @@ pub fn contents(
                             browse.select(list, entry.id, modifiers.command, modifiers.shift);
                         }
                     }
-                    if response.double_clicked() {
+                    // A second click on Locate must never start playback.
+                    if missing
+                        && response.clicked()
+                        && response
+                            .interact_pointer_pos()
+                            .is_some_and(|p| columns.status.contains(p.x))
+                    {
+                        actions.push(Action::Relocate(entry.media));
+                    } else if response.double_clicked() {
                         actions.push(Action::Play(entry.id));
                     }
                     if response.secondary_clicked() && !browse.selected.contains(&entry.id) {
@@ -739,6 +741,7 @@ struct Row<'a> {
     info: Option<&'a MediaInfo>,
     selected: bool,
     playing: bool,
+    missing: bool,
     error: Option<&'a String>,
     hovered: bool,
 }
@@ -950,7 +953,7 @@ fn paint_row(
     );
     paint_cover(ui, &painter, cover, row.info, covers);
     let (title, title_from) = info.title(row.path);
-    let title_color = if row.error.is_some() {
+    let title_color = if row.missing || row.error.is_some() {
         theme::WARNING
     } else if row.playing {
         theme::ACCENT_TEXT
@@ -1025,23 +1028,13 @@ fn paint_row(
         }
     }
     // What is wrong, and the way to fix it, where something is.
-    if let Some(error) = row.error {
-        let status = cell(columns.status, rect);
-        // ENOENT on Unix, ERROR_FILE_NOT_FOUND and ERROR_PATH_NOT_FOUND on
-        // Windows: the file is gone rather than unreadable.
-        let not_found = ["(os error 2)", "(os error 3)"]
-            .iter()
-            .any(|code| error.contains(code) && (cfg!(windows) || *code == "(os error 2)"));
-        let message = if not_found {
-            tr::playlist_file_not_found()
-        } else {
-            error.lines().next().unwrap_or_default().to_owned()
-        };
+    let status = cell(columns.status, rect);
+    if row.missing {
         cell_text(
             ui,
             &painter,
             status.with_max_y(rect.center().y + 2.0),
-            &message,
+            &tr::playlist_file_not_found(),
             egui::FontId::proportional(11.0),
             theme::WARNING,
             false,
@@ -1053,6 +1046,16 @@ fn paint_row(
             &tr::playlist_locate(),
             egui::FontId::proportional(11.0),
             theme::ACCENT_TEXT,
+            false,
+        );
+    } else if let Some(error) = row.error {
+        cell_text(
+            ui,
+            &painter,
+            status,
+            error.lines().next().unwrap_or_default(),
+            egui::FontId::proportional(11.0),
+            theme::WARNING,
             false,
         );
     }

@@ -134,6 +134,7 @@ enum Event {
     Snapshot(Snapshot),
     Message(String),
     Error(String),
+    Availability(Vec<probe::Availability>),
     MediaError {
         revision: u64,
         media: MediaId,
@@ -176,6 +177,8 @@ pub struct LibraryController {
     pending: usize,
     pub summaries: Vec<PlaylistSummary>,
     pub media_errors: std::collections::HashMap<MediaId, Option<String>>,
+    /// Observed independently of playback errors and playlist revisions.
+    missing_files: std::collections::HashMap<MediaId, PathBuf>,
     /// Probe results that arrived after the current snapshot was read; they
     /// win over the entry's own `info`.
     pub media_info: std::collections::HashMap<MediaId, Arc<MediaInfo>>,
@@ -253,6 +256,7 @@ impl LibraryController {
             pending: 0,
             summaries: Vec::new(),
             media_errors: std::collections::HashMap::new(),
+            missing_files: std::collections::HashMap::new(),
             media_info: std::collections::HashMap::new(),
             browse: None,
             playing: None,
@@ -297,6 +301,11 @@ impl LibraryController {
     }
     pub fn busy(&self) -> bool {
         self.pending > 0 || (!self.ready && self.error.is_none())
+    }
+    pub fn file_missing(&self, entry: &crate::playlist::Entry) -> bool {
+        self.missing_files
+            .get(&entry.media)
+            .is_some_and(|path| path == entry.source.path())
     }
     pub fn message(&self) -> String {
         match &self.message {
@@ -417,6 +426,15 @@ impl LibraryController {
                 }
                 Event::FileIndex(kind, files) => *self.index_slot(kind) = Some(files),
                 Event::Error(error) => self.error = Some(error),
+                Event::Availability(changes) => {
+                    for change in changes {
+                        if change.error == Some(std::io::ErrorKind::NotFound) {
+                            self.missing_files.insert(change.media, change.path);
+                        } else {
+                            self.missing_files.remove(&change.media);
+                        }
+                    }
+                }
                 Event::MediaError {
                     revision,
                     media,
@@ -681,16 +699,17 @@ fn run(
         // Only successful changes to catalog inputs invalidate it. In
         // particular loudness lookups and queue edits can be frequent.
         if let Command::Scanned(probe::Scanned::Availability(changes)) = command {
-            for (media, path) in changes {
-                match path {
-                    Some(path) if unavailable.get(&media) != Some(&path) => {
-                        unavailable.insert(media, path);
+            for change in &changes {
+                match change.error {
+                    Some(_) if unavailable.get(&change.media) != Some(&change.path) => {
+                        unavailable.insert(change.media, change.path.clone());
                         catalog.touch();
                     }
-                    None if unavailable.remove(&media).is_some() => catalog.touch(),
+                    None if unavailable.remove(&change.media).is_some() => catalog.touch(),
                     _ => {}
                 }
             }
+            emit(Event::Availability(changes));
             continue;
         }
         if let Command::Scanned(probe::Scanned::Identified(found)) = command {
@@ -917,7 +936,8 @@ fn run(
                             if let Some((list, entry)) = change.play {
                                 emit(Event::Play(play_serial, list, store.entry(list, entry)?));
                             }
-                            if let Some((media, error)) = change.media_error {
+                            if let Some((media, path, error)) = change.media_error {
+                                prober.check(media, path);
                                 emit(Event::MediaError {
                                     revision: watch.revision,
                                     media,

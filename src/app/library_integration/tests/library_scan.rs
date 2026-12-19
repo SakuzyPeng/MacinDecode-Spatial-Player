@@ -495,3 +495,92 @@ fn album_double_click_plays_and_a_single_click_opens_details() {
     let _ = ui_frame(&mut app, &ctx, 1.6, vec![]);
     assert!(matches!(app.shell.page, shell::Page::Album(_)));
 }
+
+#[test]
+fn playlist_status_tracks_removal_and_return_separately_from_decode_errors() {
+    let dir = tempfile::tempdir().unwrap();
+    let song = dir.path().join("song.ec3");
+    fs::copy(fixture("48000-6ch.ec3"), &song).unwrap();
+    let (mut app, ctx) = open(dir.path());
+    crate::theme::install(&ctx);
+    settle(&mut app, &ctx);
+    let id = app.library.desired_browse.unwrap();
+    app.library.mutate(Mutation::Add(id, vec![song.clone()]));
+    settle(&mut app, &ctx);
+    let list = app.library.browse.clone().unwrap();
+    let entry = &list.entries[0];
+    let db = Connection::open(dir.path().join("library.sqlite3")).unwrap();
+    until(&mut app, &ctx, |_| verified_count(&db) == 1);
+    fs::remove_file(&song).unwrap();
+    app.library.rescan();
+    until(&mut app, &ctx, |a| a.library.file_missing(entry));
+    let labels = |app: &mut PlayerApp, time| {
+        painted_text(&ui_frame(app, &ctx, time, vec![]))
+            .into_iter()
+            .map(|(s, ..)| s)
+            .collect::<Vec<_>>()
+    };
+    let missing = labels(&mut app, 0.1);
+    for label in [
+        tr::playlist_file_not_found(),
+        tr::playlist_locate(),
+        tr::library_missing_count(1),
+    ] {
+        assert!(missing.contains(&label), "{label}: {missing:?}");
+    }
+    fs::copy(fixture("48000-6ch.ec3"), &song).unwrap();
+    app.library.rescan();
+    until(&mut app, &ctx, |a| !a.library.file_missing(entry));
+    // The diagnostic text must not determine availability.
+    let error = "Invalid media (os error 2)".to_owned();
+    app.library
+        .mutate(Mutation::MediaError(entry.media, Some(error.clone())));
+    settle(&mut app, &ctx);
+    let present = labels(&mut app, 0.2);
+    assert!(present.contains(&error));
+    assert!(!present.contains(&tr::playlist_locate()));
+    assert!(!present.contains(&tr::library_missing_count(1)));
+    // A playback failure also rechecks the path without a full scan.
+    fs::remove_file(&song).unwrap();
+    app.library.mutate(Mutation::MediaError(
+        entry.media,
+        Some("Cannot open".into()),
+    ));
+    until(&mut app, &ctx, |a| a.library.file_missing(entry));
+    assert!(Arc::ptr_eq(&list, app.library.browse.as_ref().unwrap()));
+    let replacement = dir.path().join("replacement.ec3");
+    fs::copy(fixture("48000-6ch.ec3"), &replacement).unwrap();
+    app.library
+        .mutate(Mutation::Relocate(entry.media, replacement));
+    settle(&mut app, &ctx);
+    assert!(
+        !app.library
+            .file_missing(&app.library.browse.as_ref().unwrap().entries[0])
+    );
+}
+
+#[test]
+fn locate_on_an_unprobed_missing_file_never_starts_playback() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    crate::theme::install(&ctx);
+    settle(&mut app, &ctx);
+    let id = app.library.desired_browse.unwrap();
+    app.library
+        .mutate(Mutation::Add(id, vec![dir.path().join("missing.ac4")]));
+    settle(&mut app, &ctx);
+    let list = app.library.browse.clone().unwrap();
+    until(&mut app, &ctx, |a| a.library.file_missing(&list.entries[0]));
+    let _ = ui_frame(&mut app, &ctx, 0., vec![]);
+    let pos = painted_text(&ui_frame(&mut app, &ctx, 0.1, vec![]))
+        .into_iter()
+        .find(|(s, ..)| *s == tr::playlist_locate())
+        .unwrap()
+        .1
+        .center();
+    // Keep the picker unpolled so the test never opens a native dialog.
+    let _ = click_widget(&mut app, &ctx, pos, 1.0);
+    assert!(app.file_picker.is_some());
+    let _ = click_widget(&mut app, &ctx, pos, 1.15);
+    assert!(app.cursor.is_none());
+}

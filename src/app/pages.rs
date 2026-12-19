@@ -2022,12 +2022,7 @@ impl PlayerApp {
             let missing = self.library.browse.as_ref().map_or(0, |list| {
                 list.entries
                     .iter()
-                    .filter(|e| {
-                        self.library
-                            .media_errors
-                            .get(&e.media)
-                            .map_or(e.error.is_some(), Option::is_some)
-                    })
+                    .filter(|e| self.library.file_missing(e))
                     .count()
             });
             let painter = ui.painter();
@@ -2129,8 +2124,7 @@ impl PlayerApp {
                 &list,
                 &mut self.browse,
                 self.cursor.as_ref(),
-                &self.library.media_errors,
-                &self.library.media_info,
+                &self.library,
                 &mut self.covers,
             ) {
                 self.handle_playlist_action(action);

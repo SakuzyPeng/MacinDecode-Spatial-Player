@@ -23,7 +23,7 @@ pub(super) struct Store {
 pub(super) struct Change {
     pub view: Option<PlaylistId>,
     pub message: String,
-    pub media_error: Option<(MediaId, Option<String>)>,
+    pub media_error: Option<(MediaId, PathBuf, Option<String>)>,
     /// Only the entries added or relocated by this transaction.
     pub probes: Vec<Job>,
     /// A library folder to walk now.
@@ -494,12 +494,19 @@ impl Store {
     )]
     pub fn mutate(&mut self, mutation: Mutation) -> Result<Change> {
         if let Mutation::MediaError(id, error) = mutation {
-            self.connection.execute(
-                "UPDATE media SET error=?1 WHERE id=?2",
-                params![error, id.0],
-            )?;
+            let path = self
+                .connection
+                .query_row(
+                    "UPDATE media SET error=?1 WHERE id=?2 RETURNING path",
+                    params![error, id.0],
+                    |row| row.get::<_, Vec<u8>>(0),
+                )
+                .optional()?;
             return Ok(Change {
-                media_error: Some((id, error)),
+                media_error: path
+                    .map(decode_path)
+                    .transpose()?
+                    .map(|path| (id, path, error)),
                 ..Change::default()
             });
         }

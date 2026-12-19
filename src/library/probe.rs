@@ -136,12 +136,41 @@ pub struct Discovered {
     pub content_id: Option<String>,
 }
 
+/// A failed stat, or the return of a previously unavailable file.
+/// Keep the path so a result cannot mark a relocated file missing.
+#[derive(Debug)]
+pub struct Availability {
+    pub media: MediaId,
+    pub path: PathBuf,
+    pub error: Option<std::io::ErrorKind>,
+}
+
+fn check_file(
+    media: MediaId,
+    path: &Path,
+    unavailable: &mut HashSet<MediaId>,
+    changes: &mut Vec<Availability>,
+) -> Option<FileStamp> {
+    let stamp = FileStamp::of(path);
+    if stamp.is_err() {
+        unavailable.insert(media);
+    } else if !unavailable.remove(&media) {
+        return stamp.ok();
+    }
+    changes.push(Availability {
+        media,
+        path: path.to_owned(),
+        error: stamp.as_ref().err().map(std::io::Error::kind),
+    });
+    stamp.ok()
+}
+
 /// What the scan thread hands the library thread.
 #[derive(Debug)]
 pub enum Scanned {
     /// A failed stat retains the probe and content ID. Prefer other copies
     /// until this path returns, even if the returning file needs no new probe.
-    Availability(Vec<(MediaId, Option<PathBuf>)>),
+    Availability(Vec<Availability>),
     Probed(Vec<Probed>),
     Identified(Vec<Identified>),
     /// A folder walk finished; these known paths are under it.
@@ -154,6 +183,7 @@ pub enum Scanned {
 
 enum Work {
     Jobs(Vec<Job>),
+    Check(MediaId, PathBuf),
     Root(RootScan),
     Retry(Vec<(RootId, PathBuf)>),
 }
@@ -294,6 +324,14 @@ impl Prober {
         }
     }
 
+    /// Playback can fail or recover between scans. Check just this path
+    /// without rereading tags or queuing a whole-track read.
+    pub fn check(&self, media: MediaId, path: PathBuf) {
+        if let Some(sender) = &self.jobs {
+            let _ = sender.send(Work::Check(media, path));
+        }
+    }
+
     pub fn retry(&self, paths: Vec<(RootId, PathBuf)>) {
         if !paths.is_empty()
             && let Some(sender) = &self.jobs
@@ -362,6 +400,14 @@ fn run(
             }
         };
         match next {
+            Some(Work::Check(media, path)) => {
+                let mut changes = Vec::new();
+                check_file(media, &path, &mut unavailable, &mut changes);
+                if !changes.is_empty() {
+                    deliver(Scanned::Availability(changes));
+                }
+                continue;
+            }
             Some(Work::Jobs(mut jobs)) => {
                 if !probe_all(&mut jobs, covers, cancel, deliver, &mut unavailable) {
                     return;
@@ -499,16 +545,7 @@ fn probe_all(
         if cancel.stopped(job.root) {
             continue;
         }
-        let stamp = FileStamp::of(&job.path);
-        if stamp.is_err() {
-            if job.content_id.is_some() {
-                unavailable.insert(job.media);
-                availability.push((job.media, Some(job.path.clone())));
-            }
-        } else if unavailable.remove(&job.media) {
-            availability.push((job.media, None));
-        }
-        if let Ok(stamp) = stamp
+        if let Some(stamp) = check_file(job.media, &job.path, unavailable, &mut availability)
             && let Some(result) = sidecars.probe_at(job, covers, stamp)
         {
             // save_probes invalidates the old ID for this change. Schedule

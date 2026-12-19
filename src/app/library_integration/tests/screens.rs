@@ -218,6 +218,9 @@ fn screens() {
     crate::theme::install(&context);
     settle(&mut app, &context);
     let list = app.library.desired_browse.unwrap();
+    for name in ["01 Night Drive.ac4", "03 Winter Alice.caf"] {
+        std::fs::write(data.path().join(name), []).unwrap();
+    }
     app.library.mutate(Mutation::Add(
         list,
         [
@@ -230,12 +233,8 @@ fn screens() {
         .collect(),
     ));
     settle(&mut app, &context);
-    if let Some(entry) = app.library.browse.as_ref().map(|l| l.entries[1].clone()) {
-        app.library.media_errors.insert(
-            entry.media,
-            Some("Cannot open: No such file or directory (os error 2)".into()),
-        );
-    }
+    let missing = app.library.browse.as_ref().unwrap().entries[1].clone();
+    until(&mut app, &context, |app| app.library.file_missing(&missing));
     app.library.catalog = Arc::new(sample_catalog());
     let first_album = app.library.catalog.albums[0].key.clone();
     // A few metered objects and one LFE for the stage's meter bank.
