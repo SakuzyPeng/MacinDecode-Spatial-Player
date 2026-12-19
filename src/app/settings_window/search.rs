@@ -5,9 +5,12 @@
 //! draws: a section that is not open draws nothing, and search has to find
 //! settings in exactly those.
 use super::{ActiveEngine, SettingsSection, available_engines};
-use crate::backend::SpatialBackendKind;
+use crate::backend::{SpatialBackendKind, SpeakerLayout, SpeakerRenderer};
 use crate::head_tracking::HeadSource;
-use crate::i18n::tr;
+use crate::i18n::{Language, tr};
+use crate::scene3d::skin::BodyType;
+use eframe::egui::{self, cache};
+use std::sync::Arc;
 
 /// What a section is called, as in the navigation.
 pub(super) fn section_label(section: SettingsSection) -> String {
@@ -83,6 +86,14 @@ fn head_terms() -> Vec<String> {
         tr::head_pitch(),
         tr::head_roll(),
         tr::head_recenter(),
+        tr::head_preset_left(),
+        tr::head_preset_right(),
+        tr::head_preset_up(),
+        tr::head_preset_tilt(),
+        tr::head_camera_iso(),
+        tr::head_camera_front(),
+        tr::head_camera_side(),
+        tr::head_camera_top(),
     ];
     labels.extend(
         HeadSource::ALL
@@ -95,41 +106,89 @@ fn head_terms() -> Vec<String> {
     labels
 }
 
+fn room_terms() -> Vec<String> {
+    vec![
+        tr::room_package_section(),
+        tr::room_import(),
+        tr::room_open_folder(),
+        tr::room_use_builtin(),
+        tr::room_hrir(),
+        tr::room_choose_hrir(),
+        tr::room_use_default(),
+        tr::room_quality(),
+        tr::room_quality_light(),
+        tr::room_quality_realtime(),
+        tr::room_levels_section(),
+        tr::room_global_fields(),
+        tr::room_early(),
+        tr::room_late(),
+        tr::room_per_channel(),
+        tr::room_link_lr(),
+        tr::room_speaker_table(),
+        tr::room_apply_levels(),
+        tr::room_revert(),
+        tr::room_reset_levels(),
+        tr::room_scene_section(),
+        tr::room_scene_unit(),
+        tr::room_scale_automatic(),
+        tr::room_scale_fixed(),
+        tr::room_geometry_title(),
+        tr::room_details(),
+        tr::room_screen_mapping(),
+        tr::room_reproduction(),
+        tr::room_reference(),
+        tr::room_reference_standard(),
+        tr::room_reference_custom(),
+        tr::room_coordinates(),
+        tr::room_polar(),
+        tr::room_cartesian(),
+        tr::room_aspect_ratio(),
+        tr::room_azimuth(),
+        tr::room_elevation(),
+        tr::room_distance(),
+        tr::room_width(),
+        tr::room_apply(),
+        tr::room_reset(),
+        tr::room_copy_json(),
+    ]
+}
+
+fn speaker_terms() -> Vec<String> {
+    let mut labels = vec![
+        tr::settings_speakers_title(),
+        tr::speakers_renderer(),
+        SpeakerRenderer::SafVbap.label().to_owned(),
+        SpeakerRenderer::TripleBalance.label().to_owned(),
+        tr::speakers_layout(),
+        tr::speakers_metadata_compatibility(),
+    ];
+    labels.extend(SpeakerLayout::ALL.map(|layout| layout.label().to_owned()));
+    #[cfg(all(target_os = "macos", macinrender_output))]
+    labels.extend([
+        tr::speakers_atmos_label(),
+        tr::speakers_lfe_routing(),
+        tr::speakers_lfe_copy(),
+        tr::speakers_lfe_direct(),
+    ]);
+    labels
+}
+
 /// Index the controls this build can show, including those behind a choice
 /// or a disclosure in the section.
 fn terms(section: SettingsSection) -> Vec<String> {
     match section {
         SettingsSection::Output => output_terms(),
         SettingsSection::SafHrtf => vec![
+            tr::hrtf_builtin(),
             tr::hrtf_custom(),
             tr::hrtf_choose(),
             tr::hrtf_use_sadie(),
             tr::hrtf_refresh(),
+            tr::hrtf_folder(),
             tr::hrtf_filter(),
         ],
-        SettingsSection::Room => vec![
-            tr::room_package_section(),
-            tr::room_import(),
-            tr::room_hrir(),
-            tr::room_quality(),
-            tr::room_scene_section(),
-            tr::room_scene_unit(),
-            tr::room_levels_section(),
-            tr::room_early(),
-            tr::room_late(),
-            tr::room_per_channel(),
-            tr::room_speaker_table(),
-        ],
-        SettingsSection::Speakers => vec![
-            tr::settings_speakers_title(),
-            tr::speakers_renderer(),
-            tr::speakers_layout(),
-            #[cfg(all(target_os = "macos", macinrender_output))]
-            tr::speakers_atmos_label(),
-            tr::speakers_metadata_compatibility(),
-            #[cfg(all(target_os = "macos", macinrender_output))]
-            tr::speakers_lfe_routing(),
-        ],
+        SettingsSection::Room => room_terms(),
+        SettingsSection::Speakers => speaker_terms(),
         SettingsSection::WindowsPassthrough => vec![
             tr::engine_windows_passthrough(),
             tr::settings_windows_pipeline(),
@@ -137,12 +196,17 @@ fn terms(section: SettingsSection) -> Vec<String> {
         ],
         SettingsSection::Headphones => vec![
             #[cfg(macinrender_output)]
-            tr::settings_headphones_bypass(),
+            tr::settings_headphones_bypass_ab(),
             tr::hptf_choose(),
+            tr::hptf_refresh(),
+            tr::hptf_folder(),
             tr::hptf_search(),
+            tr::hptf_shared(),
             tr::hptf_separate(),
+            tr::hptf_auto_trim(),
             tr::hptf_bass(),
             tr::hptf_tilt(),
+            tr::hptf_reset(),
             tr::hptf_save(),
             tr::hptf_response(),
         ],
@@ -157,9 +221,30 @@ fn terms(section: SettingsSection) -> Vec<String> {
             tr::visual_meter_bank(),
             tr::visual_room(),
             tr::visual_import_png(),
+            tr::visual_remove(),
+            tr::visual_default_figure(),
+            tr::visual_body_model(),
+            tr::visual_body_auto(),
+            BodyType::Steve.name().to_owned(),
+            BodyType::Alex.name().to_owned(),
         ],
-        SettingsSection::Language => vec![tr::language_title()],
-        SettingsSection::Library => vec![tr::playlist_add_folder()],
+        SettingsSection::Language => {
+            let mut labels = vec![
+                tr::language_title(),
+                tr::language_system_current(Language::system().native_name()),
+            ];
+            labels.extend(Language::ALL.map(|lang| lang.native_name().to_owned()));
+            labels
+        }
+        SettingsSection::Library => vec![
+            tr::playlist_add_folder(),
+            tr::playlist_remove_folder(),
+            tr::playlist_scan_again(),
+            tr::playlist_merge_folders(),
+            tr::playlist_moved_files(),
+            tr::playlist_moved_merge(),
+            tr::playlist_moved_dismiss(),
+        ],
     }
 }
 
@@ -174,7 +259,7 @@ pub(super) struct Hit {
 /// Sections whose name or settings contain `query`, ignoring case. A section
 /// that matches by name lists all its settings; otherwise only those that
 /// matched.
-pub(super) fn find(query: &str) -> Vec<Hit> {
+fn find(query: &str) -> Vec<Hit> {
     let query = query.trim().to_lowercase();
     if query.is_empty() {
         return Vec::new();
@@ -198,10 +283,43 @@ pub(super) fn find(query: &str) -> Vec<Hit> {
         .collect()
 }
 
+/// Playback can repaint the settings page many times per second. Reuse the
+/// translated results until the query or language changes, then let egui
+/// discard the old entry when it stops being drawn.
+pub(super) fn results(ctx: &egui::Context, query: &str) -> Arc<[Hit]> {
+    #[derive(Default)]
+    struct Lookup;
+    impl cache::ComputerMut<(&str, &str), Arc<[Hit]>> for Lookup {
+        fn compute(&mut self, (_, query): (&str, &str)) -> Arc<[Hit]> {
+            find(query).into()
+        }
+    }
+    ctx.memory_mut(|memory| {
+        let cache = memory
+            .caches
+            .cache::<cache::FrameCache<Arc<[Hit]>, Lookup>>();
+        Arc::clone(cache.get((crate::i18n::language().tag(), query.trim())))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::i18n::{Language, with_language};
+    use crate::i18n::with_language;
+
+    #[test]
+    fn changing_language_refreshes_results_for_the_same_query() {
+        let ctx = egui::Context::default();
+        for lang in Language::ALL {
+            with_language(lang, || {
+                let hits = results(&ctx, "PNG");
+                assert!(
+                    hits.iter()
+                        .any(|hit| hit.matches.contains(&tr::visual_import_png()))
+                );
+            });
+        }
+    }
 
     #[test]
     fn finds_a_setting_in_its_section_and_a_section_by_name() {
@@ -216,11 +334,28 @@ mod tests {
     }
 
     #[test]
-    fn matches_in_the_interface_language() {
-        crate::i18n::with_language(crate::i18n::Language::SimplifiedChinese, || {
-            let hits = find(&tr::head_pitch());
-            assert!(hits.iter().any(|h| h.section == SettingsSection::Head));
-        });
+    fn finds_control_labels_in_every_interface_language() {
+        use SettingsSection::{Head, Headphones, Library, Room, Visual};
+        for language in Language::ALL {
+            with_language(language, || {
+                for (label, section) in [
+                    (tr::head_pitch(), Head),
+                    (tr::head_source_automatic(), Head),
+                    (tr::visual_body_model(), Visual),
+                    (tr::room_screen_mapping(), Room),
+                    (tr::room_link_lr(), Room),
+                    (tr::hptf_auto_trim(), Headphones),
+                    (tr::playlist_scan_again(), Library),
+                ] {
+                    let hits = find(&label);
+                    assert!(
+                        hits.iter()
+                            .any(|hit| hit.section == section && hit.matches.contains(&label)),
+                        "{label}: {hits:?}"
+                    );
+                }
+            });
+        }
     }
 
     #[test]

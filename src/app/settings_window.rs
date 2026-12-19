@@ -204,7 +204,7 @@ fn draw_settings_band(
 fn draw_search_results(ui: &mut egui::Ui, query: &str) -> Option<SettingsSection> {
     const ROW: f32 = 40.0;
     const NAME: f32 = 220.0;
-    let hits = search::find(query);
+    let hits = search::results(ui.ctx(), query);
     if hits.is_empty() {
         ui.add_space(14.0);
         ui.label(
@@ -263,7 +263,7 @@ fn draw_search_results(ui: &mut egui::Ui, query: &str) -> Option<SettingsSection
     rule(ui, header.bottom(), theme::RULE_SOFT);
     let top = header.top();
     let mut bottom = header.bottom();
-    for hit in hits {
+    for hit in hits.iter() {
         let (row, response) = ui.allocate_exact_size(egui::vec2(width, ROW), egui::Sense::click());
         response
             .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &hit.label));
