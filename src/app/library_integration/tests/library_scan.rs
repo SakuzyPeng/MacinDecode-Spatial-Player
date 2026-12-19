@@ -536,7 +536,9 @@ fn edit_info_and_favourites_go_through_the_library_and_leave_files_alone() {
             .iter()
             .all(|s| s.content_ids().next().is_some())
     });
-    let file = dir.path().join("Music").join("Album").join("01 a.ec3");
+    // The scanner walks the canonical root, even when the temp directory
+    // is reached through a symlink (e.g. /var on macOS).
+    let file = dir.path().join("Music/Album/01 a.ec3").canonicalize().unwrap();
     let before = fs::metadata(&file).unwrap();
     let catalog = Arc::clone(&app.library.catalog);
     let song = catalog
