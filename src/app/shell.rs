@@ -558,7 +558,11 @@ impl PlayerApp {
     }
 
     /// The playback bar: what is playing, the controls, and the output.
-    pub(super) fn draw_playback_bar(&mut self, root: &mut egui::Ui) {
+    pub(super) fn draw_playback_bar(
+        &mut self,
+        root: &mut egui::Ui,
+        mirror_frame: Option<&crate::scene_view::SceneViewFrame>,
+    ) {
         egui::Panel::bottom("playback-bar")
             .exact_size(BOTTOM_BAND)
             .resizable(false)
@@ -606,7 +610,7 @@ impl PlayerApp {
                     body.bottom(),
                     theme::RULE,
                 );
-                self.draw_now_playing(ui, left);
+                self.draw_now_playing(ui, left, mirror_frame);
                 self.draw_controls(ui, controls);
                 self.draw_output_table(ui, right);
             });
@@ -618,11 +622,17 @@ impl PlayerApp {
     )]
     /// Cover, title, artist and format of what is playing; the cover opens
     /// the stage.
-    fn draw_now_playing(&mut self, ui: &mut egui::Ui, zone: Rect) {
+    fn draw_now_playing(
+        &mut self,
+        ui: &mut egui::Ui,
+        zone: Rect,
+        mirror_frame: Option<&crate::scene_view::SceneViewFrame>,
+    ) {
         let painter = ui.painter_at(zone);
+        let side = crate::scene3d::thumbnail::SIDE;
         let thumb = Rect::from_min_size(
-            pos2(zone.left() + 16.0, zone.center().y - 30.0),
-            vec2(60.0, 60.0),
+            pos2(zone.left() + 16.0, zone.center().y - side / 2.0),
+            vec2(side, side),
         );
         let info = self.playing_info();
         let texture = info
@@ -632,7 +642,14 @@ impl PlayerApp {
                 self.covers
                     .get(ui.ctx(), key, crate::library::COVER_SIZES[0])
             });
-        if let Some(texture) = texture {
+        // Live while something plays and a renderer exists; otherwise the
+        // cover, then a placeholder.
+        let playing = self.demo || self.cursor.is_some();
+        painter.rect_filled(thumb, 0.0, theme::STAGE);
+        let live_scene = playing && self.draw_stage_thumbnail(&painter, thumb, mirror_frame);
+        if live_scene {
+            // Drawn by the scene renderer above.
+        } else if let Some(texture) = texture {
             painter.image(
                 texture.id(),
                 thumb,
@@ -640,7 +657,6 @@ impl PlayerApp {
                 Color32::WHITE,
             );
         } else {
-            painter.rect_filled(thumb, 0.0, theme::STAGE);
             paint_icon(&painter, thumb.center(), Icon::Stage, theme::LABEL);
         }
         painter.rect_stroke(

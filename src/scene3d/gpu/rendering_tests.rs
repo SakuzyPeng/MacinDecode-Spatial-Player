@@ -724,3 +724,86 @@ fn lyrics_render_timed_text_onto_the_scene() {
         assert_eq!(before, image(510, None));
     }
 }
+
+/// The playback bar's thumbnail: a full object budget drawn at 60 points,
+/// timed for the mesh build and the render, and saved for a look when
+/// `MACINDECODE_SCREEN_DIR` is set.
+#[test]
+#[ignore = "requires a GPU adapter to render the playback bar thumbnail"]
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "slot indexes are below the object budget"
+)]
+fn the_playback_bar_thumbnail_draws_a_full_scene_cheaply() {
+    use crate::scene3d::thumbnail;
+    let (device, queue) = device_and_queue();
+    let objects: Vec<SceneObject> = (0..crate::scene_view::MAX_VIEW_OBJECTS)
+        .map(|slot| {
+            let angle = slot as f32 * 0.6;
+            SceneObject {
+                display_number: slot as u64 + 1,
+                element_id: slot as u64 + 1,
+                position: [
+                    angle.sin() * 0.8,
+                    angle.cos() * 0.8,
+                    (slot % 3) as f32 * 0.4 - 0.2,
+                ],
+                active: true,
+                gain: 0.8,
+                loudness: 0.5 / (slot as f32 + 1.0),
+                presence: 1.0,
+                ..Default::default()
+            }
+        })
+        .collect();
+    let camera = thumbnail::camera();
+    let rect = Rect::from_min_size(
+        pos2(10.0, 10.0),
+        eframe::egui::vec2(thumbnail::SIDE, thumbnail::SIDE),
+    );
+    let mut mesh = MeshBuilder::default();
+    let started = std::time::Instant::now();
+    let rounds = 200;
+    for _ in 0..rounds {
+        scene::build(
+            &mut mesh,
+            &camera,
+            rect.height(),
+            thumbnail::input(&objects, true, 1),
+        );
+    }
+    let build = started.elapsed() / rounds;
+    let callback = scene_callback(rect, &camera, &mesh);
+    let image = render(
+        &device,
+        &queue,
+        wgpu::TextureFormat::Rgba8Unorm,
+        &callback,
+        false,
+    );
+    let started = std::time::Instant::now();
+    for _ in 0..20 {
+        let _ = render(
+            &device,
+            &queue,
+            wgpu::TextureFormat::Rgba8Unorm,
+            &callback,
+            false,
+        );
+    }
+    let draw = started.elapsed() / 20;
+    eprintln!("thumbnail: mesh build {build:?}, render and readback {draw:?}");
+    if let Ok(dir) = std::env::var("MACINDECODE_SCREEN_DIR") {
+        let rgba = image::RgbaImage::from_raw(WIDTH, HEIGHT, image.clone()).unwrap();
+        rgba.save(std::path::Path::new(&dir).join("thumbnail-gpu.png"))
+            .unwrap();
+    }
+    // Something is drawn inside the thumbnail and nothing outside it.
+    let pixel = |x: u32, y: u32| {
+        let i = ((y * WIDTH + x) * 4) as usize;
+        [image[i], image[i + 1], image[i + 2]]
+    };
+    let clear = pixel(WIDTH - 1, HEIGHT - 1);
+    assert!((15..100).any(|y| (15..100).any(|x| pixel(x, y) != clear)));
+    assert!((0..HEIGHT).all(|y| (110..WIDTH).all(|x| pixel(x, y) == clear)));
+}

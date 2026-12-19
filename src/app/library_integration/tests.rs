@@ -34,7 +34,7 @@ fn draw_window(app: &mut PlayerApp, ui: &mut egui::Ui) {
         }
     } else {
         app.draw_rail(ui);
-        app.draw_playback_bar(ui);
+        app.draw_playback_bar(ui, None);
         app.draw_queue(ui);
         app.draw_page(ui);
     }
@@ -5096,4 +5096,46 @@ fn stage_visual_settings_opens_the_controls_after_a_search() {
     assert_eq!(app.settings_section, SettingsSection::Visual);
     assert!(app.settings_query.is_empty());
     visible_label(&frame, &tr::visual_import_png());
+}
+
+/// The playback bar's thumbnail is the live scene from the mirror while
+/// something plays and a renderer exists, and the cover otherwise.
+#[test]
+fn the_playback_bar_thumbnail_is_live_only_with_a_renderer_and_a_frame() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    settle(&mut app, &ctx);
+    let key = app.decoder.playback_key();
+    let mirror = crate::scene_view::SceneViewMirror::new();
+    mirror.write_with_lfe(
+        key,
+        (0..4u32).map(|i| crate::scene_view::ObjectView {
+            element_id: u64::from(i) + 1,
+            active: true,
+            gain: 0.8,
+            ..Default::default()
+        }),
+        None,
+        0,
+        48_000,
+    );
+    let frame = mirror.read(key).expect("a frame for the current key");
+    let rect = egui::Rect::from_min_size(egui::pos2(10.0, 10.0), egui::vec2(60.0, 60.0));
+    let draw = |app: &mut PlayerApp, frame: Option<&crate::scene_view::SceneViewFrame>| {
+        let mut live = false;
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            live = app.draw_stage_thumbnail(ui.painter(), rect, frame);
+        });
+        output.textures_delta.clear();
+        let callbacks = output
+            .shapes
+            .iter()
+            .filter(|s| matches!(&s.shape, egui::Shape::Callback(c) if c.rect == rect))
+            .count();
+        (live, callbacks)
+    };
+    assert_eq!(draw(&mut app, Some(&frame)), (false, 0), "no renderer");
+    app.scene_renderer_ready = true;
+    assert_eq!(draw(&mut app, None), (false, 0), "no frame");
+    assert_eq!(draw(&mut app, Some(&frame)), (true, 1));
 }

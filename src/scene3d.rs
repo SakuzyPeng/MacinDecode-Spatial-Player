@@ -28,3 +28,4 @@ pub mod scene;
 pub mod screen;
 pub mod skin;
 pub mod switch;
+pub mod thumbnail;
