@@ -555,8 +555,10 @@ fn run(
             "Cannot list files to read tags from: {e}"
         ))),
     };
-    let scan_all = |store: &store::Store| match store.roots() {
+    let scan_all = |store: &store::Store, watch: &Watch| match store.roots() {
         Ok(roots) => {
+            prober.set_roots(roots.iter().map(|r| r.id));
+            queue_all(store, watch);
             for root in &roots {
                 match store.root_scan(root.id) {
                     Ok(Some(scan)) => prober.scan(scan),
@@ -569,8 +571,7 @@ fn run(
         Err(e) => emit(Event::Error(format!("Cannot list library folders: {e}"))),
     };
     if let Some(store) = &store {
-        queue_all(store, &watch);
-        scan_all(store);
+        scan_all(store, &watch);
     }
     while let Ok(command) = commands.recv() {
         if matches!(command, Command::Shutdown) {
@@ -712,8 +713,7 @@ fn run(
                             requested_session.clone(),
                             reopened.v1_backup.clone(),
                         ));
-                        queue_all(&reopened, &watch);
-                        scan_all(&reopened);
+                        scan_all(&reopened, &watch);
                         store = Some(reopened);
                     }
                     emit(Event::Recovered);
@@ -740,14 +740,16 @@ fn run(
                                 Mutation::AddRoot { .. } | Mutation::RemoveRoot(_)
                             );
                             let change = store.mutate(mutation)?;
+                            if folders {
+                                let roots = store.roots()?;
+                                prober.set_roots(roots.iter().map(|r| r.id));
+                                emit(Event::Roots(roots));
+                            }
                             prober.queue(change.probes);
                             if let Some(root) = change.scan
                                 && let Some(scan) = store.root_scan(root)?
                             {
                                 prober.scan(scan);
-                            }
-                            if folders {
-                                emit(Event::Roots(store.roots()?));
                             }
                             if !change.prompts.is_empty() {
                                 emit(Event::Relink(change.prompts));
@@ -778,8 +780,7 @@ fn run(
                             Ok(false)
                         }
                         Command::Rescan => {
-                            queue_all(store, &watch);
-                            scan_all(store);
+                            scan_all(store, &watch);
                             Ok(false)
                         }
                         #[cfg(macinrender_output)]

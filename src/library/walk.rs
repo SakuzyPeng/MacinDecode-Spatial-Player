@@ -11,7 +11,6 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::model::SUPPORTED_EXTENSIONS;
 
@@ -57,17 +56,20 @@ fn has_extension(path: &Path, list: &[&str]) -> bool {
 /// Every candidate under `root`, in a stable order. `None` when cancelled.
 /// A directory that cannot be read is skipped, not an error: one locked
 /// folder must not hide the rest of the library.
-pub fn candidates(root: &Path, cancelled: &AtomicBool) -> Option<Vec<PathBuf>> {
+pub fn candidates(root: &Path, cancelled: impl Fn() -> bool) -> Option<Vec<PathBuf>> {
     let mut found = Vec::new();
     let mut pending = vec![root.to_owned()];
     while let Some(directory) = pending.pop() {
-        if cancelled.load(Ordering::Acquire) {
+        if cancelled() {
             return None;
         }
         let Ok(entries) = fs::read_dir(&directory) else {
             continue;
         };
         for entry in entries.flatten() {
+            if cancelled() {
+                return None;
+            }
             let path = entry.path();
             let Ok(kind) = entry.file_type() else {
                 continue;
@@ -121,7 +123,7 @@ mod tests {
             std::os::unix::fs::symlink(outside.join("elsewhere.m4a"), root.join("link.m4a"))
                 .unwrap();
         }
-        let found = candidates(&root, &AtomicBool::new(false)).unwrap();
+        let found = candidates(&root, || false).unwrap();
         let names: Vec<_> = found
             .iter()
             .map(|p| {
@@ -140,7 +142,7 @@ mod tests {
         let root = dir.path().join("Samples.bundle");
         fs::create_dir(&root).unwrap();
         fs::write(root.join("a.caf"), b"x").unwrap();
-        assert_eq!(candidates(&root, &AtomicBool::new(false)).unwrap().len(), 1);
-        assert!(candidates(&root, &AtomicBool::new(true)).is_none());
+        assert_eq!(candidates(&root, || false).unwrap().len(), 1);
+        assert!(candidates(&root, || true).is_none());
     }
 }

@@ -13,7 +13,7 @@
 //! always go before IDs still waiting.
 
 use std::borrow::Cow;
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -89,6 +89,7 @@ pub struct Known {
 #[derive(Debug, Clone)]
 pub struct Job {
     pub media: MediaId,
+    pub root: Option<RootId>,
     pub path: PathBuf,
     pub known: Option<Known>,
     /// The row's verified content ID; `None` queues the file for one.
@@ -230,9 +231,30 @@ pub fn stamp_matches(probe: &str, file: &FileStamp) -> bool {
     serde_json::from_str::<ProbeStamp>(probe).is_ok_and(|stamp| &stamp.media == file)
 }
 
+/// Root IDs are never reused. Removing one from the live set also stops a
+/// walk or a long read that is already running on the scan thread.
+#[derive(Default)]
+struct Cancellation {
+    shutdown: AtomicBool,
+    roots: Mutex<HashSet<RootId>>,
+}
+
+impl Cancellation {
+    fn stopped(&self, root: Option<RootId>) -> bool {
+        self.shutdown.load(Ordering::Acquire)
+            || root.is_some_and(|id| {
+                !self
+                    .roots
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .contains(&id)
+            })
+    }
+}
+
 pub struct Prober {
     jobs: Option<Sender<Work>>,
-    cancel: Arc<AtomicBool>,
+    cancel: Arc<Cancellation>,
     worker: Option<JoinHandle<()>>,
 }
 
@@ -245,7 +267,7 @@ impl Prober {
         deliver: impl Fn(Scanned) + Send + 'static,
     ) -> Self {
         let (jobs, receiver) = mpsc::channel();
-        let cancel = Arc::new(AtomicBool::new(false));
+        let cancel = Arc::new(Cancellation::default());
         let stop = Arc::clone(&cancel);
         let worker = thread::Builder::new()
             .name("library-scan".into())
@@ -266,6 +288,14 @@ impl Prober {
         }
     }
 
+    pub fn set_roots(&self, ids: impl Iterator<Item = RootId>) {
+        *self
+            .cancel
+            .roots
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = ids.collect();
+    }
+
     /// Walks a library folder, then reads the files not in the library yet.
     pub fn scan(&self, root: RootScan) {
         if let Some(sender) = &self.jobs {
@@ -276,7 +306,7 @@ impl Prober {
 
 impl Drop for Prober {
     fn drop(&mut self) {
-        self.cancel.store(true, Ordering::Release);
+        self.cancel.shutdown.store(true, Ordering::Release);
         self.jobs = None;
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
@@ -287,22 +317,25 @@ impl Drop for Prober {
 fn run(
     receiver: &Receiver<Work>,
     covers: &Path,
-    cancel: &AtomicBool,
+    cancel: &Cancellation,
     pressure: &Pressure,
     deliver: &dyn Fn(Scanned),
 ) {
     let mut identify: VecDeque<Job> = VecDeque::new();
     let mut discover: VecDeque<(RootId, PathBuf)> = VecDeque::new();
-    let mut gate = || {
+    let gate = |root| {
         while let Some(wait) = pressure.wait() {
-            if cancel.load(Ordering::Acquire) {
+            if cancel.stopped(root) {
                 return false;
             }
             thread::sleep(wait.min(Duration::from_millis(250)));
         }
-        !cancel.load(Ordering::Acquire)
+        !cancel.stopped(root)
     };
     loop {
+        if cancel.stopped(None) {
+            return;
+        }
         // Tags first: new work preempts IDs and discoveries still waiting.
         let next = if identify.is_empty() && discover.is_empty() {
             receiver.recv().ok()
@@ -322,8 +355,10 @@ fn run(
                 continue;
             }
             Some(Work::Root(scan)) => {
-                let Some(found) = super::walk::candidates(&scan.path, cancel) else {
-                    return;
+                let Some(found) =
+                    super::walk::candidates(&scan.path, || cancel.stopped(Some(scan.root)))
+                else {
+                    continue;
                 };
                 let (known, new): (Vec<_>, Vec<_>) = found
                     .into_iter()
@@ -340,20 +375,18 @@ fn run(
             }
             None => {}
         }
-        let result = if let Some(job) = identify.pop_front() {
-            identify_one(&job, &mut gate).map(|found| found.map(|f| Scanned::Identified(vec![f])))
+        if let Some(job) = identify.pop_front() {
+            if !cancel.stopped(job.root)
+                && let Ok(Some(found)) = identify_one(&job, &mut || gate(job.root))
+            {
+                deliver(Scanned::Identified(vec![found]));
+            }
         } else if let Some((root, path)) = discover.pop_front() {
-            discover_one(root, path, covers, &mut gate)
-                .map(|found| found.map(|f| Scanned::Discovered(Box::new(f))))
-        } else {
-            return;
-        };
-        match result {
-            Ok(Some(scanned)) => deliver(scanned),
-            Err(crate::media::content_id::IdError::Cancelled) => return,
-            // A missing file keeps its ID; one that changed or cannot be read
-            // stays without one, and the next probe of it queues it again.
-            Ok(None) | Err(_) => {}
+            if !cancel.stopped(Some(root))
+                && let Ok(Some(found)) = discover_one(root, path, covers, &mut || gate(Some(root)))
+            {
+                deliver(Scanned::Discovered(Box::new(found)));
+            }
         }
     }
 }
@@ -369,6 +402,7 @@ fn discover_one(
     use crate::media::content_id::IdError;
     let job = Job {
         media: MediaId(0),
+        root: Some(root),
         path,
         known: None,
         content_id: None,
@@ -400,7 +434,7 @@ fn discover_one(
 fn probe_all(
     jobs: &mut [Job],
     covers: &Path,
-    cancel: &AtomicBool,
+    cancel: &Cancellation,
     deliver: &dyn Fn(Scanned),
 ) -> bool {
     let mut batch = Vec::new();
@@ -409,8 +443,11 @@ fn probe_all(
     // A later Add or Locate request always gets a fresh lookup.
     let mut sidecars = Sidecars::default();
     for job in jobs {
-        if cancel.load(Ordering::Acquire) {
+        if cancel.stopped(None) {
             return false;
+        }
+        if cancel.stopped(job.root) {
+            continue;
         }
         if let Some(result) = sidecars.probe(job, covers) {
             // save_probes invalidates the old ID for this change. Schedule
@@ -594,6 +631,7 @@ mod tests {
     fn job(path: &Path, known: Option<Known>) -> Job {
         Job {
             media: MediaId(1),
+            root: None,
             path: path.to_owned(),
             known,
             content_id: None,
@@ -858,6 +896,50 @@ mod tests {
     }
 
     #[test]
+    fn removing_a_root_during_a_quiet_period_releases_the_scan_thread() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("song.ec3");
+        std::fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/openjoc/44100-2ch.ec3"),
+            &path,
+        )
+        .unwrap();
+        let (sender, results) = mpsc::channel();
+        let pressure = Arc::new(Pressure::default());
+        pressure.underrun();
+        let prober = Prober::start(
+            dir.path().join("covers"),
+            Arc::clone(&pressure),
+            move |result| {
+                let _ = sender.send(result);
+            },
+        );
+        prober.set_roots([RootId(1)].into_iter());
+        prober.scan(RootScan {
+            root: RootId(1),
+            path: dir.path().to_owned(),
+            known: HashSet::new(),
+        });
+        assert!(matches!(
+            results.recv_timeout(Duration::from_secs(5)),
+            Ok(Scanned::Walked { .. })
+        ));
+        prober.set_roots(std::iter::empty());
+        prober.queue(vec![job(&path, None)]);
+        assert!(matches!(
+            results.recv_timeout(Duration::from_secs(3)),
+            Ok(Scanned::Probed(_))
+        ));
+        pressure.quiet_until_ms.store(0, Ordering::Release);
+        assert!(matches!(
+            results.recv_timeout(Duration::from_secs(3)),
+            Ok(Scanned::Identified(_))
+        ));
+        drop(prober);
+        assert!(results.try_recv().is_err());
+    }
+
+    #[test]
     fn a_folder_walk_reports_known_paths_and_reads_new_files_whole() {
         let dir = tempfile::tempdir().unwrap();
         let music = dir.path().join("Music");
@@ -875,6 +957,7 @@ mod tests {
                 let _ = sender.send(scanned);
             },
         );
+        prober.set_roots([RootId(7)].into_iter());
         prober.scan(RootScan {
             root: RootId(7),
             path: music,

@@ -244,17 +244,22 @@ impl Store {
     /// At startup, probe the two watched playlists first.
     pub fn probe_jobs(&self, watched: [Option<PlaylistId>; 2]) -> Result<Vec<Job>> {
         let mut query = self.connection.prepare(
-            "SELECT m.id,p.probe_version,p.stamp,p.cover_key,m.path,m.content_id
+            "SELECT m.id,p.probe_version,p.stamp,p.cover_key,m.path,m.content_id,m.root_id
              FROM media m LEFT JOIN media_probe p ON p.media_id=m.id
              ORDER BY m.id IN (SELECT media_id FROM entries WHERE playlist_id IN (?1,?2)) DESC, m.id",
         )?;
         let rows = query.query_map(watched.map(|id| id.map(|id| id.0)), |row| {
-            Ok((media_with_probe(row)?, row.get::<_, Vec<u8>>(4)?))
+            Ok((
+                media_with_probe(row)?,
+                row.get::<_, Vec<u8>>(4)?,
+                row.get::<_, Option<i64>>(6)?,
+            ))
         })?;
         rows.map(|row| {
-            let ((media, known, content_id), path) = row?;
+            let ((media, known, content_id), path, root) = row?;
             Ok(Job {
                 media,
+                root: root.map(RootId),
                 path: decode_path(path)?,
                 known,
                 content_id,
@@ -542,6 +547,7 @@ impl Store {
                     } else {
                         probes.push(Job {
                             media,
+                            root: None,
                             path: source.path().to_owned(),
                             known,
                             content_id,
@@ -625,11 +631,12 @@ impl Store {
                 if collision.is_some() {
                     return Err("That file is already a different library item; copy the existing item into the desired lists instead".into());
                 }
+                let root = root_for_path(&tx, source.path())?;
                 if tx.execute(
                     // The file at the new path is not known to be the same
                     // content until its ID has been computed again.
-                    "UPDATE media SET path=?1,name=?2,error=NULL,content_id=NULL WHERE id=?3",
-                    params![key, source.display_name(), id.0],
+                    "UPDATE media SET path=?1,name=?2,error=NULL,content_id=NULL,root_id=?4 WHERE id=?3",
+                    params![key, source.display_name(), id.0,root.map(|r|r.0)],
                 )? != 0
                 {
                     // Equal size and mtime say nothing across different paths.
@@ -637,6 +644,7 @@ impl Store {
                     tx.execute("DELETE FROM media_probe WHERE media_id=?1", [id.0])?;
                     probes.push(Job {
                         media: id,
+                        root: None,
                         path: source.path().to_owned(),
                         known: None,
                         content_id: None,
@@ -751,13 +759,12 @@ impl Store {
         Ok(Some(probe::RootScan { root, path, known }))
     }
 
-    /// Known files the walk found under a folder join it, unless another
-    /// folder already holds them.
+    /// The folder that actually contains a path owns its row.
     pub fn attach_root(&mut self, root: RootId, paths: &[PathBuf]) -> Result<()> {
         let tx = self.connection.transaction()?;
         {
             let mut attach = tx.prepare(
-                "UPDATE media SET root_id=?1 WHERE path=?2 AND root_id IS NULL
+                "UPDATE media SET root_id=?1 WHERE path=?2 AND root_id IS NOT ?1
                  AND EXISTS(SELECT 1 FROM library_roots WHERE id=?1)",
             )?;
             for path in paths {
@@ -767,6 +774,17 @@ impl Store {
         tx.commit()?;
         Ok(())
     }
+}
+
+fn root_for_path(tx: &Connection, path: &Path) -> Result<Option<RootId>> {
+    let mut roots = tx.prepare("SELECT id,path FROM library_roots")?;
+    let mut rows = roots.query([])?;
+    while let Some(row) = rows.next()? {
+        if path.starts_with(decode_path(row.get(1)?)?) {
+            return Ok(Some(RootId(row.get(0)?)));
+        }
+    }
+    Ok(None)
 }
 
 /// Adds a folder unless it lies inside one already in the library. A folder
@@ -837,6 +855,13 @@ fn discover(
     found: probe::Discovered,
     prompts: &mut Vec<RelinkPrompt>,
 ) -> Result<String> {
+    // A folder can be removed or merged after this result was sent.
+    if !tx
+        .prepare_cached("SELECT 1 FROM library_roots WHERE id=?1")?
+        .exists([found.root.0])?
+    {
+        return Ok(String::new());
+    }
     let encoded = encode_path(&found.path);
     let verified = found
         .content_id
@@ -860,7 +885,7 @@ fn discover(
         // item, so a moved row with this content is the user's call.
         let media = MediaId(id);
         tx.execute(
-            "UPDATE media SET root_id=COALESCE(root_id,?1) WHERE id=?2",
+            "UPDATE media SET root_id=?1 WHERE id=?2",
             params![found.root.0, id],
         )?;
         upsert_probe(tx, media, &found.probe_stamp, &found.info)?;
@@ -889,7 +914,7 @@ fn discover(
     };
     if let [(media, _)] = missing.as_slice() {
         tx.execute(
-            "UPDATE media SET path=?1,name=?2,root_id=COALESCE(root_id,?3),error=NULL WHERE id=?4",
+            "UPDATE media SET path=?1,name=?2,root_id=?3,error=NULL WHERE id=?4",
             params![encoded, name, found.root.0, media.0],
         )?;
         upsert_probe(tx, *media, &found.probe_stamp, &found.info)?;
@@ -1525,6 +1550,10 @@ mod tests {
     fn found(dir: &Path, root: RootId, name: &str, content: &str) -> Box<probe::Discovered> {
         let path = dir.join("Music").join(name);
         std::fs::write(&path, b"audio").unwrap();
+        discovery_at(&path, root, content)
+    }
+
+    fn discovery_at(path: &Path, root: RootId, content: &str) -> Box<probe::Discovered> {
         let path = path.canonicalize().unwrap();
         let stamp = crate::media::FileStamp::of(&path).unwrap();
         Box::new(probe::Discovered {
@@ -1706,6 +1735,41 @@ mod tests {
         assert_eq!(saved.len(), 1);
         assert_eq!(prompts.len(), 1);
         assert_eq!(prompts[0].missing[0].0, entries[0].media);
+    }
+
+    #[test]
+    fn moved_files_belong_to_the_new_root_and_removed_roots_cannot_add_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut store, _, first, _) = moved_library(dir.path(), &["c1-a"]);
+        let second_path = dir.path().join("Other");
+        std::fs::create_dir(&second_path).unwrap();
+        let second = store
+            .mutate(Mutation::AddRoot {
+                path: second_path.clone(),
+                merge: false,
+            })
+            .unwrap()
+            .scan
+            .unwrap();
+        let item = found(dir.path(), first, "song.ec3", "c1-b");
+        let old = item.path.clone();
+        store.mutate(Mutation::Discover(item)).unwrap();
+        let new_path = second_path.canonicalize().unwrap().join("song.ec3");
+        std::fs::rename(old, &new_path).unwrap();
+        store
+            .mutate(Mutation::Discover(discovery_at(&new_path, second, "c1-b")))
+            .unwrap();
+        let late = found(dir.path(), first, "late.ec3", "c1-c");
+        store.mutate(Mutation::RemoveRoot(first)).unwrap();
+        store.mutate(Mutation::Discover(late)).unwrap();
+        let jobs = store.probe_jobs([None, None]).unwrap();
+        assert_eq!(jobs.len(), 2);
+        assert!(
+            jobs.iter()
+                .any(|j| j.path == new_path && j.root == Some(second))
+        );
+        store.mutate(Mutation::RemoveRoot(second)).unwrap();
+        assert_eq!(store.probe_jobs([None, None]).unwrap().len(), 1);
     }
 
     #[test]
