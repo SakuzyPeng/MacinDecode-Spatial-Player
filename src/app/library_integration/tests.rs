@@ -4810,3 +4810,40 @@ fn the_queue_panel_lists_the_playing_list_and_jumps_on_double_click() {
     assert_eq!(app.cursor.as_ref().unwrap().entry.id, list.entries[1].id);
     assert_eq!(app.shell.page, shell::Page::Albums);
 }
+
+#[test]
+fn opening_the_queue_during_the_demo_uses_the_list_shown() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    crate::theme::install(&ctx);
+    settle(&mut app, &ctx);
+    let id = app.library.desired_browse.unwrap();
+    app.library
+        .mutate(Mutation::Add(id, vec![dir.path().join("parked.ac4")]));
+    settle(&mut app, &ctx);
+    let first = app.library.browse.as_ref().unwrap().entries[0].id;
+    app.play_browsed_entry(first);
+    settle(&mut app, &ctx);
+    app.library.mutate(Mutation::Create("Another list".into()));
+    settle(&mut app, &ctx);
+    assert_ne!(app.library.desired_browse, Some(id));
+
+    app.activate_demo(true);
+    app.shell.open(shell::Page::Albums);
+    app.shell.queue_open = true;
+    let _ = ui_frame(&mut app, &ctx, 0., vec![]);
+    let text = painted_text(&ui_frame(&mut app, &ctx, 0.1, vec![]));
+    assert!(text.iter().any(|(label, ..)| label == "parked"));
+    let open = text
+        .iter()
+        .find(|(label, ..)| *label == tr::shell_queue_open_list())
+        .unwrap()
+        .1
+        .center();
+    let _ = click_widget(&mut app, &ctx, open, 1.);
+    assert_eq!(app.shell.page, shell::Page::Playlists);
+    assert_eq!(app.library.desired_browse, Some(id));
+    assert!(!app.shell.queue_open);
+    assert!(app.demo && app.cursor.is_none());
+    assert_eq!(app.checkpoint.cursor.as_ref().unwrap().entry.id, first);
+}

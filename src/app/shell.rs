@@ -1219,9 +1219,18 @@ impl PlayerApp {
 
     /// The queue is the list playback follows: open it on the playlists page.
     fn show_queue(&mut self) {
-        if let Some(list) = self.cursor.as_ref().and_then(|c| c.playlist) {
+        // The demo parks the cursor, but the queue still shows the watched
+        // list. Fall back to the cursor while a new snapshot is in flight.
+        if let Some(list) = self
+            .library
+            .playing
+            .as_ref()
+            .map(|list| list.summary.id)
+            .or_else(|| self.cursor.as_ref().and_then(|c| c.playlist))
+        {
             self.switch_playlist(list);
         }
+        self.shell.queue_open = false;
         self.shell.open(Page::Playlists);
     }
 }
