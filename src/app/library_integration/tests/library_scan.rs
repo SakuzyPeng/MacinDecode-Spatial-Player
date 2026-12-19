@@ -178,7 +178,7 @@ fn unanswered_relink_survives_restart_and_the_next_checkpoint_tracks_the_merge()
     until(&mut app, &context, |app| {
         !app.library.relink_prompts.is_empty()
     });
-    assert_eq!(app.library.relink_prompts, [prompt.clone()]);
+    assert_eq!(app.library.relink_prompts, std::slice::from_ref(&prompt));
     let entry = app.library.browse.as_ref().unwrap().entries[0].clone();
     app.activate_entry(list, entry.clone(), false, false);
     settle(&mut app, &context);

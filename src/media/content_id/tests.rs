@@ -58,8 +58,8 @@ fn shift_offsets(boxes: &mut [u8], delta: i64) {
         match &kind {
             b"trak" | b"mdia" | b"minf" | b"stbl" => shift_offsets(payload, delta),
             b"stco" => {
-                for slot in payload[8..].chunks_exact_mut(4) {
-                    let offset = u32::from_be_bytes((&*slot).try_into().unwrap());
+                for slot in payload[8..].as_chunks_mut::<4>().0 {
+                    let offset = u32::from_be_bytes(*slot);
                     slot.copy_from_slice(
                         &u32::try_from(i64::from(offset) + delta)
                             .unwrap()
@@ -68,8 +68,8 @@ fn shift_offsets(boxes: &mut [u8], delta: i64) {
                 }
             }
             b"co64" => {
-                for slot in payload[8..].chunks_exact_mut(8) {
-                    let offset = u64::from_be_bytes((&*slot).try_into().unwrap());
+                for slot in payload[8..].as_chunks_mut::<8>().0 {
+                    let offset = u64::from_be_bytes(*slot);
                     slot.copy_from_slice(&offset.checked_add_signed(delta).unwrap().to_be_bytes());
                 }
             }
