@@ -47,7 +47,10 @@ Four regions, all in fixed positions:
 - **The sidebar**, left — playlists and files. Pick a list at the top to see its items below.
   Click `+`, enter a name and click **Create**. **Reset name** restores the default name in the field.
   Click `⋯` to manage playlists. When editing an existing list, **Rename** saves the change and
-  **New** discards the edit and starts a new draft. **Single-click** an item to inspect it.
+  **New** discards the edit and starts a new draft. After a v1 upgrade, **v1 backup** at the bottom of
+  **Manage playlists** names the copy made for this upgrade. Click **Open containing folder** to locate
+  it before returning to an earlier version. The [FAQ](../README.en.md#faq) covers the restore steps.
+  **Single-click** an item to inspect it.
   **Double-click** (or press Enter, or right-click → Play) to start playback. Choose **Open containing folder**
   from the item’s context menu to locate it in your file manager.
 - **The centre** — the 3D scene, where every object's position is drawn live.

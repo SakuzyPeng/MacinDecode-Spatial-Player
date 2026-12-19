@@ -305,7 +305,7 @@
 
 ## 迁移（v1 → v2）
 
-已在阶段 0 落地：先经 SQLite backup API 写出并校验 `library.sqlite3.v1-backup`，再在一个事务里升级；
+已在阶段 0 落地。先经 SQLite backup API 写出并校验 `library.sqlite3.v1-backup` 或带编号的副本，再在同一事务内升级并记录备份编号。
 失败时保留 v1，不新建空库。规则见 [PLAYLISTS.md](PLAYLISTS.md#数据库版本)，退回旧版本的办法写在两种语言的 README 里。
 
 ## 线程与门控

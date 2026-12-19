@@ -209,6 +209,7 @@ fn viewport_frame(
             for action in crate::playlist_ui::management(
                 context,
                 &app.library.summaries,
+                app.library.v1_backup.as_deref(),
                 &mut app.playlist_ui,
             ) {
                 app.handle_playlist_action(action);
@@ -1532,6 +1533,47 @@ fn large_library_ui_render_capacity() {
         times[times.len() / 2],
         times[times.len() * 95 / 100]
     );
+}
+
+#[test]
+fn playlist_management_shows_the_backup_chosen_on_retry_in_both_languages() {
+    use crate::i18n::{self, Language};
+    use std::fs;
+
+    let dir = tempfile::tempdir().unwrap();
+    drop(crate::library::v1_fixture(
+        &dir.path().join("library.sqlite3"),
+    ));
+    let partial = dir.path().join("library.sqlite3.v1-backup.partial");
+    fs::create_dir(&partial).unwrap();
+    fs::write(dir.path().join("library.sqlite3.v1-backup"), b"older").unwrap();
+    let (mut app, ctx) = open(dir.path());
+    crate::theme::install(&ctx);
+    until(&mut app, &ctx, |app| app.library.error.is_some());
+    assert!(app.library.v1_backup.is_none());
+    fs::remove_dir(partial).unwrap();
+    app.library.retry();
+    settle(&mut app, &ctx);
+    let name = "library.sqlite3.v1-backup.2";
+    assert_eq!(app.library.v1_backup, Some(dir.path().join(name)));
+
+    let _ = ui_frame(&mut app, &ctx, 0.0, vec![]);
+    let header = painted_text(&ui_frame(&mut app, &ctx, 0.1, vec![]));
+    let button = header.iter().find(|(s, ..)| s == "⋯").unwrap().1.center();
+    click_widget(&mut app, &ctx, button, 0.2);
+    for (time, language) in [(0.5, Language::English), (0.8, Language::SimplifiedChinese)] {
+        i18n::with_language(language, || {
+            let frame = ui_frame(&mut app, &ctx, time, vec![]);
+            let text = painted_text(&frame);
+            for label in [tr::playlist_v1_backup(name), tr::playlist_open_folder()] {
+                assert!(
+                    text.iter()
+                        .any(|(s, rect, clip)| s == &label && clip.contains_rect(*rect)),
+                    "{label}"
+                );
+            }
+        });
+    }
 }
 
 #[test]

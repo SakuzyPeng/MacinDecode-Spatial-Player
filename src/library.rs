@@ -4,6 +4,9 @@ mod folder;
 mod schema;
 mod store;
 
+#[cfg(test)]
+pub(crate) use schema::tests::v1_fixture;
+
 use std::path::PathBuf;
 use std::sync::{
     Arc,
@@ -100,7 +103,7 @@ struct Snapshot {
     playing: Option<Arc<PlaylistSnapshot>>,
 }
 enum Event {
-    Boot(Box<AppPreferences>, SessionState),
+    Boot(Box<AppPreferences>, SessionState, Option<PathBuf>),
     Snapshot(Snapshot),
     Message(String),
     Error(String),
@@ -136,6 +139,7 @@ pub struct LibraryController {
     pub desired_playing: Option<PlaylistId>,
     pub ready: bool,
     pub error: Option<String>,
+    pub v1_backup: Option<PathBuf>,
     /// Session restoration can post a warning before the first snapshot.
     /// Loading and ready are only defaults while there is no message.
     message: Option<Text>,
@@ -188,6 +192,7 @@ impl LibraryController {
             desired_browse: None,
             desired_playing: None,
             ready: false,
+            v1_backup: None,
             error,
             message: None,
             sofa_index: None,
@@ -282,7 +287,8 @@ impl LibraryController {
         let mut notices = Vec::new();
         while let Ok(event) = self.receiver.try_recv() {
             match event {
-                Event::Boot(prefs, session) => {
+                Event::Boot(prefs, session, v1_backup) => {
+                    self.v1_backup = v1_backup;
                     self.desired_browse = session.browse;
                     self.desired_playing = session.cursor.as_ref().and_then(|c| c.playlist);
                     notices.push(Notice::Boot(prefs, session));
@@ -423,7 +429,11 @@ fn run(
     };
     let mut requested_preferences = prefs.clone();
     let mut requested_session = session.clone();
-    emit(Event::Boot(Box::new(prefs), session));
+    emit(Event::Boot(
+        Box::new(prefs),
+        session,
+        store.as_ref().and_then(|s| s.v1_backup.clone()),
+    ));
     for kind in [crate::file_catalog::SOFA, crate::file_catalog::HPTF] {
         emit(Event::FileIndex(
             kind,
@@ -503,11 +513,12 @@ fn run(
                         requested_session = reopened.session()?;
                         watch.browse = requested_session.browse;
                         watch.playing = requested_session.cursor.as_ref().and_then(|c| c.playlist);
-                        store = Some(reopened);
                         emit(Event::Boot(
                             Box::new(requested_preferences.clone()),
                             requested_session.clone(),
+                            reopened.v1_backup.clone(),
                         ));
+                        store = Some(reopened);
                     }
                     emit(Event::Recovered);
                     Ok(true)

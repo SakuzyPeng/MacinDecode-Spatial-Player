@@ -51,6 +51,7 @@ SQLite 使用 bundled SQLite、外键、WAL 和 `synchronous=FULL`。ID 使用�
 JSON 带独立版本号，使用同目录临时文件、同步和原子替换，保留 `.bak`。
 损坏文件有可用备份时先保留损坏原件再恢复；没有可用备份或版本来自新程序时禁止覆盖。
 首次没有新配置文件时导入旧 eframe 输出设置、设备偏好和相机，之后不再写旧业务键。
+
 ### 数据库版本
 
 当前格式是 v2，结构由 `src/library/schema.rs` 定义。v1 有 `playlists`、`media`、`entries`、`session` 与 `metadata`；
@@ -75,13 +76,15 @@ v2 原样保留它们，为曲库加了几样东西：
    `library.sqlite3.v1-backup.partial`，把副本改成回滚日志模式，使它是一个能单独拷走的文件，同步落盘，
    再以只读方式打开做 `quick_check` 并确认它是 v1。通过后才改名为 `library.sqlite3.v1-backup`；
    这个名字已经被占用时依次用 `.v1-backup.2`、`.v1-backup.3`，旧的备份永远不覆盖。
-3. 在一个 `IMMEDIATE` 事务里建表、加列，写入 `user_version=2`。
+3. 在一个 `IMMEDIATE` 事务里建表、加列，向 `metadata` 写入本次的 `v1-backup-number`，再写入 `user_version=2`。
+   编号 1 对应无后缀的备份，编号 2 对应 `.v1-backup.2`，依此类推。移动整个数据目录后仍可按编号定位。
 4. 备份失败时什么都没改；升级失败时事务回滚，v1 库原样保留在备份旁边。两种情况都在界面上报错，
    不新建空库；**Retry** 会重新尝试，并另写一份备份。
 
-v1 版本的程序打开 v2 库时会报「Unsupported library version…」并保留原库。要退回 v1 版本，先退出播放器，
-再用 `library.sqlite3.v1-backup` 替换 `library.sqlite3`（同时删掉旁边的 `library.sqlite3-wal` 与
-`library.sqlite3-shm`）；升级之后做的改动不会在备份里。未知版本或损坏的数据库一律保留原文件并显示错误。
+v1 版本的程序打开 v2 库时会报「Unsupported library version…」并保留原库。回退前在 **⋯ → 管理播放列表**
+确认 **v1 备份** 的文件名。升级会复用空出的编号，因此不能按编号推断先后。启动时如果没有记录或找不到对应文件，
+窗口不会推荐其他副本。退出播放器后将 `library.sqlite3` 与可能存在的 `-wal`、`-shm` 文件一并移到别处保存，
+再将确认的备份复制为 `library.sqlite3`。升级之后做的改动不会在备份里。未知版本或损坏的数据库保留原文件并显示错误。
 
 ## 线程与恢复
 

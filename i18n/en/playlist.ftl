@@ -2,6 +2,7 @@
 
 playlist-new = New playlist
 playlist-manage = Manage playlists
+playlist-v1-backup = v1 backup — { $file }
 playlist-loading = Loading…
 playlist-empty = Playlist is empty
 playlist-play = Play

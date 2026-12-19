@@ -10,7 +10,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use rusqlite::{Connection, OpenFlags, TransactionBehavior, backup::Backup};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, backup::Backup};
 
 use super::store::Result;
 
@@ -90,10 +90,10 @@ pub(super) fn create(connection: &mut Connection) -> Result<()> {
 /// version 1 database as it was, beside a verified backup. Either way the
 /// caller reports the error and does not start a new library.
 pub(super) fn upgrade_from_v1(connection: &mut Connection, database: &Path) -> Result<PathBuf> {
-    let backup = back_up(connection, database).map_err(|error| {
+    let (number, backup) = back_up(connection, database).map_err(|error| {
         format!("Could not back up the library before upgrading it; nothing was changed: {error}")
     })?;
-    migrate_v1_to_v2(connection).map_err(|error| {
+    migrate_v1_to_v2(connection, number).map_err(|error| {
         format!(
             "Library upgrade failed; the version 1 database is unchanged and a backup is at {}: {error}",
             backup.display()
@@ -102,7 +102,7 @@ pub(super) fn upgrade_from_v1(connection: &mut Connection, database: &Path) -> R
     Ok(backup)
 }
 
-fn migrate_v1_to_v2(connection: &mut Connection) -> Result<()> {
+fn migrate_v1_to_v2(connection: &mut Connection, backup_number: u16) -> Result<()> {
     let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     // The data-directory lock keeps other writers out; this only guards
     // against upgrading twice if that ever stopped being true.
@@ -111,9 +111,41 @@ fn migrate_v1_to_v2(connection: &mut Connection) -> Result<()> {
         return Err(format!("Expected a version 1 library, found version {version}").into());
     }
     tx.execute_batch(V2)?;
+    // Commit the choice with the upgrade. A retry can reuse a gap in the
+    // numbering, and the whole data directory can move after the upgrade.
+    tx.execute(
+        "INSERT INTO metadata(key,value) VALUES ('v1-backup-number',?1)",
+        [backup_number],
+    )?;
     tx.pragma_update(None, "user_version", 2)?;
     tx.commit()?;
     Ok(())
+}
+
+const BACKUP_NUMBERS: std::ops::RangeInclusive<u16> = 1..=1000;
+
+fn backup_path(database: &Path, number: u16) -> PathBuf {
+    if number == 1 {
+        sibling(database, ".v1-backup")
+    } else {
+        sibling(database, &format!(".v1-backup.{number}"))
+    }
+}
+
+/// Never infer a replacement from other copies if this one was removed.
+pub(super) fn recorded_backup(connection: &Connection, database: &Path) -> Result<Option<PathBuf>> {
+    let value: Option<String> = connection
+        .query_row(
+            "SELECT value FROM metadata WHERE key='v1-backup-number'",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(value
+        .and_then(|s| s.parse().ok())
+        .filter(|n| BACKUP_NUMBERS.contains(n))
+        .map(|n| backup_path(database, n))
+        .filter(|path| path.is_file()))
 }
 
 /// Copies the database beside itself as `<name>.v1-backup`, or
@@ -121,13 +153,14 @@ fn migrate_v1_to_v2(connection: &mut Connection) -> Result<()> {
 /// earlier backup may be the only copy of an older state, so it is never
 /// overwritten. The copy is a self-contained rollback-journal database, synced
 /// and checked before it takes its final name.
-fn back_up(source: &Connection, database: &Path) -> Result<PathBuf> {
+fn back_up(source: &Connection, database: &Path) -> Result<(u16, PathBuf)> {
     let partial = sibling(database, ".v1-backup.partial");
     // Only an interrupted earlier attempt leaves this behind.
     match fs::remove_file(&partial) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
         _ => {}
     }
+    let mut partial = tempfile::TempPath::try_from_path(partial)?;
     {
         let mut copy = Connection::open(&partial)?;
         Backup::new(source, &mut copy)?.run_to_completion(256, Duration::ZERO, None)?;
@@ -143,22 +176,23 @@ fn back_up(source: &Connection, database: &Path) -> Result<PathBuf> {
     // copy without creating or truncating it.
     fs::File::options().write(true).open(&partial)?.sync_all()?;
     verify_backup(&partial)?;
-    let target = (1..=1000)
-        .map(|n| {
-            if n == 1 {
-                sibling(database, ".v1-backup")
-            } else {
-                sibling(database, &format!(".v1-backup.{n}"))
+    for number in BACKUP_NUMBERS {
+        let target = backup_path(database, number);
+        match partial.persist_noclobber(&target) {
+            Ok(()) => {
+                #[cfg(unix)]
+                if let Some(parent) = target.parent() {
+                    fs::File::open(parent)?.sync_all()?;
+                }
+                return Ok((number, target));
             }
-        })
-        .find(|path| !path.exists())
-        .ok_or("No free backup name")?;
-    fs::rename(&partial, &target)?;
-    #[cfg(unix)]
-    if let Some(parent) = target.parent() {
-        fs::File::open(parent)?.sync_all()?;
+            Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => {
+                partial = error.path;
+            }
+            Err(error) => return Err(error.error.into()),
+        }
     }
-    Ok(target)
+    Err("No free backup name".into())
 }
 
 fn verify_backup(path: &Path) -> Result<()> {
@@ -182,7 +216,7 @@ fn sibling(path: &Path, suffix: &str) -> PathBuf {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::store::Store;
     use super::*;
     use crate::model::SelectedSource;
@@ -196,7 +230,7 @@ mod tests {
     /// two lists, an error, a resume cursor, loudness results and a folder
     /// index, and keeps a connection open so the last rows stay in the WAL:
     /// the backup has to carry committed frames that were never checkpointed.
-    fn v1_fixture(path: &Path) -> Connection {
+    pub(crate) fn v1_fixture(path: &Path) -> Connection {
         let connection = Connection::open(path).unwrap();
         // Frozen from d878f1b's Store::open. Keep this independent of
         // the current creation script, including the old application ID.
@@ -293,7 +327,7 @@ mod tests {
             ("media", "id,hex(path),name,error"),
             ("entries", "id,playlist_id,media_id,position"),
             ("session", "id,state"),
-            ("metadata", "key,value"),
+            ("metadata WHERE key <> 'v1-backup-number'", "key,value"),
         ];
         let mut rows = Vec::new();
         for (table, columns) in tables {
@@ -397,6 +431,7 @@ mod tests {
         let backup = sibling(&path, ".v1-backup");
         let copy = Connection::open_with_flags(&backup, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
         assert_eq!(v1_rows(&copy), before);
+        assert!(recorded_backup(&copy, &path).unwrap().is_none());
         let mode: String = copy
             .query_row("PRAGMA journal_mode", [], |r| r.get(0))
             .unwrap();
@@ -431,6 +466,51 @@ mod tests {
         assert_eq!(schema(&path), first);
         assert!(sibling(&path, ".v1-backup").exists());
         assert!(!sibling(&path, ".v1-backup.2").exists());
+    }
+
+    #[test]
+    fn upgrading_again_identifies_the_copy_with_the_latest_v1_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.sqlite3");
+        let first = sibling(&path, ".v1-backup");
+        let second = sibling(&path, ".v1-backup.2");
+        drop(v1_fixture(&path));
+        assert_eq!(Store::open(&path).unwrap().v1_backup.as_ref(), Some(&first));
+
+        // Restore the first backup, edit the library in v1, and leave a
+        // higher-numbered old copy. Neither the lowest nor highest is right.
+        fs::copy(&first, &path).unwrap();
+        fs::copy(&first, sibling(&path, ".v1-backup.3")).unwrap();
+        let restored = Connection::open(&path).unwrap();
+        restored
+            .execute(
+                "INSERT INTO playlists(name,position) VALUES ('Later',2)",
+                [],
+            )
+            .unwrap();
+        let expected = v1_rows(&restored);
+        drop(restored);
+        assert_eq!(
+            Store::open(&path).unwrap().v1_backup.as_ref(),
+            Some(&second)
+        );
+        assert_eq!(v1_rows(&Connection::open(&second).unwrap()), expected);
+        assert_ne!(v1_rows(&Connection::open(&first).unwrap()), expected);
+
+        // Reopening must use the recorded name, even after a directory move.
+        let moved = dir.path().join("moved");
+        fs::create_dir(&moved).unwrap();
+        for file in [&path, &first, &second] {
+            fs::rename(file, moved.join(file.file_name().unwrap())).unwrap();
+        }
+        let path = moved.join("library.sqlite3");
+        let backup = moved.join("library.sqlite3.v1-backup.2");
+        assert_eq!(
+            Store::open(&path).unwrap().v1_backup.as_ref(),
+            Some(&backup)
+        );
+        fs::remove_file(backup).unwrap();
+        assert!(Store::open(&path).unwrap().v1_backup.is_none());
     }
 
     #[test]

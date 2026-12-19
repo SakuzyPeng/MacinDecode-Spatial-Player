@@ -8,7 +8,7 @@ use crate::playlist::{
 use crate::theme;
 use eframe::egui::{self, RichText};
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[cfg(macinrender_output)]
 mod measurements;
@@ -412,6 +412,7 @@ pub fn actions(
 pub fn management(
     context: &egui::Context,
     summaries: &[PlaylistSummary],
+    v1_backup: Option<&Path>,
     state: &mut State,
 ) -> Vec<Action> {
     let mut actions = Vec::new();
@@ -583,6 +584,18 @@ pub fn management(
                     state.name = tr::playlist_new();
                 }
             });
+            if let Some(path) = v1_backup
+                && let Some(name) = path.file_name()
+            {
+                ui.separator();
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(tr::playlist_v1_backup(name.to_string_lossy().as_ref()))
+                        .on_hover_text(path.display().to_string());
+                    if ui.small_button(tr::playlist_open_folder()).clicked() {
+                        actions.push(Action::OpenContainingFolder(path.to_owned()));
+                    }
+                });
+            }
         });
     if !open {
         state.opened_from = None;

@@ -4245,9 +4245,12 @@ impl eframe::App for PlayerApp {
                 frame.wgpu_render_state(),
             );
         }
-        for action in
-            playlist_ui::management(&context, &self.library.summaries, &mut self.playlist_ui)
-        {
+        for action in playlist_ui::management(
+            &context,
+            &self.library.summaries,
+            self.library.v1_backup.as_deref(),
+            &mut self.playlist_ui,
+        ) {
             self.handle_playlist_action(action);
         }
 

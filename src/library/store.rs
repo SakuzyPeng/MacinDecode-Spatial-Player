@@ -14,6 +14,7 @@ use crate::playlist::{
 pub(super) type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 pub(super) struct Store {
     connection: Connection,
+    pub(super) v1_backup: Option<PathBuf>,
 }
 pub(super) struct Change {
     pub view: Option<PlaylistId>,
@@ -125,7 +126,10 @@ impl Store {
         }
         // Switching a restored backup from DELETE to WAL changes the file
         // header. Finish the read-only checks before even that change.
-        let mut store = Self { connection };
+        let mut store = Self {
+            connection,
+            v1_backup: None,
+        };
         store
             .session()
             .map_err(|e| format!("Invalid library session: {e}"))?;
@@ -137,9 +141,11 @@ impl Store {
         store.connection.execute_batch(
             "PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;",
         )?;
-        if version == 1 {
-            schema::upgrade_from_v1(&mut store.connection, path)?;
-        }
+        store.v1_backup = match version {
+            1 => Some(schema::upgrade_from_v1(&mut store.connection, path)?),
+            2 => schema::recorded_backup(&store.connection, path)?,
+            _ => None,
+        };
         Ok(store)
     }
     pub fn summaries(&self) -> Result<Vec<PlaylistSummary>> {

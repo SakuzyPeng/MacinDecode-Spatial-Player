@@ -261,11 +261,16 @@ copies its directory (the one named `macindecode-ac4-player`) here; see
 [upgrading from the old name](#upgrading-from-macindecode-ac-4-player).
 
 **How do I go back to an earlier version after upgrading?**
-This version upgrades the playlist database to v2 and first leaves a complete copy beside it,
-`library.sqlite3.v1-backup`. Earlier versions cannot open the upgraded database; they report an
-unsupported version and leave it untouched. To go back, quit the player, replace `library.sqlite3`
-with that copy, and delete `library.sqlite3-wal` and `library.sqlite3-shm` next to it. Playlist changes
-made after the upgrade are not in the copy. Once the new version works for you, the copy can be deleted.
+Earlier versions cannot open a v2 database. When upgrading from v1 the player saves a complete copy
+in the data folder. In the sidebar, open **⋯ → Manage playlists** and click **Open containing folder**
+next to **v1 backup**. Note the selected filename. It may be `library.sqlite3.v1-backup` or have a
+suffix such as `.2` or `.3`. Use the exact name shown in the window. The numbers can be reused.
+
+Quit the player. Move `library.sqlite3` and any adjacent `library.sqlite3-wal` and `library.sqlite3-shm`
+files together to a safe place. Copy the identified backup into the original folder as `library.sqlite3`
+and start the earlier version. The backup only includes changes made before this upgrade. If you
+cannot identify the right backup, keep the current database in place. You can delete the backup
+once you no longer need to go back.
 
 **A file was renamed or moved — now what?**
 Right-click the item → **Locate file…** and point it at the new path; every playlist referring to

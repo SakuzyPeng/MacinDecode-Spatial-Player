@@ -2,6 +2,7 @@
 
 playlist-new = 新建播放列表
 playlist-manage = 管理播放列表
+playlist-v1-backup = v1 备份 — { $file }
 playlist-loading = 正在载入…
 playlist-empty = 播放列表为空
 playlist-play = 播放
