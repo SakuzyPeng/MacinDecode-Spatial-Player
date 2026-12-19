@@ -1,6 +1,6 @@
 # 曲库化改造方案
 
-**状态**：方案，尚未实现（2026-12-18）。作者已同意把香农的代码直接移植进来，见[来源与许可](#来源与许可)。
+**状态**：方案；阶段 0（v2 数据库结构与升级）已落地，其余尚未实现（2026-12-19）。作者已同意把香农的代码直接移植进来，见[来源与许可](#来源与许可)。
 确认后按阶段落地；每落地一个阶段，就把它定下的约定并入
 [PLAYLISTS.md](PLAYLISTS.md)、[STORAGE.md](STORAGE.md)、[ARCHITECTURE.md](ARCHITECTURE.md) 与用户手册，
 并从本文删去已落地的部分。
@@ -93,54 +93,8 @@
 
 ## 数据模型
 
-`library.sqlite3` 从 v1 升到 v2。v1 的 `playlists`、`media`、`entries`、`session` 与 `metadata` 原样保留，只加列和加表。
-下面是结构草图，列名以实现为准，约束不变：
-
-```sql
-CREATE TABLE library_roots (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  path BLOB NOT NULL UNIQUE,  -- 与 media.path 同一种原生无损编码
-  position INTEGER NOT NULL
-);
-
--- 媒体身份：内容 ID 不唯一，同一段编码数据可以有多份拷贝
-ALTER TABLE media ADD COLUMN content_id TEXT;            -- 'c1-…'，未算出为 NULL
-ALTER TABLE media ADD COLUMN root_id INTEGER
-  REFERENCES library_roots(id) ON DELETE SET NULL;       -- 扫描时发现它的曲库根；手动添加为 NULL
-CREATE INDEX media_content ON media(content_id);
-
--- 可重建：删掉只会触发重新探测
-CREATE TABLE media_probe (
-  media_id INTEGER PRIMARY KEY REFERENCES media(id) ON DELETE CASCADE,
-  probe_version INTEGER NOT NULL,
-  stamp TEXT NOT NULL,        -- 探测时的文件大小与修改时间
-  tags TEXT NOT NULL,         -- 读到的原始标签（JSON，只含读到的字段）
-  format TEXT NOT NULL,       -- 编码、容器、采样率、布局、时长等（JSON，判不出留空）
-  cover_key TEXT              -- covers/ 下的缩略图键，无封面为 NULL
-);
-
--- 不可重建：用户劳动，刻意不对 media 建外键
-CREATE TABLE track_overrides (
-  content_id TEXT PRIMARY KEY,
-  fields TEXT NOT NULL,       -- 只含被改过的字段
-  updated_at INTEGER NOT NULL
-);
-CREATE TABLE favorite_tracks (
-  content_id TEXT PRIMARY KEY,
-  added_at INTEGER NOT NULL
-);
-CREATE TABLE favorite_album_groups (  -- 一笔专辑收藏 = 收藏当时全部成员的内容 ID
-  group_id INTEGER NOT NULL,
-  content_id TEXT NOT NULL,
-  PRIMARY KEY (group_id, content_id)
-);
-CREATE TABLE favorite_artists (       -- 只能按名字，改名会落空
-  name TEXT PRIMARY KEY,
-  added_at INTEGER NOT NULL
-);
-
-ALTER TABLE playlists ADD COLUMN kind TEXT NOT NULL DEFAULT 'user';  -- 'user' 或 'now-playing'
-```
+`library.sqlite3` 已在阶段 0 升到 v2，结构见 `src/library/schema.rs`，各表的用途与升级规则见
+[PLAYLISTS.md](PLAYLISTS.md#数据库版本)。新表在后续阶段才开始写入。
 
 几条约束：
 
@@ -351,16 +305,8 @@ ALTER TABLE playlists ADD COLUMN kind TEXT NOT NULL DEFAULT 'user';  -- 'user' �
 
 ## 迁移（v1 → v2）
 
-按 [PLAYLISTS.md](PLAYLISTS.md) 已经写下的规则：
-
-1. 打开 v1 之后、改动任何结构之前，用 SQLite backup API（`rusqlite` 已启用 `backup` feature）把整个库连同已提交的
-   WAL 内容备份为同目录的 `library.sqlite3.v1-backup`，同步落盘，再打开备份做一次 `quick_check`。
-2. 在一个 `IMMEDIATE` 事务里加列、建表，写入 `user_version=2`。
-3. 任何一步失败都回滚，保留 v1 与备份，在界面上报错，不新建空库。
-4. 迁移本身不计算内容 ID、不探测，这些由扫描线程在后台补齐；`media_probe` 为空的 v2 是合法状态。
-5. 旧版程序打开 v2 时，`Store::open` 现有的版本检查会拒绝并保留原库（「Unsupported library version…」）。
-   降级的办法是用备份文件替换，这一点要写进 [STORAGE.md](STORAGE.md) 与 README 的升级说明。
-6. `application_id` 与平台检查保持不变。
+已在阶段 0 落地：先经 SQLite backup API 写出并校验 `library.sqlite3.v1-backup`，再在一个事务里升级；
+失败时保留 v1，不新建空库。规则见 [PLAYLISTS.md](PLAYLISTS.md#数据库版本)，退回旧版本的办法写在两种语言的 README 里。
 
 ## 线程与门控
 
@@ -378,7 +324,7 @@ ALTER TABLE playlists ADD COLUMN kind TEXT NOT NULL DEFAULT 'user';  -- 'user' �
 
 | 阶段 | 内容 | 验收 |
 | --- | --- | --- |
-| 0 | v2 结构、迁移与备份，文档 | 带多个列表、播放光标和 `track-loudness-v1/` 记录的 v1 夹具迁移后逐项相同；中途注入失败时 v1 完好；重复打开幂等；备份是可打开的 v1 库；旧版拒绝打开 v2 |
+| 0（已落地） | v2 结构、迁移与备份，文档 | 带多个列表、播放光标和 `track-loudness-v1/` 记录的 v1 夹具迁移后逐项相同；中途注入失败时 v1 完好；重复打开幂等；备份是可打开的 v1 库；旧版拒绝打开 v2 |
 | 1 | 手动添加的条目也读标签、格式与封面；条目表与来源卡按新视觉规则改版；新颜色记号与方形单选、滑块；`ilst` 读取提成共用模块；移植封面合成 | MP4 与 CAF 显示标签，裸流按文件名和目录回落并标明来源；删除 `covers/` 后自动重建；界面线程不做文件 IO；容量基准的断言成立 |
 | 2 | 内容 ID、曲库根、增量扫描、自动重连；移植增量判据、包目录清单与裸流取样 | 改标签（等长与变长）、`moov` 头尾互换、增删 `free`、改名与移动后 ID 不变；开头相同的两首 ID 不同；没变的文件不重读；欠载时暂停；重连的三种情形各有测试，且列表与光标完好 |
 | 3 | 导航栏、播放条与各页（专辑、专辑详情、歌曲、艺人、播放列表、搜索）；舞台页；设置页取代两个设置窗口；移植归组规则；版本并列；「正在播放」 | 移植来的归组测试全部通过（合辑、60% 多数决、封面只合并不拆分、`Disc N` 后缀等），另补版本并列的用例；浏览与播放分离在「正在播放」下仍成立 |

@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use rusqlite::{Connection, OptionalExtension, params};
 
-use super::Mutation;
+use super::{Mutation, schema};
 use crate::model::SelectedSource;
 use crate::playlist::{
     Entry, EntryId, MediaId, PlaylistId, PlaylistSnapshot, PlaylistSummary, SavedBrowse,
@@ -86,12 +86,15 @@ impl Store {
         Ok(())
     }
     pub fn open(path: &Path) -> Result<Self> {
-        let connection = Connection::open(path)?;
+        let mut connection = Connection::open(path)?;
         connection.busy_timeout(std::time::Duration::from_secs(2))?;
         let version: u32 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
         let application: u32 =
             connection.pragma_query_value(None, "application_id", |row| row.get(0))?;
-        if version > 1 || (application != 0 && application != 0x4d41_4334) {
+        // Version 1 builds match "Unsupported library version" on a version 2
+        // library, which is how they refuse it without touching it.
+        if version > schema::VERSION || (application != 0 && application != schema::APPLICATION_ID)
+        {
             return Err(
                 "Unsupported library version or application; original database preserved".into(),
             );
@@ -105,27 +108,7 @@ impl Store {
             if tables != 0 {
                 return Err("Unrecognized library schema; original database preserved".into());
             }
-            connection.execute_batch("BEGIN IMMEDIATE;
-                CREATE TABLE playlists (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
-                    position INTEGER NOT NULL, mode TEXT NOT NULL DEFAULT '\"Sequential\"', browse TEXT NOT NULL DEFAULT '{}');
-                CREATE TABLE media (id INTEGER PRIMARY KEY AUTOINCREMENT, path BLOB NOT NULL UNIQUE,
-                    name TEXT NOT NULL, error TEXT);
-                CREATE TABLE entries (id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
-                    media_id INTEGER NOT NULL REFERENCES media(id), position INTEGER NOT NULL,
-                    UNIQUE(playlist_id, media_id));
-                CREATE INDEX entries_order ON entries(playlist_id, position, id);
-                CREATE INDEX entries_media ON entries(media_id);
-                CREATE TABLE session (id INTEGER PRIMARY KEY CHECK(id=1), state TEXT NOT NULL);
-                CREATE TABLE metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-                INSERT INTO playlists(name,position) VALUES ('Default',0);
-                PRAGMA application_id=1296122676;
-                PRAGMA user_version=1;
-                COMMIT;")?;
-            connection.execute(
-                "INSERT INTO metadata(key,value) VALUES ('platform',?1)",
-                [std::env::consts::OS],
-            )?;
+            schema::create(&mut connection)?;
         }
         let platform: String =
             connection.query_row("SELECT value FROM metadata WHERE key='platform'", [], |r| {
@@ -142,6 +125,11 @@ impl Store {
         let check: String = connection.query_row("PRAGMA quick_check", [], |r| r.get(0))?;
         if check != "ok" {
             return Err(format!("Library integrity check failed: {check}").into());
+        }
+        // Only a library that passed the platform and integrity checks is
+        // backed up and upgraded.
+        if version == 1 {
+            schema::upgrade_from_v1(&mut connection, path)?;
         }
         let store = Self { connection };
         store.session()?;

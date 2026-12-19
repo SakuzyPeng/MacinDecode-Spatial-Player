@@ -51,8 +51,35 @@ SQLite 使用 bundled SQLite、外键、WAL 和 `synchronous=FULL`。ID 使用�
 JSON 带独立版本号，使用同目录临时文件、同步和原子替换，保留 `.bak`。
 损坏文件有可用备份时先保留损坏原件再恢复；没有可用备份或版本来自新程序时禁止覆盖。
 首次没有新配置文件时导入旧 eframe 输出设置、设备偏好和相机，之后不再写旧业务键。
-数据库 v1 是首次引入的格式；未知版本或损坏数据库保留原文件并显示错误，未来的非空版本迁移必须先通过
-SQLite backup API 备份（包括已提交的 WAL 内容），再在事务内升级。
+### 数据库版本
+
+当前格式是 v2，结构由 `src/library/schema.rs` 定义。v1 有 `playlists`、`media`、`entries`、`session` 与 `metadata`；
+v2 原样保留它们，为曲库加了几样东西：
+
+- `library_roots`：要扫描的曲库文件夹。
+- `media.content_id`、`media.root_id`：内容 ID 和发现它的曲库文件夹，手动添加的为空。移除曲库文件夹只把 `root_id` 置空，不删媒体行。
+- `media_probe`：标签与格式的探测缓存，可重建，随媒体行级联删除。
+- `track_overrides` 与三张收藏表（`favorite_tracks`、`favorite_album_groups`、`favorite_artists`）：用户改过的元数据和收藏，
+  以内容 ID 或艺人名为键，刻意不对 `media` 建外键，文件移走后它们留在原地，文件回来时按内容 ID 接上。
+- `playlists.kind`：`user` 或 `now-playing`，现有列表都是 `user`。
+
+这些新表在扫描器落地之前都是空的；空着的 v2 库是合法状态。新建的库直接依次执行 v1 和 v2 两段脚本，
+所以新库和升级上来的库结构完全相同。
+
+打开 v1 库时按下面的顺序升级：
+
+1. 照常做版本、应用 ID、平台和 `quick_check` 检查，任何一项不过就报错，不备份也不升级。
+2. 用 SQLite backup API 把整个库（包括已提交但尚未写回主文件的 WAL 内容）复制到同目录的
+   `library.sqlite3.v1-backup.partial`，把副本改成回滚日志模式，使它是一个能单独拷走的文件，同步落盘，
+   再以只读方式打开做 `quick_check` 并确认它是 v1。通过后才改名为 `library.sqlite3.v1-backup`；
+   这个名字已经被占用时依次用 `.v1-backup.2`、`.v1-backup.3`，旧的备份永远不覆盖。
+3. 在一个 `IMMEDIATE` 事务里建表、加列，写入 `user_version=2`。
+4. 备份失败时什么都没改；升级失败时事务回滚，v1 库原样保留在备份旁边。两种情况都在界面上报错，
+   不新建空库；**Retry** 会重新尝试，并另写一份备份。
+
+v1 版本的程序打开 v2 库时会报「Unsupported library version…」并保留原库。要退回 v1 版本，先退出播放器，
+再用 `library.sqlite3.v1-backup` 替换 `library.sqlite3`（同时删掉旁边的 `library.sqlite3-wal` 与
+`library.sqlite3-shm`）；升级之后做的改动不会在备份里。未知版本或损坏的数据库一律保留原文件并显示错误。
 
 ## 线程与恢复
 

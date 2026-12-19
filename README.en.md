@@ -260,6 +260,13 @@ room packages (one subfolder each in `rooms/`) and skins (`skins/`). Deleting it
 copies its directory (the one named `macindecode-ac4-player`) here; see
 [upgrading from the old name](#upgrading-from-macindecode-ac-4-player).
 
+**How do I go back to an earlier version after upgrading?**
+This version upgrades the playlist database to v2 and first leaves a complete copy beside it,
+`library.sqlite3.v1-backup`. Earlier versions cannot open the upgraded database; they report an
+unsupported version and leave it untouched. To go back, quit the player, replace `library.sqlite3`
+with that copy, and delete `library.sqlite3-wal` and `library.sqlite3-shm` next to it. Playlist changes
+made after the upgrade are not in the copy. Once the new version works for you, the copy can be deleted.
+
 **A file was renamed or moved — now what?**
 Right-click the item → **Locate file…** and point it at the new path; every playlist referring to
 that file is updated together. Unreadable items are never removed automatically, and you can retry

@@ -1,6 +1,7 @@
 //! A single database owner. UI messages contain identities and immutable snapshots,
 //! never a SQLite connection or a media file handle.
 mod folder;
+mod schema;
 mod store;
 
 use std::path::PathBuf;

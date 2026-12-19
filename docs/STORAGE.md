@@ -53,7 +53,7 @@ AC-4 的新测量使用 `ac4-fast-v1/` 子键，未命中时仍可读取原有�
 数据库里的媒体路径不在数据目录内，SOFA / HpTF 索引存的是相对路径，二者都不需要改写。
 macOS 的 Atmos 标识辅助音轨是缓存，换到新 ID 的缓存目录后按需重新生成，不迁移。
 
-业务目录含 `library.sqlite3`、`settings.json`、`app.ron`。`sofa/` 放 HRIR，`hptf/` 放 AutoEq 耳机补偿曲线，`rooms/` 存放已导入的房间包。同一数据目录仍由现有操作系统文件锁保护。设置与播放列表继续通过 `LibraryController` 的单一工作线程提交，原有损坏保护、备份、浏览/播放分离及断点恢复均保留。
+业务目录含 `library.sqlite3`、`settings.json`、`app.ron`；从 v1 数据库升级过的目录里还有 `library.sqlite3.v1-backup`，是升级前的完整副本，确认新版正常后可以删除（见 [PLAYLISTS.md](PLAYLISTS.md#数据库版本)）。`sofa/` 放 HRIR，`hptf/` 放 AutoEq 耳机补偿曲线，`rooms/` 存放已导入的房间包。同一数据目录仍由现有操作系统文件锁保护。设置与播放列表继续通过 `LibraryController` 的单一工作线程提交，原有损坏保护、备份、浏览/播放分离及断点恢复均保留。
 
 `sofa/` 和 `hptf/` 共用 `file_catalog` 的同一套机制，只由 `Kind` 区分接受的扩展名和用户看到的名词。后台递归扫描，不跟随符号链接；导入先写同目录临时文件，完成并同步后原子提交；同名同内容复用，不同内容追加指纹与序号，取消时删除本次临时文件。相对路径、SHA-256 和文件状态作为版本化派生索引写入现有 SQLite `metadata`，不更改媒体库 schema 或覆盖用户设置。
 

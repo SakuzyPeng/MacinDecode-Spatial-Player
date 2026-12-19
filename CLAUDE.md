@@ -521,6 +521,12 @@ B must not disturb playback from list A. Preference and browse changes coalesce 
 playback checkpoint saves every 5 s plus on pause, track change and exit. Startup restore waits
 until the decoder knows the seek range and preserves the stored checkpoint in the meantime.
 Never migrate a database version without going through the SQLite backup API first.
+`library/schema.rs` owns the schema: a new library runs every version's script in order, so it ends
+with exactly the schema an upgraded one has (a test compares `sqlite_master`). Opening a v1 library
+backs it up to a verified, self-contained `library.sqlite3.v1-backup` (never overwriting an earlier
+one) before one `IMMEDIATE` transaction adds the v2 tables; a failure at either step leaves v1 as it
+was and reports an error rather than starting an empty library. `docs/PLAYLISTS.md` carries the
+contract.
 
 The data directory follows the app ID. `preferences::migration` copies the pre-rename directory once,
 in `DataDirectory::acquire`, only for the default location and only when the new directory does not
