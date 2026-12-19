@@ -108,8 +108,14 @@ pub struct Song {
 }
 
 impl Song {
-    /// The keys edits and favourites of this song are written under: every
-    /// version's, so an edit reaches all of them.
+    /// Mutations must reach every version. Writing only the known IDs could
+    /// split one song into two as soon as its edited title takes effect.
+    pub fn identified(&self) -> bool {
+        self.versions.iter().all(|v| v.content_id.is_some())
+    }
+
+    /// Known keys for display, including during a scan. Check `identified`
+    /// before using these to edit or favourite the song.
     pub fn content_ids(&self) -> impl Iterator<Item = &str> {
         self.versions.iter().filter_map(|v| v.content_id.as_deref())
     }

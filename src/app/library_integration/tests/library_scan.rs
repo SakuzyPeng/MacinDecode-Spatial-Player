@@ -534,7 +534,7 @@ fn edit_info_and_favourites_go_through_the_library_and_leave_files_alone() {
             .catalog
             .songs
             .iter()
-            .all(|s| s.content_ids().next().is_some())
+            .all(crate::library::catalog::Song::identified)
     });
     // The scanner walks the canonical root, even when the temp directory
     // is reached through a symlink (e.g. /var on macOS).

@@ -1272,19 +1272,18 @@ impl PlayerApp {
         if versioned > 0 {
             notes.push(tr::library_songs_with_versions(versioned));
         }
-        let ids: Vec<String> = album
-            .songs
-            .iter()
-            .flat_map(|&s| catalog.songs[s].content_ids().map(str::to_owned))
-            .collect();
         if let Some(on) = favourite_button(
             ui,
             pos2(shuffle_rect.right() + 8.0, y),
             album.favourite,
-            !ids.is_empty(),
+            album.songs.iter().all(|&s| catalog.songs[s].identified()),
         ) {
             requests.push(Request::Mutate(Mutation::FavouriteAlbum {
-                content_ids: ids,
+                content_ids: album
+                    .songs
+                    .iter()
+                    .flat_map(|&s| catalog.songs[s].content_ids().map(str::to_owned))
+                    .collect(),
                 on,
             }));
         }
@@ -1534,7 +1533,7 @@ impl PlayerApp {
             return;
         }
         let song = &catalog.songs[index];
-        let ids: Vec<String> = song.content_ids().map(str::to_owned).collect();
+        let identified = song.identified();
         let mut close = false;
         let area = egui::Area::new(ui.id().with("song-menu"))
             .order(egui::Order::Foreground)
@@ -1550,12 +1549,12 @@ impl PlayerApp {
                     } else {
                         tr::favourite_add()
                     };
-                    let response = ui.add_enabled(!ids.is_empty(), egui::Button::new(favourite));
-                    if ids.is_empty() {
+                    let response = ui.add_enabled(identified, egui::Button::new(favourite));
+                    if !identified {
                         response.on_disabled_hover_text(tr::favourite_unidentified());
                     } else if response.clicked() {
                         requests.push(Request::Mutate(Mutation::FavouriteSongs {
-                            content_ids: ids.clone(),
+                            content_ids: song.content_ids().map(str::to_owned).collect(),
                             on: !song.favourite,
                         }));
                         close = true;
@@ -2515,8 +2514,13 @@ struct RowEvent {
     secondary: bool,
 }
 
-/// The bookmark toggle of an album or an artist. Returns the state asked for.
-fn favourite_button(ui: &mut egui::Ui, at: Pos2, on: bool, enabled: bool) -> Option<bool> {
+/// The bookmark toggle on a detail page or the playback bar.
+pub(super) fn favourite_button(
+    ui: &mut egui::Ui,
+    at: Pos2,
+    on: bool,
+    enabled: bool,
+) -> Option<bool> {
     let label = if !enabled {
         tr::favourite_unidentified()
     } else if on {

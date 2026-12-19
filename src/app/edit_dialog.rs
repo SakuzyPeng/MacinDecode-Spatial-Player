@@ -140,13 +140,11 @@ impl EditDialog {
             artist_hint: artist.map(str::to_owned),
             content_ids: songs
                 .iter()
+                .filter(|s| s.identified())
                 .flat_map(|s| s.content_ids().map(str::to_owned))
                 .collect(),
-            unidentified: songs
-                .iter()
-                .filter(|s| s.content_ids().next().is_none())
-                .count(),
-            edited: songs.iter().any(|s| s.edited),
+            unidentified: songs.iter().filter(|s| !s.identified()).count(),
+            edited: songs.iter().any(|s| s.identified() && s.edited),
             entries: values
                 .into_iter()
                 .map(|(field, value)| Entry {
@@ -505,6 +503,47 @@ mod tests {
             (value(&d, Field::Year), value(&d, Field::Genre)),
             ("1999".into(), "Jazz".into())
         );
+    }
+
+    #[test]
+    fn edits_skip_the_whole_song_until_every_version_is_identified() {
+        let mut rows = [
+            make_row(1, "One", Some("a")),
+            make_row(2, "One", None),
+            make_row(3, "Two", Some("c")),
+        ];
+        let mut edits = Overrides::new();
+        edits.insert(
+            "a".to_owned(),
+            TrackOverride {
+                year: Some(1999),
+                ..Default::default()
+            },
+        );
+        let before = build_with(&rows, &[], &edits, &Favourites::default());
+        assert_eq!(before.songs[0].versions.len(), 2);
+        assert!(!before.songs[0].identified());
+        let single = EditDialog::song(&before, 0);
+        assert!(single.content_ids.is_empty());
+        let album = EditDialog::album(&before, 0);
+        assert_eq!(album.content_ids, ["c"]);
+        assert_eq!(album.unidentified, 1);
+        assert!(!album.edited, "revert must also skip the incomplete song");
+
+        rows[1].content_id = Some("b".into());
+        let ready = build_with(&rows, &[], &edits, &Favourites::default());
+        let mut d = EditDialog::song(&ready, 0);
+        assert_eq!(d.content_ids, ["a", "b"]);
+        d.set(&tr::library_column_title(), "Updated");
+        let patch = d.patch().unwrap();
+        for id in d.content_ids {
+            let entry = edits.entry(id).or_default();
+            *entry = std::mem::take(entry).merged(&patch);
+        }
+        let after = build_with(&rows, &[], &edits, &Favourites::default());
+        assert_eq!(after.songs.len(), 2);
+        assert_eq!(after.songs[0].title, "Updated");
+        assert_eq!(after.songs[0].versions.len(), 2);
     }
 
     #[test]

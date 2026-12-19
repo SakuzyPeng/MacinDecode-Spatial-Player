@@ -69,7 +69,7 @@ edit-inferred-artist = { $artist } (inferred, type to confirm)
 edit-disc = Disc
 edit-track = Track
 edit-note = Saved in the library; the audio files are not changed. Clear a field to use the file's own value.
-edit-unidentified = This can be edited once the library has read the whole file.
+edit-unidentified = Editing is available once all versions have been scanned.
 edit-partly-unidentified = { $count ->
     [one] One song has not been read whole yet and keeps its own values.
    *[other] { $count } songs have not been read whole yet and keep their own values.
@@ -81,5 +81,5 @@ edit-save = Save
 edit-cancel = Cancel
 favourite-add = Add to favourites
 favourite-remove = Remove from favourites
-favourite-unidentified = This can be a favourite once the library has read the whole file.
+favourite-unidentified = Wait until all versions have been scanned to change favourites.
 favourites-empty = No favourites here yet. Right-click a song, or use the bookmark on an album or an artist.

@@ -628,39 +628,16 @@ impl PlayerApp {
         if let Some(song) = self.playing_song() {
             let catalog = std::sync::Arc::clone(&self.library.catalog);
             let song = &catalog.songs[song];
-            let ids: Vec<String> = song.content_ids().map(str::to_owned).collect();
-            let rect = Rect::from_min_size(
-                pos2(zone.right() - 12.0 - ICON_BUTTON, zone.center().y - 15.0),
-                vec2(ICON_BUTTON, ICON_BUTTON),
-            );
-            if rect.left() > left + 80.0 {
-                width = rect.left() - left - 12.0;
-                let label = if ids.is_empty() {
-                    tr::favourite_unidentified()
-                } else if song.favourite {
-                    tr::favourite_remove()
-                } else {
-                    tr::favourite_add()
-                };
-                if icon_button(
-                    ui,
-                    rect,
-                    if song.favourite {
-                        Icon::Favourited
-                    } else {
-                        Icon::Favourite
-                    },
-                    !ids.is_empty(),
-                    song.favourite,
-                    false,
-                    &label,
-                )
-                .clicked()
+            let at = pos2(zone.right() - 12.0 - ICON_BUTTON, zone.center().y - 15.0);
+            if at.x > left + 80.0 {
+                width = at.x - left - 12.0;
+                if let Some(on) =
+                    super::pages::favourite_button(ui, at, song.favourite, song.identified())
                 {
                     self.library
                         .mutate(crate::library::Mutation::FavouriteSongs {
-                            content_ids: ids,
-                            on: !song.favourite,
+                            content_ids: song.content_ids().map(str::to_owned).collect(),
+                            on,
                         });
                 }
             }
