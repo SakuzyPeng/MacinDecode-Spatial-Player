@@ -17,19 +17,25 @@ pub(super) struct Store {
     connection: Connection,
     pub(super) v1_backup: Option<PathBuf>,
 }
-/// Which rows [`Store::probe_jobs`] lists.
-pub(super) enum ProbeJobs {
-    /// Every row, the media of these playlists first.
-    All { first: Vec<PlaylistId> },
-    /// Rows never probed, such as files just added.
-    Unprobed,
-    /// One row, such as a relocated file.
-    Media(MediaId),
-}
 pub(super) struct Change {
     pub view: Option<PlaylistId>,
     pub message: String,
     pub media_error: Option<(MediaId, Option<String>)>,
+    /// Only the entries added or relocated by this transaction.
+    pub probes: Vec<Job>,
+}
+
+fn media_with_probe(row: &rusqlite::Row<'_>) -> rusqlite::Result<(MediaId, Option<Known>)> {
+    let known = if let Some(version) = row.get(1)? {
+        Some(Known {
+            version,
+            stamp: row.get(2)?,
+            cover: row.get(3)?,
+        })
+    } else {
+        None
+    };
+    Ok((MediaId(row.get(0)?), known))
 }
 
 impl Store {
@@ -158,46 +164,22 @@ impl Store {
         };
         Ok(store)
     }
-    /// Rows for the prober. `first` lists go to the front, so what is on
-    /// screen fills in before the rest of the library.
-    pub fn probe_jobs(&self, which: ProbeJobs) -> Result<Vec<Job>> {
-        let none = -1i64;
-        let (first, media, unprobed) = match which {
-            ProbeJobs::All { first } => (first, none, false),
-            ProbeJobs::Unprobed => (Vec::new(), none, true),
-            ProbeJobs::Media(id) => (Vec::new(), id.0, false),
-        };
+    /// At startup, probe the two watched playlists first.
+    pub fn probe_jobs(&self, watched: [Option<PlaylistId>; 2]) -> Result<Vec<Job>> {
         let mut query = self.connection.prepare(
-            "SELECT m.id,m.path,p.probe_version,p.stamp,p.cover_key
+            "SELECT m.id,p.probe_version,p.stamp,p.cover_key,m.path
              FROM media m LEFT JOIN media_probe p ON p.media_id=m.id
-             WHERE (?3<0 OR m.id=?3) AND (NOT ?4 OR p.media_id IS NULL)
              ORDER BY m.id IN (SELECT media_id FROM entries WHERE playlist_id IN (?1,?2)) DESC, m.id",
         )?;
-        let parameters = params![
-            first.first().map_or(none, |id| id.0),
-            first.get(1).map_or(none, |id| id.0),
-            media,
-            unprobed,
-        ];
-        let rows = query.query_map(parameters, |r| {
-            Ok((
-                r.get::<_, i64>(0)?,
-                r.get::<_, Vec<u8>>(1)?,
-                r.get::<_, Option<u32>>(2)?,
-                r.get::<_, Option<String>>(3)?,
-                r.get::<_, Option<String>>(4)?,
-            ))
+        let rows = query.query_map(watched.map(|id| id.map(|id| id.0)), |row| {
+            Ok((media_with_probe(row)?, row.get::<_, Vec<u8>>(4)?))
         })?;
         rows.map(|row| {
-            let (media, path, version, stamp, cover) = row?;
+            let ((media, known), path) = row?;
             Ok(Job {
-                media: MediaId(media),
+                media,
                 path: decode_path(path)?,
-                known: version.zip(stamp).map(|(version, stamp)| Known {
-                    version,
-                    stamp,
-                    cover,
-                }),
+                known,
             })
         })
         .collect()
@@ -206,11 +188,20 @@ impl Store {
     /// Stores a batch of probe results in one transaction and returns what
     /// the interface should show. A result whose row has since moved to
     /// another path, or gone, is dropped: it describes some other file now.
-    pub fn save_probes(&mut self, batch: Vec<Probed>) -> Result<Vec<(MediaId, Arc<MediaInfo>)>> {
+    pub fn save_probes(
+        &mut self,
+        batch: Vec<Probed>,
+        watched: [Option<PlaylistId>; 2],
+    ) -> Result<Vec<(MediaId, Arc<MediaInfo>)>> {
+        let [browse, playing] = watched.map(|id| id.map(|id| id.0));
         let tx = self.connection.transaction()?;
         let mut applied = Vec::new();
         {
-            let mut current = tx.prepare("SELECT path FROM media WHERE id=?1")?;
+            let mut current = tx.prepare(
+                "SELECT path, EXISTS(SELECT 1 FROM entries
+                    WHERE media_id=?1 AND playlist_id IN (?2,?3))
+                 FROM media WHERE id=?1",
+            )?;
             let mut save = tx.prepare(
                 "INSERT INTO media_probe(media_id,probe_version,stamp,tags,format,cover_key)
                  VALUES(?1,?2,?3,?4,?5,?6)
@@ -219,10 +210,15 @@ impl Store {
                      cover_key=excluded.cover_key",
             )?;
             for result in batch {
-                let path: Option<Vec<u8>> = current
-                    .query_row([result.media.0], |r| r.get(0))
-                    .optional()?;
-                if path.as_deref() != Some(encode_path(&result.path).as_slice()) {
+                let Some((path, visible)) = current
+                    .query_row(params![result.media.0, browse, playing], |r| {
+                        Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, bool>(1)?))
+                    })
+                    .optional()?
+                else {
+                    continue;
+                };
+                if path != encode_path(&result.path) {
                     continue;
                 }
                 save.execute(params![
@@ -235,7 +231,10 @@ impl Store {
                     serde_json::to_string(&result.info.format)?,
                     result.info.cover,
                 ])?;
-                applied.push((result.media, Arc::new(result.info)));
+                // Hidden playlists pick up the stored result on their next snapshot.
+                if visible {
+                    applied.push((result.media, Arc::new(result.info)));
+                }
             }
         }
         tx.commit()?;
@@ -332,6 +331,7 @@ impl Store {
                 view: None,
                 message: String::new(),
                 media_error: Some((id, error)),
+                probes: Vec::new(),
             });
         }
         let mut session = self.session()?;
@@ -344,6 +344,7 @@ impl Store {
             .flatten();
         let tx = self.connection.transaction()?;
         let mut view = None;
+        let mut probes = Vec::new();
         let message = match mutation {
             Mutation::Create(name) => {
                 let name = checked_name(&name)?;
@@ -389,7 +390,10 @@ impl Store {
                 let mut media_insert = tx.prepare(
                     "INSERT INTO media(path,name) VALUES(?1,?2) ON CONFLICT(path) DO NOTHING",
                 )?;
-                let mut media_id = tx.prepare("SELECT id FROM media WHERE path=?1")?;
+                let mut media_id = tx.prepare(
+                    "SELECT m.id,p.probe_version,p.stamp,p.cover_key
+                     FROM media m LEFT JOIN media_probe p ON p.media_id=m.id WHERE m.path=?1",
+                )?;
                 let mut insert = tx.prepare(
                     "INSERT OR IGNORE INTO entries(playlist_id,media_id,position) VALUES(?1,?2,?3)",
                 )?;
@@ -400,10 +404,15 @@ impl Store {
                     };
                     let encoded = encode_path(source.path());
                     media_insert.execute(params![encoded, source.display_name()])?;
-                    let media: i64 = media_id.query_row([encoded], |r| r.get(0))?;
-                    if insert.execute(params![id.0, media, next])? == 0 {
+                    let (media, known) = media_id.query_row([encoded], media_with_probe)?;
+                    if insert.execute(params![id.0, media.0, next])? == 0 {
                         duplicates += 1;
                     } else {
+                        probes.push(Job {
+                            media,
+                            path: source.path().to_owned(),
+                            known,
+                        });
                         added += 1;
                         next += 1;
                     }
@@ -483,10 +492,20 @@ impl Store {
                 if collision.is_some() {
                     return Err("That file is already a different library item; copy the existing item into the desired lists instead".into());
                 }
-                tx.execute(
+                if tx.execute(
                     "UPDATE media SET path=?1,name=?2,error=NULL WHERE id=?3",
                     params![key, source.display_name(), id.0],
-                )?;
+                )? != 0
+                {
+                    // Equal size and mtime say nothing across different paths.
+                    // Invalidate before the new snapshot or a possible restart.
+                    tx.execute("DELETE FROM media_probe WHERE media_id=?1", [id.0])?;
+                    probes.push(Job {
+                        media: id,
+                        path: source.path().to_owned(),
+                        known: None,
+                    });
+                }
                 "Media location updated in every playlist".into()
             }
             Mutation::MediaError(id, error) => {
@@ -535,6 +554,7 @@ impl Store {
             view,
             message,
             media_error: None,
+            probes,
         })
     }
 }
@@ -879,8 +899,10 @@ mod tests {
         let paths: Vec<_> = (0..3)
             .map(|i| dir.path().join(format!("{i}.ac4")))
             .collect();
-        store.mutate(Mutation::Add(list, paths.clone())).unwrap();
-        let jobs = store.probe_jobs(ProbeJobs::Unprobed).unwrap();
+        let jobs = store
+            .mutate(Mutation::Add(list, paths.clone()))
+            .unwrap()
+            .probes;
         assert_eq!(jobs.len(), 3);
         assert!(jobs.iter().all(|job| job.known.is_none()));
         let entries = store.list(list).unwrap().unwrap().entries.clone();
@@ -902,20 +924,23 @@ mod tests {
             ))
             .unwrap();
         let applied = store
-            .save_probes(vec![
-                Probed {
-                    media: entries[0].media,
-                    path: paths[0].clone(),
-                    stamp: "s0".into(),
-                    info: info("Zero"),
-                },
-                Probed {
-                    media: entries[1].media,
-                    path: paths[1].clone(),
-                    stamp: "s1".into(),
-                    info: info("One"),
-                },
-            ])
+            .save_probes(
+                vec![
+                    Probed {
+                        media: entries[0].media,
+                        path: paths[0].clone(),
+                        stamp: "s0".into(),
+                        info: info("Zero"),
+                    },
+                    Probed {
+                        media: entries[1].media,
+                        path: paths[1].clone(),
+                        stamp: "s1".into(),
+                        info: info("One"),
+                    },
+                ],
+                [Some(list), None],
+            )
             .unwrap();
         assert_eq!(applied.len(), 1);
         let entries = store.list(list).unwrap().unwrap().entries.clone();
@@ -925,16 +950,54 @@ mod tests {
         );
         assert!(entries[1].info.is_none());
 
-        assert_eq!(store.probe_jobs(ProbeJobs::Unprobed).unwrap().len(), 2);
-        let one = store
-            .probe_jobs(ProbeJobs::Media(entries[0].media))
-            .unwrap();
-        assert_eq!(one.len(), 1);
-        assert_eq!(one[0].known.as_ref().unwrap().stamp, "s0");
-        let all = store
-            .probe_jobs(ProbeJobs::All { first: vec![list] })
-            .unwrap();
+        let all = store.probe_jobs([Some(list), None]).unwrap();
         assert_eq!(all.len(), 3);
+        assert_eq!(all[0].known.as_ref().unwrap().stamp, "s0");
+        assert!(all[1..].iter().all(|job| job.known.is_none()));
+    }
+
+    #[test]
+    fn hidden_probe_results_are_saved_without_sending_them_to_the_interface() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(&dir.path().join("db")).unwrap();
+        let browse = store.summaries().unwrap()[0].id;
+        let playing = store
+            .mutate(Mutation::Create("playing".into()))
+            .unwrap()
+            .view
+            .unwrap();
+        let hidden = store
+            .mutate(Mutation::Create("hidden".into()))
+            .unwrap()
+            .view
+            .unwrap();
+        let mut batch = Vec::new();
+        for list in [hidden, playing, browse] {
+            let path = dir.path().join(format!("{}.ac4", list.0));
+            let mut change = store.mutate(Mutation::Add(list, vec![path])).unwrap();
+            assert_eq!(change.probes.len(), 1);
+            let job = change.probes.pop().unwrap();
+            batch.push(Probed {
+                media: job.media,
+                path: job.path,
+                stamp: "stamp".into(),
+                info: MediaInfo::default(),
+            });
+        }
+        let watched = [Some(browse), Some(playing)];
+        let expected = [batch[1].media, batch[2].media];
+        let applied = store.save_probes(batch, watched).unwrap();
+        assert_eq!(
+            applied.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+            expected
+        );
+        assert!(
+            store.list(hidden).unwrap().unwrap().entries[0]
+                .info
+                .is_some()
+        );
+        let startup = store.probe_jobs(watched).unwrap();
+        assert_eq!([startup[0].media, startup[1].media], expected);
     }
 
     #[test]

@@ -477,17 +477,13 @@ fn run(
             let _ = own.send(Command::Probed(batch));
         })
     };
-    let queue_all = |store: &store::Store, watch: &Watch| {
-        let first = [watch.browse, watch.playing]
-            .into_iter()
-            .flatten()
-            .collect();
-        match store.probe_jobs(store::ProbeJobs::All { first }) {
-            Ok(jobs) => prober.queue(jobs),
-            Err(e) => emit(Event::Error(format!(
-                "Cannot list files to read tags from: {e}"
-            ))),
-        }
+    let queue_all = |store: &store::Store, watch: &Watch| match store
+        .probe_jobs([watch.browse, watch.playing])
+    {
+        Ok(jobs) => prober.queue(jobs),
+        Err(e) => emit(Event::Error(format!(
+            "Cannot list files to read tags from: {e}"
+        ))),
     };
     if let Some(store) = &store {
         queue_all(store, &watch);
@@ -500,7 +496,7 @@ fn run(
         // waiting on them, so they do not count towards `Done`.
         if let Command::Probed(batch) = command {
             if let Some(store) = &mut store {
-                match store.save_probes(batch) {
+                match store.save_probes(batch, [watch.browse, watch.playing]) {
                     Ok(items) if !items.is_empty() => emit(Event::Probed {
                         revision: watch.revision,
                         items,
@@ -598,15 +594,8 @@ fn run(
                             Ok(true)
                         }
                         Command::Mutate(mutation) => {
-                            let probe_next = match &mutation {
-                                Mutation::Add(..) => Some(store::ProbeJobs::Unprobed),
-                                Mutation::Relocate(id, _) => Some(store::ProbeJobs::Media(*id)),
-                                _ => None,
-                            };
                             let change = store.mutate(mutation)?;
-                            if let Some(which) = probe_next {
-                                prober.queue(store.probe_jobs(which)?);
-                            }
+                            prober.queue(change.probes);
                             watch.revision = watch.revision.saturating_add(1);
                             if let Some(view) = change.view {
                                 watch.browse = Some(view);

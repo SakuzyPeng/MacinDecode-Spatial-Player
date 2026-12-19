@@ -369,6 +369,60 @@ mod tests {
     }
 
     #[test]
+    fn relocation_invalidates_even_an_identical_stamp_and_readding_rechecks_the_file() {
+        use super::super::{Mutation, store::Store};
+
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().canonicalize().unwrap();
+        let db = dir.join("db");
+        let mut store = Store::open(&db).unwrap();
+        let list = store.summaries().unwrap()[0].id;
+        let watched = [Some(list), None];
+        let old = dir.join("old.m4a");
+        let new = dir.join("new.m4a");
+        let write = |path: &Path, title: &[u8]| {
+            std::fs::write(path, moov(&[data(*b"\xa9nam", title)])).unwrap();
+        };
+        write(&old, b"Old");
+        write(&new, b"New");
+        std::fs::File::options()
+            .write(true)
+            .open(&new)
+            .unwrap()
+            .set_modified(std::fs::metadata(&old).unwrap().modified().unwrap())
+            .unwrap();
+        assert_eq!(FileStamp::of(&old).unwrap(), FileStamp::of(&new).unwrap());
+
+        let scan = |store: &mut Store, jobs: &[Job], title: &str| {
+            assert_eq!(jobs.len(), 1);
+            let result = probe(&jobs[0], &dir.join("covers")).unwrap();
+            let applied = store.save_probes(vec![result], watched).unwrap();
+            assert_eq!(applied[0].1.tags.title.as_deref(), Some(title));
+        };
+        let added = store.mutate(Mutation::Add(list, vec![old])).unwrap();
+        scan(&mut store, &added.probes, "Old");
+        let moved = store
+            .mutate(Mutation::Relocate(added.probes[0].media, new.clone()))
+            .unwrap();
+        assert!(moved.probes[0].known.is_none());
+        assert!(store.list(list).unwrap().unwrap().entries[0].info.is_none());
+        // Restart before the worker has a chance to run the relocation job.
+        drop(store);
+        let mut store = Store::open(&db).unwrap();
+        let startup = store.probe_jobs(watched).unwrap();
+        scan(&mut store, &startup, "New");
+
+        let entry = store.list(list).unwrap().unwrap().entries[0].id;
+        store.mutate(Mutation::Remove(list, vec![entry])).unwrap();
+        write(&new, b"Changed");
+        let readded = store
+            .mutate(Mutation::Add(list, vec![new.clone(), new]))
+            .unwrap();
+        assert!(readded.probes[0].known.is_some());
+        scan(&mut store, &readded.probes, "Changed");
+    }
+
+    #[test]
     fn a_missing_file_keeps_what_was_known() {
         let dir = tempfile::tempdir().unwrap();
         assert!(probe(&job(&dir.path().join("gone.ac4"), None), dir.path()).is_none());
