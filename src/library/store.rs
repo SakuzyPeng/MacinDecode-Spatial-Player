@@ -20,8 +20,16 @@ pub(super) struct Store {
     connection: Connection,
     pub(super) v1_backup: Option<PathBuf>,
 }
+/// Catalog-only writes require neither a playlist snapshot nor cursor repair.
+pub(super) enum CatalogEdit {
+    Saved,
+    Reverted,
+    Favourite,
+}
+
 #[derive(Default)]
 pub(super) struct Change {
+    pub catalog_edit: Option<CatalogEdit>,
     pub view: Option<PlaylistId>,
     pub message: String,
     pub media_error: Option<(MediaId, Option<String>)>,
@@ -494,16 +502,19 @@ impl Store {
         reason = "each command shares one transaction with the repaired playback cursor"
     )]
     pub fn mutate(&mut self, mutation: Mutation) -> Result<Change> {
-        // Edits and favourites touch neither a list nor the cursor.
-        let mutation = match self.edit_library(mutation)? {
-            Ok(message) => {
-                return Ok(Change {
-                    message,
-                    ..Change::default()
-                });
-            }
-            Err(other) => other,
-        };
+        if matches!(
+            mutation,
+            Mutation::EditMetadata { .. }
+                | Mutation::RevertMetadata(_)
+                | Mutation::FavouriteSongs { .. }
+                | Mutation::FavouriteAlbum { .. }
+                | Mutation::FavouriteArtist { .. }
+        ) {
+            return Ok(Change {
+                catalog_edit: Some(self.edit_library(mutation)?),
+                ..Change::default()
+            });
+        }
         if let Mutation::MediaError(id, error) = mutation {
             self.connection.execute(
                 "UPDATE media SET error=?1 WHERE id=?2",
@@ -858,17 +869,12 @@ impl Store {
         Ok((edits, favourites))
     }
 
-    /// Carry out an edit or favourite mutation in one transaction, or hand
-    /// any other mutation back.
-    fn edit_library(
-        &mut self,
-        mutation: Mutation,
-    ) -> Result<std::result::Result<String, Mutation>> {
+    fn edit_library(&mut self, mutation: Mutation) -> Result<CatalogEdit> {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
         let tx = self.connection.transaction()?;
-        let message = match mutation {
+        let edit = match mutation {
             Mutation::EditMetadata { content_ids, patch } => {
                 for id in &content_ids {
                     let current: Option<String> = tx
@@ -894,13 +900,13 @@ impl Store {
                         )?;
                     }
                 }
-                "Edits saved; the audio files were not changed".to_owned()
+                CatalogEdit::Saved
             }
             Mutation::RevertMetadata(content_ids) => {
                 for id in &content_ids {
                     tx.execute("DELETE FROM track_overrides WHERE content_id=?1", [id])?;
                 }
-                "Edits reverted to the files' own values".to_owned()
+                CatalogEdit::Reverted
             }
             Mutation::FavouriteSongs { content_ids, on } => {
                 for id in &content_ids {
@@ -913,7 +919,7 @@ impl Store {
                         tx.execute("DELETE FROM favorite_tracks WHERE content_id=?1", [id])?;
                     }
                 }
-                String::new()
+                CatalogEdit::Favourite
             }
             Mutation::FavouriteAlbum { content_ids, on } => {
                 if on {
@@ -942,36 +948,16 @@ impl Store {
                         )?;
                     }
                 }
-                String::new()
+                CatalogEdit::Favourite
             }
             Mutation::FavouriteArtist { name, on } => {
-                let key = artist_key(&name);
-                if on {
-                    tx.execute(
-                        "INSERT OR IGNORE INTO favorite_artists(name,added_at) VALUES(?1,?2)",
-                        params![key, now],
-                    )?;
-                } else {
-                    // Remove legacy spellings too. Matching in Rust keeps the
-                    // same Unicode rules as the catalog without a schema change.
-                    let mut query = tx.prepare("SELECT name FROM favorite_artists")?;
-                    let mut aliases = Vec::new();
-                    for row in query.query_map([], |r| r.get::<_, String>(0))? {
-                        let stored = row?;
-                        if artist_key(&stored) == key {
-                            aliases.push(stored);
-                        }
-                    }
-                    for alias in aliases {
-                        tx.execute("DELETE FROM favorite_artists WHERE name=?1", [alias])?;
-                    }
-                }
-                String::new()
+                set_artist_favourite(&tx, &name, on, now)?;
+                CatalogEdit::Favourite
             }
-            other => return Ok(Err(other)),
+            _ => unreachable!("only catalog edits reach edit_library"),
         };
         tx.commit()?;
-        Ok(Ok(message))
+        Ok(edit)
     }
 
     pub fn roots(&self) -> Result<Vec<Root>> {
@@ -1058,6 +1044,31 @@ fn sync_attached_entry(
     cursor.entry.media = media;
     cursor.entry.source = stored_source(path)?;
     Ok(true)
+}
+
+fn set_artist_favourite(tx: &Connection, name: &str, on: bool, now: i64) -> Result<()> {
+    let key = artist_key(name);
+    if on {
+        tx.execute(
+            "INSERT OR IGNORE INTO favorite_artists(name,added_at) VALUES(?1,?2)",
+            params![key, now],
+        )?;
+    } else {
+        // Remove legacy spellings too. Matching in Rust keeps the
+        // same Unicode rules as the catalog without a schema change.
+        let mut query = tx.prepare("SELECT name FROM favorite_artists")?;
+        let mut aliases = Vec::new();
+        for row in query.query_map([], |r| r.get::<_, String>(0))? {
+            let stored = row?;
+            if artist_key(&stored) == key {
+                aliases.push(stored);
+            }
+        }
+        for alias in aliases {
+            tx.execute("DELETE FROM favorite_artists WHERE name=?1", [alias])?;
+        }
+    }
+    Ok(())
 }
 
 fn root_for_path(tx: &Connection, path: &Path) -> Result<Option<RootId>> {

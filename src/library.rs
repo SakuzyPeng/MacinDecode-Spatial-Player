@@ -156,6 +156,7 @@ enum Event {
     Boot(Box<AppPreferences>, SessionState, Option<PathBuf>),
     Snapshot(Snapshot),
     Message(String),
+    CatalogEdit(store::CatalogEdit),
     Error(String),
     MediaError {
         revision: u64,
@@ -433,6 +434,11 @@ impl LibraryController {
                         new: self.playing.clone(),
                     });
                 }
+                Event::CatalogEdit(edit) => match edit {
+                    store::CatalogEdit::Saved => self.set_message(tr::edit_saved),
+                    store::CatalogEdit::Reverted => self.set_message(tr::edit_reverted),
+                    store::CatalogEdit::Favourite => {}
+                },
                 Event::Message(message) => {
                     if !message.is_empty() {
                         self.set_message(message);
@@ -915,11 +921,6 @@ fn run(
                                     mutation,
                                     Mutation::Relocate(..)
                                         | Mutation::ResolveRelink { from: Some(_), .. }
-                                        | Mutation::EditMetadata { .. }
-                                        | Mutation::RevertMetadata(_)
-                                        | Mutation::FavouriteSongs { .. }
-                                        | Mutation::FavouriteAlbum { .. }
-                                        | Mutation::FavouriteArtist { .. }
                                 );
                             let change = store.mutate(mutation);
                             // Wait for the transaction. A rolled-back merge must
@@ -932,6 +933,11 @@ fn run(
                                 refresh_prompts(store);
                             }
                             let change = change?;
+                            if let Some(edit) = change.catalog_edit {
+                                catalog.touch();
+                                emit(Event::CatalogEdit(edit));
+                                return Ok(false);
+                            }
                             if affects_catalog {
                                 catalog.touch();
                             }

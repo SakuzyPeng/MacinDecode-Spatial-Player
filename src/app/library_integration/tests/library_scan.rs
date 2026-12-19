@@ -777,3 +777,36 @@ fn album_rename_keeps_the_current_detail() {
         app.shell.page
     );
 }
+
+#[test]
+fn edit_messages_follow_the_ui_language_and_leave_playlist_snapshots_alone() {
+    use crate::i18n::{Language, with_language};
+
+    let (_dir, mut app, ctx) = scanned_album();
+    let before = app.library.browse.clone().unwrap();
+    let ids: Vec<String> = app.library.catalog.songs[0]
+        .content_ids()
+        .map(str::to_owned)
+        .collect();
+    for (mutation, message) in [
+        (
+            Mutation::EditMetadata {
+                content_ids: ids.clone(),
+                patch: crate::library::overrides::TrackMetadataPatch {
+                    title: Some("Edited".to_owned()),
+                    ..Default::default()
+                },
+            },
+            tr::edit_saved as fn() -> String,
+        ),
+        (Mutation::RevertMetadata(ids), tr::edit_reverted),
+    ] {
+        app.library.mutate(mutation);
+        settle(&mut app, &ctx);
+        assert_eq!(app.library.message(), message());
+        with_language(Language::SimplifiedChinese, || {
+            assert_eq!(app.library.message(), message());
+        });
+        assert!(Arc::ptr_eq(&before, app.library.browse.as_ref().unwrap()));
+    }
+}
