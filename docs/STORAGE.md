@@ -55,6 +55,9 @@ macOS 的 Atmos 标识辅助音轨是缓存，换到新 ID 的缓存目录后按
 
 业务目录含 `library.sqlite3`、`settings.json`、`app.ron`。从 v1 升级时会留下完整副本 `library.sqlite3.v1-backup`，重名时追加 `.2`、`.3` 等后缀。**管理播放列表** 显示本次升级的备份文件名，确认无需回退后可以删除（见 [PLAYLISTS.md](PLAYLISTS.md#数据库版本)）。`sofa/` 放 HRIR，`hptf/` 放 AutoEq 耳机补偿曲线，`rooms/` 存放已导入的房间包。同一数据目录仍由现有操作系统文件锁保护。设置与播放列表继续通过 `LibraryController` 的单一工作线程提交，原有损坏保护、备份、浏览/播放分离及断点恢复均保留。
 
+`library.sqlite3` 中的 `track_overrides` 和三张 `favorite_*` 表保存用户的编辑与收藏。重新扫描无法重建这些记录。
+表结构沿用 v2，备份曲库时应保留这些表。详见[编辑信息与收藏](PLAYLISTS.md#编辑信息与收藏)。
+
 `sofa/` 和 `hptf/` 共用 `file_catalog` 的同一套机制，只由 `Kind` 区分接受的扩展名和用户看到的名词。后台递归扫描，不跟随符号链接；导入先写同目录临时文件，完成并同步后原子提交；同名同内容复用，不同内容追加指纹与序号，取消时删除本次临时文件。相对路径、SHA-256 和文件状态作为版本化派生索引写入现有 SQLite `metadata`，不更改媒体库 schema 或覆盖用户设置。
 
 派生名称全部来自 `Kind::slug`：工作线程是 `<slug>-catalog`，临时文件前缀是 `.<slug>-import-`，索引键是 `<slug>-index-v1`。SOFA 的 slug 就是 `sofa`，因此 `sofa-index-v1` 与旧版本写入的键一致，升级不会丢索引。一个文件夹只收自己的扩展名：`.sofa` 不会被当成补偿曲线，`.txt` 也不会被当成 HRIR，扫描时同样只清点自己那一类。

@@ -584,3 +584,318 @@ fn locate_on_an_unprobed_missing_file_never_starts_playback() {
     let _ = click_widget(&mut app, &ctx, pos, 1.15);
     assert!(app.cursor.is_none());
 }
+
+fn right_click(app: &mut PlayerApp, ctx: &egui::Context, pos: egui::Pos2, time: f64) {
+    for (pressed, at) in [(true, time), (false, time + 0.04)] {
+        let _ = ui_frame(
+            app,
+            ctx,
+            at,
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Secondary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+    }
+}
+
+fn text_at(output: &egui::FullOutput, label: &str) -> egui::Rect {
+    // The last one drawn: a menu is drawn over the page.
+    painted_text(output)
+        .into_iter()
+        .rfind(|(text, ..)| text == label)
+        .unwrap_or_else(|| panic!("{label:?} is not on screen"))
+        .1
+}
+
+/// Stage 4 end to end: a song's menu opens Edit info, saving rewrites the
+/// catalog but not the file, and the bookmarks reach the Favourites page.
+#[test]
+fn edit_info_and_favourites_go_through_the_library_and_leave_files_alone() {
+    let (dir, mut app, ctx) = scanned_album();
+    until(&mut app, &ctx, |a| {
+        a.library
+            .catalog
+            .songs
+            .iter()
+            .all(crate::library::catalog::Song::identified)
+    });
+    // The scanner walks the canonical root, even when the temp directory
+    // is reached through a symlink (e.g. /var on macOS).
+    let file = dir
+        .path()
+        .join("Music/Album/01 a.ec3")
+        .canonicalize()
+        .unwrap();
+    let before = fs::metadata(&file).unwrap();
+    let catalog = Arc::clone(&app.library.catalog);
+    let song = catalog
+        .songs
+        .iter()
+        .position(|s| s.versions[0].path == file)
+        .unwrap();
+    app.shell.page = shell::Page::Album(catalog.albums[catalog.songs[song].album].key.clone());
+    let _ = ui_frame(&mut app, &ctx, 0.0, vec![]);
+    let page = ui_frame(&mut app, &ctx, 0.1, vec![]);
+    let row = text_at(&page, &catalog.songs[song].title).center();
+    right_click(&mut app, &ctx, row, 0.2);
+    let menu = ui_frame(&mut app, &ctx, 0.3, vec![]);
+    click_widget(
+        &mut app,
+        &ctx,
+        text_at(&menu, &tr::edit_info()).center(),
+        0.4,
+    );
+    let dialog = app.shell.pages.edit.as_mut().expect("the dialog is open");
+    dialog.set(&tr::library_column_title(), "Renamed");
+    let open = ui_frame(&mut app, &ctx, 0.5, vec![]);
+    click_widget(
+        &mut app,
+        &ctx,
+        text_at(&open, &tr::edit_save()).center(),
+        0.6,
+    );
+    assert!(app.shell.pages.edit.is_none());
+    until(&mut app, &ctx, |a| {
+        a.library
+            .catalog
+            .songs
+            .iter()
+            .any(|s| s.title == "Renamed" && s.edited)
+    });
+    let after = fs::metadata(&file).unwrap();
+    assert_eq!(before.len(), after.len());
+    assert_eq!(before.modified().unwrap(), after.modified().unwrap());
+
+    // Favourite the song from its menu, then the album from its bookmark.
+    let page = ui_frame(&mut app, &ctx, 1.0, vec![]);
+    right_click(&mut app, &ctx, text_at(&page, "Renamed").center(), 1.1);
+    let menu = ui_frame(&mut app, &ctx, 1.2, vec![]);
+    click_widget(
+        &mut app,
+        &ctx,
+        text_at(&menu, &tr::favourite_add()).center(),
+        1.3,
+    );
+    until(&mut app, &ctx, |a| {
+        a.library.catalog.songs.iter().any(|s| s.favourite)
+    });
+    let page = ui_frame(&mut app, &ctx, 1.5, vec![]);
+    // The album's bookmark follows Shuffle play in the head's action row.
+    let shuffle = text_at(&page, &tr::library_shuffle_play());
+    click_widget(
+        &mut app,
+        &ctx,
+        egui::pos2(shuffle.right() + 35.0, shuffle.center().y),
+        1.6,
+    );
+    until(&mut app, &ctx, |a| a.library.catalog.albums[0].favourite);
+
+    app.shell.open(shell::Page::Favourites);
+    let _ = ui_frame(&mut app, &ctx, 2.0, vec![]);
+    let favourites = ui_frame(&mut app, &ctx, 2.1, vec![]);
+    let _ = text_at(&favourites, "Renamed");
+    let albums = format!("{} 1", tr::nav_albums());
+    let _ = text_at(&favourites, &format!("{} 1", tr::nav_songs()));
+    click_widget(&mut app, &ctx, text_at(&favourites, &albums).center(), 2.2);
+    assert_eq!(
+        app.shell.pages.favourites_tab(),
+        crate::app::pages::FavouritesTab::Albums
+    );
+}
+
+#[test]
+fn undo_does_not_restore_other_song_title() {
+    let (_dir, mut app, ctx) = scanned_album();
+    let cat = Arc::clone(&app.library.catalog);
+    app.shell.open(shell::Page::Albums);
+    let enter = |app: &mut PlayerApp, i: usize, t: f64| {
+        app.shell.pages.edit = Some(crate::app::edit_dialog::EditDialog::song(&cat, i));
+        let _ = ui_frame(app, &ctx, t, vec![]);
+        let opened = ui_frame(app, &ctx, t + 0.1, vec![]);
+        let title = text_at(&opened, &cat.songs[i].title).center();
+        let _ = click_widget(app, &ctx, title, t + 0.2);
+        assert!(
+            ctx.memory(|m| m.focused().is_some()),
+            "unable to focus title"
+        );
+    };
+    enter(&mut app, 0, 0.0);
+    let changed = ui_frame(&mut app, &ctx, 0.3, vec![egui::Event::Text("XYZ".into())]);
+    assert!(
+        painted_text(&changed)
+            .iter()
+            .any(|(s, ..)| s.contains("XYZ"))
+    );
+    click_widget(
+        &mut app,
+        &ctx,
+        text_at(&changed, &tr::edit_cancel()).center(),
+        0.5,
+    );
+    assert!(app.shell.pages.edit.is_none());
+    let _ = ui_frame(&mut app, &ctx, 0.6, vec![]);
+    enter(&mut app, 1, 0.9);
+    let typed = ui_frame(&mut app, &ctx, 1.21, vec![egui::Event::Text("ABC".into())]);
+    assert!(painted_text(&typed).iter().any(|(s, ..)| s.contains("ABC")));
+    let _ = ui_frame(
+        &mut app,
+        &ctx,
+        1.3,
+        vec![egui::Event::Key {
+            key: egui::Key::Z,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        }],
+    );
+    let frame = ui_frame(&mut app, &ctx, 1.4, vec![]);
+    let labels = painted_text(&frame)
+        .into_iter()
+        .map(|(s, ..)| s)
+        .collect::<Vec<_>>();
+    assert!(
+        labels.contains(&cat.songs[1].title),
+        "expected title {:?} after undo, labels={labels:?}",
+        cat.songs[1].title
+    );
+}
+
+#[test]
+fn playing_copy_still_has_bookmark() {
+    let (dir, mut app, ctx) = scanned_album();
+    let user = app.library.desired_browse.unwrap();
+    let original = dir.path().join("Music/Album/01 a.ec3");
+    let copy = dir.path().join("copy.ec3");
+    fs::copy(original, &copy).unwrap();
+    app.library.mutate(Mutation::Add(user, vec![copy]));
+    until(&mut app, &ctx, |a| a.library.catalog.copies == 1);
+    let entry = app.library.browse.as_ref().unwrap().entries[0].id;
+    app.play_browsed_entry(entry);
+    settle(&mut app, &ctx);
+    assert!(app.cursor.is_some());
+    assert!(
+        app.playing_song().is_some(),
+        "copy is playing, but has no matching song"
+    );
+}
+
+#[test]
+fn the_playback_bar_prefers_edited_titles_and_artists() {
+    let (_dir, mut app, ctx) = scanned_album();
+    let song = &app.library.catalog.songs[0];
+    let media = song.versions[0].media;
+    let ids = song.content_ids().map(str::to_owned).collect();
+    app.library.mutate(Mutation::EditMetadata {
+        content_ids: ids,
+        patch: crate::library::overrides::TrackMetadataPatch {
+            title: Some("Edited title".to_string()),
+            artist: Some("Edited artist".to_string()),
+            ..Default::default()
+        },
+    });
+    until(&mut app, &ctx, |a| {
+        a.library
+            .catalog
+            .songs
+            .iter()
+            .any(|s| s.title == "Edited title")
+    });
+    app.play_now(vec![media], 0);
+    settle(&mut app, &ctx);
+    app.shell.open(shell::Page::Songs);
+    let _ = ui_frame(&mut app, &ctx, 0.0, vec![]);
+    let frame = ui_frame(&mut app, &ctx, 0.1, vec![]);
+    let labels = painted_text(&frame)
+        .into_iter()
+        .filter(|(_, r, _)| r.top() > 670.0 && r.left() < 480.)
+        .map(|(s, ..)| s)
+        .collect::<Vec<_>>();
+    assert!(
+        labels.contains(&"Edited title".into()) && labels.contains(&"Edited artist".into()),
+        "bar={labels:?}"
+    );
+}
+
+#[test]
+fn album_rename_keeps_the_current_detail() {
+    let (_dir, mut app, ctx) = scanned_album();
+    let before = app.library.catalog.albums[0].key.clone();
+    app.shell.push(shell::Page::Album(before));
+    let _ = ui_frame(&mut app, &ctx, 0.0, vec![]);
+    let page = ui_frame(&mut app, &ctx, 0.1, vec![]);
+    click_widget(
+        &mut app,
+        &ctx,
+        text_at(&page, &tr::edit_info()).center(),
+        0.2,
+    );
+    app.shell
+        .pages
+        .edit
+        .as_mut()
+        .unwrap()
+        .set(&tr::library_column_album(), "New Album");
+    let open = ui_frame(&mut app, &ctx, 0.4, vec![]);
+    click_widget(
+        &mut app,
+        &ctx,
+        text_at(&open, &tr::edit_save()).center(),
+        0.6,
+    );
+    until(&mut app, &ctx, |a| {
+        a.library.catalog.albums[0].title.named() == Some("New Album")
+    });
+    let current = shell::Page::Album(app.library.catalog.albums[0].key.clone());
+    assert_eq!(app.shell.page, current);
+    let _ = ui_frame(&mut app, &ctx, 1.0, vec![]);
+    let after = ui_frame(&mut app, &ctx, 1.1, vec![]);
+    let text = painted_text(&after)
+        .into_iter()
+        .map(|(s, ..)| s)
+        .collect::<Vec<_>>();
+    assert!(
+        text.iter().any(|s| s == "New Album") && !text.contains(&tr::library_not_found()),
+        "page={:?},text={text:?}",
+        app.shell.page
+    );
+}
+
+#[test]
+fn edit_messages_follow_the_ui_language_and_leave_playlist_snapshots_alone() {
+    use crate::i18n::{Language, with_language};
+
+    let (_dir, mut app, ctx) = scanned_album();
+    let before = app.library.browse.clone().unwrap();
+    let ids: Vec<String> = app.library.catalog.songs[0]
+        .content_ids()
+        .map(str::to_owned)
+        .collect();
+    for (mutation, message) in [
+        (
+            Mutation::EditMetadata {
+                content_ids: ids.clone(),
+                patch: crate::library::overrides::TrackMetadataPatch {
+                    title: Some("Edited".to_owned()),
+                    ..Default::default()
+                },
+            },
+            tr::edit_saved as fn() -> String,
+        ),
+        (Mutation::RevertMetadata(ids), tr::edit_reverted),
+    ] {
+        app.library.mutate(mutation);
+        settle(&mut app, &ctx);
+        assert_eq!(app.library.message(), message());
+        with_language(Language::SimplifiedChinese, || {
+            assert_eq!(app.library.message(), message());
+        });
+        assert!(Arc::ptr_eq(&before, app.library.browse.as_ref().unwrap()));
+    }
+}

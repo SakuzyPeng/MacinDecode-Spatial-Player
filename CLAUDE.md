@@ -247,10 +247,14 @@ each frame.
 `ui()` draws one page at a time (`app::shell::Page`). The stage page (`app::stage_page` for its left
 column, plus `draw_meter_bank` and `draw_scene`) takes the whole window; every other page sits between
 the 84 px navigation rail and the 93 px playback bar (`app::shell`). `app::pages` draws the albums wall,
-an album, songs, artists, an artist, search and playlists from the immutable `library::catalog::Catalog`,
+an album, songs, artists, an artist, search, favourites and playlists from the immutable `library::catalog::Catalog`,
 which `player-library` rebuilds when it goes quiet (and at least every 2 s during a scan). Playing from
 the library goes through `Mutation::PlayNow`, which fills the system "Now Playing" list in one
-transaction; playback starts on `Notice::Play` after it commits. The settings page draws the old
+transaction; playback starts on `Notice::Play` after it commits. Edit info (`app::edit_dialog`) and the
+favourite bookmarks send `Mutation::EditMetadata` / `RevertMetadata` / `Favourite*`. The library worker
+stores edits and track or album favourites by content ID and artist favourites by lowercased name. The
+worker marks the catalog for rebuild and leaves the playlist snapshots and audio files untouched.
+The catalog indexes every media ID, including folded copies, for playback and detail navigation. The settings page draws the old
 settings window's sections in place; there is no settings viewport any more. Design A's rules (no
 rounded corners or circles, ruled regions, the 57/93 px bands, boxed controls, `theme` tokens only) are
 in `docs/LIBRARY_PLAN.md`. The test harness draws pages exactly as `ui()` does (`draw_window`), and

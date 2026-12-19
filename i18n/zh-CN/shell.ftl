@@ -4,6 +4,7 @@ nav-songs = 歌曲
 nav-artists = 艺人
 nav-playlists = 播放列表
 nav-search = 搜索
+nav-favourites = 收藏
 nav-stage = 舞台
 nav-settings = 设置
 shell-back-to-library = 返回曲库

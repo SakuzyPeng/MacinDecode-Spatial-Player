@@ -19,6 +19,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use super::overrides::{Favourites, Overrides, TrackOverride, artist_key};
 use super::probe::{MediaInfo, Origin};
 use crate::media::MediaCodec;
 use crate::media::format::Format;
@@ -73,6 +74,9 @@ impl AlbumArtist {
 #[derive(Debug, Clone)]
 pub struct Version {
     pub media: MediaId,
+    /// The key of this version's edits and favourite; `None` until the
+    /// scanner has read the whole track.
+    pub content_id: Option<String>,
     pub path: PathBuf,
     /// This file's own title, which may carry a suffix such as "(Dolby Atmos)".
     pub title: String,
@@ -89,13 +93,32 @@ pub struct Song {
     pub artist_from: Origin,
     /// Index into [`Catalog::albums`].
     pub album: usize,
+    /// Effective fields of this song, before the album-wide vote and fallbacks.
+    pub album_artist: Option<String>,
+    pub year: Option<u16>,
+    pub genre: Option<String>,
     pub disc: Option<u16>,
     pub track: Option<u16>,
     /// At least one; the first is the one played by default.
     pub versions: Vec<Version>,
+    /// Any of its versions is a favourite song.
+    pub favourite: bool,
+    /// Any of its versions carries the user's edits.
+    pub edited: bool,
 }
 
 impl Song {
+    /// Mutations must reach every version. Writing only the known IDs could
+    /// split one song into two as soon as its edited title takes effect.
+    pub fn identified(&self) -> bool {
+        self.versions.iter().all(|v| v.content_id.is_some())
+    }
+
+    /// Known keys for display, including during a scan. Check `identified`
+    /// before using these to edit or favourite the song.
+    pub fn content_ids(&self) -> impl Iterator<Item = &str> {
+        self.versions.iter().filter_map(|v| v.content_id.as_deref())
+    }
     pub fn duration_ms(&self) -> Option<u64> {
         self.versions[0].format.duration_ms
     }
@@ -120,6 +143,8 @@ pub struct Album {
     pub duration_ms: u64,
     /// Songs whose title is the file name.
     pub untitled: usize,
+    /// Any of its songs is in a favourite album group.
+    pub favourite: bool,
 }
 
 impl Album {
@@ -135,6 +160,7 @@ impl Album {
 #[derive(Debug, Clone)]
 pub struct Artist {
     pub name: String,
+    pub favourite: bool,
     /// Albums the artist owns or sings on.
     pub albums: Vec<usize>,
     /// Songs the artist sings.
@@ -146,11 +172,26 @@ pub struct Catalog {
     pub songs: Vec<Song>,
     pub albums: Vec<Album>,
     pub artists: Vec<Artist>,
+    /// Each media row, including folded copies, maps to a song and version.
+    by_media: HashMap<MediaId, (usize, usize)>,
     /// Rows not listed because another row holds the same content.
     pub copies: usize,
 }
 
 impl Catalog {
+    pub fn version_for(&self, media: MediaId) -> Option<(usize, &Version)> {
+        let &(song, version) = self.by_media.get(&media)?;
+        Some((song, &self.songs[song].versions[version]))
+    }
+
+    /// The representative spelling may change when albums are reordered.
+    pub fn artist(&self, name: &str) -> Option<&Artist> {
+        self.artists
+            .binary_search_by_key(&artist_key(name), |a| artist_key(&a.name))
+            .ok()
+            .map(|i| &self.artists[i])
+    }
+
     pub fn album(&self, key: &str) -> Option<usize> {
         self.albums.iter().position(|a| a.key == key)
     }
@@ -179,6 +220,7 @@ const VERSION_DURATION_SLACK_MS: u64 = 2_000;
 /// Per row, after the first pass.
 struct Pending<'a> {
     row: &'a Row,
+    copies: usize,
     format: &'a Format,
     title: String,
     title_from: Origin,
@@ -186,8 +228,10 @@ struct Pending<'a> {
     artist_from: Origin,
     album: Name,
     album_from: Origin,
-    /// From the tag; `None` is decided by the group.
-    album_artist: Option<String>,
+    album_artist: Option<&'a str>,
+    edit: &'a TrackOverride,
+    disc: Option<u16>,
+    track: Option<u16>,
     group: String,
 }
 
@@ -202,38 +246,73 @@ struct Pending<'a> {
     clippy::too_many_lines,
     reason = "the two passes of the ported aggregation are kept together"
 )]
+#[cfg(test)]
 pub fn build(rows: &[Row], roots: &[PathBuf]) -> Catalog {
-    let (rows, copies) = fold_copies(rows);
-    let mut pending: Vec<Pending> = Vec::with_capacity(rows.len());
-    for (row, _) in &rows {
+    build_with(rows, roots, &Overrides::default(), &Favourites::default())
+}
+
+/// [`build`], with the user's edits applied where the scan's values were and
+/// their favourites marked. An edited album artist regroups the song, which
+/// is how two folders of one album are joined.
+#[allow(
+    clippy::too_many_lines,
+    reason = "the two passes of the ported aggregation are kept together"
+)]
+pub fn build_with(
+    rows: &[Row],
+    roots: &[PathBuf],
+    edits: &Overrides,
+    favourites: &Favourites,
+) -> Catalog {
+    let Folded { kept, aliases } = fold_copies(rows);
+    let unedited = TrackOverride::default();
+    let mut pending: Vec<Pending> = Vec::with_capacity(kept.len());
+    for &(row, copies) in &kept {
         let Some(format) = row.info.format.as_ref() else {
             continue;
         };
         let tags = &row.info.tags;
+        let edit = row
+            .content_id
+            .as_deref()
+            .and_then(|id| edits.get(id))
+            .unwrap_or(&unedited);
         let (dir_artist, dir_album) = folder_hint(&row.path, roots);
-        let (title, title_from) = row.info.title(&row.path);
+        let (title, title_from) = match &edit.title {
+            Some(title) => (std::borrow::Cow::Owned(title.clone()), Origin::UserEdit),
+            None => row.info.title(&row.path),
+        };
         // Without tags, fall back on the Artist/Album/Track folder layout:
         // folding every untagged file into one unknown album would ruin the
         // album view, and folder names are usually how people organise files.
         let (artist, artist_from) = match (nonempty(tags.artist.as_deref()), dir_artist) {
+            _ if edit.artist.is_some() => (
+                Name::Named(edit.artist.clone().unwrap_or_default()),
+                Origin::UserEdit,
+            ),
             (Some(artist), _) => (Name::Named(artist.to_owned()), Origin::Tag),
             (None, Some(folder)) => (Name::Named(folder), Origin::Folder),
             (None, None) => (Name::Unknown, Origin::Folder),
         };
         let (album, album_from) = match (nonempty(tags.album.as_deref()), dir_album) {
+            _ if edit.album.is_some() => (
+                Name::Named(edit.album.clone().unwrap_or_default()),
+                Origin::UserEdit,
+            ),
             (Some(album), _) => (Name::Named(album.to_owned()), Origin::Tag),
             (None, Some(folder)) => (Name::Named(folder), Origin::Folder),
             (None, None) => (Name::Unknown, Origin::Folder),
         };
-        let album_artist = nonempty(tags.album_artist.as_deref()).map(str::to_owned);
+        let album_artist = nonempty(tags.album_artist.as_deref());
         let group = album_group_key(
             album.named().unwrap_or(""),
-            None,
-            album_artist.as_deref(),
+            edit.album_artist.as_deref(),
+            album_artist,
             &row.path,
         );
         pending.push(Pending {
             row,
+            copies,
             format,
             title: title.into_owned(),
             title_from,
@@ -242,6 +321,9 @@ pub fn build(rows: &[Row], roots: &[PathBuf]) -> Catalog {
             album,
             album_from,
             album_artist,
+            edit,
+            disc: edit.disc.or(tags.disc),
+            track: edit.track.or(tags.track),
             group,
         });
     }
@@ -274,8 +356,12 @@ pub fn build(rows: &[Row], roots: &[PathBuf]) -> Catalog {
                             .map(|n| n.to_string_lossy().trim().to_lowercase())
                     })
                     .collect(),
-                user_album_artist: None,
-                mergeable: first.album != Name::Unknown,
+                // A tagged member may precede a matching user assignment.
+                // Other assignments of the same artist already share the key.
+                mergeable: first.album != Name::Unknown
+                    && members
+                        .iter()
+                        .all(|&i| pending[i].edit.album_artist.is_none()),
                 key: key.to_owned(),
                 members,
             }
@@ -295,7 +381,6 @@ pub fn build(rows: &[Row], roots: &[PathBuf]) -> Catalog {
     let mut merged: Vec<(String, Vec<usize>)> = merged.into_values().collect();
     merged.sort_by(|a, b| a.0.cmp(&b.0));
 
-    let copies_of: HashMap<MediaId, usize> = rows.iter().map(|(row, n)| (row.media, *n)).collect();
     let mut albums = Vec::with_capacity(merged.len());
     let mut songs = Vec::with_capacity(pending.len());
     for (key, mut members) in merged {
@@ -304,23 +389,29 @@ pub fn build(rows: &[Row], roots: &[PathBuf]) -> Catalog {
         let album = albums.len();
         let first_song = songs.len();
         let mut tagged = Vec::new();
+        let mut user = Vec::new();
         for group in versions_of(&pending, &members) {
-            if let Some(name) = group
+            let chosen = group
                 .iter()
-                .find_map(|&i| pending[i].album_artist.as_deref())
-            {
+                .find_map(|&i| pending[i].edit.album_artist.as_deref());
+            let tag = group.iter().find_map(|&i| pending[i].album_artist);
+            if let Some(name) = chosen {
+                user.push(name);
+            } else if let Some(name) = tag {
                 tagged.push(name);
             }
-            songs.push(song(&pending, &group, album, &copies_of));
+            songs.push(song(&pending, &group, album, chosen.or(tag)));
         }
-        let (artist, artist_from) = album_artist(&songs[first_song..], &tagged);
+        // The user's album artist outranks the tags; the group key already
+        // keeps songs with different ones apart.
+        let (artist, artist_from) = match majority(&user) {
+            Some(name) => (AlbumArtist::Named(name), Origin::UserEdit),
+            None => album_artist(&songs[first_song..], &tagged),
+        };
         // Year and genre come from the first song that has one, so a few
         // untagged songs cannot clear them.
-        let year = members.iter().find_map(|&i| pending[i].row.info.tags.year);
-        let genre = members
-            .iter()
-            .find_map(|&i| nonempty(pending[i].row.info.tags.genre.as_deref()))
-            .map(str::to_owned);
+        let year = songs[first_song..].iter().find_map(|s| s.year);
+        let genre = songs[first_song..].iter().find_map(|s| s.genre.clone());
         // The disc-stripped majority: merged discs are named after the album,
         // not after one disc.
         let names: Vec<&str> = members
@@ -328,10 +419,9 @@ pub fn build(rows: &[Row], roots: &[PathBuf]) -> Catalog {
             .filter_map(|&i| pending[i].album.named().map(strip_disc_suffix))
             .collect();
         let title = majority(&names).map_or(Name::Unknown, Name::Named);
-        let title_from = members
-            .iter()
-            .map(|&i| pending[i].album_from)
-            .find(|&from| from == Origin::Tag)
+        let title_from = [Origin::UserEdit, Origin::Tag]
+            .into_iter()
+            .find(|&wanted| members.iter().any(|&i| pending[i].album_from == wanted))
             .unwrap_or(Origin::Folder);
         let cover = members
             .iter()
@@ -370,11 +460,49 @@ pub fn build(rows: &[Row], roots: &[PathBuf]) -> Catalog {
                 .iter()
                 .filter(|&&s| songs[s].title_from == Origin::FileName)
                 .count(),
+            favourite: false,
             songs: indexes,
             codecs,
         });
     }
-    sort_albums(albums, songs, copies)
+    let mut catalog = sort_albums(albums, songs, aliases.len());
+    catalog.by_media.reserve(kept.len() + aliases.len());
+    for (s, song) in catalog.songs.iter().enumerate() {
+        for (v, version) in song.versions.iter().enumerate() {
+            catalog.by_media.insert(version.media, (s, v));
+        }
+    }
+    for (media, slot) in aliases {
+        let representative = kept[slot].0.media;
+        catalog
+            .by_media
+            .insert(media, catalog.by_media[&representative]);
+    }
+    mark_favourites(&mut catalog, favourites);
+    catalog
+}
+
+fn mark_favourites(catalog: &mut Catalog, favourites: &Favourites) {
+    for song in &mut catalog.songs {
+        let favourite = song.content_ids().any(|id| favourites.tracks.contains(id));
+        song.favourite = favourite;
+    }
+    for album in &mut catalog.albums {
+        let songs = &catalog.songs;
+        album.favourite =
+            favourites.has_album(album.songs.iter().flat_map(|&s| songs[s].content_ids()));
+    }
+    if !favourites.artists.is_empty() {
+        // Older libraries stored the original spelling.
+        let keys: HashSet<_> = favourites
+            .artists
+            .iter()
+            .map(|name| artist_key(name))
+            .collect();
+        for artist in &mut catalog.artists {
+            artist.favourite = keys.contains(&artist_key(&artist.name));
+        }
+    }
 }
 
 fn album_artist(songs: &[Song], tagged: &[&str]) -> (AlbumArtist, Origin) {
@@ -431,19 +559,19 @@ fn sort_albums(mut albums: Vec<Album>, mut songs: Vec<Song>, copies: usize) -> C
         songs,
         albums,
         artists,
+        by_media: HashMap::new(),
         copies,
     }
 }
 
 fn artists(albums: &[Album], songs: &[Song]) -> Vec<Artist> {
     fn artist<'a>(by_name: &'a mut HashMap<String, Artist>, name: &str) -> &'a mut Artist {
-        by_name
-            .entry(name.to_lowercase())
-            .or_insert_with(|| Artist {
-                name: name.to_owned(),
-                albums: Vec::new(),
-                songs: Vec::new(),
-            })
+        by_name.entry(artist_key(name)).or_insert_with(|| Artist {
+            name: name.to_owned(),
+            favourite: false,
+            albums: Vec::new(),
+            songs: Vec::new(),
+        })
     }
     let mut by_name: HashMap<String, Artist> = HashMap::new();
     for (index, album) in albums.iter().enumerate() {
@@ -467,24 +595,25 @@ fn artists(albums: &[Album], songs: &[Song]) -> Vec<Artist> {
         artist.albums.sort_unstable();
         artist.songs.sort_by_key(|&s| (songs[s].album, s));
     }
-    artists.sort_by(|a, b| {
-        a.name
-            .to_lowercase()
-            .cmp(&b.name.to_lowercase())
-            .then_with(|| a.name.cmp(&b.name))
-    });
+    artists.sort_by_cached_key(|a| artist_key(&a.name));
     artists
+}
+
+struct Folded<'a> {
+    kept: Vec<(&'a Row, usize)>,
+    /// Point at a slot, since a better representative may replace its row.
+    aliases: Vec<(MediaId, usize)>,
 }
 
 /// Prefer a present copy, then a library folder, then the first path.
 /// Keep a representative even when every copy is temporarily unavailable.
-fn fold_copies(rows: &[Row]) -> (Vec<(&Row, usize)>, usize) {
+fn fold_copies(rows: &[Row]) -> Folded<'_> {
     fn rank(row: &Row) -> (bool, bool, &Path) {
         (row.unavailable, row.root.is_none(), &row.path)
     }
     let mut by_content: HashMap<&str, usize> = HashMap::new();
     let mut kept: Vec<(&Row, usize)> = Vec::with_capacity(rows.len());
-    let mut copies = 0;
+    let mut aliases = Vec::new();
     for row in rows {
         if row.info.format.is_none() {
             continue;
@@ -494,11 +623,13 @@ fn fold_copies(rows: &[Row]) -> (Vec<(&Row, usize)>, usize) {
             .as_deref()
             .and_then(|id| by_content.get(id).copied())
         {
-            copies += 1;
             kept[at].1 += 1;
-            if rank(row) < rank(kept[at].0) {
-                kept[at].0 = row;
-            }
+            let other = if rank(row) < rank(kept[at].0) {
+                std::mem::replace(&mut kept[at].0, row)
+            } else {
+                row
+            };
+            aliases.push((other.media, at));
         } else {
             if let Some(id) = row.content_id.as_deref() {
                 by_content.insert(id, kept.len());
@@ -506,7 +637,7 @@ fn fold_copies(rows: &[Row]) -> (Vec<(&Row, usize)>, usize) {
             kept.push((row, 0));
         }
     }
-    (kept, copies)
+    Folded { kept, aliases }
 }
 
 /// Songs of one album, each a list of members that are versions of it.
@@ -537,7 +668,7 @@ fn versions_of(pending: &[Pending], members: &[usize]) -> Vec<Vec<usize>> {
 
 fn same_song(a: &Pending, b: &Pending) -> bool {
     let agree = |x: Option<u16>, y: Option<u16>| x.is_none() || y.is_none() || x == y;
-    let tags = (&a.row.info.tags, &b.row.info.tags);
+    let tags = (a, b);
     let durations = match (a.format.duration_ms, b.format.duration_ms) {
         (Some(x), Some(y)) => x.abs_diff(y) <= VERSION_DURATION_SLACK_MS,
         _ => true,
@@ -545,28 +676,28 @@ fn same_song(a: &Pending, b: &Pending) -> bool {
     agree(tags.0.disc, tags.1.disc) && agree(tags.0.track, tags.1.track) && durations
 }
 
-fn song(
-    pending: &[Pending],
-    group: &[usize],
-    album: usize,
-    copies: &HashMap<MediaId, usize>,
-) -> Song {
+fn song(pending: &[Pending], group: &[usize], album: usize, album_artist: Option<&str>) -> Song {
     let mut versions: Vec<&Pending> = group.iter().map(|&i| &pending[i]).collect();
     versions.sort_by(|a, b| {
         codec_rank(a.format.codec)
             .cmp(&codec_rank(b.format.codec))
             .then_with(|| a.row.path.cmp(&b.row.path))
     });
-    // The plainest title names the song: "Song" rather than
-    // "Song (Dolby Atmos)", which names one version of it.
+    // A user's title names the song; otherwise the plainest tagged one,
+    // "Song" rather than "Song (Dolby Atmos)", which names one version of it.
+    let rank = |from: Origin| match from {
+        Origin::UserEdit => 0,
+        Origin::Tag => 1,
+        _ => 2,
+    };
     let named = versions
         .iter()
-        .min_by_key(|p| (p.title_from != Origin::Tag, p.title.chars().count()))
+        .min_by_key(|p| (rank(p.title_from), p.title.chars().count()))
         .copied()
         .unwrap_or(versions[0]);
     let artist = versions
         .iter()
-        .find(|p| p.artist_from == Origin::Tag)
+        .min_by_key(|p| rank(p.artist_from))
         .copied()
         .unwrap_or(versions[0]);
     let mode = |pick: fn(&Pending) -> Option<u16>| {
@@ -586,18 +717,35 @@ fn song(
         artist: artist.artist.clone(),
         artist_from: artist.artist_from,
         album,
-        disc: mode(|p| p.row.info.tags.disc),
-        track: mode(|p| p.row.info.tags.track),
+        album_artist: album_artist.map(str::to_owned),
+        year: versions
+            .iter()
+            .find_map(|p| p.edit.year)
+            .or_else(|| versions.iter().find_map(|p| p.row.info.tags.year)),
+        genre: versions
+            .iter()
+            .find_map(|p| p.edit.genre.as_deref())
+            .or_else(|| {
+                versions
+                    .iter()
+                    .find_map(|p| nonempty(p.row.info.tags.genre.as_deref()))
+            })
+            .map(str::to_owned),
+        disc: mode(|p| p.disc),
+        track: mode(|p| p.track),
         versions: versions
             .iter()
             .map(|p| Version {
                 media: p.row.media,
+                content_id: p.row.content_id.clone(),
                 path: p.row.path.clone(),
                 title: p.title.clone(),
                 format: p.format.clone(),
-                copies: copies.get(&p.row.media).copied().unwrap_or(0),
+                copies: p.copies,
             })
             .collect(),
+        favourite: false,
+        edited: versions.iter().any(|p| !p.edit.is_empty()),
     }
 }
 
@@ -734,9 +882,7 @@ struct GroupInfo {
     /// Folder names, without their paths: the fallback evidence where
     /// there is no artwork to compare.
     dir_names: HashSet<String>,
-    user_album_artist: Option<String>,
-    /// Files without an album name do not merge: unrelated loose files
-    /// matched by artwork would make an album that does not exist.
+    /// Only named albums without an explicit user assignment may merge.
     mergeable: bool,
     members: Vec<usize>,
 }
@@ -749,8 +895,7 @@ struct GroupInfo {
 /// hand, are almost certainly one album (a 116-song compilation across six
 /// artist folders was only recognisable this way).
 ///
-/// Two guards: only same-named groups are compared, and where either side has
-/// a user-chosen album artist both must agree.
+/// Only same-named groups without a user-chosen album artist are compared.
 fn merge_groups_by_cover(groups: &[GroupInfo]) -> Vec<usize> {
     fn find(parent: &mut [usize], mut i: usize) -> usize {
         while parent[i] != i {
@@ -775,11 +920,6 @@ fn merge_groups_by_cover(groups: &[GroupInfo]) -> Vec<usize> {
         for (bi, &i) in bucket.iter().enumerate() {
             for &j in &bucket[bi + 1..] {
                 let (a, b) = (&groups[i], &groups[j]);
-                if (a.user_album_artist.is_some() || b.user_album_artist.is_some())
-                    && a.user_album_artist != b.user_album_artist
-                {
-                    continue;
-                }
                 let by_cover = !a.covers.is_disjoint(&b.covers);
                 // The fallback: exactly one side has no artwork at all and the
                 // folder names match. That is an album sitting in one place

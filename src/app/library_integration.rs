@@ -177,7 +177,12 @@ impl PlayerApp {
         self.inspection_media.clone()
     }
     pub(super) fn poll_library(&mut self, context: &egui::Context) {
+        let old_catalog = Arc::clone(&self.library.catalog);
         let notices = self.library.poll();
+        if !Arc::ptr_eq(&old_catalog, &self.library.catalog) {
+            self.shell
+                .follow_albums(&old_catalog, &self.library.catalog);
+        }
         let refreshed = notices
             .iter()
             .any(|notice| matches!(notice, Notice::PlayingChanged { .. }));

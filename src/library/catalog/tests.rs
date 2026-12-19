@@ -564,6 +564,11 @@ fn only_identical_content_is_folded() {
     assert_eq!(versions.len(), 2);
     let kept = versions.iter().find(|v| v.copies == 1).unwrap();
     assert_eq!(kept.path, Path::new("/m/甲/Album/song.m4a"));
+    for row in &rows {
+        let (index, version) = catalog.version_for(row.media).unwrap();
+        assert_eq!(index, 0);
+        assert_eq!(version.content_id, row.content_id);
+    }
 }
 
 #[test]
@@ -702,4 +707,183 @@ fn album_votes_per_song() {
     ]);
     assert_eq!(c.songs.len(), 2);
     assert_eq!(c.albums[0].artist, AlbumArtist::Various);
+}
+
+// ---- User edits ----------------------------------------------------------
+
+use crate::library::overrides::{Favourites, Overrides, TrackMetadataPatch, TrackOverride};
+
+fn identified(row: Row, id: &str) -> Row {
+    Row {
+        content_id: Some(id.into()),
+        ..row
+    }
+}
+
+fn album_artist_edit(ids: &[&str], name: &str) -> Overrides {
+    ids.iter()
+        .map(|id| {
+            (
+                (*id).to_owned(),
+                TrackOverride::default().merged(&TrackMetadataPatch {
+                    album_artist: Some(name.into()),
+                    ..Default::default()
+                }),
+            )
+        })
+        .collect()
+}
+
+/// Once the user names one side's album artist, artwork no longer merges it.
+#[test]
+fn a_user_album_artist_blocks_the_automatic_merge() {
+    let rows = vec![
+        identified(
+            covered("/m/甲/live/1.m4a", "A", "甲", "Live", "same"),
+            "c1-a",
+        ),
+        identified(
+            covered("/m/乙/live/1.m4a", "B", "乙", "Live", "same"),
+            "c1-b",
+        ),
+    ];
+    let roots = [PathBuf::from("/m")];
+    let before = build_with(&rows, &roots, &Overrides::default(), &Favourites::default());
+    assert_eq!(
+        before.albums.len(),
+        1,
+        "same name and cover merge by default"
+    );
+    let after = build_with(
+        &rows,
+        &roots,
+        &album_artist_edit(&["c1-a"], "甲"),
+        &Favourites::default(),
+    );
+    assert_eq!(after.albums.len(), 2);
+}
+
+/// An edited album artist regroups the songs: that is how two folders of one
+/// album are joined.
+#[test]
+fn a_user_album_artist_regroups_songs() {
+    let rows = vec![
+        identified(
+            at("/m/Sakuzyo/lang/1.m4a", "A", "Sakuzyo", "Language", None),
+            "c1-a",
+        ),
+        identified(
+            at(
+                "/m/Sakuzyo (削除)/lang/2.m4a",
+                "B",
+                "Sakuzyo (削除)",
+                "Language",
+                None,
+            ),
+            "c1-b",
+        ),
+    ];
+    let roots = [PathBuf::from("/m")];
+    let before = build_with(&rows, &roots, &Overrides::default(), &Favourites::default());
+    assert_eq!(before.albums.len(), 2, "two folders stay apart by default");
+    let after = build_with(
+        &rows,
+        &roots,
+        &album_artist_edit(&["c1-a", "c1-b"], "Sakuzyo"),
+        &Favourites::default(),
+    );
+    assert_eq!(after.albums.len(), 1);
+    assert_eq!(after.albums[0].artist, AlbumArtist::Named("Sakuzyo".into()));
+    assert_eq!(after.albums[0].artist_from, Origin::UserEdit);
+}
+
+/// An edit wins over the tag and is marked as the user's; a row without a
+/// content ID cannot be edited and keeps its tags.
+#[test]
+fn an_edit_beats_the_tag_and_is_marked() {
+    let rows = vec![
+        identified(
+            at("/m/x/a/1.m4a", "Tagged", "Artist", "Album", None),
+            "c1-a",
+        ),
+        at("/m/x/a/2.m4a", "Unread", "Artist", "Album", None),
+    ];
+    let edits: Overrides = [(
+        "c1-a".to_owned(),
+        TrackOverride::default().merged(&TrackMetadataPatch {
+            title: Some("Fixed".into()),
+            track: Some(Some(3)),
+            ..Default::default()
+        }),
+    )]
+    .into_iter()
+    .collect();
+    let catalog = build_with(
+        &rows,
+        &[PathBuf::from("/m")],
+        &edits,
+        &Favourites::default(),
+    );
+    let fixed = catalog.songs.iter().find(|s| s.title == "Fixed").unwrap();
+    assert_eq!(fixed.title_from, Origin::UserEdit);
+    assert_eq!(fixed.track, Some(3));
+    assert!(catalog.songs.iter().any(|s| s.title == "Unread"));
+}
+
+#[test]
+fn cover_merge_respects_user_album_artists_in_any_row_order() {
+    let mut rows = [
+        identified(
+            full("/m/a/1.m4a", "1", "A", "Live", Some("A"), Some("cover")),
+            "c1-a",
+        ),
+        identified(
+            full(
+                "/m/b/2.m4a",
+                "2",
+                "D",
+                "Live",
+                Some("D"),
+                Some("other cover"),
+            ),
+            "c1-b",
+        ),
+        identified(
+            full("/m/c/3.m4a", "3", "C", "Live", Some("C"), Some("cover")),
+            "c1-c",
+        ),
+    ];
+    let edits = album_artist_edit(&["c1-b"], "A");
+    let count = |rows: &[Row]| {
+        build_with(rows, &[], &edits, &Favourites::default())
+            .albums
+            .len()
+    };
+    let tagged_first = count(&rows);
+    rows.swap(0, 1);
+    let edited_first = count(&rows);
+    assert_eq!((tagged_first, edited_first), (2, 2));
+}
+
+#[test]
+fn reordering_albums_keeps_artist_favourites_under_another_spelling() {
+    let mut rows = [
+        identified(at("/m/a/1.m4a", "1", "Muse", "A", Some("Muse")), "c1-a"),
+        identified(at("/m/b/2.m4a", "2", "MUSE", "B", Some("MUSE")), "c1-b"),
+    ];
+    let mut favs = Favourites::default();
+    let build = |rows: &[Row], favs: &Favourites| build_with(rows, &[], &Overrides::new(), favs);
+    let first = build(&rows, &favs);
+    assert_eq!(first.artists.len(), 1);
+    favs.artists.insert(first.artists[0].name.clone());
+    assert!(build(&rows, &favs).artists[0].favourite);
+    Arc::make_mut(&mut rows[0].info).tags.album = Some("Z".to_owned());
+    let second = build(&rows, &favs);
+    assert_eq!(second.artists.len(), 1);
+    assert_eq!(second.artist("Muse").unwrap().name, "MUSE");
+    assert!(
+        second.artists[0].favourite,
+        "{:?} -> {:?}",
+        first.artists, second.artists
+    );
 }

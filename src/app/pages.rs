@@ -15,10 +15,11 @@
 )]
 use std::sync::{Arc, Weak};
 
+use super::edit_dialog::{EditDialog, Outcome};
 use super::shell::{BOTTOM_BAND, CELL, Icon, Page, TOP_BAND, icon_button, paint_icon, text};
 use super::{PlayerApp, egui, theme, tr};
-use crate::library::Origin;
 use crate::library::catalog::{Album, AlbumArtist, Catalog, Name, Song, Version};
+use crate::library::{Mutation, Origin};
 use crate::media::MediaCodec;
 use crate::media::format::Format;
 use crate::playlist::MediaId;
@@ -39,6 +40,14 @@ pub(super) enum CodecFilter {
     All,
     Codec(MediaCodec),
     Demo,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum FavouritesTab {
+    #[default]
+    Songs,
+    Albums,
+    Artists,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -66,6 +75,11 @@ pub(super) struct State {
     selected: Option<usize>,
     /// The song whose versions are offered, and where.
     versions: Option<(usize, Pos2)>,
+    /// The song whose right-click menu is open, and where.
+    song_menu: Option<(usize, Pos2)>,
+    /// The open Edit info dialog.
+    pub edit: Option<EditDialog>,
+    favourites: FavouritesTab,
     /// The codec to play when a song has a version in it; otherwise each
     /// song's first version.
     preferred: Option<MediaCodec>,
@@ -87,6 +101,7 @@ impl State {
             self.catalog = current;
             self.selected = None;
             self.versions = None;
+            self.song_menu = None;
             self.songs = Cache::default();
             self.found = Cache::default();
         }
@@ -114,6 +129,12 @@ impl State {
     pub(super) fn leave_page(&mut self) {
         self.pending_open = None;
         self.versions = None;
+        self.song_menu = None;
+    }
+
+    #[cfg(test)]
+    pub fn favourites_tab(&self) -> FavouritesTab {
+        self.favourites
     }
 
     #[cfg(test)]
@@ -142,6 +163,8 @@ enum Request {
     AddFolder,
     AddFiles,
     OpenFolder(std::path::PathBuf),
+    /// An edit or a favourite, for the library thread.
+    Mutate(Mutation),
 }
 
 /// A table column: a fixed width, or the one that takes what is left.
@@ -485,6 +508,7 @@ impl PlayerApp {
                     }
                     Page::Search => self.search_page(ui, area, &catalog, &mut requests),
                     Page::Playlists => self.playlists_page(ui, area),
+                    Page::Favourites => self.favourites_page(ui, area, &catalog, &mut requests),
                     Page::Settings => self.settings_page(ui, area),
                     Page::Stage => {}
                 }
@@ -516,6 +540,17 @@ impl PlayerApp {
                     self.choose_sources();
                 }
                 Request::OpenFolder(path) => self.library.open_containing_folder(path),
+                Request::Mutate(mutation) => self.library.mutate(mutation),
+            }
+        }
+        if let Some(dialog) = &mut self.shell.pages.edit {
+            match dialog.show(root.ctx()) {
+                Outcome::Open => {}
+                Outcome::Cancel => self.shell.pages.edit = None,
+                Outcome::Save(mutation) => {
+                    self.library.mutate(mutation);
+                    self.shell.pages.edit = None;
+                }
             }
         }
         if let Some((page, deadline)) = self.shell.pages.pending_open.take() {
@@ -535,6 +570,15 @@ impl PlayerApp {
         (!self.demo)
             .then(|| self.cursor.as_ref().map(|c| c.entry.media))
             .flatten()
+    }
+
+    /// The catalog song playback is on.
+    pub(super) fn playing_song(&self) -> Option<usize> {
+        let media = self.playing_media()?;
+        self.library
+            .catalog
+            .version_for(media)
+            .map(|(song, _)| song)
     }
 
     fn albums_page(
@@ -797,12 +841,9 @@ impl PlayerApp {
         };
         let year = album.year.map(|y| y.to_string()).unwrap_or_default();
         let band = Rect::from_min_max(pos2(tile.left(), cover.bottom()), tile.max);
-        let is_playing = playing.is_some_and(|m| {
-            album
-                .songs
-                .iter()
-                .any(|&s| catalog.songs[s].versions.iter().any(|v| v.media == m))
-        });
+        let is_playing = playing
+            .and_then(|m| catalog.version_for(m))
+            .is_some_and(|(s, _)| catalog.songs[s].album == index);
         self.paint_band(
             ui,
             band,
@@ -969,7 +1010,7 @@ impl PlayerApp {
                 }
             },
         );
-        for event in events {
+        for event in events.into_iter().filter(|e| !e.secondary) {
             if let Some(album) = album_at(event.row) {
                 requests.push(self.shell.pages.detail_click(
                     Page::Album(album.key.clone()),
@@ -1035,6 +1076,17 @@ impl PlayerApp {
             requests.push(Request::OpenFolder(
                 catalog.songs[album.songs[0]].versions[0].path.clone(),
             ));
+        }
+        let edit = tr::edit_info();
+        let edit_rect = Rect::from_min_size(
+            pos2(
+                show_rect.left() - 8.0 - button_width(ui, &edit),
+                show_rect.top(),
+            ),
+            vec2(button_width(ui, &edit), 30.0),
+        );
+        if button(ui, edit_rect, &edit, false, true).clicked() {
+            self.shell.pages.edit = Some(EditDialog::album(catalog, index));
         }
 
         // The head: the cover cell, then the name, the facts table and actions.
@@ -1216,7 +1268,22 @@ impl PlayerApp {
         if versioned > 0 {
             notes.push(tr::library_songs_with_versions(versioned));
         }
-        let mut note_x = shuffle_rect.right() + 16.0;
+        if let Some(on) = favourite_button(
+            ui,
+            pos2(shuffle_rect.right() + 8.0, y),
+            album.favourite,
+            album.songs.iter().all(|&s| catalog.songs[s].identified()),
+        ) {
+            requests.push(Request::Mutate(Mutation::FavouriteAlbum {
+                content_ids: album
+                    .songs
+                    .iter()
+                    .flat_map(|&s| catalog.songs[s].content_ids().map(str::to_owned))
+                    .collect(),
+                on,
+            }));
+        }
+        let mut note_x = shuffle_rect.right() + 8.0 + 30.0 + 16.0;
         // Which version every song plays, when the album has more than one codec.
         if album.codecs.len() > 1 {
             let choices: Vec<Option<MediaCodec>> = std::iter::once(None)
@@ -1314,15 +1381,15 @@ impl PlayerApp {
         columns.push(col(tr::library_column_layout(), 140.0));
         columns.push(right(tr::library_column_duration(), 80.0));
         let version_column = columns.len() - 3;
-        let playing = self.playing_media().and_then(|media| {
-            songs.iter().enumerate().find_map(|(row, &s)| {
-                catalog.songs[s]
-                    .versions
+        let playing = self
+            .playing_media()
+            .and_then(|media| catalog.version_for(media))
+            .and_then(|(song, version)| {
+                songs
                     .iter()
-                    .find(|v| v.media == media)
-                    .map(|v| (row, v))
-            })
-        });
+                    .position(|&s| s == song)
+                    .map(|row| (row, version))
+            });
         let lit = playing.map(|(row, _)| row);
         let selected = self.shell.pages.selected;
         let preferred = self.shell.pages.preferred;
@@ -1428,7 +1495,14 @@ impl PlayerApp {
         );
         for event in events {
             let song = &catalog.songs[songs[event.row]];
-            if event.column == version_column && song.versions.len() > 1 && !event.double {
+            if event.secondary {
+                self.shell.pages.selected = Some(songs[event.row]);
+                self.shell.pages.versions = None;
+                self.shell.pages.song_menu = Some((
+                    songs[event.row],
+                    ui.ctx().pointer_latest_pos().unwrap_or_default(),
+                ));
+            } else if event.column == version_column && song.versions.len() > 1 && !event.double {
                 // Offer the versions where the version cell is.
                 self.shell.pages.versions = Some((
                     songs[event.row],
@@ -1444,6 +1518,59 @@ impl PlayerApp {
             }
         }
         self.version_menu(ui, catalog, songs, requests);
+        self.song_menu(ui, catalog, songs, requests);
+    }
+
+    /// A song's right-click menu: edit its info, favourite it.
+    fn song_menu(
+        &mut self,
+        ui: &mut egui::Ui,
+        catalog: &Arc<Catalog>,
+        songs: &[usize],
+        requests: &mut Vec<Request>,
+    ) {
+        let Some((index, at)) = self.shell.pages.song_menu else {
+            return;
+        };
+        if !songs.contains(&index) {
+            self.shell.pages.song_menu = None;
+            return;
+        }
+        let song = &catalog.songs[index];
+        let identified = song.identified();
+        let mut close = false;
+        let area = egui::Area::new(ui.id().with("song-menu"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(at)
+            .show(ui.ctx(), |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    if ui.button(tr::edit_info()).clicked() {
+                        self.shell.pages.edit = Some(EditDialog::song(catalog, index));
+                        close = true;
+                    }
+                    let favourite = if song.favourite {
+                        tr::favourite_remove()
+                    } else {
+                        tr::favourite_add()
+                    };
+                    let response = ui.add_enabled(identified, egui::Button::new(favourite));
+                    if !identified {
+                        response.on_disabled_hover_text(tr::favourite_unidentified());
+                    } else if response.clicked() {
+                        requests.push(Request::Mutate(Mutation::FavouriteSongs {
+                            content_ids: song.content_ids().map(str::to_owned).collect(),
+                            on: !song.favourite,
+                        }));
+                        close = true;
+                    }
+                });
+            });
+        if close
+            || (ui.input(|i| i.pointer.any_pressed()) && !area.response.contains_pointer())
+            || ui.input(|i| i.key_pressed(egui::Key::Escape))
+        {
+            self.shell.pages.song_menu = None;
+        }
     }
 
     /// The versions of one song, to play one of them in its place.
@@ -1621,6 +1748,19 @@ impl PlayerApp {
         requests: &mut Vec<Request>,
     ) {
         let (_, body) = top_band(ui, area, &tr::nav_artists());
+        let all: Vec<usize> = (0..catalog.artists.len()).collect();
+        self.artist_table(ui, body, catalog, &all, "artists", requests);
+    }
+
+    fn artist_table(
+        &mut self,
+        ui: &mut egui::Ui,
+        body: Rect,
+        catalog: &Arc<Catalog>,
+        artists: &[usize],
+        id: &str,
+        requests: &mut Vec<Request>,
+    ) {
         let columns = [
             flex(tr::library_column_artist()),
             right(tr::library_column_albums(), 90.0),
@@ -1629,12 +1769,12 @@ impl PlayerApp {
         let events = table(
             ui,
             body,
-            "artists",
+            id,
             &columns,
-            catalog.artists.len(),
+            artists.len(),
             None,
             |painter, i, cells, _| {
-                let artist = &catalog.artists[i];
+                let artist = &catalog.artists[artists[i]];
                 cell_text(
                     painter,
                     cells[0],
@@ -1664,8 +1804,8 @@ impl PlayerApp {
                 );
             },
         );
-        for event in events {
-            let artist = &catalog.artists[event.row];
+        for event in events.into_iter().filter(|e| !e.secondary) {
+            let artist = &catalog.artists[artists[event.row]];
             requests.push(self.shell.pages.detail_click(
                 Page::Artist(artist.name.clone()),
                 event.double,
@@ -1700,7 +1840,7 @@ impl PlayerApp {
         {
             requests.push(Request::Back);
         }
-        let Some(artist) = catalog.artists.iter().find(|a| a.name == name) else {
+        let Some(artist) = catalog.artist(name) else {
             self.not_found(ui, body, requests);
             return;
         };
@@ -1709,7 +1849,7 @@ impl PlayerApp {
             painter,
             pos2(band.left() + 56.0, band.center().y),
             band.width() * 0.4,
-            name,
+            &artist.name,
             FontId::proportional(16.0),
             theme::TEXT,
         );
@@ -1739,6 +1879,17 @@ impl PlayerApp {
                 0,
             ));
         }
+        if let Some(on) = favourite_button(
+            ui,
+            pos2(play_rect.left() - 8.0 - 30.0, play_rect.top()),
+            artist.favourite,
+            true,
+        ) {
+            requests.push(Request::Mutate(Mutation::FavouriteArtist {
+                name: artist.name.clone(),
+                on,
+            }));
+        }
         self.song_table(
             ui,
             body,
@@ -1748,6 +1899,105 @@ impl PlayerApp {
             &format!("artist-{name}"),
             requests,
         );
+    }
+
+    /// Favourite songs, albums and artists, one kind at a time.
+    fn favourites_page(
+        &mut self,
+        ui: &mut egui::Ui,
+        area: Rect,
+        catalog: &Arc<Catalog>,
+        requests: &mut Vec<Request>,
+    ) {
+        let (band, body) = top_band(ui, area, &tr::nav_favourites());
+        let songs: Vec<usize> = (0..catalog.songs.len())
+            .filter(|&s| catalog.songs[s].favourite)
+            .collect();
+        let albums: Vec<usize> = (0..catalog.albums.len())
+            .filter(|&a| catalog.albums[a].favourite)
+            .collect();
+        let artists: Vec<usize> = (0..catalog.artists.len())
+            .filter(|&a| catalog.artists[a].favourite)
+            .collect();
+        let tabs = [
+            (
+                FavouritesTab::Songs,
+                format!("{} {}", tr::nav_songs(), songs.len()),
+            ),
+            (
+                FavouritesTab::Albums,
+                format!("{} {}", tr::nav_albums(), albums.len()),
+            ),
+            (
+                FavouritesTab::Artists,
+                format!("{} {}", tr::nav_artists(), artists.len()),
+            ),
+        ];
+        let labels: Vec<String> = tabs.iter().map(|(_, l)| l.clone()).collect();
+        let tab = self.shell.pages.favourites;
+        let chosen = tabs.iter().position(|(t, _)| *t == tab).unwrap_or(0);
+        let title_width = ui
+            .painter()
+            .layout_no_wrap(
+                tr::nav_favourites(),
+                FontId::proportional(16.0),
+                theme::TEXT,
+            )
+            .size()
+            .x;
+        let (group, clicked) = tool_group(
+            ui,
+            pos2(
+                band.left() + FIRST_COLUMN_INSET + title_width + 16.0,
+                band.center().y - 15.0,
+            ),
+            &labels,
+            chosen,
+        );
+        if let Some(i) = clicked {
+            self.shell.pages.favourites = tabs[i].0;
+        }
+        let empty = match tab {
+            FavouritesTab::Songs => songs.is_empty(),
+            FavouritesTab::Albums => albums.is_empty(),
+            FavouritesTab::Artists => artists.is_empty(),
+        };
+        if tab == FavouritesTab::Songs && !songs.is_empty() {
+            let play = tr::library_play_all();
+            let play_rect = Rect::from_min_size(
+                pos2(band.right() - 16.0 - button_width(ui, &play), group.top()),
+                vec2(button_width(ui, &play), 30.0),
+            );
+            if play_rect.left() > group.right() + 8.0
+                && button(ui, play_rect, &play, true, true).clicked()
+            {
+                requests.push(Request::Play(
+                    defaults(catalog, &songs, self.shell.pages.preferred),
+                    0,
+                ));
+            }
+        }
+        if empty {
+            ui.painter().text(
+                body.center(),
+                Align2::CENTER_CENTER,
+                tr::favourites_empty(),
+                FontId::proportional(12.0),
+                theme::LABEL,
+            );
+            return;
+        }
+        match tab {
+            FavouritesTab::Songs => {
+                self.song_table(ui, body, catalog, &songs, true, "favourite-songs", requests);
+            }
+            FavouritesTab::Albums => {
+                self.poster_wall(ui, body, catalog, &albums, false, requests);
+            }
+            FavouritesTab::Artists => {
+                self.artist_table(ui, body, catalog, &artists, "favourite-artists", requests);
+            }
+        }
     }
 
     fn search_page(
@@ -2258,6 +2508,39 @@ struct RowEvent {
     row: usize,
     column: usize,
     double: bool,
+    /// A right click, for the row's menu.
+    secondary: bool,
+}
+
+/// The bookmark toggle on a detail page or the playback bar.
+pub(super) fn favourite_button(
+    ui: &mut egui::Ui,
+    at: Pos2,
+    on: bool,
+    enabled: bool,
+) -> Option<bool> {
+    let label = if !enabled {
+        tr::favourite_unidentified()
+    } else if on {
+        tr::favourite_remove()
+    } else {
+        tr::favourite_add()
+    };
+    icon_button(
+        ui,
+        Rect::from_min_size(at, vec2(30.0, 30.0)),
+        if on {
+            Icon::Favourited
+        } else {
+            Icon::Favourite
+        },
+        enabled,
+        on,
+        false,
+        &label,
+    )
+    .clicked()
+    .then_some(!on)
 }
 
 /// A ruled table: a 40 px header on the side colour, 40 px rows, column
@@ -2330,7 +2613,7 @@ fn table(
                     row.bottom(),
                     theme::RULE_SOFT,
                 );
-                if response.clicked() || response.double_clicked() {
+                if response.clicked() || response.double_clicked() || response.secondary_clicked() {
                     let x = response.interact_pointer_pos().map_or(row.left(), |p| p.x);
                     events.push(RowEvent {
                         row: i,
@@ -2339,6 +2622,7 @@ fn table(
                             .position(|c| c.x_range().contains(x))
                             .unwrap_or(0),
                         double: response.double_clicked(),
+                        secondary: response.secondary_clicked(),
                     });
                 }
             }
@@ -2375,6 +2659,7 @@ mod tests {
     fn version(media: i64, codec: MediaCodec) -> Version {
         Version {
             media: MediaId(media),
+            content_id: None,
             path: format!("/m/{media}").into(),
             title: "Song".into(),
             format: Format::new(codec, Container::Mp4),
@@ -2390,9 +2675,14 @@ mod tests {
             artist: Name::Unknown,
             artist_from: Origin::Tag,
             album: 0,
+            album_artist: None,
+            year: None,
+            genre: None,
             disc: None,
             track: None,
             versions: vec![version(1, MediaCodec::Ac4), version(2, MediaCodec::Eac3)],
+            favourite: false,
+            edited: false,
         };
         assert_eq!(preferred_version(&song, None).media, MediaId(1));
         assert_eq!(

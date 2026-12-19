@@ -48,8 +48,9 @@ MacinRender 系统空间音频／软件双耳输出。MacinRender 还在不打�
 - `model` 校验媒体路径；`playlist` 定义稳定的媒体、列表和条目 ID、浏览状态与播放游标；
 - `library` 的独立工作线程持有 SQLite 连接，以事务提交列表操作并发布浏览/播放列表的共享快照，
   另在线程空闲时重建曲库快照 `library::catalog::Catalog`（专辑、歌曲、艺人；规则见
-  [曲库与归组](PLAYLISTS.md#曲库与归组)）；
-- 窗口外壳在 `app::shell`：左侧导航栏、底部播放条和页面切换（`Page`）。`app::pages` 画专辑、歌曲、艺人、搜索和播放列表页，
+  [曲库与归组](PLAYLISTS.md#曲库与归组)）。编辑信息与收藏通过同一线程提交，只使曲库快照失效。
+  快照按媒体 ID 索引歌曲和版本，所有相同内容的拷贝都能定位到播放条上的同一首歌。
+- 窗口外壳在 `app::shell`：左侧导航栏、底部播放条和页面切换（`Page`）。`app::pages` 画专辑、歌曲、艺人、搜索、收藏和播放列表页，
   只读不可变的曲库快照，从曲库播放时经 `Mutation::PlayNow` 写入系统列表「正在播放」，事务提交后才开始播放；
   `app::stage_page` 画舞台页左栏，场景和表带仍由 `draw_scene`、`draw_meter_bank` 画；设置页复用原设置窗口的各分区；
   `preferences` 管理版本化 JSON、原子替换、备份与应用数据目录锁，详见 [播放列表与持久化](PLAYLISTS.md)；

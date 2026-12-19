@@ -3,6 +3,7 @@
 pub mod catalog;
 mod cover;
 mod folder;
+pub mod overrides;
 mod probe;
 mod schema;
 mod store;
@@ -61,6 +62,28 @@ pub enum Mutation {
     PlayNow {
         media: Vec<MediaId>,
         start: usize,
+    },
+    /// Apply one edit to each of these songs, by content ID. An album edit
+    /// names all its songs.
+    EditMetadata {
+        content_ids: Vec<String>,
+        patch: overrides::TrackMetadataPatch,
+    },
+    /// Remove every edit of these songs.
+    RevertMetadata(Vec<String>),
+    FavouriteSongs {
+        content_ids: Vec<String>,
+        on: bool,
+    },
+    /// Add an album as one group of its songs, or remove every group any of
+    /// them is in.
+    FavouriteAlbum {
+        content_ids: Vec<String>,
+        on: bool,
+    },
+    FavouriteArtist {
+        name: String,
+        on: bool,
     },
 }
 enum Command {
@@ -133,6 +156,7 @@ enum Event {
     Boot(Box<AppPreferences>, SessionState, Option<PathBuf>),
     Snapshot(Snapshot),
     Message(String),
+    CatalogEdit(store::CatalogEdit),
     Error(String),
     Availability(Vec<probe::Availability>),
     MediaError {
@@ -419,6 +443,11 @@ impl LibraryController {
                         new: self.playing.clone(),
                     });
                 }
+                Event::CatalogEdit(edit) => match edit {
+                    store::CatalogEdit::Saved => self.set_message(tr::edit_saved),
+                    store::CatalogEdit::Reverted => self.set_message(tr::edit_reverted),
+                    store::CatalogEdit::Favourite => {}
+                },
                 Event::Message(message) => {
                     if !message.is_empty() {
                         self.set_message(message);
@@ -681,9 +710,17 @@ fn run(
             Next::Command(command) => *command,
             Next::Rebuild => {
                 if let Some(store) = &store {
-                    match store.catalog_rows(&unavailable) {
-                        Ok((rows, roots)) => {
-                            emit(Event::Catalog(Arc::new(catalog::build(&rows, &roots))));
+                    match store
+                        .catalog_rows(&unavailable)
+                        .and_then(|rows| Ok((rows, store.edits_and_favourites()?)))
+                    {
+                        Ok(((rows, roots), (edits, favourites))) => {
+                            emit(Event::Catalog(Arc::new(catalog::build_with(
+                                &rows,
+                                &roots,
+                                &edits,
+                                &favourites,
+                            ))));
                         }
                         Err(e) => emit(Event::Error(format!("Cannot list the library: {e}"))),
                     }
@@ -915,6 +952,11 @@ fn run(
                                 refresh_prompts(store);
                             }
                             let change = change?;
+                            if let Some(edit) = change.catalog_edit {
+                                catalog.touch();
+                                emit(Event::CatalogEdit(edit));
+                                return Ok(false);
+                            }
                             if affects_catalog {
                                 catalog.touch();
                             }

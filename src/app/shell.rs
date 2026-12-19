@@ -5,6 +5,7 @@
 use super::{
     PlaybackMode, PlayerApp, TimelineInteraction, TransportAction, egui, theme, tr, ui_kit,
 };
+use crate::library::catalog::Catalog;
 use crate::playlist_ui::codec_label;
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 
@@ -31,6 +32,8 @@ pub(super) enum Page {
     /// An artist by name.
     Artist(String),
     Playlists,
+    /// Favourite songs, albums and artists.
+    Favourites,
     Search,
     Stage,
     Settings,
@@ -43,18 +46,47 @@ enum Destination {
     Songs,
     Artists,
     Playlists,
+    Favourites,
     Search,
     Stage,
     Settings,
 }
 
 impl Page {
+    /// Renaming an album or setting its artist can change its session key.
+    /// Follow the member tracks, including copies, while their IDs still match.
+    fn follow_album(&mut self, old: &Catalog, new: &Catalog) {
+        let Self::Album(key) = self else { return };
+        if new.album(key).is_some() {
+            return;
+        }
+        let Some(index) = old.album(key) else { return };
+        let mut targets = old.albums[index]
+            .songs
+            .iter()
+            .flat_map(|&s| &old.songs[s].versions)
+            .filter_map(|v| {
+                let id = v.content_id.as_ref()?;
+                let (song, current) = new.version_for(v.media)?;
+                (current.content_id.as_ref() == Some(id)).then_some(new.songs[song].album)
+            });
+        // A revert can split an album across several folders. Avoid
+        // picking one arbitrarily when there is no unique successor.
+        *self = match targets.next() {
+            Some(album) if targets.all(|other| other == album) => {
+                Self::Album(new.albums[album].key.clone())
+            }
+            _ => Self::Albums,
+        };
+    }
+
     fn destination(&self) -> Destination {
         match self {
             Self::Albums | Self::Album(_) => Destination::Albums,
             Self::Songs => Destination::Songs,
             Self::Artists | Self::Artist(_) => Destination::Artists,
             Self::Playlists => Destination::Playlists,
+            Self::Favourites => Destination::Favourites,
             Self::Search => Destination::Search,
             Self::Stage => Destination::Stage,
             Self::Settings => Destination::Settings,
@@ -92,6 +124,13 @@ impl Default for Shell {
 }
 
 impl Shell {
+    pub fn follow_albums(&mut self, old: &Catalog, new: &Catalog) {
+        self.page.follow_album(old, new);
+        for page in self.before_stage.iter_mut().chain(&mut self.back) {
+            page.follow_album(old, new);
+        }
+    }
+
     /// Go to a page from the rail: detail history is dropped.
     pub fn open(&mut self, page: Page) {
         if page == Page::Stage {
@@ -154,6 +193,9 @@ pub(super) enum Icon {
     Back,
     Add,
     Close,
+    /// A bookmark: outlined, or filled when the thing is a favourite.
+    Favourite,
+    Favourited,
 }
 
 /// Paint `icon` in a 16 px square around `center`.
@@ -274,6 +316,29 @@ pub(super) fn paint_icon(painter: &egui::Painter, center: Pos2, icon: Icon, colo
         Icon::Close => {
             line(&[p(-5.0, -5.0), p(5.0, 5.0)]);
             line(&[p(5.0, -5.0), p(-5.0, 5.0)]);
+        }
+        Icon::Favourite => line(&[
+            p(-5.0, -7.0),
+            p(5.0, -7.0),
+            p(5.0, 7.0),
+            p(0.0, 3.0),
+            p(-5.0, 7.0),
+            p(-5.0, -7.0),
+        ]),
+        Icon::Favourited => {
+            // Two convex halves; the notch makes the whole concave.
+            fill(vec![
+                p(-5.75, -7.75),
+                p(0.0, -7.75),
+                p(0.0, 3.0),
+                p(-5.75, 7.75),
+            ]);
+            fill(vec![
+                p(0.0, -7.75),
+                p(5.75, -7.75),
+                p(5.75, 7.75),
+                p(0.0, 3.0),
+            ]);
         }
         Icon::Add => {
             line(&[p(-6.0, 0.0), p(6.0, 0.0)]);
@@ -419,6 +484,11 @@ impl PlayerApp {
                     (Destination::Artists, Icon::Artists, tr::nav_artists()),
                     (Destination::Playlists, Icon::Playlists, tr::nav_playlists()),
                     (Destination::Search, Icon::Search, tr::nav_search()),
+                    (
+                        Destination::Favourites,
+                        Icon::Favourite,
+                        tr::nav_favourites(),
+                    ),
                 ];
                 for (destination, icon, label) in cells {
                     let rect = Rect::from_min_size(pos2(area.left(), top), vec2(width, CELL));
@@ -479,6 +549,7 @@ impl PlayerApp {
                 Destination::Songs => Page::Songs,
                 Destination::Artists => Page::Artists,
                 Destination::Playlists => Page::Playlists,
+                Destination::Favourites => Page::Favourites,
                 Destination::Search => Page::Search,
                 Destination::Stage => Page::Stage,
                 Destination::Settings => Page::Settings,
@@ -587,7 +658,25 @@ impl PlayerApp {
             self.shell.enter_stage();
         }
         let left = thumb.right() + 12.0;
-        let width = zone.right() - left - 12.0;
+        let mut width = zone.right() - left - 12.0;
+        // The playing song's bookmark, at the zone's right edge.
+        let catalog = std::sync::Arc::clone(&self.library.catalog);
+        let playing = self.playing_song().map(|index| &catalog.songs[index]);
+        if let Some(song) = playing {
+            let at = pos2(zone.right() - 12.0 - ICON_BUTTON, zone.center().y - 15.0);
+            if at.x > left + 80.0 {
+                width = at.x - left - 12.0;
+                if let Some(on) =
+                    super::pages::favourite_button(ui, at, song.favourite, song.identified())
+                {
+                    self.library
+                        .mutate(crate::library::Mutation::FavouriteSongs {
+                            content_ids: song.content_ids().map(str::to_owned).collect(),
+                            on,
+                        });
+                }
+            }
+        }
         let (title, artist, badge) = if self.demo {
             (
                 tr::shell_demo_title(),
@@ -596,8 +685,14 @@ impl PlayerApp {
             )
         } else if let Some((path, info)) = &info {
             (
-                info.title(path).0.into_owned(),
-                info.tags.performer().map(str::to_owned),
+                playing
+                    .filter(|s| s.title_from == crate::library::Origin::UserEdit)
+                    .map_or_else(|| info.title(path).0.into_owned(), |s| s.title.clone()),
+                playing
+                    .filter(|s| s.artist_from == crate::library::Origin::UserEdit)
+                    .and_then(|s| s.artist.named())
+                    .or_else(|| info.tags.performer())
+                    .map(str::to_owned),
                 info.format.as_ref().map(codec_label),
             )
         } else {
