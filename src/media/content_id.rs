@@ -1,6 +1,6 @@
 //! Content ID `c1`: a hash of the selected audio track's coded data, so a
 //! file keeps its identity when it is renamed, moved, retagged or remuxed
-//! with a different box layout (`docs/LIBRARY_PLAN.md`, "内容 ID").
+//! with a different box layout (`docs/PLAYLISTS.md`, "内容 ID").
 //!
 //! Every byte of the track is read. Sampling a few places would be cheaper,
 //! but two versions of equal length can differ only where nothing was
@@ -57,6 +57,14 @@ pub fn compute(
 ) -> Result<String, IdError> {
     let mut hash = Hasher::new(gate);
     hash.field(VERSION_TAG);
+    if media.is_mp4() {
+        let metadata = media.mp4_metadata().map_err(IdError::Unreadable)?;
+        // The movie's sample table can describe just an initial segment.
+        // Never identify a fragmented track from that subset.
+        if find_path(&metadata.bytes, &[*b"moov", *b"mvex"]).is_some() {
+            return Err(IdError::Unreadable("Fragmented MP4".into()));
+        }
+    }
     if media.raw || media.raw_ec3 {
         raw(media, &mut hash)?;
     } else if media.caf || media.codec().map_err(IdError::Unreadable)? == MediaCodec::Apac {
@@ -104,6 +112,37 @@ impl<'a> Hasher<'a> {
         self.since_gate += bytes;
         Ok(())
     }
+
+    /// Stream one length-prefixed field without allocating a sample-sized
+    /// buffer. A single access unit can span several cancellation points.
+    fn payload(
+        &mut self,
+        media: &OpenedMedia,
+        mut offset: u64,
+        mut size: u64,
+        buffer: &mut [u8],
+    ) -> Result<(), IdError> {
+        if size == 0 || size > media.file_len().saturating_sub(offset) {
+            return Err(IdError::Unreadable("Invalid audio sample range".into()));
+        }
+        self.sha.update(size.to_be_bytes());
+        while size > 0 {
+            let remaining = BLOCK_BYTES - self.since_gate % BLOCK_BYTES;
+            let n = usize::try_from(size)
+                .unwrap_or(usize::MAX)
+                .min(remaining)
+                .min(buffer.len());
+            self.pace(n)?;
+            let block = &mut buffer[..n];
+            if media.read_at(offset, block).map_err(|e| read_error(&e))? != n {
+                return Err(IdError::Changed);
+            }
+            self.sha.update(block);
+            offset += n as u64;
+            size -= n as u64;
+        }
+        Ok(())
+    }
 }
 
 /// Any read error after a successful open: the stamp check inside
@@ -126,21 +165,7 @@ fn raw(media: &Arc<OpenedMedia>, hash: &mut Hasher<'_>) -> Result<(), IdError> {
     // The unit count, then the one field's length prefix: both are the
     // file length.
     hash.sha.update(length.to_be_bytes());
-    hash.sha.update(length.to_be_bytes());
-    let mut buffer = vec![0; BLOCK_BYTES];
-    let mut offset = 0;
-    while offset < length {
-        hash.pace(buffer.len())?;
-        let count = media
-            .read_at(offset, &mut buffer)
-            .map_err(|error| read_error(&error))?;
-        if count == 0 {
-            return Err(IdError::Changed);
-        }
-        hash.sha.update(&buffer[..count]);
-        offset += count as u64;
-    }
-    Ok(())
+    hash.payload(media, 0, length, &mut vec![0; BLOCK_BYTES])
 }
 
 fn mp4(media: &Arc<OpenedMedia>, hash: &mut Hasher<'_>) -> Result<(), IdError> {
@@ -190,33 +215,23 @@ fn mp4(media: &Arc<OpenedMedia>, hash: &mut Hasher<'_>) -> Result<(), IdError> {
     let rate = entry.get(24..28).map_or(0, |bytes| {
         u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) >> 16
     });
-    let units: Vec<_> = table
-        .iter()
-        .map(|sample| sample.map_err(|e| IdError::Unreadable(e.to_string())))
-        .filter(|sample| {
-            sample
-                .as_ref()
-                .map_or(true, |s| s.sample_description_index == description)
-        })
-        .collect::<Result<_, _>>()?;
+    if table.sample_count() == 0 {
+        return Err(IdError::Unreadable("Empty audio sample table".into()));
+    }
     hash.field(b"mp4");
     hash.field(config);
     hash.sha.update(rate.to_be_bytes());
-    hash.sha.update((units.len() as u64).to_be_bytes());
-    let mut buffer = Vec::new();
-    for unit in units {
-        let size = usize::try_from(unit.size).map_err(|e| IdError::Unreadable(e.to_string()))?;
-        hash.pace(size)?;
-        buffer.resize(size, 0);
-        let count = media
-            .read_at(unit.offset, &mut buffer)
-            .map_err(|error| read_error(&error))?;
-        if count != size {
+    hash.sha
+        .update(u64::from(table.sample_count()).to_be_bytes());
+    let mut buffer = vec![0; BLOCK_BYTES];
+    for unit in table.iter() {
+        let unit = unit.map_err(|e| IdError::Unreadable(e.to_string()))?;
+        if unit.sample_description_index != description {
             return Err(IdError::Unreadable(
-                "A sample extends past the end of the file".into(),
+                "Audio sample description changed".into(),
             ));
         }
-        hash.field(&buffer);
+        hash.payload(media, unit.offset, u64::from(unit.size), &mut buffer)?;
     }
     Ok(())
 }
@@ -226,6 +241,9 @@ fn apac(media: &Arc<OpenedMedia>, hash: &mut Hasher<'_>) -> Result<(), IdError> 
     let mut opened =
         apac_container::Media::open(source).map_err(|e| IdError::Unreadable(e.to_string()))?;
     let caf = opened.container() == "caf";
+    if opened.track().packet_count == 0 {
+        return Err(IdError::Unreadable("Empty APAC packet table".into()));
+    }
     let mut config = Vec::new();
     if caf {
         config.extend(

@@ -44,14 +44,48 @@ fn top_level(bytes: &[u8]) -> Vec<([u8; 4], Vec<u8>)> {
     boxes
 }
 
-/// Rebuilds an MP4 with one `stco` entry: `udta` replaced by `udta` (or
-/// dropped), `free` bytes of padding before `mdat`, and `moov` first or
-/// last. The chunk offset follows `mdat`, as a remuxer's would.
+fn shift_offsets(boxes: &mut [u8], delta: i64) {
+    let mut rest = boxes;
+    while !rest.is_empty() {
+        let item = macindecode_ac4_mp4::BoxIter::new(rest)
+            .next()
+            .unwrap()
+            .unwrap();
+        let (kind, header, size) = (item.box_type, item.header_len, item.total_len);
+        let (current, tail) = rest.split_at_mut(size);
+        rest = tail;
+        let payload = &mut current[header..];
+        match &kind {
+            b"trak" | b"mdia" | b"minf" | b"stbl" => shift_offsets(payload, delta),
+            b"stco" => {
+                for slot in payload[8..].chunks_exact_mut(4) {
+                    let offset = u32::from_be_bytes((&*slot).try_into().unwrap());
+                    slot.copy_from_slice(
+                        &u32::try_from(i64::from(offset) + delta)
+                            .unwrap()
+                            .to_be_bytes(),
+                    );
+                }
+            }
+            b"co64" => {
+                for slot in payload[8..].chunks_exact_mut(8) {
+                    let offset = u64::from_be_bytes((&*slot).try_into().unwrap());
+                    slot.copy_from_slice(&offset.checked_add_signed(delta).unwrap().to_be_bytes());
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Rebuilds a single-mdat MP4 with new tags, padding and box order.
 fn remux(original: &[u8], udta: Option<&[u8]>, padding: usize, moov_first: bool) -> Vec<u8> {
     let boxes = top_level(original);
     let get = |kind: &[u8; 4]| boxes.iter().find(|(k, _)| k == kind).unwrap().1.clone();
     let (ftyp, mdat, moov) = (get(b"ftyp"), get(b"mdat"), get(b"moov"));
-    let old_mdat = original.windows(4).position(|w| w == b"mdat").unwrap() - 4;
+    let old_mdat = macindecode_ac4_mp4::find_box(original, b"mdat")
+        .unwrap()
+        .offset;
     let mut children = Vec::new();
     let mut offset = 8;
     while offset < moov.len() {
@@ -74,11 +108,7 @@ fn remux(original: &[u8], udta: Option<&[u8]>, padding: usize, moov_first: bool)
     let new_moov_len = 8 + children.len();
     let new_mdat = ftyp.len() + free.len() + if moov_first { new_moov_len } else { 0 };
     let delta = i64::try_from(new_mdat).unwrap() - i64::try_from(old_mdat).unwrap();
-    let stco = children.windows(4).position(|w| w == b"stco").unwrap() + 4;
-    let entry = stco + 8;
-    let chunk = u32::from_be_bytes(children[entry..entry + 4].try_into().unwrap());
-    let moved = u32::try_from(i64::from(chunk) + delta).unwrap();
-    children[entry..entry + 4].copy_from_slice(&moved.to_be_bytes());
+    shift_offsets(&mut children, delta);
     let moov = boxed(*b"moov", &children);
     if moov_first {
         [ftyp, moov, free, mdat].concat()
@@ -132,6 +162,45 @@ fn retagging_remuxing_and_moving_keep_the_id() {
     let renamed = moved.join("renamed.m4a");
     std::fs::rename(dir.path().join("a.m4a"), &renamed).unwrap();
     assert_eq!(id_of(&renamed).unwrap(), base);
+}
+
+#[test]
+fn incomplete_sample_tables_never_identify_a_track() {
+    let dir = tempfile::tempdir().unwrap();
+    let original = std::fs::read(fixture("edited-screen-joc.m4a")).unwrap();
+    for (field, offset, value) in [
+        (b"udta", 0, *b"mvex"), // nonempty initial segment of a fragmented MP4
+        (b"stsz", 12, 0u32.to_be_bytes()), // empty table
+        (b"stsz", 8, u32::MAX.to_be_bytes()), // past EOF
+        (b"stsc", 20, 2u32.to_be_bytes()), // wrong sample description
+    ] {
+        let mut bytes = original.clone();
+        let at = bytes.windows(4).position(|w| w == field).unwrap() + offset;
+        bytes[at..at + 4].copy_from_slice(&value);
+        let path = write(dir.path(), "incomplete.m4a", &bytes);
+        assert!(
+            matches!(id_of(&path), Err(IdError::Unreadable(_))),
+            "{field:?}"
+        );
+    }
+}
+
+#[test]
+fn a_single_large_unit_can_be_cancelled_mid_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write(dir.path(), "audio.ec3", &vec![0; BLOCK_BYTES + 1]);
+    let media = MediaSource::new(&path).open().unwrap();
+    let mut calls = 0;
+    let mut gate = || {
+        calls += 1;
+        calls == 1
+    };
+    let mut hash = Hasher::new(&mut gate);
+    assert_eq!(
+        hash.payload(&media, 0, media.file_len(), &mut vec![0; BLOCK_BYTES]),
+        Err(IdError::Cancelled)
+    );
+    assert_eq!(calls, 2);
 }
 
 #[test]
@@ -222,8 +291,7 @@ fn apac_in_caf_hashes_its_packets() {
 }
 
 /// AC-4 has no committed fixture; this runs on a local file
-/// (`MACINDECODE_AC4_TEST_MEDIA`, an AC-4 MP4 with its `moov` last and one
-/// chunk offset table, as most encoders write).
+/// (`MACINDECODE_AC4_TEST_MEDIA`, an AC-4 MP4 with one `mdat`).
 #[test]
 #[ignore = "needs MACINDECODE_AC4_TEST_MEDIA"]
 fn ac4_in_mp4_survives_retagging_and_remuxing() {
