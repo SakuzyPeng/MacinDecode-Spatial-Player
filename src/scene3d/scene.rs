@@ -68,6 +68,18 @@ pub struct SceneObject<'a> {
     pub trail_loudness: &'a [f32],
 }
 
+/// How a measured level is shown. The thumbnail has no room for footprints.
+#[derive(Debug, Clone, Copy, Default)]
+pub enum LevelDisplay<'a> {
+    #[default]
+    Off,
+    Footprints,
+    /// Tint the object faces and each occupied LFE cabinet independently.
+    Colour {
+        lfe_levels: &'a [f32],
+    },
+}
+
 /// Everything one frame of the scene depends on.
 #[derive(Debug, Clone, Copy, Default)]
 #[allow(
@@ -82,9 +94,7 @@ pub struct SceneInput<'a> {
     /// Print source channel names or scene object numbers on all faces.
     pub show_element_numbers: bool,
     pub hide_floor_marks: bool,
-    /// Draw the measured loudness channels. Measurement itself always runs —
-    /// this only decides whether the picture carries it.
-    pub show_loudness: bool,
+    pub levels: LevelDisplay<'a>,
     /// Whether the presentation carries an LFE element. The slot is drawn either
     /// way; only its occupancy changes.
     pub has_lfe: bool,
@@ -197,9 +207,16 @@ pub fn build(
     // has a slot for it, and the switch into the room shrinks it away.
     for index in 0..input.lfe_count.max(1) {
         if let Some(cabinet) = LfeCabinet::for_slot(index, input.lfe_count, input.room) {
+            let mut colour = Rgb::from_color32(theme::ACCENT);
+            if let LevelDisplay::Colour { lfe_levels } = input.levels
+                && let Some(level) = lfe_levels.get(index)
+            {
+                colour = level_tint(colour, highlight(*level), &view);
+            }
             cabinet.draw(
                 mesh,
                 input.has_lfe,
+                colour,
                 input.show_element_numbers,
                 input.lfe_channel_labels.get(index).copied().flatten(),
                 &view,
@@ -212,12 +229,18 @@ pub fn build(
     // in the one place guaranteed to look deliberate. Leaving it out is the
     // honest reading of "we do not know where this is".
     for object in input.objects.iter().filter(|object| object.active) {
-        add_trail(mesh, object, input.show_loudness, input.room, &view);
+        add_trail(
+            mesh,
+            object,
+            matches!(input.levels, LevelDisplay::Footprints),
+            input.room,
+            &view,
+        );
         add_object(
             mesh,
             object,
             input.show_element_numbers,
-            input.show_loudness,
+            input.levels,
             input.room,
             input.board.as_ref().map(|board| (board, camera)),
             &view,
@@ -306,12 +329,12 @@ impl LfeCabinet {
         self,
         mesh: &mut MeshBuilder,
         present: bool,
+        colour: Rgb,
         show_number: bool,
         channel_label: Option<&str>,
         view: &ViewContext,
     ) {
         let Self { centre, size } = self;
-        let colour = Rgb::from_color32(theme::ACCENT);
         if present {
             mesh.add_box(centre, size, colour, view);
             if show_number {
@@ -783,7 +806,7 @@ fn add_object(
     mesh: &mut MeshBuilder,
     object: &SceneObject<'_>,
     show_label: bool,
-    show_loudness: bool,
+    levels: LevelDisplay<'_>,
     room: Option<InRoom<'_>>,
     screen: Option<(&super::screen::Board, &Camera)>,
     view: &ViewContext,
@@ -791,12 +814,16 @@ fn add_object(
     let [x, y, z] = object_position(object, object.position, room);
     let floor = floor_of(room);
     let edge = params::OBJECT_EDGE;
-    let base = receded(object_colour(object, view), object, view);
+    let level = highlight(object.loudness);
+    let mut base = receded(object_colour(object, view), object, view);
+    if matches!(levels, LevelDisplay::Colour { .. }) {
+        base = level_tint(base, level, view);
+    }
     mesh.fade = screen.map_or(0, |(board, camera)| board.object_fade(camera, [x, y, z]));
     // The digits and every channel lamp share the cube's HDR level. Unlit
     // cells approach the face colour as their projected size falls below a
     // point, so drawing them at stage brightness would flash when they vanish.
-    mesh.emission = OBJECT_EMISSION + highlight(object.loudness);
+    mesh.emission = OBJECT_EMISSION + level;
     mesh.add_box([x, y, z], [edge; 3], base, view);
     if show_label {
         let ink = number_colour(object.head_locked);
@@ -838,7 +865,7 @@ fn add_object(
     );
     let mark = Rgb::from_color32(theme::MUTED).lerp(view.stage, 0.4);
     let gain_edge = edge * footprint_scale(object.gain);
-    if show_loudness {
+    if matches!(levels, LevelDisplay::Footprints) {
         // The ring is what the metadata asks for, the core what the object
         // delivers. Both are read on the same decibel scale, so the core is
         // bounded by the ring by construction rather than by a clamp.
@@ -1051,6 +1078,12 @@ fn object_colour(object: &SceneObject<'_>, view: &ViewContext) -> Rgb {
     } else {
         accent.lerp(view.stage, params::OBJECT_SILENT_FADE)
     }
+}
+
+/// SDR ignores vertex emission. In the thumbnail the same decibel scale
+/// instead takes the face from a quiet tint to its full accent colour.
+fn level_tint(colour: Rgb, level: f32, view: &ViewContext) -> Rgb {
+    colour.lerp(view.stage, params::OBJECT_SILENT_FADE * (1.0 - level))
 }
 
 /// How far toward its HDR ceiling a level lifts a highlight: `0` at
@@ -1339,12 +1372,12 @@ mod tests {
         let objects = [object];
         let plain = with_input(SceneInput {
             objects: &objects,
-            show_loudness: false,
+            levels: LevelDisplay::Off,
             ..SceneInput::default()
         });
         let split = with_input(SceneInput {
             objects: &objects,
-            show_loudness: true,
+            levels: LevelDisplay::Footprints,
             ..SceneInput::default()
         });
         // Off: the grid plus one floor quad. On: the same quad plus the ring's
@@ -1369,7 +1402,7 @@ mod tests {
         let objects = [object];
         let faded = with_input(SceneInput {
             objects: &objects,
-            show_loudness: true,
+            levels: LevelDisplay::Footprints,
             ..SceneInput::default()
         });
         let present = with_input(SceneInput {
@@ -1377,7 +1410,7 @@ mod tests {
                 presence: 1.0,
                 ..object
             }],
-            show_loudness: true,
+            levels: LevelDisplay::Footprints,
             ..SceneInput::default()
         });
         // Same decal geometry either way: the ring's four hairlines are emitted
@@ -1395,7 +1428,7 @@ mod tests {
         let faded = with_input(SceneInput {
             objects: &objects,
             show_element_numbers: true,
-            show_loudness: true,
+            levels: LevelDisplay::Footprints,
             ..SceneInput::default()
         });
         let present = with_input(SceneInput {
@@ -1404,7 +1437,7 @@ mod tests {
                 ..objects[0]
             }],
             show_element_numbers: true,
-            show_loudness: true,
+            levels: LevelDisplay::Footprints,
             ..SceneInput::default()
         });
         // A ghost is still drawn: the vertex counts match and only the colours
@@ -1429,8 +1462,24 @@ mod tests {
     fn assert_number_contrasts_with_its_faces(object: SceneObject<'_>, view: &ViewContext) {
         let mut labelled = MeshBuilder::default();
         let mut plain = MeshBuilder::default();
-        add_object(&mut labelled, &object, true, false, None, None, view);
-        add_object(&mut plain, &object, false, false, None, None, view);
+        add_object(
+            &mut labelled,
+            &object,
+            true,
+            LevelDisplay::Off,
+            None,
+            None,
+            view,
+        );
+        add_object(
+            &mut plain,
+            &object,
+            false,
+            LevelDisplay::Off,
+            None,
+            None,
+            view,
+        );
         // Labels precede the drop line. Counting the plain object's vertices
         // also handles axis-aligned views where that line has no screen extent.
         let labels = &labelled.line[..labelled.line.len() - plain.line.len()];
@@ -1444,7 +1493,7 @@ mod tests {
                     ..object
                 },
                 true,
-                false,
+                LevelDisplay::Off,
                 None,
                 None,
                 view,
@@ -1658,7 +1707,7 @@ mod tests {
                 has_lfe: true,
                 lfe_count: 2,
                 show_element_numbers: true,
-                show_loudness: true,
+                levels: LevelDisplay::Footprints,
                 ..Default::default()
             };
             let visible = with_input(input);
@@ -2183,7 +2232,15 @@ mod tests {
                     hide_floor_marks,
                     ..Default::default()
                 };
-                add_object(&mut mesh, &object, true, true, None, None, &view);
+                add_object(
+                    &mut mesh,
+                    &object,
+                    true,
+                    LevelDisplay::Footprints,
+                    None,
+                    None,
+                    &view,
+                );
                 assert_eq!(mesh.emission.to_bits(), 0.0_f32.to_bits());
                 mesh
             };

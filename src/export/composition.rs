@@ -191,7 +191,7 @@ impl Composition<'_> {
                 hide_objects: layer.as_ref().is_some_and(|f| f.style.hides_objects()),
                 objects: &objects,
                 show_element_numbers: self.settings.labels,
-                show_loudness: true,
+                levels: scene::LevelDisplay::Footprints,
                 hide_floor_marks: !self.settings.trails,
                 has_lfe: lfes > 0,
                 lfe_count: lfes,

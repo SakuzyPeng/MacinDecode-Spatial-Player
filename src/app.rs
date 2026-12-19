@@ -3296,7 +3296,11 @@ impl PlayerApp {
                         objects,
                         show_element_numbers: self.object_numbers_visible,
                         hide_floor_marks: false,
-                        show_loudness: self.object_loudness_visible,
+                        levels: if self.object_loudness_visible {
+                            scene3d::scene::LevelDisplay::Footprints
+                        } else {
+                            scene3d::scene::LevelDisplay::Off
+                        },
                         // Not from the mirror: the presentation's LFE layout is
                         // known as soon as the decoder reports metrics, well
                         // before the render callback produces a first quantum,
@@ -3406,18 +3410,20 @@ impl PlayerApp {
         }
         let pose = self.output.head_snapshot().pose;
         let frame = (*frame).in_world_space(pose);
-        let levels = *self.object_meters.levels(self.meter_readout);
-        let mut objects = [scene3d::scene::SceneObject::default(); crate::scene_view::METER_SLOTS];
+        let levels = self.object_meters.levels(self.meter_readout);
+        let lfe_levels = &levels[crate::scene_view::LFE_METER_SLOT..][..lfe_count];
+        let mut objects =
+            [scene3d::scene::SceneObject::default(); crate::scene_view::MAX_VIEW_OBJECTS];
         let count = frame.objects().len();
         for (slot, object) in objects.iter_mut().enumerate().take(count) {
-            *object = self.scene_object(&frame, slot, &levels, false);
+            *object = self.scene_object(&frame, slot, levels, false);
         }
         let camera = scene3d::thumbnail::camera();
         scene3d::scene::build(
             &mut self.thumbnail_mesh,
             &camera,
             rect.height(),
-            scene3d::thumbnail::input(&objects[..count], lfe_count, pose),
+            scene3d::thumbnail::input(&objects[..count], lfe_levels, pose),
         );
         let callback = scene3d::gpu::SceneCallback::new(
             &self.thumbnail_mesh,
