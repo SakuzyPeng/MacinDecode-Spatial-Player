@@ -212,6 +212,24 @@ impl Loader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn embedded_credits_fall_back_to_the_first_nonempty_album_artist() {
+        use crate::media::tags::tests::{data, moov};
+
+        let mut items = vec![
+            data(*b"aART", b" "),
+            data(*b"aART", b"First"),
+            data(*b"aART", b"Second"),
+        ];
+        let mut assets = Assets::default();
+        assets.embedded(&moov(&items));
+        assert_eq!(assets.artist, "First");
+        items.push(data(*b"\xa9ART", b"Track artist"));
+        assets.embedded(&moov(&items));
+        assert_eq!(assets.artist, "Track artist");
+    }
+
     #[test]
     fn superseded_load_cannot_replace_the_new_song_or_the_export_snapshot() {
         let dir = tempfile::tempdir().unwrap();

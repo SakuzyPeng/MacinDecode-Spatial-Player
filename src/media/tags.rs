@@ -78,15 +78,17 @@ pub struct Tags {
 }
 
 impl Tags {
-    /// Reads the tags from `ilst` items. A later item of the same kind
-    /// replaces an earlier one, as the lyrics reader always did.
+    /// The lyrics reader uses the first nonempty album artist as a fallback.
+    /// Track artists still take precedence regardless of item order.
     pub fn from_items(items: &[Item<'_>]) -> Self {
         let mut tags = Self::default();
         for item in items {
             match &item.atom {
                 b"\xa9nam" => set_text(&mut tags.title, item.data),
                 b"\xa9ART" => set_text(&mut tags.artist, item.data),
-                b"aART" => set_text(&mut tags.album_artist, item.data),
+                b"aART" if tags.album_artist.is_none() => {
+                    set_text(&mut tags.album_artist, item.data);
+                }
                 b"\xa9alb" => set_text(&mut tags.album, item.data),
                 b"\xa9gen" => set_text(&mut tags.genre, item.data),
                 b"\xa9day" => {
