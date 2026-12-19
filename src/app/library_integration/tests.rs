@@ -198,7 +198,7 @@ fn viewport_frame(
         egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
-                egui::vec2(1180.0, 760.0),
+                resized.unwrap_or_else(|| egui::vec2(1180.0, 760.0)),
             )),
             time: Some(time),
             events,
@@ -4359,7 +4359,7 @@ fn cover_only_tracks_follow_the_selected_placement_and_return_to_the_transport()
             screen_cover: placed,
             ..Default::default()
         };
-        assert_eq!(app.display_enabled(), expected);
+        assert_eq!(app.display_mode() != Mode::Off, expected);
         let frame = app.playback_lyrics(&ctx, 1.6);
         assert_eq!(frame.is_some(), expected);
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
@@ -4933,8 +4933,22 @@ fn scene_export_and_recenter_buttons_fit_beside_the_lyrics_wall_and_meter_bank()
     }
 }
 
-/// The view presets live in the scene toolbar, not over the scene, and
-/// pressing one moves the camera.
+fn visible_label(frame: &egui::FullOutput, label: &str) -> egui::Rect {
+    painted_text(frame)
+        .into_iter()
+        .find(|(text, rect, clip)| text == label && clip.contains(rect.center()))
+        .unwrap_or_else(|| panic!("missing visible {label}"))
+        .1
+}
+
+fn stage_options(app: &mut PlayerApp, ctx: &egui::Context, time: f64) -> egui::FullOutput {
+    let frame = ui_frame(app, ctx, time, vec![]);
+    click_widget(app, ctx, visible_label(&frame, "...").center(), time + 0.1);
+    ui_frame(app, ctx, time + 0.2, vec![])
+}
+
+/// The head controls and export button depend on the platform. Give the
+/// toolbar enough width for all of them alongside the presets.
 #[test]
 fn view_presets_in_the_stage_toolbar_move_the_camera() {
     let dir = tempfile::tempdir().unwrap();
@@ -4942,24 +4956,73 @@ fn view_presets_in_the_stage_toolbar_move_the_camera() {
     settle(&mut app, &ctx);
     app.shell.page = shell::Page::Stage;
     app.scene_renderer_ready = true;
-    let _ = ui_frame(&mut app, &ctx, 0.0, vec![]);
-    let frame = ui_frame(&mut app, &ctx, 0.1, vec![]);
-    let top = painted_text(&frame)
-        .into_iter()
-        .find(|(s, ..)| *s == tr::camera_top())
-        .expect("TOP is in the toolbar at the default width")
-        .1;
+    app.preferences.lyrics.style.mode = crate::lyrics::Mode::Page;
+    assert_eq!(app.display_mode(), crate::lyrics::Mode::Off);
+    let draw = |app: &mut PlayerApp, time, events| {
+        viewport_frame(app, &ctx, time, events, Some(egui::vec2(1600., 760.)))
+    };
+    let _ = draw(&mut app, 0.0, vec![]);
+    let frame = draw(&mut app, 0.1, vec![]);
+    let top = visible_label(&frame, &tr::camera_top());
     assert!(top.bottom() < shell::TOP_BAND);
     let before = app.camera.elevation_degrees();
-    click_widget(&mut app, &ctx, top.center(), 0.2);
+    let press = |pressed| egui::Event::PointerButton {
+        pos: top.center(),
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let _ = draw(
+        &mut app,
+        0.2,
+        vec![egui::Event::PointerMoved(top.center()), press(true)],
+    );
+    let _ = draw(&mut app, 0.24, vec![press(false)]);
     for step in 1..40 {
-        let _ = ui_frame(&mut app, &ctx, 0.3 + f64::from(step) * 0.05, vec![]);
+        let _ = draw(&mut app, 0.3 + f64::from(step) * 0.05, vec![]);
     }
     assert!(
         (app.camera.elevation_degrees() - before).abs() > 10.0,
         "{before} -> {}",
         app.camera.elevation_degrees()
     );
+}
+
+#[test]
+fn immersive_page_hides_camera_tools_in_the_toolbar_and_menu() {
+    use crate::lyrics::Mode;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = load_display_track(dir.path(), false);
+    app.scene_renderer_ready = true;
+    app.preferences.lyrics.switch_ms = 0;
+    app.preferences.lyrics.style.mode = Mode::Page;
+    assert_eq!(app.display_mode(), Mode::Page);
+    let wide = viewport_frame(&mut app, &ctx, 0., vec![], Some(egui::vec2(1600., 760.)));
+    assert!(
+        !painted_text(&wide)
+            .iter()
+            .any(|(s, ..)| *s == tr::camera_top() || s == "PERSP")
+    );
+    app.lyrics.open = true;
+    let menu = stage_options(&mut app, &ctx, 0.1);
+    visible_label(&menu, &tr::scene_diagnostics());
+    assert!(
+        !painted_text(&menu)
+            .iter()
+            .any(|(s, ..)| *s == tr::camera_view())
+    );
+    app.preferences.lyrics.style.mode = Mode::Off;
+    let menu = ui_frame(&mut app, &ctx, 0.4, vec![]);
+    let view = visible_label(&menu, &tr::camera_view()).center();
+    let _ = ui_frame(&mut app, &ctx, 0.5, vec![egui::Event::PointerMoved(view)]);
+    let _ = ui_frame(&mut app, &ctx, 0.75, vec![]);
+    let submenu = ui_frame(&mut app, &ctx, 0.85, vec![]);
+    let top = visible_label(&submenu, &tr::camera_top());
+    click_widget(&mut app, &ctx, top.center(), 0.9);
+    for step in 1..20 {
+        let _ = ui_frame(&mut app, &ctx, 1. + f64::from(step) * 0.05, vec![]);
+    }
+    assert!(app.camera.elevation_degrees() > 80.);
 }
 
 /// Settings search lists the sections that hold a match; a click opens the

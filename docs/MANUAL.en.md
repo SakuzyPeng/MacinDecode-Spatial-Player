@@ -301,6 +301,7 @@ Use `Shift` + drag to pan and scroll to zoom. Select `ISO` / `TOP` / `BACK` / `S
 toolbar for a preset view. `RESET` restores the default angles, zoom and pan. The `ORTHO` / `PERSP`
 group next to them switches between orthographic and perspective projection. When the toolbar has no
 room for them (a narrow window, or the lyrics panel open), both groups move into **View** in the **...** menu.
+While **Page** displays lyrics or cover art in place of the 3D scene, both groups are hidden.
 
 **That switch is not a matter of taste; it answers a specific problem.** The footprint carries gain
 by growing, so an object quieter than **−18.8 dB** has a footprint narrower than its own cube — and

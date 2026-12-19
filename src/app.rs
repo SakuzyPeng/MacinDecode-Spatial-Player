@@ -2873,7 +2873,7 @@ impl PlayerApp {
                 // The scene fills the rest, flush against the rules; the
                 // metric strip, when shown, takes a ruled band above it.
                 let mut top = band.bottom();
-                if !self.display_enabled() {
+                if self.display_mode() == crate::lyrics::Mode::Off {
                     let mut strip = ui.new_child(
                         egui::UiBuilder::new()
                             .max_rect(egui::Rect::from_min_max(
@@ -3016,12 +3016,14 @@ impl PlayerApp {
             let export = scene_button_space(ui, &tr::scene_export_short());
             #[cfg(not(video_export))]
             let export = 0.0;
-            // The view tools come first among the extras; without room they
-            // move into the menu rather than back over the scene.
-            // The lyrics panel keeps its place first.
+            // The page replaces the camera and pauses its animation. Use the
+            // resolved mode so a track without display assets keeps its tools.
+            let camera_available =
+                self.scene_renderer_ready && self.display_mode() != crate::lyrics::Mode::Page;
             let panel = scene_button_space(ui, &tr::scene_panel());
             let inline_panel = ui.available_width() >= right + export + panel;
-            let inline_camera = inline_panel
+            let inline_camera = camera_available
+                && inline_panel
                 && ui.available_width()
                     >= right + export + panel + Self::camera_tools_width(ui) + 2.0 * gap;
             if inline_camera {
@@ -3077,7 +3079,7 @@ impl PlayerApp {
                             self.recenter_listener();
                             ui.close();
                         }
-                        if !inline_camera {
+                        if camera_available && !inline_camera {
                             self.camera_menu(ui);
                         }
                         if ui.button(tr::scene_diagnostics()).clicked() {
