@@ -2963,8 +2963,15 @@ impl PlayerApp {
         let compact = width < 795.;
         let overflow = width < 600.;
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = if compact { 4. } else { 6. };
-            ui.spacing_mut().button_padding.x = if compact { 5. } else { 7. };
+            let gap = if width < 430. {
+                3.
+            } else if compact {
+                4.
+            } else {
+                6.
+            };
+            ui.spacing_mut().item_spacing.x = gap;
+            ui.spacing_mut().button_padding.x = gap + 1.;
             if width >= 855. {
                 ui.heading(RichText::new(tr::scene_title()).color(theme::TEXT));
             }
@@ -2984,7 +2991,24 @@ impl PlayerApp {
                 tracking_counts(ui, tracking, silent, compact);
             }
             self.lyric_menu(ui);
-            if width >= 395.
+            // Budget the right-aligned controls against the space left by
+            // the actual pose, counts and localized lyrics button. Always
+            // leave room for the short export label on supported builds.
+            let options = scene_button_space(ui, "...");
+            let recenter = self.owns_head_orientation();
+            let right = options
+                + if recenter {
+                    scene_button_space(ui, &tr::scene_recenter())
+                } else {
+                    0.0
+                };
+            #[cfg(video_export)]
+            let export = scene_button_space(ui, &tr::scene_export_short());
+            #[cfg(not(video_export))]
+            let export = 0.0;
+            let inline_panel =
+                ui.available_width() >= right + export + scene_button_space(ui, &tr::scene_panel());
+            if inline_panel
                 && ui
                     .add(egui::Button::new(tr::scene_panel()).selected(self.lyrics.open))
                     .on_hover_text(tr::scene_panel_hint())
@@ -2996,10 +3020,12 @@ impl PlayerApp {
             #[cfg(video_export)]
             {
                 let open = self.export_window.is_some();
-                let label = if width < 625. {
-                    tr::scene_export_short()
-                } else {
+                let label = if ui.available_width()
+                    >= right + scene_button_space(ui, &tr::scene_export())
+                {
                     tr::scene_export()
+                } else {
+                    tr::scene_export_short()
                 };
                 if ui
                     .add_enabled(
@@ -3011,6 +3037,7 @@ impl PlayerApp {
                     self.toggle_export();
                 }
             }
+            let inline_recenter = recenter && ui.available_width() >= right;
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.menu_button(
                     RichText::new("...").color(if warning { theme::WARNING } else { theme::TEXT }),
@@ -3018,6 +3045,18 @@ impl PlayerApp {
                         ui.set_max_width(320.);
                         if overflow {
                             ui.horizontal(|ui| tracking_counts(ui, tracking, silent, false));
+                        }
+                        if !inline_panel
+                            && ui
+                                .toggle_value(&mut self.lyrics.open, tr::scene_panel())
+                                .clicked()
+                        {
+                            ui.close();
+                        }
+                        if recenter && !inline_recenter && ui.button(tr::scene_recenter()).clicked()
+                        {
+                            self.recenter_listener();
+                            ui.close();
                         }
                         if ui.button(tr::scene_diagnostics()).clicked() {
                             self.diagnostics_open = true;
@@ -3050,7 +3089,7 @@ impl PlayerApp {
                 } else {
                     tr::scene_options()
                 });
-                if self.owns_head_orientation()
+                if inline_recenter
                     && ui
                         .button(tr::scene_recenter())
                         .on_hover_text(tr::scene_recenter_hint())
@@ -5363,6 +5402,18 @@ fn container_label(container: crate::decoder::DecodeContainer) -> String {
         crate::decoder::DecodeContainer::Generated => tr::diag_container_demo(),
         other => other.label().to_owned(),
     }
+}
+
+/// The text button, both insets and one gap to the next control.
+fn scene_button_space(ui: &egui::Ui, label: &str) -> f32 {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    ui.painter()
+        .layout_no_wrap(label.to_owned(), font, theme::TEXT)
+        .size()
+        .x
+        .ceil()
+        + 2.0 * ui.spacing().button_padding.x
+        + ui.spacing().item_spacing.x
 }
 
 /// Keep each label and its badge together in the scene title row. On

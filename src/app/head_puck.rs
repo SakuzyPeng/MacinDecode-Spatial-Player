@@ -293,7 +293,9 @@ impl PlayerApp {
         let command = draw(ui, &head, self.output.settings().head_source, HEADER_SIZE);
         let yaw = head.pose.euler()[0];
         ui.label(
-            RichText::new(format!("{yaw:+.0}°"))
+            // Reserve the sign and three digits even when looking straight
+            // ahead. Tracking must not move the buttons under the pointer.
+            RichText::new(format!("{yaw:+4.0}°"))
                 .monospace()
                 .size(11.0)
                 .color(theme::LABEL),

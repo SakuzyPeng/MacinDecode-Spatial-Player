@@ -4870,3 +4870,58 @@ fn opening_the_queue_during_the_demo_uses_the_list_shown() {
     assert!(app.demo && app.cursor.is_none());
     assert_eq!(app.checkpoint.cursor.as_ref().unwrap().entry.id, first);
 }
+
+#[cfg(video_export)]
+#[test]
+fn scene_export_and_recenter_buttons_fit_beside_the_lyrics_wall_and_meter_bank() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = load_display_track(dir.path(), true);
+    app.scene_renderer_ready = true;
+    app.fade_silent_objects = true;
+    app.room_view_enabled = false;
+    app.meter_bank_open = true;
+    let mut settings = app.output.settings().clone();
+    settings.mode = crate::backend::SpatialBackendKind::SafBinaural;
+    settings.null_output = true;
+    app.output.install_settings(settings);
+    app.output.manual_head([125., 0., 0.]);
+    app.preferences.lyrics.style.mode = crate::lyrics::Mode::Wall;
+    let frame = crate::scene_view::SceneViewFrame::default();
+    for language in crate::i18n::Language::ALL {
+        crate::i18n::with_language(language, || {
+            for width in [920., 949., 1154., 1179., 1180., 1349., 1409.] {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(width, 760.),
+                        )),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        app.draw_stage_column(ui);
+                        app.draw_meter_bank(ui, Some(&frame));
+                        app.draw_scene(ui, Some(&frame));
+                    },
+                );
+                output.textures_delta.clear();
+                let labels = painted_text(&output);
+                let button = |names: &[String]| {
+                    let (_, rect, clip) = labels
+                        .iter()
+                        .find(|(s, ..)| names.contains(s))
+                        .unwrap_or_else(|| panic!("{language:?}, {width}: missing {names:?}"));
+                    let bounds = crate::ui_kit::tests::painted_frame_at(&output, rect.center());
+                    assert!(clip.contains_rect(bounds), "{width}: {names:?} clipped");
+                    bounds
+                };
+                let export = button(&[tr::scene_export_short(), tr::scene_export()]);
+                let recenter = button(&[tr::scene_recenter()]);
+                assert!(
+                    export.right() <= recenter.left(),
+                    "{language:?}, {width}: {export:?} {recenter:?}"
+                );
+            }
+        });
+    }
+}
