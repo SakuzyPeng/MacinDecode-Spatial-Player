@@ -769,7 +769,7 @@ fn the_playback_bar_thumbnail_draws_a_full_scene_cheaply() {
             &mut mesh,
             &camera,
             rect.height(),
-            thumbnail::input(&objects, 1),
+            thumbnail::input(&objects, 1, crate::head_tracking::Quaternion::default()),
         );
     }
     let build = started.elapsed() / rounds;

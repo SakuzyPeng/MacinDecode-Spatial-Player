@@ -513,6 +513,16 @@ const fn cue_depth(edge: f32) -> f32 {
 }
 
 impl Figure {
+    /// Use the same pose sample that placed head-relative sources in the scene.
+    pub fn from_pose(pose: crate::head_tracking::Quaternion) -> Self {
+        let [head_yaw, head_pitch, head_roll] = pose.euler();
+        Self {
+            head_yaw,
+            head_pitch,
+            head_roll,
+        }
+    }
+
     /// Resolve the figure into world-space boxes in `stance`.
     #[must_use]
     pub fn parts_in(self, stance: Stance) -> [Part; PART_COUNT] {
@@ -819,12 +829,9 @@ mod tests {
     #[test]
     fn visual_head_basis_matches_the_audio_pose_including_roll() {
         let angles = [35.0, 20.0, 45.0];
-        let figure = Figure {
-            head_yaw: angles[0],
-            head_pitch: angles[1],
-            head_roll: angles[2],
-        };
-        let pose = crate::head_tracking::Quaternion::from_euler(angles).conjugate();
+        let pose = crate::head_tracking::Quaternion::from_euler(angles);
+        let figure = Figure::from_pose(pose);
+        let pose = pose.conjugate();
         let axes = figure.head_axes();
         for (actual, expected) in pose
             .rotate_listener([0.0, 1.0, 0.0])

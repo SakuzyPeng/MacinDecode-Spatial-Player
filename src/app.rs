@@ -187,9 +187,6 @@ pub struct PlayerApp {
     /// Meter ballistics, the one part of the loudness picture that depends on
     /// time rather than on the current frame.
     object_meters: ObjectMeters,
-    /// Listener pose. Head tracking will drive the two angles; until then the
-    /// listener faces the room's front.
-    figure: scene3d::figure::Figure,
     /// The listener's chosen posture in the ordinary object scene.
     listener_seated: bool,
     /// The scene viewport's aspect ratio as last drawn, which the view
@@ -996,7 +993,6 @@ impl PlayerApp {
             meter_bank_open: false,
             meter_readout: MeterReadout::default(),
             object_meters: ObjectMeters::default(),
-            figure: scene3d::figure::Figure::default(),
             listener_seated: false,
             scene_aspect: 16. / 9.,
             scene_mesh: scene3d::mesh::MeshBuilder::default(),
@@ -1150,10 +1146,6 @@ impl PlayerApp {
         }
         self.backend = self.output.settings().mode;
         let head = self.output.head_snapshot();
-        let [yaw, pitch, roll] = head.pose.euler();
-        self.figure.head_yaw = yaw;
-        self.figure.head_pitch = pitch;
-        self.figure.head_roll = roll;
         // A sensor turns whether or not anything is playing, and both the
         // listener figure and the header puck are drawn from it. Without this
         // a paused player redraws them on the two-second heartbeat below, so
@@ -3315,7 +3307,7 @@ impl PlayerApp {
                             .and_then(DecodeMetrics::scene_signature)
                             .map_or([None; 2], |s| s.lfe_channel_labels),
                         lfe_count: decoder.metrics().map_or(0, DecodeMetrics::lfe_count),
-                        figure: self.figure,
+                        figure: scene3d::figure::Figure::from_pose(pose),
                         seating: ui.ctx().animate_bool_with_time(
                             egui::Id::new("listener-seated"),
                             self.listener_seated,
@@ -3425,7 +3417,7 @@ impl PlayerApp {
             &mut self.thumbnail_mesh,
             &camera,
             rect.height(),
-            scene3d::thumbnail::input(&objects[..count], lfe_count),
+            scene3d::thumbnail::input(&objects[..count], lfe_count, pose),
         );
         let callback = scene3d::gpu::SceneCallback::new(
             &self.thumbnail_mesh,
