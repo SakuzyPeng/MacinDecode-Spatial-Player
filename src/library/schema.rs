@@ -21,20 +21,22 @@ pub(super) const VERSION: u32 = 2;
 
 /// Version 1: playlists, media, entries, the session and the key/value
 /// metadata (managed-folder indexes, loudness results, the platform).
-const V1: &str = "
-CREATE TABLE playlists (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
-    position INTEGER NOT NULL, mode TEXT NOT NULL DEFAULT '\"Sequential\"', browse TEXT NOT NULL DEFAULT '{}');
-CREATE TABLE media (id INTEGER PRIMARY KEY AUTOINCREMENT, path BLOB NOT NULL UNIQUE,
-    name TEXT NOT NULL, error TEXT);
-CREATE TABLE entries (id INTEGER PRIMARY KEY AUTOINCREMENT,
-    playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
-    media_id INTEGER NOT NULL REFERENCES media(id), position INTEGER NOT NULL,
-    UNIQUE(playlist_id, media_id));
-CREATE INDEX entries_order ON entries(playlist_id, position, id);
-CREATE INDEX entries_media ON entries(media_id);
-CREATE TABLE session (id INTEGER PRIMARY KEY CHECK(id=1), state TEXT NOT NULL);
-CREATE TABLE metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-";
+/// Keep the original indentation inside the statements. SQLite stores it
+/// verbatim in `sqlite_master.sql`.
+const V1: &str = r#"
+                CREATE TABLE playlists (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
+                    position INTEGER NOT NULL, mode TEXT NOT NULL DEFAULT '"Sequential"', browse TEXT NOT NULL DEFAULT '{}');
+                CREATE TABLE media (id INTEGER PRIMARY KEY AUTOINCREMENT, path BLOB NOT NULL UNIQUE,
+                    name TEXT NOT NULL, error TEXT);
+                CREATE TABLE entries (id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+                    media_id INTEGER NOT NULL REFERENCES media(id), position INTEGER NOT NULL,
+                    UNIQUE(playlist_id, media_id));
+                CREATE INDEX entries_order ON entries(playlist_id, position, id);
+                CREATE INDEX entries_media ON entries(media_id);
+                CREATE TABLE session (id INTEGER PRIMARY KEY CHECK(id=1), state TEXT NOT NULL);
+                CREATE TABLE metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+"#;
 
 /// Version 2 adds the library: folders to scan, a content identity per media
 /// row, the rebuildable probe cache, and the user's edits and favourites,
@@ -196,12 +198,28 @@ mod tests {
     /// the backup has to carry committed frames that were never checkpointed.
     fn v1_fixture(path: &Path) -> Connection {
         let connection = Connection::open(path).unwrap();
+        // Frozen from d878f1b's Store::open. Keep this independent of
+        // the current creation script, including the old application ID.
         connection
-            .execute_batch(&format!(
-                "BEGIN IMMEDIATE; {V1}
-                 INSERT INTO playlists(name,position) VALUES ('Default',0);
-                 PRAGMA application_id={APPLICATION_ID}; PRAGMA user_version=1; COMMIT;"
-            ))
+            .execute_batch(
+                r#"BEGIN IMMEDIATE;
+                CREATE TABLE playlists (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
+                    position INTEGER NOT NULL, mode TEXT NOT NULL DEFAULT '"Sequential"', browse TEXT NOT NULL DEFAULT '{}');
+                CREATE TABLE media (id INTEGER PRIMARY KEY AUTOINCREMENT, path BLOB NOT NULL UNIQUE,
+                    name TEXT NOT NULL, error TEXT);
+                CREATE TABLE entries (id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+                    media_id INTEGER NOT NULL REFERENCES media(id), position INTEGER NOT NULL,
+                    UNIQUE(playlist_id, media_id));
+                CREATE INDEX entries_order ON entries(playlist_id, position, id);
+                CREATE INDEX entries_media ON entries(media_id);
+                CREATE TABLE session (id INTEGER PRIMARY KEY CHECK(id=1), state TEXT NOT NULL);
+                CREATE TABLE metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                INSERT INTO playlists(name,position) VALUES ('Default',0);
+                PRAGMA application_id=1296122676;
+                PRAGMA user_version=1;
+                COMMIT;"#,
+            )
             .unwrap();
         connection
             .execute(
