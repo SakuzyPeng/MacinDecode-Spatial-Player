@@ -859,3 +859,26 @@ fn cover_merge_respects_user_album_artists_in_any_row_order() {
     let edited_first = count(&rows);
     assert_eq!((tagged_first, edited_first), (2, 2));
 }
+
+#[test]
+fn reordering_albums_keeps_artist_favourites_under_another_spelling() {
+    let mut rows = [
+        identified(at("/m/a/1.m4a", "1", "Muse", "A", Some("Muse")), "c1-a"),
+        identified(at("/m/b/2.m4a", "2", "MUSE", "B", Some("MUSE")), "c1-b"),
+    ];
+    let mut favs = Favourites::default();
+    let build = |rows: &[Row], favs: &Favourites| build_with(rows, &[], &Overrides::new(), favs);
+    let first = build(&rows, &favs);
+    assert_eq!(first.artists.len(), 1);
+    favs.artists.insert(first.artists[0].name.clone());
+    assert!(build(&rows, &favs).artists[0].favourite);
+    Arc::make_mut(&mut rows[0].info).tags.album = Some("Z".to_owned());
+    let second = build(&rows, &favs);
+    assert_eq!(second.artists.len(), 1);
+    assert_eq!(second.artist("Muse").unwrap().name, "MUSE");
+    assert!(
+        second.artists[0].favourite,
+        "{:?} -> {:?}",
+        first.artists, second.artists
+    );
+}

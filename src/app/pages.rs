@@ -1836,7 +1836,7 @@ impl PlayerApp {
         {
             requests.push(Request::Back);
         }
-        let Some(artist) = catalog.artists.iter().find(|a| a.name == name) else {
+        let Some(artist) = catalog.artist(name) else {
             self.not_found(ui, body, requests);
             return;
         };
@@ -1845,7 +1845,7 @@ impl PlayerApp {
             painter,
             pos2(band.left() + 56.0, band.center().y),
             band.width() * 0.4,
-            name,
+            &artist.name,
             FontId::proportional(16.0),
             theme::TEXT,
         );

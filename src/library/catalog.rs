@@ -19,7 +19,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use super::overrides::{Favourites, Overrides, TrackOverride};
+use super::overrides::{Favourites, Overrides, TrackOverride, artist_key};
 use super::probe::{MediaInfo, Origin};
 use crate::media::MediaCodec;
 use crate::media::format::Format;
@@ -177,6 +177,14 @@ pub struct Catalog {
 }
 
 impl Catalog {
+    /// The representative spelling may change when albums are reordered.
+    pub fn artist(&self, name: &str) -> Option<&Artist> {
+        self.artists
+            .binary_search_by_key(&artist_key(name), |a| artist_key(&a.name))
+            .ok()
+            .map(|i| &self.artists[i])
+    }
+
     pub fn album(&self, key: &str) -> Option<usize> {
         self.albums.iter().position(|a| a.key == key)
     }
@@ -464,8 +472,16 @@ fn mark_favourites(catalog: &mut Catalog, favourites: &Favourites) {
         album.favourite =
             favourites.has_album(album.songs.iter().flat_map(|&s| songs[s].content_ids()));
     }
-    for artist in &mut catalog.artists {
-        artist.favourite = favourites.artists.contains(&artist.name);
+    if !favourites.artists.is_empty() {
+        // Older libraries stored the original spelling.
+        let keys: HashSet<_> = favourites
+            .artists
+            .iter()
+            .map(|name| artist_key(name))
+            .collect();
+        for artist in &mut catalog.artists {
+            artist.favourite = keys.contains(&artist_key(&artist.name));
+        }
     }
 }
 
@@ -529,14 +545,12 @@ fn sort_albums(mut albums: Vec<Album>, mut songs: Vec<Song>, copies: usize) -> C
 
 fn artists(albums: &[Album], songs: &[Song]) -> Vec<Artist> {
     fn artist<'a>(by_name: &'a mut HashMap<String, Artist>, name: &str) -> &'a mut Artist {
-        by_name
-            .entry(name.to_lowercase())
-            .or_insert_with(|| Artist {
-                name: name.to_owned(),
-                favourite: false,
-                albums: Vec::new(),
-                songs: Vec::new(),
-            })
+        by_name.entry(artist_key(name)).or_insert_with(|| Artist {
+            name: name.to_owned(),
+            favourite: false,
+            albums: Vec::new(),
+            songs: Vec::new(),
+        })
     }
     let mut by_name: HashMap<String, Artist> = HashMap::new();
     for (index, album) in albums.iter().enumerate() {
@@ -560,12 +574,7 @@ fn artists(albums: &[Album], songs: &[Song]) -> Vec<Artist> {
         artist.albums.sort_unstable();
         artist.songs.sort_by_key(|&s| (songs[s].album, s));
     }
-    artists.sort_by(|a, b| {
-        a.name
-            .to_lowercase()
-            .cmp(&b.name.to_lowercase())
-            .then_with(|| a.name.cmp(&b.name))
-    });
+    artists.sort_by_cached_key(|a| artist_key(&a.name));
     artists
 }
 

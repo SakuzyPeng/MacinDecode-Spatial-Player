@@ -154,6 +154,12 @@ impl TrackOverride {
 /// Every override, by content ID.
 pub type Overrides = HashMap<String, TrackOverride>;
 
+/// Match the catalog's artist grouping, including non-ASCII names. SQLite
+/// NOCASE alone only handles ASCII.
+pub(super) fn artist_key(name: &str) -> String {
+    name.to_lowercase()
+}
+
 /// The user's favourites. The three kinds are kept apart because their keys
 /// are not the same kind of thing.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

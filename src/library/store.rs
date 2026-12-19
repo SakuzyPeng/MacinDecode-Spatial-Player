@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use rusqlite::{Connection, OptionalExtension, params};
 
+use super::overrides::artist_key;
 use super::probe::{self, Identified, Job, Known, MediaInfo, Probed};
 use super::{Mutation, schema};
 use crate::media::FileStamp;
@@ -944,13 +945,26 @@ impl Store {
                 String::new()
             }
             Mutation::FavouriteArtist { name, on } => {
+                let key = artist_key(&name);
                 if on {
                     tx.execute(
                         "INSERT OR IGNORE INTO favorite_artists(name,added_at) VALUES(?1,?2)",
-                        params![name, now],
+                        params![key, now],
                     )?;
                 } else {
-                    tx.execute("DELETE FROM favorite_artists WHERE name=?1", [name])?;
+                    // Remove legacy spellings too. Matching in Rust keeps the
+                    // same Unicode rules as the catalog without a schema change.
+                    let mut query = tx.prepare("SELECT name FROM favorite_artists")?;
+                    let mut aliases = Vec::new();
+                    for row in query.query_map([], |r| r.get::<_, String>(0))? {
+                        let stored = row?;
+                        if artist_key(&stored) == key {
+                            aliases.push(stored);
+                        }
+                    }
+                    for alias in aliases {
+                        tx.execute("DELETE FROM favorite_artists WHERE name=?1", [alias])?;
+                    }
                 }
                 String::new()
             }
@@ -2547,7 +2561,24 @@ mod tests {
             HashSet::from(["c1-a".to_owned()])
         );
         let (_, favourites) = store.edits_and_favourites().unwrap();
-        assert!(favourites.artists.contains("Someone"));
+        assert!(favourites.artists.contains("someone"));
+        store
+            .connection
+            .execute(
+                "INSERT INTO favorite_artists(name,added_at) VALUES('Björk',1),('BJÖRK',2)",
+                [],
+            )
+            .unwrap();
+        store
+            .mutate(Mutation::FavouriteArtist {
+                name: "björk".into(),
+                on: false,
+            })
+            .unwrap();
+        assert_eq!(
+            store.edits_and_favourites().unwrap().1.artists,
+            HashSet::from(["someone".to_owned()])
+        );
         store
             .mutate(Mutation::FavouriteSongs {
                 content_ids: vec!["c1-a".into()],
