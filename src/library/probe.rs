@@ -1,15 +1,15 @@
 //! Tags, format and cover for every media row, read on the `library-scan`
 //! thread and stored in `media_probe` by the library thread.
 //!
-//! The probe reads container headers and at most one cover, never audio. A
-//! file is read again only when its size or modification time, the probe
-//! version, or its cover thumbnails on disk say the stored result is stale,
+//! The probe reads container headers and cover candidates, never audio. A
+//! file is read again when its stamp, sidecar images, the probe version
+//! or its cover thumbnails on disk say the stored result is stale,
 //! so deleting `covers/` rebuilds the thumbnails on the next start.
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use super::cover;
 use crate::media::format::Format;
 use crate::media::tags::{self, Tags};
-use crate::media::{FileStamp, MediaSource};
+use crate::media::{FileStamp, MediaSource, sidecar};
 use crate::playlist::MediaId;
 
 /// Bump when the probe learns something new; every row is then read again.
@@ -145,75 +145,105 @@ fn run(
     cancel: &AtomicBool,
     deliver: &dyn Fn(Vec<Probed>),
 ) {
-    let mut queue = std::collections::VecDeque::new();
-    let mut batch = Vec::new();
-    let mut since = Instant::now();
-    loop {
-        // Block only when there is nothing to do and nothing to hand back.
-        let next = if queue.is_empty() && batch.is_empty() {
-            receiver.recv().map_err(|_| RecvTimeoutError::Disconnected)
-        } else {
-            receiver.try_recv().map_err(|error| match error {
-                mpsc::TryRecvError::Empty => RecvTimeoutError::Timeout,
-                mpsc::TryRecvError::Disconnected => RecvTimeoutError::Disconnected,
-            })
-        };
-        match next {
-            Ok(jobs) => queue.extend(jobs),
-            Err(RecvTimeoutError::Disconnected) if queue.is_empty() => {
-                if !batch.is_empty() {
-                    deliver(std::mem::take(&mut batch));
-                }
-                break;
+    for jobs in receiver {
+        let mut batch = Vec::new();
+        let mut since = Instant::now();
+        // Share the directory lookup across adjacent tracks of an album.
+        // A later Add or Locate request always gets a fresh lookup.
+        let mut sidecars = Sidecars::default();
+        for job in jobs {
+            if cancel.load(Ordering::Acquire) {
+                return;
             }
-            Err(_) => {}
+            if let Some(result) = sidecars.probe(&job, covers) {
+                batch.push(result);
+            }
+            if !batch.is_empty() && (batch.len() >= BATCH || since.elapsed() >= BATCH_INTERVAL) {
+                deliver(std::mem::take(&mut batch));
+                since = Instant::now();
+            }
         }
-        if cancel.load(Ordering::Acquire) {
-            break;
-        }
-        if let Some(job) = queue.pop_front()
-            && let Some(result) = probe(&job, covers)
-        {
-            batch.push(result);
-        }
-        if !batch.is_empty()
-            && (batch.len() >= BATCH || queue.is_empty() || since.elapsed() >= BATCH_INTERVAL)
-        {
-            deliver(std::mem::take(&mut batch));
-            since = Instant::now();
+        if !batch.is_empty() {
+            deliver(batch);
         }
     }
 }
 
-/// `None` when the stored result is still current, or when the file is not
-/// there: a missing file keeps what was known about it.
-fn probe(job: &Job, covers: &Path) -> Option<Probed> {
-    let stamp = FileStamp::of(&job.path).ok()?;
-    let stamp = serde_json::to_string(&stamp).ok()?;
-    if let Some(known) = &job.known
-        && known.version == PROBE_VERSION
-        && known.stamp == stamp
-        && known
-            .cover
-            .as_deref()
-            .is_none_or(|key| cover::exists(covers, key))
-    {
-        return None;
-    }
-    Some(Probed {
-        media: job.media,
-        path: job.path.clone(),
-        stamp,
-        info: read(&job.path, covers),
-    })
+#[derive(serde::Serialize, serde::Deserialize)]
+struct ProbeStamp {
+    media: FileStamp,
+    /// None for embedded art. An empty list means a new sidecar matters.
+    /// Keep earlier, undecodable candidates too in case one is repaired.
+    sidecars: Option<Vec<(String, FileStamp)>>,
 }
 
-fn read(path: &Path, covers: &Path) -> MediaInfo {
+#[derive(Default)]
+struct Sidecars {
+    directory: Option<PathBuf>,
+    files: Vec<(String, FileStamp)>,
+}
+
+impl Sidecars {
+    fn candidates(&mut self, path: &Path) -> &[(String, FileStamp)] {
+        let directory = path.parent().unwrap_or(Path::new(""));
+        if self.directory.as_deref() != Some(directory) {
+            self.directory = Some(directory.to_owned());
+            self.files = sidecar::COVER_NAMES
+                .iter()
+                .filter_map(|&name| {
+                    let stamp = FileStamp::of(&directory.join(name)).ok()?;
+                    Some((name.to_owned(), stamp))
+                })
+                .collect();
+        }
+        &self.files
+    }
+
+    /// Missing media keep their last known result. Embedded art is independent
+    /// of changes beside the track, so it needs no directory lookup.
+    fn probe(&mut self, job: &Job, covers: &Path) -> Option<Probed> {
+        let media = FileStamp::of(&job.path).ok()?;
+        if let Some(known) = &job.known
+            && known.version == PROBE_VERSION
+            && let Ok(stamp) = serde_json::from_str::<ProbeStamp>(&known.stamp)
+            && stamp.media == media
+            && stamp
+                .sidecars
+                .as_deref()
+                .is_none_or(|files| files == self.candidates(&job.path))
+            && known
+                .cover
+                .as_deref()
+                .is_none_or(|key| cover::exists(covers, key))
+        {
+            return None;
+        }
+        let mut info = read_media(&job.path, covers);
+        let sidecars = if info.cover.is_some() {
+            None
+        } else {
+            let candidates = self.candidates(&job.path);
+            info.cover = candidates.iter().find_map(|(name, _)| {
+                let bytes =
+                    sidecar::read(&job.path.with_file_name(name), sidecar::MAX_COVER_BYTES)?;
+                thumbnail(covers, &bytes)
+            });
+            Some(candidates.to_vec())
+        };
+        Some(Probed {
+            media: job.media,
+            path: job.path.clone(),
+            stamp: serde_json::to_string(&ProbeStamp { media, sidecars }).ok()?,
+            info,
+        })
+    }
+}
+
+fn read_media(path: &Path, covers: &Path) -> MediaInfo {
     let mut info = MediaInfo::default();
     let Ok(opened) = MediaSource::new(path).open() else {
         return info;
     };
-    let mut embedded = Vec::new();
     if let Ok((format, found)) = crate::media::format::probe(&opened) {
         info.format = Some(format);
         info.tags = found;
@@ -223,39 +253,12 @@ fn read(path: &Path, covers: &Path) -> MediaInfo {
     {
         let items = tags::items(&metadata.bytes);
         info.tags = Tags::from_items(&items);
-        embedded = items
+        info.cover = items
             .iter()
-            .filter(|item| &item.atom == b"covr")
-            .map(|item| item.data.to_vec())
-            .collect();
+            .filter(|item| &item.atom == b"covr" && item.data.len() <= sidecar::MAX_COVER_BYTES)
+            .find_map(|item| thumbnail(covers, item.data));
     }
-    info.cover = embedded
-        .iter()
-        .chain(sidecar(path).iter())
-        .find_map(|bytes| thumbnail(covers, bytes));
     info
-}
-
-/// The first image beside the file named like a cover, the same names the
-/// lyrics view looks for.
-fn sidecar(path: &Path) -> Option<Vec<u8>> {
-    for name in [
-        "cover", "folder", "front", "Cover", "Folder", "Front", "album", "Album",
-    ] {
-        for extension in ["jpg", "png", "jpeg"] {
-            let candidate = path.with_file_name(name).with_extension(extension);
-            let Ok(metadata) = std::fs::metadata(&candidate) else {
-                continue;
-            };
-            if metadata.is_file()
-                && usize::try_from(metadata.len()).is_ok_and(|len| len <= cover::MAX_COVER_BYTES)
-                && let Ok(bytes) = std::fs::read(&candidate)
-            {
-                return Some(bytes);
-            }
-        }
-    }
-    None
 }
 
 /// Writes the thumbnails unless they are already there. `None` when the
@@ -278,6 +281,10 @@ fn thumbnail(covers: &Path, bytes: &[u8]) -> Option<String> {
 mod tests {
     use super::*;
     use crate::media::tags::tests::{data, moov};
+
+    fn probe(job: &Job, covers: &Path) -> Option<Probed> {
+        Sidecars::default().probe(job, covers)
+    }
 
     fn png() -> Vec<u8> {
         let mut bytes = Vec::new();
@@ -369,6 +376,37 @@ mod tests {
     }
 
     #[test]
+    fn sidecar_changes_and_repaired_higher_priority_images_refresh_the_cover() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.m4a");
+        std::fs::write(&path, moov(&[data(*b"\xa9nam", b"Title")])).unwrap();
+        let covers = dir.path().join("covers");
+        let front = dir.path().join("front.png");
+        let cover = dir.path().join("cover.jpg");
+        let scan = |known, expected| {
+            let result = probe(&job(&path, known), &covers).expect("changed sidecar");
+            assert_eq!(result.info.cover, expected);
+            let known = Known {
+                version: PROBE_VERSION,
+                stamp: result.stamp,
+                cover: result.info.cover,
+            };
+            assert!(probe(&job(&path, Some(known.clone())), &covers).is_none());
+            Some(known)
+        };
+        let missing = scan(None, None);
+        std::fs::write(&cover, b"bad image").unwrap();
+        std::fs::write(&front, png()).unwrap();
+        let fallback = scan(missing, Some(cover::key(&png())));
+        image::DynamicImage::new_rgb8(8, 8).save(&cover).unwrap();
+        let repaired = scan(fallback, Some(cover::key(&std::fs::read(&cover).unwrap())));
+        std::fs::remove_file(cover).unwrap();
+        let removed = scan(repaired, Some(cover::key(&png())));
+        std::fs::remove_file(front).unwrap();
+        scan(removed, None);
+    }
+
+    #[test]
     fn relocation_invalidates_even_an_identical_stamp_and_readding_rechecks_the_file() {
         use super::super::{Mutation, store::Store};
 
@@ -441,7 +479,8 @@ mod tests {
         ]);
         std::fs::write(&path, bytes).unwrap();
         let covers = dir.path().join("covers");
-        let info = probe(&job(&path, None), &covers).unwrap().info;
+        let probed = probe(&job(&path, None), &covers).unwrap();
+        let info = probed.info;
         assert_eq!(info.format, None);
         assert_eq!(
             info.title(&path),
@@ -452,6 +491,15 @@ mod tests {
             Some((Cow::Borrowed("Long Night"), Origin::Tag))
         );
         assert!(cover::exists(&covers, info.cover.as_deref().unwrap()));
+        let known = Known {
+            version: PROBE_VERSION,
+            stamp: probed.stamp,
+            cover: info.cover,
+        };
+        std::fs::write(dir.path().join("cover.png"), png()).unwrap();
+        let mut sidecars = Sidecars::default();
+        assert!(sidecars.probe(&job(&path, Some(known)), &covers).is_none());
+        assert!(sidecars.directory.is_none());
     }
 
     #[test]

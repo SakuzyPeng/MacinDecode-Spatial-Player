@@ -32,12 +32,11 @@ use image::imageops::FilterType;
 use image::{DynamicImage, Rgb, RgbImage};
 use sha2::{Digest, Sha256};
 
+use crate::media::sidecar::MAX_COVER_BYTES;
+
 /// Square edge lengths in physical pixels: list rows (about 32 logical px at
 /// 2×), the play bar and source card (up to 128), album tiles and pages.
 pub const SIZES: [u32; 3] = [64, 256, 512];
-
-/// The most bytes of a cover that are decoded, as `TrackArtwork::decode`.
-pub const MAX_COVER_BYTES: usize = 24 * 1024 * 1024;
 
 /// An aspect ratio within this fraction of 1 is drawn as square without the
 /// blurred backdrop: 1000×987 does not need it.

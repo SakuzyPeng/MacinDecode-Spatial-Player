@@ -12,6 +12,7 @@ use macindecode_ac4_mp4::reader::{MAX_METADATA_BYTES, Mp4MetadataBytes, read_mp4
 
 pub(crate) mod ec3;
 pub(crate) mod format;
+pub(crate) mod sidecar;
 pub(crate) mod tags;
 #[cfg(not(feature = "openjoc"))]
 pub(crate) const EC3_DISABLED: &str =

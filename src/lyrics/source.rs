@@ -1,8 +1,7 @@
 use super::LyricsDocument;
-use crate::media::{MediaSource, tags};
+use crate::media::{MediaSource, sidecar, tags};
 use std::{
-    fs::File,
-    io::{Cursor, Read},
+    io::Cursor,
     path::{Path, PathBuf},
     sync::{Arc, OnceLock, Weak, mpsc},
 };
@@ -15,7 +14,7 @@ pub struct TrackArtwork {
 
 impl TrackArtwork {
     fn decode(data: &[u8]) -> Option<Self> {
-        if data.len() > 24 * 1024 * 1024 {
+        if data.len() > sidecar::MAX_COVER_BYTES {
             return None;
         }
         let mut reader = image::ImageReader::new(Cursor::new(data))
@@ -47,17 +46,6 @@ pub struct Assets {
     pub manual_failed: bool,
 }
 
-fn read(path: &Path, max: u64) -> Option<Vec<u8>> {
-    let file = File::open(path).ok()?;
-    let metadata = file.metadata().ok()?;
-    if !metadata.is_file() || metadata.len() > max {
-        return None;
-    }
-    let mut v = Vec::new();
-    file.take(max + 1).read_to_end(&mut v).ok()?;
-    (v.len() as u64 <= max).then_some(v)
-}
-
 impl Assets {
     fn embedded(&mut self, bytes: &[u8]) {
         let items = tags::items(bytes);
@@ -77,7 +65,9 @@ impl Assets {
         }
     }
     fn external(&mut self, path: PathBuf) {
-        if let Some(doc) = read(&path, 4 * 1024 * 1024).and_then(|b| LyricsDocument::parse(&b)) {
+        if let Some(doc) =
+            sidecar::read(&path, 4 * 1024 * 1024).and_then(|b| LyricsDocument::parse(&b))
+        {
             self.lyrics = Some(doc);
             self.origin = Some(path);
         }
@@ -118,18 +108,12 @@ impl Assets {
                 }
             }
         }
-        for name in [
-            "cover", "folder", "front", "Cover", "Folder", "Front", "album", "Album",
-        ] {
-            for ext in ["jpg", "png", "jpeg"] {
-                if assets.art.is_some() {
-                    return assets;
-                }
-                let cover = path.with_file_name(name).with_extension(ext);
-                assets.art = read(&cover, 24 * 1024 * 1024)
+        if assets.art.is_none() {
+            assets.art = sidecar::COVER_NAMES.iter().find_map(|name| {
+                sidecar::read(&path.with_file_name(name), sidecar::MAX_COVER_BYTES)
                     .and_then(|b| TrackArtwork::decode(&b))
-                    .map(Arc::new);
-            }
+                    .map(Arc::new)
+            });
         }
         assets
     }
