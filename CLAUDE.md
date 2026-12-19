@@ -251,9 +251,10 @@ an album, songs, artists, an artist, search, favourites and playlists from the i
 which `player-library` rebuilds when it goes quiet (and at least every 2 s during a scan). Playing from
 the library goes through `Mutation::PlayNow`, which fills the system "Now Playing" list in one
 transaction; playback starts on `Notice::Play` after it commits. Edit info (`app::edit_dialog`) and the
-favourite bookmarks send `Mutation::EditMetadata` / `RevertMetadata` / `Favourite*`, written by
-`library::overrides` under content IDs and never into the audio files; they touch no list, and each one
-marks the catalog for rebuild, which is the only way the pages see it. The settings page draws the old
+favourite bookmarks send `Mutation::EditMetadata` / `RevertMetadata` / `Favourite*`. The library worker
+stores edits and track or album favourites by content ID and artist favourites by lowercased name. The
+worker marks the catalog for rebuild and leaves the playlist snapshots and audio files untouched.
+The catalog indexes every media ID, including folded copies, for playback and detail navigation. The settings page draws the old
 settings window's sections in place; there is no settings viewport any more. Design A's rules (no
 rounded corners or circles, ruled regions, the 57/93 px bands, boxed controls, `theme` tokens only) are
 in `docs/LIBRARY_PLAN.md`. The test harness draws pages exactly as `ui()` does (`draw_window`), and

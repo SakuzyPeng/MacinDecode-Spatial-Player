@@ -91,15 +91,23 @@ into one item. How albums are grouped is in [PLAYLISTS.md](PLAYLISTS.md#曲库�
 
 #### Edit info
 
-The dialog holds what the library shows now: for a song, its title, artist, album, album artist, genre, year,
-disc and track; for an album, its title, album artist, genre and year. Only the fields you change are saved, and
-a changed value turns the accent colour; clear a field to return to the file's own value, and **Revert all edits**
-drops every edit of those songs. Edits are kept in the library and **never written into the audio files**. They
-survive renaming, moving, or taking a file away and bringing it back, because they are tied to the file's audio
-rather than its path. A song the library has not yet read whole cannot be edited or added to favourites yet;
-the dialog and the menu say so. Give two folders of one album the same album artist and they become one album.
-Unfavouriting an album removes every song that was in it when you added it. The rules are in
-[PLAYLISTS.md](PLAYLISTS.md#编辑信息与收藏).
+For a song you can change the title, artist, album, album artist, genre, year, disc and track. The song dialog
+shows that song’s own genre and year. The playback bar also shows the corrected title and artist. From an album
+page you can change the album title, album artist, genre and year for all its songs.
+
+Only changed fields are saved. Changes appear in the accent colour. Clear a field to restore the file’s own
+value. **Revert all edits** removes every edit on the selected songs, including earlier song edits when used
+from the album page. Edits stay in the library and **never change the audio files**. They survive renaming,
+moving, or taking a file away and bringing it back.
+
+To join two folders of the same album, enter the same album artist on both. If the name appears as a dim
+suggestion, type it in to confirm it. The detail page follows a renamed album. If reverting edits splits the
+album and the original group disappears, the page returns to the album list.
+
+Every version of a song must finish scanning before you can edit or favourite it. The album editor tells you
+how many unfinished songs it will skip. The album bookmark becomes available when all versions have been
+scanned. Removing an album from favourites clears its entire saved group and leaves individual song favourites
+intact. See [PLAYLISTS.md](PLAYLISTS.md#编辑信息与收藏).
 
 ### Playlists
 
