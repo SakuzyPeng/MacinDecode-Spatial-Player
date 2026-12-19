@@ -380,16 +380,21 @@ fn head_tracking_source_fits_beside_the_settings_sidebar_title() {
         app.output.install_settings(settings);
         let output = ui_frame(&mut app, &context, f64::from(frame), vec![]);
         let text = painted_text(&output);
+        // The section cell: the name, and the source under it, inside the column.
         let (_, title, _) = text.iter().find(|(s, ..)| s == "Head Tracking").unwrap();
-        let row = crate::ui_kit::tests::painted_frame_at(&output, title.center());
         let tag = source.tag();
         let (_, bounds, _) = text
             .iter()
-            .find(|(s, rect, _)| *s == tag && row.contains(rect.center()))
-            .expect("head source in the selected row");
+            .find(|(s, rect, _)| {
+                *s == tag
+                    && (rect.left() - title.left()).abs() < 4.0
+                    && rect.top() >= title.bottom()
+            })
+            .expect("head source under its section name");
         assert!(
-            bounds.left() >= title.right() + 6.0 && row.contains_rect(*bounds),
-            "{source:?}: {title:?} and {tag} {bounds:?} in {row:?}"
+            bounds.top() - title.bottom() < 24.0
+                && bounds.right() <= crate::app::settings_window::SIDEBAR_WIDTH,
+            "{source:?}: {title:?} and {tag} {bounds:?}"
         );
     }
 }
@@ -3370,7 +3375,8 @@ fn every_meter_row_fits_inside_the_bank_and_reads_out_what_it_measured() {
         // Even clipped rows must keep their readouts within the column width.
         for (value, bounds, _) in text.iter().filter(|(value, ..)| !value.trim().is_empty()) {
             assert!(
-                bounds.left() >= size.x - crate::app::STAGE_BANK_WIDTH - 1.0 && bounds.right() <= size.x + 1.0,
+                bounds.left() >= size.x - crate::app::STAGE_BANK_WIDTH - 1.0
+                    && bounds.right() <= size.x + 1.0,
                 "{value:?} painted at {bounds:?}, outside the bank"
             );
         }

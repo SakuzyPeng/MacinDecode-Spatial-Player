@@ -117,15 +117,26 @@ fn draw_output_status(
     waiting: bool,
     preparing: bool,
 ) {
-    egui::Panel::bottom("settings-output-status")
+    // The page's top band, ruled at 56 px: what is playing through now, or
+    // what went wrong.
+    egui::Panel::top("settings-output-status")
         .resizable(false)
-        .exact_size(32.0)
+        .exact_size(super::shell::TOP_BAND)
+        .show_separator_line(false)
         .frame(
             egui::Frame::NONE
-                .fill(theme::STAGE)
-                .inner_margin(egui::Margin::symmetric(12, 0)),
+                .fill(theme::BACKGROUND)
+                .inner_margin(egui::Margin::symmetric(22, 0)),
         )
         .show(root, |ui| {
+            let band = ui.max_rect();
+            ui.painter().line_segment(
+                [
+                    egui::pos2(band.left() - 22.0, band.bottom() - 0.5),
+                    egui::pos2(band.right() + 22.0, band.bottom() - 0.5),
+                ],
+                Stroke::new(1.0, theme::RULE),
+            );
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 let (text, colour) = if let Some(error) = error {
                     (error.to_owned(), theme::WARNING)
@@ -301,45 +312,161 @@ fn draw_sidebar(
     section: &mut SettingsSection,
     settings: &OutputSettings,
     active_engine: Option<ActiveEngine>,
-    direct: Option<crate::backend::SystemBed>,
     fixed_bed: bool,
     engines: &[ActiveEngine],
     extras: &mut NavExtras,
 ) {
+    use super::shell::{CELL, TOP_BAND};
     egui::Panel::left("settings-sidebar")
         .resizable(false)
-        .exact_size(216.0)
-        .frame(
-            egui::Frame::NONE
-                .fill(theme::STAGE)
-                .stroke(Stroke::new(1.0, theme::BORDER))
-                .inner_margin(egui::Margin::same(12)),
-        )
+        .exact_size(SIDEBAR_WIDTH)
+        .show_separator_line(false)
+        .frame(egui::Frame::NONE.fill(theme::SIDE))
         .show(root, |ui| {
-            // Reserve the actual (possibly wrapped) signal chain first. The
-            // navigation can then scroll without ever painting under the card.
-            ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-                let layout =
-                    direct.map_or(settings.layout.label(), crate::backend::SystemBed::label);
-                draw_signal_chain(ui, active_engine, layout, direct.is_some(), fixed_bed);
-                ui.with_layout(Layout::top_down(Align::Min), |ui| {
-                    egui::ScrollArea::vertical()
-                        .id_salt("settings-navigation")
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            draw_navigation(
-                                ui,
-                                section,
-                                settings,
-                                active_engine,
-                                fixed_bed,
-                                engines,
-                                extras,
-                            );
-                        });
+            let area = ui.max_rect();
+            let painter = ui.painter().clone();
+            painter.line_segment(
+                [
+                    egui::pos2(area.right() - 0.5, area.top()),
+                    egui::pos2(area.right() - 0.5, area.bottom()),
+                ],
+                Stroke::new(1.0, theme::RULE),
+            );
+            let band = egui::Rect::from_min_size(area.min, egui::vec2(area.width(), TOP_BAND));
+            painter.text(
+                egui::pos2(band.left() + 20.0, band.center().y),
+                egui::Align2::LEFT_CENTER,
+                tr::nav_settings(),
+                egui::FontId::proportional(16.0),
+                theme::TEXT,
+            );
+            painter.line_segment(
+                [
+                    egui::pos2(area.left(), band.bottom() - 0.5),
+                    egui::pos2(area.right(), band.bottom() - 0.5),
+                ],
+                Stroke::new(1.0, theme::RULE),
+            );
+            // About is fixed at the bottom with the version in view.
+            let about = egui::Rect::from_min_max(
+                egui::pos2(area.left(), area.bottom() - CELL),
+                egui::pos2(area.right() - 1.0, area.bottom()),
+            );
+            painter.line_segment(
+                [
+                    egui::pos2(area.left(), about.top() + 0.5),
+                    egui::pos2(area.right(), about.top() + 0.5),
+                ],
+                Stroke::new(1.0, theme::RULE),
+            );
+            extras.about |= section_cell(
+                ui,
+                about.with_min_y(about.top() + 1.0),
+                false,
+                &tr::header_about(),
+                (env!("CARGO_PKG_VERSION"), theme::LABEL),
+                None,
+                "settings-about",
+            )
+            .clicked();
+            let cells = egui::Rect::from_min_max(
+                egui::pos2(area.left(), band.bottom()),
+                egui::pos2(area.right() - 1.0, about.top()),
+            );
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(cells));
+            child.set_clip_rect(cells.intersect(ui.clip_rect()));
+            child.spacing_mut().item_spacing = egui::Vec2::ZERO;
+            egui::ScrollArea::vertical()
+                .id_salt("settings-navigation")
+                .auto_shrink([false, false])
+                .show(&mut child, |ui| {
+                    draw_navigation(
+                        ui,
+                        section,
+                        settings,
+                        active_engine,
+                        fixed_bed,
+                        engines,
+                        extras,
+                    );
                 });
-            });
         });
+}
+
+/// The settings section column, as wide as design A asks.
+pub(super) const SIDEBAR_WIDTH: f32 = 200.0;
+
+/// One 58 px section cell: the name, and under it a tag. The selected cell
+/// is lit with the accent bar, like the rail.
+fn section_cell(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    selected: bool,
+    label: &str,
+    (tag, tag_colour): (&str, egui::Color32),
+    dot: Option<egui::Color32>,
+    id: &str,
+) -> egui::Response {
+    let response = ui.interact(rect, ui.id().with(id), egui::Sense::click());
+    let painter = ui.painter();
+    let fill = if selected {
+        theme::SURFACE
+    } else if response.hovered() {
+        theme::HOVER
+    } else {
+        theme::SIDE
+    };
+    painter.rect_filled(rect, 0.0, fill);
+    if selected {
+        painter.rect_filled(
+            egui::Rect::from_min_size(rect.min, egui::vec2(3.0, rect.height())),
+            0.0,
+            theme::ACCENT,
+        );
+    }
+    let left = rect.left() + 20.0;
+    if let Some(dot) = dot {
+        painter.rect_filled(
+            egui::Rect::from_center_size(
+                egui::pos2(left - 8.0, rect.top() + 21.0),
+                egui::Vec2::splat(5.0),
+            ),
+            0.0,
+            dot,
+        );
+    }
+    let width = rect.right() - left - 10.0;
+    super::shell::text(
+        painter,
+        egui::pos2(left, rect.top() + 21.0),
+        width,
+        label,
+        egui::FontId::proportional(13.0),
+        if selected {
+            theme::ACCENT_TEXT
+        } else {
+            theme::TEXT
+        },
+    );
+    super::shell::text(
+        painter,
+        egui::pos2(left, rect.top() + 40.0),
+        width,
+        tag,
+        egui::FontId::proportional(11.0),
+        tag_colour,
+    );
+    painter.line_segment(
+        [
+            egui::pos2(rect.left(), rect.bottom() - 0.5),
+            egui::pos2(rect.right(), rect.bottom() - 0.5),
+        ],
+        Stroke::new(1.0, theme::RULE_SOFT),
+    );
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::Button, true, selected, label)
+    });
+    response
 }
 
 #[allow(
@@ -355,8 +482,6 @@ fn draw_navigation(
     engines: &[ActiveEngine],
     extras: &mut NavExtras,
 ) {
-    // Fit all four engine rows at the default height, retaining 34-point targets.
-    ui.spacing_mut().item_spacing.y = 4.0;
     let (head_tag, head_hint) = if fixed_bed {
         (
             tr::settings_nav_head_fixed(),
@@ -365,21 +490,30 @@ fn draw_navigation(
     } else {
         (settings.head_source.tag(), settings.head_source.name())
     };
-
+    let width = ui.available_width();
     let mut row = |ui: &mut egui::Ui, target, label: &str, tag: (&str, _), dot| {
-        let response = ui_kit::nav_item(ui, *section == target, label, Some(tag), dot);
+        let (rect, _) =
+            ui.allocate_exact_size(egui::vec2(width, super::shell::CELL), egui::Sense::hover());
+        let response = section_cell(
+            ui,
+            rect,
+            *section == target,
+            label,
+            tag,
+            dot,
+            &format!("settings-section-{target:?}"),
+        );
         if response.clicked() {
             *section = target;
         }
         response
     };
 
-    ui_kit::section_title(ui, &tr::settings_nav_render_mode());
     row(
         ui,
         SettingsSection::Output,
         &tr::settings_nav_output(),
-        (&tr::settings_nav_output_tag(), theme::MUTED),
+        (&tr::settings_nav_output_tag(), theme::LABEL),
         None,
     );
     for &engine in engines {
@@ -391,7 +525,7 @@ fn draw_navigation(
         let (dot, tag_colour) = if active {
             (theme::SUCCESS, theme::SUCCESS)
         } else {
-            (ui_kit::BORDER_STRONG, theme::MUTED)
+            (ui_kit::BORDER_STRONG, theme::LABEL)
         };
         row(
             ui,
@@ -401,13 +535,10 @@ fn draw_navigation(
             Some(dot),
         );
     }
-
-    ui.add_space(10.0);
-    ui_kit::section_title(ui, &tr::settings_nav_headphones_pose());
     let hptf_tag = if settings.headphones.bypassed {
-        (tr::settings_nav_headphones_bypassed(), theme::ACCENT)
+        (tr::settings_nav_headphones_bypassed(), theme::ACCENT_TEXT)
     } else {
-        ("HpTF".to_owned(), theme::MUTED)
+        ("HpTF".to_owned(), theme::LABEL)
     };
     row(
         ui,
@@ -420,93 +551,31 @@ fn draw_navigation(
         ui,
         SettingsSection::Head,
         &tr::settings_nav_head(),
-        (&head_tag, theme::MUTED),
+        (&head_tag, theme::LABEL),
         None,
     )
     .on_hover_text(&head_hint);
-
-    ui.add_space(10.0);
-    ui_kit::section_title(ui, &tr::settings_nav_visual_section());
     row(
         ui,
         SettingsSection::Visual,
         &tr::settings_nav_visual(),
-        ("3D", theme::MUTED),
+        ("3D", theme::LABEL),
         None,
     );
-
-    ui.add_space(10.0);
-    ui_kit::section_title(ui, &tr::language_nav_section());
     row(
         ui,
         SettingsSection::Language,
         &tr::language_nav(),
-        (i18n::language().native_name(), theme::MUTED),
+        (i18n::language().native_name(), theme::LABEL),
         None,
     );
     row(
         ui,
         SettingsSection::Library,
         &tr::playlist_library_folders(),
-        (&extras.library_folders.to_string(), theme::MUTED),
+        (&extras.library_folders.to_string(), theme::LABEL),
         None,
     );
-    // About opens its own window; the version is always in view here.
-    extras.about |= ui_kit::nav_item(
-        ui,
-        false,
-        &tr::header_about(),
-        Some((env!("CARGO_PKG_VERSION"), theme::MUTED)),
-        None,
-    )
-    .clicked();
-}
-
-fn draw_signal_chain(
-    ui: &mut egui::Ui,
-    active_engine: Option<ActiveEngine>,
-    layout: &str,
-    direct: bool,
-    fixed_bed: bool,
-) {
-    ui_kit::card(ui, |ui| {
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(tr::chain_title().to_uppercase())
-                    .size(10.5)
-                    .strong()
-                    .color(theme::MUTED),
-            );
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.label(
-                    RichText::new(match active_engine {
-                        None => tr::chain_no_output(),
-                        Some(ActiveEngine::Speakers) => layout.to_owned(),
-                        Some(ActiveEngine::WindowsPassthrough) if fixed_bed => tr::chain_discrete(),
-                        Some(ActiveEngine::WindowsPassthrough) => tr::chain_objects_lfe(),
-                        Some(ActiveEngine::SafHrtf | ActiveEngine::Room) => tr::chain_stereo(),
-                    })
-                    .size(10.5)
-                    .monospace()
-                    .color(theme::ACCENT),
-                );
-            });
-        });
-        ui.add_space(3.0);
-        ui.label(
-            RichText::new(match active_engine {
-                None => tr::settings_no_backend(),
-                Some(ActiveEngine::SafHrtf) => tr::chain_saf_hrtf(),
-                Some(ActiveEngine::Room) => tr::chain_room(),
-                Some(ActiveEngine::Speakers) if direct => tr::chain_speakers_discrete(),
-                Some(ActiveEngine::Speakers) => tr::chain_speakers(),
-                Some(ActiveEngine::WindowsPassthrough) if fixed_bed => tr::chain_windows_discrete(),
-                Some(ActiveEngine::WindowsPassthrough) => tr::chain_windows(),
-            })
-            .size(11.0)
-            .color(theme::TEXT),
-        );
-    });
 }
 
 impl PlayerApp {
@@ -558,7 +627,6 @@ impl PlayerApp {
         let editable = !busy && !self.hptf.busy() && !self.output.settings_pending();
         let active_engine = ActiveEngine::of(settings);
         let fixed_bed = self.output.fixed_discrete_bed();
-        let direct = self.discrete_bed();
         let mut extras = NavExtras {
             library_folders: self.library.roots.len(),
             about: false,
@@ -568,7 +636,6 @@ impl PlayerApp {
             &mut self.settings_section,
             settings,
             active_engine,
-            direct,
             fixed_bed,
             available_engines(),
             &mut extras,

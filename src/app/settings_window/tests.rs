@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn language_navigation_stays_above_the_signal_chain_and_accepts_clicks() {
+fn language_navigation_scrolls_into_view_and_accepts_clicks() {
     for language in Language::ALL {
         i18n::with_language(language, || {
             // Include the Windows row and the wrapped Windows signal chain on every host.
@@ -36,7 +36,6 @@ fn click_language_row(engines: &[ActiveEngine], height: f32) {
                     &mut section,
                     &settings,
                     engines.last().copied(),
-                    None,
                     false,
                     engines,
                     &mut NavExtras {
@@ -77,19 +76,9 @@ fn click_language_row(engines: &[ActiveEngine], height: f32) {
             _ => None,
         })
         .expect("visible language entry");
-    let card = output
-        .shapes
-        .iter()
-        .find_map(|shape| match &shape.shape {
-            egui::Shape::Rect(r) if r.fill == theme::SURFACE && r.rect.height() > 40. => {
-                Some(r.rect)
-            }
-            _ => None,
-        })
-        .expect("signal chain");
     assert!(
-        clip.contains_rect(bounds) && clip.bottom() <= card.top() && card.bottom() <= height,
-        "{height}: {bounds:?} clipped by {clip:?}, card {card:?}"
+        clip.contains_rect(bounds) && bounds.bottom() <= height,
+        "{height}: {bounds:?} clipped by {clip:?}"
     );
     let pos = bounds.center();
     let click = |pressed| egui::Event::PointerButton {
@@ -258,7 +247,8 @@ fn output_status_does_not_move_the_scrolling_page() {
         );
         output.textures_delta.clear();
         assert_eq!(bounds, *page.get_or_insert(bounds));
-        assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.job.text == message && t.visual_bounding_rect().top() >= bounds.bottom())));
+        // The status sits in the band above the page, never over it.
+        assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.job.text == message && t.visual_bounding_rect().bottom() <= bounds.top())));
     }
 }
 

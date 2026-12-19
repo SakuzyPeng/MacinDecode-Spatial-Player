@@ -601,78 +601,6 @@ pub fn segmented_enabled<T: PartialEq + Copy>(
     changed
 }
 
-/// Sidebar navigation button with a 3 px left `ACCENT` indicator when active.
-#[cfg_attr(test, allow(dead_code))]
-pub fn nav_item(
-    ui: &mut Ui,
-    selected: bool,
-    label: &str,
-    tag: Option<(&str, Color32)>,
-    dot: Option<Color32>,
-) -> Response {
-    let width = ui.available_width();
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 34.0), Sense::click());
-    if ui.is_rect_visible(rect) {
-        let painter = ui.painter();
-        let fill = if selected {
-            theme::SURFACE
-        } else if response.hovered() {
-            theme::HOVER
-        } else {
-            Color32::TRANSPARENT
-        };
-        let stroke = if selected {
-            Stroke::new(1.0, theme::BORDER)
-        } else {
-            Stroke::NONE
-        };
-        painter.rect(rect, CornerRadius::ZERO, fill, stroke, StrokeKind::Inside);
-        if selected {
-            let bar = Rect::from_min_size(rect.min, egui::vec2(3.0, rect.height()));
-            painter.rect_filled(bar, CornerRadius::ZERO, theme::ACCENT);
-        }
-        let mut x = rect.left() + 12.0;
-        if let Some(dot_color) = dot {
-            // Keep the status dot in the left inset, clear of the selection bar.
-            let dot_rect =
-                Rect::from_center_size(Pos2::new(x - 3.0, rect.center().y), Vec2::splat(6.0));
-            painter.rect_filled(dot_rect, CornerRadius::ZERO, dot_color);
-            x += 4.0;
-        }
-        let font = FontId::proportional(12.5);
-        let text_color = if selected { theme::INK } else { theme::TEXT };
-        let title = painter.text(
-            Pos2::new(x, rect.center().y),
-            egui::Align2::LEFT_CENTER,
-            label,
-            font,
-            text_color,
-        );
-        if let Some((tag_text, tag_color)) = tag {
-            let right = rect.right() - 10.0;
-            let available = (right - title.right() - 4.0).max(0.0);
-            let mut job = egui::text::LayoutJob::simple_singleline(
-                tag_text.to_owned(),
-                FontId::proportional(11.0),
-                tag_color,
-            );
-            job.wrap = egui::text::TextWrapping::truncate_at_width(available);
-            let galley = painter.layout_job(job);
-            let elided = galley.elided;
-            // Even the ellipsis can be wider than the remaining space.
-            if galley.size().x <= available {
-                let pos = Pos2::new(right, rect.center().y);
-                let bounds = egui::Align2::RIGHT_CENTER.anchor_size(pos, galley.size());
-                painter.galley(bounds.min, galley, tag_color);
-            }
-            if elided {
-                return response.on_hover_text(tag_text);
-            }
-        }
-    }
-    response
-}
-
 /// Single-line search input with an inline `Clear` button.
 pub fn search_bar(ui: &mut Ui, query: &mut String, hint: &str, width: f32) -> bool {
     let mut changed = false;
@@ -791,43 +719,6 @@ pub(crate) mod tests {
             })
             .min_by(|a, b| a.area().total_cmp(&b.area()))
             .expect("visible control frame")
-    }
-
-    #[test]
-    fn sidebar_status_respects_the_space_after_the_title() {
-        let ctx = egui::Context::default();
-        theme::install(&ctx);
-        for (width, density, elided) in [(189., 1., false), (189., 2., false), (175., 1., true)] {
-            let mut input = egui::RawInput::default();
-            input
-                .viewports
-                .get_mut(&egui::ViewportId::ROOT)
-                .unwrap()
-                .native_pixels_per_point = Some(density);
-            let mut output = ctx.run_ui(input, |ui| {
-                ui.set_width(width);
-                nav_item(
-                    ui,
-                    false,
-                    "Object Passthrough",
-                    Some(("Standby", theme::MUTED)),
-                    Some(BORDER_STRONG),
-                );
-            });
-            output.textures_delta.clear();
-            let mut text = output.shapes.iter().filter_map(|shape| match &shape.shape {
-                egui::Shape::Text(text) => Some(text),
-                _ => None,
-            });
-            let title = text.next().unwrap().visual_bounding_rect();
-            let status = text.next().unwrap();
-            let bounds = status.visual_bounding_rect();
-            assert_eq!(
-                status.galley.elided, elided,
-                "{width}: {title:?} {bounds:?}"
-            );
-            assert!(title.right() < bounds.left() && bounds.right() <= width);
-        }
     }
 
     #[test]
