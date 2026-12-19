@@ -253,21 +253,33 @@ fn a_cancelled_read_yields_no_id() {
 }
 
 #[test]
-fn a_file_changed_while_read_yields_no_id() {
+fn a_concurrent_write_cannot_mix_file_versions_in_a_content_id() {
     let dir = tempfile::tempdir().unwrap();
-    let raw = std::fs::read(fixture("seek-history.ec3")).unwrap();
+    let mut raw = std::fs::read(fixture("seek-history.ec3")).unwrap();
+    raw.resize(BLOCK_BYTES + 1, 0);
     let path = write(dir.path(), "a.ec3", &raw);
     let media = MediaSource::new(&path).open().unwrap();
-    let mut first = true;
+    #[cfg(target_os = "windows")]
+    let expected = Ok(compute(&media, &mut || true).unwrap());
+    #[cfg(not(target_os = "windows"))]
+    let expected = Err(IdError::Changed);
+
+    let mut blocks = 0;
     let result = compute(&media, &mut || {
-        if first {
-            first = false;
-            // Rewrite with a different length before the first read.
-            std::fs::write(&path, [raw.as_slice(), &[0]].concat()).unwrap();
+        blocks += 1;
+        if blocks == 2 {
+            // Windows denies in-place writers while the read handle is open.
+            // Elsewhere the next read must detect the length change.
+            let write = std::fs::write(&path, b"changed");
+            #[cfg(target_os = "windows")]
+            assert_eq!(write.unwrap_err().raw_os_error(), Some(32)); // ERROR_SHARING_VIOLATION
+            #[cfg(not(target_os = "windows"))]
+            write.unwrap();
         }
         true
     });
-    assert_eq!(result, Err(IdError::Changed));
+    assert_eq!(blocks, 2);
+    assert_eq!(result, expected);
 }
 
 #[cfg(feature = "decode")]

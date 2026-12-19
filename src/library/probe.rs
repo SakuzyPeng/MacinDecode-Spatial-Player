@@ -681,6 +681,28 @@ mod tests {
     }
 
     #[test]
+    fn replacing_the_path_during_identification_discards_the_open_files_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("song.ec3");
+        std::fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/openjoc/44100-2ch.ec3"),
+            &path,
+        )
+        .unwrap();
+        // Renaming the open file is allowed even on Windows. The handle
+        // stays valid, but its ID no longer describes the file at this path.
+        let result = identify_one(&job(&path, None), &mut || {
+            std::fs::rename(&path, dir.path().join("original.ec3")).unwrap();
+            std::fs::write(&path, b"replacement").unwrap();
+            true
+        });
+        assert!(matches!(
+            result,
+            Err(crate::media::content_id::IdError::Changed)
+        ));
+    }
+
+    #[test]
     fn a_bare_stream_falls_back_to_its_file_and_folder_names() {
         let dir = tempfile::tempdir().unwrap();
         let album = dir.path().join("Long Night");
