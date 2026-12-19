@@ -916,7 +916,7 @@ impl PlayerApp {
     }
 
     #[cfg(macinrender_output)]
-    fn draw_leveling_cells(&mut self, ui: &mut egui::Ui, mode: Rect, state: Rect) {
+    pub(super) fn draw_leveling_cells(&mut self, ui: &mut egui::Ui, mode: Rect, state: Rect) {
         let label = super::leveling::mode_label(self.preferences.volume_leveling);
         let response = ui.interact(mode, ui.id().with("leveling-mode"), Sense::click());
         let painter = ui.painter_at(mode.union(state));
@@ -936,11 +936,20 @@ impl PlayerApp {
                 ui.selectable_value(&mut self.preferences.volume_leveling, value, name);
             }
         });
-        let status = if self.preferences.volume_leveling == crate::preferences::LevelingMode::Off {
-            "—".to_owned()
+        let apac = if self.shell.page == Page::Stage {
+            self.apac_loudness(ui.ctx())
         } else {
-            self.leveling_status()
+            None
         };
+        let status = apac.unwrap_or_else(|| {
+            if self.preferences.volume_leveling == crate::preferences::LevelingMode::Off {
+                "—".to_owned()
+            } else {
+                self.leveling_status()
+            }
+        });
+        ui.interact(state, ui.id().with("leveling-status"), Sense::hover())
+            .on_hover_text(&status);
         text(
             &painter,
             pos2(state.left() + 10.0, state.center().y),
@@ -956,7 +965,7 @@ impl PlayerApp {
         clippy::unused_self,
         reason = "the same call as the build with leveling"
     )]
-    fn draw_leveling_cells(&mut self, ui: &mut egui::Ui, mode: Rect, state: Rect) {
+    pub(super) fn draw_leveling_cells(&mut self, ui: &mut egui::Ui, mode: Rect, state: Rect) {
         let painter = ui.painter_at(mode.union(state));
         for rect in [mode, state] {
             text(

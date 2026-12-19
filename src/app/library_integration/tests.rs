@@ -206,6 +206,7 @@ fn viewport_frame(
         },
         |ui| {
             draw_window(app, ui);
+            app.cover_dialog(context);
             #[cfg(posebridge_input)]
             app.draw_posebridge_window(context);
             for action in crate::playlist_ui::management(
@@ -4237,6 +4238,64 @@ fn load_display_track(directory: &Path, lyrics: bool) -> (PlayerApp, egui::Conte
         std::thread::sleep(Duration::from_millis(5));
     }
     (app, ctx)
+}
+
+#[test]
+fn docked_cover_can_be_enlarged_and_hidden() {
+    let directory = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = load_display_track(directory.path(), false);
+    app.preferences.lyrics.switch_ms = 0;
+    let cover = |frame: &egui::FullOutput| {
+        frame.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Mesh(mesh) if mesh.texture_id != egui::TextureId::default() => {
+                Some(mesh.calc_bounds())
+            }
+            _ => None,
+        })
+    };
+    let _ = ui_frame(&mut app, &ctx, 0., vec![]);
+    let frame = ui_frame(&mut app, &ctx, 0.1, vec![]);
+    let rect = cover(&frame).unwrap();
+    assert!(rect.width() > rect.height());
+    click_widget(&mut app, &ctx, rect.center(), 0.2);
+    let _ = ui_frame(&mut app, &ctx, 0.4, vec![]);
+    assert!(ctx.memory(|m| m.top_modal_layer().is_some()));
+    click_widget(&mut app, &ctx, ctx.content_rect().center(), 0.6);
+    let _ = ui_frame(&mut app, &ctx, 0.9, vec![]);
+    assert!(ctx.memory(|m| m.top_modal_layer().is_none()));
+    app.preferences.lyrics.style.cover = false;
+    assert!(app.docked_cover(&ctx).is_none());
+    assert!(cover(&ui_frame(&mut app, &ctx, 1.0, vec![])).is_none());
+}
+
+#[cfg(macinrender_output)]
+#[test]
+fn stage_leveling_menu_changes_the_playback_bar_setting() {
+    let directory = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(directory.path());
+    settle(&mut app, &ctx);
+    app.shell.enter_stage();
+    let _ = ui_frame(&mut app, &ctx, 0., vec![]);
+    let frame = ui_frame(&mut app, &ctx, 0.1, vec![]);
+    let position = |frame: &egui::FullOutput, label: &str| {
+        painted_text(frame)
+            .into_iter()
+            .rev()
+            .find(|(text, _, _)| text == label)
+            .unwrap()
+            .1
+            .center()
+    };
+    click_widget(&mut app, &ctx, position(&frame, "Off"), 0.2);
+    let menu = ui_frame(&mut app, &ctx, 0.3, vec![]);
+    click_widget(&mut app, &ctx, position(&menu, "Fast"), 0.4);
+    assert_eq!(
+        app.preferences.volume_leveling,
+        crate::preferences::LevelingMode::Fast
+    );
+    app.shell.leave_stage();
+    let bar = ui_frame(&mut app, &ctx, 0.6, vec![]);
+    assert!(position(&bar, "Fast").y > ctx.content_rect().bottom() - shell::BOTTOM_BAND);
 }
 
 #[test]

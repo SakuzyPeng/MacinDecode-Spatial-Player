@@ -27,6 +27,7 @@ fn hline(painter: &egui::Painter, left: f32, right: f32, y: f32, colour: Color32
 impl PlayerApp {
     pub(super) fn draw_stage_column(&mut self, root: &mut egui::Ui) {
         if self.lyrics_need_space(root.available_width() - CONTROL_WIDTH) {
+            self.set_cover_dock(None);
             self.draw_stage_band(root);
             return;
         }
@@ -184,18 +185,10 @@ impl PlayerApp {
             vec2(side, side),
         );
         let info = self.playing_info();
-        self.set_cover_dock((side >= 24.0).then_some(cover));
-        if side >= 24.0 {
-            // The track's artwork; the library thumbnail until it loads.
-            let texture = self.docked_cover(ui.ctx()).or_else(|| {
-                info.as_ref()
-                    .and_then(|(_, info)| info.cover.as_deref())
-                    .and_then(|key| {
-                        self.covers
-                            .get(ui.ctx(), key, crate::library::COVER_SIZES[2])
-                    })
-            });
-            if let Some(texture) = texture.filter(|_| !self.cover_on_stage()) {
+        let visible = side >= 24.0 && self.preferences.lyrics.style.cover;
+        self.set_cover_dock(visible.then_some(cover));
+        if visible {
+            if let Some(texture) = self.docked_cover(ui.ctx()) {
                 let texture_size = texture.size_vec2();
                 let fitted = Rect::from_center_size(
                     cover.center(),
@@ -208,6 +201,7 @@ impl PlayerApp {
                     Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)),
                     Color32::WHITE,
                 );
+                self.cover_zoom_button(ui, fitted);
             } else {
                 painter.rect_filled(cover, 0.0, theme::STAGE);
                 paint_icon(&painter, cover.center(), Icon::Stage, theme::LABEL);
@@ -280,21 +274,6 @@ impl PlayerApp {
         };
         let settings = self.output.settings().clone();
         let head = self.output.head_snapshot();
-        // The mode, then the measured loudness of APAC with loudness
-        // metadata, else what measuring is doing.
-        #[cfg(macinrender_output)]
-        let leveling = (
-            super::leveling::mode_label(self.preferences.volume_leveling),
-            self.apac_loudness(ui.ctx()).unwrap_or_else(|| {
-                if self.preferences.volume_leveling == crate::preferences::LevelingMode::Off {
-                    "—".to_owned()
-                } else {
-                    self.leveling_status()
-                }
-            }),
-        );
-        #[cfg(not(macinrender_output))]
-        let leveling = ("—".to_owned(), "—".to_owned());
         let rows = [
             (tr::stage_row_codec(), codec, layout),
             (
@@ -308,7 +287,7 @@ impl PlayerApp {
                 settings.head_source.name(),
                 head.status.name(),
             ),
-            (tr::stage_row_leveling(), leveling.0, leveling.1),
+            (tr::stage_row_leveling(), String::new(), String::new()),
         ];
         hline(
             &painter,
@@ -349,6 +328,18 @@ impl PlayerApp {
                 super::ui_kit::control_row(&mut child);
                 child.spacing_mut().interact_size.y = cell.height();
                 self.device_combo(&mut child, cell.width());
+                continue;
+            }
+            if i == 4 {
+                let left = row.left() + label_width;
+                self.draw_leveling_cells(
+                    ui,
+                    Rect::from_min_size(pos2(left, top), vec2(value_width, TABLE_ROW)),
+                    Rect::from_min_size(
+                        pos2(left + value_width, top),
+                        vec2(value_width, TABLE_ROW),
+                    ),
+                );
                 continue;
             }
             for (j, value) in [first, second].into_iter().enumerate() {

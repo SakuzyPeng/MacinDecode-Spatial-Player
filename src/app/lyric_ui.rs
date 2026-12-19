@@ -269,14 +269,36 @@ impl PlayerApp {
         }
         self.lyrics.art.as_ref().map(|(_, t)| t.clone())
     }
-    /// The cover to show beside the stage: the track's own artwork, or none
-    /// while lyrics show it on the stage itself.
+    fn cover_or_thumbnail(&mut self, ctx: &egui::Context) -> Option<egui::TextureHandle> {
+        self.cover_texture(ctx).or_else(|| {
+            let (_, info) = self.playing_info()?;
+            self.covers
+                .get(ctx, info.cover.as_deref()?, crate::library::COVER_SIZES[2])
+        })
+    }
+
     pub(super) fn docked_cover(&mut self, ctx: &egui::Context) -> Option<egui::TextureHandle> {
-        if self.cover_on_stage() {
+        if !self.preferences.lyrics.style.cover || self.cover_on_stage() {
             return None;
         }
-        self.cover_texture(ctx)
+        if std::mem::take(&mut self.lyrics.on_stage) && self.motion_duration(ctx) > 0 {
+            ctx.request_repaint();
+            return None;
+        }
+        self.cover_or_thumbnail(ctx)
     }
+
+    pub(super) fn cover_zoom_button(&mut self, ui: &egui::Ui, rect: egui::Rect) {
+        if ui
+            .interact(rect, ui.id().with("docked-cover"), egui::Sense::click())
+            .on_hover_cursor(egui::CursorIcon::ZoomIn)
+            .clicked()
+        {
+            self.lyrics.origin = Some(corners(rect));
+            self.lyrics.zoom = true;
+        }
+    }
+
     /// Whether lyrics are showing the cover on the stage right now.
     pub(super) fn cover_on_stage(&self) -> bool {
         let style = self.display_style();
@@ -288,6 +310,10 @@ impl PlayerApp {
         self.lyrics.dock = rect;
     }
     pub(super) fn cover_dialog(&mut self, ctx: &egui::Context) {
+        if !self.preferences.lyrics.style.cover {
+            self.lyrics.zoom = false;
+            return;
+        }
         let amount = ctx.animate_bool_with_time(
             egui::Id::new("cover-expansion"),
             self.lyrics.zoom,
@@ -296,7 +322,8 @@ impl PlayerApp {
         if !self.lyrics.zoom && amount <= 0. {
             return;
         }
-        let Some(texture) = self.cover_texture(ctx) else {
+        let Some(texture) = self.cover_or_thumbnail(ctx) else {
+            self.lyrics.zoom = false;
             return;
         };
         let r = egui::Modal::new(egui::Id::new("album-zoom"))
@@ -389,7 +416,8 @@ impl PlayerApp {
             && let Some(tex) = self.cover_texture(ctx)
         {
             let size = tex.size_vec2();
-            let from = egui::Rect::from_center_size(r.center(), size * (32. / size.max_elem()));
+            let from =
+                egui::Rect::from_center_size(r.center(), size * (r.width() / size.max_elem()));
             let painter = ctx.layer_painter(egui::LayerId::new(
                 egui::Order::Middle,
                 egui::Id::new("moving-art"),
