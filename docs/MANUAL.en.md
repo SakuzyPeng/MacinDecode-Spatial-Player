@@ -47,9 +47,11 @@ Apart from the stage page, the window has three parts:
 - **The navigation rail**, left — **Albums**, **Songs**, **Artists**, **Playlists**, **Search**,
   **Favourites**, then **Stage**, and **Settings** at the bottom. While something plays, the Stage cell carries a small accent square.
 - **The page** in the middle; each is described below.
-- **The playback bar** along the bottom. On the left, a thumbnail of the stage — the live scene at a fixed
-  angled view while something plays, otherwise the cover — then the title, artist and codec badge of what is
-  playing. Click the thumbnail to open the stage, and the bookmark at the zone's right end to add the song to your
+- **The playback bar** along the bottom. On the left are the stage thumbnail, title, artist and codec badge.
+  During playback the thumbnail shows a fixed angled view of the live scene. The listener follows your head
+  orientation, and each cube and LFE cabinet deepens in colour as its level rises. When playback pauses or ends,
+  or when no scene is available, the thumbnail shows the cover or, if missing, the stage icon.
+  Click the thumbnail to open the stage, and the bookmark at the zone's right end to add the song to your
   favourites or remove it. In the middle, the timeline over seven buttons: queue, shuffle,
   previous, play/pause, next, repeat and volume. Repeat steps through repeat all, repeat one and off. On the
   right, two rows: "Output | mode | device" and "Volume leveling | mode | state"; click the device to change

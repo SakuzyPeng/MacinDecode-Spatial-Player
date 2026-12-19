@@ -142,8 +142,8 @@ the checksum and build information attachments do not need to be installed. You 
    table, **single-click** selects and **double-click** plays from that song. **New playlist** and
    **Manage playlists** on the Playlists page create, rename, order and delete lists.
 4. Choose a playback mode on the **Settings** page, and an output device in the playback bar's device cell.
-5. The playback bar at the bottom has the queue, shuffle, previous, play/pause, next, repeat and volume;
-   click the cover on its left to open the **stage** and its 3D scene.
+5. The playback bar at the bottom has the queue, shuffle, previous, play/pause, next, repeat and volume.
+   Click the thumbnail on its left to open the **stage** and its 3D scene.
 
 Under **Volume leveling** in the playback bar, choose **Wait** to measure before playback
 or **Fast** to listen immediately and fade in the gain when ready. Both target −18 LUFS and

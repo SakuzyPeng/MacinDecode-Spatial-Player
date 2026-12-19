@@ -255,9 +255,11 @@ favourite bookmarks send `Mutation::EditMetadata` / `RevertMetadata` / `Favourit
 stores edits and track or album favourites by content ID and artist favourites by lowercased name. The
 worker marks the catalog for rebuild and leaves the playlist snapshots and audio files untouched.
 The catalog indexes every media ID, including folded copies, for playback and detail navigation. The
-playback bar's thumbnail is the live scene while something plays (`PlayerApp::draw_stage_thumbnail`,
-framed by `scene3d::thumbnail`): it reads the frame `ui()` already took from the mirror, never the FIFO,
-and draws through the stage's `SceneRenderer`, which is safe because the stage page hides the bar. The settings page draws the old
+playback bar shows a live thumbnail only while the output is playing. `PlayerApp::draw_stage_thumbnail`
+uses the frame `ui()` already read from the mirror, including LFE-only frames, without touching the FIFO.
+`scene3d::thumbnail` sets the fixed camera and uses colour to show measured levels. The thumbnail shares
+the stage's `SceneRenderer` and has a separate offscreen target so it can alternate with the SDR export
+preview without reallocating either target. The settings page draws the old
 settings window's sections in place; there is no settings viewport any more. Its contents run inside
 `ui_kit::ruled`, a UI-thread scope in which `card` / `card_flush` / `stage_box` / `hairline` draw ruled
 regions rather than boxes, so the same helpers keep their cards in the export and lyrics windows; its
