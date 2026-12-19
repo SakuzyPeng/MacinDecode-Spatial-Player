@@ -663,3 +663,42 @@ fn capacity_one_hundred_thousand_rows() {
         rows.len()
     );
 }
+
+#[test]
+fn discs_same_album_artist_no_cover() {
+    let c = build_all(&[
+        at(
+            "/m/A/01.m4a",
+            "One",
+            "Artist",
+            "Test Disc 1",
+            Some("Artist"),
+        ),
+        at(
+            "/m/A/02.m4a",
+            "Two",
+            "Artist",
+            "Test Disc 2",
+            Some("Artist"),
+        ),
+    ]);
+    assert_eq!(
+        c.albums.len(),
+        1,
+        "albums={:?}",
+        c.albums.iter().map(|a| &a.title).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn album_votes_per_song() {
+    let c = build_all(&[
+        at("/m/A/01.m4a", "One", "A", "Test", None),
+        with(at("/m/A/01.ec3", "One", "A", "Test", None), |i| {
+            i.format = Some(format(MediaCodec::Eac3, 100_000))
+        }),
+        at("/m/A/02.m4a", "Two", "B", "Test", None),
+    ]);
+    assert_eq!(c.songs.len(), 2);
+    assert_eq!(c.albums[0].artist, AlbumArtist::Various);
+}

@@ -299,40 +299,20 @@ pub fn build(rows: &[Row], roots: &[PathBuf]) -> Catalog {
     let mut songs = Vec::with_capacity(pending.len());
     for (key, mut members) in merged {
         members.sort_unstable();
-        let tagged: Vec<&str> = members
-            .iter()
-            .filter_map(|&i| pending[i].album_artist.as_deref())
-            .collect();
-        let (artist, artist_from) = if tagged.is_empty() {
-            let artists: Vec<&Name> = members.iter().map(|&i| &pending[i].artist).collect();
-            let distinct: HashSet<&Name> = artists.iter().copied().collect();
-            if distinct.len() == 1 {
-                // One singer: the album is theirs, with the song artist's origin.
-                let artist = match artists[0] {
-                    Name::Named(name) => AlbumArtist::Named(name.clone()),
-                    Name::Unknown => AlbumArtist::Unknown,
-                };
-                (artist, pending[members[0]].artist_from)
-            } else {
-                let named: Vec<&str> = artists.iter().filter_map(|a| a.named()).collect();
-                let top = majority(&named);
-                let share = top.as_ref().map_or(0, |top| {
-                    named.iter().filter(|name| **name == top.as_str()).count()
-                });
-                if top.is_some() && share_at_least(share, artists.len(), MAJORITY_RATIO) {
-                    (
-                        AlbumArtist::Named(top.unwrap_or_default()),
-                        Origin::Majority,
-                    )
-                } else {
-                    // Spread thin: a compilation, not any one singer's album.
-                    (AlbumArtist::Various, Origin::Majority)
-                }
+        // Count each song once, even when it is present in several codecs.
+        let album = albums.len();
+        let first_song = songs.len();
+        let mut tagged = Vec::new();
+        for group in versions_of(&pending, &members) {
+            if let Some(name) = group
+                .iter()
+                .find_map(|&i| pending[i].album_artist.as_deref())
+            {
+                tagged.push(name);
             }
-        } else {
-            let value = majority(&tagged).unwrap_or_else(|| tagged[0].to_owned());
-            (AlbumArtist::Named(value), Origin::Tag)
-        };
+            songs.push(song(&pending, &group, album, &copies_of));
+        }
+        let (artist, artist_from) = album_artist(&songs[first_song..], &tagged);
         // Year and genre come from the first song that has one, so a few
         // untagged songs cannot clear them.
         let year = members.iter().find_map(|&i| pending[i].row.info.tags.year);
@@ -356,11 +336,6 @@ pub fn build(rows: &[Row], roots: &[PathBuf]) -> Catalog {
             .iter()
             .find_map(|&i| pending[i].row.info.cover.clone());
 
-        let album = albums.len();
-        let first_song = songs.len();
-        for group in versions_of(&pending, &members) {
-            songs.push(song(&pending, &group, album, &copies_of));
-        }
         let mut indexes: Vec<usize> = (first_song..songs.len()).collect();
         indexes.sort_by(|&a, &b| {
             let (a, b) = (&songs[a], &songs[b]);
@@ -399,6 +374,28 @@ pub fn build(rows: &[Row], roots: &[PathBuf]) -> Catalog {
         });
     }
     sort_albums(albums, songs, copies)
+}
+
+fn album_artist(songs: &[Song], tagged: &[&str]) -> (AlbumArtist, Origin) {
+    if let Some(name) = majority(tagged) {
+        return (AlbumArtist::Named(name), Origin::Tag);
+    }
+    let first = &songs[0];
+    if songs.iter().all(|song| song.artist == first.artist) {
+        let artist = match &first.artist {
+            Name::Named(name) => AlbumArtist::Named(name.clone()),
+            Name::Unknown => AlbumArtist::Unknown,
+        };
+        return (artist, first.artist_from);
+    }
+    let names: Vec<&str> = songs.iter().filter_map(|s| s.artist.named()).collect();
+    if let Some(top) = majority(&names) {
+        let votes = names.iter().filter(|name| **name == top.as_str()).count();
+        if share_at_least(votes, songs.len(), MAJORITY_RATIO) {
+            return (AlbumArtist::Named(top), Origin::Majority);
+        }
+    }
+    (AlbumArtist::Various, Origin::Majority)
 }
 
 /// Albums by artist, then title; known names first.
@@ -719,7 +716,11 @@ fn album_group_key(
                 .unwrap_or_default()
         )
     };
-    format!("{}\x1f{}", album.trim().to_lowercase(), scope)
+    format!(
+        "{}\x1f{}",
+        strip_disc_suffix(album.trim()).to_lowercase(),
+        scope
+    )
 }
 
 /// Facts about one group that merging needs.
