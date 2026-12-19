@@ -52,10 +52,10 @@ Apart from the stage page, the window has three parts:
   previous, play/pause, next, repeat and volume. Repeat steps through repeat all, repeat one and off. On the
   right, two rows: "Output | mode | device" and "Volume leveling | mode | state"; click the device to change
   the output device and the mode to change leveling. When the library or playback fails, the line under the
-  title turns into the error, in red. On the library pages the queue button opens the **Queue** on the right:
-  the list playback follows, the playing row lit; double-click another row to jump to it, and **Open the whole
-  list** goes to the playlists page. The stage has no room for the panel, so there the button opens the
-  playlists page directly.
+  title turns into the error, in red. The **Queue** shows the list playback follows, with the current row
+  highlighted. It opens on the right in wide windows. In narrow windows it shows three rows above the
+  playback bar and scrolls to the rest. Double-click a row to jump to it. **Open the whole list** closes
+  the queue and takes you to that playlist. On the stage, the queue button opens the playlists page directly.
 
 ### Albums, songs, artists and search
 

@@ -1299,8 +1299,16 @@ impl PlayerApp {
             flex(tr::library_column_title()),
         ];
         if wide {
-            columns.push(col(tr::library_column_artist(), 170.0));
-            columns.push(col(tr::library_column_album(), 190.0));
+            // At the minimum page width keep space for the title and all
+            // three technical columns by sharing the squeeze with the tags.
+            columns.push(col(
+                tr::library_column_artist(),
+                (body.width() * 0.16).min(170.0),
+            ));
+            columns.push(col(
+                tr::library_column_album(),
+                (body.width() * 0.18).min(190.0),
+            ));
         }
         columns.push(col(tr::library_column_version(), 140.0));
         columns.push(col(tr::library_column_layout(), 140.0));

@@ -434,3 +434,77 @@ fn list_view_contains_the_demo_if_filtered_for_demo() {
         "labels {labels:?}"
     );
 }
+
+#[test]
+fn queue_leaves_playlist_status_album_versions_and_song_columns_visible() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    crate::theme::install(&ctx);
+    settle(&mut app, &ctx);
+    let id = app.library.desired_browse.unwrap();
+    app.library.mutate(Mutation::Add(
+        id,
+        vec![dir.path().join("playlist-title.ac4")],
+    ));
+    settle(&mut app, &ctx);
+    let list = app.library.browse.clone().unwrap();
+    until(&mut app, &ctx, |a| a.library.file_missing(&list.entries[0]));
+    app.library.playing = Some(list);
+    app.shell.queue_open = true;
+    let catalog = sample_catalog();
+    let album = catalog.albums.iter().find(|a| a.codecs.len() > 1).unwrap();
+    let album_page = shell::Page::Album(album.key.clone());
+    app.library.catalog = Arc::new(catalog);
+    for width in [920., 1024., 1160., 1180., 1400., 920.] {
+        for (page, required) in [
+            (
+                shell::Page::Playlists,
+                vec!["playlist-title", "File not found", "Locate file…"],
+            ),
+            (album_page.clone(), vec!["First version", "AC-4", "E-AC-3"]),
+            (
+                shell::Page::Songs,
+                vec!["Version", "Objects / channels", "Duration"],
+            ),
+        ] {
+            app.shell.page = page;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, 620.),
+                    )),
+                    ..Default::default()
+                },
+                |ui| draw_window(&mut app, ui),
+            );
+            output.textures_delta.clear();
+            let labels = painted_text(&output);
+            let (_, open, clip) = labels
+                .iter()
+                .find(|(s, ..)| s == &tr::shell_queue_open_list())
+                .unwrap();
+            assert!(clip.contains_rect(*open));
+            assert_eq!(clip.top() > 0., width < 1160.);
+            for label in required {
+                // Check the actual glyphs on the page, not the copy of the
+                // same song title in the queue or an ellipsis.
+                let visible = output.shapes.iter().any(|shape| {
+                    let egui::Shape::Text(t) = &shape.shape else {
+                        return false;
+                    };
+                    let r = t.visual_bounding_rect();
+                    t.galley.job.text == label
+                        && !t.galley.elided
+                        && shape.clip_rect.expand(0.5).contains_rect(r)
+                        && !clip.intersects(r)
+                });
+                assert!(
+                    visible,
+                    "{width} {:?}: {label} clipped, {labels:?}",
+                    app.shell.page
+                );
+            }
+        }
+    }
+}

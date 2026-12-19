@@ -1028,29 +1028,49 @@ impl PlayerApp {
         reason = "the panel's band, rows and foot are laid out in one place"
     )]
     pub(super) fn draw_queue(&mut self, root: &mut egui::Ui) {
-        const WIDTH: f32 = 300.0;
         const ROW: f32 = 40.0;
         if !self.shell.queue_open || self.shell.page == Page::Stage {
             return;
         }
         let mut jump = None;
         let mut open_list = false;
-        egui::Panel::right("queue")
-            .exact_size(WIDTH)
+        // Keep at least as much page width as the smallest supported window.
+        // When a side column won't fit, put three rows above the transport.
+        let spare = root.available_width() - (crate::MIN_WINDOW_WIDTH - RAIL_WIDTH);
+        let below = spare < 240.0;
+        let panel = if below {
+            egui::Panel::bottom("queue-bottom").exact_size(4.0 * ROW)
+        } else {
+            egui::Panel::right("queue").exact_size(spare.min(300.0))
+        };
+        panel
             .resizable(false)
             .show_separator_line(false)
             .frame(egui::Frame::NONE.fill(theme::SIDE))
             .show(root, |ui| {
                 let area = ui.max_rect();
                 let painter = ui.painter_at(area);
-                vline(
-                    &painter,
-                    area.left() + 1.0,
-                    area.top(),
-                    area.bottom(),
-                    theme::RULE,
+                if below {
+                    hline(
+                        &painter,
+                        area.left(),
+                        area.right(),
+                        area.top() + 1.0,
+                        theme::RULE,
+                    );
+                } else {
+                    vline(
+                        &painter,
+                        area.left() + 1.0,
+                        area.top(),
+                        area.bottom(),
+                        theme::RULE,
+                    );
+                }
+                let band = Rect::from_min_size(
+                    area.min,
+                    vec2(area.width(), if below { ROW } else { TOP_BAND }),
                 );
-                let band = Rect::from_min_size(area.min, vec2(area.width(), TOP_BAND));
                 hline(
                     &painter,
                     area.left(),
@@ -1062,10 +1082,34 @@ impl PlayerApp {
                 let name = list
                     .as_ref()
                     .map_or_else(tr::shell_queue_title, |l| l.summary.display_name());
+                let (open, bottom) = if below {
+                    let open = Rect::from_min_size(
+                        pos2(band.right() - 244.0, band.center().y - 15.0),
+                        vec2(190.0, 30.0),
+                    );
+                    (open, area.bottom())
+                } else {
+                    let foot = area.with_min_y(area.bottom() - CELL);
+                    hline(
+                        &painter,
+                        area.left(),
+                        area.right(),
+                        foot.top() + 1.0,
+                        theme::RULE,
+                    );
+                    (
+                        Rect::from_center_size(foot.center(), vec2(foot.width() - 40.0, 30.0)),
+                        foot.top(),
+                    )
+                };
                 text(
                     &painter,
                     pos2(band.left() + 20.0, band.center().y),
-                    band.width() - 70.0,
+                    if below {
+                        open.left() - band.left() - 32.0
+                    } else {
+                        band.width() - 70.0
+                    },
                     &name,
                     FontId::proportional(14.0),
                     theme::TEXT,
@@ -1087,14 +1131,6 @@ impl PlayerApp {
                 {
                     self.shell.queue_open = false;
                 }
-                let foot = Rect::from_min_max(pos2(area.left(), area.bottom() - CELL), area.max);
-                hline(
-                    &painter,
-                    area.left(),
-                    area.right(),
-                    foot.top() + 1.0,
-                    theme::RULE,
-                );
                 let Some(list) = list else {
                     painter.text(
                         area.center(),
@@ -1105,30 +1141,12 @@ impl PlayerApp {
                     );
                     return;
                 };
-                let open = Rect::from_center_size(foot.center(), vec2(foot.width() - 40.0, 30.0));
-                let response = ui.interact(open, ui.id().with("queue-open"), Sense::click());
-                painter.rect(
-                    open,
-                    0.0,
-                    if response.hovered() {
-                        theme::HOVER
-                    } else {
-                        theme::SURFACE
-                    },
-                    Stroke::new(1.0, theme::RULE),
-                    StrokeKind::Inside,
-                );
-                painter.text(
-                    open.center(),
-                    Align2::CENTER_CENTER,
-                    tr::shell_queue_open_list(),
-                    FontId::proportional(12.0),
-                    theme::TEXT,
-                );
-                open_list = response.clicked();
+                open_list =
+                    super::pages::button(ui, open, &tr::shell_queue_open_list(), false, true)
+                        .clicked();
                 let rows = Rect::from_min_max(
                     pos2(area.left() + 1.0, band.bottom()),
-                    pos2(area.right(), foot.top()),
+                    pos2(area.right(), bottom),
                 );
                 let current = self
                     .cursor
