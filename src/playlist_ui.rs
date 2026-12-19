@@ -455,7 +455,8 @@ pub fn management(
     window
         .id(egui::Id::new(Some(MANAGEMENT_TITLE)))
         .open(&mut open)
-        .default_width(520.0)
+        .default_size([520.0, 600.0])
+        .vscroll(true)
         .show(context, |ui| {
             egui::ScrollArea::vertical()
                 .max_height(340.0)

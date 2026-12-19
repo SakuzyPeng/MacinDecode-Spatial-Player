@@ -205,3 +205,64 @@ fn unanswered_relink_survives_restart_and_the_next_checkpoint_tracks_the_merge()
     assert_eq!(saved.entry.media, into);
     assert!(saved.entry.source.path().ends_with("Music/new.ec3"));
 }
+
+#[test]
+fn a_long_relink_offer_scrolls_to_its_last_candidate_and_dismiss_button() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    crate::theme::install(&ctx);
+    settle(&mut app, &ctx);
+    let db = Connection::open(dir.path().join("library.sqlite3")).unwrap();
+    let list = app.library.desired_browse.unwrap();
+    let paths: Vec<_> = (0..40)
+        .map(|i| dir.path().join(format!("old-{i}.ec3")))
+        .collect();
+    for path in &paths {
+        fs::copy(fixture("44100-2ch.ec3"), path).unwrap();
+    }
+    app.library.mutate(Mutation::Add(list, paths.clone()));
+    until(&mut app, &ctx, |_| verified_count(&db) == 40);
+    for path in &paths {
+        fs::remove_file(path).unwrap();
+    }
+    let found = dir.path().join("new.ec3");
+    fs::copy(fixture("44100-2ch.ec3"), &found).unwrap();
+    app.library.mutate(Mutation::Add(list, vec![found]));
+    until(&mut app, &ctx, |app| !app.library.relink_prompts.is_empty());
+    assert_eq!(app.library.relink_prompts[0].missing.len(), 40);
+    let _ = ui_frame(&mut app, &ctx, 0., vec![]);
+    let header = painted_text(&ui_frame(&mut app, &ctx, 0.1, vec![]));
+    let button = header.iter().find(|(s, ..)| s == "⋯").unwrap().1.center();
+    click_widget(&mut app, &ctx, button, 0.2);
+    let _ = ui_frame(&mut app, &ctx, 0.5, vec![]);
+    let painted = painted_text(&ui_frame(&mut app, &ctx, 0.8, vec![]));
+    let pos = painted
+        .iter()
+        .find(|(s, ..)| s == &tr::playlist_library_folders())
+        .unwrap()
+        .1
+        .center();
+    for i in 0..12 {
+        let _ = ui_frame(
+            &mut app,
+            &ctx,
+            1. + f64::from(i) / 10.,
+            scroll_at(pos, -180.),
+        );
+    }
+    let painted = painted_text(&ui_frame(&mut app, &ctx, 2.5, vec![]));
+    assert!(
+        painted
+            .iter()
+            .any(|(s, rect, clip)| s.ends_with("old-39.ec3") && clip.contains_rect(*rect))
+    );
+    let dismiss = painted
+        .iter()
+        .find(|(s, rect, clip)| s == &tr::playlist_moved_dismiss() && clip.contains_rect(*rect))
+        .unwrap()
+        .1
+        .center();
+    click_widget(&mut app, &ctx, dismiss, 2.7);
+    settle(&mut app, &ctx);
+    assert!(app.library.relink_prompts.is_empty());
+}
