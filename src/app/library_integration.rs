@@ -387,7 +387,6 @@ impl PlayerApp {
                 self.library.mutate(Mutation::AddRoot { path, merge: true });
             }
             Action::Rescan => self.library.rescan(),
-            Action::DismissRelink(found) => self.library.dismiss_relink(found),
             Action::Play(id) => self.play_browsed_entry(id),
             Action::Retry(id) => self.retry_entry(id),
             Action::OpenContainingFolder(path) => self.library.open_containing_folder(path),
@@ -776,7 +775,8 @@ impl PlayerApp {
                 .as_ref()
                 .and_then(|p| p.entry(cursor.entry.id))
         {
-            cursor.entry.source = entry.source.clone();
+            cursor.entry.source.clone_from(&entry.source);
+            cursor.entry.media = entry.media;
         }
         if !self.demo
             && self.resume.is_none()

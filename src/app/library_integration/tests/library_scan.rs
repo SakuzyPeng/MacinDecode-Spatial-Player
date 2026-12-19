@@ -142,3 +142,66 @@ fn reopening_the_database_on_retry_also_scans_its_folders() {
     let db = Connection::open(db).unwrap();
     until(&mut app, &context, |_| verified_count(&db) == 1);
 }
+
+#[test]
+fn unanswered_relink_survives_restart_and_the_next_checkpoint_tracks_the_merge() {
+    let dir = tempfile::tempdir().unwrap();
+    let music = dir.path().join("Music");
+    fs::create_dir(&music).unwrap();
+    let (mut app, context) = open(dir.path());
+    settle(&mut app, &context);
+    let db = Connection::open(dir.path().join("library.sqlite3")).unwrap();
+    let list = app.library.desired_browse.unwrap();
+    let a = dir.path().join("a.ec3");
+    let b = dir.path().join("b.ec3");
+    fs::copy(fixture("48000-6ch.ec3"), &a).unwrap();
+    fs::copy(&a, &b).unwrap();
+    app.library
+        .mutate(Mutation::Add(list, vec![a.clone(), b.clone()]));
+    until(&mut app, &context, |_| verified_count(&db) == 2);
+    fs::rename(&a, music.join("new.ec3")).unwrap();
+    fs::remove_file(&b).unwrap();
+    app.library.mutate(Mutation::AddRoot {
+        path: music,
+        merge: false,
+    });
+    until(&mut app, &context, |app| {
+        !app.library.relink_prompts.is_empty()
+    });
+    let prompt = app.library.relink_prompts[0].clone();
+    assert_eq!(prompt.missing.len(), 2);
+    app.flush_persistence();
+    app.library.shutdown();
+    drop(app);
+
+    let (mut app, context) = open(dir.path());
+    until(&mut app, &context, |app| {
+        !app.library.relink_prompts.is_empty()
+    });
+    assert_eq!(app.library.relink_prompts, [prompt.clone()]);
+    let entry = app.library.browse.as_ref().unwrap().entries[0].clone();
+    app.activate_entry(list, entry.clone(), false, false);
+    settle(&mut app, &context);
+    let into = prompt.found.0;
+    app.handle_playlist_action(Action::Mutate(Mutation::ResolveRelink {
+        prompt: Box::new(prompt),
+        from: Some(entry.media),
+    }));
+    assert_eq!(app.library.relink_prompts.len(), 1, "wait for the database");
+    settle(&mut app, &context);
+    assert!(app.library.relink_prompts.is_empty());
+    assert_eq!(app.cursor.as_ref().unwrap().entry.media, into);
+    app.flush_persistence();
+    settle(&mut app, &context);
+    let state: String = db
+        .query_row("SELECT state FROM session WHERE id=1", [], |r| r.get(0))
+        .unwrap();
+    let saved = serde_json::from_str::<SessionState>(&state)
+        .unwrap()
+        .cursor
+        .unwrap();
+    assert!(saved.attached);
+    assert_eq!(saved.entry.id, entry.id);
+    assert_eq!(saved.entry.media, into);
+    assert!(saved.entry.source.path().ends_with("Music/new.ec3"));
+}

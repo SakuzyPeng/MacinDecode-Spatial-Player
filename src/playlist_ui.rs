@@ -45,7 +45,6 @@ pub enum Action {
     /// Confirm adding the folder that holds other library folders.
     MergeFolders(PathBuf),
     Rescan,
-    DismissRelink(MediaId),
 }
 
 /// The library's folders and the moved files waiting for a decision, as the
@@ -697,11 +696,10 @@ fn folder_section(ui: &mut egui::Ui, folders: &Folders<'_>, actions: &mut Vec<Ac
                 for (missing, path) in &prompt.missing {
                     ui.horizontal(|ui| {
                         if ui.small_button(tr::playlist_moved_merge()).clicked() {
-                            actions.push(Action::Mutate(Mutation::Merge {
-                                from: *missing,
-                                into: *found,
+                            actions.push(Action::Mutate(Mutation::ResolveRelink {
+                                prompt: Box::new(prompt.clone()),
+                                from: Some(*missing),
                             }));
-                            actions.push(Action::DismissRelink(*found));
                         }
                         ui.add(
                             egui::Label::new(
@@ -712,7 +710,10 @@ fn folder_section(ui: &mut egui::Ui, folders: &Folders<'_>, actions: &mut Vec<Ac
                     });
                 }
                 if ui.small_button(tr::playlist_moved_dismiss()).clicked() {
-                    actions.push(Action::DismissRelink(*found));
+                    actions.push(Action::Mutate(Mutation::ResolveRelink {
+                        prompt: Box::new(prompt.clone()),
+                        from: None,
+                    }));
                 }
             });
         });

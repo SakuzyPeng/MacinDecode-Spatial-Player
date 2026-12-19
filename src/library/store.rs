@@ -45,15 +45,8 @@ pub struct Root {
     pub path: PathBuf,
 }
 
-/// A file found with the same content as rows whose files are gone, where
-/// relinking is the user's call: either the found file is already a library
-/// item, or several missing items share its content. Merging moves a
-/// missing item's playlist entries onto the found one.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RelinkPrompt {
-    pub found: (MediaId, PathBuf),
-    pub missing: Vec<(MediaId, PathBuf)>,
-}
+mod relink;
+pub use relink::RelinkPrompt;
 
 /// Only an error that says the file is not there makes a row count as
 /// moved; a permission error or a busy drive is not evidence of a move.
@@ -387,12 +380,10 @@ impl Store {
                     continue;
                 }
                 store.execute(params![found.content_id, found.media.0])?;
-                let missing = missing_with(&tx, &found.content_id, Some(found.media))?;
-                if !missing.is_empty() {
-                    change.prompts.push(RelinkPrompt {
-                        found: (found.media, found.path),
-                        missing,
-                    });
+                if !missing_with(&tx, &found.content_id, Some(found.media))?.is_empty() {
+                    change
+                        .prompts
+                        .extend(relink::for_content(&tx, &found.content_id)?);
                 }
             }
         }
@@ -705,7 +696,7 @@ impl Store {
                 tx.execute("DELETE FROM library_roots WHERE id=?1", [root.0])?;
                 "Library folder removed; files in playlists were kept".into()
             }
-            Mutation::Merge { from, into } => merge(&tx, from, into)?,
+            Mutation::ResolveRelink { prompt, from } => relink::resolve(&tx, &prompt, from)?,
         };
         if let Some(cursor) = &mut session.cursor {
             let new_playing = cursor
@@ -949,13 +940,7 @@ fn discover(tx: &Connection, found: probe::Discovered, change: &mut ScanChange) 
         )?;
         upsert_probe(tx, media, &found.probe_stamp, &found.info)?;
         if let Some(content) = verified {
-            let missing = missing_with(tx, content, Some(media))?;
-            if !missing.is_empty() {
-                change.prompts.push(RelinkPrompt {
-                    found: (media, found.path),
-                    missing,
-                });
-            }
+            change.prompts.extend(relink::for_content(tx, content)?);
         }
         return Ok(());
     }
@@ -978,45 +963,12 @@ fn discover(tx: &Connection, found: probe::Discovered, change: &mut ScanChange) 
     )?;
     let media = MediaId(tx.last_insert_rowid());
     upsert_probe(tx, media, &found.probe_stamp, &found.info)?;
-    if missing.len() > 1 {
-        change.prompts.push(RelinkPrompt {
-            found: (media, found.path),
-            missing,
-        });
+    if let Some(content) = verified
+        && missing.len() > 1
+    {
+        change.prompts.extend(relink::for_content(tx, content)?);
     }
     Ok(())
-}
-
-/// Moves every playlist entry of `from` onto `into`, as the user confirmed
-/// from a prompt. A playlist holding both keeps the entry it already had for
-/// `into`. The emptied row goes when no folder holds it.
-fn merge(tx: &Connection, from: MediaId, into: MediaId) -> Result<String> {
-    let exists = |id: MediaId| -> Result<bool> {
-        Ok(tx
-            .query_row("SELECT 1 FROM media WHERE id=?1", [id.0], |_| Ok(()))
-            .optional()?
-            .is_some())
-    };
-    if from == into || !exists(from)? || !exists(into)? {
-        return Err("The items to merge no longer exist".into());
-    }
-    tx.execute(
-        "DELETE FROM entries WHERE media_id=?1
-         AND playlist_id IN (SELECT playlist_id FROM entries WHERE media_id=?2)",
-        params![from.0, into.0],
-    )?;
-    let moved = tx.execute(
-        "UPDATE entries SET media_id=?1 WHERE media_id=?2",
-        params![into.0, from.0],
-    )?;
-    tx.execute(
-        "DELETE FROM media WHERE id=?1 AND root_id IS NULL
-         AND NOT EXISTS(SELECT 1 FROM entries WHERE media_id=?1)",
-        [from.0],
-    )?;
-    Ok(format!(
-        "Merged; {moved} playlist entries now point to the found file"
-    ))
 }
 
 /// `quick_check` cannot tell whether the player can read the old schema or
@@ -1685,9 +1637,9 @@ mod tests {
         // has that item, so the old entry goes and the cursor is repaired.
         let into = change.prompts[0].found.0;
         store
-            .mutate(Mutation::Merge {
-                from: entries[0].media,
-                into,
+            .mutate(Mutation::ResolveRelink {
+                from: Some(entries[0].media),
+                prompt: Box::new(change.prompts[0].clone()),
             })
             .unwrap();
         let after = store.list(list).unwrap().unwrap();
@@ -1698,6 +1650,99 @@ mod tests {
             !cursor.attached,
             "the playing entry was folded into another"
         );
+    }
+
+    #[test]
+    fn a_stale_offer_cannot_remove_or_repoint_playlist_entries() {
+        for reason in [
+            "locate",
+            "returned",
+            "replaced",
+            "unavailable",
+            "different-id",
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let (mut store, list, root, entries) = moved_library(dir.path(), &["c1-a"]);
+            let discovered = found(dir.path(), root, "found.ec3", "c1-a");
+            store
+                .mutate(Mutation::Add(list, vec![discovered.path.clone()]))
+                .unwrap();
+            let change = store.save_discovered(vec![discovered]).unwrap();
+            let prompt = change.prompts[0].clone();
+            let from = entries[0].media;
+            let path = &prompt.found.1;
+            match reason {
+                "locate" => {
+                    let other = dir.path().join("other.ec3");
+                    std::fs::write(&other, b"another file").unwrap();
+                    store.mutate(Mutation::Relocate(from, other)).unwrap();
+                }
+                "returned" => std::fs::write(entries[0].source.path(), b"original").unwrap(),
+                "replaced" => std::fs::write(path, b"changed content").unwrap(),
+                "unavailable" => std::fs::remove_file(path).unwrap(),
+                "different-id" => {
+                    store
+                        .connection
+                        .execute("UPDATE media SET content_id='c1-b' WHERE id=?1", [from.0])
+                        .unwrap();
+                }
+                _ => unreachable!(),
+            }
+            let before = store.list(list).unwrap().unwrap();
+            let result = store.mutate(Mutation::ResolveRelink {
+                from: Some(from),
+                prompt: Box::new(prompt),
+            });
+            assert!(result.is_err(), "{reason}");
+            let after = store.list(list).unwrap().unwrap();
+            assert_eq!(after.entries.len(), 2, "{reason}");
+            assert_eq!(after.entries[0].source, before.entries[0].source);
+            assert_eq!(after.entries[0].media, from);
+        }
+    }
+
+    #[test]
+    fn failed_merge_is_retryable_and_dismissals_apply_only_to_the_offered_set() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut store, list, root, entries) = moved_library(dir.path(), &["c1-a", "c1-a"]);
+        let change = store
+            .save_discovered(vec![found(dir.path(), root, "found.ec3", "c1-a")])
+            .unwrap();
+        let prompt = change.prompts[0].clone();
+        store
+            .connection
+            .execute_batch(
+                "CREATE TEMP TRIGGER refuse BEFORE UPDATE OF media_id ON entries
+            BEGIN SELECT RAISE(ABORT,'injected failure'); END;",
+            )
+            .unwrap();
+        assert!(
+            store
+                .mutate(Mutation::ResolveRelink {
+                    from: Some(entries[0].media),
+                    prompt: Box::new(prompt.clone())
+                })
+                .is_err()
+        );
+        assert_eq!(store.pending_relinks().unwrap(), change.prompts);
+        assert_eq!(
+            store.list(list).unwrap().unwrap().entries[0].media,
+            entries[0].media
+        );
+        store
+            .mutate(Mutation::ResolveRelink {
+                from: None,
+                prompt: Box::new(prompt),
+            })
+            .unwrap();
+        drop(store);
+        let store = Store::open(&dir.path().join("db")).unwrap();
+        assert!(store.pending_relinks().unwrap().is_empty());
+        std::fs::write(entries[0].source.path(), b"back").unwrap();
+        let pending = store.pending_relinks().unwrap();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].missing.len(), 1);
+        assert_eq!(pending[0].missing[0].0, entries[1].media);
     }
 
     #[test]
@@ -1731,9 +1776,9 @@ mod tests {
         // Merging one copy moves its entry, keeping its place and ID.
         let into = change.prompts[0].found.0;
         store
-            .mutate(Mutation::Merge {
-                from: entries[1].media,
-                into,
+            .mutate(Mutation::ResolveRelink {
+                from: Some(entries[1].media),
+                prompt: Box::new(change.prompts[0].clone()),
             })
             .unwrap();
         let after = store.list(list).unwrap().unwrap();

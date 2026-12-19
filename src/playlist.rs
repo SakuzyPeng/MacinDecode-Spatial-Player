@@ -181,7 +181,12 @@ impl PlaybackCursor {
             self.previous_anchor = None;
             return;
         };
-        if self.attached && new.entry(self.entry.id).is_some() {
+        if self.attached
+            && let Some(entry) = new.entry(self.entry.id)
+        {
+            // A merge can keep the playlist entry but change which media
+            // row receives playback errors. Preserve the open source.
+            self.entry.media = entry.media;
             return;
         }
         let old_index = old.and_then(|p| p.positions.get(&self.entry.id)).copied();

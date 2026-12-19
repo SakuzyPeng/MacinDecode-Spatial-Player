@@ -51,10 +51,10 @@ pub enum Mutation {
         merge: bool,
     },
     RemoveRoot(crate::playlist::RootId),
-    /// Move a missing item's playlist entries onto a found file.
-    Merge {
-        from: MediaId,
-        into: MediaId,
+    /// Choose one original, or explicitly dismiss this exact offer.
+    ResolveRelink {
+        prompt: Box<RelinkPrompt>,
+        from: Option<MediaId>,
     },
 }
 enum Command {
@@ -141,6 +141,7 @@ enum Event {
     Recovered,
     Roots(Vec<store::Root>),
     Relink(Vec<store::RelinkPrompt>),
+    PendingRelinks(Vec<store::RelinkPrompt>),
     FileIndex(crate::file_catalog::Kind, Vec<crate::file_catalog::Entry>),
     Done,
 }
@@ -255,10 +256,6 @@ impl LibraryController {
     }
     pub fn rescan(&mut self) {
         self.send(Command::Rescan);
-    }
-    /// Drops a prompt the user answered or dismissed.
-    pub fn dismiss_relink(&mut self, found: MediaId) {
-        self.relink_prompts.retain(|p| p.found.0 != found);
     }
     /// Reading whole tracks for content IDs shares the disk with playback.
     /// Called every tick: an underrun on the current request pauses that
@@ -413,6 +410,7 @@ impl LibraryController {
                 }
                 Event::CoversWritten(keys) => notices.push(Notice::CoversWritten(keys)),
                 Event::Roots(roots) => self.roots = roots,
+                Event::PendingRelinks(prompts) => self.relink_prompts = prompts,
                 Event::Relink(prompts) => {
                     for prompt in prompts {
                         self.relink_prompts.retain(|p| p.found.0 != prompt.found.0);
@@ -553,10 +551,15 @@ fn run(
             "Cannot list files to read tags from: {e}"
         ))),
     };
+    let refresh_prompts = |store: &store::Store| match store.pending_relinks() {
+        Ok(prompts) => emit(Event::PendingRelinks(prompts)),
+        Err(e) => emit(Event::Error(format!("Cannot check moved files: {e}"))),
+    };
     let scan_all = |store: &store::Store, watch: &Watch| match store.roots() {
         Ok(roots) => {
             prober.set_roots(roots.iter().map(|r| r.id));
             queue_all(store, watch);
+            refresh_prompts(store);
             for root in &roots {
                 match store.root_scan(root.id) {
                     Ok(Some(scan)) => prober.scan(scan),
@@ -747,7 +750,22 @@ fn run(
                                 mutation,
                                 Mutation::AddRoot { .. } | Mutation::RemoveRoot(_)
                             );
-                            let change = store.mutate(mutation)?;
+                            let refresh = folders
+                                || matches!(
+                                    mutation,
+                                    Mutation::ResolveRelink { .. } | Mutation::Relocate(..)
+                                );
+                            let change = store.mutate(mutation);
+                            // Wait for the transaction. A rolled-back merge must
+                            // leave any still-valid prompt available for retry.
+                            if refresh
+                                || change
+                                    .as_ref()
+                                    .is_ok_and(|c| c.probes.iter().any(|j| j.content_id.is_some()))
+                            {
+                                refresh_prompts(store);
+                            }
+                            let change = change?;
                             if folders {
                                 let roots = store.roots()?;
                                 prober.set_roots(roots.iter().map(|r| r.id));
