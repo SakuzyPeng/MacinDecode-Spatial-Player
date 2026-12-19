@@ -5,10 +5,17 @@
 //! file is read again when its stamp, sidecar images, the probe version
 //! or its cover thumbnails on disk say the stored result is stale,
 //! so deleting `covers/` rebuilds the thumbnails on the next start.
+//!
+//! Content IDs come second: once a batch's tags are delivered, the same
+//! thread reads each file still without a verified ID in full
+//! (`media::content_id`), one block at a time, and stops between blocks
+//! for ten seconds after any playback underrun. Tags for newly queued files
+//! always go before IDs still waiting.
 
 use std::borrow::Cow;
+use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -18,7 +25,7 @@ use super::cover;
 use crate::media::format::Format;
 use crate::media::tags::{self, Tags};
 use crate::media::{FileStamp, MediaSource, sidecar};
-use crate::playlist::MediaId;
+use crate::playlist::{MediaId, RootId};
 
 /// Bump when the probe learns something new; every row is then read again.
 pub const PROBE_VERSION: u32 = 2;
@@ -82,8 +89,107 @@ pub struct Known {
 #[derive(Debug, Clone)]
 pub struct Job {
     pub media: MediaId,
+    pub root: Option<RootId>,
     pub path: PathBuf,
     pub known: Option<Known>,
+    /// The row's verified content ID; `None` queues the file for one.
+    pub content_id: Option<String>,
+}
+
+/// A content ID read from a file that did not change while it was read.
+#[derive(Debug)]
+pub struct Identified {
+    pub media: MediaId,
+    pub path: PathBuf,
+    /// The file's stamp, the same JSON as `ProbeStamp::media`: the library
+    /// keeps the ID only while the stored probe describes this file state.
+    pub stamp: FileStamp,
+    pub content_id: String,
+}
+
+/// A library folder to walk. `known` holds every path already in the
+/// library, which the walk reports instead of reading again: those rows get
+/// their tags and IDs through ordinary jobs.
+#[derive(Debug)]
+pub struct RootScan {
+    pub root: RootId,
+    pub path: PathBuf,
+    pub known: std::collections::HashSet<PathBuf>,
+}
+
+/// A file found under a library folder that is not in the library yet. Its
+/// tags wait here until the library thread has decided, from the content
+/// ID, whether it is a moved file to relink or a new one.
+#[derive(Debug)]
+pub struct Discovered {
+    pub root: RootId,
+    pub path: PathBuf,
+    pub probe_stamp: String,
+    pub info: MediaInfo,
+    pub wrote_cover: bool,
+    /// The file state the ID was read from.
+    pub stamp: FileStamp,
+    /// `None` when the audio could not be read whole; such a file is added
+    /// but never relinked.
+    pub content_id: Option<String>,
+}
+
+/// What the scan thread hands the library thread.
+#[derive(Debug)]
+pub enum Scanned {
+    Probed(Vec<Probed>),
+    Identified(Vec<Identified>),
+    /// A folder walk finished; these known paths are under it.
+    Walked {
+        root: RootId,
+        known: Vec<PathBuf>,
+    },
+    Discovered(Vec<Discovered>),
+}
+
+enum Work {
+    Jobs(Vec<Job>),
+    Root(RootScan),
+    Retry(Vec<(RootId, PathBuf)>),
+}
+
+/// How long reading audio waits after playback underruns.
+pub const PLAYBACK_QUIET: Duration = Duration::from_secs(10);
+
+/// Shared with the interface thread, which reports underruns. Reading whole
+/// tracks stops at its next block while this says playback needs the disk.
+#[derive(Debug)]
+pub struct Pressure {
+    origin: Instant,
+    quiet_until_ms: AtomicU64,
+}
+
+impl Default for Pressure {
+    fn default() -> Self {
+        Self {
+            origin: Instant::now(),
+            quiet_until_ms: AtomicU64::new(0),
+        }
+    }
+}
+
+impl Pressure {
+    /// Playback underran: keep off the disk for [`PLAYBACK_QUIET`] from now.
+    pub fn underrun(&self) {
+        let until = self.origin.elapsed() + PLAYBACK_QUIET;
+        self.quiet_until_ms.store(
+            u64::try_from(until.as_millis()).unwrap_or(u64::MAX),
+            Ordering::Release,
+        );
+    }
+
+    /// How long reading still has to wait.
+    pub fn wait(&self) -> Option<Duration> {
+        let until = Duration::from_millis(self.quiet_until_ms.load(Ordering::Acquire));
+        until
+            .checked_sub(self.origin.elapsed())
+            .filter(|left| !left.is_zero())
+    }
 }
 
 #[derive(Debug)]
@@ -98,22 +204,75 @@ pub struct Probed {
     pub wrote_cover: bool,
 }
 
+/// Whether two stored probe stamps describe the same state of the file
+/// itself (sidecar images aside). A change at the same path invalidates a
+/// verified content ID.
+pub fn same_file(old: &str, new: &str) -> bool {
+    match (
+        serde_json::from_str::<ProbeStamp>(old),
+        serde_json::from_str::<ProbeStamp>(new),
+    ) {
+        (Ok(old), Ok(new)) => old.media == new.media,
+        _ => false,
+    }
+}
+
+/// A stored probe stamp for a file without sidecar lookups, for tests.
+#[cfg(test)]
+pub fn stamp_json(media: FileStamp) -> String {
+    serde_json::to_string(&ProbeStamp {
+        media,
+        sidecars: None,
+    })
+    .unwrap()
+}
+
+/// Whether a stored probe stamp describes the file state an ID was read from.
+pub fn stamp_matches(probe: &str, file: &FileStamp) -> bool {
+    serde_json::from_str::<ProbeStamp>(probe).is_ok_and(|stamp| &stamp.media == file)
+}
+
+/// Root IDs are never reused. Removing one from the live set also stops a
+/// walk or a long read that is already running on the scan thread.
+#[derive(Default)]
+struct Cancellation {
+    shutdown: AtomicBool,
+    roots: Mutex<HashSet<RootId>>,
+}
+
+impl Cancellation {
+    fn stopped(&self, root: Option<RootId>) -> bool {
+        self.shutdown.load(Ordering::Acquire)
+            || root.is_some_and(|id| {
+                !self
+                    .roots
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .contains(&id)
+            })
+    }
+}
+
 pub struct Prober {
-    jobs: Option<Sender<Vec<Job>>>,
-    cancel: Arc<AtomicBool>,
+    jobs: Option<Sender<Work>>,
+    cancel: Arc<Cancellation>,
     worker: Option<JoinHandle<()>>,
 }
 
 impl Prober {
     /// Starts the `library-scan` thread. `deliver` hands each batch to the
     /// library thread.
-    pub fn start(covers: PathBuf, deliver: impl Fn(Vec<Probed>) + Send + 'static) -> Self {
+    pub fn start(
+        covers: PathBuf,
+        pressure: Arc<Pressure>,
+        deliver: impl Fn(Scanned) + Send + 'static,
+    ) -> Self {
         let (jobs, receiver) = mpsc::channel();
-        let cancel = Arc::new(AtomicBool::new(false));
+        let cancel = Arc::new(Cancellation::default());
         let stop = Arc::clone(&cancel);
         let worker = thread::Builder::new()
             .name("library-scan".into())
-            .spawn(move || run(&receiver, &covers, &stop, &deliver))
+            .spawn(move || run(&receiver, &covers, &stop, &pressure, &deliver))
             .ok();
         Self {
             jobs: worker.is_some().then_some(jobs),
@@ -126,14 +285,37 @@ impl Prober {
         if !jobs.is_empty()
             && let Some(sender) = &self.jobs
         {
-            let _ = sender.send(jobs);
+            let _ = sender.send(Work::Jobs(jobs));
+        }
+    }
+
+    pub fn retry(&self, paths: Vec<(RootId, PathBuf)>) {
+        if !paths.is_empty()
+            && let Some(sender) = &self.jobs
+        {
+            let _ = sender.send(Work::Retry(paths));
+        }
+    }
+
+    pub fn set_roots(&self, ids: impl Iterator<Item = RootId>) {
+        *self
+            .cancel
+            .roots
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = ids.collect();
+    }
+
+    /// Walks a library folder, then reads the files not in the library yet.
+    pub fn scan(&self, root: RootScan) {
+        if let Some(sender) = &self.jobs {
+            let _ = sender.send(Work::Root(root));
         }
     }
 }
 
 impl Drop for Prober {
     fn drop(&mut self) {
-        self.cancel.store(true, Ordering::Release);
+        self.cancel.shutdown.store(true, Ordering::Release);
         self.jobs = None;
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
@@ -142,33 +324,220 @@ impl Drop for Prober {
 }
 
 fn run(
-    receiver: &Receiver<Vec<Job>>,
+    receiver: &Receiver<Work>,
     covers: &Path,
-    cancel: &AtomicBool,
-    deliver: &dyn Fn(Vec<Probed>),
+    cancel: &Cancellation,
+    pressure: &Pressure,
+    deliver: &dyn Fn(Scanned),
 ) {
-    for jobs in receiver {
-        let mut batch = Vec::new();
-        let mut since = Instant::now();
-        // Share the directory lookup across adjacent tracks of an album.
-        // A later Add or Locate request always gets a fresh lookup.
-        let mut sidecars = Sidecars::default();
-        for job in jobs {
-            if cancel.load(Ordering::Acquire) {
-                return;
+    let mut identify: VecDeque<Job> = VecDeque::new();
+    let mut discover: VecDeque<(RootId, PathBuf)> = VecDeque::new();
+    let gate = |root| {
+        while let Some(wait) = pressure.wait() {
+            if cancel.stopped(root) {
+                return false;
             }
-            if let Some(result) = sidecars.probe(&job, covers) {
-                batch.push(result);
-            }
-            if !batch.is_empty() && (batch.len() >= BATCH || since.elapsed() >= BATCH_INTERVAL) {
-                deliver(std::mem::take(&mut batch));
-                since = Instant::now();
-            }
+            thread::sleep(wait.min(Duration::from_millis(250)));
         }
-        if !batch.is_empty() {
-            deliver(batch);
+        !cancel.stopped(root)
+    };
+    loop {
+        if cancel.stopped(None) {
+            return;
+        }
+        // Tags first: new work preempts IDs and discoveries still waiting.
+        let next = if identify.is_empty() && discover.is_empty() {
+            receiver.recv().ok()
+        } else {
+            match receiver.try_recv() {
+                Ok(work) => Some(work),
+                Err(mpsc::TryRecvError::Empty) => None,
+                Err(mpsc::TryRecvError::Disconnected) => return,
+            }
+        };
+        match next {
+            Some(Work::Jobs(mut jobs)) => {
+                if !probe_all(&mut jobs, covers, cancel, deliver) {
+                    return;
+                }
+                identify.extend(jobs.into_iter().filter(|job| job.content_id.is_none()));
+                continue;
+            }
+            Some(Work::Retry(paths)) => {
+                discover.extend(paths);
+                continue;
+            }
+            Some(Work::Root(scan)) => {
+                let Some(found) =
+                    super::walk::candidates(&scan.path, || cancel.stopped(Some(scan.root)))
+                else {
+                    continue;
+                };
+                let (known, new): (Vec<_>, Vec<_>) = found
+                    .into_iter()
+                    .partition(|path| scan.known.contains(path));
+                deliver(Scanned::Walked {
+                    root: scan.root,
+                    known,
+                });
+                // A folder added again while its walk was queued reads each
+                // new file once.
+                discover.retain(|(root, _)| *root != scan.root);
+                discover.extend(new.into_iter().map(|path| (scan.root, path)));
+                continue;
+            }
+            None => {}
+        }
+        if identify.is_empty() {
+            let batch = read_batch(&mut discover, |(root, path)| {
+                if cancel.stopped(Some(root)) {
+                    return None;
+                }
+                discover_one(root, path, covers, &mut || gate(Some(root)))
+                    .ok()
+                    .flatten()
+            });
+            if !batch.is_empty() {
+                deliver(Scanned::Discovered(batch));
+            }
+        } else {
+            let batch = read_batch(&mut identify, |job| {
+                if cancel.stopped(job.root) {
+                    return None;
+                }
+                identify_one(&job, &mut || gate(job.root)).ok().flatten()
+            });
+            if !batch.is_empty() {
+                deliver(Scanned::Identified(batch));
+            }
         }
     }
+}
+
+/// Bound the work between visits to the command queue, even if a run of
+/// missing files produces no results.
+fn read_batch<T, U>(pending: &mut VecDeque<T>, mut read: impl FnMut(T) -> Option<U>) -> Vec<U> {
+    let start = Instant::now();
+    let mut batch = Vec::new();
+    for _ in 0..BATCH {
+        let Some(job) = pending.pop_front() else {
+            break;
+        };
+        if let Some(found) = read(job) {
+            batch.push(found);
+        }
+        if start.elapsed() >= BATCH_INTERVAL {
+            break;
+        }
+    }
+    batch
+}
+
+/// Tags first, then the content ID that decides what the file is to the
+/// library. `Ok(None)` when the file went away in between.
+fn discover_one(
+    root: RootId,
+    path: PathBuf,
+    covers: &Path,
+    gate: &mut dyn FnMut() -> bool,
+) -> Result<Option<Discovered>, crate::media::content_id::IdError> {
+    use crate::media::content_id::IdError;
+    let job = Job {
+        media: MediaId(0),
+        root: Some(root),
+        path,
+        known: None,
+        content_id: None,
+    };
+    let Some(probed) = Sidecars::default().probe(&job, covers) else {
+        return Ok(None);
+    };
+    let (stamp, content_id) = match identify_one(&job, gate) {
+        Ok(Some(found)) => (found.stamp, Some(found.content_id)),
+        Ok(None) => return Ok(None),
+        Err(IdError::Cancelled) => return Err(IdError::Cancelled),
+        Err(_) => match FileStamp::of(&job.path) {
+            Ok(stamp) => (stamp, None),
+            Err(_) => return Ok(None),
+        },
+    };
+    Ok(Some(Discovered {
+        root,
+        path: job.path,
+        probe_stamp: probed.stamp,
+        info: probed.info,
+        wrote_cover: probed.wrote_cover,
+        stamp,
+        content_id,
+    }))
+}
+
+/// Tags, format and cover for one queued batch. `false` when cancelled.
+fn probe_all(
+    jobs: &mut [Job],
+    covers: &Path,
+    cancel: &Cancellation,
+    deliver: &dyn Fn(Scanned),
+) -> bool {
+    let mut batch = Vec::new();
+    let mut since = Instant::now();
+    // Share the directory lookup across adjacent tracks of an album.
+    // A later Add or Locate request always gets a fresh lookup.
+    let mut sidecars = Sidecars::default();
+    for job in jobs {
+        if cancel.stopped(None) {
+            return false;
+        }
+        if cancel.stopped(job.root) {
+            continue;
+        }
+        if let Some(result) = sidecars.probe(job, covers) {
+            // save_probes invalidates the old ID for this change. Schedule
+            // its replacement in the same pass, even on the first startup.
+            if job
+                .known
+                .as_ref()
+                .is_none_or(|old| !same_file(&old.stamp, &result.stamp))
+            {
+                job.content_id = None;
+            }
+            batch.push(result);
+        }
+        if !batch.is_empty() && (batch.len() >= BATCH || since.elapsed() >= BATCH_INTERVAL) {
+            deliver(Scanned::Probed(std::mem::take(&mut batch)));
+            since = Instant::now();
+        }
+    }
+    if !batch.is_empty() {
+        deliver(Scanned::Probed(batch));
+    }
+    true
+}
+
+/// Reads a whole track. `Ok(None)` when the file is not there: a missing
+/// file keeps whatever ID it had. The stamp is checked around the read, on
+/// top of the per-read check inside `OpenedMedia`.
+fn identify_one(
+    job: &Job,
+    gate: &mut dyn FnMut() -> bool,
+) -> Result<Option<Identified>, crate::media::content_id::IdError> {
+    use crate::media::content_id::{self, IdError};
+    let Ok(before) = FileStamp::of(&job.path) else {
+        return Ok(None);
+    };
+    let opened = MediaSource::new(&job.path)
+        .open()
+        .map_err(IdError::Unreadable)?;
+    let content_id = content_id::compute(&opened, gate)?;
+    if FileStamp::of(&job.path).ok().as_ref() != Some(&before) {
+        return Err(IdError::Changed);
+    }
+    Ok(Some(Identified {
+        media: job.media,
+        path: job.path.clone(),
+        stamp: before,
+        content_id,
+    }))
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -304,8 +673,10 @@ mod tests {
     fn job(path: &Path, known: Option<Known>) -> Job {
         Job {
             media: MediaId(1),
+            root: None,
             path: path.to_owned(),
             known,
+            content_id: None,
         }
     }
 
@@ -522,16 +893,148 @@ mod tests {
         )
         .unwrap();
         let (sender, results) = mpsc::channel();
-        let prober = Prober::start(dir.path().join("covers"), move |batch| {
-            let _ = sender.send(batch);
-        });
+        let pressure = Arc::new(Pressure::default());
+        let prober = Prober::start(
+            dir.path().join("covers"),
+            Arc::clone(&pressure),
+            move |scanned| {
+                let _ = sender.send(scanned);
+            },
+        );
         prober.queue(vec![job(&path, None)]);
-        let batch = results.recv_timeout(Duration::from_secs(10)).unwrap();
+        let Scanned::Probed(batch) = results.recv_timeout(Duration::from_secs(10)).unwrap() else {
+            panic!("tags come before the content ID");
+        };
         assert_eq!(batch.len(), 1);
         assert_eq!(
             batch[0].info.format.as_ref().unwrap().sample_rate,
             Some(44_100)
         );
+        let Scanned::Identified(found) = results.recv_timeout(Duration::from_secs(10)).unwrap()
+        else {
+            panic!("then the content ID");
+        };
+        assert_eq!(
+            found[0].content_id,
+            crate::media::content_id::compute(
+                &MediaSource::new(&path).open().unwrap(),
+                &mut || true
+            )
+            .unwrap()
+        );
+
+        // After an underrun the tags still arrive, the ID waits, and
+        // dropping the prober does not wait out the quiet time.
+        pressure.underrun();
+        prober.queue(vec![job(&path, None)]);
+        assert!(matches!(
+            results.recv_timeout(Duration::from_secs(10)),
+            Ok(Scanned::Probed(_))
+        ));
+        assert!(results.recv_timeout(Duration::from_millis(600)).is_err());
+        let started = Instant::now();
         drop(prober);
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn removing_a_root_during_a_quiet_period_releases_the_scan_thread() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("song.ec3");
+        std::fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/openjoc/44100-2ch.ec3"),
+            &path,
+        )
+        .unwrap();
+        let (sender, results) = mpsc::channel();
+        let pressure = Arc::new(Pressure::default());
+        pressure.underrun();
+        let prober = Prober::start(
+            dir.path().join("covers"),
+            Arc::clone(&pressure),
+            move |result| {
+                let _ = sender.send(result);
+            },
+        );
+        prober.set_roots([RootId(1)].into_iter());
+        prober.scan(RootScan {
+            root: RootId(1),
+            path: dir.path().to_owned(),
+            known: HashSet::new(),
+        });
+        assert!(matches!(
+            results.recv_timeout(Duration::from_secs(5)),
+            Ok(Scanned::Walked { .. })
+        ));
+        prober.set_roots(std::iter::empty());
+        prober.queue(vec![job(&path, None)]);
+        assert!(matches!(
+            results.recv_timeout(Duration::from_secs(3)),
+            Ok(Scanned::Probed(_))
+        ));
+        pressure.quiet_until_ms.store(0, Ordering::Release);
+        assert!(matches!(
+            results.recv_timeout(Duration::from_secs(3)),
+            Ok(Scanned::Identified(_))
+        ));
+        drop(prober);
+        assert!(results.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_folder_walk_reports_known_paths_and_reads_new_files_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let music = dir.path().join("Music");
+        std::fs::create_dir(&music).unwrap();
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/openjoc");
+        let known = music.join("known.ec3");
+        let new = music.join("new.ec3");
+        std::fs::copy(fixture.join("48000-2ch.ec3"), &known).unwrap();
+        std::fs::copy(fixture.join("32000-2ch.ec3"), &new).unwrap();
+        let (sender, results) = mpsc::channel();
+        let prober = Prober::start(
+            dir.path().join("covers"),
+            Arc::new(Pressure::default()),
+            move |scanned| {
+                let _ = sender.send(scanned);
+            },
+        );
+        prober.set_roots([RootId(7)].into_iter());
+        prober.scan(RootScan {
+            root: RootId(7),
+            path: music,
+            known: [known.clone()].into_iter().collect(),
+        });
+        let Scanned::Walked { root, known: found } =
+            results.recv_timeout(Duration::from_secs(10)).unwrap()
+        else {
+            panic!("the walk reports first");
+        };
+        assert_eq!((root, found), (RootId(7), vec![known]));
+        let Scanned::Discovered(discovered) =
+            results.recv_timeout(Duration::from_secs(10)).unwrap()
+        else {
+            panic!("then each new file");
+        };
+        assert_eq!(discovered.len(), 1);
+        let discovered = &discovered[0];
+        assert_eq!(discovered.path, new);
+        assert_eq!(
+            discovered.info.format.as_ref().unwrap().sample_rate,
+            Some(32_000)
+        );
+        assert!(stamp_matches(&discovered.probe_stamp, &discovered.stamp));
+        assert_eq!(
+            discovered.content_id.as_deref(),
+            Some(
+                crate::media::content_id::compute(
+                    &MediaSource::new(&new).open().unwrap(),
+                    &mut || true
+                )
+                .unwrap()
+                .as_str()
+            )
+        );
+        assert!(results.recv_timeout(Duration::from_millis(300)).is_err());
     }
 }

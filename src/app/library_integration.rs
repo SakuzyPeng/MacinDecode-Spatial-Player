@@ -20,6 +20,7 @@ pub(super) struct FilePick {
 enum PickTarget {
     Add(PlaylistId),
     Relocate(crate::playlist::MediaId),
+    Folder,
 }
 
 impl PlayerApp {
@@ -43,6 +44,13 @@ impl PlayerApp {
                 self.sync_output(context, showing);
             }
         }
+        // Content IDs read whole files from the same disk playback reads.
+        let output = self.output.snapshot();
+        self.library.report_playback(
+            output.is_playing(),
+            self.decoder.request_id(),
+            output.underruns(),
+        );
         #[cfg(macinrender_output)]
         self.tick_leveling(context);
         self.sync_lyrics(context);
@@ -258,6 +266,14 @@ impl PlayerApp {
                             PickTarget::Relocate(id) => {
                                 self.library.mutate(Mutation::Relocate(id, path.clone()));
                             }
+                            PickTarget::Folder => {
+                                // Kept so a refusal to nest can offer a merge.
+                                self.folder_request = Some(path.clone());
+                                self.library.mutate(Mutation::AddRoot {
+                                    path: path.clone(),
+                                    merge: false,
+                                });
+                            }
                         }
                     }
                 }
@@ -339,6 +355,24 @@ impl PlayerApp {
         }
     }
 
+    fn choose_folder(&mut self) {
+        if self.file_picker.is_some() {
+            return;
+        }
+        let title = tr::playlist_choose_folder();
+        self.file_picker = Some(FilePick {
+            target: PickTarget::Folder,
+            future: Box::pin(async move {
+                rfd::AsyncFileDialog::new()
+                    .set_title(title)
+                    .pick_folder()
+                    .await
+                    .into_iter()
+                    .map(|f| f.path().to_path_buf())
+                    .collect()
+            }),
+        });
+    }
     pub(super) fn handle_playlist_action(&mut self, action: Action) {
         match action {
             #[cfg(macinrender_output)]
@@ -347,6 +381,12 @@ impl PlayerApp {
             Action::CancelMeasurement(id) => self.cancel_measurement(id),
             Action::Switch(id) => self.switch_playlist(id),
             Action::Add => self.choose_sources(),
+            Action::AddFolder => self.choose_folder(),
+            Action::MergeFolders(path) => {
+                self.library.error = None;
+                self.library.mutate(Mutation::AddRoot { path, merge: true });
+            }
+            Action::Rescan => self.library.rescan(),
             Action::Play(id) => self.play_browsed_entry(id),
             Action::Retry(id) => self.retry_entry(id),
             Action::OpenContainingFolder(path) => self.library.open_containing_folder(path),
@@ -735,7 +775,8 @@ impl PlayerApp {
                 .as_ref()
                 .and_then(|p| p.entry(cursor.entry.id))
         {
-            cursor.entry.source = entry.source.clone();
+            cursor.entry.source.clone_from(&entry.source);
+            cursor.entry.media = entry.media;
         }
         if !self.demo
             && self.resume.is_none()

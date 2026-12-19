@@ -1,0 +1,268 @@
+use super::*;
+use rusqlite::Connection;
+use std::fs;
+
+#[test]
+fn a_moved_file_found_in_a_library_folder_is_relinked_in_its_playlist() {
+    let dir = tempfile::tempdir().unwrap();
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/openjoc/48000-6ch.ec3");
+    let old = dir.path().join("Downloads").join("song.ec3");
+    std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+    std::fs::copy(&fixture, &old).unwrap();
+    let (mut app, context) = open(dir.path());
+    settle(&mut app, &context);
+    let id = app.library.desired_browse.unwrap();
+    app.library.mutate(Mutation::Add(id, vec![old.clone()]));
+    settle(&mut app, &context);
+    let entry = app.library.browse.as_ref().unwrap().entries[0].clone();
+
+    // Wait until the scan thread has verified the file's content ID: only an
+    // ID read from the file itself may relink it later.
+    let database = dir.path().join("library.sqlite3");
+    let verified = || {
+        rusqlite::Connection::open(&database)
+            .unwrap()
+            .query_row(
+                "SELECT content_id FROM media WHERE id=?1",
+                [entry.media.0],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .unwrap()
+            .is_some()
+    };
+    until(&mut app, &context, |_| verified());
+
+    let music = dir.path().join("Music").join("Album");
+    std::fs::create_dir_all(&music).unwrap();
+    let moved = music.join("02 Song.ec3");
+    std::fs::rename(&old, &moved).unwrap();
+    app.library.mutate(Mutation::AddRoot {
+        path: dir.path().join("Music"),
+        merge: false,
+    });
+    until(&mut app, &context, |app| {
+        app.library
+            .browse
+            .as_ref()
+            .is_some_and(|list| list.entries[0].source.path().ends_with("Album/02 Song.ec3"))
+    });
+    let list = app.library.browse.as_ref().unwrap();
+    assert_eq!(list.entries.len(), 1);
+    assert_eq!(
+        (list.entries[0].id, list.entries[0].media),
+        (entry.id, entry.media)
+    );
+    assert_eq!(app.library.roots.len(), 1);
+    assert!(app.library.relink_prompts.is_empty());
+}
+
+fn fixture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/openjoc")
+        .join(name)
+}
+
+fn verified_count(db: &Connection) -> i64 {
+    db.query_row("SELECT count(content_id) FROM media", [], |r| r.get(0))
+        .unwrap()
+}
+
+#[test]
+fn rescan_and_startup_reidentify_a_replaced_file_in_the_same_pass() {
+    let dir = tempfile::tempdir().unwrap();
+    let music = dir.path().join("Music");
+    fs::create_dir(&music).unwrap();
+    let song = music.join("a.ec3");
+    fs::copy(fixture("48000-6ch.ec3"), &song).unwrap();
+    let (mut app, mut context) = open(dir.path());
+    settle(&mut app, &context);
+    let db = Connection::open(dir.path().join("library.sqlite3")).unwrap();
+    app.library.mutate(Mutation::AddRoot {
+        path: music,
+        merge: false,
+    });
+    until(&mut app, &context, |_| verified_count(&db) == 1);
+    for (source, restart) in [("32000-2ch.ec3", false), ("48000-6ch.ec3", true)] {
+        fs::copy(fixture(source), &song).unwrap();
+        let expected = crate::media::content_id::compute(
+            &MediaSource::new(&song).open().unwrap(),
+            &mut || true,
+        )
+        .unwrap();
+        if restart {
+            app.flush_persistence();
+            app.library.shutdown();
+            drop(app);
+            (app, context) = open(dir.path());
+        } else {
+            app.library.rescan();
+        }
+        until(&mut app, &context, |_| {
+            db.query_row("SELECT content_id FROM media WHERE name='a.ec3'", [], |r| {
+                r.get::<_, Option<String>>(0)
+            })
+            .unwrap()
+            .as_ref()
+                == Some(&expected)
+        });
+    }
+}
+
+#[test]
+fn reopening_the_database_on_retry_also_scans_its_folders() {
+    let dir = tempfile::tempdir().unwrap();
+    let music = dir.path().join("Music");
+    fs::create_dir(&music).unwrap();
+    let (mut app, context) = open(dir.path());
+    settle(&mut app, &context);
+    app.library.mutate(Mutation::AddRoot {
+        path: music.clone(),
+        merge: false,
+    });
+    settle(&mut app, &context);
+    let roots = app.library.roots.clone();
+    assert_eq!(roots.len(), 1);
+    app.flush_persistence();
+    app.library.shutdown();
+    drop(app);
+
+    let db = dir.path().join("library.sqlite3");
+    let hold = dir.path().join("unavailable");
+    fs::rename(&db, &hold).unwrap();
+    fs::create_dir(&db).unwrap();
+    let (mut app, context) = open(dir.path());
+    until(&mut app, &context, |app| app.library.error.is_some());
+    fs::remove_dir(&db).unwrap();
+    fs::rename(&hold, &db).unwrap();
+    fs::copy(fixture("44100-2ch.ec3"), music.join("b.ec3")).unwrap();
+    app.library.retry();
+    settle(&mut app, &context);
+    assert_eq!(app.library.roots, roots);
+    let db = Connection::open(db).unwrap();
+    until(&mut app, &context, |_| verified_count(&db) == 1);
+}
+
+#[test]
+fn unanswered_relink_survives_restart_and_the_next_checkpoint_tracks_the_merge() {
+    let dir = tempfile::tempdir().unwrap();
+    let music = dir.path().join("Music");
+    fs::create_dir(&music).unwrap();
+    let (mut app, context) = open(dir.path());
+    settle(&mut app, &context);
+    let db = Connection::open(dir.path().join("library.sqlite3")).unwrap();
+    let list = app.library.desired_browse.unwrap();
+    let a = dir.path().join("a.ec3");
+    let b = dir.path().join("b.ec3");
+    fs::copy(fixture("48000-6ch.ec3"), &a).unwrap();
+    fs::copy(&a, &b).unwrap();
+    app.library
+        .mutate(Mutation::Add(list, vec![a.clone(), b.clone()]));
+    until(&mut app, &context, |_| verified_count(&db) == 2);
+    fs::rename(&a, music.join("new.ec3")).unwrap();
+    fs::remove_file(&b).unwrap();
+    app.library.mutate(Mutation::AddRoot {
+        path: music,
+        merge: false,
+    });
+    until(&mut app, &context, |app| {
+        !app.library.relink_prompts.is_empty()
+    });
+    let prompt = app.library.relink_prompts[0].clone();
+    assert_eq!(prompt.missing.len(), 2);
+    app.flush_persistence();
+    app.library.shutdown();
+    drop(app);
+
+    let (mut app, context) = open(dir.path());
+    until(&mut app, &context, |app| {
+        !app.library.relink_prompts.is_empty()
+    });
+    assert_eq!(app.library.relink_prompts, std::slice::from_ref(&prompt));
+    let entry = app.library.browse.as_ref().unwrap().entries[0].clone();
+    app.activate_entry(list, entry.clone(), false, false);
+    settle(&mut app, &context);
+    let into = prompt.found.0;
+    app.handle_playlist_action(Action::Mutate(Mutation::ResolveRelink {
+        prompt: Box::new(prompt),
+        from: Some(entry.media),
+    }));
+    assert_eq!(app.library.relink_prompts.len(), 1, "wait for the database");
+    settle(&mut app, &context);
+    assert!(app.library.relink_prompts.is_empty());
+    assert_eq!(app.cursor.as_ref().unwrap().entry.media, into);
+    app.flush_persistence();
+    settle(&mut app, &context);
+    let state: String = db
+        .query_row("SELECT state FROM session WHERE id=1", [], |r| r.get(0))
+        .unwrap();
+    let saved = serde_json::from_str::<SessionState>(&state)
+        .unwrap()
+        .cursor
+        .unwrap();
+    assert!(saved.attached);
+    assert_eq!(saved.entry.id, entry.id);
+    assert_eq!(saved.entry.media, into);
+    assert!(saved.entry.source.path().ends_with("Music/new.ec3"));
+}
+
+#[test]
+fn a_long_relink_offer_scrolls_to_its_last_candidate_and_dismiss_button() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    crate::theme::install(&ctx);
+    settle(&mut app, &ctx);
+    let db = Connection::open(dir.path().join("library.sqlite3")).unwrap();
+    let list = app.library.desired_browse.unwrap();
+    let paths: Vec<_> = (0..40)
+        .map(|i| dir.path().join(format!("old-{i}.ec3")))
+        .collect();
+    for path in &paths {
+        fs::copy(fixture("44100-2ch.ec3"), path).unwrap();
+    }
+    app.library.mutate(Mutation::Add(list, paths.clone()));
+    until(&mut app, &ctx, |_| verified_count(&db) == 40);
+    for path in &paths {
+        fs::remove_file(path).unwrap();
+    }
+    let found = dir.path().join("new.ec3");
+    fs::copy(fixture("44100-2ch.ec3"), &found).unwrap();
+    app.library.mutate(Mutation::Add(list, vec![found]));
+    until(&mut app, &ctx, |app| !app.library.relink_prompts.is_empty());
+    assert_eq!(app.library.relink_prompts[0].missing.len(), 40);
+    let _ = ui_frame(&mut app, &ctx, 0., vec![]);
+    let header = painted_text(&ui_frame(&mut app, &ctx, 0.1, vec![]));
+    let button = header.iter().find(|(s, ..)| s == "⋯").unwrap().1.center();
+    click_widget(&mut app, &ctx, button, 0.2);
+    let _ = ui_frame(&mut app, &ctx, 0.5, vec![]);
+    let painted = painted_text(&ui_frame(&mut app, &ctx, 0.8, vec![]));
+    let pos = painted
+        .iter()
+        .find(|(s, ..)| s == &tr::playlist_library_folders())
+        .unwrap()
+        .1
+        .center();
+    for i in 0..12 {
+        let _ = ui_frame(
+            &mut app,
+            &ctx,
+            1. + f64::from(i) / 10.,
+            scroll_at(pos, -180.),
+        );
+    }
+    let painted = painted_text(&ui_frame(&mut app, &ctx, 2.5, vec![]));
+    assert!(
+        painted
+            .iter()
+            .any(|(s, rect, clip)| s.ends_with("old-39.ec3") && clip.contains_rect(*rect))
+    );
+    let dismiss = painted
+        .iter()
+        .find(|(s, rect, clip)| s == &tr::playlist_moved_dismiss() && clip.contains_rect(*rect))
+        .unwrap()
+        .1
+        .center();
+    click_widget(&mut app, &ctx, dismiss, 2.7);
+    settle(&mut app, &ctx);
+    assert!(app.library.relink_prompts.is_empty());
+}

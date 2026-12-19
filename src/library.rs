@@ -5,11 +5,13 @@ mod folder;
 mod probe;
 mod schema;
 mod store;
+mod walk;
 
 pub use cover::{SIZES as COVER_SIZES, path as cover_path};
 pub use probe::{MediaInfo, Origin};
 #[cfg(test)]
 pub(crate) use schema::tests::v1_fixture;
+pub use store::{CONTAINS_ROOTS, RelinkPrompt, Root};
 
 use std::path::PathBuf;
 use std::sync::{
@@ -43,6 +45,17 @@ pub enum Mutation {
     },
     Relocate(MediaId, PathBuf),
     MediaError(MediaId, Option<String>),
+    /// Add a library folder; `merge` confirms replacing folders inside it.
+    AddRoot {
+        path: PathBuf,
+        merge: bool,
+    },
+    RemoveRoot(crate::playlist::RootId),
+    /// Choose one original, or explicitly dismiss this exact offer.
+    ResolveRelink {
+        prompt: Box<RelinkPrompt>,
+        from: Option<MediaId>,
+    },
 }
 enum Command {
     #[cfg(macinrender_output)]
@@ -68,7 +81,9 @@ enum Command {
     Preferences(Box<AppPreferences>),
     FileIndex(crate::file_catalog::Kind, Vec<crate::file_catalog::Entry>),
     /// A batch from the `library-scan` thread, not from the interface.
-    Probed(Vec<probe::Probed>),
+    Scanned(probe::Scanned),
+    /// Walk every library folder again.
+    Rescan,
     Retry,
     Shutdown,
 }
@@ -124,6 +139,9 @@ enum Event {
     },
     CoversWritten(Vec<String>),
     Recovered,
+    Roots(Vec<store::Root>),
+    Relink(Vec<store::RelinkPrompt>),
+    PendingRelinks(Vec<store::RelinkPrompt>),
     FileIndex(crate::file_catalog::Kind, Vec<crate::file_catalog::Entry>),
     Done,
 }
@@ -158,6 +176,12 @@ pub struct LibraryController {
     /// Session restoration can post a warning before the first snapshot.
     /// Loading and ready are only defaults while there is no message.
     message: Option<Text>,
+    pressure: Arc<probe::Pressure>,
+    last_underruns: Option<(u64, u64)>,
+    /// Library folders, in order.
+    pub roots: Vec<store::Root>,
+    /// Moved files waiting for the user's decision; one per found file.
+    pub relink_prompts: Vec<store::RelinkPrompt>,
     pub sofa_index: Option<Vec<crate::file_catalog::Entry>>,
     pub hptf_index: Option<Vec<crate::file_catalog::Entry>>,
 }
@@ -185,10 +209,20 @@ impl LibraryController {
         let (sender, commands) = mpsc::channel();
         let (events, receiver) = mpsc::channel();
         let own = sender.clone();
+        let pressure = Arc::new(probe::Pressure::default());
+        let scan_pressure = Arc::clone(&pressure);
         let worker = thread::Builder::new()
             .name("player-library".into())
             .spawn(move || {
-                run(&directory, legacy, &commands, &own, &events, &context);
+                run(
+                    &directory,
+                    legacy,
+                    &commands,
+                    &own,
+                    &events,
+                    &context,
+                    scan_pressure,
+                );
             });
         let (worker, error) = match worker {
             Ok(worker) => (Some(worker), None),
@@ -214,7 +248,27 @@ impl LibraryController {
             message: None,
             sofa_index: None,
             hptf_index: None,
+            pressure,
+            last_underruns: None,
+            roots: Vec::new(),
+            relink_prompts: Vec::new(),
         }
+    }
+    pub fn rescan(&mut self) {
+        self.send(Command::Rescan);
+    }
+    /// Reading whole tracks for content IDs shares the disk with playback.
+    /// Called every tick: an underrun on the current request pauses that
+    /// reading for `probe::PLAYBACK_QUIET`.
+    pub fn report_playback(&mut self, playing: bool, request: u64, underruns: u64) {
+        if playing
+            && self
+                .last_underruns
+                .is_some_and(|(id, count)| id == request && underruns > count)
+        {
+            self.pressure.underrun();
+        }
+        self.last_underruns = Some((request, underruns));
     }
     fn send(&mut self, command: Command) {
         match self.sender.send(command) {
@@ -355,6 +409,14 @@ impl LibraryController {
                     }
                 }
                 Event::CoversWritten(keys) => notices.push(Notice::CoversWritten(keys)),
+                Event::Roots(roots) => self.roots = roots,
+                Event::PendingRelinks(prompts) => self.relink_prompts = prompts,
+                Event::Relink(prompts) => {
+                    for prompt in prompts {
+                        self.relink_prompts.retain(|p| p.found.0 != prompt.found.0);
+                        self.relink_prompts.push(prompt);
+                    }
+                }
                 Event::Recovered => {
                     self.error = None;
                     self.set_message(tr::library_recovered);
@@ -421,6 +483,7 @@ fn run(
     own: &Sender<Command>,
     events: &Sender<Event>,
     context: &eframe::egui::Context,
+    pressure: Arc<probe::Pressure>,
 ) {
     let emit = |event| {
         let _ = events.send(event);
@@ -476,8 +539,8 @@ fn run(
     }
     let prober = {
         let own = own.clone();
-        probe::Prober::start(directory.path.join("covers"), move |batch| {
-            let _ = own.send(Command::Probed(batch));
+        probe::Prober::start(directory.path.join("covers"), pressure, move |scanned| {
+            let _ = own.send(Command::Scanned(scanned));
         })
     };
     let queue_all = |store: &store::Store, watch: &Watch| match store
@@ -488,8 +551,28 @@ fn run(
             "Cannot list files to read tags from: {e}"
         ))),
     };
+    let refresh_prompts = |store: &store::Store| match store.pending_relinks() {
+        Ok(prompts) => emit(Event::PendingRelinks(prompts)),
+        Err(e) => emit(Event::Error(format!("Cannot check moved files: {e}"))),
+    };
+    let scan_all = |store: &store::Store, watch: &Watch| match store.roots() {
+        Ok(roots) => {
+            prober.set_roots(roots.iter().map(|r| r.id));
+            queue_all(store, watch);
+            refresh_prompts(store);
+            for root in &roots {
+                match store.root_scan(root.id) {
+                    Ok(Some(scan)) => prober.scan(scan),
+                    Ok(None) => {}
+                    Err(e) => emit(Event::Error(format!("Cannot scan a library folder: {e}"))),
+                }
+            }
+            emit(Event::Roots(roots));
+        }
+        Err(e) => emit(Event::Error(format!("Cannot list library folders: {e}"))),
+    };
     if let Some(store) = &store {
-        queue_all(store, &watch);
+        scan_all(store, &watch);
     }
     while let Ok(command) = commands.recv() {
         if matches!(command, Command::Shutdown) {
@@ -497,7 +580,63 @@ fn run(
         }
         // Probe results come from the scan thread: no interface command is
         // waiting on them, so they do not count towards `Done`.
-        if let Command::Probed(batch) = command {
+        if let Command::Scanned(probe::Scanned::Identified(found)) = command {
+            if let Some(store) = &mut store {
+                match store.save_identified(found) {
+                    Ok(change) => {
+                        prober.queue(change.retry);
+                        if !change.prompts.is_empty() {
+                            emit(Event::Relink(change.prompts));
+                        }
+                    }
+                    Err(e) => emit(Event::Error(format!("Cannot save content IDs: {e}"))),
+                }
+            }
+            continue;
+        }
+        if let Command::Scanned(probe::Scanned::Walked { root, known }) = command {
+            if let Some(store) = &mut store
+                && let Err(e) = store.attach_root(root, &known)
+            {
+                emit(Event::Error(format!("Cannot update a library folder: {e}")));
+            }
+            continue;
+        }
+        if let Command::Scanned(probe::Scanned::Discovered(found)) = command {
+            let written: Vec<_> = found
+                .iter()
+                .filter(|p| p.wrote_cover)
+                .filter_map(|p| p.info.cover.clone())
+                .collect();
+            if !written.is_empty() {
+                emit(Event::CoversWritten(written));
+            }
+            if let Some(store) = &mut store {
+                match store.save_discovered(found) {
+                    Ok(change) => {
+                        prober.retry(change.retry_paths);
+                        if !change.prompts.is_empty() {
+                            emit(Event::Relink(change.prompts));
+                        }
+                        // A relink changes paths in playlists; a new file only
+                        // joins the library, which no list shows yet.
+                        if change.relinked {
+                            watch.revision = watch.revision.saturating_add(1);
+                            emit(Event::Message(
+                                "Moved file relinked in every playlist".into(),
+                            ));
+                            match watch.snapshot(store) {
+                                Ok(s) => emit(Event::Snapshot(s)),
+                                Err(e) => emit(Event::Error(e.to_string())),
+                            }
+                        }
+                    }
+                    Err(e) => emit(Event::Error(format!("Cannot add a found file: {e}"))),
+                }
+            }
+            continue;
+        }
+        if let Command::Scanned(probe::Scanned::Probed(batch)) = command {
             // Artwork is shared by content. Even an unwatched or relocated
             // entry can have rebuilt a thumbnail needed by a visible row.
             let written: Vec<_> = batch
@@ -585,7 +724,7 @@ fn run(
                             requested_session.clone(),
                             reopened.v1_backup.clone(),
                         ));
-                        queue_all(&reopened, &watch);
+                        scan_all(&reopened, &watch);
                         store = Some(reopened);
                     }
                     emit(Event::Recovered);
@@ -607,8 +746,37 @@ fn run(
                             Ok(true)
                         }
                         Command::Mutate(mutation) => {
-                            let change = store.mutate(mutation)?;
+                            let folders = matches!(
+                                mutation,
+                                Mutation::AddRoot { .. } | Mutation::RemoveRoot(_)
+                            );
+                            let refresh = folders
+                                || matches!(
+                                    mutation,
+                                    Mutation::ResolveRelink { .. } | Mutation::Relocate(..)
+                                );
+                            let change = store.mutate(mutation);
+                            // Wait for the transaction. A rolled-back merge must
+                            // leave any still-valid prompt available for retry.
+                            if refresh
+                                || change
+                                    .as_ref()
+                                    .is_ok_and(|c| c.probes.iter().any(|j| j.content_id.is_some()))
+                            {
+                                refresh_prompts(store);
+                            }
+                            let change = change?;
+                            if folders {
+                                let roots = store.roots()?;
+                                prober.set_roots(roots.iter().map(|r| r.id));
+                                emit(Event::Roots(roots));
+                            }
                             prober.queue(change.probes);
+                            if let Some(root) = change.scan
+                                && let Some(scan) = store.root_scan(root)?
+                            {
+                                prober.scan(scan);
+                            }
                             watch.revision = watch.revision.saturating_add(1);
                             if let Some(view) = change.view {
                                 watch.browse = Some(view);
@@ -634,6 +802,10 @@ fn run(
                             store.save_session(&requested_session)?;
                             Ok(false)
                         }
+                        Command::Rescan => {
+                            scan_all(store, &watch);
+                            Ok(false)
+                        }
                         #[cfg(macinrender_output)]
                         Command::TrackLoudness { .. } | Command::MeasurementPaths { .. } => {
                             unreachable!()
@@ -641,7 +813,7 @@ fn run(
                         Command::Preferences(_)
                         | Command::OpenContainingFolder(_)
                         | Command::FileIndex(..)
-                        | Command::Probed(_)
+                        | Command::Scanned(_)
                         | Command::Retry
                         | Command::Shutdown => {
                             unreachable!()

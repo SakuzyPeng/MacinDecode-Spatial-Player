@@ -41,6 +41,19 @@ pub enum Action {
         remove: bool,
     },
     Mutate(Mutation),
+    AddFolder,
+    /// Confirm adding the folder that holds other library folders.
+    MergeFolders(PathBuf),
+    Rescan,
+}
+
+/// The library's folders and the moved files waiting for a decision, as the
+/// management window shows them.
+pub struct Folders<'a> {
+    pub roots: &'a [crate::library::Root],
+    pub prompts: &'a [crate::library::RelinkPrompt],
+    /// A folder whose adding was refused because it holds library folders.
+    pub conflict: Option<&'a Path>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -427,6 +440,7 @@ pub fn management(
     context: &egui::Context,
     summaries: &[PlaylistSummary],
     v1_backup: Option<&Path>,
+    folders: &Folders<'_>,
     state: &mut State,
 ) -> Vec<Action> {
     let mut actions = Vec::new();
@@ -441,7 +455,8 @@ pub fn management(
     window
         .id(egui::Id::new(Some(MANAGEMENT_TITLE)))
         .open(&mut open)
-        .default_width(520.0)
+        .default_size([520.0, 600.0])
+        .vscroll(true)
         .show(context, |ui| {
             egui::ScrollArea::vertical()
                 .max_height(340.0)
@@ -598,6 +613,7 @@ pub fn management(
                     state.name = tr::playlist_new();
                 }
             });
+            folder_section(ui, folders, &mut actions);
             if let Some(path) = v1_backup
                 && let Some(name) = path.file_name()
             {
@@ -615,6 +631,94 @@ pub fn management(
         state.opened_from = None;
     }
     actions
+}
+
+/// Library folders, then any moved files that need the user's decision.
+fn folder_section(ui: &mut egui::Ui, folders: &Folders<'_>, actions: &mut Vec<Action>) {
+    ui.separator();
+    ui.label(RichText::new(tr::playlist_library_folders()).strong());
+    ui.label(
+        RichText::new(tr::playlist_library_folders_note())
+            .size(11.5)
+            .color(theme::LABEL),
+    );
+    if folders.roots.is_empty() {
+        ui.label(RichText::new(tr::playlist_no_folders()).color(theme::MUTED));
+    }
+    for root in folders.roots {
+        ui.push_id(("library-root", root.id.0), |ui| {
+            ui.horizontal(|ui| {
+                if ui.small_button(tr::playlist_remove_folder()).clicked() {
+                    actions.push(Action::Mutate(Mutation::RemoveRoot(root.id)));
+                }
+                ui.add(egui::Label::new(root.path.display().to_string()).truncate());
+            });
+        });
+    }
+    ui.horizontal(|ui| {
+        if ui.button(tr::playlist_add_folder()).clicked() {
+            actions.push(Action::AddFolder);
+        }
+        if ui
+            .add_enabled(
+                !folders.roots.is_empty(),
+                egui::Button::new(tr::playlist_scan_again()),
+            )
+            .clicked()
+        {
+            actions.push(Action::Rescan);
+        }
+    });
+    if let Some(path) = folders.conflict
+        && ui.button(tr::playlist_merge_folders()).clicked()
+    {
+        actions.push(Action::MergeFolders(path.to_owned()));
+    }
+    if folders.prompts.is_empty() {
+        return;
+    }
+    ui.separator();
+    ui.label(RichText::new(tr::playlist_moved_files()).strong());
+    for prompt in folders.prompts {
+        let (found, found_path) = &prompt.found;
+        ui.push_id(("relink", found.0), |ui| {
+            crate::ui_kit::card(ui, |ui| {
+                ui.add(
+                    egui::Label::new(tr::playlist_moved_found(
+                        found_path.display().to_string().as_str(),
+                    ))
+                    .truncate(),
+                );
+                ui.label(
+                    RichText::new(tr::playlist_moved_note())
+                        .size(11.5)
+                        .color(theme::LABEL),
+                );
+                for (missing, path) in &prompt.missing {
+                    ui.horizontal(|ui| {
+                        if ui.small_button(tr::playlist_moved_merge()).clicked() {
+                            actions.push(Action::Mutate(Mutation::ResolveRelink {
+                                prompt: Box::new(prompt.clone()),
+                                from: Some(*missing),
+                            }));
+                        }
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(path.display().to_string()).color(theme::WARNING),
+                            )
+                            .truncate(),
+                        );
+                    });
+                }
+                if ui.small_button(tr::playlist_moved_dismiss()).clicked() {
+                    actions.push(Action::Mutate(Mutation::ResolveRelink {
+                        prompt: Box::new(prompt.clone()),
+                        from: None,
+                    }));
+                }
+            });
+        });
+    }
 }
 
 /// One ruled row: a square cover, the title over the artist and album, the

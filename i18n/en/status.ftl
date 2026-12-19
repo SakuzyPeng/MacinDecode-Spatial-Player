@@ -68,3 +68,8 @@ preview-ready = Scene preview ready: { $objects } objects, no audio output on th
 library-loading = Loading library…
 library-ready = Library ready
 library-recovered = Storage available; repeat any failed playlist operation
+library-moved-waiting =
+    { $count ->
+        [one] { $count } moved file needs a decision in Manage playlists
+       *[other] { $count } moved files need a decision in Manage playlists
+    }
