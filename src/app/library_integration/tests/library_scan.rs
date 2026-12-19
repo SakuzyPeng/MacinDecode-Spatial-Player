@@ -538,7 +538,11 @@ fn edit_info_and_favourites_go_through_the_library_and_leave_files_alone() {
     });
     // The scanner walks the canonical root, even when the temp directory
     // is reached through a symlink (e.g. /var on macOS).
-    let file = dir.path().join("Music/Album/01 a.ec3").canonicalize().unwrap();
+    let file = dir
+        .path()
+        .join("Music/Album/01 a.ec3")
+        .canonicalize()
+        .unwrap();
     let before = fs::metadata(&file).unwrap();
     let catalog = Arc::clone(&app.library.catalog);
     let song = catalog
@@ -613,5 +617,63 @@ fn edit_info_and_favourites_go_through_the_library_and_leave_files_alone() {
     assert_eq!(
         app.shell.pages.favourites_tab(),
         crate::app::pages::FavouritesTab::Albums
+    );
+}
+
+#[test]
+fn undo_does_not_restore_other_song_title() {
+    let (_dir, mut app, ctx) = scanned_album();
+    let cat = Arc::clone(&app.library.catalog);
+    app.shell.open(shell::Page::Albums);
+    let enter = |app: &mut PlayerApp, i: usize, t: f64| {
+        app.shell.pages.edit = Some(crate::app::edit_dialog::EditDialog::song(&cat, i));
+        let _ = ui_frame(app, &ctx, t, vec![]);
+        let opened = ui_frame(app, &ctx, t + 0.1, vec![]);
+        let title = text_at(&opened, &cat.songs[i].title).center();
+        let _ = click_widget(app, &ctx, title, t + 0.2);
+        assert!(
+            ctx.memory(|m| m.focused().is_some()),
+            "unable to focus title"
+        );
+    };
+    enter(&mut app, 0, 0.0);
+    let changed = ui_frame(&mut app, &ctx, 0.3, vec![egui::Event::Text("XYZ".into())]);
+    assert!(
+        painted_text(&changed)
+            .iter()
+            .any(|(s, ..)| s.contains("XYZ"))
+    );
+    click_widget(
+        &mut app,
+        &ctx,
+        text_at(&changed, &tr::edit_cancel()).center(),
+        0.5,
+    );
+    assert!(app.shell.pages.edit.is_none());
+    let _ = ui_frame(&mut app, &ctx, 0.6, vec![]);
+    enter(&mut app, 1, 0.9);
+    let typed = ui_frame(&mut app, &ctx, 1.21, vec![egui::Event::Text("ABC".into())]);
+    assert!(painted_text(&typed).iter().any(|(s, ..)| s.contains("ABC")));
+    let _ = ui_frame(
+        &mut app,
+        &ctx,
+        1.3,
+        vec![egui::Event::Key {
+            key: egui::Key::Z,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        }],
+    );
+    let frame = ui_frame(&mut app, &ctx, 1.4, vec![]);
+    let labels = painted_text(&frame)
+        .into_iter()
+        .map(|(s, ..)| s)
+        .collect::<Vec<_>>();
+    assert!(
+        labels.contains(&cat.songs[1].title),
+        "expected title {:?} after undo, labels={labels:?}",
+        cat.songs[1].title
     );
 }

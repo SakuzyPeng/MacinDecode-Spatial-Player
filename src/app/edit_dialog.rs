@@ -17,7 +17,7 @@ const WIDTH: f32 = 520.0;
 const ROW: f32 = 40.0;
 const LABEL_WIDTH: f32 = 150.0;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Field {
     Title,
     Artist,
@@ -51,6 +51,8 @@ struct Entry {
     field: Field,
     initial: String,
     value: String,
+    // Reset egui's persistent cursor and undo history when this field opens.
+    reset: bool,
 }
 
 /// The open dialog.
@@ -137,6 +139,7 @@ impl EditDialog {
                 .into_iter()
                 .map(|(field, value)| Entry {
                     field,
+                    reset: true,
                     initial: value.clone(),
                     value,
                 })
@@ -275,10 +278,18 @@ impl EditDialog {
                         pos2(row.right() - 12.0, row.bottom() - 6.0),
                     );
                     let changed = entry.value.trim() != entry.initial.trim();
+                    let id = ui.id().with(("edit-field", entry.field));
+                    if std::mem::take(&mut entry.reset) {
+                        egui::TextEdit::store_state(
+                            ctx,
+                            id,
+                            egui::text_edit::TextEditState::default(),
+                        );
+                    }
                     ui.put(
                         field,
                         egui::TextEdit::singleline(&mut entry.value)
-                            .id_salt(("edit-field", entry.field.label()))
+                            .id(id)
                             .interactive(enabled)
                             .hint_text(tr::edit_file_value())
                             .text_color(if changed {
@@ -366,6 +377,7 @@ mod tests {
                 .iter()
                 .map(|&(field, value)| Entry {
                     field,
+                    reset: true,
                     initial: value.to_owned(),
                     value: value.to_owned(),
                 })
