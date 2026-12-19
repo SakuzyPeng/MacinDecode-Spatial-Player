@@ -696,6 +696,37 @@ pub struct Status {
     pub recovering: bool,
 }
 
+impl Status {
+    fn read(mut sample: impl FnMut() -> Result<raw::OutputStatus, String>) -> Result<Self, String> {
+        const ENDED: i32 = 4;
+        let mut raw = sample()?;
+        // Core reads the frame counters before the end flag. The last audio
+        // callback can publish both between those loads, making the previous
+        // counters look final. Once we have observed the flag, read the
+        // counters again under the same epoch lock. The tail may still drain.
+        if raw.state == ENDED {
+            raw = sample()?;
+        }
+        Ok(Self {
+            phase: match raw.state {
+                0 => Phase::Paused,
+                1 => Phase::Playing,
+                2 => Phase::Buffering,
+                3 => Phase::Draining,
+                ENDED => Phase::Ended,
+                _ => Phase::Failed,
+            },
+            epoch: raw.epoch,
+            consumed: raw.consumed,
+            presented: raw.presented,
+            queued: raw.queued,
+            underruns: raw.underruns,
+            media_clock: raw.clock == 1,
+            recovering: raw.recovering != 0,
+        })
+    }
+}
+
 struct Shared {
     builtin: Arc<BuiltinSofa>,
     api: Api,
@@ -1624,31 +1655,17 @@ impl Control {
     pub fn status(&self) -> Result<Status, String> {
         let s = &self.inner;
         let _guard = s.gate.lock().unwrap();
-        let mut raw = raw::OutputStatus {
-            size: size::<raw::OutputStatus>(),
-            ..Default::default()
-        };
-        // SAFETY: the status struct is initialized with its verified ABI size.
-        s.error(
-            unsafe { (s.api.adm_scene_output_get_status)(s.output, &raw mut raw) },
-            2,
-        )?;
-        Ok(Status {
-            phase: match raw.state {
-                0 => Phase::Paused,
-                1 => Phase::Playing,
-                2 => Phase::Buffering,
-                3 => Phase::Draining,
-                4 => Phase::Ended,
-                _ => Phase::Failed,
-            },
-            epoch: raw.epoch,
-            consumed: raw.consumed,
-            presented: raw.presented,
-            queued: raw.queued,
-            underruns: raw.underruns,
-            media_clock: raw.clock == 1,
-            recovering: raw.recovering != 0,
+        Status::read(|| {
+            let mut raw = raw::OutputStatus {
+                size: size::<raw::OutputStatus>(),
+                ..Default::default()
+            };
+            // SAFETY: the status struct is initialized with its verified ABI size.
+            s.error(
+                unsafe { (s.api.adm_scene_output_get_status)(s.output, &raw mut raw) },
+                2,
+            )?;
+            Ok(raw)
         })
     }
 
@@ -1819,6 +1836,34 @@ mod tests {
         env!("MACINRENDER_CORE_SOURCE"),
         "/tests/fixtures/sofa/simple.sofa"
     );
+
+    #[test]
+    fn an_end_flag_observed_during_the_last_callback_needs_fresh_frame_counts() {
+        let mut samples = [
+            // The first poll saw the previous callback's counters and the new end flag.
+            (4, 960, 960),
+            (3, 1024, 960),
+            (4, 1024, 1024),
+            (4, 1024, 1024),
+        ]
+        .into_iter();
+        let mut read = || {
+            let (state, consumed, presented) = samples.next().unwrap();
+            Ok(raw::OutputStatus {
+                state,
+                consumed,
+                presented,
+                queued: consumed - presented,
+                ..Default::default()
+            })
+        };
+        let draining = Status::read(&mut read).unwrap();
+        assert_eq!(draining.phase, Phase::Draining);
+        assert_eq!((draining.presented, draining.queued), (960, 64));
+        let end = Status::read(&mut read).unwrap();
+        assert_eq!(end.phase, Phase::Ended);
+        assert_eq!((end.presented, end.queued), (1024, 0));
+    }
 
     #[test]
     fn scene_capability_probe_opens_no_output_and_checks_the_requested_layout() {
