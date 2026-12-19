@@ -9,6 +9,7 @@ fn scene_export_button_can_open_close_and_reopen_the_window() {
     crate::theme::install(&ctx);
     settle(&mut app, &ctx);
     app.scene_renderer_ready = true;
+    app.shell.enter_stage();
     app.activate_demo(true);
     until(&mut app, &ctx, |app| {
         app.decoder.snapshot().metrics().is_some()

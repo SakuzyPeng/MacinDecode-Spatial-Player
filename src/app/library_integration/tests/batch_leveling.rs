@@ -111,7 +111,7 @@ fn manage_playlists_can_select_multiple_routes_and_start_with_leveling_off() {
     settings.mode = crate::backend::SpatialBackendKind::SystemSpatial;
     app.output.install_settings(settings);
     settle(&mut app, &ctx);
-    for (i, label) in ["⋯", "Measure loudness", "SAF HRTF", "Start"]
+    for (i, label) in ["Manage playlists", "Measure loudness", "SAF HRTF", "Start"]
         .iter()
         .enumerate()
     {

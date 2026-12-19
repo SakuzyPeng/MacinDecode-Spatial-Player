@@ -30,6 +30,7 @@ fn check_scene_recenter(mode: SpatialBackendKind) {
     let (mut app, context) = open(directory.path());
     settle(&mut app, &context);
     app.scene_renderer_ready = true;
+    app.shell.enter_stage();
     let center = |frame: &egui::FullOutput, label: &str| {
         painted_text(frame)
             .into_iter()

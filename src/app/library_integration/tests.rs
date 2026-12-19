@@ -184,7 +184,11 @@ fn viewport_frame(
                 focused: true,
                 ..Default::default()
             },
-            |ui| app.draw_settings_page(ui),
+            |ui| {
+                app.draw_settings_page(ui);
+                #[cfg(posebridge_input)]
+                app.draw_posebridge_window(context);
+            },
         );
         output.textures_delta.clear();
         return output;
@@ -3875,13 +3879,13 @@ fn volume_leveling_switch_shares_one_persisted_setting_without_changing_master_v
         .unwrap();
     assert!(clip.contains_rect(cell));
     click_widget(&mut app, &ctx, cell.center(), 0.15);
-    let menu = ui_frame(&mut app, &ctx, 0.17, vec![]);
+    let menu = ui_frame(&mut app, &ctx, 0.20, vec![]);
     let (_, bounds, _) = painted_text(&menu)
         .into_iter()
         .rev()
         .find(|(s, _, _)| s == "Fast")
         .unwrap();
-    click_widget(&mut app, &ctx, bounds.center(), 0.2);
+    click_widget(&mut app, &ctx, bounds.center(), 0.25);
     assert_eq!(
         app.preferences.volume_leveling,
         crate::preferences::LevelingMode::Fast
