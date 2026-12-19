@@ -52,7 +52,7 @@ fn check_scene_recenter(mode: SpatialBackendKind) {
     let button =
         center(&frame, "Recenter").unwrap_or_else(|| panic!("missing Recenter in {mode:?}"));
     assert!(button.x > center(&frame, "Head locked").unwrap().x);
-    assert!(button.y < center(&frame, "RESET").unwrap().y);
+    assert!(button.y < shell::TOP_BAND);
     click_widget(&mut app, &context, button, 0.2);
     until(&mut app, &context, |a| {
         a.output.head_snapshot().pose.euler()[0].abs() < 0.01

@@ -15,11 +15,16 @@ fn scene_export_button_can_open_close_and_reopen_the_window() {
         app.decoder.snapshot().metrics().is_some()
     });
 
+    let labels = [tr::scene_export(), tr::scene_export_short()];
     let click_export = |app: &mut PlayerApp, time: f64| {
         let frame = ui_frame(app, &ctx, time, vec![]);
         let (_, bounds, _) = painted_text(&frame)
             .into_iter()
-            .find(|(text, rect, clip)| text == "Export Video…" && clip.contains(rect.center()))
+            .find(|(text, rect, clip)| {
+                labels.contains(text)
+                    && rect.bottom() < shell::TOP_BAND
+                    && clip.contains_rect(*rect)
+            })
             .expect("visible export button");
         click_widget(app, &ctx, bounds.center(), time + 0.1);
     };
