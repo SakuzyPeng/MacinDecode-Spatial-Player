@@ -147,7 +147,8 @@ fn named(output: &egui::FullOutput, label: &str) -> egui::Pos2 {
         .expect("accesskit enabled")
         .nodes
         .iter()
-        .find(|(_, node)| node.label() == Some(label))
+        // The empty playlist also has a disabled Play button.
+        .find(|(_, node)| node.label() == Some(label) && !node.is_disabled())
         .unwrap_or_else(|| panic!("missing button {label}"))
         .1
         .bounds()
