@@ -370,6 +370,64 @@ fn demo_pause_widget_pauses_without_a_library_item() {
 }
 
 #[test]
+#[cfg(all(feature = "decode", any(macinrender_output, not(spatial_output))))]
+fn playback_bar_thumbnail_follows_the_output_even_when_the_mirror_holds_a_frame() {
+    use crate::backend::OutputPhase;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    settle(&mut app, &ctx);
+    start_demo(&mut app, &ctx);
+    app.scene_renderer_ready = true;
+    app.demo_playback_mode = PlaybackMode::Sequential;
+    until(&mut app, &ctx, |app| {
+        app.output
+            .scene_view()
+            .read(app.decoder.playback_key())
+            .is_some()
+    });
+
+    let callbacks = |app: &mut PlayerApp| {
+        let frame = app.output.scene_view().read(app.decoder.playback_key());
+        assert!(
+            frame.is_some(),
+            "the last presented frame is still available"
+        );
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            app.draw_playback_bar(ui, frame.as_ref());
+        });
+        output.textures_delta.clear();
+        output
+            .shapes
+            .iter()
+            .filter(|s| matches!(s.shape, egui::Shape::Callback(_)))
+            .count()
+    };
+    assert_eq!(callbacks(&mut app), 1);
+    app.playback_intent = false;
+    app.output.pause();
+    until(&mut app, &ctx, |app| {
+        app.output.snapshot().phase() == OutputPhase::Paused
+    });
+    assert_eq!(callbacks(&mut app), 0);
+
+    let duration = app
+        .decoder
+        .snapshot()
+        .metrics()
+        .unwrap()
+        .duration_frames()
+        .unwrap();
+    app.playback_intent = true;
+    seek_demo(&mut app, duration - 12_000);
+    until(&mut app, &ctx, |app| {
+        app.output.snapshot().phase() == OutputPhase::Ended
+    });
+    assert!(app.demo);
+    assert_eq!(callbacks(&mut app), 0);
+}
+
+#[test]
 fn demo_stop_preserves_saved_file_cursor() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, context) = open(dir.path());

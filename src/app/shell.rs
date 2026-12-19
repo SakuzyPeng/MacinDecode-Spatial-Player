@@ -620,8 +620,7 @@ impl PlayerApp {
         clippy::too_many_lines,
         reason = "the zone's four lines are laid out in one place"
     )]
-    /// Cover, title, artist and format of what is playing; the cover opens
-    /// the stage.
+    /// Thumbnail, title, artist and format of the current source.
     fn draw_now_playing(
         &mut self,
         ui: &mut egui::Ui,
@@ -635,29 +634,29 @@ impl PlayerApp {
             vec2(side, side),
         );
         let info = self.playing_info();
-        let texture = info
-            .as_ref()
-            .and_then(|(_, info)| info.cover.as_deref())
-            .and_then(|key| {
-                self.covers
-                    .get(ui.ctx(), key, crate::library::COVER_SIZES[0])
-            });
-        // Live while something plays and a renderer exists; otherwise the
-        // cover, then a placeholder.
-        let playing = self.demo || self.cursor.is_some();
         painter.rect_filled(thumb, 0.0, theme::STAGE);
-        let live_scene = playing && self.draw_stage_thumbnail(&painter, thumb, mirror_frame);
-        if live_scene {
-            // Drawn by the scene renderer above.
-        } else if let Some(texture) = texture {
-            painter.image(
-                texture.id(),
-                thumb,
-                Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)),
-                Color32::WHITE,
-            );
-        } else {
-            paint_icon(&painter, thumb.center(), Icon::Stage, theme::LABEL);
+        // Pausing and reaching the end both retain the source and the last
+        // mirrored frame. Only a running output makes that frame live.
+        if !self.output.snapshot().is_playing()
+            || !self.draw_stage_thumbnail(&painter, thumb, mirror_frame)
+        {
+            let texture = info
+                .as_ref()
+                .and_then(|(_, info)| info.cover.as_deref())
+                .and_then(|key| {
+                    self.covers
+                        .get(ui.ctx(), key, crate::library::COVER_SIZES[0])
+                });
+            if let Some(texture) = texture {
+                painter.image(
+                    texture.id(),
+                    thumb,
+                    Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)),
+                    Color32::WHITE,
+                );
+            } else {
+                paint_icon(&painter, thumb.center(), Icon::Stage, theme::LABEL);
+            }
         }
         painter.rect_stroke(
             thumb,

@@ -28,14 +28,10 @@ const THUMBNAIL_ZOOM_OUT: f32 = 220.0;
 
 /// What the thumbnail draws of a frame.
 #[must_use]
-pub fn input<'a>(
-    objects: &'a [SceneObject<'a>],
-    has_lfe: bool,
-    lfe_count: usize,
-) -> SceneInput<'a> {
+pub fn input<'a>(objects: &'a [SceneObject<'a>], lfe_count: usize) -> SceneInput<'a> {
     SceneInput {
         objects,
-        has_lfe,
+        has_lfe: lfe_count > 0,
         lfe_count,
         show_element_numbers: false,
         show_loudness: false,

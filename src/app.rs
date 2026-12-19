@@ -3408,7 +3408,8 @@ impl PlayerApp {
         let Some(frame) = mirror_frame else {
             return false;
         };
-        if !self.scene_renderer_ready || frame.objects().is_empty() {
+        let lfe_count = frame.lfes().count();
+        if !self.scene_renderer_ready || (frame.objects().is_empty() && lfe_count == 0) {
             return false;
         }
         let pose = self.output.head_snapshot().pose;
@@ -3419,17 +3420,12 @@ impl PlayerApp {
         for (slot, object) in objects.iter_mut().enumerate().take(count) {
             *object = self.scene_object(&frame, slot, &levels, false);
         }
-        let decoder = self.decoder.snapshot();
         let camera = scene3d::thumbnail::camera();
         scene3d::scene::build(
             &mut self.thumbnail_mesh,
             &camera,
             rect.height(),
-            scene3d::thumbnail::input(
-                &objects[..count],
-                decoder.metrics().is_some_and(DecodeMetrics::has_lfe),
-                decoder.metrics().map_or(0, DecodeMetrics::lfe_count),
-            ),
+            scene3d::thumbnail::input(&objects[..count], lfe_count),
         );
         let callback = scene3d::gpu::SceneCallback::new(
             &self.thumbnail_mesh,
