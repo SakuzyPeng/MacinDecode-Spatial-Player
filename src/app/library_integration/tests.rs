@@ -1646,6 +1646,39 @@ fn bitstream_details_button_toggles_the_details_window() {
 }
 
 #[test]
+fn playlist_rows_expose_the_title_and_selection_to_screen_readers() {
+    use egui::accesskit::{Role, Toggled};
+
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, context) = open(dir.path());
+    context.enable_accesskit();
+    settle(&mut app, &context);
+    app.library.mutate(Mutation::Add(
+        app.library.desired_browse.unwrap(),
+        vec![dir.path().join("first.ac4"), dir.path().join("second.ac4")],
+    ));
+    settle(&mut app, &context);
+    let list = app.library.browse.as_ref().unwrap();
+    app.browse.select(list, list.entries[1].id, false, false);
+    let mut info = crate::library::MediaInfo::default();
+    info.tags.title = Some("Night Signal".into());
+    app.library
+        .media_info
+        .insert(list.entries[1].media, info.into());
+    let page = ui_frame(&mut app, &context, 0.1, vec![]);
+    let tree = page.platform_output.accesskit_update.unwrap();
+    for (label, selected) in [("01  first.ac4", false), ("02  Night Signal", true)] {
+        let (_, node) = tree
+            .nodes
+            .iter()
+            .find(|(_, n)| n.label() == Some(label))
+            .unwrap();
+        assert_eq!(node.role(), Role::Button);
+        assert_eq!(node.toggled(), Some(Toggled::from(selected)));
+    }
+}
+
+#[test]
 fn sidebar_titles_and_status_fit_at_default_and_minimum_window_sizes() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, context) = open(dir.path());
@@ -1723,6 +1756,21 @@ fn sidebar_titles_and_status_fit_at_default_and_minimum_window_sizes() {
                 "card overlaps title at {size:?}: {source_card:?}, {title:?}"
             );
             assert!(status.1.bottom() < source_card.bottom());
+            assert!(
+                text.iter().any(|(label, rect, clip)| {
+                    label == "song-0"
+                        && source_card.contains_rect(*rect)
+                        && clip.contains_rect(*rect)
+                        && clip.height() >= 40.0
+                }),
+                "no complete playlist row at {size:?}"
+            );
+            assert_eq!(
+                text.iter()
+                    .any(|(label, rect, _)| label == "song-0" && rect.top() > title.bottom()),
+                size.y > 620.0,
+                "the cover header should only appear when it fits"
+            );
             assert!(
                 text.iter()
                     .filter(|(value, _, _)| value.contains("song-"))

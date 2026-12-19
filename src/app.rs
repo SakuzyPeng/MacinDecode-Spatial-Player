@@ -2869,14 +2869,23 @@ impl PlayerApp {
                     .inner_margin(egui::Margin::same(18)),
             )
             .show(root, |ui| {
-                // Noto Sans CJK makes the complete ready-state card about 249 points
-                // tall, plus the cover and tags header above it.
-                const INFO_BLOCK_HEIGHT: f32 = 256.0 + SOURCE_HEADER_HEIGHT;
+                // Keep room for the playlist controls, status and at least one
+                // complete row. The optional header repeats the selected row.
+                const MIN_PLAYLIST_HEIGHT: f32 = 240.0;
+                const INFO_BLOCK_HEIGHT: f32 = 256.0;
                 const BLOCK_GAP: f32 = 18.0;
 
                 let available = ui.available_rect_before_wrap();
+                let show_header = available.height()
+                    >= MIN_PLAYLIST_HEIGHT + BLOCK_GAP + INFO_BLOCK_HEIGHT + SOURCE_HEADER_HEIGHT;
+                let info_height = INFO_BLOCK_HEIGHT
+                    + if show_header {
+                        SOURCE_HEADER_HEIGHT
+                    } else {
+                        0.0
+                    };
                 let info_rect = egui::Rect::from_min_max(
-                    egui::pos2(available.left(), available.bottom() - INFO_BLOCK_HEIGHT),
+                    egui::pos2(available.left(), available.bottom() - info_height),
                     available.right_bottom(),
                 );
                 let source_rect = egui::Rect::from_min_max(
@@ -2897,12 +2906,12 @@ impl PlayerApp {
                     egui::UiBuilder::new()
                         .max_rect(info_rect)
                         .layout(Layout::top_down(Align::Min)),
-                    |ui| self.draw_bitstream_info(ui),
+                    |ui| self.draw_bitstream_info(ui, show_header),
                 );
             });
     }
 
-    fn draw_bitstream_info(&mut self, ui: &mut egui::Ui) {
+    fn draw_bitstream_info(&mut self, ui: &mut egui::Ui, show_header: bool) {
         section_title(ui, &tr::sidebar_bitstream_info().to_uppercase());
         #[cfg(macinrender_output)]
         let loudness = self.apac_loudness(ui.ctx());
@@ -2915,7 +2924,7 @@ impl PlayerApp {
             .and_then(|source| self.inspection.state(source.path()));
         let covers = &mut self.covers;
         let action = card(ui, |ui| {
-            if let Some(source) = &source {
+            if show_header && let Some(source) = &source {
                 source_header(ui, source.path(), info.as_deref(), covers);
             }
             bitstream_ui::draw_card(ui, source.as_ref(), state, loudness.as_deref())

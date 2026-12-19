@@ -56,7 +56,8 @@ Four regions, all in fixed positions:
   hover to see where a value came from. A file just added shows its file name until its tags have been read
   in the background. The badge says what the container declares; how the stream actually plays is in the
   inspection report and the playback status. The bitstream info card below the list starts with the
-  selected item's cover, title, artist and album.
+  selected item's cover, title, artist and album. In shorter windows this header folds away to keep
+  the playlist visible.
   **Single-click** an item to inspect it.
   **Double-click** (or press Enter, or right-click → Play) to start playback. Choose **Open containing folder**
   from the item’s context menu to locate it in your file manager.

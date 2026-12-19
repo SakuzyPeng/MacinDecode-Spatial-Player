@@ -223,6 +223,18 @@ pub fn contents(
                                 egui::vec2(ui.available_width(), ROW_HEIGHT),
                                 egui::Sense::click_and_drag(),
                             );
+                            let selected = browse.selected.contains(&entry.id);
+                            response.widget_info(|| {
+                                let title = info
+                                    .and_then(|info| info.tags.title.as_deref())
+                                    .unwrap_or_else(|| entry.source.display_name());
+                                egui::WidgetInfo::selected(
+                                    egui::WidgetType::Button,
+                                    ui.is_enabled(),
+                                    selected,
+                                    format!("{:02}  {title}", index + 1),
+                                )
+                            });
                             if ui.is_rect_visible(rect) {
                                 paint_row(
                                     ui,
@@ -230,7 +242,7 @@ pub fn contents(
                                     &Row {
                                         path: entry.source.path(),
                                         info,
-                                        selected: browse.selected.contains(&entry.id),
+                                        selected,
                                         playing,
                                         error: error.is_some(),
                                         hovered: response.hovered() || response.has_focus(),
