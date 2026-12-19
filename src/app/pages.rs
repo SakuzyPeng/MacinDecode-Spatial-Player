@@ -328,7 +328,7 @@ pub(super) fn button(
     response
 }
 
-fn button_width(ui: &egui::Ui, label: &str) -> f32 {
+pub(super) fn button_width(ui: &egui::Ui, label: &str) -> f32 {
     ui.painter()
         .layout_no_wrap(label.to_owned(), FontId::proportional(12.0), theme::TEXT)
         .size()

@@ -69,6 +69,7 @@ camera-top = 顶视
 camera-back = 后视
 camera-side = 侧视
 camera-reset = 重置
+camera-view = 视角
 camera-to-perspective = 切换到透视投影
 camera-to-orthographic = 切换到正交投影
 

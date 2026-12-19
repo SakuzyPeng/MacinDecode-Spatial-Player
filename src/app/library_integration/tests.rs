@@ -4538,8 +4538,15 @@ fn lyric_inspector_keeps_stage_and_controls_separate_at_supported_widths() {
                 .1
         };
         let left = bounds("LYRICS INSPECTOR").left() - 14.;
-        for name in ["Panel", "...", "ISO", "RESET"] {
+        for name in ["Panel", "..."] {
             assert!(bounds(name).right() < left, "{name} at {w}");
+        }
+        // The view tools sit in the toolbar where they fit and in the "..."
+        // menu where they do not; never over the scene or the inspector.
+        for name in ["ISO", "RESET"] {
+            if let Some((_, r, _)) = labels.iter().find(|(s, ..)| s == name) {
+                assert!(r.right() < left && r.bottom() < 57., "{name} at {w}");
+            }
         }
         for name in [
             "Subtitles",
@@ -4924,4 +4931,33 @@ fn scene_export_and_recenter_buttons_fit_beside_the_lyrics_wall_and_meter_bank()
             }
         });
     }
+}
+
+/// The view presets live in the scene toolbar, not over the scene, and
+/// pressing one moves the camera.
+#[test]
+fn view_presets_in_the_stage_toolbar_move_the_camera() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    settle(&mut app, &ctx);
+    app.shell.page = shell::Page::Stage;
+    app.scene_renderer_ready = true;
+    let _ = ui_frame(&mut app, &ctx, 0.0, vec![]);
+    let frame = ui_frame(&mut app, &ctx, 0.1, vec![]);
+    let top = painted_text(&frame)
+        .into_iter()
+        .find(|(s, ..)| *s == tr::camera_top())
+        .expect("TOP is in the toolbar at the default width")
+        .1;
+    assert!(top.bottom() < shell::TOP_BAND);
+    let before = app.camera.elevation_degrees();
+    click_widget(&mut app, &ctx, top.center(), 0.2);
+    for step in 1..40 {
+        let _ = ui_frame(&mut app, &ctx, 0.3 + f64::from(step) * 0.05, vec![]);
+    }
+    assert!(
+        (app.camera.elevation_degrees() - before).abs() > 10.0,
+        "{before} -> {}",
+        app.camera.elevation_degrees()
+    );
 }
