@@ -479,11 +479,11 @@ fn artists(albums: &[Album], songs: &[Song]) -> Vec<Artist> {
 /// Prefer a present copy, then a library folder, then the first path.
 /// Keep a representative even when every copy is temporarily unavailable.
 fn fold_copies(rows: &[Row]) -> (Vec<(&Row, usize)>, usize) {
-    let mut by_content: HashMap<&str, usize> = HashMap::new();
-    let mut kept: Vec<(&Row, usize)> = Vec::with_capacity(rows.len());
     fn rank(row: &Row) -> (bool, bool, &Path) {
         (row.unavailable, row.root.is_none(), &row.path)
     }
+    let mut by_content: HashMap<&str, usize> = HashMap::new();
+    let mut kept: Vec<(&Row, usize)> = Vec::with_capacity(rows.len());
     let mut copies = 0;
     for row in rows {
         if row.info.format.is_none() {

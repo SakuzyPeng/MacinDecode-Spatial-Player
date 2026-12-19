@@ -169,7 +169,7 @@ pub struct LibraryController {
     receiver: Receiver<Event>,
     worker: Option<JoinHandle<()>>,
     serial: u64,
-    /// A later explicit source choice supersedes a pending PlayNow even if
+    /// A later explicit source choice supersedes a pending `PlayNow` even if
     /// the user hasn't switched which playlists are being watched.
     play_serial: u64,
     revision: u64,

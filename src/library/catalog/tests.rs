@@ -696,7 +696,7 @@ fn album_votes_per_song() {
     let c = build_all(&[
         at("/m/A/01.m4a", "One", "A", "Test", None),
         with(at("/m/A/01.ec3", "One", "A", "Test", None), |i| {
-            i.format = Some(format(MediaCodec::Eac3, 100_000))
+            i.format = Some(format(MediaCodec::Eac3, 100_000));
         }),
         at("/m/A/02.m4a", "Two", "B", "Test", None),
     ]);
