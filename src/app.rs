@@ -3429,7 +3429,7 @@ impl PlayerApp {
             &self.thumbnail_mesh,
             camera.view_projection(rect.width() / rect.height()),
         );
-        painter.add(callback.into_shape(rect));
+        painter.add(callback.for_thumbnail().into_shape(rect));
         true
     }
 

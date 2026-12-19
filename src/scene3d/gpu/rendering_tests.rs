@@ -100,10 +100,6 @@ fn viewport(pass: &mut wgpu::RenderPass<'_>, info: &PaintCallbackInfo) {
     );
 }
 
-#[allow(
-    clippy::too_many_lines,
-    reason = "one regression renders both the former pass and the new composite to readback textures"
-)]
 fn render(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -111,6 +107,23 @@ fn render(
     callback: &SceneCallback,
     reference: bool,
 ) -> Vec<u8> {
+    let mut resources = CallbackResources::default();
+    resources.insert(SceneRenderer::new(device, format));
+    let output = texture(device, format, 1);
+    draw(device, queue, &mut resources, &output, callback, reference);
+    readback(device, queue, &output)
+}
+
+/// Submit one frame. The caller owns the renderer and output so the timing
+/// loop can reuse both and keep synchronous readback outside the measurement.
+fn draw(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    resources: &mut CallbackResources,
+    output: &wgpu::Texture,
+    callback: &SceneCallback,
+    reference: bool,
+) {
     let rect = callback.rect;
     let screen = ScreenDescriptor {
         size_in_pixels: [WIDTH, HEIGHT],
@@ -122,9 +135,6 @@ fn render(
         pixels_per_point: screen.pixels_per_point,
         screen_size_px: screen.size_in_pixels,
     };
-    let mut resources = CallbackResources::default();
-    resources.insert(SceneRenderer::new(device, format));
-    let output = texture(device, format, 1);
     let output_view = output.create_view(&wgpu::TextureViewDescriptor::default());
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     let background = wgpu::Color {
@@ -146,7 +156,7 @@ fn render(
             0,
             bytemuck::cast_slice(&callback.vertices),
         );
-        let colour = texture(device, format, MSAA_SAMPLES);
+        let colour = texture(device, output.format(), MSAA_SAMPLES);
         let depth = texture(device, DEPTH_FORMAT, MSAA_SAMPLES);
         let colour_view = colour.create_view(&wgpu::TextureViewDescriptor::default());
         let depth_view = depth.create_view(&wgpu::TextureViewDescriptor::default());
@@ -184,12 +194,9 @@ fn render(
             pass.draw(range.clone(), 0..1);
         }
     } else {
-        let commands = callback.prepare(device, queue, &screen, &mut encoder, &mut resources);
+        let commands = callback.prepare(device, queue, &screen, &mut encoder, resources);
         assert!(commands.is_empty());
-        let target = resources
-            .get::<SceneRenderer>()
-            .unwrap()
-            .target
+        let target = resources.get::<SceneRenderer>().unwrap().targets[callback.slot as usize]
             .as_ref()
             .unwrap();
         assert!(
@@ -212,8 +219,13 @@ fn render(
             })
             .forget_lifetime();
         viewport(&mut pass, &info);
-        callback.paint(info, &mut pass, &resources);
+        callback.paint(info, &mut pass, resources);
     }
+    queue.submit([encoder.finish()]);
+}
+
+fn readback(device: &wgpu::Device, queue: &wgpu::Queue, output: &wgpu::Texture) -> Vec<u8> {
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     let readback = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("scene_regression_readback"),
         size: u64::from(WIDTH) * u64::from(HEIGHT) * 4,
@@ -725,6 +737,60 @@ fn lyrics_render_timed_text_onto_the_scene() {
     }
 }
 
+#[test]
+#[ignore = "requires a GPU adapter for alternating SDR preview and thumbnail draws"]
+fn playback_bar_thumbnail_shows_levels_without_replacing_the_preview_target() {
+    use crate::scene3d::thumbnail;
+    let (device, queue) = device_and_queue();
+    let preview = callback(Rect::from_min_max(pos2(4., 4.), pos2(155., 115.)), None);
+    let thumb = |loudness| {
+        let camera = thumbnail::camera();
+        let mut mesh = MeshBuilder::default();
+        let rect = Rect::from_min_size(pos2(10., 10.), eframe::egui::Vec2::splat(thumbnail::SIDE));
+        let object = SceneObject {
+            active: true,
+            gain: 1.,
+            presence: 1.,
+            position: [0.7, 0., -0.6],
+            loudness,
+            ..Default::default()
+        };
+        scene::build(
+            &mut mesh,
+            &camera,
+            rect.height(),
+            thumbnail::input(&[object], &[], crate::head_tracking::Quaternion::default()),
+        );
+        scene_callback(rect, &camera, &mesh).for_thumbnail()
+    };
+    for format in [
+        wgpu::TextureFormat::Rgba8Unorm,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+    ] {
+        let mut resources = CallbackResources::default();
+        resources.insert(SceneRenderer::new(&device, format));
+        let output = texture(&device, format, 1);
+        let mut paint = |frame: &SceneCallback| {
+            draw(&device, &queue, &mut resources, &output, frame, false);
+            let target = resources.get::<SceneRenderer>().unwrap().targets[frame.slot as usize]
+                .as_ref()
+                .unwrap()
+                .resolved
+                .clone();
+            (target, readback(&device, &queue, &output))
+        };
+        let (large, original) = paint(&preview);
+        let (small, quiet) = paint(&thumb(0.01));
+        let (next_large, next_image) = paint(&preview);
+        let (next_small, loud) = paint(&thumb(1.));
+        assert_eq!(large, next_large);
+        assert_eq!(small, next_small);
+        assert_ne!(large, small);
+        assert!(original == next_image, "the preview changed");
+        assert!(quiet != loud, "SDR thumbnail lost the level cue");
+    }
+}
+
 /// The playback bar's thumbnail: a full object budget drawn at 60 points,
 /// timed for the mesh build and the render, and saved for a look when
 /// `MACINDECODE_SCREEN_DIR` is set.
@@ -777,37 +843,42 @@ fn the_playback_bar_thumbnail_draws_a_full_scene_cheaply() {
         );
     }
     let build = started.elapsed() / rounds;
-    let callback = scene_callback(rect, &camera, &mesh);
-    let image = render(
-        &device,
-        &queue,
-        wgpu::TextureFormat::Rgba8Unorm,
-        &callback,
-        false,
-    );
+    let callback = scene_callback(rect, &camera, &mesh).for_thumbnail();
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let mut resources = CallbackResources::default();
+    resources.insert(SceneRenderer::new(&device, format));
+    let output = texture(&device, format, 1);
+    draw(&device, &queue, &mut resources, &output, &callback, false);
+    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     let started = std::time::Instant::now();
-    for _ in 0..20 {
-        let _ = render(
-            &device,
-            &queue,
-            wgpu::TextureFormat::Rgba8Unorm,
-            &callback,
-            false,
-        );
+    for _ in 0..rounds {
+        draw(&device, &queue, &mut resources, &output, &callback, false);
     }
-    let draw = started.elapsed() / 20;
-    eprintln!("thumbnail: mesh build {build:?}, render and readback {draw:?}");
+    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    let per_frame = started.elapsed() / rounds;
+    eprintln!(
+        "thumbnail: mesh build {build:?}, warm render {per_frame:?} per frame over {rounds} submissions"
+    );
+    let image = readback(&device, &queue, &output);
     if let Ok(dir) = std::env::var("MACINDECODE_SCREEN_DIR") {
         let rgba = image::RgbaImage::from_raw(WIDTH, HEIGHT, image.clone()).unwrap();
         rgba.save(std::path::Path::new(&dir).join("thumbnail-gpu.png"))
             .unwrap();
     }
-    // Something is drawn inside the thumbnail and nothing outside it.
+    // The 60 pt square at (10,10) covers [15,105) on both axes at 1.5x.
     let pixel = |x: u32, y: u32| {
         let i = ((y * WIDTH + x) * 4) as usize;
         [image[i], image[i + 1], image[i + 2]]
     };
     let clear = pixel(WIDTH - 1, HEIGHT - 1);
-    assert!((15..100).any(|y| (15..100).any(|x| pixel(x, y) != clear)));
-    assert!((0..HEIGHT).all(|y| (110..WIDTH).all(|x| pixel(x, y) == clear)));
+    let mut painted = false;
+    for y in 0..HEIGHT {
+        for x in 0..WIDTH {
+            if pixel(x, y) != clear {
+                assert!((15..105).contains(&x) && (15..105).contains(&y));
+                painted = true;
+            }
+        }
+    }
+    assert!(painted);
 }
