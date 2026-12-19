@@ -10,7 +10,7 @@
     reason = "a test rasteriser over pixel coordinates of a fixed-size window"
 )]
 use super::*;
-use crate::app::shell;
+use crate::app::{settings_window, shell};
 use crate::library::catalog::{self, Row};
 use crate::media::MediaCodec;
 use crate::media::format::{Container, Format};
@@ -303,6 +303,11 @@ fn screens() {
         ("edit", shell::Page::Album(String::new())),
         ("stage", shell::Page::Stage),
         ("settings", shell::Page::Settings),
+        ("settings-headphones", shell::Page::Settings),
+        ("settings-head", shell::Page::Settings),
+        ("settings-visual", shell::Page::Settings),
+        ("settings-library", shell::Page::Settings),
+        ("settings-search", shell::Page::Settings),
         ("queue", shell::Page::Albums),
     ];
     for (name, page) in pages {
@@ -322,6 +327,17 @@ fn screens() {
             app.shell.pages.set_query("night");
         }
         app.shell.pages.edit = None;
+        app.settings_query.clear();
+        app.settings_section = match name {
+            "settings-headphones" => settings_window::SettingsSection::Headphones,
+            "settings-head" => settings_window::SettingsSection::Head,
+            "settings-visual" => settings_window::SettingsSection::Visual,
+            "settings-library" => settings_window::SettingsSection::Library,
+            _ => settings_window::SettingsSection::Output,
+        };
+        if name == "settings-search" {
+            app.settings_query = "o".into();
+        }
         if name == "edit" {
             app.shell.page = shell::Page::Album(app.library.catalog.albums[0].key.clone());
             app.shell.pages.edit = Some(crate::app::edit_dialog::EditDialog::song(

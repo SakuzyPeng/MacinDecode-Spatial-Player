@@ -51,7 +51,48 @@ pub fn section_title(ui: &mut Ui, title: &str) {
     ui.add_space(4.0);
 }
 
+thread_local! {
+    static RULED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Draw `contents` with cards as ruled regions (design A, rule 2: regions
+/// are divided by lines, not raised as boxes). The settings page uses it;
+/// windows drawn outside keep their cards. UI-thread only, like the
+/// interface language.
+pub fn ruled<R>(contents: impl FnOnce() -> R) -> R {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            RULED.with(|ruled| ruled.set(self.0));
+        }
+    }
+    let _restore = Restore(RULED.with(|ruled| ruled.replace(true)));
+    contents()
+}
+
+fn is_ruled() -> bool {
+    RULED.with(std::cell::Cell::get)
+}
+
+/// A ruled region: no fill or frame of its own, and one rule under it across
+/// the whole visible width.
+fn region<R>(ui: &mut Ui, margin: i8, contents: impl FnOnce(&mut Ui) -> R) -> R {
+    let shown = egui::Frame::NONE
+        .inner_margin(egui::Margin::symmetric(0, margin))
+        .show(ui, contents);
+    let y = shown.response.rect.bottom() - 0.5;
+    let clip = ui.clip_rect();
+    ui.painter().line_segment(
+        [Pos2::new(clip.left(), y), Pos2::new(clip.right(), y)],
+        Stroke::new(1.0, theme::RULE),
+    );
+    shown.inner
+}
+
 pub fn card<R>(ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> R) -> R {
+    if is_ruled() {
+        return region(ui, 14, contents);
+    }
     egui::Frame::NONE
         .fill(theme::SURFACE)
         .stroke(Stroke::new(1.0, theme::BORDER))
@@ -61,6 +102,9 @@ pub fn card<R>(ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> R) -> R {
 }
 
 pub fn card_flush<R>(ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> R) -> R {
+    if is_ruled() {
+        return region(ui, 0, contents);
+    }
     egui::Frame::NONE
         .fill(theme::SURFACE)
         .stroke(Stroke::new(1.0, theme::BORDER))
@@ -69,6 +113,9 @@ pub fn card_flush<R>(ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> R) -> R {
 }
 
 pub fn stage_box<R>(ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> R) -> R {
+    if is_ruled() {
+        return region(ui, 10, contents);
+    }
     egui::Frame::NONE
         .fill(theme::STAGE)
         .stroke(Stroke::new(1.0, theme::BORDER))
@@ -97,7 +144,11 @@ pub fn card_header(ui: &mut Ui, title: &str, right: impl FnOnce(&mut Ui)) {
 
 pub fn hairline(ui: &mut Ui) {
     let width = ui.available_width().max(1.0);
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 1.0), Sense::hover());
+    let (mut rect, _) = ui.allocate_exact_size(egui::vec2(width, 1.0), Sense::hover());
+    if is_ruled() {
+        // A ruled page's lines run edge to edge of the column.
+        rect = Rect::from_x_y_ranges(ui.clip_rect().x_range(), rect.y_range());
+    }
     ui.painter()
         .rect_filled(rect, CornerRadius::ZERO, theme::BORDER);
 }

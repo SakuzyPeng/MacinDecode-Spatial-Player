@@ -4961,3 +4961,27 @@ fn view_presets_in_the_stage_toolbar_move_the_camera() {
         app.camera.elevation_degrees()
     );
 }
+
+/// Settings search lists the sections that hold a match; a click opens the
+/// section and ends the search.
+#[test]
+fn a_settings_search_result_opens_its_section() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    settle(&mut app, &ctx);
+    app.shell.page = shell::Page::Settings;
+    app.settings_query = tr::head_pitch();
+    let _ = ui_frame(&mut app, &ctx, 0.0, vec![]);
+    let frame = ui_frame(&mut app, &ctx, 0.1, vec![]);
+    let labels = painted_text(&frame);
+    assert!(labels.iter().any(|(s, ..)| *s == tr::head_pitch()));
+    // The result row, drawn after the navigation's cell of the same name.
+    let row = labels
+        .iter()
+        .rfind(|(s, ..)| *s == tr::settings_nav_head())
+        .unwrap()
+        .1;
+    click_widget(&mut app, &ctx, row.center(), 0.2);
+    assert_eq!(app.settings_section, SettingsSection::Head);
+    assert!(app.settings_query.is_empty());
+}

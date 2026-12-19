@@ -107,3 +107,9 @@ flow-speaker-panner = Speaker Panner
 flow-windows = Windows Spatial Audio
 flow-windows-objects = Windows Spatial Audio (Objects + LFE)
 flow-wasapi = WASAPI Endpoint
+
+## Settings search.
+settings-search-hint = Search settings
+settings-search-none = No setting matches “{ $query }”.
+settings-search-section = Section
+settings-search-matches = Settings

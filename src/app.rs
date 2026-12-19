@@ -166,6 +166,8 @@ pub struct PlayerApp {
     sofa_shown: Option<PathBuf>,
     hptf_shown: Option<PathBuf>,
     settings_section: settings_window::SettingsSection,
+    /// What the settings page's search field holds.
+    settings_query: String,
     head_camera: ui_kit::HeadCamera,
     sofa_filter: String,
     hptf_filter: String,
@@ -980,6 +982,7 @@ impl PlayerApp {
             sofa_shown: None,
             hptf_shown: None,
             settings_section: settings_window::SettingsSection::Output,
+            settings_query: String::new(),
             head_camera: ui_kit::HeadCamera::Iso,
             sofa_filter: String::new(),
             hptf_filter: String::new(),
