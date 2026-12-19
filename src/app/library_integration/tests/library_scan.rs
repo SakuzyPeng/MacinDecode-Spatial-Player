@@ -385,3 +385,28 @@ fn successive_library_plays_use_the_last_queue_and_preserve_browsing() {
     assert!(app.can_select_neighbor(PlaylistStep::Next));
     assert_eq!(app.library.desired_browse, user);
 }
+
+#[test]
+fn stage_inspects_playing_media_even_with_an_empty_browsed_list() {
+    let (_dir, mut app, ctx) = scanned_album();
+    let media = app.library.catalog.songs[0].versions[0].media;
+    app.play_now(vec![media], 0);
+    settle(&mut app, &ctx);
+    assert!(app.selected_source().is_none());
+    app.shell.enter_stage();
+    app.bitstream_details_open = true;
+    app.sync_inspection(&ctx);
+    let path = app.cursor.as_ref().unwrap().entry.source.path().to_owned();
+    assert_eq!(app.inspected_path(), Some(path.as_path()));
+    assert!(app.bitstream_details_open && app.inspection.state(&path).is_some());
+    #[cfg(feature = "openjoc")]
+    until(&mut app, &ctx, |app| {
+        matches!(
+            app.inspection.state(&path),
+            Some(crate::inspection::InspectionState::Ready(_))
+        )
+    });
+    app.shell.leave_stage();
+    app.sync_inspection(&ctx);
+    assert!(!app.bitstream_details_open);
+}

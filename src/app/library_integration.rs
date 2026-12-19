@@ -88,16 +88,14 @@ impl PlayerApp {
     /// What the bitstream window describes: the playing file on the stage,
     /// the selected row elsewhere.
     pub(super) fn inspected_source(&self) -> Option<&SelectedSource> {
-        if self.shell.page == super::shell::Page::Stage
-            && !self.demo
-            && let Some(cursor) = &self.cursor
-        {
-            return Some(&cursor.entry.source);
+        if self.shell.page == super::shell::Page::Stage {
+            self.cursor.as_ref().map(|cursor| &cursor.entry.source)
+        } else {
+            self.selected_source()
         }
-        self.selected_source()
     }
-    pub(super) fn selected_path(&self) -> Option<&Path> {
-        self.selected_source().map(SelectedSource::path)
+    pub(super) fn inspected_path(&self) -> Option<&Path> {
+        self.inspected_source().map(SelectedSource::path)
     }
     /// What playback should be drawing on right now.
     ///
@@ -163,8 +161,8 @@ impl PlayerApp {
         }
         self.media_source.clone()
     }
-    pub(super) fn browsed_media(&mut self) -> Option<MediaSource> {
-        let path = self.selected_path().map(Path::to_path_buf);
+    pub(super) fn inspected_media(&mut self) -> Option<MediaSource> {
+        let path = self.inspected_path().map(Path::to_path_buf);
         // The inspection-only build has no playback consumer. Let its worker
         // release the open file after publishing the report, as before.
         if !cfg!(feature = "decode") {

@@ -8,6 +8,7 @@
     clippy::cast_precision_loss,
     reason = "row and button indexes below ten"
 )]
+use super::pages::button;
 use super::shell::{BOTTOM_BAND, CONTROL_WIDTH, Icon, TOP_BAND, icon_button, paint_icon, text};
 use super::{DecodeMetrics, PlayerApp, StatusKind, egui, theme, tr};
 use crate::playlist_ui::codec_label;
@@ -159,6 +160,15 @@ impl PlayerApp {
                     vec2(CONTROL_WIDTH, area.height() - 1.0),
                 );
                 self.draw_controls(ui, controls);
+                if self.demo {
+                    let stop = Rect::from_center_size(
+                        pos2(area.right() - 86.0, area.center().y),
+                        vec2(144.0, 30.0),
+                    );
+                    if button(ui, stop, &tr::stage_stop_demo(), false, true).clicked() {
+                        self.activate_demo(false);
+                    }
+                }
             });
     }
 
@@ -359,47 +369,36 @@ impl PlayerApp {
         }
     }
 
-    /// The bitstream and diagnostics windows.
+    /// A synthesised demo has no bitstream. Its button restores the parked file.
     fn draw_window_buttons(&mut self, ui: &mut egui::Ui, zone: Rect) {
         let half = (zone.width() - 2.0 * INSET - 8.0) / 2.0;
-        let labels = [tr::stage_bitstream_details(), tr::stage_diagnostics()];
-        for (i, label) in labels.iter().enumerate() {
-            let rect = Rect::from_min_size(
-                pos2(
-                    zone.left() + INSET + i as f32 * (half + 8.0),
-                    zone.center().y - 15.0,
-                ),
-                vec2(half, 30.0),
-            );
-            let response = ui
-                .interact(rect, ui.id().with(("stage-window", i)), Sense::click())
-                .on_hover_cursor(egui::CursorIcon::PointingHand);
-            let painter = ui.painter();
-            painter.rect(
-                rect,
-                0.0,
-                if response.hovered() {
-                    theme::HOVER
-                } else {
-                    theme::SURFACE
-                },
-                Stroke::new(1.0, theme::RULE),
-                egui::StrokeKind::Inside,
-            );
-            painter.text(
-                rect.center(),
-                Align2::CENTER_CENTER,
-                label,
-                FontId::proportional(12.0),
-                theme::TEXT,
-            );
-            if response.clicked() {
-                if i == 0 {
-                    self.bitstream_details_open = !self.bitstream_details_open;
-                } else {
-                    self.diagnostics_open = !self.diagnostics_open;
-                }
+        let cell = |x| Rect::from_min_size(pos2(x, zone.center().y - 15.0), vec2(half, 30.0));
+        let left = cell(zone.left() + INSET);
+        if self.demo {
+            if button(ui, left, &tr::stage_stop_demo(), false, true).clicked() {
+                self.activate_demo(false);
             }
+        } else if button(
+            ui,
+            left,
+            &tr::stage_bitstream_details(),
+            false,
+            self.inspected_source().is_some(),
+        )
+        .clicked()
+        {
+            self.bitstream_details_open = !self.bitstream_details_open;
+        }
+        if button(
+            ui,
+            cell(left.right() + 8.0),
+            &tr::stage_diagnostics(),
+            false,
+            true,
+        )
+        .clicked()
+        {
+            self.diagnostics_open = !self.diagnostics_open;
         }
     }
 

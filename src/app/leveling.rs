@@ -495,8 +495,7 @@ impl PlayerApp {
     pub(super) fn apac_loudness(&mut self, ctx: &egui::Context) -> Option<String> {
         use crate::inspection::{InspectionReport, InspectionState};
         let Some(path) = self
-            .inspected_source()
-            .map(crate::model::SelectedSource::path)
+            .inspected_path()
             .filter(|path| {
                 matches!(self.inspection.state(path), Some(InspectionState::Ready(snapshot))
                 if matches!(snapshot.report, InspectionReport::Apac(_)))

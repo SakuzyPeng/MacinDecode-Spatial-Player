@@ -206,9 +206,9 @@ view and the meters are working; it can say nothing about the decoder. That cuts
 and usefully: when something misbehaves, playing the demo separates a decoding problem from an output
 problem in one step.
 
-The demo is not a playlist item and preserves your file's playback position. Stopping it restores
-that file at its saved position, paused. Double-clicking a playlist file exits the demo and plays
-the chosen file instead.
+The demo keeps your place in the playlist. On the stage, **Stop demo** replaces **Bitstream details**.
+Press it to restore the previous file at its saved position, paused. Returning to the library keeps
+the demo playing. Double-click a playlist file to end the demo and play that file.
 
 ### The piece
 

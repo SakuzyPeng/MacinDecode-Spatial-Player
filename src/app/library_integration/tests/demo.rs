@@ -305,7 +305,17 @@ fn parked_file_tracks_library_edits_during_demo() {
     app.flush_persistence();
     assert_eq!(app.checkpoint.cursor.as_ref().unwrap().playlist, None);
     assert_eq!(app.checkpoint.frame, 480_000);
-    app.activate_demo(false);
+    app.shell.enter_stage();
+    let _ = ui_frame(&mut app, &context, 0.0, vec![]);
+    let frame = ui_frame(&mut app, &context, 0.1, vec![]);
+    let stop = painted_text(&frame)
+        .into_iter()
+        .find(|(text, _, _)| text == "Stop demo")
+        .unwrap()
+        .1
+        .center();
+    click_widget(&mut app, &context, stop, 0.3);
+    assert!(!app.demo && !app.playback_intent);
     assert_eq!(app.cursor.as_ref().unwrap().entry.id, entry);
     assert_eq!(app.cursor.as_ref().unwrap().playlist, None);
     assert_eq!(app.resume.as_ref().unwrap().frame, 480_000);

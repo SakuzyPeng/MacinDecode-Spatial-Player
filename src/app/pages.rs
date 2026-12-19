@@ -239,7 +239,7 @@ fn top_band(ui: &egui::Ui, area: Rect, title: &str) -> (Rect, Rect) {
 }
 
 /// A boxed text button 30 px high. `primary` is the group's one solid button.
-fn button(
+pub(super) fn button(
     ui: &mut egui::Ui,
     rect: Rect,
     label: &str,
@@ -256,6 +256,7 @@ fn button(
             Sense::hover()
         },
     );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
     let (fill, ink, edge) = match (enabled, primary) {
         (false, _) => (theme::SURFACE, theme::MUTED, theme::RULE),
         (true, true) => (theme::ACCENT, theme::SURFACE, theme::ACCENT),

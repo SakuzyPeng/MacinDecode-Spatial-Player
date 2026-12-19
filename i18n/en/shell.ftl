@@ -25,3 +25,4 @@ stage-row-head = Head
 stage-row-leveling = Leveling
 stage-bitstream-details = Bitstream details
 stage-diagnostics = Diagnostics
+stage-stop-demo = Stop demo

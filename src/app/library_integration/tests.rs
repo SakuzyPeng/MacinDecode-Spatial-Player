@@ -1633,7 +1633,7 @@ fn bitstream_details_button_toggles_the_details_window() {
     app.browse.saved.focus = Some(app.library.browse.as_ref().unwrap().entries[0].id);
     // Inspection is keyed by the library's canonical path, including the
     // verbatim prefix on Windows.
-    let inspected = app.selected_path().unwrap().to_owned();
+    let inspected = app.inspected_path().unwrap().to_owned();
     until(&mut app, &ctx, |a| {
         matches!(
             a.inspection.state(&inspected),
@@ -1843,7 +1843,7 @@ fn inspection_and_playback_share_the_open_media_and_explicit_retry_opens_fresh()
     let list = app.library.desired_browse.unwrap();
     app.library.mutate(Mutation::Add(list, vec![path]));
     settle(&mut app, &context);
-    let inspected = app.browsed_media().unwrap().open().unwrap();
+    let inspected = app.inspected_media().unwrap().open().unwrap();
     let entry = app.library.browse.as_ref().unwrap().entries[0].id;
     app.play_browsed_entry(entry);
     let playing = app.playback_media().unwrap().open().unwrap();
@@ -1865,7 +1865,7 @@ fn inspection_only_releases_the_open_file_when_a_report_is_finished() {
     app.library.mutate(Mutation::Add(id, vec![path]));
     settle(&mut app, &context);
     until(&mut app, &context, |app| !app.inspection.has_pending());
-    let source = app.browsed_media().unwrap();
+    let source = app.inspected_media().unwrap();
     let opened = source.open().unwrap();
     let weak = Arc::downgrade(&opened);
     drop(opened);

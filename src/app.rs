@@ -1016,7 +1016,7 @@ impl PlayerApp {
 
     fn sync_inspection(&mut self, context: &egui::Context) {
         self.inspection.poll();
-        if let Some(source) = self.browsed_media() {
+        if let Some(source) = self.inspected_media() {
             self.inspection.ensure_requested_source(source);
         } else {
             self.bitstream_details_open = false;
@@ -1425,7 +1425,7 @@ impl PlayerApp {
     fn handle_bitstream_action(&mut self, action: Option<BitstreamAction>) {
         match action {
             Some(BitstreamAction::Retry) => {
-                if let Some(path) = self.inspected_source().map(|s| s.path().to_path_buf()) {
+                if let Some(path) = self.inspected_path().map(Path::to_path_buf) {
                     self.inspection.retry(&path);
                 }
             }
