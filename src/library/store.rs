@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
@@ -768,7 +768,10 @@ impl Store {
 
     /// Every probed row with a supported stream, and the library folders,
     /// for [`super::catalog::build`].
-    pub fn catalog_rows(&self) -> Result<(Vec<super::catalog::Row>, Vec<PathBuf>)> {
+    pub fn catalog_rows(
+        &self,
+        unavailable: &HashMap<MediaId, PathBuf>,
+    ) -> Result<(Vec<super::catalog::Row>, Vec<PathBuf>)> {
         let mut query = self.connection.prepare(
             "SELECT m.id,m.path,m.root_id,m.content_id,p.tags,p.format,p.cover_key
              FROM media m JOIN media_probe p ON p.media_id=m.id
@@ -791,9 +794,14 @@ impl Store {
             let info = stored_info(&tags, Some(&format), cover);
             // A probe this build cannot read is left for the next probe.
             if info.format.is_some() {
+                let media = MediaId(media);
+                let path = decode_path(path)?;
                 catalog.push(super::catalog::Row {
-                    media: MediaId(media),
-                    path: decode_path(path)?,
+                    media,
+                    // A late result for a path since relocated cannot mark
+                    // the replacement unavailable.
+                    unavailable: unavailable.get(&media) == Some(&path),
+                    path,
                     root: root.map(RootId),
                     content_id,
                     info: Arc::new(info),
@@ -839,7 +847,8 @@ impl Store {
     }
 
     /// The folder that actually contains a path owns its row.
-    pub fn attach_root(&mut self, root: RootId, paths: &[PathBuf]) -> Result<()> {
+    pub fn attach_root(&mut self, root: RootId, paths: &[PathBuf]) -> Result<bool> {
+        let mut changed = false;
         let tx = self.connection.transaction()?;
         {
             let mut attach = tx.prepare(
@@ -847,11 +856,11 @@ impl Store {
                  AND EXISTS(SELECT 1 FROM library_roots WHERE id=?1)",
             )?;
             for path in paths {
-                attach.execute(params![root.0, encode_path(path)])?;
+                changed |= attach.execute(params![root.0, encode_path(path)])? > 0;
             }
         }
         tx.commit()?;
-        Ok(())
+        Ok(changed)
     }
 }
 
@@ -2201,7 +2210,7 @@ mod tests {
             .unwrap();
         }
         // One supported, one unsupported and one not yet probed.
-        let (rows, roots) = store.catalog_rows().unwrap();
+        let (rows, roots) = store.catalog_rows(&HashMap::new()).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].media, entries[0].media);
         assert_eq!(rows[0].info.tags.title.as_deref(), Some("Song"));

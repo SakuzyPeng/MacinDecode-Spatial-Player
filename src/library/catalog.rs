@@ -30,6 +30,7 @@ pub struct Row {
     pub media: MediaId,
     pub path: PathBuf,
     pub root: Option<RootId>,
+    pub unavailable: bool,
     pub content_id: Option<String>,
     pub info: Arc<MediaInfo>,
 }
@@ -475,12 +476,14 @@ fn artists(albums: &[Album], songs: &[Song]) -> Vec<Artist> {
     artists
 }
 
-/// Rows with one content ID become one item: the one in a library folder,
-/// then the first by path. The count says how many others it stands for.
+/// Prefer a present copy, then a library folder, then the first path.
+/// Keep a representative even when every copy is temporarily unavailable.
 fn fold_copies(rows: &[Row]) -> (Vec<(&Row, usize)>, usize) {
     let mut by_content: HashMap<&str, usize> = HashMap::new();
     let mut kept: Vec<(&Row, usize)> = Vec::with_capacity(rows.len());
-    let better = |a: &Row, b: &Row| (a.root.is_none(), &a.path) < (b.root.is_none(), &b.path);
+    fn rank(row: &Row) -> (bool, bool, &Path) {
+        (row.unavailable, row.root.is_none(), &row.path)
+    }
     let mut copies = 0;
     for row in rows {
         if row.info.format.is_none() {
@@ -493,7 +496,7 @@ fn fold_copies(rows: &[Row]) -> (Vec<(&Row, usize)>, usize) {
         {
             copies += 1;
             kept[at].1 += 1;
-            if better(row, kept[at].0) {
+            if rank(row) < rank(kept[at].0) {
                 kept[at].0 = row;
             }
         } else {

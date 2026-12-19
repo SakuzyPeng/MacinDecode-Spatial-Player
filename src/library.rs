@@ -657,12 +657,13 @@ fn run(
         scan_all(store, &watch);
     }
     let mut catalog = CatalogSchedule::default();
+    let mut unavailable = std::collections::HashMap::new();
     loop {
         let command = match catalog.next(commands) {
             Next::Command(command) => *command,
             Next::Rebuild => {
                 if let Some(store) = &store {
-                    match store.catalog_rows() {
+                    match store.catalog_rows(&unavailable) {
                         Ok((rows, roots)) => {
                             emit(Event::Catalog(Arc::new(catalog::build(&rows, &roots))));
                         }
@@ -677,25 +678,26 @@ fn run(
         if matches!(command, Command::Shutdown) {
             break;
         }
-        // Everything but a lookup or a saved preference can change what the
-        // library holds.
-        if !matches!(
-            command,
-            Command::Watch { .. }
-                | Command::Browse(..)
-                | Command::Session(_)
-                | Command::Preferences(_)
-                | Command::FileIndex(..)
-                | Command::OpenContainingFolder(_)
-        ) {
-            catalog.touch();
+        // Only successful changes to catalog inputs invalidate it. In
+        // particular loudness lookups and queue edits can be frequent.
+        if let Command::Scanned(probe::Scanned::Availability(changes)) = command {
+            for (media, path) in changes {
+                match path {
+                    Some(path) if unavailable.get(&media) != Some(&path) => {
+                        unavailable.insert(media, path);
+                        catalog.touch();
+                    }
+                    None if unavailable.remove(&media).is_some() => catalog.touch(),
+                    _ => {}
+                }
+            }
+            continue;
         }
-        // Probe results come from the scan thread: no interface command is
-        // waiting on them, so they do not count towards `Done`.
         if let Command::Scanned(probe::Scanned::Identified(found)) = command {
             if let Some(store) = &mut store {
                 match store.save_identified(found) {
                     Ok(change) => {
+                        catalog.touch();
                         prober.queue(change.retry);
                         if !change.prompts.is_empty() {
                             emit(Event::Relink(change.prompts));
@@ -707,10 +709,12 @@ fn run(
             continue;
         }
         if let Command::Scanned(probe::Scanned::Walked { root, known }) = command {
-            if let Some(store) = &mut store
-                && let Err(e) = store.attach_root(root, &known)
-            {
-                emit(Event::Error(format!("Cannot update a library folder: {e}")));
+            if let Some(store) = &mut store {
+                match store.attach_root(root, &known) {
+                    Ok(true) => catalog.touch(),
+                    Ok(false) => {}
+                    Err(e) => emit(Event::Error(format!("Cannot update a library folder: {e}"))),
+                }
             }
             continue;
         }
@@ -726,6 +730,7 @@ fn run(
             if let Some(store) = &mut store {
                 match store.save_discovered(found) {
                     Ok(change) => {
+                        catalog.touch();
                         prober.retry(change.retry_paths);
                         if !change.prompts.is_empty() {
                             emit(Event::Relink(change.prompts));
@@ -761,11 +766,17 @@ fn run(
             }
             if let Some(store) = &mut store {
                 match store.save_probes(batch, [watch.browse, watch.playing]) {
-                    Ok(items) if !items.is_empty() => emit(Event::Probed {
-                        revision: watch.revision,
-                        items,
-                    }),
-                    Ok(_) => {}
+                    Ok(items) => {
+                        // Only watched playlists receive deltas, but a
+                        // hidden playlist can change the catalog too.
+                        catalog.touch();
+                        if !items.is_empty() {
+                            emit(Event::Probed {
+                                revision: watch.revision,
+                                items,
+                            });
+                        }
+                    }
                     Err(e) => emit(Event::Error(format!("Cannot save tags: {e}"))),
                 }
             }
@@ -838,6 +849,7 @@ fn run(
                         ));
                         scan_all(&reopened, &watch);
                         store = Some(reopened);
+                        catalog.touch();
                     }
                     emit(Event::Recovered);
                     Ok(true)
@@ -867,6 +879,12 @@ fn run(
                                     mutation,
                                     Mutation::ResolveRelink { .. } | Mutation::Relocate(..)
                                 );
+                            let affects_catalog = folders
+                                || matches!(
+                                    mutation,
+                                    Mutation::Relocate(..)
+                                        | Mutation::ResolveRelink { from: Some(_), .. }
+                                );
                             let change = store.mutate(mutation);
                             // Wait for the transaction. A rolled-back merge must
                             // leave any still-valid prompt available for retry.
@@ -878,6 +896,9 @@ fn run(
                                 refresh_prompts(store);
                             }
                             let change = change?;
+                            if affects_catalog {
+                                catalog.touch();
+                            }
                             if folders {
                                 let roots = store.roots()?;
                                 prober.set_roots(roots.iter().map(|r| r.id));

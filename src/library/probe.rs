@@ -139,6 +139,9 @@ pub struct Discovered {
 /// What the scan thread hands the library thread.
 #[derive(Debug)]
 pub enum Scanned {
+    /// A failed stat retains the probe and content ID. Prefer other copies
+    /// until this path returns, even if the returning file needs no new probe.
+    Availability(Vec<(MediaId, Option<PathBuf>)>),
     Probed(Vec<Probed>),
     Identified(Vec<Identified>),
     /// A folder walk finished; these known paths are under it.
@@ -332,6 +335,7 @@ fn run(
     pressure: &Pressure,
     deliver: &dyn Fn(Scanned),
 ) {
+    let mut unavailable = HashSet::new();
     let mut identify: VecDeque<Job> = VecDeque::new();
     let mut discover: VecDeque<(RootId, PathBuf)> = VecDeque::new();
     let gate = |root| {
@@ -359,7 +363,7 @@ fn run(
         };
         match next {
             Some(Work::Jobs(mut jobs)) => {
-                if !probe_all(&mut jobs, covers, cancel, deliver) {
+                if !probe_all(&mut jobs, covers, cancel, deliver, &mut unavailable) {
                     return;
                 }
                 identify.extend(jobs.into_iter().filter(|job| job.content_id.is_none()));
@@ -480,7 +484,9 @@ fn probe_all(
     covers: &Path,
     cancel: &Cancellation,
     deliver: &dyn Fn(Scanned),
+    unavailable: &mut HashSet<MediaId>,
 ) -> bool {
+    let mut availability = Vec::new();
     let mut batch = Vec::new();
     let mut since = Instant::now();
     // Share the directory lookup across adjacent tracks of an album.
@@ -493,7 +499,18 @@ fn probe_all(
         if cancel.stopped(job.root) {
             continue;
         }
-        if let Some(result) = sidecars.probe(job, covers) {
+        let stamp = FileStamp::of(&job.path);
+        if stamp.is_err() {
+            if job.content_id.is_some() {
+                unavailable.insert(job.media);
+                availability.push((job.media, Some(job.path.clone())));
+            }
+        } else if unavailable.remove(&job.media) {
+            availability.push((job.media, None));
+        }
+        if let Ok(stamp) = stamp
+            && let Some(result) = sidecars.probe_at(job, covers, stamp)
+        {
             // save_probes invalidates the old ID for this change. Schedule
             // its replacement in the same pass, even on the first startup.
             if job
@@ -505,10 +522,18 @@ fn probe_all(
             }
             batch.push(result);
         }
-        if !batch.is_empty() && (batch.len() >= BATCH || since.elapsed() >= BATCH_INTERVAL) {
-            deliver(Scanned::Probed(std::mem::take(&mut batch)));
+        if batch.len() + availability.len() >= BATCH || since.elapsed() >= BATCH_INTERVAL {
+            if !availability.is_empty() {
+                deliver(Scanned::Availability(std::mem::take(&mut availability)));
+            }
+            if !batch.is_empty() {
+                deliver(Scanned::Probed(std::mem::take(&mut batch)));
+            }
             since = Instant::now();
         }
+    }
+    if !availability.is_empty() {
+        deliver(Scanned::Availability(availability));
     }
     if !batch.is_empty() {
         deliver(Scanned::Probed(batch));
@@ -575,7 +600,10 @@ impl Sidecars {
     /// Missing media keep their last known result. Embedded art is independent
     /// of changes beside the track, so it needs no directory lookup.
     fn probe(&mut self, job: &Job, covers: &Path) -> Option<Probed> {
-        let media = FileStamp::of(&job.path).ok()?;
+        self.probe_at(job, covers, FileStamp::of(&job.path).ok()?)
+    }
+
+    fn probe_at(&mut self, job: &Job, covers: &Path, media: FileStamp) -> Option<Probed> {
         if let Some(known) = &job.known
             && known.version == PROBE_VERSION
             && let Ok(stamp) = serde_json::from_str::<ProbeStamp>(&known.stamp)

@@ -44,6 +44,7 @@ fn sample_catalog() -> catalog::Catalog {
             media: MediaId(next),
             path: path.into(),
             root: None,
+            unavailable: false,
             content_id: None,
             info: Arc::new(crate::library::MediaInfo {
                 tags: Tags {

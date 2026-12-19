@@ -410,3 +410,63 @@ fn stage_inspects_playing_media_even_with_an_empty_browsed_list() {
     app.sync_inspection(&ctx);
     assert!(!app.bitstream_details_open);
 }
+
+#[test]
+fn keep_a_playable_copy_when_one_of_two_files_is_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let music = dir.path().join("Music");
+    fs::create_dir_all(&music).unwrap();
+    for file in ["a.ec3", "b.ec3"] {
+        fs::copy(fixture("48000-6ch.ec3"), music.join(file)).unwrap();
+    }
+    {
+        let (mut app, ctx) = open(dir.path());
+        settle(&mut app, &ctx);
+        app.library.mutate(Mutation::AddRoot {
+            path: music.clone(),
+            merge: false,
+        });
+        until(&mut app, &ctx, |a| a.library.catalog.copies == 1);
+        app.library.shutdown();
+    }
+    let parked = dir.path().join("offline.ec3");
+    fs::rename(music.join("a.ec3"), &parked).unwrap();
+    let (mut app, ctx) = open(dir.path());
+    settle(&mut app, &ctx);
+    let preferred = |app: &PlayerApp, suffix: &str| {
+        app.library.catalog.copies == 1
+            && app.library.catalog.songs[0].versions[0]
+                .path
+                .ends_with(suffix)
+    };
+    until(&mut app, &ctx, |app| preferred(app, "b.ec3"));
+    // A dismissed relink is independent of which copy is available.
+    let prompt = app.library.relink_prompts[0].clone();
+    app.library.mutate(Mutation::ResolveRelink {
+        prompt: Box::new(prompt),
+        from: None,
+    });
+    settle(&mut app, &ctx);
+    assert!(app.library.relink_prompts.is_empty());
+    fs::rename(&parked, music.join("a.ec3")).unwrap();
+    app.library.rescan();
+    until(&mut app, &ctx, |app| preferred(app, "a.ec3"));
+    fs::rename(music.join("a.ec3"), &parked).unwrap();
+    app.library.rescan();
+    until(&mut app, &ctx, |app| preferred(app, "b.ec3"));
+    assert!(app.library.relink_prompts.is_empty());
+}
+
+#[cfg(macinrender_output)]
+#[test]
+fn loudness_lookup_does_not_replace_the_catalog() {
+    let (_dir, mut app, ctx) = scanned_album();
+    let before = Arc::clone(&app.library.catalog);
+    app.library.loudness_cache().lookup("test-lookup").unwrap();
+    std::thread::sleep(Duration::from_millis(600));
+    app.poll_library(&ctx);
+    assert!(
+        Arc::ptr_eq(&before, &app.library.catalog),
+        "read-only cache lookup replaced the catalog"
+    );
+}

@@ -25,6 +25,7 @@ fn full(
         media: MediaId(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)),
         path: PathBuf::from(path),
         root: None,
+        unavailable: false,
         content_id: None,
         info: Arc::new(MediaInfo {
             tags: Tags {
