@@ -1,6 +1,5 @@
 use super::LyricsDocument;
-use crate::media::MediaSource;
-use macindecode_ac4_mp4::{BoxIter, find_box, find_path};
+use crate::media::{MediaSource, tags};
 use std::{
     fs::File,
     io::{Cursor, Read},
@@ -61,37 +60,20 @@ fn read(path: &Path, max: u64) -> Option<Vec<u8>> {
 
 impl Assets {
     fn embedded(&mut self, bytes: &[u8]) {
-        let Some(meta) = find_path(bytes, &[*b"moov", *b"udta", *b"meta"])
-            .or_else(|| find_path(bytes, &[*b"moov", *b"meta"]))
-        else {
-            return;
-        };
-        let Some(list) = meta.payload.get(4..).and_then(|p| find_box(p, b"ilst")) else {
-            return;
-        };
-        for atom in BoxIter::new(list.payload).map_while(Result::ok) {
-            for child in BoxIter::new(atom.payload)
-                .map_while(Result::ok)
-                .filter(|b| b.is(b"data"))
-            {
-                let Some(data) = child.payload.get(8..) else {
-                    continue;
-                };
-                if atom.is(b"\xa9lyr") && self.lyrics.is_none() {
-                    self.lyrics = LyricsDocument::parse(data);
-                } else if atom.is(b"covr") && self.art.is_none() {
-                    self.art = TrackArtwork::decode(data).map(Arc::new);
-                } else if data.len() < 8192
-                    && let Ok(text) = std::str::from_utf8(data)
-                {
-                    if atom.is(b"\xa9nam") {
-                        text.trim().clone_into(&mut self.title);
-                    }
-                    if atom.is(b"\xa9ART") || (atom.is(b"aART") && self.artist.is_empty()) {
-                        text.trim().clone_into(&mut self.artist);
-                    }
-                }
+        let items = tags::items(bytes);
+        for item in &items {
+            if &item.atom == b"\xa9lyr" && self.lyrics.is_none() {
+                self.lyrics = LyricsDocument::parse(item.data);
+            } else if &item.atom == b"covr" && self.art.is_none() {
+                self.art = TrackArtwork::decode(item.data).map(Arc::new);
             }
+        }
+        let tags = tags::Tags::from_items(&items);
+        if let Some(title) = tags.title.clone() {
+            self.title = title;
+        }
+        if let Some(artist) = tags.performer() {
+            artist.clone_into(&mut self.artist);
         }
     }
     fn external(&mut self, path: PathBuf) {

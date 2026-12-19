@@ -11,6 +11,7 @@ use std::time::SystemTime;
 use macindecode_ac4_mp4::reader::{MAX_METADATA_BYTES, Mp4MetadataBytes, read_mp4_metadata};
 
 pub(crate) mod ec3;
+pub(crate) mod tags;
 #[cfg(not(feature = "openjoc"))]
 pub(crate) const EC3_DISABLED: &str =
     "E-AC-3 playback requires the experimental third-party OpenJOC feature";
