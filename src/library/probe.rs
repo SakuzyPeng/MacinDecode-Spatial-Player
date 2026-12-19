@@ -1,0 +1,537 @@
+//! Tags, format and cover for every media row, read on the `library-scan`
+//! thread and stored in `media_probe` by the library thread.
+//!
+//! The probe reads container headers and cover candidates, never audio. A
+//! file is read again when its stamp, sidecar images, the probe version
+//! or its cover thumbnails on disk say the stored result is stale,
+//! so deleting `covers/` rebuilds the thumbnails on the next start.
+
+use std::borrow::Cow;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use super::cover;
+use crate::media::format::Format;
+use crate::media::tags::{self, Tags};
+use crate::media::{FileStamp, MediaSource, sidecar};
+use crate::playlist::MediaId;
+
+/// Bump when the probe learns something new; every row is then read again.
+pub const PROBE_VERSION: u32 = 2;
+
+/// Results go back in batches, so a large first probe does not turn into one
+/// database transaction and one interface update per file.
+const BATCH: usize = 32;
+const BATCH_INTERVAL: Duration = Duration::from_millis(250);
+
+/// What the probe found. Only what the file says is stored; the fallbacks a
+/// row shows for missing fields are worked out from the path when drawn.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MediaInfo {
+    pub tags: Tags,
+    /// `None` when the file could not be read as a supported stream.
+    pub format: Option<Format>,
+    /// The thumbnail key under `covers/`.
+    pub cover: Option<String>,
+}
+
+/// Where a shown value came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Origin {
+    Tag,
+    FileName,
+    Folder,
+}
+
+impl MediaInfo {
+    /// The tagged title, or the file name without its extension.
+    pub fn title<'a>(&'a self, path: &'a Path) -> (Cow<'a, str>, Origin) {
+        match &self.tags.title {
+            Some(title) => (Cow::Borrowed(title), Origin::Tag),
+            None => (
+                path.file_stem().unwrap_or_default().to_string_lossy(),
+                Origin::FileName,
+            ),
+        }
+    }
+
+    /// The tagged album, or the name of the folder the file is in.
+    pub fn album<'a>(&'a self, path: &'a Path) -> Option<(Cow<'a, str>, Origin)> {
+        match &self.tags.album {
+            Some(album) => Some((Cow::Borrowed(album), Origin::Tag)),
+            None => path
+                .parent()
+                .and_then(Path::file_name)
+                .map(|name| (name.to_string_lossy(), Origin::Folder)),
+        }
+    }
+}
+
+/// What the database already holds for a row.
+#[derive(Debug, Clone)]
+pub struct Known {
+    pub version: u32,
+    pub stamp: String,
+    pub cover: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Job {
+    pub media: MediaId,
+    pub path: PathBuf,
+    pub known: Option<Known>,
+}
+
+#[derive(Debug)]
+pub struct Probed {
+    pub media: MediaId,
+    /// The path that was read; the library thread drops the result if the row
+    /// has been relocated since.
+    pub path: PathBuf,
+    pub stamp: String,
+    pub info: MediaInfo,
+    /// A previous texture read can have missed this image during a rebuild.
+    pub wrote_cover: bool,
+}
+
+pub struct Prober {
+    jobs: Option<Sender<Vec<Job>>>,
+    cancel: Arc<AtomicBool>,
+    worker: Option<JoinHandle<()>>,
+}
+
+impl Prober {
+    /// Starts the `library-scan` thread. `deliver` hands each batch to the
+    /// library thread.
+    pub fn start(covers: PathBuf, deliver: impl Fn(Vec<Probed>) + Send + 'static) -> Self {
+        let (jobs, receiver) = mpsc::channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let stop = Arc::clone(&cancel);
+        let worker = thread::Builder::new()
+            .name("library-scan".into())
+            .spawn(move || run(&receiver, &covers, &stop, &deliver))
+            .ok();
+        Self {
+            jobs: worker.is_some().then_some(jobs),
+            cancel,
+            worker,
+        }
+    }
+
+    pub fn queue(&self, jobs: Vec<Job>) {
+        if !jobs.is_empty()
+            && let Some(sender) = &self.jobs
+        {
+            let _ = sender.send(jobs);
+        }
+    }
+}
+
+impl Drop for Prober {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Release);
+        self.jobs = None;
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+fn run(
+    receiver: &Receiver<Vec<Job>>,
+    covers: &Path,
+    cancel: &AtomicBool,
+    deliver: &dyn Fn(Vec<Probed>),
+) {
+    for jobs in receiver {
+        let mut batch = Vec::new();
+        let mut since = Instant::now();
+        // Share the directory lookup across adjacent tracks of an album.
+        // A later Add or Locate request always gets a fresh lookup.
+        let mut sidecars = Sidecars::default();
+        for job in jobs {
+            if cancel.load(Ordering::Acquire) {
+                return;
+            }
+            if let Some(result) = sidecars.probe(&job, covers) {
+                batch.push(result);
+            }
+            if !batch.is_empty() && (batch.len() >= BATCH || since.elapsed() >= BATCH_INTERVAL) {
+                deliver(std::mem::take(&mut batch));
+                since = Instant::now();
+            }
+        }
+        if !batch.is_empty() {
+            deliver(batch);
+        }
+    }
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct ProbeStamp {
+    media: FileStamp,
+    /// None for embedded art. An empty list means a new sidecar matters.
+    /// Keep earlier, undecodable candidates too in case one is repaired.
+    sidecars: Option<Vec<(String, FileStamp)>>,
+}
+
+#[derive(Default)]
+struct Sidecars {
+    directory: Option<PathBuf>,
+    files: Vec<(String, FileStamp)>,
+}
+
+impl Sidecars {
+    fn candidates(&mut self, path: &Path) -> &[(String, FileStamp)] {
+        let directory = path.parent().unwrap_or(Path::new(""));
+        if self.directory.as_deref() != Some(directory) {
+            self.directory = Some(directory.to_owned());
+            self.files = sidecar::COVER_NAMES
+                .iter()
+                .filter_map(|&name| {
+                    let stamp = FileStamp::of(&directory.join(name)).ok()?;
+                    Some((name.to_owned(), stamp))
+                })
+                .collect();
+        }
+        &self.files
+    }
+
+    /// Missing media keep their last known result. Embedded art is independent
+    /// of changes beside the track, so it needs no directory lookup.
+    fn probe(&mut self, job: &Job, covers: &Path) -> Option<Probed> {
+        let media = FileStamp::of(&job.path).ok()?;
+        if let Some(known) = &job.known
+            && known.version == PROBE_VERSION
+            && let Ok(stamp) = serde_json::from_str::<ProbeStamp>(&known.stamp)
+            && stamp.media == media
+            && stamp
+                .sidecars
+                .as_deref()
+                .is_none_or(|files| files == self.candidates(&job.path))
+            && known
+                .cover
+                .as_deref()
+                .is_none_or(|key| cover::exists(covers, key))
+        {
+            return None;
+        }
+        let mut wrote_cover = false;
+        let mut info = read_media(&job.path, covers, &mut wrote_cover);
+        let sidecars = if info.cover.is_some() {
+            None
+        } else {
+            let candidates = self.candidates(&job.path);
+            info.cover = candidates.iter().find_map(|(name, _)| {
+                let bytes =
+                    sidecar::read(&job.path.with_file_name(name), sidecar::MAX_COVER_BYTES)?;
+                thumbnail(covers, &bytes, &mut wrote_cover)
+            });
+            Some(candidates.to_vec())
+        };
+        Some(Probed {
+            media: job.media,
+            path: job.path.clone(),
+            stamp: serde_json::to_string(&ProbeStamp { media, sidecars }).ok()?,
+            info,
+            wrote_cover,
+        })
+    }
+}
+
+fn read_media(path: &Path, covers: &Path, wrote_cover: &mut bool) -> MediaInfo {
+    let mut info = MediaInfo::default();
+    let Ok(opened) = MediaSource::new(path).open() else {
+        return info;
+    };
+    if let Ok((format, found)) = crate::media::format::probe(&opened) {
+        info.format = Some(format);
+        info.tags = found;
+    }
+    if opened.is_mp4()
+        && let Ok(metadata) = opened.mp4_metadata()
+    {
+        let items = tags::items(&metadata.bytes);
+        info.tags = Tags::from_items(&items);
+        info.cover = items
+            .iter()
+            .filter(|item| &item.atom == b"covr" && item.data.len() <= sidecar::MAX_COVER_BYTES)
+            .find_map(|item| thumbnail(covers, item.data, wrote_cover));
+    }
+    info
+}
+
+/// Writes the thumbnails unless they are already there. `None` when the
+/// bytes are not an image this build can decode.
+fn thumbnail(covers: &Path, bytes: &[u8], wrote_cover: &mut bool) -> Option<String> {
+    // Probes of one album share a cover; one writer at a time per process.
+    static WRITING: Mutex<()> = Mutex::new(());
+    let key = cover::key(bytes);
+    let _guard = WRITING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !cover::exists(covers, &key) {
+        cover::write(covers, &key, bytes).ok()?;
+        *wrote_cover = true;
+    }
+    Some(key)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::media::tags::tests::{data, moov};
+
+    fn probe(job: &Job, covers: &Path) -> Option<Probed> {
+        Sidecars::default().probe(job, covers)
+    }
+
+    fn png() -> Vec<u8> {
+        let mut bytes = Vec::new();
+        image::DynamicImage::new_rgb8(40, 30)
+            .write_to(
+                &mut std::io::Cursor::new(&mut bytes),
+                image::ImageFormat::Png,
+            )
+            .unwrap();
+        bytes
+    }
+
+    fn job(path: &Path, known: Option<Known>) -> Job {
+        Job {
+            media: MediaId(1),
+            path: path.to_owned(),
+            known,
+        }
+    }
+
+    #[test]
+    fn a_bare_stream_falls_back_to_its_file_and_folder_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let album = dir.path().join("Long Night");
+        std::fs::create_dir(&album).unwrap();
+        let path = album.join("03 Night Signal.ec3");
+        std::fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/openjoc/48000-6ch.ec3"),
+            &path,
+        )
+        .unwrap();
+        std::fs::write(album.join("cover.png"), png()).unwrap();
+        let covers = dir.path().join("covers");
+        let probed = probe(&job(&path, None), &covers).unwrap();
+        let info = probed.info;
+        assert_eq!(info.tags, Tags::default());
+        assert_eq!(
+            info.title(&path),
+            (Cow::Borrowed("03 Night Signal"), Origin::FileName)
+        );
+        assert_eq!(
+            info.album(&path),
+            Some((Cow::Borrowed("Long Night"), Origin::Folder))
+        );
+        assert_eq!(
+            info.format.as_ref().map(|f| f.codec),
+            Some(crate::media::MediaCodec::Eac3)
+        );
+        let key = info.cover.unwrap();
+        assert!(cover::exists(&covers, &key));
+    }
+
+    #[test]
+    fn a_current_result_is_skipped_until_its_covers_are_deleted() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.ec3");
+        std::fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/openjoc/48000-2ch.ec3"),
+            &path,
+        )
+        .unwrap();
+        std::fs::write(dir.path().join("folder.jpg"), {
+            let mut bytes = Vec::new();
+            image::DynamicImage::new_rgb8(8, 8)
+                .write_to(
+                    &mut std::io::Cursor::new(&mut bytes),
+                    image::ImageFormat::Jpeg,
+                )
+                .unwrap();
+            bytes
+        })
+        .unwrap();
+        let covers = dir.path().join("covers");
+        let first = probe(&job(&path, None), &covers).unwrap();
+        assert!(first.wrote_cover);
+        let known = Known {
+            version: PROBE_VERSION,
+            stamp: first.stamp.clone(),
+            cover: first.info.cover.clone(),
+        };
+        assert!(probe(&job(&path, Some(known.clone())), &covers).is_none());
+        let stale = Known {
+            version: PROBE_VERSION - 1,
+            ..known.clone()
+        };
+        assert!(
+            !probe(&job(&path, Some(stale)), &covers)
+                .unwrap()
+                .wrote_cover
+        );
+        std::fs::remove_dir_all(&covers).unwrap();
+        let again = probe(&job(&path, Some(known)), &covers).unwrap();
+        assert!(again.wrote_cover);
+        assert!(cover::exists(&covers, again.info.cover.as_deref().unwrap()));
+    }
+
+    #[test]
+    fn sidecar_changes_and_repaired_higher_priority_images_refresh_the_cover() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.m4a");
+        std::fs::write(&path, moov(&[data(*b"\xa9nam", b"Title")])).unwrap();
+        let covers = dir.path().join("covers");
+        let front = dir.path().join("front.png");
+        let cover = dir.path().join("cover.jpg");
+        let scan = |known, expected| {
+            let result = probe(&job(&path, known), &covers).expect("changed sidecar");
+            assert_eq!(result.info.cover, expected);
+            let known = Known {
+                version: PROBE_VERSION,
+                stamp: result.stamp,
+                cover: result.info.cover,
+            };
+            assert!(probe(&job(&path, Some(known.clone())), &covers).is_none());
+            Some(known)
+        };
+        let missing = scan(None, None);
+        std::fs::write(&cover, b"bad image").unwrap();
+        std::fs::write(&front, png()).unwrap();
+        let fallback = scan(missing, Some(cover::key(&png())));
+        image::DynamicImage::new_rgb8(8, 8).save(&cover).unwrap();
+        let repaired = scan(fallback, Some(cover::key(&std::fs::read(&cover).unwrap())));
+        std::fs::remove_file(cover).unwrap();
+        let removed = scan(repaired, Some(cover::key(&png())));
+        std::fs::remove_file(front).unwrap();
+        scan(removed, None);
+    }
+
+    #[test]
+    fn relocation_invalidates_even_an_identical_stamp_and_readding_rechecks_the_file() {
+        use super::super::{Mutation, store::Store};
+
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().canonicalize().unwrap();
+        let db = dir.join("db");
+        let mut store = Store::open(&db).unwrap();
+        let list = store.summaries().unwrap()[0].id;
+        let watched = [Some(list), None];
+        let old = dir.join("old.m4a");
+        let new = dir.join("new.m4a");
+        let write = |path: &Path, title: &[u8]| {
+            std::fs::write(path, moov(&[data(*b"\xa9nam", title)])).unwrap();
+        };
+        write(&old, b"Old");
+        write(&new, b"New");
+        std::fs::File::options()
+            .write(true)
+            .open(&new)
+            .unwrap()
+            .set_modified(std::fs::metadata(&old).unwrap().modified().unwrap())
+            .unwrap();
+        assert_eq!(FileStamp::of(&old).unwrap(), FileStamp::of(&new).unwrap());
+
+        let scan = |store: &mut Store, jobs: &[Job], title: &str| {
+            assert_eq!(jobs.len(), 1);
+            let result = probe(&jobs[0], &dir.join("covers")).unwrap();
+            let applied = store.save_probes(vec![result], watched).unwrap();
+            assert_eq!(applied[0].1.tags.title.as_deref(), Some(title));
+        };
+        let added = store.mutate(Mutation::Add(list, vec![old])).unwrap();
+        scan(&mut store, &added.probes, "Old");
+        let moved = store
+            .mutate(Mutation::Relocate(added.probes[0].media, new.clone()))
+            .unwrap();
+        assert!(moved.probes[0].known.is_none());
+        assert!(store.list(list).unwrap().unwrap().entries[0].info.is_none());
+        // Restart before the worker has a chance to run the relocation job.
+        drop(store);
+        let mut store = Store::open(&db).unwrap();
+        let startup = store.probe_jobs(watched).unwrap();
+        scan(&mut store, &startup, "New");
+
+        let entry = store.list(list).unwrap().unwrap().entries[0].id;
+        store.mutate(Mutation::Remove(list, vec![entry])).unwrap();
+        write(&new, b"Changed");
+        let readded = store
+            .mutate(Mutation::Add(list, vec![new.clone(), new]))
+            .unwrap();
+        assert!(readded.probes[0].known.is_some());
+        scan(&mut store, &readded.probes, "Changed");
+    }
+
+    #[test]
+    fn a_missing_file_keeps_what_was_known() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(probe(&job(&dir.path().join("gone.ac4"), None), dir.path()).is_none());
+    }
+
+    #[test]
+    fn mp4_tags_and_the_embedded_cover_are_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tagged.m4a");
+        // A file that is only a tagged moov: not playable, but its tags and
+        // cover are still what the row shows.
+        let bytes = moov(&[
+            data(*b"\xa9nam", b"Night Signal"),
+            data(*b"\xa9alb", b"Long Night"),
+            data(*b"covr", &png()),
+        ]);
+        std::fs::write(&path, bytes).unwrap();
+        let covers = dir.path().join("covers");
+        let probed = probe(&job(&path, None), &covers).unwrap();
+        let info = probed.info;
+        assert_eq!(info.format, None);
+        assert_eq!(
+            info.title(&path),
+            (Cow::Borrowed("Night Signal"), Origin::Tag)
+        );
+        assert_eq!(
+            info.album(&path),
+            Some((Cow::Borrowed("Long Night"), Origin::Tag))
+        );
+        assert!(cover::exists(&covers, info.cover.as_deref().unwrap()));
+        let known = Known {
+            version: PROBE_VERSION,
+            stamp: probed.stamp,
+            cover: info.cover,
+        };
+        std::fs::write(dir.path().join("cover.png"), png()).unwrap();
+        let mut sidecars = Sidecars::default();
+        assert!(sidecars.probe(&job(&path, Some(known)), &covers).is_none());
+        assert!(sidecars.directory.is_none());
+    }
+
+    #[test]
+    fn the_worker_hands_back_batches_and_stops_on_drop() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.ec3");
+        std::fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/openjoc/44100-2ch.ec3"),
+            &path,
+        )
+        .unwrap();
+        let (sender, results) = mpsc::channel();
+        let prober = Prober::start(dir.path().join("covers"), move |batch| {
+            let _ = sender.send(batch);
+        });
+        prober.queue(vec![job(&path, None)]);
+        let batch = results.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert_eq!(batch.len(), 1);
+        assert_eq!(
+            batch[0].info.format.as_ref().unwrap().sample_rate,
+            Some(44_100)
+        );
+        drop(prober);
+    }
+}

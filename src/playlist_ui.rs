@@ -1,6 +1,10 @@
 //! Playlist widgets emit commands; they never open media or write storage.
+use crate::cover_textures::CoverTextures;
 use crate::i18n::tr;
 use crate::library::Mutation;
+use crate::library::{MediaInfo, Origin};
+use crate::media::MediaCodec;
+use crate::media::format::Format;
 use crate::playlist::{
     BrowseState, EntryId, MediaId, PlaybackCursor, PlaybackMode, PlaylistId, PlaylistSnapshot,
     PlaylistSummary,
@@ -142,6 +146,7 @@ pub fn header(
 
 #[allow(
     clippy::too_many_lines,
+    clippy::too_many_arguments,
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
     clippy::cast_precision_loss,
@@ -154,6 +159,8 @@ pub fn contents(
     browse: &mut BrowseState,
     cursor: Option<&PlaybackCursor>,
     media_errors: &std::collections::HashMap<MediaId, Option<String>>,
+    media_info: &std::collections::HashMap<MediaId, std::sync::Arc<MediaInfo>>,
+    covers: &mut CoverTextures,
 ) -> Vec<Action> {
     let mut actions = Vec::new();
     // Buttons consume Enter during interaction. Capture it before drawing the
@@ -177,7 +184,9 @@ pub fn contents(
                 );
                 return;
             }
-            let stride = 34.0 + ui.spacing().item_spacing.y;
+            // Ruled rows touch: the line between them is part of each row.
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let stride = ROW_HEIGHT;
             let mut scroll = egui::ScrollArea::vertical()
                 .id_salt(("playlist-rows", list.summary.id.0))
                 .max_height(rect.height())
@@ -195,7 +204,7 @@ pub fn contents(
                 browse.restore_scroll = false;
             }
             let mut row_focused = false;
-            let output = scroll.show_rows(ui, 34.0, list.entries.len(), |ui, range| {
+            let output = scroll.show_rows(ui, ROW_HEIGHT, list.entries.len(), |ui, range| {
                 for index in range {
                     let entry = &list.entries[index];
                     let error = media_errors
@@ -204,42 +213,47 @@ pub fn contents(
                     let playing = cursor.is_some_and(|c| {
                         c.attached && c.playlist == Some(list.summary.id) && c.entry.id == entry.id
                     });
-                    let marker = if playing {
-                        "▶ "
-                    } else if error.is_some() {
-                        "! "
-                    } else {
-                        ""
-                    };
+                    let info = media_info
+                        .get(&entry.media)
+                        .or(entry.info.as_ref())
+                        .map(std::sync::Arc::as_ref);
                     let response = ui
                         .push_id(entry.id.0, |ui| {
-                            ui.add_sized(
-                                [ui.available_width(), 34.0],
-                                egui::Button::selectable(browse.selected.contains(&entry.id), ())
-                                    .left_text(
-                                        RichText::new(format!(
-                                            "{marker}{:02}  {}",
-                                            index + 1,
-                                            entry.source.display_name()
-                                        ))
-                                        .size(12.0)
-                                        .color(
-                                            if error.is_some() {
-                                                theme::WARNING
-                                            } else {
-                                                theme::TEXT
-                                            },
-                                        ),
-                                    )
-                                    .truncate()
-                                    .sense(egui::Sense::click_and_drag()),
-                            )
+                            let (rect, response) = ui.allocate_exact_size(
+                                egui::vec2(ui.available_width(), ROW_HEIGHT),
+                                egui::Sense::click_and_drag(),
+                            );
+                            let selected = browse.selected.contains(&entry.id);
+                            response.widget_info(|| {
+                                let title = info
+                                    .and_then(|info| info.tags.title.as_deref())
+                                    .unwrap_or_else(|| entry.source.display_name());
+                                egui::WidgetInfo::selected(
+                                    egui::WidgetType::Button,
+                                    ui.is_enabled(),
+                                    selected,
+                                    format!("{:02}  {title}", index + 1),
+                                )
+                            });
+                            if ui.is_rect_visible(rect) {
+                                paint_row(
+                                    ui,
+                                    rect,
+                                    &Row {
+                                        path: entry.source.path(),
+                                        info,
+                                        selected,
+                                        playing,
+                                        error: error.is_some(),
+                                        hovered: response.hovered() || response.has_focus(),
+                                    },
+                                    covers,
+                                );
+                            }
+                            response
                         })
                         .inner
-                        .on_hover_text(error.map_or_else(
-                            || entry.source.path().display().to_string(),
-                            |e| format!("{}\n{e}", entry.source.path().display()),
-                        ));
+                        .on_hover_text(row_hover(entry.source.path(), info, error));
                     row_focused |= response.has_focus();
                     if response.clicked() {
                         response.request_focus();
@@ -601,4 +615,247 @@ pub fn management(
         state.opened_from = None;
     }
     actions
+}
+
+/// One ruled row: a square cover, the title over the artist and album, the
+/// codec over the duration.
+const ROW_HEIGHT: f32 = 40.0;
+const COVER_SIDE: f32 = 30.0;
+const RIGHT_COLUMN: f32 = 72.0;
+
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent states of one row, each changing how it is painted"
+)]
+struct Row<'a> {
+    path: &'a Path,
+    info: Option<&'a MediaInfo>,
+    selected: bool,
+    playing: bool,
+    error: bool,
+    hovered: bool,
+}
+
+fn paint_row(ui: &egui::Ui, rect: egui::Rect, row: &Row<'_>, covers: &mut CoverTextures) {
+    let painter = ui.painter_at(rect);
+    let fill = if row.selected {
+        theme::ACCENT_SOFT
+    } else if row.hovered {
+        theme::HOVER
+    } else {
+        egui::Color32::TRANSPARENT
+    };
+    painter.rect_filled(rect, egui::CornerRadius::ZERO, fill);
+    painter.hline(
+        rect.x_range(),
+        rect.bottom() - 0.5,
+        egui::Stroke::new(1.0, theme::RULE_SOFT),
+    );
+    if row.playing {
+        painter.rect_filled(
+            egui::Rect::from_min_size(rect.min, egui::vec2(3.0, rect.height())),
+            egui::CornerRadius::ZERO,
+            theme::ACCENT,
+        );
+    }
+
+    let cover = egui::Rect::from_min_size(
+        egui::pos2(rect.left() + 6.0, rect.center().y - COVER_SIDE / 2.0),
+        egui::vec2(COVER_SIDE, COVER_SIDE),
+    );
+    paint_cover(ui, &painter, cover, row.info, covers);
+
+    let left = cover.right() + 9.0;
+    let right = rect.right() - 6.0;
+    let text_right = (right - RIGHT_COLUMN - 8.0).max(left);
+    let empty = MediaInfo::default();
+    let info = row.info.unwrap_or(&empty);
+    let (title, title_from) = info.title(row.path);
+    let title_color = if row.error {
+        theme::WARNING
+    } else if row.playing {
+        theme::ACCENT_TEXT
+    } else if title_from == Origin::Tag {
+        theme::TEXT
+    } else {
+        theme::TEXT_SECONDARY
+    };
+    let line = |text: &str, size: f32, color, width: f32| {
+        let mut job = egui::text::LayoutJob::single_section(
+            text.to_owned(),
+            egui::TextFormat::simple(egui::FontId::proportional(size), color),
+        );
+        job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(0.0));
+        ui.fonts_mut(|fonts| fonts.layout_job(job))
+    };
+    let top = rect.top() + 5.0;
+    let bottom = rect.top() + 22.0;
+    painter.galley(
+        egui::pos2(left, top),
+        line(&title, 12.5, title_color, text_right - left),
+        title_color,
+    );
+    // Artist, then album, as two cells split by a short rule rather than a
+    // separator character.
+    let mut x = left;
+    if let Some(artist) = info.tags.performer() {
+        let galley = line(artist, 11.0, theme::TEXT_SECONDARY, text_right - x);
+        let width = galley.size().x;
+        painter.galley(egui::pos2(x, bottom), galley, theme::TEXT_SECONDARY);
+        x += width + 7.0;
+    }
+    if let Some((album, from)) = info.album(row.path)
+        && x + 12.0 < text_right
+    {
+        if x > left {
+            painter.vline(
+                x - 4.0,
+                egui::Rangef::new(bottom + 2.0, bottom + 11.0),
+                egui::Stroke::new(1.0, theme::RULE),
+            );
+        }
+        let color = if from == Origin::Tag {
+            theme::LABEL
+        } else {
+            theme::MUTED
+        };
+        painter.galley(
+            egui::pos2(x, bottom),
+            line(&album, 11.0, color, text_right - x),
+            color,
+        );
+    }
+
+    if let Some(format) = &info.format {
+        paint_badge(&painter, format, right, top, bottom, &line);
+    }
+}
+
+fn paint_cover(
+    ui: &egui::Ui,
+    painter: &egui::Painter,
+    cover: egui::Rect,
+    info: Option<&MediaInfo>,
+    covers: &mut CoverTextures,
+) {
+    let texture = info
+        .and_then(|info| info.cover.as_deref())
+        .and_then(|key| covers.get(ui.ctx(), key, crate::library::COVER_SIZES[0]));
+    if let Some(texture) = texture {
+        painter.image(
+            texture.id(),
+            cover,
+            egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+            egui::Color32::WHITE,
+        );
+    } else {
+        painter.rect(
+            cover,
+            egui::CornerRadius::ZERO,
+            theme::STAGE,
+            egui::Stroke::new(1.0, theme::RULE_SOFT),
+            egui::StrokeKind::Inside,
+        );
+    }
+}
+
+/// The codec over the duration, right-aligned. A badge declaring objects is
+/// drawn in the accent colour.
+fn paint_badge(
+    painter: &egui::Painter,
+    format: &Format,
+    right: f32,
+    top: f32,
+    bottom: f32,
+    line: &dyn Fn(&str, f32, egui::Color32, f32) -> std::sync::Arc<egui::Galley>,
+) {
+    let galley = line(
+        &codec_label(format),
+        10.0,
+        theme::TEXT_SECONDARY,
+        RIGHT_COLUMN,
+    );
+    let badge = egui::Rect::from_min_size(
+        egui::pos2(right - galley.size().x - 10.0, top),
+        galley.size() + egui::vec2(10.0, 4.0),
+    );
+    let (border, fill) = if format.joc || format.objects.is_some() {
+        (theme::ACCENT, theme::ACCENT_SOFT)
+    } else {
+        (theme::RULE, egui::Color32::TRANSPARENT)
+    };
+    painter.rect(
+        badge,
+        egui::CornerRadius::ZERO,
+        fill,
+        egui::Stroke::new(1.0, border),
+        egui::StrokeKind::Inside,
+    );
+    painter.galley(
+        badge.min + egui::vec2(5.0, 2.0),
+        galley,
+        theme::TEXT_SECONDARY,
+    );
+    if let Some(duration) = format.duration_ms {
+        painter.text(
+            egui::pos2(right, bottom),
+            egui::Align2::RIGHT_TOP,
+            clock(duration),
+            egui::FontId::monospace(10.5),
+            theme::LABEL,
+        );
+    }
+}
+
+/// What a row's badge says: the codec and the layout its container declares.
+/// Codec names are not translated.
+pub fn codec_label(format: &Format) -> String {
+    match format.codec {
+        MediaCodec::Ac4 => "AC-4".to_owned(),
+        MediaCodec::Eac3 if format.joc => "E-AC-3 JOC".to_owned(),
+        MediaCodec::Eac3 => format
+            .layout
+            .as_ref()
+            .map_or_else(|| "E-AC-3".to_owned(), |layout| format!("E-AC-3 {layout}")),
+        MediaCodec::Apac => match (&format.layout, format.ambisonic_order) {
+            (Some(layout), _) => format!("APAC {layout}"),
+            (None, Some(_)) => "APAC HOA".to_owned(),
+            (None, None) => "APAC".to_owned(),
+        },
+    }
+}
+
+/// `m:ss`, or `h:mm:ss` past an hour.
+pub fn clock(milliseconds: u64) -> String {
+    let seconds = milliseconds / 1000;
+    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes}:{seconds:02}")
+    }
+}
+
+/// The path, where an inferred title or album came from, the declared
+/// objects, and any playback error.
+fn row_hover(path: &Path, info: Option<&MediaInfo>, error: Option<&String>) -> String {
+    let mut lines = vec![path.display().to_string()];
+    if let Some(info) = info {
+        if info.title(path).1 == Origin::FileName {
+            lines.push(tr::playlist_title_from_file_name());
+        }
+        if info
+            .album(path)
+            .is_some_and(|(_, from)| from == Origin::Folder)
+        {
+            lines.push(tr::playlist_album_from_folder());
+        }
+        if let Some(objects) = info.format.as_ref().and_then(|f| f.objects) {
+            lines.push(tr::playlist_objects(i64::from(objects)));
+        }
+    }
+    if let Some(error) = error {
+        lines.push(error.clone());
+    }
+    lines.join("\n")
 }

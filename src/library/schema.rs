@@ -303,6 +303,7 @@ pub(super) mod tests {
             media: MediaId(3),
             source: SelectedSource::from_path(media[2].clone()).unwrap(),
             error: None,
+            info: None,
         };
         let session = SessionState {
             browse: Some(PlaylistId(2)),

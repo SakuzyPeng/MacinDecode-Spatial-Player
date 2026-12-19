@@ -10,7 +10,7 @@ use eframe::egui::{
 use crate::i18n::tr;
 use crate::theme;
 
-pub const BORDER_STRONG: Color32 = Color32::from_rgb(217, 204, 186);
+pub const BORDER_STRONG: Color32 = theme::RULE;
 pub const SUCCESS_SOFT: Color32 = Color32::from_rgb(233, 240, 233);
 pub const SUCCESS_TEXT: Color32 = Color32::from_rgb(62, 90, 64);
 pub const WARNING_SOFT: Color32 = Color32::from_rgb(246, 228, 225);
@@ -308,6 +308,68 @@ pub fn danger_button(ui: &mut Ui, text: &str) -> Response {
             .corner_radius(CornerRadius::ZERO)
             .min_size(egui::vec2(0.0, 28.0)),
     )
+}
+
+/// A radio button drawn as a square, the way design A draws every choice.
+pub fn radio_value<T: PartialEq>(
+    ui: &mut Ui,
+    current: &mut T,
+    value: T,
+    label: impl Into<egui::WidgetText>,
+) -> Response {
+    let label = label.into();
+    let text = label.into_galley(
+        ui,
+        Some(egui::TextWrapMode::Truncate),
+        ui.available_width() - 22.0,
+        egui::TextStyle::Body,
+    );
+    let size = egui::vec2(22.0 + text.size().x, text.size().y.max(18.0));
+    let (rect, mut response) = ui.allocate_exact_size(size, Sense::click());
+    let selected = *current == value;
+    if response.clicked() && !selected {
+        *current = value;
+        response.mark_changed();
+    }
+    let selected = response.changed() || selected;
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::WidgetType::RadioButton,
+            ui.is_enabled(),
+            selected,
+            text.text(),
+        )
+    });
+    if ui.is_rect_visible(rect) {
+        let mark = Rect::from_min_size(
+            egui::pos2(rect.left(), rect.center().y - 7.0),
+            egui::vec2(14.0, 14.0),
+        );
+        let painter = ui.painter();
+        let border = if selected {
+            theme::ACCENT_TEXT
+        } else if response.hovered() || response.has_focus() {
+            theme::ACCENT
+        } else {
+            theme::LABEL
+        };
+        painter.rect(
+            mark,
+            CornerRadius::ZERO,
+            theme::SURFACE,
+            Stroke::new(1.0, border),
+            StrokeKind::Inside,
+        );
+        if selected {
+            painter.rect_filled(mark.shrink(4.0), CornerRadius::ZERO, theme::ACCENT_TEXT);
+        }
+        painter.galley(
+            egui::pos2(mark.right() + 8.0, rect.center().y - text.size().y / 2.0),
+            text,
+            theme::TEXT,
+        );
+    }
+    response
 }
 
 /// An exclusive choice with a small diagram above its label.

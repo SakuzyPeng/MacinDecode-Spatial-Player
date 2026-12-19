@@ -46,6 +46,94 @@ use crate::theme;
 use crate::ui_kit::{self, BadgeTone};
 
 const SOURCE_WIDTH: f32 = 310.;
+/// The cover and tags above the bitstream rows.
+const SOURCE_HEADER_HEIGHT: f32 = 58.;
+
+/// The selected file's cover, title, artist and album, with inferred values in
+/// the secondary colour, the way its list row shows them.
+fn source_header(
+    ui: &mut egui::Ui,
+    path: &std::path::Path,
+    info: Option<&crate::library::MediaInfo>,
+    covers: &mut crate::cover_textures::CoverTextures,
+) {
+    use crate::library::Origin;
+    let empty = crate::library::MediaInfo::default();
+    let info = info.unwrap_or(&empty);
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), SOURCE_HEADER_HEIGHT - 10.0),
+        egui::Sense::hover(),
+    );
+    let painter = ui.painter_at(rect);
+    let cover = egui::Rect::from_min_size(rect.min, egui::vec2(48.0, 48.0));
+    match info
+        .cover
+        .as_deref()
+        .and_then(|key| covers.get(ui.ctx(), key, crate::library::COVER_SIZES[1]))
+    {
+        Some(texture) => painter.image(
+            texture.id(),
+            cover,
+            egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+            egui::Color32::WHITE,
+        ),
+        None => painter.rect(
+            cover,
+            egui::CornerRadius::ZERO,
+            theme::STAGE,
+            egui::Stroke::new(1.0, theme::RULE_SOFT),
+            egui::StrokeKind::Inside,
+        ),
+    };
+    let left = cover.right() + 10.0;
+    let width = rect.right() - left;
+    let (title, title_from) = info.title(path);
+    let album = info.album(path);
+    let lines = [
+        Some((
+            title,
+            13.5,
+            if title_from == Origin::Tag {
+                theme::TEXT
+            } else {
+                theme::TEXT_SECONDARY
+            },
+        )),
+        info.tags.performer().map(|artist| {
+            (
+                std::borrow::Cow::Borrowed(artist),
+                11.5,
+                theme::TEXT_SECONDARY,
+            )
+        }),
+        album.map(|(album, from)| {
+            (
+                album,
+                11.0,
+                if from == Origin::Tag {
+                    theme::LABEL
+                } else {
+                    theme::MUTED
+                },
+            )
+        }),
+    ];
+    let mut y = rect.top() + 1.0;
+    for (text, size, color) in lines.into_iter().flatten() {
+        let mut job = egui::text::LayoutJob::single_section(
+            text.into_owned(),
+            egui::TextFormat::simple(egui::FontId::proportional(size), color),
+        );
+        job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(0.0));
+        let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
+        let height = galley.size().y;
+        painter.galley(egui::pos2(left, y), galley, color);
+        y += height + 1.0;
+    }
+    ui.add_space(4.0);
+    ui_kit::hairline(ui);
+    ui.add_space(4.0);
+}
 
 #[allow(
     clippy::struct_excessive_bools,
@@ -66,6 +154,7 @@ pub struct PlayerApp {
     browse: BrowseState,
     cursor: Option<PlaybackCursor>,
     playlist_ui: playlist_ui::State,
+    covers: crate::cover_textures::CoverTextures,
     file_picker: Option<library_integration::FilePick>,
     inspection_media: Option<MediaSource>,
     preferences: AppPreferences,
@@ -883,6 +972,10 @@ impl PlayerApp {
         // Match the first labels and radio selection to the saved choice while
         // the library loads. Keep its recovery defaults independent of this read.
         let language = crate::preferences::saved_language(&directory.path);
+        let covers = crate::cover_textures::CoverTextures::new(
+            directory.path.join("covers"),
+            context.clone(),
+        );
         let library = LibraryController::new(directory, preferences.clone(), context.clone());
         preferences.language = language;
         crate::i18n::set_language(language.resolve());
@@ -898,6 +991,7 @@ impl PlayerApp {
             browse: BrowseState::default(),
             cursor: None,
             playlist_ui: playlist_ui::State::default(),
+            covers,
             file_picker: None,
             inspection_media: None,
             preferences_observed: preferences.clone(),
@@ -2775,13 +2869,23 @@ impl PlayerApp {
                     .inner_margin(egui::Margin::same(18)),
             )
             .show(root, |ui| {
-                // Noto Sans CJK makes the complete ready-state card about 249 points tall.
+                // Keep room for the playlist controls, status and at least one
+                // complete row. The optional header repeats the selected row.
+                const MIN_PLAYLIST_HEIGHT: f32 = 240.0;
                 const INFO_BLOCK_HEIGHT: f32 = 256.0;
                 const BLOCK_GAP: f32 = 18.0;
 
                 let available = ui.available_rect_before_wrap();
+                let show_header = available.height()
+                    >= MIN_PLAYLIST_HEIGHT + BLOCK_GAP + INFO_BLOCK_HEIGHT + SOURCE_HEADER_HEIGHT;
+                let info_height = INFO_BLOCK_HEIGHT
+                    + if show_header {
+                        SOURCE_HEADER_HEIGHT
+                    } else {
+                        0.0
+                    };
                 let info_rect = egui::Rect::from_min_max(
-                    egui::pos2(available.left(), available.bottom() - INFO_BLOCK_HEIGHT),
+                    egui::pos2(available.left(), available.bottom() - info_height),
                     available.right_bottom(),
                 );
                 let source_rect = egui::Rect::from_min_max(
@@ -2802,21 +2906,28 @@ impl PlayerApp {
                     egui::UiBuilder::new()
                         .max_rect(info_rect)
                         .layout(Layout::top_down(Align::Min)),
-                    |ui| self.draw_bitstream_info(ui),
+                    |ui| self.draw_bitstream_info(ui, show_header),
                 );
             });
     }
 
-    fn draw_bitstream_info(&mut self, ui: &mut egui::Ui) {
+    fn draw_bitstream_info(&mut self, ui: &mut egui::Ui, show_header: bool) {
         section_title(ui, &tr::sidebar_bitstream_info().to_uppercase());
         #[cfg(macinrender_output)]
         let loudness = self.apac_loudness(ui.ctx());
         #[cfg(not(macinrender_output))]
         let loudness: Option<String> = None;
-        let source = self.selected_source();
-        let state = source.and_then(|source| self.inspection.state(source.path()));
+        let source = self.selected_source().cloned();
+        let info = self.selected_info();
+        let state = source
+            .as_ref()
+            .and_then(|source| self.inspection.state(source.path()));
+        let covers = &mut self.covers;
         let action = card(ui, |ui| {
-            bitstream_ui::draw_card(ui, source, state, loudness.as_deref())
+            if show_header && let Some(source) = &source {
+                source_header(ui, source.path(), info.as_deref(), covers);
+            }
+            bitstream_ui::draw_card(ui, source.as_ref(), state, loudness.as_deref())
         });
         self.handle_bitstream_action(action);
     }
@@ -2886,6 +2997,8 @@ impl PlayerApp {
                 &mut self.browse,
                 self.cursor.as_ref(),
                 &self.library.media_errors,
+                &self.library.media_info,
+                &mut self.covers,
             ) {
                 self.handle_playlist_action(action);
             }
@@ -5378,10 +5491,13 @@ fn draw_hptf_curve(
             trace(curve, Stroke::new(1.5, trace_of.colour));
             // Only the drawn profiles get their peak marked: that dot is the
             // number the renderer is asked to confirm, and the ghost is not
-            // running.
-            painter.circle_filled(
-                egui::pos2(x(f64::from(curve.peak_hz)), y(curve.max_response_db)),
-                2.5,
+            // running. Square, like every other mark in the interface.
+            painter.rect_filled(
+                egui::Rect::from_center_size(
+                    egui::pos2(x(f64::from(curve.peak_hz)), y(curve.max_response_db)),
+                    egui::vec2(5.0, 5.0),
+                ),
+                egui::CornerRadius::ZERO,
                 trace_of.colour,
             );
         }

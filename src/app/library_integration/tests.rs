@@ -965,10 +965,11 @@ fn live_hptf_updates_keep_the_page_enabled_and_accept_the_next_edit() {
         page.shapes
             .iter()
             .find_map(|item| match &item.shape {
-                egui::Shape::Circle(dot)
-                    if dot.fill == crate::theme::ACCENT && (dot.radius - 2.5).abs() < 0.01 =>
+                egui::Shape::Rect(mark)
+                    if mark.fill == crate::theme::ACCENT
+                        && mark.rect.size() == egui::vec2(5.0, 5.0) =>
                 {
-                    Some(dot.center.y)
+                    Some(mark.rect.center().y)
                 }
                 _ => None,
             })
@@ -1169,7 +1170,8 @@ fn actual_widgets_select_on_single_click_play_on_double_click_and_create_lists()
     let output = ui_frame(&mut app, &context, 0.1, vec![]);
     let position = painted_text(&output)
         .iter()
-        .find(|(text, _, _)| text.contains("second.ac4"))
+        // Untagged rows show the file name without its extension.
+        .find(|(text, _, _)| text == "second")
         .unwrap()
         .1
         .center();
@@ -1285,7 +1287,7 @@ fn open_containing_folder_targets_the_right_clicked_item_in_a_multiselection() {
             .1
             .center()
     };
-    let pos = position(&page, "右, side.ec3");
+    let pos = position(&page, "右, side");
     for (time, pressed) in [(0.2, true), (0.3, false)] {
         ui_frame(
             &mut app,
@@ -1333,7 +1335,7 @@ fn enter_plays_the_focused_song_after_pointer_leaves_the_list() {
     let output = ui_frame(&mut app, &context, 0.1, vec![]);
     let pos = painted_text(&output)
         .iter()
-        .find(|(text, _, _)| text.contains("keyboard.ac4"))
+        .find(|(text, _, _)| text == "keyboard")
         .unwrap()
         .1
         .center();
@@ -1393,7 +1395,7 @@ fn modifier_selection_select_all_and_group_drag_use_actual_row_events() {
     let points: Vec<_> = (0..4)
         .map(|i| {
             text.iter()
-                .find(|(text, _, _)| text.contains(&format!("group-{i}.ac4")))
+                .find(|(text, _, _)| *text == format!("group-{i}"))
                 .unwrap()
                 .1
                 .center()
@@ -1644,6 +1646,39 @@ fn bitstream_details_button_toggles_the_details_window() {
 }
 
 #[test]
+fn playlist_rows_expose_the_title_and_selection_to_screen_readers() {
+    use egui::accesskit::{Role, Toggled};
+
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, context) = open(dir.path());
+    context.enable_accesskit();
+    settle(&mut app, &context);
+    app.library.mutate(Mutation::Add(
+        app.library.desired_browse.unwrap(),
+        vec![dir.path().join("first.ac4"), dir.path().join("second.ac4")],
+    ));
+    settle(&mut app, &context);
+    let list = app.library.browse.as_ref().unwrap();
+    app.browse.select(list, list.entries[1].id, false, false);
+    let mut info = crate::library::MediaInfo::default();
+    info.tags.title = Some("Night Signal".into());
+    app.library
+        .media_info
+        .insert(list.entries[1].media, info.into());
+    let page = ui_frame(&mut app, &context, 0.1, vec![]);
+    let tree = page.platform_output.accesskit_update.unwrap();
+    for (label, selected) in [("01  first.ac4", false), ("02  Night Signal", true)] {
+        let (_, node) = tree
+            .nodes
+            .iter()
+            .find(|(_, n)| n.label() == Some(label))
+            .unwrap();
+        assert_eq!(node.role(), Role::Button);
+        assert_eq!(node.toggled(), Some(Toggled::from(selected)));
+    }
+}
+
+#[test]
 fn sidebar_titles_and_status_fit_at_default_and_minimum_window_sizes() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, context) = open(dir.path());
@@ -1721,6 +1756,21 @@ fn sidebar_titles_and_status_fit_at_default_and_minimum_window_sizes() {
                 "card overlaps title at {size:?}: {source_card:?}, {title:?}"
             );
             assert!(status.1.bottom() < source_card.bottom());
+            assert!(
+                text.iter().any(|(label, rect, clip)| {
+                    label == "song-0"
+                        && source_card.contains_rect(*rect)
+                        && clip.contains_rect(*rect)
+                        && clip.height() >= 40.0
+                }),
+                "no complete playlist row at {size:?}"
+            );
+            assert_eq!(
+                text.iter()
+                    .any(|(label, rect, _)| label == "song-0" && rect.top() > title.bottom()),
+                size.y > 620.0,
+                "the cover header should only appear when it fits"
+            );
             assert!(
                 text.iter()
                     .filter(|(value, _, _)| value.contains("song-"))

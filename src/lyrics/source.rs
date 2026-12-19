@@ -1,9 +1,7 @@
 use super::LyricsDocument;
-use crate::media::MediaSource;
-use macindecode_ac4_mp4::{BoxIter, find_box, find_path};
+use crate::media::{MediaSource, sidecar, tags};
 use std::{
-    fs::File,
-    io::{Cursor, Read},
+    io::Cursor,
     path::{Path, PathBuf},
     sync::{Arc, OnceLock, Weak, mpsc},
 };
@@ -16,7 +14,7 @@ pub struct TrackArtwork {
 
 impl TrackArtwork {
     fn decode(data: &[u8]) -> Option<Self> {
-        if data.len() > 24 * 1024 * 1024 {
+        if data.len() > sidecar::MAX_COVER_BYTES {
             return None;
         }
         let mut reader = image::ImageReader::new(Cursor::new(data))
@@ -48,54 +46,28 @@ pub struct Assets {
     pub manual_failed: bool,
 }
 
-fn read(path: &Path, max: u64) -> Option<Vec<u8>> {
-    let file = File::open(path).ok()?;
-    let metadata = file.metadata().ok()?;
-    if !metadata.is_file() || metadata.len() > max {
-        return None;
-    }
-    let mut v = Vec::new();
-    file.take(max + 1).read_to_end(&mut v).ok()?;
-    (v.len() as u64 <= max).then_some(v)
-}
-
 impl Assets {
     fn embedded(&mut self, bytes: &[u8]) {
-        let Some(meta) = find_path(bytes, &[*b"moov", *b"udta", *b"meta"])
-            .or_else(|| find_path(bytes, &[*b"moov", *b"meta"]))
-        else {
-            return;
-        };
-        let Some(list) = meta.payload.get(4..).and_then(|p| find_box(p, b"ilst")) else {
-            return;
-        };
-        for atom in BoxIter::new(list.payload).map_while(Result::ok) {
-            for child in BoxIter::new(atom.payload)
-                .map_while(Result::ok)
-                .filter(|b| b.is(b"data"))
-            {
-                let Some(data) = child.payload.get(8..) else {
-                    continue;
-                };
-                if atom.is(b"\xa9lyr") && self.lyrics.is_none() {
-                    self.lyrics = LyricsDocument::parse(data);
-                } else if atom.is(b"covr") && self.art.is_none() {
-                    self.art = TrackArtwork::decode(data).map(Arc::new);
-                } else if data.len() < 8192
-                    && let Ok(text) = std::str::from_utf8(data)
-                {
-                    if atom.is(b"\xa9nam") {
-                        text.trim().clone_into(&mut self.title);
-                    }
-                    if atom.is(b"\xa9ART") || (atom.is(b"aART") && self.artist.is_empty()) {
-                        text.trim().clone_into(&mut self.artist);
-                    }
-                }
+        let items = tags::items(bytes);
+        for item in &items {
+            if &item.atom == b"\xa9lyr" && self.lyrics.is_none() {
+                self.lyrics = LyricsDocument::parse(item.data);
+            } else if &item.atom == b"covr" && self.art.is_none() {
+                self.art = TrackArtwork::decode(item.data).map(Arc::new);
             }
+        }
+        let tags = tags::Tags::from_items(&items);
+        if let Some(title) = tags.title.clone() {
+            self.title = title;
+        }
+        if let Some(artist) = tags.performer() {
+            artist.clone_into(&mut self.artist);
         }
     }
     fn external(&mut self, path: PathBuf) {
-        if let Some(doc) = read(&path, 4 * 1024 * 1024).and_then(|b| LyricsDocument::parse(&b)) {
+        if let Some(doc) =
+            sidecar::read(&path, 4 * 1024 * 1024).and_then(|b| LyricsDocument::parse(&b))
+        {
             self.lyrics = Some(doc);
             self.origin = Some(path);
         }
@@ -136,18 +108,12 @@ impl Assets {
                 }
             }
         }
-        for name in [
-            "cover", "folder", "front", "Cover", "Folder", "Front", "album", "Album",
-        ] {
-            for ext in ["jpg", "png", "jpeg"] {
-                if assets.art.is_some() {
-                    return assets;
-                }
-                let cover = path.with_file_name(name).with_extension(ext);
-                assets.art = read(&cover, 24 * 1024 * 1024)
+        if assets.art.is_none() {
+            assets.art = sidecar::COVER_NAMES.iter().find_map(|name| {
+                sidecar::read(&path.with_file_name(name), sidecar::MAX_COVER_BYTES)
                     .and_then(|b| TrackArtwork::decode(&b))
-                    .map(Arc::new);
-            }
+                    .map(Arc::new)
+            });
         }
         assets
     }
@@ -230,6 +196,24 @@ impl Loader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn embedded_credits_fall_back_to_the_first_nonempty_album_artist() {
+        use crate::media::tags::tests::{data, moov};
+
+        let mut items = vec![
+            data(*b"aART", b" "),
+            data(*b"aART", b"First"),
+            data(*b"aART", b"Second"),
+        ];
+        let mut assets = Assets::default();
+        assets.embedded(&moov(&items));
+        assert_eq!(assets.artist, "First");
+        items.push(data(*b"\xa9ART", b"Track artist"));
+        assets.embedded(&moov(&items));
+        assert_eq!(assets.artist, "Track artist");
+    }
+
     #[test]
     fn superseded_load_cannot_replace_the_new_song_or_the_export_snapshot() {
         let dir = tempfile::tempdir().unwrap();

@@ -1,9 +1,13 @@
 //! A single database owner. UI messages contain identities and immutable snapshots,
 //! never a SQLite connection or a media file handle.
+mod cover;
 mod folder;
+mod probe;
 mod schema;
 mod store;
 
+pub use cover::{SIZES as COVER_SIZES, path as cover_path};
+pub use probe::{MediaInfo, Origin};
 #[cfg(test)]
 pub(crate) use schema::tests::v1_fixture;
 
@@ -63,6 +67,8 @@ enum Command {
     Session(SessionState),
     Preferences(Box<AppPreferences>),
     FileIndex(crate::file_catalog::Kind, Vec<crate::file_catalog::Entry>),
+    /// A batch from the `library-scan` thread, not from the interface.
+    Probed(Vec<probe::Probed>),
     Retry,
     Shutdown,
 }
@@ -112,12 +118,18 @@ enum Event {
         media: MediaId,
         error: Option<String>,
     },
+    Probed {
+        revision: u64,
+        items: Vec<(MediaId, Arc<MediaInfo>)>,
+    },
+    CoversWritten(Vec<String>),
     Recovered,
     FileIndex(crate::file_catalog::Kind, Vec<crate::file_catalog::Entry>),
     Done,
 }
 pub enum Notice {
     Boot(Box<AppPreferences>, SessionState),
+    CoversWritten(Vec<String>),
     PlayingChanged {
         old: Option<Arc<PlaylistSnapshot>>,
         new: Option<Arc<PlaylistSnapshot>>,
@@ -133,6 +145,9 @@ pub struct LibraryController {
     pending: usize,
     pub summaries: Vec<PlaylistSummary>,
     pub media_errors: std::collections::HashMap<MediaId, Option<String>>,
+    /// Probe results that arrived after the current snapshot was read; they
+    /// win over the entry's own `info`.
+    pub media_info: std::collections::HashMap<MediaId, Arc<MediaInfo>>,
     pub browse: Option<Arc<PlaylistSnapshot>>,
     pub playing: Option<Arc<PlaylistSnapshot>>,
     pub desired_browse: Option<PlaylistId>,
@@ -169,10 +184,11 @@ impl LibraryController {
     ) -> Self {
         let (sender, commands) = mpsc::channel();
         let (events, receiver) = mpsc::channel();
+        let own = sender.clone();
         let worker = thread::Builder::new()
             .name("player-library".into())
             .spawn(move || {
-                run(&directory, legacy, &commands, &events, &context);
+                run(&directory, legacy, &commands, &own, &events, &context);
             });
         let (worker, error) = match worker {
             Ok(worker) => (Some(worker), None),
@@ -187,6 +203,7 @@ impl LibraryController {
             pending: 0,
             summaries: Vec::new(),
             media_errors: std::collections::HashMap::new(),
+            media_info: std::collections::HashMap::new(),
             browse: None,
             playing: None,
             desired_browse: None,
@@ -303,6 +320,7 @@ impl LibraryController {
                         continue;
                     }
                     self.media_errors.clear();
+                    self.media_info.clear();
                     let old = self.playing.take();
                     self.playing = snapshot.playing;
                     self.browse = snapshot.browse;
@@ -331,6 +349,12 @@ impl LibraryController {
                         self.media_errors.insert(media, error);
                     }
                 }
+                Event::Probed { revision, items } => {
+                    if revision >= self.revision {
+                        self.media_info.extend(items);
+                    }
+                }
+                Event::CoversWritten(keys) => notices.push(Notice::CoversWritten(keys)),
                 Event::Recovered => {
                     self.error = None;
                     self.set_message(tr::library_recovered);
@@ -394,6 +418,7 @@ fn run(
     directory: &DataDirectory,
     legacy: AppPreferences,
     commands: &Receiver<Command>,
+    own: &Sender<Command>,
     events: &Sender<Event>,
     context: &eframe::egui::Context,
 ) {
@@ -449,9 +474,51 @@ fn run(
             Err(e) => emit(Event::Error(e.to_string())),
         }
     }
+    let prober = {
+        let own = own.clone();
+        probe::Prober::start(directory.path.join("covers"), move |batch| {
+            let _ = own.send(Command::Probed(batch));
+        })
+    };
+    let queue_all = |store: &store::Store, watch: &Watch| match store
+        .probe_jobs([watch.browse, watch.playing])
+    {
+        Ok(jobs) => prober.queue(jobs),
+        Err(e) => emit(Event::Error(format!(
+            "Cannot list files to read tags from: {e}"
+        ))),
+    };
+    if let Some(store) = &store {
+        queue_all(store, &watch);
+    }
     while let Ok(command) = commands.recv() {
         if matches!(command, Command::Shutdown) {
             break;
+        }
+        // Probe results come from the scan thread: no interface command is
+        // waiting on them, so they do not count towards `Done`.
+        if let Command::Probed(batch) = command {
+            // Artwork is shared by content. Even an unwatched or relocated
+            // entry can have rebuilt a thumbnail needed by a visible row.
+            let written: Vec<_> = batch
+                .iter()
+                .filter(|p| p.wrote_cover)
+                .filter_map(|p| p.info.cover.clone())
+                .collect();
+            if !written.is_empty() {
+                emit(Event::CoversWritten(written));
+            }
+            if let Some(store) = &mut store {
+                match store.save_probes(batch, [watch.browse, watch.playing]) {
+                    Ok(items) if !items.is_empty() => emit(Event::Probed {
+                        revision: watch.revision,
+                        items,
+                    }),
+                    Ok(_) => {}
+                    Err(e) => emit(Event::Error(format!("Cannot save tags: {e}"))),
+                }
+            }
+            continue;
         }
         #[cfg(macinrender_output)]
         if let Command::MeasurementPaths { id, reply } = command {
@@ -518,6 +585,7 @@ fn run(
                             requested_session.clone(),
                             reopened.v1_backup.clone(),
                         ));
+                        queue_all(&reopened, &watch);
                         store = Some(reopened);
                     }
                     emit(Event::Recovered);
@@ -540,6 +608,7 @@ fn run(
                         }
                         Command::Mutate(mutation) => {
                             let change = store.mutate(mutation)?;
+                            prober.queue(change.probes);
                             watch.revision = watch.revision.saturating_add(1);
                             if let Some(view) = change.view {
                                 watch.browse = Some(view);
@@ -572,6 +641,7 @@ fn run(
                         Command::Preferences(_)
                         | Command::OpenContainingFolder(_)
                         | Command::FileIndex(..)
+                        | Command::Probed(_)
                         | Command::Retry
                         | Command::Shutdown => {
                             unreachable!()
