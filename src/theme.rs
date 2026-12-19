@@ -20,6 +20,19 @@ pub const INK: Color32 = Color32::from_rgb(51, 42, 31);
 pub const SUCCESS: Color32 = Color32::from_rgb(102, 137, 105);
 pub const WARNING: Color32 = Color32::from_rgb(176, 72, 58);
 
+// Design A's ruled layout (docs/LIBRARY_PLAN.md, "颜色"): regions are split by
+// lines, not floated on shadows, and every value comes from a token here.
+/// The line between regions.
+pub const RULE: Color32 = Color32::from_rgb(217, 204, 186);
+/// Row and column lines inside a region.
+pub const RULE_SOFT: Color32 = Color32::from_rgb(228, 216, 196);
+/// Secondary text: an artist under a title, a value inferred from a path.
+pub const TEXT_SECONDARY: Color32 = Color32::from_rgb(92, 78, 60);
+/// Labels. `MUTED` is too light to label with.
+pub const LABEL: Color32 = Color32::from_rgb(119, 104, 82);
+/// Ink for what is playing or chosen.
+pub const ACCENT_TEXT: Color32 = Color32::from_rgb(156, 82, 29);
+
 pub fn install(context: &egui::Context) {
     install_ui_font(context);
 
@@ -32,6 +45,8 @@ pub fn install(context: &egui::Context) {
     visuals.selection.bg_fill = ACCENT_SOFT;
     visuals.selection.stroke = Stroke::new(1.0, INK);
     visuals.hyperlink_color = ACCENT;
+    // Square slider handles: no circles anywhere in the interface.
+    visuals.handle_shape = egui::style::HandleShape::Rect { aspect_ratio: 0.5 };
     visuals.window_corner_radius = CornerRadius::ZERO;
     visuals.menu_corner_radius = CornerRadius::ZERO;
     visuals.widgets.noninteractive.bg_fill = SURFACE;

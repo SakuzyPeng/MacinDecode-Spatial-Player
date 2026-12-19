@@ -1169,7 +1169,8 @@ fn actual_widgets_select_on_single_click_play_on_double_click_and_create_lists()
     let output = ui_frame(&mut app, &context, 0.1, vec![]);
     let position = painted_text(&output)
         .iter()
-        .find(|(text, _, _)| text.contains("second.ac4"))
+        // Untagged rows show the file name without its extension.
+        .find(|(text, _, _)| text == "second")
         .unwrap()
         .1
         .center();
@@ -1285,7 +1286,7 @@ fn open_containing_folder_targets_the_right_clicked_item_in_a_multiselection() {
             .1
             .center()
     };
-    let pos = position(&page, "右, side.ec3");
+    let pos = position(&page, "右, side");
     for (time, pressed) in [(0.2, true), (0.3, false)] {
         ui_frame(
             &mut app,
@@ -1333,7 +1334,7 @@ fn enter_plays_the_focused_song_after_pointer_leaves_the_list() {
     let output = ui_frame(&mut app, &context, 0.1, vec![]);
     let pos = painted_text(&output)
         .iter()
-        .find(|(text, _, _)| text.contains("keyboard.ac4"))
+        .find(|(text, _, _)| text == "keyboard")
         .unwrap()
         .1
         .center();
@@ -1393,7 +1394,7 @@ fn modifier_selection_select_all_and_group_drag_use_actual_row_events() {
     let points: Vec<_> = (0..4)
         .map(|i| {
             text.iter()
-                .find(|(text, _, _)| text.contains(&format!("group-{i}.ac4")))
+                .find(|(text, _, _)| *text == format!("group-{i}"))
                 .unwrap()
                 .1
                 .center()

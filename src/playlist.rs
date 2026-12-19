@@ -49,6 +49,10 @@ pub struct Entry {
     pub source: SelectedSource,
     #[serde(default)]
     pub error: Option<String>,
+    /// Tags, format and cover from the last probe; `None` until the file has
+    /// been probed. Not part of the saved session: it is read from the library.
+    #[serde(skip)]
+    pub info: Option<std::sync::Arc<crate::library::MediaInfo>>,
 }
 
 #[derive(Debug, Clone)]
@@ -378,6 +382,7 @@ mod tests {
                     media: MediaId(*id),
                     source: SelectedSource::from_path(format!("{id}.ac4").into()).unwrap(),
                     error: None,
+                    info: None,
                 })
                 .collect(),
             SavedBrowse::default(),

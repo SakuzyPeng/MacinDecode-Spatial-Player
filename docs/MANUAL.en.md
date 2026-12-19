@@ -50,6 +50,13 @@ Four regions, all in fixed positions:
   **New** discards the edit and starts a new draft. After a v1 upgrade, **v1 backup** at the bottom of
   **Manage playlists** names the copy made for this upgrade. Click **Open containing folder** to locate
   it before returning to an earlier version. The [FAQ](../README.en.md#faq) covers the restore steps.
+  Each item shows its cover, title, artist, album, a codec badge and its duration, read from the file's
+  tags and container; a badge that declares JOC objects is drawn in the accent colour. An item without a
+  title tag shows its file name, and one without an album tag its folder's name, both in a lighter colour;
+  hover to see where a value came from. A file just added shows its file name until its tags have been read
+  in the background. The badge says what the container declares; how the stream actually plays is in the
+  inspection report and the playback status. The bitstream info card below the list starts with the
+  selected item's cover, title, artist and album.
   **Single-click** an item to inspect it.
   **Double-click** (or press Enter, or right-click → Play) to start playback. Choose **Open containing folder**
   from the item’s context menu to locate it in your file manager.

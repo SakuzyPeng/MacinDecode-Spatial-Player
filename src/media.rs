@@ -11,6 +11,7 @@ use std::time::SystemTime;
 use macindecode_ac4_mp4::reader::{MAX_METADATA_BYTES, Mp4MetadataBytes, read_mp4_metadata};
 
 pub(crate) mod ec3;
+pub(crate) mod format;
 pub(crate) mod tags;
 #[cfg(not(feature = "openjoc"))]
 pub(crate) const EC3_DISABLED: &str =
@@ -18,7 +19,7 @@ pub(crate) const EC3_DISABLED: &str =
 
 pub const READER_BUFFER_BYTES: usize = 256 * 1024;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum MediaCodec {
     Ac4,
     Eac3,
@@ -81,6 +82,15 @@ pub(crate) struct FileStamp {
 }
 
 impl FileStamp {
+    /// The stamp of a regular file, without opening it.
+    pub(crate) fn of(path: &Path) -> io::Result<Self> {
+        let metadata = std::fs::metadata(path)?;
+        if !metadata.is_file() {
+            return Err(io::Error::other("Media input must be a regular file"));
+        }
+        Self::from_metadata(&metadata)
+    }
+
     fn from_metadata(metadata: &Metadata) -> io::Result<Self> {
         Ok(Self {
             length: metadata.len(),

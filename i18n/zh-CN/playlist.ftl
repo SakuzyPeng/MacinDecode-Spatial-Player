@@ -25,3 +25,6 @@ playlist-rename = 重命名
 playlist-create = 创建
 playlist-reset-name = 重置名称
 playlist-new-short = 新建
+playlist-title-from-file-name = 标题取自文件名：文件里没有标题标签
+playlist-album-from-folder = 专辑取自所在文件夹名：文件里没有专辑标签
+playlist-objects = { $count } 个对象

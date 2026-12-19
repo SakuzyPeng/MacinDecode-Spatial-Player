@@ -25,3 +25,10 @@ playlist-rename = Rename
 playlist-create = Create
 playlist-reset-name = Reset name
 playlist-new-short = New
+playlist-title-from-file-name = Title from the file name: the file has no title tag
+playlist-album-from-folder = Album from the folder name: the file has no album tag
+playlist-objects =
+    { $count ->
+        [one] { $count } object
+       *[other] { $count } objects
+    }

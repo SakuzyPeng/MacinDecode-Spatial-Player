@@ -1051,9 +1051,10 @@ impl PlayerApp {
         let mut chosen = self.preferences.language;
         ui_kit::card(ui, |ui| {
             let system = tr::language_system_current(Language::system().native_name());
-            ui.radio_value(&mut chosen, LanguagePreference::System, system);
+            ui_kit::radio_value(ui, &mut chosen, LanguagePreference::System, system);
             for language in Language::ALL {
-                ui.radio_value(
+                ui_kit::radio_value(
+                    ui,
                     &mut chosen,
                     LanguagePreference::Fixed(language),
                     language.native_name(),

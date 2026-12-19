@@ -11,6 +11,7 @@ mod app;
 mod app_icon;
 mod backend;
 mod bitstream_ui;
+mod cover_textures;
 pub mod decoder;
 #[cfg(video_export)]
 mod export;

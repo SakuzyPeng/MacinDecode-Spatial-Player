@@ -77,6 +77,20 @@ impl PlayerApp {
             .entry(self.browse.saved.focus?)
             .map(|e| &e.source)
     }
+    /// The selected entry's probe result, a newer one from the scan thread
+    /// first.
+    pub(super) fn selected_info(&self) -> Option<std::sync::Arc<crate::library::MediaInfo>> {
+        let entry = self
+            .library
+            .browse
+            .as_ref()?
+            .entry(self.browse.saved.focus?)?;
+        self.library
+            .media_info
+            .get(&entry.media)
+            .or(entry.info.as_ref())
+            .cloned()
+    }
     pub(super) fn selected_path(&self) -> Option<&Path> {
         self.selected_source().map(SelectedSource::path)
     }

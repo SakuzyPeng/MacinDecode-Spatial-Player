@@ -255,7 +255,8 @@ the other devices back one at a time — that separates chain latency from head-
 
 That folder holds the playlist database (`library.sqlite3`), settings (`settings.json`), window state
 (`app.ron`), SOFA files (`sofa/`), headphone compensation profiles (`hptf/`), imported
-room packages (one subfolder each in `rooms/`) and skins (`skins/`). Deleting it resets the app. Starting with
+room packages (one subfolder each in `rooms/`), skins (`skins/`) and cover thumbnails (`covers/`, safe to
+delete; they are rebuilt). Deleting it resets the app. Starting with
 `--data-dir <path>` uses a separate data directory instead. Upgrading from MacinDecode AC-4 Player
 copies its directory (the one named `macindecode-ac4-player`) here; see
 [upgrading from the old name](#upgrading-from-macindecode-ac-4-player).

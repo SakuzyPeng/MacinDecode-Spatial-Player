@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use rusqlite::{Connection, OptionalExtension, params};
 
+use super::probe::{self, Job, Known, MediaInfo, Probed};
 use super::{Mutation, schema};
 use crate::model::SelectedSource;
 use crate::playlist::{
@@ -15,6 +16,15 @@ pub(super) type Result<T> = std::result::Result<T, Box<dyn std::error::Error + S
 pub(super) struct Store {
     connection: Connection,
     pub(super) v1_backup: Option<PathBuf>,
+}
+/// Which rows [`Store::probe_jobs`] lists.
+pub(super) enum ProbeJobs {
+    /// Every row, the media of these playlists first.
+    All { first: Vec<PlaylistId> },
+    /// Rows never probed, such as files just added.
+    Unprobed,
+    /// One row, such as a relocated file.
+    Media(MediaId),
 }
 pub(super) struct Change {
     pub view: Option<PlaylistId>,
@@ -148,6 +158,90 @@ impl Store {
         };
         Ok(store)
     }
+    /// Rows for the prober. `first` lists go to the front, so what is on
+    /// screen fills in before the rest of the library.
+    pub fn probe_jobs(&self, which: ProbeJobs) -> Result<Vec<Job>> {
+        let none = -1i64;
+        let (first, media, unprobed) = match which {
+            ProbeJobs::All { first } => (first, none, false),
+            ProbeJobs::Unprobed => (Vec::new(), none, true),
+            ProbeJobs::Media(id) => (Vec::new(), id.0, false),
+        };
+        let mut query = self.connection.prepare(
+            "SELECT m.id,m.path,p.probe_version,p.stamp,p.cover_key
+             FROM media m LEFT JOIN media_probe p ON p.media_id=m.id
+             WHERE (?3<0 OR m.id=?3) AND (NOT ?4 OR p.media_id IS NULL)
+             ORDER BY m.id IN (SELECT media_id FROM entries WHERE playlist_id IN (?1,?2)) DESC, m.id",
+        )?;
+        let parameters = params![
+            first.first().map_or(none, |id| id.0),
+            first.get(1).map_or(none, |id| id.0),
+            media,
+            unprobed,
+        ];
+        let rows = query.query_map(parameters, |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, Vec<u8>>(1)?,
+                r.get::<_, Option<u32>>(2)?,
+                r.get::<_, Option<String>>(3)?,
+                r.get::<_, Option<String>>(4)?,
+            ))
+        })?;
+        rows.map(|row| {
+            let (media, path, version, stamp, cover) = row?;
+            Ok(Job {
+                media: MediaId(media),
+                path: decode_path(path)?,
+                known: version.zip(stamp).map(|(version, stamp)| Known {
+                    version,
+                    stamp,
+                    cover,
+                }),
+            })
+        })
+        .collect()
+    }
+
+    /// Stores a batch of probe results in one transaction and returns what
+    /// the interface should show. A result whose row has since moved to
+    /// another path, or gone, is dropped: it describes some other file now.
+    pub fn save_probes(&mut self, batch: Vec<Probed>) -> Result<Vec<(MediaId, Arc<MediaInfo>)>> {
+        let tx = self.connection.transaction()?;
+        let mut applied = Vec::new();
+        {
+            let mut current = tx.prepare("SELECT path FROM media WHERE id=?1")?;
+            let mut save = tx.prepare(
+                "INSERT INTO media_probe(media_id,probe_version,stamp,tags,format,cover_key)
+                 VALUES(?1,?2,?3,?4,?5,?6)
+                 ON CONFLICT(media_id) DO UPDATE SET probe_version=excluded.probe_version,
+                     stamp=excluded.stamp,tags=excluded.tags,format=excluded.format,
+                     cover_key=excluded.cover_key",
+            )?;
+            for result in batch {
+                let path: Option<Vec<u8>> = current
+                    .query_row([result.media.0], |r| r.get(0))
+                    .optional()?;
+                if path.as_deref() != Some(encode_path(&result.path).as_slice()) {
+                    continue;
+                }
+                save.execute(params![
+                    result.media.0,
+                    probe::PROBE_VERSION,
+                    result.stamp,
+                    serde_json::to_string(&result.info.tags)?,
+                    // `null` when the file is not a readable stream: the
+                    // column records that it was probed and found nothing.
+                    serde_json::to_string(&result.info.format)?,
+                    result.info.cover,
+                ])?;
+                applied.push((result.media, Arc::new(result.info)));
+            }
+        }
+        tx.commit()?;
+        Ok(applied)
+    }
+
     pub fn summaries(&self) -> Result<Vec<PlaylistSummary>> {
         let mut query = self.connection.prepare("SELECT p.id,p.name,p.mode,(SELECT count(*) FROM entries e WHERE e.playlist_id=p.id) FROM playlists p ORDER BY p.position,p.id")?;
         let rows = query.query_map([], |r| {
@@ -490,24 +584,33 @@ fn read_list(connection: &Connection, id: PlaylistId) -> Result<Option<Arc<Playl
     let Some((name, mode, browse)) = row else {
         return Ok(None);
     };
-    let mut query = connection.prepare("SELECT e.id,m.id,m.path,m.error FROM entries e JOIN media m ON e.media_id=m.id WHERE e.playlist_id=?1 ORDER BY e.position,e.id")?;
+    let mut query = connection.prepare(
+        "SELECT e.id,m.id,m.path,m.error,p.tags,p.format,p.cover_key
+         FROM entries e JOIN media m ON e.media_id=m.id
+         LEFT JOIN media_probe p ON p.media_id=m.id
+         WHERE e.playlist_id=?1 ORDER BY e.position,e.id",
+    )?;
     let rows = query.query_map([id.0], |r| {
         Ok((
             r.get::<_, i64>(0)?,
             r.get::<_, i64>(1)?,
             r.get::<_, Vec<u8>>(2)?,
             r.get::<_, Option<String>>(3)?,
+            r.get::<_, Option<String>>(4)?,
+            r.get::<_, Option<String>>(5)?,
+            r.get::<_, Option<String>>(6)?,
         ))
     })?;
     let entries: Vec<Entry> = rows
         .map(|row| {
-            let (entry, media, path, error) = row?;
+            let (entry, media, path, error, tags, format, cover) = row?;
             let source = stored_source(path)?;
             Ok(Entry {
                 id: EntryId(entry),
                 media: MediaId(media),
                 source,
                 error,
+                info: tags.map(|tags| Arc::new(stored_info(&tags, format.as_deref(), cover))),
             })
         })
         .collect::<Result<_>>()?;
@@ -521,6 +624,16 @@ fn read_list(connection: &Connection, id: PlaylistId) -> Result<Option<Arc<Playl
         entries,
         serde_json::from_str(&browse)?,
     ))))
+}
+
+/// A stored probe result. A row this build cannot read is shown as if it had
+/// not been probed yet; the next probe of a newer version replaces it.
+fn stored_info(tags: &str, format: Option<&str>, cover: Option<String>) -> MediaInfo {
+    MediaInfo {
+        tags: serde_json::from_str(tags).unwrap_or_default(),
+        format: format.and_then(|format| serde_json::from_str(format).ok().flatten()),
+        cover,
+    }
 }
 
 fn require_playlist(connection: &Connection, id: PlaylistId) -> Result<()> {
@@ -758,6 +871,72 @@ mod tests {
         store.mutate(Mutation::Delete(id)).unwrap();
         assert_ne!(store.summaries().unwrap()[0].id, id);
     }
+    #[test]
+    fn probe_results_reach_list_snapshots_and_stale_ones_are_dropped() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(&dir.path().join("db")).unwrap();
+        let list = store.summaries().unwrap()[0].id;
+        let paths: Vec<_> = (0..3)
+            .map(|i| dir.path().join(format!("{i}.ac4")))
+            .collect();
+        store.mutate(Mutation::Add(list, paths.clone())).unwrap();
+        let jobs = store.probe_jobs(ProbeJobs::Unprobed).unwrap();
+        assert_eq!(jobs.len(), 3);
+        assert!(jobs.iter().all(|job| job.known.is_none()));
+        let entries = store.list(list).unwrap().unwrap().entries.clone();
+        assert!(entries.iter().all(|entry| entry.info.is_none()));
+
+        let info = |title: &str| MediaInfo {
+            tags: crate::media::tags::Tags {
+                title: Some(title.into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        // The second file is relocated after it was read: that result
+        // describes the old path and must not land on the row.
+        store
+            .mutate(Mutation::Relocate(
+                entries[1].media,
+                dir.path().join("moved.ac4"),
+            ))
+            .unwrap();
+        let applied = store
+            .save_probes(vec![
+                Probed {
+                    media: entries[0].media,
+                    path: paths[0].clone(),
+                    stamp: "s0".into(),
+                    info: info("Zero"),
+                },
+                Probed {
+                    media: entries[1].media,
+                    path: paths[1].clone(),
+                    stamp: "s1".into(),
+                    info: info("One"),
+                },
+            ])
+            .unwrap();
+        assert_eq!(applied.len(), 1);
+        let entries = store.list(list).unwrap().unwrap().entries.clone();
+        assert_eq!(
+            entries[0].info.as_ref().unwrap().tags.title.as_deref(),
+            Some("Zero")
+        );
+        assert!(entries[1].info.is_none());
+
+        assert_eq!(store.probe_jobs(ProbeJobs::Unprobed).unwrap().len(), 2);
+        let one = store
+            .probe_jobs(ProbeJobs::Media(entries[0].media))
+            .unwrap();
+        assert_eq!(one.len(), 1);
+        assert_eq!(one[0].known.as_ref().unwrap().stamp, "s0");
+        let all = store
+            .probe_jobs(ProbeJobs::All { first: vec![list] })
+            .unwrap();
+        assert_eq!(all.len(), 3);
+    }
+
     #[test]
     #[ignore = "synthetic 100,000-entry capacity and IO benchmark"]
     fn capacity_one_hundred_thousand_entries() {

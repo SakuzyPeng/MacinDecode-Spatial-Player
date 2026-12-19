@@ -1,0 +1,425 @@
+//! Tags, format and cover for every media row, read on the `library-scan`
+//! thread and stored in `media_probe` by the library thread.
+//!
+//! The probe reads container headers and at most one cover, never audio. A
+//! file is read again only when its size or modification time, the probe
+//! version, or its cover thumbnails on disk say the stored result is stale,
+//! so deleting `covers/` rebuilds the thumbnails on the next start.
+
+use std::borrow::Cow;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use super::cover;
+use crate::media::format::Format;
+use crate::media::tags::{self, Tags};
+use crate::media::{FileStamp, MediaSource};
+use crate::playlist::MediaId;
+
+/// Bump when the probe learns something new; every row is then read again.
+pub const PROBE_VERSION: u32 = 1;
+
+/// Results go back in batches, so a large first probe does not turn into one
+/// database transaction and one interface update per file.
+const BATCH: usize = 32;
+const BATCH_INTERVAL: Duration = Duration::from_millis(250);
+
+/// What the probe found. Only what the file says is stored; the fallbacks a
+/// row shows for missing fields are worked out from the path when drawn.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MediaInfo {
+    pub tags: Tags,
+    /// `None` when the file could not be read as a supported stream.
+    pub format: Option<Format>,
+    /// The thumbnail key under `covers/`.
+    pub cover: Option<String>,
+}
+
+/// Where a shown value came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Origin {
+    Tag,
+    FileName,
+    Folder,
+}
+
+impl MediaInfo {
+    /// The tagged title, or the file name without its extension.
+    pub fn title<'a>(&'a self, path: &'a Path) -> (Cow<'a, str>, Origin) {
+        match &self.tags.title {
+            Some(title) => (Cow::Borrowed(title), Origin::Tag),
+            None => (
+                path.file_stem().unwrap_or_default().to_string_lossy(),
+                Origin::FileName,
+            ),
+        }
+    }
+
+    /// The tagged album, or the name of the folder the file is in.
+    pub fn album<'a>(&'a self, path: &'a Path) -> Option<(Cow<'a, str>, Origin)> {
+        match &self.tags.album {
+            Some(album) => Some((Cow::Borrowed(album), Origin::Tag)),
+            None => path
+                .parent()
+                .and_then(Path::file_name)
+                .map(|name| (name.to_string_lossy(), Origin::Folder)),
+        }
+    }
+}
+
+/// What the database already holds for a row.
+#[derive(Debug, Clone)]
+pub struct Known {
+    pub version: u32,
+    pub stamp: String,
+    pub cover: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Job {
+    pub media: MediaId,
+    pub path: PathBuf,
+    pub known: Option<Known>,
+}
+
+#[derive(Debug)]
+pub struct Probed {
+    pub media: MediaId,
+    /// The path that was read; the library thread drops the result if the row
+    /// has been relocated since.
+    pub path: PathBuf,
+    pub stamp: String,
+    pub info: MediaInfo,
+}
+
+pub struct Prober {
+    jobs: Option<Sender<Vec<Job>>>,
+    cancel: Arc<AtomicBool>,
+    worker: Option<JoinHandle<()>>,
+}
+
+impl Prober {
+    /// Starts the `library-scan` thread. `deliver` hands each batch to the
+    /// library thread.
+    pub fn start(covers: PathBuf, deliver: impl Fn(Vec<Probed>) + Send + 'static) -> Self {
+        let (jobs, receiver) = mpsc::channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let stop = Arc::clone(&cancel);
+        let worker = thread::Builder::new()
+            .name("library-scan".into())
+            .spawn(move || run(&receiver, &covers, &stop, &deliver))
+            .ok();
+        Self {
+            jobs: worker.is_some().then_some(jobs),
+            cancel,
+            worker,
+        }
+    }
+
+    pub fn queue(&self, jobs: Vec<Job>) {
+        if !jobs.is_empty()
+            && let Some(sender) = &self.jobs
+        {
+            let _ = sender.send(jobs);
+        }
+    }
+}
+
+impl Drop for Prober {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Release);
+        self.jobs = None;
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+fn run(
+    receiver: &Receiver<Vec<Job>>,
+    covers: &Path,
+    cancel: &AtomicBool,
+    deliver: &dyn Fn(Vec<Probed>),
+) {
+    let mut queue = std::collections::VecDeque::new();
+    let mut batch = Vec::new();
+    let mut since = Instant::now();
+    loop {
+        // Block only when there is nothing to do and nothing to hand back.
+        let next = if queue.is_empty() && batch.is_empty() {
+            receiver.recv().map_err(|_| RecvTimeoutError::Disconnected)
+        } else {
+            receiver.try_recv().map_err(|error| match error {
+                mpsc::TryRecvError::Empty => RecvTimeoutError::Timeout,
+                mpsc::TryRecvError::Disconnected => RecvTimeoutError::Disconnected,
+            })
+        };
+        match next {
+            Ok(jobs) => queue.extend(jobs),
+            Err(RecvTimeoutError::Disconnected) if queue.is_empty() => {
+                if !batch.is_empty() {
+                    deliver(std::mem::take(&mut batch));
+                }
+                break;
+            }
+            Err(_) => {}
+        }
+        if cancel.load(Ordering::Acquire) {
+            break;
+        }
+        if let Some(job) = queue.pop_front()
+            && let Some(result) = probe(&job, covers)
+        {
+            batch.push(result);
+        }
+        if !batch.is_empty()
+            && (batch.len() >= BATCH || queue.is_empty() || since.elapsed() >= BATCH_INTERVAL)
+        {
+            deliver(std::mem::take(&mut batch));
+            since = Instant::now();
+        }
+    }
+}
+
+/// `None` when the stored result is still current, or when the file is not
+/// there: a missing file keeps what was known about it.
+fn probe(job: &Job, covers: &Path) -> Option<Probed> {
+    let stamp = FileStamp::of(&job.path).ok()?;
+    let stamp = serde_json::to_string(&stamp).ok()?;
+    if let Some(known) = &job.known
+        && known.version == PROBE_VERSION
+        && known.stamp == stamp
+        && known
+            .cover
+            .as_deref()
+            .is_none_or(|key| cover::exists(covers, key))
+    {
+        return None;
+    }
+    Some(Probed {
+        media: job.media,
+        path: job.path.clone(),
+        stamp,
+        info: read(&job.path, covers),
+    })
+}
+
+fn read(path: &Path, covers: &Path) -> MediaInfo {
+    let mut info = MediaInfo::default();
+    let Ok(opened) = MediaSource::new(path).open() else {
+        return info;
+    };
+    let mut embedded = Vec::new();
+    if let Ok((format, found)) = crate::media::format::probe(&opened) {
+        info.format = Some(format);
+        info.tags = found;
+    }
+    if opened.is_mp4()
+        && let Ok(metadata) = opened.mp4_metadata()
+    {
+        let items = tags::items(&metadata.bytes);
+        info.tags = Tags::from_items(&items);
+        embedded = items
+            .iter()
+            .filter(|item| &item.atom == b"covr")
+            .map(|item| item.data.to_vec())
+            .collect();
+    }
+    info.cover = embedded
+        .iter()
+        .chain(sidecar(path).iter())
+        .find_map(|bytes| thumbnail(covers, bytes));
+    info
+}
+
+/// The first image beside the file named like a cover, the same names the
+/// lyrics view looks for.
+fn sidecar(path: &Path) -> Option<Vec<u8>> {
+    for name in [
+        "cover", "folder", "front", "Cover", "Folder", "Front", "album", "Album",
+    ] {
+        for extension in ["jpg", "png", "jpeg"] {
+            let candidate = path.with_file_name(name).with_extension(extension);
+            let Ok(metadata) = std::fs::metadata(&candidate) else {
+                continue;
+            };
+            if metadata.is_file()
+                && usize::try_from(metadata.len()).is_ok_and(|len| len <= cover::MAX_COVER_BYTES)
+                && let Ok(bytes) = std::fs::read(&candidate)
+            {
+                return Some(bytes);
+            }
+        }
+    }
+    None
+}
+
+/// Writes the thumbnails unless they are already there. `None` when the
+/// bytes are not an image this build can decode.
+fn thumbnail(covers: &Path, bytes: &[u8]) -> Option<String> {
+    // Probes of one album share a cover; one writer at a time per process.
+    static WRITING: Mutex<()> = Mutex::new(());
+    let key = cover::key(bytes);
+    let _guard = WRITING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if cover::exists(covers, &key) || cover::write(covers, &key, bytes).is_ok() {
+        Some(key)
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::media::tags::tests::{data, moov};
+
+    fn png() -> Vec<u8> {
+        let mut bytes = Vec::new();
+        image::DynamicImage::new_rgb8(40, 30)
+            .write_to(
+                &mut std::io::Cursor::new(&mut bytes),
+                image::ImageFormat::Png,
+            )
+            .unwrap();
+        bytes
+    }
+
+    fn job(path: &Path, known: Option<Known>) -> Job {
+        Job {
+            media: MediaId(1),
+            path: path.to_owned(),
+            known,
+        }
+    }
+
+    #[test]
+    fn a_bare_stream_falls_back_to_its_file_and_folder_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let album = dir.path().join("Long Night");
+        std::fs::create_dir(&album).unwrap();
+        let path = album.join("03 Night Signal.ec3");
+        std::fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/openjoc/48000-6ch.ec3"),
+            &path,
+        )
+        .unwrap();
+        std::fs::write(album.join("cover.png"), png()).unwrap();
+        let covers = dir.path().join("covers");
+        let probed = probe(&job(&path, None), &covers).unwrap();
+        let info = probed.info;
+        assert_eq!(info.tags, Tags::default());
+        assert_eq!(
+            info.title(&path),
+            (Cow::Borrowed("03 Night Signal"), Origin::FileName)
+        );
+        assert_eq!(
+            info.album(&path),
+            Some((Cow::Borrowed("Long Night"), Origin::Folder))
+        );
+        assert_eq!(
+            info.format.as_ref().map(|f| f.codec),
+            Some(crate::media::MediaCodec::Eac3)
+        );
+        let key = info.cover.unwrap();
+        assert!(cover::exists(&covers, &key));
+    }
+
+    #[test]
+    fn a_current_result_is_skipped_until_its_covers_are_deleted() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.ec3");
+        std::fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/openjoc/48000-2ch.ec3"),
+            &path,
+        )
+        .unwrap();
+        std::fs::write(dir.path().join("folder.jpg"), {
+            let mut bytes = Vec::new();
+            image::DynamicImage::new_rgb8(8, 8)
+                .write_to(
+                    &mut std::io::Cursor::new(&mut bytes),
+                    image::ImageFormat::Jpeg,
+                )
+                .unwrap();
+            bytes
+        })
+        .unwrap();
+        let covers = dir.path().join("covers");
+        let first = probe(&job(&path, None), &covers).unwrap();
+        let known = Known {
+            version: PROBE_VERSION,
+            stamp: first.stamp.clone(),
+            cover: first.info.cover.clone(),
+        };
+        assert!(probe(&job(&path, Some(known.clone())), &covers).is_none());
+        let stale = Known {
+            version: PROBE_VERSION - 1,
+            ..known.clone()
+        };
+        assert!(probe(&job(&path, Some(stale)), &covers).is_some());
+        std::fs::remove_dir_all(&covers).unwrap();
+        let again = probe(&job(&path, Some(known)), &covers).unwrap();
+        assert!(cover::exists(&covers, again.info.cover.as_deref().unwrap()));
+    }
+
+    #[test]
+    fn a_missing_file_keeps_what_was_known() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(probe(&job(&dir.path().join("gone.ac4"), None), dir.path()).is_none());
+    }
+
+    #[test]
+    fn mp4_tags_and_the_embedded_cover_are_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tagged.m4a");
+        // A file that is only a tagged moov: not playable, but its tags and
+        // cover are still what the row shows.
+        let bytes = moov(&[
+            data(*b"\xa9nam", b"Night Signal"),
+            data(*b"\xa9alb", b"Long Night"),
+            data(*b"covr", &png()),
+        ]);
+        std::fs::write(&path, bytes).unwrap();
+        let covers = dir.path().join("covers");
+        let info = probe(&job(&path, None), &covers).unwrap().info;
+        assert_eq!(info.format, None);
+        assert_eq!(
+            info.title(&path),
+            (Cow::Borrowed("Night Signal"), Origin::Tag)
+        );
+        assert_eq!(
+            info.album(&path),
+            Some((Cow::Borrowed("Long Night"), Origin::Tag))
+        );
+        assert!(cover::exists(&covers, info.cover.as_deref().unwrap()));
+    }
+
+    #[test]
+    fn the_worker_hands_back_batches_and_stops_on_drop() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.ec3");
+        std::fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/openjoc/44100-2ch.ec3"),
+            &path,
+        )
+        .unwrap();
+        let (sender, results) = mpsc::channel();
+        let prober = Prober::start(dir.path().join("covers"), move |batch| {
+            let _ = sender.send(batch);
+        });
+        prober.queue(vec![job(&path, None)]);
+        let batch = results.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert_eq!(batch.len(), 1);
+        assert_eq!(
+            batch[0].info.format.as_ref().unwrap().sample_rate,
+            Some(44_100)
+        );
+        drop(prober);
+    }
+}
