@@ -109,7 +109,7 @@ fn a_stored_override_round_trips_through_json() {
 #[test]
 fn an_album_is_a_favourite_when_any_song_is_in_any_group() {
     let favourites = Favourites {
-        album_groups: vec![["a", "b", "c"].map(String::from).into_iter().collect()],
+        album_members: HashSet::from(["a", "b", "c"].map(String::from)),
         ..Default::default()
     };
     assert!(favourites.has_album(["b"]));

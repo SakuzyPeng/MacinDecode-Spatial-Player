@@ -842,34 +842,18 @@ impl Store {
                 edits.insert(id, fields);
             }
         }
-        let mut favourites = super::overrides::Favourites::default();
-        let strings = |sql: &str| -> Result<Vec<String>> {
+        let strings = |sql: &str| -> Result<HashSet<String>> {
             let mut query = self.connection.prepare(sql)?;
             let values = query
                 .query_map([], |r| r.get::<_, String>(0))?
-                .collect::<std::result::Result<Vec<_>, _>>()?;
+                .collect::<std::result::Result<_, _>>()?;
             Ok(values)
         };
-        favourites.tracks = strings("SELECT content_id FROM favorite_tracks")?
-            .into_iter()
-            .collect();
-        favourites.artists = strings("SELECT name FROM favorite_artists")?
-            .into_iter()
-            .collect();
-        let mut query = self
-            .connection
-            .prepare("SELECT group_id,content_id FROM favorite_album_groups ORDER BY group_id")?;
-        let mut current = None;
-        for row in query.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))? {
-            let (group, id) = row?;
-            if current != Some(group) {
-                current = Some(group);
-                favourites.album_groups.push(HashSet::new());
-            }
-            if let Some(last) = favourites.album_groups.last_mut() {
-                last.insert(id);
-            }
-        }
+        let favourites = super::overrides::Favourites {
+            tracks: strings("SELECT content_id FROM favorite_tracks")?,
+            album_members: strings("SELECT content_id FROM favorite_album_groups")?,
+            artists: strings("SELECT name FROM favorite_artists")?,
+        };
         Ok((edits, favourites))
     }
 
@@ -946,11 +930,14 @@ impl Store {
                 } else {
                     // Every group any of these songs is in goes whole, so a
                     // song missing today cannot bring the favourite back.
-                    for id in &content_ids {
+                    // The index starts with group_id. Scan it once per batch
+                    // instead of once for each track in a large compilation.
+                    for ids in content_ids.chunks(500) {
+                        let slots = vec!["?"; ids.len()].join(",");
                         tx.execute(
-                            "DELETE FROM favorite_album_groups WHERE group_id IN
-                                (SELECT group_id FROM favorite_album_groups WHERE content_id=?1)",
-                            [id],
+                            &format!("DELETE FROM favorite_album_groups WHERE group_id IN
+                                (SELECT group_id FROM favorite_album_groups WHERE content_id IN ({slots}))"),
+                            rusqlite::params_from_iter(ids),
                         )?;
                     }
                 }
@@ -2518,11 +2505,15 @@ mod tests {
             .mutate(album(&["c1-a", "c1-b", "c1-gone"], true))
             .unwrap();
         store.mutate(album(&["c1-other", "c1-b"], true)).unwrap();
+        store.mutate(album(&["c1-separate"], true)).unwrap();
         assert!(catalog(&store).albums[0].favourite);
         // Unfavourited from the two songs on screen.
         store.mutate(album(&["c1-a", "c1-b"], false)).unwrap();
         let (_, favourites) = store.edits_and_favourites().unwrap();
-        assert!(favourites.album_groups.is_empty(), "{favourites:?}");
+        assert_eq!(
+            favourites.album_members,
+            HashSet::from(["c1-separate".to_owned()])
+        );
         assert!(!favourites.has_album(["c1-gone"]));
         assert!(!catalog(&store).albums[0].favourite);
     }

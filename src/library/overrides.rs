@@ -160,11 +160,9 @@ pub type Overrides = HashMap<String, TrackOverride>;
 pub struct Favourites {
     /// Songs, by content ID.
     pub tracks: HashSet<String>,
-    /// Albums, each as the content IDs of all its songs when it was added.
-    /// The group's boundary matters: unfavouriting an album whose songs are
-    /// partly missing must remove the whole group, or the missing songs bring
-    /// the favourite back when they return.
-    pub album_groups: Vec<HashSet<String>>,
+    /// Union of all favourite album snapshots for constant-time lookups.
+    /// SQLite retains the group boundaries for removing whole snapshots.
+    pub album_members: HashSet<String>,
     /// Artists, by name: nothing steadier names an artist, so renaming one
     /// loses the favourite. The original records the same limit.
     pub artists: HashSet<String>,
@@ -175,10 +173,9 @@ impl Favourites {
     /// "Any" rather than "all": an album gains and loses songs, and neither
     /// should drop the favourite.
     pub fn has_album<'a>(&self, content_ids: impl IntoIterator<Item = &'a str>) -> bool {
-        let ids: Vec<&str> = content_ids.into_iter().collect();
-        self.album_groups
-            .iter()
-            .any(|group| ids.iter().any(|id| group.contains(*id)))
+        content_ids
+            .into_iter()
+            .any(|id| self.album_members.contains(id))
     }
 }
 
