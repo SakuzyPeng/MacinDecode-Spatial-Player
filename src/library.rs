@@ -122,12 +122,14 @@ enum Event {
         revision: u64,
         items: Vec<(MediaId, Arc<MediaInfo>)>,
     },
+    CoversWritten(Vec<String>),
     Recovered,
     FileIndex(crate::file_catalog::Kind, Vec<crate::file_catalog::Entry>),
     Done,
 }
 pub enum Notice {
     Boot(Box<AppPreferences>, SessionState),
+    CoversWritten(Vec<String>),
     PlayingChanged {
         old: Option<Arc<PlaylistSnapshot>>,
         new: Option<Arc<PlaylistSnapshot>>,
@@ -352,6 +354,7 @@ impl LibraryController {
                         self.media_info.extend(items);
                     }
                 }
+                Event::CoversWritten(keys) => notices.push(Notice::CoversWritten(keys)),
                 Event::Recovered => {
                     self.error = None;
                     self.set_message(tr::library_recovered);
@@ -495,6 +498,16 @@ fn run(
         // Probe results come from the scan thread: no interface command is
         // waiting on them, so they do not count towards `Done`.
         if let Command::Probed(batch) = command {
+            // Artwork is shared by content. Even an unwatched or relocated
+            // entry can have rebuilt a thumbnail needed by a visible row.
+            let written: Vec<_> = batch
+                .iter()
+                .filter(|p| p.wrote_cover)
+                .filter_map(|p| p.info.cover.clone())
+                .collect();
+            if !written.is_empty() {
+                emit(Event::CoversWritten(written));
+            }
             if let Some(store) = &mut store {
                 match store.save_probes(batch, [watch.browse, watch.playing]) {
                     Ok(items) if !items.is_empty() => emit(Event::Probed {

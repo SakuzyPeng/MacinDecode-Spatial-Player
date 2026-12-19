@@ -94,6 +94,8 @@ pub struct Probed {
     pub path: PathBuf,
     pub stamp: String,
     pub info: MediaInfo,
+    /// A previous texture read can have missed this image during a rebuild.
+    pub wrote_cover: bool,
 }
 
 pub struct Prober {
@@ -218,7 +220,8 @@ impl Sidecars {
         {
             return None;
         }
-        let mut info = read_media(&job.path, covers);
+        let mut wrote_cover = false;
+        let mut info = read_media(&job.path, covers, &mut wrote_cover);
         let sidecars = if info.cover.is_some() {
             None
         } else {
@@ -226,7 +229,7 @@ impl Sidecars {
             info.cover = candidates.iter().find_map(|(name, _)| {
                 let bytes =
                     sidecar::read(&job.path.with_file_name(name), sidecar::MAX_COVER_BYTES)?;
-                thumbnail(covers, &bytes)
+                thumbnail(covers, &bytes, &mut wrote_cover)
             });
             Some(candidates.to_vec())
         };
@@ -235,11 +238,12 @@ impl Sidecars {
             path: job.path.clone(),
             stamp: serde_json::to_string(&ProbeStamp { media, sidecars }).ok()?,
             info,
+            wrote_cover,
         })
     }
 }
 
-fn read_media(path: &Path, covers: &Path) -> MediaInfo {
+fn read_media(path: &Path, covers: &Path, wrote_cover: &mut bool) -> MediaInfo {
     let mut info = MediaInfo::default();
     let Ok(opened) = MediaSource::new(path).open() else {
         return info;
@@ -256,25 +260,25 @@ fn read_media(path: &Path, covers: &Path) -> MediaInfo {
         info.cover = items
             .iter()
             .filter(|item| &item.atom == b"covr" && item.data.len() <= sidecar::MAX_COVER_BYTES)
-            .find_map(|item| thumbnail(covers, item.data));
+            .find_map(|item| thumbnail(covers, item.data, wrote_cover));
     }
     info
 }
 
 /// Writes the thumbnails unless they are already there. `None` when the
 /// bytes are not an image this build can decode.
-fn thumbnail(covers: &Path, bytes: &[u8]) -> Option<String> {
+fn thumbnail(covers: &Path, bytes: &[u8], wrote_cover: &mut bool) -> Option<String> {
     // Probes of one album share a cover; one writer at a time per process.
     static WRITING: Mutex<()> = Mutex::new(());
     let key = cover::key(bytes);
     let _guard = WRITING
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if cover::exists(covers, &key) || cover::write(covers, &key, bytes).is_ok() {
-        Some(key)
-    } else {
-        None
+    if !cover::exists(covers, &key) {
+        cover::write(covers, &key, bytes).ok()?;
+        *wrote_cover = true;
     }
+    Some(key)
 }
 
 #[cfg(test)]
@@ -359,6 +363,7 @@ mod tests {
         .unwrap();
         let covers = dir.path().join("covers");
         let first = probe(&job(&path, None), &covers).unwrap();
+        assert!(first.wrote_cover);
         let known = Known {
             version: PROBE_VERSION,
             stamp: first.stamp.clone(),
@@ -369,9 +374,14 @@ mod tests {
             version: PROBE_VERSION - 1,
             ..known.clone()
         };
-        assert!(probe(&job(&path, Some(stale)), &covers).is_some());
+        assert!(
+            !probe(&job(&path, Some(stale)), &covers)
+                .unwrap()
+                .wrote_cover
+        );
         std::fs::remove_dir_all(&covers).unwrap();
         let again = probe(&job(&path, Some(known)), &covers).unwrap();
+        assert!(again.wrote_cover);
         assert!(cover::exists(&covers, again.info.cover.as_deref().unwrap()));
     }
 

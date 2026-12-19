@@ -6,7 +6,7 @@
 //! the one drawn longest ago. A list of fifty thousand rows that scrolls past
 //! every cover therefore never holds more than a screenful or two.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
@@ -22,14 +22,15 @@ type Key = (String, u32);
 
 struct Slot {
     /// `None` when the file could not be read: drawn as the placeholder and
-    /// not asked for again until it is evicted.
+    /// not asked for again until it is rebuilt or evicted.
     texture: Option<egui::TextureHandle>,
     used: u64,
 }
 
 pub struct CoverTextures {
     slots: HashMap<Key, Slot>,
-    pending: HashSet<Key>,
+    /// True when the thumbnail was written after this request was queued.
+    pending: HashMap<Key, bool>,
     requests: Option<Sender<Key>>,
     results: Receiver<(Key, Option<egui::ColorImage>)>,
     worker: Option<JoinHandle<()>>,
@@ -54,11 +55,23 @@ impl CoverTextures {
             .ok();
         Self {
             slots: HashMap::new(),
-            pending: HashSet::new(),
+            pending: HashMap::new(),
             requests: worker.is_some().then_some(requests),
             results,
             worker,
             pass: u64::MAX,
+        }
+    }
+
+    /// Retry only failed reads of the rebuilt keys. A miss can still be
+    /// waiting on the results channel when the library reports the write.
+    pub fn written(&mut self, keys: &[String]) {
+        self.slots
+            .retain(|(key, _), slot| slot.texture.is_some() || !keys.contains(key));
+        for ((key, _), retry) in &mut self.pending {
+            if keys.contains(key) {
+                *retry = true;
+            }
         }
     }
 
@@ -80,18 +93,21 @@ impl CoverTextures {
             slot.used = pass;
             return slot.texture.clone();
         }
-        if !self.pending.contains(&wanted)
+        if !self.pending.contains_key(&wanted)
             && let Some(requests) = &self.requests
             && requests.send(wanted.clone()).is_ok()
         {
-            self.pending.insert(wanted);
+            self.pending.insert(wanted, false);
         }
         None
     }
 
     fn receive(&mut self, context: &egui::Context) {
         while let Ok((key, image)) = self.results.try_recv() {
-            self.pending.remove(&key);
+            let retry_miss = self.pending.remove(&key).unwrap_or(false);
+            if retry_miss && image.is_none() {
+                continue;
+            }
             let texture = image.map(|image| {
                 context.load_texture(
                     format!("cover-{}-{}", key.0, key.1),
@@ -132,10 +148,7 @@ impl Drop for CoverTextures {
 
 /// Thumbnails are small JPEGs the prober wrote; anything else is refused.
 fn load(path: &std::path::Path) -> Option<egui::ColorImage> {
-    let bytes = std::fs::read(path).ok()?;
-    if bytes.len() > 4 * 1024 * 1024 {
-        return None;
-    }
+    let bytes = crate::media::sidecar::read(path, 4 * 1024 * 1024)?;
     let image = image::load_from_memory_with_format(&bytes, image::ImageFormat::Jpeg)
         .ok()?
         .to_rgb8();
@@ -189,6 +202,30 @@ mod tests {
         assert!(wait(&mut covers, &context, "a"));
         assert!(!wait(&mut covers, &context, "missing"));
         assert_eq!(covers.slots.len(), 2);
+    }
+
+    #[test]
+    fn a_rebuild_retries_cached_and_in_flight_misses_for_only_that_image() {
+        let dir = tempfile::tempdir().unwrap();
+        let context = egui::Context::default();
+        let mut covers = CoverTextures::new(dir.path().to_owned(), context.clone());
+        assert!(!wait(&mut covers, &context, "album"));
+        assert!(!wait(&mut covers, &context, "other"));
+
+        // Hold the failed header request until after the write notification.
+        let header = ("album".to_owned(), 256);
+        let (send, results) = mpsc::channel();
+        let worker_results = std::mem::replace(&mut covers.results, results);
+        covers.pending.insert(header.clone(), false);
+        send.send((header.clone(), None)).unwrap();
+        jpeg(&cover_path(dir.path(), "album", 64));
+        covers.written(&["album".to_owned()]);
+        covers.receive(&context);
+        covers.results = worker_results;
+        assert!(!covers.slots.contains_key(&header));
+        assert!(!covers.pending.contains_key(&header));
+        assert!(covers.slots.contains_key(&("other".to_owned(), 64)));
+        assert!(wait(&mut covers, &context, "album"));
     }
 
     #[test]

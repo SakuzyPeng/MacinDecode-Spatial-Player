@@ -179,6 +179,7 @@ impl PlayerApp {
             .any(|notice| matches!(notice, Notice::PlayingChanged { .. }));
         for notice in notices {
             match notice {
+                Notice::CoversWritten(keys) => self.covers.written(&keys),
                 Notice::Boot(prefs, session) => {
                     // Before the first snapshot persist_state leaves the initial
                     // preference baseline untouched. Keep any intervening edit.

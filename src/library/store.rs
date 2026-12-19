@@ -931,12 +931,14 @@ mod tests {
                         path: paths[0].clone(),
                         stamp: "s0".into(),
                         info: info("Zero"),
+                        wrote_cover: false,
                     },
                     Probed {
                         media: entries[1].media,
                         path: paths[1].clone(),
                         stamp: "s1".into(),
                         info: info("One"),
+                        wrote_cover: false,
                     },
                 ],
                 [Some(list), None],
@@ -982,6 +984,7 @@ mod tests {
                 path: job.path,
                 stamp: "stamp".into(),
                 info: MediaInfo::default(),
+                wrote_cover: false,
             });
         }
         let watched = [Some(browse), Some(playing)];
