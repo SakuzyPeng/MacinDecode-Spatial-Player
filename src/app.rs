@@ -52,6 +52,8 @@ use crate::ui_kit::{self, BadgeTone};
 /// The meter bank on the stage page (design A's right column). The exported
 /// video composes its own bank at `meter_paint::BANK_WIDTH`.
 pub(super) const STAGE_BANK_WIDTH: f32 = 196.0;
+/// Padding around each label of the scene toolbar's view tool groups.
+const CAMERA_TOOL_PADDING: f32 = 12.0;
 
 #[allow(
     clippy::struct_excessive_bools,
@@ -164,6 +166,8 @@ pub struct PlayerApp {
     sofa_shown: Option<PathBuf>,
     hptf_shown: Option<PathBuf>,
     settings_section: settings_window::SettingsSection,
+    /// What the settings page's search field holds.
+    settings_query: String,
     head_camera: ui_kit::HeadCamera,
     sofa_filter: String,
     hptf_filter: String,
@@ -188,6 +192,9 @@ pub struct PlayerApp {
     figure: scene3d::figure::Figure,
     /// The listener's chosen posture in the ordinary object scene.
     listener_seated: bool,
+    /// The scene viewport's aspect ratio as last drawn, which the view
+    /// presets in the toolbar fit the room to.
+    scene_aspect: f32,
     /// Reused across frames so rebuilding the scene does not reallocate.
     scene_mesh: scene3d::mesh::MeshBuilder,
     /// False when eframe is not on the wgpu backend. The stage then draws
@@ -975,6 +982,7 @@ impl PlayerApp {
             sofa_shown: None,
             hptf_shown: None,
             settings_section: settings_window::SettingsSection::Output,
+            settings_query: String::new(),
             head_camera: ui_kit::HeadCamera::Iso,
             sofa_filter: String::new(),
             hptf_filter: String::new(),
@@ -988,6 +996,7 @@ impl PlayerApp {
             object_meters: ObjectMeters::default(),
             figure: scene3d::figure::Figure::default(),
             listener_seated: false,
+            scene_aspect: 16. / 9.,
             scene_mesh: scene3d::mesh::MeshBuilder::default(),
             scene_renderer_ready,
             // Assume the window is showing until a `logic` without a preceding
@@ -2864,7 +2873,7 @@ impl PlayerApp {
                 // The scene fills the rest, flush against the rules; the
                 // metric strip, when shown, takes a ruled band above it.
                 let mut top = band.bottom();
-                if !self.display_enabled() {
+                if self.display_mode() == crate::lyrics::Mode::Off {
                     let mut strip = ui.new_child(
                         egui::UiBuilder::new()
                             .max_rect(egui::Rect::from_min_max(
@@ -3007,8 +3016,19 @@ impl PlayerApp {
             let export = scene_button_space(ui, &tr::scene_export_short());
             #[cfg(not(video_export))]
             let export = 0.0;
-            let inline_panel =
-                ui.available_width() >= right + export + scene_button_space(ui, &tr::scene_panel());
+            // The page replaces the camera and pauses its animation. Use the
+            // resolved mode so a track without display assets keeps its tools.
+            let camera_available =
+                self.scene_renderer_ready && self.display_mode() != crate::lyrics::Mode::Page;
+            let panel = scene_button_space(ui, &tr::scene_panel());
+            let inline_panel = ui.available_width() >= right + export + panel;
+            let inline_camera = camera_available
+                && inline_panel
+                && ui.available_width()
+                    >= right + export + panel + Self::camera_tools_width(ui) + 2.0 * gap;
+            if inline_camera {
+                self.draw_camera_tools(ui);
+            }
             if inline_panel
                 && ui
                     .add(egui::Button::new(tr::scene_panel()).selected(self.lyrics.open))
@@ -3059,6 +3079,9 @@ impl PlayerApp {
                             self.recenter_listener();
                             ui.close();
                         }
+                        if camera_available && !inline_camera {
+                            self.camera_menu(ui);
+                        }
                         if ui.button(tr::scene_diagnostics()).clicked() {
                             self.diagnostics_open = true;
                             ui.close();
@@ -3074,7 +3097,7 @@ impl PlayerApp {
                             ui.close();
                         }
                         if ui.button(tr::stage_visual_settings()).clicked() {
-                            self.settings_section = settings_window::SettingsSection::Visual;
+                            self.select_settings_section(settings_window::SettingsSection::Visual);
                             self.shell.open(shell::Page::Settings);
                             ui.close();
                         }
@@ -3216,8 +3239,8 @@ impl PlayerApp {
         }
         let nameplates = &objects[..nameplate_count];
         let objects = &objects[..object_count];
-        // The camera and captions have separate cards and hit regions.
-        // Their contents share a single GPU pass.
+        // The camera and the subtitle band have separate regions and hit
+        // areas. Their contents share a single GPU pass.
         let inset = 19.;
         let base = outer.shrink(inset);
         let mut lyrics = self.playback_lyrics(ui.ctx(), base.aspect_ratio());
@@ -3235,13 +3258,19 @@ impl PlayerApp {
             Stroke::new(1., theme::BORDER),
             egui::StrokeKind::Inside,
         );
+        // The subtitle band: flush under the scene, split from it by one rule.
         if let Some(card) = caption_card {
-            ui.painter().rect(
-                card,
+            ui.painter().rect_filled(
+                egui::Rect::from_min_max(egui::pos2(card.left(), card.top() - 1.), card.max),
                 0.,
                 theme::SURFACE,
-                Stroke::new(1., theme::BORDER),
-                egui::StrokeKind::Inside,
+            );
+            ui.painter().line_segment(
+                [
+                    egui::pos2(card.left(), card.top() - 0.5),
+                    egui::pos2(card.right(), card.top() - 0.5),
+                ],
+                Stroke::new(1., theme::RULE),
             );
         }
         let camera_response = ui.interact(
@@ -3342,7 +3371,8 @@ impl PlayerApp {
                 protected,
             );
         }
-        self.draw_camera_presets(ui, egui::Rect::from_min_max(canvas.min, rect.max));
+        let view = egui::Rect::from_min_max(canvas.min, rect.max);
+        self.scene_aspect = view.width() / view.height().max(f32::EPSILON);
         self.draw_camera_readout(ui, rect, if hide_objects { 0 } else { hidden_objects });
     }
 
@@ -3428,74 +3458,116 @@ impl PlayerApp {
         true
     }
 
-    /// Named viewpoints, in the theme's own square hairline idiom — no floating
-    /// gizmo, no rounded HUD.
-    fn draw_camera_presets(&mut self, ui: &mut egui::Ui, stage: egui::Rect) {
-        use scene3d::camera::{Preset, ProjectionMode};
+    /// The named viewpoints and the projection as two tool groups in the
+    /// scene toolbar (design A), not floating over the scene.
+    fn camera_tools() -> ([String; 5], [String; 2]) {
+        (
+            [
+                tr::camera_iso(),
+                tr::camera_top(),
+                tr::camera_back(),
+                tr::camera_side(),
+                tr::camera_reset(),
+            ],
+            [
+                scene3d::camera::ProjectionMode::Orthographic
+                    .label()
+                    .to_owned(),
+                scene3d::camera::ProjectionMode::Perspective
+                    .label()
+                    .to_owned(),
+            ],
+        )
+    }
 
-        let projection_mode = self.camera.projection_mode();
-        let projection_hint = match projection_mode {
-            ProjectionMode::Orthographic => tr::camera_to_perspective(),
-            ProjectionMode::Perspective => tr::camera_to_orthographic(),
-        };
-        let buttons = [
-            (tr::camera_iso(), Some(Preset::Iso)),
-            (tr::camera_top(), Some(Preset::Top)),
-            (tr::camera_back(), Some(Preset::Back)),
-            (tr::camera_side(), Some(Preset::Side)),
-            (tr::camera_reset(), None),
-        ];
-        let strip = egui::Rect::from_min_size(
-            egui::pos2(stage.left(), stage.top()),
-            egui::vec2(stage.width(), 30.0),
+    fn camera_tools_width(ui: &egui::Ui) -> f32 {
+        let (presets, projections) = Self::camera_tools();
+        presets
+            .iter()
+            .chain(&projections)
+            .map(|label| pages::button_width(ui, label) - 24.0 + CAMERA_TOOL_PADDING)
+            .sum::<f32>()
+            + 6.0
+    }
+
+    fn draw_camera_tools(&mut self, ui: &mut egui::Ui) {
+        use scene3d::camera::{Preset, ProjectionMode};
+        let (presets, projections) = Self::camera_tools();
+        let width = Self::camera_tools_width(ui);
+        let (area, _) = ui.allocate_exact_size(egui::vec2(width, 30.0), egui::Sense::hover());
+        let (group, clicked) = pages::tool_group_padded(
+            ui,
+            area.left_top(),
+            &presets,
+            usize::MAX,
+            CAMERA_TOOL_PADDING,
         );
-        ui.scope_builder(
-            egui::UiBuilder::new()
-                .max_rect(strip)
-                .layout(Layout::right_to_left(Align::Min)),
-            |ui| {
-                if stage.width() < 390. {
-                    ui.spacing_mut().item_spacing.x = 4.;
+        if let Some(index) = clicked {
+            self.apply_camera_choice(
+                [Preset::Iso, Preset::Top, Preset::Back, Preset::Side]
+                    .get(index)
+                    .copied(),
+            );
+        }
+        let mode = self.camera.projection_mode();
+        let (projection, clicked) = pages::tool_group_padded(
+            ui,
+            egui::pos2(group.right() + 6.0, area.top()),
+            &projections,
+            usize::from(mode == ProjectionMode::Perspective),
+            CAMERA_TOOL_PADDING,
+        );
+        ui.interact(projection, ui.id().with("projection"), egui::Sense::hover())
+            .on_hover_text(match mode {
+                ProjectionMode::Orthographic => tr::camera_to_perspective(),
+                ProjectionMode::Perspective => tr::camera_to_orthographic(),
+            });
+        if clicked.is_some_and(|i| (i == 1) != (mode == ProjectionMode::Perspective)) {
+            self.camera.toggle_projection();
+        }
+    }
+
+    /// The same choices as a submenu, for a toolbar too narrow to hold them.
+    fn camera_menu(&mut self, ui: &mut egui::Ui) {
+        use scene3d::camera::{Preset, ProjectionMode};
+        let (presets, _) = Self::camera_tools();
+        ui.menu_button(tr::camera_view(), |ui| {
+            for (index, label) in presets.iter().enumerate() {
+                if ui.button(label).clicked() {
+                    self.apply_camera_choice(
+                        [Preset::Iso, Preset::Top, Preset::Back, Preset::Side]
+                            .get(index)
+                            .copied(),
+                    );
+                    ui.close();
                 }
+            }
+            ui.separator();
+            let mode = self.camera.projection_mode();
+            for (wanted, label) in [ProjectionMode::Orthographic, ProjectionMode::Perspective]
+                .into_iter()
+                .map(|m| (m, m.label()))
+            {
                 if ui
-                    .add_sized(
-                        [58.0, 26.0],
-                        egui::Button::new(
-                            RichText::new(projection_mode.label())
-                                .size(10.0)
-                                .strong()
-                                .color(theme::MUTED),
-                        ),
-                    )
-                    .on_hover_text(projection_hint)
+                    .add(egui::Button::selectable(mode == wanted, label))
                     .clicked()
                 {
-                    self.camera.toggle_projection();
-                }
-                ui.add_space(4.0);
-
-                for (label, preset) in buttons.into_iter().rev() {
-                    if ui
-                        .add_sized(
-                            [52.0, 26.0],
-                            egui::Button::new(
-                                RichText::new(label).size(10.0).strong().color(theme::MUTED),
-                            ),
-                        )
-                        .clicked()
-                    {
-                        if let Some(preset) = preset {
-                            self.camera.apply_preset(
-                                preset,
-                                stage.width() / stage.height().max(f32::EPSILON),
-                            );
-                        } else {
-                            self.camera.reset_view();
-                        }
+                    if mode != wanted {
+                        self.camera.toggle_projection();
                     }
+                    ui.close();
                 }
-            },
-        );
+            }
+        });
+    }
+
+    /// A preset fitted to the scene as last drawn, or `None` to reset.
+    fn apply_camera_choice(&mut self, preset: Option<scene3d::camera::Preset>) {
+        if let Some(preset) = preset {
+            self.camera.apply_preset(preset, self.scene_aspect);
+        } else {
+            self.camera.reset_view();
+        }
     }
 
     fn draw_diagnostics_window(&mut self, context: &egui::Context) {

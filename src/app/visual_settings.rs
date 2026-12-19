@@ -64,14 +64,14 @@ impl PlayerApp {
         context: &egui::Context,
     ) {
         ui_kit::section_title(ui, &tr::visual_listener_avatar());
-        egui::Frame::NONE
-            .fill(theme::SURFACE)
-            .stroke(egui::Stroke::new(1.0, theme::BORDER))
-            .inner_margin(egui::Margin::symmetric(12, 8))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                self.draw_skin_settings(ui, context);
-            });
+        ui_kit::card_flush(ui, |ui| {
+            egui::Frame::NONE
+                .inner_margin(egui::Margin::symmetric(12, 8))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    self.draw_skin_settings(ui, context);
+                });
+        });
 
         ui.add_space(6.0);
         ui_kit::section_title(ui, &tr::visual_scene_overlays());

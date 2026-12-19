@@ -152,7 +152,11 @@ The **Settings** page replaces the Audio settings and Visual settings windows. I
 column on the left, one two-line cell each (the name and its state), lined up with the navigation rail: output
 and render mode, each renderer, headphones, head tracking, **Visual & Stage** (how the scene is drawn), language
 and **Library folders**. **About** is fixed at the bottom, shows the version and opens the third-party licences.
-The top line on the right is the current output, or what went wrong. Changing anything never interrupts decoding of the current track.
+The top line on the right names the section and shows the current output or an error. In **Search settings**,
+enter a setting or section name in the interface language. Click a result or a section in the sidebar to clear
+the search and open that section. Opening **Visual settings** from the stage also clears the search.
+Lines separate the controls in each section. An accent bar marks the selected renderer.
+Changing settings never interrupts decoding of the current track.
 
 **Library folders** adds, removes and rescans folders. The player reads their files in the background and
 fingerprints each one by its audio, pausing for ten seconds whenever playback stutters. When a file moves into
@@ -294,9 +298,11 @@ watch how much more, or less, of that height contour you can actually hear.
 ## The 3D scene
 
 Drag to **orbit the scene**. Both azimuth and elevation stay where you release the pointer.
-Use `Shift` + drag to pan and scroll to zoom. Select `ISO` / `TOP` / `BACK` / `SIDE` in the upper
-right for a preset view. `RESET` restores the default angles, zoom and pan. The adjacent button
-switches between perspective (`PERSP`) and orthographic (`ORTHO`) projection.
+Use `Shift` + drag to pan and scroll to zoom. Select `ISO` / `TOP` / `BACK` / `SIDE` in the scene
+toolbar for a preset view. `RESET` restores the default angles, zoom and pan. The `ORTHO` / `PERSP`
+group next to them switches between orthographic and perspective projection. When the toolbar has no
+room for them (a narrow window, or the lyrics panel open), both groups move into **View** in the **...** menu.
+While **Page** displays lyrics or cover art in place of the 3D scene, both groups are hidden.
 
 **That switch is not a matter of taste; it answers a specific problem.** The footprint carries gain
 by growing, so an object quieter than **−18.8 dB** has a footprint narrower than its own cube — and
@@ -387,20 +393,20 @@ It keeps your file links and lyrics folder.
 Open **Lyrics** in the scene title row and choose **Subtitles → Cover on wall** or
 **Screen → Cover on screen** to center the cover, title and artist on the display. You can
 also enable **Album cover** in **Wall** or **Page**. The menu then reads **Album**.
-The caption card disappears, freeing up space for the scene.
+The subtitle band disappears, freeing up space for the scene.
 Lyrics return in the selected layout on the next track that has them. Tracks with neither
 lyrics nor artwork keep the object view.
 
 | Layout | Display | Artwork |
 |---|---|---|
 | Off | Lyrics hidden | Transport |
-| Subtitles | Separate light card below the object frame | Transport or front wall |
+| Subtitles | A 92 px band under the scene, split from it by one rule | Transport or front wall |
 | Screen | Two-line display in 3D | Transport or left side of the display |
 | Wall | Full page in 3D | Inside the display |
 | Page | Light lyrics-only page | Left in wide views, above in narrow views |
 
-The caption card vertically centers the original and translation together, or a single line on
-its own. The lyric highlights and pixel arrow use the same orange as the scene counters.
+The subtitle band spans the scene column and vertically centers the original and translation
+together, or a single line on its own. The lyric highlights and pixel arrow use the same orange as the scene counters.
 The title and artist normally sit centered beneath the cover in the selected lyric typeface,
 with up to two lines each. In **Screen** mode with lyrics, wide displays center them to the
 right of the cover and allow up to three lines for the title. The artist's size follows the
@@ -414,8 +420,8 @@ Open the layout menu or **Panel** to move artwork from the transport.
 - **Screen → Cover on screen** places the same details on the left of the display and lyrics
   on the right. Missing artwork leaves the whole width for lyrics.
 
-**Surface** sets both displays and the album wall to **Warm Slate** or **Warm White**. The caption
-card and standalone page stay light. On embedded displays, **Hide objects** hides cubes, IDs,
+**Surface** sets both displays and the album wall to **Warm Slate** or **Warm White**. The subtitle
+band and standalone page stay light. On embedded displays, **Hide objects** hides cubes, IDs,
 trails, floor marks, level labels and LFE cabinets. The room, listener, screen, audio and meters
 stay active. Switching to the floating display brings the objects back.
 

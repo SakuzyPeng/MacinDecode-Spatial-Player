@@ -70,6 +70,7 @@ camera-top = TOP
 camera-back = BACK
 camera-side = SIDE
 camera-reset = RESET
+camera-view = View
 camera-to-perspective = Switch to perspective projection
 camera-to-orthographic = Switch to orthographic projection
 

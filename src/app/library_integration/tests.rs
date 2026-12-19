@@ -198,7 +198,7 @@ fn viewport_frame(
         egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
-                egui::vec2(1180.0, 760.0),
+                resized.unwrap_or_else(|| egui::vec2(1180.0, 760.0)),
             )),
             time: Some(time),
             events,
@@ -4359,7 +4359,7 @@ fn cover_only_tracks_follow_the_selected_placement_and_return_to_the_transport()
             screen_cover: placed,
             ..Default::default()
         };
-        assert_eq!(app.display_enabled(), expected);
+        assert_eq!(app.display_mode() != Mode::Off, expected);
         let frame = app.playback_lyrics(&ctx, 1.6);
         assert_eq!(frame.is_some(), expected);
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
@@ -4538,8 +4538,15 @@ fn lyric_inspector_keeps_stage_and_controls_separate_at_supported_widths() {
                 .1
         };
         let left = bounds("LYRICS INSPECTOR").left() - 14.;
-        for name in ["Panel", "...", "ISO", "RESET"] {
+        for name in ["Panel", "..."] {
             assert!(bounds(name).right() < left, "{name} at {w}");
+        }
+        // The view tools sit in the toolbar where they fit and in the "..."
+        // menu where they do not; never over the scene or the inspector.
+        for name in ["ISO", "RESET"] {
+            if let Some((_, r, _)) = labels.iter().find(|(s, ..)| s == name) {
+                assert!(r.right() < left && r.bottom() < 57., "{name} at {w}");
+            }
         }
         for name in [
             "Subtitles",
@@ -4924,4 +4931,169 @@ fn scene_export_and_recenter_buttons_fit_beside_the_lyrics_wall_and_meter_bank()
             }
         });
     }
+}
+
+fn visible_label(frame: &egui::FullOutput, label: &str) -> egui::Rect {
+    painted_text(frame)
+        .into_iter()
+        .find(|(text, rect, clip)| text == label && clip.contains(rect.center()))
+        .unwrap_or_else(|| panic!("missing visible {label}"))
+        .1
+}
+
+fn stage_options(app: &mut PlayerApp, ctx: &egui::Context, time: f64) -> egui::FullOutput {
+    let frame = ui_frame(app, ctx, time, vec![]);
+    click_widget(app, ctx, visible_label(&frame, "...").center(), time + 0.1);
+    ui_frame(app, ctx, time + 0.2, vec![])
+}
+
+/// The head controls and export button depend on the platform. Give the
+/// toolbar enough width for all of them alongside the presets.
+#[test]
+fn view_presets_in_the_stage_toolbar_move_the_camera() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    settle(&mut app, &ctx);
+    app.shell.page = shell::Page::Stage;
+    app.scene_renderer_ready = true;
+    app.preferences.lyrics.style.mode = crate::lyrics::Mode::Page;
+    assert_eq!(app.display_mode(), crate::lyrics::Mode::Off);
+    let draw = |app: &mut PlayerApp, time, events| {
+        viewport_frame(app, &ctx, time, events, Some(egui::vec2(1600., 760.)))
+    };
+    let _ = draw(&mut app, 0.0, vec![]);
+    let frame = draw(&mut app, 0.1, vec![]);
+    let top = visible_label(&frame, &tr::camera_top());
+    assert!(top.bottom() < shell::TOP_BAND);
+    let before = app.camera.elevation_degrees();
+    let press = |pressed| egui::Event::PointerButton {
+        pos: top.center(),
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let _ = draw(
+        &mut app,
+        0.2,
+        vec![egui::Event::PointerMoved(top.center()), press(true)],
+    );
+    let _ = draw(&mut app, 0.24, vec![press(false)]);
+    for step in 1..40 {
+        let _ = draw(&mut app, 0.3 + f64::from(step) * 0.05, vec![]);
+    }
+    assert!(
+        (app.camera.elevation_degrees() - before).abs() > 10.0,
+        "{before} -> {}",
+        app.camera.elevation_degrees()
+    );
+}
+
+#[test]
+fn immersive_page_hides_camera_tools_in_the_toolbar_and_menu() {
+    use crate::lyrics::Mode;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = load_display_track(dir.path(), false);
+    app.scene_renderer_ready = true;
+    app.preferences.lyrics.switch_ms = 0;
+    app.preferences.lyrics.style.mode = Mode::Page;
+    assert_eq!(app.display_mode(), Mode::Page);
+    let wide = viewport_frame(&mut app, &ctx, 0., vec![], Some(egui::vec2(1600., 760.)));
+    assert!(
+        !painted_text(&wide)
+            .iter()
+            .any(|(s, ..)| *s == tr::camera_top() || s == "PERSP")
+    );
+    app.lyrics.open = true;
+    let menu = stage_options(&mut app, &ctx, 0.1);
+    visible_label(&menu, &tr::scene_diagnostics());
+    assert!(
+        !painted_text(&menu)
+            .iter()
+            .any(|(s, ..)| *s == tr::camera_view())
+    );
+    app.preferences.lyrics.style.mode = Mode::Off;
+    let menu = ui_frame(&mut app, &ctx, 0.4, vec![]);
+    let view = visible_label(&menu, &tr::camera_view()).center();
+    let _ = ui_frame(&mut app, &ctx, 0.5, vec![egui::Event::PointerMoved(view)]);
+    let _ = ui_frame(&mut app, &ctx, 0.75, vec![]);
+    let submenu = ui_frame(&mut app, &ctx, 0.85, vec![]);
+    let top = visible_label(&submenu, &tr::camera_top());
+    click_widget(&mut app, &ctx, top.center(), 0.9);
+    for step in 1..20 {
+        let _ = ui_frame(&mut app, &ctx, 1. + f64::from(step) * 0.05, vec![]);
+    }
+    assert!(app.camera.elevation_degrees() > 80.);
+}
+
+/// Settings search lists the sections that hold a match; a click opens the
+/// section and ends the search.
+#[test]
+fn a_settings_search_result_opens_its_section() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    settle(&mut app, &ctx);
+    app.shell.page = shell::Page::Settings;
+    app.settings_query = tr::head_pitch();
+    let _ = ui_frame(&mut app, &ctx, 0.0, vec![]);
+    let frame = ui_frame(&mut app, &ctx, 0.1, vec![]);
+    let labels = painted_text(&frame);
+    assert!(labels.iter().any(|(s, ..)| *s == tr::head_pitch()));
+    // The result row, drawn after the navigation's cell of the same name.
+    let row = labels
+        .iter()
+        .rfind(|(s, ..)| *s == tr::settings_nav_head())
+        .unwrap()
+        .1;
+    click_widget(&mut app, &ctx, row.center(), 0.2);
+    assert_eq!(app.settings_section, SettingsSection::Head);
+    assert!(app.settings_query.is_empty());
+}
+
+#[test]
+fn settings_sidebar_exits_search_even_when_reselecting_the_current_section() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    crate::theme::install(&ctx);
+    settle(&mut app, &ctx);
+    app.shell.page = shell::Page::Settings;
+    let _ = ui_frame(&mut app, &ctx, 0., vec![]);
+    for time in [0.1, 1.1] {
+        let frame = ui_frame(&mut app, &ctx, time, vec![]);
+        let search = visible_label(&frame, &tr::settings_search_hint());
+        click_widget(&mut app, &ctx, search.center(), time + 0.1);
+        let frame = ui_frame(
+            &mut app,
+            &ctx,
+            time + 0.2,
+            vec![egui::Event::Text("no-such-setting".into())],
+        );
+        assert_eq!(app.settings_query, "no-such-setting");
+        let visual = visible_label(&frame, &tr::settings_nav_visual());
+        assert!(visual.right() < crate::app::settings_window::SIDEBAR_WIDTH);
+        click_widget(&mut app, &ctx, visual.center(), time + 0.3);
+        let frame = ui_frame(&mut app, &ctx, time + 0.4, vec![]);
+        assert_eq!(app.settings_section, SettingsSection::Visual);
+        assert!(app.settings_query.is_empty());
+        visible_label(&frame, &tr::visual_import_png());
+    }
+}
+
+#[test]
+fn stage_visual_settings_opens_the_controls_after_a_search() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    settle(&mut app, &ctx);
+    app.shell.page = shell::Page::Settings;
+    app.settings_query = tr::head_pitch();
+    let _ = ui_frame(&mut app, &ctx, 0., vec![]);
+    app.shell.enter_stage();
+    app.scene_renderer_ready = true;
+    let menu = stage_options(&mut app, &ctx, 0.1);
+    let visual = visible_label(&menu, &tr::stage_visual_settings());
+    click_widget(&mut app, &ctx, visual.center(), 0.4);
+    let frame = ui_frame(&mut app, &ctx, 0.5, vec![]);
+    assert_eq!(app.shell.page, shell::Page::Settings);
+    assert_eq!(app.settings_section, SettingsSection::Visual);
+    assert!(app.settings_query.is_empty());
+    visible_label(&frame, &tr::visual_import_png());
 }

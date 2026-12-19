@@ -107,3 +107,9 @@ flow-speaker-panner = 扬声器渲染
 flow-windows = Windows 空间音频
 flow-windows-objects = Windows 空间音频（对象 + LFE）
 flow-wasapi = WASAPI 端点
+
+## 设置搜索。
+settings-search-hint = 搜索设置
+settings-search-none = 没有与“{ $query }”匹配的设置。
+settings-search-section = 分区
+settings-search-matches = 设置项

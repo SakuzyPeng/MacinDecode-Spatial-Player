@@ -215,11 +215,18 @@ fn floating_region(pose: Pose, aspect: f32, head: f32, flat: Rect) -> (Rect, f32
 /// Lay out in normalized canvas coordinates, before evaluating the camera.
 /// The live player leaves room for the object frame's lower border and
 /// camera buttons. Video sizes scale with the shorter edge of the picture.
+/// The stage's subtitle band: two lines, original over translation, flush
+/// under the scene (`docs/LIBRARY_PLAN.md`, design A).
+pub const SUBTITLE_BAND: f32 = 92.;
+/// Padding above and below the caption text inside the band.
+const CARD_PADDING: f32 = 8.;
+
 fn regions(p: Pose, aspect: f32, card: f32, player: Option<(f32, f32)>) -> (Plane, Rect) {
     let (caption, gap, head, foot) = if let Some((height, separation)) = player {
         let h = height.max(1.);
         (
-            (h * 0.185).clamp(78., 112.).min(h * 0.30) / h,
+            // A very short stage still keeps most of its height for objects.
+            (SUBTITLE_BAND - 2. * CARD_PADDING).min(h * 0.30) / h,
             (separation / h).min(0.5),
             (36. / h).min(0.18),
             0.,
@@ -284,9 +291,9 @@ impl Frame {
         frame.arrange(page);
         frame
     }
+    /// Fit the player's stage: the scene above, and under it the subtitle
+    /// band, full width and flush, with no gap for a separate card.
     pub fn fit_player(&mut self, outer: Rect, inset: f32, page: usize) -> (Rect, Option<Rect>) {
-        const CARD_PADDING: f32 = 8.;
-        const CARD_GAP: f32 = 10.;
         let amount = self.pose.card_amount(&self.assets);
         let mut canvas = outer.shrink(inset);
         // The object frame and the caption card have different insets.
@@ -294,7 +301,7 @@ impl Frame {
         canvas.max.y += (inset - CARD_PADDING) * amount;
         self.aspect = canvas.aspect_ratio();
         self.video_card = None;
-        let separation = inset + CARD_GAP + CARD_PADDING;
+        let separation = inset + CARD_PADDING;
         (self.plane, self.scene_uv) = regions(
             self.pose,
             self.aspect,
@@ -306,7 +313,7 @@ impl Frame {
         }
         let card = (amount > 0.)
             .then(|| {
-                let top = self.scene_rect(canvas).bottom() + inset + amount * CARD_GAP;
+                let top = self.scene_rect(canvas).bottom() + inset;
                 Rect::from_min_max(pos2(outer.left(), top), outer.max)
             })
             .filter(|r| r.height() >= 1.);
@@ -757,8 +764,13 @@ mod tests {
                     let (canvas, card) = frame.fit_player(outer, inset, 0);
                     let card = card.unwrap();
                     let bottom = frame.scene_rect(canvas).bottom() + inset;
-                    assert!((card.top() - bottom - 10.).abs() < 0.001);
+                    // Flush under the scene, full width, and 92 px wherever
+                    // the stage is tall enough to spare it.
+                    assert!((card.top() - bottom).abs() < 0.001);
                     assert!((card.width() - outer.width()).abs() < 0.001);
+                    if canvas.height() * 0.30 >= SUBTITLE_BAND - 2. * CARD_PADDING {
+                        assert!((card.height() - SUBTITLE_BAND).abs() < 0.001, "{h}");
+                    }
                     let center = frame.plane.map(pos2(0.5, 0.5));
                     let y = canvas.top() + canvas.height() * (1. - center[1]) * 0.5;
                     assert!((card.center().y - y).abs() < 0.001);

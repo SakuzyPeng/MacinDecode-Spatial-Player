@@ -151,8 +151,9 @@ reuse whole-track measurements for each output configuration. To scan a playlist
 use **Manage playlists → Measure loudness**. [How the first scan and playback paths work](docs/MANUAL.en.md#volume-leveling)
 
 Drag in the 3D scene on the **stage** to orbit. The view stays where you release it.
-Use `Shift` + drag to pan and scroll to zoom. Select `ISO` / `TOP` / `BACK` / `SIDE` for a preset view
-or `RESET` to restore the default view. A separate button toggles perspective and orthographic projection.
+Use `Shift` + drag to pan and scroll to zoom. Select `ISO` / `TOP` / `BACK` / `SIDE` in the scene toolbar
+for a preset view or `RESET` to restore the default view; `ORTHO` / `PERSP` switches the projection. Where the
+toolbar has no room, they are in the **...** menu.
 The scene draws at most 22 objects at once and says at the bottom left how many it left out.
 
 **Settings → Visual & Stage** decides how the scene is drawn: element numbers

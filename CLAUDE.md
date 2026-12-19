@@ -255,7 +255,10 @@ favourite bookmarks send `Mutation::EditMetadata` / `RevertMetadata` / `Favourit
 stores edits and track or album favourites by content ID and artist favourites by lowercased name. The
 worker marks the catalog for rebuild and leaves the playlist snapshots and audio files untouched.
 The catalog indexes every media ID, including folded copies, for playback and detail navigation. The settings page draws the old
-settings window's sections in place; there is no settings viewport any more. Design A's rules (no
+settings window's sections in place; there is no settings viewport any more. Its contents run inside
+`ui_kit::ruled`, a UI-thread scope in which `card` / `card_flush` / `stage_box` / `hairline` draw ruled
+regions rather than boxes, so the same helpers keep their cards in the export and lyrics windows; its
+search matches a hand-written index (`app::settings_window::search`), since a closed section draws nothing. Design A's rules (no
 rounded corners or circles, ruled regions, the 57/93 px bands, boxed controls, `theme` tokens only) are
 in `docs/LIBRARY_PLAN.md`. The test harness draws pages exactly as `ui()` does (`draw_window`), and
 `open()` starts tests on the playlists page; `tests/screens.rs` (ignored) rasterises the pages to PNGs on

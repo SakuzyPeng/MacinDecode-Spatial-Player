@@ -207,8 +207,8 @@ impl PlayerApp {
             .style
             .for_assets(self.current_assets().map(Arc::as_ref))
     }
-    pub(super) fn display_enabled(&self) -> bool {
-        self.display_style().mode != Mode::Off
+    pub(super) fn display_mode(&self) -> Mode {
+        self.display_style().mode
     }
     fn current_assets(&self) -> Option<&Arc<crate::lyrics::Assets>> {
         if self.demo

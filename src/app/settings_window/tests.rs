@@ -31,9 +31,9 @@ fn click_language_row(engines: &[ActiveEngine], height: f32) {
                 ..Default::default()
             },
             |root| {
-                draw_sidebar(
+                if let Some(clicked) = draw_sidebar(
                     root,
-                    &mut section,
+                    section,
                     &settings,
                     engines.last().copied(),
                     false,
@@ -42,7 +42,9 @@ fn click_language_row(engines: &[ActiveEngine], height: f32) {
                         library_folders: 0,
                         about: false,
                     },
-                );
+                ) {
+                    section = clicked;
+                }
             },
         );
         output.textures_delta.clear();
@@ -127,7 +129,10 @@ fn engine_cards_align_at_narrow_and_wide_widths() {
                 .shapes
                 .iter()
                 .filter_map(|shape| match &shape.shape {
-                    egui::Shape::Rect(r) if r.fill == theme::SURFACE && r.rect.height() > 95. => {
+                    egui::Shape::Rect(r)
+                        if (r.fill == theme::SURFACE || r.fill == theme::BACKGROUND)
+                            && r.rect.height() > 95. =>
+                    {
                         Some(r.rect)
                     }
                     _ => None,
@@ -139,8 +144,12 @@ fn engine_cards_align_at_narrow_and_wide_widths() {
                 assert!((card.size() - cards[0].size()).length() < 1., "{cards:?}");
                 assert!(card.right() <= width + 0.5);
                 assert!((card.top() - cards[i / columns * columns].top()).abs() < 0.5);
+                // Ruled cells touch: a row starts where the one above ends.
                 if i >= columns {
-                    assert!(card.top() > cards[i - columns].bottom());
+                    assert!(card.top() >= cards[i - columns].bottom() - 0.5);
+                }
+                if i % columns > 0 {
+                    assert!((card.left() - cards[i - 1].right()).abs() < 0.5);
                 }
                 let engine = ENGINES[i];
                 let offset = card_action_offset(&output, *card, engine, engine == *active);
@@ -239,7 +248,15 @@ fn output_status_does_not_move_the_scrolling_page() {
                 ..Default::default()
             },
             |root| {
-                draw_output_status(root, Some(ActiveEngine::SafHrtf), error, waiting, preparing);
+                draw_settings_band(
+                    root,
+                    "Output & Mode",
+                    &mut String::new(),
+                    Some(ActiveEngine::SafHrtf),
+                    error,
+                    waiting,
+                    preparing,
+                );
                 egui::CentralPanel::default().show(root, |ui| {
                     bounds = ui.available_rect_before_wrap();
                 });
