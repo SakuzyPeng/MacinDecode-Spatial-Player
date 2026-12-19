@@ -5,6 +5,7 @@
 use super::{
     PlaybackMode, PlayerApp, TimelineInteraction, TransportAction, egui, theme, tr, ui_kit,
 };
+use crate::library::catalog::Catalog;
 use crate::playlist_ui::codec_label;
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 
@@ -52,6 +53,33 @@ enum Destination {
 }
 
 impl Page {
+    /// Renaming an album or setting its artist can change its session key.
+    /// Follow the member tracks, including copies, while their IDs still match.
+    fn follow_album(&mut self, old: &Catalog, new: &Catalog) {
+        let Self::Album(key) = self else { return };
+        if new.album(key).is_some() {
+            return;
+        }
+        let Some(index) = old.album(key) else { return };
+        let mut targets = old.albums[index]
+            .songs
+            .iter()
+            .flat_map(|&s| &old.songs[s].versions)
+            .filter_map(|v| {
+                let id = v.content_id.as_ref()?;
+                let (song, current) = new.version_for(v.media)?;
+                (current.content_id.as_ref() == Some(id)).then_some(new.songs[song].album)
+            });
+        // A revert can split an album across several folders. Avoid
+        // picking one arbitrarily when there is no unique successor.
+        *self = match targets.next() {
+            Some(album) if targets.all(|other| other == album) => {
+                Self::Album(new.albums[album].key.clone())
+            }
+            _ => Self::Albums,
+        };
+    }
+
     fn destination(&self) -> Destination {
         match self {
             Self::Albums | Self::Album(_) => Destination::Albums,
@@ -96,6 +124,13 @@ impl Default for Shell {
 }
 
 impl Shell {
+    pub fn follow_albums(&mut self, old: &Catalog, new: &Catalog) {
+        self.page.follow_album(old, new);
+        for page in self.before_stage.iter_mut().chain(&mut self.back) {
+            page.follow_album(old, new);
+        }
+    }
+
     /// Go to a page from the rail: detail history is dropped.
     pub fn open(&mut self, page: Page) {
         if page == Page::Stage {

@@ -733,3 +733,47 @@ fn the_playback_bar_prefers_edited_titles_and_artists() {
         "bar={labels:?}"
     );
 }
+
+#[test]
+fn album_rename_keeps_the_current_detail() {
+    let (_dir, mut app, ctx) = scanned_album();
+    let before = app.library.catalog.albums[0].key.clone();
+    app.shell.push(shell::Page::Album(before));
+    let _ = ui_frame(&mut app, &ctx, 0.0, vec![]);
+    let page = ui_frame(&mut app, &ctx, 0.1, vec![]);
+    click_widget(
+        &mut app,
+        &ctx,
+        text_at(&page, &tr::edit_info()).center(),
+        0.2,
+    );
+    app.shell
+        .pages
+        .edit
+        .as_mut()
+        .unwrap()
+        .set(&tr::library_column_album(), "New Album");
+    let open = ui_frame(&mut app, &ctx, 0.4, vec![]);
+    click_widget(
+        &mut app,
+        &ctx,
+        text_at(&open, &tr::edit_save()).center(),
+        0.6,
+    );
+    until(&mut app, &ctx, |a| {
+        a.library.catalog.albums[0].title.named() == Some("New Album")
+    });
+    let current = shell::Page::Album(app.library.catalog.albums[0].key.clone());
+    assert_eq!(app.shell.page, current);
+    let _ = ui_frame(&mut app, &ctx, 1.0, vec![]);
+    let after = ui_frame(&mut app, &ctx, 1.1, vec![]);
+    let text = painted_text(&after)
+        .into_iter()
+        .map(|(s, ..)| s)
+        .collect::<Vec<_>>();
+    assert!(
+        text.iter().any(|s| s == "New Album") && !text.contains(&tr::library_not_found()),
+        "page={:?},text={text:?}",
+        app.shell.page
+    );
+}
