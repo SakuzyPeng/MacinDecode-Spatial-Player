@@ -57,6 +57,9 @@ pub(super) struct State {
     order: SongOrder,
     query: String,
     focus_search: bool,
+    /// Leave the clicked row on screen until a second click can no longer
+    /// turn the navigation into playback.
+    pending_open: Option<(Page, f64)>,
     /// All indexes below refer to this one snapshot. A weak reference keeps
     /// its identity unique without keeping the old songs and artwork alive.
     catalog: Weak<Catalog>,
@@ -84,6 +87,30 @@ impl State {
             self.songs = Cache::default();
             self.found = Cache::default();
         }
+    }
+
+    fn detail_click(
+        &self,
+        page: Page,
+        double: bool,
+        catalog: &Catalog,
+        songs: &[usize],
+    ) -> Request {
+        if double
+            && self
+                .pending_open
+                .as_ref()
+                .is_some_and(|(first, _)| *first == page)
+        {
+            Request::Play(defaults(catalog, songs), 0)
+        } else {
+            Request::Open(page)
+        }
+    }
+
+    pub(super) fn leave_page(&mut self) {
+        self.pending_open = None;
+        self.versions = None;
     }
 
     #[cfg(test)]
@@ -377,12 +404,12 @@ fn layout_text(format: &Format) -> String {
     "—".to_owned()
 }
 
-/// The default version's badge, and "+N" for the others.
-fn version_text(song: &Song) -> String {
-    let first = codec_label(&song.versions[0].format);
+/// The displayed version's badge, and "+N" for the others.
+fn version_text(song: &Song, version: &Version) -> String {
+    let badge = codec_label(&version.format);
     match song.versions.len() {
-        1 => first,
-        n => format!("{first} +{}", n - 1),
+        1 => badge,
+        n => format!("{badge} +{}", n - 1),
     }
 }
 
@@ -437,9 +464,18 @@ impl PlayerApp {
                     Page::Stage => {}
                 }
             });
+        let now = root.input(|i| i.time);
+        if root.input(|i| i.pointer.any_click() || i.key_pressed(egui::Key::Escape)) {
+            self.shell.pages.pending_open = None;
+        }
         for request in requests {
             match request {
-                Request::Open(page) => self.shell.push(page),
+                Request::Open(page) => {
+                    let delay = root
+                        .ctx()
+                        .options(|o| o.input_options.max_double_click_delay);
+                    self.shell.pages.pending_open = Some((page, now + delay));
+                }
                 Request::Back => self.shell.go_back(),
                 Request::Play(media, start) => self.play_now(media, start),
                 Request::Demo => {
@@ -455,6 +491,16 @@ impl PlayerApp {
                     self.choose_sources();
                 }
                 Request::OpenFolder(path) => self.library.open_containing_folder(path),
+            }
+        }
+        if let Some((page, deadline)) = self.shell.pages.pending_open.take() {
+            if now >= deadline {
+                self.shell.push(page);
+                root.ctx().request_repaint();
+            } else {
+                self.shell.pages.pending_open = Some((page, deadline));
+                root.ctx()
+                    .request_repaint_after(std::time::Duration::from_secs_f64(deadline - now));
             }
         }
     }
@@ -541,7 +587,7 @@ impl PlayerApp {
             .collect();
         let demo = matches!(filter, CodecFilter::All | CodecFilter::Demo);
         if self.shell.pages.list_view {
-            self.album_table(ui, body, catalog, &albums, requests);
+            self.album_table(ui, body, catalog, &albums, demo, requests);
         } else {
             self.poster_wall(ui, body, catalog, &albums, demo, requests);
         }
@@ -741,10 +787,13 @@ impl PlayerApp {
             &year,
             is_playing,
         );
-        if response.double_clicked() {
-            requests.push(Request::Play(defaults(catalog, &album.songs), 0));
-        } else if response.clicked() {
-            requests.push(Request::Open(Page::Album(album.key.clone())));
+        if response.clicked() {
+            requests.push(self.shell.pages.detail_click(
+                Page::Album(album.key.clone()),
+                response.double_clicked(),
+                catalog,
+                &album.songs,
+            ));
         }
     }
 
@@ -834,8 +883,13 @@ impl PlayerApp {
         body: Rect,
         catalog: &Arc<Catalog>,
         albums: &[usize],
+        demo: bool,
         requests: &mut Vec<Request>,
     ) {
+        let album_at = |row: usize| {
+            row.checked_sub(usize::from(demo))
+                .map(|i| &catalog.albums[albums[i]])
+        };
         let columns = [
             flex(tr::library_column_album()),
             col(tr::library_column_artist(), 200.0),
@@ -849,19 +903,29 @@ impl PlayerApp {
             body,
             "album-table",
             &columns,
-            albums.len(),
-            None,
+            albums.len() + usize::from(demo),
+            (demo && self.demo).then_some(0),
             |painter, i, cells, _| {
-                let album = &catalog.albums[albums[i]];
-                let codecs: Vec<&str> = album.codecs.iter().map(|&c| codec_name(c)).collect();
-                let values = [
-                    album_title(album),
-                    artist_name(&album.artist),
-                    album.year.map_or_else(|| "—".into(), |y| y.to_string()),
-                    album.songs.len().to_string(),
-                    codecs.join(" / "),
-                    clock(album.duration_ms),
-                ];
+                let values = if let Some(album) = album_at(i) {
+                    let codecs: Vec<&str> = album.codecs.iter().map(|&c| codec_name(c)).collect();
+                    [
+                        album_title(album),
+                        artist_name(&album.artist),
+                        album.year.map_or_else(|| "—".into(), |y| y.to_string()),
+                        album.songs.len().to_string(),
+                        codecs.join(" / "),
+                        clock(album.duration_ms),
+                    ]
+                } else {
+                    [
+                        tr::shell_demo_title(),
+                        tr::shell_demo_artist(),
+                        "—".into(),
+                        "1".into(),
+                        tr::shell_demo_badge(),
+                        "—".into(),
+                    ]
+                };
                 for (c, (cell, value)) in cells.iter().zip(values).enumerate() {
                     let colour = if c == 0 {
                         theme::TEXT
@@ -881,11 +945,15 @@ impl PlayerApp {
             },
         );
         for event in events {
-            let album = &catalog.albums[albums[event.row]];
-            if event.double {
-                requests.push(Request::Play(defaults(catalog, &album.songs), 0));
-            } else {
-                requests.push(Request::Open(Page::Album(album.key.clone())));
+            if let Some(album) = album_at(event.row) {
+                requests.push(self.shell.pages.detail_click(
+                    Page::Album(album.key.clone()),
+                    event.double,
+                    catalog,
+                    &album.songs,
+                ));
+            } else if cfg!(feature = "decode") {
+                requests.push(Request::Demo);
             }
         }
     }
@@ -1185,14 +1253,17 @@ impl PlayerApp {
         columns.push(col(tr::library_column_version(), 140.0));
         columns.push(col(tr::library_column_layout(), 140.0));
         columns.push(right(tr::library_column_duration(), 80.0));
-        let playing = self.playing_media();
         let version_column = columns.len() - 3;
-        let lit = songs.iter().position(|&s| {
-            catalog.songs[s]
-                .versions
-                .iter()
-                .any(|v| Some(v.media) == playing)
+        let playing = self.playing_media().and_then(|media| {
+            songs.iter().enumerate().find_map(|(row, &s)| {
+                catalog.songs[s]
+                    .versions
+                    .iter()
+                    .find(|v| v.media == media)
+                    .map(|v| (row, v))
+            })
         });
+        let lit = playing.map(|(row, _)| row);
         let selected = self.shell.pages.selected;
         let events = table(
             ui,
@@ -1204,6 +1275,9 @@ impl PlayerApp {
             |painter, i, cells, row| {
                 let song = &catalog.songs[songs[i]];
                 let is_playing = lit == Some(i);
+                let version = playing
+                    .filter(|(row, _)| *row == i)
+                    .map_or(&song.versions[0], |(_, version)| version);
                 if selected == Some(songs[i]) && !is_playing {
                     painter.rect_filled(row.shrink2(vec2(0.0, 0.5)), 0.0, theme::HOVER);
                 }
@@ -1266,7 +1340,7 @@ impl PlayerApp {
                     cells[c],
                     false,
                     false,
-                    &version_text(song),
+                    &version_text(song, version),
                     theme::ACCENT_TEXT,
                     false,
                 );
@@ -1275,11 +1349,11 @@ impl PlayerApp {
                     cells[c + 1],
                     false,
                     false,
-                    &layout_text(&song.versions[0].format),
+                    &layout_text(&version.format),
                     theme::TEXT_SECONDARY,
                     false,
                 );
-                let duration = song.duration_ms().map_or_else(|| "—".into(), clock);
+                let duration = version.format.duration_ms.map_or_else(|| "—".into(), clock);
                 cell_text(
                     painter,
                     cells[c + 2],
@@ -1522,11 +1596,12 @@ impl PlayerApp {
         );
         for event in events {
             let artist = &catalog.artists[event.row];
-            if event.double {
-                requests.push(Request::Play(defaults(catalog, &artist.songs), 0));
-            } else {
-                requests.push(Request::Open(Page::Artist(artist.name.clone())));
-            }
+            requests.push(self.shell.pages.detail_click(
+                Page::Artist(artist.name.clone()),
+                event.double,
+                catalog,
+                &artist.songs,
+            ));
         }
     }
 

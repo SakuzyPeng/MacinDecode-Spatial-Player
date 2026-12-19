@@ -470,3 +470,28 @@ fn loudness_lookup_does_not_replace_the_catalog() {
         "read-only cache lookup replaced the catalog"
     );
 }
+
+#[test]
+fn album_double_click_plays_and_a_single_click_opens_details() {
+    let (_dir, mut app, ctx) = scanned_album();
+    app.shell.page = shell::Page::Albums;
+    let _ = ui_frame(&mut app, &ctx, 0., vec![]);
+    let wall = ui_frame(&mut app, &ctx, 0.1, vec![]);
+    let album = painted_text(&wall)
+        .into_iter()
+        .find(|(label, ..)| label == "Album")
+        .unwrap()
+        .1
+        .center();
+    click_widget(&mut app, &ctx, album, 0.2);
+    let _ = ui_frame(&mut app, &ctx, 0.26, vec![]);
+    click_widget(&mut app, &ctx, album, 0.3);
+    settle(&mut app, &ctx);
+    let _ = ui_frame(&mut app, &ctx, 0.9, vec![]);
+    assert_eq!(app.shell.page, shell::Page::Albums);
+    let now = app.library.playing.as_ref().unwrap();
+    assert_eq!(app.cursor.as_ref().unwrap().entry.id, now.entries[0].id);
+    click_widget(&mut app, &ctx, album, 1.1);
+    let _ = ui_frame(&mut app, &ctx, 1.6, vec![]);
+    assert!(matches!(app.shell.page, shell::Page::Album(_)));
+}

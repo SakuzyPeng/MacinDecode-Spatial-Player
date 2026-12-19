@@ -298,3 +298,69 @@ fn screens() {
         image.save(directory.join(format!("{name}.png"))).unwrap();
     }
 }
+
+#[test]
+fn non_default_version_has_its_own_badge() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    settle(&mut app, &ctx);
+    let catalog = sample_catalog();
+    let song = catalog
+        .songs
+        .iter()
+        .find(|s| s.versions.len() == 2)
+        .unwrap();
+    let v = &song.versions[1];
+    assert_eq!(v.format.codec, MediaCodec::Eac3);
+    app.cursor = Some(PlaybackCursor::new(
+        PlaylistId(2),
+        Entry {
+            id: EntryId(50),
+            media: v.media,
+            source: SelectedSource::from_path(v.path.clone()).unwrap(),
+            info: None,
+            error: None,
+        },
+    ));
+    app.shell.page = shell::Page::Album(catalog.albums[song.album].key.clone());
+    app.library.catalog = Arc::new(catalog);
+    let _ = ui_frame(&mut app, &ctx, 0.1, vec![]);
+    let output = ui_frame(&mut app, &ctx, 0.2, vec![]);
+    let badges: Vec<_> = painted_text(&output)
+        .into_iter()
+        .map(|(s, ..)| s)
+        .filter(|s| s.contains(" +1"))
+        .collect();
+    assert!(
+        badges.iter().any(|s| s.starts_with("E-AC-3 JOC")),
+        "badges {badges:?}"
+    );
+}
+
+#[test]
+fn list_view_contains_the_demo_if_filtered_for_demo() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    settle(&mut app, &ctx);
+    app.library.catalog = Arc::new(sample_catalog());
+    app.shell.page = shell::Page::Albums;
+    let _ = ui_frame(&mut app, &ctx, 0.0, vec![]);
+    for (time, label) in [(0.1, "Demo"), (0.6, "List")] {
+        let frame = ui_frame(&mut app, &ctx, time, vec![]);
+        let pos = painted_text(&frame)
+            .into_iter()
+            .find(|(s, ..)| s == label)
+            .unwrap()
+            .1
+            .center();
+        let _ = click_widget(&mut app, &ctx, pos, time + 0.1);
+    }
+    let output = ui_frame(&mut app, &ctx, 1.0, vec![]);
+    let labels: Vec<_> = painted_text(&output).into_iter().map(|(s, ..)| s).collect();
+    assert!(
+        labels
+            .iter()
+            .any(|s| s == "Built-in demo" || s == "Live synthesis"),
+        "labels {labels:?}"
+    );
+}

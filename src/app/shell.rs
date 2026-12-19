@@ -95,6 +95,7 @@ impl Shell {
             self.enter_stage();
             return;
         }
+        self.pages.leave_page();
         self.back.clear();
         self.page = page;
     }
@@ -110,11 +111,13 @@ impl Shell {
     }
     pub fn go_back(&mut self) {
         if let Some(page) = self.back.pop() {
+            self.pages.leave_page();
             self.page = page;
         }
     }
     pub fn enter_stage(&mut self) {
         if self.page != Page::Stage {
+            self.pages.leave_page();
             self.before_stage = Some(std::mem::replace(&mut self.page, Page::Stage));
         }
     }
