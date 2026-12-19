@@ -156,6 +156,8 @@ pub struct PlayerApp {
     playlist_ui: playlist_ui::State,
     covers: crate::cover_textures::CoverTextures,
     file_picker: Option<library_integration::FilePick>,
+    /// The last library folder asked for, for the merge offer.
+    folder_request: Option<PathBuf>,
     inspection_media: Option<MediaSource>,
     preferences: AppPreferences,
     preferences_observed: AppPreferences,
@@ -993,6 +995,7 @@ impl PlayerApp {
             playlist_ui: playlist_ui::State::default(),
             covers,
             file_picker: None,
+            folder_request: None,
             inspection_media: None,
             preferences_observed: preferences.clone(),
             preferences,
@@ -2946,7 +2949,11 @@ impl PlayerApp {
             self.handle_playlist_action(action);
         }
         ui.separator();
-        let message = self.library.message();
+        // Moved files waiting for a decision outrank the last library message.
+        let message = match self.library.relink_prompts.len() {
+            0 => self.library.message(),
+            waiting => tr::library_moved_waiting(i64::try_from(waiting).unwrap_or(i64::MAX)),
+        };
         let status_text = self
             .library
             .error
@@ -4362,6 +4369,16 @@ impl eframe::App for PlayerApp {
             &context,
             &self.library.summaries,
             self.library.v1_backup.as_deref(),
+            &playlist_ui::Folders {
+                roots: &self.library.roots,
+                prompts: &self.library.relink_prompts,
+                conflict: self.folder_request.as_deref().filter(|_| {
+                    self.library
+                        .error
+                        .as_deref()
+                        .is_some_and(|error| error.contains(crate::library::CONTAINS_ROOTS))
+                }),
+            },
             &mut self.playlist_ui,
         ) {
             self.handle_playlist_action(action);

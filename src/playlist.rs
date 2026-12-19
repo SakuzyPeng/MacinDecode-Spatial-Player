@@ -16,6 +16,7 @@ macro_rules! identity {
 identity!(PlaylistId);
 identity!(MediaId);
 identity!(EntryId);
+identity!(RootId);
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PlaybackMode {

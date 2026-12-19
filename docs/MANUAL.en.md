@@ -50,6 +50,12 @@ Four regions, all in fixed positions:
   **New** discards the edit and starts a new draft. After a v1 upgrade, **v1 backup** at the bottom of
   **Manage playlists** names the copy made for this upgrade. Click **Open containing folder** to locate
   it before returning to an earlier version. The [FAQ](../README.en.md#faq) covers the restore steps.
+  **Library folders** in the same window adds, removes and rescans folders. The player reads their files
+  in the background and fingerprints each one by its audio, pausing for ten seconds whenever playback
+  stutters. When a file from a playlist is moved into a library folder, the scan recognises it and
+  relinks every playlist. When it cannot tell which item to relink (several copies, or a found file
+  that is already in a list), the sidebar status says so and **Moved files** lists them: choose
+  **Use the found file** to point that item's playlist entries at it, or **Dismiss**.
   Each item shows its cover, title, artist, album, a codec badge and its duration, read from the file's
   tags and container; a badge that declares JOC objects is drawn in the accent colour. An item without a
   title tag shows its file name, and one without an album tag its folder's name, both in a lighter colour;

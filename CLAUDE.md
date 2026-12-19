@@ -271,7 +271,7 @@ Every one of these is named; keep new ones named too.
 | `ec3-duration` | `decoder/eac3/stream.rs` (raw E-AC-3 only, which has no container duration) |
 | `media-inspection` | `inspection.rs` |
 | `player-library` | `library.rs` |
-| `library-scan` | `library/probe.rs` (tags, format and cover thumbnails; never audio) |
+| `library-scan` | `library/probe.rs` (tags, format and cover thumbnails first; then content IDs, which read whole tracks and pause after playback underruns; library-folder walks in `library/walk.rs`) |
 | `cover-textures` | `cover_textures.rs` (reads thumbnails for the rows on screen) |
 | `track-artwork-and-lyrics` | `lyrics/source.rs` |
 | `sofa-catalog`, `hptf-catalog` | `file_catalog.rs` |

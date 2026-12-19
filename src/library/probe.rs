@@ -25,7 +25,7 @@ use super::cover;
 use crate::media::format::Format;
 use crate::media::tags::{self, Tags};
 use crate::media::{FileStamp, MediaSource, sidecar};
-use crate::playlist::MediaId;
+use crate::playlist::{MediaId, RootId};
 
 /// Bump when the probe learns something new; every row is then read again.
 pub const PROBE_VERSION: u32 = 2;
@@ -106,11 +106,49 @@ pub struct Identified {
     pub content_id: String,
 }
 
+/// A library folder to walk. `known` holds every path already in the
+/// library, which the walk reports instead of reading again: those rows get
+/// their tags and IDs through ordinary jobs.
+#[derive(Debug)]
+pub struct RootScan {
+    pub root: RootId,
+    pub path: PathBuf,
+    pub known: std::collections::HashSet<PathBuf>,
+}
+
+/// A file found under a library folder that is not in the library yet. Its
+/// tags wait here until the library thread has decided, from the content
+/// ID, whether it is a moved file to relink or a new one.
+#[derive(Debug)]
+pub struct Discovered {
+    pub root: RootId,
+    pub path: PathBuf,
+    pub probe_stamp: String,
+    pub info: MediaInfo,
+    pub wrote_cover: bool,
+    /// The file state the ID was read from.
+    pub stamp: FileStamp,
+    /// `None` when the audio could not be read whole; such a file is added
+    /// but never relinked.
+    pub content_id: Option<String>,
+}
+
 /// What the scan thread hands the library thread.
 #[derive(Debug)]
 pub enum Scanned {
     Probed(Vec<Probed>),
     Identified(Vec<Identified>),
+    /// A folder walk finished; these known paths are under it.
+    Walked {
+        root: RootId,
+        known: Vec<PathBuf>,
+    },
+    Discovered(Box<Discovered>),
+}
+
+enum Work {
+    Jobs(Vec<Job>),
+    Root(RootScan),
 }
 
 /// How long reading audio waits after playback underruns.
@@ -193,7 +231,7 @@ pub fn stamp_matches(probe: &str, file: &FileStamp) -> bool {
 }
 
 pub struct Prober {
-    jobs: Option<Sender<Vec<Job>>>,
+    jobs: Option<Sender<Work>>,
     cancel: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
 }
@@ -224,7 +262,14 @@ impl Prober {
         if !jobs.is_empty()
             && let Some(sender) = &self.jobs
         {
-            let _ = sender.send(jobs);
+            let _ = sender.send(Work::Jobs(jobs));
+        }
+    }
+
+    /// Walks a library folder, then reads the files not in the library yet.
+    pub fn scan(&self, root: RootScan) {
+        if let Some(sender) = &self.jobs {
+            let _ = sender.send(Work::Root(root));
         }
     }
 }
@@ -240,51 +285,115 @@ impl Drop for Prober {
 }
 
 fn run(
-    receiver: &Receiver<Vec<Job>>,
+    receiver: &Receiver<Work>,
     covers: &Path,
     cancel: &AtomicBool,
     pressure: &Pressure,
     deliver: &dyn Fn(Scanned),
 ) {
     let mut identify: VecDeque<Job> = VecDeque::new();
+    let mut discover: VecDeque<(RootId, PathBuf)> = VecDeque::new();
+    let mut gate = || {
+        while let Some(wait) = pressure.wait() {
+            if cancel.load(Ordering::Acquire) {
+                return false;
+            }
+            thread::sleep(wait.min(Duration::from_millis(250)));
+        }
+        !cancel.load(Ordering::Acquire)
+    };
     loop {
-        // Tags first: new work preempts IDs still waiting.
-        let next = if identify.is_empty() {
+        // Tags first: new work preempts IDs and discoveries still waiting.
+        let next = if identify.is_empty() && discover.is_empty() {
             receiver.recv().ok()
         } else {
             match receiver.try_recv() {
-                Ok(jobs) => Some(jobs),
+                Ok(work) => Some(work),
                 Err(mpsc::TryRecvError::Empty) => None,
                 Err(mpsc::TryRecvError::Disconnected) => return,
             }
         };
-        if let Some(jobs) = next {
-            if !probe_all(&jobs, covers, cancel, deliver) {
-                return;
+        match next {
+            Some(Work::Jobs(jobs)) => {
+                if !probe_all(&jobs, covers, cancel, deliver) {
+                    return;
+                }
+                identify.extend(jobs.into_iter().filter(|job| job.content_id.is_none()));
+                continue;
             }
-            identify.extend(jobs.into_iter().filter(|job| job.content_id.is_none()));
-            continue;
+            Some(Work::Root(scan)) => {
+                let Some(found) = super::walk::candidates(&scan.path, cancel) else {
+                    return;
+                };
+                let (known, new): (Vec<_>, Vec<_>) = found
+                    .into_iter()
+                    .partition(|path| scan.known.contains(path));
+                deliver(Scanned::Walked {
+                    root: scan.root,
+                    known,
+                });
+                // A folder added again while its walk was queued reads each
+                // new file once.
+                discover.retain(|(root, _)| *root != scan.root);
+                discover.extend(new.into_iter().map(|path| (scan.root, path)));
+                continue;
+            }
+            None => {}
         }
-        let Some(job) = identify.pop_front() else {
+        let result = if let Some(job) = identify.pop_front() {
+            identify_one(&job, &mut gate).map(|found| found.map(|f| Scanned::Identified(vec![f])))
+        } else if let Some((root, path)) = discover.pop_front() {
+            discover_one(root, path, covers, &mut gate)
+                .map(|found| found.map(|f| Scanned::Discovered(Box::new(f))))
+        } else {
             return;
         };
-        let mut gate = || {
-            while let Some(wait) = pressure.wait() {
-                if cancel.load(Ordering::Acquire) {
-                    return false;
-                }
-                thread::sleep(wait.min(Duration::from_millis(250)));
-            }
-            !cancel.load(Ordering::Acquire)
-        };
-        match identify_one(&job, &mut gate) {
-            Ok(Some(found)) => deliver(Scanned::Identified(vec![found])),
+        match result {
+            Ok(Some(scanned)) => deliver(scanned),
             Err(crate::media::content_id::IdError::Cancelled) => return,
             // A missing file keeps its ID; one that changed or cannot be read
             // stays without one, and the next probe of it queues it again.
             Ok(None) | Err(_) => {}
         }
     }
+}
+
+/// Tags first, then the content ID that decides what the file is to the
+/// library. `Ok(None)` when the file went away in between.
+fn discover_one(
+    root: RootId,
+    path: PathBuf,
+    covers: &Path,
+    gate: &mut dyn FnMut() -> bool,
+) -> Result<Option<Discovered>, crate::media::content_id::IdError> {
+    use crate::media::content_id::IdError;
+    let job = Job {
+        media: MediaId(0),
+        path,
+        known: None,
+        content_id: None,
+    };
+    let Some(probed) = Sidecars::default().probe(&job, covers) else {
+        return Ok(None);
+    };
+    let (stamp, content_id) = match identify_one(&job, gate) {
+        Ok(Some(found)) => (found.stamp, Some(found.content_id)),
+        Ok(None) => return Ok(None),
+        Err(IdError::Cancelled) => return Err(IdError::Cancelled),
+        Err(_) => match FileStamp::of(&job.path) {
+            Ok(stamp) => (stamp, None),
+            Err(_) => return Ok(None),
+        },
+    };
+    Ok(Some(Discovered {
+        root,
+        path: job.path,
+        probe_stamp: probed.stamp,
+        info: probed.info,
+        wrote_cover: probed.wrote_cover,
+        stamp,
+        content_id,
+    }))
 }
 
 /// Tags, format and cover for one queued batch. `false` when cancelled.
@@ -732,5 +841,59 @@ mod tests {
         let started = Instant::now();
         drop(prober);
         assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn a_folder_walk_reports_known_paths_and_reads_new_files_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let music = dir.path().join("Music");
+        std::fs::create_dir(&music).unwrap();
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/openjoc");
+        let known = music.join("known.ec3");
+        let new = music.join("new.ec3");
+        std::fs::copy(fixture.join("48000-2ch.ec3"), &known).unwrap();
+        std::fs::copy(fixture.join("32000-2ch.ec3"), &new).unwrap();
+        let (sender, results) = mpsc::channel();
+        let prober = Prober::start(
+            dir.path().join("covers"),
+            Arc::new(Pressure::default()),
+            move |scanned| {
+                let _ = sender.send(scanned);
+            },
+        );
+        prober.scan(RootScan {
+            root: RootId(7),
+            path: music,
+            known: [known.clone()].into_iter().collect(),
+        });
+        let Scanned::Walked { root, known: found } =
+            results.recv_timeout(Duration::from_secs(10)).unwrap()
+        else {
+            panic!("the walk reports first");
+        };
+        assert_eq!((root, found), (RootId(7), vec![known]));
+        let Scanned::Discovered(discovered) =
+            results.recv_timeout(Duration::from_secs(10)).unwrap()
+        else {
+            panic!("then each new file");
+        };
+        assert_eq!(discovered.path, new);
+        assert_eq!(
+            discovered.info.format.as_ref().unwrap().sample_rate,
+            Some(32_000)
+        );
+        assert!(stamp_matches(&discovered.probe_stamp, &discovered.stamp));
+        assert_eq!(
+            discovered.content_id.as_deref(),
+            Some(
+                crate::media::content_id::compute(
+                    &MediaSource::new(&new).open().unwrap(),
+                    &mut || true
+                )
+                .unwrap()
+                .as_str()
+            )
+        );
+        assert!(results.recv_timeout(Duration::from_millis(300)).is_err());
     }
 }

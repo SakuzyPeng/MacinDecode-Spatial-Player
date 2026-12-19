@@ -274,9 +274,11 @@ cannot identify the right backup, keep the current database in place. You can de
 once you no longer need to go back.
 
 **A file was renamed or moved — now what?**
-Right-click the item → **Locate file…** and point it at the new path; every playlist referring to
-that file is updated together. Unreadable items are never removed automatically, and you can retry
-them at any time.
+If its new place is inside a library folder (**⋯ → Manage playlists → Add folder…**), the next scan
+recognises it by its audio and relinks every playlist automatically; when it cannot tell which item
+to relink (several copies, for example), Manage playlists asks you. You can also right-click the item →
+**Locate file…** and point it at the new path; every playlist referring to that file is updated
+together. Unreadable items are never removed automatically, and you can retry them at any time.
 
 **What if a file changes while it is playing?**
 If the file's size or modification time changes during playback, playback stops safely; remove the
