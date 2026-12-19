@@ -434,6 +434,38 @@ mod tests {
     }
 
     #[test]
+    fn unreadable_v1_data_is_rejected_before_backup_or_any_journal_change() {
+        for damage in [
+            "UPDATE session SET state='{'",
+            "DROP TABLE entries",
+            "ALTER TABLE entries RENAME COLUMN position TO other",
+            "ALTER TABLE media RENAME COLUMN name TO other",
+            "UPDATE playlists SET mode='42' WHERE id=2",
+            "UPDATE playlists SET browse='[' WHERE id=1",
+            "UPDATE media SET path=x'' WHERE id=1",
+            "DELETE FROM media WHERE id=1",
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("library.sqlite3");
+            let connection = v1_fixture(&path);
+            // A restored backup is in DELETE mode. Even switching to WAL
+            // would change the header before we know this library is usable.
+            connection
+                .execute_batch("PRAGMA journal_mode=DELETE; PRAGMA foreign_keys=OFF;")
+                .unwrap();
+            connection.execute_batch(damage).unwrap();
+            drop(connection);
+            let before = fs::read(&path).unwrap();
+
+            assert!(Store::open(&path).is_err(), "{damage}");
+            assert!(fs::read(&path).unwrap() == before, "{damage}");
+            assert_eq!(pragma(&path, "user_version"), 1, "{damage}");
+            assert!(!sibling(&path, ".v1-backup").exists(), "{damage}");
+            assert!(!sibling(&path, ".v1-backup.partial").exists(), "{damage}");
+        }
+    }
+
+    #[test]
     fn a_failed_upgrade_rolls_back_and_a_retry_keeps_the_first_backup() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("library.sqlite3");

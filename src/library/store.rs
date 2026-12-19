@@ -7,8 +7,8 @@ use rusqlite::{Connection, OptionalExtension, params};
 use super::{Mutation, schema};
 use crate::model::SelectedSource;
 use crate::playlist::{
-    Entry, EntryId, MediaId, PlaylistId, PlaylistSnapshot, PlaylistSummary, SavedBrowse,
-    SessionState, decode_path, encode_path,
+    Entry, EntryId, MediaId, PlaybackMode, PlaylistId, PlaylistSnapshot, PlaylistSummary,
+    SavedBrowse, SessionState, decode_path, encode_path,
 };
 
 pub(super) type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -117,22 +117,29 @@ impl Store {
         if platform != std::env::consts::OS {
             return Err("This library contains paths from a different operating system".into());
         }
-        connection.execute_batch(
-            "PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;",
-        )?;
         // Journal recovery belongs to SQLite. A malformed database must never
         // be replaced with a fresh empty library.
         let check: String = connection.query_row("PRAGMA quick_check", [], |r| r.get(0))?;
         if check != "ok" {
             return Err(format!("Library integrity check failed: {check}").into());
         }
-        // Only a library that passed the platform and integrity checks is
-        // backed up and upgraded.
+        // Switching a restored backup from DELETE to WAL changes the file
+        // header. Finish the read-only checks before even that change.
+        let mut store = Self { connection };
+        store
+            .session()
+            .map_err(|e| format!("Invalid library session: {e}"))?;
         if version == 1 {
-            schema::upgrade_from_v1(&mut connection, path)?;
+            validate_v1(&store.connection).map_err(|e| {
+                format!("Invalid version 1 library; original database preserved: {e}")
+            })?;
         }
-        let store = Self { connection };
-        store.session()?;
+        store.connection.execute_batch(
+            "PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;",
+        )?;
+        if version == 1 {
+            schema::upgrade_from_v1(&mut store.connection, path)?;
+        }
         Ok(store)
     }
     pub fn summaries(&self) -> Result<Vec<PlaylistSummary>> {
@@ -432,6 +439,34 @@ impl Store {
     }
 }
 
+/// `quick_check` cannot tell whether the player can read the old schema or
+/// its serialized values. The platform and session reads cover the other two
+/// tables. Stream the rows once, without building snapshots or opening files.
+fn validate_v1(connection: &Connection) -> Result<()> {
+    connection.prepare("SELECT id,playlist_id,media_id,position FROM entries")?;
+    if connection.prepare("PRAGMA foreign_key_check")?.exists([])? {
+        return Err("Broken playlist entry references".into());
+    }
+    let mut lists = connection.prepare("SELECT id,name,position,mode,browse FROM playlists")?;
+    let mut rows = lists.query([])?;
+    while let Some(row) = rows.next()? {
+        row.get_ref(1)?.as_str()?;
+        serde_json::from_str::<PlaybackMode>(row.get_ref(3)?.as_str()?)?;
+        serde_json::from_str::<SavedBrowse>(row.get_ref(4)?.as_str()?)?;
+    }
+    let mut media = connection.prepare("SELECT id,path,name,error FROM media")?;
+    let mut rows = media.query([])?;
+    while let Some(row) = rows.next()? {
+        stored_source(row.get(1)?)?;
+        row.get_ref(3)?.as_str_or_null()?;
+    }
+    Ok(())
+}
+
+fn stored_source(bytes: Vec<u8>) -> Result<SelectedSource> {
+    Ok(SelectedSource::from_path(decode_path(bytes)?).map_err(|e| e.to_string())?)
+}
+
 fn read_list(connection: &Connection, id: PlaylistId) -> Result<Option<Arc<PlaylistSnapshot>>> {
     let row = connection
         .query_row(
@@ -461,8 +496,7 @@ fn read_list(connection: &Connection, id: PlaylistId) -> Result<Option<Arc<Playl
     let entries: Vec<Entry> = rows
         .map(|row| {
             let (entry, media, path, error) = row?;
-            let path = decode_path(path)?;
-            let source = SelectedSource::from_path(path).map_err(|e| e.to_string())?;
+            let source = stored_source(path)?;
             Ok(Entry {
                 id: EntryId(entry),
                 media: MediaId(media),
