@@ -577,9 +577,8 @@ impl PlayerApp {
         let media = self.playing_media()?;
         self.library
             .catalog
-            .songs
-            .iter()
-            .position(|s| s.versions.iter().any(|v| v.media == media))
+            .version_for(media)
+            .map(|(song, _)| song)
     }
 
     fn albums_page(
@@ -842,12 +841,9 @@ impl PlayerApp {
         };
         let year = album.year.map(|y| y.to_string()).unwrap_or_default();
         let band = Rect::from_min_max(pos2(tile.left(), cover.bottom()), tile.max);
-        let is_playing = playing.is_some_and(|m| {
-            album
-                .songs
-                .iter()
-                .any(|&s| catalog.songs[s].versions.iter().any(|v| v.media == m))
-        });
+        let is_playing = playing
+            .and_then(|m| catalog.version_for(m))
+            .is_some_and(|(s, _)| catalog.songs[s].album == index);
         self.paint_band(
             ui,
             band,
@@ -1377,15 +1373,15 @@ impl PlayerApp {
         columns.push(col(tr::library_column_layout(), 140.0));
         columns.push(right(tr::library_column_duration(), 80.0));
         let version_column = columns.len() - 3;
-        let playing = self.playing_media().and_then(|media| {
-            songs.iter().enumerate().find_map(|(row, &s)| {
-                catalog.songs[s]
-                    .versions
+        let playing = self
+            .playing_media()
+            .and_then(|media| catalog.version_for(media))
+            .and_then(|(song, version)| {
+                songs
                     .iter()
-                    .find(|v| v.media == media)
-                    .map(|v| (row, v))
-            })
-        });
+                    .position(|&s| s == song)
+                    .map(|row| (row, version))
+            });
         let lit = playing.map(|(row, _)| row);
         let selected = self.shell.pages.selected;
         let preferred = self.shell.pages.preferred;

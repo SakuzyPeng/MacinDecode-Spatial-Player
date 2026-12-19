@@ -625,9 +625,9 @@ impl PlayerApp {
         let left = thumb.right() + 12.0;
         let mut width = zone.right() - left - 12.0;
         // The playing song's bookmark, at the zone's right edge.
-        if let Some(song) = self.playing_song() {
-            let catalog = std::sync::Arc::clone(&self.library.catalog);
-            let song = &catalog.songs[song];
+        let catalog = std::sync::Arc::clone(&self.library.catalog);
+        let playing = self.playing_song().map(|index| &catalog.songs[index]);
+        if let Some(song) = playing {
             let at = pos2(zone.right() - 12.0 - ICON_BUTTON, zone.center().y - 15.0);
             if at.x > left + 80.0 {
                 width = at.x - left - 12.0;
@@ -650,8 +650,14 @@ impl PlayerApp {
             )
         } else if let Some((path, info)) = &info {
             (
-                info.title(path).0.into_owned(),
-                info.tags.performer().map(str::to_owned),
+                playing
+                    .filter(|s| s.title_from == crate::library::Origin::UserEdit)
+                    .map_or_else(|| info.title(path).0.into_owned(), |s| s.title.clone()),
+                playing
+                    .filter(|s| s.artist_from == crate::library::Origin::UserEdit)
+                    .and_then(|s| s.artist.named())
+                    .or_else(|| info.tags.performer())
+                    .map(str::to_owned),
                 info.format.as_ref().map(codec_label),
             )
         } else {

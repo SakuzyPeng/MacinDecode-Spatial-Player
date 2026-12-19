@@ -172,11 +172,18 @@ pub struct Catalog {
     pub songs: Vec<Song>,
     pub albums: Vec<Album>,
     pub artists: Vec<Artist>,
+    /// Each media row, including folded copies, maps to a song and version.
+    by_media: HashMap<MediaId, (usize, usize)>,
     /// Rows not listed because another row holds the same content.
     pub copies: usize,
 }
 
 impl Catalog {
+    pub fn version_for(&self, media: MediaId) -> Option<(usize, &Version)> {
+        let &(song, version) = self.by_media.get(&media)?;
+        Some((song, &self.songs[song].versions[version]))
+    }
+
     /// The representative spelling may change when albums are reordered.
     pub fn artist(&self, name: &str) -> Option<&Artist> {
         self.artists
@@ -213,6 +220,7 @@ const VERSION_DURATION_SLACK_MS: u64 = 2_000;
 /// Per row, after the first pass.
 struct Pending<'a> {
     row: &'a Row,
+    copies: usize,
     format: &'a Format,
     title: String,
     title_from: Origin,
@@ -256,10 +264,10 @@ pub fn build_with(
     edits: &Overrides,
     favourites: &Favourites,
 ) -> Catalog {
-    let (rows, copies) = fold_copies(rows);
+    let Folded { kept, aliases } = fold_copies(rows);
     let unedited = TrackOverride::default();
-    let mut pending: Vec<Pending> = Vec::with_capacity(rows.len());
-    for (row, _) in &rows {
+    let mut pending: Vec<Pending> = Vec::with_capacity(kept.len());
+    for &(row, copies) in &kept {
         let Some(format) = row.info.format.as_ref() else {
             continue;
         };
@@ -304,6 +312,7 @@ pub fn build_with(
         );
         pending.push(Pending {
             row,
+            copies,
             format,
             title: title.into_owned(),
             title_from,
@@ -372,7 +381,6 @@ pub fn build_with(
     let mut merged: Vec<(String, Vec<usize>)> = merged.into_values().collect();
     merged.sort_by(|a, b| a.0.cmp(&b.0));
 
-    let copies_of: HashMap<MediaId, usize> = rows.iter().map(|(row, n)| (row.media, *n)).collect();
     let mut albums = Vec::with_capacity(merged.len());
     let mut songs = Vec::with_capacity(pending.len());
     for (key, mut members) in merged {
@@ -392,7 +400,7 @@ pub fn build_with(
             } else if let Some(name) = tag {
                 tagged.push(name);
             }
-            songs.push(song(&pending, &group, album, chosen.or(tag), &copies_of));
+            songs.push(song(&pending, &group, album, chosen.or(tag)));
         }
         // The user's album artist outranks the tags; the group key already
         // keeps songs with different ones apart.
@@ -457,7 +465,19 @@ pub fn build_with(
             codecs,
         });
     }
-    let mut catalog = sort_albums(albums, songs, copies);
+    let mut catalog = sort_albums(albums, songs, aliases.len());
+    catalog.by_media.reserve(kept.len() + aliases.len());
+    for (s, song) in catalog.songs.iter().enumerate() {
+        for (v, version) in song.versions.iter().enumerate() {
+            catalog.by_media.insert(version.media, (s, v));
+        }
+    }
+    for (media, slot) in aliases {
+        let representative = kept[slot].0.media;
+        catalog
+            .by_media
+            .insert(media, catalog.by_media[&representative]);
+    }
     mark_favourites(&mut catalog, favourites);
     catalog
 }
@@ -539,6 +559,7 @@ fn sort_albums(mut albums: Vec<Album>, mut songs: Vec<Song>, copies: usize) -> C
         songs,
         albums,
         artists,
+        by_media: HashMap::new(),
         copies,
     }
 }
@@ -578,15 +599,21 @@ fn artists(albums: &[Album], songs: &[Song]) -> Vec<Artist> {
     artists
 }
 
+struct Folded<'a> {
+    kept: Vec<(&'a Row, usize)>,
+    /// Point at a slot, since a better representative may replace its row.
+    aliases: Vec<(MediaId, usize)>,
+}
+
 /// Prefer a present copy, then a library folder, then the first path.
 /// Keep a representative even when every copy is temporarily unavailable.
-fn fold_copies(rows: &[Row]) -> (Vec<(&Row, usize)>, usize) {
+fn fold_copies(rows: &[Row]) -> Folded<'_> {
     fn rank(row: &Row) -> (bool, bool, &Path) {
         (row.unavailable, row.root.is_none(), &row.path)
     }
     let mut by_content: HashMap<&str, usize> = HashMap::new();
     let mut kept: Vec<(&Row, usize)> = Vec::with_capacity(rows.len());
-    let mut copies = 0;
+    let mut aliases = Vec::new();
     for row in rows {
         if row.info.format.is_none() {
             continue;
@@ -596,11 +623,13 @@ fn fold_copies(rows: &[Row]) -> (Vec<(&Row, usize)>, usize) {
             .as_deref()
             .and_then(|id| by_content.get(id).copied())
         {
-            copies += 1;
             kept[at].1 += 1;
-            if rank(row) < rank(kept[at].0) {
-                kept[at].0 = row;
-            }
+            let other = if rank(row) < rank(kept[at].0) {
+                std::mem::replace(&mut kept[at].0, row)
+            } else {
+                row
+            };
+            aliases.push((other.media, at));
         } else {
             if let Some(id) = row.content_id.as_deref() {
                 by_content.insert(id, kept.len());
@@ -608,7 +637,7 @@ fn fold_copies(rows: &[Row]) -> (Vec<(&Row, usize)>, usize) {
             kept.push((row, 0));
         }
     }
-    (kept, copies)
+    Folded { kept, aliases }
 }
 
 /// Songs of one album, each a list of members that are versions of it.
@@ -647,13 +676,7 @@ fn same_song(a: &Pending, b: &Pending) -> bool {
     agree(tags.0.disc, tags.1.disc) && agree(tags.0.track, tags.1.track) && durations
 }
 
-fn song(
-    pending: &[Pending],
-    group: &[usize],
-    album: usize,
-    album_artist: Option<&str>,
-    copies: &HashMap<MediaId, usize>,
-) -> Song {
+fn song(pending: &[Pending], group: &[usize], album: usize, album_artist: Option<&str>) -> Song {
     let mut versions: Vec<&Pending> = group.iter().map(|&i| &pending[i]).collect();
     versions.sort_by(|a, b| {
         codec_rank(a.format.codec)
@@ -718,7 +741,7 @@ fn song(
                 path: p.row.path.clone(),
                 title: p.title.clone(),
                 format: p.format.clone(),
-                copies: copies.get(&p.row.media).copied().unwrap_or(0),
+                copies: p.copies,
             })
             .collect(),
         favourite: false,

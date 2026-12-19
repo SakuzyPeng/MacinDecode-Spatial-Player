@@ -564,6 +564,11 @@ fn only_identical_content_is_folded() {
     assert_eq!(versions.len(), 2);
     let kept = versions.iter().find(|v| v.copies == 1).unwrap();
     assert_eq!(kept.path, Path::new("/m/甲/Album/song.m4a"));
+    for row in &rows {
+        let (index, version) = catalog.version_for(row.media).unwrap();
+        assert_eq!(index, 0);
+        assert_eq!(version.content_id, row.content_id);
+    }
 }
 
 #[test]

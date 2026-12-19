@@ -677,3 +677,59 @@ fn undo_does_not_restore_other_song_title() {
         cat.songs[1].title
     );
 }
+
+#[test]
+fn playing_copy_still_has_bookmark() {
+    let (dir, mut app, ctx) = scanned_album();
+    let user = app.library.desired_browse.unwrap();
+    let original = dir.path().join("Music/Album/01 a.ec3");
+    let copy = dir.path().join("copy.ec3");
+    fs::copy(original, &copy).unwrap();
+    app.library.mutate(Mutation::Add(user, vec![copy]));
+    until(&mut app, &ctx, |a| a.library.catalog.copies == 1);
+    let entry = app.library.browse.as_ref().unwrap().entries[0].id;
+    app.play_browsed_entry(entry);
+    settle(&mut app, &ctx);
+    assert!(app.cursor.is_some());
+    assert!(
+        app.playing_song().is_some(),
+        "copy is playing, but has no matching song"
+    );
+}
+
+#[test]
+fn the_playback_bar_prefers_edited_titles_and_artists() {
+    let (_dir, mut app, ctx) = scanned_album();
+    let song = &app.library.catalog.songs[0];
+    let media = song.versions[0].media;
+    let ids = song.content_ids().map(str::to_owned).collect();
+    app.library.mutate(Mutation::EditMetadata {
+        content_ids: ids,
+        patch: crate::library::overrides::TrackMetadataPatch {
+            title: Some("Edited title".to_string()),
+            artist: Some("Edited artist".to_string()),
+            ..Default::default()
+        },
+    });
+    until(&mut app, &ctx, |a| {
+        a.library
+            .catalog
+            .songs
+            .iter()
+            .any(|s| s.title == "Edited title")
+    });
+    app.play_now(vec![media], 0);
+    settle(&mut app, &ctx);
+    app.shell.open(shell::Page::Songs);
+    let _ = ui_frame(&mut app, &ctx, 0.0, vec![]);
+    let frame = ui_frame(&mut app, &ctx, 0.1, vec![]);
+    let labels = painted_text(&frame)
+        .into_iter()
+        .filter(|(_, r, _)| r.top() > 670.0 && r.left() < 480.)
+        .map(|(s, ..)| s)
+        .collect::<Vec<_>>();
+    assert!(
+        labels.contains(&"Edited title".into()) && labels.contains(&"Edited artist".into()),
+        "bar={labels:?}"
+    );
+}
