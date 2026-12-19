@@ -824,3 +824,38 @@ fn an_edit_beats_the_tag_and_is_marked() {
     assert_eq!(fixed.track, Some(3));
     assert!(catalog.songs.iter().any(|s| s.title == "Unread"));
 }
+
+#[test]
+fn cover_merge_respects_user_album_artists_in_any_row_order() {
+    let mut rows = [
+        identified(
+            full("/m/a/1.m4a", "1", "A", "Live", Some("A"), Some("cover")),
+            "c1-a",
+        ),
+        identified(
+            full(
+                "/m/b/2.m4a",
+                "2",
+                "D",
+                "Live",
+                Some("D"),
+                Some("other cover"),
+            ),
+            "c1-b",
+        ),
+        identified(
+            full("/m/c/3.m4a", "3", "C", "Live", Some("C"), Some("cover")),
+            "c1-c",
+        ),
+    ];
+    let edits = album_artist_edit(&["c1-b"], "A");
+    let count = |rows: &[Row]| {
+        build_with(rows, &[], &edits, &Favourites::default())
+            .albums
+            .len()
+    };
+    let tagged_first = count(&rows);
+    rows.swap(0, 1);
+    let edited_first = count(&rows);
+    assert_eq!((tagged_first, edited_first), (2, 2));
+}

@@ -47,6 +47,7 @@ edit-info = 编辑信息…
 edit-song-title = 编辑歌曲信息
 edit-album-title = 编辑专辑信息
 edit-album-artist = 专辑艺人
+edit-inferred-artist = { $artist }（推断值，输入即可指定）
 edit-disc = 碟号
 edit-track = 音轨号
 edit-note = 修改保存在曲库里，不改动音频文件。清空一栏即恢复文件自身的值。

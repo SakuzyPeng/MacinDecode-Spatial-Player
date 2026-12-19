@@ -65,6 +65,7 @@ edit-info = Edit info…
 edit-song-title = Edit song info
 edit-album-title = Edit album info
 edit-album-artist = Album artist
+edit-inferred-artist = { $artist } (inferred, type to confirm)
 edit-disc = Disc
 edit-track = Track
 edit-note = Saved in the library; the audio files are not changed. Clear a field to use the file's own value.

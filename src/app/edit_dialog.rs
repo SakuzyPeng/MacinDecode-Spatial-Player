@@ -58,6 +58,8 @@ struct Entry {
 /// The open dialog.
 pub(super) struct EditDialog {
     album: bool,
+    // An inferred artist is a hint so entering that exact name is an edit.
+    artist_hint: Option<String>,
     /// What the edit is written under: every version of every song.
     content_ids: Vec<String>,
     /// Songs that cannot be edited yet: the scanner has not read them whole.
@@ -95,14 +97,14 @@ impl EditDialog {
             ),
             (
                 Field::AlbumArtist,
-                album.artist.named().unwrap_or_default().to_owned(),
+                song.album_artist.clone().unwrap_or_default(),
             ),
-            (Field::Genre, album.genre.clone().unwrap_or_default()),
-            (Field::Year, number(album.year)),
+            (Field::Genre, song.genre.clone().unwrap_or_default()),
+            (Field::Year, number(song.year)),
             (Field::Disc, number(song.disc)),
             (Field::Track, number(song.track)),
         ];
-        Self::new(false, &[song], values.into())
+        Self::new(false, &[song], values.into(), album.artist.named())
     }
 
     pub fn album(catalog: &Catalog, index: usize) -> Self {
@@ -115,17 +117,27 @@ impl EditDialog {
             ),
             (
                 Field::AlbumArtist,
-                album.artist.named().unwrap_or_default().to_owned(),
+                if songs.iter().any(|s| s.album_artist.is_some()) {
+                    album.artist.named().unwrap_or_default().to_owned()
+                } else {
+                    String::new()
+                },
             ),
             (Field::Genre, album.genre.clone().unwrap_or_default()),
             (Field::Year, number(album.year)),
         ];
-        Self::new(true, &songs, values.into())
+        Self::new(true, &songs, values.into(), album.artist.named())
     }
 
-    fn new(album: bool, songs: &[&Song], values: Vec<(Field, String)>) -> Self {
+    fn new(
+        album: bool,
+        songs: &[&Song],
+        values: Vec<(Field, String)>,
+        artist: Option<&str>,
+    ) -> Self {
         Self {
             album,
+            artist_hint: artist.map(str::to_owned),
             content_ids: songs
                 .iter()
                 .flat_map(|s| s.content_ids().map(str::to_owned))
@@ -286,12 +298,20 @@ impl EditDialog {
                             egui::text_edit::TextEditState::default(),
                         );
                     }
+                    let hint = if entry.field == Field::AlbumArtist
+                        && entry.initial.is_empty()
+                        && let Some(artist) = self.artist_hint.as_deref()
+                    {
+                        tr::edit_inferred_artist(artist)
+                    } else {
+                        tr::edit_file_value()
+                    };
                     ui.put(
                         field,
                         egui::TextEdit::singleline(&mut entry.value)
                             .id(id)
                             .interactive(enabled)
-                            .hint_text(tr::edit_file_value())
+                            .hint_text(hint)
                             .text_color(if changed {
                                 theme::ACCENT_TEXT
                             } else {
@@ -370,6 +390,7 @@ mod tests {
     fn dialog(values: &[(Field, &str)]) -> EditDialog {
         EditDialog {
             album: false,
+            artist_hint: None,
             content_ids: vec!["c1-a".into()],
             unidentified: 0,
             edited: false,
@@ -416,5 +437,98 @@ mod tests {
         assert_eq!(d.patch(), None);
         d.entries[0].value = "2001".into();
         assert_eq!(d.patch().expect("parses").year, Some(Some(2001)));
+    }
+
+    use crate::library::{
+        MediaInfo,
+        catalog::{Row, build_with},
+        overrides::{Favourites, Overrides, TrackOverride},
+    };
+    use crate::media::{
+        MediaCodec,
+        format::{Container, Format},
+        tags::Tags,
+    };
+    use crate::playlist::MediaId;
+    use std::sync::Arc;
+
+    fn make_row(i: i64, song: &str, id: Option<&str>) -> Row {
+        Row {
+            media: MediaId(i),
+            path: format!("/music/a/{i}.m4a").into(),
+            root: None,
+            unavailable: false,
+            content_id: id.map(String::from),
+            info: Arc::new(MediaInfo {
+                tags: Tags {
+                    title: Some(song.into()),
+                    artist: Some("Artist".into()),
+                    album: Some("Live".into()),
+                    year: Some(2020),
+                    genre: Some("Electronic".into()),
+                    ..Default::default()
+                },
+                format: Some(Format::new(MediaCodec::Ac4, Container::Mp4)),
+                cover: None,
+            }),
+        }
+    }
+
+    fn value(dialog: &EditDialog, f: Field) -> String {
+        dialog
+            .entries
+            .iter()
+            .find(|e| e.field == f)
+            .unwrap()
+            .value
+            .clone()
+    }
+
+    #[test]
+    fn song_year_and_genre_round_trip_independently_of_the_album() {
+        let rows = [make_row(1, "One", Some("a")), make_row(2, "Two", Some("b"))];
+        let before = build_with(&rows, &[], &Overrides::new(), &Favourites::default());
+        let mut d = EditDialog::song(&before, 1);
+        d.set(&tr::library_column_year(), "1999");
+        d.set(&tr::library_column_genre(), "Jazz");
+        let patch = d.patch().unwrap();
+        let edits: Overrides = d
+            .content_ids
+            .into_iter()
+            .map(|id| (id, TrackOverride::default().merged(&patch)))
+            .collect();
+        assert_eq!(edits["b"].year, Some(1999));
+        let after = build_with(&rows, &[], &edits, &Favourites::default());
+        assert!(after.songs[1].edited);
+        let d = EditDialog::song(&after, 1);
+        assert_eq!(
+            (value(&d, Field::Year), value(&d, Field::Genre)),
+            ("1999".into(), "Jazz".into())
+        );
+    }
+
+    #[test]
+    fn retyping_an_inferred_album_artist_joins_folders() {
+        let mut rows = [make_row(1, "One", Some("a")), make_row(2, "Two", Some("b"))];
+        Arc::make_mut(&mut rows[1].info).tags.artist = Some("Artist (other spelling)".into());
+        rows[1].path = "/music/b/2.m4a".into();
+        let before = build_with(&rows, &[], &Overrides::new(), &Favourites::default());
+        assert_eq!(before.albums.len(), 2);
+        let mut edits = Overrides::new();
+        for i in 0..2 {
+            let mut d = EditDialog::album(&before, i);
+            assert!(d.patch().unwrap().is_empty());
+            assert_eq!(value(&d, Field::AlbumArtist), "");
+            assert_eq!(d.artist_hint.as_deref(), before.albums[i].artist.named());
+            // No album-artist tag on either side. Confirm the same artist on both.
+            d.set(&tr::edit_album_artist(), "Artist");
+            let patch = d.patch().unwrap();
+            assert_eq!(patch.album_artist.as_deref(), Some("Artist"));
+            for id in d.content_ids {
+                edits.insert(id, TrackOverride::default().merged(&patch));
+            }
+        }
+        let after = build_with(&rows, &[], &edits, &Favourites::default());
+        assert_eq!(after.albums.len(), 1, "{edits:?}");
     }
 }
