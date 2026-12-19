@@ -701,12 +701,21 @@ struct Automatic {
 }
 
 /// The three modes with their names, worded when drawn.
-fn modes() -> [(LevelingMode, String); 3] {
+pub(super) fn modes() -> [(LevelingMode, String); 3] {
     [
         (LevelingMode::Off, tr::leveling_off()),
         (LevelingMode::Wait, tr::leveling_wait()),
         (LevelingMode::Fast, tr::leveling_fast()),
     ]
+}
+
+/// One mode's name.
+pub(super) fn mode_label(mode: LevelingMode) -> String {
+    modes()
+        .into_iter()
+        .find(|(value, _)| *value == mode)
+        .map(|(_, name)| name)
+        .unwrap_or_default()
 }
 
 /// `ui_kit`'s segmented controls borrow their labels.
@@ -715,7 +724,7 @@ fn borrowed(modes: &[(LevelingMode, String); 3]) -> [(LevelingMode, &str); 3] {
 }
 
 impl PlayerApp {
-    fn leveling_status(&self) -> String {
+    pub(super) fn leveling_status(&self) -> String {
         let duration = self
             .decoder
             .snapshot()

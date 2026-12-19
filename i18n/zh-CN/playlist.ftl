@@ -1,6 +1,8 @@
 ## 播放列表侧栏和“管理播放列表”窗口（src/playlist_ui.rs）。
 
 playlist-new = 新建播放列表
+playlist-now-playing = 正在播放
+playlist-system = 系统
 playlist-manage = 管理播放列表
 playlist-v1-backup = v1 备份 — { $file }
 playlist-loading = 正在载入…

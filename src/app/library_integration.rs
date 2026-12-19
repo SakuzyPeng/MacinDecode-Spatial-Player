@@ -188,6 +188,7 @@ impl PlayerApp {
         for notice in notices {
             match notice {
                 Notice::CoversWritten(keys) => self.covers.written(&keys),
+                Notice::Play(list, entry) => self.activate_entry(list, entry, true, false),
                 Notice::Boot(prefs, session) => {
                     // Before the first snapshot persist_state leaves the initial
                     // preference baseline untouched. Keep any intervening edit.
@@ -355,7 +356,7 @@ impl PlayerApp {
         }
     }
 
-    fn choose_folder(&mut self) {
+    pub(super) fn choose_folder(&mut self) {
         if self.file_picker.is_some() {
             return;
         }
@@ -462,6 +463,13 @@ impl PlayerApp {
                 self.save_browse_now();
                 self.library.mutate(mutation);
             }
+        }
+    }
+    /// Play from the library: the Now Playing list is replaced with `media`
+    /// and playback starts at `start` once the transaction has committed.
+    pub(super) fn play_now(&mut self, media: Vec<crate::playlist::MediaId>, start: usize) {
+        if !media.is_empty() {
+            self.library.mutate(Mutation::PlayNow { media, start });
         }
     }
     pub(super) fn play_browsed_entry(&mut self, id: EntryId) {

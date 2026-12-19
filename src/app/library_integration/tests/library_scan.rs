@@ -266,3 +266,48 @@ fn a_long_relink_offer_scrolls_to_its_last_candidate_and_dismiss_button() {
     settle(&mut app, &ctx);
     assert!(app.library.relink_prompts.is_empty());
 }
+
+/// Files found in a library folder become songs on the library pages, and
+/// playing one fills the Now Playing list and starts there, leaving the
+/// browsed list alone.
+#[test]
+fn playing_from_the_library_goes_through_the_now_playing_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let music = dir.path().join("Music").join("Album");
+    fs::create_dir_all(&music).unwrap();
+    // Two different streams: identical copies would be one song.
+    for (source, name) in [("48000-6ch.ec3", "01 a.ec3"), ("48000-2ch.ec3", "02 b.ec3")] {
+        fs::copy(fixture(source), music.join(name)).unwrap();
+    }
+    let (mut app, context) = open(dir.path());
+    settle(&mut app, &context);
+    let browsed = app.library.desired_browse.unwrap();
+    app.library.mutate(Mutation::AddRoot {
+        path: dir.path().join("Music"),
+        merge: false,
+    });
+    until(&mut app, &context, |app| {
+        app.library.catalog.songs.len() == 2
+    });
+    let catalog = Arc::clone(&app.library.catalog);
+    assert_eq!(catalog.albums.len(), 1);
+    let media: Vec<_> = catalog.albums[0]
+        .songs
+        .iter()
+        .map(|&s| catalog.songs[s].versions[0].media)
+        .collect();
+
+    app.play_now(media.clone(), 1);
+    until(&mut app, &context, |app| {
+        app.cursor
+            .as_ref()
+            .is_some_and(|c| c.entry.media == media[1])
+    });
+    settle(&mut app, &context);
+    let now = &app.library.summaries[0];
+    assert!(now.now_playing);
+    assert_eq!(now.count, 2);
+    assert_eq!(app.cursor.as_ref().unwrap().playlist, Some(now.id));
+    assert_eq!(app.library.desired_browse, Some(browsed));
+    assert!(app.playback_intent);
+}

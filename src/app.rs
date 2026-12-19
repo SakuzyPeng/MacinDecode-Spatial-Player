@@ -37,7 +37,9 @@ mod lyric_ui;
 pub(crate) mod meter_paint;
 mod room_settings;
 pub(crate) use room_settings::RoomMatrixUiState;
+mod pages;
 mod settings_window;
+mod shell;
 #[cfg(macinrender_output)]
 pub(crate) use settings_window::ActiveEngine;
 mod visual_settings;
@@ -154,6 +156,7 @@ pub struct PlayerApp {
     browse: BrowseState,
     cursor: Option<PlaybackCursor>,
     playlist_ui: playlist_ui::State,
+    shell: shell::Shell,
     covers: crate::cover_textures::CoverTextures,
     file_picker: Option<library_integration::FilePick>,
     /// The last library folder asked for, for the merge offer.
@@ -993,6 +996,7 @@ impl PlayerApp {
             browse: BrowseState::default(),
             cursor: None,
             playlist_ui: playlist_ui::State::default(),
+            shell: shell::Shell::default(),
             covers,
             file_picker: None,
             folder_request: None,
@@ -1550,8 +1554,9 @@ impl PlayerApp {
         clippy::too_many_lines,
         reason = "the endpoint picker and header share one tightly coupled egui panel"
     )]
-    fn draw_header(&mut self, root: &mut egui::Ui) {
-        let compact_header = root.available_width() < 1_100.0;
+    /// The output device chooser: a combo box `width` wide that applies a
+    /// change itself.
+    pub(super) fn device_combo(&mut self, ui: &mut egui::Ui, width: f32) {
         let output = self.output.snapshot();
         let devices = self.output.devices().to_vec();
         let preferred = self.output.preferred_device().clone();
@@ -1609,6 +1614,96 @@ impl PlayerApp {
                 .map_or_else(tr::device_select_scene, str::to_owned)
         };
         let mut selected = preferred.clone();
+        let popup_style = ui.style().clone();
+        let device_width = width;
+        ui.allocate_ui_with_layout(
+            egui::vec2(device_width, ui_kit::CONTROL_HEIGHT),
+            Layout::left_to_right(Align::Center),
+            |ui| {
+                if system_output {
+                    ui.disable();
+                }
+                egui::ComboBox::from_id_salt("output-device")
+                    .selected_text(preferred_label)
+                    .width(device_width)
+                    .truncate()
+                    .show_ui(ui, |ui| {
+                        ui.set_style(popup_style);
+                        let default_response = ui
+                            .add_enabled_ui(default_eligible, |ui| {
+                                ui.selectable_value(
+                                    &mut selected,
+                                    OutputDeviceSelection::SystemDefault,
+                                    tr::device_system_default(),
+                                )
+                            })
+                            .inner;
+                        if !default_eligible {
+                            let reason = default_device
+                                .and_then(|device| device.spatial_error())
+                                .map_or_else(
+                                    || tr::device_default_too_small(required_objects.unwrap_or(0)),
+                                    str::to_owned,
+                                );
+                            default_response.on_hover_text(reason);
+                        }
+                        ui.separator();
+                        for device in &devices {
+                            let required_objects = self.output.required_dynamic_objects(
+                                source_objects,
+                                self.scene_signature(),
+                                Some(device),
+                            );
+                            let capacity = device.max_dynamic_objects();
+                            let eligible = required_objects.is_none()
+                                || capacity.is_some_and(|available| {
+                                    available >= required_objects.unwrap_or(0)
+                                });
+                            let label = if device.is_default() {
+                                tr::device_default_suffix(device.label())
+                            } else {
+                                device.label().to_owned()
+                            };
+                            let response = ui
+                                .add_enabled_ui(eligible, |ui| {
+                                    ui.selectable_value(
+                                        &mut selected,
+                                        OutputDeviceSelection::EndpointId(device.id().to_owned()),
+                                        label,
+                                    )
+                                })
+                                .inner;
+                            if !eligible {
+                                let reason = device.spatial_error().map_or_else(
+                                    || {
+                                        tr::device_too_small(
+                                            capacity.unwrap_or(0),
+                                            required_objects.unwrap_or(0),
+                                        )
+                                    },
+                                    str::to_owned,
+                                );
+                                response.on_hover_text(reason);
+                            }
+                        }
+                        ui.separator();
+                        ui.add_enabled(false, egui::Label::new(device_detail));
+                    });
+            },
+        );
+        if selected != preferred {
+            let mut settings = self.output.settings().clone();
+            if settings.mode.resolved() == SpatialBackendKind::SafBinaural {
+                settings.stereo_device = selected;
+            } else {
+                settings.native_device = selected;
+            }
+            self.change_output_settings(settings, ui.ctx());
+        }
+    }
+
+    fn draw_header(&mut self, root: &mut egui::Ui) {
+        let compact_header = root.available_width() < 1_100.0;
         egui::Panel::top("header")
             .exact_size(72.0)
             .frame(
@@ -1619,6 +1714,16 @@ impl PlayerApp {
             .show(root, |ui| {
                 ui.add_space(14.0);
                 ui.horizontal(|ui| {
+                    if ui
+                        .add(
+                            egui::Button::new(tr::shell_back_to_library())
+                                .min_size(egui::vec2(0.0, ui_kit::CONTROL_HEIGHT)),
+                        )
+                        .clicked()
+                    {
+                        self.shell.leave_stage();
+                    }
+                    ui.add_space(8.0);
                     ui.vertical(|ui| {
                         ui.label(
                             RichText::new("MacinDecode Spatial Player")
@@ -1635,7 +1740,6 @@ impl PlayerApp {
                         );
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let popup_style = ui.style().clone();
                         ui_kit::control_row(ui);
                         if ui.button(tr::header_about()).clicked() {
                             self.about.open = !self.about.open;
@@ -1657,88 +1761,7 @@ impl PlayerApp {
                             self.toggle_settings(false, ui.ctx());
                         }
                         let device_width = if compact_header { 160.0 } else { 220.0 };
-                        ui.allocate_ui_with_layout(
-                            egui::vec2(device_width, ui_kit::CONTROL_HEIGHT),
-                            Layout::left_to_right(Align::Center),
-                            |ui| {
-                                if system_output {
-                                    ui.disable();
-                                }
-                                egui::ComboBox::from_id_salt("output-device")
-                                    .selected_text(preferred_label)
-                                    .width(device_width)
-                                    .truncate()
-                                    .show_ui(ui, |ui| {
-                                        ui.set_style(popup_style);
-                                        let default_response = ui
-                                            .add_enabled_ui(default_eligible, |ui| {
-                                                ui.selectable_value(
-                                                    &mut selected,
-                                                    OutputDeviceSelection::SystemDefault,
-                                                    tr::device_system_default(),
-                                                )
-                                            })
-                                            .inner;
-                                        if !default_eligible {
-                                            let reason = default_device
-                                                .and_then(|device| device.spatial_error())
-                                                .map_or_else(
-                                                    || {
-                                                        tr::device_default_too_small(
-                                                            required_objects.unwrap_or(0),
-                                                        )
-                                                    },
-                                                    str::to_owned,
-                                                );
-                                            default_response.on_hover_text(reason);
-                                        }
-                                        ui.separator();
-                                        for device in &devices {
-                                            let required_objects =
-                                                self.output.required_dynamic_objects(
-                                                    source_objects,
-                                                    self.scene_signature(),
-                                                    Some(device),
-                                                );
-                                            let capacity = device.max_dynamic_objects();
-                                            let eligible = required_objects.is_none()
-                                                || capacity.is_some_and(|available| {
-                                                    available >= required_objects.unwrap_or(0)
-                                                });
-                                            let label = if device.is_default() {
-                                                tr::device_default_suffix(device.label())
-                                            } else {
-                                                device.label().to_owned()
-                                            };
-                                            let response = ui
-                                                .add_enabled_ui(eligible, |ui| {
-                                                    ui.selectable_value(
-                                                        &mut selected,
-                                                        OutputDeviceSelection::EndpointId(
-                                                            device.id().to_owned(),
-                                                        ),
-                                                        label,
-                                                    )
-                                                })
-                                                .inner;
-                                            if !eligible {
-                                                let reason = device.spatial_error().map_or_else(
-                                                    || {
-                                                        tr::device_too_small(
-                                                            capacity.unwrap_or(0),
-                                                            required_objects.unwrap_or(0),
-                                                        )
-                                                    },
-                                                    str::to_owned,
-                                                );
-                                                response.on_hover_text(reason);
-                                            }
-                                        }
-                                        ui.separator();
-                                        ui.add_enabled(false, egui::Label::new(device_detail));
-                                    });
-                            },
-                        );
+                        self.device_combo(ui, device_width);
                         if !compact_header {
                             ui.label(
                                 RichText::new(tr::header_output_device().to_uppercase())
@@ -1759,15 +1782,6 @@ impl PlayerApp {
                     Stroke::new(1.0, theme::BORDER),
                 );
             });
-        if selected != preferred {
-            let mut settings = self.output.settings().clone();
-            if settings.mode.resolved() == SpatialBackendKind::SafBinaural {
-                settings.stereo_device = selected;
-            } else {
-                settings.native_device = selected;
-            }
-            self.change_output_settings(settings, root.ctx());
-        }
     }
 
     fn scene_signature(&self) -> Option<&crate::decoder::SceneSignature> {
@@ -3690,7 +3704,7 @@ impl PlayerApp {
         clippy::too_many_lines,
         reason = "transport layout and its immediate seek actions are intentionally colocated"
     )]
-    fn draw_transport(&mut self, root: &mut egui::Ui) {
+    pub(super) fn transport_state(&self) -> TransportState {
         let output_phase = self.output.snapshot().phase();
         let has_source = self.demo || self.cursor.is_some();
         let retry_failed_decode =
@@ -3712,7 +3726,6 @@ impl PlayerApp {
         };
         let can_previous = self.can_select_neighbor(PlaylistStep::Previous);
         let can_next = self.can_select_neighbor(PlaylistStep::Next);
-        let mut selected_mode = self.effective_playback_mode();
         let (duration_frames, sample_rate, seekable) =
             self.decoder
                 .snapshot()
@@ -3726,6 +3739,37 @@ impl PlayerApp {
                             .is_some_and(|first| metrics.can_seek_to(first)),
                     )
                 });
+        TransportState {
+            output_phase,
+            has_source,
+            retry_failed_decode,
+            measuring,
+            can_toggle,
+            playing,
+            can_previous,
+            can_next,
+            duration_frames,
+            sample_rate,
+            seekable,
+        }
+    }
+
+    #[allow(
+        clippy::too_many_lines,
+        reason = "the stage's transport is laid out in one place"
+    )]
+    fn draw_transport(&mut self, root: &mut egui::Ui) {
+        let TransportState {
+            playing,
+            can_previous,
+            can_toggle,
+            can_next,
+            duration_frames,
+            sample_rate,
+            seekable,
+            ..
+        } = self.transport_state();
+        let mut selected_mode = self.effective_playback_mode();
         let (action, timeline) = egui::Panel::bottom("transport")
             .exact_size(136.0)
             .frame(
@@ -3840,6 +3884,26 @@ impl PlayerApp {
             })
             .inner;
 
+        self.apply_transport(action, &timeline, selected_mode);
+    }
+
+    /// Carry out what a transport control asked for: a button, a seek or a
+    /// playback mode.
+    pub(super) fn apply_transport(
+        &mut self,
+        action: Option<TransportAction>,
+        timeline: &TimelineInteraction,
+        selected_mode: PlaybackMode,
+    ) {
+        let TransportState {
+            output_phase,
+            has_source,
+            retry_failed_decode,
+            measuring,
+            playing,
+            sample_rate,
+            ..
+        } = self.transport_state();
         if self.effective_playback_mode() != selected_mode {
             if self.demo {
                 self.demo_playback_mode = selected_mode;
@@ -3899,8 +3963,27 @@ impl PlayerApp {
     }
 }
 
+/// What the transport controls can do right now.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent facts about the playback state, read together"
+)]
+pub(super) struct TransportState {
+    output_phase: OutputPhase,
+    has_source: bool,
+    retry_failed_decode: bool,
+    measuring: bool,
+    pub can_toggle: bool,
+    pub playing: bool,
+    pub can_previous: bool,
+    pub can_next: bool,
+    pub duration_frames: Option<u64>,
+    pub sample_rate: u32,
+    pub seekable: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum TransportAction {
+pub(super) enum TransportAction {
     Previous,
     Toggle,
     Next,
@@ -4045,7 +4128,7 @@ fn paint_pause_icon(ui: &egui::Ui, button_rect: egui::Rect, enabled: bool) {
 }
 
 #[derive(Default)]
-struct TimelineInteraction {
+pub(super) struct TimelineInteraction {
     seek_target: Option<u64>,
     dragging: bool,
 }
@@ -4336,11 +4419,17 @@ impl eframe::App for PlayerApp {
                 Instant::now(),
             );
         }
-        self.draw_header(root);
-        self.draw_source_sidebar(root);
-        self.draw_transport(root);
-        self.draw_meter_bank(root, mirror_frame.as_ref());
-        self.draw_scene(root, mirror_frame.as_ref());
+        if self.shell.page == shell::Page::Stage {
+            self.draw_header(root);
+            self.draw_source_sidebar(root);
+            self.draw_transport(root);
+            self.draw_meter_bank(root, mirror_frame.as_ref());
+            self.draw_scene(root, mirror_frame.as_ref());
+        } else {
+            self.draw_rail(root);
+            self.draw_playback_bar(root);
+            self.draw_page(root);
+        }
         self.cover_dialog(&context);
         self.draw_bitstream_details_window(&context);
         self.draw_diagnostics_window(&context);

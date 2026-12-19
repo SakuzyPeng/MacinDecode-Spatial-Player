@@ -8,6 +8,7 @@ mod export_layout;
 #[cfg(macinrender_output)]
 mod head_hold;
 mod library_scan;
+mod screens;
 
 fn open(path: &Path) -> (PlayerApp, egui::Context) {
     let context = egui::Context::default();

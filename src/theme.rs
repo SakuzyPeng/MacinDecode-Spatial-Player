@@ -32,6 +32,12 @@ pub const TEXT_SECONDARY: Color32 = Color32::from_rgb(92, 78, 60);
 pub const LABEL: Color32 = Color32::from_rgb(119, 104, 82);
 /// Ink for what is playing or chosen.
 pub const ACCENT_TEXT: Color32 = Color32::from_rgb(156, 82, 29);
+/// Side columns and table headers.
+pub const SIDE: Color32 = Color32::from_rgb(246, 240, 230);
+/// The stage's left column and the playback bar's controls.
+pub const PANEL: Color32 = Color32::from_rgb(244, 237, 226);
+/// A pressed toggle; its text is `ACCENT_TEXT`.
+pub const PRESSED: Color32 = Color32::from_rgb(239, 227, 209);
 
 pub fn install(context: &egui::Context) {
     install_ui_font(context);

@@ -54,7 +54,7 @@ pub struct Format {
 }
 
 impl Format {
-    const fn new(codec: MediaCodec, container: Container) -> Self {
+    pub(crate) const fn new(codec: MediaCodec, container: Container) -> Self {
         Self {
             codec,
             container,

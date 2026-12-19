@@ -1,6 +1,8 @@
 ## The playlist sidebar and the Manage playlists window (src/playlist_ui.rs).
 
 playlist-new = New playlist
+playlist-now-playing = Now Playing
+playlist-system = System
 playlist-manage = Manage playlists
 playlist-v1-backup = v1 backup — { $file }
 playlist-loading = Loading…

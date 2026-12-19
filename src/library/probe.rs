@@ -52,6 +52,8 @@ pub enum Origin {
     Tag,
     FileName,
     Folder,
+    /// Decided by most of an album's songs.
+    Majority,
 }
 
 impl MediaInfo {

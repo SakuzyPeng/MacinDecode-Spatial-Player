@@ -496,6 +496,40 @@ impl PlayerApp {
         self.settings_open = true;
     }
 
+    /// The settings page: the same sections as the settings window, drawn
+    /// in the main window in the window's place.
+    pub(super) fn draw_settings_page(&mut self, ui: &mut egui::Ui) {
+        let mut settings = self.output.settings().clone();
+        let head = self.output.head_snapshot();
+        let mut manual = None;
+        let mut recenter = false;
+        let busy = (self.pending_output_change.is_some() && self.waiting_for_device.is_none())
+            || self.sofa_picker.is_some()
+            || self.sofa.busy()
+            || self.hptf_picker.is_some()
+            || self.hptf.importing()
+            || self.room_picker.is_some()
+            || self.rooms.busy();
+        let context = ui.ctx().clone();
+        self.draw_unified_settings_contents(
+            ui,
+            &mut settings,
+            &head,
+            busy,
+            &context,
+            &mut manual,
+            &mut recenter,
+        );
+        self.change_output_settings(settings, &context);
+        if let Some(angles) = manual {
+            self.output.manual_head(angles);
+            self.preferences.manual_head = angles;
+        }
+        if recenter {
+            self.recenter_listener();
+        }
+    }
+
     /// Unified native Settings viewport combining Audio & Visual settings.
     pub(super) fn draw_unified_settings_window(&mut self, context: &egui::Context) {
         if !self.settings_open {

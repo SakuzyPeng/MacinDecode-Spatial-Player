@@ -1,5 +1,6 @@
 //! A single database owner. UI messages contain identities and immutable snapshots,
 //! never a SQLite connection or a media file handle.
+pub mod catalog;
 mod cover;
 mod folder;
 mod probe;
@@ -55,6 +56,11 @@ pub enum Mutation {
     ResolveRelink {
         prompt: Box<RelinkPrompt>,
         from: Option<MediaId>,
+    },
+    /// Fill the Now Playing list with these rows and play the one at `start`.
+    PlayNow {
+        media: Vec<MediaId>,
+        start: usize,
     },
 }
 enum Command {
@@ -143,10 +149,14 @@ enum Event {
     Relink(Vec<store::RelinkPrompt>),
     PendingRelinks(Vec<store::RelinkPrompt>),
     FileIndex(crate::file_catalog::Kind, Vec<crate::file_catalog::Entry>),
+    Catalog(Arc<catalog::Catalog>),
+    Play(PlaylistId, crate::playlist::Entry),
     Done,
 }
 pub enum Notice {
     Boot(Box<AppPreferences>, SessionState),
+    /// A `PlayNow` list was written: play this entry of it.
+    Play(PlaylistId, crate::playlist::Entry),
     CoversWritten(Vec<String>),
     PlayingChanged {
         old: Option<Arc<PlaylistSnapshot>>,
@@ -184,6 +194,8 @@ pub struct LibraryController {
     pub relink_prompts: Vec<store::RelinkPrompt>,
     pub sofa_index: Option<Vec<crate::file_catalog::Entry>>,
     pub hptf_index: Option<Vec<crate::file_catalog::Entry>>,
+    /// Albums, songs and artists; rebuilt after the library settles.
+    pub catalog: Arc<catalog::Catalog>,
 }
 impl LibraryController {
     #[cfg(macinrender_output)]
@@ -252,6 +264,7 @@ impl LibraryController {
             last_underruns: None,
             roots: Vec::new(),
             relink_prompts: Vec::new(),
+            catalog: Arc::default(),
         }
     }
     pub fn rescan(&mut self) {
@@ -417,6 +430,8 @@ impl LibraryController {
                         self.relink_prompts.push(prompt);
                     }
                 }
+                Event::Catalog(catalog) => self.catalog = catalog,
+                Event::Play(list, entry) => notices.push(Notice::Play(list, entry)),
                 Event::Recovered => {
                     self.error = None;
                     self.set_message(tr::library_recovered);
@@ -439,6 +454,55 @@ impl LibraryController {
 impl Drop for LibraryController {
     fn drop(&mut self) {
         self.shutdown();
+    }
+}
+
+/// When to rebuild the catalog: once the library thread has been quiet for
+/// `CATALOG_QUIET`, and during a long scan at least every `CATALOG_MAX_AGE`.
+const CATALOG_QUIET: std::time::Duration = std::time::Duration::from_millis(250);
+const CATALOG_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(2);
+
+struct CatalogSchedule {
+    dirty: bool,
+    built: Option<std::time::Instant>,
+}
+impl Default for CatalogSchedule {
+    fn default() -> Self {
+        Self {
+            dirty: true,
+            built: None,
+        }
+    }
+}
+enum Next {
+    Command(Box<Command>),
+    Rebuild,
+    Closed,
+}
+impl CatalogSchedule {
+    fn next(&self, commands: &Receiver<Command>) -> Next {
+        if !self.dirty {
+            return commands
+                .recv()
+                .map_or(Next::Closed, |c| Next::Command(Box::new(c)));
+        }
+        // A busy queue, such as a long scan, still gets a fresh catalog once
+        // per `CATALOG_MAX_AGE`; a single change after a quiet spell at once.
+        if self.built.is_none_or(|at| at.elapsed() >= CATALOG_MAX_AGE) {
+            return Next::Rebuild;
+        }
+        match commands.recv_timeout(CATALOG_QUIET) {
+            Ok(command) => Next::Command(Box::new(command)),
+            Err(mpsc::RecvTimeoutError::Timeout) => Next::Rebuild,
+            Err(mpsc::RecvTimeoutError::Disconnected) => Next::Closed,
+        }
+    }
+    fn touch(&mut self) {
+        self.dirty = true;
+    }
+    fn built(&mut self) {
+        self.dirty = false;
+        self.built = Some(std::time::Instant::now());
     }
 }
 
@@ -574,9 +638,39 @@ fn run(
     if let Some(store) = &store {
         scan_all(store, &watch);
     }
-    while let Ok(command) = commands.recv() {
+    let mut catalog = CatalogSchedule::default();
+    loop {
+        let command = match catalog.next(commands) {
+            Next::Command(command) => *command,
+            Next::Rebuild => {
+                if let Some(store) = &store {
+                    match store.catalog_rows() {
+                        Ok((rows, roots)) => {
+                            emit(Event::Catalog(Arc::new(catalog::build(&rows, &roots))));
+                        }
+                        Err(e) => emit(Event::Error(format!("Cannot list the library: {e}"))),
+                    }
+                }
+                catalog.built();
+                continue;
+            }
+            Next::Closed => break,
+        };
         if matches!(command, Command::Shutdown) {
             break;
+        }
+        // Everything but a lookup or a saved preference can change what the
+        // library holds.
+        if !matches!(
+            command,
+            Command::Watch { .. }
+                | Command::Browse(..)
+                | Command::Session(_)
+                | Command::Preferences(_)
+                | Command::FileIndex(..)
+                | Command::OpenContainingFolder(_)
+        ) {
+            catalog.touch();
         }
         // Probe results come from the scan thread: no interface command is
         // waiting on them, so they do not count towards `Done`.
@@ -780,6 +874,13 @@ fn run(
                             watch.revision = watch.revision.saturating_add(1);
                             if let Some(view) = change.view {
                                 watch.browse = Some(view);
+                            }
+                            if let Some((list, entry)) = change.play
+                                && let Some(entry) =
+                                    store.list(list)?.and_then(|l| l.entry(entry).cloned())
+                            {
+                                watch.playing = Some(list);
+                                emit(Event::Play(list, entry));
                             }
                             if let Some((media, error)) = change.media_error {
                                 emit(Event::MediaError {
