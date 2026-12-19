@@ -201,7 +201,7 @@ fn draw_settings_band(
 
 /// The search results: a ruled table of the sections that matched, each
 /// with the settings that did. A click opens the section and ends the search.
-fn draw_search_results(ui: &mut egui::Ui, query: &mut String, section: &mut SettingsSection) {
+fn draw_search_results(ui: &mut egui::Ui, query: &str) -> Option<SettingsSection> {
     const ROW: f32 = 40.0;
     const NAME: f32 = 220.0;
     let hits = search::find(query);
@@ -212,8 +212,10 @@ fn draw_search_results(ui: &mut egui::Ui, query: &mut String, section: &mut Sett
                 .size(12.0)
                 .color(theme::LABEL),
         );
-        return;
+        return None;
     }
+    let mut clicked = None;
+    ui.spacing_mut().item_spacing.y = 0.0;
     let width = ui.available_width();
     let clip = ui.clip_rect();
     let rule = |ui: &egui::Ui, y: f32, colour| {
@@ -263,6 +265,8 @@ fn draw_search_results(ui: &mut egui::Ui, query: &mut String, section: &mut Sett
     let mut bottom = header.bottom();
     for hit in hits {
         let (row, response) = ui.allocate_exact_size(egui::vec2(width, ROW), egui::Sense::click());
+        response
+            .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &hit.label));
         let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
         if response.hovered() {
             ui.painter().rect_filled(
@@ -282,8 +286,7 @@ fn draw_search_results(ui: &mut egui::Ui, query: &mut String, section: &mut Sett
         rule(ui, row.bottom(), theme::RULE_SOFT);
         bottom = row.bottom();
         if response.clicked() {
-            *section = hit.section;
-            query.clear();
+            clicked = Some(hit.section);
         }
     }
     ui.painter().line_segment(
@@ -293,6 +296,7 @@ fn draw_search_results(ui: &mut egui::Ui, query: &mut String, section: &mut Sett
         ],
         Stroke::new(1.0, theme::RULE_SOFT),
     );
+    clicked
 }
 
 #[allow(
@@ -474,13 +478,13 @@ struct NavExtras {
 )]
 fn draw_sidebar(
     root: &mut egui::Ui,
-    section: &mut SettingsSection,
+    section: SettingsSection,
     settings: &OutputSettings,
     active_engine: Option<ActiveEngine>,
     fixed_bed: bool,
     engines: &[ActiveEngine],
     extras: &mut NavExtras,
-) {
+) -> Option<SettingsSection> {
     use super::shell::{CELL, TOP_BAND};
     egui::Panel::left("settings-sidebar")
         .resizable(false)
@@ -552,10 +556,12 @@ fn draw_sidebar(
                         active_engine,
                         fixed_bed,
                         engines,
-                        extras,
-                    );
-                });
-        });
+                        extras.library_folders,
+                    )
+                })
+                .inner
+        })
+        .inner
 }
 
 /// The settings section column, as wide as design A asks.
@@ -640,13 +646,13 @@ fn section_cell(
 )]
 fn draw_navigation(
     ui: &mut egui::Ui,
-    section: &mut SettingsSection,
+    section: SettingsSection,
     settings: &OutputSettings,
     active_engine: Option<ActiveEngine>,
     fixed_bed: bool,
     engines: &[ActiveEngine],
-    extras: &mut NavExtras,
-) {
+    library_folders: usize,
+) -> Option<SettingsSection> {
     let (head_tag, head_hint) = if fixed_bed {
         (
             tr::settings_nav_head_fixed(),
@@ -656,20 +662,21 @@ fn draw_navigation(
         (settings.head_source.tag(), settings.head_source.name())
     };
     let width = ui.available_width();
+    let mut clicked = None;
     let mut row = |ui: &mut egui::Ui, target, label: &str, tag: (&str, _), dot| {
         let (rect, _) =
             ui.allocate_exact_size(egui::vec2(width, super::shell::CELL), egui::Sense::hover());
         let response = section_cell(
             ui,
             rect,
-            *section == target,
+            section == target,
             label,
             tag,
             dot,
             &format!("settings-section-{target:?}"),
         );
         if response.clicked() {
-            *section = target;
+            clicked = Some(target);
         }
         response
     };
@@ -738,12 +745,19 @@ fn draw_navigation(
         ui,
         SettingsSection::Library,
         &tr::playlist_library_folders(),
-        (&extras.library_folders.to_string(), theme::LABEL),
+        (&library_folders.to_string(), theme::LABEL),
         None,
     );
+    clicked
 }
 
 impl PlayerApp {
+    /// An explicit selection, including a click on the current section, ends a search.
+    pub(super) fn select_settings_section(&mut self, section: SettingsSection) {
+        self.settings_section = section;
+        self.settings_query.clear();
+    }
+
     /// The settings page: output, renderers, headphones, head tracking,
     /// visuals and language, in the main window.
     pub(super) fn draw_settings_page(&mut self, ui: &mut egui::Ui) {
@@ -796,15 +810,17 @@ impl PlayerApp {
             library_folders: self.library.roots.len(),
             about: false,
         };
-        draw_sidebar(
+        if let Some(section) = draw_sidebar(
             root,
-            &mut self.settings_section,
+            self.settings_section,
             settings,
             active_engine,
             fixed_bed,
             available_engines(),
             &mut extras,
-        );
+        ) {
+            self.select_settings_section(section);
+        }
         if extras.about {
             self.about.open = !self.about.open;
         }
@@ -834,12 +850,13 @@ impl PlayerApp {
             .show(root, |ui| {
                 // Cards become ruled regions whose rules reach the column's
                 // edges, so the margin is inside the scrolled content.
+                let searching = !self.settings_query.trim().is_empty();
+                let scroll_section = (!searching).then_some(self.settings_section as u8);
                 egui::ScrollArea::vertical()
-                    .id_salt(("unified-settings-scroll", self.settings_section as u8))
+                    .id_salt(("unified-settings-scroll", scroll_section))
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         // Search results are a table flush under the band.
-                        let searching = !self.settings_query.trim().is_empty();
                         egui::Frame::NONE
                             .inner_margin(egui::Margin {
                                 left: 22,
@@ -849,11 +866,11 @@ impl PlayerApp {
                             })
                             .show(ui, |ui| {
                                 if searching {
-                                    draw_search_results(
-                                        ui,
-                                        &mut self.settings_query,
-                                        &mut self.settings_section,
-                                    );
+                                    if let Some(section) =
+                                        draw_search_results(ui, &self.settings_query)
+                                    {
+                                        self.select_settings_section(section);
+                                    }
                                     return;
                                 }
                                 ui_kit::ruled(|| match self.settings_section {
@@ -931,7 +948,7 @@ impl PlayerApp {
                                             )
                                             .clicked()
                                             {
-                                                self.settings_section = SettingsSection::Head;
+                                                self.select_settings_section(SettingsSection::Head);
                                             }
                                         });
                                     }
@@ -1164,7 +1181,7 @@ impl PlayerApp {
         ui.add_enabled_ui(editable, |ui| {
             if let Some(engine) = draw_engine_cards(ui, available_engines(), active) {
                 if Some(engine) == active {
-                    self.settings_section = engine.section();
+                    self.select_settings_section(engine.section());
                 } else {
                     engine.apply_to(settings);
                 }

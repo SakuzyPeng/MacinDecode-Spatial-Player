@@ -5048,3 +5048,52 @@ fn a_settings_search_result_opens_its_section() {
     assert_eq!(app.settings_section, SettingsSection::Head);
     assert!(app.settings_query.is_empty());
 }
+
+#[test]
+fn settings_sidebar_exits_search_even_when_reselecting_the_current_section() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    crate::theme::install(&ctx);
+    settle(&mut app, &ctx);
+    app.shell.page = shell::Page::Settings;
+    let _ = ui_frame(&mut app, &ctx, 0., vec![]);
+    for time in [0.1, 1.1] {
+        let frame = ui_frame(&mut app, &ctx, time, vec![]);
+        let search = visible_label(&frame, &tr::settings_search_hint());
+        click_widget(&mut app, &ctx, search.center(), time + 0.1);
+        let frame = ui_frame(
+            &mut app,
+            &ctx,
+            time + 0.2,
+            vec![egui::Event::Text("no-such-setting".into())],
+        );
+        assert_eq!(app.settings_query, "no-such-setting");
+        let visual = visible_label(&frame, &tr::settings_nav_visual());
+        assert!(visual.right() < crate::app::settings_window::SIDEBAR_WIDTH);
+        click_widget(&mut app, &ctx, visual.center(), time + 0.3);
+        let frame = ui_frame(&mut app, &ctx, time + 0.4, vec![]);
+        assert_eq!(app.settings_section, SettingsSection::Visual);
+        assert!(app.settings_query.is_empty());
+        visible_label(&frame, &tr::visual_import_png());
+    }
+}
+
+#[test]
+fn stage_visual_settings_opens_the_controls_after_a_search() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    settle(&mut app, &ctx);
+    app.shell.page = shell::Page::Settings;
+    app.settings_query = tr::head_pitch();
+    let _ = ui_frame(&mut app, &ctx, 0., vec![]);
+    app.shell.enter_stage();
+    app.scene_renderer_ready = true;
+    let menu = stage_options(&mut app, &ctx, 0.1);
+    let visual = visible_label(&menu, &tr::stage_visual_settings());
+    click_widget(&mut app, &ctx, visual.center(), 0.4);
+    let frame = ui_frame(&mut app, &ctx, 0.5, vec![]);
+    assert_eq!(app.shell.page, shell::Page::Settings);
+    assert_eq!(app.settings_section, SettingsSection::Visual);
+    assert!(app.settings_query.is_empty());
+    visible_label(&frame, &tr::visual_import_png());
+}

@@ -152,10 +152,11 @@ The **Settings** page replaces the Audio settings and Visual settings windows. I
 column on the left, one two-line cell each (the name and its state), lined up with the navigation rail: output
 and render mode, each renderer, headphones, head tracking, **Visual & Stage** (how the scene is drawn), language
 and **Library folders**. **About** is fixed at the bottom, shows the version and opens the third-party licences.
-The top line on the right names the section and shows the current output, or what went wrong; at its right end,
-**Search settings** finds a setting or a section by the name the page shows (in the interface language), lists the
-sections that hold it with the matching settings, and opens a section when you click its row. Each section's contents
-are regions divided by rules; the renderers sit in one row of cells, the chosen one marked by an accent bar on top. Changing anything never interrupts decoding of the current track.
+The top line on the right names the section and shows the current output or an error. In **Search settings**,
+enter a setting or section name in the interface language. Click a result or a section in the sidebar to clear
+the search and open that section. Opening **Visual settings** from the stage also clears the search.
+Lines separate the controls in each section. An accent bar marks the selected renderer.
+Changing settings never interrupts decoding of the current track.
 
 **Library folders** adds, removes and rescans folders. The player reads their files in the background and
 fingerprints each one by its audio, pausing for ten seconds whenever playback stutters. When a file moves into

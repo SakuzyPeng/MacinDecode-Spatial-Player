@@ -31,9 +31,9 @@ fn click_language_row(engines: &[ActiveEngine], height: f32) {
                 ..Default::default()
             },
             |root| {
-                draw_sidebar(
+                if let Some(clicked) = draw_sidebar(
                     root,
-                    &mut section,
+                    section,
                     &settings,
                     engines.last().copied(),
                     false,
@@ -42,7 +42,9 @@ fn click_language_row(engines: &[ActiveEngine], height: f32) {
                         library_folders: 0,
                         about: false,
                     },
-                );
+                ) {
+                    section = clicked;
+                }
             },
         );
         output.textures_delta.clear();

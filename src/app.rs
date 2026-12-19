@@ -3097,7 +3097,7 @@ impl PlayerApp {
                             ui.close();
                         }
                         if ui.button(tr::stage_visual_settings()).clicked() {
-                            self.settings_section = settings_window::SettingsSection::Visual;
+                            self.select_settings_section(settings_window::SettingsSection::Visual);
                             self.shell.open(shell::Page::Settings);
                             ui.close();
                         }
