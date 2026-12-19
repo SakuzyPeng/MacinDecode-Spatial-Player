@@ -268,11 +268,7 @@ fn a_long_relink_offer_scrolls_to_its_last_candidate_and_dismiss_button() {
     assert!(app.library.relink_prompts.is_empty());
 }
 
-/// Files found in a library folder become songs on the library pages, and
-/// playing one fills the Now Playing list and starts there, leaving the
-/// browsed list alone.
-#[test]
-fn playing_from_the_library_goes_through_the_now_playing_list() {
+fn scanned_album() -> (tempfile::TempDir, PlayerApp, egui::Context) {
     let dir = tempfile::tempdir().unwrap();
     let music = dir.path().join("Music").join("Album");
     fs::create_dir_all(&music).unwrap();
@@ -282,7 +278,9 @@ fn playing_from_the_library_goes_through_the_now_playing_list() {
     }
     let (mut app, context) = open(dir.path());
     settle(&mut app, &context);
-    let browsed = app.library.desired_browse.unwrap();
+    let mut settings = app.output.settings().clone();
+    settings.null_output = true;
+    app.output.install_settings(settings);
     app.library.mutate(Mutation::AddRoot {
         path: dir.path().join("Music"),
         merge: false,
@@ -290,6 +288,16 @@ fn playing_from_the_library_goes_through_the_now_playing_list() {
     until(&mut app, &context, |app| {
         app.library.catalog.songs.len() == 2
     });
+    (dir, app, context)
+}
+
+/// Files found in a library folder become songs on the library pages, and
+/// playing one fills the Now Playing list and starts there, leaving the
+/// browsed list alone.
+#[test]
+fn playing_from_the_library_goes_through_the_now_playing_list() {
+    let (_dir, mut app, context) = scanned_album();
+    let browsed = app.library.desired_browse.unwrap();
     let catalog = Arc::clone(&app.library.catalog);
     assert_eq!(catalog.albums.len(), 1);
     let media: Vec<_> = catalog.albums[0]
@@ -311,4 +319,69 @@ fn playing_from_the_library_goes_through_the_now_playing_list() {
     assert_eq!(app.cursor.as_ref().unwrap().playlist, Some(now.id));
     assert_eq!(app.library.desired_browse, Some(browsed));
     assert!(app.playback_intent);
+}
+
+#[cfg(feature = "decode")]
+#[test]
+fn older_request_must_not_override_later_demo() {
+    let (_dir, mut app, ctx) = scanned_album();
+    let media = app.library.catalog.songs[0].versions[0].media;
+    app.play_now(vec![media], 0);
+    app.activate_demo(true);
+    assert!(app.demo);
+    settle(&mut app, &ctx);
+    assert!(
+        app.demo,
+        "the older play receipt switched to {:?}",
+        app.cursor.as_ref().map(|c| c.entry.media)
+    );
+}
+
+#[test]
+fn late_queue_replacement_keeps_a_newer_explicit_playlist_choice() {
+    let (dir, mut app, context) = scanned_album();
+    let user = app.library.desired_browse.unwrap();
+    let file = dir.path().join("Music/Album/01 a.ec3");
+    app.library.mutate(Mutation::Add(user, vec![file]));
+    settle(&mut app, &context);
+    let entry = app.library.browse.as_ref().unwrap().entries[0].id;
+    app.play_browsed_entry(entry);
+    settle(&mut app, &context);
+    let other = app.library.catalog.songs[1].versions[0].media;
+    app.play_now(vec![other], 0);
+    app.play_browsed_entry(entry);
+    settle(&mut app, &context);
+    let cursor = app.cursor.as_ref().unwrap();
+    assert_eq!(cursor.entry.id, entry);
+    assert_eq!(cursor.playlist, Some(user));
+    assert!(cursor.attached);
+    assert_eq!(app.library.desired_playing, Some(user));
+    assert!(app.library.summaries[0].now_playing);
+}
+
+#[test]
+fn successive_library_plays_use_the_last_queue_and_preserve_browsing() {
+    let (_dir, mut app, context) = scanned_album();
+    let media: Vec<_> = app
+        .library
+        .catalog
+        .songs
+        .iter()
+        .map(|s| s.versions[0].media)
+        .collect();
+    let user = app.library.desired_browse;
+    app.play_now(media.clone(), 0);
+    app.play_now(media.clone(), 1);
+    settle(&mut app, &context);
+    let now = app.library.playing.as_ref().unwrap();
+    assert!(now.summary.now_playing);
+    assert_eq!(app.cursor.as_ref().unwrap().entry.id, now.entries[1].id);
+    app.play_now(media, 0);
+    settle(&mut app, &context);
+    let now = app.library.playing.as_ref().unwrap();
+    let cursor = app.cursor.as_ref().unwrap();
+    assert_eq!(cursor.entry.id, now.entries[0].id);
+    assert!(cursor.attached);
+    assert!(app.can_select_neighbor(PlaylistStep::Next));
+    assert_eq!(app.library.desired_browse, user);
 }

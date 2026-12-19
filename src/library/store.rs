@@ -417,6 +417,16 @@ impl Store {
         Ok(change)
     }
 
+    /// Fetch only the chosen entry while the UI decides whether this play
+    /// request is still current. Accepted requests subscribe to the list.
+    pub fn entry(&self, list: PlaylistId, entry: EntryId) -> Result<Entry> {
+        let mut query = self
+            .connection
+            .prepare_cached(&format!("{ENTRY_QUERY} WHERE e.playlist_id=?1 AND e.id=?2"))?;
+        let mut rows = query.query([list.0, entry.0])?;
+        read_entry(rows.next()?.ok_or("The requested entry no longer exists")?)
+    }
+
     pub fn summaries(&self) -> Result<Vec<PlaylistSummary>> {
         let mut query = self.connection.prepare("SELECT p.id,p.name,p.mode,(SELECT count(*) FROM entries e WHERE e.playlist_id=p.id),p.kind FROM playlists p ORDER BY p.kind<>'now-playing',p.position,p.id")?;
         let rows = query.query_map([], |r| {
@@ -1050,6 +1060,23 @@ fn stored_source(bytes: Vec<u8>) -> Result<SelectedSource> {
     Ok(SelectedSource::from_path(decode_path(bytes)?).map_err(|e| e.to_string())?)
 }
 
+const ENTRY_QUERY: &str = "SELECT e.id,m.id,m.path,m.error,p.tags,p.format,p.cover_key
+    FROM entries e JOIN media m ON e.media_id=m.id
+    LEFT JOIN media_probe p ON p.media_id=m.id";
+
+fn read_entry(row: &rusqlite::Row<'_>) -> Result<Entry> {
+    let tags: Option<String> = row.get(4)?;
+    let format: Option<String> = row.get(5)?;
+    let cover: Option<String> = row.get(6)?;
+    Ok(Entry {
+        id: EntryId(row.get(0)?),
+        media: MediaId(row.get(1)?),
+        source: stored_source(row.get(2)?)?,
+        error: row.get(3)?,
+        info: tags.map(|tags| Arc::new(stored_info(&tags, format.as_deref(), cover))),
+    })
+}
+
 fn read_list(connection: &Connection, id: PlaylistId) -> Result<Option<Arc<PlaylistSnapshot>>> {
     let row = connection
         .query_row(
@@ -1068,36 +1095,14 @@ fn read_list(connection: &Connection, id: PlaylistId) -> Result<Option<Arc<Playl
     let Some((name, mode, browse, kind)) = row else {
         return Ok(None);
     };
-    let mut query = connection.prepare(
-        "SELECT e.id,m.id,m.path,m.error,p.tags,p.format,p.cover_key
-         FROM entries e JOIN media m ON e.media_id=m.id
-         LEFT JOIN media_probe p ON p.media_id=m.id
-         WHERE e.playlist_id=?1 ORDER BY e.position,e.id",
-    )?;
-    let rows = query.query_map([id.0], |r| {
-        Ok((
-            r.get::<_, i64>(0)?,
-            r.get::<_, i64>(1)?,
-            r.get::<_, Vec<u8>>(2)?,
-            r.get::<_, Option<String>>(3)?,
-            r.get::<_, Option<String>>(4)?,
-            r.get::<_, Option<String>>(5)?,
-            r.get::<_, Option<String>>(6)?,
-        ))
-    })?;
-    let entries: Vec<Entry> = rows
-        .map(|row| {
-            let (entry, media, path, error, tags, format, cover) = row?;
-            let source = stored_source(path)?;
-            Ok(Entry {
-                id: EntryId(entry),
-                media: MediaId(media),
-                source,
-                error,
-                info: tags.map(|tags| Arc::new(stored_info(&tags, format.as_deref(), cover))),
-            })
-        })
-        .collect::<Result<_>>()?;
+    let mut query = connection.prepare_cached(&format!(
+        "{ENTRY_QUERY} WHERE e.playlist_id=?1 ORDER BY e.position,e.id"
+    ))?;
+    let mut rows = query.query([id.0])?;
+    let mut entries = Vec::new();
+    while let Some(row) = rows.next()? {
+        entries.push(read_entry(row)?);
+    }
     Ok(Some(Arc::new(PlaylistSnapshot::new(
         PlaylistSummary {
             id,

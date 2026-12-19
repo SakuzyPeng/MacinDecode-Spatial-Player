@@ -114,6 +114,7 @@ impl PlayerApp {
     /// Start or stop the built-in demo, with the same source-change hygiene an
     /// ordinary track change gets.
     pub(super) fn activate_demo(&mut self, on: bool) {
+        self.library.cancel_pending_play();
         // Before parking the cursor, so the position being left is the one
         // that gets stored rather than the demo's absence of one.
         self.save_checkpoint();
@@ -499,6 +500,7 @@ impl PlayerApp {
         self.marked_failure_key = None;
         self.automatic_candidate = automatic;
         if !automatic {
+            self.library.cancel_pending_play();
             self.failed_candidates.clear();
             self.shuffle_history.clear();
         }

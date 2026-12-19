@@ -80,7 +80,7 @@ enum Command {
         browse: Option<PlaylistId>,
         playing: Option<PlaylistId>,
     },
-    Mutate(Mutation),
+    Mutate(Mutation, u64),
     OpenContainingFolder(PathBuf),
     Browse(PlaylistId, SavedBrowse),
     Session(SessionState),
@@ -150,7 +150,7 @@ enum Event {
     PendingRelinks(Vec<store::RelinkPrompt>),
     FileIndex(crate::file_catalog::Kind, Vec<crate::file_catalog::Entry>),
     Catalog(Arc<catalog::Catalog>),
-    Play(PlaylistId, crate::playlist::Entry),
+    Play(u64, PlaylistId, crate::playlist::Entry),
     Done,
 }
 pub enum Notice {
@@ -169,6 +169,9 @@ pub struct LibraryController {
     receiver: Receiver<Event>,
     worker: Option<JoinHandle<()>>,
     serial: u64,
+    /// A later explicit source choice supersedes a pending PlayNow even if
+    /// the user hasn't switched which playlists are being watched.
+    play_serial: u64,
     revision: u64,
     pending: usize,
     pub summaries: Vec<PlaylistSummary>,
@@ -245,6 +248,7 @@ impl LibraryController {
             receiver,
             worker,
             serial: 0,
+            play_serial: 0,
             revision: 0,
             pending: 0,
             summaries: Vec::new(),
@@ -305,7 +309,13 @@ impl LibraryController {
         self.message = Some(message.into());
     }
     pub fn mutate(&mut self, mutation: Mutation) {
-        self.send(Command::Mutate(mutation));
+        if matches!(mutation, Mutation::PlayNow { .. }) {
+            self.cancel_pending_play();
+        }
+        self.send(Command::Mutate(mutation, self.play_serial));
+    }
+    pub fn cancel_pending_play(&mut self) {
+        self.play_serial = self.play_serial.wrapping_add(1);
     }
     pub fn open_containing_folder(&mut self, path: PathBuf) {
         self.send(Command::OpenContainingFolder(path));
@@ -369,6 +379,7 @@ impl LibraryController {
     }
     pub fn poll(&mut self) -> Vec<Notice> {
         let mut notices = Vec::new();
+        let mut play = None;
         while let Ok(event) = self.receiver.try_recv() {
             match event {
                 Event::Boot(prefs, session, v1_backup) => {
@@ -431,7 +442,11 @@ impl LibraryController {
                     }
                 }
                 Event::Catalog(catalog) => self.catalog = catalog,
-                Event::Play(list, entry) => notices.push(Notice::Play(list, entry)),
+                Event::Play(serial, list, entry) => {
+                    if serial == self.play_serial {
+                        play = Some(Notice::Play(list, entry));
+                    }
+                }
                 Event::Recovered => {
                     self.error = None;
                     self.set_message(tr::library_recovered);
@@ -439,6 +454,9 @@ impl LibraryController {
                 Event::Done => self.pending = self.pending.saturating_sub(1),
             }
         }
+        // Reconcile the old cursor with its snapshots before activating the
+        // new one. Only the accepted play action can change the watched list.
+        notices.extend(play);
         notices
     }
     pub fn shutdown(&mut self) {
@@ -839,7 +857,7 @@ fn run(
                             watch.playing = playing;
                             Ok(true)
                         }
-                        Command::Mutate(mutation) => {
+                        Command::Mutate(mutation, play_serial) => {
                             let folders = matches!(
                                 mutation,
                                 Mutation::AddRoot { .. } | Mutation::RemoveRoot(_)
@@ -875,12 +893,8 @@ fn run(
                             if let Some(view) = change.view {
                                 watch.browse = Some(view);
                             }
-                            if let Some((list, entry)) = change.play
-                                && let Some(entry) =
-                                    store.list(list)?.and_then(|l| l.entry(entry).cloned())
-                            {
-                                watch.playing = Some(list);
-                                emit(Event::Play(list, entry));
+                            if let Some((list, entry)) = change.play {
+                                emit(Event::Play(play_serial, list, store.entry(list, entry)?));
                             }
                             if let Some((media, error)) = change.media_error {
                                 emit(Event::MediaError {
