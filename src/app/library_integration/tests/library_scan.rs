@@ -495,3 +495,121 @@ fn album_double_click_plays_and_a_single_click_opens_details() {
     let _ = ui_frame(&mut app, &ctx, 1.6, vec![]);
     assert!(matches!(app.shell.page, shell::Page::Album(_)));
 }
+
+fn right_click(app: &mut PlayerApp, ctx: &egui::Context, pos: egui::Pos2, time: f64) {
+    for (pressed, at) in [(true, time), (false, time + 0.04)] {
+        let _ = ui_frame(
+            app,
+            ctx,
+            at,
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Secondary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+    }
+}
+
+fn text_at(output: &egui::FullOutput, label: &str) -> egui::Rect {
+    // The last one drawn: a menu is drawn over the page.
+    painted_text(output)
+        .into_iter()
+        .rfind(|(text, ..)| text == label)
+        .unwrap_or_else(|| panic!("{label:?} is not on screen"))
+        .1
+}
+
+/// Stage 4 end to end: a song's menu opens Edit info, saving rewrites the
+/// catalog but not the file, and the bookmarks reach the Favourites page.
+#[test]
+fn edit_info_and_favourites_go_through_the_library_and_leave_files_alone() {
+    let (dir, mut app, ctx) = scanned_album();
+    until(&mut app, &ctx, |a| {
+        a.library
+            .catalog
+            .songs
+            .iter()
+            .all(|s| s.content_ids().next().is_some())
+    });
+    let file = dir.path().join("Music").join("Album").join("01 a.ec3");
+    let before = fs::metadata(&file).unwrap();
+    let catalog = Arc::clone(&app.library.catalog);
+    let song = catalog
+        .songs
+        .iter()
+        .position(|s| s.versions[0].path == file)
+        .unwrap();
+    app.shell.page = shell::Page::Album(catalog.albums[catalog.songs[song].album].key.clone());
+    let _ = ui_frame(&mut app, &ctx, 0.0, vec![]);
+    let page = ui_frame(&mut app, &ctx, 0.1, vec![]);
+    let row = text_at(&page, &catalog.songs[song].title).center();
+    right_click(&mut app, &ctx, row, 0.2);
+    let menu = ui_frame(&mut app, &ctx, 0.3, vec![]);
+    click_widget(
+        &mut app,
+        &ctx,
+        text_at(&menu, &tr::edit_info()).center(),
+        0.4,
+    );
+    let dialog = app.shell.pages.edit.as_mut().expect("the dialog is open");
+    dialog.set(&tr::library_column_title(), "Renamed");
+    let open = ui_frame(&mut app, &ctx, 0.5, vec![]);
+    click_widget(
+        &mut app,
+        &ctx,
+        text_at(&open, &tr::edit_save()).center(),
+        0.6,
+    );
+    assert!(app.shell.pages.edit.is_none());
+    until(&mut app, &ctx, |a| {
+        a.library
+            .catalog
+            .songs
+            .iter()
+            .any(|s| s.title == "Renamed" && s.edited)
+    });
+    let after = fs::metadata(&file).unwrap();
+    assert_eq!(before.len(), after.len());
+    assert_eq!(before.modified().unwrap(), after.modified().unwrap());
+
+    // Favourite the song from its menu, then the album from its bookmark.
+    let page = ui_frame(&mut app, &ctx, 1.0, vec![]);
+    right_click(&mut app, &ctx, text_at(&page, "Renamed").center(), 1.1);
+    let menu = ui_frame(&mut app, &ctx, 1.2, vec![]);
+    click_widget(
+        &mut app,
+        &ctx,
+        text_at(&menu, &tr::favourite_add()).center(),
+        1.3,
+    );
+    until(&mut app, &ctx, |a| {
+        a.library.catalog.songs.iter().any(|s| s.favourite)
+    });
+    let page = ui_frame(&mut app, &ctx, 1.5, vec![]);
+    // The album's bookmark follows Shuffle play in the head's action row.
+    let shuffle = text_at(&page, &tr::library_shuffle_play());
+    click_widget(
+        &mut app,
+        &ctx,
+        egui::pos2(shuffle.right() + 35.0, shuffle.center().y),
+        1.6,
+    );
+    until(&mut app, &ctx, |a| a.library.catalog.albums[0].favourite);
+
+    app.shell.open(shell::Page::Favourites);
+    let _ = ui_frame(&mut app, &ctx, 2.0, vec![]);
+    let favourites = ui_frame(&mut app, &ctx, 2.1, vec![]);
+    let _ = text_at(&favourites, "Renamed");
+    let albums = format!("{} 1", tr::nav_albums());
+    let _ = text_at(&favourites, &format!("{} 1", tr::nav_songs()));
+    click_widget(&mut app, &ctx, text_at(&favourites, &albums).center(), 2.2);
+    assert_eq!(
+        app.shell.pages.favourites_tab(),
+        crate::app::pages::FavouritesTab::Albums
+    );
+}

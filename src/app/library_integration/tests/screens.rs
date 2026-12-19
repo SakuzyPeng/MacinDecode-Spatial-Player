@@ -236,7 +236,18 @@ fn screens() {
             Some("Cannot open: No such file or directory (os error 2)".into()),
         );
     }
-    app.library.catalog = Arc::new(sample_catalog());
+    let mut catalog = sample_catalog();
+    // Every version identified, a few favourites, one edited title.
+    for (i, song) in catalog.songs.iter_mut().enumerate() {
+        for version in &mut song.versions {
+            version.content_id = Some(format!("c1-{}", version.media.0));
+        }
+        song.favourite = i % 3 == 0;
+    }
+    catalog.songs[0].edited = true;
+    catalog.albums[0].favourite = true;
+    catalog.artists[0].favourite = true;
+    app.library.catalog = Arc::new(catalog);
     let first_album = app.library.catalog.albums[0].key.clone();
     // A few metered objects and one LFE for the stage's meter bank.
     let key = app.decoder.playback_key();
@@ -279,6 +290,8 @@ fn screens() {
     }
     let scale = 2.0;
     let size = egui::vec2(1180.0, 760.0);
+    // The frames carry no time, so a dialog would stay mid fade-in.
+    context.all_styles_mut(|style| style.animation_time = 0.0);
     let mut textures: HashMap<egui::TextureId, egui::ColorImage> = HashMap::new();
     let pages = [
         ("albums", shell::Page::Albums),
@@ -287,6 +300,8 @@ fn screens() {
         ("artists", shell::Page::Artists),
         ("playlists", shell::Page::Playlists),
         ("search", shell::Page::Search),
+        ("favourites", shell::Page::Favourites),
+        ("edit", shell::Page::Album(String::new())),
         ("stage", shell::Page::Stage),
         ("settings", shell::Page::Settings),
         ("queue", shell::Page::Albums),
@@ -298,14 +313,22 @@ fn screens() {
         if name == "queue"
             && let Some(list) = app.library.browse.clone()
         {
-            app.cursor = Some(crate::playlist::PlaybackCursor::new(
-                list.summary.id,
-                list.entries[0].clone(),
-            ));
+            // Playing a catalog song, so the bar shows its bookmark.
+            let mut entry = list.entries[0].clone();
+            entry.media = app.library.catalog.songs[0].versions[0].media;
+            app.cursor = Some(crate::playlist::PlaybackCursor::new(list.summary.id, entry));
             app.library.playing = Some(list);
         }
         if name == "search" {
             app.shell.pages.set_query("night");
+        }
+        app.shell.pages.edit = None;
+        if name == "edit" {
+            app.shell.page = shell::Page::Album(app.library.catalog.albums[0].key.clone());
+            app.shell.pages.edit = Some(crate::app::edit_dialog::EditDialog::song(
+                &app.library.catalog,
+                app.library.catalog.albums[0].songs[0],
+            ));
         }
         let mut output = None;
         for _ in 0..3 {

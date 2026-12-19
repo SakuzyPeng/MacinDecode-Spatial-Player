@@ -31,6 +31,8 @@ pub(super) enum Page {
     /// An artist by name.
     Artist(String),
     Playlists,
+    /// Favourite songs, albums and artists.
+    Favourites,
     Search,
     Stage,
     Settings,
@@ -43,6 +45,7 @@ enum Destination {
     Songs,
     Artists,
     Playlists,
+    Favourites,
     Search,
     Stage,
     Settings,
@@ -55,6 +58,7 @@ impl Page {
             Self::Songs => Destination::Songs,
             Self::Artists | Self::Artist(_) => Destination::Artists,
             Self::Playlists => Destination::Playlists,
+            Self::Favourites => Destination::Favourites,
             Self::Search => Destination::Search,
             Self::Stage => Destination::Stage,
             Self::Settings => Destination::Settings,
@@ -154,6 +158,9 @@ pub(super) enum Icon {
     Back,
     Add,
     Close,
+    /// A bookmark: outlined, or filled when the thing is a favourite.
+    Favourite,
+    Favourited,
 }
 
 /// Paint `icon` in a 16 px square around `center`.
@@ -274,6 +281,29 @@ pub(super) fn paint_icon(painter: &egui::Painter, center: Pos2, icon: Icon, colo
         Icon::Close => {
             line(&[p(-5.0, -5.0), p(5.0, 5.0)]);
             line(&[p(5.0, -5.0), p(-5.0, 5.0)]);
+        }
+        Icon::Favourite => line(&[
+            p(-5.0, -7.0),
+            p(5.0, -7.0),
+            p(5.0, 7.0),
+            p(0.0, 3.0),
+            p(-5.0, 7.0),
+            p(-5.0, -7.0),
+        ]),
+        Icon::Favourited => {
+            // Two convex halves; the notch makes the whole concave.
+            fill(vec![
+                p(-5.75, -7.75),
+                p(0.0, -7.75),
+                p(0.0, 3.0),
+                p(-5.75, 7.75),
+            ]);
+            fill(vec![
+                p(0.0, -7.75),
+                p(5.75, -7.75),
+                p(5.75, 7.75),
+                p(0.0, 3.0),
+            ]);
         }
         Icon::Add => {
             line(&[p(-6.0, 0.0), p(6.0, 0.0)]);
@@ -419,6 +449,11 @@ impl PlayerApp {
                     (Destination::Artists, Icon::Artists, tr::nav_artists()),
                     (Destination::Playlists, Icon::Playlists, tr::nav_playlists()),
                     (Destination::Search, Icon::Search, tr::nav_search()),
+                    (
+                        Destination::Favourites,
+                        Icon::Favourite,
+                        tr::nav_favourites(),
+                    ),
                 ];
                 for (destination, icon, label) in cells {
                     let rect = Rect::from_min_size(pos2(area.left(), top), vec2(width, CELL));
@@ -479,6 +514,7 @@ impl PlayerApp {
                 Destination::Songs => Page::Songs,
                 Destination::Artists => Page::Artists,
                 Destination::Playlists => Page::Playlists,
+                Destination::Favourites => Page::Favourites,
                 Destination::Search => Page::Search,
                 Destination::Stage => Page::Stage,
                 Destination::Settings => Page::Settings,
@@ -587,7 +623,48 @@ impl PlayerApp {
             self.shell.enter_stage();
         }
         let left = thumb.right() + 12.0;
-        let width = zone.right() - left - 12.0;
+        let mut width = zone.right() - left - 12.0;
+        // The playing song's bookmark, at the zone's right edge.
+        if let Some(song) = self.playing_song() {
+            let catalog = std::sync::Arc::clone(&self.library.catalog);
+            let song = &catalog.songs[song];
+            let ids: Vec<String> = song.content_ids().map(str::to_owned).collect();
+            let rect = Rect::from_min_size(
+                pos2(zone.right() - 12.0 - ICON_BUTTON, zone.center().y - 15.0),
+                vec2(ICON_BUTTON, ICON_BUTTON),
+            );
+            if rect.left() > left + 80.0 {
+                width = rect.left() - left - 12.0;
+                let label = if ids.is_empty() {
+                    tr::favourite_unidentified()
+                } else if song.favourite {
+                    tr::favourite_remove()
+                } else {
+                    tr::favourite_add()
+                };
+                if icon_button(
+                    ui,
+                    rect,
+                    if song.favourite {
+                        Icon::Favourited
+                    } else {
+                        Icon::Favourite
+                    },
+                    !ids.is_empty(),
+                    song.favourite,
+                    false,
+                    &label,
+                )
+                .clicked()
+                {
+                    self.library
+                        .mutate(crate::library::Mutation::FavouriteSongs {
+                            content_ids: ids,
+                            on: !song.favourite,
+                        });
+                }
+            }
+        }
         let (title, artist, badge) = if self.demo {
             (
                 tr::shell_demo_title(),

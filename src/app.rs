@@ -37,6 +37,7 @@ mod lyric_ui;
 pub(crate) mod meter_paint;
 mod room_settings;
 pub(crate) use room_settings::RoomMatrixUiState;
+mod edit_dialog;
 mod pages;
 mod settings_window;
 mod shell;

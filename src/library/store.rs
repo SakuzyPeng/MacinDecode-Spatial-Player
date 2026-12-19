@@ -493,6 +493,16 @@ impl Store {
         reason = "each command shares one transaction with the repaired playback cursor"
     )]
     pub fn mutate(&mut self, mutation: Mutation) -> Result<Change> {
+        // Edits and favourites touch neither a list nor the cursor.
+        let mutation = match self.edit_library(mutation)? {
+            Ok(message) => {
+                return Ok(Change {
+                    message,
+                    ..Change::default()
+                });
+            }
+            Err(other) => other,
+        };
         if let Mutation::MediaError(id, error) = mutation {
             self.connection.execute(
                 "UPDATE media SET error=?1 WHERE id=?2",
@@ -719,6 +729,11 @@ impl Store {
                 play = Some((list, entry));
                 String::new()
             }
+            Mutation::EditMetadata { .. }
+            | Mutation::RevertMetadata(_)
+            | Mutation::FavouriteSongs { .. }
+            | Mutation::FavouriteAlbum { .. }
+            | Mutation::FavouriteArtist { .. } => unreachable!("handled by edit_library"),
         };
         if let Some(cursor) = &mut session.cursor {
             let new_playing = cursor
@@ -810,6 +825,152 @@ impl Store {
         }
         let roots = self.roots()?.into_iter().map(|r| r.path).collect();
         Ok((catalog, roots))
+    }
+
+    /// The user's edits and favourites, for the catalog.
+    pub fn edits_and_favourites(
+        &self,
+    ) -> Result<(super::overrides::Overrides, super::overrides::Favourites)> {
+        let mut edits = super::overrides::Overrides::new();
+        let mut query = self
+            .connection
+            .prepare("SELECT content_id,fields FROM track_overrides")?;
+        for row in query.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
+            let (id, fields) = row?;
+            // A record this build cannot read is kept, untouched, for one that can.
+            if let Ok(fields) = serde_json::from_str(&fields) {
+                edits.insert(id, fields);
+            }
+        }
+        let mut favourites = super::overrides::Favourites::default();
+        let strings = |sql: &str| -> Result<Vec<String>> {
+            let mut query = self.connection.prepare(sql)?;
+            let values = query
+                .query_map([], |r| r.get::<_, String>(0))?
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            Ok(values)
+        };
+        favourites.tracks = strings("SELECT content_id FROM favorite_tracks")?
+            .into_iter()
+            .collect();
+        favourites.artists = strings("SELECT name FROM favorite_artists")?
+            .into_iter()
+            .collect();
+        let mut query = self
+            .connection
+            .prepare("SELECT group_id,content_id FROM favorite_album_groups ORDER BY group_id")?;
+        let mut current = None;
+        for row in query.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))? {
+            let (group, id) = row?;
+            if current != Some(group) {
+                current = Some(group);
+                favourites.album_groups.push(HashSet::new());
+            }
+            if let Some(last) = favourites.album_groups.last_mut() {
+                last.insert(id);
+            }
+        }
+        Ok((edits, favourites))
+    }
+
+    /// Carry out an edit or favourite mutation in one transaction, or hand
+    /// any other mutation back.
+    fn edit_library(
+        &mut self,
+        mutation: Mutation,
+    ) -> Result<std::result::Result<String, Mutation>> {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
+        let tx = self.connection.transaction()?;
+        let message = match mutation {
+            Mutation::EditMetadata { content_ids, patch } => {
+                for id in &content_ids {
+                    let current: Option<String> = tx
+                        .query_row(
+                            "SELECT fields FROM track_overrides WHERE content_id=?1",
+                            [id],
+                            |r| r.get(0),
+                        )
+                        .optional()?;
+                    let current: super::overrides::TrackOverride = current
+                        .map(|fields| serde_json::from_str(&fields))
+                        .transpose()?
+                        .unwrap_or_default();
+                    let merged = current.merged(&patch);
+                    if merged.is_empty() {
+                        tx.execute("DELETE FROM track_overrides WHERE content_id=?1", [id])?;
+                    } else {
+                        tx.execute(
+                            "INSERT INTO track_overrides(content_id,fields,updated_at) VALUES(?1,?2,?3)
+                             ON CONFLICT(content_id) DO UPDATE SET fields=excluded.fields,
+                                 updated_at=excluded.updated_at",
+                            params![id, serde_json::to_string(&merged)?, now],
+                        )?;
+                    }
+                }
+                "Edits saved; the audio files were not changed".to_owned()
+            }
+            Mutation::RevertMetadata(content_ids) => {
+                for id in &content_ids {
+                    tx.execute("DELETE FROM track_overrides WHERE content_id=?1", [id])?;
+                }
+                "Edits reverted to the files' own values".to_owned()
+            }
+            Mutation::FavouriteSongs { content_ids, on } => {
+                for id in &content_ids {
+                    if on {
+                        tx.execute(
+                            "INSERT OR IGNORE INTO favorite_tracks(content_id,added_at) VALUES(?1,?2)",
+                            params![id, now],
+                        )?;
+                    } else {
+                        tx.execute("DELETE FROM favorite_tracks WHERE content_id=?1", [id])?;
+                    }
+                }
+                String::new()
+            }
+            Mutation::FavouriteAlbum { content_ids, on } => {
+                if on {
+                    let group: i64 = tx.query_row(
+                        "SELECT COALESCE(max(group_id),0)+1 FROM favorite_album_groups",
+                        [],
+                        |r| r.get(0),
+                    )?;
+                    for id in &content_ids {
+                        tx.execute(
+                            "INSERT OR IGNORE INTO favorite_album_groups(group_id,content_id) VALUES(?1,?2)",
+                            params![group, id],
+                        )?;
+                    }
+                } else {
+                    // Every group any of these songs is in goes whole, so a
+                    // song missing today cannot bring the favourite back.
+                    for id in &content_ids {
+                        tx.execute(
+                            "DELETE FROM favorite_album_groups WHERE group_id IN
+                                (SELECT group_id FROM favorite_album_groups WHERE content_id=?1)",
+                            [id],
+                        )?;
+                    }
+                }
+                String::new()
+            }
+            Mutation::FavouriteArtist { name, on } => {
+                if on {
+                    tx.execute(
+                        "INSERT OR IGNORE INTO favorite_artists(name,added_at) VALUES(?1,?2)",
+                        params![name, now],
+                    )?;
+                } else {
+                    tx.execute("DELETE FROM favorite_artists WHERE name=?1", [name])?;
+                }
+                String::new()
+            }
+            other => return Ok(Err(other)),
+        };
+        tx.commit()?;
+        Ok(Ok(message))
     }
 
     pub fn roots(&self) -> Result<Vec<Root>> {
@@ -2215,5 +2376,193 @@ mod tests {
         assert_eq!(rows[0].media, entries[0].media);
         assert_eq!(rows[0].info.tags.title.as_deref(), Some("Song"));
         assert!(roots.is_empty());
+    }
+
+    /// A library of `names` in one playlist, each probed with an AC-4 format,
+    /// the title "Song" and the content ID given beside it.
+    fn identified(dir: &Path, files: &[(&str, &str)]) -> (Store, PlaylistId, Vec<Entry>) {
+        let mut store = Store::open(&dir.join("db")).unwrap();
+        let list = store.summaries().unwrap()[0].id;
+        let paths: Vec<_> = files.iter().map(|(name, _)| dir.join(name)).collect();
+        for path in &paths {
+            std::fs::write(path, b"audio").unwrap();
+        }
+        store.mutate(Mutation::Add(list, paths)).unwrap();
+        let entries = store.list(list).unwrap().unwrap().entries.clone();
+        for (entry, (_, id)) in entries.iter().zip(files) {
+            identify(&store, entry.media, id);
+        }
+        (store, list, entries)
+    }
+
+    fn identify(store: &Store, media: MediaId, id: &str) {
+        let format = crate::media::format::Format::new(
+            crate::media::MediaCodec::Ac4,
+            crate::media::format::Container::Mp4,
+        );
+        upsert_probe(
+            &store.connection,
+            media,
+            "{}",
+            &MediaInfo {
+                tags: crate::media::tags::Tags {
+                    title: Some("Song".into()),
+                    album: Some("Album".into()),
+                    ..Default::default()
+                },
+                format: Some(format),
+                cover: None,
+            },
+        )
+        .unwrap();
+        store
+            .connection
+            .execute(
+                "UPDATE media SET content_id=?1 WHERE id=?2",
+                params![id, media.0],
+            )
+            .unwrap();
+    }
+
+    fn catalog(store: &Store) -> super::super::catalog::Catalog {
+        let (rows, roots) = store.catalog_rows(&HashMap::new()).unwrap();
+        let (edits, favourites) = store.edits_and_favourites().unwrap();
+        super::super::catalog::build_with(&rows, &roots, &edits, &favourites)
+    }
+
+    fn title_of(store: &Store, path: &str) -> String {
+        let catalog = catalog(store);
+        catalog
+            .songs
+            .iter()
+            .flat_map(|song| song.versions.iter().map(move |v| (song, v)))
+            .find(|(_, v)| v.path.ends_with(path))
+            .map(|(song, _)| song.title.clone())
+            .unwrap()
+    }
+
+    #[test]
+    fn an_edit_is_kept_by_content_and_never_touches_the_audio_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut store, list, entries) =
+            identified(dir.path(), &[("a.m4a", "c1-aaa"), ("b.m4a", "c1-bbb")]);
+        let file = dir.path().join("a.m4a");
+        let before = std::fs::metadata(&file).unwrap();
+        store
+            .mutate(Mutation::EditMetadata {
+                content_ids: vec!["c1-aaa".into()],
+                patch: super::super::overrides::TrackMetadataPatch {
+                    title: Some("Corrected".into()),
+                    year: Some(Some(2001)),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        let after = std::fs::metadata(&file).unwrap();
+        assert_eq!(before.len(), after.len());
+        assert_eq!(before.modified().unwrap(), after.modified().unwrap());
+        assert_eq!(title_of(&store, "a.m4a"), "Corrected");
+        // A different stream is a different song, even with the same tags.
+        assert_eq!(title_of(&store, "b.m4a"), "Song");
+
+        // The file leaves the library entirely and comes back elsewhere.
+        store
+            .mutate(Mutation::Remove(list, vec![entries[0].id]))
+            .unwrap();
+        store
+            .connection
+            .execute("DELETE FROM media WHERE id=?1", [entries[0].media.0])
+            .unwrap();
+        let moved = dir.path().join("moved.m4a");
+        std::fs::rename(&file, &moved).unwrap();
+        store.mutate(Mutation::Add(list, vec![moved])).unwrap();
+        let back = store
+            .list(list)
+            .unwrap()
+            .unwrap()
+            .entries
+            .last()
+            .unwrap()
+            .media;
+        identify(&store, back, "c1-aaa");
+        assert_eq!(title_of(&store, "moved.m4a"), "Corrected");
+
+        // Reverting one field leaves the other; reverting all removes the record.
+        store
+            .mutate(Mutation::EditMetadata {
+                content_ids: vec!["c1-aaa".into()],
+                patch: super::super::overrides::TrackMetadataPatch {
+                    title: Some(String::new()),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        assert_eq!(title_of(&store, "moved.m4a"), "Song");
+        assert_eq!(catalog(&store).albums[0].year, Some(2001));
+        store
+            .mutate(Mutation::RevertMetadata(vec!["c1-aaa".into()]))
+            .unwrap();
+        assert!(store.edits_and_favourites().unwrap().0.is_empty());
+    }
+
+    #[test]
+    fn unfavouriting_an_album_removes_every_group_any_of_its_songs_is_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut store, ..) = identified(dir.path(), &[("a.m4a", "c1-a"), ("b.m4a", "c1-b")]);
+        let album = |ids: &[&str], on| Mutation::FavouriteAlbum {
+            content_ids: ids.iter().map(|id| (*id).to_owned()).collect(),
+            on,
+        };
+        // Added when it had three songs, one of them missing today.
+        store
+            .mutate(album(&["c1-a", "c1-b", "c1-gone"], true))
+            .unwrap();
+        store.mutate(album(&["c1-other", "c1-b"], true)).unwrap();
+        assert!(catalog(&store).albums[0].favourite);
+        // Unfavourited from the two songs on screen.
+        store.mutate(album(&["c1-a", "c1-b"], false)).unwrap();
+        let (_, favourites) = store.edits_and_favourites().unwrap();
+        assert!(favourites.album_groups.is_empty(), "{favourites:?}");
+        assert!(!favourites.has_album(["c1-gone"]));
+        assert!(!catalog(&store).albums[0].favourite);
+    }
+
+    #[test]
+    fn song_and_artist_favourites_follow_content_and_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut store, ..) = identified(dir.path(), &[("a.m4a", "c1-a"), ("b.m4a", "c1-b")]);
+        for _ in 0..2 {
+            // Favouriting twice is not an error.
+            store
+                .mutate(Mutation::FavouriteSongs {
+                    content_ids: vec!["c1-a".into()],
+                    on: true,
+                })
+                .unwrap();
+        }
+        store
+            .mutate(Mutation::FavouriteArtist {
+                name: "Someone".into(),
+                on: true,
+            })
+            .unwrap();
+        // Same title and album: two versions of one song, which is a
+        // favourite through either; only the chosen stream is stored.
+        let catalog = catalog(&store);
+        assert_eq!(catalog.songs.len(), 1);
+        assert!(catalog.songs[0].favourite);
+        assert_eq!(
+            store.edits_and_favourites().unwrap().1.tracks,
+            HashSet::from(["c1-a".to_owned()])
+        );
+        let (_, favourites) = store.edits_and_favourites().unwrap();
+        assert!(favourites.artists.contains("Someone"));
+        store
+            .mutate(Mutation::FavouriteSongs {
+                content_ids: vec!["c1-a".into()],
+                on: false,
+            })
+            .unwrap();
+        assert!(store.edits_and_favourites().unwrap().1.tracks.is_empty());
     }
 }

@@ -44,11 +44,12 @@ headphone compensation appears in only one of them, see [playback modes](#playba
 
 Apart from the stage page, the window has three parts:
 
-- **The navigation rail**, left — **Albums**, **Songs**, **Artists**, **Playlists**, **Search**, then
-  **Stage**, and **Settings** at the bottom. While something plays, the Stage cell carries a small accent square.
+- **The navigation rail**, left — **Albums**, **Songs**, **Artists**, **Playlists**, **Search**,
+  **Favourites**, then **Stage**, and **Settings** at the bottom. While something plays, the Stage cell carries a small accent square.
 - **The page** in the middle; each is described below.
 - **The playback bar** along the bottom. On the left, the cover, title, artist and codec badge of what is
-  playing; click the cover to open the stage. In the middle, the timeline over seven buttons: queue, shuffle,
+  playing; click the cover to open the stage, and the bookmark at the zone's right end to add the song to your
+  favourites or remove it. In the middle, the timeline over seven buttons: queue, shuffle,
   previous, play/pause, next, repeat and volume. Repeat steps through repeat all, repeat one and off. On the
   right, two rows: "Output | mode | device" and "Volume leveling | mode | state"; click the device to change
   the output device and the mode to change leveling. When the library or playback fails, the line under the
@@ -57,15 +58,16 @@ Apart from the stage page, the window has three parts:
   list** goes to the playlists page. The stage has no room for the panel, so there the button opens the
   playlists page directly.
 
-### Albums, songs, artists and search
+### Albums, songs, artists, search and favourites
 
 - **Albums** is a poster wall: square covers, each over a band with the album, its codec badge ("+1" when it
   has more than one codec), the artist and the year. The built-in demo has a tile of its own, badged
   **Live synthesis** so it is never read as a decode. Along the top: a codec filter (All / AC-4 / E-AC-3 /
   APAC / Demo), posters or a list, and **Add folder…**. Click an album to open it; double-click to play it.
   An empty library lists the first steps instead: add a folder, add files, or play the demo.
-- **An album** shows its artist, year, genre, song count and duration, **Play** and **Shuffle play**, and
-  notes such as how many titles are file names. Its songs are ordered by disc and track number; a missing
+- **An album** shows its artist, year, genre, song count and duration, **Play**, **Shuffle play** and a
+  bookmark, and notes such as how many titles are file names. **Edit info…** at the top edits the whole album's
+  title, album artist, genre and year; see [Edit info](#edit-info) below. Its songs are ordered by disc and track number; a missing
   track number shows as "—", never as the row's position. When the album has more than one codec, the actions
   row adds a version group (**First version** / AC-4 / E-AC-3 / APAC): choose a codec and every song with a version
   in it plays that one, the others their first. The choice holds on the songs, artist and search pages too, until
@@ -73,8 +75,10 @@ Apart from the stage page, the window has three parts:
 - **Songs** lists the whole library, in album order or by title or artist, filtered by codec, with
   **Play all** and **Shuffle play**.
 - **Artists** lists album artists and song artists alike: a singer on a compilation who owns no album still
-  has a page of the songs they sing.
+  has a page of the songs they sing. The bookmark on an artist's page adds the artist to your favourites.
 - **Search** finds songs by title, artist or album across the library.
+- **Favourites** has songs, albums and artists, one at a time, each with its count; the songs can be played
+  with **Play all**.
 
 In a song table, **single-click** selects and **double-click** plays the listed songs from that one. Playing
 from the library puts the listed songs into the system list **Now Playing** and starts at the chosen one:
@@ -83,6 +87,19 @@ it while you browse another list. **Now Playing** stays at the top of the lists 
 deleted. When a song has several versions, such as AC-4 and E-AC-3 JOC encodings, the Version column shows
 the current one and "+1"; click that cell to play another. Only identical copies of one stream are folded
 into one item. How albums are grouped is in [PLAYLISTS.md](PLAYLISTS.md#曲库与归组).
+**Right-click** a song to **Edit info…** or to **Add to favourites** / **Remove from favourites**.
+
+#### Edit info
+
+The dialog holds what the library shows now: for a song, its title, artist, album, album artist, genre, year,
+disc and track; for an album, its title, album artist, genre and year. Only the fields you change are saved, and
+a changed value turns the accent colour; clear a field to return to the file's own value, and **Revert all edits**
+drops every edit of those songs. Edits are kept in the library and **never written into the audio files**. They
+survive renaming, moving, or taking a file away and bringing it back, because they are tied to the file's audio
+rather than its path. A song the library has not yet read whole cannot be edited or added to favourites yet;
+the dialog and the menu say so. Give two folders of one album the same album artist and they become one album.
+Unfavouriting an album removes every song that was in it when you added it. The rules are in
+[PLAYLISTS.md](PLAYLISTS.md#编辑信息与收藏).
 
 ### Playlists
 

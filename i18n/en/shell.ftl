@@ -4,6 +4,7 @@ nav-songs = Songs
 nav-artists = Artists
 nav-playlists = Playlists
 nav-search = Search
+nav-favourites = Favourites
 nav-stage = Stage
 nav-settings = Settings
 shell-back-to-library = Back to library

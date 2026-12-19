@@ -48,6 +48,9 @@ Default builds include embedded PoseBridge BLE/USB head tracking and device cont
 - **Browse the library by album, song and artist.** Tags and covers come from the files; compilations,
   discs and same-named albums are grouped by rule. One song's AC-4 and E-AC-3 releases are listed as its
   versions, and identical copies appear once.
+- **Fix tags and keep favourites.** Correct a wrong or missing tag in the player; the edit lives in the
+  library and the audio file is never written. Songs, albums and artists can be favourites. Both survive
+  renaming and moving the files. See the [manual](docs/MANUAL.en.md#edit-info).
 - **Watch the scene in 3D.** Every audio object moves in space as playback advances, from any angle
   you like. One dBFS / LUFS-M button controls the scene and meter readings for all objects and LFE channel 0.
 - **Diagnose problems.** A diagnostics window shows buffering, decode and output state, so you can
@@ -256,7 +259,8 @@ the other devices back one at a time — that separates chain latency from head-
 - Windows: `%APPDATA%\com.macinrender.macindecode-spatial-player\data\`
 - Linux: `${XDG_DATA_HOME:-~/.local/share}/com.macinrender.macindecode-spatial-player/`
 
-That folder holds the playlist database (`library.sqlite3`), settings (`settings.json`), window state
+That folder holds the playlist and library database (`library.sqlite3`, which also keeps your edited song
+info and favourites), settings (`settings.json`), window state
 (`app.ron`), SOFA files (`sofa/`), headphone compensation profiles (`hptf/`), imported
 room packages (one subfolder each in `rooms/`), skins (`skins/`) and cover thumbnails (`covers/`, safe to
 delete; they are rebuilt). Deleting it resets the app. Starting with

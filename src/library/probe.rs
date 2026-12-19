@@ -54,6 +54,8 @@ pub enum Origin {
     Folder,
     /// Decided by most of an album's songs.
     Majority,
+    /// The user's correction (`library::overrides`).
+    UserEdit,
 }
 
 impl MediaInfo {

@@ -3,6 +3,7 @@
 pub mod catalog;
 mod cover;
 mod folder;
+pub mod overrides;
 mod probe;
 mod schema;
 mod store;
@@ -61,6 +62,28 @@ pub enum Mutation {
     PlayNow {
         media: Vec<MediaId>,
         start: usize,
+    },
+    /// Apply one edit to each of these songs, by content ID. An album edit
+    /// names all its songs.
+    EditMetadata {
+        content_ids: Vec<String>,
+        patch: overrides::TrackMetadataPatch,
+    },
+    /// Remove every edit of these songs.
+    RevertMetadata(Vec<String>),
+    FavouriteSongs {
+        content_ids: Vec<String>,
+        on: bool,
+    },
+    /// Add an album as one group of its songs, or remove every group any of
+    /// them is in.
+    FavouriteAlbum {
+        content_ids: Vec<String>,
+        on: bool,
+    },
+    FavouriteArtist {
+        name: String,
+        on: bool,
     },
 }
 enum Command {
@@ -663,9 +686,17 @@ fn run(
             Next::Command(command) => *command,
             Next::Rebuild => {
                 if let Some(store) = &store {
-                    match store.catalog_rows(&unavailable) {
-                        Ok((rows, roots)) => {
-                            emit(Event::Catalog(Arc::new(catalog::build(&rows, &roots))));
+                    match store
+                        .catalog_rows(&unavailable)
+                        .and_then(|rows| Ok((rows, store.edits_and_favourites()?)))
+                    {
+                        Ok(((rows, roots), (edits, favourites))) => {
+                            emit(Event::Catalog(Arc::new(catalog::build_with(
+                                &rows,
+                                &roots,
+                                &edits,
+                                &favourites,
+                            ))));
                         }
                         Err(e) => emit(Event::Error(format!("Cannot list the library: {e}"))),
                     }
@@ -884,6 +915,11 @@ fn run(
                                     mutation,
                                     Mutation::Relocate(..)
                                         | Mutation::ResolveRelink { from: Some(_), .. }
+                                        | Mutation::EditMetadata { .. }
+                                        | Mutation::RevertMetadata(_)
+                                        | Mutation::FavouriteSongs { .. }
+                                        | Mutation::FavouriteAlbum { .. }
+                                        | Mutation::FavouriteArtist { .. }
                                 );
                             let change = store.mutate(mutation);
                             // Wait for the transaction. A rolled-back merge must

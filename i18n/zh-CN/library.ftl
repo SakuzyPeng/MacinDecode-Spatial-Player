@@ -41,3 +41,23 @@ library-search-empty = 输入关键词，在整个曲库里搜索歌曲。
 library-copies = 另有 { $count } 份相同拷贝未列出
 library-version-default = 默认版本
 library-version-hint = 有这种编码版本的歌都播放这个版本
+
+## 编辑信息与收藏（阶段 4）。
+edit-info = 编辑信息…
+edit-song-title = 编辑歌曲信息
+edit-album-title = 编辑专辑信息
+edit-album-artist = 专辑艺人
+edit-disc = 碟号
+edit-track = 音轨号
+edit-note = 修改保存在曲库里，不改动音频文件。清空一栏即恢复文件自身的值。
+edit-unidentified = 曲库读完整个文件后才能编辑。
+edit-partly-unidentified = 有 { $count } 首歌尚未读完，保留它们自身的值。
+edit-invalid-number = 年份、碟号与音轨号须为大于零的整数。
+edit-file-value = 文件自身的值
+edit-revert-all = 撤销全部修改
+edit-save = 保存
+edit-cancel = 取消
+favourite-add = 加入收藏
+favourite-remove = 取消收藏
+favourite-unidentified = 曲库读完整个文件后才能收藏。
+favourites-empty = 这里还没有收藏。右键点一首歌，或用专辑页、艺人页上的书签。

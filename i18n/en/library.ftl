@@ -59,3 +59,26 @@ library-copies = { $count ->
 }
 library-version-default = First version
 library-version-hint = Which version every song plays when it has one in this codec
+
+## Edit info and favourites (stage 4).
+edit-info = Edit info…
+edit-song-title = Edit song info
+edit-album-title = Edit album info
+edit-album-artist = Album artist
+edit-disc = Disc
+edit-track = Track
+edit-note = Saved in the library; the audio files are not changed. Clear a field to use the file's own value.
+edit-unidentified = This can be edited once the library has read the whole file.
+edit-partly-unidentified = { $count ->
+    [one] One song has not been read whole yet and keeps its own values.
+   *[other] { $count } songs have not been read whole yet and keep their own values.
+}
+edit-invalid-number = Year, disc and track are whole numbers above zero.
+edit-file-value = The file's value
+edit-revert-all = Revert all edits
+edit-save = Save
+edit-cancel = Cancel
+favourite-add = Add to favourites
+favourite-remove = Remove from favourites
+favourite-unidentified = This can be a favourite once the library has read the whole file.
+favourites-empty = No favourites here yet. Right-click a song, or use the bookmark on an album or an artist.
