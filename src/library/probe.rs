@@ -144,12 +144,13 @@ pub enum Scanned {
         root: RootId,
         known: Vec<PathBuf>,
     },
-    Discovered(Box<Discovered>),
+    Discovered(Vec<Discovered>),
 }
 
 enum Work {
     Jobs(Vec<Job>),
     Root(RootScan),
+    Retry(Vec<(RootId, PathBuf)>),
 }
 
 /// How long reading audio waits after playback underruns.
@@ -288,6 +289,14 @@ impl Prober {
         }
     }
 
+    pub fn retry(&self, paths: Vec<(RootId, PathBuf)>) {
+        if !paths.is_empty()
+            && let Some(sender) = &self.jobs
+        {
+            let _ = sender.send(Work::Retry(paths));
+        }
+    }
+
     pub fn set_roots(&self, ids: impl Iterator<Item = RootId>) {
         *self
             .cancel
@@ -354,6 +363,10 @@ fn run(
                 identify.extend(jobs.into_iter().filter(|job| job.content_id.is_none()));
                 continue;
             }
+            Some(Work::Retry(paths)) => {
+                discover.extend(paths);
+                continue;
+            }
             Some(Work::Root(scan)) => {
                 let Some(found) =
                     super::walk::candidates(&scan.path, || cancel.stopped(Some(scan.root)))
@@ -375,20 +388,49 @@ fn run(
             }
             None => {}
         }
-        if let Some(job) = identify.pop_front() {
-            if !cancel.stopped(job.root)
-                && let Ok(Some(found)) = identify_one(&job, &mut || gate(job.root))
-            {
-                deliver(Scanned::Identified(vec![found]));
+        if identify.is_empty() {
+            let batch = read_batch(&mut discover, |(root, path)| {
+                if cancel.stopped(Some(root)) {
+                    return None;
+                }
+                discover_one(root, path, covers, &mut || gate(Some(root)))
+                    .ok()
+                    .flatten()
+            });
+            if !batch.is_empty() {
+                deliver(Scanned::Discovered(batch));
             }
-        } else if let Some((root, path)) = discover.pop_front() {
-            if !cancel.stopped(Some(root))
-                && let Ok(Some(found)) = discover_one(root, path, covers, &mut || gate(Some(root)))
-            {
-                deliver(Scanned::Discovered(Box::new(found)));
+        } else {
+            let batch = read_batch(&mut identify, |job| {
+                if cancel.stopped(job.root) {
+                    return None;
+                }
+                identify_one(&job, &mut || gate(job.root)).ok().flatten()
+            });
+            if !batch.is_empty() {
+                deliver(Scanned::Identified(batch));
             }
         }
     }
+}
+
+/// Bound the work between visits to the command queue, even if a run of
+/// missing files produces no results.
+fn read_batch<T, U>(pending: &mut VecDeque<T>, mut read: impl FnMut(T) -> Option<U>) -> Vec<U> {
+    let start = Instant::now();
+    let mut batch = Vec::new();
+    for _ in 0..BATCH {
+        let Some(job) = pending.pop_front() else {
+            break;
+        };
+        if let Some(found) = read(job) {
+            batch.push(found);
+        }
+        if start.elapsed() >= BATCH_INTERVAL {
+            break;
+        }
+    }
+    batch
 }
 
 /// Tags first, then the content ID that decides what the file is to the
@@ -974,6 +1016,8 @@ mod tests {
         else {
             panic!("then each new file");
         };
+        assert_eq!(discovered.len(), 1);
+        let discovered = &discovered[0];
         assert_eq!(discovered.path, new);
         assert_eq!(
             discovered.info.format.as_ref().unwrap().sample_rate,

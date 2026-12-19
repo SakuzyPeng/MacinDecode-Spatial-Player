@@ -51,8 +51,6 @@ pub enum Mutation {
         merge: bool,
     },
     RemoveRoot(crate::playlist::RootId),
-    /// A new file from a folder walk (from the scan thread, not the UI).
-    Discover(Box<probe::Discovered>),
     /// Move a missing item's playlist entries onto a found file.
     Merge {
         from: MediaId,
@@ -582,8 +580,12 @@ fn run(
         if let Command::Scanned(probe::Scanned::Identified(found)) = command {
             if let Some(store) = &mut store {
                 match store.save_identified(found) {
-                    Ok((_, prompts)) if !prompts.is_empty() => emit(Event::Relink(prompts)),
-                    Ok(_) => {}
+                    Ok(change) => {
+                        prober.queue(change.retry);
+                        if !change.prompts.is_empty() {
+                            emit(Event::Relink(change.prompts));
+                        }
+                    }
                     Err(e) => emit(Event::Error(format!("Cannot save content IDs: {e}"))),
                 }
             }
@@ -598,22 +600,28 @@ fn run(
             continue;
         }
         if let Command::Scanned(probe::Scanned::Discovered(found)) = command {
-            if found.wrote_cover
-                && let Some(cover) = found.info.cover.clone()
-            {
-                emit(Event::CoversWritten(vec![cover]));
+            let written: Vec<_> = found
+                .iter()
+                .filter(|p| p.wrote_cover)
+                .filter_map(|p| p.info.cover.clone())
+                .collect();
+            if !written.is_empty() {
+                emit(Event::CoversWritten(written));
             }
             if let Some(store) = &mut store {
-                match store.mutate(Mutation::Discover(found)) {
+                match store.save_discovered(found) {
                     Ok(change) => {
+                        prober.retry(change.retry_paths);
                         if !change.prompts.is_empty() {
                             emit(Event::Relink(change.prompts));
                         }
                         // A relink changes paths in playlists; a new file only
                         // joins the library, which no list shows yet.
-                        if !change.message.is_empty() {
+                        if change.relinked {
                             watch.revision = watch.revision.saturating_add(1);
-                            emit(Event::Message(change.message));
+                            emit(Event::Message(
+                                "Moved file relinked in every playlist".into(),
+                            ));
                             match watch.snapshot(store) {
                                 Ok(s) => emit(Event::Snapshot(s)),
                                 Err(e) => emit(Event::Error(e.to_string())),
@@ -750,9 +758,6 @@ fn run(
                                 && let Some(scan) = store.root_scan(root)?
                             {
                                 prober.scan(scan);
-                            }
-                            if !change.prompts.is_empty() {
-                                emit(Event::Relink(change.prompts));
                             }
                             watch.revision = watch.revision.saturating_add(1);
                             if let Some(view) = change.view {
