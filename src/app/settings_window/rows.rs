@@ -1,7 +1,10 @@
 //! Settings and search share the library grid. Start the cycle at the
 //! header, even on a page whose first row is a control.
 use super::super::{pages, shell, theme};
-use crate::{i18n::tr, ui_kit::table};
+use crate::{
+    i18n::tr,
+    ui_kit::{self, table},
+};
 use eframe::egui::{self, Color32, FontId, Rect, Sense, Ui, pos2, vec2};
 
 /// Absolute column positions in the settings pane, including the toolbar.
@@ -282,6 +285,11 @@ pub(crate) enum Style {
     Primary,
     Danger,
     Choice(bool),
+    /// Switches distinguish the selected value from a mode or a tab.
+    Switch {
+        on: bool,
+        selected: bool,
+    },
 }
 
 /// The hit area reaches the cell boundaries. Leave the table's own
@@ -299,10 +307,9 @@ pub(crate) fn action(
     }
     let enabled = inner.is_enabled();
     let response = inner.interact(cell, inner.next_auto_id(), Sense::click());
-    let selected = style == Style::Choice(true);
     response.widget_info(|| match style {
-        Style::Choice(on) => {
-            egui::WidgetInfo::selected(egui::WidgetType::Button, enabled, on, label)
+        Style::Choice(selected) | Style::Switch { selected, .. } => {
+            egui::WidgetInfo::selected(egui::WidgetType::Button, enabled, selected, label)
         }
         _ => egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label),
     });
@@ -310,17 +317,37 @@ pub(crate) fn action(
         .with_max_x(cell.right() - 1.)
         .with_max_y(cell.bottom() - 1.);
     let hover = enabled && (response.hovered() || response.has_focus());
-    let (fill, ink) = match style {
-        Style::Primary if hover => (theme::ACCENT, theme::SURFACE),
-        Style::Primary | Style::Choice(true) => (theme::ACCENT_SOFT, theme::ACCENT_TEXT),
-        Style::Danger if hover => (crate::ui_kit::WARNING_SOFT, theme::WARNING),
-        _ if hover => (theme::HOVER, theme::ACCENT_TEXT),
-        _ => (theme::SURFACE, theme::TEXT_SECONDARY),
+    let (fill, ink, underline) = match style {
+        Style::Switch {
+            on: true,
+            selected: true,
+        } => (
+            ui_kit::SUCCESS_SOFT,
+            ui_kit::SUCCESS_TEXT,
+            Some(theme::SUCCESS),
+        ),
+        Style::Switch {
+            on: false,
+            selected: true,
+        } => (theme::PRESSED, theme::TEXT_SECONDARY, Some(theme::MUTED)),
+        Style::Switch {
+            selected: false, ..
+        } => (
+            if hover { theme::HOVER } else { theme::SURFACE },
+            theme::TEXT,
+            None,
+        ),
+        Style::Choice(true) => (theme::ACCENT_SOFT, theme::ACCENT_TEXT, Some(theme::ACCENT)),
+        Style::Primary if hover => (theme::ACCENT, theme::SURFACE, None),
+        Style::Primary => (theme::ACCENT_SOFT, theme::ACCENT_TEXT, None),
+        Style::Danger if hover => (ui_kit::WARNING_SOFT, theme::WARNING, None),
+        _ if hover => (theme::HOVER, theme::ACCENT_TEXT, None),
+        _ => (theme::SURFACE, theme::TEXT_SECONDARY, None),
     };
     let painter = inner.painter();
     painter.rect_filled(r, 0., fill);
-    if selected {
-        painter.rect_filled(r.with_min_y(r.bottom() - 2.), 0., theme::ACCENT);
+    if let Some(colour) = underline {
+        painter.rect_filled(r.with_min_y(r.bottom() - 2.), 0., colour);
     }
     let mut job = egui::text::LayoutJob::simple(
         label.to_owned(),
@@ -504,29 +531,34 @@ pub(crate) fn choices<T: Copy + PartialEq>(
 }
 
 pub(crate) fn boolean(ui: &mut Ui, cell: Rect, on: &mut bool) {
+    switch(
+        ui,
+        cell,
+        on,
+        [(false, tr::common_off()), (true, tr::common_on())],
+        true,
+    );
+}
+
+/// Labels may appear in either order, e.g. Apply / Bypass for `HpTF`.
+pub(crate) fn switch(
+    ui: &mut Ui,
+    cell: Rect,
+    on: &mut bool,
+    options: [(bool, String); 2],
+    enabled: bool,
+) {
     let mut inner = child(ui, cell);
-    let [off, enabled] = cut(&inner, cell, (cell.width() / 2.).round());
-    if action(
-        &mut inner,
-        off,
-        &tr::common_off(),
-        Style::Choice(!*on),
-        true,
-    )
-    .clicked()
-    {
-        *on = false;
-    }
-    if action(
-        &mut inner,
-        enabled,
-        &tr::common_on(),
-        Style::Choice(*on),
-        true,
-    )
-    .clicked()
-    {
-        *on = true;
+    let cells = cut(&inner, cell, (cell.width() / 2.).round());
+    let current = *on;
+    for ((value, label), rect) in options.into_iter().zip(cells) {
+        let style = Style::Switch {
+            on: value,
+            selected: current == value,
+        };
+        if action(&mut inner, rect, &label, style, enabled).clicked() {
+            *on = value;
+        }
     }
 }
 
@@ -613,4 +645,71 @@ pub(crate) fn adjust(
                     .fixed_decimals(precision),
             )
             .changed()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn switch_colours_follow_the_value_in_either_order_and_modes_keep_the_accent() {
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            for mut on in [true, false] {
+                let cells = band(ui, 39.);
+                boolean(ui, cells, &mut on);
+            }
+            for mut apply in [true, false] {
+                let cells = band(ui, 39.);
+                switch(
+                    ui,
+                    cells,
+                    &mut apply,
+                    [
+                        (true, tr::hptf_apply()),
+                        (false, tr::settings_headphones_bypass()),
+                    ],
+                    true,
+                );
+            }
+            let mode = band(ui, 39.);
+            action(ui, mode, "5.1", Style::Choice(true), true);
+        });
+        output.textures_delta.clear();
+        let green = (ui_kit::SUCCESS_SOFT, ui_kit::SUCCESS_TEXT, theme::SUCCESS);
+        let muted = (theme::PRESSED, theme::TEXT_SECONDARY, theme::MUTED);
+        let orange = (theme::ACCENT_SOFT, theme::ACCENT_TEXT, theme::ACCENT);
+        let cases = [
+            (tr::common_on(), green),
+            (tr::common_off(), muted),
+            (tr::hptf_apply(), green),
+            (tr::settings_headphones_bypass(), muted),
+            ("5.1".to_owned(), orange),
+        ];
+        for (i, (label, (fill, ink, line))) in (0u8..).zip(cases) {
+            let y = f32::from(i) * 39.;
+            let background = output
+                .shapes
+                .iter()
+                .find_map(|item| match &item.shape {
+                    egui::Shape::Rect(r) if r.fill == fill && (r.rect.top() - y).abs() < 0.01 => {
+                        Some(r.rect)
+                    }
+                    _ => None,
+                })
+                .expect("selected background");
+            let underline = background.with_min_y(background.bottom() - 2.);
+            assert!(
+                output.shapes.iter().any(|item| {
+                    matches!(&item.shape,egui::Shape::Rect(r) if r.fill==line && r.rect==underline)
+                }),
+                "{label}"
+            );
+            assert!(output.shapes.iter().any(|item| {
+                matches!(&item.shape,egui::Shape::Text(t)
+                    if t.galley.job.text==label && background.contains(t.visual_bounding_rect().center())
+                        && t.galley.job.sections[0].format.color==ink)
+            }),"{label}");
+        }
+    }
 }

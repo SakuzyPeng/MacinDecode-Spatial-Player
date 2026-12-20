@@ -2123,17 +2123,18 @@ impl PlayerApp {
         let can_bypass = applicable
             && self.pending_output_change.is_none()
             && !self.output.renderer_change_pending();
-        rows::choices(
+        let mut apply = !settings.headphones.bypassed;
+        rows::switch(
             ui,
             control,
-            "hptf-bypass",
-            &mut settings.headphones.bypassed,
-            &[
-                (false, tr::hptf_apply()),
-                (true, tr::settings_headphones_bypass()),
+            &mut apply,
+            [
+                (true, tr::hptf_apply()),
+                (false, tr::settings_headphones_bypass()),
             ],
             can_bypass,
         );
+        settings.headphones.bypassed = !apply;
         let status = if !applicable {
             tr::output_not_applicable()
         } else if settings.headphones.bypassed {
