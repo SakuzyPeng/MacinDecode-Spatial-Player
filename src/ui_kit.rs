@@ -7,7 +7,6 @@ use eframe::egui::{
     Stroke, StrokeKind, Ui, Vec2,
 };
 
-use crate::i18n::tr;
 use crate::theme;
 
 /// Two-line cells in the navigation rail, playlists and settings.
@@ -245,7 +244,6 @@ fn badge_colours(tone: BadgeTone) -> (Color32, Color32, Color32) {
 }
 
 pub const CONTROL_HEIGHT: f32 = 32.0;
-pub const COMPACT_CONTROL_WIDTH: f32 = 52.0;
 // Each side of the group has a one-point border and two points of padding.
 pub const SEGMENT_HEIGHT: f32 = CONTROL_HEIGHT - 6.;
 
@@ -515,38 +513,6 @@ pub fn toggle_switch_sized(ui: &mut Ui, on: &mut bool, label: &str, desired: Vec
         let knob = Rect::from_min_size(Pos2::new(x, rect.top() + 3.0), Vec2::splat(knob_size));
         let knob_fill = if *on { theme::ACCENT } else { theme::MUTED };
         painter.rect_filled(knob, CornerRadius::ZERO, knob_fill);
-    }
-    response
-}
-
-/// Sharp `ON / OFF` rectangular button for compact per-field toggles.
-pub fn field_on_off(ui: &mut Ui, on: &mut bool) -> Response {
-    let (label, fill, border, fg) = if *on {
-        (tr::common_on(), SUCCESS_SOFT, theme::SUCCESS, SUCCESS_TEXT)
-    } else {
-        (
-            tr::common_off(),
-            WARNING_SOFT,
-            theme::WARNING,
-            theme::WARNING,
-        )
-    };
-    let mut response = ui.add(
-        egui::Button::new(
-            RichText::new(label)
-                .size(11.0)
-                .monospace()
-                .strong()
-                .color(fg),
-        )
-        .fill(fill)
-        .stroke(Stroke::new(1.0, border))
-        .corner_radius(CornerRadius::ZERO)
-        .min_size(ui.spacing().interact_size),
-    );
-    if response.clicked() {
-        *on = !*on;
-        response.mark_changed();
     }
     response
 }

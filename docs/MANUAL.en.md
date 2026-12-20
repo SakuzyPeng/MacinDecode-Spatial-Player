@@ -786,12 +786,13 @@ the **Room Renderer** page to reach the geometry and screen controls.
   Late gain adjusts the reverberant tail. **Mute early** and **Mute late** silence each field independently.
   Muting both leaves the spatialized direct sound. **Apply levels** crossfades to the new settings during playback.
   **Reset levels** restores both to 0 dB and clears both mutes. The player remembers the applied levels across rooms and restarts.
+- Open **Per-channel Early / Late**, choose the layout and layer, then switch each field on or off. Use the − and + buttons for 1 dB steps, drag the value or type it. Orange marks indicate overrides. Linking a pair also mirrors resets. Choose **Apply levels** to use the edits.
 - **Scene unit** — how Scene distance becomes metres in the room. **Automatic** (the default, and the
   renderer's own) maps each axis on its own from the listener: ±1 reaches the wall in that direction,
   kept the room's boundary clearance away from it, so sources stay inside and unit distance differs
   by direction. **Fixed** uses one scale in every direction, 0.01–100 m, 1.5 m by default; the value
   is kept while Automatic is chosen, so choosing Fixed again returns to it.
-- **Room geometry** — a card for the current room, read straight from the
+- **Room geometry** — six rows of data and five geometry checks read from the
   dimensions, listening position and distances in its `room.json`.
   - **Package** and **SHA-256** — whether this is a preset MacinRender publishes, recognised by
     the SHA-256 of `room.json`'s exact bytes. The manifest pins the hash of every component and the

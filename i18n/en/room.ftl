@@ -187,3 +187,13 @@ room-quality-short-light = Light
 room-quality-short-full = Full
 
 room-unit-scale = m/unit
+
+room-matrix-layout = Matrix layout
+room-matrix-layer = Speaker layer
+
+room-acoustics = Nominal Tm & absorption
+room-criteria = Room criteria
+room-ratios = Ratios
+room-heights = Height ratios
+room-integer = Integer ratios
+room-centre = Centre

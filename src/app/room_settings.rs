@@ -28,7 +28,7 @@ use crate::room_package::{
     BUILTIN_MANIFEST, REVERBERATION_TOLERANCE, RoomGeometry, Surface, storage,
 };
 use crate::scene3d::room::RoomView;
-use crate::ui_kit::{self, BadgeTone};
+use crate::ui_kit;
 
 /// A room manifest read once for the page, keyed by its path.
 pub(super) type RoomGeometrySlot = Option<(String, Result<RoomGeometry, String>)>;
@@ -360,12 +360,7 @@ impl PlayerApp {
             }
         }
         if show_geometry {
-            egui::Frame::NONE
-                .inner_margin(egui::Margin::symmetric(12, 6))
-                .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 4.;
-                    self.draw_room_geometry(ui, settings);
-                });
+            self.draw_room_geometry(ui, settings);
         }
         let screen = grid.full(ui);
         let [button, info] = rows::cut(ui, screen, rows::name_divider(screen) - screen.left());
@@ -618,74 +613,11 @@ impl PlayerApp {
     /// What the chosen room is, held against the listening-room geometry
     /// recommendations, and how the current scene unit sits inside it.
     pub(super) fn draw_room_geometry(&mut self, ui: &mut egui::Ui, settings: &OutputSettings) {
-        let geometry = room_geometry(&mut self.room_geometry, &settings.room);
-        match geometry {
-            Ok(room) => {
-                let criteria = room.criteria();
-                let passed = criteria.iter().filter(|c| c.met).count();
-                let total = criteria.len();
-                ui.horizontal(|ui| {
-                    ui.label(
-                        egui::RichText::new(tr::room_geometry_title())
-                            .size(12.5)
-                            .strong()
-                            .color(theme::INK),
-                    );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui_kit::badge(
-                            ui,
-                            &tr::room_passed(passed, total),
-                            if passed == total {
-                                BadgeTone::Success
-                            } else {
-                                BadgeTone::Warning
-                            },
-                        );
-                    });
-                });
-                ui.add_space(6.0);
-                let [front, side, height] = room.dimensions;
-                let area = front * side;
-                let volume = area * height;
-                let pulled = settings
-                    .room_fixed_scale()
-                    .map_or(0, |m| room.reach().iter().filter(|r| m > r.metres).count());
-                let (clearance_text, clearance_sub) = if pulled == 0 {
-                    (tr::room_clears_walls(), tr::room_unit_clear())
-                } else {
-                    (tr::room_pulled(pulled), tr::room_pulled_in())
-                };
-                ui.columns(4, |cols| {
-                    ui_kit::kpi_tile(
-                        &mut cols[0],
-                        &tr::room_dimensions(),
-                        &format!("{front:.1} × {side:.1} × {height:.1} m"),
-                        &tr::room_lwh(),
-                    );
-                    ui_kit::kpi_tile(
-                        &mut cols[1],
-                        &tr::room_floor_area(),
-                        &format!("{area:.1} m²"),
-                        "BS.1116-3",
-                    );
-                    ui_kit::kpi_tile(
-                        &mut cols[2],
-                        &tr::room_volume(),
-                        &format!("{volume:.1} m³"),
-                        &tr::room_acoustic_volume(),
-                    );
-                    ui_kit::kpi_tile(
-                        &mut cols[3],
-                        &tr::room_clearance(),
-                        &clearance_text,
-                        &clearance_sub,
-                    );
-                });
-                ui.add_space(6.0);
-                draw_room_card(ui, room, settings.room_fixed_scale());
-            }
+        match room_geometry(&mut self.room_geometry, &settings.room) {
+            Ok(room) => draw_room_facts(ui, room, settings.room_fixed_scale()),
             Err(error) => {
-                ui.colored_label(theme::WARNING, error);
+                let band = rows::band(ui, ui_kit::NAV_CELL_HEIGHT);
+                rows::text(ui, band, error, theme::WARNING);
             }
         }
     }
@@ -1227,11 +1159,6 @@ impl RoomMatrixLayout {
         }
     }
 
-    fn tab(self) -> String {
-        let (layout, channels) = self.shape();
-        tr::room_layout_tab(channels, layout)
-    }
-
     fn lfe_note(self) -> String {
         let (layout, channels) = self.shape();
         let lfe = if self == Self::TwentyTwoTwo {
@@ -1341,270 +1268,242 @@ fn draw_per_channel_matrix(
 }
 
 fn matrix_editor(ui: &mut egui::Ui, draft: &mut RoomLevels, state: &mut RoomMatrixUiState) {
-    let link = rows::band(ui, ui_kit::table::HEADER);
-    let [link, info] = rows::at(ui, link, rows::name_divider(link));
-    if rows::action(
+    let columns = rows::Columns::new(ui.max_rect());
+    let mut grid = rows::Rows::default();
+    grid.toggle(
         ui,
-        link,
         &tr::room_link_lr(),
-        Style::Choice(state.link_lr),
-        true,
+        &mut state.link_lr,
+        &tr::room_link_lr_hint(),
     )
-    .on_hover_text(tr::room_link_lr_hint())
-    .clicked()
-    {
-        state.link_lr = !state.link_lr;
-    }
-    rows::text(ui, info, &tr::room_bed_note(), theme::LABEL);
-    let tab_size = egui::vec2(104.0, ui.spacing().interact_size.y.max(32.0));
-    let tabs = [
+    .on_hover_text(tr::room_bed_note());
+    let body = grid.row(ui, &tr::room_matrix_layout());
+    let [layout, note] = rows::at(ui, body, columns.control_end);
+    let options = [
         RoomMatrixLayout::FiveOne,
         RoomMatrixLayout::SevenOneFour,
         RoomMatrixLayout::NineOneSix,
         RoomMatrixLayout::TwentyTwoTwo,
     ]
-    .map(|layout| (layout, layout.tab()));
-    let tabs: Vec<_> = tabs
-        .iter()
-        .map(|(layout, tab)| (*layout, tab.as_str()))
-        .collect();
-    if ui_kit::segmented_sized(ui, &mut state.layout, &tabs, tab_size) {
+    .map(|key| (key, key.shape().0.to_owned()));
+    if rows::choices(
+        ui,
+        layout,
+        "room-matrix-layout",
+        &mut state.layout,
+        &options,
+        true,
+    ) {
         state.layer = RoomMatrixLayer::All;
     }
-    let layer_names = [
-        tr::room_layer_all(),
-        tr::room_layer_mid(),
-        tr::room_layer_upper(),
-        tr::room_layer_bottom(),
-    ];
+    rows::text(ui, note, &state.layout.lfe_note(), theme::LABEL)
+        .on_hover_text(tr::room_overrides_note());
+
     let layers = [
-        (RoomMatrixLayer::All, layer_names[0].as_str()),
-        (RoomMatrixLayer::Mid, layer_names[1].as_str()),
-        (RoomMatrixLayer::Upper, layer_names[2].as_str()),
-        (RoomMatrixLayer::Bottom, layer_names[3].as_str()),
+        (RoomMatrixLayer::All, tr::room_layer_all()),
+        (RoomMatrixLayer::Mid, tr::room_layer_mid()),
+        (RoomMatrixLayer::Upper, tr::room_layer_upper()),
+        (RoomMatrixLayer::Bottom, tr::room_layer_bottom()),
     ];
-    let layer_count = match state.layout {
-        RoomMatrixLayout::FiveOne => 0,
+    let count = match state.layout {
+        RoomMatrixLayout::FiveOne => 1,
         RoomMatrixLayout::SevenOneFour | RoomMatrixLayout::NineOneSix => 3,
         RoomMatrixLayout::TwentyTwoTwo => 4,
     };
-    if layer_count > 0 {
-        ui_kit::segmented_sized(ui, &mut state.layer, &layers[..layer_count], tab_size);
+    if !layers[..count]
+        .iter()
+        .any(|(layer, _)| *layer == state.layer)
+    {
+        state.layer = RoomMatrixLayer::All;
     }
-    ui.add_space(6.0);
-    draw_speaker_table_header(ui, &mut state.table_open);
+    let body = grid.row(ui, &tr::room_matrix_layer());
+    let [controls, rest] = rows::at(ui, body, columns.control_end);
+    rows::choices(
+        ui,
+        controls,
+        "room-matrix-layer",
+        &mut state.layer,
+        &layers[..count],
+        count > 1,
+    );
+    let [note, button] = rows::at(ui, rest, columns.actions_mid);
+    rows::text(ui, note, &tr::room_overrides_note(), theme::LABEL);
+    let toggle = ui.interact(
+        button,
+        ui.make_persistent_id("room-table-fold"),
+        egui::Sense::click(),
+    );
+    toggle.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::WidgetType::Button,
+            ui.is_enabled(),
+            tr::room_speaker_table(),
+        )
+    });
+    if toggle.hovered() || toggle.has_focus() {
+        ui.painter()
+            .rect_filled(button.shrink(1.), 0., theme::HOVER);
+    }
+    rows::text(
+        ui,
+        button.with_min_x(button.left() + 15.),
+        &tr::room_speaker_table(),
+        theme::TEXT,
+    );
+    if toggle.clicked() {
+        state.table_open = !state.table_open;
+    }
+    ui.ctx()
+        .accesskit_node_builder(toggle.id, |node| node.set_expanded(state.table_open));
+    ui_kit::paint_disclosure_icon(
+        ui,
+        &toggle,
+        egui::pos2(button.left() + 8., button.center().y),
+        state.table_open,
+    );
     if state.table_open {
         draw_speaker_table(ui, draft, *state);
     }
-
-    ui.add_space(4.0);
-    ui.vertical(|ui| {
-        ui.spacing_mut().item_spacing.y = 3.0;
-        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
-        ui.label(
-            egui::RichText::new(tr::room_overrides_note())
-                .size(10.5)
-                .color(theme::MUTED),
-        );
-        ui.label(
-            egui::RichText::new(state.layout.lfe_note())
-                .size(10.5)
-                .monospace()
-                .color(theme::MUTED),
-        );
-    });
 }
 
-fn draw_speaker_table_header(ui: &mut egui::Ui, open: &mut bool) {
-    let icon = ui.make_persistent_id("room-speaker-table-disclosure");
-    let toggle = egui::Button::new((
-        egui::Atom::custom(
-            icon,
-            egui::vec2(ui.spacing().indent, ui.spacing().icon_width),
-        ),
-        egui::RichText::new(tr::room_speaker_table())
-            .strong()
-            .color(theme::INK),
-    ))
-    .gap(0.0)
-    .frame(false)
-    .atom_ui(ui);
-    if toggle.response.clicked() {
-        *open = !*open;
-    }
-    if let Some(rect) = toggle.rect(icon) {
-        ui_kit::paint_disclosure_icon(ui, &toggle.response, rect.center(), *open);
-    }
-    ui.ctx()
-        .accesskit_node_builder(toggle.response.id, |node| node.set_expanded(*open));
-}
-
-#[allow(clippy::too_many_lines)]
 fn draw_speaker_table(ui: &mut egui::Ui, draft: &mut RoomLevels, state: RoomMatrixUiState) {
-    ui_kit::stage_box(ui, |ui| {
-        const VISIBLE_ROWS: f32 = 8.0;
-        const ROW_GAP: f32 = 4.0;
-        ui_kit::control_row(ui);
-        ui.spacing_mut().button_padding = egui::vec2(4.0, 2.0);
-        ui.spacing_mut().item_spacing.x = 4.0;
-        let value_width = ui
-            .painter()
-            .layout_no_wrap(
-                "−30 dB".into(),
-                egui::TextStyle::Monospace.resolve(ui.style()),
-                theme::TEXT,
-            )
-            .size()
-            .x
-            .ceil()
-            + 2.0 * ui.spacing().button_padding.x;
-        let row_height = ui.spacing().interact_size.y;
-        ui.spacing_mut().interact_size.x = value_width.max(ui_kit::COMPACT_CONTROL_WIDTH);
-        // Reserve the header and eight data rows even when the outer page
-        // initially offers only its remaining space below the fold.
-        let height = row_height + VISIBLE_ROWS * (row_height + ROW_GAP);
-        let scroll = egui::ScrollArea::vertical()
-            .id_salt((
-                "room-ch-matrix-scroll",
-                state.layout as u8,
-                state.layer as u8,
-            ))
-            .min_scrolled_height(height)
-            .max_height(height)
-            .auto_shrink([false, true])
-            .show(ui, |ui| {
-                egui::Grid::new("room-per-channel-grid")
-                    .num_columns(4)
-                    .striped(true)
-                    .min_row_height(row_height)
-                    .min_col_width(0.0)
-                    .spacing([6.0, ROW_GAP])
-                    .show(ui, |ui| {
-                        ui.label(
-                            egui::RichText::new(tr::room_column_speaker())
-                                .size(11.0)
-                                .strong()
-                                .color(theme::MUTED),
-                        );
-                        ui.label(
-                            egui::RichText::new(tr::room_column_early())
-                                .size(11.0)
-                                .strong()
-                                .color(theme::MUTED),
-                        );
-                        ui.label(
-                            egui::RichText::new(tr::room_column_late())
-                                .size(11.0)
-                                .strong()
-                                .color(theme::MUTED),
-                        );
-                        ui.label(
-                            egui::RichText::new(tr::room_column_reset())
-                                .size(11.0)
-                                .strong()
-                                .color(theme::MUTED),
-                        );
-                        ui.end_row();
+    const VISIBLE: usize = 8;
+    let mut grid = rows::Rows::default();
+    let header = grid.full(ui);
+    let cols = rows::Columns::new(header);
+    ui.painter()
+        .rect_filled(header.with_max_y(header.bottom() - 1.), 0., theme::SIDE);
+    let body = rows::label(ui, header, &tr::room_column_speaker());
+    let [early, remaining] = rows::at(ui, body, cols.control_end);
+    let [late, reset] = rows::at(ui, remaining, cols.actions_mid);
+    rows::text(
+        ui,
+        early,
+        &format!("{} · dB", tr::room_early()),
+        theme::LABEL,
+    );
+    rows::text(ui, late, &format!("{} · dB", tr::room_late()), theme::LABEL);
+    rows::text(ui, reset, &tr::room_column_reset(), theme::LABEL);
 
-                        for spec in state.layout.speakers() {
-                            if state.layer != RoomMatrixLayer::All && spec.layer != state.layer {
-                                continue;
-                            }
-                            let mut ov = draft.channel(spec.code);
-                            let before = ov;
-                            let overridden = !ov.is_default();
-
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    egui::RichText::new(spec.code)
-                                        .size(11.5)
-                                        .monospace()
-                                        .strong()
-                                        .color(if overridden {
-                                            theme::ACCENT
-                                        } else {
-                                            theme::INK
-                                        }),
-                                );
-                                ui.label(
-                                    egui::RichText::new(spec.short)
-                                        .size(11.0)
-                                        .color(theme::MUTED),
-                                );
-                            });
-
-                            ui.horizontal(|ui| {
-                                let mut early_on = !ov.early.muted;
-                                if ui_kit::field_on_off(ui, &mut early_on).changed() {
-                                    ov.early.muted = !early_on;
-                                }
-                                ui.add_enabled(
-                                    !ov.early.muted,
-                                    egui::DragValue::new(&mut ov.early.db)
-                                        .range(RoomFieldLevel::RANGE)
-                                        .speed(0.25)
-                                        .suffix(" dB"),
-                                );
-                            });
-
-                            ui.horizontal(|ui| {
-                                let mut late_on = !ov.late.muted;
-                                if ui_kit::field_on_off(ui, &mut late_on).changed() {
-                                    ov.late.muted = !late_on;
-                                }
-                                ui.add_enabled(
-                                    !ov.late.muted,
-                                    egui::DragValue::new(&mut ov.late.db)
-                                        .range(RoomFieldLevel::RANGE)
-                                        .speed(0.25)
-                                        .suffix(" dB"),
-                                );
-                            });
-
-                            if ui
-                                .add_enabled(
-                                    overridden,
-                                    egui::Button::new(
-                                        egui::RichText::new(tr::room_reset()).size(11.5),
-                                    )
-                                    .min_size(ui.spacing().interact_size),
-                                )
-                                .on_hover_text(tr::room_reset_speaker())
-                                .clicked()
-                            {
-                                ov = RoomChannelOverride::default();
-                            }
-
-                            if ov != before {
-                                draft.set_channel(spec.code, ov);
-                                if state.link_lr
-                                    && let Some(mirror) = spec.mirror
-                                {
-                                    draft.set_channel(mirror, ov);
-                                }
-                            }
-
-                            ui.end_row();
-                        }
-                    });
-            });
-        // egui leaves the wheel delta for the parent at either boundary.
-        // Keep that remainder here while the pointer is over a scrollable matrix.
-        if scroll.content_size.y > scroll.inner_rect.height().ceil()
-            && ui.is_enabled()
-            && ui.ui_contains_pointer()
-        {
-            ui.input_mut(|input| input.smooth_scroll_delta.y = 0.0);
+    let speakers = state
+        .layout
+        .speakers()
+        .iter()
+        .filter(|s| state.layer == RoomMatrixLayer::All || s.layer == state.layer);
+    let count = speakers.clone().count();
+    let height = ui_kit::table::top(count.min(VISIBLE));
+    let scroll = egui::ScrollArea::vertical()
+        .id_salt((
+            "room-ch-matrix-scroll",
+            state.layout as u8,
+            state.layer as u8,
+        ))
+        .min_scrolled_height(height)
+        .max_height(height)
+        .auto_shrink([false, false]);
+    let body = rows::band(ui, height);
+    let mut list = rows::child(ui, body);
+    rows::scroll(&mut list, scroll, |ui| {
+        for spec in speakers {
+            let row = grid.full(ui);
+            let mut ov = draft.channel(spec.code);
+            let before = ov;
+            let overridden = !ov.is_default();
+            if overridden {
+                let highlight = row.with_max_y(row.bottom() - 1.);
+                ui.painter()
+                    .rect_filled(highlight, 0., theme::ACCENT_SOFT.gamma_multiply(0.35));
+                ui.painter()
+                    .rect_filled(highlight.with_max_x(row.left() + 2.), 0., theme::ACCENT);
+            }
+            let [label, remaining] = rows::at(ui, row, cols.name_end);
+            rows::text(
+                ui,
+                label.with_max_x(label.left() + 64.),
+                spec.code,
+                if overridden {
+                    theme::ACCENT_TEXT
+                } else {
+                    theme::TEXT
+                },
+            );
+            rows::text(
+                ui,
+                label.with_min_x(label.left() + 64.),
+                spec.short,
+                theme::LABEL,
+            );
+            let [early, remaining] = rows::at(ui, remaining, cols.control_end);
+            let [late, value, reset] = cols.actions(ui, remaining);
+            let [toggle, trim] = rows::at(ui, early, cols.control_mid);
+            speaker_field(ui, toggle, trim, &mut ov.early);
+            speaker_field(ui, late, value, &mut ov.late);
+            if rows::action(ui, reset, &tr::room_reset(), Style::Plain, overridden)
+                .on_hover_text(tr::room_reset_speaker())
+                .clicked()
+            {
+                ov = RoomChannelOverride::default();
+            }
+            if ov != before {
+                draft.set_channel(spec.code, ov);
+                if state.link_lr
+                    && let Some(mirror) = spec.mirror
+                {
+                    draft.set_channel(mirror, ov);
+                }
+            }
         }
     });
+    // Keep the wheel on a scrollable matrix even at either boundary.
+    if count > VISIBLE && list.is_enabled() && list.rect_contains_pointer(body) {
+        list.input_mut(|input| input.smooth_scroll_delta.y = 0.);
+    }
 }
 
-fn mark(ui: &mut egui::Ui, met: bool) {
-    if met {
-        ui.colored_label(theme::SUCCESS, "✓");
-    } else {
-        ui.colored_label(theme::WARNING, "×");
+fn speaker_field(
+    ui: &mut egui::Ui,
+    toggle: egui::Rect,
+    value: egui::Rect,
+    level: &mut RoomFieldLevel,
+) {
+    let mut on = !level.muted;
+    rows::boolean(ui, toggle, &mut on);
+    level.muted = !on;
+    let mut inner = rows::child(ui, value);
+    if !on {
+        inner.disable();
     }
+    let width = ((value.width() - 40.) / 2.).clamp(0., 28.);
+    let mut editor = value;
+    if width >= 18. {
+        let [minus, rest] = rows::cut(&inner, value, width);
+        let [middle, plus] = rows::tail(&inner, rest, width);
+        editor = middle;
+        for (cell, name, step) in [(minus, "−", -1), (plus, "+", 1)] {
+            if rows::action(
+                &mut inner,
+                cell,
+                name,
+                Style::Plain,
+                RoomFieldLevel::RANGE.contains(&(level.db + step)),
+            )
+            .clicked()
+            {
+                level.db += step;
+            }
+        }
+    }
+    inner.spacing_mut().interact_size.x = 0.;
+    inner.spacing_mut().button_padding.x = 1.;
+    inner.visuals_mut().widgets.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
+    inner.visuals_mut().widgets.inactive.bg_stroke = egui::Stroke::NONE;
+    inner.put(
+        editor.shrink2(egui::vec2(1., 3.)),
+        egui::DragValue::new(&mut level.db)
+            .range(RoomFieldLevel::RANGE)
+            .speed(0.25)
+            .suffix(if editor.width() >= 66. { " dB" } else { "" }),
+    );
 }
 
 fn elevation_label(elevation: i32) -> String {
@@ -1615,178 +1514,235 @@ fn elevation_label(elevation: i32) -> String {
     }
 }
 
-fn draw_room_card(ui: &mut egui::Ui, room: &RoomGeometry, metres_per_unit: Option<f64>) {
-    draw_room_facts(ui, room);
-    ui.add_space(4.0);
-    ui.strong(tr::room_geometry_title());
-    for criterion in room.criteria() {
-        ui.horizontal_wrapped(|ui| {
-            mark(ui, criterion.met);
-            ui.label(criterion.label);
-            ui.colored_label(theme::MUTED, criterion.detail);
-        });
-    }
-    ui.colored_label(theme::MUTED, tr::room_geometry_only());
-
-    ui.add_space(4.0);
-    ui.strong(tr::room_unit_in_room());
-    let Some(metres_per_unit) = metres_per_unit else {
-        draw_automatic_scale(ui, room);
-        return;
-    };
-    let reach = room.reach();
-    let pulled = reach
-        .iter()
-        .filter(|reach| metres_per_unit > reach.metres)
-        .map(|reach| elevation_label(reach.elevation))
-        .collect::<Vec<_>>();
-    ui.horizontal_wrapped(|ui| {
-        mark(ui, pulled.is_empty());
-        let metres = format!("{metres_per_unit:.2}");
-        ui.label(if pulled.is_empty() {
-            tr::room_unit_clears_every_wall(metres)
+fn draw_room_facts(ui: &mut egui::Ui, room: &RoomGeometry, fixed: Option<f64>) {
+    let cols = rows::Columns::new(ui.max_rect());
+    let mut grid = rows::Rows::default();
+    let package = grid.row(ui, &tr::room_fact_package());
+    let [name, rest] = rows::at(ui, package, cols.control_end);
+    let [hash, copy] = rows::at(ui, rest, cols.actions_mid);
+    let [title, preset] = vertical_pair(name);
+    rows::text(
+        ui,
+        title,
+        if room.name.is_empty() {
+            &room.id
         } else {
-            tr::room_unit_pulled(pulled.join(", "), metres)
-        });
-    });
-    ui.colored_label(
-        theme::MUTED,
-        tr::room_clear_up_to(
-            reach
+            &room.name
+        },
+        theme::TEXT,
+    )
+    .on_hover_text(&room.id);
+    let (status, colour) = match room.known_preset() {
+        Some(id) => (tr::room_published(id), ui_kit::SUCCESS_TEXT),
+        None => (tr::room_not_published(), theme::LABEL),
+    };
+    rows::text(ui, preset, &status, colour).on_hover_text(tr::room_fact_package_hint());
+    rows::text(
+        ui,
+        hash,
+        &format!("{}…", &room.manifest_sha256[..16]),
+        theme::LABEL,
+    )
+    .on_hover_text(format!("SHA-256  {}", room.manifest_sha256));
+    if rows::action(ui, copy, &tr::room_copy(), Style::Plain, true).clicked() {
+        ui.ctx().copy_text(room.manifest_sha256.clone());
+    }
+
+    let [front, width, height] = room.dimensions;
+    let [size, area] = {
+        let cell = grid.row(ui, &tr::room_fact_size());
+        rows::split(ui, cell)
+    };
+    rows::text(
+        ui,
+        size,
+        &format!("{front:.2} × {width:.2} × {height:.2} m"),
+        theme::TEXT,
+    )
+    .on_hover_text(tr::room_fact_size_hint());
+    rows::text(
+        ui,
+        area,
+        &format!("{:.1} m² · {:.1} m³", room.floor_area(), room.volume()),
+        theme::TEXT_SECONDARY,
+    )
+    .on_hover_text(tr::room_fact_floor_volume());
+
+    let [x, y, z] = room.listener;
+    let [listener, calibration] = {
+        let cell = grid.row(ui, &tr::room_fact_listener());
+        rows::split(ui, cell)
+    };
+    rows::reading(ui, listener, &format!("({x:.2}, {y:.2}, {z:.2}) m"));
+    let [layouts, rate] = rows::at(ui, calibration, cols.actions_mid);
+    if !room.calibrated_layouts.is_empty() {
+        rows::text(
+            ui,
+            layouts,
+            &room.calibrated_layouts.join(" / "),
+            theme::TEXT_SECONDARY,
+        )
+        .on_hover_text(tr::room_fact_calibration());
+    }
+    rows::reading(ui, rate, &format!("{} Hz", room.sample_rate));
+    let [tm, absorption] = {
+        let cell = grid.row(ui, &tr::room_acoustics());
+        rows::split(ui, cell)
+    };
+    let nominal = room.nominal_reverberation();
+    rows::text(
+        ui,
+        tm,
+        &format!(
+            "{nominal:.3} s ({:.3}–{:.3} s)",
+            nominal - REVERBERATION_TOLERANCE,
+            nominal + REVERBERATION_TOLERANCE
+        ),
+        theme::TEXT,
+    )
+    .on_hover_text(tr::room_fact_tm_hint());
+    let description = if room.treatment_regions > 0 {
+        tr::room_treatment_regions(room.treatment_regions)
+    } else if room.uniform_absorption() {
+        tr::room_uniform_absorption(format!("{:.2}", room.absorption[0][0]))
+    } else {
+        Surface::ALL
+            .map(|face| format!("{} {:.2}", surface_name(face), room.mean_absorption(face)))
+            .join(" · ")
+    };
+    rows::text(ui, absorption, &description, theme::TEXT_SECONDARY)
+        .on_hover_text(tr::room_fact_absorption_hint());
+    draw_room_reach(ui, &mut grid, room, fixed);
+    draw_room_criteria(ui, room);
+}
+
+fn vertical_pair(cell: egui::Rect) -> [egui::Rect; 2] {
+    [
+        cell.with_max_y(cell.center().y),
+        cell.with_min_y(cell.center().y),
+    ]
+}
+
+fn draw_room_reach(
+    ui: &mut egui::Ui,
+    grid: &mut rows::Rows,
+    room: &RoomGeometry,
+    fixed: Option<f64>,
+) {
+    let reference = format!("{:.2}", room.reference_distance);
+    let (clear, summary, gain, distances) = if let Some(metres) = fixed {
+        let reach = room.reach();
+        let pulled = reach
+            .iter()
+            .filter(|r| metres > r.metres)
+            .map(|r| elevation_label(r.elevation))
+            .collect::<Vec<_>>();
+        let status = if pulled.is_empty() {
+            tr::room_unit_clears_every_wall(format!("{metres:.2}"))
+        } else {
+            tr::room_unit_pulled(pulled.join(", "), format!("{metres:.2}"))
+        };
+        (
+            pulled.is_empty(),
+            status,
+            tr::room_unit_gain(
+                format!("{:+.1}", room.unit_distance_gain_db(metres)),
+                reference,
+            ),
+            tr::room_clear_up_to(
+                reach
+                    .iter()
+                    .map(|r| format!("{} {:.2} m", elevation_label(r.elevation), r.metres))
+                    .collect::<Vec<_>>()
+                    .join(" · "),
+            ),
+        )
+    } else {
+        let walls = room.wall_reach();
+        let (near, far) = walls
+            .iter()
+            .fold((f64::INFINITY, 0.0_f64), |(near, far), (_, metres)| {
+                (near.min(*metres), far.max(*metres))
+            });
+        (
+            true,
+            tr::room_automatic_reach(format!("{:.2}", room.boundary_clearance)),
+            tr::room_unit_gain_range(
+                format!("{:+.1}", room.unit_distance_gain_db(far)),
+                format!("{:+.1}", room.unit_distance_gain_db(near)),
+                reference,
+            ),
+            walls
                 .iter()
-                .map(|reach| format!("{} {:.2} m", elevation_label(reach.elevation), reach.metres))
+                .map(|(wall, metres)| format!("{} {metres:.2} m", wall_direction(*wall)))
                 .collect::<Vec<_>>()
                 .join(" · "),
-        ),
+        )
+    };
+    let body = grid.row(ui, &tr::room_unit_in_room());
+    let [status, level] = rows::split(ui, body);
+    let [symbol, label] = rows::cut(ui, status, 22.);
+    verdict(ui, symbol, clear);
+    rows::text(ui, label, &summary, theme::TEXT);
+    rows::text(ui, level, &gain, theme::TEXT_SECONDARY);
+    let body = grid.row(ui, &tr::room_clearance());
+    rows::text(ui, body, &distances, theme::TEXT).on_hover_text(tr::room_clear_up_to_hint());
+}
+
+fn verdict(ui: &mut egui::Ui, cell: egui::Rect, met: bool) {
+    if met {
+        rows::text(ui, cell, "✓", ui_kit::SUCCESS_TEXT);
+    } else {
+        rows::text(ui, cell, "×", theme::WARNING);
+    }
+}
+
+fn draw_room_criteria(ui: &mut egui::Ui, room: &RoomGeometry) {
+    let criteria = room.criteria();
+    let passed = criteria.iter().filter(|c| c.met).count();
+    let band = rows::band(ui, ui_kit::NAV_CELL_HEIGHT);
+    ui.painter()
+        .rect_filled(band.with_max_y(band.bottom() - 1.), 0., theme::STAGE);
+    let [left, body] = rows::at(ui, band, rows::name_divider(band));
+    let [title, count] = vertical_pair(left);
+    rows::text(ui, title, &tr::room_criteria(), theme::LABEL)
+        .on_hover_text(tr::room_geometry_title());
+    rows::text(
+        ui,
+        count,
+        &tr::room_passed(passed, criteria.len()),
+        if passed == criteria.len() {
+            ui_kit::SUCCESS_TEXT
+        } else {
+            theme::WARNING
+        },
     )
-    .on_hover_text(tr::room_clear_up_to_hint());
-    ui.colored_label(
-        theme::MUTED,
-        tr::room_unit_gain(
-            format!("{:+.1}", room.unit_distance_gain_db(metres_per_unit)),
-            format!("{:.2}", room.reference_distance),
-        ),
-    );
-}
-
-/// What automatic mapping makes of unit distance in this room: a distance of
-/// its own in each direction, every one of them the wall less the clearance.
-fn draw_automatic_scale(ui: &mut egui::Ui, room: &RoomGeometry) {
-    let walls = room.wall_reach();
-    ui.horizontal_wrapped(|ui| {
-        mark(ui, true);
-        ui.label(tr::room_automatic_reach(format!(
-            "{:.2}",
-            room.boundary_clearance
-        )));
-    });
-    ui.colored_label(
-        theme::MUTED,
-        walls
-            .iter()
-            .map(|(wall, metres)| format!("{} {metres:.2} m", wall_direction(*wall)))
-            .collect::<Vec<_>>()
-            .join(" · "),
-    );
-    let (near, far) = walls
-        .iter()
-        .fold((f64::INFINITY, 0.0_f64), |(near, far), (_, metres)| {
-            (near.min(*metres), far.max(*metres))
-        });
-    ui.colored_label(
-        theme::MUTED,
-        tr::room_unit_gain_range(
-            format!("{:+.1}", room.unit_distance_gain_db(far)),
-            format!("{:+.1}", room.unit_distance_gain_db(near)),
-            format!("{:.2}", room.reference_distance),
-        ),
-    );
-}
-
-/// Which package this is, and the room it describes.
-fn draw_room_facts(ui: &mut egui::Ui, room: &RoomGeometry) {
-    let [front, side, height] = room.dimensions;
-    let [x, y, z] = room.listener;
-    let nominal = room.nominal_reverberation();
-    egui::Grid::new("room-geometry-facts")
-        .num_columns(2)
-        .max_col_width(ui.available_width() * 0.68)
-        .show(ui, |ui| {
-            ui.label(tr::room_fact_room());
-            ui.label(if room.name.is_empty() {
-                &room.id
-            } else {
-                &room.name
-            })
-            .on_hover_text(&room.id);
-            ui.end_row();
-            ui.label(tr::room_fact_package());
-            match room.known_preset() {
-                Some(id) => ui.colored_label(theme::SUCCESS, tr::room_published(id)),
-                None => ui.colored_label(theme::MUTED, tr::room_not_published()),
-            }
-            .on_hover_text(tr::room_fact_package_hint());
-            ui.end_row();
-            ui.label("SHA-256");
-            ui.horizontal(|ui| {
-                ui.monospace(format!("{}…", &room.manifest_sha256[..16]))
-                    .on_hover_text(&room.manifest_sha256);
-                if ui.small_button(tr::room_copy()).clicked() {
-                    ui.ctx().copy_text(room.manifest_sha256.clone());
-                }
-            });
-            ui.end_row();
-            ui.label(tr::room_fact_size());
-            ui.label(format!("{front:.2} × {side:.2} × {height:.2} m"))
-                .on_hover_text(tr::room_fact_size_hint());
-            ui.end_row();
-            ui.label(tr::room_fact_listener());
-            ui.label(format!("({x:.2}, {y:.2}, {z:.2}) m"))
-                .on_hover_text(tr::room_fact_listener_hint());
-            ui.end_row();
-            ui.label(tr::room_fact_floor_volume());
-            ui.label(format!(
-                "{:.1} m² · {:.1} m³",
-                room.floor_area(),
-                room.volume()
-            ));
-            ui.end_row();
-            ui.label(tr::room_fact_absorption());
-            ui.label(if room.treatment_regions > 0 {
-                tr::room_treatment_regions(room.treatment_regions)
-            } else if room.uniform_absorption() {
-                tr::room_uniform_absorption(format!("{:.2}", room.absorption[0][0]))
-            } else {
-                Surface::ALL
-                    .map(|surface| {
-                        format!(
-                            "{} {:.2}",
-                            surface_name(surface),
-                            room.mean_absorption(surface)
-                        )
-                    })
-                    .join(" · ")
-            })
-            .on_hover_text(tr::room_fact_absorption_hint());
-            ui.end_row();
-            if !room.calibrated_layouts.is_empty() {
-                ui.label(tr::room_fact_calibration());
-                ui.label(format!(
-                    "{} · {} kHz",
-                    room.calibrated_layouts.join(" / "),
-                    room.sample_rate / 1000
-                ));
-                ui.end_row();
-            }
-            ui.label(tr::room_fact_tm());
-            ui.label(format!(
-                "{nominal:.3} s ({:.3}–{:.3} s)",
-                nominal - REVERBERATION_TOLERANCE,
-                nominal + REVERBERATION_TOLERANCE
-            ))
-            .on_hover_text(tr::room_fact_tm_hint());
-            ui.end_row();
-        });
+    .on_hover_text(tr::room_geometry_only());
+    let names = [
+        tr::room_floor_area(),
+        tr::room_ratios(),
+        tr::room_heights(),
+        tr::room_integer(),
+        tr::room_centre(),
+    ];
+    for (i, (criterion, name)) in criteria.iter().zip(names).enumerate() {
+        let cell = rows::part(body, i, criteria.len());
+        if i > 0 {
+            super::pages::vline(
+                ui.painter(),
+                cell.left(),
+                cell.top(),
+                cell.bottom(),
+                theme::RULE_SOFT,
+            );
+        }
+        let [top, detail] = vertical_pair(cell);
+        let mark = top.with_max_x(top.left() + 18.);
+        verdict(ui, mark, criterion.met);
+        rows::text(ui, top.with_min_x(mark.right()), &name, theme::TEXT)
+            .on_hover_text(&criterion.label);
+        rows::text(ui, detail, &criterion.detail, theme::LABEL).on_hover_text(&criterion.label);
+    }
 }
 
 /// Which number of a [`ScreenGeometry`] a row of the screen form edits.

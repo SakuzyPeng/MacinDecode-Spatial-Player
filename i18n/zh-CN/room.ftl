@@ -187,3 +187,13 @@ room-quality-short-light = 轻量
 room-quality-short-full = 完整
 
 room-unit-scale = 米/单位
+
+room-matrix-layout = 矩阵布局
+room-matrix-layer = 显示声道层
+
+room-acoustics = 标称 Tm 与吸声
+room-criteria = 参考几何判据
+room-ratios = 尺寸比
+room-heights = 高宽比
+room-integer = 整数比
+room-centre = 中线

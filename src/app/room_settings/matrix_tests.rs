@@ -19,7 +19,7 @@ impl Page {
             ctx,
             draft: RoomLevels::default(),
             matrix: RoomMatrixUiState::default(),
-            width: 366.,
+            width: 636.,
             time: 0.0,
         }
     }
@@ -131,7 +131,9 @@ fn bounds(node: &egui::accesskit::Node) -> egui::Rect {
 }
 
 fn first_toggle(output: &egui::FullOutput) -> egui::Rect {
-    let on = tr::common_on();
+    let off = tr::common_off();
+    let speaker = tr::room_speaker_table();
+    let header = bounds(node(output, &speaker));
     output
         .platform_output
         .accesskit_update
@@ -139,8 +141,9 @@ fn first_toggle(output: &egui::FullOutput) -> egui::Rect {
         .unwrap()
         .nodes
         .iter()
-        .filter(|(_, n)| n.label() == Some(on.as_str()))
+        .filter(|(_, n)| n.label() == Some(off.as_str()))
         .map(|(_, n)| bounds(n))
+        .filter(|rect| rect.top() >= header.bottom() - 0.5)
         .min_by(|a, b| {
             a.top()
                 .total_cmp(&b.top())
@@ -178,7 +181,7 @@ fn matrix_controls_survive_restart_without_applying_levels() {
     let mut page = Page::new();
     let open = page.open();
     page.click(bounds(node(&open, "Link L/R pairs")).center());
-    page.click(bounds(node(&open, "9.1.6 (15 ch)")).center());
+    page.click(bounds(node(&open, "9.1.6")).center());
     let open = page.frame(vec![]).0;
     page.click(first_toggle(&open).center());
     let edited = page.draft.clone();
@@ -216,12 +219,12 @@ fn matrix_controls_survive_restart_without_applying_levels() {
 }
 
 #[test]
-fn matrix_shows_eight_rows_and_has_consistent_control_sizes() {
+fn matrix_shows_eight_rows_and_uses_the_settings_columns() {
     for language in crate::i18n::Language::ALL {
         crate::i18n::with_language(language, || {
-            check_matrix_controls(366.);
-            // A 460-point settings page leaves 430 points inside the card.
-            check_matrix_controls(430.);
+            for width in [636., 740., 1190.] {
+                check_matrix_controls(width);
+            }
         });
     }
 }
@@ -232,74 +235,61 @@ fn check_matrix_controls(width: f32) {
         ..Page::new()
     };
     let open = page.open();
-    assert!(
-        visible_speakers(&open).len() >= 8,
-        "{:?}",
-        visible_speakers(&open)
-    );
-    let tab_size = bounds(node(&open, &tr::room_layer_all())).size();
-    let first = bounds(node(&open, &tr::room_layout_tab(5, "5.1")));
-    assert_eq!(first.size(), tab_size);
-    for name in [
-        tr::room_layout_tab(11, "7.1.4"),
-        tr::room_layout_tab(15, "9.1.6"),
-        tr::room_layout_tab(22, "22.2"),
+    assert_eq!(visible_speakers(&open).len(), 8);
+    let cols = rows::Columns::new(egui::Rect::from_min_size(
+        egui::Pos2::ZERO,
+        egui::vec2(width, 660.),
+    ));
+    for (first, last) in [
+        ("5.1".to_owned(), "22.2".to_owned()),
+        (tr::room_layer_all(), tr::room_layer_upper()),
     ] {
-        let tab = bounds(node(&open, &name));
-        assert_eq!(tab.size(), tab_size, "{name}");
-        if width >= 430. {
-            assert!((tab.top() - first.top()).abs() < 0.5, "{name} wrapped");
-        }
-    }
-    for name in [tr::room_layer_mid(), tr::room_layer_upper()] {
-        assert_eq!(bounds(node(&open, &name)).size(), tab_size);
+        let start = bounds(node(&open, &first));
+        let end = bounds(node(&open, &last));
+        assert!((start.left() - cols.name_end).abs() < 0.5);
+        assert!((end.right() - cols.control_end).abs() < 0.5);
+        assert!((start.top() - end.top()).abs() < 0.5);
     }
     let toggle = first_toggle(&open);
-    let (_, trim) = open
+    let controls: Vec<_> = open
         .platform_output
         .accesskit_update
         .as_ref()
         .unwrap()
         .nodes
         .iter()
-        .find(|(_, n)| n.role() == egui::accesskit::Role::SpinButton)
-        .unwrap();
-    assert_eq!(bounds(trim).size(), toggle.size());
-    let painted = crate::ui_kit::tests::painted_frame_at(&open, toggle.center());
-    let reset = tr::room_reset();
-    let mut peers = 0;
-    let mut row_reset = None;
-    for (_, widget) in &open
-        .platform_output
-        .accesskit_update
-        .as_ref()
-        .unwrap()
-        .nodes
-    {
-        let rect = widget.bounds().map(|_| bounds(widget));
-        if let Some(rect) = rect
-            && (rect.center().y - toggle.center().y).abs() < 0.5
-            && (widget.role() == egui::accesskit::Role::SpinButton
-                || (widget.role() == egui::accesskit::Role::Button
-                    && widget.label() == Some(reset.as_str())))
-        {
-            let frame = crate::ui_kit::tests::painted_frame_at(&open, rect.center());
-            assert_eq!(frame.size(), painted.size());
-            assert!((frame.top() - painted.top()).abs() <= 0.5);
-            if widget.label() == Some(reset.as_str()) {
-                assert!(widget.is_disabled());
-                row_reset = Some(rect.center());
-            }
-            peers += 1;
-        }
+        .filter_map(|(_, n)| n.bounds().map(|_| (n, bounds(n))))
+        .filter(|(n, r)| {
+            n.role() == egui::accesskit::Role::Button
+                && (r.center().y - toggle.center().y).abs() < 0.5
+        })
+        .collect();
+    let button = |name: &str| {
+        controls
+            .iter()
+            .filter(|(n, _)| n.label() == Some(name))
+            .min_by(|(_, a), (_, b)| a.left().total_cmp(&b.left()))
+            .unwrap()
+    };
+    let (widget, reset) = button(&tr::room_reset());
+    assert!(widget.is_disabled());
+    let row_reset = reset.center();
+    assert!((toggle.left() - cols.name_end).abs() < 0.5);
+    assert!((reset.left() - cols.actions_mid).abs() < 0.5);
+    assert!((button("−").1.left() - cols.control_mid).abs() < 0.5);
+    assert!((button("+").1.right() - cols.control_end).abs() < 0.5);
+    page.click(button("+").1.center());
+    for code in ["M+030", "M-030"] {
+        assert_eq!(page.draft.channel(code).early.db, 1);
     }
-    assert_eq!(peers, 3);
     page.click(toggle.center());
-    assert_eq!(
-        bounds(node(&page.frame(vec![]).0, &tr::common_off())).size(),
-        toggle.size()
-    );
     assert!(page.draft.channel("M+030").early.muted && page.draft.channel("M-030").early.muted);
+    page.click(button("+").1.center());
+    assert_eq!(
+        page.draft.channel("M+030").early.db,
+        1,
+        "muted level must stay disabled"
+    );
     let per_channel = tr::room_per_channel();
     page.click(bounds(node(&open, &per_channel)).center());
     let closed = page.frame(vec![]).0;
@@ -311,18 +301,18 @@ fn check_matrix_controls(width: f32) {
     assert!(page.draft.channel("M+030").early.muted);
     page.click(bounds(node(&closed, &per_channel)).center());
     page.frame(vec![]);
-    page.click(row_reset.expect("first speaker's Reset button"));
+    page.click(row_reset);
     assert!(page.draft.channel("M+030").is_default());
     assert!(page.draft.channel("M-030").is_default());
 }
 
 #[test]
-fn matrix_footer_keeps_the_explanation_and_layout_summary_separate() {
+fn matrix_controls_keep_the_explanation_and_layout_summary_separate() {
     let mut page = Page::new();
     page.matrix.open = true;
     for (width, layout) in [
-        (560., RoomMatrixLayout::SevenOneFour),
-        (366., RoomMatrixLayout::TwentyTwoTwo),
+        (920., RoomMatrixLayout::SevenOneFour),
+        (760., RoomMatrixLayout::TwentyTwoTwo),
     ] {
         page.matrix.layout = layout;
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 740.));
@@ -363,7 +353,7 @@ fn matrix_footer_keeps_the_explanation_and_layout_summary_separate() {
         let explanation = visible_bounds("Overrides are keyed by BS.2051");
         let summary = visible_bounds(&layout.lfe_note());
         assert!(
-            explanation.bottom() <= summary.top(),
+            summary.bottom() <= explanation.top(),
             "width={width}: {explanation:?} overlaps {summary:?}"
         );
     }
