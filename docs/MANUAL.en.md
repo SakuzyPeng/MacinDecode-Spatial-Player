@@ -162,7 +162,10 @@ and the yaw), sit down / stand up, the reference-frame counts, the lyrics menu a
 object's position is drawn live. When space is tight, **Panel** or **Recenter** moves into the `...` menu.
 Opening the **meter bank** adds a 196 px column on the right: the title and both
 units on top, one row per object sharing the height (scrolling when there are many), and a fixed 93 px block
-for two LFE channels at the bottom, "—" where a channel is absent; see [the meter bank](#the-meter-bank). In a narrow window with the
+for two LFE channels at the bottom, "—" where a channel is absent. See [the meter bank](#the-meter-bank).
+With lyrics off, the four metrics below the toolbar follow the height of the first two meter rows, with a
+height limit to leave room for the scene on tracks with few channels. Hover over a metric for the full reading.
+In a narrow window with the
 lyrics panel open, the column gives way to the scene and the way back and the controls move to a band along
 the bottom. Pressing the queue button then closes the lyrics panel and restores the sidebar.
 

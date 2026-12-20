@@ -2542,35 +2542,19 @@ impl PlayerApp {
         })
     }
 
-    /// The meter bank: one row per object, beside the scene rather than in it.
-    ///
-    /// The scene answers "where is the sound", and everything it draws has to
-    /// survive being rotated, occluded and shared with nineteen other objects.
-    /// This panel answers the questions that do not fit in there — exactly how
-    /// loud, how loud was the peak, did it clip, and how does the level compare
-    /// with the gain the metadata asked for — by giving up position entirely
-    /// and taking a fixed row instead. Neither view is a smaller copy of the
-    /// other.
-    ///
-    /// It is off by default: it costs the scene 240 points of width, which on a
-    /// narrow window is the difference between a room and a corridor. The
-    /// measurement itself runs regardless, so opening the panel mid-stream
-    /// shows the objects as they are rather than starting from nothing.
-    /// The meter bank: the stage page's right column. A 57 px band with the
-    /// title and the unit, one row per object sharing the height between
-    /// them, and a fixed 93 px block for the two LFE channels at the bottom,
-    /// aligned with the stage column's controls.
+    /// The 196 pt bank shares its top and LFE bands with the other columns.
+    /// Return the height of two object rows for the scene's metric strip.
     fn draw_meter_bank(
         &mut self,
         root: &mut egui::Ui,
         mirror_frame: Option<&crate::scene_view::SceneViewFrame>,
-    ) {
+    ) -> Option<f32> {
         if !self.meter_bank_open
             || self.lyrics_need_space(
                 root.ctx().content_rect().width() - shell::CONTROL_WIDTH - STAGE_BANK_WIDTH,
             )
         {
-            return;
+            return None;
         }
         let lfes: Vec<_> = mirror_frame
             .into_iter()
@@ -2612,8 +2596,9 @@ impl PlayerApp {
                 );
                 let hidden =
                     mirror_frame.map_or(0, crate::scene_view::SceneViewFrame::hidden_objects);
-                self.draw_meter_rows(ui, rows_area, lfe_block, objects, &lfes, hidden);
-            });
+                self.draw_meter_rows(ui, rows_area, lfe_block, objects, &lfes, hidden)
+            })
+            .inner
     }
 
     /// The bank's title, with the legend on hover, and the unit as a tool
@@ -2678,7 +2663,7 @@ impl PlayerApp {
         objects: &[crate::scene_view::ObjectView],
         lfes: &[crate::scene_view::LfeView],
         hidden: usize,
-    ) {
+    ) -> Option<f32> {
         /// The shortest a shared row gets before the rows scroll.
         const MIN_ROW: f32 = 24.0;
         let readout = self.meter_readout;
@@ -2782,11 +2767,12 @@ impl PlayerApp {
                     theme::MUTED,
                 );
             }
-            return;
+            return None;
         }
         let notes = usize::from(hidden > 0);
         let count = object_rows.len() + notes;
         let height = (rows_area.height() / count as f32).max(MIN_ROW);
+        let mut pair_height = None;
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rows_area));
         child.set_clip_rect(rows_area.intersect(ui.clip_rect()));
         child.spacing_mut().item_spacing = egui::Vec2::ZERO;
@@ -2800,6 +2786,15 @@ impl PlayerApp {
                         egui::vec2(rows_area.width(), height),
                         egui::Sense::hover(),
                     );
+                    if index == 1 {
+                        // Match ScrollArea's pixel snapping at rest. Derive the
+                        // row span in content coordinates so scrolling cannot
+                        // move the scene.
+                        use egui::emath::GuiRounding as _;
+                        let top = rows_area.top();
+                        let snapped = top.round_to_pixels(ui.pixels_per_point()).round_ui();
+                        pair_height = Some(cell.bottom() - ui.max_rect().top() + snapped - top);
+                    }
                     paint_row(ui, cell, *slot, label, object);
                     // The last row ends on the LFE block's own rule when the
                     // rows fill the column.
@@ -2828,12 +2823,14 @@ impl PlayerApp {
                     );
                 }
             });
+        pair_height
     }
 
     fn draw_scene(
         &mut self,
         root: &mut egui::Ui,
         mirror_frame: Option<&crate::scene_view::SceneViewFrame>,
+        meter_pair: Option<f32>,
     ) {
         self.lyrics.drop_zone = None;
         self.lyrics_panel(root);
@@ -2866,16 +2863,17 @@ impl PlayerApp {
                 // metric strip, when shown, takes a ruled band above it.
                 let mut top = band.bottom();
                 if self.display_mode() == crate::lyrics::Mode::Off {
-                    let mut strip = ui.new_child(
-                        egui::UiBuilder::new()
-                            .max_rect(egui::Rect::from_min_max(
-                                egui::pos2(area.left() + 16.0, top + 12.0),
-                                egui::pos2(area.right() - 16.0, area.bottom()),
-                            ))
-                            .layout(Layout::top_down(Align::Min)),
+                    // Stereo and other sparse layouts have very tall rows.
+                    // Bound the strip so the scene keeps the rest of the window.
+                    let height = meter_pair
+                        .unwrap_or(shell::BOTTOM_BAND - 1.)
+                        .min(2. * shell::CELL);
+                    let strip = egui::Rect::from_min_size(
+                        egui::pos2(area.left(), top),
+                        egui::vec2(area.width(), height),
                     );
-                    metric_strip(&mut strip, &decoder);
-                    top = strip.min_rect().bottom() + 12.0;
+                    metric_strip(ui, strip, &decoder);
+                    top = strip.bottom();
                     ui.painter().line_segment(
                         [
                             egui::pos2(area.left(), top - 0.5),
@@ -4092,8 +4090,8 @@ impl eframe::App for PlayerApp {
             .map(crate::scene_view::SceneViewFrame::tracking);
         if self.shell.page == shell::Page::Stage {
             self.draw_stage_column(root, tracking);
-            self.draw_meter_bank(root, mirror_frame.as_ref());
-            self.draw_scene(root, mirror_frame.as_ref());
+            let meter_pair = self.draw_meter_bank(root, mirror_frame.as_ref());
+            self.draw_scene(root, mirror_frame.as_ref(), meter_pair);
         } else {
             self.draw_rail(root);
             self.draw_playback_bar(root, mirror_frame.as_ref());
@@ -5695,60 +5693,60 @@ fn decode_metric_values(decoder: &DecoderSnapshot) -> [(String, String, String);
     ]
 }
 
-fn metric_strip(ui: &mut egui::Ui, decoder: &DecoderSnapshot) {
-    let values = decode_metric_values(decoder);
-
-    let (rect, _) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 96.0), egui::Sense::hover());
-    let painter = ui.painter().clone();
-    painter.rect_filled(rect, 0.0, theme::SURFACE);
-    let cell_width = rect.width() / 4.0;
-    let first_cell = egui::Rect::from_min_size(rect.min, egui::vec2(cell_width, rect.height()));
-    painter.rect_filled(first_cell, 0.0, theme::STAGE);
-    painter.rect_stroke(
-        rect,
-        0.0,
-        Stroke::new(1.0, theme::BORDER),
-        egui::StrokeKind::Inside,
-    );
-
-    let mut left = rect.left();
-    let value_count = values.len();
-    for (index, (title, value, detail)) in values.into_iter().enumerate() {
-        let right = if index + 1 == value_count {
-            rect.right()
-        } else {
-            left + cell_width
-        };
-        if index > 0 {
-            painter.line_segment(
-                [
-                    egui::pos2(left, rect.top()),
-                    egui::pos2(left, rect.bottom()),
-                ],
-                Stroke::new(1.0, theme::BORDER),
-            );
-        }
-        let cell = egui::Rect::from_min_max(
-            egui::pos2(left + 16.0, rect.top() + 12.0),
-            egui::pos2(right - 12.0, rect.bottom() - 10.0),
+/// Four equal cells, flush with the toolbar and the adjacent meter bank.
+fn metric_strip(ui: &egui::Ui, strip: egui::Rect, decoder: &DecoderSnapshot) {
+    let painter = ui.painter_at(strip);
+    let width = strip.width() / 4.;
+    let inset = (width * 0.08).clamp(6., 16.);
+    let label_width = (width - 2. * inset).max(1.);
+    let value_size = (strip.height() * 0.28)
+        .clamp(14., 21.)
+        .min((label_width / 5.8).max(12.));
+    let offset = (strip.height() * 0.32).min(29.);
+    let mut left = strip.left();
+    for (index, (title, value, detail)) in decode_metric_values(decoder).into_iter().enumerate() {
+        let cell = egui::Rect::from_min_size(
+            egui::pos2(left, strip.top()),
+            egui::vec2(width, strip.height()),
         );
-        ui.scope_builder(
-            egui::UiBuilder::new()
-                .max_rect(cell)
-                .layout(Layout::top_down(Align::Min)),
-            |ui| {
-                ui.label(
-                    RichText::new(title.to_uppercase())
-                        .size(10.0)
-                        .strong()
-                        .color(theme::MUTED),
-                );
-                ui.label(RichText::new(&value).size(21.0).strong().color(theme::TEXT));
-                ui.label(RichText::new(&detail).size(10.0).color(theme::MUTED));
+        painter.rect_filled(
+            cell,
+            0.,
+            if index == 0 {
+                theme::STAGE
+            } else {
+                theme::SURFACE
             },
         );
-        left = right;
+        if index > 0 {
+            painter.vline(
+                left + 0.5,
+                cell.y_range(),
+                Stroke::new(1., theme::RULE_SOFT),
+            );
+        }
+        let centre = cell.center().y;
+        for (line, y, size, ink) in [
+            (&title.to_uppercase(), centre - offset, 10., theme::LABEL),
+            (&value, centre, value_size, theme::TEXT),
+            (&detail, centre + offset, 10., theme::LABEL),
+        ] {
+            shell::text(
+                &painter,
+                egui::pos2(left + inset, y),
+                label_width,
+                line,
+                egui::FontId::proportional(size),
+                ink,
+            );
+        }
+        ui.interact(
+            cell,
+            ui.id().with(("stage-metric", index)),
+            egui::Sense::hover(),
+        )
+        .on_hover_text(format!("{title}  {value}\n{detail}"));
+        left = cell.right();
     }
 }
 

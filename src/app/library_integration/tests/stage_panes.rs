@@ -12,6 +12,127 @@ fn escape() -> Event {
     }
 }
 
+#[test]
+fn scene_metrics_align_to_two_meter_rows_and_leave_room_for_sparse_sources() {
+    use crate::app::STAGE_BANK_WIDTH;
+    use crate::scene_view::{ObjectView, SceneViewMirror};
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    crate::theme::install(&ctx);
+    settle(&mut app, &ctx);
+    app.shell.enter_stage();
+    app.preferences.lyrics.style.mode = crate::lyrics::Mode::Off;
+    let key = app.decoder.playback_key();
+    for (width, height, scale, channels) in [
+        (1514., 866., 2., 15),
+        (1180., 760., 1.5, 12),
+        (920., 620., 1., 22),
+        (1180., 780., 1., 25),
+        (1180., 760., 1., 2),
+        (1180., 760., 1., 0),
+    ] {
+        app.meter_bank_open = channels != 0;
+        let mirror = SceneViewMirror::new();
+        mirror.write(
+            key,
+            (0..channels).map(|i| ObjectView {
+                element_id: i + 1,
+                ..Default::default()
+            }),
+            0,
+            48_000,
+        );
+        let frame = mirror.read(key);
+        let mut raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(width, height),
+            )),
+            ..Default::default()
+        };
+        raw.viewports
+            .get_mut(&egui::ViewportId::ROOT)
+            .unwrap()
+            .native_pixels_per_point = Some(scale);
+        let mut output = ctx.run_ui(raw, |ui| {
+            app.draw_stage_column(ui, None);
+            let pair = app.draw_meter_bank(ui, frame.as_ref());
+            app.draw_scene(ui, frame.as_ref(), pair);
+        });
+        output.textures_delta.clear();
+        let bank_left = if app.meter_bank_open {
+            width - STAGE_BANK_WIDTH
+        } else {
+            width
+        };
+        let line = metric_rule(&output, bank_left, scale, channels);
+        for title in [
+            tr::metric_objects(),
+            tr::metric_lfe(),
+            tr::metric_position(),
+            tr::metric_buffer(),
+        ] {
+            let r = visible_label(&output, &title.to_uppercase());
+            assert!(r.top() >= shell::TOP_BAND && r.bottom() < line);
+        }
+        let texts = painted_text(&output);
+        let mut buffer = texts
+            .iter()
+            .filter(|(_, r, _)| {
+                r.center().x > shell::CONTROL_WIDTH + 0.75 * (bank_left - shell::CONTROL_WIDTH)
+                    && r.center().x < bank_left
+                    && (shell::TOP_BAND..line).contains(&r.center().y)
+            })
+            .collect::<Vec<_>>();
+        buffer.sort_by(|a, b| a.1.top().total_cmp(&b.1.top()));
+        assert_eq!(buffer.len(), 3, "{channels}: {buffer:?}");
+        assert!(
+            buffer
+                .windows(2)
+                .all(|v| v[0].1.bottom() <= v[1].1.top() + 0.5),
+            "{buffer:?}"
+        );
+        assert!(
+            buffer.last().unwrap().1.bottom() <= line + 0.5,
+            "{buffer:?}"
+        );
+    }
+}
+
+fn metric_rule(output: &egui::FullOutput, bank_left: f32, scale: f32, channels: u64) -> f32 {
+    let mut rules = output
+        .shapes
+        .iter()
+        .filter_map(|s| {
+            let egui::Shape::LineSegment { points: [a, b], .. } = &s.shape else {
+                return None;
+            };
+            (a.y > shell::TOP_BAND && (a.y - b.y).abs() < 0.01 && b.x - a.x > 190.)
+                .then_some((a.x, a.y))
+        })
+        .collect::<Vec<_>>();
+    rules.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let line = rules
+        .iter()
+        .find(|(x, _)| (*x - shell::CONTROL_WIDTH).abs() < 1.)
+        .unwrap()
+        .1;
+    assert!(line < shell::TOP_BAND + 117.);
+    if channels >= 3 {
+        let second = rules
+            .iter()
+            .filter(|(x, _)| *x >= bank_left)
+            .nth(1)
+            .unwrap()
+            .1;
+        assert!(
+            (line - second).abs() * scale <= 0.51,
+            "{channels} channels: {line} vs {second}"
+        );
+    }
+    line
+}
+
 fn art(frame: &egui::FullOutput) -> egui::Rect {
     frame
         .shapes
