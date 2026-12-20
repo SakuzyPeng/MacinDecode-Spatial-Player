@@ -915,3 +915,34 @@ fn edit_messages_follow_the_ui_language_and_leave_playlist_snapshots_alone() {
         assert!(Arc::ptr_eq(&before, app.library.browse.as_ref().unwrap()));
     }
 }
+
+#[test]
+fn playing_sorted_search_results_enqueues_the_displayed_order() {
+    let (_dir, mut app, ctx) = scanned_album();
+    crate::theme::install(&ctx);
+    let original = app.library.desired_browse;
+    let mut expected = app
+        .library
+        .catalog
+        .songs
+        .iter()
+        .map(|song| (song.title.to_lowercase(), song.versions[0].media))
+        .collect::<Vec<_>>();
+    expected.sort_by(|a, b| b.0.cmp(&a.0));
+    app.shell.open(shell::Page::Search);
+    app.shell.pages.set_query("E-AC-3");
+    let _ = ui_frame(&mut app, &ctx, 0., vec![]);
+    for (label, time) in [("Title", 0.2), ("Title ▲", 0.8), ("Play results", 1.4)] {
+        let output = ui_frame(&mut app, &ctx, time, vec![]);
+        click_widget(&mut app, &ctx, text_at(&output, label).center(), time + 0.1);
+    }
+    settle(&mut app, &ctx);
+    let playing = app.library.playing.as_ref().unwrap();
+    assert!(playing.summary.now_playing);
+    assert_eq!(
+        playing.entries.iter().map(|e| e.media).collect::<Vec<_>>(),
+        expected.iter().map(|v| v.1).collect::<Vec<_>>()
+    );
+    assert_eq!(app.cursor.as_ref().unwrap().entry.media, expected[0].1);
+    assert_eq!(app.library.desired_browse, original);
+}

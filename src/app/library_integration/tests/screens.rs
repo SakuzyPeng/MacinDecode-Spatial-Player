@@ -953,6 +953,26 @@ fn search_matches_the_actual_version_and_respects_its_codec_filter() {
     settle(&mut app, &ctx);
     app.shell.open(shell::Page::Search);
     app.library.catalog = Arc::new(sample_catalog());
+    // A previously playing AC-4 edition must not leak into JOC results.
+    let song = app
+        .library
+        .catalog
+        .songs
+        .iter()
+        .find(|s| s.versions.len() > 1)
+        .unwrap();
+    let version = &song.versions[0];
+    assert_eq!(version.format.codec, MediaCodec::Ac4);
+    app.cursor = Some(PlaybackCursor::new(
+        PlaylistId(2),
+        Entry {
+            id: EntryId(50),
+            media: version.media,
+            source: SelectedSource::from_path(version.path.clone()).unwrap(),
+            info: None,
+            error: None,
+        },
+    ));
     let _ = ui_frame(&mut app, &ctx, 0., vec![]);
     let results = ui_frame(&mut app, &ctx, 0.1, vec![egui::Event::Text("JOC".into())]);
     assert_eq!(

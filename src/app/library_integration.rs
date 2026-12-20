@@ -293,6 +293,7 @@ impl PlayerApp {
         }
     }
     pub(super) fn switch_playlist(&mut self, id: PlaylistId) {
+        self.playlist_ui.close_management();
         self.save_browse_now();
         let cursor = if self.demo {
             &self.checkpoint.cursor

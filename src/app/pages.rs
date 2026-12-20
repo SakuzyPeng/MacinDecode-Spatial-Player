@@ -1789,16 +1789,6 @@ impl PlayerApp {
                 .pages
                 .sort_headers(ui, body, &mut columns, artist, album);
         }
-        let playing = self
-            .playing_media()
-            .and_then(|media| catalog.version_for(media))
-            .and_then(|(song, version)| {
-                songs
-                    .iter()
-                    .position(|&s| s == song)
-                    .map(|row| (row, version))
-            });
-        let lit = playing.map(|(row, _)| row);
         let selected = self.shell.pages.selected;
         let preferred = if self.shell.page == Page::Songs {
             self.shell.pages.codec.codec()
@@ -1815,6 +1805,27 @@ impl PlayerApp {
             preferred,
             found: found.as_deref(),
         };
+        let playing = self
+            .playing_media()
+            .and_then(|media| catalog.version_for(media))
+            .filter(|&(song, version)| {
+                // A different file of this song can be playing outside the
+                // current results. Do not replace a matching edition with it.
+                if found.is_some() {
+                    picks.version(catalog, song).media == version.media
+                } else {
+                    self.shell.page != Page::Songs
+                        || passes(self.shell.pages.codec, [version.format.codec])
+                        || self.shell.pages.codec == CodecFilter::Demo
+                }
+            })
+            .and_then(|(song, version)| {
+                songs
+                    .iter()
+                    .position(|&s| s == song)
+                    .map(|row| (row, version))
+            });
+        let lit = playing.map(|(row, _)| row);
         let query = found.as_ref().map_or("", |matches| matches.query.as_str());
         let ctx = ui.ctx().clone();
         let events = table(
@@ -2399,7 +2410,6 @@ impl PlayerApp {
                 }
             });
         if let Some(id) = chosen {
-            self.playlist_ui.close_management();
             self.switch_playlist(id);
         }
         hline(
