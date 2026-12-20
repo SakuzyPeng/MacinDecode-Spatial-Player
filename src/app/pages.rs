@@ -2502,12 +2502,7 @@ impl PlayerApp {
             .clone()
             .filter(|list| Some(list.summary.id) == self.library.desired_browse);
         if let Some(summary) = summary {
-            let missing = list.as_ref().map_or(0, |l| {
-                l.entries
-                    .iter()
-                    .filter(|e| self.library.file_missing(e))
-                    .count()
-            });
+            let missing = list.as_ref().map_or(0, |l| self.library.missing_count(l));
             let info = band.with_max_x(tracks.version);
             let x = info.left() + FIRST_COLUMN_INSET;
             text(
@@ -2571,26 +2566,20 @@ impl PlayerApp {
             {
                 self.bitstream_details_open = !self.bitstream_details_open;
             }
-            let first = list.as_ref().and_then(|list| {
-                let playable = |e: &&crate::playlist::Entry| !self.library.file_missing(e);
-                list.entries
-                    .iter()
-                    .filter(playable)
-                    .find(|e| Some(e.id) == self.browse.saved.focus)
-                    .or_else(|| list.entries.iter().find(playable))
-                    .map(|e| e.id)
-            });
-            if button(
-                ui,
-                inset(play),
-                &tr::transport_play(),
-                true,
-                first.is_some(),
-            )
-            .clicked()
-                && let Some(id) = first
+            let playable = list.as_ref().is_some_and(|l| l.entries.len() > missing);
+            if button(ui, inset(play), &tr::transport_play(), true, playable).clicked()
+                && let Some(list) = &list
             {
-                self.play_browsed_entry(id);
+                let available = |entry: &&crate::playlist::Entry| !self.library.file_missing(entry);
+                let focused = self
+                    .browse
+                    .saved
+                    .focus
+                    .and_then(|id| list.entry(id))
+                    .filter(available);
+                if let Some(entry) = focused.or_else(|| list.entries.iter().find(available)) {
+                    self.play_browsed_entry(entry.id);
+                }
             }
         }
         let rows = body.with_max_y(split - 1.);

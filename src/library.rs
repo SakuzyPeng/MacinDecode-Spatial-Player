@@ -203,6 +203,8 @@ pub struct LibraryController {
     pub media_errors: std::collections::HashMap<MediaId, Option<String>>,
     /// Observed independently of playback errors and playlist revisions.
     missing_files: std::collections::HashMap<MediaId, PathBuf>,
+    // The playlist is immutable, but a file can vanish while its snapshot stays live.
+    missing_count: Option<(std::sync::Weak<PlaylistSnapshot>, usize)>,
     /// Probe results that arrived after the current snapshot was read; they
     /// win over the entry's own `info`.
     pub media_info: std::collections::HashMap<MediaId, Arc<MediaInfo>>,
@@ -281,6 +283,7 @@ impl LibraryController {
             summaries: Vec::new(),
             media_errors: std::collections::HashMap::new(),
             missing_files: std::collections::HashMap::new(),
+            missing_count: None,
             media_info: std::collections::HashMap::new(),
             browse: None,
             playing: None,
@@ -330,6 +333,24 @@ impl LibraryController {
         self.missing_files
             .get(&entry.media)
             .is_some_and(|path| path == entry.source.path())
+    }
+    pub fn missing_count(&mut self, list: &Arc<PlaylistSnapshot>) -> usize {
+        let snapshot = Arc::downgrade(list);
+        if let Some((prior, count)) = &self.missing_count
+            && prior.ptr_eq(&snapshot)
+        {
+            return *count;
+        }
+        let count = if self.missing_files.is_empty() {
+            0
+        } else {
+            list.entries
+                .iter()
+                .filter(|entry| self.file_missing(entry))
+                .count()
+        };
+        self.missing_count = Some((snapshot, count));
+        count
     }
     pub fn message(&self) -> String {
         match &self.message {
@@ -456,6 +477,7 @@ impl LibraryController {
                 Event::FileIndex(kind, files) => *self.index_slot(kind) = Some(files),
                 Event::Error(error) => self.error = Some(error),
                 Event::Availability(changes) => {
+                    self.missing_count = None;
                     for change in changes {
                         if change.error == Some(std::io::ErrorKind::NotFound) {
                             self.missing_files.insert(change.media, change.path);
