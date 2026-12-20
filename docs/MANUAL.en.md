@@ -139,7 +139,8 @@ file manager. The line under the list is the library's status, with **Retry** wh
 The stage page takes the whole window. Its left column holds **Back to library**, the cover and title of what
 is playing, a five-row table (codec, render, output, head, leveling; the output row changes the device),
 **Bitstream details** and **Diagnostics**, the status line, and at the bottom the same controls as the
-playback bar.
+playback bar. The title, artist, album and year wrap into centred lines. The whole block sits midway between
+the cover and the table. If the text exceeds the available height, scroll over it to read the rest.
 
 The queue button, **Bitstream details** and **Diagnostics** each replace the large cover with a panel.
 A small cover and the current title stay at the top. The panel follows track changes. Press the same button

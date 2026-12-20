@@ -281,32 +281,74 @@ impl PlayerApp {
             }
             return;
         }
-        let painter = ui.painter_at(zone);
-        let side = (zone.width() - 2.0 * INSET)
-            .min(zone.height() - 72.0)
-            .max(0.0);
-        let cover = Rect::from_min_size(
-            pos2(zone.center().x - side / 2.0, zone.top() + 16.0),
-            vec2(side, side),
-        );
-        self.stage_cover(ui, cover);
-        let y = cover.bottom() + 22.0;
-        text(
-            &painter,
-            pos2(zone.left() + INSET, y),
-            zone.width() - 2.0 * INSET,
-            &title,
-            FontId::proportional(15.0),
-            theme::TEXT,
-        );
-        text(
-            &painter,
-            pos2(zone.left() + INSET, y + 22.0),
-            zone.width() - 2.0 * INSET,
-            &detail,
-            FontId::proportional(11.5),
-            theme::TEXT_SECONDARY,
-        );
+
+        let mut area = zone.shrink2(vec2(INSET, 0.));
+        let wrap = |text, size, colour| {
+            let mut job = egui::text::LayoutJob::simple(
+                text,
+                FontId::proportional(size),
+                colour,
+                area.width(),
+            );
+            job.halign = egui::Align::Center;
+            ui.painter().layout_job(job)
+        };
+        let title = wrap(title, 15., theme::TEXT);
+        let detail = (!detail.is_empty()).then(|| wrap(detail, 11.5, theme::TEXT_SECONDARY));
+        // Centre the visible glyphs as a group. Font line boxes can leave
+        // uneven space above and below a mix of CJK and Latin characters.
+        let below = vec2(0., title.size().y + 5.);
+        let mut ink = title.mesh_bounds;
+        if let Some(line) = &detail {
+            ink = ink.union(line.mesh_bounds.translate(below));
+        }
+        if !ink.is_positive() {
+            ink = title.rect;
+        }
+        let height = ink.height();
+        let padding = 10.;
+
+        // Give wrapped credits their measured height before sizing the cover.
+        // Even very long tags leave half the column head available for artwork.
+        if self.preferences.lyrics.style.cover {
+            let top = area.top() + 16.;
+            // Keep the original 56 pt slot for short credits.
+            let side = (area.bottom() - top - (height + 2. * padding).max(56.))
+                .max(area.height() * 0.5)
+                .min(area.width());
+            let cover =
+                Rect::from_min_size(pos2(area.center().x - side / 2., top), vec2(side, side));
+            self.stage_cover(ui, cover);
+            area.min.y = cover.bottom();
+        } else {
+            self.set_cover_dock(None);
+        }
+
+        let paint = |painter: &egui::Painter, top: f32| {
+            let origin = pos2(area.center().x, top - ink.top());
+            painter.galley(origin, title, theme::TEXT);
+            if let Some(detail) = detail {
+                painter.galley(origin + below, detail, theme::TEXT_SECONDARY);
+            }
+        };
+        if height <= area.height() {
+            paint(&ui.painter_at(zone), area.center().y - height / 2.);
+        } else {
+            // Keep the table and controls fixed while the whole tag remains readable.
+            let scroll = zone.with_min_y(area.top());
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(scroll));
+            child.set_clip_rect(scroll.intersect(ui.clip_rect()));
+            egui::ScrollArea::vertical()
+                .id_salt(("stage-credits", self.cursor.as_ref().map(|c| c.entry.id)))
+                .auto_shrink([false, false])
+                .show(&mut child, |ui| {
+                    let (rect, _) = ui.allocate_exact_size(
+                        vec2(ui.available_width(), height + 2. * padding),
+                        Sense::hover(),
+                    );
+                    paint(ui.painter(), rect.top() + padding);
+                });
+        }
     }
 
     fn pane_header(&mut self, ui: &mut egui::Ui, bar: Rect, pane: Pane, title: &str) {

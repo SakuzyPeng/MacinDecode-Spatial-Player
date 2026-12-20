@@ -25,6 +25,137 @@ fn art(frame: &egui::FullOutput) -> egui::Rect {
         .expect("sidebar artwork")
 }
 
+fn credit<'a>(frame: &'a egui::FullOutput, text: &str) -> &'a egui::epaint::TextShape {
+    frame
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.job.text == text => Some(t),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("missing track credit {text}"))
+}
+
+#[test]
+fn stage_credits_wrap_and_centre_between_artwork_and_table() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = load_display_track(dir.path(), false);
+    let media = app.cursor.as_ref().unwrap().entry.media;
+    let title = "アンノウン・マザーグース ~FANTASONIC MIX~";
+    let artist = "wowaka、初音ミク";
+    for (height, scale, cover, album) in [
+        (880., 2., true, "Re:Start"),
+        (620., 1., true, "Re:Start"),
+        (
+            880.,
+            1.5,
+            true,
+            "Re:Start — Anniversary Edition, Live Performances and Remixes",
+        ),
+        (620., 2., false, "Re:Start"),
+    ] {
+        app.preferences.lyrics.style.cover = cover;
+        let mut info = crate::library::MediaInfo::default();
+        info.tags.title = Some(title.into());
+        info.tags.artist = Some(artist.into());
+        info.tags.album = Some(album.into());
+        info.tags.year = Some(2017);
+        app.library.media_info.insert(media, info.into());
+        let mut raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(920., height),
+            )),
+            ..Default::default()
+        };
+        raw.viewports
+            .get_mut(&egui::ViewportId::ROOT)
+            .unwrap()
+            .native_pixels_per_point = Some(scale);
+        let mut frame = ctx.run_ui(raw, |ui| app.draw_stage_column(ui, None));
+        frame.textures_delta.clear();
+        let top = if cover {
+            let image = art(&frame);
+            frame
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Rect(r)
+                        if r.fill == crate::theme::STAGE && r.rect.contains_rect(image) =>
+                    {
+                        Some(r.rect.bottom())
+                    }
+                    _ => None,
+                })
+                .unwrap()
+        } else {
+            shell::TOP_BAND
+        };
+        let bottom = height - shell::BOTTOM_BAND - 28. - 46. - 151.;
+        let name = credit(&frame, title);
+        let detail = credit(&frame, &format!("{artist} — {album} · 2017"));
+        assert!(name.galley.rows.len() >= 2 && !name.galley.elided);
+        assert!(!detail.galley.elided);
+        if album != "Re:Start" {
+            assert!(detail.galley.rows.len() >= 2);
+        }
+        let centre = (shell::CONTROL_WIDTH - 1.) / 2.;
+        for block in [name, detail] {
+            for row in &block.galley.rows {
+                let x = block.pos.x + row.rect().center().x;
+                assert!(
+                    (x - centre).abs() * scale <= 0.51,
+                    "line centred at {x} instead of {centre}"
+                );
+            }
+        }
+        let a = name.visual_bounding_rect();
+        let b = detail.visual_bounding_rect();
+        assert!(a.bottom() < b.top() && a.top() > top && b.bottom() < bottom);
+        let bounds = a.union(b);
+        assert!(bounds.right() < shell::CONTROL_WIDTH);
+        assert!(
+            (bounds.center().y - top.midpoint(bottom)).abs() < 0.51,
+            "{bounds:?} in {top}..{bottom}"
+        );
+    }
+}
+
+#[test]
+fn oversized_stage_credits_scroll_without_moving_the_cover_or_controls() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = load_display_track(dir.path(), false);
+    let media = app.cursor.as_ref().unwrap().entry.media;
+    let mut info = crate::library::MediaInfo::default();
+    info.tags.title = Some("A long track name ".repeat(30));
+    info.tags.album = Some("Last credit".into());
+    app.library.media_info.insert(media, info.into());
+    let mut frame =
+        |time, events| viewport_frame(&mut app, &ctx, time, events, Some(egui::vec2(920., 620.)));
+    let _ = frame(0., vec![]);
+    let first = frame(0.1, vec![]);
+    let table = visible_label(&first, &tr::stage_row_codec());
+    let _ = frame(
+        0.2,
+        vec![Event::PointerMoved(egui::pos2(150., table.top() - 40.))],
+    );
+    let _ = frame(
+        0.3,
+        vec![Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0., -3000.),
+            phase: egui::TouchPhase::Move,
+            modifiers: Modifiers::NONE,
+        }],
+    );
+    let last = frame(0.6, vec![]);
+    let album = visible_label(&last, "Last credit");
+    assert!(album.bottom() < table.top() && album.top() > art(&last).bottom());
+    assert!((album.center().x - art(&last).center().x).abs() < 2.);
+    assert_eq!(visible_label(&last, &tr::stage_row_codec()), table);
+    assert_eq!(art(&first), art(&last));
+}
+
 #[test]
 fn stage_buttons_switch_in_place_and_can_open_separate_windows() {
     let dir = tempfile::tempdir().unwrap();
