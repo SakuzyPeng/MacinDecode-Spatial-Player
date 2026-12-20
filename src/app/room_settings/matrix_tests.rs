@@ -222,11 +222,66 @@ fn matrix_controls_survive_restart_without_applying_levels() {
 fn matrix_shows_eight_rows_and_uses_the_settings_columns() {
     for language in crate::i18n::Language::ALL {
         crate::i18n::with_language(language, || {
-            for width in [636., 740., 1190.] {
+            for width in [636., 740., 897., 1228.] {
                 check_matrix_controls(width);
             }
         });
     }
+}
+
+fn check_field_columns(
+    open: &egui::FullOutput,
+    cols: rows::Columns,
+    controls: &[(&egui::accesskit::Node, egui::Rect)],
+) {
+    let field_width = (cols.actions_mid - cols.name_end) / 2.;
+    let centre = cols.name_end + field_width;
+    let mut editors: Vec<_> = controls
+        .iter()
+        .filter(|(n, _)| n.role() == egui::accesskit::Role::SpinButton)
+        .map(|(_, r)| *r)
+        .collect();
+    editors.sort_by(|a, b| a.left().total_cmp(&b.left()));
+    assert_eq!(editors.len(), 2);
+    assert!((editors[0].width() - editors[1].width()).abs() <= 1.);
+    for (i, editor) in (0u8..).zip(editors) {
+        let expected = cols.name_end + (f32::from(i) + 0.75) * field_width;
+        assert!(
+            (editor.center().x - expected).abs() <= 1.,
+            "{editor:?} expected centre at {expected}"
+        );
+    }
+    for label in [
+        tr::common_off(),
+        tr::common_on(),
+        "−".to_owned(),
+        "+".to_owned(),
+    ] {
+        let mut pair: Vec<_> = controls
+            .iter()
+            .filter(|(n, _)| n.label() == Some(label.as_str()))
+            .map(|(_, r)| *r)
+            .collect();
+        pair.sort_by(|a, b| a.left().total_cmp(&b.left()));
+        assert_eq!(pair.len(), 2);
+        assert!(
+            (pair[0].width() - pair[1].width()).abs() < 0.1,
+            "{label} {pair:?}"
+        );
+        assert!(
+            (pair[1].left() - pair[0].left() - field_width).abs() < 0.1,
+            "{label} {pair:?}"
+        );
+    }
+    // The header and the first body row meet at the very same centre line.
+    let label = format!("{} · dB", tr::room_late());
+    let header = open
+        .shapes
+        .iter()
+        .find(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.job.text == label))
+        .unwrap();
+    assert!((header.clip_rect.left() - centre).abs() < 0.1);
+    assert!((header.clip_rect.width() - field_width).abs() < 0.1);
 }
 
 fn check_matrix_controls(width: f32) {
@@ -260,8 +315,10 @@ fn check_matrix_controls(width: f32) {
         .iter()
         .filter_map(|(_, n)| n.bounds().map(|_| (n, bounds(n))))
         .filter(|(n, r)| {
-            n.role() == egui::accesskit::Role::Button
-                && (r.center().y - toggle.center().y).abs() < 0.5
+            matches!(
+                n.role(),
+                egui::accesskit::Role::Button | egui::accesskit::Role::SpinButton
+            ) && (r.center().y - toggle.center().y).abs() < 0.5
         })
         .collect();
     let button = |name: &str| {
@@ -276,8 +333,7 @@ fn check_matrix_controls(width: f32) {
     let row_reset = reset.center();
     assert!((toggle.left() - cols.name_end).abs() < 0.5);
     assert!((reset.left() - cols.actions_mid).abs() < 0.5);
-    assert!((button("−").1.left() - cols.control_mid).abs() < 0.5);
-    assert!((button("+").1.right() - cols.control_end).abs() < 0.5);
+    check_field_columns(&open, cols, &controls);
     page.click(button("+").1.center());
     for code in ["M+030", "M-030"] {
         assert_eq!(page.draft.channel(code).early.db, 1);

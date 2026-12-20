@@ -1366,6 +1366,14 @@ fn matrix_editor(ui: &mut egui::Ui, draft: &mut RoomLevels, state: &mut RoomMatr
     }
 }
 
+/// Keep the outer columns aligned with the settings page. Inside them,
+/// the two acoustic fields have identical controls and share the width.
+fn speaker_columns(ui: &egui::Ui, body: egui::Rect, cols: rows::Columns) -> [egui::Rect; 3] {
+    let [fields, reset] = rows::at(ui, body, cols.actions_mid);
+    let [early, late] = rows::at(ui, fields, fields.center().x);
+    [early, late, reset]
+}
+
 fn draw_speaker_table(ui: &mut egui::Ui, draft: &mut RoomLevels, state: RoomMatrixUiState) {
     const VISIBLE: usize = 8;
     let mut grid = rows::Rows::default();
@@ -1374,8 +1382,7 @@ fn draw_speaker_table(ui: &mut egui::Ui, draft: &mut RoomLevels, state: RoomMatr
     ui.painter()
         .rect_filled(header.with_max_y(header.bottom() - 1.), 0., theme::SIDE);
     let body = rows::label(ui, header, &tr::room_column_speaker());
-    let [early, remaining] = rows::at(ui, body, cols.control_end);
-    let [late, reset] = rows::at(ui, remaining, cols.actions_mid);
+    let [early, late, reset] = speaker_columns(ui, body, cols);
     rows::text(
         ui,
         early,
@@ -1433,11 +1440,9 @@ fn draw_speaker_table(ui: &mut egui::Ui, draft: &mut RoomLevels, state: RoomMatr
                 spec.short,
                 theme::LABEL,
             );
-            let [early, remaining] = rows::at(ui, remaining, cols.control_end);
-            let [late, value, reset] = cols.actions(ui, remaining);
-            let [toggle, trim] = rows::at(ui, early, cols.control_mid);
-            speaker_field(ui, toggle, trim, &mut ov.early);
-            speaker_field(ui, late, value, &mut ov.late);
+            let [early, late, reset] = speaker_columns(ui, remaining, cols);
+            speaker_field(ui, early, &mut ov.early);
+            speaker_field(ui, late, &mut ov.late);
             if rows::action(ui, reset, &tr::room_reset(), Style::Plain, overridden)
                 .on_hover_text(tr::room_reset_speaker())
                 .clicked()
@@ -1460,12 +1465,8 @@ fn draw_speaker_table(ui: &mut egui::Ui, draft: &mut RoomLevels, state: RoomMatr
     }
 }
 
-fn speaker_field(
-    ui: &mut egui::Ui,
-    toggle: egui::Rect,
-    value: egui::Rect,
-    level: &mut RoomFieldLevel,
-) {
+fn speaker_field(ui: &mut egui::Ui, cell: egui::Rect, level: &mut RoomFieldLevel) {
+    let [toggle, value] = rows::at(ui, cell, cell.center().x);
     let mut on = !level.muted;
     rows::boolean(ui, toggle, &mut on);
     level.muted = !on;
@@ -1473,7 +1474,8 @@ fn speaker_field(
     if !on {
         inner.disable();
     }
-    let width = ((value.width() - 40.) / 2.).clamp(0., 28.);
+    // At the minimum window size both groups still fit −30 dB and two step buttons.
+    let width = ((value.width() - 58.) / 2.).floor().clamp(0., 28.);
     let mut editor = value;
     if width >= 18. {
         let [minus, rest] = rows::cut(&inner, value, width);
@@ -1502,7 +1504,7 @@ fn speaker_field(
         egui::DragValue::new(&mut level.db)
             .range(RoomFieldLevel::RANGE)
             .speed(0.25)
-            .suffix(if editor.width() >= 66. { " dB" } else { "" }),
+            .suffix(if editor.width() >= 58. { " dB" } else { "" }),
     );
 }
 
