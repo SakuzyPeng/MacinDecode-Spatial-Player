@@ -51,7 +51,7 @@ library-missing-count = { $count ->
 library-order-album = Album order
 library-order-title = Title
 library-order-artist = Artist
-library-search-hint = Title, artist or album
+library-search-hint = Title, artist, album or codec…
 library-search-empty = Type to search every song in the library.
 library-copies = { $count ->
     [one] { $count } identical copy not listed
@@ -92,3 +92,10 @@ library-artist-saved = Favourited
 library-artist-save = Favourite
 library-all-works = All releases
 library-no-artists = No artists yet
+
+library-all-codecs = All formats
+library-play-results = Play results
+library-related-albums = Related albums · { $count }
+library-search-available = { $count } searchable tracks
+library-search-none = No songs match “{ $query }”
+library-clear-search = Clear search

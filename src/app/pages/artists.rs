@@ -248,7 +248,7 @@ impl PlayerApp {
             &tr::library_play_all(),
             catalog,
             &songs,
-            preferred,
+            super::Picks::regular(preferred),
             requests,
         );
         let key = format!("{id}-{}-{album:?}", artist.name);

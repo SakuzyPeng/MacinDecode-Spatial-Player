@@ -16,6 +16,7 @@
 use std::sync::{Arc, Weak};
 
 mod artists;
+mod search;
 const BROWSER_WIDTH: f32 = 220.;
 
 use super::edit_dialog::{EditDialog, Outcome};
@@ -113,7 +114,8 @@ pub(super) struct State {
     /// song's first version.
     preferred: Option<MediaCodec>,
     songs: Cache,
-    found: Cache,
+    search_codec: CodecFilter,
+    found: Option<Arc<search::Results>>,
 }
 
 /// Song indexes derived from one catalog under one key.
@@ -133,7 +135,7 @@ impl State {
             self.song_menu = None;
             self.artist_order = Cache::default();
             self.songs = Cache::default();
-            self.found = Cache::default();
+            self.found = None;
         }
     }
 
@@ -692,13 +694,44 @@ fn segment(
         .clicked()
 }
 
+/// The exact versions for one displayed list. Search can match a specific
+/// file title or layout, even when several versions use the same codec.
+#[derive(Clone, Copy)]
+struct Picks<'a> {
+    preferred: Option<MediaCodec>,
+    found: Option<&'a search::Results>,
+}
+
+impl Picks<'_> {
+    fn regular(preferred: Option<MediaCodec>) -> Self {
+        Self {
+            preferred,
+            found: None,
+        }
+    }
+    fn version(self, catalog: &Catalog, index: usize) -> &Version {
+        let song = &catalog.songs[index];
+        if let Some(results) = self.found {
+            &song.versions[results.editions[index]]
+        } else {
+            preferred_version(song, self.preferred)
+        }
+    }
+    fn media(self, catalog: &Catalog, songs: &[usize]) -> Vec<MediaId> {
+        songs
+            .iter()
+            .map(|&s| self.version(catalog, s).media)
+            .collect()
+    }
+}
+
 fn play_tools(
     ui: &mut egui::Ui,
     slots: [Rect; 2],
     play_label: &str,
     catalog: &Catalog,
     songs: &[usize],
-    preferred: Option<MediaCodec>,
+    picks: Picks<'_>,
     requests: &mut Vec<Request>,
 ) {
     let shuffle = button(
@@ -711,7 +744,7 @@ fn play_tools(
     .clicked();
     let play = button(ui, inset(slots[1]), play_label, true, !songs.is_empty()).clicked();
     if shuffle || play {
-        let mut media = defaults(catalog, songs, preferred);
+        let mut media = picks.media(catalog, songs);
         if shuffle {
             shuffle_in_place(&mut media);
         }
@@ -1691,7 +1724,7 @@ impl PlayerApp {
         columns.push(col(tr::library_column_version(), version.width()));
         columns.push(col(tr::library_column_layout(), layout.width()));
         columns.push(right(tr::library_column_duration(), duration.width()));
-        if self.shell.page == Page::Songs {
+        if matches!(self.shell.page, Page::Songs | Page::Search) {
             self.shell
                 .pages
                 .sort_headers(ui, body, &mut columns, artist, album);
@@ -1713,6 +1746,16 @@ impl PlayerApp {
             None
         }
         .or(self.shell.pages.preferred);
+        let found = if self.shell.page == Page::Search {
+            self.shell.pages.found.clone()
+        } else {
+            None
+        };
+        let picks = Picks {
+            preferred,
+            found: found.as_deref(),
+        };
+        let query = found.as_ref().map_or("", |matches| matches.query.as_str());
         let ctx = ui.ctx().clone();
         let events = table(
             ui,
@@ -1726,7 +1769,7 @@ impl PlayerApp {
                 let is_playing = lit == Some(i);
                 let version = playing
                     .filter(|(row, _)| *row == i)
-                    .map_or(preferred_version(song, preferred), |(_, version)| version);
+                    .map_or_else(|| picks.version(catalog, songs[i]), |(_, version)| version);
                 if selected == Some(songs[i]) && !is_playing {
                     painter.rect_filled(row.shrink2(vec2(0.0, 0.5)), 0.0, theme::ACCENT_SOFT);
                 }
@@ -1757,40 +1800,23 @@ impl PlayerApp {
                     self.library_cover(&ctx, painter, cover, &catalog.albums[song.album]);
                     title = title.with_min_x(cover.right());
                 }
-                cell_text(
-                    painter,
-                    title,
-                    false,
-                    false,
-                    &song.title,
-                    title_colour,
-                    false,
-                );
+                let content = |rect: Rect, value: &str, ink: Color32| {
+                    search::cell(painter, rect, value, ink, query);
+                };
+                content(title, &song.title, title_colour);
                 if artist {
                     let colour = if song.artist_from == Origin::Tag {
                         theme::TEXT_SECONDARY
                     } else {
                         theme::LABEL
                     };
-                    cell_text(
-                        painter,
-                        cells[2],
-                        false,
-                        false,
-                        &song_artist(&song.artist),
-                        colour,
-                        false,
-                    );
+                    content(cells[2], &song_artist(&song.artist), colour);
                 }
                 if album {
-                    cell_text(
-                        painter,
+                    content(
                         cells[version_column - 1],
-                        false,
-                        false,
                         &album_title(&catalog.albums[song.album]),
                         theme::TEXT_SECONDARY,
-                        false,
                     );
                 }
                 let c = version_column;
@@ -1800,30 +1826,22 @@ impl PlayerApp {
                 } else {
                     cells[c]
                 };
-                cell_text(
-                    painter,
+                content(
                     badge,
-                    false,
-                    false,
                     &version_text(song, version),
                     if multi {
                         theme::ACCENT_TEXT
                     } else {
                         theme::TEXT_SECONDARY
                     },
-                    false,
                 );
                 if multi {
                     chevron(painter, cells[c]);
                 }
-                cell_text(
-                    painter,
+                content(
                     cells[c + 1],
-                    false,
-                    false,
                     &layout_text(&version.format),
                     theme::TEXT_SECONDARY,
-                    false,
                 );
                 let duration = version.format.duration_ms.map_or_else(|| "—".into(), clock);
                 cell_text(
@@ -1853,15 +1871,12 @@ impl PlayerApp {
                     ui.ctx().pointer_latest_pos().unwrap_or_default(),
                 ));
             } else if event.double {
-                requests.push(Request::Play(
-                    defaults(catalog, songs, preferred),
-                    event.row,
-                ));
+                requests.push(Request::Play(picks.media(catalog, songs), event.row));
             } else {
                 self.shell.pages.selected = Some(songs[event.row]);
             }
         }
-        self.version_menu(ui, catalog, songs, preferred, requests);
+        self.version_menu(ui, catalog, songs, picks, requests);
         self.song_menu(ui, catalog, songs, requests);
     }
 
@@ -1923,7 +1938,7 @@ impl PlayerApp {
         ui: &mut egui::Ui,
         catalog: &Arc<Catalog>,
         songs: &[usize],
-        preferred: Option<MediaCodec>,
+        picks: Picks<'_>,
         requests: &mut Vec<Request>,
     ) {
         let Some((song_index, at)) = self.shell.pages.versions else {
@@ -1947,7 +1962,7 @@ impl PlayerApp {
                     );
                     for version in &song.versions {
                         if ui.button(version_choice(version)).clicked() {
-                            let mut media = defaults(catalog, songs, preferred);
+                            let mut media = picks.media(catalog, songs);
                             media[row] = version.media;
                             requests.push(Request::Play(media, row));
                             close = true;
@@ -2029,7 +2044,7 @@ impl PlayerApp {
             &tr::library_play_all(),
             catalog,
             &songs,
-            preferred,
+            Picks::regular(preferred),
             requests,
         );
         self.song_table(ui, body, catalog, &songs, true, "songs", requests);
@@ -2132,79 +2147,6 @@ impl PlayerApp {
                 self.artist_browser(ui, band, body, catalog, &artists, true, requests);
             }
         }
-    }
-
-    fn search_page(
-        &mut self,
-        ui: &mut egui::Ui,
-        area: Rect,
-        catalog: &Arc<Catalog>,
-        requests: &mut Vec<Request>,
-    ) {
-        let (band, body) = top_band(ui, area, &tr::nav_search());
-        let title_width = ui
-            .painter()
-            .layout_no_wrap(tr::nav_search(), FontId::proportional(16.0), theme::TEXT)
-            .size()
-            .x;
-        let field = Rect::from_min_size(
-            pos2(
-                band.left() + FIRST_COLUMN_INSET + title_width + 16.0,
-                band.center().y - 15.0,
-            ),
-            vec2((band.width() * 0.45).clamp(200.0, 520.0), 30.0),
-        );
-        let response = ui.put(
-            field,
-            egui::TextEdit::singleline(&mut self.shell.pages.query)
-                .hint_text(tr::library_search_hint())
-                .vertical_align(egui::Align::Center),
-        );
-        if std::mem::take(&mut self.shell.pages.focus_search)
-            || ui.ctx().memory(|m| m.focused().is_none())
-        {
-            response.request_focus();
-        }
-        let query = self.shell.pages.query.trim().to_lowercase();
-        if query.is_empty() {
-            ui.painter().text(
-                body.center(),
-                Align2::CENTER_CENTER,
-                tr::library_search_empty(),
-                FontId::proportional(12.0),
-                theme::LABEL,
-            );
-            return;
-        }
-        let songs = self.shell.pages.found.get(query.clone(), || {
-            (0..catalog.songs.len())
-                .filter(|&s| {
-                    let song = &catalog.songs[s];
-                    song.title.to_lowercase().contains(&query)
-                        || song
-                            .artist
-                            .named()
-                            .is_some_and(|a| a.to_lowercase().contains(&query))
-                        || catalog.albums[song.album]
-                            .title
-                            .named()
-                            .is_some_and(|a| a.to_lowercase().contains(&query))
-                        || song
-                            .versions
-                            .iter()
-                            .any(|v| v.title.to_lowercase().contains(&query))
-                })
-                .collect()
-        });
-        text(
-            ui.painter(),
-            pos2(field.right() + 16.0, band.center().y),
-            200.0,
-            &tr::library_song_count(songs.len()),
-            FontId::proportional(11.5),
-            theme::LABEL,
-        );
-        self.song_table(ui, body, catalog, &songs, true, "search", requests);
     }
 
     /// The playlists page (A5): the lists on the left, the chosen one right.
@@ -2889,7 +2831,7 @@ mod tests {
         pages.selected = Some(3);
         pages.versions = Some((3, Pos2::ZERO));
         pages.songs.get("all".into(), || vec![3, 1]);
-        pages.found.get("song".into(), || vec![3]);
+        pages.found = Some(Arc::new(search::Results::default()));
         pages.use_catalog(&first);
         assert_eq!(pages.selected, Some(3));
         assert_eq!(pages.songs.get("all".into(), || unreachable!()).len(), 2);
@@ -2899,7 +2841,7 @@ mod tests {
         pages.use_catalog(&Arc::new(Catalog::default()));
         assert!(pages.selected.is_none() && pages.versions.is_none());
         assert!(pages.songs.get("all".into(), Vec::new).is_empty());
-        assert!(pages.found.get("song".into(), Vec::new).is_empty());
+        assert!(pages.found.is_none());
     }
     use crate::media::format::Container;
 

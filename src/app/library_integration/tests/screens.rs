@@ -944,3 +944,79 @@ fn artist_album_strip_selects_just_the_guests_tracks_on_a_compilation() {
     click_widget(&mut app, &ctx, all, 1.);
     visible_label(&ui_frame(&mut app, &ctx, 1.3, vec![]), "Album");
 }
+
+#[test]
+fn search_matches_the_actual_version_and_respects_its_codec_filter() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    crate::theme::install(&ctx);
+    settle(&mut app, &ctx);
+    app.shell.open(shell::Page::Search);
+    app.library.catalog = Arc::new(sample_catalog());
+    let _ = ui_frame(&mut app, &ctx, 0., vec![]);
+    let results = ui_frame(&mut app, &ctx, 0.1, vec![egui::Event::Text("JOC".into())]);
+    assert_eq!(
+        painted_text(&results)
+            .iter()
+            .filter(|(s, ..)| s.starts_with("E-AC-3 JOC +1"))
+            .count(),
+        2
+    );
+    assert!(results.shapes.iter().any(|s| {
+        let egui::Shape::Text(t) = &s.shape else {
+            return false;
+        };
+        t.galley.job.sections.iter().any(|part| {
+            let range = &part.byte_range;
+            part.format.background == crate::theme::ACCENT_SOFT
+                && &t.galley.job.text[range.start.0..range.end.0] == "JOC"
+        })
+    }));
+    let format = visible_label(&results, &tr::library_all_codecs());
+    click_widget(&mut app, &ctx, format.center(), 0.3);
+    let choices = ui_frame(&mut app, &ctx, 0.5, vec![]);
+    click_widget(
+        &mut app,
+        &ctx,
+        visible_label(&choices, "AC-4").center(),
+        0.6,
+    );
+    let empty = ui_frame(&mut app, &ctx, 0.8, vec![]);
+    visible_label(&empty, &tr::library_clear_search());
+    assert!(
+        !painted_text(&empty)
+            .iter()
+            .any(|(s, ..)| s.contains("JOC +1"))
+    );
+    click_widget(
+        &mut app,
+        &ctx,
+        visible_label(&empty, &tr::library_clear_search()).center(),
+        0.9,
+    );
+    let cleared = ui_frame(&mut app, &ctx, 1.1, vec![]);
+    visible_label(&cleared, &tr::library_all_codecs());
+    visible_label(&cleared, &tr::library_search_empty());
+}
+
+#[test]
+fn matched_album_opens_in_artist_browser_and_back_preserves_search() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    crate::theme::install(&ctx);
+    settle(&mut app, &ctx);
+    app.library.catalog = Arc::new(sample_catalog());
+    app.shell.open(shell::Page::Search);
+    app.shell.pages.set_query("白鲸电台");
+    let _ = ui_frame(&mut app, &ctx, 0., vec![]);
+    let results = ui_frame(&mut app, &ctx, 0.1, vec![]);
+    let album = visible_label(&results, "长夜电波");
+    assert!(album.top() < shell::TOP_BAND + shell::CELL * 2.);
+    click_widget(&mut app, &ctx, album.center(), 0.2);
+    assert_eq!(app.shell.page, shell::Page::Artist("白鲸电台".into()));
+    let details = ui_frame(&mut app, &ctx, 0.4, vec![]);
+    visible_label(&details, "Winter Alice");
+    app.shell.go_back();
+    assert_eq!(app.shell.page, shell::Page::Search);
+    visible_label(&ui_frame(&mut app, &ctx, 0.6, vec![]), "长夜电波");
+}
