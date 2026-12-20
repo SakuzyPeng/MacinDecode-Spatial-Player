@@ -47,3 +47,11 @@ playlist-column-status = 状态
 playlist-file-not-found = 找不到文件
 
 playlist-folder-actions = 目录管理
+
+playlist-name = 播放列表名称
+playlist-mode = 播放模式
+playlist-done = 完成管理
+playlist-operations = 操作
+playlist-layout-status = 布局 / 状态
+playlist-import-audio = 添加音频文件
+playlist-selected-count = 已选中 { $count } 项

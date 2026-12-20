@@ -576,13 +576,17 @@ fn playlist_footer_rules_join_and_the_settings_cell_centres_its_contents() {
                     .filter(|(text, _, _)| *text == tr::playlist_add_files())
                     .map(|(_, bounds, _)| bounds.center())
                     .collect();
-                assert_eq!(buttons.len(), 2);
-                let action = crate::ui_kit::tests::painted_frame_at(&frame, buttons[1]);
+                assert_eq!(buttons.len(), 1);
+                let action = crate::ui_kit::tests::painted_frame_at(&frame, buttons[0]);
                 assert!(
                     (action.center().y - split.midpoint(bottom)).abs() < 0.51,
                     "{action:?}"
                 );
-                assert!((buttons[0].y - buttons[1].y).abs() <= 1.5, "{buttons:?}");
+                let manage = visible_label(&frame, &tr::playlist_manage());
+                assert!(
+                    (buttons[0].y - manage.center().y).abs() <= 1.5,
+                    "{buttons:?}"
+                );
                 let settings = egui::Rect::from_min_max(
                     egui::pos2(0., bottom + 1.),
                     egui::pos2(shell::RAIL_WIDTH - 1., height),

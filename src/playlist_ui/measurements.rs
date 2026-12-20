@@ -1,6 +1,7 @@
 //! Playlist cards keep selections and compact progress only. Closing the
 //! management window leaves the jobs owned by the application.
 use super::{Action, PlaylistId, PlaylistSummary, egui};
+use crate::app::settings_rows as rows;
 use crate::{
     app::ActiveEngine,
     i18n::{Text, tr},
@@ -87,33 +88,41 @@ impl Measurements {
         self.expanded.retain(|id, _| exists(id));
     }
 
-    pub(super) fn draw(&mut self, ui: &mut egui::Ui, list: &PlaylistSummary) -> Option<Action> {
+    pub(super) fn draw(
+        &mut self,
+        ui: &mut egui::Ui,
+        list: &PlaylistSummary,
+        button: egui::Rect,
+    ) -> Option<Action> {
         let active = self.active?;
         let id = list.id;
         let status = self.status.get(&id);
         let pending = status.is_some_and(|s| s.pending);
         let mut action = None;
-        ui.add_space(4.);
-        ui.horizontal_wrapped(|ui| {
-            let expanded = self.expanded.contains_key(&id);
-            if ui
-                .selectable_label(expanded, tr::measure_loudness())
-                .clicked()
-                && !pending
-            {
-                if expanded {
-                    self.expanded.remove(&id);
-                } else {
-                    self.expanded.insert(id, vec![active]);
-                }
+        let expanded = self.expanded.contains_key(&id);
+        if rows::action(
+            ui,
+            button,
+            &tr::measure_loudness(),
+            rows::Style::Choice(expanded),
+            !pending,
+        )
+        .clicked()
+        {
+            if expanded {
+                self.expanded.remove(&id);
+            } else {
+                self.expanded.insert(id, vec![active]);
             }
-            if let Some(s) = status {
+        }
+        if let Some(s) = status {
+            ui.horizontal_wrapped(|ui| {
                 ui.small(s.label());
-            }
-            if pending && ui.button(tr::measure_cancel()).clicked() {
-                action = Some(Action::CancelMeasurement(id));
-            }
-        });
+                if pending && ui.button(tr::measure_cancel()).clicked() {
+                    action = Some(Action::CancelMeasurement(id));
+                }
+            });
+        }
         if (pending || self.expanded.contains_key(&id))
             && let Some(status) = status
         {

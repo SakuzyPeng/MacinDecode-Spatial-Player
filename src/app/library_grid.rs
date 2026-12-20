@@ -2,6 +2,8 @@
 //! Coordinates are relative to the real content pane, including a queue when docked.
 use super::shell::CONTROL_WIDTH;
 use eframe::egui::Rect;
+pub(crate) const HEADER_HEIGHT: f32 = super::shell::TOP_BAND;
+pub(crate) const FOOTER_HEIGHT: f32 = (super::shell::BOTTOM_BAND - 1.) / 2.;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Tracks {

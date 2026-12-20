@@ -209,14 +209,6 @@ fn viewport_frame(
         |ui| {
             draw_window(app, ui);
             app.cover_dialog(context);
-            for action in crate::playlist_ui::management(
-                context,
-                &app.library.summaries,
-                app.library.v1_backup.as_deref(),
-                &mut app.playlist_ui,
-            ) {
-                app.handle_playlist_action(action);
-            }
         },
     );
     output.textures_delta.clear();
@@ -1374,7 +1366,7 @@ fn chinese_playlist_buttons_distinguish_create_reset_and_rename() {
     settle(&mut app, &ctx);
     crate::i18n::set_language(crate::i18n::Language::SimplifiedChinese);
     let original = app.library.summaries[0].name.clone();
-    // The topmost match: the management window paints over the page.
+    // The editor and the list name are both visible in management.
     let position = |frame: &egui::FullOutput, label: &str| {
         painted_text(frame)
             .into_iter()
@@ -1753,7 +1745,7 @@ fn playlist_management_shows_the_backup_chosen_on_retry_in_both_languages() {
 }
 
 #[test]
-fn playlist_page_buttons_toggle_the_management_window() {
+fn playlist_page_buttons_toggle_inline_management() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, ctx) = open(dir.path());
     settle(&mut app, &ctx);
@@ -1776,7 +1768,7 @@ fn playlist_page_buttons_toggle_the_management_window() {
         let time = f64::from(u32::try_from(index).unwrap()) + 1.0;
         click_widget(&mut app, &ctx, button(label), time);
         let frame = ui_frame(&mut app, &ctx, time + 0.5, vec![]);
-        // The page's own button, and the window's title while it is open.
+        // The sidebar entry and the in-page header when managing.
         let titles = painted_text(&frame)
             .iter()
             .filter(|(s, ..)| s == manage)

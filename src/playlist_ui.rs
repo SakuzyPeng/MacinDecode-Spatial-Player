@@ -1,5 +1,7 @@
 //! Playlist widgets emit commands; they never open media or write storage.
+use crate::app::library_grid::Tracks;
 use crate::cover_textures::CoverTextures;
+mod manager;
 use crate::i18n::tr;
 use crate::library::Mutation;
 use crate::library::{MediaInfo, Origin};
@@ -11,7 +13,8 @@ use crate::playlist::{
 };
 use crate::theme;
 use crate::ui_kit::table;
-use eframe::egui::{self, RichText};
+use eframe::egui;
+pub(crate) use manager::management;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -68,43 +71,34 @@ pub struct State {
     #[cfg(macinrender_output)]
     pub(crate) measurements: Measurements,
     opened_from: Option<ManagementEntry>,
-    open_position: Option<egui::Pos2>,
     name: String,
     editing: Option<PlaylistId>,
     deleting: Option<PlaylistId>,
 }
 
-/// The window's egui id, kept English so its remembered position survives a
-/// language change; the title bar shows `tr::playlist_manage`.
-const MANAGEMENT_TITLE: &str = "Manage playlists";
-
 impl State {
-    /// Open the management window to name a new list.
-    pub fn new_playlist(&mut self, ui: &egui::Ui) {
-        self.toggle_management(ManagementEntry::New, ui);
+    pub fn managing(&self) -> bool {
+        self.opened_from.is_some()
     }
-    /// Open or close the management window.
-    pub fn manage(&mut self, ui: &egui::Ui) {
-        self.toggle_management(ManagementEntry::Manage, ui);
+    pub fn close_management(&mut self) {
+        self.opened_from = None;
+        self.deleting = None;
     }
-    fn toggle_management(&mut self, entry: ManagementEntry, ui: &egui::Ui) {
+    pub fn toggle_management(&mut self, new: bool) {
+        let entry = if new {
+            ManagementEntry::New
+        } else {
+            ManagementEntry::Manage
+        };
         if self.opened_from == Some(entry) {
-            self.opened_from = None;
-            return;
-        }
-        if self.opened_from.is_none() {
-            // Keep a dragged window's position unless it would cover its own launchers.
-            let previous = ui
-                .ctx()
-                .memory(|m| m.area_rect(egui::Id::new(Some(MANAGEMENT_TITLE))));
-            if previous.is_none_or(|rect| rect.intersects(ui.max_rect())) {
-                self.open_position = Some(ui.clip_rect().right_top() + ui.spacing().item_spacing);
+            self.close_management();
+        } else {
+            self.opened_from = Some(entry);
+            self.deleting = None;
+            if new {
+                self.editing = None;
+                self.name = tr::playlist_new();
             }
-        }
-        self.opened_from = Some(entry);
-        if entry == ManagementEntry::New {
-            self.editing = None;
-            self.name = tr::playlist_new();
         }
     }
 }
@@ -123,6 +117,7 @@ struct DragEntries {
 pub fn contents(
     ui: &mut egui::Ui,
     rect: egui::Rect,
+    tracks: Tracks,
     list: &PlaylistSnapshot,
     browse: &mut BrowseState,
     cursor: Option<&PlaybackCursor>,
@@ -144,16 +139,39 @@ pub fn contents(
                 return;
             }
             if list.entries.is_empty() {
-                ui.label(tr::playlist_empty());
-                ui.add(
-                    egui::Label::new(RichText::new(tr::status_add_or_drop()).color(theme::MUTED))
-                        .wrap(),
+                let painter = ui.painter_at(rect);
+                painter.text(
+                    rect.center() - egui::vec2(0., 38.),
+                    egui::Align2::CENTER_CENTER,
+                    tr::playlist_empty(),
+                    egui::FontId::proportional(15.),
+                    theme::TEXT,
                 );
+                let hint = painter.layout(
+                    tr::status_add_or_drop(),
+                    egui::FontId::proportional(11.5),
+                    theme::LABEL,
+                    rect.width() - 32.,
+                );
+                painter.galley(
+                    rect.center() - hint.size() * 0.5 - egui::vec2(0., 6.),
+                    hint,
+                    theme::LABEL,
+                );
+                let add = egui::Rect::from_center_size(
+                    rect.center() + egui::vec2(0., 37.),
+                    egui::vec2(170., 30.),
+                );
+                if ui
+                    .put(add, egui::Button::new(tr::playlist_import_audio()))
+                    .clicked()
+                {
+                    actions.push(Action::Add);
+                }
                 return;
             }
-            // Ruled rows touch: the line between them is part of each row.
             ui.spacing_mut().item_spacing.y = 0.0;
-            let columns = Columns::of(rect.x_range());
+            let columns = Columns::of(rect, tracks);
             paint_header(ui, rect, &columns);
             ui.allocate_exact_size(
                 egui::vec2(rect.width(), table::HEADER),
@@ -182,7 +200,9 @@ pub fn contents(
                 browse.restore_scroll = false;
             }
             let mut row_focused = false;
+            let adjust = table::scroll_origin_adjustment(ui, rect.top() + table::HEADER);
             let output = scroll.show_viewport(ui, |ui, viewport| {
+                ui.add_space(adjust);
                 for index in table::visible(ui, viewport, list.entries.len()) {
                     let entry = &list.entries[index];
                     let missing = library.file_missing(entry);
@@ -373,270 +393,7 @@ pub fn contents(
     actions
 }
 
-pub fn actions(
-    ui: &mut egui::Ui,
-    summaries: &[PlaylistSummary],
-    browse: &BrowseState,
-) -> Vec<Action> {
-    let mut actions = Vec::new();
-    ui.horizontal_centered(|ui| {
-        if ui.button(tr::playlist_add_files()).clicked() {
-            actions.push(Action::Add);
-        }
-        ui.add_enabled_ui(!browse.selected.is_empty(), |ui| {
-            if ui.button(tr::playlist_remove()).clicked() {
-                actions.push(Action::Remove);
-            }
-            ui.menu_button("⋯", |ui| {
-                for (label, remove) in [
-                    (tr::playlist_copy_to(), false),
-                    (tr::playlist_move_to(), true),
-                ] {
-                    ui.menu_button(label, |ui| {
-                        for p in summaries.iter().filter(|p| Some(p.id) != browse.playlist) {
-                            if ui.button(p.display_name()).clicked() {
-                                actions.push(Action::Transfer { to: p.id, remove });
-                                ui.close();
-                            }
-                        }
-                    });
-                }
-                for (label, up) in [
-                    (tr::playlist_move_up(), true),
-                    (tr::playlist_move_down(), false),
-                ] {
-                    if ui.button(label).clicked() {
-                        actions.push(Action::MoveSelection(up));
-                        ui.close();
-                    }
-                }
-            });
-        });
-    });
-    actions
-}
-
-#[allow(
-    clippy::too_many_lines,
-    reason = "one management window keeps list and confirmation actions together"
-)]
-pub fn management(
-    context: &egui::Context,
-    summaries: &[PlaylistSummary],
-    v1_backup: Option<&Path>,
-    state: &mut State,
-) -> Vec<Action> {
-    let mut actions = Vec::new();
-    if state.opened_from.is_none() {
-        return actions;
-    }
-    let mut open = true;
-    let mut window = egui::Window::new(tr::playlist_manage());
-    if let Some(position) = state.open_position.take() {
-        window = window.current_pos(position);
-    }
-    window
-        .id(egui::Id::new(Some(MANAGEMENT_TITLE)))
-        .open(&mut open)
-        .default_size([520.0, 600.0])
-        .vscroll(true)
-        .show(context, |ui| {
-            egui::ScrollArea::vertical()
-                .max_height(340.0)
-                .show(ui, |ui| {
-                    for (index, p) in summaries.iter().enumerate() {
-                        ui.push_id(p.id.0, |ui| {
-                            crate::ui_kit::card(ui, |ui| {
-                                ui.horizontal_wrapped(|ui| {
-                                    if ui
-                                        .selectable_label(
-                                            state.editing == Some(p.id),
-                                            egui::RichText::new(p.display_name()).strong(),
-                                        )
-                                        .clicked()
-                                        && !p.now_playing
-                                    {
-                                        state.editing = Some(p.id);
-                                        state.name.clone_from(&p.name);
-                                    }
-                                    crate::ui_kit::badge(
-                                        ui,
-                                        &p.count.to_string(),
-                                        crate::ui_kit::BadgeTone::Neutral,
-                                    );
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            let fixed = summaries
-                                                .iter()
-                                                .take_while(|p| p.now_playing)
-                                                .count();
-                                            let users = summaries.len() - fixed;
-                                            let index = index.checked_sub(fixed);
-                                            if index.is_some()
-                                                && crate::ui_kit::danger_button(
-                                                    ui,
-                                                    &tr::playlist_delete(),
-                                                )
-                                                .clicked()
-                                            {
-                                                state.deleting = Some(p.id);
-                                            }
-                                            for (label, destination) in index
-                                                .map(|index| {
-                                                    [
-                                                        (
-                                                            "↓",
-                                                            (index + 1 < users)
-                                                                .then_some((index, index + 1)),
-                                                        ),
-                                                        (
-                                                            "↑",
-                                                            index
-                                                                .checked_sub(1)
-                                                                .map(|to| (index, to)),
-                                                        ),
-                                                    ]
-                                                })
-                                                .into_iter()
-                                                .flatten()
-                                            {
-                                                if ui
-                                                    .add_enabled(
-                                                        destination.is_some(),
-                                                        egui::Button::new(label),
-                                                    )
-                                                    .clicked()
-                                                    && let Some((index, destination)) = destination
-                                                {
-                                                    let mut ids: Vec<_> = summaries[fixed..]
-                                                        .iter()
-                                                        .map(|p| p.id)
-                                                        .collect();
-                                                    ids.swap(index, destination);
-                                                    actions.push(Action::Mutate(
-                                                        Mutation::OrderPlaylists(ids),
-                                                    ));
-                                                }
-                                            }
-                                            let mut mode = p.mode;
-                                            egui::ComboBox::from_id_salt("playlist-mode")
-                                                .selected_text(crate::app::playback_mode_label(
-                                                    mode, false,
-                                                ))
-                                                .show_ui(ui, |ui| {
-                                                    for value in PlaybackMode::ALL {
-                                                        ui.selectable_value(
-                                                            &mut mode,
-                                                            value,
-                                                            crate::app::playback_mode_label(
-                                                                value, false,
-                                                            ),
-                                                        );
-                                                    }
-                                                });
-                                            if mode != p.mode {
-                                                actions.push(Action::Mutate(Mutation::Mode(
-                                                    p.id, mode,
-                                                )));
-                                            }
-                                        },
-                                    );
-                                });
-                                #[cfg(macinrender_output)]
-                                if let Some(action) = state.measurements.draw(ui, p) {
-                                    actions.push(action);
-                                }
-                                if state.deleting == Some(p.id) {
-                                    ui.add_space(6.0);
-                                    crate::ui_kit::banner(
-                                        ui,
-                                        crate::ui_kit::BannerTone::Warning,
-                                        |ui| {
-                                            ui.horizontal_wrapped(|ui| {
-                                                ui.colored_label(
-                                                    crate::theme::WARNING,
-                                                    tr::playlist_delete_confirm(),
-                                                );
-                                                if crate::ui_kit::danger_button(
-                                                    ui,
-                                                    &tr::playlist_delete_playlist(),
-                                                )
-                                                .clicked()
-                                                {
-                                                    actions.push(Action::Mutate(Mutation::Delete(
-                                                        p.id,
-                                                    )));
-                                                    state.deleting = None;
-                                                }
-                                                if ui.button(tr::playlist_cancel()).clicked() {
-                                                    state.deleting = None;
-                                                }
-                                            });
-                                        },
-                                    );
-                                }
-                            });
-                            ui.add_space(4.0);
-                        });
-                    }
-                });
-            ui.add_space(6.0);
-            crate::ui_kit::hairline(ui);
-            ui.add_space(8.0);
-            crate::ui_kit::section_title(ui, &tr::playlist_create_or_rename());
-            ui.horizontal(|ui| {
-                ui.text_edit_singleline(&mut state.name);
-                let (submit_label, draft_label) = if state.editing.is_some() {
-                    (tr::playlist_rename(), tr::playlist_new_short())
-                } else {
-                    (tr::playlist_create(), tr::playlist_reset_name())
-                };
-                if ui
-                    .add_enabled(
-                        !state.name.trim().is_empty(),
-                        egui::Button::new(
-                            egui::RichText::new(submit_label)
-                                .strong()
-                                .color(crate::theme::SURFACE),
-                        )
-                        .fill(crate::theme::ACCENT)
-                        .stroke(egui::Stroke::new(1.0, crate::theme::ACCENT)),
-                    )
-                    .clicked()
-                {
-                    actions.push(Action::Mutate(state.editing.map_or_else(
-                        || Mutation::Create(state.name.clone()),
-                        |id| Mutation::Rename(id, state.name.clone()),
-                    )));
-                    state.name.clear();
-                    state.editing = None;
-                }
-                if ui.button(draft_label).clicked() {
-                    state.editing = None;
-                    state.name = tr::playlist_new();
-                }
-            });
-            if let Some(path) = v1_backup
-                && let Some(name) = path.file_name()
-            {
-                ui.separator();
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(tr::playlist_v1_backup(name.to_string_lossy().as_ref()))
-                        .on_hover_text(path.display().to_string());
-                    if ui.small_button(tr::playlist_open_folder()).clicked() {
-                        actions.push(Action::OpenContainingFolder(path.to_owned()));
-                    }
-                });
-            }
-        });
-    if !open {
-        state.opened_from = None;
-    }
-    actions
-}
-
-/// Library folders, then any moved files that need the user's decision.
+/// Folder management in Settings.
 pub fn folder_section(ui: &mut egui::Ui, folders: &Folders<'_>, actions: &mut Vec<Action>) {
     use crate::app::settings_rows::{self as rows, Style};
     let mut grid = rows::Rows::default();
@@ -806,37 +563,27 @@ struct Columns {
 }
 
 impl Columns {
-    fn of(x: egui::Rangef) -> Self {
-        const NUMBER: f32 = 52.0;
-        const ARTIST: f32 = 150.0;
-        const ALBUM: f32 = 170.0;
-        const VERSION: f32 = 120.0;
-        const DURATION: f32 = 80.0;
-        const STATUS: f32 = 140.0;
-        const TITLE_MIN: f32 = 180.0;
-        let fixed = NUMBER + VERSION + DURATION + STATUS;
-        let room = x.span() - fixed;
-        let (artist, album) = if room - ARTIST - ALBUM >= TITLE_MIN {
-            (true, true)
-        } else {
-            (room - ARTIST >= TITLE_MIN, false)
-        };
-        let title_width =
-            room - if artist { ARTIST } else { 0.0 } - if album { ALBUM } else { 0.0 };
-        let mut left = x.min;
-        let mut next = |width: f32| {
-            let range = egui::Rangef::new(left, left + width.max(0.0));
-            left += width.max(0.0);
-            range
-        };
+    fn of(body: egui::Rect, tracks: Tracks) -> Self {
+        let [version, status, duration] = tracks.tail(body);
+        let artist = tracks
+            .show_artist(body)
+            .then(|| egui::Rangef::new(tracks.control_left, tracks.centre));
+        let album = tracks
+            .show_album(body)
+            .then(|| egui::Rangef::new(tracks.centre, tracks.version));
+        let number = egui::Rangef::new(body.left(), body.left() + 56.);
+        let title = egui::Rangef::new(
+            number.max,
+            artist.or(album).map_or(tracks.version, |r| r.min),
+        );
         Self {
-            number: next(NUMBER),
-            title: next(title_width),
-            artist: artist.then(|| next(ARTIST)),
-            album: album.then(|| next(ALBUM)),
-            version: next(VERSION),
-            duration: next(DURATION),
-            status: next(STATUS),
+            number,
+            title,
+            artist,
+            album,
+            version: version.x_range(),
+            duration: duration.x_range(),
+            status: status.x_range(),
         }
     }
 
@@ -923,17 +670,13 @@ fn paint_header(ui: &egui::Ui, table: egui::Rect, columns: &Columns) {
     }
     label(columns.version, tr::library_column_version(), false);
     label(columns.duration, tr::library_column_duration(), true);
-    label(columns.status, tr::playlist_column_status(), false);
+    label(columns.status, tr::playlist_layout_status(), false);
 }
 
 fn paint_column_lines(ui: &egui::Ui, table: egui::Rect, columns: &Columns) {
     let painter = ui.painter_at(table);
     for x in columns.lines() {
-        painter.vline(
-            x + 0.5,
-            table.y_range(),
-            egui::Stroke::new(1.0, theme::RULE_SOFT),
-        );
+        painter.vline(x, table.y_range(), egui::Stroke::new(1.0, theme::RULE_SOFT));
     }
 }
 
@@ -967,6 +710,7 @@ fn paint_row(
     // The number, or a level mark on the row that is playing.
     let number = cell(columns.number, rect);
     if row.playing {
+        painter.rect_filled(rect.with_max_x(rect.left() + 3.), 0., theme::ACCENT);
         let base = egui::pos2(number.right() - 22.0, number.center().y + 6.0);
         for (i, height) in [6.0_f32, 11.0, 8.0].into_iter().enumerate() {
             #[allow(clippy::cast_precision_loss, reason = "three bars")]
@@ -1056,11 +800,7 @@ fn paint_row(
             cell(columns.version, rect),
             &codec_label(format),
             egui::FontId::proportional(12.0),
-            if format.joc || format.objects.is_some() {
-                theme::ACCENT_TEXT
-            } else {
-                theme::TEXT_SECONDARY
-            },
+            theme::TEXT_SECONDARY,
             false,
         );
         if let Some(duration) = format.duration_ms {
@@ -1104,6 +844,16 @@ fn paint_row(
             error.lines().next().unwrap_or_default(),
             egui::FontId::proportional(11.0),
             theme::WARNING,
+            false,
+        );
+    } else if let Some(format) = &info.format {
+        cell_text(
+            ui,
+            &painter,
+            status,
+            &crate::app::layout_text(format),
+            egui::FontId::proportional(12.),
+            theme::TEXT_SECONDARY,
             false,
         );
     }

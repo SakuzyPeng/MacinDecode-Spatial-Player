@@ -51,3 +51,11 @@ playlist-column-status = Status
 playlist-file-not-found = File not found
 
 playlist-folder-actions = Manage folders
+
+playlist-name = Playlist name
+playlist-mode = Play mode
+playlist-done = Done
+playlist-operations = Actions
+playlist-layout-status = Layout / status
+playlist-import-audio = Add audio files
+playlist-selected-count = { $count } selected

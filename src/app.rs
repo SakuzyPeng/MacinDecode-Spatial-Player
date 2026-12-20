@@ -40,6 +40,7 @@ mod room_settings;
 pub(crate) use room_settings::RoomMatrixUiState;
 mod edit_dialog;
 mod pages;
+pub(crate) use pages::layout_text;
 mod settings_window;
 pub(crate) use settings_window::rows as settings_rows;
 mod shell;
@@ -4103,15 +4104,6 @@ impl eframe::App for PlayerApp {
                 frame.wgpu_render_state(),
             );
         }
-        for action in playlist_ui::management(
-            &context,
-            &self.library.summaries,
-            self.library.v1_backup.as_deref(),
-            &mut self.playlist_ui,
-        ) {
-            self.handle_playlist_action(action);
-        }
-
         // Resolve the drop against this pass's stage and inspector. Hidden
         // windows keep their last input in logic, so only read drops in ui.
         self.accept_dropped_files(&context);
