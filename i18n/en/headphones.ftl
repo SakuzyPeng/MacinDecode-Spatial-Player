@@ -43,7 +43,7 @@ hptf-as-written = { $profile } · as written
 # One ear's note, or a profile's error, named.
 hptf-named = { $name }: { $text }
 hptf-cannot-read = Cannot read this profile: { $error }
-hptf-status-both = Choose both ear profiles to apply headphone compensation.
+hptf-status-both = Choose a profile for each ear.
 hptf-status-bypassed = Compensation bypassed.
 hptf-status-preview = Preview · estimated automatic trim.
 hptf-status-selected-trim = Selected · response before automatic trim.
@@ -79,3 +79,6 @@ hptf-strategy = Ear profiles
 hptf-filter-short = Filter…
 hptf-auto-label = Automatic trim
 hptf-folder-label = Profiles
+
+hptf-preamp = Preamp { $db } dB
+hptf-peak-alert = Peak { $db } dBFS

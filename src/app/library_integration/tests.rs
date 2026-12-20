@@ -772,6 +772,81 @@ fn shared_headphone_profile_is_left_aligned_with_uniform_folder_buttons() {
 }
 
 #[test]
+fn hptf_legend_keeps_profiles_and_state_in_the_plot_strip() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    crate::theme::install(&ctx);
+    settle(&mut app, &ctx);
+    let mut settings = app.output.settings().clone();
+    let names = ["peq32-left.txt", "peq32-right.txt"];
+    let [left, right] = names.map(|name| {
+        let file = dir.path().join(name);
+        std::fs::write(&file, "Preamp: -2 dB\n").unwrap();
+        file.to_str().unwrap().to_owned()
+    });
+    settings.headphones.shared.profile.clone_from(&left);
+    settings.headphones.pair.left = left;
+    settings.headphones.pair.right = right;
+    for language in crate::i18n::Language::ALL {
+        crate::i18n::with_language(language, || {
+            for width in [398., 636., 1200.] {
+                for separate in [true, false] {
+                    settings.headphones.separate_ears = separate;
+                    settings.headphones.tuning_mut().auto_trim = true;
+                    settings.headphones.tuning_mut().bass_db = 1.;
+                    let mut height = 0.;
+                    let mut frame = ctx.run_ui(
+                        egui::RawInput {
+                            screen_rect: Some(egui::Rect::from_min_size(
+                                egui::Pos2::ZERO,
+                                egui::vec2(width, 600.),
+                            )),
+                            ..Default::default()
+                        },
+                        |ui| {
+                            app.draw_hptf_response(ui, &settings, None, false, &ctx);
+                            height = ui.cursor().top();
+                        },
+                    );
+                    frame.textures_delta.clear();
+                    let band = 3. * shell::CELL;
+                    assert!((height - band).abs() < 0.1, "unexpected footer: {height}");
+                    let x = visible_label(&frame, "0 dBFS").left();
+                    let mut labels = vec![
+                        tr::hptf_response(),
+                        "20 Hz – 20 kHz".into(),
+                        tr::hptf_dashed(),
+                    ];
+                    if separate {
+                        labels.extend([
+                            tr::hptf_ear_line(tr::hptf_ear_left(), names[0]),
+                            tr::hptf_ear_line(tr::hptf_ear_right(), names[1]),
+                        ]);
+                    } else {
+                        labels.push(names[0].into());
+                    }
+                    labels.push(tr::hptf_status_selected_trim());
+                    let mut bottom = 0.;
+                    for label in labels {
+                        let bounds = visible_label(&frame, &label);
+                        assert!(
+                            bounds.top() >= bottom && bounds.bottom() <= band && bounds.right() < x,
+                            "{language:?} {label} at {width}: {bounds:?} after {bottom}"
+                        );
+                        assert!(
+                            frame.shapes.iter().any(|s| matches!(&s.shape,
+                            egui::Shape::Text(t) if t.galley.job.text==label && !t.galley.elided)),
+                            "{language:?} {label} elided at {width}"
+                        );
+                        bottom = bounds.bottom();
+                    }
+                }
+            }
+        });
+    }
+}
+
+#[test]
 fn hptf_mode_filter_and_tuning_keep_the_controls_in_place() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, context) = open(dir.path());
@@ -1108,9 +1183,31 @@ fn the_pair_applies_both_profiles_and_their_common_trim_together() {
     app.shell.page = shell::Page::Settings;
     app.settings_section = SettingsSection::Headphones;
     let _ = ui_frame(&mut app, &context, 0.0, vec![]);
-    let _ = ui_frame(&mut app, &context, 0.1, vec![]);
+    let frame = ui_frame(&mut app, &context, 0.1, vec![]);
+    let axis = visible_label(&frame, "0 dBFS");
+    let readouts = app.output.hptf_readout();
+    let mut previous = axis.bottom();
+    for label in [
+        tr::hptf_ear_line(
+            tr::hptf_ear_left(),
+            tr::hptf_preamp(format!("{:+.1}", readouts[0].preamp_db)),
+        ),
+        tr::hptf_ear_line(
+            tr::hptf_ear_right(),
+            tr::hptf_preamp(format!("{:+.1}", readouts[1].preamp_db)),
+        ),
+        tr::hptf_trimmed(format!("{:+.1}", readouts[0].auto_trim_db)),
+    ] {
+        let r = visible_label(&frame, &label);
+        assert!(
+            r.right() < axis.left()
+                && r.top() >= previous
+                && r.bottom() <= shell::TOP_BAND + 9. * shell::CELL
+        );
+        previous = r.bottom();
+    }
 
-    let right = app.output.hptf_readout()[1];
+    let right = readouts[1];
     assert_eq!(right.bands, 1);
     assert!(right.auto_trim_db < 0.0);
     let drawn = app

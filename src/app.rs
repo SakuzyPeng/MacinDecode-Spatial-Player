@@ -2374,36 +2374,16 @@ impl PlayerApp {
         let any_curve = traces.iter().any(|trace| trace.curve.is_some());
         let any_reference = traces.iter().any(|trace| trace.reference.is_some());
         let strip = settings_rows::band(ui, 3. * ui_kit::NAV_CELL_HEIGHT);
-        let (legend, plot) = if strip.width() >= 520. {
-            let [legend, plot] = settings_rows::cut(ui, strip, 160.);
-            (legend, plot)
-        } else {
-            (
-                strip.with_max_y(strip.top() + 36.),
-                strip.with_min_y(strip.top() + 36.),
-            )
-        };
-        let title = if legend.height() > 100. {
-            legend.with_max_y(legend.top() + 39.)
-        } else {
+        let [legend, plot] =
+            settings_rows::cut(ui, strip, settings_rows::name_divider(strip) - strip.left());
+        let [header, profiles, status] = [0., 1., 2.].map(|i| {
+            let top = legend.top() + i * ui_kit::NAV_CELL_HEIGHT;
             legend
-        };
-        settings_rows::text(ui, title, &tr::hptf_response(), theme::TEXT);
-        if legend.height() > 100. {
-            let line = |top: f32| {
-                legend
-                    .with_min_y(legend.top() + top)
-                    .with_max_y(legend.top() + top + 38.)
-            };
-            settings_rows::reading(ui, line(39.), "20 Hz – 20 kHz");
-            if any_reference {
-                settings_rows::text(ui, line(77.), &tr::hptf_dashed(), theme::LABEL)
-                    .on_hover_text(tr::hptf_dashed_hint());
-            }
-            if let Some(path) = ghost_path {
-                settings_rows::text(ui, line(116.), &profile_name(path), theme::TEXT_SECONDARY);
-            }
-        }
+                .with_min_y(top)
+                .with_max_y(top + ui_kit::NAV_CELL_HEIGHT)
+        });
+        draw_hptf_legend(ui, header, profiles, settings, any_reference, ghost_path);
+
         let main_axis = traces
             .iter()
             .flat_map(|trace| [trace.curve.as_ref(), trace.reference])
@@ -2416,27 +2396,24 @@ impl PlayerApp {
             ghost_curve.filter(|_| any_curve || any_reference),
             main_axis,
         );
-        ui.scope(|ui| {
-            ui.set_min_height(ui.text_style_height(&egui::TextStyle::Body));
-            if separate {
-                ui.columns(2, |cols| {
-                    for ((ui, ear), path) in cols.iter_mut().zip(Ear::BOTH).zip(ears) {
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(tr::hptf_ear_line(
-                                    ear.label(),
-                                    profile_or_none(path),
-                                ))
-                                .color(ear.text_colour()),
-                            )
-                            .truncate(),
-                        );
-                    }
-                });
-            } else if any_curve {
-                ui.add(egui::Label::new(profile_name(ears[0])).truncate());
-            }
-        });
+        if running {
+            draw_hptf_readouts(ui, status, &readouts, adjustment, separate);
+        } else {
+            let message = if !settings.headphones.ready() && separate {
+                tr::hptf_status_both()
+            } else if settings.headphones.bypassed {
+                tr::hptf_status_bypassed()
+            } else if preview_trim.is_some() {
+                tr::hptf_status_preview()
+            } else if settings.headphones.ready() && settings.headphones.tuning().auto_trim {
+                tr::hptf_status_selected_trim()
+            } else if settings.headphones.ready() {
+                tr::hptf_status_selected()
+            } else {
+                tr::hptf_status_choose()
+            };
+            settings_rows::text(ui, status, &message, theme::TEXT_SECONDARY);
+        }
         if let (Some(path), Some(file)) = (ghost_path, hovered) {
             let edited_drawn = traces
                 .get(if separate { edited as usize } else { 0 })
@@ -2496,38 +2473,6 @@ impl PlayerApp {
                 ui.colored_label(theme::WARNING, named(ear, note));
             }
         }
-        // Reserve one readout per ear even while the audio thread is accepting
-        // a newer revision. The scroll area must not shrink between acknowledgements.
-        ui.scope(|ui| {
-            let line = ui.text_style_height(&egui::TextStyle::Body);
-            let gap = ui.spacing().item_spacing.y;
-            ui.set_min_height(2.0 * line + gap);
-            if running {
-                for &(ear, _) in &drawings {
-                    draw_hptf_readout(
-                        ui,
-                        &readouts[ear as usize],
-                        adjustment,
-                        separate.then_some(ear),
-                    );
-                }
-            } else {
-                let status = if !settings.headphones.ready() && separate {
-                    tr::hptf_status_both()
-                } else if settings.headphones.bypassed {
-                    tr::hptf_status_bypassed()
-                } else if preview_trim.is_some() {
-                    tr::hptf_status_preview()
-                } else if settings.headphones.ready() && settings.headphones.tuning().auto_trim {
-                    tr::hptf_status_selected_trim()
-                } else if settings.headphones.ready() {
-                    tr::hptf_status_selected()
-                } else {
-                    tr::hptf_status_choose()
-                };
-                ui.add(egui::Label::new(status).truncate());
-            }
-        });
         if save_requested {
             match self.stage_tuned_hptf(settings, adjustment) {
                 Ok(staged) => {
@@ -4308,12 +4253,66 @@ fn draw_hptf_knobs(ui: &mut egui::Ui, settings: &mut OutputSettings, can_save: b
     .clicked()
 }
 
-/// Name the two lines when a second profile is drawn behind the chosen one.
-///
-/// Nothing else on the page names the profile being pointed at, and the
-/// pointer is about to leave it. `drawn` is the chosen profile when it has a
-/// line of its own, and `as_written` says the two are not the same kind of
-/// curve, because the output is trimming the chosen one and never a ghost.
+/// The three navigation cells beside the graph hold the key, profiles
+/// and status. Hovering and live filter updates never resize the graph.
+fn draw_hptf_legend(
+    ui: &mut egui::Ui,
+    header: egui::Rect,
+    profiles: egui::Rect,
+    settings: &OutputSettings,
+    reference: bool,
+    ghost: Option<&str>,
+) {
+    use settings_rows as rows;
+    let title = header.with_max_y(header.top() + 24.);
+    rows::text(ui, title, &tr::hptf_response(), theme::TEXT);
+    let frequency = header.with_min_y(title.bottom());
+    let frequency = if reference {
+        let y = frequency.center().y;
+        rows::text(
+            ui,
+            frequency.with_min_y(y),
+            &tr::hptf_dashed(),
+            theme::LABEL,
+        )
+        .on_hover_text(tr::hptf_dashed_hint());
+        frequency.with_max_y(y)
+    } else {
+        frequency
+    };
+    rows::reading(ui, frequency, "20 Hz – 20 kHz");
+
+    let third = profiles.height() / 3.;
+    let files = profiles.with_max_y(profiles.bottom() - third);
+    if settings.headphones.separate_ears {
+        let cells = [
+            files.with_max_y(files.center().y),
+            files.with_min_y(files.center().y),
+        ];
+        for (ear, cell) in Ear::BOTH.into_iter().zip(cells) {
+            let label = tr::hptf_ear_line(ear.label(), profile_or_none(ear.profile(settings)));
+            rows::text(ui, cell, &label, ear.text_colour());
+        }
+    } else if settings.headphones.ready() {
+        rows::text(
+            ui,
+            files,
+            &profile_name(&settings.headphones.shared.profile),
+            Ear::Left.text_colour(),
+        );
+    }
+    if let Some(path) = ghost {
+        rows::text(
+            ui,
+            profiles.with_min_y(files.bottom()),
+            &profile_name(path),
+            theme::LABEL,
+        );
+    }
+}
+
+/// The pointer tooltip can also show a comparison outside the main axis.
+/// The main trace includes the output trim, the hovered file never does.
 fn draw_ghost_legend(
     ui: &mut egui::Ui,
     ghost: Option<&HptfDrawing>,
@@ -4344,16 +4343,62 @@ fn draw_ghost_legend(
     }
 }
 
-/// What the renderer reports about the profile it is running — the only
-/// numbers on the page that are its rather than ours.
-///
-/// `ear` names the ear when each uses its own profile.
-fn draw_hptf_readout(
+/// Both ears share one automatic trim. Keep the full per-ear report,
+/// including the number of adjustment bands, on the corresponding value.
+fn draw_hptf_readouts(
     ui: &mut egui::Ui,
+    cell: egui::Rect,
+    readouts: &[crate::backend::HptfReadout; 2],
+    adjustment: crate::hptf_profile::Adjustment,
+    separate: bool,
+) {
+    let trim = readouts[0].auto_trim_db;
+    let values = if trim == 0. {
+        cell
+    } else {
+        let y = cell.bottom() - cell.height() / 3.;
+        settings_rows::text(
+            ui,
+            cell.with_min_y(y),
+            &tr::hptf_trimmed(format!("{trim:+.1}")),
+            theme::LABEL,
+        );
+        cell.with_max_y(y)
+    };
+    for ear in Ear::BOTH {
+        let rect = match (ear, separate) {
+            (Ear::Left, true) => values.with_max_y(values.center().y),
+            (Ear::Right, true) => values.with_min_y(values.center().y),
+            (Ear::Left, false) => values,
+            (Ear::Right, false) => break,
+        };
+        let readout = &readouts[ear as usize];
+        let (label, colour) = if readout.max_response_db > 0. {
+            (
+                tr::hptf_peak_alert(format!("{:+.1}", readout.max_response_db)),
+                theme::WARNING,
+            )
+        } else {
+            (
+                tr::hptf_preamp(format!("{:+.1}", readout.preamp_db)),
+                ear.text_colour(),
+            )
+        };
+        let label = if separate {
+            tr::hptf_ear_line(ear.label(), label)
+        } else {
+            label
+        };
+        let detail = hptf_readout_text(readout, adjustment, separate.then_some(ear));
+        settings_rows::text(ui, rect, &label, colour).on_hover_text(detail);
+    }
+}
+
+fn hptf_readout_text(
     hptf: &crate::backend::HptfReadout,
     adjustment: crate::hptf_profile::Adjustment,
     ear: Option<Ear>,
-) {
+) -> String {
     // Count the adjustment apart from the file, so
     // that the file and the listener never have to
     // be told apart afterwards.
@@ -4371,15 +4416,10 @@ fn draw_hptf_readout(
             tr::hptf_trimmed(format!("{:+.1}", hptf.auto_trim_db))
         );
     }
-    let (text, colour) = if hptf.max_response_db > 0.0 {
-        (
-            tr::hptf_peaks(format!("{:+.1}", hptf.max_response_db), text),
-            theme::WARNING,
-        )
-    } else {
-        (text, ear.map_or(theme::TEXT, Ear::text_colour))
-    };
-    ui.add(egui::Label::new(RichText::new(format!("{prefix}{text}")).color(colour)).truncate());
+    if hptf.max_response_db > 0.0 {
+        text = tr::hptf_peaks(format!("{:+.1}", hptf.max_response_db), text);
+    }
+    format!("{prefix}{text}")
 }
 
 /// Write tuned profiles into a staging directory for the catalog to import,

@@ -855,6 +855,8 @@ The profile list shows three rows at a time and supports scrolling and filtering
 folded in, so full scale is the top rule and you can see what it lifts and how much headroom is left.
 During live edits with automatic trim enabled, the plot previews the common trim from the selected response peaks until the renderer confirms its value. When a curve still peaks above 0 dBFS, you can have the player trim further.
 
+The legend on the left shows profile names and compensation status. Each ear’s name matches its curve colour. During playback, hover over a preamp or peak reading for the band count, preamp and automatic trim.
+
 Hover over another profile to **overlay its original response on the current curve**. The main plot keeps its scale. A tooltip names the files and shows the full comparison if the preview exceeds that scale. When no profile is selected, the tooltip shows the preview curve. Playback continues with the current settings.
 
 #### One profile per ear

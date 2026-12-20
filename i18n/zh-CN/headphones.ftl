@@ -78,3 +78,6 @@ hptf-strategy = 声道配置
 hptf-filter-short = 筛选配置…
 hptf-auto-label = 自动衰减
 hptf-folder-label = 配置文件目录
+
+hptf-preamp = 前级 { $db } dB
+hptf-peak-alert = 峰值 { $db } dBFS
