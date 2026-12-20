@@ -1,6 +1,6 @@
 use std::sync::{Arc, OnceLock};
 
-use eframe::egui::IconData;
+use eframe::egui::{self, IconData, Rect};
 
 #[cfg(target_os = "macos")]
 const PNG: &[u8] = include_bytes!("../assets/icons/app-macos.png");
@@ -17,38 +17,62 @@ pub fn load() -> Arc<IconData> {
     }))
 }
 
-/// Use the square artwork in About on every platform.
-pub fn about_image() -> eframe::egui::ColorImage {
-    // app-windows.svg places its 456×456 face at (28, 24) on a 512×512
-    // canvas. The embedded PNG is rendered at half that resolution.
-    let face = image::load_from_memory_with_format(
-        include_bytes!("../assets/icons/app-windows.png"),
-        image::ImageFormat::Png,
-    )
-    .expect("embedded square app icon must be valid PNG")
-    .crop_imm(14, 12, 228, 228)
-    .into_rgba8();
-    eframe::egui::ColorImage::from_rgba_unmultiplied(
-        [face.width() as usize, face.height() as usize],
-        face.as_raw(),
-    )
+/// Paint the same stepped mark on the rail and the About page.
+pub fn paint(painter: &egui::Painter, center: egui::Pos2, side: f32, color: egui::Color32) {
+    let p = |x: f32, y: f32| center + egui::vec2(x, y) * (side / 16.);
+    painter.rect_filled(Rect::from_min_max(p(-8., -8.), p(8., 8.)), 0., color);
+    // The player's stepped play mark uses a 32-unit grid. Each
+    // half-point step is a whole pixel at 2x. Overlap the bars to
+    // keep their shared left edge solid at fractional scales.
+    for (right, half_height) in [
+        (4., 0.5),
+        (3.5, 1.),
+        (2.5, 1.5),
+        (1.5, 2.),
+        (0.5, 2.5),
+        (-0.5, 3.),
+        (-1., 3.5),
+        (-2., 4.),
+    ] {
+        painter.rect_filled(
+            Rect::from_min_max(p(-2.5, -half_height), p(right, half_height)),
+            0.,
+            crate::theme::BACKGROUND,
+        );
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
-    fn about_artwork_fills_all_four_corners() {
-        let image = about_image();
-        let [w, h] = image.size;
-        assert_eq!(w, h);
-        let triangle = image[(w / 2, h / 2)];
-        for corner in [(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)] {
-            let pixel = image[corner];
-            assert_eq!(pixel.a(), 255);
-            assert!(pixel.r() > pixel.g() && pixel.g() > pixel.b());
-            assert!(pixel.b() < triangle.b());
+    fn mark_scales_with_its_square() {
+        let ctx = egui::Context::default();
+        for side in [16., 64.] {
+            let center = egui::pos2(100., 100.);
+            let mut frame = ctx.run_ui(egui::RawInput::default(), |ui| {
+                paint(ui.painter(), center, side, crate::theme::ACCENT)
+            });
+            frame.textures_delta.clear();
+            let shape = |c| {
+                frame
+                    .shapes
+                    .iter()
+                    .filter_map(|s| match &s.shape {
+                        egui::Shape::Rect(r) if r.fill == c => Some(r.rect),
+                        _ => None,
+                    })
+                    .reduce(Rect::union)
+                    .unwrap()
+            };
+            assert_eq!(
+                shape(crate::theme::ACCENT),
+                Rect::from_center_size(center, egui::Vec2::splat(side))
+            );
+            assert_eq!(
+                shape(crate::theme::BACKGROUND).height().to_bits(),
+                (side / 2.).to_bits()
+            );
         }
     }
 }

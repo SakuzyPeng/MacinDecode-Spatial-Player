@@ -67,7 +67,7 @@ pub struct PlayerApp {
     #[cfg(video_export)]
     export_window: Option<export_window::Window>,
     pub smoke: Option<crate::install_check::WindowSmoke>,
-    about: crate::licenses::Window,
+    about: crate::licenses::Page,
     sofa: crate::file_catalog::Catalog,
     hptf: crate::file_catalog::Catalog,
     skins: crate::skin_library::Catalog,
@@ -910,7 +910,7 @@ impl PlayerApp {
             #[cfg(video_export)]
             export_window: None,
             smoke: None,
-            about: crate::licenses::Window::default(),
+            about: crate::licenses::Page::default(),
             sofa,
             hptf,
             skins,
@@ -4150,7 +4150,6 @@ impl eframe::App for PlayerApp {
         #[cfg(posebridge_input)]
         self.bridge_ui
             .draw_close_prompt(&context, self.output.posebridge());
-        self.about.draw(&context);
         if let Some(smoke) = &mut self.smoke {
             smoke.frame(
                 &context,

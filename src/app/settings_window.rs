@@ -30,6 +30,7 @@ pub(super) enum SettingsSection {
     Language,
     /// Library folders and moved files waiting for a decision.
     Library,
+    About,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -356,7 +357,6 @@ struct NavExtras {
     library_folders: usize,
     projection: &'static str,
     speaker_layout: &'static str,
-    about: bool,
 }
 
 #[allow(
@@ -370,7 +370,7 @@ fn draw_sidebar(
     active_engine: Option<ActiveEngine>,
     fixed_bed: bool,
     engines: &[ActiveEngine],
-    extras: &mut NavExtras,
+    extras: &NavExtras,
 ) -> Option<SettingsSection> {
     use super::shell::{CELL, TOP_BAND};
     egui::Panel::left("settings-sidebar")
@@ -415,10 +415,10 @@ fn draw_sidebar(
                 ],
                 Stroke::new(1.0, theme::RULE),
             );
-            extras.about |= section_cell(
+            let about_clicked = section_cell(
                 ui,
                 about.with_min_y(about.top() + 1.0),
-                false,
+                section == SettingsSection::About,
                 &tr::header_about(),
                 (env!("CARGO_PKG_VERSION"), theme::LABEL),
                 None,
@@ -432,7 +432,7 @@ fn draw_sidebar(
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(cells));
             child.set_clip_rect(cells.intersect(ui.clip_rect()));
             child.spacing_mut().item_spacing = egui::Vec2::ZERO;
-            egui::ScrollArea::vertical()
+            let clicked = egui::ScrollArea::vertical()
                 .id_salt("settings-navigation")
                 .auto_shrink([false, false])
                 .show(&mut child, |ui| {
@@ -447,7 +447,8 @@ fn draw_sidebar(
                         extras,
                     )
                 })
-                .inner
+                .inner;
+            clicked.or_else(|| about_clicked.then_some(SettingsSection::About))
         })
         .inner
 }
@@ -708,13 +709,12 @@ impl PlayerApp {
         let editable = !busy && !self.hptf.busy() && !self.output.settings_pending();
         let active_engine = ActiveEngine::of(settings);
         let fixed_bed = self.output.fixed_discrete_bed();
-        let mut extras = NavExtras {
+        let extras = NavExtras {
             library_folders: self.library.roots.len(),
             projection: self.camera.projection_mode().label(),
             speaker_layout: self
                 .discrete_bed()
                 .map_or_else(|| settings.layout.label(), |bed| bed.label()),
-            about: false,
         };
         if let Some(section) = draw_sidebar(
             root,
@@ -723,12 +723,9 @@ impl PlayerApp {
             active_engine,
             fixed_bed,
             available_engines(),
-            &mut extras,
+            &extras,
         ) {
             self.select_settings_section(section);
-        }
-        if extras.about {
-            self.about.open = !self.about.open;
         }
 
         let waiting_for_playback = self.output.room_switch_pending() && !self.playback_intent;
@@ -757,9 +754,12 @@ impl PlayerApp {
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(theme::BACKGROUND))
             .show(root, |ui| {
-                // Cards become ruled regions whose rules reach the column's
-                // edges, so the margin is inside the scrolled content.
                 let searching = !self.settings_query.trim().is_empty();
+                // The license browser owns both scroll regions.
+                if !searching && self.settings_section == SettingsSection::About {
+                    self.about.draw(ui);
+                    return;
+                }
                 let scroll_section = (!searching).then_some(self.settings_section as u8);
                 let top_adjust = ui_kit::table::scroll_origin_adjustment(ui, ui.cursor().top());
                 egui::ScrollArea::vertical()
@@ -862,6 +862,7 @@ impl PlayerApp {
                             SettingsSection::Language => {
                                 self.draw_language_page(ui, context);
                             }
+                            SettingsSection::About => unreachable!("About owns its scroll regions"),
                             SettingsSection::Library => {
                                 let mut actions = Vec::new();
                                 let folders = crate::playlist_ui::Folders {

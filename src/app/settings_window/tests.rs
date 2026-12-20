@@ -38,11 +38,10 @@ fn click_language_row(engines: &[ActiveEngine], height: f32) {
                     engines.last().copied(),
                     false,
                     engines,
-                    &mut NavExtras {
+                    &NavExtras {
                         library_folders: 0,
                         projection: "PERSP",
                         speaker_layout: "7.1.4",
-                        about: false,
                     },
                 ) {
                     section = clicked;
@@ -117,11 +116,10 @@ fn navigation_shows_the_configuration_and_only_one_hptf_label() {
                     ActiveEngine::of(&settings),
                     false,
                     &ENGINES,
-                    &mut NavExtras {
+                    &NavExtras {
                         library_folders: 2,
                         projection: "ORTHO",
                         speaker_layout: "9.1.6",
-                        about: false,
                     },
                 );
             });

@@ -5062,6 +5062,74 @@ fn immersive_page_hides_camera_tools_in_the_toolbar_and_menu() {
     assert!(app.camera.elevation_degrees() > 80.);
 }
 
+#[test]
+fn about_is_inline_and_notice_shortcuts_copy_the_selected_original() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    crate::theme::install(&ctx);
+    settle(&mut app, &ctx);
+    app.shell.page = shell::Page::Settings;
+    let _ = ui_frame(&mut app, &ctx, 0., vec![]);
+    let frame = ui_frame(&mut app, &ctx, 0.1, vec![]);
+    click_widget(
+        &mut app,
+        &ctx,
+        visible_label(&frame, &tr::header_about()).center(),
+        0.2,
+    );
+    assert_eq!(app.settings_section, SettingsSection::About);
+    let page = ui_frame(&mut app, &ctx, 0.4, vec![]);
+    let environment = click_widget(
+        &mut app,
+        &ctx,
+        visible_label(&page, &tr::about_copy_environment()).center(),
+        0.5,
+    );
+    assert!(environment.platform_output.commands.iter().any(|c| matches!(c,egui::OutputCommand::CopyText(t) if t.contains("OS/Arch:") && t.contains("Features:"))));
+    let notice = visible_label(&page, &tr::about_view_notice()).center();
+    click_widget(&mut app, &ctx, notice, 0.7);
+    let licenses = ui_frame(&mut app, &ctx, 0.9, vec![]);
+    let original = crate::licenses::load()
+        .into_iter()
+        .find(|e| e.used_by.contains("SADIE"))
+        .unwrap()
+        .text;
+    let copied = click_widget(
+        &mut app,
+        &ctx,
+        visible_label(&licenses, &tr::about_copy()).center(),
+        1.1,
+    );
+    assert!(
+        copied
+            .platform_output
+            .commands
+            .iter()
+            .any(|c| matches!(c,egui::OutputCommand::CopyText(t) if t==&original))
+    );
+    let frame = ui_frame(&mut app, &ctx, 1.2, vec![]);
+    click_widget(
+        &mut app,
+        &ctx,
+        visible_label(&frame, &tr::common_clear()).center(),
+        1.4,
+    );
+    let frame = ui_frame(&mut app, &ctx, 1.6, vec![]);
+    let demo = painted_text(&frame)
+        .into_iter()
+        .find(|(name, r, _)| name.contains("CC BY 4.0") && r.left() < 450.)
+        .unwrap()
+        .1;
+    click_widget(&mut app, &ctx, demo.center(), 1.7);
+    let detail = ui_frame(&mut app, &ctx, 1.9, vec![]);
+    assert!(
+        painted_text(&detail)
+            .iter()
+            .any(|(t, r, _)| t.contains("Michael Fischer v. Mollard") && r.left() > demo.right())
+    );
+    assert_eq!(app.shell.page, shell::Page::Settings);
+}
+
 /// Settings search lists the sections that hold a match; a click opens the
 /// section and ends the search.
 #[test]

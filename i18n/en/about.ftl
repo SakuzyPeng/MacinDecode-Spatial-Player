@@ -36,3 +36,8 @@ about-search = Search dependencies, crates, or licenses…
 about-no-match = No licenses matching “{ $filter }”.
 about-license-text = License text
 about-copy = Copy
+
+about-licenses = Third-party licenses
+about-build = Build details
+about-included = Included
+about-unavailable = Unavailable

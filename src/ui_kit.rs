@@ -97,7 +97,6 @@ pub enum BadgeTone {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BannerTone {
-    Neutral,
     Warning,
 }
 
@@ -226,7 +225,6 @@ pub fn hairline(ui: &mut Ui) {
 
 pub fn banner<R>(ui: &mut Ui, tone: BannerTone, contents: impl FnOnce(&mut Ui) -> R) -> R {
     let (fill, stroke) = match tone {
-        BannerTone::Neutral => (theme::STAGE, BORDER_STRONG),
         BannerTone::Warning => (WARNING_SOFT, theme::WARNING),
     };
     egui::Frame::NONE
@@ -620,25 +618,6 @@ pub fn segmented_enabled<T: PartialEq + Copy>(
                 }
             });
         });
-    changed
-}
-
-/// Single-line search input with an inline `Clear` button.
-pub fn search_bar(ui: &mut Ui, query: &mut String, hint: &str, width: f32) -> bool {
-    let mut changed = false;
-    ui.horizontal(|ui| {
-        changed |= ui
-            .add(
-                egui::TextEdit::singleline(query)
-                    .hint_text(hint)
-                    .desired_width(width),
-            )
-            .changed();
-        if !query.is_empty() && ui.small_button(tr::common_clear()).clicked() {
-            query.clear();
-            changed = true;
-        }
-    });
     changed
 }
 

@@ -25,6 +25,7 @@ pub(super) fn section_label(section: SettingsSection) -> String {
         SettingsSection::Visual => tr::settings_nav_visual(),
         SettingsSection::Language => tr::language_nav(),
         SettingsSection::Library => tr::playlist_library_folders(),
+        SettingsSection::About => tr::header_about(),
     }
 }
 
@@ -38,6 +39,7 @@ fn sections() -> Vec<SettingsSection> {
         SettingsSection::Visual,
         SettingsSection::Language,
         SettingsSection::Library,
+        SettingsSection::About,
     ]);
     sections
 }
@@ -259,6 +261,16 @@ fn terms(section: SettingsSection) -> Vec<String> {
             labels.extend(Language::ALL.map(|lang| lang.native_name().to_owned()));
             labels
         }
+        SettingsSection::About => vec![
+            tr::about_overview(),
+            tr::about_capabilities(),
+            tr::about_copy_environment(),
+            tr::about_search(),
+            tr::about_acknowledgements(),
+            tr::about_licenses(),
+            tr::about_sadie(),
+            tr::about_demo_score(),
+        ],
         SettingsSection::Library => vec![
             tr::playlist_add_folder(),
             tr::playlist_remove_folder(),

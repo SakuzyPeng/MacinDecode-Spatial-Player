@@ -1,10 +1,11 @@
 use std::time::{Duration, Instant};
 
-use eframe::egui::{self, Align, Layout, RichText, Stroke};
+use eframe::egui::{self, Rect, RichText, Ui, pos2, vec2};
 
+use crate::app::settings_rows::{self as rows, Style};
 use crate::i18n::{self, Language, Text, tr};
 use crate::theme;
-use crate::ui_kit::{self, BadgeTone};
+use crate::ui_kit::NAV_CELL_HEIGHT as CELL;
 
 pub const EMBEDDED: bool = matches!(env!("MACINDECODE_HAS_LICENSES").as_bytes(), b"true");
 
@@ -120,348 +121,301 @@ enum AboutTab {
 }
 
 #[derive(Default)]
-pub struct Window {
-    pub open: bool,
+pub struct Page {
     tab: AboutTab,
     filter: String,
+    selected: Option<usize>,
     entries: Option<Vec<License>>,
-    icon_texture: Option<egui::TextureHandle>,
     copied_env_until: Option<Instant>,
+    copied_license: Option<(usize, Instant)>,
 }
 
-impl Window {
-    pub fn draw(&mut self, context: &egui::Context) {
-        if !self.open {
-            return;
+impl Page {
+    pub fn draw(&mut self, ui: &mut Ui) {
+        let total = self.entries.get_or_insert_with(load).len();
+        self.draw_header(ui, total);
+        match self.tab {
+            AboutTab::Overview => {
+                egui::ScrollArea::vertical()
+                    .id_salt("about-overview")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| self.draw_overview(ui));
+            }
+            AboutTab::Licenses => self.draw_licenses(ui),
         }
-        let entries_len = self.entries.get_or_insert_with(load).len();
-        let remains_open = context.show_viewport_immediate(
-            egui::ViewportId::from_hash_of("about-macindecode"),
-            egui::ViewportBuilder::default()
-                .with_title(tr::about_window_title())
-                .with_icon(crate::app_icon::load())
-                .with_inner_size([680.0, 580.0])
-                .with_min_inner_size([520.0, 440.0]),
-            |root, _class| {
-                let close_requested = root.ctx().input(|input| input.viewport().close_requested());
-                self.draw_contents(root, entries_len);
-                !close_requested
-            },
+    }
+
+    fn draw_header(&mut self, ui: &mut Ui, total: usize) {
+        let band = rows::band(ui, CELL * 2.);
+        let [icon, right] = rows::cut(ui, band, rows::name_divider(band) - band.left());
+        ui.painter().rect_filled(icon.shrink(0.5), 0., theme::STAGE);
+        crate::app_icon::paint(ui.painter(), icon.center(), 56., theme::ACCENT);
+        let heading = right.with_max_y(right.bottom() - crate::ui_kit::table::HEADER);
+        let line = heading.with_max_y(heading.top() + 37.);
+        let [name, platform] = rows::tail(ui, line, if line.width() >= 400. { 142. } else { 0. });
+        let title = concat!("MacinDecode Spatial Player  v", env!("CARGO_PKG_VERSION"));
+        let mut title_ui = rows::child(ui, name);
+        title_ui.put(
+            name.shrink2(vec2(10., 0.)),
+            egui::Label::new(RichText::new(title).size(14.).color(theme::TEXT).strong())
+                .truncate()
+                .halign(egui::Align::Min),
         );
-        self.open = remains_open;
+        if platform.width() > 0. {
+            rows::reading(
+                ui,
+                platform,
+                &format!("{} · {}", std::env::consts::OS, std::env::consts::ARCH),
+            );
+        }
+        rows::text(
+            ui,
+            heading.with_min_y(line.bottom()),
+            &tr::about_tagline(),
+            theme::TEXT_SECONDARY,
+        );
+        let controls = right.with_min_y(heading.bottom());
+        let [tabs, copy] = rows::tail(ui, controls, 142_f32.min(right.width() * 0.36));
+        rows::choices(
+            ui,
+            tabs,
+            "about-tabs",
+            &mut self.tab,
+            &[
+                (AboutTab::Overview, tr::about_overview()),
+                (AboutTab::Licenses, tr::about_licenses_tab(total)),
+            ],
+            true,
+        );
+        let copied = self.copied_env_until.is_some_and(|t| Instant::now() < t);
+        if copy_button(ui, copy, copied, &tr::about_copy_environment()) {
+            ui.ctx().copy_text(environment_summary());
+            self.copied_env_until = Some(Instant::now() + Duration::from_millis(1400));
+        }
     }
 
-    #[allow(clippy::too_many_lines)]
-    fn draw_contents(&mut self, root: &mut egui::Ui, total_licenses: usize) {
-        let icon = self.icon_texture.get_or_insert_with(|| {
-            root.ctx().load_texture(
-                "about-app-icon",
-                crate::app_icon::about_image(),
-                egui::TextureOptions::NEAREST,
-            )
-        });
-        let icon_id = icon.id();
-
-        egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.fill(theme::BACKGROUND))
-            .show(root, |ui| {
-                // Hero header
-                egui::Frame::NONE
-                    .fill(theme::SURFACE)
-                    .inner_margin(egui::Margin::same(20))
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            egui::Frame::NONE
-                                .stroke(Stroke::new(1.0, ui_kit::BORDER_STRONG))
-                                .show(ui, |ui| {
-                                    ui.image((icon_id, egui::Vec2::splat(64.0)));
-                                });
-                            ui.add_space(12.0);
-                            ui.vertical(|ui| {
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.label(
-                                        RichText::new("MacinDecode Spatial Player")
-                                            .size(18.0)
-                                            .strong()
-                                            .color(theme::INK),
-                                    );
-                                    ui_kit::badge(
-                                        ui,
-                                        concat!("v", env!("CARGO_PKG_VERSION")),
-                                        BadgeTone::Accent,
-                                    );
-                                    ui_kit::badge(
-                                        ui,
-                                        &format!(
-                                            "{} · {}",
-                                            std::env::consts::OS,
-                                            std::env::consts::ARCH
-                                        ),
-                                        BadgeTone::Neutral,
-                                    );
-                                });
-                                ui.add_space(3.0);
-                                ui.label(
-                                    RichText::new(tr::about_tagline())
-                                        .size(12.0)
-                                        .color(theme::MUTED),
-                                );
-                            });
-                        });
-
-                        ui.add_space(14.0);
-                        ui_kit::horizontal_controls(ui, |ui| {
-                            let overview = tr::about_overview();
-                            let licenses = tr::about_licenses_tab(total_licenses);
-                            ui_kit::segmented(
-                                ui,
-                                &mut self.tab,
-                                &[
-                                    (AboutTab::Overview, overview.as_str()),
-                                    (AboutTab::Licenses, licenses.as_str()),
-                                ],
-                            );
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                let copied = self
-                                    .copied_env_until
-                                    .is_some_and(|until| Instant::now() < until);
-                                let label = if copied {
-                                    tr::about_copied()
-                                } else {
-                                    tr::about_copy_environment()
-                                };
-                                if ui.button(label).clicked() {
-                                    ui.ctx().copy_text(environment_summary());
-                                    self.copied_env_until =
-                                        Some(Instant::now() + Duration::from_millis(1400));
-                                }
-                                if copied {
-                                    ui.ctx().request_repaint_after(Duration::from_millis(200));
-                                }
-                            });
-                        });
-                    });
-                ui_kit::hairline(ui);
-
-                // Scrollable body
-                egui::Frame::NONE
-                    .fill(theme::BACKGROUND)
-                    .inner_margin(egui::Margin::same(20))
-                    .show(ui, |ui| {
-                        egui::ScrollArea::vertical()
-                            .id_salt(("about-scroll", self.tab as u8))
-                            .auto_shrink([false, false])
-                            .show(ui, |ui| match self.tab {
-                                AboutTab::Overview => self.draw_overview(ui),
-                                AboutTab::Licenses => self.draw_licenses(ui),
-                            });
-                    });
-            });
+    fn draw_overview(&mut self, ui: &mut Ui) {
+        let available = compiled_capabilities();
+        let count = available.iter().filter(|(_, v)| *v).count();
+        let band = rows::band(ui, CELL);
+        let [title, items] = rows::cut(ui, band, rows::name_divider(band) - band.left());
+        pair(
+            ui,
+            title,
+            &tr::about_capabilities(),
+            &format!("{count} / {}", available.len()),
+            theme::TEXT,
+        );
+        for (i, (cap, enabled)) in available.iter().enumerate() {
+            let r = rows::part(items, i, available.len());
+            let name = cap.name();
+            let compact = match cap {
+                Capability::OpenJoc => "E-AC-3 JOC",
+                Capability::Room => "MacinRender",
+                Capability::PoseBridge => "PoseBridge",
+                _ => &name,
+            };
+            let state = if *enabled {
+                tr::about_included()
+            } else {
+                tr::about_unavailable()
+            };
+            pair(
+                ui,
+                r,
+                compact,
+                &state,
+                if *enabled {
+                    theme::SUCCESS
+                } else {
+                    theme::MUTED
+                },
+            );
+            ui.interact(r, ui.id().with(("about-cap", i)), egui::Sense::hover())
+                .on_hover_text(name);
+        }
+        let build = rows::band(ui, CELL);
+        let specs = rows::label(ui, build, &tr::about_build());
+        let notices = if EMBEDDED {
+            tr::about_embedded()
+        } else {
+            tr::about_development()
+        };
+        for (i, (key, value)) in [
+            (tr::about_graphics(), "eframe 0.36 · wgpu"),
+            (tr::about_license(), env!("CARGO_PKG_LICENSE")),
+            (tr::about_notice_bundle(), notices.as_str()),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            pair(ui, rows::part(specs, i, 3), &key, value, theme::TEXT);
+        }
+        let mut table = rows::Rows::default();
+        #[cfg(feature = "openjoc")]
+        {
+            let line = table.row(ui, crate::decoder::eac3::LABEL);
+            let [credit, action] = rows::tail(ui, line, 137.);
+            rows::text(
+                ui,
+                credit,
+                "Apache License 2.0 · github.com/chyinan/OpenJOC",
+                theme::LABEL,
+            );
+            if rows::action(ui, action, &tr::about_open_repository(), Style::Plain, true).clicked()
+            {
+                ui.ctx()
+                    .open_url(egui::OpenUrl::new_tab("https://github.com/chyinan/OpenJOC"));
+            }
+        }
+        for (name, credit, key) in [
+            (tr::about_sadie(), tr::about_sadie_credit(), "SADIE II D1"),
+            (
+                tr::about_demo_score(),
+                tr::about_demo_credit(),
+                "Mutopia-2015/09/02-2047",
+            ),
+        ] {
+            let line = table.row(ui, &name);
+            let [credit_cell, action] = rows::tail(ui, line, 137.);
+            rows::text(ui, credit_cell, &credit, theme::LABEL);
+            if rows::action(ui, action, &tr::about_view_notice(), Style::Plain, true).clicked() {
+                self.filter = key.to_owned();
+                self.selected = None;
+                self.tab = AboutTab::Licenses;
+            }
+        }
+        if !EMBEDDED {
+            let row = table.full(ui);
+            rows::text(ui, row, &tr::about_development_note(), theme::LABEL);
+        }
     }
 
-    #[allow(clippy::too_many_lines)]
-    fn draw_overview(&mut self, ui: &mut egui::Ui) {
-        ui_kit::section_title(ui, &tr::about_capabilities());
-        ui_kit::card(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                for (capability, enabled) in compiled_capabilities() {
-                    ui_kit::badge(
+    fn draw_licenses(&mut self, ui: &mut Ui) {
+        let entries = self.entries.get_or_insert_with(load);
+        let mut table = rows::Rows::default();
+        let line = table.row(ui, &tr::about_licenses());
+        let [input, count] = rows::tail(ui, line, 80.);
+        rows::filter(ui, input, &mut self.filter, &tr::about_search());
+        let query = self.filter.trim().to_lowercase();
+        let matches: Vec<_> = entries
+            .iter()
+            .enumerate()
+            .filter_map(|(i, entry)| entry.matching_heading(&query).map(|name| (i, name)))
+            .collect();
+        rows::reading(ui, count, &format!("{} / {}", matches.len(), entries.len()));
+        let Some((first, _)) = matches.first() else {
+            let row = table.full(ui);
+            rows::text(
+                ui,
+                row,
+                &tr::about_no_match(self.filter.as_str()),
+                theme::LABEL,
+            );
+            return;
+        };
+        let mut selected = self
+            .selected
+            .filter(|index| matches.iter().any(|(i, _)| i == index))
+            .unwrap_or(*first);
+        let body = ui.available_rect_before_wrap();
+        let [left, right] = rows::cut(ui, body, (body.width() * 0.37).min(260.));
+        let mut list = rows::child(ui, left);
+        egui::ScrollArea::vertical()
+            .id_salt("license-index")
+            .auto_shrink([false, false])
+            .show(&mut list, |ui| {
+                for (index, heading) in &matches {
+                    let row = rows::band(ui, CELL);
+                    let response = rows::list_item(ui, row, heading, *index == selected, true);
+                    let (name, users) = halves(row);
+                    rows::text(
                         ui,
-                        &capability.name(),
-                        if enabled {
-                            BadgeTone::Success
+                        name,
+                        heading,
+                        if selected == *index {
+                            theme::ACCENT_TEXT
                         } else {
-                            BadgeTone::Neutral
+                            theme::TEXT
                         },
                     );
+                    rows::text(ui, users, &entries[*index].used_by, theme::LABEL);
+                    if response.clicked() {
+                        selected = *index;
+                    }
                 }
             });
-            ui.add_space(10.0);
-            ui_kit::hairline(ui);
-            ui.add_space(8.0);
-            ui.columns(3, |cols| {
-                cols[0].label(
-                    RichText::new(tr::about_graphics())
-                        .size(11.0)
-                        .color(theme::MUTED),
-                );
-                cols[0].label(RichText::new("eframe 0.36 · wgpu").size(12.0).monospace());
-
-                cols[1].label(
-                    RichText::new(tr::about_license())
-                        .size(11.0)
-                        .color(theme::MUTED),
-                );
-                cols[1].label(RichText::new("MIT License").size(12.0).monospace());
-
-                cols[2].label(
-                    RichText::new(tr::about_notice_bundle())
-                        .size(11.0)
-                        .color(theme::MUTED),
-                );
-                cols[2].label(
-                    RichText::new(if EMBEDDED {
-                        tr::about_embedded()
-                    } else {
-                        tr::about_development()
-                    })
-                    .size(12.0)
-                    .monospace(),
-                );
-            });
-        });
-
-        ui.add_space(16.0);
-        ui_kit::section_title(ui, &tr::about_acknowledgements());
-        ui_kit::card_flush(ui, |ui| {
-            #[cfg(feature = "openjoc")]
-            {
-                egui::Frame::NONE
-                    .inner_margin(egui::Margin::symmetric(14, 10))
-                    .show(ui, |ui| {
-                        ui_kit::setting_row(
-                            ui,
-                            crate::decoder::eac3::LABEL,
-                            Some("Apache License 2.0 · github.com/chyinan/OpenJOC"),
-                            |ui| {
-                                ui.hyperlink_to(
-                                    tr::about_open_repository(),
-                                    "https://github.com/chyinan/OpenJOC",
-                                );
-                            },
-                        );
-                    });
-                ui_kit::hairline(ui);
-            }
-            egui::Frame::NONE
-                .inner_margin(egui::Margin::symmetric(14, 10))
-                .show(ui, |ui| {
-                    ui_kit::setting_row(
-                        ui,
-                        &tr::about_sadie(),
-                        Some(&tr::about_sadie_credit()),
-                        |ui| {
-                            if ui.button(tr::about_view_notice()).clicked() {
-                                self.filter = "SADIE".into();
-                                self.tab = AboutTab::Licenses;
-                            }
-                        },
-                    );
-                });
-            ui_kit::hairline(ui);
-            egui::Frame::NONE
-                .inner_margin(egui::Margin::symmetric(14, 10))
-                .show(ui, |ui| {
-                    ui_kit::setting_row(
-                        ui,
-                        &tr::about_demo_score(),
-                        Some(&tr::about_demo_credit()),
-                        |ui| {
-                            if ui.button(tr::about_view_notice()).clicked() {
-                                self.filter = "CC BY".into();
-                                self.tab = AboutTab::Licenses;
-                            }
-                        },
-                    );
-                });
-        });
-
-        if !EMBEDDED {
-            ui.add_space(12.0);
-            ui_kit::banner(ui, ui_kit::BannerTone::Neutral, |ui| {
-                ui.label(
-                    RichText::new(tr::about_development_note())
-                        .size(11.5)
-                        .color(theme::MUTED),
-                );
-            });
+        self.selected = Some(selected);
+        let entry = &entries[selected];
+        let mut pane = rows::child(ui, right);
+        let heading = rows::band(&mut pane, crate::ui_kit::table::HEADER);
+        let [name, copy] = rows::tail(&pane, heading, 85.);
+        rows::text(&mut pane, name, &entry.heading.get(), theme::INK);
+        let copied = self
+            .copied_license
+            .is_some_and(|(idx, t)| idx == selected && Instant::now() < t);
+        if copy_button(&mut pane, copy, copied, &tr::about_copy()) {
+            ui.ctx().copy_text(entry.text.clone());
+            self.copied_license = Some((selected, Instant::now() + Duration::from_millis(1400)));
         }
+        egui::ScrollArea::vertical()
+            .id_salt(("license-text", selected))
+            .auto_shrink([false, false])
+            .show(&mut pane, |ui| {
+                egui::Frame::NONE.inner_margin(12).show(ui, |ui| {
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(&entry.used_by).size(11.5).color(theme::LABEL),
+                        )
+                        .wrap()
+                        .selectable(true),
+                    );
+                    ui.add_space(10.);
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(&entry.text)
+                                .size(11.5)
+                                .monospace()
+                                .color(theme::TEXT),
+                        )
+                        .wrap()
+                        .selectable(true),
+                    );
+                });
+            });
     }
+}
 
-    fn draw_licenses(&mut self, ui: &mut egui::Ui) {
-        let entries = self.entries.get_or_insert_with(load);
-        let matches = ui
-            .horizontal(|ui| {
-                let search_width = (ui.available_width() - 140.0).max(180.0);
-                ui_kit::search_bar(ui, &mut self.filter, &tr::about_search(), search_width);
-                let filter = self.filter.trim().to_lowercase();
-                let matches: Vec<_> = entries
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(index, license)| {
-                        license
-                            .matching_heading(&filter)
-                            .map(|heading| (index, heading))
-                    })
-                    .collect();
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui_kit::badge(
-                        ui,
-                        &format!("{} / {}", matches.len(), entries.len()),
-                        BadgeTone::Neutral,
-                    );
-                });
-                matches
-            })
-            .inner;
-        ui.add_space(10.0);
+fn halves(cell: Rect) -> (Rect, Rect) {
+    (
+        cell.with_max_y(cell.center().y),
+        cell.with_min_y(cell.center().y),
+    )
+}
 
-        if matches.is_empty() {
-            ui_kit::card(ui, |ui| {
-                ui.label(RichText::new(tr::about_no_match(self.filter.trim())).color(theme::MUTED));
-            });
-            return;
-        }
+fn pair(ui: &mut Ui, cell: Rect, key: &str, value: &str, colour: egui::Color32) {
+    let (top, bottom) = halves(cell);
+    ui.painter().line_segment(
+        [
+            pos2(cell.right() - 0.5, cell.top()),
+            pos2(cell.right() - 0.5, cell.bottom()),
+        ],
+        egui::Stroke::new(1., theme::RULE_SOFT),
+    );
+    rows::text(ui, top, key, theme::LABEL);
+    rows::text(ui, bottom, value, colour);
+}
 
-        for (index, heading) in matches {
-            let license = &entries[index];
-            ui_kit::card(ui, |ui| {
-                egui::CollapsingHeader::new(
-                    RichText::new(heading).size(12.5).strong().color(theme::INK),
-                )
-                .id_salt(("about-license", index))
-                .show(ui, |ui| {
-                    ui.add_space(6.0);
-                    ui.horizontal_wrapped(|ui| {
-                        for item in license.used_by.split(", ").filter(|s| !s.is_empty()) {
-                            ui_kit::badge(ui, item, BadgeTone::Neutral);
-                        }
-                    });
-                    ui.add_space(8.0);
-                    ui_kit::stage_box(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new(tr::about_license_text().to_uppercase())
-                                    .size(10.5)
-                                    .strong()
-                                    .color(theme::MUTED),
-                            );
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if ui
-                                    .add(egui::Button::new(tr::about_copy()).small())
-                                    .clicked()
-                                {
-                                    ui.ctx().copy_text(license.text.clone());
-                                }
-                            });
-                        });
-                        ui.add_space(4.0);
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(&license.text)
-                                    .size(11.5)
-                                    .monospace()
-                                    .color(theme::TEXT),
-                            )
-                            .selectable(true)
-                            .wrap(),
-                        );
-                    });
-                });
-            });
-            ui.add_space(6.0);
-        }
+fn copy_button(ui: &mut Ui, rect: Rect, copied: bool, label: &str) -> bool {
+    if copied {
+        ui.ctx().request_repaint_after(Duration::from_millis(200));
     }
+    let text = if copied {
+        tr::about_copied()
+    } else {
+        label.to_owned()
+    };
+    rows::action(ui, rect, &text, Style::Plain, true).clicked()
 }
 
 /// What this binary was compiled with. The window names each one in the

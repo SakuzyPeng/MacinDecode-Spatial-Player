@@ -128,7 +128,7 @@ fn paint_text(
         colour,
         (cell.width() - inset - 8.).max(1.),
     );
-    job.wrap.max_rows = 2;
+    job.wrap.max_rows = if cell.height() < 34. { 1 } else { 2 };
     let galley = painter.layout_job(job);
     let elided = galley.elided;
     let pos = pos2(cell.left() + inset, text_top(cell, &galley));
@@ -181,11 +181,12 @@ pub(crate) fn part(cell: Rect, index: usize, count: usize) -> Rect {
     let n = f32::from(u16::try_from(count).expect("short control group"));
     let i = f32::from(u16::try_from(index).expect("short control group"));
     let boundary = |i: f32| cell.left() + (i * cell.width() / n).round();
-    cell.with_min_x(boundary(i)).with_max_x(if i + 1. == n {
-        cell.right()
-    } else {
-        boundary(i + 1.)
-    })
+    cell.with_min_x(boundary(i))
+        .with_max_x(if index + 1 == count {
+            cell.right()
+        } else {
+            boundary(i + 1.)
+        })
 }
 
 pub(crate) fn child(ui: &mut Ui, rect: Rect) -> Ui {
@@ -234,9 +235,8 @@ pub(crate) fn action(
         .with_max_y(cell.bottom() - 1.);
     let hover = enabled && (response.hovered() || response.has_focus());
     let (fill, ink) = match style {
-        Style::Choice(true) => (theme::ACCENT_SOFT, theme::ACCENT_TEXT),
         Style::Primary if hover => (theme::ACCENT, theme::SURFACE),
-        Style::Primary => (theme::ACCENT_SOFT, theme::ACCENT_TEXT),
+        Style::Primary | Style::Choice(true) => (theme::ACCENT_SOFT, theme::ACCENT_TEXT),
         Style::Danger if hover => (crate::ui_kit::WARNING_SOFT, theme::WARNING),
         _ if hover => (theme::HOVER, theme::ACCENT_TEXT),
         _ => (theme::SURFACE, theme::TEXT_SECONDARY),

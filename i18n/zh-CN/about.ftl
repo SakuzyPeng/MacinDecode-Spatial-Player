@@ -36,3 +36,8 @@ about-search = 搜索依赖、crate 或许可证…
 about-no-match = 没有与“{ $filter }”匹配的许可证。
 about-license-text = 许可证正文
 about-copy = 复制
+
+about-licenses = 第三方许可证
+about-build = 构建规格
+about-included = 已编译
+about-unavailable = 未编译
