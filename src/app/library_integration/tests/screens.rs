@@ -1020,3 +1020,40 @@ fn matched_album_opens_in_artist_browser_and_back_preserves_search() {
     assert_eq!(app.shell.page, shell::Page::Search);
     visible_label(&ui_frame(&mut app, &ctx, 0.6, vec![]), "长夜电波");
 }
+
+#[test]
+fn saved_tabs_stay_centred_and_switch_albums_and_artists_in_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    crate::theme::install(&ctx);
+    settle(&mut app, &ctx);
+    let mut catalog = sample_catalog();
+    catalog.songs[0].favourite = true;
+    catalog.albums[0].favourite = true;
+    catalog.artists[0].favourite = true;
+    app.library.catalog = Arc::new(catalog);
+    app.shell.open(shell::Page::Favourites);
+    let _ = ui_frame(&mut app, &ctx, 0., vec![]);
+    let mut time = 0.1;
+    for (tab, expected) in [
+        ("Albums 1", "List"),
+        ("List", "Codecs"),
+        ("Artists 1", "All releases"),
+        ("Songs 1", "Shuffle play"),
+        ("Albums 1", "Codecs"),
+    ] {
+        let frame = ui_frame(&mut app, &ctx, time, vec![]);
+        let centre = visible_label(&frame, "Albums 1").center().x;
+        assert!((centre - 632.).abs() < 2., "{centre}");
+        click_widget(
+            &mut app,
+            &ctx,
+            visible_label(&frame, tab).center(),
+            time + 0.1,
+        );
+        let after = ui_frame(&mut app, &ctx, time + 0.3, vec![]);
+        visible_label(&after, expected);
+        assert_eq!(app.shell.page, shell::Page::Favourites);
+        time += 0.5;
+    }
+}

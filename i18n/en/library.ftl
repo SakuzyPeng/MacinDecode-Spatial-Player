@@ -99,3 +99,5 @@ library-related-albums = Related albums · { $count }
 library-search-available = { $count } searchable tracks
 library-search-none = No songs match “{ $query }”
 library-clear-search = Clear search
+
+library-column-codecs = Codecs

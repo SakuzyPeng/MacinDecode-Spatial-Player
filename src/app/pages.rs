@@ -110,6 +110,7 @@ pub(super) struct State {
     /// The open Edit info dialog.
     pub edit: Option<EditDialog>,
     favourites: FavouritesTab,
+    saved: Saved,
     /// The codec to play when a song has a version in it; otherwise each
     /// song's first version.
     preferred: Option<MediaCodec>,
@@ -118,7 +119,15 @@ pub(super) struct State {
     found: Option<Arc<search::Results>>,
 }
 
-/// Song indexes derived from one catalog under one key.
+#[derive(Default)]
+struct Saved {
+    list_view: bool,
+    songs: Cache,
+    albums: Cache,
+    artists: Cache,
+}
+
+/// Catalog indexes derived from one snapshot under one key.
 #[derive(Default)]
 struct Cache {
     key: String,
@@ -136,6 +145,10 @@ impl State {
             self.artist_order = Cache::default();
             self.songs = Cache::default();
             self.found = None;
+            self.saved = Saved {
+                list_view: self.saved.list_view,
+                ..Saved::default()
+            };
         }
     }
 
@@ -862,7 +875,23 @@ impl PlayerApp {
         }
         if let Some((page, deadline)) = self.shell.pages.pending_open.take() {
             if now >= deadline {
-                self.shell.push(page);
+                let catalog = &self.library.catalog;
+                if self.shell.page == Page::Favourites
+                    && let Page::Album(key) = &page
+                    && let Some(index) = catalog.album(key)
+                    && let Some(owner) = catalog.albums[index]
+                        .artist
+                        .named()
+                        .and_then(|name| catalog.artist(name))
+                {
+                    self.shell
+                        .pages
+                        .artists
+                        .choose(owner, Some(&catalog.albums[index]));
+                    self.shell.push(Page::Artist(owner.name.clone()));
+                } else {
+                    self.shell.push(page);
+                }
                 root.ctx().request_repaint();
             } else {
                 self.shell.pages.pending_open = Some((page, deadline));
@@ -1265,18 +1294,26 @@ impl PlayerApp {
             row.checked_sub(usize::from(demo))
                 .map(|i| &catalog.albums[albums[i]])
         };
+        let tracks = Tracks::new(body);
+        let [version, layout, duration] = tracks.tail(body);
         let columns = [
             flex(tr::library_column_album()),
-            col(tr::library_column_artist(), 200.0),
-            right(tr::library_column_year(), 70.0),
-            right(tr::library_column_songs(), 70.0),
-            col(tr::library_column_version(), 150.0),
-            right(tr::library_column_duration(), 90.0),
+            col(tr::library_column_artist(), tracks.controls(body).width()),
+            col(tr::library_column_codecs(), version.width()),
+            right(tr::library_column_year(), layout.width() / 2.),
+            right(tr::library_column_songs(), layout.width() / 2.),
+            right(tr::library_column_duration(), duration.width()),
         ];
+        let ctx = ui.ctx().clone();
+        let saved = self.shell.page == Page::Favourites;
         let events = table(
             ui,
             body,
-            "album-table",
+            if saved {
+                "favourite-album-table"
+            } else {
+                "album-table"
+            },
             &columns,
             albums.len() + usize::from(demo),
             (demo && self.demo).then_some(0),
@@ -1286,35 +1323,48 @@ impl PlayerApp {
                     [
                         album_title(album),
                         artist_name(&album.artist),
+                        codecs.join(" / "),
                         album.year.map_or_else(|| "—".into(), |y| y.to_string()),
                         album.songs.len().to_string(),
-                        codecs.join(" / "),
                         clock(album.duration_ms),
                     ]
                 } else {
                     [
                         tr::shell_demo_title(),
                         tr::shell_demo_artist(),
+                        tr::shell_demo_badge(),
                         "—".into(),
                         "1".into(),
-                        tr::shell_demo_badge(),
                         "—".into(),
                     ]
                 };
                 for (c, (cell, value)) in cells.iter().zip(values).enumerate() {
                     let colour = if c == 0 {
                         theme::TEXT
+                    } else if c == 2 {
+                        theme::ACCENT_TEXT
                     } else {
                         theme::TEXT_SECONDARY
                     };
+                    let mut rect = *cell;
+                    if c == 0
+                        && let Some(album) = album_at(i)
+                    {
+                        let cover = Rect::from_center_size(
+                            pos2(cell.left() + FIRST_COLUMN_INSET + 14., cell.center().y),
+                            vec2(28., 28.),
+                        );
+                        self.library_cover(&ctx, painter, cover, album);
+                        rect = rect.with_min_x(cover.right());
+                    }
                     cell_text(
                         painter,
-                        *cell,
-                        c == 0,
+                        rect,
+                        c == 0 && album_at(i).is_none(),
                         columns[c].right,
                         &value,
                         colour,
-                        c >= 2 && c != 4,
+                        c >= 3,
                     );
                 }
             },
@@ -1724,7 +1774,10 @@ impl PlayerApp {
         columns.push(col(tr::library_column_version(), version.width()));
         columns.push(col(tr::library_column_layout(), layout.width()));
         columns.push(right(tr::library_column_duration(), duration.width()));
-        if matches!(self.shell.page, Page::Songs | Page::Search) {
+        if matches!(self.shell.page, Page::Songs | Page::Search)
+            || (self.shell.page == Page::Favourites
+                && self.shell.pages.favourites == FavouritesTab::Songs)
+        {
             self.shell
                 .pages
                 .sort_headers(ui, body, &mut columns, artist, album);
@@ -2059,90 +2112,151 @@ impl PlayerApp {
         requests: &mut Vec<Request>,
     ) {
         let (band, body) = top_band(ui, area, &tr::nav_favourites());
-        let songs: Vec<usize> = (0..catalog.songs.len())
-            .filter(|&s| catalog.songs[s].favourite)
-            .collect();
-        let albums: Vec<usize> = (0..catalog.albums.len())
-            .filter(|&a| catalog.albums[a].favourite)
-            .collect();
-        let artists: Vec<usize> = (0..catalog.artists.len())
-            .filter(|&a| catalog.artists[a].favourite)
-            .collect();
+        let tracks = Tracks::new(band);
+        let state = &mut self.shell.pages;
+        let (order, descending) = (state.order, state.descending);
+        let songs = state
+            .saved
+            .songs
+            .get(format!("{order:?}/{descending}"), || {
+                let mut saved = catalog
+                    .albums
+                    .iter()
+                    .flat_map(|a| a.songs.iter().copied())
+                    .filter(|&s| catalog.songs[s].favourite)
+                    .collect::<Vec<_>>();
+                order.arrange(catalog, &mut saved, descending);
+                saved
+            });
+        let albums = state.saved.albums.get("saved".into(), || {
+            (0..catalog.albums.len())
+                .filter(|&i| catalog.albums[i].favourite)
+                .collect()
+        });
+        let artists = state.saved.artists.get("saved".into(), || {
+            (0..catalog.artists.len())
+                .filter(|&i| catalog.artists[i].favourite)
+                .collect()
+        });
         let tabs = [
-            (
-                FavouritesTab::Songs,
-                format!("{} {}", tr::nav_songs(), songs.len()),
-            ),
-            (
-                FavouritesTab::Albums,
-                format!("{} {}", tr::nav_albums(), albums.len()),
-            ),
-            (
-                FavouritesTab::Artists,
-                format!("{} {}", tr::nav_artists(), artists.len()),
-            ),
+            (FavouritesTab::Songs, tr::nav_songs(), songs.len()),
+            (FavouritesTab::Albums, tr::nav_albums(), albums.len()),
+            (FavouritesTab::Artists, tr::nav_artists(), artists.len()),
         ];
-        let labels: Vec<String> = tabs.iter().map(|(_, l)| l.clone()).collect();
-        let tab = self.shell.pages.favourites;
-        let chosen = tabs.iter().position(|(t, _)| *t == tab).unwrap_or(0);
-        let title_width = ui
-            .painter()
-            .layout_no_wrap(
-                tr::nav_favourites(),
-                FontId::proportional(16.0),
-                theme::TEXT,
-            )
-            .size()
-            .x;
-        let (group, clicked) = tool_group(
-            ui,
-            pos2(
-                band.left() + FIRST_COLUMN_INSET + title_width + 16.0,
-                band.center().y - 15.0,
-            ),
-            &labels,
-            chosen,
-        );
-        if let Some(i) = clicked {
-            self.shell.pages.favourites = tabs[i].0;
-        }
-        let empty = match tab {
-            FavouritesTab::Songs => songs.is_empty(),
-            FavouritesTab::Albums => albums.is_empty(),
-            FavouritesTab::Artists => artists.is_empty(),
-        };
-        if tab == FavouritesTab::Songs && !songs.is_empty() {
-            let play = tr::library_play_all();
-            let play_rect = Rect::from_min_size(
-                pos2(band.right() - 16.0 - button_width(ui, &play), group.top()),
-                vec2(button_width(ui, &play), 30.0),
-            );
-            if play_rect.left() > group.right() + 8.0
-                && button(ui, play_rect, &play, true, true).clicked()
+        let controls = inset(tracks.controls(band));
+        let current = state.favourites;
+        for (i, (tab, name, count)) in tabs.into_iter().enumerate() {
+            let rect = super::settings_rows::part(controls, i, 3);
+            if segment(
+                ui,
+                rect,
+                &format!("{name} {count}"),
+                current == tab,
+                i == 0,
+                i == 2,
+            ) && current != tab
             {
-                requests.push(Request::Play(
-                    defaults(catalog, &songs, self.shell.pages.preferred),
-                    0,
-                ));
+                state.leave_page();
+                state.favourites = tab;
             }
         }
+        let [bookmark, random, play] = tracks.tail(band);
+        let left = band.with_max_x(tracks.control_left);
+        let preferred = state.preferred;
+        let label = tr::library_play_all();
+        let empty = match state.favourites {
+            FavouritesTab::Songs => {
+                band_summary(
+                    ui,
+                    left,
+                    &tr::nav_favourites(),
+                    &song_summary(catalog, &songs, preferred),
+                );
+                play_tools(
+                    ui,
+                    [random, play],
+                    &label,
+                    catalog,
+                    &songs,
+                    Picks::regular(preferred),
+                    requests,
+                );
+                songs.is_empty()
+            }
+            FavouritesTab::Albums => {
+                band_summary(
+                    ui,
+                    left,
+                    &tr::nav_favourites(),
+                    &tr::library_album_count(albums.len()),
+                );
+                let group = inset(random);
+                let list = state.saved.list_view;
+                for (i, title) in [tr::library_view_posters(), tr::library_view_list()]
+                    .into_iter()
+                    .enumerate()
+                {
+                    if segment(
+                        ui,
+                        super::settings_rows::part(group, i, 2),
+                        &title,
+                        list == (i == 1),
+                        i == 0,
+                        i == 1,
+                    ) {
+                        state.saved.list_view = i == 1;
+                    }
+                }
+                if button(ui, inset(play), &label, true, !albums.is_empty()).clicked() {
+                    let all = albums
+                        .iter()
+                        .flat_map(|&a| catalog.albums[a].songs.iter().copied())
+                        .collect::<Vec<_>>();
+                    requests.push(Request::Play(defaults(catalog, &all, preferred), 0));
+                }
+                albums.is_empty()
+            }
+            FavouritesTab::Artists => {
+                if artists.is_empty() {
+                    band_summary(ui, left, &tr::nav_favourites(), &tr::library_no_artists());
+                    button(
+                        ui,
+                        inset(bookmark),
+                        &tr::library_artist_save(),
+                        false,
+                        false,
+                    );
+                    play_tools(
+                        ui,
+                        [random, play],
+                        &label,
+                        catalog,
+                        &[],
+                        Picks::regular(preferred),
+                        requests,
+                    );
+                }
+                artists.is_empty()
+            }
+        };
         if empty {
-            ui.painter().text(
+            ui.painter_at(body).text(
                 body.center(),
                 Align2::CENTER_CENTER,
                 tr::favourites_empty(),
-                FontId::proportional(12.0),
+                FontId::proportional(12.),
                 theme::LABEL,
             );
             return;
         }
-        match tab {
+        match state.favourites {
             FavouritesTab::Songs => {
                 self.song_table(ui, body, catalog, &songs, true, "favourite-songs", requests);
             }
-            FavouritesTab::Albums => {
-                self.poster_wall(ui, body, catalog, &albums, false, requests);
+            FavouritesTab::Albums if state.saved.list_view => {
+                self.album_table(ui, body, catalog, &albums, false, requests);
             }
+            FavouritesTab::Albums => self.poster_wall(ui, body, catalog, &albums, false, requests),
             FavouritesTab::Artists => {
                 self.artist_browser(ui, band, body, catalog, &artists, true, requests);
             }

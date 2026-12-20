@@ -198,7 +198,18 @@ impl PlayerApp {
         selection.album = album.map(|a| catalog.albums[a].key.clone());
         let songs = artist_tracks(artist, catalog, album);
         let preferred = self.shell.pages.preferred;
-        if !saved {
+        if saved {
+            super::band_summary(
+                ui,
+                band.with_max_x(tracks.control_left),
+                &tr::nav_favourites(),
+                &format!(
+                    "{} · {}",
+                    artist.name,
+                    tr::library_album_count(artist.albums.len())
+                ),
+            );
+        } else {
             let info = band.with_min_x(sidebar.right()).with_max_x(tracks.version);
             let summary = format!(
                 "{} · {}",
@@ -338,7 +349,10 @@ impl PlayerApp {
                 let card = area.with_min_x(x).with_max_x(x + width);
                 let album = &catalog.albums[index];
                 let response = self.release_card(ui, card, album, selected == Some(index), id);
-                if response.clicked() {
+                if response.double_clicked() {
+                    self.shell.push(Page::Album(album.key.clone()));
+                    change = Some(index);
+                } else if response.clicked() {
                     change = (selected != Some(index)).then_some(index);
                 }
             }

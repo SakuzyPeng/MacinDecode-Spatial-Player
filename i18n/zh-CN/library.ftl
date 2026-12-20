@@ -78,3 +78,5 @@ library-related-albums = { $count } 张相关专辑
 library-search-available = { $count } 首可搜索
 library-search-none = 没有与“{ $query }”匹配的歌曲
 library-clear-search = 清空搜索条件
+
+library-column-codecs = 编码
