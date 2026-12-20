@@ -409,6 +409,74 @@ fn screens() {
 }
 
 #[test]
+fn playlist_footer_rules_join_and_the_settings_cell_centres_its_contents() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    crate::theme::install(&ctx);
+    settle(&mut app, &ctx);
+    for language in crate::i18n::Language::ALL {
+        crate::i18n::with_language(language, || {
+            for (width, height, scale) in [(920., 620., 1.), (1180., 760., 1.5), (1512., 866., 2.)]
+            {
+                let mut input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, height),
+                    )),
+                    ..Default::default()
+                };
+                input
+                    .viewports
+                    .get_mut(&egui::ViewportId::ROOT)
+                    .unwrap()
+                    .native_pixels_per_point = Some(scale);
+                let mut frame = ctx.run_ui(input, |ui| draw_window(&mut app, ui));
+                frame.textures_delta.clear();
+                let bottom = height - shell::BOTTOM_BAND;
+                let split = bottom - (shell::BOTTOM_BAND - 1.) / 2.;
+                assert!(
+                    frame.shapes.iter().any(|s| matches!(&s.shape,
+                        egui::Shape::LineSegment { points: [a,b], .. }
+                            if (a.x - shell::RAIL_WIDTH).abs() < 0.1 && (b.x - width).abs() < 0.1
+                                && (a.y - split + 0.5).abs() < 0.1 && (a.y - b.y).abs() < 0.1
+                    )),
+                    "missing continuous divider at {split}"
+                );
+                let buttons: Vec<_> = painted_text(&frame)
+                    .into_iter()
+                    .filter(|(text, _, _)| *text == tr::playlist_add_files())
+                    .map(|(_, bounds, _)| bounds.center())
+                    .collect();
+                assert_eq!(buttons.len(), 2);
+                let action = crate::ui_kit::tests::painted_frame_at(&frame, buttons[1]);
+                assert!(
+                    (action.center().y - split.midpoint(bottom)).abs() < 0.51,
+                    "{action:?}"
+                );
+                assert!((buttons[0].y - buttons[1].y).abs() <= 1.5, "{buttons:?}");
+                let settings = egui::Rect::from_min_max(
+                    egui::pos2(0., bottom + 1.),
+                    egui::pos2(shell::RAIL_WIDTH - 1., height),
+                );
+                let mut bounds = visible_label(&frame, &tr::nav_settings());
+                for s in &frame.shapes {
+                    if matches!(s.shape, egui::Shape::Path(_) | egui::Shape::Rect(_)) {
+                        let r = s.shape.visual_bounding_rect();
+                        if settings.contains_rect(r) && r.width() < 20. {
+                            bounds = bounds.union(r);
+                        }
+                    }
+                }
+                assert!(
+                    (bounds.center().y - settings.center().y).abs() <= 1.,
+                    "{language:?} at {scale}x: {bounds:?} inside {settings:?}"
+                );
+            }
+        });
+    }
+}
+
+#[test]
 fn three_table_rows_line_up_with_two_navigation_cells() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, ctx) = open(dir.path());

@@ -1573,7 +1573,9 @@ fn rail_cell(
     } else {
         theme::TEXT_SECONDARY
     };
-    let icon_center = pos2(rect.center().x, rect.top() + 22.0);
+    // Settings occupies the taller playback band. Centre the pair in
+    // whichever cell it occupies, keeping the same gap throughout the rail.
+    let icon_center = rect.center() - vec2(0., 10.);
     paint_icon(painter, icon_center, icon, ink);
     if dot {
         painter.rect_filled(
@@ -1583,7 +1585,7 @@ fn rail_cell(
         );
     }
     painter.text(
-        pos2(rect.center().x, rect.top() + 42.0),
+        rect.center() + vec2(0., 10.),
         Align2::CENTER_CENTER,
         label,
         FontId::proportional(11.0),

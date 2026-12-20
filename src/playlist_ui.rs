@@ -378,7 +378,7 @@ pub fn actions(
     browse: &BrowseState,
 ) -> Vec<Action> {
     let mut actions = Vec::new();
-    ui.horizontal(|ui| {
+    ui.horizontal_centered(|ui| {
         if ui.button(tr::playlist_add_files()).clicked() {
             actions.push(Action::Add);
         }

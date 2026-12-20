@@ -2211,15 +2211,17 @@ impl PlayerApp {
             pos2(column.left(), head.bottom()),
             pos2(column.right(), column.bottom()),
         ));
-        let half = (foot.height() - 1.0) / 2.0;
+        // Both columns share this divider and the centre of the action row.
+        let split = foot.center().y;
         for (i, label) in [tr::playlist_new(), tr::playlist_add_files()]
             .iter()
             .enumerate()
         {
-            let cell = Rect::from_min_size(
-                pos2(foot.left(), foot.top() + i as f32 * half),
-                vec2(foot.width(), half),
-            );
+            let cell = if i == 0 {
+                foot.with_max_y(split)
+            } else {
+                foot.with_min_y(split)
+            };
             let response = ui.interact(cell, ui.id().with(("playlist-foot", i)), Sense::click());
             let painter = ui.painter();
             painter.rect_filled(
@@ -2244,15 +2246,6 @@ impl PlayerApp {
                 FontId::proportional(12.0),
                 theme::TEXT,
             );
-            if i == 0 {
-                hline(
-                    painter,
-                    cell.left(),
-                    cell.right(),
-                    cell.bottom() + 0.5,
-                    theme::RULE_SOFT,
-                );
-            }
             if response.clicked() {
                 if i == 0 {
                     self.playlist_ui.new_playlist(&anchor);
@@ -2365,13 +2358,13 @@ impl PlayerApp {
         }
         let rows = Rect::from_min_max(
             pos2(content.left(), band.bottom()),
-            pos2(content.right(), content.bottom() - 48.0),
+            pos2(content.right(), split - 1.0),
         );
         hline(
             ui.painter(),
-            content.left(),
+            column.left(),
             content.right(),
-            rows.bottom() + 1.0,
+            split,
             theme::RULE,
         );
         if let Some(list) = self.library.browse.clone() {
@@ -2388,10 +2381,7 @@ impl PlayerApp {
                 self.handle_playlist_action(action);
             }
         }
-        let footer = Rect::from_min_max(
-            pos2(content.left() + 12.0, content.bottom() - 40.0),
-            pos2(content.right() - 12.0, content.bottom() - 6.0),
-        );
+        let footer = content.with_min_y(split).shrink2(vec2(12., 6.));
         let mut child = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(footer)
