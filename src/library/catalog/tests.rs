@@ -887,3 +887,24 @@ fn reordering_albums_keeps_artist_favourites_under_another_spelling() {
         first.artists, second.artists
     );
 }
+
+#[test]
+fn watched_folder_totals_count_a_song_once_per_available_root() {
+    let song = |path: &str, root, missing| {
+        let mut row = at(path, "Track", "Artist", "Album", None);
+        row.root = Some(RootId(root));
+        row.content_id = Some("identical".to_owned());
+        row.unavailable = missing;
+        row
+    };
+    let catalog = build_all(&[
+        song("/a/one", 1, false),
+        song("/a/copy", 1, false),
+        song("/b/copy", 2, false),
+        song("/c/gone", 3, true),
+    ]);
+    assert_eq!(
+        catalog.folder_counts,
+        HashMap::from([(RootId(1), 1), (RootId(2), 1)])
+    );
+}

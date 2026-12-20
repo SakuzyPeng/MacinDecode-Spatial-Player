@@ -49,3 +49,5 @@ playlist-moved-merge = Use the found file
 playlist-moved-dismiss = Dismiss
 playlist-column-status = Status
 playlist-file-not-found = File not found
+
+playlist-folder-actions = Manage folders

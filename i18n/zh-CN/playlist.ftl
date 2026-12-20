@@ -45,3 +45,5 @@ playlist-moved-merge = 改用找到的文件
 playlist-moved-dismiss = 忽略
 playlist-column-status = 状态
 playlist-file-not-found = 找不到文件
+
+playlist-folder-actions = 目录管理

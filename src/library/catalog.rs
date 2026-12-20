@@ -174,6 +174,8 @@ pub struct Catalog {
     pub artists: Vec<Artist>,
     /// Each media row, including folded copies, maps to a song and version.
     by_media: HashMap<MediaId, (usize, usize)>,
+    /// Distinct accessible songs indexed in each watched folder.
+    pub folder_counts: HashMap<RootId, usize>,
     /// Rows not listed because another row holds the same content.
     pub copies: usize,
 }
@@ -478,6 +480,18 @@ pub fn build_with(
             .by_media
             .insert(media, catalog.by_media[&representative]);
     }
+    // Count after folding, off the UI thread. A track with several versions
+    // or identical copies counts once in each folder that can play it.
+    let mut counted = HashSet::new();
+    for row in rows {
+        if let Some(root) = row.root
+            && !row.unavailable
+            && let Some(&(song, _)) = catalog.by_media.get(&row.media)
+            && counted.insert((root, song))
+        {
+            *catalog.folder_counts.entry(root).or_default() += 1;
+        }
+    }
     mark_favourites(&mut catalog, favourites);
     catalog
 }
@@ -560,6 +574,7 @@ fn sort_albums(mut albums: Vec<Album>, mut songs: Vec<Song>, copies: usize) -> C
         albums,
         artists,
         by_media: HashMap::new(),
+        folder_counts: HashMap::new(),
         copies,
     }
 }
