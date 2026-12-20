@@ -1,4 +1,4 @@
-## 播放列表侧栏和“管理播放列表”窗口（src/playlist_ui.rs）。
+## 播放列表侧栏和内嵌的“管理播放列表”（src/playlist_ui.rs）。
 
 playlist-new = 新建播放列表
 playlist-now-playing = 正在播放

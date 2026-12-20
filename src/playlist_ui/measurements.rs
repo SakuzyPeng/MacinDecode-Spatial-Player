@@ -1,5 +1,4 @@
-//! Playlist cards keep selections and compact progress only. Closing the
-//! management window leaves the jobs owned by the application.
+//! Measurements continue in the application when the manager closes.
 use super::{Action, PlaylistId, PlaylistSummary, egui};
 use crate::app::settings_rows as rows;
 use crate::{

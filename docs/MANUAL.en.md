@@ -51,11 +51,9 @@ Apart from the stage page, the window has three parts:
   During playback the thumbnail shows a fixed angled view of the live scene. The listener follows your head
   orientation, and each cube and LFE cabinet deepens in colour as its level rises. When playback pauses or ends,
   or when no scene is available, the thumbnail shows the cover or, if missing, the stage icon.
-  Click the thumbnail to open the stage, and the bookmark at the zone's right end to add the song to your
-  favourites or remove it. In the middle, the timeline over seven buttons: queue, shuffle,
+  Click the thumbnail to open the stage. When there is room, use the bookmark at the right to add or remove the current song. In the middle, the timeline over seven buttons: queue, shuffle,
   previous, play/pause, next, repeat and volume. Repeat steps through repeat all, repeat one and off. On the
-  right, two rows: "Output | mode | device" and "Loudness | mode | state"; click the device to change
-  the output device and the mode to change normalization. When the library or playback fails, the line under the
+  right, select an output device and a normalization mode. When there is room the bar also shows the gain calculated for the track. When the library or playback fails, the line under the
   title turns into the error, in red. The **Queue** shows the list playback follows, with the current row
   highlighted. It opens on the right in wide windows. In narrow windows it shows three rows above the
   playback bar and scrolls to the rest. Double-click a row to jump to it. **Open the whole list** closes
@@ -76,13 +74,10 @@ Apart from the stage page, the window has three parts:
   row adds a version group (**First version** / AC-4 / E-AC-3 / APAC): choose a codec and every song with a version
   in it plays that one, the others their first. The choice holds on the songs, artist and search pages too, until
   the app restarts.
-- **Songs** lists the whole library, in album order or by title or artist, filtered by codec, with
-  **Play all** and **Shuffle play**.
-- **Artists** lists album artists and song artists alike: a singer on a compilation who owns no album still
-  has a page of the songs they sing. The bookmark on an artist's page adds the artist to your favourites.
-- **Search** finds songs by title, artist or album across the library.
-- **Favourites** has songs, albums and artists, one at a time, each with its count; the songs can be played
-  with **Play all**.
+- **Songs** lets you filter by codec, play the results in order or shuffle them. Click Title, Artist or Album to sort. Click again to reverse the order. When a column is hidden, use the number header to choose the sort key. The codec filter takes priority over the preferred version.
+- **Artists** lists artists by name or track count on the left. Pick one, then click a release to filter the songs. Click it again or choose **All releases** to clear the filter. Double-click a cover for album details. A guest singer on a compilation has a list of their own performances.
+- **Search** matches song, artist, album, version title, codec and channel layout. Try a suggested term or type your own, then filter by format. Click a related artist or album and return to the same search. **Play results** queues the matched versions in the displayed order. **Shuffle play** shuffles that set.
+- **Favourites** shows counts for songs, albums and artists. Sort or shuffle songs, switch saved albums between posters and a list, or browse an artist’s releases. Clicking an album opens it in the artist browser when the album has an artist. Compilations open in album details.
 
 In a song table, **single-click** selects and **double-click** plays the listed songs from that one. Playing
 from the library puts the listed songs into the system list **Now Playing** and starts at the chosen one:
@@ -115,16 +110,13 @@ intact. See [PLAYLISTS.md](PLAYLISTS.md#编辑信息与收藏).
 
 ### Playlists
 
-The lists are on the left, each with its song count and playback mode, over **New playlist** and **Add files**.
-The chosen list is on the right, headed by its name, song count, missing files, **Play**, **Bitstream details**
-and **Manage playlists**. In the management window, enter a name and click **Create**; **Reset name** restores
-the default name in the field. When editing an existing list, **Rename** saves the change and **New** discards
-the edit and starts a new draft. After a v1 upgrade, **v1 backup** at the bottom of **Manage playlists** names
+The left column shows each list’s song count and playback mode. Choose **New playlist** or **Manage playlists** at the bottom to edit lists in the right pane. Enter a name and click **Create**. **Reset name** restores the default name. When editing an existing list, **Rename** saves the change and **New** starts a new draft. Choose **Done** or select a list on the left to return to its tracks.
+The selected list has playback mode, bitstream details and playback controls at the top. At the bottom, add files, move selected items up or down, remove them, or use **⋯** to transfer them to another playlist.
+
+After a v1 upgrade, **v1 backup** at the bottom of **Manage playlists** names
 the copy made for this upgrade. Click **Open containing folder** to locate it before returning to an earlier
 version. The [FAQ](../README.en.md#faq) covers the restore steps.
-The items are a ruled table: number (a level mark on the playing row), cover and title, artist, album, version,
-duration and status; a narrow window drops the album column first, then the artist. Values come from the file's
-tags and container; a version that declares JOC objects is drawn in the accent colour. After a rescan, a missing file stays in
+Rows show track number, thumbnail and title, artist, album, version, layout or status, and duration. Artist and album columns collapse as space runs out. Choosing another version starts it in **Now Playing** with the playlist’s track order. The saved list retains its original files. After a rescan, a missing file stays in
 place with **File not found** in its status cell. Click **Locate file…** to point it at a new location or
 rescan after restoring it to its original location. Decode errors appear separately and do not contribute to
 the missing file count. An item without a title tag shows
@@ -259,7 +251,7 @@ first, then click **Start**. You can do this with normalization off, while stopp
 
 The count covers every track and output combination. Ten tracks and three outputs make 30 items.
 Saved results are skipped. **running** counts tracks currently being measured in that batch.
-You can start several playlists and close the window while they run. **Cancel** stops that batch
+You can leave the manager while several playlists are being measured. **Cancel** stops that batch
 and keeps saved results. Click **Start** again to finish the remaining items.
 **Show errors** lists up to 20 failures. If a render fails, the other outputs can still finish.
 

@@ -50,8 +50,7 @@ pub enum Action {
     Rescan,
 }
 
-/// The library's folders and the moved files waiting for a decision, as the
-/// management window shows them.
+/// Library folders and pending file matches shown in Settings.
 pub struct Folders<'a> {
     pub roots: &'a [crate::library::Root],
     pub counts: &'a std::collections::HashMap<crate::playlist::RootId, usize>,
@@ -592,7 +591,7 @@ fn draw_relink_rows(
 }
 
 /// The playlist as a ruled table (design A's A5): number, title with its
-/// cover, artist, album, version, duration and status, under a header row.
+/// cover, artist, album, version, layout/status and duration, under a header row.
 const COVER_SIDE: f32 = 28.0;
 
 #[allow(

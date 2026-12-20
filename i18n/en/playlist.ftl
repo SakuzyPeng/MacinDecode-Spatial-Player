@@ -1,4 +1,4 @@
-## The playlist sidebar and the Manage playlists window (src/playlist_ui.rs).
+## The playlist sidebar and the inline playlist manager (src/playlist_ui.rs).
 
 playlist-new = New playlist
 playlist-now-playing = Now Playing
