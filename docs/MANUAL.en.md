@@ -173,20 +173,24 @@ the bottom. Pressing the queue button then closes the lyrics panel and restores 
 ### Settings
 
 Each section in the sidebar shows its current configuration under its name. The orange bar marks the open section.
-A green square marks the active renderer. **About** at the bottom shows the version and opens the third-party licences.
+A green square marks the active renderer. **About** at the bottom shows the version and opens the build overview in the same pane.
 The top line on the right shows the section name and the current output or error. Type a setting or section name in
 **Search settings**. Click a result or a section in the sidebar to end the search and open that section.
 Opening **Visual settings** from the stage also clears the search.
 
 In **Output & Mode**, choose a **Playback mode**, then a **Renderer**. For example, choose **Software binaural**
-and then **SAF HRTF** or **Room Renderer**. **Configure →** opens the corresponding settings.
+and then **SAF HRTF** or **Room Renderer**. Click **Configure →** or a linked step in **Active Signal Flow** to open its settings.
 Browsing other sections preserves the current playback mode. Click the **Output device** or **Head Tracking**
 value to change it. These controls are read-only when managed by the system. **Active Signal Flow** shows
 headphone compensation only while it is applied. **Loudness normalization** shares its mode with the stage
 and playback bar. Hover over the mode description for details. When enabled, loudness, true peak and gain
-appear in separate cells.
+appear side by side under **Current track**.
 
-**Library folders** adds, removes and rescans folders. The player reads their files in the background and
+In **About → Overview**, click **Copy environment info** for an English build summary. **View notice**
+opens the corresponding license. In **Third-party Licenses**, filter by license or dependency, select an
+entry on the left and read or copy its original text on the right.
+
+**Library folders** adds, removes and rescans folders. Each folder counts available songs once, including songs with several encodings or identical copies. The player reads their files in the background and
 fingerprints each one by its audio, pausing for ten seconds whenever playback stutters. When a file moves into
 a library folder, the scan compares its full audio track against the saved fingerprint and relinks every
 playlist on a unique match. Fragmented MP4 files cannot be relinked automatically. When several copies match
@@ -512,6 +516,8 @@ playback. The player reads the system reduced-motion preference at startup.
 
 ## Visual settings
 
+**Settings → Visual & Stage → Stage projection** shares the perspective and orthographic options with the stage toolbar. Switching retains the current view direction.
+
 Under **Settings → Visual & Stage**. Four switches. The first three are on by default, the fourth is off. Each is independent of the
 others, and all are remembered across restarts.
 
@@ -742,8 +748,7 @@ from the list.
 The list shows two states: **available** means the file can be selected, **in use** means the current
 binaural renderer has successfully loaded it. Loading failures show a specific error.
 
-The list itself shows four rows and scrolls in place past that, and it opens scrolled to whatever is
-selected — a folder has no upper bound, and the settings window does not grow with it.
+The SOFA list uses the space available in the window. It scrolls independently and opens at the selected file.
 
 Large SOFA datasets use accelerated triangulation and sparse interpolation tables, with a separate
 geometry cache. Seeking, repeating and changing tracks reuse the prepared HRTF when the output format
@@ -755,7 +760,7 @@ In **Settings → Output & Mode**, choose **Software binaural** and **Room Rende
 
 Room is MacinRender's native room renderer: a fixed listening position inside a modelled
 room, rendered to two channels through personal HRIRs with 3DoF head rotation at the room's native sample rate.
-**Room quality** defaults to **Light acoustics (lower load)**, which uses shorter filters and fewer early reflections. **Full acoustics (higher load)** retains the full filters.
+**Room quality** defaults to **Light**, which uses shorter filters and fewer early reflections. **Full** retains the full filters.
 The built-in room uses 48 kHz. Imported rooms support 48 or 96 kHz. Playback, loudness scans
 and video export automatically resample channels and objects to the room’s rate when needed.
 For example, a 44.1 kHz APAC track can play in the built-in room. Seeking and progress follow
@@ -846,7 +851,7 @@ format. The file you pick is copied into the `hptf/` folder in the data director
 same **available** / **in use** states as a SOFA.
 In either list, click **Forget** beside a missing file to remove its entry, or **Clear missing** to clear all missing entries in that list.
 
-The settings window plots the profile's response with the preamp and any applied automatic trim
+The profile list shows three rows at a time and supports scrolling and filtering. The graph below plots the profile's response with the preamp and any applied automatic trim
 folded in, so full scale is the top rule and you can see what it lifts and how much headroom is left.
 During live edits with automatic trim enabled, the plot previews the common trim from the selected response peaks until the renderer confirms its value. When a curve still peaks above 0 dBFS, you can have the player trim further.
 
@@ -854,7 +859,7 @@ Hover over another profile to **overlay its original response on the current cur
 
 #### One profile per ear
 
-In **Software binaural** mode, turn on **Bypass HpTF (A/B)** in **Settings → Headphones** to bypass compensation for both ears. Click it again to hear the selected setup, including its Bass, Tilt and automatic trim, while playback continues.
+In **Software binaural** mode, choose **Bypass HpTF** in **Settings → Headphones** to bypass compensation for both ears. Choose **Apply HpTF** to hear the selected setup, including its Bass, Tilt and automatic trim, while playback continues.
 
 **Shared profile** uses one file for both ears. In **Separate ears**, select **Left** or **Right** and choose a file for each ear. Compensation starts for both ears once the pair is complete. Each setup remembers its own files, Bass, Tilt and automatic trim. Within the separate setup, both ears share its adjustments and trim amount.
 
