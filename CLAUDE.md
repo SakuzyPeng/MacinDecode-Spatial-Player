@@ -35,7 +35,7 @@ What a platform adds is *playback*, and there are two independent output paths:
   target-gated to those two, so a Linux build with the feature on simply doesn't compile it.
 
 MacinRender also renders without a device: `backend::offline` drives its own `DecoderController`
-into a MacinRender offline session for **volume leveling** (per-track loudness measurement, applied
+into a MacinRender offline session for **loudness normalization** (per-track loudness measurement, applied
 at playback by `backend::track_gain`) and **video export** (`src/export/`, encoded through
 `crates/video-export`). Neither consumes the live FIFO, so neither can disturb or be disturbed by
 playback.
@@ -216,7 +216,7 @@ each frame.
   (`decoder/worker.rs`) plus the shared Scene FIFO. `DecoderController::for_loudness()` is the one
   instance that opts Full A-JOC into Core's non-bit-exact `AjocFullDsp::Fast`; playback, the preview
   and export stay `BitExact`.
-- `app::leveling::Leveling` — volume leveling. Analysis runs on its own decoders through
+- `app::leveling::Leveling` — loudness normalization. Analysis runs on its own decoders through
   `backend::offline::measure_many` (one decode fanned out to every requested output profile), under
   `leveling/scheduler.rs`'s thread and Room budgets; results live in the library's loudness cache
   (`docs/STORAGE.md`). Playback gets only an `Arc<AtomicU32>` gain on the `SceneQueueReader`, applied

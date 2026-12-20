@@ -1,8 +1,8 @@
-## 音量均衡：音量滑块上方的开关、“输出与模式”页上的卡片（src/app/leveling.rs），以及
+## 响度归一化，涵盖舞台和播放条的模式选择、“输出与模式”页上的卡片（src/app/leveling.rs），以及
 ## “管理播放列表 → 测量响度”（src/playlist_ui/measurements.rs）。LUFS 和真峰值是单位名。
 ## 分析错误来自工作线程，保持原样。
 
-leveling-title = 音量均衡
+leveling-title = 响度归一化
 leveling-off = 关
 leveling-wait = 等待
 leveling-fast = 快速

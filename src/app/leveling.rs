@@ -56,10 +56,13 @@ impl Measurement {
         Ok(None)
     }
 
+    fn integrated(self) -> String {
+        self.lufs
+            .map_or_else(tr::bitstream_below_gate, |l| format!("{l:.1} LUFS"))
+    }
+
     fn summary(self) -> String {
-        let level = self
-            .lufs
-            .map_or_else(tr::bitstream_below_gate, |l| format!("{l:.1} LUFS"));
+        let level = self.integrated();
         let peak = if self.peak > 0. {
             format!("{:.1} dBTP", 20. * self.peak.log10())
         } else {
@@ -85,6 +88,28 @@ impl Measurement {
     )]
     fn gain(self) -> f32 {
         10f64.powf(self.gain_db() / 20.) as f32
+    }
+}
+
+/// The tables have room for one reading. Keep peak and gain in the tooltip.
+pub(super) struct LoudnessCell {
+    pub label: String,
+    pub hint: String,
+}
+
+impl LoudnessCell {
+    fn measured(m: Measurement) -> Self {
+        Self {
+            label: m.integrated(),
+            hint: m.summary(),
+        }
+    }
+
+    fn message(label: String) -> Self {
+        Self {
+            hint: label.clone(),
+            label,
+        }
     }
 }
 
@@ -262,11 +287,11 @@ impl State {
         matches!(self, Self::Scanning(scan) if !scan.progress.cache_miss.load(Ordering::Relaxed))
     }
 
-    fn summary(&self) -> String {
+    fn summary(&self) -> LoudnessCell {
         match self {
-            Self::Ready(report) => report.measurement.summary(),
-            Self::Scanning(_) => tr::bitstream_loudness_measuring(),
-            Self::Failed(_) => tr::bitstream_loudness_failed(),
+            Self::Ready(report) => LoudnessCell::measured(report.measurement),
+            Self::Scanning(_) => LoudnessCell::message(tr::bitstream_loudness_measuring()),
+            Self::Failed(_) => LoudnessCell::message(tr::bitstream_loudness_failed()),
         }
     }
 }
@@ -317,12 +342,14 @@ impl Preview {
         }
     }
 
-    fn summary(&self) -> String {
+    fn summary(&self) -> LoudnessCell {
         match self.result.get() {
-            None => tr::bitstream_loudness_checking(),
-            Some(PreviewResult::Measured(m)) => m.summary(),
-            Some(PreviewResult::NotMeasured) => tr::bitstream_not_measured(),
-            Some(PreviewResult::Unavailable) => tr::bitstream_loudness_unavailable(),
+            None => LoudnessCell::message(tr::bitstream_loudness_checking()),
+            Some(PreviewResult::Measured(m)) => LoudnessCell::measured(*m),
+            Some(PreviewResult::NotMeasured) => LoudnessCell::message(tr::bitstream_not_measured()),
+            Some(PreviewResult::Unavailable) => {
+                LoudnessCell::message(tr::bitstream_loudness_unavailable())
+            }
         }
     }
 }
@@ -451,7 +478,7 @@ impl Leveling {
         profile: Profile,
         playing: bool,
         cache: LoudnessCache,
-    ) -> String {
+    ) -> LoudnessCell {
         if let Some((active, state)) = &self.current
             && *active == profile
         {
@@ -476,7 +503,7 @@ impl Leveling {
         }
         if self.scheduler.measuring(path, &profile) {
             self.preview = None;
-            return tr::bitstream_loudness_measuring();
+            return LoudnessCell::message(tr::bitstream_loudness_measuring());
         }
         if self
             .preview
@@ -492,7 +519,28 @@ impl Leveling {
 }
 
 impl PlayerApp {
-    pub(super) fn apac_loudness(&mut self, ctx: &egui::Context) -> Option<String> {
+    pub(super) fn loudness_cell(&mut self, ctx: &egui::Context) -> LoudnessCell {
+        if self.shell.page == super::shell::Page::Stage
+            && let Some(result) = self.apac_loudness(ctx)
+        {
+            return result;
+        }
+        if self.preferences.volume_leveling == LevelingMode::Off {
+            return LoudnessCell::message("—".to_owned());
+        }
+        let label = match self.leveling.current.as_ref().map(|(_, state)| state) {
+            Some(State::Ready(report)) => report.measurement.integrated(),
+            Some(State::Scanning(_)) => tr::bitstream_loudness_measuring(),
+            Some(State::Failed(_)) => tr::bitstream_loudness_failed(),
+            None => "—".to_owned(),
+        };
+        LoudnessCell {
+            label,
+            hint: self.leveling_status(),
+        }
+    }
+
+    fn apac_loudness(&mut self, ctx: &egui::Context) -> Option<LoudnessCell> {
         use crate::inspection::{InspectionReport, InspectionState};
         let Some(path) = self
             .inspected_path()

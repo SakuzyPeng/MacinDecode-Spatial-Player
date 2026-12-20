@@ -3966,7 +3966,7 @@ fn volume_leveling_switch_shares_one_persisted_setting_without_changing_master_v
     let _ = ui_frame(&mut app, &ctx, 0.6, scroll);
     let settings = ui_frame(&mut app, &ctx, 0.8, vec![]);
     let labels = painted_text(&settings);
-    for expected in ["Volume leveling", "Ready to measure the next track"] {
+    for expected in ["Loudness normalization", "Ready to measure the next track"] {
         assert!(
             labels
                 .iter()

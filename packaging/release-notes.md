@@ -24,7 +24,7 @@
 - **E-AC-3 / JOC 实验性播放**使用第三方解码器 OpenJOC，支持普通声道和符合条件的 48 kHz JOC 对象。若首个访问单元无法绑定 JOC 对象，整轨使用 I0 兼容声道。可在 **Details…** 查看实际模式、回退原因及放宽对象绑定检查的提示。
 - **系统空间音频**按离散源布局输出，对象节目可选 SAF VBAP 或 Triple Balance。**软件双耳**新增 Room 渲染器，内置 48 kHz 参考监听室，支持导入房间包、调节早反射与后期混响，并自动适配房间采样率。耳机补偿可为左右耳分别选择配置。
 - **头部追踪**支持 PoseBridge 蓝牙和 USB 设备、安装方向检查与磁力计校准。软件双耳和 Windows 对象直通均可在场景右上方点击 **Recenter** 回正，按 `H` 暂停或恢复跟随。
-- **音量均衡**默认关闭。选择 **Wait** 可等整曲测量完成后播放，选择 **Fast** 可立即播放并在结果就绪后平滑调整。目标为 −18 LUFS，测量结果按曲目和输出配置保存。可在 **Manage playlists → Measure loudness** 批量测量。
+- **响度归一化**默认关闭。选择 **等待** 可等整曲测量完成后播放，选择 **快速** 可立即播放并在结果就绪后平滑调整。目标为 −18 LUFS，测量结果按曲目和输出配置保存。可在 **管理播放列表 → 测量响度** 批量测量。
 - 点击 **Export Video…** 可选择片段、运镜和叠层，导出 MP4 · HEVC Main 10（Rec.709 SDR）。可选 AAC、ALAC、FLAC 双耳音轨或仅导出画面。请保持导出窗口打开，关闭窗口会取消任务。
 
 ### 使用提示
@@ -61,7 +61,7 @@ Both preview installers are unsigned. Your system may warn that it cannot verify
 - **Experimental E-AC-3 / JOC playback** uses the third-party OpenJOC decoder for channel audio and supported 48 kHz JOC objects. If the first access unit cannot bind objects, the whole track plays the I0 compatibility channels. **Details…** shows the active mode, any fallback reason and notices about relaxed object binding.
 - **Speakers and headphones** gain new rendering options. System spatial audio follows discrete source layouts and offers SAF VBAP or Triple Balance for objects. The new **Room** binaural renderer includes a 48 kHz reference room. Import room packages, adjust early reflections and late reverb, and let the player resample to the room’s native rate. Headphone compensation now supports separate profiles for each ear.
 - **Head tracking** supports PoseBridge over Bluetooth and USB, with mounting checks and magnetometer calibration. In software binaural and Windows object passthrough modes, click **Recenter** above the scene to reset your listening direction. Press `H` to hold or resume tracking.
-- **Volume leveling** is off by default. Choose **Wait** to measure the track before playback or **Fast** to start immediately and fade in the gain when ready. The player targets −18 LUFS and saves measurements per track and output configuration. Use **Manage playlists → Measure loudness** to measure a playlist in advance.
+- **Loudness normalization** is off by default. Choose **Wait** to measure the track before playback or **Fast** to start immediately and fade in the gain when ready. The player targets −18 LUFS and saves measurements per track and output configuration. Use **Manage playlists → Measure loudness** to measure a playlist in advance.
 - **Video export** lets you choose a clip, camera motion and overlays under **Export Video…**. Export MP4 · HEVC Main 10 in Rec.709 SDR with binaural AAC, ALAC or FLAC audio, or choose video only. Keep the export window open until it finishes. Closing it cancels the job.
 
 ### Before you start

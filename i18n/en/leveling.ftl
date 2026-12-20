@@ -1,9 +1,9 @@
-## Volume leveling: the switch above the volume slider, its card on the Output
+## Loudness normalization in the stage sidebar, playback bar, the Output
 ## & Mode page (src/app/leveling.rs), and Manage playlists → Measure loudness
 ## (src/playlist_ui/measurements.rs). LUFS and true-peak are unit names.
 ## Analysis errors come from the worker and stay as they are.
 
-leveling-title = Volume leveling
+leveling-title = Loudness normalization
 leveling-off = Off
 leveling-wait = Wait
 leveling-fast = Fast

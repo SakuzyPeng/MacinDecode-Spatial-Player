@@ -15,7 +15,7 @@ headphone compensation appears in only one of them, see [playback modes](#playba
 
 - [The window](#the-window)
 - [Interface language](#interface-language)
-- [Volume leveling](#volume-leveling)
+- [Loudness normalization](#loudness-normalization)
 - [The built-in demo](#the-built-in-demo)
 - [The 3D scene](#the-3d-scene)
 - [Lyrics and covers](#lyrics-and-covers)
@@ -54,8 +54,8 @@ Apart from the stage page, the window has three parts:
   Click the thumbnail to open the stage, and the bookmark at the zone's right end to add the song to your
   favourites or remove it. In the middle, the timeline over seven buttons: queue, shuffle,
   previous, play/pause, next, repeat and volume. Repeat steps through repeat all, repeat one and off. On the
-  right, two rows: "Output | mode | device" and "Volume leveling | mode | state"; click the device to change
-  the output device and the mode to change leveling. When the library or playback fails, the line under the
+  right, two rows: "Output | mode | device" and "Loudness | mode | state"; click the device to change
+  the output device and the mode to change normalization. When the library or playback fails, the line under the
   title turns into the error, in red. The **Queue** shows the list playback follows, with the current row
   highlighted. It opens on the right in wide windows. In narrow windows it shows three rows above the
   playback bar and scrolls to the rest. Double-click a row to jump to it. **Open the whole list** closes
@@ -137,7 +137,7 @@ file manager. The line under the list is the library's status, with **Retry** wh
 ### The stage
 
 The stage page takes the whole window. Its left column holds **Back to library**, the cover and title of what
-is playing, a five-row table (codec, render, output, head, leveling; the output row changes the device),
+is playing, a five-row table (codec, render, output, head, loudness; the output row changes the device),
 **Bitstream details** and **Diagnostics**, the status line, and at the bottom the same controls as the
 playback bar. The title, artist, album and year wrap into centred lines. The whole block sits midway between
 the cover and the table. If the text exceeds the available height, scroll over it to read the rest.
@@ -198,11 +198,10 @@ All windows follow the selected language, including **Export Video** if it is al
 Error messages and specification terms (field names and values) in **Bitstream Details** stay in English.
 Switching languages leaves the exported video's default title, default file name and on-screen text unchanged.
 
-## Volume leveling
+## Loudness normalization
 
-Choose **Volume leveling** in the playback bar's leveling cell, the stage page's leveling row, or **Settings → Output & Mode**.
-The player remembers your choice. Hover over the control or open settings to see integrated
-loudness, true peak, playback gain and the measurement path.
+Choose a mode in the **Loudness** row on the playback bar or stage, or under **Settings → Output & Mode → Loudness normalization**.
+The player remembers your choice. Normalization applies a single gain to each track to keep perceived loudness consistent between songs.
 
 - **Off** (default) keeps the original level and disables automatic scans.
 - **Wait** measures the whole track before playback and applies the gain from the first frame.
@@ -210,10 +209,10 @@ loudness, true peak, playback gain and the measurement path.
   the original level. The gain fades in over one second after measurement. True-peak headroom
   is not guaranteed until the gain has fully taken effect.
 
-For a selected APAC track (on the stage, the one playing), the second cell of the stage page's leveling row shows integrated loudness (LUFS)
-and true peak (dBTP) before leveling for the current output settings. Saved results remain visible
-with leveling off. If no result is available, the row reads **Not measured**. Selecting a track
-does not start a scan.
+The **Loudness** row shows integrated loudness (LUFS) before normalization. Hover over the reading to see
+true peak (dBTP). Settings also shows playback gain and the measurement path. For APAC tracks the stage
+shows saved results for the current output even with normalization off. Without a saved result it shows
+**Not measured**. Selecting a track does not start a scan.
 
 The target is **−18 LUFS**, with 1 dB of true-peak headroom and up to 12 dB of boost. These limits
 can keep a track below target. One gain applies to all objects, channels and LFE for the whole track.
@@ -230,7 +229,7 @@ The OS or device can change the final sound. Turning your head does not trigger 
 Switch from Wait to Fast during a scan to start listening. Changing modes during playback
 does not pause or seek. Switching off gradually restores the original level. If a scan
 fails, playback continues at the original level and the settings page explains why.
-While playing with leveling enabled, the player scans the playing playlist one track at a time
+While playing with normalization enabled, the player scans the playing playlist one track at a time
 for the current output, starting with the next track even in Shuffle. Switching to a track being
 measured keeps the scan in progress. Pausing prevents new automatic scans.
 The library keeps separate results across restarts. Changes to a media file, SOFA dataset, headphone
@@ -241,7 +240,7 @@ compensation, room or speaker settings trigger a fresh scan when no matching res
 On the playlists page, open **Manage playlists** and expand **Measure loudness** under a playlist. The current
 output is selected by default. You can select **Speakers / System**, **SAF HRTF**, **Room Renderer**
 and, on Windows, **Windows Object Passthrough** together. Set up each engine on the Settings page
-first, then click **Start**. You can do this with leveling off, while stopped or while browsing a different list.
+first, then click **Start**. You can do this with normalization off, while stopped or while browsing a different list.
 
 The count covers every track and output combination. Ten tracks and three outputs make 30 items.
 Saved results are skipped. **running** counts tracks currently being measured in that batch.
@@ -1295,7 +1294,7 @@ MP4 also supports **FLAC 24**.
 **Normalize clip to −14 LUFS** measures the selected range's integrated loudness and applies one gain to the
 whole binaural track. It targets −14 LUFS and limits the gain to keep the true peak at or below 0 dBTP
 before encoding. This can leave the clip below the loudness target. Export normalization is independent
-of [volume leveling](#volume-leveling) during playback.
+of [loudness normalization](#loudness-normalization) during playback.
 
 Clips shorter than 400 ms or entirely below the loudness gate have no usable integrated loudness reading.
 In that case the player keeps the original level and skips the true peak limit.

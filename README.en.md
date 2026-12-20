@@ -145,10 +145,10 @@ the checksum and build information attachments do not need to be installed. You 
 5. The playback bar at the bottom has the queue, shuffle, previous, play/pause, next, repeat and volume.
    Click the thumbnail on its left to open the **stage** and its 3D scene.
 
-Under **Volume leveling** in the playback bar, choose **Wait** to measure before playback
+In the **Loudness** row of the playback bar, choose **Wait** to measure before playback
 or **Fast** to listen immediately and fade in the gain when ready. Both target −18 LUFS and
 reuse whole-track measurements for each output configuration. To scan a playlist in advance,
-use **Manage playlists → Measure loudness**. [How the first scan and playback paths work](docs/MANUAL.en.md#volume-leveling)
+use **Manage playlists → Measure loudness**. [How the first scan and playback paths work](docs/MANUAL.en.md#loudness-normalization)
 
 Drag in the 3D scene on the **stage** to orbit. The view stays where you release it.
 Use `Shift` + drag to pan and scroll to zoom. Select `ISO` / `TOP` / `BACK` / `SIDE` in the scene toolbar
@@ -296,7 +296,7 @@ current track — the app keeps using the file handle it already opened.
 
 ## Known limits
 
-- **Volume leveling is off by default.** The player skips bitstream dynamic range control (DRC),
+- **Loudness normalization is off by default.** The player skips bitstream dynamic range control (DRC),
   dialogue enhancement and extra downmixing. E-AC-3 channels, JOC objects and I0 compatibility
   playback all ignore dialogue normalization (`dialnorm`). Authored object gains are preserved.
 - AC-4 playback depends on Core supporting the presentation’s coding tools and layout. IMS plays its compatible stereo mix.

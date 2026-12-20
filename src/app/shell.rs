@@ -1020,7 +1020,7 @@ impl PlayerApp {
             zone.top() + (middle - zone.top()) * 0.5,
             middle + (zone.bottom() - middle) * 0.5,
         ];
-        for (y, label) in rows.iter().zip([tr::shell_output(), tr::leveling_title()]) {
+        for (y, label) in rows.iter().zip([tr::shell_output(), tr::shell_loudness()]) {
             text(
                 &painter,
                 pos2(zone.left() + 14.0, *y),
@@ -1081,25 +1081,14 @@ impl PlayerApp {
                 ui.selectable_value(&mut self.preferences.volume_leveling, value, name);
             }
         });
-        let apac = if self.shell.page == Page::Stage {
-            self.apac_loudness(ui.ctx())
-        } else {
-            None
-        };
-        let status = apac.unwrap_or_else(|| {
-            if self.preferences.volume_leveling == crate::preferences::LevelingMode::Off {
-                "—".to_owned()
-            } else {
-                self.leveling_status()
-            }
-        });
+        let reading = self.loudness_cell(ui.ctx());
         ui.interact(state, ui.id().with("leveling-status"), Sense::hover())
-            .on_hover_text(&status);
+            .on_hover_text(reading.hint);
         text(
             &painter,
             pos2(state.left() + 10.0, state.center().y),
             state.width() - 16.0,
-            &status,
+            &reading.label,
             FontId::proportional(11.0),
             theme::TEXT_SECONDARY,
         );

@@ -16,7 +16,7 @@
 设置文件版本。启动时 `preferences::saved_language` 先只读出这一项，让窗口一打开就是该语言，完整读入仍走
 曲库线程。约定见 [I18N.md](I18N.md)。
 
-## 音量均衡
+## 响度归一化
 
 `settings.json` v3 中的 `preferences.volume_leveling` 取 `off`（默认）、`wait` 或 `fast`。
 读取 v1/v2 时，旧开关的 `false` 和 `true` 分别迁移为 `off` 和 `wait`。整曲测量结果由曲库线程写入

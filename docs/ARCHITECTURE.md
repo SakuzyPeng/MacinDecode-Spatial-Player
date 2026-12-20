@@ -16,7 +16,7 @@ Decode adapter ────────────── Spatial output backend
   └── built-in demo (synthesised)         └── Software binaural → stereo device
 
 Offline render (private decoder, no device)
-  ├── volume leveling ── MacinRender offline session → per-profile loudness / true peak
+  ├── loudness normalization ── MacinRender offline session → per-profile loudness / true peak
   └── video export ───── scene preview on a sample clock + binaural stereo → crates/video-export
 ```
 
@@ -31,12 +31,12 @@ crate `mradm-capi` 实现，也由 Cargo 链进同一个依赖图，但播放器
 ## 当前边界
 
 本仓库实现 GUI、只读 inspection、跨平台 AC-4、APAC 与实验性 E-AC-3 解码、Windows 对象直通，以及可选的
-MacinRender 系统空间音频／软件双耳输出。MacinRender 还在不打开设备的离线会话里服务音量均衡和视频导出，见
-[离线渲染](#离线渲染音量均衡与视频导出)。新输出链和固定几何、布局、LFE 默认值见 [MacinRender 集成](MACINRENDER.md)。
+MacinRender 系统空间音频／软件双耳输出。MacinRender 还在不打开设备的离线会话里服务响度归一化和视频导出，见
+[离线渲染](#离线渲染响度归一化与视频导出)。新输出链和固定几何、布局、LFE 默认值见 [MacinRender 集成](MACINRENDER.md)。
 
 `decode` 控制 Core 解码，`openjoc` 控制 E-AC-3 解码和旧版载体探测（见 [E-AC-3 适配](#e-ac-3-适配openjoc)）。
 `windows_spatial_output` 表示 Windows + decode；`macinrender_output` 表示 macOS/Windows + decode + macinrender，
-离线渲染、音量均衡和播放增益都在这一门控下；`video_export` 表示 `video-export` feature 且目标为
+离线渲染、响度归一化和播放增益都在这一门控下；`video_export` 表示 `video-export` feature 且目标为
 `aarch64-apple-darwin` 或 `x86_64-pc-windows-msvc`；`spatial_output` 为两种真实输出的并集。几个 cfg 均由
 `build.rs` 统一生成并注册 `rustc-check-cfg`。原有 Windows 专用代码使用独立的 Windows 门控，
 共享 Scene 算术与无声预览只依赖 decode。
@@ -84,7 +84,7 @@ MacinRender 系统空间音频／软件双耳输出。MacinRender 还在不打�
   门控**：内容只是跨平台解码器类型上的算术，放在 Windows-only 的 `backend::source` 里意味着它的测试
   哪都跑不了——而这恰好是最容易算错、又最不容易被发现的一段；
 - `scene_view` 是渲染回调到 UI 的单向镜像，`app` 的 3D 对象场景从这里取数（见下节）；
-- `backend::track_gain` 是音量均衡在播放侧唯一的落点：一个随 `SceneQueueReader` 传入的标量增益，在 LFE 路由
+- `backend::track_gain` 是响度归一化在播放侧唯一的落点：一个随 `SceneQueueReader` 传入的标量增益，在 LFE 路由
   之后、提交之前施加，实时变化在一秒已提交媒体内渐变；对象表头仍读原始样本；
 - `app` 连接上一曲/下一曲、顺序/单曲循环/列表循环/随机播放、Play/Pause、精确 seek、持久化设备
   选择与持久化相机视角、断开回退/恢复、拓扑自动重建、音量/静音和真实输出诊断。
@@ -426,7 +426,7 @@ fixture。
 5. 增加 seek、Windows 设备切换与无重开恢复（已完成）。
 6. 接入 MacinRender SAF 渲染、系统空间输出、软件双耳与头部控制（已实现）。
 7. 接入 OpenJOC 的实验性 E-AC-3 / JOC 解码（已实现）。
-8. 按曲目和渲染配置的音量均衡、批量预测量，以及对象视图视频导出（已实现）。
+8. 按曲目和渲染配置的响度归一化、批量预测量，以及对象视图视频导出（已实现）。
 9. 扩展到实时 Apple AUSpatialMixer、EAR／HOA 后端，以及物理多声道设备输出。
 
 ### 跨帧元数据续接
@@ -530,15 +530,15 @@ Room 视图用观察方向与各面内法线的点积计算透明度，在接近
 淡化方块、七段数字和声道点阵共用深度预绘制，随后只混合与最近深度相等的片元。预览、播放和导出
 均按当前帧的投影计算，无需记录上一帧的透明度。
 
-## 离线渲染：音量均衡与视频导出
+## 离线渲染：响度归一化与视频导出
 
 `backend::offline`（`macinrender_output`）在不打开设备的 MacinRender 离线会话中渲染，为两个功能服务。
 它**不消费播放用的 FIFO**：每次都为同一来源新建私有 `DecoderController`，因此既不能扰动正在播放的流，
 也不受其 seek 或换曲影响。Room 渲染时 Scene 输入会重采样到房间的原生采样率。
 
-### 音量均衡
+### 响度归一化
 
-`app::leveling` 只把均衡当作播放控制：分析用独立解码器和离线渲染完成，不读实时 PCM，也不改变导出。
+`app::leveling` 只把响度归一化当作播放控制：分析用独立解码器和离线渲染完成，不读实时 PCM，也不改变导出。
 `DecoderController::for_loudness()` 是唯一把 Full A-JOC 切到 Core 非 bit-exact `AjocFullDsp::Fast` 的
 实例；播放、预览和导出保持 `BitExact`。Fast 结果的缓存键带 `ac4-fast-v1/` 前缀，查找时兼容已有的严格
 结果，而旧版本永远不会把 Fast 结果误当成自己的 bit-exact 测量。
@@ -546,7 +546,7 @@ Room 视图用观察方向与各面内法线的点积计算透明度，在接近
 测量对象是"渲染配置"而不是文件：只有改变参考信号的设置进入键（SAF HRTF 或 Room 的双耳信号含生效的
 HpTF；系统输出测交给系统空间化之前的多声道；Windows 对象直通用 SAF VBAP 7.1.4 作可重复参考）。
 `offline::measure_many` 解码一次到 EOS，把每个 block 分发给所有请求的配置，各自持有时钟、滤波器状态和
-表头。结果存入曲库，键与格式见 [STORAGE.md](STORAGE.md#音量均衡)。
+表头。结果存入曲库，键与格式见 [STORAGE.md](STORAGE.md#响度归一化)。
 
 增益为 `−18 LUFS − 综合响度`，再受 `−1 dBTP − 真峰值` 与最多 +12 dB 两个上限约束。播放侧只拿到一个
 `Arc<AtomicU32>`，由 `backend::track_gain` 在 LFE 路由之后施加，实时变化在一秒已提交媒体内渐变；对象

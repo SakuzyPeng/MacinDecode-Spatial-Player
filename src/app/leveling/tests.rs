@@ -168,7 +168,9 @@ fn read_sidebar(
     let ctx = egui::Context::default();
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     loop {
-        let text = leveling.sidebar_summary(&ctx, path, profile.clone(), false, cache.clone());
+        let text = leveling
+            .sidebar_summary(&ctx, path, profile.clone(), false, cache.clone())
+            .hint;
         if text != tr::bitstream_loudness_checking() {
             return text;
         }
@@ -213,13 +215,15 @@ fn sidebar_reads_only_the_selected_track_and_output_without_starting_analysis() 
     // The existing lookup must translate immediately without checking the cache again.
     crate::i18n::with_language(crate::i18n::Language::SimplifiedChinese, || {
         assert_eq!(
-            leveling.sidebar_summary(
-                &egui::Context::default(),
-                &path,
-                headphones,
-                false,
-                cache.clone()
-            ),
+            leveling
+                .sidebar_summary(
+                    &egui::Context::default(),
+                    &path,
+                    headphones,
+                    false,
+                    cache.clone()
+                )
+                .label,
             "未测量"
         );
     });
@@ -261,16 +265,17 @@ fn reading_the_upcoming_measurement_never_applies_its_gain() {
     let mut read = |path, playing| {
         leveling.sidebar_summary(&ctx, path, profile.clone(), playing, owner.loudness_cache())
     };
-    assert_eq!(read(path, false), "Measuring…");
+    assert_eq!(read(path, false).label, "Measuring…");
     crate::i18n::with_language(crate::i18n::Language::SimplifiedChinese, || {
-        assert_eq!(read(path, false), "正在测量…");
+        assert_eq!(read(path, false).label, "正在测量…");
     });
     send.send(Ok(report(-12.))).unwrap();
-    assert_eq!(read(path, false), "-12.0 LUFS · -6.0 dBTP");
-    assert_eq!(
-        read(Path::new("current.m4a"), true),
-        "-18.0 LUFS · -6.0 dBTP"
-    );
+    let upcoming = read(path, false);
+    assert_eq!(upcoming.label, "-12.0 LUFS");
+    assert_eq!(upcoming.hint, "-12.0 LUFS · -6.0 dBTP");
+    let current = read(Path::new("current.m4a"), true);
+    assert_eq!(current.label, "-18.0 LUFS");
+    assert_eq!(current.hint, "-18.0 LUFS · -6.0 dBTP");
     assert_eq!(leveling.gain.load(Ordering::Relaxed), 1f32.to_bits());
 }
 
@@ -539,6 +544,69 @@ fn local_parallel_and_serial_whole_track_scans_agree() {
 impl Leveling {
     pub(in crate::app) fn automatic_complete_for_test(&self) -> bool {
         self.automatic.as_ref().is_some_and(|p| p.order.is_empty()) && self.upcoming.is_none()
+    }
+}
+
+#[test]
+fn loudness_tables_show_only_integrated_loudness_and_keep_the_complete_reading() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    crate::theme::install(&ctx);
+    let mut app = PlayerApp::from_storage(
+        &ctx,
+        None,
+        false,
+        crate::preferences::DataDirectory::at(dir.path().into()).unwrap(),
+    );
+    app.preferences.volume_leveling = LevelingMode::Wait;
+    app.leveling.current = Some((
+        profile(app.output.settings()),
+        State::Ready(Report {
+            measurement: Measurement {
+                lufs: Some(-26.2),
+                peak: 10f64.powf(-12.4 / 20.),
+            },
+            cached: true,
+            warning: None,
+        }),
+    ));
+    for language in crate::i18n::Language::ALL {
+        crate::i18n::with_language(language, || {
+            for stage in [true, false] {
+                app.shell.page = if stage {
+                    crate::app::shell::Page::Stage
+                } else {
+                    crate::app::shell::Page::Albums
+                };
+                let reading = app.loudness_cell(&ctx);
+                assert_eq!(reading.label, "-26.2 LUFS");
+                assert!(reading.hint.contains("-12.4 dBTP"));
+                assert!(reading.hint.contains(&tr::leveling_saved()));
+                let mut frame = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(920., 620.),
+                        )),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        if stage {
+                            app.draw_stage_column(ui, None);
+                        } else {
+                            app.draw_rail(ui);
+                            app.draw_playback_bar(ui, None);
+                        }
+                    },
+                );
+                frame.textures_delta.clear();
+                for expected in [tr::shell_loudness(), reading.label] {
+                    assert!(frame.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t)
+                        if t.galley.job.text == expected && !t.galley.elided && s.clip_rect.contains_rect(t.visual_bounding_rect()))),
+                        "missing {expected}, stage={stage}");
+                }
+            }
+        });
     }
 }
 

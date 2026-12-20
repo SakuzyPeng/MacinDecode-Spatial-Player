@@ -491,8 +491,6 @@ impl PlayerApp {
     )]
     fn draw_stage_table(&mut self, ui: &mut egui::Ui, zone: Rect) {
         let painter = ui.painter_at(zone.expand(1.0));
-        let label_width = 64.0;
-        let value_width = (zone.width() - label_width) / 2.0;
         let output = self.output.snapshot().clone();
         let decoder = self.decoder.snapshot().clone();
         let format = self
@@ -527,8 +525,14 @@ impl PlayerApp {
                 settings.head_source.name(),
                 head.status.name(),
             ),
-            (tr::stage_row_leveling(), String::new(), String::new()),
+            (tr::shell_loudness(), String::new(), String::new()),
         ];
+        let label_width = rows.iter().fold(64.0_f32, |width, (label, ..)| {
+            let name =
+                painter.layout_no_wrap(label.clone(), FontId::proportional(11.), theme::LABEL);
+            width.max(INSET + name.size().x.ceil())
+        });
+        let value_width = (zone.width() - label_width) / 2.0;
         hline(
             &painter,
             zone.left(),
