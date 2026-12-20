@@ -1,9 +1,7 @@
-## PoseBridge 设备窗口（src/posebridge/ui.rs、ui/device.rs、ui/calibration.rs），以及它从
+## PoseBridge 内嵌工具（src/posebridge/ui.rs、ui/device.rs、ui/calibration.rs），以及它从
 ## posebridge 各模块取用的标签。PoseBridge、BLE、USB、SAVE、CALSW 和传感器寄存器名是名称。
 ## 设备和工作线程的错误、传感器库写出的操作记录保持原样。数字已格式化。
 
-pb-window-title = MacinDecode Spatial Player PoseBridge
-pb-tab-tracking = 追踪
 pb-tab-device = 设备配置
 pb-tab-maintenance = 维护
 pb-tab-magnetic = 磁力计校准
@@ -154,7 +152,7 @@ pb-baud = 波特率
 pb-ble-throughput = 请求更高的 BLE 吞吐量（Windows 11+）
 pb-mounting = 安装方向
 pb-mounting-axes = 分别指向头部右方、前方和上方的传感器轴
-pb-mounting-right-handed = 请使用右手系，在“安装检查”中验证三轴。
+pb-mounting-right-handed = 三个轴须组成右手系。
 pb-acquisition-section = 采集
 pb-input-automatic = 读取当前数据流格式
 pb-input-registers = 轮询四元数寄存器
@@ -192,7 +190,7 @@ pb-setting-fusion = 融合模式
 pb-saved-settings = 已保存的设备设置
 pb-calibration-reference = 校准与参考
 pb-saved-note = 这些操作会写入传感器保存的设置。
-pb-calibration-note = 这些操作不会发送 Flash 保存。聆听方向的回中在顶栏。
+pb-calibration-note = 不会写入闪存。聆听方向可在预览上方回中。
 pb-magnetic-calibration = 磁场校准…
 pb-magnetic-own-page = 有单独的页面，运行时会读取磁场。
 pb-device = 设备：{ $device }
@@ -202,9 +200,6 @@ pb-cancel = 取消
 ## “磁场”页。
 
 pb-mag-session = 磁场会话
-pb-mag-before-title = 校准前
-pb-mag-during-title = 校准中
-pb-mag-after-title = 校准后
 pb-mag-before = 校准前
 pb-mag-during = 校准中
 pb-mag-after = 校准后
@@ -230,10 +225,10 @@ pb-mag-save-sent = SAVE 已发送。断电后能否保留未经验证。
 pb-mag-nothing-saved = 尚未保存任何内容。
 pb-mag-save = 保存当前设备设置…
 pb-mag-again = 再校准一次…
-pb-mag-then-check = 然后连接，在“追踪”页确认聆听方向稳定。离散度只说明读数彼此一致。
+pb-mag-then-check = 然后连接传感器，确认预览中的聆听方向稳定。离散度只说明读数彼此一致。
 pb-mag-mounting = 安装方向：{ $mounting }
 pb-mag-headset-axes = 网格和每条提示都按头戴设备的轴绘制，所以安装方向错了，每一条都会指错方向。
-pb-mag-check-mounting = 在“追踪”页检查安装方向
+pb-mag-check-mounting = 前往安装检查
 pb-mag-still-active = { $device } 上的校准可能仍在进行。打开会话以观察并在那里结束它，或在上方栏中结束。
 pb-mag-closing = 正在关闭会话…
 pb-mag-closing-note = PoseBridge 会先结束这个会话启动的校准，再释放传感器。
@@ -246,7 +241,7 @@ pb-mag-sweep-summary = { $sweep } · { $covered } / { $cells } 个方向 · 离�
 pb-mag-centre-suffix = 中心偏移 { $offset }
 pb-mag-open = 打开磁场会话
 pb-mag-waiting = 正在等待上一个操作完成。
-pb-mag-choose-sensor = 在“设备”页选择传感器。
+pb-mag-choose-sensor = 请在听众预览旁选择传感器。
 pb-mag-mounting-first = 先设置传感器安装方向：校准提示按头戴设备的轴绘制。
 pb-mag-explain = 磁场会话会在你转动头戴设备时读取传感器报告的磁场，并画出读数来自哪些方向。
 pb-mag-explain-tracking = 整个会话期间头部追踪会停止，聆听方向保持在原处。
@@ -260,7 +255,7 @@ pb-mag-marker = 标记表示头戴设备看到的磁场，所以它与头戴设�
 pb-mag-every-direction = 这次扫描已读取了每个方向。
 pb-mag-collecting = 正在收集读数：已有 { $readings } 个。请慢慢转动。
 pb-mag-coverage = { $covered } / { $cells } 个方向 · { $readings } 个读数
-pb-mag-not-progress = 覆盖不等于进度：网格填满只说明每个方向都读过，不说明传感器已校准好。
+pb-mag-not-progress = 覆盖只表示哪些方向已有读数，不能判断校准是否成功。
 pb-mag-spread = 离散度
 pb-mag-spread-before = 校准前离散度
 pb-mag-spread-after = 校准后离散度
@@ -312,3 +307,18 @@ pb-angular-velocity = 角速度
 pb-accel-label = 加速度
 pb-delivery-label = 主机交付
 pb-time-label = 样本时钟
+
+pb-mag-directions = 方向覆盖
+pb-mag-target = 下一步动作
+pb-mag-environment = 周围环境
+pb-mag-waiting-field = 等待磁场读数
+pb-mag-box = 目标方向
+pb-mag-point = 当前磁场指向
+pb-mag-follow = 按提示转动耳机，让方点进入目标框。
+pb-mag-spread-hint = 越低表示场强越一致
+
+pb-mag-save-short = 保存到设备…
+
+pb-angle-reference = 角度参考
+pb-reference-warning = 将改变传感器参考方向并保存到设备。
+pb-fusion-summary = 九轴使用磁力计。切换模式可能改变参考方向。

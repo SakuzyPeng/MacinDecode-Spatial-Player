@@ -2,7 +2,7 @@
 
 本文是磁校准引导的设计契约：流程怎么走、覆盖网格怎么画、中心和指示怎么算、从 PoseBridge 的磁场会话里拿什么。
 播放器钉在 PoseBridge 0.7（`bfac1ec`），`service.rs` 已接上它的独立磁场会话；覆盖网格的算术在
-`src/posebridge/coverage.rs`，会话读数的分轮在 `src/posebridge/magnetic.rs`，设备窗口的 **Magnetic** 页在
+`src/posebridge/coverage.rs`，会话读数的分轮在 `src/posebridge/magnetic.rs`，头部追踪页内的 **磁力计校准** 页签在
 `src/posebridge/ui/calibration.rs`，都带单元测试。
 
 ## 现状与边界
@@ -37,7 +37,7 @@ Maintenance 页的“校准与参考方向”分栏原先有 `MagStart`，走会
 只在回读验证之后出现。然后**再扫一轮**：校准后的离散度只能来自校准后的读数，所以结束校准后要请用户拿同一张
 网格再转一遍——原型画布的“结束后”一页直接给出了校准后的数字，漏掉了这一步。前后对比只在两轮都
 `complete()` 时出现，覆盖不同的两轮读数，离散度不可比。再往下是播放器自己的拟合中心、醒目的“未保存”和单独
-确认的 **Save current device settings**（与 Maintenance 页同名），最后提示连接后在 Tracking 页确认听音方向
+确认的 **Save current device settings**（与 Maintenance 页同名），最后提示连接后在听众预览中确认听音方向
 稳得住：离散度只说明磁力计读数自洽，是否变成了稳定的听感，要靠那一步。专门的 yaw 回正检查还没有做。
 
 三轮都在同一个磁场会话里，按会话的 `phase` 分开：发 `mag_start` 之前的 `Monitoring` 是校准前，`Calibrating`
@@ -178,7 +178,7 @@ worker 每轮用会话的游标取一次批次，交给 `magnetic::Run`。读数
 
 ## 面板
 
-设备窗口的 **Magnetic** 页，`src/posebridge/ui/calibration.rs`。画这一页不碰硬件，会话只从 **Open magnetic
+头部追踪页内的 **磁力计校准** 页签，`src/posebridge/ui/calibration.rs`。画这一页不碰硬件，会话只从 **Open magnetic
 session** 打开；打不开时按用户要修的顺序就地写出原因：没选设备、安装不是真旋转、配置无效、`admit` 拒绝
 （例如正在跟踪）。
 
@@ -197,7 +197,7 @@ session** 打开；打不开时按用户要修的顺序就地写出原因：没�
 `Saving` 归 After：页面只在结束之后提供保存。已用时间取会话统计窗口的 `elapsed_ns`，窗口在开始核验成功时
 重置，所以 `Starting` 期间不显示。
 
-会话里的按钮都问 `View::refusal`（`admits` 的另一面）：会拒收就禁用，原因写在按钮行下方，同一条只写一次；
+会话里的按钮都问 `View::refusal`（`admits` 的另一面）：会拒收就禁用，原因显示在读数下方，避免回读时网格移动；
 会话上一条操作还是 `Running` 也禁用，PoseBridge 那时会以 Busy 拒收。开始和保存走确认框，确认框同样问
 `refusal`，所以会话里阶段读作忙也能确认；结束直接发。连接栏的忙碌按钮在会话中改叫 **Close session**，是任何
 阶段都在的出口：关闭时 PoseBridge 替本会话开始的校准收尾，锁存照“service 里的会话”一节的规则保留。
@@ -214,7 +214,7 @@ session** 打开；打不开时按用户要修的顺序就地写出原因：没�
 ## 视觉
 
 - 圆角一律为 0，与 `theme.rs` 的 `CornerRadius::ZERO` 一致。
-- 目标格用四条 INK 发丝线框出，与 `mesh.rs` 的 `add_floor_ring` 是同一个器件；同一时刻只有一个。
+- 目标格用 2 点宽的 INK 内框标出，与 `mesh.rs` 的 `add_floor_ring` 是同一个器件；同一时刻只有一个。
 - 格线分三级，取自地面尺的分级：格线 `#CFC4B3`（BORDER 向 MUTED 按 `FLOOR_GRID_CONTRAST` 的 0.35 插值），
   中心轴（FORWARD 竖线与地平线）`#7A6B57` 最重，外框沿用 BORDER。
 - 格色：未采样用 STAGE；已采样从 ACCENT_SOFT 向 ACCENT 按读数数插值，到 `FULL_AT`（6）饱和，之后不再变，
@@ -228,10 +228,10 @@ session** 打开；打不开时按用户要修的顺序就地写出原因：没�
   Right、Back）。区间写法不用：Noto Sans CJK 把“…”画成居中的三点。
 - 最新读数画成 7 px 的 INK 方块，SURFACE 描边。位置取 `coverage::place`，分箱用的是同一个换算，所以标记一定
   落在它计数的格子里（两处测试钉住）。
-- 指示是页面上唯一放大的一行（17 px），下面一行小字：标记是耳机眼中的磁场，和耳机反着走，照文字做。目标在
+- 方向提示和覆盖数放在图左边，目标动作字号为 17 点。右边的图例说明标记是耳机眼中的磁场，和耳机反着走。目标在
   屏幕下方时指示可能是“前端上翘”，这是对的，也正是最容易让人去“推方块”的地方。
-- 离散度旁是一条 0–12% 的短标尺，3% 与 8% 两道刻度；前后两轮放在同一个 `Grid` 里对齐。
-- 按钮一律按文字宽度：`ui.columns` 会把单独一个按钮拉满列宽。
+- 离散度旁是一条 0–12% 的短标尺，3% 与 8% 两道刻度；前后两轮都按设置页的列宽对齐。
+- 图带高 174 点，等于三格导航。方格按剩余宽度自适应，最大边长 31 点。会话命令使用右侧操作列，三段阶段指示由传感器回读驱动。
 - 手册里的两张图 `magnetic-grid.svg`、`magnetic-turn.svg` 由 `scripts/generate-readme-diagrams.py` 生成，
   网格的列数行数、`FULL_AT`、标记尺寸和线色都转录在它顶部的一个块里；这里改了，那个块要跟着改。两张图画的是
   同一时刻，目标格与指示按 `coverage::towards` 核对过：图里的指示若与目标对不上，教的恰好是反的。

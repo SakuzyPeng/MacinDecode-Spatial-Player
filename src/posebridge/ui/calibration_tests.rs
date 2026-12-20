@@ -424,7 +424,7 @@ fn a_mounting_that_cannot_carry_the_guidance_keeps_the_session_shut() {
     let mut prefs = Preferences::default();
     let mut panel = Panel::default();
     let texts = drawn(&mut panel, &prefs, &service, &View::default());
-    assert!(shows(&texts, "Choose a sensor on the Device page."));
+    assert!(shows(&texts, "Choose a sensor in the sensor menu."));
     prefs.device = Device {
         mounting: [2, 1, 3],
         ..device()
@@ -445,5 +445,105 @@ fn a_mounting_that_cannot_carry_the_guidance_keeps_the_session_shut() {
         &texts,
         "Disconnect or finish the current operation first"
     ));
+    assert_eq!(service.view().request, 0);
+}
+
+#[test]
+fn the_live_grid_stays_in_its_band_during_command_verification() {
+    let service = Service::new();
+    let prefs = Preferences {
+        device: device(),
+        ..Default::default()
+    };
+    let mut captured = session(sphere(1, 40, Calibrating), Calibrating);
+    let current = captured.sweep(Sweep::During);
+    let target = current.next.unwrap().cell;
+    let latest = current.latest.unwrap();
+    let mut panel = Panel::default();
+    for busy in [false, true] {
+        if busy {
+            let mut operation = pb::OperationStatus::new("mag_stop".into());
+            operation.outcome = pb::OperationOutcome::Running;
+            captured.operation = Some(operation);
+        }
+        let view = view(Phase::Magnetic, Some(captured.clone()));
+        for lang in crate::i18n::Language::ALL {
+            crate::i18n::with_language(lang, || {
+                for (width, scale) in [(636., 1.), (740., 1.25), (897., 1.5), (1228., 2.)] {
+                    let context = egui::Context::default();
+                    theme::install(&context);
+                    let bounds =
+                        egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 950.));
+                    let mut raw = egui::RawInput {
+                        screen_rect: Some(bounds),
+                        ..Default::default()
+                    };
+                    raw.viewports
+                        .get_mut(&egui::ViewportId::ROOT)
+                        .unwrap()
+                        .native_pixels_per_point = Some(scale);
+                    let mut out =
+                        context.run_ui(raw, |ui| panel.calibration(ui, &prefs, &service, &view));
+                    out.textures_delta.clear();
+                    super::super::layout_tests::assert_text_fits(&out);
+                    let cols = rows::Columns::new(bounds);
+                    let plot = egui::Rect::from_min_max(
+                        egui::pos2(cols.name_end, 39.),
+                        egui::pos2(cols.actions_start, 213.),
+                    );
+                    let shapes = out
+                        .shapes
+                        .iter()
+                        .filter(|s| s.clip_rect == plot)
+                        .collect::<Vec<_>>();
+                    let rects = shapes
+                        .iter()
+                        .filter_map(|s| match &s.shape {
+                            egui::Shape::Rect(r) => Some(r),
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>();
+                    let cells = rects
+                        .iter()
+                        .filter(|r| {
+                            r.stroke.width == 0.
+                                && (r.rect.width() - r.rect.height()).abs() < 0.01
+                                && r.rect.width() >= 20.
+                        })
+                        .collect::<Vec<_>>();
+                    assert_eq!(cells.len(), CELLS, "{plot:?} at {scale}×");
+                    let area = cells[0].rect.union(cells[CELLS - 1].rect);
+                    assert!(plot.contains_rect(area));
+                    assert!(rects.iter().any(|r| r.rect == cell_rect(area, target)
+                        && r.stroke.color == theme::INK
+                        && (r.stroke.width - 2.).abs() < 0.01));
+                    assert!(
+                        rects
+                            .iter()
+                            .any(|r| r.rect.size() == egui::Vec2::splat(MARKER)
+                                && r.rect.center().distance(marker(area, latest)) < 0.01)
+                    );
+                    for item in shapes {
+                        if let egui::Shape::Text(t) = &item.shape {
+                            assert!(
+                                plot.contains_rect(t.visual_bounding_rect()),
+                                "{} outside {plot:?}",
+                                t.galley.job.text
+                            );
+                        }
+                    }
+                    let threshold_marks = out
+                        .shapes
+                        .iter()
+                        .filter(|s| {
+                            matches!(&s.shape,egui::Shape::LineSegment{points:[a,b],stroke}
+                            if a.y>213.&&b.y<251.&&stroke.color==MUTED_DEEP)
+                        })
+                        .count();
+                    assert_eq!(threshold_marks, 2);
+                }
+            });
+        }
+    }
     assert_eq!(service.view().request, 0);
 }

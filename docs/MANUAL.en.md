@@ -1112,7 +1112,7 @@ covered, and the window comes back to show why.
 
 #### Magnetic calibration
 
-**Magnetic calibration has its own page, Magnetic.** Opening the page reads nothing; **Open magnetic session** does,
+Open **Head Tracking → PoseBridge tools → Magnetic calibration** to preview the empty grid. **Open magnetic session** starts reading,
 and the session holds the sensor exclusively, so head tracking stops for as long as it lasts and the listening
 direction holds where it was (playback carries on). The top bar's button reads **Close session** meanwhile. The session
 reads the field the sensor reports five times a second, writes nothing by itself, and draws where the readings have
@@ -1124,18 +1124,18 @@ number on the page is a verdict on the sensor's calibration.
 ![The magnetic coverage grid enlarged: twelve columns of heading from behind through left, forward and right to behind again, by four rows of elevation split at +30°, 0° and −30°. Read cells deepen with their readings up to six. The outlined empty cell is the target, the small square just left of it is the latest reading, and the page says Turn it to its left underneath.](../assets/readme/magnetic-grid.svg)
 
 The grid is drawn in headset axes, so the page needs a right-handed mounting and will not open a session without one
-— a wrong mounting would turn every instruction around. **Check the mounting on Tracking** leads to the three motions
+— a wrong mounting would turn every instruction around. **Check mounting** leads to the three motions
 above.
 
 Leave the sensor on the headset, take the headset off and turn it slowly in your hands: the drivers' magnets are
 calibrated in with the sensor, and a neck reaches too few directions. Keep a metre from steel furniture, monitor arms,
 speakers, phones and laptops, or they are calibrated in as if they were the Earth's field.
 
-The page walks through three sweeps of the same grid:
+The indicator follows the sensor through three sweeps of the same grid.
 
 1. **Before.** Turn the headset until the grid fills. This sweep is what the calibration is judged against; starting
    without it leaves nothing to compare. **Start calibration…** confirms and starts one.
-2. **During.** A banner keeps the device and the elapsed time in view, and **End calibration** is the only operation.
+2. **During.** The session row shows elapsed time. Choose **End calibration** to stop.
    It never times out, and quitting waits for an end verified by readback.
 3. **After.** Sweep once more: only readings taken after the end can say what the calibration changed. Once both the
    before and after sweeps have read every direction, the page compares them — the spread of the field's strength
@@ -1143,7 +1143,7 @@ The page walks through three sweeps of the same grid:
    the device applies the calibration to its own output; only then do the spreads compare.
 
 **Chase the outlined cell.** One cell is outlined, the nearest direction not read yet, and a small square marks where
-the latest reading falls. The large line under the grid names the motion that brings the reading there: tip the front
+the latest reading falls. The instruction on the left of the grid names the motion that brings the reading there: tip the front
 up or down, turn it left or right, roll it left or right. The square is the field as the headset sees it, and the
 field holds still, so the square moves *against* the headset — follow the words, not the square. An instruction stays
 a moment before another replaces it, so two nearly equal motions do not flicker. When the readings lie close to one

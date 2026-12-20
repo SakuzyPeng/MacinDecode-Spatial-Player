@@ -14,23 +14,6 @@ use std::time::{Duration, Instant};
 /// look up and come back without hurrying, short enough not to be a pose.
 const CAPTURE: Duration = Duration::from_secs(4);
 
-fn wide(ui: &egui::Ui) -> bool {
-    ui.available_width() >= 800.
-}
-fn section<R>(ui: &mut egui::Ui, title: &str, contents: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    egui::Frame::new()
-        .fill(crate::theme::SURFACE)
-        .stroke(egui::Stroke::new(1., crate::theme::BORDER))
-        .inner_margin(12)
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.strong(title);
-            ui.add_space(6.);
-            contents(ui)
-        })
-        .inner
-}
-
 /// Calibration belongs to one device configuration and acquisition/reference
 /// epoch. A connection can change while looking at another page.
 #[derive(Clone, PartialEq, Eq)]
@@ -1113,27 +1096,30 @@ mod tests {
             Tab::Diagnostics,
         ] {
             panel.tab = tab;
-            for _ in 0..2 {
-                let mut output = context.run_ui(
-                    egui::RawInput {
-                        screen_rect: Some(egui::Rect::from_min_size(
-                            egui::Pos2::ZERO,
-                            egui::vec2(636., 1200.),
-                        )),
-                        ..Default::default()
-                    },
-                    |ui| {
-                        let area = rows::band(ui, 232.).with_min_x(232.);
-                        panel.draw_inline(
-                            ui,
-                            &mut prefs,
-                            &HeadSnapshot::default(),
-                            &service,
-                            Some(area),
-                        );
-                    },
-                );
+            for language in crate::i18n::Language::ALL {
+                let mut output = crate::i18n::with_language(language, || {
+                    context.run_ui(
+                        egui::RawInput {
+                            screen_rect: Some(egui::Rect::from_min_size(
+                                egui::Pos2::ZERO,
+                                egui::vec2(636., 1200.),
+                            )),
+                            ..Default::default()
+                        },
+                        |ui| {
+                            let area = rows::band(ui, 232.).with_min_x(232.);
+                            panel.draw_inline(
+                                ui,
+                                &mut prefs,
+                                &HeadSnapshot::default(),
+                                &service,
+                                Some(area),
+                            );
+                        },
+                    )
+                });
                 output.textures_delta.clear();
+                super::layout_tests::assert_text_fits(&output);
                 assert_eq!(output.viewport_output.len(), 1);
                 assert!(!output.shapes.is_empty());
             }

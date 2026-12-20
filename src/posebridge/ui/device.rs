@@ -227,13 +227,15 @@ impl Panel {
             }
         }
         let cell = grid.row(ui, &tr::pb_mounting());
-        let [axes, rest] = rows::split(ui, cell);
-        for (index, area) in rows::thirds(ui, axes).into_iter().enumerate() {
-            let name = format!(
-                "{} {}",
-                crate::posebridge::mounting::direction(index),
-                axis_name(prefs.device.mounting[index])
-            );
+        let [mapping, rest] = rows::split(ui, cell);
+        for (index, area) in rows::thirds(ui, mapping).into_iter().enumerate() {
+            let axis = prefs.device.mounting[index];
+            let direction = crate::posebridge::mounting::direction(index);
+            let name = if axis == 0 {
+                direction
+            } else {
+                format!("{direction} {}", axis_name(axis))
+            };
             let trigger = rows::menu(ui, area, "mount", &name, editable)
                 .on_hover_text(tr::pb_mounting_axes());
             if editable {
@@ -332,7 +334,8 @@ impl Panel {
             &[(false, tr::pb_nine_axis()), (true, tr::pb_six_axis())],
             editable,
         );
-        rows::text(ui, note, &tr::pb_fusion_note(), theme::LABEL);
+        rows::text(ui, note, &tr::pb_fusion_summary(), theme::LABEL)
+            .on_hover_text(tr::pb_fusion_note());
         let cell = grid.row(ui, &tr::pb_enhanced_data());
         let [desc, action] = rows::at(ui, cell, rows::Columns::new(ui.max_rect()).actions_start);
         let profile = enhanced_profile((self.draft.rate == 20).then_some(7)) as u16;
@@ -502,7 +505,7 @@ impl Panel {
             }
             rows::text(ui, detail, &note, theme::LABEL);
         }
-        let cell = grid.row(ui, &tr::pb_mounting());
+        let cell = grid.row(ui, &tr::pb_angle_reference());
         let [action, text] = rows::split(ui, cell);
         let command = pb::DeviceCommand::AngleReference;
         if rows::action(
@@ -516,7 +519,8 @@ impl Panel {
         {
             self.confirmation = Some((prefs.device.clone(), command.clone()));
         }
-        rows::text(ui, text, &command_effect(&command), theme::LABEL);
+        rows::text(ui, text, &tr::pb_reference_warning(), theme::LABEL)
+            .on_hover_text(command_effect(&command));
         let cell = grid.row(ui, &tr::pb_tab_magnetic());
         let [action, text] = rows::split(ui, cell);
         if rows::action(

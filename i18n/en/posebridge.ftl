@@ -1,11 +1,9 @@
-## The PoseBridge device window (src/posebridge/ui.rs, ui/device.rs,
+## The inline PoseBridge tools (src/posebridge/ui.rs, ui/device.rs,
 ## ui/calibration.rs) and the labels it draws from the posebridge modules.
 ## PoseBridge, BLE, USB, SAVE, CALSW and sensor register names are names.
 ## Device and worker errors, and the operation records the sensor library
 ## writes, come through as they are. Numbers arrive formatted.
 
-pb-window-title = MacinDecode Spatial Player PoseBridge
-pb-tab-tracking = Tracking
 pb-tab-device = Device setup
 pb-tab-maintenance = Maintenance
 pb-tab-magnetic = Magnetic calibration
@@ -156,7 +154,7 @@ pb-baud = Baud
 pb-ble-throughput = Request higher BLE throughput (Windows 11+)
 pb-mounting = Mounting
 pb-mounting-axes = Sensor axes pointing toward head right, forward and up
-pb-mounting-right-handed = Use a right-handed mounting. Verify all three motions in Mounting check.
+pb-mounting-right-handed = Use a right-handed axis mapping.
 pb-acquisition-section = Acquisition
 pb-input-automatic = Read current stream format
 pb-input-registers = Poll quaternion registers
@@ -194,7 +192,7 @@ pb-setting-fusion = Fusion mode
 pb-saved-settings = Saved device settings
 pb-calibration-reference = Calibration and reference
 pb-saved-note = These operations write the sensor's saved settings.
-pb-calibration-note = These operations do not send Flash save. Listening Recenter is in the top bar.
+pb-calibration-note = No Flash write. Recenter above the preview.
 pb-magnetic-calibration = Magnetic calibration…
 pb-magnetic-own-page = Has its own page, which reads the field while it runs.
 pb-device = Device: { $device }
@@ -204,9 +202,6 @@ pb-cancel = Cancel
 ## The Magnetic page.
 
 pb-mag-session = Magnetic session
-pb-mag-before-title = Before calibration
-pb-mag-during-title = During calibration
-pb-mag-after-title = After calibration
 pb-mag-before = Before
 pb-mag-during = During
 pb-mag-after = After
@@ -232,10 +227,10 @@ pb-mag-save-sent = SAVE sent. Whether it survives a power cycle is not verified.
 pb-mag-nothing-saved = Nothing has been saved.
 pb-mag-save = Save current device settings…
 pb-mag-again = Calibrate again…
-pb-mag-then-check = Then connect and check that the listening direction holds on Tracking. The spread says only that the readings agree with one another.
+pb-mag-then-check = Reconnect and check that the listening direction holds in the preview. Spread measures only the consistency of the readings.
 pb-mag-mounting = Mounting: { $mounting }
 pb-mag-headset-axes = The grid and every instruction are drawn in headset axes, so a wrong mounting points each one the wrong way.
-pb-mag-check-mounting = Check the mounting on Tracking
+pb-mag-check-mounting = Check mounting
 pb-mag-still-active = Calibration may still be active on { $device }. Open a session to watch it and end it there, or end it in the bar above.
 pb-mag-closing = Closing the session…
 pb-mag-closing-note = PoseBridge ends a calibration this session started before it lets go of the sensor.
@@ -248,7 +243,7 @@ pb-mag-sweep-summary = { $sweep } · { $covered } / { $cells } directions · spr
 pb-mag-centre-suffix = centre offset { $offset }
 pb-mag-open = Open magnetic session
 pb-mag-waiting = Waiting for the last operation to finish.
-pb-mag-choose-sensor = Choose a sensor on the Device page.
+pb-mag-choose-sensor = Choose a sensor in the sensor menu.
 pb-mag-mounting-first = Set the sensor mounting first: calibration guidance is drawn in headset axes.
 pb-mag-explain = A magnetic session reads the field the sensor reports while you turn the headset, and draws which directions it has come from.
 pb-mag-explain-tracking = Head tracking stops for the whole session. The listening direction holds where it was.
@@ -262,7 +257,7 @@ pb-mag-marker = The marker is the field as the headset sees it, so it moves agai
 pb-mag-every-direction = Every direction has been read in this sweep.
 pb-mag-collecting = Collecting readings: { $readings } so far. Turn slowly.
 pb-mag-coverage = { $covered } / { $cells } directions · { $readings } readings
-pb-mag-not-progress = Coverage is not progress: a full grid says every direction was read, not that the sensor is calibrated.
+pb-mag-not-progress = Coverage shows which directions have readings.
 pb-mag-spread = Spread
 pb-mag-spread-before = Spread before
 pb-mag-spread-after = Spread after
@@ -314,3 +309,18 @@ pb-angular-velocity = Angular velocity
 pb-accel-label = Acceleration
 pb-delivery-label = Host delivery
 pb-time-label = Sample clock
+
+pb-mag-directions = Direction coverage
+pb-mag-target = Next motion
+pb-mag-environment = Surroundings
+pb-mag-waiting-field = Waiting for readings
+pb-mag-box = Target direction
+pb-mag-point = Current field
+pb-mag-follow = Turn as directed to bring the point into the box.
+pb-mag-spread-hint = Lower values indicate more consistent field strength.
+
+pb-mag-save-short = Save settings…
+
+pb-angle-reference = Angle reference
+pb-reference-warning = Changes the sensor reference and writes to Flash.
+pb-fusion-summary = Nine-axis uses the magnetometer. Switching may change heading.

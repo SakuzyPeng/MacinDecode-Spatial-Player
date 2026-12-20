@@ -192,7 +192,13 @@ fn paint_text(
         colour,
         (cell.width() - inset - inset.min(8.)).max(1.),
     );
-    job.wrap.max_rows = if cell.height() < 34. { 1 } else { 2 };
+    job.wrap.max_rows = if cell.height() < 34. {
+        1
+    } else if cell.height() < 56. {
+        2
+    } else {
+        3
+    };
     let galley = painter.layout_job(job);
     let elided = galley.elided;
     let pos = pos2(cell.left() + inset, text_top(cell, &galley));
@@ -402,16 +408,25 @@ pub(crate) fn menu(
             theme::STAGE
         },
     );
+    let compact = cell.width() < 110.;
+    let (inset, space, font) = if compact {
+        (5., 22., 10.5)
+    } else {
+        (10., 32., 11.5)
+    };
     shell::text(
         inner.painter(),
-        pos2(cell.left() + 10., cell.center().y),
-        cell.width() - 32.,
+        pos2(cell.left() + inset, cell.center().y),
+        cell.width() - space,
         label,
-        FontId::proportional(11.5),
+        FontId::proportional(font),
         theme::TEXT,
     );
     if enabled {
-        let centre = pos2(cell.right() - 13., cell.center().y);
+        let centre = pos2(
+            cell.right() - if compact { 9. } else { 13. },
+            cell.center().y,
+        );
         inner.painter().add(egui::Shape::convex_polygon(
             vec![
                 centre + vec2(-4., -2.),

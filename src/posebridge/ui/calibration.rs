@@ -7,8 +7,8 @@
 //! the listener or a renderer, and drawing the page opens nothing: a session
 //! starts from its own button.
 use super::{
-    Command, Panel, Phase, Preferences, Service, Tab, View, configuration, egui, mounting_words,
-    operation_lines, pb, section, wide,
+    Command, Panel, Phase, Preferences, Service, Style, Tab, View, configuration, egui,
+    mounting_words, operation_lines, pb, rows, ui_kit,
 };
 use crate::i18n::tr;
 use crate::posebridge::coverage::{self, CELLS, COLUMNS, ROWS};
@@ -156,135 +156,169 @@ impl Panel {
         let stage = Stage::of(view);
         let session = view.magnetic_session.as_ref();
         if let (Some(sweep), Some(session)) = (stage.sweep(), session) {
-            if stage == Stage::During {
-                self.calibrating(ui, service, view, session);
-            }
+            let disabled = self.sweep_header(ui, service, view, session, sweep);
             let snapshot = session.sweep(sweep);
             let next = self.instruction.hold(sweep, snapshot, Instant::now());
-            let title = match sweep {
-                Sweep::Before => tr::pb_mag_before_title(),
-                Sweep::During => tr::pb_mag_during_title(),
-                Sweep::After => tr::pb_mag_after_title(),
-            };
-            pair(
-                ui,
-                (&title, |ui: &mut egui::Ui| sweep_view(ui, snapshot, next)),
-                (&tr::pb_mag_session(), |ui: &mut egui::Ui| {
-                    self.session(ui, service, view, stage, session);
-                }),
-            );
+            sweep_view(ui, snapshot, next, Some(session));
+            if sweep == Sweep::After {
+                comparison(ui, session.sweep(Sweep::Before), snapshot, session.units);
+            } else {
+                readings(ui, snapshot, session.units);
+            }
+            for message in disabled {
+                note(ui, &message, MUTED_DEEP);
+            }
+            self.sweep_notes(ui, service, view, session, sweep);
             return;
         }
+        self.instruction = Instruction::default();
         match (stage, session) {
             (Stage::External, Some(session)) => {
-                self.external(ui, service, view, session);
+                let line = rows::band(ui, ui_kit::table::HEADER);
+                let body = rows::label(ui, line, &tr::pb_mag_session());
+                let [status, buttons] = rows::at(ui, body, rows::Columns::new(line).actions_start);
+                rows::text(ui, status, &tr::pb_mag_external(), theme::WARNING);
+                for reason in self.session_buttons(
+                    ui,
+                    service,
+                    view,
+                    session,
+                    buttons,
+                    &[
+                        (
+                            tr::pb_end_calibration(),
+                            Action::Send(pb::DeviceCommand::MagStop),
+                        ),
+                        (tr::pb_close_session(), Action::Close),
+                    ],
+                ) {
+                    note(ui, &reason, MUTED_DEEP);
+                }
+                note(ui, &tr::pb_mag_external_note(), theme::WARNING);
+                note(ui, &tr::pb_mag_external_end(), theme::WARNING);
+                details(ui, session, true);
             }
-            (Stage::Ended, Some(session)) => {
-                section(ui, &tr::pb_mag_session(), |ui| {
-                    self.ended(ui, prefs, service, view, session);
-                });
-            }
+            (Stage::Ended, Some(session)) => self.ended(ui, prefs, service, view, session),
             (Stage::Opening, _) => {
-                section(ui, &tr::pb_mag_session(), |ui| {
-                    ui.strong(device_name(view));
-                    ui.colored_label(MUTED_DEEP, tr::pb_mag_opening());
-                    if action(ui, true, &tr::pb_close_session()) {
-                        self.send(service, Command::Stop);
-                    }
-                });
+                let line = rows::band(ui, ui_kit::table::HEADER);
+                let body = rows::label(ui, line, &tr::pb_mag_session());
+                let [opening, close] = rows::at(ui, body, rows::Columns::new(line).actions_mid);
+                rows::text(
+                    ui,
+                    opening,
+                    &format!("{} · {}", device_name(view), tr::pb_mag_opening()),
+                    MUTED_DEEP,
+                );
+                if rows::action(ui, close, &tr::pb_close_session(), Style::Plain, true).clicked() {
+                    self.send(service, Command::Stop);
+                }
             }
-            _ => pair(
-                ui,
-                (&tr::pb_mag_intro_title(), introduction),
-                (&tr::pb_mag_session(), |ui: &mut egui::Ui| {
-                    self.intro(ui, prefs, service, view);
-                }),
-            ),
+            _ => self.intro(ui, prefs, service, view),
         }
     }
 
-    /// The banner a running calibration keeps above everything: which device,
-    /// for how long, and the one operation it takes.
-    fn calibrating(
+    /// The highlighted stage follows sensor readback. Only the adjacent
+    /// command buttons can start a transition.
+    fn sweep_header(
         &mut self,
         ui: &mut egui::Ui,
         service: &Service,
         view: &View,
         session: &magnetic::Session,
-    ) {
-        let headline = match session.phase {
-            pb::MagneticPhase::Starting => tr::pb_mag_starting(),
-            pb::MagneticPhase::Stopping => tr::pb_mag_ending(),
-            _ => tr::pb_mag_calibrating(),
+        sweep: Sweep,
+    ) -> Vec<String> {
+        let line = rows::band(ui, ui_kit::table::HEADER);
+        let columns = rows::Columns::new(line);
+        let body = rows::label(ui, line, &tr::pb_mag_session());
+        let [phases, rest] = rows::at(ui, body, columns.control_end);
+        stage_indicator(ui, phases, sweep);
+        let [status, buttons] = rows::at(ui, rest, columns.actions_start);
+        let description = match sweep {
+            Sweep::Before => tr::pb_mag_reading(),
+            Sweep::During => match session.phase {
+                pb::MagneticPhase::Starting => tr::pb_mag_starting(),
+                pb::MagneticPhase::Stopping => tr::pb_mag_ending(),
+                _ => tr::pb_mag_calibrating(),
+            },
+            Sweep::After => tr::pb_mag_sweep_again(),
         };
-        banner(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.colored_label(theme::WARNING, egui::RichText::new(headline).strong());
-                ui.label(device_name(view));
-                // The statistics window restarts at the verified start.
-                if session.phase != pb::MagneticPhase::Starting {
-                    ui.label(clock(session.statistics.elapsed_ns));
-                }
-            });
-            self.session_buttons(
+        let name = device_name(view);
+        let time = clock(session.statistics.elapsed_ns);
+        let caption = if sweep == Sweep::During && session.phase != pb::MagneticPhase::Starting {
+            if status.width() < 160. {
+                time
+            } else {
+                format!("{time} · {name}")
+            }
+        } else {
+            name
+        };
+        rows::text(
+            ui,
+            status,
+            &caption,
+            if sweep == Sweep::During {
+                theme::WARNING
+            } else {
+                theme::LABEL
+            },
+        )
+        .on_hover_text(format!("{} · {description}", device_name(view)));
+        match sweep {
+            Sweep::Before => self.session_buttons(
                 ui,
                 service,
                 view,
                 session,
+                buttons,
+                &[
+                    (
+                        tr::pb_mag_start(),
+                        Action::Confirm(pb::DeviceCommand::MagStart),
+                    ),
+                    (tr::pb_close_session(), Action::Close),
+                ],
+            ),
+            Sweep::During => self.session_buttons(
+                ui,
+                service,
+                view,
+                session,
+                buttons,
                 &[(
                     tr::pb_end_calibration(),
                     Action::Send(pb::DeviceCommand::MagStop),
                 )],
-            );
-            ui.small(tr::pb_mag_end_only());
-        });
-    }
-
-    /// The sensor calibrating on someone else's account.
-    fn external(
-        &mut self,
-        ui: &mut egui::Ui,
-        service: &Service,
-        view: &View,
-        session: &magnetic::Session,
-    ) {
-        banner(ui, |ui| {
-            ui.colored_label(
-                theme::WARNING,
-                egui::RichText::new(tr::pb_mag_external()).strong(),
-            );
-            ui.label(tr::pb_mag_external_note());
-            self.session_buttons(
+            ),
+            Sweep::After => self.session_buttons(
                 ui,
                 service,
                 view,
                 session,
+                buttons,
                 &[
                     (
-                        tr::pb_end_calibration(),
-                        Action::Send(pb::DeviceCommand::MagStop),
+                        if buttons.width() < 200. {
+                            tr::pb_mag_save_short()
+                        } else {
+                            tr::pb_mag_save()
+                        },
+                        Action::Confirm(pb::DeviceCommand::Save),
                     ),
                     (tr::pb_close_session(), Action::Close),
                 ],
-            );
-            ui.small(tr::pb_mag_external_end());
-        });
-        section(ui, &tr::pb_mag_session(), |ui| details(ui, session));
+            ),
+        }
     }
 
-    /// The session beside a sweep: what the readings say, and what can be done
-    /// next.
-    fn session(
+    fn sweep_notes(
         &mut self,
         ui: &mut egui::Ui,
         service: &Service,
         view: &View,
-        stage: Stage,
         session: &magnetic::Session,
+        sweep: Sweep,
     ) {
-        let units = session.units;
-        // Verifying a command pauses the reads for about as long as a reading
-        // stays fresh; that is not a stall.
         if !session.active
             && !matches!(
                 session.phase,
@@ -293,137 +327,102 @@ impl Panel {
                     | pb::MagneticPhase::Saving
             )
         {
-            ui.colored_label(theme::WARNING, tr::pb_mag_no_fresh());
+            note(ui, &tr::pb_mag_no_fresh(), theme::WARNING);
         }
-        match stage {
-            Stage::Before => {
-                ui.label(tr::pb_mag_reading());
-                readings(ui, session.sweep(Sweep::Before), units);
-                ui.add_space(6.);
-                ui.label(tr::pb_mag_fill_grid());
-                ui.small(tr::pb_mag_without_before());
-                self.session_buttons(
-                    ui,
-                    service,
-                    view,
-                    session,
-                    &[
+        match sweep {
+            Sweep::Before => {
+                note(ui, &tr::pb_mag_fill_grid(), theme::TEXT);
+                note(ui, &tr::pb_mag_without_before(), MUTED_DEEP);
+            }
+            Sweep::During => {
+                let state = match session.phase {
+                    pb::MagneticPhase::Starting => tr::pb_mag_starting(),
+                    pb::MagneticPhase::Stopping => tr::pb_mag_ending(),
+                    _ => tr::pb_mag_end_only(),
+                };
+                note(ui, &state, theme::WARNING);
+                note(ui, &tr::pb_mag_turn_slowly(), theme::TEXT);
+            }
+            Sweep::After => {
+                let line = rows::band(ui, ui_kit::table::HEADER);
+                let [state, buttons] = rows::at(ui, line, rows::Columns::new(line).actions_start);
+                if session.end_verified {
+                    rows::text(ui, state, &tr::pb_mag_end_verified(), SUCCESS_DEEP);
+                } else {
+                    rows::text(ui, state, &tr::pb_mag_end_unverified(), theme::WARNING);
+                }
+                let mut actions = vec![(
+                    tr::pb_mag_again(),
+                    Action::Confirm(pb::DeviceCommand::MagStart),
+                )];
+                if view.magnetic.is_some() {
+                    actions.insert(
+                        0,
                         (
-                            tr::pb_mag_start(),
-                            Action::Confirm(pb::DeviceCommand::MagStart),
+                            tr::pb_end_calibration(),
+                            Action::Send(pb::DeviceCommand::MagStop),
                         ),
-                        (tr::pb_close_session(), Action::Close),
-                    ],
-                );
-                // A start the sensor refused says why only here.
-                if let Some(operation) = &session.operation {
-                    ui.separator();
-                    operation_lines(ui, operation);
+                    );
                 }
-            }
-            Stage::During => {
-                readings(ui, session.sweep(Sweep::During), units);
-                ui.small(tr::pb_mag_turn_slowly());
-                if let Some(operation) = &session.operation {
-                    ui.separator();
-                    operation_lines(ui, operation);
+                for reason in self.session_buttons(ui, service, view, session, buttons, &actions) {
+                    note(ui, &reason, MUTED_DEEP);
                 }
+                if session
+                    .operation
+                    .as_ref()
+                    .is_some_and(|op| op.action == "save" && op.command_sent)
+                {
+                    note(ui, &tr::pb_mag_save_sent(), MUTED_DEEP);
+                } else {
+                    note(ui, &tr::pb_mag_nothing_saved(), theme::WARNING);
+                }
+                note(ui, &tr::pb_mag_sweep_again(), theme::TEXT);
+                note(ui, &tr::pb_mag_then_check(), MUTED_DEEP);
             }
-            Stage::After => self.after(ui, service, view, session),
-            _ => {}
         }
-        details(ui, session);
-    }
-
-    /// After an end: whether it was verified, the sweep after against the one
-    /// before, and saving.
-    fn after(
-        &mut self,
-        ui: &mut egui::Ui,
-        service: &Service,
-        view: &View,
-        session: &magnetic::Session,
-    ) {
-        let operation = session.operation.as_ref();
-        if session.end_verified {
-            ui.colored_label(SUCCESS_DEEP, tr::pb_mag_end_verified());
-        } else {
-            ui.label(tr::pb_mag_end_unverified());
-        }
-        if let Some(operation) = operation {
+        if let Some(operation) = &session.operation {
             operation_lines(ui, operation);
         }
-        ui.separator();
-        ui.label(tr::pb_mag_sweep_again());
-        comparison(
-            ui,
-            session.sweep(Sweep::Before),
-            session.sweep(Sweep::After),
-            session.units,
-        );
-        ui.separator();
-        if operation.is_some_and(|operation| operation.action == "save" && operation.command_sent) {
-            ui.colored_label(MUTED_DEEP, tr::pb_mag_save_sent());
-        } else {
-            ui.colored_label(
-                theme::WARNING,
-                egui::RichText::new(tr::pb_mag_nothing_saved()).strong(),
-            );
-        }
-        let mut actions = vec![
-            (tr::pb_mag_save(), Action::Confirm(pb::DeviceCommand::Save)),
-            (
-                tr::pb_mag_again(),
-                Action::Confirm(pb::DeviceCommand::MagStart),
-            ),
-            (tr::pb_close_session(), Action::Close),
-        ];
-        if view.magnetic.is_some() {
-            // Only a verified end clears the warning, whatever the sensor says.
-            actions.insert(
-                0,
-                (
-                    tr::pb_end_calibration(),
-                    Action::Send(pb::DeviceCommand::MagStop),
-                ),
-            );
-        }
-        self.session_buttons(ui, service, view, session, &actions);
-        ui.small(tr::pb_mag_then_check());
+        details(ui, session, false);
     }
 
     /// No session yet: which device, whether its mounting can carry the
     /// guidance, and the button that opens one.
     fn intro(&mut self, ui: &mut egui::Ui, prefs: &Preferences, service: &Service, view: &View) {
-        ui.strong(if prefs.device.id.is_empty() {
+        let title = if prefs.device.id.is_empty() {
             tr::pb_no_device_selected()
         } else if prefs.device.name.is_empty() {
             prefs.device.id.clone()
         } else {
             prefs.device.name.clone()
-        });
-        if coverage::proper(prefs.device.mounting) {
-            ui.label(tr::pb_mag_mounting(
-                mounting_words(prefs.device.mounting).join(" · "),
-            ));
-        }
-        ui.small(tr::pb_mag_headset_axes());
-        if action(ui, true, &tr::pb_mag_check_mounting()) {
-            self.tab = Tab::Tracking;
-        }
+        };
+        self.open_button(ui, prefs, service, view, &title);
         if let Some(device) = &view.magnetic {
-            ui.add_space(6.);
-            ui.colored_label(
-                theme::WARNING,
-                tr::pb_mag_still_active(if device.name.is_empty() {
+            note(
+                ui,
+                &tr::pb_mag_still_active(if device.name.is_empty() {
                     device.id.as_str()
                 } else {
                     device.name.as_str()
                 }),
+                theme::WARNING,
             );
         }
-        ui.add_space(6.);
-        self.open_button(ui, prefs, service, view);
+        let mut grid = rows::Rows::default();
+        let cell = grid.row(ui, &tr::pb_mag_intro_title());
+        let [axes, check] = rows::at(ui, cell, rows::Columns::new(ui.max_rect()).actions_start);
+        let mount = if coverage::proper(prefs.device.mounting) {
+            tr::pb_mag_mounting(mounting_words(prefs.device.mounting).join(" · "))
+        } else {
+            tr::pb_mounting_axes()
+        };
+        rows::text(ui, axes, &mount, theme::TEXT).on_hover_text(tr::pb_mag_headset_axes());
+        if rows::action(ui, check, &tr::pb_mag_check_mounting(), Style::Plain, true).clicked() {
+            self.tab = Tab::Tracking;
+        }
+        // Empty grid previews the axes. Only a live session supplies readings.
+        sweep_view(ui, &coverage::Coverage::default().snapshot(), None, None);
+        introduction(ui);
     }
 
     /// A closing, closed or failed session, and what it left the device in.
@@ -436,27 +435,27 @@ impl Panel {
         session: &magnetic::Session,
     ) {
         if view.phase == Phase::Stopping {
-            ui.label(tr::pb_mag_closing());
-            ui.small(tr::pb_mag_closing_note());
+            note(ui, &tr::pb_mag_closing(), theme::LABEL);
+            note(ui, &tr::pb_mag_closing_note(), MUTED_DEEP);
         } else if session.phase == pb::MagneticPhase::Failed {
-            ui.colored_label(theme::WARNING, tr::pb_mag_failed());
+            note(ui, &tr::pb_mag_failed(), theme::WARNING);
         } else {
-            ui.label(tr::pb_mag_closed());
+            note(ui, &tr::pb_mag_closed(), theme::TEXT);
         }
         if let Some(error) = &session.last_error {
-            ui.colored_label(theme::WARNING, error);
+            note(ui, error, theme::WARNING);
         }
         if let Some(cleanup) = &session.cleanup {
-            ui.separator();
-            ui.label(if cleanup.outcome == pb::OperationOutcome::Succeeded {
+            let message = if cleanup.outcome == pb::OperationOutcome::Succeeded {
                 tr::pb_mag_cleanup_ended()
             } else {
                 tr::pb_mag_cleanup_tried()
-            });
+            };
+            note(ui, &message, theme::TEXT);
             operation_lines(ui, cleanup);
         }
         if view.magnetic.is_some() {
-            ui.colored_label(theme::WARNING, tr::pb_mag_end_once_more());
+            note(ui, &tr::pb_mag_end_once_more(), theme::WARNING);
         }
         let units = unit(session.units);
         for sweep in Sweep::ALL {
@@ -476,17 +475,17 @@ impl Panel {
                     Sweep::After => tr::pb_mag_after(),
                 },
             );
-            ui.label(match snapshot.centre {
+            let message = match snapshot.centre {
                 Some(coverage::Centre::Fitted(point)) => format!(
                     "{summary} · {}",
                     tr::pb_mag_centre_suffix(format!("{:.1}{units}", length(point)))
                 ),
                 _ => summary,
-            });
+            };
+            note(ui, &message, theme::TEXT);
         }
-        details(ui, session);
-        ui.add_space(6.);
-        self.open_button(ui, prefs, service, view);
+        details(ui, session, true);
+        self.open_button(ui, prefs, service, view, &device_name(view));
     }
 
     fn open_button(
@@ -495,68 +494,83 @@ impl Panel {
         prefs: &Preferences,
         service: &Service,
         view: &View,
+        title: &str,
     ) {
         let open = Command::Magnetic(prefs.device.clone());
         let refusal = open_refusal(prefs, view, &open);
-        if action(ui, refusal.is_none(), &tr::pb_mag_open()) {
+        let row = rows::band(ui, ui_kit::table::HEADER);
+        let body = rows::label(ui, row, &tr::pb_mag_session());
+        let [device, button] = rows::at(ui, body, rows::Columns::new(row).actions_start);
+        rows::text(ui, device, title, theme::TEXT);
+        if rows::action(
+            ui,
+            button,
+            &tr::pb_mag_open(),
+            Style::Primary,
+            refusal.is_none(),
+        )
+        .clicked()
+        {
             self.send(service, open);
         }
         if let Some(reason) = refusal {
-            ui.small(reason);
+            note(ui, &reason, ACCENT_DEEP);
         }
     }
 
     /// One row of buttons for the open session. A command is disabled while
     /// the service would refuse it or the session's last operation is still
-    /// running, and the reasons are written under the row, each once.
+    /// running. Return each reason once so it can appear below the plot
+    /// without shifting the target mid-sweep.
     fn session_buttons(
         &mut self,
         ui: &mut egui::Ui,
         service: &Service,
         view: &View,
         session: &magnetic::Session,
+        cell: egui::Rect,
         actions: &[(String, Action)],
-    ) {
+    ) -> Vec<String> {
         let Some(device) = view.device.clone() else {
-            return;
+            return Vec::new();
         };
         let running = session
             .operation
             .as_ref()
             .is_some_and(|operation| operation.outcome == pb::OperationOutcome::Running);
         let mut reasons = Vec::new();
-        ui.horizontal_wrapped(|ui| {
-            for (label, action) in actions {
-                let (Action::Send(command) | Action::Confirm(command)) = action else {
-                    if ui.button(label.as_str()).clicked() {
-                        self.send(service, Command::Stop);
-                    }
-                    continue;
-                };
-                let write = Command::Write(device.clone(), command.clone());
-                let refusal = view
-                    .refusal(&write)
-                    .or_else(|| running.then(tr::pb_mag_waiting));
-                if ui
-                    .add_enabled(refusal.is_none(), egui::Button::new(label.as_str()))
-                    .clicked()
-                {
-                    if matches!(action, Action::Confirm(_)) {
-                        self.confirmation = Some((device.clone(), command.clone()));
-                    } else {
-                        self.send(service, write);
-                    }
+        for (i, (label, action)) in actions.iter().enumerate() {
+            let button = rows::part(cell, i, actions.len());
+            if i > 0 {
+                rows::at(ui, button, button.left());
+            }
+            let (Action::Send(command) | Action::Confirm(command)) = action else {
+                if rows::action(ui, button, label, Style::Plain, true).clicked() {
+                    self.send(service, Command::Stop);
                 }
-                if let Some(reason) = refusal
-                    && !reasons.contains(&reason)
-                {
-                    reasons.push(reason);
+                continue;
+            };
+            let write = Command::Write(device.clone(), command.clone());
+            let refusal = view
+                .refusal(&write)
+                .or_else(|| running.then(tr::pb_mag_waiting));
+            if rows::action(ui, button, label, Style::Primary, refusal.is_none())
+                .on_hover_text(super::command_label(command))
+                .clicked()
+            {
+                if matches!(action, Action::Confirm(_)) {
+                    self.confirmation = Some((device.clone(), command.clone()));
+                } else {
+                    self.send(service, write);
                 }
             }
-        });
-        for reason in reasons {
-            ui.small(reason);
+            if let Some(reason) = refusal
+                && !reasons.contains(&reason)
+            {
+                reasons.push(reason);
+            }
         }
+        reasons
     }
 }
 
@@ -581,69 +595,178 @@ fn open_refusal(prefs: &Preferences, view: &View, open: &Command) -> Option<Stri
     view.refusal(open)
 }
 
-/// What the page says before anything is opened.
+fn stage_indicator(ui: &mut egui::Ui, phases: egui::Rect, sweep: Sweep) {
+    let stages = [
+        (Sweep::Before, tr::pb_mag_before()),
+        (Sweep::During, tr::pb_mag_during()),
+        (Sweep::After, tr::pb_mag_after()),
+    ];
+    for ((key, label), cell) in stages.into_iter().zip(rows::thirds(ui, phases)) {
+        if key == sweep {
+            let fill = cell
+                .with_max_x(cell.right() - 1.)
+                .with_max_y(cell.bottom() - 1.);
+            ui.painter().rect_filled(fill, 0., theme::ACCENT_SOFT);
+            ui.painter()
+                .rect_filled(fill.with_min_y(fill.bottom() - 2.), 0., theme::ACCENT);
+        }
+        rows::text(
+            ui,
+            cell,
+            &label,
+            if key == sweep {
+                theme::ACCENT_TEXT
+            } else {
+                MUTED_DEEP
+            },
+        );
+    }
+}
+
+fn note(ui: &mut egui::Ui, text: &str, tone: egui::Color32) {
+    let line = rows::band(ui, ui_kit::table::HEADER);
+    rows::text(ui, line, text, tone);
+}
+
 fn introduction(ui: &mut egui::Ui) {
-    ui.label(tr::pb_mag_explain());
-    ui.add_space(6.);
-    for line in [
-        tr::pb_mag_explain_tracking(),
-        tr::pb_mag_explain_runs(),
-        tr::pb_mag_explain_saving(),
+    let mut grid = rows::Rows::default();
+    for (name, line) in [
+        (tr::pb_mag_session(), tr::pb_mag_explain()),
+        (tr::pb_listening_direction(), tr::pb_mag_explain_tracking()),
+        (tr::pb_mag_during(), tr::pb_mag_explain_runs()),
+        (tr::pb_saved_settings(), tr::pb_mag_explain_saving()),
+        (tr::pb_mag_prepare(), tr::pb_mag_prepare_headset()),
+        (tr::pb_mag_target(), tr::pb_mag_prepare_hands()),
+        (tr::pb_mag_environment(), tr::pb_mag_prepare_distance()),
     ] {
-        ui.label(format!("• {line}"));
-    }
-    ui.add_space(6.);
-    ui.strong(tr::pb_mag_prepare());
-    for line in [
-        tr::pb_mag_prepare_headset(),
-        tr::pb_mag_prepare_hands(),
-        tr::pb_mag_prepare_distance(),
-    ] {
-        ui.label(format!("• {line}"));
+        let cell = grid.row(ui, &name);
+        rows::text(ui, cell, &line, theme::TEXT_SECONDARY);
     }
 }
 
-/// One sweep: its grid, the instruction toward the outlined cell, and how
-/// much of it has been read.
-fn sweep_view(ui: &mut egui::Ui, snapshot: &coverage::Snapshot, next: Option<coverage::Next>) {
-    grid(ui, snapshot, next.map(|next| next.cell));
-    ui.add_space(4.);
+fn sweep_view(
+    ui: &mut egui::Ui,
+    snapshot: &coverage::Snapshot,
+    next: Option<coverage::Next>,
+    session: Option<&magnetic::Session>,
+) {
+    let strip = rows::band(ui, 3. * ui_kit::NAV_CELL_HEIGHT);
+    let cols = rows::Columns::new(strip);
+    let [guide, rest] = rows::at(ui, strip, cols.name_end);
+    let [plot, legend] = rows::at(ui, rest, cols.actions_start);
+    let painter = ui.painter_at(plot);
+    painter.rect_filled(plot.shrink(1.), 0., theme::SURFACE);
+    grid(ui, plot, snapshot, next.map(|n| n.cell));
+    draw_legend(&mut rows::child(ui, legend), session);
+    let ui = &mut rows::child(ui, guide);
+    let title = rows::band(ui, ui_kit::NAV_CELL_HEIGHT);
+    let coverage = tr::pb_mag_coverage(CELLS, snapshot.covered(), snapshot.readings);
+    let name = title.with_max_y(title.top() + 22.);
+    rows::text(ui, name, &tr::pb_mag_directions(), MUTED_DEEP);
+    rows::text(ui, title.with_min_y(name.bottom()), &coverage, theme::TEXT)
+        .on_hover_text(tr::pb_mag_not_progress());
+    let target = rows::band(ui, ui_kit::NAV_CELL_HEIGHT + 19.);
+    let caption = target.with_max_y(target.top() + 24.);
+    rows::text(ui, caption, &tr::pb_mag_target(), MUTED_DEEP);
+    let action = target
+        .with_min_y(caption.bottom())
+        .shrink2(egui::vec2(10., 2.));
     if let Some(next) = next {
-        ui.label(egui::RichText::new(next.instruction()).size(INSTRUCTION_SIZE));
-        ui.small(tr::pb_mag_marker());
-    } else if snapshot.complete() {
-        ui.label(tr::pb_mag_every_direction());
-    } else if snapshot.centre.is_none() {
-        ui.label(tr::pb_mag_collecting(snapshot.readings));
+        let text = next.instruction();
+        let painter = ui.painter_at(action);
+        let galley = painter.layout(
+            text.clone(),
+            egui::FontId::proportional(INSTRUCTION_SIZE),
+            theme::INK,
+            action.width(),
+        );
+        let pos = egui::pos2(action.left(), rows::text_top(action, &galley));
+        painter.galley(pos, galley, theme::INK);
+        ui.interact(action, ui.next_auto_id(), egui::Sense::hover())
+            .on_hover_text(text);
+    } else {
+        let message = if session.is_none() {
+            tr::pb_mag_waiting_field()
+        } else if snapshot.complete() {
+            tr::pb_mag_every_direction()
+        } else {
+            tr::pb_mag_collecting(snapshot.readings)
+        };
+        rows::text(
+            ui,
+            target.with_min_y(caption.bottom()),
+            &message,
+            if snapshot.complete() {
+                SUCCESS_DEEP
+            } else {
+                MUTED_DEEP
+            },
+        );
     }
-    ui.label(tr::pb_mag_coverage(
-        CELLS,
-        snapshot.covered(),
-        snapshot.readings,
-    ));
-    ui.small(tr::pb_mag_not_progress());
+    let scale = rows::band(ui, ui_kit::table::HEADER);
+    let density = scale.shrink2(egui::vec2(28., 16.));
+    let painter = ui.painter();
+    for (i, count) in [0, 1, 3, u32::from(FULL_AT)].into_iter().enumerate() {
+        painter.rect_filled(rows::part(density, i, 4), 0., fill(count));
+    }
+    painter.rect_stroke(
+        density,
+        0.,
+        egui::Stroke::new(1., theme::BORDER),
+        egui::StrokeKind::Inside,
+    );
+    rows::text(ui, scale.with_max_x(density.left()), "0", MUTED_DEEP);
+    rows::text(
+        ui,
+        scale.with_min_x(density.right()),
+        &format!("{FULL_AT}+"),
+        MUTED_DEEP,
+    );
 }
 
-/// What one sweep's readings say, in their own unit.
+fn draw_legend(ui: &mut egui::Ui, session: Option<&magnetic::Session>) {
+    let caption = rows::band(ui, ui_kit::NAV_CELL_HEIGHT);
+    let [frame, point] = super::stack(caption);
+    for (rect, title, solid) in [
+        (frame, tr::pb_mag_box(), false),
+        (point, tr::pb_mag_point(), true),
+    ] {
+        let square = egui::Rect::from_center_size(
+            egui::pos2(rect.left() + 13., rect.center().y),
+            egui::Vec2::splat(if solid { MARKER } else { 11. }),
+        );
+        ui.painter().rect(
+            square,
+            0.,
+            if solid {
+                theme::INK
+            } else {
+                egui::Color32::TRANSPARENT
+            },
+            egui::Stroke::new(1.5, theme::INK),
+            egui::StrokeKind::Inside,
+        );
+        rows::text(ui, rect.with_min_x(rect.left() + 16.), &title, MUTED_DEEP)
+            .on_hover_text(tr::pb_mag_marker());
+    }
+    let desc = rows::band(ui, ui_kit::NAV_CELL_HEIGHT);
+    rows::text(ui, desc, &tr::pb_mag_follow(), theme::TEXT).on_hover_text(tr::pb_mag_marker());
+    let data = rows::band(ui, ui_kit::NAV_CELL_HEIGHT);
+    if let Some(session) = session {
+        rows::text(ui, data, &telemetry(session), MUTED_DEEP);
+    } else {
+        rows::text(ui, data, &tr::pb_mag_not_progress(), MUTED_DEEP);
+    }
+}
+
 fn readings(ui: &mut egui::Ui, snapshot: &coverage::Snapshot, units: Option<Units>) {
-    spreads(ui, "spread", &[(tr::pb_mag_spread(), snapshot.spread)]);
-    match snapshot.centre {
-        Some(coverage::Centre::Fitted(point)) => {
-            ui.label(tr::pb_mag_centre(format!(
-                "{:.1}{}",
-                length(point),
-                unit(units)
-            )));
-        }
-        Some(coverage::Centre::Mean(_)) => {
-            ui.colored_label(ACCENT_DEEP, tr::pb_mag_no_centre());
-        }
-        None => {}
+    spread_row(ui, &tr::pb_mag_spread(), snapshot, units);
+    if matches!(snapshot.centre, Some(coverage::Centre::Mean(_))) {
+        note(ui, &tr::pb_mag_no_centre(), ACCENT_DEEP);
     }
 }
 
-/// The sweep after against the sweep before once both allow it, and the sweep
-/// after on its own until then.
+/// Sweeps over different sets of directions cannot be compared.
 fn comparison(
     ui: &mut egui::Ui,
     before: &coverage::Snapshot,
@@ -652,46 +775,49 @@ fn comparison(
 ) {
     if before.readings == 0 {
         readings(ui, after, units);
-        ui.small(tr::pb_mag_no_before());
+        note(ui, &tr::pb_mag_no_before(), MUTED_DEEP);
         return;
     }
     if !(before.complete() && after.complete()) {
-        // Sweeps that cover different directions have spreads that do not compare.
         readings(ui, after, units);
-        ui.small(tr::pb_mag_compare_when(
-            after.covered(),
-            before.covered(),
-            CELLS,
-        ));
+        note(
+            ui,
+            &tr::pb_mag_compare_when(after.covered(), before.covered(), CELLS),
+            MUTED_DEEP,
+        );
         return;
     }
-    spreads(
-        ui,
-        "spread-comparison",
-        &[
-            (tr::pb_mag_spread_before(), before.spread),
-            (tr::pb_mag_spread_after(), after.spread),
-        ],
-    );
+    spread_row(ui, &tr::pb_mag_spread_before(), before, units);
+    spread_row(ui, &tr::pb_mag_spread_after(), after, units);
     if let (Some(coverage::Centre::Fitted(was)), Some(coverage::Centre::Fitted(is))) =
         (before.centre, after.centre)
     {
-        ui.label(tr::pb_mag_centre_change(
+        let label = tr::pb_mag_centre_change(
             format!("{:.1}{}", length(is), unit(units)),
             format!("{:.1}", length(was)),
-        ));
-        ui.small(tr::pb_mag_centres_note());
+        );
+        note(ui, &label, theme::TEXT);
+        note(ui, &tr::pb_mag_centres_note(), MUTED_DEEP);
     }
 }
 
-/// The session's own state, below everything else it reports.
-fn details(ui: &mut egui::Ui, session: &magnetic::Session) {
+fn details(ui: &mut egui::Ui, session: &magnetic::Session, show_values: bool) {
     if let Some(error) = &session.type_error {
-        ui.small(tr::pb_mag_units_unavailable(error.as_str()));
+        note(
+            ui,
+            &tr::pb_mag_units_unavailable(error.as_str()),
+            ACCENT_DEEP,
+        );
     }
     if session.overrun > 0 {
-        ui.small(tr::pb_mag_dropped(session.overrun));
+        note(ui, &tr::pb_mag_dropped(session.overrun), ACCENT_DEEP);
     }
+    if show_values {
+        note(ui, &telemetry(session), MUTED_DEEP);
+    }
+}
+
+fn telemetry(session: &magnetic::Session) -> String {
     let mut parts = vec![format!("{:.1} Hz", session.statistics.actual_rate_hz)];
     if let Some(latest) = session.latest {
         parts.push(tr::pb_mag_latest(format!(
@@ -706,45 +832,7 @@ fn details(ui: &mut egui::Ui, session: &magnetic::Session) {
     if let Some(calsw) = session.calsw {
         parts.push(format!("CALSW {calsw}"));
     }
-    ui.colored_label(MUTED_DEEP, parts.join(" · "));
-}
-
-/// A button at its own width. Columns stretch a lone button across them, and
-/// the page keeps every action the size of its words.
-fn action(ui: &mut egui::Ui, enabled: bool, label: &str) -> bool {
-    ui.horizontal(|ui| ui.add_enabled(enabled, egui::Button::new(label)).clicked())
-        .inner
-}
-
-/// Two sections side by side when there is room, one above the other when not.
-fn pair(
-    ui: &mut egui::Ui,
-    left: (&str, impl FnOnce(&mut egui::Ui)),
-    right: (&str, impl FnOnce(&mut egui::Ui)),
-) {
-    if wide(ui) {
-        ui.columns(2, |columns| {
-            section(&mut columns[0], left.0, left.1);
-            section(&mut columns[1], right.0, right.1);
-        });
-    } else {
-        section(ui, left.0, left.1);
-        ui.add_space(12.);
-        section(ui, right.0, right.1);
-    }
-}
-
-/// A section edged in the warning colour, for what must stay in view.
-fn banner(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui)) {
-    egui::Frame::new()
-        .fill(theme::SURFACE)
-        .stroke(egui::Stroke::new(1., theme::WARNING))
-        .inner_margin(12)
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            contents(ui);
-        });
-    ui.add_space(12.);
+    parts.join(" · ")
 }
 
 fn device_name(view: &View) -> String {
@@ -777,40 +865,53 @@ fn clock(nanoseconds: u64) -> String {
     format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
-/// Spreads as numbers, toned by the provisional thresholds, each beside its
-/// scale.
-fn spreads(ui: &mut egui::Ui, id: &str, rows: &[(String, Option<f64>)]) {
-    // One grid, so the numbers and scales of a before and an after line up.
-    // Its id is fixed: the labels follow the interface language.
-    egui::Grid::new(id).num_columns(3).show(ui, |ui| {
-        for (label, spread) in rows {
-            let (label, spread) = (label.as_str(), *spread);
-            ui.label(label);
-            match spread {
-                Some(spread) => {
-                    ui.colored_label(spread_tone(spread), format!("{:.1} %", spread * 100.));
-                    spread_scale(ui, spread);
-                }
-                None => {
-                    ui.colored_label(MUTED_DEEP, "—");
-                }
-            }
-            ui.end_row();
-        }
-    });
+fn spread_row(ui: &mut egui::Ui, label: &str, snapshot: &coverage::Snapshot, units: Option<Units>) {
+    let line = rows::band(ui, ui_kit::table::height(0));
+    let cols = rows::Columns::new(line);
+    let body = rows::label(ui, line, label);
+    let [scale, rest] = rows::at(ui, body, cols.control_mid);
+    let [number, rest] = rows::at(ui, rest, cols.control_end);
+    let [note, centre] = rows::at(ui, rest, cols.actions_start);
+    let [value, thresholds] = rows::cut(ui, number, (number.width() * 0.46).round());
+    let tone = snapshot.spread.map_or(MUTED_DEEP, spread_tone);
+    let text = snapshot
+        .spread
+        .map_or_else(|| "—".into(), |s| format!("{:.1} %", s * 100.));
+    rows::text(ui, value, &text, tone);
+    rows::text(
+        ui,
+        thresholds,
+        &format!("{:.0}% / {:.0}%", LOW_SPREAD * 100., HIGH_SPREAD * 100.),
+        MUTED_DEEP,
+    );
+    if note.width() > 125. {
+        rows::text(ui, note, &tr::pb_mag_spread_hint(), MUTED_DEEP);
+    }
+    let offset = match snapshot.centre {
+        Some(coverage::Centre::Fitted(point)) => format!("{:.1}{}", length(point), unit(units)),
+        _ => "—".to_owned(),
+    };
+    rows::text(ui, centre, &tr::pb_mag_centre(offset), theme::TEXT);
+    spread_scale(ui, scale, snapshot.spread);
 }
 
-/// A short scale from nothing to [`SPREAD_SCALE`], filled to `spread`, with
-/// both thresholds marked on it.
-fn spread_scale(ui: &mut egui::Ui, spread: f64) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(120., 10.), egui::Sense::hover());
+/// The two provisional thresholds are reference marks, not a verdict.
+fn spread_scale(ui: &mut egui::Ui, cell: egui::Rect, spread: Option<f64>) {
+    let rect =
+        egui::Rect::from_center_size(cell.center(), egui::vec2((cell.width() - 20.).max(1.), 10.));
+    ui.interact(
+        cell,
+        ui.next_auto_id().with("spread-scale"),
+        egui::Sense::hover(),
+    )
+    .on_hover_text(tr::pb_mag_spread_hint());
     let painter = ui.painter();
     painter.rect_filled(rect, egui::CornerRadius::ZERO, theme::STAGE);
     painter.rect_filled(
         egui::Rect::from_min_max(
             rect.min,
             egui::pos2(
-                rect.left() + rect.width() * fraction(spread / SPREAD_SCALE),
+                rect.left() + rect.width() * fraction(spread.unwrap_or(0.) / SPREAD_SCALE),
                 rect.bottom(),
             ),
         ),
@@ -890,20 +991,20 @@ fn marker(area: egui::Rect, place: [f64; 2]) -> egui::Pos2 {
 /// Square cells with square corners, as everything in `theme.rs` is. Lines in
 /// three weights, as the floor grid: the cells' own, the forward column and
 /// the horizon heavier, and the frame in the border colour.
-fn grid(ui: &mut egui::Ui, snapshot: &coverage::Snapshot, target: Option<usize>) {
-    let cell = ((ui.available_width() - ROW_LABELS) / at(COLUMNS))
+fn grid(ui: &egui::Ui, plot: egui::Rect, snapshot: &coverage::Snapshot, target: Option<usize>) {
+    let cell = ((plot.width() - ROW_LABELS - 16.) / at(COLUMNS))
         .floor()
-        .clamp(12., 40.);
+        .clamp(12., 31.);
     let size = egui::vec2(
         ROW_LABELS + cell * at(COLUMNS),
         EDGE + cell * at(ROWS) + COLUMN_LABELS,
     );
-    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let rect = egui::Rect::from_center_size(plot.center(), size);
     let area = egui::Rect::from_min_size(
         egui::pos2(rect.left() + ROW_LABELS, rect.top() + EDGE),
         egui::vec2(cell * at(COLUMNS), cell * at(ROWS)),
     );
-    let painter = ui.painter();
+    let painter = ui.painter_at(plot);
     for (index, &held) in snapshot.counts.iter().enumerate() {
         painter.rect_filled(cell_rect(area, index), egui::CornerRadius::ZERO, fill(held));
     }

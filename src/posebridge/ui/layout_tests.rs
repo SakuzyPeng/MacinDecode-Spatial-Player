@@ -1,6 +1,20 @@
 //! Headless layout checks: no native window, device access or screenshots.
 use super::*;
 
+pub(super) fn assert_text_fits(output: &egui::FullOutput) {
+    for item in &output.shapes {
+        if let egui::Shape::Text(text) = &item.shape {
+            let bounds = text.visual_bounding_rect();
+            assert!(
+                !text.galley.elided && item.clip_rect.expand(1.).contains_rect(bounds),
+                "clipped {} {bounds:?} in {:?}",
+                text.galley.job.text,
+                item.clip_rect
+            );
+        }
+    }
+}
+
 fn text_rect(output: &egui::FullOutput, label: &str) -> Option<egui::Rect> {
     output.shapes.iter().find_map(|shape| {
         if let egui::Shape::Text(text) = &shape.shape
@@ -112,6 +126,7 @@ fn device_actions_and_sensor_controls_share_columns() {
             },
         );
         output.textures_delta.clear();
+        assert_text_fits(&output);
         let connect = text_rect(&output, "Connect").unwrap();
         let apply = text_rect(&output, "Apply changes").unwrap();
         assert!((connect.center().x - apply.center().x).abs() < 1.);

@@ -112,7 +112,7 @@ impl Unresolved {
         not(posebridge_input),
         allow(
             dead_code,
-            reason = "only the PoseBridge device window words a mounting check"
+            reason = "only the PoseBridge tools display a mounting check"
         )
     )]
     pub fn text(self) -> String {
