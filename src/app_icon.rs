@@ -1,6 +1,6 @@
 use std::sync::{Arc, OnceLock};
 
-use eframe::egui::{self, IconData};
+use eframe::egui::IconData;
 
 #[cfg(target_os = "macos")]
 const PNG: &[u8] = include_bytes!("../assets/icons/app-macos.png");
@@ -17,19 +17,8 @@ pub fn load() -> Arc<IconData> {
     }))
 }
 
-/// The rail and About share the square, shadow-free artwork on every platform.
-pub fn artwork(ctx: &egui::Context) -> egui::TextureId {
-    let key = egui::Id::new("player-icon-artwork");
-    if let Some(texture) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(key)) {
-        return texture.id();
-    }
-    let texture = ctx.load_texture("player-icon", square_image(), egui::TextureOptions::NEAREST);
-    let id = texture.id();
-    ctx.data_mut(|d| d.insert_temp(key, texture));
-    id
-}
-
-fn square_image() -> egui::ColorImage {
+/// Use the square artwork in About on every platform.
+pub fn about_image() -> eframe::egui::ColorImage {
     // app-windows.svg places its 456×456 face at (28, 24) on a 512×512
     // canvas. The embedded PNG is rendered at half that resolution.
     let face = image::load_from_memory_with_format(
@@ -39,7 +28,7 @@ fn square_image() -> egui::ColorImage {
     .expect("embedded square app icon must be valid PNG")
     .crop_imm(14, 12, 228, 228)
     .into_rgba8();
-    egui::ColorImage::from_rgba_unmultiplied(
+    eframe::egui::ColorImage::from_rgba_unmultiplied(
         [face.width() as usize, face.height() as usize],
         face.as_raw(),
     )
@@ -50,8 +39,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn square_artwork_fills_all_four_corners() {
-        let image = square_image();
+    fn about_artwork_fills_all_four_corners() {
+        let image = about_image();
         let [w, h] = image.size;
         assert_eq!(w, h);
         let triangle = image[(w / 2, h / 2)];

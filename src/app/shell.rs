@@ -200,6 +200,7 @@ impl Shell {
 /// The line icons. Square caps and corners, no curves (visual rule 1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Icon {
+    Player,
     Albums,
     Songs,
     Artists,
@@ -244,6 +245,28 @@ pub(super) fn paint_icon(painter: &egui::Painter, center: Pos2, icon: Icon, colo
         painter.add(egui::Shape::convex_polygon(points, color, Stroke::NONE));
     };
     match icon {
+        Icon::Player => {
+            painter.rect_filled(Rect::from_min_max(p(-8., -8.), p(8., 8.)), 0., color);
+            // The player's stepped play mark uses a 32-unit grid. Each
+            // half-point step is a whole pixel at 2x. Overlap the bars to
+            // keep their shared left edge solid at fractional scales.
+            for (right, half_height) in [
+                (4., 0.5),
+                (3.5, 1.),
+                (2.5, 1.5),
+                (1.5, 2.),
+                (0.5, 2.5),
+                (-0.5, 3.),
+                (-1., 3.5),
+                (-2., 4.),
+            ] {
+                painter.rect_filled(
+                    Rect::from_min_max(p(-2.5, -half_height), p(right, half_height)),
+                    0.,
+                    theme::BACKGROUND,
+                );
+            }
+        }
         Icon::Albums => {
             for (x, y) in [(-7.0, -7.0), (1.0, -7.0), (-7.0, 1.0), (1.0, 1.0)] {
                 square(Rect::from_min_size(p(x, y), vec2(6.0, 6.0)));
@@ -488,15 +511,8 @@ impl PlayerApp {
                     theme::RULE,
                 );
                 let width = area.width() - 1.0;
-                // Fill the cell up to its rules. Crop the top and bottom of
-                // the square texture equally so the play symbol keeps its shape.
-                let mark = Rect::from_min_size(area.min, vec2(width, TOP_BAND - 1.0));
-                painter.image(
-                    crate::app_icon::artwork(ui.ctx()),
-                    mark,
-                    Rect::from_center_size(pos2(0.5, 0.5), vec2(1.0, mark.height() / width)),
-                    Color32::WHITE,
-                );
+                let header = Rect::from_min_size(area.min, vec2(width, TOP_BAND - 1.0));
+                paint_icon(&painter, header.center(), Icon::Player, theme::ACCENT);
                 let mut top = area.top() + TOP_BAND;
                 hline(&painter, area.left(), area.right() - 1.0, top, theme::RULE);
                 let cells = [

@@ -125,6 +125,7 @@ pub struct Window {
     tab: AboutTab,
     filter: String,
     entries: Option<Vec<License>>,
+    icon_texture: Option<egui::TextureHandle>,
     copied_env_until: Option<Instant>,
 }
 
@@ -152,7 +153,14 @@ impl Window {
 
     #[allow(clippy::too_many_lines)]
     fn draw_contents(&mut self, root: &mut egui::Ui, total_licenses: usize) {
-        let icon_id = crate::app_icon::artwork(root.ctx());
+        let icon = self.icon_texture.get_or_insert_with(|| {
+            root.ctx().load_texture(
+                "about-app-icon",
+                crate::app_icon::about_image(),
+                egui::TextureOptions::NEAREST,
+            )
+        });
+        let icon_id = icon.id();
 
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(theme::BACKGROUND))
