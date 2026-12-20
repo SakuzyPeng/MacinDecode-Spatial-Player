@@ -1463,9 +1463,22 @@ impl PlayerApp {
         }
     }
 
-    /// The route is already shown in its own cell. Keep the full endpoint
-    /// description available on hover, even when the system owns the device.
     fn draw_device_cell(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
+        if let Some(selected) = self.device_choice(ui, rect, true) {
+            let mut settings = self.output.settings().clone();
+            settings.select_device(selected);
+            self.change_output_settings(settings, ui.ctx());
+        }
+    }
+
+    /// The settings page collects edits in one draft. Stage and the playback
+    /// bar apply a returned choice immediately.
+    fn device_choice(
+        &self,
+        ui: &mut egui::Ui,
+        rect: egui::Rect,
+        editable: bool,
+    ) -> Option<OutputDeviceSelection> {
         let output = self.output.snapshot();
         let devices = self.output.devices();
         let preferred = self.output.preferred_device();
@@ -1487,7 +1500,8 @@ impl PlayerApp {
                 )
             }
         };
-        let enabled = self.output.settings().mode.resolved() != SpatialBackendKind::SystemSpatial;
+        let enabled =
+            editable && self.output.settings().mode.resolved() != SpatialBackendKind::SystemSpatial;
         let response = shell::choice_cell(ui, rect, "output-device", &preferred_label, enabled);
         let hint = if matches!(preferred, OutputDeviceSelection::SystemDefault)
             && !output.is_preview()
@@ -1499,11 +1513,11 @@ impl PlayerApp {
         };
         let response = response.on_hover_text(hint);
         if !enabled {
-            return;
+            return None;
         }
         let mut selected = preferred.clone();
         egui::Popup::menu(&response)
-            .width(rect.width().max(230.))
+            .width(rect.width().clamp(230., 380.))
             .show(|ui| {
                 ui.set_max_width(380.);
                 egui::ScrollArea::vertical()
@@ -1512,15 +1526,7 @@ impl PlayerApp {
                         self.device_choices(ui, &mut selected);
                     });
             });
-        if &selected != preferred {
-            let mut settings = self.output.settings().clone();
-            if settings.mode.resolved() == SpatialBackendKind::SafBinaural {
-                settings.stereo_device = selected;
-            } else {
-                settings.native_device = selected;
-            }
-            self.change_output_settings(settings, ui.ctx());
-        }
+        (&selected != preferred).then_some(selected)
     }
 
     fn device_choices(&self, ui: &mut egui::Ui, selected: &mut OutputDeviceSelection) {
@@ -4391,6 +4397,36 @@ fn stage_tuned_profiles(
     Ok((directory, files))
 }
 
+fn speaker_renderer_choices(
+    ui: &mut egui::Ui,
+    settings: &mut OutputSettings,
+    triple_balance: Option<Result<(), &str>>,
+) {
+    ui.selectable_value(
+        &mut settings.speaker_renderer,
+        SpeakerRenderer::SafVbap,
+        SpeakerRenderer::SafVbap.label(),
+    );
+    let response = ui
+        .add_enabled_ui(triple_balance.is_some_and(|result| result.is_ok()), |ui| {
+            ui.selectable_value(
+                &mut settings.speaker_renderer,
+                SpeakerRenderer::TripleBalance,
+                SpeakerRenderer::TripleBalance.label(),
+            )
+        })
+        .inner;
+    match triple_balance {
+        Some(Err(error)) => {
+            response.on_hover_text(tr::speakers_triple_unavailable(error));
+        }
+        None => {
+            response.on_hover_text(tr::speakers_checking());
+        }
+        Some(Ok(())) => {}
+    }
+}
+
 /// The speakers page: the bed the system spatializer is handed.
 #[allow(clippy::too_many_lines)]
 fn draw_speakers_page(
@@ -4407,29 +4443,7 @@ fn draw_speakers_page(
             egui::ComboBox::from_id_salt("speaker-renderer")
                 .selected_text(settings.speaker_renderer.label())
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(
-                        &mut settings.speaker_renderer,
-                        SpeakerRenderer::SafVbap,
-                        SpeakerRenderer::SafVbap.label(),
-                    );
-                    let response = ui
-                        .add_enabled_ui(triple_balance.is_some_and(|result| result.is_ok()), |ui| {
-                            ui.selectable_value(
-                                &mut settings.speaker_renderer,
-                                SpeakerRenderer::TripleBalance,
-                                SpeakerRenderer::TripleBalance.label(),
-                            )
-                        })
-                        .inner;
-                    match triple_balance {
-                        Some(Err(error)) => {
-                            response.on_hover_text(tr::speakers_triple_unavailable(error));
-                        }
-                        None => {
-                            response.on_hover_text(tr::speakers_checking());
-                        }
-                        Some(Ok(())) => {}
-                    }
+                    speaker_renderer_choices(ui, settings, triple_balance);
                 });
         });
         ui.add_space(4.0);

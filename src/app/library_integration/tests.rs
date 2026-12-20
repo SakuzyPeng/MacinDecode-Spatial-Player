@@ -10,6 +10,8 @@ mod export_layout;
 mod head_hold;
 mod library_scan;
 mod screens;
+#[cfg(macinrender_output)]
+mod settings;
 mod stage_panes;
 
 fn open(path: &Path) -> (PlayerApp, egui::Context) {
@@ -3952,8 +3954,7 @@ fn volume_leveling_switch_shares_one_persisted_setting_without_changing_master_v
     assert!(app.muted && (app.volume - 0.63).abs() < f32::EPSILON);
     app.shell.page = shell::Page::Settings;
     app.settings_section = SettingsSection::Output;
-    // Windows has a fourth engine card. Exercise the same two-row layout on
-    // macOS and scroll the leveling card into view before inspecting its text.
+    // The compact output table stays readable in a narrow settings pane.
     app.shell.settings_size = egui::vec2(720., 640.);
     let _ = ui_frame(&mut app, &ctx, 0.5, vec![]);
     let scroll = scroll_at(

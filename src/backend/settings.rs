@@ -351,6 +351,15 @@ impl Default for OutputSettings {
     }
 }
 impl OutputSettings {
+    /// The binaural renderer and spatial endpoint remember separate devices.
+    pub fn select_device(&mut self, selected: OutputDeviceSelection) {
+        if self.mode.resolved() == SpatialBackendKind::SafBinaural {
+            self.stereo_device = selected;
+        } else {
+            self.native_device = selected;
+        }
+    }
+
     #[cfg_attr(not(all(target_os = "macos", macinrender_output)), allow(dead_code))]
     pub fn atmos_label_applicable(&self, scene: Option<&SceneSignature>) -> bool {
         #[cfg(test)]

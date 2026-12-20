@@ -22,6 +22,7 @@ head-source-manual = Manual
 head-source-airpods = AirPods
 head-source-posebridge = PoseBridge sensor
 head-source-off = Fixed orientation
+head-tag-system = System
 head-tag-automatic = Auto
 head-tag-posebridge = PoseBridge
 head-tag-off = Fixed

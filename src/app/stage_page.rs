@@ -480,31 +480,6 @@ impl PlayerApp {
         }
     }
 
-    fn draw_head_source_cell(&mut self, ui: &mut egui::Ui, rect: Rect) {
-        let source = self.output.settings().head_source;
-        let enabled = self.owns_head_orientation()
-            && !self.output.settings_pending()
-            && (self.pending_output_change.is_none() || self.waiting_for_device.is_some());
-        let response =
-            super::shell::choice_cell(ui, rect, "stage-head-source", &source.tag(), enabled);
-        if !enabled {
-            response.on_hover_text(if self.output.fixed_discrete_bed() {
-                tr::settings_head_paused()
-            } else if !self.owns_head_orientation() {
-                tr::head_system()
-            } else {
-                source.name()
-            });
-            return;
-        }
-        let response = response.on_hover_text(source.name());
-        egui::Popup::menu(&response).show(|ui| {
-            if let Some(chosen) = super::head_puck::source_choices(ui, source) {
-                self.apply_head_command(super::head_puck::Command::Source(chosen), ui.ctx());
-            }
-        });
-    }
-
     /// Codec, render, output, head and loudness share the same column starts.
     fn draw_stage_table(&mut self, ui: &mut egui::Ui, zone: Rect) {
         let painter = ui.painter_at(zone.expand(1.0));
@@ -582,7 +557,9 @@ impl PlayerApp {
             theme::TEXT_SECONDARY,
         );
         self.draw_device_cell(ui, device[0].union(device[1]));
-        self.draw_head_source_cell(ui, head[0]);
+        if let Some(source) = self.head_source_choice(ui, head[0], true) {
+            self.apply_head_command(super::head_puck::Command::Source(source), ui.ctx());
+        }
         let status = self.output.head_snapshot().status.name();
         value(head[1], &status, theme::TEXT_SECONDARY);
         ui.interact(head[1], ui.id().with("stage-head-status"), Sense::hover())

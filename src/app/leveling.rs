@@ -61,14 +61,16 @@ impl Measurement {
             .map_or_else(tr::bitstream_below_gate, |l| format!("{l:.1} LUFS"))
     }
 
-    fn summary(self) -> String {
-        let level = self.integrated();
-        let peak = if self.peak > 0. {
+    fn true_peak(self) -> String {
+        if self.peak > 0. {
             format!("{:.1} dBTP", 20. * self.peak.log10())
         } else {
             tr::bitstream_silent()
-        };
-        format!("{level} · {peak}")
+        }
+    }
+
+    fn summary(self) -> String {
+        format!("{} · {}", self.integrated(), self.true_peak())
     }
 
     fn valid(self) -> bool {
@@ -766,11 +768,6 @@ pub(super) fn mode_label(mode: LevelingMode) -> String {
         .unwrap_or_default()
 }
 
-/// `ui_kit`'s segmented controls borrow their labels.
-fn borrowed(modes: &[(LevelingMode, String); 3]) -> [(LevelingMode, &str); 3] {
-    modes.each_ref().map(|(mode, name)| (*mode, name.as_str()))
-}
-
 impl PlayerApp {
     pub(super) fn leveling_status(&self) -> String {
         let duration = self
@@ -781,44 +778,101 @@ impl PlayerApp {
         self.leveling.status(duration)
     }
 
-    fn leveling_route(&self) -> String {
-        match self.output.settings().mode.resolved() {
-            SpatialBackendKind::WindowsSpatialAudio => tr::leveling_route_windows(),
-            SpatialBackendKind::SystemSpatial => tr::leveling_route_system(),
-            _ => tr::leveling_route_binaural(),
+    fn leveling_route(&self) -> (String, String) {
+        let settings = self.output.settings();
+        match settings.mode.resolved() {
+            SpatialBackendKind::WindowsSpatialAudio => {
+                (tr::leveling_route_windows(), tr::leveling_route_objects())
+            }
+            SpatialBackendKind::SystemSpatial => {
+                (tr::leveling_route_system(), tr::leveling_route_before())
+            }
+            _ => (
+                tr::leveling_route_binaural(),
+                if settings.headphones.ready() && !settings.headphones.bypassed {
+                    tr::leveling_route_compensated()
+                } else {
+                    tr::leveling_route_facing()
+                },
+            ),
         }
     }
 
-    pub(super) fn draw_leveling_settings(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(14.);
-        crate::ui_kit::card(ui, |ui| {
-            crate::ui_kit::horizontal_controls(ui, |ui| {
-                ui.strong(tr::leveling_title());
-                let modes = modes();
-                if crate::ui_kit::segmented(
+    pub(super) fn draw_leveling_settings(
+        &mut self,
+        ui: &mut egui::Ui,
+        table: &mut super::settings_window::rows::Rows,
+    ) {
+        use super::settings_window::rows;
+        use crate::theme;
+        let row = table.row(ui, &tr::leveling_title());
+        let [control, detail] = rows::split(ui, row);
+        let mode = &mut self.preferences.volume_leveling;
+        if rows::choices(ui, control, "normalization", mode, &modes(), true) {
+            ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
+        }
+        let note = match mode {
+            LevelingMode::Off => tr::leveling_off_note(),
+            LevelingMode::Wait => tr::leveling_wait_note(),
+            LevelingMode::Fast => tr::leveling_fast_note(),
+        };
+        rows::text(ui, detail, &note, theme::TEXT_SECONDARY)
+            .on_hover_text(tr::leveling_description());
+
+        let target = table.row(ui, &tr::leveling_target());
+        rows::reading(ui, target, &format!("−{:.0} LUFS", -TARGET));
+        let headroom = table.row(ui, &tr::leveling_headroom());
+        let [value, detail] = rows::split(ui, headroom);
+        rows::reading(ui, value, &format!("{:.0} dB", -CEILING));
+        rows::text(
+            ui,
+            detail,
+            &tr::leveling_boost(format!("{MAX_BOOST:.0}")),
+            theme::TEXT_SECONDARY,
+        );
+        if *mode == LevelingMode::Off {
+            return;
+        }
+
+        let method = table.row(ui, &tr::leveling_measurement());
+        let [value, detail] = rows::split(ui, method);
+        let (route, note) = self.leveling_route();
+        rows::text(ui, value, &route, theme::TEXT);
+        rows::text(ui, detail, &note, theme::TEXT_SECONDARY);
+
+        let result = table.row(ui, &tr::leveling_measured());
+        let peak = table.row(ui, &tr::leveling_peak());
+        if let Some((_, State::Ready(report))) = &self.leveling.current {
+            let m = report.measurement;
+            let [value, detail] = rows::split(ui, result);
+            rows::reading(ui, value, &m.integrated());
+            if let Some(error) = &report.warning {
+                rows::text(
                     ui,
-                    &mut self.preferences.volume_leveling,
-                    &borrowed(&modes),
-                ) {
-                    ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
-                }
-            });
-            ui.label(egui::RichText::new(tr::leveling_target()).size(11.5));
-            ui.label(
-                egui::RichText::new(tr::leveling_description())
-                    .size(11.5)
-                    .color(crate::theme::MUTED),
-            );
-            if self.preferences.volume_leveling != LevelingMode::Off {
-                ui.add_space(6.);
-                ui.label(
-                    egui::RichText::new(self.leveling_status())
-                        .size(11.5)
-                        .color(crate::theme::TEXT),
+                    detail,
+                    &tr::leveling_not_saved(error.as_str()),
+                    theme::WARNING,
                 );
-                crate::ui_kit::key_value(ui, &tr::leveling_measurement(), &self.leveling_route());
+            } else if report.cached {
+                rows::text(ui, detail, &tr::leveling_saved(), theme::TEXT_SECONDARY);
             }
-        });
+            let [value, detail] = rows::split(ui, peak);
+            rows::reading(ui, value, &m.true_peak());
+            rows::text(
+                ui,
+                detail,
+                &tr::leveling_gain(format!("{:+.1}", m.gain_db())),
+                theme::TEXT_SECONDARY,
+            );
+        } else {
+            let colour = if matches!(self.leveling.current, Some((_, State::Failed(_)))) {
+                theme::WARNING
+            } else {
+                theme::TEXT_SECONDARY
+            };
+            rows::text(ui, result, &self.leveling_status(), colour);
+            rows::text(ui, peak, "—", theme::MUTED);
+        }
     }
 }
 

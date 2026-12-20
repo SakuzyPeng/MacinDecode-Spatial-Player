@@ -10,8 +10,10 @@ use eframe::egui::{self, Align, Layout, RichText, Stroke};
 use super::{PlayerApp, draw_head_page, theme};
 use crate::backend::{BinauralRenderer, OutputSettings, SpatialBackendKind};
 use crate::i18n::{self, Language, LanguagePreference, tr};
-use crate::ui_kit::{self, BadgeTone};
+use crate::ui_kit;
 
+mod output;
+pub(super) mod rows;
 mod search;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -205,67 +207,62 @@ fn draw_settings_band(
 /// with the settings that did. A click opens the section and ends the search.
 fn draw_search_results(ui: &mut egui::Ui, query: &str) -> Option<SettingsSection> {
     use crate::ui_kit::table;
-    const NAME: f32 = 220.0;
     let hits = search::results(ui.ctx(), query);
     if hits.is_empty() {
-        ui.add_space(14.0);
-        ui.label(
-            RichText::new(tr::settings_search_none(query.trim()))
-                .size(12.0)
-                .color(theme::LABEL),
-        );
+        egui::Frame::NONE
+            .inner_margin(egui::Margin::symmetric(20, 14))
+            .show(ui, |ui| {
+                ui.label(
+                    RichText::new(tr::settings_search_none(query.trim()))
+                        .size(12.0)
+                        .color(theme::LABEL),
+                );
+            });
         return None;
     }
     let mut clicked = None;
     ui.spacing_mut().item_spacing.y = 0.0;
     let width = ui.available_width();
-    let clip = ui.clip_rect();
-    let rule = |ui: &egui::Ui, y: f32, colour| {
-        ui.painter().line_segment(
-            [
-                egui::pos2(clip.left(), y - 0.5),
-                egui::pos2(clip.right(), y - 0.5),
-            ],
-            Stroke::new(1.0, colour),
-        );
-    };
-    let cell = |ui: &egui::Ui, rect: egui::Rect, text: &str, colour, size| {
-        let mut job = egui::text::LayoutJob::single_section(
-            text.to_owned(),
-            egui::TextFormat::simple(egui::FontId::proportional(size), colour),
-        );
-        job.wrap = egui::text::TextWrapping::truncate_at_width((rect.width() - 24.0).max(0.0));
-        let galley = ui.painter().layout_job(job);
-        let pos = egui::pos2(rect.left() + 12.0, rect.center().y - galley.size().y / 2.0);
-        ui.painter().galley(pos, galley, colour);
-    };
     let (header, _) =
         ui.allocate_exact_size(egui::vec2(width, table::HEADER), egui::Sense::hover());
-    ui.painter().rect_filled(
-        egui::Rect::from_x_y_ranges(clip.x_range(), header.y_range()),
-        0.0,
-        theme::SIDE,
-    );
-    let name = |r: egui::Rect| egui::Rect::from_min_size(r.min, egui::vec2(NAME, r.height()));
-    let rest =
-        |r: egui::Rect| egui::Rect::from_min_max(egui::pos2(r.left() + NAME, r.top()), r.max);
-    cell(
+    ui.painter().rect_filled(header, 0.0, theme::SIDE);
+    let divider = rows::name_divider(header);
+    let cells = |ui: &egui::Ui, row: egui::Rect, name: &str, matches: &str, heading: bool| {
+        for (cell, inset, text, colour) in [
+            (
+                row.with_max_x(divider),
+                super::pages::FIRST_COLUMN_INSET,
+                name,
+                theme::TEXT,
+            ),
+            (row.with_min_x(divider), 10., matches, theme::TEXT_SECONDARY),
+        ] {
+            super::shell::text(
+                ui.painter(),
+                egui::pos2(cell.left() + inset, cell.center().y),
+                cell.width() - inset - 8.,
+                text,
+                egui::FontId::proportional(if heading { 11.5 } else { 12. }),
+                if heading { theme::LABEL } else { colour },
+            );
+        }
+        super::pages::hline(
+            ui.painter(),
+            row.left(),
+            row.right(),
+            row.bottom(),
+            theme::RULE_SOFT,
+        );
+    };
+    cells(
         ui,
-        name(header),
+        header,
         &tr::settings_search_section(),
-        theme::LABEL,
-        11.5,
-    );
-    cell(
-        ui,
-        rest(header),
         &tr::settings_search_matches(),
-        theme::LABEL,
-        11.5,
+        true,
     );
-    rule(ui, header.bottom(), theme::RULE_SOFT);
     let top = header.top();
-    let mut bottom = header.bottom();
+    let bottom = ui.clip_rect().bottom();
     for (index, hit) in hits.iter().enumerate() {
         let (row, response) = ui.allocate_exact_size(
             egui::vec2(width, table::height(index)),
@@ -275,184 +272,15 @@ fn draw_search_results(ui: &mut egui::Ui, query: &str) -> Option<SettingsSection
             .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &hit.label));
         let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
         if response.hovered() {
-            ui.painter().rect_filled(
-                egui::Rect::from_x_y_ranges(clip.x_range(), row.y_range()),
-                0.0,
-                theme::HOVER,
-            );
+            ui.painter().rect_filled(row, 0.0, theme::HOVER);
         }
-        cell(ui, name(row), &hit.label, theme::TEXT, 12.5);
-        cell(
-            ui,
-            rest(row),
-            &hit.matches.join("   "),
-            theme::TEXT_SECONDARY,
-            12.0,
-        );
-        rule(ui, row.bottom(), theme::RULE_SOFT);
-        bottom = row.bottom();
+        cells(ui, row, &hit.label, &hit.matches.join("   "), false);
         if response.clicked() {
             clicked = Some(hit.section);
         }
+        response.on_hover_text(hit.matches.join("\n"));
     }
-    ui.painter().line_segment(
-        [
-            egui::pos2(name(header).right() - 0.5, top),
-            egui::pos2(name(header).right() - 0.5, bottom),
-        ],
-        Stroke::new(1.0, theme::RULE_SOFT),
-    );
-    clicked
-}
-
-#[allow(
-    clippy::too_many_lines,
-    reason = "measuring, drawing and ruling the cells are one layout"
-)]
-fn draw_engine_cards(
-    ui: &mut egui::Ui,
-    engines: &[ActiveEngine],
-    active: Option<ActiveEngine>,
-) -> Option<ActiveEngine> {
-    const MIN_WIDTH: f32 = 166.0;
-    const INSET: i8 = 14;
-    let width = ui.available_width();
-    // One ruled row of cells, split by column lines rather than gaps.
-    let gap = 0.0;
-    let columns: u8 = if engines.len() == 3 && width >= 3.0 * MIN_WIDTH + 2.0 * gap {
-        3
-    } else if width >= 2.0 * MIN_WIDTH + gap {
-        2
-    } else {
-        1
-    };
-    let count = f32::from(columns);
-    let inner_width = ((width - (count - 1.0) * gap) / count - 2.0 * f32::from(INSET)).max(1.0);
-
-    // Measure each text band at the actual column width. All cards reserve its
-    // tallest value, even when Windows adds a second row of engines.
-    let mut heights = [0.0_f32; 3];
-    let cards: Vec<_> = engines
-        .iter()
-        .map(|&engine| {
-            let (description, format) = engine.overview();
-            let lines = [
-                RichText::new(engine.label())
-                    .size(14.0)
-                    .strong()
-                    .color(theme::INK),
-                RichText::new(description).size(12.0).color(theme::TEXT),
-                RichText::new(format).size(11.0).color(theme::MUTED),
-            ]
-            .map(|text| {
-                egui::WidgetText::from(text).into_galley(
-                    ui,
-                    Some(egui::TextWrapMode::Wrap),
-                    inner_width,
-                    egui::TextStyle::Body,
-                )
-            });
-            for (height, line) in heights.iter_mut().zip(&lines) {
-                *height = height.max(line.size().y);
-            }
-            (engine, lines)
-        })
-        .collect();
-
-    let mut clicked = None;
-    let clip = ui.clip_rect();
-    let rule = Stroke::new(1.0, theme::RULE);
-    let soft = Stroke::new(1.0, theme::RULE_SOFT);
-    for row in cards.chunks(usize::from(columns)) {
-        let mut cells = Vec::new();
-        ui.scope(|ui| {
-            ui.spacing_mut().item_spacing.x = gap;
-            ui.columns(usize::from(columns), |cols| {
-                for (col, (engine, lines)) in cols.iter_mut().zip(row) {
-                    let selected = Some(*engine) == active;
-                    col.with_layout(Layout::top_down(Align::Min), |col| {
-                        let shown = egui::Frame::NONE
-                            .fill(if selected {
-                                theme::SURFACE
-                            } else {
-                                theme::BACKGROUND
-                            })
-                            .inner_margin(egui::Margin::same(INSET))
-                            .show(col, |ui| {
-                                ui.set_width(inner_width);
-                                ui.spacing_mut().item_spacing.y = 7.0;
-                                ui_kit::badge(
-                                    ui,
-                                    &active_or_standby(selected),
-                                    if selected {
-                                        BadgeTone::Success
-                                    } else {
-                                        BadgeTone::Neutral
-                                    },
-                                );
-                                for (line, height) in lines.iter().zip(heights) {
-                                    ui.scope(|ui| {
-                                        ui.set_min_height(height);
-                                        ui.label(line.clone());
-                                    });
-                                }
-                                let label = if selected {
-                                    tr::engine_configure()
-                                } else {
-                                    tr::engine_select()
-                                };
-                                let mut button = egui::Button::new(
-                                    RichText::new(label).size(12.0).color(theme::INK),
-                                )
-                                .min_size(egui::vec2(inner_width, 32.0));
-                                if selected {
-                                    button = button
-                                        .fill(theme::ACCENT_SOFT)
-                                        .stroke(Stroke::new(1.0, theme::ACCENT));
-                                }
-                                if ui
-                                    .add_enabled(selected || engine.supported(), button)
-                                    .clicked()
-                                {
-                                    clicked = Some(*engine);
-                                }
-                            });
-                        cells.push((shown.response.rect, selected));
-                    });
-                }
-            });
-        });
-        // The row's rules: across the column above and below, and between
-        // the cells; the chosen engine carries the accent bar.
-        let Some(top) = cells.iter().map(|(r, _)| r.top()).reduce(f32::min) else {
-            continue;
-        };
-        let bottom = cells.iter().map(|(r, _)| r.bottom()).fold(top, f32::max);
-        let painter = ui.painter();
-        for y in [top + 0.5, bottom - 0.5] {
-            painter.line_segment(
-                [egui::pos2(clip.left(), y), egui::pos2(clip.right(), y)],
-                rule,
-            );
-        }
-        let first = cells.iter().map(|(r, _)| r.left()).fold(f32::MAX, f32::min);
-        for (rect, selected) in &cells {
-            if rect.left() > first + 1.0 {
-                let x = rect.left() + 0.5;
-                painter.line_segment([egui::pos2(x, top), egui::pos2(x, bottom)], soft);
-            }
-            if *selected {
-                painter.rect_filled(
-                    egui::Rect::from_min_size(
-                        egui::pos2(rect.left(), top),
-                        egui::vec2(rect.width(), 3.0),
-                    ),
-                    0.0,
-                    theme::ACCENT,
-                );
-            }
-        }
-    }
+    super::pages::vline(ui.painter(), divider, top, bottom, theme::RULE_SOFT);
     clicked
 }
 
@@ -556,6 +384,7 @@ fn draw_sidebar(
                 .id_salt("settings-navigation")
                 .auto_shrink([false, false])
                 .show(&mut child, |ui| {
+                    ui.add_space(ui_kit::table::scroll_origin_adjustment(ui, cells.top()));
                     draw_navigation(
                         ui,
                         section,
@@ -886,198 +715,196 @@ impl PlayerApp {
                 // edges, so the margin is inside the scrolled content.
                 let searching = !self.settings_query.trim().is_empty();
                 let scroll_section = (!searching).then_some(self.settings_section as u8);
+                let top_adjust = ui_kit::table::scroll_origin_adjustment(ui, ui.cursor().top());
                 egui::ScrollArea::vertical()
                     .id_salt(("unified-settings-scroll", scroll_section))
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        // Search results are a table flush under the band.
-                        egui::Frame::NONE
-                            .inner_margin(egui::Margin {
-                                left: 20,
-                                right: 20,
-                                top: if searching { 0 } else { 14 },
-                                bottom: 20,
-                            })
-                            .show(ui, |ui| {
-                                if searching {
-                                    if let Some(section) =
-                                        draw_search_results(ui, &self.settings_query)
-                                    {
-                                        self.select_settings_section(section);
-                                    }
-                                    return;
+                        ui.add_space(top_adjust);
+                        // Tables supply their own insets, starting immediately below the band.
+                        let margin =
+                            if searching || self.settings_section == SettingsSection::Output {
+                                egui::Margin::ZERO
+                            } else {
+                                egui::Margin {
+                                    left: 20,
+                                    right: 20,
+                                    top: 14,
+                                    bottom: 20,
                                 }
-                                ui_kit::ruled(|| match self.settings_section {
-                                    SettingsSection::Output => {
-                                        self.draw_output_mode_overview(ui, settings, editable);
-                                        #[cfg(windows_spatial_output)]
-                                        self.draw_spatial_endpoint_capabilities(ui);
-                                    }
-                                    SettingsSection::SafHrtf => {
-                                        Self::draw_engine_section_header(
-                                            ui,
-                                            &tr::settings_saf_hrtf_subtitle(),
-                                            ActiveEngine::SafHrtf,
-                                            active_engine,
-                                            settings,
-                                            editable,
+                            };
+                        egui::Frame::NONE.inner_margin(margin).show(ui, |ui| {
+                            if searching {
+                                if let Some(section) = draw_search_results(ui, &self.settings_query)
+                                {
+                                    self.select_settings_section(section);
+                                }
+                                return;
+                            }
+                            ui_kit::ruled(|| match self.settings_section {
+                                SettingsSection::Output => {
+                                    self.draw_output_mode_overview(ui, settings, editable);
+                                    #[cfg(windows_spatial_output)]
+                                    egui::Frame::NONE
+                                        .inner_margin(egui::Margin::symmetric(20, 0))
+                                        .show(ui, |ui| self.draw_spatial_endpoint_capabilities(ui));
+                                }
+                                SettingsSection::SafHrtf => {
+                                    Self::draw_engine_section_header(
+                                        ui,
+                                        &tr::settings_saf_hrtf_subtitle(),
+                                        ActiveEngine::SafHrtf,
+                                        active_engine,
+                                        settings,
+                                        editable,
+                                    );
+                                    ui.add_enabled_ui(editable, |ui| {
+                                        self.draw_hrtf_page(ui, settings, context);
+                                    });
+                                }
+                                SettingsSection::Room => {
+                                    Self::draw_engine_section_header(
+                                        ui,
+                                        &tr::settings_room_subtitle(),
+                                        ActiveEngine::Room,
+                                        active_engine,
+                                        settings,
+                                        editable,
+                                    );
+                                    ui.add_enabled_ui(editable, |ui| {
+                                        self.draw_room_controls(ui, settings, context);
+                                    });
+                                }
+                                SettingsSection::Speakers => {
+                                    Self::draw_engine_section_header(
+                                        ui,
+                                        &tr::settings_speakers_subtitle(),
+                                        ActiveEngine::Speakers,
+                                        active_engine,
+                                        settings,
+                                        editable,
+                                    );
+                                    ui.add_enabled_ui(editable, |ui| {
+                                        self.draw_speaker_settings(ui, settings);
+                                    });
+                                }
+                                SettingsSection::WindowsPassthrough => {
+                                    Self::draw_engine_section_header(
+                                        ui,
+                                        &tr::settings_windows_subtitle(),
+                                        ActiveEngine::WindowsPassthrough,
+                                        active_engine,
+                                        settings,
+                                        editable,
+                                    );
+                                    ui_kit::card(ui, |ui| {
+                                        ui_kit::section_title(ui, &tr::settings_windows_pipeline());
+                                        ui.label(
+                                            RichText::new(tr::settings_windows_pipeline_body())
+                                                .size(11.5)
+                                                .color(theme::MUTED),
                                         );
-                                        ui.add_enabled_ui(editable, |ui| {
-                                            self.draw_hrtf_page(ui, settings, context);
-                                        });
-                                    }
-                                    SettingsSection::Room => {
-                                        Self::draw_engine_section_header(
+                                        ui.add_space(10.0);
+                                        if ui_kit::primary_button(
                                             ui,
-                                            &tr::settings_room_subtitle(),
-                                            ActiveEngine::Room,
-                                            active_engine,
-                                            settings,
-                                            editable,
-                                        );
-                                        ui.add_enabled_ui(editable, |ui| {
-                                            self.draw_room_controls(ui, settings, context);
-                                        });
-                                    }
-                                    SettingsSection::Speakers => {
-                                        Self::draw_engine_section_header(
-                                            ui,
-                                            &tr::settings_speakers_subtitle(),
-                                            ActiveEngine::Speakers,
-                                            active_engine,
-                                            settings,
-                                            editable,
-                                        );
-                                        ui.add_enabled_ui(editable, |ui| {
-                                            self.draw_speaker_settings(ui, settings);
-                                        });
-                                    }
-                                    SettingsSection::WindowsPassthrough => {
-                                        Self::draw_engine_section_header(
-                                            ui,
-                                            &tr::settings_windows_subtitle(),
-                                            ActiveEngine::WindowsPassthrough,
-                                            active_engine,
-                                            settings,
-                                            editable,
-                                        );
-                                        ui_kit::card(ui, |ui| {
-                                            ui_kit::section_title(
-                                                ui,
-                                                &tr::settings_windows_pipeline(),
-                                            );
+                                            &tr::settings_windows_configure_head(),
+                                        )
+                                        .clicked()
+                                        {
+                                            self.select_settings_section(SettingsSection::Head);
+                                        }
+                                    });
+                                }
+                                SettingsSection::Headphones => {
+                                    if settings.hptf_applicable() {
+                                        let can_bypass = self.pending_output_change.is_none()
+                                            && !self.output.renderer_change_pending();
+                                        ui.horizontal(|ui| {
                                             ui.label(
-                                                RichText::new(tr::settings_windows_pipeline_body())
-                                                    .size(11.5)
-                                                    .color(theme::MUTED),
-                                            );
-                                            ui.add_space(10.0);
-                                            if ui_kit::primary_button(
-                                                ui,
-                                                &tr::settings_windows_configure_head(),
-                                            )
-                                            .clicked()
-                                            {
-                                                self.select_settings_section(SettingsSection::Head);
-                                            }
-                                        });
-                                    }
-                                    SettingsSection::Headphones => {
-                                        if settings.hptf_applicable() {
-                                            let can_bypass = self.pending_output_change.is_none()
-                                                && !self.output.renderer_change_pending();
-                                            ui.horizontal(|ui| {
-                                                ui.label(
-                                                    RichText::new(
-                                                        tr::settings_headphones_bypass_ab(),
-                                                    )
+                                                RichText::new(tr::settings_headphones_bypass_ab())
                                                     .size(12.0),
+                                            );
+                                            ui.add_enabled_ui(can_bypass, |ui| {
+                                                ui_kit::toggle_switch_with_label(
+                                                    ui,
+                                                    &mut settings.headphones.bypassed,
+                                                    &tr::settings_headphones_bypass(),
                                                 );
-                                                ui.add_enabled_ui(can_bypass, |ui| {
-                                                    ui_kit::toggle_switch_with_label(
-                                                        ui,
-                                                        &mut settings.headphones.bypassed,
-                                                        &tr::settings_headphones_bypass(),
-                                                    );
-                                                });
                                             });
-                                            ui.add_space(8.0);
-                                            ui_kit::hairline(ui);
-                                            ui.add_space(10.0);
-                                        }
-                                        // Headphone-only edits can supersede an in-flight filter revision.
-                                        let can_edit_profiles =
-                                            !busy && !self.output.renderer_change_pending();
-                                        self.draw_headphones_page(
+                                        });
+                                        ui.add_space(8.0);
+                                        ui_kit::hairline(ui);
+                                        ui.add_space(10.0);
+                                    }
+                                    // Headphone-only edits can supersede an in-flight filter revision.
+                                    let can_edit_profiles =
+                                        !busy && !self.output.renderer_change_pending();
+                                    self.draw_headphones_page(
+                                        ui,
+                                        settings,
+                                        context,
+                                        can_edit_profiles,
+                                    );
+                                }
+                                SettingsSection::Head => {
+                                    let mode = settings.mode.resolved();
+                                    if fixed_bed {
+                                        ui_kit::card(ui, |ui| {
+                                            ui.label(tr::settings_head_paused());
+                                        });
+                                        return;
+                                    }
+                                    ui.add_enabled_ui(editable, |ui| {
+                                        let (m, r) = draw_head_page(
                                             ui,
                                             settings,
-                                            context,
-                                            can_edit_profiles,
+                                            mode,
+                                            head,
+                                            &mut self.head_camera,
+                                            self.skins.active.as_ref(),
                                         );
-                                    }
-                                    SettingsSection::Head => {
-                                        let mode = settings.mode.resolved();
-                                        if fixed_bed {
+                                        *manual = m;
+                                        *recenter |= r;
+                                        #[cfg(posebridge_input)]
+                                        if settings.head_source
+                                            == crate::head_tracking::HeadSource::PoseBridge
+                                        {
+                                            ui.add_space(10.0);
                                             ui_kit::card(ui, |ui| {
-                                                ui.label(tr::settings_head_paused());
+                                                *recenter |= self.bridge_ui.draw_summary(
+                                                    ui,
+                                                    head,
+                                                    self.output.posebridge(),
+                                                    mode.carries_head_orientation(),
+                                                );
                                             });
-                                            return;
                                         }
-                                        ui.add_enabled_ui(editable, |ui| {
-                                            let (m, r) = draw_head_page(
-                                                ui,
-                                                settings,
-                                                mode,
-                                                head,
-                                                &mut self.head_camera,
-                                                self.skins.active.as_ref(),
-                                            );
-                                            *manual = m;
-                                            *recenter |= r;
-                                            #[cfg(posebridge_input)]
-                                            if settings.head_source
-                                                == crate::head_tracking::HeadSource::PoseBridge
-                                            {
-                                                ui.add_space(10.0);
-                                                ui_kit::card(ui, |ui| {
-                                                    *recenter |= self.bridge_ui.draw_summary(
-                                                        ui,
-                                                        head,
-                                                        self.output.posebridge(),
-                                                        mode.carries_head_orientation(),
-                                                    );
-                                                });
-                                            }
-                                        });
+                                    });
+                                }
+                                SettingsSection::Visual => {
+                                    self.draw_visual_settings_contents(ui, context);
+                                }
+                                SettingsSection::Language => {
+                                    self.draw_language_page(ui, context);
+                                }
+                                SettingsSection::Library => {
+                                    let mut actions = Vec::new();
+                                    let folders = crate::playlist_ui::Folders {
+                                        roots: &self.library.roots,
+                                        prompts: &self.library.relink_prompts,
+                                        conflict: self.folder_request.as_deref().filter(|_| {
+                                            self.library.error.as_deref().is_some_and(|error| {
+                                                error.contains(crate::library::CONTAINS_ROOTS)
+                                            })
+                                        }),
+                                    };
+                                    crate::playlist_ui::folder_section(ui, &folders, &mut actions);
+                                    for action in actions {
+                                        self.handle_playlist_action(action);
                                     }
-                                    SettingsSection::Visual => {
-                                        self.draw_visual_settings_contents(ui, context);
-                                    }
-                                    SettingsSection::Language => {
-                                        self.draw_language_page(ui, context);
-                                    }
-                                    SettingsSection::Library => {
-                                        let mut actions = Vec::new();
-                                        let folders = crate::playlist_ui::Folders {
-                                            roots: &self.library.roots,
-                                            prompts: &self.library.relink_prompts,
-                                            conflict: self.folder_request.as_deref().filter(|_| {
-                                                self.library.error.as_deref().is_some_and(|error| {
-                                                    error.contains(crate::library::CONTAINS_ROOTS)
-                                                })
-                                            }),
-                                        };
-                                        crate::playlist_ui::folder_section(
-                                            ui,
-                                            &folders,
-                                            &mut actions,
-                                        );
-                                        for action in actions {
-                                            self.handle_playlist_action(action);
-                                        }
-                                    }
-                                });
+                                }
                             });
+                        });
                     });
             });
     }
@@ -1172,124 +999,6 @@ impl PlayerApp {
         });
     }
 
-    fn draw_output_mode_overview(
-        &mut self,
-        ui: &mut egui::Ui,
-        settings: &mut OutputSettings,
-        editable: bool,
-    ) {
-        let active = ActiveEngine::of(settings);
-        ui.label(
-            RichText::new(tr::output_title())
-                .size(16.0)
-                .strong()
-                .color(theme::INK),
-        );
-        ui.label(
-            RichText::new(tr::output_subtitle())
-                .size(11.5)
-                .color(theme::MUTED),
-        );
-        ui.add_space(10.0);
-        ui_kit::hairline(ui);
-        ui.add_space(12.0);
-
-        ui_kit::section_title(ui, &tr::output_engine_section());
-        ui.add_enabled_ui(editable, |ui| {
-            if let Some(engine) = draw_engine_cards(ui, available_engines(), active) {
-                if Some(engine) == active {
-                    self.select_settings_section(engine.section());
-                } else {
-                    engine.apply_to(settings);
-                }
-            }
-        });
-
-        #[cfg(macinrender_output)]
-        self.draw_leveling_settings(ui);
-
-        self.draw_signal_flow(ui, active);
-
-        ui.add_space(14.0);
-        ui_kit::section_title(ui, &tr::output_policy_section());
-        ui_kit::card(ui, |ui| {
-            ui.add_enabled_ui(editable, |ui| {
-                ui_kit::horizontal_controls(ui, |ui| {
-                    ui.label(RichText::new(tr::output_playback_mode()).strong());
-                    egui::ComboBox::from_id_salt("unified-spatial-output-mode")
-                        .selected_text(super::backend_mode_name(settings.mode))
-                        .show_ui(ui, |ui| {
-                            for mode in SpatialBackendKind::ALL {
-                                ui.add_enabled_ui(mode.supported(), |ui| {
-                                    ui.selectable_value(
-                                        &mut settings.mode,
-                                        mode,
-                                        super::backend_mode_name(mode),
-                                    );
-                                });
-                            }
-                        });
-                });
-            });
-        });
-    }
-
-    fn draw_signal_flow(&self, ui: &mut egui::Ui, active: Option<ActiveEngine>) {
-        ui.add_space(14.0);
-        ui_kit::section_title(ui, &tr::output_flow_section());
-        ui_kit::stage_box(ui, |ui| {
-            let steps: Vec<String> = match active {
-                None => vec![tr::settings_no_backend()],
-                Some(ActiveEngine::SafHrtf) => vec![
-                    tr::flow_decoder(),
-                    tr::flow_saf_hrtf(),
-                    tr::flow_hptf(),
-                    tr::flow_stereo_out(),
-                ],
-                Some(ActiveEngine::Room) => vec![
-                    tr::flow_decoder(),
-                    tr::flow_room(),
-                    tr::flow_hptf(),
-                    tr::flow_stereo_out(),
-                ],
-                Some(ActiveEngine::Speakers) if self.discrete_bed().is_some() => vec![
-                    tr::flow_decoder(),
-                    tr::flow_discrete(),
-                    tr::flow_system_spatialiser(),
-                ],
-                Some(ActiveEngine::Speakers) => vec![
-                    tr::flow_decoder(),
-                    tr::flow_speaker_panner(),
-                    tr::flow_system_spatialiser(),
-                ],
-                Some(ActiveEngine::WindowsPassthrough) if self.output.fixed_discrete_bed() => {
-                    vec![tr::flow_decoder(), tr::flow_discrete(), tr::flow_windows()]
-                }
-                Some(ActiveEngine::WindowsPassthrough) => vec![
-                    tr::flow_decoder(),
-                    tr::flow_windows_objects(),
-                    tr::flow_wasapi(),
-                ],
-            };
-            ui.horizontal_wrapped(|ui| {
-                for (idx, step) in steps.iter().enumerate() {
-                    ui_kit::badge(
-                        ui,
-                        step,
-                        if idx == 1 {
-                            BadgeTone::Accent
-                        } else {
-                            BadgeTone::Neutral
-                        },
-                    );
-                    if idx + 1 < steps.len() {
-                        ui.label(RichText::new("→").monospace().color(theme::MUTED));
-                    }
-                }
-            });
-        });
-    }
-
     fn draw_engine_section_header(
         ui: &mut egui::Ui,
         subtitle: &str,
@@ -1314,17 +1023,7 @@ impl PlayerApp {
         ui_kit::hairline(ui);
         ui.add_space(10.0);
     }
-}
 
-fn active_or_standby(active: bool) -> String {
-    if active {
-        tr::common_active()
-    } else {
-        tr::common_standby()
-    }
-}
-
-impl PlayerApp {
     fn draw_language_page(&mut self, ui: &mut egui::Ui, context: &egui::Context) {
         ui.label(
             RichText::new(tr::language_subtitle())

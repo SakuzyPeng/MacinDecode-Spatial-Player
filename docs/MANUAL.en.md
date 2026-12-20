@@ -172,15 +172,19 @@ the bottom. Pressing the queue button then closes the lyrics panel and restores 
 
 ### Settings
 
-The **Settings** page replaces the Audio settings and Visual settings windows. Its sections are in a 200 px
-column on the left, one two-line cell each (the name and its state), lined up with the navigation rail: output
-and render mode, each renderer, headphones, head tracking, **Visual & Stage** (how the scene is drawn), language
-and **Library folders**. **About** is fixed at the bottom, shows the version and opens the third-party licences.
-The top line on the right names the section and shows the current output or an error. In **Search settings**,
-enter a setting or section name in the interface language. Click a result or a section in the sidebar to clear
-the search and open that section. Opening **Visual settings** from the stage also clears the search.
-Lines separate the controls in each section. An accent bar marks the selected renderer.
-Changing settings never interrupts decoding of the current track.
+Each section in the sidebar shows its current configuration under its name. The orange bar marks the open section.
+A green square marks the active renderer. **About** at the bottom shows the version and opens the third-party licences.
+The top line on the right shows the section name and the current output or error. Type a setting or section name in
+**Search settings**. Click a result or a section in the sidebar to end the search and open that section.
+Opening **Visual settings** from the stage also clears the search.
+
+In **Output & Mode**, choose a **Playback mode**, then a **Renderer**. For example, choose **Software binaural**
+and then **SAF HRTF** or **Room Renderer**. **Configure →** opens the corresponding settings.
+Browsing other sections preserves the current playback mode. Click the **Output device** or **Head Tracking**
+value to change it. These controls are read-only when managed by the system. **Active Signal Flow** shows
+headphone compensation only while it is applied. **Loudness normalization** shares its mode with the stage
+and playback bar. Hover over the mode description for details. When enabled, loudness, true peak and gain
+appear in separate cells.
 
 **Library folders** adds, removes and rescans folders. The player reads their files in the background and
 fingerprints each one by its audio, pausing for ten seconds whenever playback stutters. When a file moves into
@@ -731,7 +735,7 @@ Triple Balance becomes available after the background playback probe succeeds. I
 
 ### Software binaural and HRTFs
 
-The built-in SADIE II D1 works out of the box. To use your own HRTF, pick a SOFA file on the `HRTF` page —
+The built-in SADIE II D1 works out of the box. To use your own HRTF, pick a SOFA file in **Settings → SAF HRTF** —
 it is copied into the `sofa/` folder in the app's data directory, so later you can select it straight
 from the list.
 
@@ -747,7 +751,7 @@ is compatible, preserving all measurement directions and the interpolation resol
 
 #### Room binaural
 
-In software binaural mode, open the `HRTF` page and choose **Room** under **Binaural renderer**.
+In **Settings → Output & Mode**, choose **Software binaural** and **Room Renderer**. Click **Configure →** to manage room packages.
 
 Room is MacinRender's native room renderer: a fixed listening position inside a modelled
 room, rendered to two channels through personal HRIRs with 3DoF head rotation at the room's native sample rate.
@@ -759,9 +763,9 @@ the original track, and the file stays unchanged. Switching to a room at a diffe
 a new output and resumes from the current position. Personal HRIR packages still need to be
 compatible with the chosen room. A calibrated room with automatic mapping sends the 7.1.4, 9.1.6 or 22.2 APAC feeds to its measured virtual speakers. The room's reverberation plays out after the
 programme ends. Choosing Room for the first time uses the built-in 48 kHz Balanced reference listening room v1 (7 × 6 × 3.2 m) and SADIE II D1. You can scroll
-the HRTF page to reach the geometry and screen controls.
+the **Room Renderer** page to reach the geometry and screen controls.
 
-- **Room** — in SAF HRTF, expand **Room packages** on the HRTF page to manage packages.
+- **Room** — open **Room Renderer** in the sidebar to manage packages.
   Choose **Import room package…** and select the room's `room.json`. The manifest, its components and
   any bundled default HRIR are copied together into a subfolder of `rooms/`. Use **Open rooms folder**
   to find it. You can move the original files after import. Importing the same package reuses its copy.
@@ -771,7 +775,7 @@ the HRTF page to reach the geometry and screen controls.
   index and its distance layers into a subfolder of `rooms/` in the background and uses the managed copy. Selecting the
   same collection again reuses its copy. Reselect an existing external index to import it. Single SOFA files and prepared
   `hrir.json` packages are read from the selected path. **Use room default** restores the room's HRIR.
-  While SAF HRTF is playing, you can also change or clear the Room HRIR under **Room packages** before switching renderers.
+  While SAF HRTF is playing, you can also change or clear the Room HRIR in **Room Renderer** before switching renderers.
 - **Early reflections (per bounce)** and **Late field** each cover −30 to +6 dB relative to the room package.
   Early gain applies at each wall bounce (up to full reflection) and once to the spatial room’s early scatter.
   Late gain adjusts the reverberant tail. **Mute early** and **Mute late** silence each field independently.
@@ -850,7 +854,7 @@ Hover over another profile to **overlay its original response on the current cur
 
 #### One profile per ear
 
-Select **Bypass HpTF** on any Software binaural audio settings page to bypass compensation for both ears. Click it again to hear the selected setup, including its Bass, Tilt and automatic trim, while playback continues.
+In **Software binaural** mode, turn on **Bypass HpTF (A/B)** in **Settings → Headphones** to bypass compensation for both ears. Click it again to hear the selected setup, including its Bass, Tilt and automatic trim, while playback continues.
 
 **Shared profile** uses one file for both ears. In **Separate ears**, select **Left** or **Right** and choose a file for each ear. Compensation starts for both ears once the pair is complete. Each setup remembers its own files, Bass, Tilt and automatic trim. Within the separate setup, both ears share its adjustments and trim amount.
 

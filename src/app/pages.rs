@@ -27,7 +27,7 @@ use crate::playlist_ui::{clock, codec_label};
 use crate::ui_kit::table as grid;
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 
-const FIRST_COLUMN_INSET: f32 = 20.0;
+pub(super) const FIRST_COLUMN_INSET: f32 = 20.0;
 const POSTER_GAP: f32 = 3.0;
 /// Three navigation cells for the square cover and one for credits and the gap.
 const POSTER_SIDE: f32 = 3.0 * CELL;
@@ -213,14 +213,14 @@ fn cells(columns: &[Column], area: Rect, top: f32, height: f32) -> Vec<Rect> {
         .collect()
 }
 
-fn hline(painter: &egui::Painter, left: f32, right: f32, y: f32, colour: Color32) {
+pub(super) fn hline(painter: &egui::Painter, left: f32, right: f32, y: f32, colour: Color32) {
     painter.line_segment(
         [pos2(left, y - 0.5), pos2(right, y - 0.5)],
         Stroke::new(1.0, colour),
     );
 }
 
-fn vline(painter: &egui::Painter, x: f32, top: f32, bottom: f32, colour: Color32) {
+pub(super) fn vline(painter: &egui::Painter, x: f32, top: f32, bottom: f32, colour: Color32) {
     painter.line_segment(
         [pos2(x - 0.5, top), pos2(x - 0.5, bottom)],
         Stroke::new(1.0, colour),
@@ -369,6 +369,14 @@ pub(super) fn tool_group_padded(
             ui.id().with(("tool", label, origin.x.to_bits(), i)),
             Sense::click(),
         );
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(
+                egui::WidgetType::Button,
+                ui.is_enabled(),
+                i == chosen,
+                label,
+            )
+        });
         let painter = ui.painter();
         let (fill, ink) = if i == chosen {
             (theme::PRESSED, theme::ACCENT_TEXT)
@@ -729,8 +737,7 @@ impl PlayerApp {
         let side = (pitch - POSTER_GAP).floor().min(POSTER_SIDE);
         let inset = (pitch - POSTER_GAP - side) / 2.0;
         let scale = ui.pixels_per_point();
-        // Undo the scroll area's initial pixel snap relative to the fixed rail.
-        let top_adjust = body.top() - body.top().round_to_pixels(scale).round_ui();
+        let top_adjust = grid::scroll_origin_adjustment(ui, body.top());
         let rows = tiles.div_ceil(columns);
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(body));
         child.set_clip_rect(ui.clip_rect().intersect(body));

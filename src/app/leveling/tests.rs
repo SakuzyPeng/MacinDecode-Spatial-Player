@@ -606,6 +606,48 @@ fn loudness_tables_show_only_integrated_loudness_and_keep_the_complete_reading()
                         "missing {expected}, stage={stage}");
                 }
             }
+            // Settings has enough room to show the readings in separate cells.
+            app.shell.page = crate::app::shell::Page::Settings;
+            let mut frame = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(820., 640.),
+                    )),
+                    ..Default::default()
+                },
+                |ui| app.draw_settings_page(ui),
+            );
+            frame.textures_delta.clear();
+            let [level, saved, peak, gain] = [
+                "-26.2 LUFS".to_owned(),
+                tr::leveling_saved(),
+                "-12.4 dBTP".to_owned(),
+                tr::leveling_gain("+8.2"),
+            ]
+            .map(|expected| {
+                frame
+                    .shapes
+                    .iter()
+                    .find_map(|s| match &s.shape {
+                        egui::Shape::Text(t)
+                            if t.galley.job.text == expected
+                                && !t.galley.elided
+                                && s.clip_rect.contains_rect(t.visual_bounding_rect()) =>
+                        {
+                            Some(egui::pos2(t.pos.x, t.visual_bounding_rect().center().y))
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| panic!("missing {expected}"))
+            });
+            assert!((level.x - peak.x).abs() < 0.1 && (saved.x - gain.x).abs() < 0.1);
+            assert!(
+                level.y < peak.y
+                    && (peak.y - gain.y).abs() <= 1.
+                    && (level.y - saved.y).abs() <= 1.,
+                "{level:?} {saved:?} {peak:?} {gain:?}"
+            );
         });
     }
 }

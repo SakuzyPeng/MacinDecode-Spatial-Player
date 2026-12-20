@@ -7,12 +7,24 @@ leveling-title = Loudness normalization
 leveling-off = Off
 leveling-wait = Wait
 leveling-fast = Fast
-leveling-target = Target −18 LUFS · 1 dB true-peak headroom · maximum boost 12 dB
+leveling-target = Target loudness
+leveling-headroom = True-peak headroom
+leveling-boost = Maximum boost { $db } dB
+leveling-measured = Measured loudness
+leveling-peak = True peak
+leveling-gain = Gain { $db } dB
+leveling-off-note = Keep the original level
+leveling-wait-note = Measure before playback
+leveling-fast-note = Play first, then fade in the gain
 leveling-description = Wait measures before playback. Fast starts at the original level and fades in the measured gain over one second. Peak protection starts once the gain is applied. Both use saved results from the first frame.
 leveling-measurement = Measurement
-leveling-route-windows = Reference speaker render (7.1.4 for objects)
-leveling-route-system = Speaker signal before system spatialization
-leveling-route-binaural = Binaural · current HpTF · facing forward
+leveling-route-windows = Reference speakers
+leveling-route-objects = 7.1.4 for objects
+leveling-route-system = Speaker signal
+leveling-route-before = Before system spatialization
+leveling-route-binaural = Binaural
+leveling-route-facing = Facing forward
+leveling-route-compensated = Facing forward with current HpTF
 
 ## The status line.
 

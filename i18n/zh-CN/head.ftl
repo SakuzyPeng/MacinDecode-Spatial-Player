@@ -21,6 +21,7 @@ head-source-manual = 手动
 head-source-airpods = AirPods
 head-source-posebridge = PoseBridge 传感器
 head-source-off = 固定朝向
+head-tag-system = 系统
 head-tag-automatic = 自动
 head-tag-posebridge = PoseBridge
 head-tag-off = 固定

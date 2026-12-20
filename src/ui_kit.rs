@@ -24,6 +24,13 @@ pub mod table {
     pub const HEADER: f32 = (GROUP / 3.).round();
     const FIRST: f32 = GROUP - 2. * HEADER;
 
+    /// A vertical scroll area snaps its starting position to a physical pixel.
+    /// Undo that initial displacement so its dividers meet the fixed rail.
+    pub fn scroll_origin_adjustment(ui: &Ui, top: f32) -> f32 {
+        use eframe::egui::emath::GuiRounding as _;
+        top - top.round_to_pixels(ui.pixels_per_point()).round_ui()
+    }
+
     pub const fn height(index: usize) -> f32 {
         if index.is_multiple_of(3) {
             FIRST

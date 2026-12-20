@@ -235,11 +235,10 @@ fn a_long_relink_offer_scrolls_to_its_last_candidate_and_dismiss_button() {
     app.settings_section = crate::app::settings_window::SettingsSection::Library;
     let _ = ui_frame(&mut app, &ctx, 0.5, vec![]);
     let painted = painted_text(&ui_frame(&mut app, &ctx, 0.8, vec![]));
-    // The section's heading, not its navigation row.
+    // The section name lives in the fixed band. Scroll over the offer itself.
     let pos = painted
         .iter()
-        .rev()
-        .find(|(s, ..)| s == &tr::playlist_library_folders())
+        .find(|(s, rect, clip)| s == &tr::playlist_moved_files() && clip.contains_rect(*rect))
         .unwrap()
         .1
         .center();

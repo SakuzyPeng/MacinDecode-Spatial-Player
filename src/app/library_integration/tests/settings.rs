@@ -1,0 +1,244 @@
+use super::*;
+use crate::app::settings_window::SIDEBAR_WIDTH;
+use crate::backend::{BinauralRenderer, OutputDeviceSelection, SpatialBackendKind};
+use crate::head_tracking::HeadSource;
+use crate::preferences::LevelingMode;
+
+fn configure_output(app: &mut PlayerApp, ctx: &egui::Context) {
+    crate::theme::install(ctx);
+    settle(app, ctx);
+    app.shell.page = shell::Page::Settings;
+    let mut settings = app.output.settings().clone();
+    settings.null_output = true;
+    settings.mode = SpatialBackendKind::SafBinaural;
+    settings.binaural_renderer = BinauralRenderer::Room;
+    settings.head_source = HeadSource::Manual;
+    app.output.install_settings(settings);
+    app.preferences.volume_leveling = LevelingMode::Fast;
+}
+
+#[test]
+fn settings_output_rows_align_with_the_navigation_and_fit_both_languages() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    configure_output(&mut app, &ctx);
+    for lang in crate::i18n::Language::ALL {
+        crate::i18n::with_language(lang, || {
+            for (width, height, scale) in [(920., 620., 1.), (1180., 760., 1.5), (1512., 866., 2.)]
+            {
+                let mut input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, height),
+                    )),
+                    ..Default::default()
+                };
+                input
+                    .viewports
+                    .get_mut(&egui::ViewportId::ROOT)
+                    .unwrap()
+                    .native_pixels_per_point = Some(scale);
+                let mut frame = ctx.run_ui(input, |ui| draw_window(&mut app, ui));
+                frame.textures_delta.clear();
+                let left = shell::RAIL_WIDTH + SIDEBAR_WIDTH;
+                let top = shell::TOP_BAND;
+                let bottom = height - shell::BOTTOM_BAND;
+                let mut actions = vec![];
+                let mut labels = vec![];
+                for shape in &frame.shapes {
+                    let egui::Shape::Text(t) = &shape.shape else {
+                        continue;
+                    };
+                    let text = t.galley.job.text.as_str();
+                    let bounds = t.visual_bounding_rect();
+                    if text.is_empty()
+                        || bounds.left() < left
+                        || bounds.center().y < top
+                        || bounds.bottom() > bottom
+                    {
+                        continue;
+                    }
+                    assert!(
+                        !t.galley.elided && shape.clip_rect.expand(1.).contains_rect(bounds),
+                        "{text} at {width}x{height} scale {scale} in {bounds:?} clipped by {:?}",
+                        shape.clip_rect
+                    );
+                    if text == tr::engine_configure() {
+                        actions.push(bounds.left());
+                    }
+                    if (t.pos.x - left - 20.).abs() < 1. {
+                        labels.push(text);
+                    }
+                }
+                assert_eq!(actions.len(), 3, "{labels:?}");
+                assert!(actions.iter().all(|x| (x - actions[0]).abs() < 1.));
+                assert_eq!(
+                    labels[..6],
+                    [
+                        tr::output_playback_mode(),
+                        tr::output_engine_section(),
+                        tr::header_output_device(),
+                        tr::settings_nav_headphones(),
+                        tr::settings_nav_head(),
+                        tr::output_flow_section(),
+                    ]
+                );
+                assert_eq!(labels[6], tr::leveling_title());
+                for group in 1u8..=3 {
+                    let y = top + f32::from(group) * 2. * shell::CELL - 0.5;
+                    for x in [shell::RAIL_WIDTH, left] {
+                        assert!(frame.shapes.iter().any(|shape| matches!(&shape.shape,
+                            egui::Shape::LineSegment { points: [a, b], .. } if
+                            (a.x - x).abs() < 0.1 && (a.y - y).abs() < 0.1 && (a.y - b.y).abs() < 0.1
+                        )), "missing divider at {x}, {y} for scale {scale}");
+                    }
+                }
+            }
+        });
+    }
+}
+
+fn value(frame: &egui::FullOutput, label: &str) -> egui::Pos2 {
+    painted_text(frame)
+        .into_iter()
+        .find(|(text, rect, clip)| {
+            text == label
+                && rect.left() > SIDEBAR_WIDTH + 160.
+                && rect.top() > shell::TOP_BAND
+                && clip.contains(rect.center())
+        })
+        .unwrap_or_else(|| panic!("missing {label}: {:?}", painted_text(frame)))
+        .1
+        .center()
+}
+
+#[test]
+fn settings_output_edits_share_device_tracking_and_loudness_without_overwriting_each_other() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    configure_output(&mut app, &ctx);
+    let _ = ui_frame(&mut app, &ctx, 0., vec![]);
+    let frame = ui_frame(&mut app, &ctx, 0.1, vec![]);
+    let manual = value(&frame, &HeadSource::Manual.tag());
+    let device = value(&frame, &tr::device_system_default());
+    click_widget(&mut app, &ctx, manual, 0.2);
+    let menu = ui_frame(&mut app, &ctx, 0.3, vec![]);
+    let fixed = visible_label(&menu, &HeadSource::Off.name()).center();
+    click_widget(&mut app, &ctx, fixed, 0.4);
+    assert_eq!(app.output.settings().head_source, HeadSource::Off);
+
+    let mut settings = app.output.settings().clone();
+    settings.stereo_device = OutputDeviceSelection::EndpointId("missing".into());
+    settings.native_device = OutputDeviceSelection::EndpointId("surround".into());
+    app.output.install_settings(settings);
+    let _ = ui_frame(&mut app, &ctx, 0.6, vec![]);
+    click_widget(&mut app, &ctx, device, 0.7);
+    let menu = ui_frame(&mut app, &ctx, 0.8, vec![]);
+    let default = visible_label(&menu, &tr::device_system_default()).center();
+    click_widget(&mut app, &ctx, default, 0.9);
+    assert_eq!(
+        app.output.settings().stereo_device,
+        OutputDeviceSelection::SystemDefault
+    );
+    let frame = ui_frame(&mut app, &ctx, 1., vec![]);
+    click_widget(&mut app, &ctx, value(&frame, &tr::leveling_wait()), 1.1);
+    assert_eq!(app.preferences.volume_leveling, LevelingMode::Wait);
+    click_widget(&mut app, &ctx, value(&frame, &tr::engine_saf_hrtf()), 1.3);
+    assert_eq!(
+        app.output.settings().binaural_renderer,
+        BinauralRenderer::SafHrtf
+    );
+    assert_eq!(app.output.settings().head_source, HeadSource::Off);
+    assert_eq!(
+        app.output.settings().native_device,
+        OutputDeviceSelection::EndpointId("surround".into())
+    );
+    let frame = ui_frame(&mut app, &ctx, 1.5, vec![]);
+    let old = app.output.settings().clone();
+    click_widget(&mut app, &ctx, value(&frame, &tr::engine_configure()), 1.7);
+    assert_eq!(app.settings_section, SettingsSection::SafHrtf);
+    assert_eq!(app.output.settings(), &old);
+}
+
+#[test]
+fn settings_output_narrow_mode_menu_preserves_the_binaural_renderer() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    configure_output(&mut app, &ctx);
+    app.shell.settings_size = egui::vec2(600., 500.);
+    let _ = ui_frame(&mut app, &ctx, 0., vec![]);
+    let frame = ui_frame(&mut app, &ctx, 0.1, vec![]);
+    click_widget(
+        &mut app,
+        &ctx,
+        value(&frame, &tr::mode_software_binaural()),
+        0.2,
+    );
+    assert!(egui::Popup::is_any_open(&ctx));
+    let menu = ui_frame(&mut app, &ctx, 0.3, vec![]);
+    click_widget(
+        &mut app,
+        &ctx,
+        value(&menu, &tr::mode_system_spatial()),
+        0.4,
+    );
+    assert_eq!(
+        app.output.settings().mode,
+        SpatialBackendKind::SystemSpatial
+    );
+    assert!(!egui::Popup::is_any_open(&ctx));
+    let frame = ui_frame(&mut app, &ctx, 0.6, vec![]);
+    for (time, label) in [
+        (0.7, tr::device_system_default()),
+        (1., tr::head_tag_system()),
+    ] {
+        click_widget(&mut app, &ctx, value(&frame, &label), time);
+        assert!(!egui::Popup::is_any_open(&ctx));
+    }
+    value(&frame, &tr::output_not_applicable());
+    app.shell.settings_size = egui::vec2(1100., 640.);
+    let _ = ui_frame(&mut app, &ctx, 1.2, vec![]);
+    let frame = ui_frame(&mut app, &ctx, 1.3, vec![]);
+    click_widget(
+        &mut app,
+        &ctx,
+        value(&frame, &tr::mode_software_binaural()),
+        1.4,
+    );
+    assert!(app.output.settings().room_selected());
+}
+
+#[test]
+fn settings_output_flow_includes_only_applied_headphone_compensation() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    configure_output(&mut app, &ctx);
+    let profile = dir.path().join("test.txt");
+    std::fs::write(&profile, "Preamp: -1 dB\n").unwrap();
+    let mut settings = app.output.settings().clone();
+    settings.sofa = crate::backend::TEST_SOFA.into();
+    settings.binaural_renderer = BinauralRenderer::SafHrtf;
+    settings.headphones.shared.profile = profile.to_str().unwrap().to_owned();
+    app.output.install_settings(settings.clone());
+    let flow = |app: &mut PlayerApp, time| {
+        let frame = ui_frame(app, &ctx, time, vec![]);
+        painted_text(&frame)
+            .into_iter()
+            .find(|(name, ..)| name.starts_with(&tr::flow_decoder()))
+            .unwrap()
+            .0
+    };
+    assert!(!flow(&mut app, 0.).contains(&tr::settings_nav_headphones()));
+    app.activate_demo(true);
+    until(&mut app, &ctx, |app| {
+        app.output.hptf_is_applied(app.output.settings())
+    });
+    app.shell.page = shell::Page::Settings;
+    assert!(flow(&mut app, 0.2).contains(&tr::settings_nav_headphones()));
+    settings.headphones.bypassed = true;
+    app.change_output_settings(settings, &ctx);
+    until(&mut app, &ctx, |app| {
+        !app.output.settings_pending() && app.output.active_hptf().is_none()
+    });
+    assert!(!flow(&mut app, 0.4).contains(&tr::settings_nav_headphones()));
+}

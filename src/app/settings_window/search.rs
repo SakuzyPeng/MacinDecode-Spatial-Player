@@ -44,10 +44,11 @@ fn sections() -> Vec<SettingsSection> {
 
 fn output_terms() -> Vec<String> {
     let mut labels = vec![
-        tr::output_title(),
-        tr::output_engine_section(),
-        tr::output_policy_section(),
         tr::output_playback_mode(),
+        tr::output_engine_section(),
+        tr::header_output_device(),
+        tr::settings_nav_headphones(),
+        tr::settings_nav_head(),
         tr::output_flow_section(),
     ];
     labels.extend(
@@ -62,7 +63,11 @@ fn output_terms() -> Vec<String> {
         tr::leveling_off(),
         tr::leveling_wait(),
         tr::leveling_fast(),
+        tr::leveling_target(),
+        tr::leveling_headroom(),
         tr::leveling_measurement(),
+        tr::leveling_measured(),
+        tr::leveling_peak(),
     ]);
     // Endpoint capabilities are displayed below the output overview, even
     // when another renderer is selected.

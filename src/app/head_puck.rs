@@ -292,6 +292,36 @@ impl PlayerApp {
             && !self.output.fixed_discrete_bed()
     }
 
+    /// Both the stage and the settings table respect system tracking and
+    /// fixed speaker beds. Let the caller apply the choice to its own draft.
+    pub(super) fn head_source_choice(
+        &self,
+        ui: &mut egui::Ui,
+        rect: egui::Rect,
+        editable: bool,
+    ) -> Option<HeadSource> {
+        let source = self.output.settings().head_source;
+        let enabled = editable
+            && self.owns_head_orientation()
+            && !self.output.settings_pending()
+            && (self.pending_output_change.is_none() || self.waiting_for_device.is_some());
+        let hint = if self.output.fixed_discrete_bed() {
+            tr::settings_head_paused()
+        } else if !self.owns_head_orientation() {
+            tr::head_system()
+        } else {
+            source.name()
+        };
+        let response = super::shell::choice_cell(ui, rect, "head-source", &source.tag(), enabled)
+            .on_hover_text(hint);
+        if !enabled {
+            return None;
+        }
+        egui::Popup::menu(&response)
+            .show(|ui| source_choices(ui, source))
+            .and_then(|response| response.inner)
+    }
+
     /// The indicator in the scene toolbar and the bearing beside it, drawn
     /// where the pose is ours to show.
     pub(super) fn draw_head_puck(&mut self, ui: &mut egui::Ui) -> Option<Command> {

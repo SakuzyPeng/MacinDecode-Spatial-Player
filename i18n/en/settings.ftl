@@ -17,7 +17,6 @@ engine-speakers-format = Multichannel · System
 engine-windows-passthrough-summary = Sends objects and discrete channels directly to Windows Spatial Audio.
 engine-windows-passthrough-format = Objects + LFE · WASAPI
 engine-configure = Configure →
-engine-select = Select mode
 engine-switch-to = Switch to { $engine }
 
 ## Sidebar.
@@ -93,20 +92,15 @@ endpoints-static-not-queried = Static speaker capability not queried
 
 ## Output & Mode page.
 
-output-title = Output & Render Mode
-output-subtitle = Select an engine for playback, or configure the active engine.
-output-engine-section = Spatial rendering engine
-output-policy-section = Backend Policy
+output-engine-section = Renderer
+output-not-applicable = Not applicable
+output-no-profile = No profile selected
 output-playback-mode = Playback mode
 output-flow-section = Active Signal Flow
 flow-decoder = Decoder
-flow-saf-hrtf = SAF HRTF (Free-field)
-flow-hptf = Headphone HpTF
 flow-stereo-out = Stereo Out
-flow-room = Room Renderer (Direct + Early + Late)
 flow-discrete = Discrete channels
 flow-system-spatialiser = System Spatialiser
-flow-speaker-panner = Speaker Panner
 flow-windows = Windows Spatial Audio
 flow-windows-objects = Windows Spatial Audio (Objects + LFE)
 flow-wasapi = WASAPI Endpoint

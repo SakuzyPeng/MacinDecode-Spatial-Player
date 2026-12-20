@@ -17,7 +17,6 @@ engine-speakers-format = 多声道 · 系统
 engine-windows-passthrough-summary = 把对象和离散声道直接交给 Windows 空间音频。
 engine-windows-passthrough-format = 对象 + LFE · WASAPI
 engine-configure = 配置 →
-engine-select = 选用此模式
 engine-switch-to = 切换到{ $engine }
 
 ## 侧边栏。
@@ -89,20 +88,15 @@ endpoints-static-not-queried = 未查询静态扬声器能力
 
 ## 输出与模式页面。
 
-output-title = 输出与渲染模式
-output-subtitle = 选择播放使用的引擎，或配置当前引擎。
-output-engine-section = 空间渲染引擎
-output-policy-section = 后端策略
+output-engine-section = 渲染器
+output-not-applicable = 不适用
+output-no-profile = 未选择配置
 output-playback-mode = 播放模式
 output-flow-section = 当前信号流
 flow-decoder = 解码器
-flow-saf-hrtf = SAF HRTF（自由场）
-flow-hptf = 耳机 HpTF
 flow-stereo-out = 立体声输出
-flow-room = 房间渲染器（直达 + 早期 + 后期）
 flow-discrete = 离散声道
 flow-system-spatialiser = 系统空间化
-flow-speaker-panner = 扬声器渲染
 flow-windows = Windows 空间音频
 flow-windows-objects = Windows 空间音频（对象 + LFE）
 flow-wasapi = WASAPI 端点
