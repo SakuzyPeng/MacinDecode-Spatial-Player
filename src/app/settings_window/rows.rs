@@ -52,16 +52,26 @@ impl Columns {
 /// fixed toolbar. Restore the original horizontal bounds for every row,
 /// including nested file lists, while preserving the vertical scroll offset.
 pub(crate) fn scroll(ui: &mut Ui, area: egui::ScrollArea, contents: impl FnOnce(&mut Ui)) {
+    use egui::emath::GuiRounding as _;
     let pane = ui.available_rect_before_wrap();
-    let adjust = table::scroll_origin_adjustment(ui, pane.top());
-    area.show(ui, |ui| {
+    // ScrollArea reads the target margin from its enclosing UI before
+    // entering the content frame. Our rows already include their rules.
+    let spacing = std::mem::replace(&mut ui.spacing_mut().item_spacing.y, 0.);
+    area.show_viewport(ui, |ui, viewport| {
+        // Round relative to the toolbar. Rounding absolute coordinates flips
+        // the half-pixel tie when the scrolled origin crosses zero.
+        let offset = viewport
+            .top()
+            .round_to_pixels(ui.pixels_per_point())
+            .round_ui();
+        let adjust = pane.top() - offset - ui.max_rect().top();
         let bounds = Rect::from_x_y_ranges(pane.x_range(), ui.max_rect().y_range());
         ui.scope_builder(egui::UiBuilder::new().max_rect(bounds), |ui| {
             ui.add_space(adjust);
-            ui.spacing_mut().item_spacing.y = 0.;
             contents(ui);
         });
     });
+    ui.spacing_mut().item_spacing.y = spacing;
 }
 
 #[derive(Default)]

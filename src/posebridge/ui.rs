@@ -149,7 +149,7 @@ impl Panel {
         let enabled = controls.is_some();
         let cols = rows::Columns::new(ui.max_rect());
         let area = controls.unwrap_or_else(|| {
-            let note = rows::band(ui, ui_kit::table::HEADER);
+            let note = rows::band(ui, ui_kit::NAV_CELL_HEIGHT);
             rows::text(ui, note, &tr::head_bridge_output(), theme::LABEL);
             rows::band(ui, 4. * ui_kit::NAV_CELL_HEIGHT)
         });
@@ -187,17 +187,23 @@ impl Panel {
             (Tab::Magnetic, tr::pb_tab_magnetic()),
             (Tab::Diagnostics, tr::pb_tab_diagnostics()),
         ];
-        if rows::choices(ui, choices, "posebridge-tabs", &mut self.tab, &tabs, true) {
-            // A fresh tab starts with the whole listener in view, even in
-            // the minimum window. Selecting a tab issues no sensor command.
-            ui.scroll_to_rect(area, Some(egui::Align::Min));
-        }
+        let changed = rows::choices(ui, choices, "posebridge-tabs", &mut self.tab, &tabs, true);
         match self.tab {
             Tab::Tracking => self.mounting_check(ui, prefs, head),
             Tab::Device => self.device(ui, prefs, service, &view),
             Tab::Maintenance => self.maintenance(ui, prefs, &view),
-            Tab::Magnetic => self.calibration(ui, prefs, service, &view),
+            Tab::Magnetic => self.calibration(ui, prefs, service, &view, &mut bar),
             Tab::Diagnostics => diagnostics(ui, &view, service),
+        }
+        if changed {
+            // Avoid scrolling to a partial row when the tab is only a few
+            // points taller than the pane. Keep the listener fully in view.
+            let target = if ui.cursor().top() - area.top() >= ui.clip_rect().height() {
+                area
+            } else {
+                ui.max_rect()
+            };
+            ui.scroll_to_rect(target, Some(egui::Align::Min));
         }
         self.confirm_operation(ui.ctx(), service, &view);
         if view.phase.busy() || view.magnetic.is_some() {

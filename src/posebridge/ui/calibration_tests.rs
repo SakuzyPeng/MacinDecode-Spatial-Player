@@ -205,7 +205,19 @@ fn the_documented_colours_hold() {
     }
 }
 
-/// The texts one headless pass drew.
+/// Model the tab row that begins the first three-row group.
+fn draw_with_tabs(
+    panel: &mut Panel,
+    ui: &mut egui::Ui,
+    prefs: &Preferences,
+    service: &Service,
+    view: &View,
+) {
+    let mut bar = rows::Rows::default();
+    bar.row(ui, &tr::pb_tools());
+    panel.calibration(ui, prefs, service, view, &mut bar);
+}
+
 fn drawn(panel: &mut Panel, prefs: &Preferences, service: &Service, view: &View) -> Vec<String> {
     let context = egui::Context::default();
     crate::theme::install(&context);
@@ -222,7 +234,7 @@ fn drawn(panel: &mut Panel, prefs: &Preferences, service: &Service, view: &View)
             },
             |root| {
                 egui::CentralPanel::default().show(root, |ui| {
-                    panel.calibration(ui, prefs, service, view);
+                    draw_with_tabs(panel, ui, prefs, service, view);
                 });
             },
         );
@@ -482,14 +494,15 @@ fn the_live_grid_stays_in_its_band_during_command_verification() {
                         .get_mut(&egui::ViewportId::ROOT)
                         .unwrap()
                         .native_pixels_per_point = Some(scale);
-                    let mut out =
-                        context.run_ui(raw, |ui| panel.calibration(ui, &prefs, &service, &view));
+                    let mut out = context.run_ui(raw, |ui| {
+                        draw_with_tabs(&mut panel, ui, &prefs, &service, &view);
+                    });
                     out.textures_delta.clear();
                     super::super::layout_tests::assert_text_fits(&out);
                     let cols = rows::Columns::new(bounds);
                     let plot = egui::Rect::from_min_max(
-                        egui::pos2(cols.name_end, 39.),
-                        egui::pos2(cols.actions_start, 213.),
+                        egui::pos2(cols.name_end, 116.),
+                        egui::pos2(cols.actions_start, 290.),
                     );
                     let shapes = out
                         .shapes
@@ -537,7 +550,7 @@ fn the_live_grid_stays_in_its_band_during_command_verification() {
                         .iter()
                         .filter(|s| {
                             matches!(&s.shape,egui::Shape::LineSegment{points:[a,b],stroke}
-                            if a.y>213.&&b.y<251.&&stroke.color==MUTED_DEEP)
+                            if a.y>290.&&b.y<328.&&stroke.color==MUTED_DEEP)
                         })
                         .count();
                     assert_eq!(threshold_marks, 2);
@@ -546,4 +559,40 @@ fn the_live_grid_stays_in_its_band_during_command_verification() {
         }
     }
     assert_eq!(service.view().request, 0);
+}
+
+#[test]
+fn guidance_fits_one_navigation_cell_in_both_languages() {
+    let context = egui::Context::default();
+    theme::install(&context);
+    let session = session(Vec::new(), Monitoring);
+    for language in crate::i18n::Language::ALL {
+        crate::i18n::with_language(language, || {
+            let directions = crate::posebridge::mounting::Motion::ALL
+                .into_iter()
+                .flat_map(|motion| {
+                    [false, true].map(|positive| {
+                        Some(coverage::Next {
+                            cell: 0,
+                            motion,
+                            positive,
+                        })
+                    })
+                });
+            for next in directions.chain([None]) {
+                let raw = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(636., 174.),
+                    )),
+                    ..Default::default()
+                };
+                let mut frame = context.run_ui(raw, |ui| {
+                    sweep_view(ui, &snapshot(next, &[]), next, Some(&session));
+                });
+                frame.textures_delta.clear();
+                super::super::layout_tests::assert_text_fits(&frame);
+            }
+        });
+    }
 }

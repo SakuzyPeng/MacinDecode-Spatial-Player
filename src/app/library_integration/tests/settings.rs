@@ -454,3 +454,104 @@ fn all_settings_pages_keep_the_first_grid_boundary_below_the_fixed_toolbar() {
         });
     }
 }
+
+#[cfg(all(posebridge_input, macinrender_output))]
+#[test]
+fn magnetic_coverage_edges_match_the_settings_sidebar() {
+    for (w, h, scale) in [
+        (1512., 866., 2.),
+        (1181., 760., 1.5),
+        (1024., 680., 1.25),
+        (920., 620., 1.),
+        (1512., 1000., 2.),
+        (1512., 1060., 2.),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, ctx) = open(dir.path());
+        configure_output(&mut app, &ctx);
+        app.settings_section = SettingsSection::Head;
+        let mut settings = app.output.settings().clone();
+        settings.head_source = HeadSource::PoseBridge;
+        settings.posebridge.device.transport = crate::posebridge::Transport::Usb;
+        settings.posebridge.device.id = "test-port".into();
+        settings.posebridge.device.mounting = [-2, 1, 3];
+        app.output.install_settings(settings.clone());
+        let frame = |app: &mut PlayerApp, t: f64, events: Vec<egui::Event>| {
+            let mut raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(w, h),
+                )),
+                time: Some(t),
+                events,
+                focused: true,
+                ..Default::default()
+            };
+            raw.viewports
+                .get_mut(&egui::ViewportId::ROOT)
+                .unwrap()
+                .native_pixels_per_point = Some(scale);
+            let mut frame = ctx.run_ui(raw, |ui| draw_window(app, ui));
+            frame.textures_delta.clear();
+            frame
+        };
+        let _ = frame(&mut app, 0., vec![]);
+        let initial = frame(&mut app, 0.1, vec![]);
+        let pos = visible_label(&initial, &tr::pb_tab_magnetic()).center();
+        for (time, pressed) in [(0.2, true), (0.3, false)] {
+            frame(
+                &mut app,
+                time,
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+        for t in [0.4, 0.6, 0.9] {
+            frame(&mut app, t, vec![]);
+        }
+        for configured in [true, false] {
+            if !configured {
+                settings.posebridge.device = crate::posebridge::Device::default();
+                app.output.install_settings(settings.clone());
+            }
+            let output = frame(&mut app, if configured { 1. } else { 1.2 }, vec![]);
+            check_coverage_edges(&output);
+            assert_eq!(app.output.posebridge().view().request, 0);
+        }
+    }
+}
+
+#[cfg(all(posebridge_input, macinrender_output))]
+fn check_coverage_edges(output: &egui::FullOutput) {
+    let label = tr::pb_mag_directions();
+    let top = painted_text(output)
+        .into_iter()
+        .find(|(text, _, _)| *text == label)
+        .expect("coverage label")
+        .2
+        .top();
+    let left = shell::RAIL_WIDTH + SIDEBAR_WIDTH;
+    let has_rule = |x: f32, y: f32| {
+        output.shapes.iter().any(|shape| {
+            matches!(&shape.shape,egui::Shape::LineSegment{points:[a,b],..}
+            if (a.x-x).abs()<0.1 && (a.y-b.y).abs()<0.1 && b.x-a.x>150.
+                && (a.y+0.5-y).abs()<0.1)
+        })
+    };
+    // The first two edges are beside actual sidebar entries, including
+    // after automatic scrolling. The whole plot spans three rail cells.
+    for y in [top, top + shell::CELL] {
+        assert!(has_rule(shell::RAIL_WIDTH, y), "no sidebar divider at {y}");
+    }
+    for i in 0u8..=3 {
+        let y = top + f32::from(i) * shell::CELL;
+        assert!(has_rule(left, y), "missing coverage divider at {y}");
+    }
+}
