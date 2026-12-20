@@ -845,6 +845,12 @@ impl PlayerApp {
             return;
         }
 
+        self.draw_track_readings(ui);
+    }
+
+    fn draw_track_readings(&self, ui: &mut egui::Ui) {
+        use super::settings_window::rows;
+        use crate::theme;
         let strip = rows::band(ui, crate::ui_kit::NAV_CELL_HEIGHT);
         let [title, metrics] = rows::cut(ui, strip, rows::name_divider(strip) - strip.left());
         if let Some((_, State::Ready(report))) = &self.leveling.current {

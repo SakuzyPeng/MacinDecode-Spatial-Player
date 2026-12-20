@@ -818,8 +818,8 @@ fn global_field(
     let mut on = !level.muted;
     rows::boolean(ui, toggle, &mut on);
     level.muted = !on;
-    let [rest, reset] = rows::tail(ui, rest, 63_f32.min(rest.width() * 0.32));
-    let [slider, value] = rows::tail(ui, rest, 69.);
+    let [adjust, clear] = rows::tail(ui, rest, 63_f32.min(rest.width() * 0.32));
+    let [slider, value] = rows::tail(ui, adjust, 69.);
     if slider.width() > 30. {
         let mut inner = rows::child(ui, slider.shrink2(egui::vec2(9., 0.)));
         if level.muted {
@@ -843,7 +843,7 @@ fn global_field(
             .range(RoomFieldLevel::RANGE)
             .suffix(" dB"),
     );
-    if rows::action(ui, reset, &tr::room_reset(), Style::Plain, level.db != 0).clicked() {
+    if rows::action(ui, clear, &tr::room_reset(), Style::Plain, level.db != 0).clicked() {
         level.db = 0;
     }
 }
@@ -1315,7 +1315,7 @@ fn draw_per_channel_matrix(
     };
     let dirty = draft != applied;
     let [apply, rest] = rows::cut(ui, actions, actions.width() / 3.);
-    let [revert, reset] = rows::cut(ui, rest, rest.width() * 0.46);
+    let [revert, defaults] = rows::cut(ui, rest, rest.width() * 0.46);
     if rows::action(ui, apply, &tr::room_apply_levels(), Style::Primary, dirty).clicked() {
         draft.normalize();
         applied.clone_from(draft);
@@ -1325,7 +1325,7 @@ fn draw_per_channel_matrix(
     }
     if rows::action(
         ui,
-        reset,
+        defaults,
         &tr::room_reset_levels(),
         Style::Plain,
         *draft != RoomLevels::default() || *applied != RoomLevels::default(),
@@ -1336,83 +1336,87 @@ fn draw_per_channel_matrix(
         applied.clone_from(draft);
     }
     if state.open {
-        let link = rows::band(ui, ui_kit::table::HEADER);
-        let [link, info] = rows::cut(ui, link, 160.);
-        if rows::action(
-            ui,
-            link,
-            &tr::room_link_lr(),
-            Style::Choice(state.link_lr),
-            true,
-        )
-        .on_hover_text(tr::room_link_lr_hint())
-        .clicked()
-        {
-            state.link_lr = !state.link_lr;
-        }
-        rows::text(ui, info, &tr::room_bed_note(), theme::LABEL);
-        let tab_size = egui::vec2(104.0, ui.spacing().interact_size.y.max(32.0));
-        let tabs = [
-            RoomMatrixLayout::FiveOne,
-            RoomMatrixLayout::SevenOneFour,
-            RoomMatrixLayout::NineOneSix,
-            RoomMatrixLayout::TwentyTwoTwo,
-        ]
-        .map(|layout| (layout, layout.tab()));
-        let tabs: Vec<_> = tabs
-            .iter()
-            .map(|(layout, tab)| (*layout, tab.as_str()))
-            .collect();
-        if ui_kit::segmented_sized(ui, &mut state.layout, &tabs, tab_size) {
-            state.layer = RoomMatrixLayer::All;
-        }
-        let layer_names = [
-            tr::room_layer_all(),
-            tr::room_layer_mid(),
-            tr::room_layer_upper(),
-            tr::room_layer_bottom(),
-        ];
-        let layers = [
-            (RoomMatrixLayer::All, layer_names[0].as_str()),
-            (RoomMatrixLayer::Mid, layer_names[1].as_str()),
-            (RoomMatrixLayer::Upper, layer_names[2].as_str()),
-            (RoomMatrixLayer::Bottom, layer_names[3].as_str()),
-        ];
-        let layer_count = match state.layout {
-            RoomMatrixLayout::FiveOne => 0,
-            RoomMatrixLayout::SevenOneFour | RoomMatrixLayout::NineOneSix => 3,
-            RoomMatrixLayout::TwentyTwoTwo => 4,
-        };
-        if layer_count > 0 {
-            ui_kit::segmented_sized(ui, &mut state.layer, &layers[..layer_count], tab_size);
-        }
-        ui.add_space(6.0);
-        draw_speaker_table_header(ui, &mut state.table_open);
-        if state.table_open {
-            draw_speaker_table(ui, draft, *state);
-        }
-
-        ui.add_space(4.0);
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = 3.0;
-            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
-            ui.label(
-                egui::RichText::new(tr::room_overrides_note())
-                    .size(10.5)
-                    .color(theme::MUTED),
-            );
-            ui.label(
-                egui::RichText::new(state.layout.lfe_note())
-                    .size(10.5)
-                    .monospace()
-                    .color(theme::MUTED),
-            );
-        });
+        matrix_editor(ui, draft, state);
     }
 
     if *state != previous {
         ui.ctx().request_repaint();
     }
+}
+
+fn matrix_editor(ui: &mut egui::Ui, draft: &mut RoomLevels, state: &mut RoomMatrixUiState) {
+    let link = rows::band(ui, ui_kit::table::HEADER);
+    let [link, info] = rows::cut(ui, link, 160.);
+    if rows::action(
+        ui,
+        link,
+        &tr::room_link_lr(),
+        Style::Choice(state.link_lr),
+        true,
+    )
+    .on_hover_text(tr::room_link_lr_hint())
+    .clicked()
+    {
+        state.link_lr = !state.link_lr;
+    }
+    rows::text(ui, info, &tr::room_bed_note(), theme::LABEL);
+    let tab_size = egui::vec2(104.0, ui.spacing().interact_size.y.max(32.0));
+    let tabs = [
+        RoomMatrixLayout::FiveOne,
+        RoomMatrixLayout::SevenOneFour,
+        RoomMatrixLayout::NineOneSix,
+        RoomMatrixLayout::TwentyTwoTwo,
+    ]
+    .map(|layout| (layout, layout.tab()));
+    let tabs: Vec<_> = tabs
+        .iter()
+        .map(|(layout, tab)| (*layout, tab.as_str()))
+        .collect();
+    if ui_kit::segmented_sized(ui, &mut state.layout, &tabs, tab_size) {
+        state.layer = RoomMatrixLayer::All;
+    }
+    let layer_names = [
+        tr::room_layer_all(),
+        tr::room_layer_mid(),
+        tr::room_layer_upper(),
+        tr::room_layer_bottom(),
+    ];
+    let layers = [
+        (RoomMatrixLayer::All, layer_names[0].as_str()),
+        (RoomMatrixLayer::Mid, layer_names[1].as_str()),
+        (RoomMatrixLayer::Upper, layer_names[2].as_str()),
+        (RoomMatrixLayer::Bottom, layer_names[3].as_str()),
+    ];
+    let layer_count = match state.layout {
+        RoomMatrixLayout::FiveOne => 0,
+        RoomMatrixLayout::SevenOneFour | RoomMatrixLayout::NineOneSix => 3,
+        RoomMatrixLayout::TwentyTwoTwo => 4,
+    };
+    if layer_count > 0 {
+        ui_kit::segmented_sized(ui, &mut state.layer, &layers[..layer_count], tab_size);
+    }
+    ui.add_space(6.0);
+    draw_speaker_table_header(ui, &mut state.table_open);
+    if state.table_open {
+        draw_speaker_table(ui, draft, *state);
+    }
+
+    ui.add_space(4.0);
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 3.0;
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+        ui.label(
+            egui::RichText::new(tr::room_overrides_note())
+                .size(10.5)
+                .color(theme::MUTED),
+        );
+        ui.label(
+            egui::RichText::new(state.layout.lfe_note())
+                .size(10.5)
+                .monospace()
+                .color(theme::MUTED),
+        );
+    });
 }
 
 fn draw_speaker_table_header(ui: &mut egui::Ui, open: &mut bool) {
@@ -1966,7 +1970,7 @@ fn draw_screen_geometry(
             );
         }
         Err(error) => {
-            rows::text(ui, status, &error, theme::WARNING);
+            rows::text(ui, status, error, theme::WARNING);
         }
     }
 }

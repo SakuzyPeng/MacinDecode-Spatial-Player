@@ -715,7 +715,17 @@ pub fn folder_section(ui: &mut egui::Ui, folders: &Folders<'_>, actions: &mut Ve
             actions.push(Action::MergeFolders(path.to_owned()));
         }
     }
-    for prompt in folders.prompts {
+    draw_relink_rows(ui, &mut grid, folders.prompts, actions);
+}
+
+fn draw_relink_rows(
+    ui: &mut egui::Ui,
+    grid: &mut crate::app::settings_rows::Rows,
+    prompts: &[crate::library::RelinkPrompt],
+    actions: &mut Vec<Action>,
+) {
+    use crate::app::settings_rows::{self as rows, Style};
+    for prompt in prompts {
         let (found, found_path) = &prompt.found;
         let header = grid.full(ui);
         ui.painter().rect_filled(

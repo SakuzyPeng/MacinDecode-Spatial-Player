@@ -222,38 +222,47 @@ fn draw_settings_band(
                 };
                 rows::text(ui, status, &message, theme::TEXT_SECONDARY);
             } else {
-                let subtitle = match engine {
-                    Some(ActiveEngine::SafHrtf) => tr::settings_saf_hrtf_subtitle(),
-                    Some(ActiveEngine::Room) => tr::settings_room_subtitle(),
-                    Some(ActiveEngine::Speakers) => tr::settings_speakers_subtitle(),
-                    Some(ActiveEngine::WindowsPassthrough) => tr::settings_windows_subtitle(),
-                    None => active.map_or_else(tr::settings_no_backend, ActiveEngine::label),
-                };
-                if engine.is_none() || engine == active {
-                    let current = tr::settings_status_current();
-                    let width = pages::button_width(ui, &current) + 10.;
-                    let marker = egui::pos2(status.left() + 11., status.center().y);
-                    ui.painter().rect_filled(
-                        egui::Rect::from_center_size(marker, egui::Vec2::splat(5.)),
-                        0.,
-                        if active.is_some() {
-                            theme::SUCCESS
-                        } else {
-                            theme::MUTED
-                        },
-                    );
-                    let tag = status
-                        .with_min_x(status.left() + 9.)
-                        .with_max_x((status.left() + width).min(status.right()));
-                    rows::text(ui, tag, &current, theme::LABEL).on_hover_text(&subtitle);
-                    status = status.with_min_x(status.left() + width - 9.);
-                }
-                if status.width() > 54. {
-                    rows::text(ui, status, &subtitle, theme::TEXT_SECONDARY);
-                }
+                draw_engine_status(ui, status, engine, active);
             }
         });
     activate
+}
+
+fn draw_engine_status(
+    ui: &mut egui::Ui,
+    mut status: egui::Rect,
+    engine: Option<ActiveEngine>,
+    active: Option<ActiveEngine>,
+) {
+    let subtitle = match engine {
+        Some(ActiveEngine::SafHrtf) => tr::settings_saf_hrtf_subtitle(),
+        Some(ActiveEngine::Room) => tr::settings_room_subtitle(),
+        Some(ActiveEngine::Speakers) => tr::settings_speakers_subtitle(),
+        Some(ActiveEngine::WindowsPassthrough) => tr::settings_windows_subtitle(),
+        None => active.map_or_else(tr::settings_no_backend, ActiveEngine::label),
+    };
+    if engine.is_none() || engine == active {
+        let current = tr::settings_status_current();
+        let width = pages::button_width(ui, &current) + 10.;
+        let marker = egui::pos2(status.left() + 11., status.center().y);
+        ui.painter().rect_filled(
+            egui::Rect::from_center_size(marker, egui::Vec2::splat(5.)),
+            0.,
+            if active.is_some() {
+                theme::SUCCESS
+            } else {
+                theme::MUTED
+            },
+        );
+        let tag = status
+            .with_min_x(status.left() + 9.)
+            .with_max_x((status.left() + width).min(status.right()));
+        rows::text(ui, tag, &current, theme::LABEL).on_hover_text(&subtitle);
+        status = status.with_min_x(status.left() + width - 9.);
+    }
+    if status.width() > 54. {
+        rows::text(ui, status, &subtitle, theme::TEXT_SECONDARY);
+    }
 }
 
 /// The search results: a ruled table of the sections that matched, each

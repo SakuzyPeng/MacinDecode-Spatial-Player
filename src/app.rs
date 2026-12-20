@@ -4503,7 +4503,7 @@ fn draw_speakers_page(
                 &tr::speakers_metadata_compatibility(),
                 &mut settings.triple_balance_metadata_compatibility,
                 &tr::speakers_metadata_compatibility_hint(),
-            )
+            );
         },
     );
     #[cfg(all(target_os = "macos", macinrender_output))]
@@ -4515,7 +4515,7 @@ fn draw_speakers_page(
                 &tr::speakers_atmos_label(),
                 &mut settings.atmos_label_assist,
                 &tr::speakers_atmos_label_hint(),
-            )
+            );
         });
     }
     if cfg!(target_os = "macos") {
@@ -4765,19 +4765,13 @@ fn catalog_file_status(status: crate::file_catalog::FileStatus<'_>) -> String {
     }
 }
 
-fn draw_catalog_files(
+fn catalog_warnings(
     ui: &mut egui::Ui,
     catalog: &crate::file_catalog::Catalog,
-    in_use: &[&str],
-    selected: &Path,
-    shown: &mut Option<PathBuf>,
-    filter: &str,
-) -> (Option<CatalogAction>, Option<HoveredCatalogFile>) {
-    use crate::file_catalog::{HPTF, Notice};
+) -> Option<CatalogAction> {
+    use crate::file_catalog::Notice;
     use settings_rows::{self as rows, Style};
-    let filter_lower = filter.trim().to_lowercase();
-    let bring_into_view = shown.as_deref() != Some(selected);
-    let (mut action, mut hovered, mut present) = (None, None, false);
+    let mut action = None;
     let missing = catalog
         .files
         .iter()
@@ -4806,6 +4800,22 @@ fn draw_catalog_files(
         };
         rows::text(ui, note, &catalog_notice(catalog), theme::LABEL);
     }
+    action
+}
+
+fn draw_catalog_files(
+    ui: &mut egui::Ui,
+    catalog: &crate::file_catalog::Catalog,
+    in_use: &[&str],
+    selected: &Path,
+    shown: &mut Option<PathBuf>,
+    filter: &str,
+) -> (Option<CatalogAction>, Option<HoveredCatalogFile>) {
+    use crate::file_catalog::HPTF;
+    use settings_rows::{self as rows, Style};
+    let filter_lower = filter.trim().to_lowercase();
+    let bring_into_view = shown.as_deref() != Some(selected);
+    let (mut action, mut hovered, mut present) = (catalog_warnings(ui, catalog), None, false);
     let hptf = catalog.kind == HPTF;
     let height = if hptf {
         CATALOG_HEIGHT

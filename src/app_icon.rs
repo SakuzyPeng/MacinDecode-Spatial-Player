@@ -51,7 +51,7 @@ mod tests {
         for side in [16., 64.] {
             let center = egui::pos2(100., 100.);
             let mut frame = ctx.run_ui(egui::RawInput::default(), |ui| {
-                paint(ui.painter(), center, side, crate::theme::ACCENT)
+                paint(ui.painter(), center, side, crate::theme::ACCENT);
             });
             frame.textures_delta.clear();
             let shape = |c| {

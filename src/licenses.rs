@@ -280,7 +280,7 @@ impl Page {
             let [credit_cell, action] = rows::tail(ui, line, 137.);
             rows::text(ui, credit_cell, &credit, theme::LABEL);
             if rows::action(ui, action, &tr::about_view_notice(), Style::Plain, true).clicked() {
-                self.filter = key.to_owned();
+                key.clone_into(&mut self.filter);
                 self.selected = None;
                 self.tab = AboutTab::Licenses;
             }

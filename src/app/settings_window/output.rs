@@ -71,55 +71,7 @@ impl PlayerApp {
             {
                 settings.select_device(choice);
             }
-            let headphones = table.row(ui, &tr::settings_nav_headphones());
-            let [value, action] = rows::split(ui, headphones);
-            let status = if !settings.hptf_applicable() {
-                tr::output_not_applicable()
-            } else if settings.headphones.bypassed {
-                tr::settings_nav_headphones_bypassed()
-            } else if !settings.headphones.ready() {
-                tr::output_no_profile()
-            } else if self.output.hptf_is_applied(settings) {
-                tr::common_active()
-            } else {
-                tr::hptf_status_selected()
-            };
-            rows::text(ui, value, &status, theme::TEXT);
-            self.configure(
-                ui,
-                action,
-                SettingsSection::Headphones,
-                &if settings.headphones.separate_ears {
-                    tr::hptf_separate()
-                } else {
-                    tr::hptf_shared()
-                },
-            );
-
-            let head = table.row(ui, &tr::settings_nav_head());
-            let [value, action] = rows::split(ui, head);
-            if self.output.fixed_discrete_bed() {
-                rows::text(ui, value, &tr::settings_nav_head_fixed(), theme::LABEL)
-                    .on_hover_text(tr::settings_head_paused());
-            } else if !self.owns_head_orientation() {
-                rows::text(ui, value, &tr::head_tag_system(), theme::LABEL)
-                    .on_hover_text(tr::head_system());
-            } else if let Some(source) = self.head_source_choice(ui, value, editable, true) {
-                settings.head_source = source;
-            }
-            let head = self.output.head_snapshot();
-            let note = if self.owns_head_orientation() {
-                let a = head.pose.euler();
-                tr::head_angles(
-                    format!("{:.0}", a[1]),
-                    format!("{:.0}", a[2]),
-                    format!("{:.0}", a[0]),
-                )
-            } else {
-                head.status.name()
-            };
-            self.configure(ui, action, SettingsSection::Head, &note);
-
+            self.headphone_rows(ui, &mut table, settings, editable);
             let flow = table.row(ui, &tr::output_flow_section());
             let steps = signal_flow(
                 self.output.settings(),
@@ -135,6 +87,63 @@ impl PlayerApp {
             #[cfg(not(windows_spatial_output))]
             rows::finish(ui);
         });
+    }
+
+    fn headphone_rows(
+        &mut self,
+        ui: &mut Ui,
+        table: &mut rows::Rows,
+        settings: &mut OutputSettings,
+        editable: bool,
+    ) {
+        let headphones = table.row(ui, &tr::settings_nav_headphones());
+        let [value, action] = rows::split(ui, headphones);
+        let status = if !settings.hptf_applicable() {
+            tr::output_not_applicable()
+        } else if settings.headphones.bypassed {
+            tr::settings_nav_headphones_bypassed()
+        } else if !settings.headphones.ready() {
+            tr::output_no_profile()
+        } else if self.output.hptf_is_applied(settings) {
+            tr::common_active()
+        } else {
+            tr::hptf_status_selected()
+        };
+        rows::text(ui, value, &status, theme::TEXT);
+        self.configure(
+            ui,
+            action,
+            SettingsSection::Headphones,
+            &if settings.headphones.separate_ears {
+                tr::hptf_separate()
+            } else {
+                tr::hptf_shared()
+            },
+        );
+
+        let head = table.row(ui, &tr::settings_nav_head());
+        let [value, action] = rows::split(ui, head);
+        if self.output.fixed_discrete_bed() {
+            rows::text(ui, value, &tr::settings_nav_head_fixed(), theme::LABEL)
+                .on_hover_text(tr::settings_head_paused());
+        } else if !self.owns_head_orientation() {
+            rows::text(ui, value, &tr::head_tag_system(), theme::LABEL)
+                .on_hover_text(tr::head_system());
+        } else if let Some(source) = self.head_source_choice(ui, value, editable, true) {
+            settings.head_source = source;
+        }
+        let head = self.output.head_snapshot();
+        let note = if self.owns_head_orientation() {
+            let a = head.pose.euler();
+            tr::head_angles(
+                format!("{:.0}", a[1]),
+                format!("{:.0}", a[2]),
+                format!("{:.0}", a[0]),
+            )
+        } else {
+            head.status.name()
+        };
+        self.configure(ui, action, SettingsSection::Head, &note);
     }
 
     fn configure(
@@ -273,7 +282,7 @@ fn draw_flow(
         } else {
             theme::TEXT_SECONDARY
         };
-        let fill = if target.is_some() && (response.hovered() || response.has_focus()) {
+        let background = if target.is_some() && (response.hovered() || response.has_focus()) {
             theme::HOVER
         } else if index == 1 {
             theme::ACCENT_SOFT
@@ -282,7 +291,7 @@ fn draw_flow(
         };
         let painter = ui.painter_at(cell);
         let base = rect.with_max_y(rect.bottom() - 1.);
-        painter.rect_filled(base, 0., fill);
+        painter.rect_filled(base, 0., background);
         if index > 0 {
             let x = base.left();
             let arrow = vec![
