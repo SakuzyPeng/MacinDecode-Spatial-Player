@@ -64,7 +64,8 @@ Apart from the stage page, the window has three parts:
 ### Albums, songs, artists, search and favourites
 
 - **Albums** is a poster wall: square covers, each over a band with the album, its codec badge ("+1" when it
-  has more than one codec), the artist and the year. The built-in demo has a tile of its own, badged
+  has more than one codec), the artist and the year. Each row spans four navigation cells. The number of
+  columns adjusts when you resize the window or open the queue. The built-in demo has a tile of its own, badged
   **Live synthesis** so it is never read as a decode. Along the top: a codec filter (All / AC-4 / E-AC-3 /
   APAC / Demo), posters or a list, and **Add folder…**. Click an album to open it; double-click to play it.
   An empty library lists the first steps instead: add a folder, add files, or play the demo.

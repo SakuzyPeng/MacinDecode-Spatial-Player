@@ -28,11 +28,10 @@ use crate::ui_kit::table as grid;
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 
 const FIRST_COLUMN_INSET: f32 = 20.0;
-/// The band under a poster: a rule, the album and its badge, the artist and
-/// the year.
-const BAND: f32 = 46.0;
 const POSTER_GAP: f32 = 3.0;
-const POSTER_TARGET: f32 = 176.0;
+/// Three navigation cells for the square cover and one for credits and the gap.
+const POSTER_SIDE: f32 = 3.0 * CELL;
+const POSTER_HEIGHT: f32 = 4.0 * CELL - POSTER_GAP;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(super) enum CodecFilter {
@@ -702,8 +701,8 @@ impl PlayerApp {
         }
     }
 
-    /// Square covers 3 px apart, each over its band. The demo is the first
-    /// tile, badged as synthesised so it is never read as a decode.
+    /// Keep the four-cell row pitch when the window or the queue changes width.
+    /// The demo occupies the first slot and uses the same credits layout.
     #[allow(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
@@ -719,34 +718,42 @@ impl PlayerApp {
         demo: bool,
         requests: &mut Vec<Request>,
     ) {
+        use egui::emath::GuiRounding as _;
+
         let tiles = albums.len() + usize::from(demo);
         let columns =
-            (((body.width() + POSTER_GAP) / (POSTER_TARGET + POSTER_GAP)).floor() as usize).max(1);
-        let side = ((body.width() + POSTER_GAP) / columns as f32 - POSTER_GAP).floor();
-        let row_height = side + BAND + POSTER_GAP;
+            (((body.width() + POSTER_GAP) / (POSTER_SIDE + POSTER_GAP)).round() as usize).max(1);
+        let pitch = (body.width() + POSTER_GAP) / columns as f32;
+        // Share surplus width evenly. When a column is narrower than the
+        // target square the credits take up the freed vertical space.
+        let side = (pitch - POSTER_GAP).floor().min(POSTER_SIDE);
+        let inset = (pitch - POSTER_GAP - side) / 2.0;
+        let scale = ui.pixels_per_point();
+        // Undo the scroll area's initial pixel snap relative to the fixed rail.
+        let top_adjust = body.top() - body.top().round_to_pixels(scale).round_ui();
         let rows = tiles.div_ceil(columns);
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(body));
-        child.set_clip_rect(body);
-        child.spacing_mut().item_spacing = vec2(0.0, 0.0);
+        child.set_clip_rect(ui.clip_rect().intersect(body));
+        child.spacing_mut().item_spacing = vec2(0.0, POSTER_GAP);
         let playing = self.playing_media();
         egui::ScrollArea::vertical()
             .id_salt("poster-wall")
             .auto_shrink([false, false])
-            .show_rows(&mut child, row_height, rows, |ui, range| {
+            .show_rows(&mut child, POSTER_HEIGHT, rows, |ui, range| {
                 for row in range {
                     let (line, _) =
-                        ui.allocate_exact_size(vec2(body.width(), row_height), Sense::hover());
+                        ui.allocate_exact_size(vec2(body.width(), POSTER_HEIGHT), Sense::hover());
                     for column in 0..columns {
                         let index = row * columns + column;
                         if index >= tiles {
                             break;
                         }
+                        let left = (body.left() + inset + column as f32 * pitch)
+                            .round_to_pixels(scale)
+                            .round_ui();
                         let tile = Rect::from_min_size(
-                            pos2(
-                                line.left() + column as f32 * (side + POSTER_GAP),
-                                line.top(),
-                            ),
-                            vec2(side, side + BAND),
+                            pos2(left, line.top() + top_adjust),
+                            vec2(side, POSTER_HEIGHT),
                         );
                         if demo && index == 0 {
                             self.demo_tile(ui, tile, requests);
@@ -886,14 +893,9 @@ impl PlayerApp {
                 theme::SURFACE
             },
         );
-        hline(
-            painter,
-            band.left(),
-            band.right(),
-            band.top() + 1.0,
-            theme::INK,
-        );
-        let top = band.top() + 14.0;
+        hline(painter, band.left(), band.right(), band.top(), theme::INK);
+        let top = band.center().y - 9.0;
+        let bottom = band.center().y + 9.0;
         let badge_width = if badge.is_empty() {
             0.0
         } else {
@@ -902,8 +904,8 @@ impl PlayerApp {
                 FontId::proportional(10.0),
                 theme::ACCENT_TEXT,
             );
-            let rect = Rect::from_min_size(
-                pos2(band.right() - 6.0 - galley.size().x - 8.0, top - 8.0),
+            let rect = Align2::RIGHT_CENTER.anchor_size(
+                pos2(band.right() - 6.0, top),
                 galley.size() + vec2(8.0, 3.0),
             );
             painter.rect_filled(rect, 0.0, theme::ACCENT_SOFT);
@@ -927,7 +929,7 @@ impl PlayerApp {
             .size()
             .x;
         painter.text(
-            pos2(band.right() - 6.0, top + 18.0),
+            pos2(band.right() - 6.0, bottom),
             Align2::RIGHT_CENTER,
             note,
             FontId::proportional(10.5),
@@ -935,7 +937,7 @@ impl PlayerApp {
         );
         text(
             painter,
-            pos2(band.left() + 8.0, top + 18.0),
+            pos2(band.left() + 8.0, bottom),
             band.width() - 24.0 - note_width,
             artist,
             FontId::proportional(11.0),

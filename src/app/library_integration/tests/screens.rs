@@ -409,6 +409,135 @@ fn screens() {
 }
 
 #[test]
+fn poster_grid_keeps_square_covers_and_fits_three_full_rows_at_desktop_size() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    crate::theme::install(&ctx);
+    settle(&mut app, &ctx);
+    let rows: Vec<_> = (1..=23)
+        .map(|i| Row {
+            media: MediaId(i),
+            path: format!("/m/Artist/Album {i}/song.m4a").into(),
+            root: None,
+            unavailable: false,
+            content_id: None,
+            info: Arc::new(crate::library::MediaInfo {
+                tags: Tags {
+                    artist: Some("Artist".into()),
+                    album: Some(format!("Album {i}")),
+                    year: Some(2025),
+                    ..Default::default()
+                },
+                format: Some(Format::new(MediaCodec::Apac, Container::Mp4)),
+                cover: None,
+            }),
+        })
+        .collect();
+    app.library.catalog = Arc::new(catalog::build(&rows, &[PathBuf::from("/m")]));
+    assert_eq!(app.library.catalog.albums.len(), 23);
+    app.shell.open(shell::Page::Albums);
+    for (width, height, scale, queue, columns) in [
+        (1512., 866., 2., false, 8),
+        (1512., 866., 2., true, 6),
+        (1180., 760., 1.5, false, 6),
+        (920., 620., 1., false, 5),
+    ] {
+        app.shell.queue_open = queue;
+        let mut input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(width, height),
+            )),
+            ..Default::default()
+        };
+        input
+            .viewports
+            .get_mut(&egui::ViewportId::ROOT)
+            .unwrap()
+            .native_pixels_per_point = Some(scale);
+        let mut frame = ctx.run_ui(input, |ui| draw_window(&mut app, ui));
+        frame.textures_delta.clear();
+        let covers: Vec<_> = frame
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Rect(r)
+                    if r.fill == crate::theme::STAGE
+                        && r.rect.width() > 100.
+                        && (r.rect.width() - r.rect.height()).abs() < 0.01 =>
+                {
+                    Some(r.rect)
+                }
+                _ => None,
+            })
+            .collect();
+        let first = covers[0];
+        assert!((first.top() - shell::TOP_BAND).abs() < 0.05);
+        let pitch = 4. * shell::CELL;
+        let next = covers[columns];
+        assert!((next.top() - first.top() - pitch).abs() < 0.05);
+        let gap = covers[1].left() - first.right();
+        assert!(gap >= 3. - 1. / scale);
+        for (index, cover) in covers.iter().enumerate() {
+            assert_eq!(cover.size(), first.size());
+            assert!((cover.top() - first.top() - (index / columns) as f32 * pitch).abs() < 0.05);
+            let right = if queue { width - 300. } else { width };
+            assert!(cover.left() >= shell::RAIL_WIDTH && cover.right() <= right);
+            if index % columns != 0 {
+                let space = cover.left() - covers[index - 1].right();
+                assert!((gap - space).abs() <= 1. / scale + egui::emath::GUI_ROUNDING);
+            }
+        }
+        if columns == 8 {
+            // The demo and 23 albums all fit above the transport, including the credits.
+            assert_eq!(covers.len(), 24);
+            assert!((first.bottom() - shell::TOP_BAND - 3. * shell::CELL).abs() < 0.05);
+            let labels = painted_text(&frame);
+            let years: Vec<_> = labels.iter().filter(|(s, ..)| s == "2025").collect();
+            assert_eq!(years.len(), 23);
+            for (_, bounds, clip) in years {
+                assert!(
+                    clip.contains_rect(*bounds) && bounds.bottom() < height - shell::BOTTOM_BAND
+                );
+            }
+            let title = visible_label(&frame, "Album 1");
+            let artist = visible_label(&frame, "Artist");
+            let mid = first.bottom().midpoint(next.top() - 3.);
+            assert!((title.union(artist).center().y - mid).abs() < 1.5);
+        }
+    }
+
+    // In a shorter window the last row must still be reachable and the
+    // credits must open the same album as the cover after scrolling.
+    let album = app.library.catalog.albums.last().unwrap();
+    let expected = shell::Page::Album(album.key.clone());
+    let label = album.title.named().unwrap().to_owned();
+    let _ = ui_frame(
+        &mut app,
+        &ctx,
+        1.,
+        vec![egui::Event::PointerMoved(egui::pos2(600., 320.))],
+    );
+    let _ = ui_frame(
+        &mut app,
+        &ctx,
+        1.1,
+        vec![egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0., -3000.),
+            phase: egui::TouchPhase::Move,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    let last = ui_frame(&mut app, &ctx, 1.5, vec![]);
+    let target = visible_label(&last, &label);
+    assert!(target.bottom() < 760. - shell::BOTTOM_BAND);
+    click_widget(&mut app, &ctx, target.center(), 1.7);
+    let _ = ui_frame(&mut app, &ctx, 2.2, vec![]);
+    assert_eq!(app.shell.page, expected);
+}
+
+#[test]
 fn playlist_footer_rules_join_and_the_settings_cell_centres_its_contents() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, ctx) = open(dir.path());
