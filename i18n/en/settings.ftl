@@ -24,10 +24,14 @@ engine-switch-to = Switch to { $engine }
 
 settings-nav-render-mode = Render Mode
 settings-nav-output = Output & Mode
-settings-nav-output-tag = Route
+settings-nav-folders =
+    { $count ->
+        [one] { $count } folder
+       *[other] { $count } folders
+    }
 settings-nav-windows-passthrough = Object Passthrough
 settings-nav-headphones-pose = Headphones & Pose
-settings-nav-headphones = Headphones (HpTF)
+settings-nav-headphones = Headphones
 settings-nav-headphones-bypassed = Bypass
 settings-nav-head = Head Tracking
 settings-nav-head-fixed = Fixed
@@ -66,7 +70,6 @@ settings-windows-subtitle = Sends objects and discrete channels directly to Wind
 settings-windows-pipeline = Passthrough Pipeline
 settings-windows-pipeline-body = When dynamic slots run short, discrete channels use matching static speakers. The entire layout stays fixed and player head tracking pauses until all channels can use dynamic objects again.
 settings-windows-configure-head = Configure Head Tracking →
-settings-headphones-title = Headphones (HpTF)
 settings-headphones-bypass = Bypass HpTF
 settings-headphones-bypass-ab = Bypass HpTF (A/B)
 settings-head-paused = Head tracking is paused while discrete channels use static speakers. Your tracking settings are preserved.

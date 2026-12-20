@@ -638,12 +638,6 @@ pub fn management(
 /// Library folders, then any moved files that need the user's decision.
 pub fn folder_section(ui: &mut egui::Ui, folders: &Folders<'_>, actions: &mut Vec<Action>) {
     ui.label(
-        RichText::new(tr::playlist_library_folders())
-            .size(16.0)
-            .strong()
-            .color(theme::INK),
-    );
-    ui.label(
         RichText::new(tr::playlist_library_folders_note())
             .size(11.5)
             .color(theme::LABEL),

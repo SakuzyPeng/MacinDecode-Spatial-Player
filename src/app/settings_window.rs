@@ -144,9 +144,9 @@ fn draw_settings_band(
                 ],
                 Stroke::new(1.0, theme::RULE),
             );
-            let search_width = SEARCH_WIDTH.min((band.width() - 240.0).max(120.0));
+            let search_width = SEARCH_WIDTH.min((band.width() - 360.0).max(120.0));
             let search = egui::Rect::from_min_size(
-                egui::pos2(band.right() - 22.0 - search_width, band.center().y - 15.0),
+                egui::pos2(band.right() - 20.0 - search_width, band.center().y - 15.0),
                 egui::vec2(search_width, 30.0),
             );
             ui.put(
@@ -157,7 +157,7 @@ fn draw_settings_band(
                     .vertical_align(Align::Center),
             );
             let left = egui::Rect::from_min_max(
-                egui::pos2(band.left() + 22.0, band.top()),
+                egui::pos2(band.left() + 20.0, band.top()),
                 egui::pos2(search.left() - 16.0, band.bottom()),
             );
             let mut row = ui.new_child(
@@ -175,6 +175,8 @@ fn draw_settings_band(
             } else if preparing {
                 row.add(egui::Spinner::new().size(14.0));
                 (tr::settings_status_preparing(), theme::TEXT)
+            } else if active.is_some_and(|engine| engine.label() == title) {
+                (tr::settings_status_current(), theme::SUCCESS)
             } else {
                 row.label(
                     RichText::new(tr::settings_status_current())
@@ -469,10 +471,11 @@ fn available_engines() -> &'static [ActiveEngine] {
     }
 }
 
-/// What the navigation shows beyond the output: how many library folders
-/// there are, and whether About was asked for.
+/// Navigation details outside the audio settings.
 struct NavExtras {
     library_folders: usize,
+    projection: &'static str,
+    speaker_layout: &'static str,
     about: bool,
 }
 
@@ -560,7 +563,7 @@ fn draw_sidebar(
                         active_engine,
                         fixed_bed,
                         engines,
-                        extras.library_folders,
+                        extras,
                     )
                 })
                 .inner
@@ -603,7 +606,7 @@ fn section_cell(
     if let Some(dot) = dot {
         painter.rect_filled(
             egui::Rect::from_center_size(
-                egui::pos2(left - 8.0, rect.top() + 21.0),
+                egui::pos2(left - 8.0, rect.center().y - 9.5),
                 egui::Vec2::splat(5.0),
             ),
             0.0,
@@ -613,7 +616,7 @@ fn section_cell(
     let width = rect.right() - left - 10.0;
     super::shell::text(
         painter,
-        egui::pos2(left, rect.top() + 21.0),
+        egui::pos2(left, rect.center().y - 9.5),
         width,
         label,
         egui::FontId::proportional(13.0),
@@ -625,7 +628,7 @@ fn section_cell(
     );
     super::shell::text(
         painter,
-        egui::pos2(left, rect.top() + 40.0),
+        egui::pos2(left, rect.center().y + 9.5),
         width,
         tag,
         egui::FontId::proportional(11.0),
@@ -655,7 +658,7 @@ fn draw_navigation(
     active_engine: Option<ActiveEngine>,
     fixed_bed: bool,
     engines: &[ActiveEngine],
-    library_folders: usize,
+    extras: &NavExtras,
 ) -> Option<SettingsSection> {
     let (head_tag, head_hint) = if fixed_bed {
         (
@@ -689,7 +692,10 @@ fn draw_navigation(
         ui,
         SettingsSection::Output,
         &tr::settings_nav_output(),
-        (&tr::settings_nav_output_tag(), theme::LABEL),
+        (
+            &super::backend_mode_name(settings.mode.resolved()),
+            theme::LABEL,
+        ),
         None,
     );
     for &engine in engines {
@@ -697,22 +703,38 @@ fn draw_navigation(
             ActiveEngine::WindowsPassthrough => tr::settings_nav_windows_passthrough(),
             _ => engine.label(),
         };
-        let active = active_engine == Some(engine);
-        let (dot, tag_colour) = if active {
-            (theme::SUCCESS, theme::SUCCESS)
-        } else {
-            (ui_kit::BORDER_STRONG, theme::LABEL)
+        let detail = match engine {
+            ActiveEngine::SafHrtf if settings.sofa.is_empty() => "SADIE II D1".to_owned(),
+            ActiveEngine::SafHrtf => super::profile_name(&settings.sofa),
+            ActiveEngine::Room if settings.room.is_empty() => tr::room_builtin_name(),
+            ActiveEngine::Room => super::room_settings::package_label(&settings.room)
+                .trim_end_matches("/room.json")
+                .to_owned(),
+            ActiveEngine::Speakers => extras.speaker_layout.to_owned(),
+            ActiveEngine::WindowsPassthrough => tr::engine_windows_passthrough_format(),
         };
         row(
             ui,
             engine.section(),
             &label,
-            (&active_or_standby(active), tag_colour),
-            Some(dot),
-        );
+            (&detail, theme::LABEL),
+            (active_engine == Some(engine)).then_some(theme::SUCCESS),
+        )
+        .on_hover_text(detail);
     }
-    let hptf_tag = if settings.headphones.bypassed {
-        (tr::settings_nav_headphones_bypassed(), theme::ACCENT_TEXT)
+    let hp = &settings.headphones;
+    let hptf_tag = if hp.bypassed {
+        (
+            format!("HpTF · {}", tr::settings_nav_headphones_bypassed()),
+            theme::ACCENT_TEXT,
+        )
+    } else if hp.separate_ears {
+        (format!("HpTF · {}", tr::hptf_separate()), theme::LABEL)
+    } else if hp.ready() {
+        (
+            format!("HpTF · {}", super::profile_name(&hp.shared.profile)),
+            theme::LABEL,
+        )
     } else {
         ("HpTF".to_owned(), theme::LABEL)
     };
@@ -722,7 +744,8 @@ fn draw_navigation(
         &tr::settings_nav_headphones(),
         (&hptf_tag.0, hptf_tag.1),
         None,
-    );
+    )
+    .on_hover_text(hptf_tag.0);
     row(
         ui,
         SettingsSection::Head,
@@ -735,7 +758,7 @@ fn draw_navigation(
         ui,
         SettingsSection::Visual,
         &tr::settings_nav_visual(),
-        ("3D", theme::LABEL),
+        (extras.projection, theme::LABEL),
         None,
     );
     row(
@@ -749,7 +772,10 @@ fn draw_navigation(
         ui,
         SettingsSection::Library,
         &tr::playlist_library_folders(),
-        (&library_folders.to_string(), theme::LABEL),
+        (
+            &tr::settings_nav_folders(extras.library_folders),
+            theme::LABEL,
+        ),
         None,
     );
     clicked
@@ -812,6 +838,10 @@ impl PlayerApp {
         let fixed_bed = self.output.fixed_discrete_bed();
         let mut extras = NavExtras {
             library_folders: self.library.roots.len(),
+            projection: self.camera.projection_mode().label(),
+            speaker_layout: self
+                .discrete_bed()
+                .map_or_else(|| settings.layout.label(), |bed| bed.label()),
             about: false,
         };
         if let Some(section) = draw_sidebar(
@@ -863,10 +893,10 @@ impl PlayerApp {
                         // Search results are a table flush under the band.
                         egui::Frame::NONE
                             .inner_margin(egui::Margin {
-                                left: 22,
-                                right: 22,
+                                left: 20,
+                                right: 20,
                                 top: if searching { 0 } else { 14 },
-                                bottom: 22,
+                                bottom: 20,
                             })
                             .show(ui, |ui| {
                                 if searching {
@@ -886,7 +916,6 @@ impl PlayerApp {
                                     SettingsSection::SafHrtf => {
                                         Self::draw_engine_section_header(
                                             ui,
-                                            &tr::engine_saf_hrtf(),
                                             &tr::settings_saf_hrtf_subtitle(),
                                             ActiveEngine::SafHrtf,
                                             active_engine,
@@ -900,7 +929,6 @@ impl PlayerApp {
                                     SettingsSection::Room => {
                                         Self::draw_engine_section_header(
                                             ui,
-                                            &tr::engine_room(),
                                             &tr::settings_room_subtitle(),
                                             ActiveEngine::Room,
                                             active_engine,
@@ -914,7 +942,6 @@ impl PlayerApp {
                                     SettingsSection::Speakers => {
                                         Self::draw_engine_section_header(
                                             ui,
-                                            &tr::settings_speakers_title(),
                                             &tr::settings_speakers_subtitle(),
                                             ActiveEngine::Speakers,
                                             active_engine,
@@ -928,7 +955,6 @@ impl PlayerApp {
                                     SettingsSection::WindowsPassthrough => {
                                         Self::draw_engine_section_header(
                                             ui,
-                                            &tr::engine_windows_passthrough(),
                                             &tr::settings_windows_subtitle(),
                                             ActiveEngine::WindowsPassthrough,
                                             active_engine,
@@ -957,41 +983,28 @@ impl PlayerApp {
                                         });
                                     }
                                     SettingsSection::Headphones => {
-                                        ui.horizontal_wrapped(|ui| {
-                                            ui.label(
-                                                RichText::new(tr::settings_headphones_title())
-                                                    .size(16.0)
-                                                    .strong()
-                                                    .color(theme::INK),
-                                            );
-                                            if settings.hptf_applicable() {
-                                                let can_bypass =
-                                                    self.pending_output_change.is_none()
-                                                        && !self.output.renderer_change_pending();
-                                                ui.with_layout(
-                                                    Layout::right_to_left(Align::Center),
-                                                    |ui| {
-                                                        ui.add_enabled_ui(can_bypass, |ui| {
-                                                            ui_kit::toggle_switch_with_label(
-                                                                ui,
-                                                                &mut settings.headphones.bypassed,
-                                                                &tr::settings_headphones_bypass(),
-                                                            );
-                                                        });
-                                                        ui.label(
-                                                            RichText::new(
-                                                                tr::settings_headphones_bypass_ab(),
-                                                            )
-                                                            .size(12.0)
-                                                            .strong(),
-                                                        );
-                                                    },
+                                        if settings.hptf_applicable() {
+                                            let can_bypass = self.pending_output_change.is_none()
+                                                && !self.output.renderer_change_pending();
+                                            ui.horizontal(|ui| {
+                                                ui.label(
+                                                    RichText::new(
+                                                        tr::settings_headphones_bypass_ab(),
+                                                    )
+                                                    .size(12.0),
                                                 );
-                                            }
-                                        });
-                                        ui.add_space(8.0);
-                                        ui_kit::hairline(ui);
-                                        ui.add_space(10.0);
+                                                ui.add_enabled_ui(can_bypass, |ui| {
+                                                    ui_kit::toggle_switch_with_label(
+                                                        ui,
+                                                        &mut settings.headphones.bypassed,
+                                                        &tr::settings_headphones_bypass(),
+                                                    );
+                                                });
+                                            });
+                                            ui.add_space(8.0);
+                                            ui_kit::hairline(ui);
+                                            ui.add_space(10.0);
+                                        }
                                         // Headphone-only edits can supersede an in-flight filter revision.
                                         let can_edit_profiles =
                                             !busy && !self.output.renderer_change_pending();
@@ -1277,42 +1290,26 @@ impl PlayerApp {
         });
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn draw_engine_section_header(
         ui: &mut egui::Ui,
-        title: &str,
         subtitle: &str,
         page_engine: ActiveEngine,
         active_engine: Option<ActiveEngine>,
         settings: &mut OutputSettings,
         editable: bool,
     ) {
-        let is_active = Some(page_engine) == active_engine;
         ui.horizontal(|ui| {
-            ui.set_min_height(30.0);
-            ui.label(RichText::new(title).size(16.0).strong().color(theme::INK));
-            ui_kit::badge(
-                ui,
-                &active_or_standby(is_active),
-                if is_active {
-                    BadgeTone::Success
-                } else {
-                    BadgeTone::Neutral
-                },
-            );
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if !is_active {
-                    ui.add_enabled_ui(editable && page_engine.supported(), |ui| {
-                        if ui_kit::primary_button(ui, &tr::engine_switch_to(page_engine.label()))
-                            .clicked()
-                        {
-                            page_engine.apply_to(settings);
-                        }
-                    });
-                }
-            });
+            if Some(page_engine) != active_engine {
+                ui.add_enabled_ui(editable && page_engine.supported(), |ui| {
+                    if ui_kit::primary_button(ui, &tr::engine_switch_to(page_engine.label()))
+                        .clicked()
+                    {
+                        page_engine.apply_to(settings);
+                    }
+                });
+            }
+            ui.add(egui::Label::new(RichText::new(subtitle).size(11.5).color(theme::LABEL)).wrap());
         });
-        ui.label(RichText::new(subtitle).size(11.5).color(theme::MUTED));
         ui.add_space(10.0);
         ui_kit::hairline(ui);
         ui.add_space(10.0);
@@ -1329,12 +1326,6 @@ fn active_or_standby(active: bool) -> String {
 
 impl PlayerApp {
     fn draw_language_page(&mut self, ui: &mut egui::Ui, context: &egui::Context) {
-        ui.label(
-            RichText::new(tr::language_title())
-                .size(16.0)
-                .strong()
-                .color(theme::INK),
-        );
         ui.label(
             RichText::new(tr::language_subtitle())
                 .size(11.5)

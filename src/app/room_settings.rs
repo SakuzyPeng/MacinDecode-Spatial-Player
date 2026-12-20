@@ -2104,7 +2104,7 @@ fn wall_direction(wall: Surface) -> String {
 
 /// A package's manifest is conventionally `room.json` or `hrir.json`, so its
 /// own file name says nothing about which package it is: name the folder too.
-fn package_label(path: &str) -> String {
+pub(super) fn package_label(path: &str) -> String {
     let path = Path::new(path);
     let file = path.file_name().unwrap_or_default().to_string_lossy();
     match path

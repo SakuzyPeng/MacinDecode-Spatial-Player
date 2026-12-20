@@ -40,6 +40,8 @@ fn click_language_row(engines: &[ActiveEngine], height: f32) {
                     engines,
                     &mut NavExtras {
                         library_folders: 0,
+                        projection: "PERSP",
+                        speaker_layout: "7.1.4",
                         about: false,
                     },
                 ) {
@@ -92,6 +94,79 @@ fn click_language_row(engines: &[ActiveEngine], height: f32) {
     let _ = frame(0.4, vec![egui::Event::PointerMoved(pos), click(true)]);
     let _ = frame(0.45, vec![click(false)]);
     assert_eq!(section, SettingsSection::Language);
+}
+
+#[test]
+fn navigation_shows_the_configuration_and_only_one_hptf_label() {
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    for language in Language::ALL {
+        i18n::with_language(language, || {
+            let settings = OutputSettings {
+                sofa: "/audio/Listener.sofa".into(),
+                room: "/audio/Studio/room.json".into(),
+                mode: SpatialBackendKind::SafBinaural,
+                binaural_renderer: BinauralRenderer::Room,
+                ..Default::default()
+            };
+            let mut frame = ctx.run_ui(egui::RawInput::default(), |root| {
+                draw_sidebar(
+                    root,
+                    SettingsSection::Headphones,
+                    &settings,
+                    ActiveEngine::of(&settings),
+                    false,
+                    &ENGINES,
+                    &mut NavExtras {
+                        library_folders: 2,
+                        projection: "ORTHO",
+                        speaker_layout: "9.1.6",
+                        about: false,
+                    },
+                );
+            });
+            frame.textures_delta.clear();
+            let labels: Vec<_> = frame
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Text(t) => Some(t.galley.job.text.as_str()),
+                    _ => None,
+                })
+                .collect();
+            for expected in [
+                "Listener.sofa",
+                "Studio",
+                "9.1.6",
+                "ORTHO",
+                &tr::settings_nav_folders(2),
+            ] {
+                assert!(
+                    labels.contains(&expected),
+                    "{expected} missing from {labels:?}"
+                );
+            }
+            assert!(!labels.contains(&tr::common_standby().as_str()));
+            let title = tr::settings_nav_headphones();
+            assert!(!title.contains("HpTF"));
+            assert!(
+                labels
+                    .windows(2)
+                    .any(|pair| pair == [title.as_str(), "HpTF"])
+            );
+            assert_eq!(labels.iter().filter(|s| s.contains("HpTF")).count(), 1);
+            assert_eq!(
+                frame
+                    .shapes
+                    .iter()
+                    .filter(|s| matches!(&s.shape,
+                        egui::Shape::Rect(r) if r.fill == theme::SUCCESS
+                    ))
+                    .count(),
+                1
+            );
+        });
+    }
 }
 
 #[test]

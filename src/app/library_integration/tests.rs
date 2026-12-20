@@ -1145,12 +1145,7 @@ fn audio_page_round_trips_preserve_choices_until_a_tab_is_clicked() {
             .1
             .center()
     };
-    let _ = click_widget(
-        &mut app,
-        &context,
-        widget(&output, "Headphones (HpTF)"),
-        1.0,
-    );
+    let _ = click_widget(&mut app, &context, widget(&output, "Headphones"), 1.0);
     assert_eq!(app.settings_section, SettingsSection::Headphones);
 
     settings.mode = SpatialBackendKind::SystemSpatial;
@@ -2467,7 +2462,7 @@ fn the_room_settings_can_scroll_to_apply_at_the_default_window_size() {
     };
     let _ = ui_frame(&mut app, &context, 0.0, vec![]);
     let output = ui_frame(&mut app, &context, 0.2, vec![]);
-    let navigation = visible(&output, "Headphones (HpTF)").unwrap();
+    let navigation = visible(&output, "Headphones").unwrap();
     let pointer = visible(&output, "ROOM PACKAGE & HRIR").unwrap();
     let scroll = |pos| scroll_at(pos, -550.0);
     let mut time = 0.3;
@@ -2508,7 +2503,7 @@ fn the_room_settings_can_scroll_to_apply_at_the_default_window_size() {
     click_widget(&mut app, &context, apply, time + 0.1);
     assert_eq!(app.output.settings().room_screen, draft);
     let scrolled = ui_frame(&mut app, &context, time + 0.3, vec![]);
-    assert_eq!(visible(&scrolled, "Headphones (HpTF)"), Some(navigation));
+    assert_eq!(visible(&scrolled, "Headphones"), Some(navigation));
     click_widget(&mut app, &context, navigation, time + 0.5);
     assert_eq!(app.settings_section, SettingsSection::Headphones);
 }

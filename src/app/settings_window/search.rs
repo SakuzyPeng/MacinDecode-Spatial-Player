@@ -195,6 +195,7 @@ fn terms(section: SettingsSection) -> Vec<String> {
             tr::settings_windows_configure_head(),
         ],
         SettingsSection::Headphones => vec![
+            "HpTF".to_owned(),
             #[cfg(macinrender_output)]
             tr::settings_headphones_bypass_ab(),
             tr::hptf_choose(),
@@ -229,10 +230,9 @@ fn terms(section: SettingsSection) -> Vec<String> {
             BodyType::Alex.name().to_owned(),
         ],
         SettingsSection::Language => {
-            let mut labels = vec![
-                tr::language_title(),
-                tr::language_system_current(Language::system().native_name()),
-            ];
+            let mut labels = vec![tr::language_system_current(
+                Language::system().native_name(),
+            )];
             labels.extend(Language::ALL.map(|lang| lang.native_name().to_owned()));
             labels
         }
@@ -345,6 +345,7 @@ mod tests {
                     (tr::room_screen_mapping(), Room),
                     (tr::room_link_lr(), Room),
                     (tr::hptf_auto_trim(), Headphones),
+                    ("HpTF".to_owned(), Headphones),
                     (tr::playlist_scan_again(), Library),
                 ] {
                     let hits = find(&label);
