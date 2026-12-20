@@ -37,9 +37,10 @@ pub(super) struct PlayerLyrics {
     browse: Option<stage::Browse>,
     art: Option<(Arc<TrackArtwork>, egui::TextureHandle)>,
     zoom: bool,
+    /// Freeze the clicked copy's bounds for the entire zoom, including close.
     origin: Option<[egui::Pos2; 4]>,
     dock: Option<egui::Rect>,
-    on_stage: bool,
+    projected_cover: Option<[egui::Pos2; 4]>,
     motion: crate::lyrics::motion::Motion,
 }
 
@@ -144,7 +145,7 @@ impl PlayerApp {
             self.lyrics.zoom = false;
             self.lyrics.page = 0;
             self.lyrics.follow_playback();
-            self.lyrics.on_stage = false;
+            self.lyrics.projected_cover = None;
             self.lyrics.motion = crate::lyrics::motion::Motion::default();
             self.lyrics
                 .load
@@ -278,11 +279,7 @@ impl PlayerApp {
     }
 
     pub(super) fn docked_cover(&mut self, ctx: &egui::Context) -> Option<egui::TextureHandle> {
-        if !self.preferences.lyrics.style.cover || self.cover_on_stage() {
-            return None;
-        }
-        if std::mem::take(&mut self.lyrics.on_stage) && self.motion_duration(ctx) > 0 {
-            ctx.request_repaint();
+        if !self.preferences.lyrics.style.cover {
             return None;
         }
         self.cover_or_thumbnail(ctx)
@@ -299,11 +296,6 @@ impl PlayerApp {
         }
     }
 
-    /// Whether lyrics are showing the cover on the stage right now.
-    pub(super) fn cover_on_stage(&self) -> bool {
-        let style = self.display_style();
-        style.cover && style.cover_on_stage()
-    }
     /// Where the cover sits outside the stage: lyrics that show the cover
     /// on the stage fly it from here.
     pub(super) fn set_cover_dock(&mut self, rect: Option<egui::Rect>) {
@@ -399,7 +391,7 @@ impl PlayerApp {
     }
     pub(super) fn move_cover(&mut self, ctx: &egui::Context, stage: egui::Rect, frame: &mut Frame) {
         let amount = frame.cover_amount();
-        self.lyrics.on_stage = amount > 0.;
+        self.lyrics.projected_cover = None;
         if !frame.visible {
             return;
         }
@@ -410,7 +402,7 @@ impl PlayerApp {
             let [x, y, _, w] = frame.cover_plane().map(c);
             stage.min + egui::vec2(x / w + 1., 1. - y / w) * stage.size() * 0.5
         });
-        self.lyrics.origin = Some(to);
+        self.lyrics.projected_cover = Some(to);
         if amount < 1.
             && let Some(r) = self.lyrics.dock
             && let Some(tex) = self.cover_texture(ctx)

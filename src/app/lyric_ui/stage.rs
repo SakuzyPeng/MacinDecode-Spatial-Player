@@ -93,6 +93,7 @@ impl PlayerApp {
             (Some(Target::Cover), _) => {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::ZoomIn);
                 if response.clicked() {
+                    self.lyrics.origin = self.lyrics.projected_cover;
                     self.lyrics.zoom = true;
                 }
             }
@@ -228,6 +229,10 @@ impl PlayerApp {
             }
         }
         if frame.assets.art.is_some() && ui.button(tr::lyrics_enlarge_cover()).clicked() {
+            self.lyrics.origin = self
+                .lyrics
+                .projected_cover
+                .or_else(|| self.lyrics.dock.map(super::corners));
             self.lyrics.zoom = true;
             ui.close();
         }

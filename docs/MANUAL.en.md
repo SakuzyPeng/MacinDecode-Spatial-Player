@@ -392,7 +392,7 @@ the meter bank first, then the playlist. Closing the inspector restores them.
 **Reset** restores display and motion defaults and clears this track’s manual offset.
 It keeps your file links and lyrics folder.
 
-**For tracks with artwork and no lyrics**, the cover starts in the transport by default.
+**For tracks with artwork and no lyrics**, the cover appears in the stage sidebar by default.
 Open **Lyrics** in the scene title row and choose **Subtitles → Cover on wall** or
 **Screen → Cover on screen** to center the cover, title and artist on the display. You can
 also enable **Album cover** in **Wall** or **Page**. The menu then reads **Album**.
@@ -400,11 +400,11 @@ The subtitle band disappears, freeing up space for the scene.
 Lyrics return in the selected layout on the next track that has them. Tracks with neither
 lyrics nor artwork keep the object view.
 
-| Layout | Display | Artwork |
+| Layout | Display | Additional artwork on stage |
 |---|---|---|
-| Off | Lyrics hidden | Transport |
-| Subtitles | A 92 px band under the scene, split from it by one rule | Transport or front wall |
-| Screen | Two-line display in 3D | Transport or left side of the display |
+| Off | Lyrics hidden | None |
+| Subtitles | A 92 px band under the scene, split from it by one rule | Optional front wall |
+| Screen | Two-line display in 3D | Optional artwork on the left |
 | Wall | Full page in 3D | Inside the display |
 | Page | Light lyrics-only page | Left in wide views, above in narrow views |
 
@@ -416,7 +416,8 @@ right of the cover and allow up to three lines for the title. The artist's size 
 title. Long text wraps first, then ends with an ellipsis if it still doesn't fit.
 When artwork is missing or hidden, each line and its translation are centered across the page.
 
-Open the layout menu or **Panel** to move artwork from the transport.
+Choose where to show artwork on stage in the layout menu or **Panel**. The sidebar keeps its copy.
+Click either cover to enlarge it. Turning off **Album cover** hides both copies.
 
 - **Subtitles → Cover on wall** places the cover, title and artist on the front wall. Captions
   remain visible below the scene even when you turn the camera behind the wall.

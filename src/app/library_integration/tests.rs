@@ -4337,7 +4337,7 @@ fn stage_leveling_menu_changes_the_playback_bar_setting() {
 }
 
 #[test]
-fn cover_only_tracks_follow_the_selected_placement_and_return_to_the_transport() {
+fn cover_only_tracks_keep_the_sidebar_art_in_every_stage_placement() {
     use crate::lyrics::{Mode, Style};
     let directory = tempfile::tempdir().unwrap();
     let (mut app, ctx) = load_display_track(directory.path(), false);
@@ -4369,12 +4369,12 @@ fn cover_only_tracks_follow_the_selected_placement_and_return_to_the_transport()
         output.textures_delta.clear();
         let labels = painted_text(&output);
         assert_eq!(labels.iter().any(|(s, ..)| s == "Album"), expected);
-        // The stage column keeps the cover unless lyrics put it on the stage.
+        // The sidebar remains a separate zoom target even with a wall cover.
         let docked = output.shapes.iter().any(|shape| {
             matches!(&shape.shape, egui::Shape::Mesh(mesh)
                 if mesh.texture_id != egui::TextureId::default())
         });
-        assert_eq!(docked, !app.cover_on_stage(), "{mode:?} placed={placed}");
+        assert!(docked, "{mode:?} placed={placed}");
         app.preferences.lyrics.style.cover = false;
         assert!(app.playback_lyrics(&ctx, 1.6).is_none());
     }
