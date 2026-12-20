@@ -4823,9 +4823,7 @@ fn rail_draws_a_centred_player_icon_and_stage_starts_right_after_favourites() {
         egui::vec2(shell::RAIL_WIDTH - 1., shell::TOP_BAND - 1.),
     );
     let tile = egui::Rect::from_center_size(header.center(), egui::Vec2::splat(16.));
-    assert!(frame.shapes.iter().any(|s| matches!(
-        &s.shape, egui::Shape::Rect(r) if r.rect == tile && r.fill == crate::theme::ACCENT
-    )));
+    let mut textured_face = false;
     let mut symbol = egui::Rect::NOTHING;
     for s in &frame.shapes {
         match &s.shape {
@@ -4834,10 +4832,22 @@ fn rail_draws_a_centred_player_icon_and_stage_starts_right_after_favourites() {
             {
                 symbol = symbol.union(r.rect);
             }
-            egui::Shape::Mesh(m) => assert!(!m.calc_bounds().intersects(header)),
+            egui::Shape::Mesh(m) if m.calc_bounds().intersects(header) => {
+                assert_eq!(m.calc_bounds(), tile);
+                assert!(m.vertices.iter().all(|v| v.uv == egui::epaint::WHITE_UV));
+                let tones: std::collections::HashSet<_> = m
+                    .vertices
+                    .iter()
+                    .filter(|v| v.color.a() == 255)
+                    .map(|v| v.color)
+                    .collect();
+                assert_eq!(tones.len(), 5);
+                textured_face = true;
+            }
             _ => {}
         }
     }
+    assert!(textured_face);
     assert_eq!(symbol.size(), egui::vec2(6.5, 8.));
 
     let top = shell::TOP_BAND + 6. * shell::CELL;

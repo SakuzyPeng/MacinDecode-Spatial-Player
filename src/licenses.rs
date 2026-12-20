@@ -149,7 +149,7 @@ impl Page {
         let band = rows::band(ui, CELL * 2.);
         let [icon, right] = rows::cut(ui, band, rows::name_divider(band) - band.left());
         ui.painter().rect_filled(icon.shrink(0.5), 0., theme::STAGE);
-        crate::app_icon::paint(ui.painter(), icon.center(), 56., theme::ACCENT);
+        crate::app_icon::paint(ui.painter(), icon.center(), 56.);
         let heading = right.with_max_y(right.bottom() - crate::ui_kit::table::HEADER);
         let line = heading.with_max_y(heading.top() + 37.);
         let [name, platform] = rows::tail(ui, line, if line.width() >= 400. { 142. } else { 0. });

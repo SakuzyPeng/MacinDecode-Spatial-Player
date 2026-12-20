@@ -197,7 +197,6 @@ impl Shell {
 /// The line icons. Square caps and corners, no curves (visual rule 1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Icon {
-    Player,
     Albums,
     Songs,
     Artists,
@@ -242,7 +241,6 @@ pub(super) fn paint_icon(painter: &egui::Painter, center: Pos2, icon: Icon, colo
         painter.add(egui::Shape::convex_polygon(points, color, Stroke::NONE));
     };
     match icon {
-        Icon::Player => crate::app_icon::paint(painter, center, 16., color),
         Icon::Albums => {
             for (x, y) in [(-7.0, -7.0), (1.0, -7.0), (-7.0, 1.0), (1.0, 1.0)] {
                 square(Rect::from_min_size(p(x, y), vec2(6.0, 6.0)));
@@ -524,7 +522,7 @@ impl PlayerApp {
                 );
                 let width = area.width() - 1.0;
                 let header = Rect::from_min_size(area.min, vec2(width, TOP_BAND - 1.0));
-                paint_icon(&painter, header.center(), Icon::Player, theme::ACCENT);
+                crate::app_icon::paint(&painter, header.center(), 16.);
                 let mut top = area.top() + TOP_BAND;
                 hline(&painter, area.left(), area.right() - 1.0, top, theme::RULE);
                 let cells = [
