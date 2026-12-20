@@ -621,7 +621,8 @@ fn three_table_rows_line_up_with_two_navigation_cells() {
     app.library.catalog = Arc::new(sample_catalog());
     for page in [
         shell::Page::Songs,
-        shell::Page::Artists,
+        // One album strip followed by a header and five real track rows.
+        shell::Page::Artist("白鲸电台".into()),
         shell::Page::Playlists,
     ] {
         app.shell.open(page);
@@ -909,4 +910,33 @@ fn songs_filter_versions_and_reverse_the_title_order() {
         }
         time += 0.5;
     }
+}
+
+#[test]
+fn artist_album_strip_selects_just_the_guests_tracks_on_a_compilation() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    crate::theme::install(&ctx);
+    settle(&mut app, &ctx);
+    app.library.catalog = Arc::new(sample_catalog());
+    app.shell.open(shell::Page::Artists);
+    let _ = ui_frame(&mut app, &ctx, 0., vec![]);
+    let frame = ui_frame(&mut app, &ctx, 0.1, vec![]);
+    let guest = visible_label(&frame, "Singer 1").center();
+    click_widget(&mut app, &ctx, guest, 0.2);
+    let after = ui_frame(&mut app, &ctx, 0.5, vec![]);
+    let strip = visible_label(&after, "eclipse III");
+    assert!(strip.bottom() < shell::TOP_BAND + 2. * shell::CELL);
+    click_widget(&mut app, &ctx, strip.center(), 0.6);
+    let selected = ui_frame(&mut app, &ctx, 0.9, vec![]);
+    let songs = painted_text(&selected)
+        .into_iter()
+        .filter(|(s, ..)| s.starts_with("Track "))
+        .map(|(s, ..)| s)
+        .collect::<Vec<_>>();
+    assert_eq!(songs, ["Track 1"]);
+    assert!(!painted_text(&selected).iter().any(|(s, ..)| s == "Album"));
+    let all = visible_label(&selected, &tr::library_all_works()).center();
+    click_widget(&mut app, &ctx, all, 1.);
+    visible_label(&ui_frame(&mut app, &ctx, 1.3, vec![]), "Album");
 }

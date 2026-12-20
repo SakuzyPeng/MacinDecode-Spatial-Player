@@ -15,6 +15,9 @@
 )]
 use std::sync::{Arc, Weak};
 
+mod artists;
+const BROWSER_WIDTH: f32 = 220.;
+
 use super::edit_dialog::{EditDialog, Outcome};
 use super::library_grid::Tracks;
 use super::shell::{BOTTOM_BAND, CELL, Icon, Page, TOP_BAND, icon_button, paint_icon, text};
@@ -87,6 +90,9 @@ pub(super) struct State {
     list_view: bool,
     order: SongOrder,
     descending: bool,
+    artists: artists::Selection,
+    saved_artists: artists::Selection,
+    artist_order: Cache,
     query: String,
     focus_search: bool,
     /// Leave the clicked row on screen until a second click can no longer
@@ -125,6 +131,7 @@ impl State {
             self.selected = None;
             self.versions = None;
             self.song_menu = None;
+            self.artist_order = Cache::default();
             self.songs = Cache::default();
             self.found = Cache::default();
         }
@@ -770,9 +777,8 @@ impl PlayerApp {
                     Page::Albums => self.albums_page(ui, area, &catalog, &mut requests),
                     Page::Album(key) => self.album_page(ui, area, &catalog, &key, &mut requests),
                     Page::Songs => self.songs_page(ui, area, &catalog, &mut requests),
-                    Page::Artists => self.artists_page(ui, area, &catalog, &mut requests),
-                    Page::Artist(name) => {
-                        self.artist_page(ui, area, &catalog, &name, &mut requests);
+                    Page::Artists | Page::Artist(_) => {
+                        self.artists_page(ui, area, &catalog, &mut requests);
                     }
                     Page::Search => self.search_page(ui, area, &catalog, &mut requests),
                     Page::Playlists => self.playlists_page(ui, area),
@@ -1624,11 +1630,13 @@ impl PlayerApp {
         rect: Rect,
         album: &Album,
     ) {
-        if let Some(texture) = album
-            .cover
-            .as_deref()
-            .and_then(|key| self.covers.get(ctx, key, crate::library::COVER_SIZES[0]))
-        {
+        if let Some(texture) = album.cover.as_deref().and_then(|key| {
+            self.covers.get(
+                ctx,
+                key,
+                crate::library::COVER_SIZES[usize::from(rect.width() > 64.)],
+            )
+        }) {
             painter.image(
                 texture.id(),
                 rect,
@@ -1661,7 +1669,11 @@ impl PlayerApp {
             right(tr::library_column_number(), 56.),
             flex(tr::library_column_title()),
         ];
-        let artist = wide && tracks.show_artist(body);
+        let artist = wide
+            && tracks.show_artist(body)
+            && !matches!(self.shell.page, Page::Artists | Page::Artist(_))
+            && !(self.shell.page == Page::Favourites
+                && self.shell.pages.favourites == FavouritesTab::Artists);
         let album = wide && tracks.show_album(body);
         if artist {
             columns.push(col(
@@ -2023,167 +2035,6 @@ impl PlayerApp {
         self.song_table(ui, body, catalog, &songs, true, "songs", requests);
     }
 
-    fn artists_page(
-        &mut self,
-        ui: &mut egui::Ui,
-        area: Rect,
-        catalog: &Arc<Catalog>,
-        requests: &mut Vec<Request>,
-    ) {
-        let (_, body) = top_band(ui, area, &tr::nav_artists());
-        let all: Vec<usize> = (0..catalog.artists.len()).collect();
-        self.artist_table(ui, body, catalog, &all, "artists", requests);
-    }
-
-    fn artist_table(
-        &mut self,
-        ui: &mut egui::Ui,
-        body: Rect,
-        catalog: &Arc<Catalog>,
-        artists: &[usize],
-        id: &str,
-        requests: &mut Vec<Request>,
-    ) {
-        let columns = [
-            flex(tr::library_column_artist()),
-            right(tr::library_column_albums(), 90.0),
-            right(tr::library_column_songs(), 90.0),
-        ];
-        let events = table(
-            ui,
-            body,
-            id,
-            &columns,
-            artists.len(),
-            None,
-            |painter, i, cells, _| {
-                let artist = &catalog.artists[artists[i]];
-                cell_text(
-                    painter,
-                    cells[0],
-                    true,
-                    false,
-                    &artist.name,
-                    theme::TEXT,
-                    false,
-                );
-                cell_text(
-                    painter,
-                    cells[1],
-                    false,
-                    true,
-                    &artist.albums.len().to_string(),
-                    theme::LABEL,
-                    true,
-                );
-                cell_text(
-                    painter,
-                    cells[2],
-                    false,
-                    true,
-                    &artist.songs.len().to_string(),
-                    theme::LABEL,
-                    true,
-                );
-            },
-        );
-        for event in events.into_iter().filter(|e| !e.secondary) {
-            let artist = &catalog.artists[artists[event.row]];
-            requests.push(self.shell.pages.detail_click(
-                Page::Artist(artist.name.clone()),
-                event.double,
-                catalog,
-                &artist.songs,
-            ));
-        }
-    }
-
-    fn artist_page(
-        &mut self,
-        ui: &mut egui::Ui,
-        area: Rect,
-        catalog: &Arc<Catalog>,
-        name: &str,
-        requests: &mut Vec<Request>,
-    ) {
-        let (band, body) = top_band(ui, area, "");
-        if icon_button(
-            ui,
-            Rect::from_min_size(
-                pos2(band.left() + 14.0, band.center().y - 15.0),
-                vec2(30.0, 30.0),
-            ),
-            Icon::Back,
-            true,
-            false,
-            false,
-            &tr::library_back(),
-        )
-        .clicked()
-        {
-            requests.push(Request::Back);
-        }
-        let Some(artist) = catalog.artist(name) else {
-            self.not_found(ui, body, requests);
-            return;
-        };
-        let painter = ui.painter();
-        let title = text(
-            painter,
-            pos2(band.left() + 56.0, band.center().y),
-            band.width() * 0.4,
-            &artist.name,
-            FontId::proportional(16.0),
-            theme::TEXT,
-        );
-        text(
-            painter,
-            pos2(title.right() + 16.0, band.center().y),
-            220.0,
-            &format!(
-                "{}   {}",
-                tr::library_album_count(artist.albums.len()),
-                tr::library_song_count(artist.songs.len())
-            ),
-            FontId::proportional(11.5),
-            theme::LABEL,
-        );
-        let play = tr::library_play_all();
-        let play_rect = Rect::from_min_size(
-            pos2(
-                band.right() - 16.0 - button_width(ui, &play),
-                band.center().y - 15.0,
-            ),
-            vec2(button_width(ui, &play), 30.0),
-        );
-        if button(ui, play_rect, &play, true, !artist.songs.is_empty()).clicked() {
-            requests.push(Request::Play(
-                defaults(catalog, &artist.songs, self.shell.pages.preferred),
-                0,
-            ));
-        }
-        if let Some(on) = favourite_button(
-            ui,
-            pos2(play_rect.left() - 8.0 - 30.0, play_rect.top()),
-            artist.favourite,
-            true,
-        ) {
-            requests.push(Request::Mutate(Mutation::FavouriteArtist {
-                name: artist.name.clone(),
-                on,
-            }));
-        }
-        self.song_table(
-            ui,
-            body,
-            catalog,
-            &artist.songs,
-            true,
-            &format!("artist-{name}"),
-            requests,
-        );
-    }
-
     /// Favourite songs, albums and artists, one kind at a time.
     fn favourites_page(
         &mut self,
@@ -2278,7 +2129,7 @@ impl PlayerApp {
                 self.poster_wall(ui, body, catalog, &albums, false, requests);
             }
             FavouritesTab::Artists => {
-                self.artist_table(ui, body, catalog, &artists, "favourite-artists", requests);
+                self.artist_browser(ui, band, body, catalog, &artists, true, requests);
             }
         }
     }

@@ -85,3 +85,10 @@ favourite-add = Add to favourites
 favourite-remove = Remove from favourites
 favourite-unidentified = Wait until all versions have been scanned to change favourites.
 favourites-empty = No favourites here yet. Right-click a song, or use the bookmark on an album or an artist.
+
+library-artist-by-count = Songs ↓
+library-artist-by-name = Name ↑
+library-artist-saved = Favourited
+library-artist-save = Favourite
+library-all-works = All releases
+library-no-artists = No artists yet

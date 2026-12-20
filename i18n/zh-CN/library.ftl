@@ -64,3 +64,10 @@ favourite-add = 加入收藏
 favourite-remove = 取消收藏
 favourite-unidentified = 所有版本扫描完成后才能更改收藏。
 favourites-empty = 这里还没有收藏。右键点一首歌，或用专辑页、艺人页上的书签。
+
+library-artist-by-count = 按曲数
+library-artist-by-name = 按名称
+library-artist-saved = 已收藏
+library-artist-save = 收藏
+library-all-works = 全部作品
+library-no-artists = 暂时没有艺人
