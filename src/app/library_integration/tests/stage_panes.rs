@@ -1,0 +1,222 @@
+use super::*;
+use crate::app::stage_page::Pane;
+use egui::{Event, Key, Modifiers};
+
+fn escape() -> Event {
+    Event::Key {
+        key: Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    }
+}
+
+fn art(frame: &egui::FullOutput) -> egui::Rect {
+    frame
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Mesh(mesh) if mesh.texture_id != egui::TextureId::default() => {
+                Some(mesh.calc_bounds())
+            }
+            _ => None,
+        })
+        .expect("sidebar artwork")
+}
+
+#[test]
+fn stage_buttons_switch_in_place_and_can_open_separate_windows() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = load_display_track(dir.path(), false);
+    ctx.enable_accesskit();
+    app.preferences.lyrics.style.mode = crate::lyrics::Mode::Subtitles;
+    app.preferences.lyrics.style.wall_cover = true;
+    let _ = ui_frame(&mut app, &ctx, 0., vec![]);
+    let frame = ui_frame(&mut app, &ctx, 0.1, vec![]);
+    let large = art(&frame);
+    assert!(large.width() > 240.);
+    let details = named(&frame, &tr::stage_bitstream_details());
+    let diagnostics = named(&frame, &tr::stage_diagnostics());
+    let queue = named(&frame, &tr::shell_queue());
+    let table = visible_label(&frame, &tr::stage_row_codec());
+    click_widget(&mut app, &ctx, details, 0.2);
+    let frame = ui_frame(&mut app, &ctx, 0.3, vec![]);
+    assert_eq!(app.shell.stage_pane, Pane::Bitstream);
+    assert!(!app.bitstream_details_open);
+    assert!(art(&frame).width() <= 40.);
+    visible_label(&frame, "header");
+    visible_label(&frame, &tr::bitstream_inspecting());
+    assert_eq!(visible_label(&frame, &tr::stage_row_codec()), table);
+    let window = named(&frame, &tr::stage_open_window());
+    click_widget(&mut app, &ctx, window, 0.4);
+    assert!(app.bitstream_details_open);
+    click_widget(&mut app, &ctx, diagnostics, 0.6);
+    let frame = ui_frame(&mut app, &ctx, 0.7, vec![]);
+    assert_eq!(app.shell.stage_pane, Pane::Diagnostics);
+    assert!(!app.diagnostics_open);
+    visible_label(&frame, &tr::diag_container());
+    assert_eq!(named(&frame, &tr::shell_queue()), queue);
+    assert_eq!(visible_label(&frame, &tr::stage_row_codec()), table);
+    click_widget(&mut app, &ctx, window, 0.8);
+    assert!(app.diagnostics_open);
+    click_widget(&mut app, &ctx, diagnostics, 1.0);
+    assert_eq!(app.shell.stage_pane, Pane::NowPlaying);
+    click_widget(&mut app, &ctx, queue, 1.2);
+    let frame = ui_frame(&mut app, &ctx, 1.3, vec![]);
+    assert_eq!(app.shell.stage_pane, Pane::Queue);
+    assert!(!app.shell.queue_open);
+    assert_eq!(visible_label(&frame, &tr::stage_row_codec()), table);
+    let frame = ui_frame(&mut app, &ctx, 1.4, vec![escape()]);
+    assert_eq!(app.shell.stage_pane, Pane::NowPlaying);
+    assert_eq!(art(&frame), large);
+    assert_eq!(app.shell.page, shell::Page::Stage);
+    assert!(app.bitstream_details_open && app.diagnostics_open);
+}
+
+#[test]
+fn stage_queue_follows_the_current_row_and_double_click_keeps_the_stage() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    ctx.enable_accesskit();
+    crate::theme::install(&ctx);
+    settle(&mut app, &ctx);
+    let id = app.library.desired_browse.unwrap();
+    app.library.mutate(Mutation::Add(
+        id,
+        (0..60)
+            .map(|i| dir.path().join(format!("track-{i}.ac4")))
+            .collect(),
+    ));
+    settle(&mut app, &ctx);
+    let list = app.library.browse.clone().unwrap();
+    app.library.playing = Some(list.clone());
+    app.cursor = Some(PlaybackCursor::new(id, list.entries[45].clone()));
+    app.shell.enter_stage();
+    let _ = ui_frame(&mut app, &ctx, 0., vec![]);
+    let frame = ui_frame(&mut app, &ctx, 0.1, vec![]);
+    let queue = named(&frame, &tr::shell_queue());
+    click_widget(&mut app, &ctx, queue, 0.2);
+    let frame = ui_frame(&mut app, &ctx, 0.3, vec![]);
+    assert_eq!(app.shell.stage_pane, Pane::Queue);
+    assert!(visible_label(&frame, "track-45").top() < shell::TOP_BAND + shell::CELL);
+    let next = visible_label(&frame, "track-46").center();
+    click_widget(&mut app, &ctx, next, 0.5);
+    assert_eq!(app.cursor.as_ref().unwrap().entry.id, list.entries[45].id);
+    click_widget(&mut app, &ctx, next, 0.63);
+    let frame = ui_frame(&mut app, &ctx, 0.8, vec![]);
+    assert_eq!(app.cursor.as_ref().unwrap().entry.id, list.entries[46].id);
+    assert_eq!(app.shell.page, shell::Page::Stage);
+    assert_eq!(app.shell.stage_pane, Pane::Queue);
+    assert!(visible_label(&frame, "track-46").top() < shell::TOP_BAND + shell::CELL);
+    app.cursor = Some(PlaybackCursor::new(id, list.entries[3].clone()));
+    let frame = ui_frame(&mut app, &ctx, 0.9, vec![]);
+    assert!(visible_label(&frame, "track-4").top() > shell::TOP_BAND + shell::CELL);
+    click_widget(
+        &mut app,
+        &ctx,
+        named(&frame, &tr::stage_back_to_track()),
+        1.,
+    );
+    assert_eq!(app.shell.stage_pane, Pane::NowPlaying);
+    click_widget(&mut app, &ctx, queue, 1.2);
+    let frame = ui_frame(&mut app, &ctx, 1.3, vec![]);
+    click_widget(
+        &mut app,
+        &ctx,
+        named(&frame, &tr::shell_queue_open_list()),
+        1.4,
+    );
+    assert_eq!(app.shell.page, shell::Page::Playlists);
+    assert_eq!(app.library.desired_browse, Some(id));
+}
+
+#[test]
+fn escape_closes_a_zoomed_cover_before_the_sidebar() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = load_display_track(dir.path(), false);
+    app.preferences.lyrics.switch_ms = 0;
+    app.preferences.lyrics.style.mode = crate::lyrics::Mode::Subtitles;
+    app.preferences.lyrics.style.wall_cover = true;
+    app.scene_renderer_ready = true;
+    app.shell.stage_pane = Pane::Diagnostics;
+    let _ = ui_frame(&mut app, &ctx, 0., vec![]);
+    let frame = ui_frame(&mut app, &ctx, 0.1, vec![]);
+    click_widget(&mut app, &ctx, art(&frame).center(), 0.3);
+    let _ = ui_frame(&mut app, &ctx, 0.45, vec![]);
+    assert!(ctx.memory(|m| m.top_modal_layer().is_some()));
+    let _ = ui_frame(&mut app, &ctx, 0.5, vec![escape()]);
+    let _ = ui_frame(&mut app, &ctx, 0.7, vec![]);
+    assert_eq!(app.shell.stage_pane, Pane::Diagnostics);
+    assert!(ctx.memory(|m| m.top_modal_layer().is_none()));
+}
+
+#[test]
+fn diagnostics_scroll_inside_the_minimum_stage_column_in_both_languages() {
+    use crate::i18n::{self, Language};
+    for language in [Language::English, Language::SimplifiedChinese] {
+        i18n::with_language(language, || {
+            let dir = tempfile::tempdir().unwrap();
+            let (mut app, ctx) = load_display_track(dir.path(), false);
+            app.shell.stage_pane = Pane::Diagnostics;
+            app.scene_renderer_ready = true;
+            let mut frame = |time, events| {
+                viewport_frame(&mut app, &ctx, time, events, Some(egui::vec2(920., 620.)))
+            };
+            let _ = frame(0., vec![]);
+            let first = frame(0.1, vec![]);
+            let codec = visible_label(&first, &tr::stage_row_codec());
+            let top = visible_label(&first, &tr::diag_container());
+            assert!(top.top() > shell::TOP_BAND + shell::CELL);
+            let _ = frame(0.2, vec![Event::PointerMoved(top.center())]);
+            let _ = frame(
+                0.3,
+                vec![Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0., -3000.),
+                    phase: egui::TouchPhase::Move,
+                    modifiers: Modifiers::NONE,
+                }],
+            );
+            let last = frame(0.6, vec![]);
+            let end = visible_label(&last, &tr::diag_underruns());
+            assert!(end.bottom() < codec.top());
+            assert_eq!(visible_label(&last, &tr::stage_row_codec()), codec);
+            assert_eq!(art(&first), art(&last));
+        });
+    }
+}
+
+#[test]
+fn narrow_stage_queue_recovers_the_sidebar_from_the_lyrics_inspector() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = load_display_track(dir.path(), true);
+    ctx.enable_accesskit();
+    app.lyrics.open = true;
+    app.scene_renderer_ready = true;
+    let mut frame =
+        |time, events| viewport_frame(&mut app, &ctx, time, events, Some(egui::vec2(920., 620.)));
+    let _ = frame(0., vec![]);
+    let first = frame(0.1, vec![]);
+    let pos = named(&first, &tr::shell_queue());
+    for (time, pressed) in [(0.2, true), (0.25, false)] {
+        frame(
+            time,
+            vec![
+                Event::PointerMoved(pos),
+                Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                },
+            ],
+        );
+    }
+    let last = frame(0.3, vec![]);
+    assert!(!app.lyrics.open);
+    assert_eq!(app.shell.page, shell::Page::Stage);
+    assert_eq!(app.shell.stage_pane, Pane::Queue);
+    visible_label(&last, &tr::stage_row_codec());
+    named(&last, &tr::stage_back_to_track());
+}

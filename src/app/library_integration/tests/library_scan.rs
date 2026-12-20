@@ -821,6 +821,23 @@ fn the_playback_bar_prefers_edited_titles_and_artists() {
         labels.contains(&"Edited title".into()) && labels.contains(&"Edited artist".into()),
         "bar={labels:?}"
     );
+    app.shell.enter_stage();
+    let frame = ui_frame(&mut app, &ctx, 0.2, vec![]);
+    visible_label(&frame, "Edited title");
+    assert!(
+        painted_text(&frame)
+            .iter()
+            .any(|(s, ..)| s.starts_with("Edited artist"))
+    );
+    app.shell.stage_pane = crate::app::stage_page::Pane::Queue;
+    let frame = ui_frame(&mut app, &ctx, 0.3, vec![]);
+    assert_eq!(
+        painted_text(&frame)
+            .iter()
+            .filter(|(s, ..)| s == "Edited title")
+            .count(),
+        2
+    );
 }
 
 #[test]

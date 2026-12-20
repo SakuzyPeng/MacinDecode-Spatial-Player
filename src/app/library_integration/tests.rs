@@ -10,6 +10,7 @@ mod export_layout;
 mod head_hold;
 mod library_scan;
 mod screens;
+mod stage_panes;
 
 fn open(path: &Path) -> (PlayerApp, egui::Context) {
     let context = egui::Context::default();
@@ -28,7 +29,7 @@ fn open(path: &Path) -> (PlayerApp, egui::Context) {
 /// renderer exists.
 fn draw_window(app: &mut PlayerApp, ui: &mut egui::Ui) {
     if app.shell.page == shell::Page::Stage {
-        app.draw_stage_column(ui);
+        app.draw_stage_column(ui, None);
         if app.scene_renderer_ready {
             app.draw_scene(ui, None);
         }
@@ -222,6 +223,28 @@ fn viewport_frame(
     );
     output.textures_delta.clear();
     output
+}
+
+/// A button by its accessible name, for buttons drawn as icons.
+#[allow(clippy::cast_possible_truncation, reason = "screen coordinates")]
+fn named(output: &egui::FullOutput, label: &str) -> egui::Pos2 {
+    let bounds = output
+        .platform_output
+        .accesskit_update
+        .as_ref()
+        .expect("accesskit enabled")
+        .nodes
+        .iter()
+        // The empty playlist also has a disabled Play button.
+        .find(|(_, node)| node.label() == Some(label) && !node.is_disabled())
+        .unwrap_or_else(|| panic!("missing button {label}"))
+        .1
+        .bounds()
+        .unwrap();
+    egui::pos2(
+        bounds.x0.midpoint(bounds.x1) as f32,
+        bounds.y0.midpoint(bounds.y1) as f32,
+    )
 }
 
 fn click_widget(
@@ -3294,7 +3317,7 @@ fn meter_bank_frame(
         },
         |ui| {
             // Reserve space using the actual panels, including the bottom bar.
-            app.draw_stage_column(ui);
+            app.draw_stage_column(ui, None);
             bank_rect = ui.available_rect_before_wrap();
             bank_rect.min.x = bank_rect.right() - crate::app::STAGE_BANK_WIDTH;
             let start = context.graphics(|layers| layers.get(ui.layer_id()).unwrap().next_idx().0);
@@ -4364,7 +4387,7 @@ fn cover_only_tracks_keep_the_sidebar_art_in_every_stage_placement() {
         assert_eq!(frame.is_some(), expected);
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
             app.lyric_menu(ui);
-            app.draw_stage_column(ui);
+            app.draw_stage_column(ui, None);
         });
         output.textures_delta.clear();
         let labels = painted_text(&output);
@@ -4523,7 +4546,7 @@ fn lyric_inspector_keeps_stage_and_controls_separate_at_supported_widths() {
                 ..Default::default()
             },
             |ui| {
-                app.draw_stage_column(ui);
+                app.draw_stage_column(ui, None);
                 app.draw_meter_bank(ui, None);
                 app.draw_scene(ui, None);
             },
@@ -4751,7 +4774,7 @@ fn lyric_inspector_motion_is_reachable_in_the_smallest_window() {
             },
             |ui| {
                 ui.input_mut(|i| i.smooth_scroll_delta.y = scroll);
-                app.draw_stage_column(ui);
+                app.draw_stage_column(ui, None);
                 app.draw_meter_bank(ui, None);
                 app.draw_scene(ui, None);
             },
@@ -4906,7 +4929,7 @@ fn scene_export_and_recenter_buttons_fit_beside_the_lyrics_wall_and_meter_bank()
                         ..Default::default()
                     },
                     |ui| {
-                        app.draw_stage_column(ui);
+                        app.draw_stage_column(ui, None);
                         app.draw_meter_bank(ui, Some(&frame));
                         app.draw_scene(ui, Some(&frame));
                     },

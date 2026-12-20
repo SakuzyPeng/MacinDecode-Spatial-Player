@@ -16,6 +16,9 @@ use crate::model::SelectedSource;
 use crate::theme;
 use crate::ui_kit::{self, BadgeTone};
 
+mod sidebar;
+pub use sidebar::draw_sidebar;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BitstreamAction {
     Retry,
@@ -356,7 +359,7 @@ fn draw_ready_details(ui: &mut egui::Ui, report: &InspectionReport) {
 
     let mut set_all_open = None;
     let previous_filter = filter.clone();
-    let mut all_rows = collect_details(ui.ctx(), report, &filter, None);
+    let mut all_rows = collect_details(ui.ctx(), report, &filter, None, None);
     let field_count = all_rows
         .iter()
         .filter(|row| matches!(row, DetailTableRow::Field { .. }))
@@ -400,7 +403,7 @@ fn draw_ready_details(ui: &mut egui::Ui, report: &InspectionReport) {
     ui_kit::hairline(ui);
 
     if set_all_open.is_some() || filter != previous_filter {
-        all_rows = collect_details(ui.ctx(), report, &filter, set_all_open);
+        all_rows = collect_details(ui.ctx(), report, &filter, set_all_open, None);
     }
     ui.ctx().data_mut(|d| d.insert_temp(filter_id, filter));
 
@@ -491,6 +494,7 @@ enum DetailTableRow {
 
 struct DetailTable {
     context: egui::Context,
+    scope: Option<egui::Id>,
     rows: Vec<DetailTableRow>,
     field_depth: u8,
     alternate: bool,
@@ -507,6 +511,7 @@ impl DetailTable {
     ) -> Self {
         Self {
             context: context.clone(),
+            scope: None,
             rows: Vec::new(),
             field_depth: 0,
             alternate: false,
@@ -525,6 +530,7 @@ impl DetailTable {
         contents: impl FnOnce(&mut Self),
     ) {
         let title = title.into();
+        let state_id = self.scope.map_or(state_id, |scope| scope.with(state_id));
         let filtering = !self.query.is_empty();
         let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(
             &self.context,
@@ -601,8 +607,10 @@ fn collect_details(
     report: &InspectionReport,
     filter: &DetailsFilterState,
     set_all_open: Option<bool>,
+    scope: Option<egui::Id>,
 ) -> Vec<DetailTableRow> {
     let mut table = DetailTable::new(context, filter, set_all_open);
+    table.scope = scope;
     match report {
         InspectionReport::Ac4(report) => collect_report_rows(&mut table, report),
         InspectionReport::Apac(report) => {
@@ -1005,7 +1013,15 @@ fn draw_table_row(ui: &mut egui::Ui, row: &DetailTableRow) {
             default_open,
             open,
             depth,
-        } => draw_section_row(ui, title, *state_id, *default_open, *open, *depth),
+        } => draw_section_row(
+            ui,
+            title,
+            *state_id,
+            *default_open,
+            *open,
+            *depth,
+            DETAIL_ROW_HEIGHT,
+        ),
         DetailTableRow::Field {
             label,
             value,
@@ -1023,9 +1039,10 @@ fn draw_section_row(
     default_open: bool,
     open: bool,
     depth: u8,
+    height: f32,
 ) {
     let (rect, response) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width(), DETAIL_ROW_HEIGHT),
+        egui::vec2(ui.available_width(), height),
         egui::Sense::click(),
     );
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -1070,6 +1087,15 @@ fn draw_section_row(
     );
 }
 
+fn value_colour(tone: ValueTone) -> egui::Color32 {
+    match tone {
+        ValueTone::Normal => theme::TEXT,
+        ValueTone::Absent => theme::MUTED,
+        ValueTone::Success => theme::SUCCESS,
+        ValueTone::Warning => theme::WARNING,
+    }
+}
+
 fn draw_field_row(
     ui: &mut egui::Ui,
     label: &str,
@@ -1102,19 +1128,13 @@ fn draw_field_row(
         RichText::new(label).size(11.5).color(theme::MUTED),
     );
 
-    let value_color = match tone {
-        ValueTone::Normal => theme::TEXT,
-        ValueTone::Absent => theme::MUTED,
-        ValueTone::Success => theme::SUCCESS,
-        ValueTone::Warning => theme::WARNING,
-    };
     draw_cell_label(
         ui,
         table_cell_rect(rect, divider_x + 14.0, rect.right() - 58.0),
         RichText::new(value)
             .size(11.5)
             .monospace()
-            .color(value_color),
+            .color(value_colour(tone)),
     );
 
     if hovered {
@@ -1229,6 +1249,90 @@ mod tests {
             }
             _ => None,
         })
+    }
+
+    #[test]
+    fn stage_sidebar_finds_fields_in_collapsed_groups_and_copies_values_and_reports() {
+        use super::*;
+        use crate::i18n::{self, Language};
+        for language in [Language::English, Language::SimplifiedChinese] {
+            i18n::with_language(language, || {
+                let ctx = egui::Context::default();
+                theme::install(&ctx);
+                let source = SelectedSource::from_path("sample.m4a".into()).unwrap();
+                let state = InspectionState::Ready(Box::new(InspectionSnapshot {
+                    report: InspectionReport::Apac(FieldReport {
+                        summary: ["APAC".into(), "Stereo".into(), "Available".into()],
+                        fields: vec![
+                            ("Sample rate".into(), "48000 Hz".into()),
+                            ("Channels".into(), "2".into()),
+                        ],
+                    }),
+                    full_text: "Complete report".into(),
+                }));
+                // 329 x 187 points remain below the mini cover at 920 x 620.
+                let frame = |time, events| {
+                    let mut out = ctx.run_ui(
+                        egui::RawInput {
+                            screen_rect: Some(egui::Rect::from_min_size(
+                                egui::Pos2::ZERO,
+                                egui::vec2(329., 187.),
+                            )),
+                            time: Some(time),
+                            events,
+                            ..Default::default()
+                        },
+                        |ui| {
+                            draw_sidebar(ui, &source, Some(&state));
+                        },
+                    );
+                    out.textures_delta.clear();
+                    out
+                };
+                let click = |pos, time| {
+                    let events = |pressed| {
+                        vec![
+                            egui::Event::PointerMoved(pos),
+                            egui::Event::PointerButton {
+                                pos,
+                                button: egui::PointerButton::Primary,
+                                pressed,
+                                modifiers: egui::Modifiers::NONE,
+                            },
+                        ]
+                    };
+                    frame(time, events(true));
+                    frame(time + 0.05, events(false))
+                };
+                let copied = |out: &egui::FullOutput, text: &str| {
+                    out.platform_output
+                        .commands
+                        .iter()
+                        .any(|cmd| matches!(cmd,egui::OutputCommand::CopyText(t) if t == text))
+                };
+                let _ = frame(0., vec![]);
+                let initial = frame(0.1, vec![]);
+                let find = |out: &egui::FullOutput, label: &str| {
+                    text_bounds(out, label)
+                        .unwrap_or_else(|| panic!("missing {label}"))
+                        .center()
+                };
+                let header = find(&initial, "APAC Stream");
+                let rate = find(&initial, "48000 Hz");
+                let report = find(&initial, &tr::bitstream_copy_report());
+                assert!(copied(&click(rate, 0.2), "48000 Hz"));
+                assert!(copied(&click(report, 0.4), "Complete report"));
+                click(header, 0.6);
+                let collapsed = frame(0.7, vec![]);
+                assert!(text_bounds(&collapsed, "48000 Hz").is_none());
+                click(find(&collapsed, &tr::stage_filter_fields()), 0.8);
+                let result = frame(0.9, vec![egui::Event::Text("48000".into())]);
+                find(&result, "48000 Hz");
+                assert!(text_bounds(&result, "Channels").is_none());
+                let empty = frame(1., vec![egui::Event::Text("xyz".into())]);
+                find(&empty, &tr::bitstream_no_match());
+            });
+        }
     }
 
     #[test]

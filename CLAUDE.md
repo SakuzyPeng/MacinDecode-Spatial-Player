@@ -245,7 +245,11 @@ each frame.
 ### Window shell and pages
 
 `ui()` draws one page at a time (`app::shell::Page`). The stage page (`app::stage_page` for its left
-column, plus `draw_meter_bank` and `draw_scene`) takes the whole window; every other page sits between
+column, plus `draw_meter_bank` and `draw_scene`) takes the whole window. The column's `Pane` switches
+between artwork, the playback queue, bitstream fields and live diagnostics. The library and stage share
+queue rows. The sidebar and separate windows share inspection results and diagnostic readings, with
+independent visibility. Placing artwork on the wall keeps the sidebar cover available for zoom.
+Every other page sits between
 the 84 px navigation rail and the 93 px playback bar (`app::shell`). `app::pages` draws the albums wall,
 an album, songs, artists, an artist, search, favourites and playlists from the immutable `library::catalog::Catalog`,
 which `player-library` rebuilds when it goes quiet (and at least every 2 s during a scan). Playing from

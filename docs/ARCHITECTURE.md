@@ -52,7 +52,8 @@ MacinRender 系统空间音频／软件双耳输出。MacinRender 还在不打�
   快照按媒体 ID 索引歌曲和版本，所有相同内容的拷贝都能定位到播放条上的同一首歌。
 - 窗口外壳在 `app::shell`：左侧导航栏、底部播放条和页面切换（`Page`）。`app::pages` 画专辑、歌曲、艺人、搜索、收藏和播放列表页，
   只读不可变的曲库快照，从曲库播放时经 `Mutation::PlayNow` 写入系统列表「正在播放」，事务提交后才开始播放；
-  `app::stage_page` 画舞台页左栏，场景和表带仍由 `draw_scene`、`draw_meter_bank` 画；设置页复用原设置窗口的各分区；
+  `app::stage_page::Pane` 切换左栏的封面、播放队列、码流详情和诊断。队列读取播放列表快照，码流面板复用当前文件的检查报告，
+  诊断与场景、表带共享本帧的场景镜像。独立窗口的开关与左栏选择互相独立。设置页复用原设置窗口的各分区。
   `preferences` 管理版本化 JSON、原子替换、备份与应用数据目录锁，详见 [播放列表与持久化](PLAYLISTS.md)；
 - `inspection` 在常驻的 `media-inspection` 线程上按 `media::MediaCodec` 分派到 `macindecode-ac4-inspect`、
   APAC 容器元数据或 `decoder::eac3::inspect`，缓存 owned report，不阻塞 GUI；过期请求被取消；

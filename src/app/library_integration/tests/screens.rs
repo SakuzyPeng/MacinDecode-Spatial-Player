@@ -363,7 +363,7 @@ fn screens() {
                 },
                 |ui| {
                     if app.shell.page == shell::Page::Stage {
-                        app.draw_stage_column(ui);
+                        app.draw_stage_column(ui, None);
                         app.draw_meter_bank(ui, mirror.as_ref());
                         app.draw_scene(ui, None);
                     } else {

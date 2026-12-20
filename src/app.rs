@@ -3627,18 +3627,17 @@ impl PlayerApp {
         }
     }
 
-    fn draw_diagnostics_window(&mut self, context: &egui::Context) {
+    fn draw_diagnostics_window(
+        &mut self,
+        context: &egui::Context,
+        tracking: Option<crate::decoder::TrackingSummary>,
+    ) {
         if !self.diagnostics_open {
             return;
         }
 
         let decoder = self.decoder.snapshot().clone();
         let output = self.output.snapshot().clone();
-        let tracking = self
-            .output
-            .scene_view()
-            .read(self.decoder.playback_key())
-            .map(|frame| frame.tracking());
         let remains_open = context.show_viewport_immediate(
             egui::ViewportId::from_hash_of("playback-diagnostics"),
             egui::ViewportBuilder::default()
@@ -4091,8 +4090,11 @@ impl eframe::App for PlayerApp {
                 Instant::now(),
             );
         }
+        let tracking = mirror_frame
+            .as_ref()
+            .map(crate::scene_view::SceneViewFrame::tracking);
         if self.shell.page == shell::Page::Stage {
-            self.draw_stage_column(root);
+            self.draw_stage_column(root, tracking);
             self.draw_meter_bank(root, mirror_frame.as_ref());
             self.draw_scene(root, mirror_frame.as_ref());
         } else {
@@ -4103,7 +4105,7 @@ impl eframe::App for PlayerApp {
         }
         self.cover_dialog(&context);
         self.draw_bitstream_details_window(&context);
-        self.draw_diagnostics_window(&context);
+        self.draw_diagnostics_window(&context, tracking);
         #[cfg(video_export)]
         if let Some(state) = frame.wgpu_render_state() {
             self.draw_export(&context, state);
@@ -5635,16 +5637,16 @@ fn section_title(ui: &mut egui::Ui, title: &str) {
     ui.add_space(4.0);
 }
 
-fn card<R>(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    egui::Frame::NONE
-        .fill(theme::SURFACE)
-        .stroke(Stroke::new(1.0, theme::BORDER))
-        .inner_margin(egui::Margin::same(14))
-        .show(ui, contents)
-        .inner
-}
-
 fn key_value(ui: &mut egui::Ui, key: &str, value: &str) {
+    if ui.available_width() < shell::CONTROL_WIDTH {
+        ui.columns(2, |cells| {
+            cells[0]
+                .add(egui::Label::new(RichText::new(key).size(11.5).color(theme::LABEL)).wrap());
+            cells[1]
+                .add(egui::Label::new(RichText::new(value).size(11.5).color(theme::TEXT)).wrap());
+        });
+        return;
+    }
     ui.horizontal(|ui| {
         ui.label(RichText::new(key).size(12.0).color(theme::MUTED));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -5755,10 +5757,6 @@ fn metric_strip(ui: &mut egui::Ui, decoder: &DecoderSnapshot) {
     }
 }
 
-#[allow(
-    clippy::too_many_lines,
-    reason = "the diagnostics viewport deliberately keeps its ordered key/value layout together"
-)]
 fn draw_diagnostics_content(
     root: &mut egui::Ui,
     backend: SpatialBackendKind,
@@ -5783,197 +5781,216 @@ fn draw_diagnostics_content(
                             .color(theme::MUTED),
                     );
                     ui.add_space(16.0);
-                    if let Some(tracking) = tracking {
-                        section_title(ui, &tr::diag_content_tracking().to_uppercase());
-                        card(ui, |ui| {
-                            key_value(
-                                ui,
-                                &tr::diag_scene_head(),
-                                &format!(
-                                    "{} / {}",
-                                    tracking.scene_relative, tracking.head_relative
-                                ),
-                            );
-                            key_value(
-                                ui,
-                                &tr::diag_unspecified(),
-                                &tracking.unspecified.to_string(),
-                            );
-                            key_value(
-                                ui,
-                                &tr::diag_unsupported(),
-                                &tracking.unsupported.to_string(),
-                            );
-                            if let Some((element, issue)) = tracking.first_issue {
-                                ui.colored_label(
-                                    theme::WARNING,
-                                    tr::diag_issue(element, tracking_issue_text(issue)),
-                                );
-                            }
-                        });
-                        ui.add_space(16.0);
-                    }
-                    section_title(ui, &tr::diag_session().to_uppercase());
-                    card(ui, |ui| {
-                        let metrics = decoder.metrics();
-                        key_value(
-                            ui,
-                            &tr::diag_container(),
-                            &metrics.map_or_else(tr::diag_not_connected, |value| {
-                                container_label(value.container())
-                            }),
-                        );
-                        ui.separator();
-                        key_value(
-                            ui,
-                            &tr::diag_decoder_session(),
-                            &decode_phase_label(decoder.phase()),
-                        );
-                        ui.separator();
-                        key_value(
-                            ui,
-                            &tr::diag_scene_elements(),
-                            &metrics.map_or_else(
-                                || "—".to_owned(),
-                                |value| {
-                                    tr::diag_scene_elements_value(
-                                        value.lfe_count(),
-                                        value.object_count(),
-                                    )
-                                },
-                            ),
-                        );
-                        ui.separator();
-                        key_value(
-                            ui,
-                            &tr::diag_decoded(),
-                            &metrics.map_or_else(
-                                || "0 / 0".to_owned(),
-                                |value| {
-                                    format!(
-                                        "{} / {}",
-                                        value.decoded_access_units(),
-                                        value.decoded_scene_frames()
-                                    )
-                                },
-                            ),
-                        );
-                        ui.separator();
-                        key_value(
-                            ui,
-                            &tr::diag_scene_buffer(),
-                            &metrics.map_or_else(
-                                || "0 ms".to_owned(),
-                                |value| format!("{} ms", value.buffered_milliseconds()),
-                            ),
-                        );
-                        ui.separator();
-                        key_value(ui, &tr::diag_backend_policy(), &backend_mode_name(backend));
-                        ui.separator();
-                        key_value(
-                            ui,
-                            &tr::diag_available_modes(),
-                            &SpatialBackendKind::ALL
-                                .into_iter()
-                                .filter(|mode| {
-                                    *mode != SpatialBackendKind::Automatic && mode.supported()
-                                })
-                                .count()
-                                .to_string(),
-                        );
-                        ui.separator();
-                        key_value(
-                            ui,
-                            &tr::diag_spatial_stream(),
-                            &output_phase_label(output.phase()),
-                        );
-                        ui.separator();
-                        key_value(ui, &tr::diag_endpoint(), output.device_label());
-                        ui.separator();
-                        key_value(
-                            ui,
-                            &if backend.resolved() == SpatialBackendKind::WindowsSpatialAudio {
-                                tr::diag_dynamic_objects()
-                            } else {
-                                tr::diag_scene_objects()
-                            },
-                            &if backend.resolved() == SpatialBackendKind::WindowsSpatialAudio {
-                                tr::diag_dynamic_objects_value(
-                                    output.active_dynamic_objects(),
-                                    output.max_dynamic_objects(),
-                                    output.reserved_dynamic_objects(),
-                                )
-                            } else {
-                                tr::diag_scene_objects_value(
-                                    output.active_dynamic_objects(),
-                                    output.reserved_dynamic_objects(),
-                                )
-                            },
-                        );
-                        ui.separator();
-                        key_value(ui, &tr::diag_clock(), &output_clock_label(output.clock()));
-                        ui.separator();
-                        key_value(
-                            ui,
-                            &tr::diag_queued(),
-                            &output
-                                .queued_output_frames()
-                                .map_or_else(tr::diag_not_reported, |n| n.to_string()),
-                        );
-                        ui.separator();
-                        key_value(
-                            ui,
-                            &tr::diag_render_updates(),
-                            &format!(
-                                "{} / {}",
-                                output.render_updates(),
-                                output.submitted_frames()
-                            ),
-                        );
-                        ui.separator();
-                        key_value(
-                            ui,
-                            &tr::diag_object_buffers(),
-                            &format!(
-                                "{} / {}",
-                                output.object_buffer_submissions(),
-                                output.position_updates()
-                            ),
-                        );
-                        ui.separator();
-                        key_value(ui, &tr::diag_underruns(), &output.underruns().to_string());
-                        #[cfg(all(target_os = "macos", macinrender_output))]
-                        if let Some(status) = output.atmos_assist_status() {
-                            ui.separator();
-                            ui.label(
-                                RichText::new(tr::diag_atmos_helper())
-                                    .size(11.0)
-                                    .color(theme::MUTED),
-                            );
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new(status).size(11.0).color(theme::TEXT),
-                                )
-                                .wrap(),
-                            );
-                        }
-                    });
-                    ui.add_space(12.0);
-                    ui.label(
-                        RichText::new(format!(
-                            "{} {}{}",
-                            backend_availability(backend),
-                            tr::diag_independent(),
-                            output.error().map_or_else(String::new, |error| format!(
-                                " {}",
-                                tr::diag_error(error)
-                            ))
-                        ))
-                        .size(10.0)
-                        .color(theme::MUTED),
-                    );
+                    diagnostics_rows(ui, backend, decoder, output, tracking);
                 });
         });
+}
+
+fn draw_diagnostics_sidebar(
+    ui: &mut egui::Ui,
+    backend: SpatialBackendKind,
+    decoder: &DecoderSnapshot,
+    output: &OutputSnapshot,
+    tracking: Option<crate::decoder::TrackingSummary>,
+) {
+    egui::ScrollArea::vertical()
+        .id_salt("stage-diagnostics")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            egui::Frame::NONE
+                .inner_margin(egui::Margin::symmetric(14, 10))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.spacing_mut().item_spacing.y = 4.;
+                    ui_kit::ruled(|| diagnostics_rows(ui, backend, decoder, output, tracking));
+                });
+        });
+}
+
+#[allow(
+    clippy::too_many_lines,
+    reason = "both diagnostic views share the same ordered readings"
+)]
+fn diagnostics_rows(
+    ui: &mut egui::Ui,
+    backend: SpatialBackendKind,
+    decoder: &DecoderSnapshot,
+    output: &OutputSnapshot,
+    tracking: Option<crate::decoder::TrackingSummary>,
+) {
+    if let Some(tracking) = tracking {
+        section_title(ui, &tr::diag_content_tracking().to_uppercase());
+        ui_kit::card(ui, |ui| {
+            key_value(
+                ui,
+                &tr::diag_scene_head(),
+                &format!("{} / {}", tracking.scene_relative, tracking.head_relative),
+            );
+            key_value(
+                ui,
+                &tr::diag_unspecified(),
+                &tracking.unspecified.to_string(),
+            );
+            key_value(
+                ui,
+                &tr::diag_unsupported(),
+                &tracking.unsupported.to_string(),
+            );
+            if let Some((element, issue)) = tracking.first_issue {
+                ui.colored_label(
+                    theme::WARNING,
+                    tr::diag_issue(element, tracking_issue_text(issue)),
+                );
+            }
+        });
+        ui.add_space(16.0);
+    }
+    section_title(ui, &tr::diag_session().to_uppercase());
+    ui_kit::card(ui, |ui| {
+        let metrics = decoder.metrics();
+        key_value(
+            ui,
+            &tr::diag_container(),
+            &metrics.map_or_else(tr::diag_not_connected, |value| {
+                container_label(value.container())
+            }),
+        );
+        ui.separator();
+        key_value(
+            ui,
+            &tr::diag_decoder_session(),
+            &decode_phase_label(decoder.phase()),
+        );
+        ui.separator();
+        key_value(
+            ui,
+            &tr::diag_scene_elements(),
+            &metrics.map_or_else(
+                || "—".to_owned(),
+                |value| tr::diag_scene_elements_value(value.lfe_count(), value.object_count()),
+            ),
+        );
+        ui.separator();
+        key_value(
+            ui,
+            &tr::diag_decoded(),
+            &metrics.map_or_else(
+                || "0 / 0".to_owned(),
+                |value| {
+                    format!(
+                        "{} / {}",
+                        value.decoded_access_units(),
+                        value.decoded_scene_frames()
+                    )
+                },
+            ),
+        );
+        ui.separator();
+        key_value(
+            ui,
+            &tr::diag_scene_buffer(),
+            &metrics.map_or_else(
+                || "0 ms".to_owned(),
+                |value| format!("{} ms", value.buffered_milliseconds()),
+            ),
+        );
+        ui.separator();
+        key_value(ui, &tr::diag_backend_policy(), &backend_mode_name(backend));
+        ui.separator();
+        key_value(
+            ui,
+            &tr::diag_available_modes(),
+            &SpatialBackendKind::ALL
+                .into_iter()
+                .filter(|mode| *mode != SpatialBackendKind::Automatic && mode.supported())
+                .count()
+                .to_string(),
+        );
+        ui.separator();
+        key_value(
+            ui,
+            &tr::diag_spatial_stream(),
+            &output_phase_label(output.phase()),
+        );
+        ui.separator();
+        key_value(ui, &tr::diag_endpoint(), output.device_label());
+        ui.separator();
+        key_value(
+            ui,
+            &if backend.resolved() == SpatialBackendKind::WindowsSpatialAudio {
+                tr::diag_dynamic_objects()
+            } else {
+                tr::diag_scene_objects()
+            },
+            &if backend.resolved() == SpatialBackendKind::WindowsSpatialAudio {
+                tr::diag_dynamic_objects_value(
+                    output.active_dynamic_objects(),
+                    output.max_dynamic_objects(),
+                    output.reserved_dynamic_objects(),
+                )
+            } else {
+                tr::diag_scene_objects_value(
+                    output.active_dynamic_objects(),
+                    output.reserved_dynamic_objects(),
+                )
+            },
+        );
+        ui.separator();
+        key_value(ui, &tr::diag_clock(), &output_clock_label(output.clock()));
+        ui.separator();
+        key_value(
+            ui,
+            &tr::diag_queued(),
+            &output
+                .queued_output_frames()
+                .map_or_else(tr::diag_not_reported, |n| n.to_string()),
+        );
+        ui.separator();
+        key_value(
+            ui,
+            &tr::diag_render_updates(),
+            &format!(
+                "{} / {}",
+                output.render_updates(),
+                output.submitted_frames()
+            ),
+        );
+        ui.separator();
+        key_value(
+            ui,
+            &tr::diag_object_buffers(),
+            &format!(
+                "{} / {}",
+                output.object_buffer_submissions(),
+                output.position_updates()
+            ),
+        );
+        ui.separator();
+        key_value(ui, &tr::diag_underruns(), &output.underruns().to_string());
+        #[cfg(all(target_os = "macos", macinrender_output))]
+        if let Some(status) = output.atmos_assist_status() {
+            ui.separator();
+            ui.label(
+                RichText::new(tr::diag_atmos_helper())
+                    .size(11.0)
+                    .color(theme::MUTED),
+            );
+            ui.add(egui::Label::new(RichText::new(status).size(11.0).color(theme::TEXT)).wrap());
+        }
+    });
+    ui.add_space(12.0);
+    ui.label(
+        RichText::new(format!(
+            "{} {}{}",
+            backend_availability(backend),
+            tr::diag_independent(),
+            output
+                .error()
+                .map_or_else(String::new, |error| format!(" {}", tr::diag_error(error)))
+        ))
+        .size(10.0)
+        .color(theme::MUTED),
+    );
 }
 
 fn draw_drop_overlay(context: &egui::Context, rect: egui::Rect, message: &str) {

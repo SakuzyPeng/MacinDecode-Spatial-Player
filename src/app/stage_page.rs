@@ -1,6 +1,6 @@
 //! The stage page's left column (`docs/LIBRARY_PLAN.md`, "舞台页"): the way
-//! back, what is playing, a five-row table of how it is played, the two
-//! detail windows, and the playback controls at the bottom.
+//! back, a switchable panel, a five-row table of how the track is played,
+//! and the playback controls at the bottom.
 //!
 //! The scene and the meter bank to its right are drawn by `draw_scene` and
 //! `draw_meter_bank`, as before.
@@ -11,11 +11,31 @@
 use super::pages::button;
 use super::shell::{BOTTOM_BAND, CONTROL_WIDTH, Icon, TOP_BAND, icon_button, paint_icon, text};
 use super::{DecodeMetrics, PlayerApp, StatusKind, egui, theme, tr};
+use crate::decoder::TrackingSummary;
 use crate::playlist_ui::codec_label;
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, pos2, vec2};
 
 const TABLE_ROW: f32 = 30.0;
 const INSET: f32 = 20.0;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(super) enum Pane {
+    #[default]
+    NowPlaying,
+    Queue,
+    Bitstream,
+    Diagnostics,
+}
+
+impl Pane {
+    pub(super) fn toggle(&mut self, requested: Self) {
+        *self = if *self == requested {
+            Self::NowPlaying
+        } else {
+            requested
+        };
+    }
+}
 
 fn hline(painter: &egui::Painter, left: f32, right: f32, y: f32, colour: Color32) {
     painter.line_segment(
@@ -25,11 +45,23 @@ fn hline(painter: &egui::Painter, left: f32, right: f32, y: f32, colour: Color32
 }
 
 impl PlayerApp {
-    pub(super) fn draw_stage_column(&mut self, root: &mut egui::Ui) {
+    pub(super) fn draw_stage_column(
+        &mut self,
+        root: &mut egui::Ui,
+        tracking: Option<TrackingSummary>,
+    ) {
         if self.lyrics_need_space(root.available_width() - CONTROL_WIDTH) {
             self.set_cover_dock(None);
             self.draw_stage_band(root);
             return;
+        }
+        if (self.shell.stage_pane == Pane::Bitstream && self.inspected_source().is_none())
+            || (self.shell.stage_pane != Pane::NowPlaying
+                && !egui::Popup::is_any_open(root.ctx())
+                && root.memory(|m| m.top_modal_layer().is_none())
+                && root.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)))
+        {
+            self.shell.stage_pane = Pane::NowPlaying;
         }
         egui::Panel::left("stage-column")
             .exact_size(CONTROL_WIDTH)
@@ -92,7 +124,7 @@ impl PlayerApp {
                     theme::RULE,
                 );
                 self.draw_controls(ui, controls.with_min_y(controls.top() + 1.0));
-                // From the bottom up: the status line, the two windows, the table.
+                // These rows stay fixed when the panel above changes.
                 let status = Rect::from_min_max(
                     pos2(area.left(), controls.top() - 28.0),
                     pos2(area.left() + width, controls.top()),
@@ -102,18 +134,18 @@ impl PlayerApp {
                     pos2(area.left(), status.top() - 46.0),
                     pos2(area.left() + width, status.top()),
                 );
-                self.draw_window_buttons(ui, buttons);
+                self.draw_pane_buttons(ui, buttons);
                 let table = Rect::from_min_max(
                     pos2(area.left(), buttons.top() - 5.0 * TABLE_ROW - 1.0),
                     pos2(area.left() + width, buttons.top()),
                 );
                 self.draw_stage_table(ui, table);
-                // What is playing takes what is left.
+                // Only this part of the column changes height with the window.
                 let head = Rect::from_min_max(
                     pos2(area.left(), band.bottom()),
                     pos2(area.left() + width, table.top()),
                 );
-                self.draw_stage_head(ui, head);
+                self.draw_stage_head(ui, head, tracking);
             });
     }
 
@@ -173,18 +205,9 @@ impl PlayerApp {
             });
     }
 
-    /// The cover, as large as the column allows, over the title and
-    /// "artist — album · year".
-    fn draw_stage_head(&mut self, ui: &mut egui::Ui, zone: Rect) {
-        let painter = ui.painter_at(zone);
-        let side = (zone.width() - 2.0 * INSET)
-            .min(zone.height() - 72.0)
-            .max(0.0);
-        let cover = Rect::from_min_size(
-            pos2(zone.center().x - side / 2.0, zone.top() + 16.0),
-            vec2(side, side),
-        );
-        let info = self.playing_info();
+    fn stage_cover(&mut self, ui: &mut egui::Ui, cover: Rect) {
+        let painter = ui.painter_at(cover);
+        let side = cover.width();
         let visible = side >= 24.0 && self.preferences.lyrics.style.cover;
         self.set_cover_dock(visible.then_some(cover));
         if visible {
@@ -207,24 +230,66 @@ impl PlayerApp {
                 paint_icon(&painter, cover.center(), Icon::Stage, theme::LABEL);
             }
         }
-        let (title, detail) = if self.demo {
+    }
+
+    fn stage_track(&self) -> (String, String) {
+        if self.demo {
             (tr::shell_demo_title(), tr::shell_demo_artist())
-        } else if let Some((path, info)) = &info {
-            let mut detail = info.tags.performer().unwrap_or_default().to_owned();
-            if let Some((album, _)) = info.album(path) {
+        } else if let Some((path, info)) = &self.playing_info() {
+            let catalog = &self.library.catalog;
+            let song = self.playing_song().map(|i| &catalog.songs[i]);
+            let title = super::shell::track_title(song, info, path);
+            let mut detail = super::shell::track_artist(song, info)
+                .unwrap_or_default()
+                .to_owned();
+            let album = song
+                .map(|s| &catalog.albums[s.album])
+                .filter(|a| a.title_from == crate::library::Origin::UserEdit)
+                .and_then(|a| a.title.named())
+                .map(std::borrow::Cow::Borrowed)
+                .or_else(|| info.album(path).map(|(name, _)| name));
+            if let Some(album) = album {
                 detail = if detail.is_empty() {
                     album.into_owned()
                 } else {
                     format!("{detail} — {album}")
                 };
             }
-            if let Some(year) = info.tags.year {
+            if let Some(year) = song.and_then(|s| s.year).or(info.tags.year) {
                 detail = format!("{detail} · {year}");
             }
-            (info.title(path).0.into_owned(), detail)
+            (title.into_owned(), detail)
         } else {
             (tr::shell_nothing_playing(), String::new())
-        };
+        }
+    }
+
+    fn draw_stage_head(
+        &mut self,
+        ui: &mut egui::Ui,
+        zone: Rect,
+        tracking: Option<TrackingSummary>,
+    ) {
+        let (title, detail) = self.stage_track();
+        let pane = self.shell.stage_pane;
+        if pane != Pane::NowPlaying {
+            let header = zone.with_max_y(zone.top() + super::shell::CELL);
+            self.pane_header(ui, header, pane, &title);
+            let body = zone.with_min_y(header.bottom());
+            if body.height() > 0. {
+                self.pane_content(ui, body, pane, tracking);
+            }
+            return;
+        }
+        let painter = ui.painter_at(zone);
+        let side = (zone.width() - 2.0 * INSET)
+            .min(zone.height() - 72.0)
+            .max(0.0);
+        let cover = Rect::from_min_size(
+            pos2(zone.center().x - side / 2.0, zone.top() + 16.0),
+            vec2(side, side),
+        );
+        self.stage_cover(ui, cover);
         let y = cover.bottom() + 22.0;
         text(
             &painter,
@@ -242,6 +307,139 @@ impl PlayerApp {
             FontId::proportional(11.5),
             theme::TEXT_SECONDARY,
         );
+    }
+
+    fn pane_header(&mut self, ui: &mut egui::Ui, bar: Rect, pane: Pane, title: &str) {
+        let painter = ui.painter_at(bar);
+        hline(&painter, bar.left(), bar.right(), bar.bottom(), theme::RULE);
+        let center = bar.center().y;
+        let cover = Rect::from_center_size(pos2(bar.left() + 34., center), vec2(40., 40.));
+        self.stage_cover(ui, cover);
+        let left = if self.preferences.lyrics.style.cover {
+            cover.right() + 10.
+        } else {
+            bar.left() + 14.
+        };
+        let close = Rect::from_center_size(pos2(bar.right() - 29., center), vec2(30., 30.));
+        let open = close.translate(vec2(-36., 0.));
+        let width = open.left() - left - 8.;
+        let label = match pane {
+            Pane::Queue => {
+                self.library
+                    .playing
+                    .as_ref()
+                    .map_or_else(tr::shell_queue_title, |list| {
+                        format!(
+                            "{} · {}",
+                            tr::shell_queue_title(),
+                            list.summary.display_name()
+                        )
+                    })
+            }
+            Pane::Bitstream => tr::stage_bitstream_details(),
+            Pane::Diagnostics => tr::diag_title(),
+            Pane::NowPlaying => return,
+        };
+        text(
+            &painter,
+            pos2(left, center - 10.),
+            width,
+            &label,
+            FontId::proportional(11.),
+            theme::ACCENT_TEXT,
+        );
+        text(
+            &painter,
+            pos2(left, center + 9.),
+            width,
+            title,
+            FontId::proportional(13.),
+            theme::TEXT,
+        );
+        ui.interact(
+            Rect::from_min_size(pos2(left, bar.top()), vec2(width, bar.height())),
+            ui.id().with("stage-pane-title"),
+            Sense::hover(),
+        )
+        .on_hover_text(format!("{label}\n{title}"));
+        let (icon, action, enabled) = if pane == Pane::Queue {
+            (
+                Icon::Playlists,
+                tr::shell_queue_open_list(),
+                self.library.playing.is_some(),
+            )
+        } else {
+            (Icon::OpenWindow, tr::stage_open_window(), true)
+        };
+        if icon_button(ui, open, icon, enabled, false, false, &action).clicked() {
+            match pane {
+                Pane::Queue => self.show_queue(),
+                Pane::Bitstream => self.bitstream_details_open = true,
+                Pane::Diagnostics => self.diagnostics_open = true,
+                Pane::NowPlaying => {}
+            }
+        }
+        if icon_button(
+            ui,
+            close,
+            Icon::Close,
+            true,
+            false,
+            false,
+            &tr::stage_back_to_track(),
+        )
+        .clicked()
+        {
+            self.shell.stage_pane = Pane::NowPlaying;
+        }
+    }
+
+    fn pane_content(
+        &mut self,
+        ui: &mut egui::Ui,
+        body: Rect,
+        pane: Pane,
+        tracking: Option<TrackingSummary>,
+    ) {
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt(("stage-pane", pane))
+                .max_rect(body)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        child.set_clip_rect(ui.clip_rect().intersect(body));
+        child.painter().rect_filled(body, 0., theme::BACKGROUND);
+        match pane {
+            Pane::Queue => {
+                if let Some(list) = self
+                    .library
+                    .playing
+                    .clone()
+                    .filter(|list| !list.entries.is_empty())
+                {
+                    self.draw_queue_rows(&mut child, body, &list);
+                } else {
+                    child.centered_and_justified(|ui| ui.label(tr::playlist_empty()));
+                }
+            }
+            Pane::Bitstream => {
+                if let Some(source) = self.inspected_source() {
+                    let state = self.inspection.state(source.path());
+                    let action = crate::bitstream_ui::draw_sidebar(&mut child, source, state);
+                    self.handle_bitstream_action(action);
+                }
+            }
+            Pane::Diagnostics => {
+                super::draw_diagnostics_sidebar(
+                    &mut child,
+                    self.backend,
+                    self.decoder.snapshot(),
+                    self.output.snapshot(),
+                    tracking,
+                );
+            }
+            Pane::NowPlaying => {}
+        }
     }
 
     /// Codec, render, output, head and leveling: a label and two values each.
@@ -361,7 +559,7 @@ impl PlayerApp {
     }
 
     /// A synthesised demo has no bitstream. Its button restores the parked file.
-    fn draw_window_buttons(&mut self, ui: &mut egui::Ui, zone: Rect) {
+    fn draw_pane_buttons(&mut self, ui: &mut egui::Ui, zone: Rect) {
         let half = (zone.width() - 2.0 * INSET - 8.0) / 2.0;
         let cell = |x| Rect::from_min_size(pos2(x, zone.center().y - 15.0), vec2(half, 30.0));
         let left = cell(zone.left() + INSET);
@@ -373,23 +571,23 @@ impl PlayerApp {
             ui,
             left,
             &tr::stage_bitstream_details(),
-            false,
+            self.shell.stage_pane == Pane::Bitstream,
             self.inspected_source().is_some(),
         )
         .clicked()
         {
-            self.bitstream_details_open = !self.bitstream_details_open;
+            self.shell.stage_pane.toggle(Pane::Bitstream);
         }
         if button(
             ui,
             cell(left.right() + 8.0),
             &tr::stage_diagnostics(),
-            false,
+            self.shell.stage_pane == Pane::Diagnostics,
             true,
         )
         .clicked()
         {
-            self.diagnostics_open = !self.diagnostics_open;
+            self.shell.stage_pane.toggle(Pane::Diagnostics);
         }
     }
 

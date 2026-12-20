@@ -137,29 +137,6 @@ fn waiting_for_an_endpoint_unlocks_the_layout_picker_and_keeps_the_rollback_sett
 }
 
 #[cfg(feature = "decode")]
-/// A button by its accessible name, for buttons drawn as icons.
-#[allow(clippy::cast_possible_truncation, reason = "screen coordinates")]
-fn named(output: &egui::FullOutput, label: &str) -> egui::Pos2 {
-    let bounds = output
-        .platform_output
-        .accesskit_update
-        .as_ref()
-        .expect("accesskit enabled")
-        .nodes
-        .iter()
-        // The empty playlist also has a disabled Play button.
-        .find(|(_, node)| node.label() == Some(label) && !node.is_disabled())
-        .unwrap_or_else(|| panic!("missing button {label}"))
-        .1
-        .bounds()
-        .unwrap();
-    egui::pos2(
-        bounds.x0.midpoint(bounds.x1) as f32,
-        bounds.y0.midpoint(bounds.y1) as f32,
-    )
-}
-
-#[cfg(feature = "decode")]
 fn widget(output: &egui::FullOutput, label: &str) -> egui::Pos2 {
     painted_text(output)
         .into_iter()

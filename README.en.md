@@ -163,8 +163,9 @@ and remembered across restarts. What each one reads — the two rings on the flo
 a cube, the four marks on a meter row — is in the
 [manual](docs/MANUAL.en.md#visual-settings).
 
-**For more detail:** **Bitstream details** on the playlists page or the stage opens the bitstream details window, and the
-**`...`** button next to the scene heading opens diagnostics.
+On the stage, choose **Queue**, **Bitstream details** or **Diagnostics** to switch tracks or inspect playback
+in the sidebar. Press the same button again or press `Esc` to return to the large cover. Details and diagnostics
+can also open in separate windows. On the playlists page, **Bitstream details** opens a window for the selected file.
 
 ## Choosing a playback mode
 

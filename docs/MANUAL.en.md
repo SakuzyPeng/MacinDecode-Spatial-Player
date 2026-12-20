@@ -59,7 +59,7 @@ Apart from the stage page, the window has three parts:
   title turns into the error, in red. The **Queue** shows the list playback follows, with the current row
   highlighted. It opens on the right in wide windows. In narrow windows it shows three rows above the
   playback bar and scrolls to the rest. Double-click a row to jump to it. **Open the whole list** closes
-  the queue and takes you to that playlist. On the stage, the queue button opens the playlists page directly.
+  the queue and takes you to that playlist. On the stage, the queue opens in the left column.
 
 ### Albums, songs, artists, search and favourites
 
@@ -139,7 +139,20 @@ file manager. The line under the list is the library's status, with **Retry** wh
 The stage page takes the whole window. Its left column holds **Back to library**, the cover and title of what
 is playing, a five-row table (codec, render, output, head, leveling; the output row changes the device),
 **Bitstream details** and **Diagnostics**, the status line, and at the bottom the same controls as the
-playback bar. The middle column starts with a 57 px scene toolbar: the listener's heading (a square indicator
+playback bar.
+
+The queue button, **Bitstream details** and **Diagnostics** each replace the large cover with a panel.
+A small cover and the current title stay at the top. The panel follows track changes. Press the same button
+again, click **×** or press `Esc` to return to the large cover.
+
+- **Queue** highlights the current track. Double-click another row to play it while staying on the stage.
+  The list icon at the top right opens the full playlist.
+- **Bitstream details** groups the current file's fields. Click a heading to expand or collapse it. Filter by
+  field name or value, including fields in closed groups. Click a row to copy its value or **Copy report** for the full report.
+- **Diagnostics** shows live buffering, decoder and output status. The diagonal arrow in either details or diagnostics
+  opens a separate window.
+
+The middle column starts with a 57 px scene toolbar showing the listener's heading (a square indicator
 and the yaw), sit down / stand up, the reference-frame counts, the lyrics menu and panel, video export, and the
 `...` menu (diagnostics, the meter bank switch, **Visual settings…**). The 3D scene fills the rest, where every
 object's position is drawn live. When space is tight, **Panel** or **Recenter** moves into the `...` menu.
@@ -147,7 +160,7 @@ Opening the **meter bank** adds a 196 px column on the right: the title and both
 units on top, one row per object sharing the height (scrolling when there are many), and a fixed 93 px block
 for two LFE channels at the bottom, "—" where a channel is absent; see [the meter bank](#the-meter-bank). In a narrow window with the
 lyrics panel open, the column gives way to the scene and the way back and the controls move to a band along
-the bottom.
+the bottom. Pressing the queue button then closes the lyrics panel and restores the sidebar.
 
 ### Settings
 
@@ -1339,7 +1352,7 @@ shows the result. Except for the clip range, export settings are kept across res
 
 **No playback required.** Two ways in:
 
-- **Bitstream details** on the playlists page (the selected item) or the stage (what is playing) — the bitstream details window: container, presentation, object
+- **Bitstream details** opens a window for the selected playlist item or a sidebar panel for the current track on the stage. It shows the container, presentation, object
   count, LFE channel, bit rate and more. APAC files show their own metadata — layout, channels,
   sample rate — rather than AC-4's fields. E-AC-3 files show the decoder, container, encoded layout,
   actual playback mode and sample rate, plus **I0 compatibility playback** and **Object binding** when

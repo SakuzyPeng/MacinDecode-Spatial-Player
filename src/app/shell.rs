@@ -2,10 +2,12 @@
 //! playback bar along the bottom (`docs/LIBRARY_PLAN.md`, "窗口结构").
 //!
 //! The stage page takes the whole window and draws neither.
+use super::stage_page::Pane;
 use super::{
     PlaybackMode, PlayerApp, TimelineInteraction, TransportAction, egui, theme, tr, ui_kit,
 };
-use crate::library::catalog::Catalog;
+use crate::library::catalog::{Catalog, Song};
+use crate::library::{MediaInfo, Origin};
 use crate::playlist_ui::codec_label;
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 
@@ -20,6 +22,27 @@ pub(super) const CELL: f32 = 58.0;
 pub(super) const CONTROL_WIDTH: f32 = 330.0;
 const ICON_BUTTON: f32 = 30.0;
 const RIGHT_ZONE: f32 = 380.0;
+const QUEUE_ROW: f32 = 40.0;
+
+/// Override only fields the listener edited. A folded version can have
+/// different file tags from the song the catalog chose to represent it.
+pub(super) fn track_title<'a>(
+    song: Option<&'a Song>,
+    info: &'a MediaInfo,
+    path: &'a std::path::Path,
+) -> std::borrow::Cow<'a, str> {
+    song.filter(|s| s.title_from == Origin::UserEdit)
+        .map_or_else(
+            || info.title(path).0,
+            |s| std::borrow::Cow::Borrowed(&s.title),
+        )
+}
+
+pub(super) fn track_artist<'a>(song: Option<&'a Song>, info: &'a MediaInfo) -> Option<&'a str> {
+    song.filter(|s| s.artist_from == Origin::UserEdit)
+        .and_then(|s| s.artist.named())
+        .or_else(|| info.tags.performer())
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(super) enum Page {
@@ -104,6 +127,8 @@ pub(super) struct Shell {
     before_stage: Option<Page>,
     /// The queue panel beside the library pages.
     pub queue_open: bool,
+    /// The stage has its own queue view, independent of the library panel.
+    pub stage_pane: Pane,
     /// The size tests draw the settings page at.
     #[cfg(test)]
     pub settings_size: egui::Vec2,
@@ -118,6 +143,7 @@ impl Default for Shell {
             back: Vec::new(),
             before_stage: None,
             queue_open: false,
+            stage_pane: Pane::NowPlaying,
             settings_size: egui::vec2(820.0, 640.0),
         }
     }
@@ -160,6 +186,7 @@ impl Shell {
     pub fn enter_stage(&mut self) {
         if self.page != Page::Stage {
             self.pages.leave_page();
+            self.stage_pane = Pane::NowPlaying;
             self.before_stage = Some(std::mem::replace(&mut self.page, Page::Stage));
         }
     }
@@ -192,6 +219,7 @@ pub(super) enum Icon {
     Muted,
     Back,
     Add,
+    OpenWindow,
     Close,
     /// A bookmark: outlined, or filled when the thing is a favourite.
     Favourite,
@@ -240,6 +268,11 @@ pub(super) fn paint_icon(painter: &egui::Painter, center: Pos2, icon: Icon, colo
                 line(&[p(-7.0, y), p(end, y)]);
             }
             fill(vec![p(3.0, 2.0), p(8.0, 5.0), p(3.0, 8.0)]);
+        }
+        Icon::OpenWindow => {
+            line(&[p(-1., -6.), p(-7., -6.), p(-7., 7.), p(6., 7.), p(6., 1.)]);
+            line(&[p(-1., 1.), p(7., -7.)]);
+            line(&[p(1., -7.), p(7., -7.), p(7., -1.)]);
         }
         Icon::Search => {
             square(Rect::from_min_size(p(-7.0, -7.0), vec2(9.0, 9.0)));
@@ -700,14 +733,8 @@ impl PlayerApp {
             )
         } else if let Some((path, info)) = &info {
             (
-                playing
-                    .filter(|s| s.title_from == crate::library::Origin::UserEdit)
-                    .map_or_else(|| info.title(path).0.into_owned(), |s| s.title.clone()),
-                playing
-                    .filter(|s| s.artist_from == crate::library::Origin::UserEdit)
-                    .and_then(|s| s.artist.named())
-                    .or_else(|| info.tags.performer())
-                    .map(str::to_owned),
+                track_title(playing, info, path).into_owned(),
+                track_artist(playing, info).map(str::to_owned),
                 info.format.as_ref().map(codec_label),
             )
         } else {
@@ -840,21 +867,31 @@ impl PlayerApp {
             .cursor
             .as_ref()
             .is_none_or(|cursor| cursor.playlist.is_some());
-        // The stage has no room for the panel: there the button opens the
-        // list on the playlists page instead.
+        let on_stage = self.shell.page == Page::Stage;
+        let collapsed =
+            on_stage && self.lyrics_need_space(ui.ctx().content_rect().width() - CONTROL_WIDTH);
+        let queue_visible = if on_stage {
+            !collapsed && self.shell.stage_pane == Pane::Queue
+        } else {
+            self.shell.queue_open
+        };
         if icon_button(
             ui,
             at(0.0),
             Icon::Queue,
             true,
-            self.shell.queue_open && self.shell.page != Page::Stage,
+            queue_visible,
             false,
             &tr::shell_queue(),
         )
         .clicked()
         {
-            if self.shell.page == Page::Stage {
-                self.show_queue();
+            if collapsed {
+                // Give the column back the space borrowed by the lyrics inspector.
+                self.lyrics.open = false;
+                self.shell.stage_pane = Pane::Queue;
+            } else if on_stage {
+                self.shell.stage_pane.toggle(Pane::Queue);
             } else {
                 self.shell.queue_open = !self.shell.queue_open;
             }
@@ -1138,18 +1175,16 @@ impl PlayerApp {
         reason = "the panel's band, rows and foot are laid out in one place"
     )]
     pub(super) fn draw_queue(&mut self, root: &mut egui::Ui) {
-        const ROW: f32 = 40.0;
         if !self.shell.queue_open || self.shell.page == Page::Stage {
             return;
         }
-        let mut jump = None;
         let mut open_list = false;
         // Keep at least as much page width as the smallest supported window.
         // When a side column won't fit, put three rows above the transport.
         let spare = root.available_width() - (crate::MIN_WINDOW_WIDTH - RAIL_WIDTH);
         let below = spare < 240.0;
         let panel = if below {
-            egui::Panel::bottom("queue-bottom").exact_size(4.0 * ROW)
+            egui::Panel::bottom("queue-bottom").exact_size(4.0 * QUEUE_ROW)
         } else {
             egui::Panel::right("queue").exact_size(spare.min(300.0))
         };
@@ -1179,7 +1214,7 @@ impl PlayerApp {
                 }
                 let band = Rect::from_min_size(
                     area.min,
-                    vec2(area.width(), if below { ROW } else { TOP_BAND }),
+                    vec2(area.width(), if below { QUEUE_ROW } else { TOP_BAND }),
                 );
                 hline(
                     &painter,
@@ -1258,95 +1293,107 @@ impl PlayerApp {
                     pos2(area.left() + 1.0, band.bottom()),
                     pos2(area.right(), bottom),
                 );
-                let current = self
-                    .cursor
-                    .as_ref()
-                    .filter(|c| c.attached)
-                    .map(|c| c.entry.id);
-                let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rows));
-                child.set_clip_rect(rows.intersect(ui.clip_rect()));
-                child.spacing_mut().item_spacing = egui::Vec2::ZERO;
-                egui::ScrollArea::vertical()
-                    .id_salt("queue-rows")
-                    .auto_shrink([false, false])
-                    .show_rows(&mut child, ROW, list.entries.len(), |ui, range| {
-                        for index in range {
-                            let entry = &list.entries[index];
-                            let (rect, response) =
-                                ui.allocate_exact_size(vec2(rows.width(), ROW), Sense::click());
-                            let playing = current == Some(entry.id);
-                            let painter = ui.painter();
-                            let fill = if playing {
-                                theme::PRESSED
-                            } else if response.hovered() {
-                                theme::HOVER
-                            } else {
-                                theme::SIDE
-                            };
-                            painter.rect_filled(rect, 0.0, fill);
-                            hline(
-                                painter,
-                                rect.left(),
-                                rect.right(),
-                                rect.bottom(),
-                                theme::RULE_SOFT,
-                            );
-                            let info = self
-                                .library
-                                .media_info
-                                .get(&entry.media)
-                                .or(entry.info.as_ref())
-                                .cloned()
-                                .unwrap_or_default();
-                            let path = entry.source.path();
-                            painter.text(
-                                pos2(rect.left() + 36.0, rect.center().y),
-                                Align2::RIGHT_CENTER,
-                                (index + 1).to_string(),
-                                FontId::monospace(11.0),
-                                theme::LABEL,
-                            );
-                            let duration = info
-                                .format
-                                .as_ref()
-                                .and_then(|f| f.duration_ms)
-                                .map(crate::playlist_ui::clock)
-                                .unwrap_or_default();
-                            painter.text(
-                                pos2(rect.right() - 14.0, rect.center().y),
-                                Align2::RIGHT_CENTER,
-                                &duration,
-                                FontId::monospace(11.0),
-                                theme::LABEL,
-                            );
-                            text(
-                                painter,
-                                pos2(rect.left() + 48.0, rect.center().y),
-                                rect.width() - 48.0 - 70.0,
-                                &info.title(path).0,
-                                FontId::proportional(12.5),
-                                if playing {
-                                    theme::ACCENT_TEXT
-                                } else {
-                                    theme::TEXT
-                                },
-                            );
-                            if response.double_clicked() {
-                                jump = Some((list.summary.id, entry.clone()));
-                            }
-                        }
-                    });
+                self.draw_queue_rows(ui, rows, &list);
             });
-        if let Some((list, entry)) = jump {
-            self.activate_entry(list, entry, true, false);
-        }
         if open_list {
             self.show_queue();
         }
     }
 
+    /// Virtualized rows shared by the library queue and stage sidebar.
+    pub(super) fn draw_queue_rows(
+        &mut self,
+        ui: &mut egui::Ui,
+        rows: Rect,
+        list: &crate::playlist::PlaylistSnapshot,
+    ) {
+        let mut jump = None;
+        let current = self
+            .cursor
+            .as_ref()
+            .filter(|c| c.attached)
+            .map(|c| c.entry.id);
+        let mut child = ui.new_child(egui::UiBuilder::new().id_salt("queue-body").max_rect(rows));
+        child.set_clip_rect(rows.intersect(ui.clip_rect()));
+        child.spacing_mut().item_spacing = egui::Vec2::ZERO;
+        let scroll = queue_scroll(&child, list, current, rows.height());
+        scroll.show_rows(&mut child, QUEUE_ROW, list.entries.len(), |ui, range| {
+            for index in range {
+                let entry = &list.entries[index];
+                let (rect, response) =
+                    ui.allocate_exact_size(vec2(rows.width(), QUEUE_ROW), Sense::click());
+                let playing = current == Some(entry.id);
+                let painter = ui.painter();
+                let fill = if playing {
+                    theme::PRESSED
+                } else if response.hovered() {
+                    theme::HOVER
+                } else {
+                    theme::SIDE
+                };
+                painter.rect_filled(rect, 0.0, fill);
+                hline(
+                    painter,
+                    rect.left(),
+                    rect.right(),
+                    rect.bottom(),
+                    theme::RULE_SOFT,
+                );
+                let info = self
+                    .library
+                    .media_info
+                    .get(&entry.media)
+                    .or(entry.info.as_ref())
+                    .cloned()
+                    .unwrap_or_default();
+                let catalog = &self.library.catalog;
+                let song = catalog
+                    .version_for(entry.media)
+                    .map(|(i, _)| &catalog.songs[i]);
+                painter.text(
+                    pos2(rect.left() + 36.0, rect.center().y),
+                    Align2::RIGHT_CENTER,
+                    (index + 1).to_string(),
+                    FontId::monospace(11.0),
+                    theme::LABEL,
+                );
+                let duration = info
+                    .format
+                    .as_ref()
+                    .and_then(|f| f.duration_ms)
+                    .map(crate::playlist_ui::clock)
+                    .unwrap_or_default();
+                painter.text(
+                    pos2(rect.right() - 14.0, rect.center().y),
+                    Align2::RIGHT_CENTER,
+                    &duration,
+                    FontId::monospace(11.0),
+                    theme::LABEL,
+                );
+                text(
+                    painter,
+                    pos2(rect.left() + 48.0, rect.center().y),
+                    rect.width() - 48.0 - 70.0,
+                    &track_title(song, &info, entry.source.path()),
+                    FontId::proportional(12.5),
+                    if playing {
+                        theme::ACCENT_TEXT
+                    } else {
+                        theme::TEXT
+                    },
+                );
+                if queue_double_click(&response, list.summary.id, entry.id) {
+                    jump = Some((list.summary.id, entry.clone()));
+                }
+            }
+        });
+        if let Some((list, entry)) = jump {
+            self.activate_entry(list, entry, true, false);
+        }
+    }
+
     /// The queue is the list playback follows: open it on the playlists page.
-    fn show_queue(&mut self) {
+    pub(super) fn show_queue(&mut self) {
         // The demo parks the cursor, but the queue still shows the watched
         // list. Fall back to the cursor while a new snapshot is in flight.
         if let Some(list) = self
@@ -1361,6 +1408,67 @@ impl PlayerApp {
         self.shell.queue_open = false;
         self.shell.open(Page::Playlists);
     }
+}
+
+fn queue_scroll(
+    ui: &egui::Ui,
+    list: &crate::playlist::PlaylistSnapshot,
+    current: Option<super::EntryId>,
+    height: f32,
+) -> egui::ScrollArea {
+    let mut scroll = egui::ScrollArea::vertical()
+        .id_salt(("queue-rows", list.summary.id))
+        .auto_shrink([false, false]);
+    // Follow track changes, but leave manual scrolling alone between them.
+    let index = current.and_then(|id| list.positions.get(&id).copied());
+    let anchor = ui.make_persistent_id("queue-anchor");
+    let shown = egui::Id::new((list.summary.id, current, index));
+    let changed = ui.data_mut(|d| {
+        let previous = d.get_temp::<egui::Id>(anchor);
+        d.insert_temp(anchor, shown);
+        previous != Some(shown)
+    });
+    if changed && let Some(index) = index {
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "egui scroll offsets are in points"
+        )]
+        let center = (index as f32 + 0.5) * QUEUE_ROW;
+        scroll = scroll.vertical_scroll_offset((center - height / 2.).max(0.));
+    }
+    scroll
+}
+
+/// egui can count the queue button and the two immediately following row
+/// clicks as a triple click. Require the last pair to hit the same entry,
+/// and consume the pair so a third click cannot restart playback.
+fn queue_double_click(
+    response: &egui::Response,
+    list: super::PlaylistId,
+    entry: super::EntryId,
+) -> bool {
+    if !response.clicked() {
+        return false;
+    }
+    let now = response.ctx.input(|i| i.time);
+    let delay = response
+        .ctx
+        .options(|o| o.input_options.max_double_click_delay);
+    let key = egui::Id::new("queue-last-click");
+    let row = egui::Id::new((list, entry));
+    let multiple = response.double_clicked() || response.triple_clicked();
+    response.ctx.data_mut(|d| {
+        if multiple
+            && d.get_temp::<(egui::Id, f64)>(key)
+                .is_some_and(|(id, at)| id == row && now - at < delay)
+        {
+            d.remove::<(egui::Id, f64)>(key);
+            true
+        } else {
+            d.insert_temp(key, (row, now));
+            false
+        }
+    })
 }
 
 /// Time, a flat 4 px track with its filled part, and the duration. The
