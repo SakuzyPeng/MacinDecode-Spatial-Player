@@ -72,3 +72,10 @@ hptf-field-gain = gain
 hptf-field-q = Q
 hptf-renderer-rejects = The renderer will not read this profile: { $error }
 hptf-ours-wrong = The renderer reads this profile without complaint, so it is this side's reading of it that is wrong.
+
+hptf-comparison = Compensation (A/B)
+hptf-apply = Apply HpTF
+hptf-strategy = Ear profiles
+hptf-filter-short = Filter…
+hptf-auto-label = Automatic trim
+hptf-folder-label = Profiles

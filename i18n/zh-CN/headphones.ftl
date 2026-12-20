@@ -71,3 +71,10 @@ hptf-field-gain = 增益
 hptf-field-q = 品质因数（Q）
 hptf-renderer-rejects = 渲染器不会读取此配置文件：{ $error }
 hptf-ours-wrong = 渲染器能正常读取此配置文件，所以出错的是这边对它的读取。
+
+hptf-comparison = 补偿对比（A/B）
+hptf-apply = 应用补偿
+hptf-strategy = 声道配置
+hptf-filter-short = 筛选配置…
+hptf-auto-label = 自动衰减
+hptf-folder-label = 配置文件目录

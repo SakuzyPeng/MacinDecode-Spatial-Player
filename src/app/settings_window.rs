@@ -777,6 +777,8 @@ impl PlayerApp {
                                     | SettingsSection::Head
                                     | SettingsSection::Speakers
                                     | SettingsSection::WindowsPassthrough
+                                    | SettingsSection::SafHrtf
+                                    | SettingsSection::Headphones
                             ) {
                             egui::Margin::ZERO
                         } else {
@@ -842,26 +844,6 @@ impl PlayerApp {
                                     }
                                 }
                                 SettingsSection::Headphones => {
-                                    if settings.hptf_applicable() {
-                                        let can_bypass = self.pending_output_change.is_none()
-                                            && !self.output.renderer_change_pending();
-                                        ui.horizontal(|ui| {
-                                            ui.label(
-                                                RichText::new(tr::settings_headphones_bypass_ab())
-                                                    .size(12.0),
-                                            );
-                                            ui.add_enabled_ui(can_bypass, |ui| {
-                                                ui_kit::toggle_switch_with_label(
-                                                    ui,
-                                                    &mut settings.headphones.bypassed,
-                                                    &tr::settings_headphones_bypass(),
-                                                );
-                                            });
-                                        });
-                                        ui.add_space(8.0);
-                                        ui_kit::hairline(ui);
-                                        ui.add_space(10.0);
-                                    }
                                     // Headphone-only edits can supersede an in-flight filter revision.
                                     let can_edit_profiles =
                                         !busy && !self.output.renderer_change_pending();

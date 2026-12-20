@@ -48,7 +48,7 @@ pub(crate) use settings_window::ActiveEngine;
 mod visual_settings;
 use crate::scene3d;
 use crate::theme;
-use crate::ui_kit::{self, BadgeTone};
+use crate::ui_kit;
 
 /// The meter bank on the stage page (design A's right column). The exported
 /// video composes its own bank at `meter_paint::BANK_WIDTH`.
@@ -2005,37 +2005,51 @@ impl PlayerApp {
         settings: &mut OutputSettings,
         context: &egui::Context,
     ) {
-        egui::Frame::NONE
-            .fill(theme::SURFACE)
-            .stroke(Stroke::new(1.0, theme::BORDER))
-            .inner_margin(egui::Margin::same(8))
-            .show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(
-                        RichText::new(if settings.sofa.is_empty() {
-                            tr::hrtf_current_builtin()
-                        } else {
-                            tr::hrtf_current(
-                                Path::new(&settings.sofa)
-                                    .file_name()
-                                    .unwrap_or_default()
-                                    .to_string_lossy(),
-                            )
-                        })
-                        .strong(),
-                    );
-                    ui_kit::badge(
-                        ui,
-                        &if settings.sofa.is_empty() {
-                            tr::hrtf_builtin()
-                        } else {
-                            tr::hrtf_custom()
-                        },
-                        BadgeTone::Accent,
-                    );
-                });
-                ui.horizontal_wrapped(|ui| {
-                    if ui.button(tr::hrtf_choose()).clicked() {
+        use settings_rows::{self as rows, Style};
+        let mut table = rows::Rows::default();
+        let current = table.row(ui, &tr::catalog_current_hrir());
+        let [file, tag] = rows::tail(ui, current, 120.);
+        let builtin = settings.sofa.is_empty();
+        let name = if builtin {
+            "SADIE II D1".to_owned()
+        } else {
+            profile_name(&settings.sofa)
+        };
+        rows::text(ui, file, &name, theme::TEXT);
+        rows::text(
+            ui,
+            tag,
+            &if builtin {
+                tr::hrtf_builtin()
+            } else {
+                tr::hrtf_custom()
+            },
+            theme::LABEL,
+        );
+        let actions = table.row(ui, &tr::catalog_management());
+        for (index, title) in [
+            tr::hrtf_choose(),
+            tr::hrtf_use_sadie(),
+            tr::hrtf_refresh(),
+            tr::hrtf_folder(),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let button = rows::part(actions, index, 4);
+            if index > 0 {
+                pages::vline(
+                    ui.painter(),
+                    button.left(),
+                    button.top(),
+                    button.bottom(),
+                    theme::RULE_SOFT,
+                );
+            }
+            let response = rows::action(ui, button, title, Style::Plain, true);
+            if response.clicked() {
+                match index {
+                    0 => {
                         self.sofa_picker = Some(Box::pin(
                             rfd::AsyncFileDialog::new()
                                 .set_directory(&self.sofa.root)
@@ -2044,45 +2058,41 @@ impl PlayerApp {
                         ));
                         context.request_repaint();
                     }
-                    if ui.button(tr::hrtf_use_sadie()).clicked() {
-                        settings.sofa.clear();
+                    1 => settings.sofa.clear(),
+                    2 => self.sofa.refresh(Vec::new(), context),
+                    _ => {
+                        if let Err(error) = opener::open(&self.sofa.root) {
+                            self.audio_settings_error =
+                                Some(format!("Cannot open the SOFA folder: {error}"));
+                        }
                     }
-                    if ui.button(tr::hrtf_refresh()).clicked() {
-                        self.sofa.refresh(Vec::new(), context);
-                    }
-                    if ui
-                        .button(tr::hrtf_folder())
-                        .on_hover_text(self.sofa.root.display().to_string())
-                        .clicked()
-                        && let Err(error) = opener::open(&self.sofa.root)
-                    {
-                        self.audio_settings_error =
-                            Some(format!("Cannot open the SOFA folder: {error}"));
-                    }
-                });
-            });
-
-        if self.sofa.files.len() > 4 || !self.sofa_filter.is_empty() {
-            ui.add_space(4.0);
-            ui.horizontal_wrapped(|ui| {
-                ui_kit::search_bar(ui, &mut self.sofa_filter, &tr::hrtf_filter(), 170.0);
-            });
+                }
+            }
+            if index == 3 {
+                response.on_hover_text(self.sofa.root.display().to_string());
+            }
         }
-        let (action, _) = egui::Frame::NONE
-            .fill(theme::STAGE)
-            .stroke(Stroke::new(1.0, theme::BORDER))
-            .inner_margin(egui::Margin::symmetric(8, 4))
-            .show(ui, |ui| {
-                draw_catalog_files(
-                    ui,
-                    &self.sofa,
-                    self.output.active_sofa().as_slice(),
-                    Path::new(&settings.sofa),
-                    &mut self.sofa_shown,
-                    &self.sofa_filter,
-                )
+        let filter = table.row(ui, &tr::catalog_filter());
+        let [query, count] = rows::tail(ui, filter, 100.);
+        rows::filter(ui, query, &mut self.sofa_filter, &tr::hrtf_filter());
+        let term = self.sofa_filter.trim().to_lowercase();
+        let matches = self
+            .sofa
+            .files
+            .iter()
+            .filter(|f| {
+                term.is_empty() || f.path.display().to_string().to_lowercase().contains(&term)
             })
-            .inner;
+            .count();
+        rows::reading(ui, count, &format!("{matches} / {}", self.sofa.files.len()));
+        let (action, _) = draw_catalog_files(
+            ui,
+            &self.sofa,
+            self.output.active_sofa().as_slice(),
+            Path::new(&settings.sofa),
+            &mut self.sofa_shown,
+            &self.sofa_filter,
+        );
         if let Some(full_path) =
             action.and_then(|action| action.apply(&mut self.sofa, &mut self.library))
         {
@@ -2105,18 +2115,15 @@ impl PlayerApp {
         context: &egui::Context,
         editable: bool,
     ) {
+        ui.spacing_mut().item_spacing.y = 0.;
         let (hovered, save_requested) = ui
             .add_enabled_ui(editable, |ui| {
                 let hovered = self.draw_hptf_chooser(ui, settings, context);
-                ui.add_space(6.0);
-                let save = ui_kit::card(ui, |ui| draw_hptf_knobs(ui, settings, !self.hptf.busy()));
+                let save = draw_hptf_knobs(ui, settings, !self.hptf.busy());
                 (hovered, save)
             })
             .inner;
-        ui.add_space(6.0);
-        ui_kit::card(ui, |ui| {
-            self.draw_hptf_response(ui, settings, hovered.as_ref(), save_requested, context);
-        });
+        self.draw_hptf_response(ui, settings, hovered.as_ref(), save_requested, context);
     }
 
     /// Which ear the profile list chooses for: the left one, which is also
@@ -2129,57 +2136,7 @@ impl PlayerApp {
         }
     }
 
-    fn draw_hptf_ear_selector(&mut self, ui: &mut egui::Ui, settings: &OutputSettings) {
-        // Name the file and nothing else. A ParametricEQ profile carries no
-        // target or measurement provenance, so the player cannot tell what a
-        // given one equalises towards and must not imply that it knows.
-        let provenance = tr::hptf_provenance();
-        let row_height = ui
-            .spacing()
-            .interact_size
-            .y
-            .max(
-                ui.text_style_height(&egui::TextStyle::Button)
-                    + 2.0 * ui.spacing().button_padding.y,
-            )
-            .ceil();
-        if settings.headphones.separate_ears {
-            ui.columns(2, |cols| {
-                for (ui, ear) in cols.iter_mut().zip(Ear::BOTH) {
-                    let path = ear.profile(settings);
-                    let name = tr::hptf_ear_profile(ear.label(), profile_or_none(path));
-                    let choice = egui::Button::selectable(
-                        self.hptf_ear == ear,
-                        RichText::new(&name).color(ear.text_colour()),
-                    )
-                    .truncate();
-                    if ui
-                        .add_sized([ui.available_width(), row_height], choice)
-                        .on_hover_text(format!("{name}\n{} {provenance}", ear.choose_hint()))
-                        .clicked()
-                    {
-                        self.hptf_ear = ear;
-                    }
-                }
-            });
-        } else {
-            let name = tr::hptf_profile(profile_or_none(&settings.headphones.shared.profile));
-            ui.allocate_ui_with_layout(
-                egui::vec2(ui.available_width(), row_height),
-                Layout::left_to_right(Align::Center),
-                |ui| {
-                    ui.set_min_height(row_height);
-                    ui.add(egui::Label::new(RichText::new(&name).strong()).truncate())
-                        .on_hover_text(format!("{name}\n{provenance}"));
-                },
-            );
-        }
-    }
-
-    /// Which profile, out of the managed folder — or which two.
-    ///
-    /// Reports the row under the pointer, which is the profile the response
-    /// half draws as a ghost behind the chosen one.
+    /// The comparison, ear selector and file controls always occupy three rows.
     #[allow(clippy::too_many_lines)]
     fn draw_hptf_chooser(
         &mut self,
@@ -2187,79 +2144,121 @@ impl PlayerApp {
         settings: &mut OutputSettings,
         context: &egui::Context,
     ) -> Option<HoveredCatalogFile> {
-        egui::Frame::NONE
-            .fill(theme::SURFACE)
-            .stroke(Stroke::new(1.0, theme::BORDER))
-            .inner_margin(egui::Margin::same(8))
-            .show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    let (shared, separate) = (tr::hptf_shared(), tr::hptf_separate());
-                    ui_kit::segmented(
-                        ui,
-                        &mut settings.headphones.separate_ears,
-                        &[(false, shared.as_str()), (true, separate.as_str())],
-                    );
-                });
-                self.draw_hptf_ear_selector(ui, settings);
-                ui.horizontal_wrapped(|ui| {
-                    if ui
-                        .add_enabled(!self.hptf.busy(), egui::Button::new(tr::hptf_choose()))
-                        .clicked()
-                    {
-                        self.hptf_picker = Some(Box::pin(
-                            rfd::AsyncFileDialog::new()
-                                .set_directory(&self.hptf.root)
-                                .add_filter("AutoEq ParametricEQ", &["txt"])
-                                .pick_file(),
-                        ));
-                        context.request_repaint();
-                    }
-                    if ui
-                        .add_enabled(!self.hptf.busy(), egui::Button::new(tr::hptf_refresh()))
-                        .clicked()
-                    {
-                        // The curves are read from the files this
-                        // re-reads, so drop them with it rather than
-                        // let an edited profile keep its old picture.
-                        self.hptf_drawing = None;
-                        self.hptf_drawing_right = None;
-                        self.hptf_ghost = None;
-                        self.hptf.refresh(Vec::new(), context);
-                    }
-                    if ui
-                        .button(tr::hptf_folder())
-                        .on_hover_text(self.hptf.root.display().to_string())
-                        .clicked()
-                        && let Err(error) = opener::open(&self.hptf.root)
-                    {
-                        self.audio_settings_error =
-                            Some(format!("Cannot open the HpTF folder: {error}"));
-                    }
-                });
-            });
-        if self.hptf.files.len() > 4 || !self.hptf_filter.is_empty() {
-            ui.add_space(4.0);
-            ui.horizontal_wrapped(|ui| {
-                ui_kit::search_bar(ui, &mut self.hptf_filter, &tr::hptf_search(), 180.0);
-            });
+        use settings_rows::{self as rows, Style};
+        let mut table = rows::Rows::default();
+        let comparison = table.row(ui, &tr::hptf_comparison());
+        let [control, note] = rows::cut(ui, comparison, (comparison.width() * 0.56).min(260.));
+        let applicable = settings.hptf_applicable();
+        let can_bypass = applicable
+            && self.pending_output_change.is_none()
+            && !self.output.renderer_change_pending();
+        rows::choices(
+            ui,
+            control,
+            "hptf-bypass",
+            &mut settings.headphones.bypassed,
+            &[
+                (false, tr::hptf_apply()),
+                (true, tr::settings_headphones_bypass()),
+            ],
+            can_bypass,
+        );
+        let status = if !applicable {
+            tr::output_not_applicable()
+        } else if settings.headphones.bypassed {
+            tr::settings_nav_headphones_bypassed()
+        } else if self.output.hptf_is_applied(settings) {
+            tr::common_active()
+        } else if !settings.headphones.ready() {
+            tr::output_no_profile()
+        } else {
+            tr::hptf_status_selected()
+        };
+        rows::text(ui, note, &status, theme::LABEL);
+        let strategy = table.row(ui, &tr::hptf_strategy());
+        let [options, ears] = rows::cut(ui, strategy, (strategy.width() * 0.47).min(216.));
+        rows::choices(
+            ui,
+            options,
+            "headphone-mode",
+            &mut settings.headphones.separate_ears,
+            &[(false, tr::hptf_shared()), (true, tr::hptf_separate())],
+            true,
+        );
+        if settings.headphones.separate_ears {
+            for (index, ear) in Ear::BOTH.into_iter().enumerate() {
+                let cell = rows::part(ears, index, 2);
+                let name =
+                    tr::hptf_ear_profile(ear.label(), profile_or_none(ear.profile(settings)));
+                if rows::action(ui, cell, &name, Style::Choice(self.hptf_ear == ear), true)
+                    .on_hover_text(ear.choose_hint())
+                    .clicked()
+                {
+                    self.hptf_ear = ear;
+                }
+            }
+        } else {
+            let name = tr::hptf_profile(profile_or_none(&settings.headphones.shared.profile));
+            rows::text(ui, ears, &name, theme::TEXT).on_hover_text(tr::hptf_provenance());
+        }
+        let line = table.full(ui);
+        let line = if line.width() >= 610. {
+            rows::label(ui, line, &tr::hptf_folder_label())
+        } else {
+            line
+        };
+        let [query, actions] = rows::tail(ui, line, 295_f32.min(line.width() * 0.74));
+        rows::filter(ui, query, &mut self.hptf_filter, &tr::hptf_filter_short());
+        let [buttons, folder] = rows::tail(ui, actions, 63.);
+        let [choose, refresh] = rows::cut(ui, buttons, buttons.width() * 0.52);
+        if rows::action(
+            ui,
+            choose,
+            &tr::hptf_choose(),
+            Style::Plain,
+            !self.hptf.busy(),
+        )
+        .clicked()
+        {
+            self.hptf_picker = Some(Box::pin(
+                rfd::AsyncFileDialog::new()
+                    .set_directory(&self.hptf.root)
+                    .add_filter("AutoEq ParametricEQ", &["txt"])
+                    .pick_file(),
+            ));
+            context.request_repaint();
+        }
+        if rows::action(
+            ui,
+            refresh,
+            &tr::hptf_refresh(),
+            Style::Plain,
+            !self.hptf.busy(),
+        )
+        .clicked()
+        {
+            self.hptf_drawing = None;
+            self.hptf_drawing_right = None;
+            self.hptf_ghost = None;
+            self.hptf.refresh(Vec::new(), context);
+        }
+        if rows::action(ui, folder, &tr::hptf_folder(), Style::Plain, true)
+            .on_hover_text(self.hptf.root.display().to_string())
+            .clicked()
+            && let Err(error) = opener::open(&self.hptf.root)
+        {
+            self.audio_settings_error = Some(format!("Cannot open the HpTF folder: {error}"));
         }
         let edited = self.hptf_edited(settings);
         let active = self.output.active_hptf();
-        let (action, hovered) = egui::Frame::NONE
-            .fill(theme::STAGE)
-            .stroke(Stroke::new(1.0, theme::BORDER))
-            .inner_margin(egui::Margin::symmetric(8, 4))
-            .show(ui, |ui| {
-                draw_catalog_files(
-                    ui,
-                    &self.hptf,
-                    active.as_ref().map_or(&[], |ears| ears.as_slice()),
-                    Path::new(edited.profile(settings)),
-                    &mut self.hptf_shown,
-                    &self.hptf_filter,
-                )
-            })
-            .inner;
+        let (action, hovered) = draw_catalog_files(
+            ui,
+            &self.hptf,
+            active.as_ref().map_or(&[], |ears| ears.as_slice()),
+            Path::new(edited.profile(settings)),
+            &mut self.hptf_shown,
+            &self.hptf_filter,
+        );
         if let Some(full_path) =
             action.and_then(|action| action.apply(&mut self.hptf, &mut self.library))
         {
@@ -2374,27 +2373,45 @@ impl PlayerApp {
         let ghost_curve = ghost.and_then(|drawing| drawing.curve.as_ref().ok());
         let any_curve = traces.iter().any(|trace| trace.curve.is_some());
         let any_reference = traces.iter().any(|trace| trace.reference.is_some());
-        ui.horizontal(|ui| {
-            ui.label(tr::hptf_response());
+        let strip = settings_rows::band(ui, 3. * ui_kit::NAV_CELL_HEIGHT);
+        let (legend, plot) = if strip.width() >= 520. {
+            let [legend, plot] = settings_rows::cut(ui, strip, 160.);
+            (legend, plot)
+        } else {
+            (
+                strip.with_max_y(strip.top() + 36.),
+                strip.with_min_y(strip.top() + 36.),
+            )
+        };
+        let title = if legend.height() > 100. {
+            legend.with_max_y(legend.top() + 39.)
+        } else {
+            legend
+        };
+        settings_rows::text(ui, title, &tr::hptf_response(), theme::TEXT);
+        if legend.height() > 100. {
+            let line = |top: f32| {
+                legend
+                    .with_min_y(legend.top() + top)
+                    .with_max_y(legend.top() + top + 38.)
+            };
+            settings_rows::reading(ui, line(39.), "20 Hz – 20 kHz");
             if any_reference {
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(tr::hptf_dashed())
-                            .size(11.5)
-                            .color(theme::MUTED),
-                    )
-                    .truncate(),
-                )
-                .on_hover_text(tr::hptf_dashed_hint());
+                settings_rows::text(ui, line(77.), &tr::hptf_dashed(), theme::LABEL)
+                    .on_hover_text(tr::hptf_dashed_hint());
             }
-        });
+            if let Some(path) = ghost_path {
+                settings_rows::text(ui, line(116.), &profile_name(path), theme::TEXT_SECONDARY);
+            }
+        }
         let main_axis = traces
             .iter()
             .flat_map(|trace| [trace.curve.as_ref(), trace.reference])
             .flatten()
             .fold(HPTF_DEFAULT_AXIS, extend_hptf_axis);
         draw_hptf_curve(
-            ui,
+            &mut settings_rows::child(ui, plot),
+            plot.height(),
             &traces,
             ghost_curve.filter(|_| any_curve || any_reference),
             main_axis,
@@ -2443,7 +2460,7 @@ impl PlayerApp {
                                 format!("{:+.0}", full_axis.1),
                             ));
                         }
-                        draw_hptf_curve(ui, &traces, ghost_curve, full_axis);
+                        draw_hptf_curve(ui, 104., &traces, ghost_curve, full_axis);
                     }
                 }
                 if let Some(check) = ghost.and_then(|drawing| drawing.disagreement.as_ref()) {
@@ -4234,71 +4251,60 @@ enum StatusKind {
 /// controls do not. Reports whether the listener asked for what they add to
 /// be written out as a profile of its own.
 fn draw_hptf_knobs(ui: &mut egui::Ui, settings: &mut OutputSettings, can_save: bool) -> bool {
+    use settings_rows::{self as rows, Style};
     let ready = settings.headphones.ready();
     let tuning = settings.headphones.tuning_mut();
-    ui.checkbox(&mut tuning.auto_trim, tr::hptf_auto_trim())
-        .on_hover_text(tr::hptf_auto_trim_hint());
-    let mut save_requested = false;
-    ui.add_enabled_ui(ready, |ui| {
-        // Reserve the widest signed readout so crossing zero cannot move either label.
-        let readout_width = ui
-            .painter()
-            .layout_no_wrap(
-                "−2.00 dB/oct".into(),
-                egui::TextStyle::Monospace.resolve(ui.style()),
-                theme::TEXT,
-            )
-            .size()
-            .x
-            .ceil()
-            + 2.0 * ui.spacing().button_padding.x;
-        ui.spacing_mut().interact_size.x = readout_width;
-        ui.spacing_mut().slider_width = ui
-            .spacing()
-            .slider_width
-            .min((ui.available_width() - readout_width - 58.0).max(60.0));
-        ui.add(ui_kit::slider(
-            egui::Slider::new(
-                &mut tuning.bass_db,
-                -crate::hptf_profile::BASS_LIMIT_DB..=crate::hptf_profile::BASS_LIMIT_DB,
-            )
-            .text(tr::hptf_bass())
-            .suffix(" dB")
-            .fixed_decimals(1),
-        ))
+    let mut table = rows::Rows::default();
+    table.toggle(
+        ui,
+        &tr::hptf_auto_label(),
+        &mut tuning.auto_trim,
+        &tr::hptf_auto_trim(),
+    );
+    let bass = table.row(ui, &tr::hptf_bass());
+    let tilt = table.row(ui, &tr::hptf_tilt());
+    let width = 110_f32.min(bass.width() * 0.33);
+    let [slider, reset] = rows::tail(ui, bass, width);
+    rows::adjust(
+        ui,
+        slider,
+        &mut tuning.bass_db,
+        crate::hptf_profile::BASS_LIMIT_DB,
+        " dB",
+        1,
+        ready,
+    );
+    ui.interact(slider, ui.id().with("bass-hint"), egui::Sense::hover())
         .on_hover_text(tr::hptf_bass_hint());
-        ui.add(ui_kit::slider(
-            egui::Slider::new(
-                &mut tuning.tilt_db,
-                -crate::hptf_profile::TILT_LIMIT_DB..=crate::hptf_profile::TILT_LIMIT_DB,
-            )
-            .text(tr::hptf_tilt())
-            .suffix(" dB/oct")
-            .fixed_decimals(2),
-        ))
+    let [slider, save] = rows::tail(ui, tilt, width);
+    rows::adjust(
+        ui,
+        slider,
+        &mut tuning.tilt_db,
+        crate::hptf_profile::TILT_LIMIT_DB,
+        " dB/oct",
+        2,
+        ready,
+    );
+    ui.interact(slider, ui.id().with("tilt-hint"), egui::Sense::hover())
         .on_hover_text(tr::hptf_tilt_hint(format!(
             "{:.0}",
             crate::hptf_profile::TILT_PIVOT_HZ
         )));
-        let moved = tuning.bass_db != 0.0 || tuning.tilt_db != 0.0;
-        ui.horizontal(|ui| {
-            if ui
-                .add_enabled(moved, egui::Button::new(tr::hptf_reset()))
-                .clicked()
-            {
-                tuning.bass_db = 0.0;
-                tuning.tilt_db = 0.0;
-            }
-            if ui
-                .add_enabled(can_save && moved, egui::Button::new(tr::hptf_save()))
-                .on_hover_text(tr::hptf_save_hint())
-                .clicked()
-            {
-                save_requested = true;
-            }
-        });
-    });
-    save_requested
+    let moved = tuning.bass_db != 0. || tuning.tilt_db != 0.;
+    if rows::action(ui, reset, &tr::hptf_reset(), Style::Plain, ready && moved).clicked() {
+        tuning.bass_db = 0.;
+        tuning.tilt_db = 0.;
+    }
+    rows::action(
+        ui,
+        save,
+        &tr::hptf_save(),
+        Style::Plain,
+        ready && moved && can_save,
+    )
+    .on_hover_text(tr::hptf_save_hint())
+    .clicked()
 }
 
 /// Name the two lines when a second profile is drawn behind the chosen one.
@@ -4696,16 +4702,8 @@ fn head_camera_name(view: ui_kit::HeadCamera) -> String {
     }
 }
 
-/// How many rows of a managed folder the settings panel shows at once.
-///
-/// A managed folder has no upper bound — one row per file, each costing a full
-/// interactive height — so these two lists are the one part of the panel that
-/// can outgrow any screen. Four rows read as a list rather than as a stack of
-/// buttons, and the cap is computed from the style rather than written in
-/// pixels so it follows the theme instead of drifting from it. That also
-/// leaves a sliver of the fifth row showing, which is the cheapest way to say
-/// there is more below.
-const CATALOG_ROWS_SHOWN: f32 = 4.0;
+/// Three visible rows keep the response graph fixed while filtering profiles.
+const CATALOG_HEIGHT: f32 = 2. * ui_kit::NAV_CELL_HEIGHT;
 
 enum CatalogAction {
     Select(PathBuf),
@@ -4776,8 +4774,9 @@ fn draw_catalog_files(
     shown: &mut Option<PathBuf>,
     filter: &str,
 ) -> (Option<CatalogAction>, Option<HoveredCatalogFile>) {
+    use crate::file_catalog::{HPTF, Notice};
+    use settings_rows::{self as rows, Style};
     let filter_lower = filter.trim().to_lowercase();
-    let row = ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
     let bring_into_view = shown.as_deref() != Some(selected);
     let (mut action, mut hovered, mut present) = (None, None, false);
     let missing = catalog
@@ -4785,66 +4784,100 @@ fn draw_catalog_files(
         .iter()
         .filter(|entry| entry.is_missing())
         .count();
-    let notice = catalog_notice(catalog);
-    if !notice.is_empty() || missing > 0 {
-        ui.horizontal_wrapped(|ui| {
-            ui.label(notice);
-            if missing > 0
-                && ui
-                    .add_enabled(
-                        !catalog.busy(),
-                        egui::Button::new(tr::catalog_clear_missing(missing)).small(),
-                    )
-                    .on_hover_text(tr::catalog_clear_missing_hint())
-                    .clicked()
+    ui.spacing_mut().item_spacing.y = 0.;
+    if matches!(catalog.notice, Notice::Scanning | Notice::Error(_)) || missing > 0 {
+        let line = rows::band(ui, ui_kit::table::HEADER);
+        let note = if missing > 0 {
+            let [note, clear] = rows::tail(ui, line, 145.);
+            if rows::action(
+                ui,
+                clear,
+                &tr::catalog_clear_missing(missing),
+                Style::Danger,
+                !catalog.busy(),
+            )
+            .on_hover_text(tr::catalog_clear_missing_hint())
+            .clicked()
             {
                 action = Some(CatalogAction::ForgetMissing(None));
             }
-        });
+            note
+        } else {
+            line
+        };
+        rows::text(ui, note, &catalog_notice(catalog), theme::LABEL);
     }
+    let hptf = catalog.kind == HPTF;
+    let height = if hptf {
+        CATALOG_HEIGHT
+    } else {
+        (ui.clip_rect().height() - CATALOG_HEIGHT).max(CATALOG_HEIGHT)
+    };
+    let offset = ui_kit::table::scroll_origin_adjustment(ui, ui.cursor().top());
     egui::ScrollArea::vertical()
         .id_salt(("catalog-files", catalog.kind.slug))
-        .max_height(row * CATALOG_ROWS_SHOWN)
+        .max_height(height)
         .auto_shrink([false, true])
         .show(ui, |ui| {
-            if !filter_lower.is_empty() && catalog.files.len() > 4 {
-                ui.set_min_height(row * CATALOG_ROWS_SHOWN);
+            ui.add_space(offset);
+            if hptf {
+                ui.set_min_height(CATALOG_HEIGHT);
             }
+            let mut table = rows::Rows::default();
+            let mut n = 0;
             for file in &catalog.files {
                 let display_name = file.path.display().to_string();
                 if !filter_lower.is_empty() && !display_name.to_lowercase().contains(&filter_lower)
                 {
                     continue;
                 }
+                n += 1;
                 let full_path = catalog.root.join(&file.path);
                 let is_selected = selected == full_path;
                 let active = in_use.iter().any(|path| Path::new(path) == full_path);
-                let row = egui::Button::selectable(
-                    is_selected,
-                    format!(
-                        "{display_name} · {}",
-                        catalog_file_status(file.display_status(active))
-                    ),
-                );
-                let response = if file.is_missing() {
-                    ui.horizontal_wrapped(|ui| {
-                        let label = ui.add_enabled(false, row);
-                        if ui
-                            .add_enabled(
-                                !catalog.busy(),
-                                egui::Button::new(tr::catalog_forget()).small(),
-                            )
-                            .on_hover_text(tr::catalog_forget_hint(file.path.display().to_string()))
-                            .clicked()
-                        {
-                            action = Some(CatalogAction::ForgetMissing(Some(file.path.clone())));
-                        }
-                        label
-                    })
-                    .inner
+                let line = table.full(ui);
+                let status = catalog_file_status(file.display_status(active));
+                let row = if file.is_missing() {
+                    let [body, forget] = rows::tail(ui, line, 76.);
+                    if rows::action(
+                        ui,
+                        forget,
+                        &tr::catalog_forget(),
+                        Style::Danger,
+                        !catalog.busy(),
+                    )
+                    .on_hover_text(tr::catalog_forget_hint(&display_name))
+                    .clicked()
+                    {
+                        action = Some(CatalogAction::ForgetMissing(Some(file.path.clone())));
+                    }
+                    body
                 } else {
-                    ui.add_enabled(file.selectable(), row)
+                    line
                 };
+                let response =
+                    rows::list_item(ui, row, &display_name, is_selected, file.selectable());
+                let [index, body] = rows::cut(ui, row, rows::name_divider(line) - line.left());
+                if is_selected {
+                    rows::text(ui, index, &tr::catalog_selected(), theme::ACCENT_TEXT);
+                } else {
+                    rows::reading(ui, index, &format!("{n:02}"));
+                }
+                let [name, tag] = rows::tail(ui, body, 86.);
+                let colour = if !file.selectable() {
+                    theme::MUTED
+                } else if is_selected {
+                    theme::ACCENT_TEXT
+                } else {
+                    theme::TEXT
+                };
+                rows::text(ui, name, &display_name, colour);
+                rows::text(
+                    ui,
+                    tag,
+                    &status,
+                    if active { theme::SUCCESS } else { theme::LABEL },
+                );
                 // Only a row that can be chosen can be asked about; one still
                 // importing has no settled file to read.
                 if file.selectable() && response.hovered() {
@@ -4864,6 +4897,10 @@ fn draw_catalog_files(
                 if response.clicked() {
                     action = Some(CatalogAction::Select(full_path));
                 }
+            }
+            if n == 0 && !filter_lower.is_empty() {
+                let empty = table.full(ui);
+                rows::text(ui, empty, &tr::catalog_empty(), theme::LABEL);
             }
         });
     *shown = present.then(|| selected.to_path_buf());
@@ -5175,6 +5212,7 @@ fn extend_hptf_axis((top, bottom): (f32, f32), curve: &crate::hptf_profile::Curv
 )]
 fn draw_hptf_curve(
     ui: &mut egui::Ui,
+    height: f32,
     traces: &[HptfTrace<'_>],
     ghost: Option<&crate::hptf_profile::Curve>,
     (top, bottom): (f32, f32),
@@ -5182,17 +5220,11 @@ fn draw_hptf_curve(
     const LABELS: f32 = 13.0;
     const COLUMNS: usize = 512;
     let (rect, _) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width(), 104.0),
+        egui::vec2(ui.available_width(), height),
         egui::Sense::hover(),
     );
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 2.0, theme::STAGE);
-    painter.rect_stroke(
-        rect,
-        2.0,
-        Stroke::new(1.0, theme::BORDER),
-        egui::StrokeKind::Inside,
-    );
+    painter.rect_filled(rect.with_max_y(rect.bottom() - 1.), 0., theme::STAGE);
 
     if ghost.is_none()
         && traces
@@ -7464,16 +7496,12 @@ Filter 10: ON WAT Fc 500 Hz Gain 1 dB Q 1
 
     #[test]
     fn a_folder_list_stops_growing_at_the_rows_the_panel_shows() {
-        let (three, _, spacing) = drawn_list(&folder_of(3), Path::new(""));
-        let row = spacing.interact_size.y + spacing.item_spacing.y;
-        let cap = row * CATALOG_ROWS_SHOWN;
-
-        // A short folder is bounded, not padded: the cap is a ceiling and the
-        // panel keeps the space a small folder does not need.
-        assert!(
-            three < cap,
-            "three files took {three} of a {cap} cap; the list is being padded out"
-        );
+        let (three, _, _) = drawn_list(&folder_of(3), Path::new(""));
+        let cap = CATALOG_HEIGHT;
+        assert!((three - cap).abs() < 0.5);
+        // A short list keeps the plot stationary even with a single match.
+        let (one, _, _) = drawn_list(&folder_of(1), Path::new(""));
+        assert!((one - three).abs() < 0.5);
 
         // Past the ceiling the list stops growing, and goes on not growing.
         let (forty, _, _) = drawn_list(&folder_of(40), Path::new(""));

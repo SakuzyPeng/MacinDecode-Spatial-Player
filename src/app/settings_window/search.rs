@@ -191,6 +191,9 @@ fn terms(section: SettingsSection) -> Vec<String> {
     match section {
         SettingsSection::Output => output_terms(),
         SettingsSection::SafHrtf => vec![
+            tr::catalog_current_hrir(),
+            tr::catalog_management(),
+            tr::catalog_filter(),
             tr::hrtf_builtin(),
             tr::hrtf_custom(),
             tr::hrtf_choose(),
@@ -210,6 +213,9 @@ fn terms(section: SettingsSection) -> Vec<String> {
             "HpTF".to_owned(),
             #[cfg(macinrender_output)]
             tr::settings_headphones_bypass_ab(),
+            tr::hptf_comparison(),
+            tr::hptf_strategy(),
+            tr::hptf_auto_label(),
             tr::hptf_choose(),
             tr::hptf_refresh(),
             tr::hptf_folder(),

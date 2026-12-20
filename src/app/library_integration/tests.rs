@@ -675,8 +675,8 @@ fn hovering_headphone_choices_keeps_rows_and_following_controls_in_place() {
                 } else {
                     "Choose AutoEq profile…"
                 },
-                "profile-b.txt · available",
-                "Sony MDR-MV1 ParametricEq.txt · available",
+                "profile-b.txt",
+                "Sony MDR-MV1 ParametricEq.txt",
                 "After response",
             ]
             .map(|label| text.iter().find(|(name, ..)| name == label).unwrap().1);
@@ -755,11 +755,16 @@ fn shared_headphone_profile_is_left_aligned_with_uniform_folder_buttons() {
     output.textures_delta.clear();
     let text = painted_text(&output);
     let bounds = |label| text.iter().find(|(name, ..)| name == label).unwrap().1;
-    let button = |label| crate::ui_kit::tests::painted_frame_at(&output, bounds(label).center());
+    let button = |label: &str| text.iter().find(|(name, ..)| name == label).unwrap().2;
     let choose = button("Choose AutoEq profile…");
     let refresh = button("Refresh profile folder");
     let folder = button("Folder");
-    assert!((bounds("Profile: peq10.txt").left() - choose.left()).abs() <= 3.);
+    let profile = bounds("Profile: peq10.txt");
+    assert!((profile.left() - button("Profile: peq10.txt").left() - 10.).abs() <= 3.);
+    assert!(
+        (choose.right() - refresh.left()).abs() < 0.1
+            && (refresh.right() - folder.left()).abs() < 0.1
+    );
     for other in [refresh, folder] {
         assert!((choose.top() - other.top()).abs() <= 0.5);
         assert!((choose.bottom() - other.bottom()).abs() <= 0.5);
@@ -863,7 +868,7 @@ fn headphone_mode_switches_and_bypass_preserve_all_three_profile_choices() {
     let mut time = 0.2;
     let mut click = |app: &mut PlayerApp, label: &str| {
         let output = ui_frame(app, &context, time, vec![]);
-        let pos = if label == "Bypass HpTF" {
+        let pos = if matches!(label, "Bypass HpTF" | "Apply HpTF") {
             let bounds = output
                 .platform_output
                 .accesskit_update
@@ -892,19 +897,19 @@ fn headphone_mode_switches_and_bypass_preserve_all_three_profile_choices() {
         click_widget(app, &context, pos, time + 0.1);
         time += 0.4;
     };
-    click(&mut app, "both.txt · available");
+    click(&mut app, "both.txt");
     click(&mut app, "Separate ears");
     assert_eq!(app.output.settings().headphones.ears(), ["", ""]);
-    click(&mut app, "left.txt · available");
+    click(&mut app, "left.txt");
     assert!(app.output.settings().hptf_request().settings.is_off());
     click(&mut app, "Right: none");
-    click(&mut app, "right.txt · available");
+    click(&mut app, "right.txt");
     let selected = app.output.settings().headphones.clone();
     assert_eq!(Path::new(&selected.pair.left), root.join("left.txt"));
     assert_eq!(Path::new(&selected.pair.right), root.join("right.txt"));
     click(&mut app, "Bypass HpTF");
     assert!(app.output.settings().hptf_request().settings.is_off());
-    click(&mut app, "Bypass HpTF");
+    click(&mut app, "Apply HpTF");
     assert_eq!(app.output.settings().headphones, selected);
     click(&mut app, "Shared profile");
     assert_eq!(
@@ -1010,7 +1015,7 @@ fn live_hptf_updates_keep_the_page_enabled_and_accept_the_next_edit() {
             .expect("selected profile peak")
     };
     let plot_title = bounds(&start, "Profile response");
-    let trim = "Trim further if the curve still peaks above 0 dB";
+    let trim = "Automatic trim";
     let trim_box = bounds(&start, trim);
     settings.headphones.shared.tuning.bass_db = 4.;
     app.change_output_settings(settings, &context);
