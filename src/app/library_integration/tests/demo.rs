@@ -546,11 +546,18 @@ fn room_field_controls_apply_and_reset_on_the_running_demo() {
     app.settings_section = SettingsSection::Room;
     let _ = ui_frame(&mut app, &context, 0.0, vec![]);
     let first = ui_frame(&mut app, &context, 0.2, vec![]);
-    let (_, title, page_clip) = painted_text(&first)
+    let (_, title, _) = painted_text(&first)
         .into_iter()
         .find(|(name, ..)| name == "ROOM PACKAGE & HRIR")
         .unwrap();
     let pointer = title.center();
+    let page_clip = egui::Rect::from_min_max(
+        egui::pos2(
+            crate::app::settings_window::SIDEBAR_WIDTH,
+            crate::app::shell::TOP_BAND,
+        ),
+        app.shell.settings_size.to_pos2(),
+    );
     let mut time = 0.3;
     let mut press = |app: &mut PlayerApp, label: &str| {
         for _ in 0..10 {

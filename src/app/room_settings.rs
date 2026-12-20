@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use super::settings_rows::{self as rows, Style};
 use super::{Arc, Context, DialogWake, PlayerApp, Poll, Waker, egui, theme};
 use crate::backend::{
     BinauralRenderer, OutputSettings, ROOM_METRES_PER_UNIT_DEFAULT, ROOM_METRES_PER_UNIT_RANGE,
@@ -258,351 +259,198 @@ impl PlayerApp {
         settings: &mut OutputSettings,
         context: &egui::Context,
     ) {
-        // Card 1: Room Package & Personal HRIR
-        ui_kit::section_title(ui, &tr::room_package_section());
-        ui_kit::card(ui, |ui| {
-            ui.horizontal(|ui| {
-                let builtin = settings.room.is_empty();
-                ui_kit::control_badge(
-                    ui,
-                    &if builtin {
-                        tr::room_builtin_badge()
-                    } else {
-                        tr::room_custom_badge()
-                    },
-                    if builtin {
-                        BadgeTone::Accent
-                    } else {
-                        BadgeTone::Neutral
-                    },
-                );
-                let name = if builtin {
-                    tr::room_builtin_name()
-                } else {
-                    package_label(&settings.room)
-                };
-                let label = ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(name)
-                            .size(12.5)
-                            .strong()
-                            .color(theme::INK),
-                    )
-                    .truncate(),
-                );
-                if !builtin {
-                    label.on_hover_text(&settings.room);
-                }
-            });
-            ui_kit::horizontal_controls(ui, |ui| {
-                if ui.button(tr::room_import()).clicked() {
-                    self.pick_room_package(RoomPackage::Room, "", context);
-                }
-                if ui
-                    .button(tr::room_open_folder())
-                    .on_hover_text(self.rooms.root.display().to_string())
-                    .clicked()
-                    && let Err(error) = opener::open(&self.rooms.root)
-                {
-                    self.audio_settings_error =
-                        Some(format!("Cannot open the rooms folder: {error}"));
-                }
-                if !settings.room.is_empty() && ui.button(tr::room_use_builtin()).clicked() {
-                    settings.room.clear();
-                }
-            });
-            ui.label(
-                egui::RichText::new(tr::room_switch_note())
-                    .size(11.0)
-                    .color(theme::MUTED),
-            );
-            if let Some(notice) = self.rooms.notice.text() {
-                ui.add_space(4.0);
-                ui.label(egui::RichText::new(notice).size(11.0).color(theme::MUTED));
-            }
-
-            ui.add_space(8.0);
-            ui_kit::hairline(ui);
-            ui.add_space(8.0);
-
-            // Row 2: Room HRIR
-            self.draw_room_hrir(ui, settings, context);
-
-            ui.add_space(8.0);
-            ui_kit::hairline(ui);
-            ui.add_space(8.0);
-
-            ui.label(
-                egui::RichText::new(tr::room_quality())
-                    .size(12.5)
-                    .strong()
-                    .color(theme::INK),
-            );
-            let (light, realtime) = (tr::room_quality_light(), tr::room_quality_realtime());
-            ui_kit::segmented(
-                ui,
-                &mut settings.room_quality,
-                &[
-                    (RoomQuality::Light, light.as_str()),
-                    (RoomQuality::Realtime, realtime.as_str()),
-                ],
-            );
-            ui.label(
-                egui::RichText::new(match settings.room_quality {
-                    RoomQuality::Realtime => tr::room_quality_realtime_note(),
-                    RoomQuality::Light => tr::room_quality_light_note(),
-                })
-                .size(11.0)
-                .color(theme::MUTED),
-            );
-        });
-
-        // Card 2: Early & Late Field Controls (Global + Multi-Layout Per-Channel Matrix)
-        ui.add_space(12.0);
-        self.draw_room_levels(ui, settings);
-
-        // Card 3: Scene Unit & Room Geometry
-        ui.add_space(12.0);
-        ui_kit::section_title(ui, &tr::room_scene_section());
-        ui_kit::card(ui, |ui| {
-            ui_kit::horizontal_controls(ui, |ui| {
-                ui.label(
-                    egui::RichText::new(tr::room_scene_unit())
-                        .size(12.5)
-                        .strong()
-                        .color(theme::INK),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if settings.room_scale == RoomScale::Fixed {
-                        if ui
-                            .add_enabled(
-                                settings.room_metres_per_unit.to_bits()
-                                    != ROOM_METRES_PER_UNIT_DEFAULT.to_bits(),
-                                egui::Button::new(tr::room_reset()),
-                            )
-                            .clicked()
-                        {
-                            settings.room_metres_per_unit = ROOM_METRES_PER_UNIT_DEFAULT;
-                        }
-                        ui.add(
-                            egui::DragValue::new(&mut settings.room_metres_per_unit)
-                                .range(ROOM_METRES_PER_UNIT_RANGE)
-                                .speed(0.01)
-                                .max_decimals(2)
-                                .suffix(" m"),
-                        )
-                        .on_hover_text(tr::room_scene_unit_hint());
-                    }
-                    let (automatic, fixed) = (tr::room_scale_automatic(), tr::room_scale_fixed());
-                    ui_kit::segmented(
-                        ui,
-                        &mut settings.room_scale,
-                        &[
-                            (RoomScale::Automatic, automatic.as_str()),
-                            (RoomScale::Fixed, fixed.as_str()),
-                        ],
-                    );
-                });
-            });
-            ui.label(
-                egui::RichText::new(match settings.room_scale {
-                    RoomScale::Automatic => tr::room_scale_automatic_note(),
-                    RoomScale::Fixed => tr::room_scale_fixed_note(),
-                })
-                .size(11.0)
-                .color(theme::MUTED),
-            );
-            ui.add_space(8.0);
-            ui_kit::hairline(ui);
-            ui.add_space(8.0);
-            self.draw_room_geometry(ui, settings);
-        });
-
-        // Card 4: Collapsible Screen Mapping
-        ui.add_space(12.0);
-        ui_kit::card(ui, |ui| {
-            let open_id = egui::Id::new("room-screen-mapping-open");
-            let mut open = ui
-                .ctx()
-                .data_mut(|d| d.get_temp::<bool>(open_id))
-                .unwrap_or(false);
-            let header = ui.horizontal(|ui| {
-                let icon = open_id.with("icon");
-                let toggle = egui::Button::new((
-                    egui::Atom::custom(
-                        icon,
-                        egui::vec2(ui.spacing().indent, ui.spacing().icon_width),
-                    ),
-                    egui::RichText::new(tr::room_screen_mapping())
-                        .size(12.5)
-                        .strong()
-                        .color(theme::INK),
-                ))
-                .gap(0.0)
-                .frame(false)
-                .atom_ui(ui);
-                if toggle.response.clicked() {
-                    open = !open;
-                    ui.ctx().data_mut(|d| d.insert_temp(open_id, open));
-                }
-                if let Some(rect) = toggle.rect(icon) {
-                    ui_kit::paint_disclosure_icon(ui, &toggle.response, rect.center(), open);
-                }
-                ui.label(
-                    egui::RichText::new(tr::room_screen_mapping_note())
-                        .size(11.0)
-                        .color(theme::MUTED),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui_kit::badge(
-                        ui,
-                        &if settings.room_screen.maps() {
-                            tr::common_on()
-                        } else {
-                            tr::common_off()
-                        },
-                        if settings.room_screen.maps() {
-                            BadgeTone::Success
-                        } else {
-                            BadgeTone::Neutral
-                        },
-                    );
-                });
-                toggle.response
-            });
-            ui.ctx().accesskit_node_builder(header.inner.id, |node| {
-                node.set_label(tr::room_screen_mapping());
-                node.set_expanded(open);
-            });
-            if open {
-                ui.add_space(8.0);
-                ui_kit::hairline(ui);
-                ui.add_space(8.0);
-                self.draw_room_screens(ui, settings);
-            }
-        });
-
-        ui.add_space(8.0);
-        ui.label(
-            egui::RichText::new(tr::room_footer())
-                .size(11.0)
-                .color(theme::MUTED),
-        );
-    }
-
-    #[allow(clippy::too_many_lines)]
-    fn draw_room_levels(&mut self, ui: &mut egui::Ui, settings: &mut OutputSettings) {
+        let mut grid = rows::Rows::default();
+        self.room_resources(ui, &mut grid, settings, context);
         let mut draft = self
             .room_levels_draft
-            .clone()
+            .take()
             .unwrap_or_else(|| settings.room_levels.clone());
-        let dirty = draft != settings.room_levels;
-
-        ui.horizontal(|ui| {
-            ui_kit::section_title(ui, &tr::room_levels_section());
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if draft.early.muted && draft.late.muted {
-                    ui_kit::badge(ui, &tr::room_direct_only(), BadgeTone::Warning);
-                } else if !draft.channels.is_empty() {
-                    ui_kit::badge(
-                        ui,
-                        &tr::room_overrides(draft.channels.len()),
-                        BadgeTone::Accent,
-                    );
-                } else {
-                    ui_kit::badge(ui, &tr::room_global_only(), BadgeTone::Neutral);
-                }
-            });
-        });
-
-        ui_kit::card(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(
-                    egui::RichText::new(tr::room_global_fields())
-                        .size(12.0)
-                        .strong()
-                        .color(theme::INK),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(
-                        egui::RichText::new(tr::room_global_fields_note())
-                            .size(11.0)
-                            .color(theme::MUTED),
-                    );
-                });
-            });
-            ui.add_space(8.0);
-
-            // Side-by-side Global Early & Late boxes
-            ui.columns(2, |cols| {
-                draw_global_field_box(
-                    &mut cols[0],
-                    &tr::room_early(),
-                    &tr::room_early_sub(),
-                    &tr::room_early_enable(),
-                    &mut draft.early,
-                    &tr::room_early_hint(),
-                );
-                draw_global_field_box(
-                    &mut cols[1],
-                    &tr::room_late(),
-                    &tr::room_late_sub(),
-                    &tr::room_late_enable(),
-                    &mut draft.late,
-                    &tr::room_late_hint(),
-                );
-            });
-
-            // Per-channel Early / Late Matrix (Multi-Layout BS.2051)
-            ui.add_space(10.0);
-            ui_kit::hairline(ui);
-            ui.add_space(8.0);
-            draw_per_channel_matrix(ui, &mut draft, &mut self.preferences.room_matrix);
-
-            // Permanent bottom action bar (zero layout shift)
-            ui.add_space(10.0);
-            ui_kit::hairline(ui);
-            ui.add_space(8.0);
-            ui.horizontal_wrapped(|ui| {
-                let apply = if dirty {
-                    ui_kit::primary_button(ui, &tr::room_apply_levels())
-                } else {
-                    ui.add_enabled(false, egui::Button::new(tr::room_apply_levels()))
-                };
-                if apply.clicked() {
-                    draft.normalize();
-                    settings.room_levels = draft.clone();
-                }
-                if ui
-                    .add_enabled(dirty, egui::Button::new(tr::room_revert()))
-                    .clicked()
-                {
-                    draft = settings.room_levels.clone();
-                }
-                if ui
-                    .add_enabled(
-                        draft != RoomLevels::default()
-                            || settings.room_levels != RoomLevels::default(),
-                        egui::Button::new(tr::room_reset_levels()),
-                    )
-                    .clicked()
-                {
-                    draft = RoomLevels::default();
-                    settings.room_levels = draft.clone();
-                }
-            });
-        });
-
+        for (level, title, name, hint) in [
+            (
+                &mut draft.early,
+                tr::room_early(),
+                tr::room_early_enable(),
+                tr::room_early_hint(),
+            ),
+            (
+                &mut draft.late,
+                tr::room_late(),
+                tr::room_late_enable(),
+                tr::room_late_hint(),
+            ),
+        ] {
+            let line = grid.full(ui);
+            global_field(ui, line, &title, &name, level, &hint);
+        }
+        let matrix = grid.full(ui);
+        draw_per_channel_matrix(
+            ui,
+            matrix,
+            &mut draft,
+            &mut self.preferences.room_matrix,
+            &mut settings.room_levels,
+        );
         draft.normalize();
         self.room_levels_draft = (draft != settings.room_levels).then_some(draft);
+
+        let scale = grid.row(ui, &tr::room_scene_unit());
+        let [options, detail] = rows::cut(ui, scale, 200_f32.min(scale.width() * 0.46));
+        rows::choices(
+            ui,
+            options,
+            "scene-scale",
+            &mut settings.room_scale,
+            &[
+                (RoomScale::Automatic, tr::room_scale_automatic()),
+                (RoomScale::Fixed, tr::room_scale_fixed()),
+            ],
+            true,
+        );
+        if settings.room_scale == RoomScale::Fixed {
+            let [editor, reset] = rows::tail(ui, detail, 66.);
+            let mut inner = rows::child(ui, editor);
+            inner
+                .put(
+                    editor.shrink2(egui::vec2(5., 3.)),
+                    egui::DragValue::new(&mut settings.room_metres_per_unit)
+                        .range(ROOM_METRES_PER_UNIT_RANGE)
+                        .speed(0.01)
+                        .max_decimals(2)
+                        .suffix(" m"),
+                )
+                .on_hover_text(tr::room_scene_unit_hint());
+            if rows::action(
+                ui,
+                reset,
+                &tr::room_reset(),
+                Style::Plain,
+                settings.room_metres_per_unit.to_bits() != ROOM_METRES_PER_UNIT_DEFAULT.to_bits(),
+            )
+            .clicked()
+            {
+                settings.room_metres_per_unit = ROOM_METRES_PER_UNIT_DEFAULT;
+            }
+        } else {
+            rows::text(ui, detail, &tr::room_scale_automatic_note(), theme::LABEL);
+        }
+
+        let geometry = grid.full(ui);
+        let [button, details] =
+            rows::cut(ui, geometry, rows::name_divider(geometry) - geometry.left());
+        let show_geometry =
+            disclosure(ui, button, "room-geometry-open", &tr::room_details(), false);
+        match room_geometry(&mut self.room_geometry, &settings.room) {
+            Ok(room) => {
+                let [x, y, z] = room.dimensions;
+                let [size, rate] = rows::tail(ui, details, 104.);
+                rows::text(
+                    ui,
+                    size,
+                    &format!("{x:.2} × {y:.2} × {z:.2} m"),
+                    theme::TEXT,
+                )
+                .on_hover_text(tr::room_geometry_title());
+                rows::reading(ui, rate, &format!("{} Hz", room.sample_rate));
+            }
+            Err(err) => {
+                rows::text(ui, details, err, theme::WARNING);
+            }
+        }
+        if show_geometry {
+            egui::Frame::NONE
+                .inner_margin(egui::Margin::symmetric(12, 6))
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 4.;
+                    self.draw_room_geometry(ui, settings);
+                });
+        }
+        let screen = grid.full(ui);
+        let [button, info] = rows::cut(ui, screen, rows::name_divider(screen) - screen.left());
+        let open = disclosure(
+            ui,
+            button,
+            "room-screen-mapping-open",
+            &tr::room_screen_mapping(),
+            false,
+        );
+        let [state, description] = rows::cut(ui, info, 76.);
+        let enabled = settings.room_screen.maps();
+        rows::text(
+            ui,
+            state,
+            &if enabled {
+                tr::common_on()
+            } else {
+                tr::common_off()
+            },
+            if enabled {
+                theme::SUCCESS
+            } else {
+                theme::MUTED
+            },
+        );
+        rows::text(
+            ui,
+            description,
+            &tr::room_screen_mapping_note(),
+            theme::LABEL,
+        );
+        if open {
+            self.draw_room_screens(ui, settings);
+        }
+        if let Some(notice) = self.rooms.notice.text() {
+            let line = grid.full(ui);
+            rows::text(ui, line, &notice, theme::LABEL);
+        }
     }
 
-    fn draw_room_hrir(
+    fn room_resources(
         &mut self,
         ui: &mut egui::Ui,
+        grid: &mut rows::Rows,
         settings: &mut OutputSettings,
         context: &egui::Context,
     ) {
+        let builtin = settings.room.is_empty();
+        let cell = grid.row(ui, &tr::room_package_section().to_uppercase());
+        let name = if builtin {
+            tr::room_builtin_name()
+        } else {
+            package_label(&settings.room)
+        };
+        let tag = if builtin {
+            tr::room_builtin_badge()
+        } else {
+            tr::room_custom_badge()
+        };
+        let width = if builtin { 220_f32 } else { 300. };
+        let [value, actions] = rows::tail(ui, cell, width.min(cell.width() * 0.67));
+        rows::text(ui, value, &name, theme::TEXT).on_hover_text(format!(
+            "{tag}\n{}\n{}",
+            tr::room_switch_note(),
+            settings.room
+        ));
+        let [import, folder] = if builtin {
+            rows::cut(ui, actions, actions.width() * 0.54)
+        } else {
+            let [buttons, reset] = rows::tail(ui, actions, actions.width() / 3.);
+            if rows::action(ui, reset, &tr::room_use_builtin(), Style::Plain, true).clicked() {
+                settings.room.clear();
+            }
+            rows::cut(ui, buttons, buttons.width() * 0.52)
+        };
+        if rows::action(ui, import, &tr::room_import(), Style::Plain, true).clicked() {
+            self.pick_room_package(RoomPackage::Room, "", context);
+        }
+        if rows::action(ui, folder, &tr::room_open_folder(), Style::Plain, true)
+            .on_hover_text(self.rooms.root.display().to_string())
+            .clicked()
+            && let Err(error) = opener::open(&self.rooms.root)
+        {
+            self.audio_settings_error = Some(format!("Cannot open the rooms folder: {error}"));
+        }
+        let hrir = grid.row(ui, &tr::room_hrir());
+        let [value, buttons] = rows::tail(ui, hrir, 220_f32.min(hrir.width() * 0.59));
         let name = if !settings.room_hrir.is_empty() {
             package_label(&settings.room_hrir)
         } else if settings.room.is_empty() {
@@ -610,37 +458,44 @@ impl PlayerApp {
         } else {
             tr::room_hrir_default()
         };
-        ui_kit::horizontal_controls(ui, |ui| {
-            ui.label(
-                egui::RichText::new(tr::room_hrir())
-                    .size(12.5)
-                    .strong()
-                    .color(theme::INK),
-            );
-            let label = ui_kit::control_badge(ui, &name, BadgeTone::Neutral);
-            if !settings.room_hrir.is_empty() {
-                label.on_hover_text(&settings.room_hrir);
-            }
-        });
-        ui_kit::horizontal_controls(ui, |ui| {
-            if ui.button(tr::room_choose_hrir()).clicked() {
-                self.pick_room_package(RoomPackage::Hrir, &settings.room_hrir, context);
-            }
-            if ui
-                .add_enabled(
-                    !settings.room_hrir.is_empty(),
-                    egui::Button::new(tr::room_use_default()),
-                )
-                .clicked()
-            {
-                settings.room_hrir.clear();
-            }
-        });
-        ui.label(
-            egui::RichText::new(tr::room_hrir_accepts())
-                .size(11.0)
-                .color(theme::MUTED),
+        rows::text(ui, value, &name, theme::TEXT).on_hover_text(format!(
+            "{}\n{}",
+            settings.room_hrir,
+            tr::room_hrir_accepts()
+        ));
+        let [choose, reset] = rows::cut(ui, buttons, buttons.width() * 0.5);
+        if rows::action(ui, choose, &tr::room_choose_hrir(), Style::Plain, true).clicked() {
+            self.pick_room_package(RoomPackage::Hrir, &settings.room_hrir, context);
+        }
+        if rows::action(
+            ui,
+            reset,
+            &tr::room_use_default(),
+            Style::Plain,
+            !settings.room_hrir.is_empty(),
+        )
+        .clicked()
+        {
+            settings.room_hrir.clear();
+        }
+        let quality = grid.row(ui, &tr::room_quality());
+        let [options, description] = rows::cut(ui, quality, 200_f32.min(quality.width() * 0.46));
+        rows::choices(
+            ui,
+            options,
+            "room-quality",
+            &mut settings.room_quality,
+            &[
+                (RoomQuality::Light, tr::room_quality_short_light()),
+                (RoomQuality::Realtime, tr::room_quality_short_full()),
+            ],
+            true,
         );
+        let note = match settings.room_quality {
+            RoomQuality::Light => tr::room_quality_light_note(),
+            RoomQuality::Realtime => tr::room_quality_realtime_note(),
+        };
+        rows::text(ui, description, &note, theme::LABEL).on_hover_text(tr::room_footer());
     }
 
     /// The two screens, edited as a draft and applied as one change.
@@ -651,95 +506,86 @@ impl PlayerApp {
     /// renderer every half-typed geometry on the way.
     pub(super) fn draw_room_screens(&mut self, ui: &mut egui::Ui, settings: &mut OutputSettings) {
         let mut draft = self.room_screen_draft.unwrap_or(settings.room_screen);
-        ui.horizontal(|ui| {
-            ui.label(
-                egui::RichText::new(tr::room_reproduction())
-                    .size(12.0)
-                    .strong()
-                    .color(theme::INK),
-            )
-            .on_hover_text(tr::room_reproduction_hint());
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui_kit::toggle_switch_with_label(
-                    ui,
-                    &mut draft.reproduction_enabled,
-                    &tr::room_reproduction(),
-                );
-            });
-        });
+        let mut grid = rows::Rows::default();
+        grid.toggle(
+            ui,
+            &tr::room_reproduction(),
+            &mut draft.reproduction_enabled,
+            &tr::room_reproduction_hint(),
+        );
         if draft.reproduction_enabled {
-            ui.add_space(4.0);
-            ui.indent("room-reproduction-screen", |ui| {
-                draw_screen_geometry(ui, "room-reproduction-grid", &mut draft.reproduction);
-            });
+            draw_screen_geometry(
+                ui,
+                &mut grid,
+                "room-reproduction-grid",
+                &mut draft.reproduction,
+            );
         }
-        ui.add_space(6.0);
-        ui_kit::horizontal_controls(ui, |ui| {
-            ui.label(
-                egui::RichText::new(tr::room_reference())
-                    .size(12.0)
-                    .strong()
-                    .color(theme::INK),
-            )
-            .on_hover_text(tr::room_reference_hint());
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let (standard, custom) =
-                    (tr::room_reference_standard(), tr::room_reference_custom());
-                ui_kit::segmented(
-                    ui,
-                    &mut draft.reference_custom,
-                    &[(false, standard.as_str()), (true, custom.as_str())],
-                );
-            });
-        });
+        let reference = grid.row(ui, &tr::room_reference());
+        rows::choices(
+            ui,
+            reference,
+            "screen-reference",
+            &mut draft.reference_custom,
+            &[
+                (false, tr::room_reference_standard()),
+                (true, tr::room_reference_custom()),
+            ],
+            true,
+        );
+        ui.interact(
+            reference,
+            ui.id().with("reference-hint"),
+            egui::Sense::hover(),
+        )
+        .on_hover_text(tr::room_reference_hint());
         if draft.reference_custom {
-            ui.add_space(4.0);
-            ui.indent("room-reference-screen", |ui| {
-                draw_screen_geometry(ui, "room-reference-grid", &mut draft.reference);
-            });
+            draw_screen_geometry(ui, &mut grid, "room-reference-grid", &mut draft.reference);
         }
-
         let changed = draft != settings.room_screen;
         let problem = draft.problem();
-        ui.add_space(8.0);
-        ui_kit::hairline(ui);
-        ui.add_space(8.0);
-        ui.horizontal_wrapped(|ui| {
-            let apply = if changed && problem.is_none() {
-                ui_kit::primary_button(ui, &tr::room_apply())
-            } else {
-                ui.add_enabled(false, egui::Button::new(tr::room_apply()))
-            };
-            if apply.clicked() {
-                settings.room_screen = draft;
-            }
-            if ui
-                .add_enabled(changed, egui::Button::new(tr::room_revert()))
-                .clicked()
-            {
-                draft = settings.room_screen;
-            }
-            if ui
-                .add_enabled(problem.is_none(), egui::Button::new(tr::room_copy_json()))
-                .on_hover_text(tr::room_copy_json_hint())
-                .clicked()
-            {
-                ui.ctx().copy_text(draft.config_json());
-            }
-        });
+        let row = grid.full(ui);
+        let [apply, body] = rows::cut(ui, row, row.width() / 3.);
+        let [revert, copy] = rows::cut(ui, body, body.width() / 2.);
+        if rows::action(
+            ui,
+            apply,
+            &tr::room_apply(),
+            Style::Primary,
+            changed && problem.is_none(),
+        )
+        .clicked()
+        {
+            settings.room_screen = draft;
+        }
+        if rows::action(ui, revert, &tr::room_revert(), Style::Plain, changed).clicked() {
+            draft = settings.room_screen;
+        }
+        if rows::action(
+            ui,
+            copy,
+            &tr::room_copy_json(),
+            Style::Plain,
+            problem.is_none(),
+        )
+        .on_hover_text(tr::room_copy_json_hint())
+        .clicked()
+        {
+            ui.ctx().copy_text(draft.config_json());
+        }
+        let mut note = |text: &str, ink| {
+            let line = grid.full(ui);
+            rows::text(ui, line, text, ink);
+        };
         if let Some(problem) = &problem {
-            ui.colored_label(theme::WARNING, problem);
+            note(problem, theme::WARNING);
         } else if changed {
-            ui.colored_label(theme::MUTED, tr::room_not_applied());
+            note(&tr::room_not_applied(), theme::LABEL);
         }
         if draft.reproduction_enabled && !draft.maps() {
-            ui.colored_label(theme::MUTED, tr::room_screens_match());
+            note(&tr::room_screens_match(), theme::LABEL);
         }
-        ui.label(
-            egui::RichText::new(tr::room_screens_note())
-                .size(11.0)
-                .color(theme::MUTED),
-        );
+        note(&tr::room_screens_note(), theme::LABEL);
         self.room_screen_draft = (draft != settings.room_screen).then_some(draft);
     }
 
@@ -835,12 +681,7 @@ impl PlayerApp {
                     );
                 });
                 ui.add_space(6.0);
-                egui::CollapsingHeader::new(tr::room_details())
-                    .id_salt("room-geometry")
-                    .default_open(cfg!(test))
-                    .show(ui, |ui| {
-                        draw_room_card(ui, room, settings.room_fixed_scale());
-                    });
+                draw_room_card(ui, room, settings.room_fixed_scale());
             }
             Err(error) => {
                 ui.colored_label(theme::WARNING, error);
@@ -912,107 +753,99 @@ pub(super) fn room_view_of(
     Some(view)
 }
 
-fn draw_global_field_box(
+fn disclosure(
     ui: &mut egui::Ui,
+    cell: egui::Rect,
+    id: &str,
     title: &str,
-    subtitle: &str,
-    toggle_a11y_label: &str,
-    level: &mut RoomFieldLevel,
-    help: &str,
-) {
-    ui_kit::stage_box(ui, |ui| {
-        let title_label = |ui: &mut egui::Ui| {
-            ui.label(
-                egui::RichText::new(title)
-                    .size(12.0)
-                    .strong()
-                    .color(theme::INK),
-            )
-            .on_hover_text(help)
-            .id
-        };
-        let controls = |ui: &mut egui::Ui| {
-            let mut enabled = !level.muted;
-            if ui_kit::toggle_switch_sized(
-                ui,
-                &mut enabled,
-                toggle_a11y_label,
-                egui::vec2(ui_kit::COMPACT_CONTROL_WIDTH, ui_kit::CONTROL_HEIGHT),
-            )
-            .changed()
-            {
-                level.muted = !enabled;
-            }
-            ui_kit::control_badge(
-                ui,
-                &if level.muted {
-                    tr::common_off()
-                } else {
-                    tr::common_on()
-                },
-                if level.muted {
-                    BadgeTone::Warning
-                } else {
-                    BadgeTone::Success
-                },
-            );
-        };
-        let label_id = if ui.available_width() >= 224.0 {
-            ui_kit::horizontal_controls(ui, |ui| {
-                let id = title_label(ui);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), controls);
-                id
-            })
-        } else {
-            let id = title_label(ui);
-            ui.horizontal(|ui| {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), controls)
-            });
-            id
-        };
-        ui.label(egui::RichText::new(subtitle).size(10.5).color(theme::MUTED));
-        ui.add_space(6.0);
-        ui_kit::hairline(ui);
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().slider_width = ui.spacing().slider_width.min(
-                (ui.available_width()
-                    - ui_kit::COMPACT_CONTROL_WIDTH
-                    - ui.spacing().item_spacing.x)
-                    .max(32.0),
-            );
-            ui.add_enabled(
-                !level.muted,
-                ui_kit::slider(
-                    egui::Slider::new(&mut level.db, RoomFieldLevel::RANGE)
-                        .show_value(false)
-                        .suffix(" dB"),
-                ),
-            )
-            .labelled_by(label_id)
-            .on_hover_text(help);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let readout = if level.muted {
-                    tr::common_off()
-                } else if level.db > 0 {
-                    format!("+{} dB", level.db)
-                } else {
-                    format!("{} dB", level.db)
-                };
-                ui.label(
-                    egui::RichText::new(readout)
-                        .size(11.5)
-                        .monospace()
-                        .strong()
-                        .color(if level.muted {
-                            theme::MUTED
-                        } else {
-                            theme::ACCENT
-                        }),
-                );
-            });
-        });
+    default_open: bool,
+) -> bool {
+    let id = egui::Id::new(id);
+    let mut open = ui
+        .ctx()
+        .data(|d| d.get_temp::<bool>(id))
+        .unwrap_or(default_open);
+    let response = ui.interact(cell, id, egui::Sense::click());
+    if response.clicked() {
+        open = !open;
+        ui.ctx().data_mut(|d| d.insert_temp(id, open));
+    }
+    if response.hovered() {
+        ui.painter().rect_filled(cell.shrink(1.), 0., theme::HOVER);
+    }
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), title)
     });
+    ui.ctx()
+        .accesskit_node_builder(response.id, |node| node.set_expanded(open));
+    ui_kit::paint_disclosure_icon(
+        ui,
+        &response,
+        egui::pos2(cell.left() + 12., cell.center().y),
+        open,
+    );
+    rows::text(ui, cell.with_min_x(cell.left() + 14.), title, theme::TEXT);
+    open
+}
+
+fn global_field(
+    ui: &mut egui::Ui,
+    line: egui::Rect,
+    title: &str,
+    control: &str,
+    level: &mut RoomFieldLevel,
+    hint: &str,
+) {
+    let body = rows::label(ui, line, title);
+    let label = ui.interact(
+        line.with_max_x(body.left()),
+        ui.next_auto_id().with("field-toggle"),
+        egui::Sense::click(),
+    );
+    label.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::WidgetType::Checkbox,
+            ui.is_enabled(),
+            !level.muted,
+            control,
+        )
+    });
+    if label.clicked() {
+        level.muted = !level.muted;
+    }
+    label.on_hover_text(hint);
+    let [toggle, rest] = rows::cut(ui, body, (body.width() * 0.32).clamp(82., 120.));
+    let mut on = !level.muted;
+    rows::boolean(ui, toggle, &mut on);
+    level.muted = !on;
+    let [rest, reset] = rows::tail(ui, rest, 63_f32.min(rest.width() * 0.32));
+    let [slider, value] = rows::tail(ui, rest, 69.);
+    if slider.width() > 30. {
+        let mut inner = rows::child(ui, slider.shrink2(egui::vec2(9., 0.)));
+        if level.muted {
+            inner.disable();
+        }
+        inner.spacing_mut().slider_width = inner.available_width();
+        inner.horizontal_centered(|ui| {
+            ui.add(ui_kit::slider(
+                egui::Slider::new(&mut level.db, RoomFieldLevel::RANGE).show_value(false),
+            ))
+            .on_hover_text(hint);
+        });
+    }
+    let mut inner = rows::child(ui, value);
+    if level.muted {
+        inner.disable();
+    }
+    inner.put(
+        value.shrink2(egui::vec2(2., 3.)),
+        egui::DragValue::new(&mut level.db)
+            .range(RoomFieldLevel::RANGE)
+            .suffix(" dB"),
+    );
+    if rows::action(ui, reset, &tr::room_reset(), Style::Plain, level.db != 0).clicked() {
+        level.db = 0;
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -1433,31 +1266,91 @@ impl Default for RoomMatrixUiState {
 
 fn draw_per_channel_matrix(
     ui: &mut egui::Ui,
+    row: egui::Rect,
     draft: &mut RoomLevels,
     state: &mut RoomMatrixUiState,
+    applied: &mut RoomLevels,
 ) {
     let previous = *state;
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().icon_width = 20.0;
-        ui.spacing_mut().icon_width_inner = 14.0;
-        ui.checkbox(
-            &mut state.open,
-            egui::RichText::new(tr::room_per_channel())
-                .size(12.0)
-                .strong()
-                .color(theme::INK),
-        );
-        ui.checkbox(&mut state.link_lr, tr::room_link_lr())
-            .on_hover_text(tr::room_link_lr_hint());
+    let [toggle, body] = rows::cut(ui, row, rows::name_divider(row) - row.left());
+    let mut disclosure = rows::child(ui, toggle);
+    let header = disclosure.interact(toggle, disclosure.next_auto_id(), egui::Sense::click());
+    if header.clicked() {
+        state.open = !state.open;
+    }
+    header.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::WidgetType::Checkbox,
+            disclosure.is_enabled(),
+            state.open,
+            tr::room_per_channel(),
+        )
     });
-    ui.label(
-        egui::RichText::new(tr::room_bed_note())
-            .size(11.0)
-            .color(theme::MUTED),
+    ui_kit::paint_disclosure_icon(
+        &mut disclosure,
+        &header,
+        egui::pos2(toggle.left() + 12., toggle.center().y),
+        state.open,
     );
-
+    rows::text(
+        ui,
+        toggle.with_min_x(toggle.left() + 14.),
+        &tr::room_per_channel(),
+        theme::TEXT,
+    );
+    let message = if draft.early.muted && draft.late.muted {
+        tr::room_direct_only()
+    } else if !draft.channels.is_empty() {
+        tr::room_overrides(draft.channels.len())
+    } else {
+        tr::room_global_only()
+    };
+    header.on_hover_text(format!("{message}\n{}", tr::room_bed_note()));
+    let actions = if body.width() > 340. {
+        let [status, actions] = rows::tail(ui, body, 272.);
+        rows::text(ui, status, &message, theme::LABEL);
+        actions
+    } else {
+        body
+    };
+    let dirty = draft != applied;
+    let [apply, rest] = rows::cut(ui, actions, actions.width() / 3.);
+    let [revert, reset] = rows::cut(ui, rest, rest.width() * 0.46);
+    if rows::action(ui, apply, &tr::room_apply_levels(), Style::Primary, dirty).clicked() {
+        draft.normalize();
+        applied.clone_from(draft);
+    }
+    if rows::action(ui, revert, &tr::room_revert(), Style::Plain, dirty).clicked() {
+        draft.clone_from(applied);
+    }
+    if rows::action(
+        ui,
+        reset,
+        &tr::room_reset_levels(),
+        Style::Plain,
+        *draft != RoomLevels::default() || *applied != RoomLevels::default(),
+    )
+    .clicked()
+    {
+        *draft = RoomLevels::default();
+        applied.clone_from(draft);
+    }
     if state.open {
-        ui.add_space(6.0);
+        let link = rows::band(ui, ui_kit::table::HEADER);
+        let [link, info] = rows::cut(ui, link, 160.);
+        if rows::action(
+            ui,
+            link,
+            &tr::room_link_lr(),
+            Style::Choice(state.link_lr),
+            true,
+        )
+        .on_hover_text(tr::room_link_lr_hint())
+        .clicked()
+        {
+            state.link_lr = !state.link_lr;
+        }
+        rows::text(ui, info, &tr::room_bed_note(), theme::LABEL);
         let tab_size = egui::vec2(104.0, ui.spacing().interact_size.y.max(32.0));
         let tabs = [
             RoomMatrixLayout::FiveOne,
@@ -2013,56 +1906,67 @@ const CARTESIAN_ROWS: [ScreenRow; 5] = [
 
 /// One screen's form: its coordinate system, where it is, how big, and the
 /// edges that come out of those, or why there are none.
-fn draw_screen_geometry(ui: &mut egui::Ui, id: &str, screen: &mut ScreenGeometry) {
-    ui_kit::horizontal_controls(ui, |ui| {
-        ui.label(tr::room_coordinates());
-        let mut coordinates = screen.coordinates;
-        ui.selectable_value(&mut coordinates, ScreenCoordinates::Polar, tr::room_polar());
-        ui.selectable_value(
-            &mut coordinates,
-            ScreenCoordinates::Cartesian,
-            tr::room_cartesian(),
-        );
-        if coordinates != screen.coordinates {
-            *screen = screen.converted(coordinates);
-        }
-    });
-    let rows = match screen.coordinates {
+fn draw_screen_geometry(
+    ui: &mut egui::Ui,
+    grid: &mut rows::Rows,
+    id: &'static str,
+    screen: &mut ScreenGeometry,
+) {
+    let cell = grid.row(ui, &tr::room_coordinates());
+    let mut coordinates = screen.coordinates;
+    if rows::choices(
+        ui,
+        cell,
+        id,
+        &mut coordinates,
+        &[
+            (ScreenCoordinates::Polar, tr::room_polar()),
+            (ScreenCoordinates::Cartesian, tr::room_cartesian()),
+        ],
+        true,
+    ) {
+        *screen = screen.converted(coordinates);
+    }
+    let fields = match screen.coordinates {
         ScreenCoordinates::Polar => &POLAR_ROWS,
         ScreenCoordinates::Cartesian => &CARTESIAN_ROWS,
     };
-    egui::Grid::new(id).num_columns(2).show(ui, |ui| {
-        for row in rows {
-            ui.label((row.label)()).on_hover_text((row.hover)());
-            let value = match row.field {
-                ScreenField::Centre(index) => &mut screen.centre[index],
-                ScreenField::Width => &mut screen.width,
-                ScreenField::AspectRatio => &mut screen.aspect_ratio,
-            };
-            ui.add(
-                egui::DragValue::new(value)
-                    .range(row.range.0..=row.range.1)
-                    .speed(row.speed)
-                    .max_decimals(3)
-                    .suffix(row.suffix),
-            );
-            ui.end_row();
-        }
-    });
+    for field in fields {
+        let value = match field.field {
+            ScreenField::Centre(index) => &mut screen.centre[index],
+            ScreenField::Width => &mut screen.width,
+            ScreenField::AspectRatio => &mut screen.aspect_ratio,
+        };
+        let row = grid.row(ui, &(field.label)());
+        let [editor, info] = rows::cut(ui, row, 128.);
+        let mut inner = rows::child(ui, editor);
+        inner.put(
+            editor.shrink2(egui::vec2(3., 3.)),
+            egui::DragValue::new(value)
+                .range(field.range.0..=field.range.1)
+                .speed(field.speed)
+                .max_decimals(3)
+                .suffix(field.suffix),
+        );
+        rows::text(ui, info, &(field.hover)(), theme::LABEL);
+    }
+    let status = grid.full(ui);
     match screen.edges() {
         Ok(edges) => {
-            ui.colored_label(
-                theme::MUTED,
-                tr::room_spans(
+            rows::text(
+                ui,
+                status,
+                &tr::room_spans(
                     format!("{:+.1}", edges.bottom),
                     format!("{:+.1}", edges.left),
                     format!("{:+.1}", edges.right),
                     format!("{:+.1}", edges.top),
                 ),
+                theme::TEXT_SECONDARY,
             );
         }
         Err(error) => {
-            ui.colored_label(theme::WARNING, error);
+            rows::text(ui, status, &error, theme::WARNING);
         }
     }
 }

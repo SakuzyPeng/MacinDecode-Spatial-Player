@@ -182,3 +182,6 @@ room-criterion-integer = No ratio within ±5 % of an integer
 room-criterion-centre = Listener on the left–right centre line
 room-criterion-near-integer = { $ratio } is { $percent } % from { $integer }
 room-criterion-off-centre = { $metres } m off centre
+
+room-quality-short-light = Light
+room-quality-short-full = Full

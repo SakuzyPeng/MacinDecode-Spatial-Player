@@ -182,3 +182,6 @@ room-criterion-integer = 没有任何比例落在整数 ±5 % 以内
 room-criterion-centre = 听者位于左右中线上
 room-criterion-near-integer = { $ratio } 与 { $integer } 相差 { $percent } %
 room-criterion-off-centre = 偏离中线 { $metres } m
+
+room-quality-short-light = 轻量
+room-quality-short-full = 完整

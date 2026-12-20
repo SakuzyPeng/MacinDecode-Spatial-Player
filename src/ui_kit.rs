@@ -291,44 +291,6 @@ pub fn horizontal_controls<R>(ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> R) 
     .inner
 }
 
-/// A passive value aligned with a form control, including its painted border.
-pub fn control_badge(ui: &mut Ui, text: &str, tone: BadgeTone) -> Response {
-    let (fill, stroke, fg) = badge_colours(tone);
-    let padding = 8.0;
-    let galley = egui::WidgetText::from(RichText::new(text).size(11.5).strong().color(fg))
-        .into_galley(
-            ui,
-            Some(egui::TextWrapMode::Truncate),
-            (ui.available_size_before_wrap().x - 2.0 * padding).max(1.0),
-            egui::TextStyle::Body,
-        );
-    let (rect, response) = ui.allocate_exact_size(
-        egui::vec2(
-            (galley.size().x + 2.0 * padding).max(COMPACT_CONTROL_WIDTH),
-            CONTROL_HEIGHT,
-        ),
-        Sense::hover(),
-    );
-    ui.painter().rect(
-        rect,
-        CornerRadius::ZERO,
-        fill,
-        Stroke::new(1., stroke),
-        StrokeKind::Inside,
-    );
-    ui.painter().galley(
-        egui::pos2(
-            rect.center().x - galley.size().x / 2.,
-            rect.center().y - galley.size().y / 2.,
-        ),
-        galley,
-        fg,
-    );
-    response
-        .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, ui.is_enabled(), text));
-    response
-}
-
 pub fn badge(ui: &mut Ui, text: &str, tone: BadgeTone) {
     let (fill, stroke, fg) = badge_colours(tone);
     egui::Frame::NONE

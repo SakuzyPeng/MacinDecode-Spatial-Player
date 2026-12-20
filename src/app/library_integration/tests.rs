@@ -2215,8 +2215,7 @@ fn screen_edits_reach_the_settings_only_when_applied_and_valid() {
 }
 
 #[test]
-fn room_value_badges_actions_and_switches_have_equal_painted_heights() {
-    use crate::ui_kit::{CONTROL_HEIGHT, tests::painted_frame_at};
+fn room_actions_and_switches_fill_their_grid_rows() {
     let directory = tempfile::tempdir().unwrap();
     let (mut app, context) = open(directory.path());
     crate::theme::install(&context);
@@ -2234,38 +2233,25 @@ fn room_value_badges_actions_and_switches_have_equal_painted_heights() {
         );
         output.textures_delta.clear();
         let text = painted_text(&output);
-        for label in [
-            "Built-in · 48 kHz",
-            "Import room package…",
-            "Open rooms folder",
-            "Built-in SADIE II D1",
-            "Choose HRIR…",
-            "Use room default",
+        for (label, height) in [
+            ("Import room package…", 39.),
+            ("Open rooms folder", 39.),
+            ("Choose HRIR…", 38.),
+            ("Use room default", 38.),
         ] {
-            let pos = text.iter().find(|(s, ..)| s == label).unwrap().1.center();
-            let frame = painted_frame_at(&output, pos);
+            let (_, bounds, cell) = text.iter().find(|(s, ..)| s == label).unwrap();
             assert!(
-                (frame.height() - CONTROL_HEIGHT).abs() <= 0.5,
-                "{width} {label}: {frame:?}"
+                cell.contains(bounds.center()) && (cell.height() - height).abs() < 0.1,
+                "{width} {label}: {cell:?}"
             );
         }
-        let on: Vec<_> = text.iter().filter(|(s, ..)| s == "ON").collect();
-        assert_eq!(on.len(), 2);
-        for (_, pos, _) in on {
-            let badge = painted_frame_at(&output, pos.center());
-            let switch = painted_frame_at(
-                &output,
-                egui::pos2(
-                    badge.right() + context.global_style().spacing.item_spacing.x + 2.,
-                    badge.center().y,
-                ),
-            );
-            assert_eq!(
-                badge.size(),
-                switch.size(),
-                "{width} {badge:?} / {switch:?}"
-            );
-            assert!((badge.top() - switch.top()).abs() <= 0.5);
+        for label in ["ON", "OFF"] {
+            let cells = text
+                .iter()
+                .filter(|(s, r, _)| s == label && r.center().y < 232.)
+                .map(|(_, _, clip)| clip.height())
+                .collect::<Vec<_>>();
+            assert_eq!(cells, [39., 38.]);
         }
     }
 }
@@ -2348,14 +2334,14 @@ fn room_and_hrir_names_have_separate_space_from_their_actions() {
                 assert!(bounds.left() >= 0. && bounds.right() <= width, "{bounds:?}");
                 for (index, action) in buttons.iter().enumerate() {
                     assert!(
-                        bounds.bottom() < action.top(),
+                        bounds.right() < action.left(),
                         "{width}: {name} {bounds:?} / {action:?}"
                     );
                     assert!(action.left() >= 0. && action.right() <= width);
                     assert!(
                         buttons[..index]
                             .iter()
-                            .all(|other| !action.intersects(*other))
+                            .all(|other| !action.intersect(*other).is_positive())
                     );
                 }
             }
@@ -2413,7 +2399,7 @@ fn screen_mapping_matches_the_painted_room_geometry_triangle() {
         );
         page.textures_delta.clear();
         let (_, native) =
-            visible_disclosure(&page, "Room geometry details", true).expect("native disclosure");
+            visible_disclosure(&page, "Room geometry details", false).expect("geometry disclosure");
         let (_, mapping) =
             visible_disclosure(&page, "Screen mapping", open).expect("screen disclosure");
         assert!(

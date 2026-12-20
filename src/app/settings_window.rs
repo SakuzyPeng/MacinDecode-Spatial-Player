@@ -778,6 +778,7 @@ impl PlayerApp {
                                     | SettingsSection::Speakers
                                     | SettingsSection::WindowsPassthrough
                                     | SettingsSection::SafHrtf
+                                    | SettingsSection::Room
                                     | SettingsSection::Headphones
                             ) {
                             egui::Margin::ZERO

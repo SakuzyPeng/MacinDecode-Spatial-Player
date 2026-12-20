@@ -45,7 +45,14 @@ impl Page {
                 offset = outer
                     .show(ui, |ui| {
                         ui.add_space(450.);
-                        draw_per_channel_matrix(ui, &mut self.draft, &mut self.matrix);
+                        let row = rows::band(ui, 39.);
+                        draw_per_channel_matrix(
+                            ui,
+                            row,
+                            &mut self.draft,
+                            &mut self.matrix,
+                            &mut RoomLevels::default(),
+                        );
                         ui.add_space(1000.);
                     })
                     .state
@@ -324,7 +331,16 @@ fn matrix_footer_keeps_the_explanation_and_layout_summary_separate() {
                 screen_rect: Some(screen),
                 ..Default::default()
             },
-            |ui| draw_per_channel_matrix(ui, &mut page.draft, &mut page.matrix),
+            |ui| {
+                let row = rows::band(ui, 39.);
+                draw_per_channel_matrix(
+                    ui,
+                    row,
+                    &mut page.draft,
+                    &mut page.matrix,
+                    &mut RoomLevels::default(),
+                );
+            },
         );
         output.textures_delta.clear();
         let visible_bounds = |prefix: &str| {

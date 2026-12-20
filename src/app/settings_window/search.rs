@@ -127,6 +127,8 @@ fn room_terms() -> Vec<String> {
         tr::room_choose_hrir(),
         tr::room_use_default(),
         tr::room_quality(),
+        tr::room_quality_short_light(),
+        tr::room_quality_short_full(),
         tr::room_quality_light(),
         tr::room_quality_realtime(),
         tr::room_levels_section(),
