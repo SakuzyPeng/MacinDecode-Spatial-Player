@@ -218,6 +218,14 @@ pub fn contents(
                         .get(&entry.media)
                         .or(entry.info.as_ref())
                         .map(std::sync::Arc::as_ref);
+                    let editions =
+                        library
+                            .catalog
+                            .version_for(entry.media)
+                            .and_then(|(index, version)| {
+                                let song = &library.catalog.songs[index];
+                                (!missing && song.versions.len() > 1).then_some((song, version))
+                            });
                     let response = ui
                         .push_id(entry.id.0, |ui| {
                             let (rect, response) = ui.allocate_exact_size(
@@ -244,6 +252,7 @@ pub fn contents(
                                     &Row {
                                         number: index + 1,
                                         path: entry.source.path(),
+                                        editions,
                                         info,
                                         selected,
                                         playing,
@@ -253,6 +262,56 @@ pub fn contents(
                                     },
                                     covers,
                                 );
+                                if let Some((song, version)) = editions {
+                                    let trigger = ui
+                                        .interact(
+                                            cell(columns.version, rect),
+                                            response.id.with("versions"),
+                                            egui::Sense::click(),
+                                        )
+                                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                                    trigger.widget_info(|| {
+                                        egui::WidgetInfo::labeled(
+                                            egui::WidgetType::ComboBox,
+                                            true,
+                                            tr::library_versions(),
+                                        )
+                                    });
+                                    egui::Popup::menu(&trigger).show(|ui| {
+                                        ui.set_max_width(480.);
+                                        ui.label(tr::playlist_version_hint());
+                                        for choice in &song.versions {
+                                            let current = choice.media == version.media;
+                                            if ui
+                                                .selectable_label(
+                                                    current,
+                                                    crate::app::version_choice(choice),
+                                                )
+                                                .clicked()
+                                            {
+                                                if current {
+                                                    actions.push(Action::Play(entry.id));
+                                                } else {
+                                                    // Pick another file for this play only. Named lists
+                                                    // retain their original file and order.
+                                                    let mut media: Vec<_> = list
+                                                        .entries
+                                                        .iter()
+                                                        .map(|e| e.media)
+                                                        .collect();
+                                                    media[index] = choice.media;
+                                                    actions.push(Action::Mutate(
+                                                        Mutation::PlayNow {
+                                                            media,
+                                                            start: index,
+                                                        },
+                                                    ));
+                                                }
+                                                ui.close();
+                                            }
+                                        }
+                                    });
+                                }
                             }
                             response
                         })
@@ -543,6 +602,10 @@ const COVER_SIDE: f32 = 28.0;
 struct Row<'a> {
     number: usize,
     path: &'a Path,
+    editions: Option<(
+        &'a crate::library::catalog::Song,
+        &'a crate::library::catalog::Version,
+    )>,
     info: Option<&'a MediaInfo>,
     selected: bool,
     playing: bool,
@@ -793,16 +856,34 @@ fn paint_row(
             false,
         );
     }
-    if let Some(format) = &info.format {
-        cell_text(
-            ui,
-            &painter,
-            cell(columns.version, rect),
-            &codec_label(format),
-            egui::FontId::proportional(12.0),
-            theme::TEXT_SECONDARY,
-            false,
-        );
+    if let Some(format) = row
+        .editions
+        .map(|(_, v)| &v.format)
+        .or(info.format.as_ref())
+    {
+        let badge = cell(columns.version, rect);
+        if let Some((song, version)) = row.editions {
+            cell_text(
+                ui,
+                &painter,
+                badge.with_max_x(badge.right() - 12.),
+                &crate::app::version_text(song, version),
+                egui::FontId::proportional(12.),
+                theme::ACCENT_TEXT,
+                false,
+            );
+            crate::app::chevron(&painter, badge);
+        } else {
+            cell_text(
+                ui,
+                &painter,
+                badge,
+                &codec_label(format),
+                egui::FontId::proportional(12.),
+                theme::TEXT_SECONDARY,
+                false,
+            );
+        }
         if let Some(duration) = format.duration_ms {
             cell_text(
                 ui,

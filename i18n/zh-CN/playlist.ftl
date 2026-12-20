@@ -55,3 +55,5 @@ playlist-operations = 操作
 playlist-layout-status = 布局 / 状态
 playlist-import-audio = 添加音频文件
 playlist-selected-count = 已选中 { $count } 项
+
+playlist-version-hint = 切换版本将在“正在播放”中播放，原播放列表保持不变。

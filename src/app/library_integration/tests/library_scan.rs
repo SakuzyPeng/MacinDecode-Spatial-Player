@@ -946,3 +946,63 @@ fn playing_sorted_search_results_enqueues_the_displayed_order() {
     assert_eq!(app.cursor.as_ref().unwrap().entry.media, expected[0].1);
     assert_eq!(app.library.desired_browse, original);
 }
+
+#[test]
+fn alternate_playlist_edition_plays_in_now_playing_without_editing_the_source() {
+    use crate::library::catalog::{self, Row};
+    use crate::media::MediaCodec;
+    use crate::media::format::{Container, Format};
+    let (_dir, mut app, ctx) = scanned_album();
+    crate::theme::install(&ctx);
+    let list = app.library.desired_browse.unwrap();
+    let versions = app
+        .library
+        .catalog
+        .songs
+        .iter()
+        .map(|s| s.versions[0].clone())
+        .collect::<Vec<_>>();
+    app.library
+        .mutate(Mutation::Add(list, vec![versions[0].path.clone()]));
+    settle(&mut app, &ctx);
+    let rows = versions
+        .iter()
+        .zip([MediaCodec::Ac4, MediaCodec::Eac3])
+        .map(|(v, codec)| {
+            let mut format = Format::new(codec, Container::Mp4);
+            format.duration_ms = Some(240_000);
+            Row {
+                media: v.media,
+                path: v.path.clone(),
+                root: None,
+                unavailable: false,
+                content_id: v.content_id.clone(),
+                info: Arc::new(crate::library::MediaInfo {
+                    tags: crate::media::tags::Tags {
+                        title: Some("Two versions".into()),
+                        album: Some("Edition".into()),
+                        artist: Some("Performer".into()),
+                        track: Some(1),
+                        ..Default::default()
+                    },
+                    format: Some(format),
+                    cover: None,
+                }),
+            }
+        })
+        .collect::<Vec<_>>();
+    app.library.catalog = Arc::new(catalog::build(&rows, &[]));
+    let alternate = crate::app::version_choice(&app.library.catalog.songs[0].versions[1]);
+    let _ = ui_frame(&mut app, &ctx, 0., vec![]);
+    let frame = ui_frame(&mut app, &ctx, 0.1, vec![]);
+    let cell = text_at(&frame, "AC-4 +1").center();
+    click_widget(&mut app, &ctx, cell, 0.2);
+    let popup = ui_frame(&mut app, &ctx, 0.4, vec![]);
+    click_widget(&mut app, &ctx, text_at(&popup, &alternate).center(), 0.5);
+    settle(&mut app, &ctx);
+    assert_eq!(app.cursor.as_ref().unwrap().entry.media, versions[1].media);
+    assert!(app.library.playing.as_ref().unwrap().summary.now_playing);
+    let original = app.library.browse.as_ref().unwrap();
+    assert_eq!(original.summary.id, list);
+    assert_eq!(original.entries[0].media, versions[0].media);
+}

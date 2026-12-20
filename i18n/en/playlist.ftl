@@ -59,3 +59,5 @@ playlist-operations = Actions
 playlist-layout-status = Layout / status
 playlist-import-audio = Add audio files
 playlist-selected-count = { $count } selected
+
+playlist-version-hint = Play another version in Now Playing. The saved playlist keeps its original files.

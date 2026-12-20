@@ -773,7 +773,7 @@ fn play_tools(
 }
 
 /// The displayed version's badge, and "+N" for the others.
-fn version_text(song: &Song, version: &Version) -> String {
+pub(crate) fn version_text(song: &Song, version: &Version) -> String {
     let badge = codec_label(&version.format);
     match song.versions.len() {
         1 => badge,
@@ -2747,7 +2747,7 @@ impl PlayerApp {
     }
 }
 
-fn version_choice(version: &Version) -> String {
+pub(crate) fn version_choice(version: &Version) -> String {
     let mut label = format!(
         "{}   {}",
         codec_label(&version.format),
@@ -2793,7 +2793,7 @@ fn shuffle_in_place<T>(items: &mut [T]) {
     }
 }
 
-fn chevron(painter: &egui::Painter, cell: Rect) {
+pub(crate) fn chevron(painter: &egui::Painter, cell: Rect) {
     let c = pos2(cell.right() - 12., cell.center().y);
     painter.add(egui::Shape::convex_polygon(
         vec![c + vec2(-4., -2.), c + vec2(4., -2.), c + vec2(0., 2.)],
