@@ -4833,6 +4833,42 @@ fn lyric_inspector_motion_is_reachable_in_the_smallest_window() {
 }
 
 #[test]
+fn rail_artwork_fills_the_header_and_stage_starts_right_after_favourites() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    crate::theme::install(&ctx);
+    settle(&mut app, &ctx);
+    let _ = ui_frame(&mut app, &ctx, 0., vec![]);
+    let icon = crate::app_icon::artwork(&ctx);
+    let frame = ui_frame(&mut app, &ctx, 0.1, vec![]);
+    let mesh = frame
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Mesh(mesh) if mesh.texture_id == icon => Some(mesh),
+            _ => None,
+        })
+        .expect("the rail reuses the player icon");
+    let size = egui::vec2(shell::RAIL_WIDTH - 1., shell::TOP_BAND - 1.);
+    assert_eq!(
+        mesh.calc_bounds(),
+        egui::Rect::from_min_size(egui::Pos2::ZERO, size)
+    );
+    for v in &mesh.vertices {
+        let expected = egui::pos2(0.5, 0.5) + (v.pos - (size * 0.5).to_pos2()) / size.x;
+        assert!(
+            v.uv.distance(expected) < 1e-5,
+            "icon must stay centred and square"
+        );
+    }
+
+    let top = shell::TOP_BAND + 6. * shell::CELL;
+    let former_gap = egui::pos2(shell::RAIL_WIDTH / 2., top + 5.);
+    click_widget(&mut app, &ctx, former_gap, 0.2);
+    assert_eq!(app.shell.page, shell::Page::Stage);
+}
+
+#[test]
 fn the_queue_panel_lists_the_playing_list_and_jumps_on_double_click() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, context) = open(dir.path());

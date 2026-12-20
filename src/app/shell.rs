@@ -466,10 +466,6 @@ pub(super) fn text(
 }
 
 impl PlayerApp {
-    #[allow(
-        clippy::too_many_lines,
-        reason = "the rail's cells are laid out top to bottom in one place"
-    )]
     /// The navigation rail. Its cells line up with the top band, the
     /// 58 px list cells and, at the bottom, the playback bar.
     pub(super) fn draw_rail(&mut self, root: &mut egui::Ui) {
@@ -492,25 +488,17 @@ impl PlayerApp {
                     theme::RULE,
                 );
                 let width = area.width() - 1.0;
-                // The mark: the window's identity, not a button.
-                let mark = Rect::from_min_size(area.min, vec2(width, TOP_BAND));
-                let tile = Rect::from_center_size(mark.center(), vec2(26.0, 26.0));
-                painter.rect_filled(tile, 0.0, theme::ACCENT);
-                painter.text(
-                    tile.center(),
-                    Align2::CENTER_CENTER,
-                    "M",
-                    FontId::proportional(15.0),
-                    theme::SURFACE,
+                // Fill the cell up to its rules. Crop the top and bottom of
+                // the square texture equally so the play symbol keeps its shape.
+                let mark = Rect::from_min_size(area.min, vec2(width, TOP_BAND - 1.0));
+                painter.image(
+                    crate::app_icon::artwork(ui.ctx()),
+                    mark,
+                    Rect::from_center_size(pos2(0.5, 0.5), vec2(1.0, mark.height() / width)),
+                    Color32::WHITE,
                 );
-                hline(
-                    &painter,
-                    area.left(),
-                    area.right() - 1.0,
-                    mark.bottom(),
-                    theme::RULE,
-                );
-                let mut top = mark.bottom();
+                let mut top = area.top() + TOP_BAND;
+                hline(&painter, area.left(), area.right() - 1.0, top, theme::RULE);
                 let cells = [
                     (Destination::Albums, Icon::Albums, tr::nav_albums()),
                     (Destination::Songs, Icon::Songs, tr::nav_songs()),
@@ -522,35 +510,15 @@ impl PlayerApp {
                         Icon::Favourite,
                         tr::nav_favourites(),
                     ),
+                    (Destination::Stage, Icon::Stage, tr::nav_stage()),
                 ];
                 for (destination, icon, label) in cells {
                     let rect = Rect::from_min_size(pos2(area.left(), top), vec2(width, CELL));
-                    if rail_cell(ui, rect, icon, &label, current == destination, false).clicked() {
+                    let dot = destination == Destination::Stage && playing;
+                    if rail_cell(ui, rect, icon, &label, current == destination, dot).clicked() {
                         chosen = Some(destination);
                     }
                     top += CELL;
-                }
-                top += 12.0;
-                hline(
-                    &painter,
-                    area.left(),
-                    area.right() - 1.0,
-                    top,
-                    theme::RULE_SOFT,
-                );
-                let stage =
-                    Rect::from_min_size(pos2(area.left(), top + 1.0), vec2(width, CELL - 1.0));
-                if rail_cell(
-                    ui,
-                    stage,
-                    Icon::Stage,
-                    &tr::nav_stage(),
-                    current == Destination::Stage,
-                    playing,
-                )
-                .clicked()
-                {
-                    chosen = Some(Destination::Stage);
                 }
                 let settings = Rect::from_min_max(
                     pos2(area.left(), area.bottom() - BOTTOM_BAND + 1.0),
