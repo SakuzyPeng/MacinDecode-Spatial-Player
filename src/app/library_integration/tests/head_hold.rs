@@ -17,6 +17,93 @@ fn configure(
 }
 
 #[test]
+fn stage_device_head_and_loudness_menus_align_and_apply_the_selected_values() {
+    use crate::backend::OutputDeviceSelection;
+    use crate::preferences::LevelingMode;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    crate::theme::install(&ctx);
+    settle(&mut app, &ctx);
+    app.shell.enter_stage();
+    configure(
+        &mut app,
+        &ctx,
+        SpatialBackendKind::SafBinaural,
+        HeadSource::Manual,
+    );
+    app.preferences.volume_leveling = LevelingMode::Wait;
+    let _ = ui_frame(&mut app, &ctx, 0., vec![]);
+    let frame = ui_frame(&mut app, &ctx, 0.1, vec![]);
+    let positions = [
+        tr::device_system_default(),
+        HeadSource::Manual.tag(),
+        tr::leveling_wait(),
+    ]
+    .map(|label| {
+        frame
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.job.text == label && !t.galley.elided => {
+                    Some(t.pos.x)
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing {label}"))
+    });
+    assert!(positions.iter().all(|x| (x - positions[0]).abs() < 0.1));
+    let head = visible_label(&frame, &HeadSource::Manual.tag()).center();
+    click_widget(&mut app, &ctx, head, 0.3);
+    let menu = ui_frame(&mut app, &ctx, 0.4, vec![]);
+    let fixed = visible_label(&menu, &HeadSource::Off.name()).center();
+    click_widget(&mut app, &ctx, fixed, 0.5);
+    assert_eq!(app.output.settings().head_source, HeadSource::Off);
+    assert_eq!(app.preferences.volume_leveling, LevelingMode::Wait);
+
+    let mut settings = app.output.settings().clone();
+    settings.stereo_device = OutputDeviceSelection::EndpointId("missing".into());
+    app.output.install_settings(settings);
+    let _ = ui_frame(&mut app, &ctx, 0.7, vec![]);
+    click_widget(
+        &mut app,
+        &ctx,
+        visible_label(&frame, &tr::device_system_default()).center(),
+        0.8,
+    );
+    let menu = ui_frame(&mut app, &ctx, 0.9, vec![]);
+    let default = visible_label(&menu, &tr::device_system_default()).center();
+    click_widget(&mut app, &ctx, default, 1.1);
+    assert_eq!(
+        app.output.settings().stereo_device,
+        OutputDeviceSelection::SystemDefault
+    );
+    assert_eq!(app.output.settings().head_source, HeadSource::Off);
+}
+
+#[test]
+fn system_spatial_keeps_stage_device_and_orientation_read_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    settle(&mut app, &ctx);
+    app.shell.enter_stage();
+    configure(
+        &mut app,
+        &ctx,
+        SpatialBackendKind::SystemSpatial,
+        HeadSource::Manual,
+    );
+    let _ = ui_frame(&mut app, &ctx, 0., vec![]);
+    let frame = ui_frame(&mut app, &ctx, 0.1, vec![]);
+    for (time, label) in [
+        (0.4, tr::device_system_default()),
+        (0.9, HeadSource::Manual.tag()),
+    ] {
+        click_widget(&mut app, &ctx, visible_label(&frame, &label).center(), time);
+        assert!(!egui::Popup::is_any_open(&ctx));
+    }
+}
+
+#[test]
 fn scene_recenter_button_follows_the_resolved_output_mode() {
     for mode in SpatialBackendKind::ALL {
         if mode.supported() {

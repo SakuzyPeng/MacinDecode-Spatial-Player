@@ -4,10 +4,6 @@
 //!
 //! The scene and the meter bank to its right are drawn by `draw_scene` and
 //! `draw_meter_bank`, as before.
-#![allow(
-    clippy::cast_precision_loss,
-    reason = "row and button indexes below ten"
-)]
 use super::pages::button;
 use super::shell::{BOTTOM_BAND, CONTROL_WIDTH, Icon, TOP_BAND, icon_button, paint_icon, text};
 use super::{DecodeMetrics, PlayerApp, StatusKind, egui, theme, tr};
@@ -484,15 +480,36 @@ impl PlayerApp {
         }
     }
 
-    /// Codec, render, output, head and leveling: a label and two values each.
-    #[allow(
-        clippy::too_many_lines,
-        reason = "five rows gathered from five controllers, drawn in one place"
-    )]
+    fn draw_head_source_cell(&mut self, ui: &mut egui::Ui, rect: Rect) {
+        let source = self.output.settings().head_source;
+        let enabled = self.owns_head_orientation()
+            && !self.output.settings_pending()
+            && (self.pending_output_change.is_none() || self.waiting_for_device.is_some());
+        let response =
+            super::shell::choice_cell(ui, rect, "stage-head-source", &source.tag(), enabled);
+        if !enabled {
+            response.on_hover_text(if self.output.fixed_discrete_bed() {
+                tr::settings_head_paused()
+            } else if !self.owns_head_orientation() {
+                tr::head_system()
+            } else {
+                source.name()
+            });
+            return;
+        }
+        let response = response.on_hover_text(source.name());
+        egui::Popup::menu(&response).show(|ui| {
+            if let Some(chosen) = super::head_puck::source_choices(ui, source) {
+                self.apply_head_command(super::head_puck::Command::Source(chosen), ui.ctx());
+            }
+        });
+    }
+
+    /// Codec, render, output, head and loudness share the same column starts.
     fn draw_stage_table(&mut self, ui: &mut egui::Ui, zone: Rect) {
         let painter = ui.painter_at(zone.expand(1.0));
-        let output = self.output.snapshot().clone();
-        let decoder = self.decoder.snapshot().clone();
+        let output = self.output.snapshot();
+        let decoder = self.decoder.snapshot();
         let format = self
             .playing_info()
             .and_then(|(_, info)| info.format.clone());
@@ -510,98 +527,67 @@ impl PlayerApp {
                 .and_then(|f| f.layout.clone())
                 .unwrap_or_else(|| "—".to_owned())
         };
-        let settings = self.output.settings().clone();
-        let head = self.output.head_snapshot();
-        let rows = [
-            (tr::stage_row_codec(), codec, layout),
-            (
-                tr::stage_row_render(),
-                super::backend_mode_name(settings.mode.resolved()),
-                super::output_phase_label(output.phase()),
-            ),
-            (tr::stage_row_output(), String::new(), String::new()),
-            (
-                tr::stage_row_head(),
-                settings.head_source.name(),
-                head.status.name(),
-            ),
-            (tr::shell_loudness(), String::new(), String::new()),
+        let labels = [
+            tr::stage_row_codec(),
+            tr::stage_row_render(),
+            tr::stage_row_output(),
+            tr::stage_row_head(),
+            tr::shell_loudness(),
         ];
-        let label_width = rows.iter().fold(64.0_f32, |width, (label, ..)| {
+        let label_width = labels.iter().fold(64.0_f32, |width, label| {
             let name =
                 painter.layout_no_wrap(label.clone(), FontId::proportional(11.), theme::LABEL);
             width.max(INSET + name.size().x.ceil())
         });
-        let value_width = (zone.width() - label_width) / 2.0;
-        hline(
-            &painter,
-            zone.left(),
-            zone.right(),
-            zone.top() + 1.0,
-            theme::RULE,
-        );
-        for (i, (label, first, second)) in rows.iter().enumerate() {
-            let top = zone.top() + 1.0 + i as f32 * TABLE_ROW;
+        let mut top = zone.top() + 1.;
+        hline(&painter, zone.left(), zone.right(), top, theme::RULE);
+        let [codec_row, render_row, device, head, loudness] = labels.map(|label| {
             let row = Rect::from_min_size(pos2(zone.left(), top), vec2(zone.width(), TABLE_ROW));
-            hline(
-                &painter,
-                row.left(),
-                row.right(),
-                row.bottom(),
-                theme::RULE_SOFT,
-            );
+            top = row.bottom();
+            hline(&painter, row.left(), row.right(), top, theme::RULE_SOFT);
             text(
                 &painter,
                 pos2(row.left() + INSET, row.center().y),
                 label_width - INSET,
-                label,
-                FontId::proportional(11.0),
+                &label,
+                FontId::proportional(11.),
                 theme::LABEL,
             );
-            if i == 2 {
-                // The device: a chooser across both value cells.
-                let cell = Rect::from_min_max(
-                    pos2(row.left() + label_width, row.top() + 3.0),
-                    pos2(row.right() - 10.0, row.bottom() - 3.0),
-                );
-                let mut child = ui.new_child(
-                    egui::UiBuilder::new()
-                        .max_rect(cell)
-                        .layout(egui::Layout::left_to_right(egui::Align::Center)),
-                );
-                super::ui_kit::control_row(&mut child);
-                child.spacing_mut().interact_size.y = cell.height();
-                self.device_combo(&mut child, cell.width());
-                continue;
-            }
-            if i == 4 {
-                let left = row.left() + label_width;
-                self.draw_leveling_cells(
-                    ui,
-                    Rect::from_min_size(pos2(left, top), vec2(value_width, TABLE_ROW)),
-                    Rect::from_min_size(
-                        pos2(left + value_width, top),
-                        vec2(value_width, TABLE_ROW),
-                    ),
-                );
-                continue;
-            }
-            for (j, value) in [first, second].into_iter().enumerate() {
-                let left = row.left() + label_width + j as f32 * value_width;
-                text(
-                    &painter,
-                    pos2(left + 8.0, row.center().y),
-                    value_width - 12.0,
-                    value,
-                    FontId::proportional(11.5),
-                    if j == 0 {
-                        theme::TEXT
-                    } else {
-                        theme::TEXT_SECONDARY
-                    },
-                );
-            }
-        }
+            let values = row.with_min_x(row.left() + label_width);
+            [
+                values.with_max_x(values.center().x),
+                values.with_min_x(values.center().x),
+            ]
+        });
+        let value = |cell: Rect, label: &str, colour| {
+            text(
+                &painter,
+                pos2(cell.left() + 10., cell.center().y),
+                cell.width() - 14.,
+                label,
+                FontId::proportional(11.5),
+                colour,
+            );
+        };
+        value(codec_row[0], &codec, theme::TEXT);
+        value(codec_row[1], &layout, theme::TEXT_SECONDARY);
+        value(
+            render_row[0],
+            &super::backend_mode_name(self.output.settings().mode.resolved()),
+            theme::TEXT,
+        );
+        value(
+            render_row[1],
+            &super::output_phase_label(output.phase()),
+            theme::TEXT_SECONDARY,
+        );
+        self.draw_device_cell(ui, device[0].union(device[1]));
+        self.draw_head_source_cell(ui, head[0]);
+        let status = self.output.head_snapshot().status.name();
+        value(head[1], &status, theme::TEXT_SECONDARY);
+        ui.interact(head[1], ui.id().with("stage-head-status"), Sense::hover())
+            .on_hover_text(status);
+        self.draw_leveling_cells(ui, loudness[0], loudness[1]);
     }
 
     /// A synthesised demo has no bitstream. Its button restores the parked file.

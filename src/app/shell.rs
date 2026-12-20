@@ -3,9 +3,7 @@
 //!
 //! The stage page takes the whole window and draws neither.
 use super::stage_page::Pane;
-use super::{
-    PlaybackMode, PlayerApp, TimelineInteraction, TransportAction, egui, theme, tr, ui_kit,
-};
+use super::{PlaybackMode, PlayerApp, TimelineInteraction, TransportAction, egui, theme, tr};
 use crate::library::catalog::{Catalog, Song};
 use crate::library::{MediaInfo, Origin};
 use crate::playlist_ui::codec_label;
@@ -486,6 +484,42 @@ pub(super) fn text(
     let rect = Align2::LEFT_CENTER.anchor_size(pos, galley.size());
     painter.galley(rect.min, galley, colour);
     rect
+}
+
+/// Flat menu trigger shared by the output, tracking and loudness rows.
+pub(super) fn choice_cell(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    id: &'static str,
+    label: &str,
+    enabled: bool,
+) -> egui::Response {
+    let mut response = ui.interact(
+        rect,
+        ui.id().with(id),
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, enabled, label));
+    let painter = ui.painter_at(rect);
+    if enabled {
+        if response.hovered() {
+            painter.rect_filled(rect.shrink(1.), 0., theme::HOVER);
+        }
+        response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    }
+    text(
+        &painter,
+        pos2(rect.left() + 10., rect.center().y),
+        rect.width() - 14.,
+        label,
+        FontId::proportional(11.5),
+        if enabled { theme::TEXT } else { theme::LABEL },
+    );
+    response
 }
 
 impl PlayerApp {
@@ -987,7 +1021,7 @@ impl PlayerApp {
         self.timeline_dragging = timeline.dragging;
     }
 
-    /// "Output | mode | device" over "Leveling | mode | state".
+    /// "Output | mode | device" over "Loudness | mode | state".
     fn draw_output_table(&mut self, ui: &mut egui::Ui, zone: Rect) {
         if zone.width() < 120.0 {
             return;
@@ -1038,18 +1072,10 @@ impl PlayerApp {
             FontId::proportional(11.5),
             theme::TEXT,
         );
-        let device = Rect::from_min_max(
-            pos2(columns[1] + 6.0, zone.top() + 6.0),
-            pos2(zone.right() - 8.0, middle - 5.0),
+        self.draw_device_cell(
+            ui,
+            Rect::from_min_max(pos2(columns[1], zone.top()), pos2(zone.right(), middle)),
         );
-        let mut device_ui = ui.new_child(
-            egui::UiBuilder::new()
-                .max_rect(device)
-                .layout(egui::Layout::left_to_right(egui::Align::Center)),
-        );
-        ui_kit::control_row(&mut device_ui);
-        device_ui.spacing_mut().interact_size.y = device.height();
-        self.device_combo(&mut device_ui, device.width());
         self.draw_leveling_cells(
             ui,
             Rect::from_min_max(
@@ -1063,19 +1089,8 @@ impl PlayerApp {
     #[cfg(macinrender_output)]
     pub(super) fn draw_leveling_cells(&mut self, ui: &mut egui::Ui, mode: Rect, state: Rect) {
         let label = super::leveling::mode_label(self.preferences.volume_leveling);
-        let response = ui.interact(mode, ui.id().with("leveling-mode"), Sense::click());
-        let painter = ui.painter_at(mode.union(state));
-        if response.hovered() {
-            painter.rect_filled(mode.shrink(1.0), 0.0, theme::HOVER);
-        }
-        text(
-            &painter,
-            pos2(mode.left() + 10.0, mode.center().y),
-            mode.width() - 14.0,
-            &label,
-            FontId::proportional(11.5),
-            theme::TEXT,
-        );
+        let response = choice_cell(ui, mode, "leveling-mode", &label, true);
+        let painter = ui.painter_at(state);
         egui::Popup::menu(&response).show(|ui| {
             for (value, name) in super::leveling::modes() {
                 ui.selectable_value(&mut self.preferences.volume_leveling, value, name);

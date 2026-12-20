@@ -190,6 +190,24 @@ const fn turnable(source: HeadSource) -> bool {
     !matches!(source, HeadSource::PoseBridge)
 }
 
+/// Use the same hardware availability and labels in all three source pickers.
+pub(super) fn source_choices(ui: &mut egui::Ui, source: HeadSource) -> Option<HeadSource> {
+    let mut chosen = None;
+    for option in HeadSource::ALL {
+        if ui
+            .add_enabled(
+                option.available(),
+                egui::Button::selectable(option == source, option.name()),
+            )
+            .clicked()
+        {
+            chosen = Some(option);
+            ui.close();
+        }
+    }
+    chosen
+}
+
 /// Draw the puck and report what it was asked to do.
 pub fn draw(
     ui: &mut egui::Ui,
@@ -233,17 +251,8 @@ pub fn draw(
         command = Some(Command::Recenter);
     }
     response.context_menu(|ui| {
-        for option in HeadSource::ALL {
-            if ui
-                .add_enabled(
-                    option.available(),
-                    egui::Button::selectable(option == source, option.name()),
-                )
-                .clicked()
-            {
-                command = Some(Command::Source(option));
-                ui.close();
-            }
+        if let Some(source) = source_choices(ui, source) {
+            command = Some(Command::Source(source));
         }
         ui.separator();
         if ui.button(tr::head_recenter()).clicked() {

@@ -1463,24 +1463,19 @@ impl PlayerApp {
         }
     }
 
-    #[allow(
-        clippy::too_many_lines,
-        reason = "the endpoint picker and header share one tightly coupled egui panel"
-    )]
-    /// The output device chooser: a combo box `width` wide that applies a
-    /// change itself.
-    pub(super) fn device_combo(&mut self, ui: &mut egui::Ui, width: f32) {
+    /// The route is already shown in its own cell. Keep the full endpoint
+    /// description available on hover, even when the system owns the device.
+    fn draw_device_cell(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
         let output = self.output.snapshot();
-        let devices = self.output.devices().to_vec();
-        let preferred = self.output.preferred_device().clone();
-        let preferred_label = match &preferred {
+        let devices = self.output.devices();
+        let preferred = self.output.preferred_device();
+        let preferred_label = match preferred {
             OutputDeviceSelection::SystemDefault if output.is_preview() => {
                 output.device_label().to_owned()
             }
             OutputDeviceSelection::SystemDefault => match output.phase() {
                 OutputPhase::Unavailable => tr::device_output_unavailable(),
-                OutputPhase::Idle => tr::device_system_default(),
-                _ => tr::device_system_default_with(output.device_label()),
+                _ => tr::device_system_default(),
             },
             #[cfg(all(windows_spatial_output, macinrender_output))]
             OutputDeviceSelection::WindowsSystemDefault { .. } => tr::device_system_default(),
@@ -1492,13 +1487,50 @@ impl PlayerApp {
                 )
             }
         };
+        let enabled = self.output.settings().mode.resolved() != SpatialBackendKind::SystemSpatial;
+        let response = shell::choice_cell(ui, rect, "output-device", &preferred_label, enabled);
+        let hint = if matches!(preferred, OutputDeviceSelection::SystemDefault)
+            && !output.is_preview()
+            && !matches!(output.phase(), OutputPhase::Idle | OutputPhase::Unavailable)
+        {
+            tr::device_system_default_with(output.device_label())
+        } else {
+            preferred_label
+        };
+        let response = response.on_hover_text(hint);
+        if !enabled {
+            return;
+        }
+        let mut selected = preferred.clone();
+        egui::Popup::menu(&response)
+            .width(rect.width().max(230.))
+            .show(|ui| {
+                ui.set_max_width(380.);
+                egui::ScrollArea::vertical()
+                    .max_height(260.)
+                    .show(ui, |ui| {
+                        self.device_choices(ui, &mut selected);
+                    });
+            });
+        if &selected != preferred {
+            let mut settings = self.output.settings().clone();
+            if settings.mode.resolved() == SpatialBackendKind::SafBinaural {
+                settings.stereo_device = selected;
+            } else {
+                settings.native_device = selected;
+            }
+            self.change_output_settings(settings, ui.ctx());
+        }
+    }
+
+    fn device_choices(&self, ui: &mut egui::Ui, selected: &mut OutputDeviceSelection) {
+        let output = self.output.snapshot();
+        let devices = self.output.devices();
         let source_objects = self
             .decoder
             .snapshot()
             .metrics()
             .map_or(0, DecodeMetrics::object_count);
-        let system_output =
-            self.output.settings().mode.resolved() == SpatialBackendKind::SystemSpatial;
         let default_device = devices.iter().find(|device| device.is_default());
         let required_objects = self.output.required_dynamic_objects(
             source_objects,
@@ -1526,93 +1558,58 @@ impl PlayerApp {
                 .or_else(|| self.output.device_catalog_error())
                 .map_or_else(tr::device_select_scene, str::to_owned)
         };
-        let mut selected = preferred.clone();
-        let popup_style = ui.style().clone();
-        let device_width = width;
-        ui.allocate_ui_with_layout(
-            egui::vec2(device_width, ui_kit::CONTROL_HEIGHT),
-            Layout::left_to_right(Align::Center),
-            |ui| {
-                if system_output {
-                    ui.disable();
-                }
-                egui::ComboBox::from_id_salt("output-device")
-                    .selected_text(preferred_label)
-                    .width(device_width)
-                    .truncate()
-                    .show_ui(ui, |ui| {
-                        ui.set_style(popup_style);
-                        let default_response = ui
-                            .add_enabled_ui(default_eligible, |ui| {
-                                ui.selectable_value(
-                                    &mut selected,
-                                    OutputDeviceSelection::SystemDefault,
-                                    tr::device_system_default(),
-                                )
-                            })
-                            .inner;
-                        if !default_eligible {
-                            let reason = default_device
-                                .and_then(|device| device.spatial_error())
-                                .map_or_else(
-                                    || tr::device_default_too_small(required_objects.unwrap_or(0)),
-                                    str::to_owned,
-                                );
-                            default_response.on_hover_text(reason);
-                        }
-                        ui.separator();
-                        for device in &devices {
-                            let required_objects = self.output.required_dynamic_objects(
-                                source_objects,
-                                self.scene_signature(),
-                                Some(device),
-                            );
-                            let capacity = device.max_dynamic_objects();
-                            let eligible = required_objects.is_none()
-                                || capacity.is_some_and(|available| {
-                                    available >= required_objects.unwrap_or(0)
-                                });
-                            let label = if device.is_default() {
-                                tr::device_default_suffix(device.label())
-                            } else {
-                                device.label().to_owned()
-                            };
-                            let response = ui
-                                .add_enabled_ui(eligible, |ui| {
-                                    ui.selectable_value(
-                                        &mut selected,
-                                        OutputDeviceSelection::EndpointId(device.id().to_owned()),
-                                        label,
-                                    )
-                                })
-                                .inner;
-                            if !eligible {
-                                let reason = device.spatial_error().map_or_else(
-                                    || {
-                                        tr::device_too_small(
-                                            capacity.unwrap_or(0),
-                                            required_objects.unwrap_or(0),
-                                        )
-                                    },
-                                    str::to_owned,
-                                );
-                                response.on_hover_text(reason);
-                            }
-                        }
-                        ui.separator();
-                        ui.add_enabled(false, egui::Label::new(device_detail));
-                    });
-            },
-        );
-        if selected != preferred {
-            let mut settings = self.output.settings().clone();
-            if settings.mode.resolved() == SpatialBackendKind::SafBinaural {
-                settings.stereo_device = selected;
-            } else {
-                settings.native_device = selected;
-            }
-            self.change_output_settings(settings, ui.ctx());
+        let default_response = ui
+            .add_enabled_ui(default_eligible, |ui| {
+                ui.selectable_value(
+                    selected,
+                    OutputDeviceSelection::SystemDefault,
+                    tr::device_system_default(),
+                )
+            })
+            .inner;
+        if !default_eligible {
+            let reason = default_device
+                .and_then(|device| device.spatial_error())
+                .map_or_else(
+                    || tr::device_default_too_small(required_objects.unwrap_or(0)),
+                    str::to_owned,
+                );
+            default_response.on_hover_text(reason);
         }
+        ui.separator();
+        for device in devices {
+            let required_objects = self.output.required_dynamic_objects(
+                source_objects,
+                self.scene_signature(),
+                Some(device),
+            );
+            let capacity = device.max_dynamic_objects();
+            let eligible = required_objects.is_none()
+                || capacity.is_some_and(|available| available >= required_objects.unwrap_or(0));
+            let label = if device.is_default() {
+                tr::device_default_suffix(device.label())
+            } else {
+                device.label().to_owned()
+            };
+            let response = ui
+                .add_enabled_ui(eligible, |ui| {
+                    ui.selectable_value(
+                        selected,
+                        OutputDeviceSelection::EndpointId(device.id().to_owned()),
+                        label,
+                    )
+                })
+                .inner;
+            if !eligible {
+                let reason = device.spatial_error().map_or_else(
+                    || tr::device_too_small(capacity.unwrap_or(0), required_objects.unwrap_or(0)),
+                    str::to_owned,
+                );
+                response.on_hover_text(reason);
+            }
+        }
+        ui.separator();
+        ui.add_enabled(false, egui::Label::new(device_detail));
     }
 
     fn scene_signature(&self) -> Option<&crate::decoder::SceneSignature> {
@@ -4535,10 +4532,8 @@ fn draw_head_page(
             egui::ComboBox::from_id_salt("head-source")
                 .selected_text(settings.head_source.name())
                 .show_ui(ui, |ui| {
-                    for source in crate::head_tracking::HeadSource::ALL {
-                        ui.add_enabled_ui(source.available(), |ui| {
-                            ui.selectable_value(&mut settings.head_source, source, source.name());
-                        });
+                    if let Some(source) = head_puck::source_choices(ui, settings.head_source) {
+                        settings.head_source = source;
                     }
                 });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
