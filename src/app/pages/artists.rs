@@ -290,7 +290,7 @@ impl PlayerApp {
         let lead = (tracks.version - strip.left() - wing).max(104.);
         let all = strip.with_max_x(strip.left() + lead);
         let area = strip.with_min_x(all.right());
-        let width = (tracks.version - area.left()).max(190.);
+        let width = (tracks.version - area.left()).max(160.);
         let mut change = selected;
         let choose = ui.interact(all, ui.id().with(("artist-all", id)), Sense::click());
         choose.widget_info(|| {

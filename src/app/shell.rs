@@ -487,10 +487,37 @@ pub(super) fn choice_cell(
         }
         response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
     }
+    let bar = rect.height() > 40.;
+    let inset = if bar && rect.width() < 75. { 3. } else { 10. };
+    let arrow = enabled && bar;
+    if arrow {
+        let centre = pos2(rect.right() - 11., rect.center().y);
+        painter.add(egui::Shape::convex_polygon(
+            vec![
+                centre + vec2(-4., -2.),
+                centre + vec2(4., -2.),
+                centre + vec2(0., 2.),
+            ],
+            theme::LABEL,
+            Stroke::NONE,
+        ));
+    }
+    let width = rect.width() - inset - if arrow { 20. } else { 4. };
+    let x = if arrow && id == "leveling-mode" {
+        (rect.right()
+            - 20.
+            - painter
+                .layout_no_wrap(label.to_owned(), FontId::proportional(11.5), theme::TEXT)
+                .size()
+                .x)
+            .max(rect.left() + inset)
+    } else {
+        rect.left() + inset
+    };
     text(
         &painter,
-        pos2(rect.left() + 10., rect.center().y),
-        rect.width() - 14.,
+        pos2(x, rect.center().y),
+        width,
         label,
         FontId::proportional(11.5),
         if enabled { theme::TEXT } else { theme::LABEL },
@@ -1025,13 +1052,48 @@ impl PlayerApp {
             );
             row.with_min_x(r.right() + 1.).with_max_x(divider)
         };
-        let backend = label(top, tr::shell_output());
-        super::settings_rows::text(
-            ui,
-            backend,
-            &super::backend_mode_name(self.output.settings().mode.resolved()),
-            theme::TEXT,
-        );
+        let name = super::backend_mode_name(self.output.settings().mode.resolved());
+        let output = tr::shell_output();
+        let width = divider - zone.left();
+        let name_width = painter
+            .layout_no_wrap(name.clone(), FontId::proportional(11.5), theme::TEXT)
+            .size()
+            .x;
+        let output_width = painter
+            .layout_no_wrap(output.clone(), FontId::proportional(11.), theme::LABEL)
+            .size()
+            .x;
+        let backend = top.with_max_x(divider);
+        if name_width + output_width + 24. <= width {
+            label(top, output);
+            painter.text(
+                pos2(divider - 9., top.center().y),
+                Align2::RIGHT_CENTER,
+                &name,
+                FontId::proportional(11.5),
+                theme::TEXT,
+            );
+        } else {
+            let label_height = 16.;
+            label(top.with_max_y(top.top() + label_height), output);
+            let text_area = backend.with_min_y(top.top() + label_height);
+            let g = painter.layout(
+                name.clone(),
+                FontId::proportional(10.5),
+                theme::TEXT,
+                width - 14.,
+            );
+            painter.galley(
+                pos2(
+                    top.left() + 8.,
+                    super::settings_rows::text_top(text_area, &g),
+                ),
+                g,
+                theme::TEXT,
+            );
+        }
+        ui.interact(backend, ui.id().with("library-output-mode"), Sense::hover())
+            .on_hover_text(name);
         self.draw_device_cell(ui, top.with_min_x(divider));
         self.draw_leveling_cells(
             ui,

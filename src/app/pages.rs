@@ -424,12 +424,19 @@ pub(super) fn button(
     };
     let painter = ui.painter();
     painter.rect(rect, 0.0, fill, Stroke::new(1.0, edge), StrokeKind::Inside);
-    let mut job = egui::text::LayoutJob::simple(
-        label.to_owned(),
-        FontId::proportional(12.),
-        ink,
-        (rect.width() - 8.).max(1.),
-    );
+    let width = (rect.width() - 8.).max(1.);
+    let font = if painter
+        .layout_no_wrap(label.to_owned(), FontId::proportional(12.), ink)
+        .size()
+        .x
+        > width
+    {
+        10.5
+    } else {
+        12.
+    };
+    let mut job =
+        egui::text::LayoutJob::simple(label.to_owned(), FontId::proportional(font), ink, width);
     job.halign = egui::Align::Center;
     job.wrap.max_rows = 1;
     let galley = painter.layout_job(job);
@@ -2270,7 +2277,7 @@ impl PlayerApp {
         painter.rect_filled(column, 0.0, theme::SIDE);
         vline(
             &painter,
-            column.right() + 1.0,
+            column.right() + 0.5,
             area.top(),
             area.bottom(),
             theme::RULE,
@@ -2453,7 +2460,7 @@ impl PlayerApp {
                 self.playlist_ui.toggle_management(i == 0);
             }
         }
-        let content = area.with_min_x(column.right() + 1.);
+        let content = area.with_min_x(column.right());
         let tracks = Tracks::new(area);
         hline(
             ui.painter(),

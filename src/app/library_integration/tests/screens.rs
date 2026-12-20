@@ -1057,3 +1057,83 @@ fn saved_tabs_stay_centred_and_switch_albums_and_artists_in_place() {
         time += 0.5;
     }
 }
+
+#[test]
+fn library_pages_share_layout_and_transport_at_all_supported_widths() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    crate::theme::install(&ctx);
+    settle(&mut app, &ctx);
+    let id = app.library.desired_browse.unwrap();
+    app.library
+        .mutate(Mutation::Add(id, vec![dir.path().join("test-row.ac4")]));
+    settle(&mut app, &ctx);
+    let mut catalog = sample_catalog();
+    catalog.songs[0].favourite = true;
+    catalog.artists[0].favourite = true;
+    catalog.albums[0].favourite = true;
+    app.library.catalog = Arc::new(catalog);
+    app.shell.pages.set_query("白鲸电台");
+    for lang in crate::i18n::Language::ALL {
+        crate::i18n::with_language(lang, || {
+            for (width, height, scale) in [
+                (920., 620., 1.),
+                (960., 680., 1.25),
+                (1024., 680., 1.5),
+                (1181., 760., 2.),
+                (1280., 730., 1.),
+                (1440., 730., 2.),
+            ] {
+                for page in [
+                    shell::Page::Songs,
+                    shell::Page::Artists,
+                    shell::Page::Playlists,
+                    shell::Page::Search,
+                    shell::Page::Favourites,
+                ] {
+                    app.shell.open(page.clone());
+                    let size =
+                        egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
+                    let mut input = egui::RawInput {
+                        screen_rect: Some(size),
+                        ..Default::default()
+                    };
+                    input
+                        .viewports
+                        .get_mut(&egui::ViewportId::ROOT)
+                        .unwrap()
+                        .native_pixels_per_point = Some(scale);
+                    let mut frame = ctx.run_ui(input, |ui| draw_window(&mut app, ui));
+                    frame.textures_delta.clear();
+                    let bottom = height - shell::BOTTOM_BAND;
+                    let coords =
+                        crate::app::library_grid::Tracks::new(size.with_min_x(shell::RAIL_WIDTH));
+                    for x in [coords.version, coords.layout, coords.duration] {
+                        assert!(frame.shapes.iter().any(|s|matches!(&s.shape,
+                            egui::Shape::LineSegment{points:[a,b],..} if (a.x-x).abs()<0.1 && (a.x-b.x).abs()<0.1 && a.y<bottom-72. && b.y>bottom-76.)),
+                            "{lang:?} {page:?} missing table edge {x} at {width}");
+                    }
+                    for s in &frame.shapes {
+                        let egui::Shape::Text(t) = &s.shape else {
+                            continue;
+                        };
+                        let r = t.visual_bounding_rect();
+                        if r.left() < shell::RAIL_WIDTH || !r.is_positive() {
+                            continue;
+                        }
+                        let label = &t.galley.job.text;
+                        if (r.center().y < shell::TOP_BAND || r.top() >= bottom)
+                            && s.clip_rect.contains(r.center())
+                        {
+                            assert!(
+                                !t.galley.elided && s.clip_rect.expand(1.).contains_rect(r),
+                                "{lang:?} {width} {page:?} {label} {r:?} in {:?}",
+                                s.clip_rect
+                            );
+                        }
+                    }
+                }
+            }
+        });
+    }
+}
