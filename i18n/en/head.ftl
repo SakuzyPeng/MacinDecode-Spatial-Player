@@ -70,3 +70,7 @@ head-puck-hint-turnable =
 head-puck-hint-sensor =
     Double-click to recentre the sensor · right-click for the source
     R recentre · H hold
+
+head-view = Preview view
+head-status = Tracking status
+head-presets = Presets

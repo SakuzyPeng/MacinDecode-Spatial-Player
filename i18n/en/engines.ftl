@@ -53,3 +53,5 @@ speakers-lfe-routing = LFE routing
 speakers-lfe-copy = Equal-power copy
 speakers-lfe-direct = Direct
 speakers-lfe-note = Equal-power copy duplicates only one audible LFE. When both have signal, each passes through at its original level.
+
+speakers-geometry-title = System geometry

@@ -69,3 +69,7 @@ head-puck-hint-turnable =
 head-puck-hint-sensor =
     双击让传感器回中 · 右键选择来源
     R 回中 · H 保持
+
+head-view = 预览视角
+head-status = 追踪状态
+head-presets = 快捷姿态

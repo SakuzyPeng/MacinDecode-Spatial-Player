@@ -776,6 +776,7 @@ impl PlayerApp {
                                     | SettingsSection::Visual
                                     | SettingsSection::Head
                                     | SettingsSection::Speakers
+                                    | SettingsSection::WindowsPassthrough
                             ) {
                             egui::Margin::ZERO
                         } else {
@@ -818,23 +819,27 @@ impl PlayerApp {
                                     });
                                 }
                                 SettingsSection::WindowsPassthrough => {
-                                    ui_kit::card(ui, |ui| {
-                                        ui_kit::section_title(ui, &tr::settings_windows_pipeline());
-                                        ui.label(
-                                            RichText::new(tr::settings_windows_pipeline_body())
-                                                .size(11.5)
-                                                .color(theme::MUTED),
-                                        );
-                                        ui.add_space(10.0);
-                                        if ui_kit::primary_button(
-                                            ui,
-                                            &tr::settings_windows_configure_head(),
-                                        )
-                                        .clicked()
-                                        {
-                                            self.select_settings_section(SettingsSection::Head);
-                                        }
-                                    });
+                                    let band = rows::band(ui, 2. * super::shell::CELL);
+                                    let body =
+                                        rows::label(ui, band, &tr::settings_windows_pipeline());
+                                    let [info, action] = rows::tail(ui, body, 180.);
+                                    rows::text(
+                                        ui,
+                                        info,
+                                        &tr::settings_windows_pipeline_body(),
+                                        theme::LABEL,
+                                    );
+                                    if rows::action(
+                                        ui,
+                                        action,
+                                        &tr::settings_windows_configure_head(),
+                                        rows::Style::Plain,
+                                        true,
+                                    )
+                                    .clicked()
+                                    {
+                                        self.select_settings_section(SettingsSection::Head);
+                                    }
                                 }
                                 SettingsSection::Headphones => {
                                     if settings.hptf_applicable() {
@@ -870,9 +875,13 @@ impl PlayerApp {
                                 SettingsSection::Head => {
                                     let mode = settings.mode.resolved();
                                     if fixed_bed {
-                                        ui_kit::card(ui, |ui| {
-                                            ui.label(tr::settings_head_paused());
-                                        });
+                                        let band = rows::band(ui, super::shell::CELL);
+                                        rows::text(
+                                            ui,
+                                            band,
+                                            &tr::settings_head_paused(),
+                                            theme::LABEL,
+                                        );
                                         return;
                                     }
                                     ui.add_enabled_ui(editable, |ui| {
@@ -890,15 +899,12 @@ impl PlayerApp {
                                         if settings.head_source
                                             == crate::head_tracking::HeadSource::PoseBridge
                                         {
-                                            ui.add_space(10.0);
-                                            ui_kit::card(ui, |ui| {
-                                                *recenter |= self.bridge_ui.draw_summary(
-                                                    ui,
-                                                    head,
-                                                    self.output.posebridge(),
-                                                    mode.carries_head_orientation(),
-                                                );
-                                            });
+                                            *recenter |= self.bridge_ui.draw_summary(
+                                                ui,
+                                                head,
+                                                self.output.posebridge(),
+                                                mode.carries_head_orientation(),
+                                            );
                                         }
                                     });
                                 }

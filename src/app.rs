@@ -1918,14 +1918,25 @@ impl PlayerApp {
 
     fn draw_speaker_settings(&self, ui: &mut egui::Ui, settings: &mut OutputSettings) {
         if let Some(layout) = self.discrete_bed() {
-            ui_kit::card(ui, |ui| {
-                ui.label(RichText::new(tr::speakers_discrete(layout.label())).strong());
-                ui.label(tr::speakers_discrete_note());
-                #[cfg(all(target_os = "macos", macinrender_output))]
-                if layout == crate::backend::SystemBed::Immersive(SpeakerLayout::SevenOneFour) {
-                    ui.checkbox(&mut settings.atmos_label_assist, tr::speakers_atmos_label());
-                }
-            });
+            let mut table = settings_rows::Rows::default();
+            let value = table.row(ui, &tr::speakers_layout());
+            settings_rows::text(
+                ui,
+                value,
+                &tr::speakers_discrete(layout.label()),
+                theme::TEXT,
+            );
+            let note = table.full(ui);
+            settings_rows::text(ui, note, &tr::speakers_discrete_note(), theme::LABEL);
+            #[cfg(all(target_os = "macos", macinrender_output))]
+            if layout == crate::backend::SystemBed::Immersive(SpeakerLayout::SevenOneFour) {
+                table.toggle(
+                    ui,
+                    &tr::speakers_atmos_label(),
+                    &mut settings.atmos_label_assist,
+                    &tr::speakers_atmos_label_hint(),
+                );
+            }
             return;
         }
         let support = self.output.triple_balance_support(settings.layout);
@@ -4443,80 +4454,98 @@ fn draw_speakers_page(
     geometry: &str,
     offers_8144: bool,
 ) {
-    ui_kit::card(ui, |ui| {
-        ui_kit::horizontal_controls(ui, |ui| {
-            ui.label(RichText::new(tr::speakers_renderer()).strong());
-            egui::ComboBox::from_id_salt("speaker-renderer")
-                .selected_text(settings.speaker_renderer.label())
-                .show_ui(ui, |ui| {
-                    speaker_renderer_choices(ui, settings, triple_balance);
-                });
-        });
-        ui.add_space(4.0);
-        ui_kit::horizontal_controls(ui, |ui| {
-            ui.label(RichText::new(tr::speakers_layout()).strong());
-            let choices: Vec<_> = SpeakerLayout::ALL
-                .into_iter()
-                .filter(|layout| *layout != SpeakerLayout::EightOneFourFour || offers_8144)
-                .map(|layout| (layout, layout.label()))
-                .collect();
-            ui_kit::segmented(ui, &mut settings.layout, &choices);
-        });
-        if settings.layout == SpeakerLayout::EightOneFourFour && !offers_8144 {
-            ui.label(tr::speakers_8144_unconfirmed());
-        }
-        ui.add_space(4.0);
-        ui.label(
-            RichText::new(tr::speakers_geometry(geometry))
-                .size(11.0)
-                .color(theme::MUTED),
-        );
-        if settings.speaker_renderer == SpeakerRenderer::TripleBalance {
-            ui.checkbox(
+    use settings_rows as rows;
+    let mut table = rows::Rows::default();
+    let renderer = table.row(ui, &tr::speakers_renderer());
+    let [menu, description] = rows::split(ui, renderer);
+    let trigger = rows::menu(
+        ui,
+        menu,
+        "speaker-renderer",
+        settings.speaker_renderer.label(),
+        true,
+    );
+    egui::Popup::menu(&trigger).show(|ui| speaker_renderer_choices(ui, settings, triple_balance));
+    rows::text(
+        ui,
+        description,
+        &tr::engine_speakers_summary(),
+        theme::LABEL,
+    );
+    let layouts = SpeakerLayout::ALL
+        .into_iter()
+        .filter(|layout| *layout != SpeakerLayout::EightOneFourFour || offers_8144)
+        .map(|layout| (layout, layout.label().to_owned()))
+        .collect::<Vec<_>>();
+    let layout = table.row(ui, &tr::speakers_layout());
+    rows::choices(
+        ui,
+        layout,
+        "speaker-layout",
+        &mut settings.layout,
+        &layouts,
+        true,
+    );
+    if settings.layout == SpeakerLayout::EightOneFourFour && !offers_8144 {
+        let note = rows::band(ui, ui_kit::NAV_CELL_HEIGHT);
+        rows::text(ui, note, &tr::speakers_8144_unconfirmed(), theme::WARNING);
+    }
+    ui.add_enabled_ui(
+        settings.speaker_renderer == SpeakerRenderer::TripleBalance,
+        |ui| {
+            table.toggle(
+                ui,
+                &tr::speakers_metadata_compatibility(),
                 &mut settings.triple_balance_metadata_compatibility,
-                tr::speakers_metadata_compatibility(),
-            );
-            ui.label(
-                RichText::new(tr::speakers_metadata_compatibility_hint())
-                    .size(11.5)
-                    .color(theme::MUTED),
-            );
-        }
-        #[cfg(all(target_os = "macos", macinrender_output))]
-        {
-            ui.add_space(8.0);
-            ui_kit::hairline(ui);
-            ui.add_space(8.0);
-            let applicable = settings.atmos_label_applicable(None);
-            let label = tr::speakers_atmos_label();
-            ui_kit::setting_row(ui, &label, Some(&tr::speakers_atmos_label_hint()), |ui| {
-                ui.add_enabled_ui(applicable, |ui| {
-                    ui_kit::toggle_switch_with_label(ui, &mut settings.atmos_label_assist, &label);
-                });
-            });
-        }
-        if settings.offers_lfe_routing() {
-            ui.add_space(8.0);
-            ui_kit::hairline(ui);
-            ui.add_space(8.0);
-            ui_kit::horizontal_controls(ui, |ui| {
-                ui.label(RichText::new(tr::speakers_lfe_routing()).strong());
-                let (copy, direct) = (tr::speakers_lfe_copy(), tr::speakers_lfe_direct());
-                ui_kit::segmented(
-                    ui,
-                    &mut settings.split_lfe,
-                    &[(true, copy.as_str()), (false, direct.as_str())],
-                );
-            });
-            if lfe_count > 1 {
-                ui.label(
-                    RichText::new(tr::speakers_lfe_note())
-                        .size(11.0)
-                        .color(theme::MUTED),
-                );
-            }
-        }
-    });
+                &tr::speakers_metadata_compatibility_hint(),
+            )
+        },
+    );
+    #[cfg(all(target_os = "macos", macinrender_output))]
+    {
+        let app = settings.atmos_label_applicable(None);
+        ui.add_enabled_ui(app, |ui| {
+            table.toggle(
+                ui,
+                &tr::speakers_atmos_label(),
+                &mut settings.atmos_label_assist,
+                &tr::speakers_atmos_label_hint(),
+            )
+        });
+    }
+    if cfg!(target_os = "macos") {
+        let routing = table.row(ui, &tr::speakers_lfe_routing());
+        let [control, note] = rows::split(ui, routing);
+        let enabled = settings.offers_lfe_routing();
+        rows::choices(
+            ui,
+            control,
+            "lfe-routing",
+            &mut settings.split_lfe,
+            &[
+                (true, tr::speakers_lfe_copy()),
+                (false, tr::speakers_lfe_direct()),
+            ],
+            enabled,
+        );
+        let info = if enabled {
+            tr::speakers_lfe_note()
+        } else {
+            tr::output_not_applicable()
+        };
+        rows::text(
+            ui,
+            note,
+            &info,
+            if lfe_count > 1 && enabled {
+                theme::TEXT
+            } else {
+                theme::LABEL
+            },
+        );
+    }
+    let cell = table.row(ui, &tr::speakers_geometry_title());
+    rows::text(ui, cell, &tr::speakers_geometry(geometry), theme::TEXT);
 }
 
 /// The head page: where the listener is facing, and who decides that.
@@ -4535,114 +4564,126 @@ fn draw_head_page(
     camera: &mut ui_kit::HeadCamera,
     skin: Option<&scene3d::skin::Skin>,
 ) -> (Option<[f32; 3]>, bool) {
-    let mut manual = None;
-    let mut recenter = false;
+    use crate::head_tracking::HeadSource;
+    use settings_rows::{self as rows, Style};
     if !mode.carries_head_orientation() {
-        ui_kit::card(ui, |ui| {
-            ui.label(tr::head_system());
-        });
+        let cell = rows::band(ui, ui_kit::NAV_CELL_HEIGHT);
+        rows::text(ui, cell, &tr::head_system(), theme::LABEL);
         return (None, false);
     }
-
-    ui_kit::card(ui, |ui| {
-        ui_kit::horizontal_controls(ui, |ui| {
-            ui.label(RichText::new(tr::head_orientation()).strong());
-            egui::ComboBox::from_id_salt("head-source")
-                .selected_text(settings.head_source.name())
-                .show_ui(ui, |ui| {
-                    if let Some(source) = head_puck::source_choices(ui, settings.head_source) {
-                        settings.head_source = source;
-                    }
-                });
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let views = ui_kit::HeadCamera::ALL.map(|(view, _)| (view, head_camera_name(view)));
-                let views: Vec<_> = views
-                    .iter()
-                    .map(|(view, name)| (*view, name.as_str()))
-                    .collect();
-                ui_kit::segmented(ui, camera, &views);
-            });
-        });
-
-        ui.add_space(10.0);
-        let mut angles = head.pose.euler();
-        let mut changed = false;
-        let interactive = settings.head_source != crate::head_tracking::HeadSource::PoseBridge;
-
-        ui.horizontal_top(|ui| {
-            let head_out = ui_kit::draw_head_3d(
-                ui,
-                egui::vec2(228.0, 204.0),
-                &mut angles,
-                interactive,
-                *camera,
-                skin,
+    let mut table = rows::Rows::default();
+    let sources = table.row(ui, &tr::head_orientation());
+    for (index, source) in HeadSource::ALL.into_iter().enumerate() {
+        let cell = rows::part(sources, index, HeadSource::ALL.len());
+        if index > 0 {
+            pages::vline(
+                ui.painter(),
+                cell.left(),
+                cell.top(),
+                cell.bottom(),
+                theme::RULE_SOFT,
             );
-            changed |= head_out.changed;
-            recenter |= head_out.recenter;
-
-            ui.add_space(12.0);
-            ui.vertical(|ui| {
-                ui_kit::section_title(ui, &tr::head_euler());
-                ui.add_enabled_ui(interactive, |ui| {
-                    let axes = [tr::head_yaw(), tr::head_pitch(), tr::head_roll()];
-                    for (index, label) in axes.into_iter().enumerate() {
-                        ui.horizontal(|ui| {
-                            let limit = if index == 1 { 85.0 } else { 180.0 };
-                            let axis_label = ui.add_sized(
-                                [44.0, 22.0],
-                                egui::Label::new(RichText::new(label).strong()),
-                            );
-                            changed |= ui
-                                .add_sized(
-                                    [84.0, 32.0],
-                                    egui::DragValue::new(&mut angles[index])
-                                        .speed(0.5)
-                                        .range(-limit..=limit)
-                                        .suffix("°"),
-                                )
-                                .labelled_by(axis_label.id)
-                                .changed();
-                        });
-                    }
-                });
-                ui.add_space(6.0);
-                if interactive {
-                    ui.horizontal_wrapped(|ui| {
-                        for (title, preset) in [
-                            (tr::head_preset_left(), [45.0, 0.0, 0.0]),
-                            (tr::head_preset_right(), [-45.0, 0.0, 0.0]),
-                            (tr::head_preset_up(), [0.0, 30.0, 0.0]),
-                            (tr::head_preset_tilt(), [15.0, -10.0, 22.0]),
-                        ] {
-                            if ui.add(egui::Button::new(title).small()).clicked() {
-                                angles = preset;
-                                changed = true;
-                            }
-                        }
-                    });
-                    ui.add_space(6.0);
-                }
-                ui.horizontal_wrapped(|ui| {
-                    recenter |= ui.button(tr::head_recenter()).clicked();
-                    ui_kit::badge(ui, &head.status.name(), BadgeTone::Neutral);
-                });
-                if interactive {
-                    ui.add_space(4.0);
-                    ui.label(
-                        RichText::new(tr::head_drag_hint())
-                            .size(10.5)
-                            .color(theme::MUTED),
-                    );
-                }
-            });
-        });
-
-        if changed && interactive {
-            manual = Some(angles);
-            settings.head_source = crate::head_tracking::HeadSource::Manual;
         }
-    });
+        if rows::action(
+            ui,
+            cell,
+            &source.tag(),
+            Style::Choice(settings.head_source == source),
+            source.available(),
+        )
+        .on_hover_text(source.name())
+        .clicked()
+        {
+            settings.head_source = source;
+        }
+    }
+    let view = table.row(ui, &tr::head_view());
+    rows::choices(
+        ui,
+        view,
+        "head-camera",
+        camera,
+        &ui_kit::HeadCamera::ALL.map(|(view, _)| (view, head_camera_name(view))),
+        true,
+    );
+    let status = table.row(ui, &tr::head_status());
+    rows::text(ui, status, &head.status.name(), theme::TEXT);
+    let mut angles = head.pose.euler();
+    let interactive = settings.head_source != HeadSource::PoseBridge;
+    let size = 4. * ui_kit::NAV_CELL_HEIGHT;
+    let panel = rows::band(ui, size);
+    let [preview, controls] = rows::cut(ui, panel, size.min(panel.width() * 0.46));
+    let mut canvas = rows::child(ui, preview);
+    let head_out = ui_kit::draw_head_3d(
+        &mut canvas,
+        preview.size(),
+        &mut angles,
+        interactive,
+        *camera,
+        skin,
+    );
+    let mut changed = head_out.changed;
+    let mut recenter = head_out.recenter;
+    let mut inner = rows::child(ui, controls);
+    let ui = &mut inner;
+    for (index, name) in [tr::head_yaw(), tr::head_pitch(), tr::head_roll()]
+        .into_iter()
+        .enumerate()
+    {
+        let line = table.full(ui);
+        let [title, adjust] = rows::cut(ui, line, 84_f32.min(line.width() * 0.3));
+        rows::text(ui, title, &name, theme::LABEL);
+        let limit = if index == 1 { 85. } else { 180. };
+        changed |= rows::adjust(ui, adjust, &mut angles[index], limit, "°", 1, interactive);
+    }
+    let presets = table.full(ui);
+    let [title, actions] = rows::cut(ui, presets, 84_f32.min(presets.width() * 0.3));
+    rows::text(ui, title, &tr::head_presets(), theme::LABEL);
+    for (index, (name, value)) in [
+        (tr::head_preset_left(), [45., 0., 0.]),
+        (tr::head_preset_right(), [-45., 0., 0.]),
+        (tr::head_preset_up(), [0., 30., 0.]),
+        (tr::head_preset_tilt(), [15., -10., 22.]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let r = rows::part(actions, index, 4);
+        if index > 0 {
+            pages::vline(
+                ui.painter(),
+                r.left(),
+                r.top(),
+                r.bottom(),
+                theme::RULE_SOFT,
+            );
+        }
+        if rows::action(ui, r, &name, Style::Plain, interactive).clicked() {
+            angles = value;
+            changed = true;
+        }
+    }
+    let reset = table.full(ui);
+    let can_recenter = interactive;
+    #[cfg(posebridge_input)]
+    let can_recenter =
+        can_recenter || matches!(head.status, crate::head_tracking::HeadStatus::BridgeActive);
+    recenter |= rows::action(ui, reset, &tr::head_recenter(), Style::Plain, can_recenter).clicked();
+    let hint = table.full(ui);
+    rows::text(
+        ui,
+        hint,
+        &if interactive {
+            tr::head_drag_hint()
+        } else {
+            tr::head_source_posebridge()
+        },
+        theme::LABEL,
+    );
+    let manual = (changed && interactive).then_some(angles);
+    if manual.is_some() {
+        settings.head_source = HeadSource::Manual;
+    }
     (manual, recenter)
 }
 

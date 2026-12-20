@@ -37,9 +37,21 @@ impl Rows {
     }
 
     pub(crate) fn toggle(&mut self, ui: &mut Ui, label: &str, on: &mut bool, note: &str) {
-        let cell = self.row(ui, label);
+        let row = self.full(ui);
+        let cell = self::label(ui, row, label);
+        let response = ui.interact(
+            row.with_max_x(cell.left()),
+            ui.next_auto_id().with("switch-label"),
+            Sense::click(),
+        );
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), *on, label)
+        });
+        if response.clicked() {
+            *on = !*on;
+        }
         let [value, detail] = cut(ui, cell, 180_f32.min(cell.width() * 0.44));
-        boolean(ui, value, on, label);
+        boolean(ui, value, on);
         text(ui, detail, note, theme::TEXT_SECONDARY);
     }
 }
@@ -406,17 +418,8 @@ pub(crate) fn choices<T: Copy + PartialEq>(
     *value != before
 }
 
-/// Binary settings expose their descriptive name as well as the two choices.
-pub(crate) fn boolean(ui: &mut Ui, cell: Rect, on: &mut bool, label: &str) {
+pub(crate) fn boolean(ui: &mut Ui, cell: Rect, on: &mut bool) {
     let mut inner = child(ui, cell);
-    let id = inner.next_auto_id().with("toggle");
-    let response = inner.interact(cell, id, Sense::click());
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::Checkbox, inner.is_enabled(), *on, label)
-    });
-    if response.clicked() {
-        *on = !*on;
-    }
     choices(
         &mut inner,
         cell,
@@ -446,4 +449,57 @@ pub(crate) fn filter(ui: &mut Ui, cell: Rect, query: &mut String, hint: &str) {
             .hint_text(hint)
             .vertical_align(egui::Align::Center),
     );
+}
+
+/// Keep the drag editor at a stable width as signs and digits change.
+pub(crate) fn adjust(
+    ui: &mut Ui,
+    cell: Rect,
+    value: &mut f32,
+    limit: f32,
+    suffix: &str,
+    precision: usize,
+    enabled: bool,
+) -> bool {
+    let [rail, number] = tail(ui, cell, if suffix == "°" { 88. } else { 100. });
+    let mut inner = child(ui, cell);
+    if !enabled {
+        inner.disable();
+    }
+    let mut changed = false;
+    if rail.width() > 36. {
+        let mut track = child(&mut inner, rail.shrink2(vec2(10., 0.)));
+        track.spacing_mut().slider_width = track.available_width();
+        changed = track
+            .horizontal_centered(|ui| {
+                ui.add(crate::ui_kit::slider(
+                    egui::Slider::new(value, -limit..=limit)
+                        .show_value(false)
+                        .fixed_decimals(precision),
+                ))
+            })
+            .inner
+            .changed();
+    }
+    let rect = Rect::from_center_size(number.center(), vec2(number.width() - 4., 32.));
+    let mut editor = child(&mut inner, rect);
+    editor.visuals_mut().widgets.inactive.bg_stroke = egui::Stroke::NONE;
+    editor.visuals_mut().widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+    changed
+        | editor
+            .add_sized(
+                rect.size(),
+                egui::DragValue::new(value)
+                    .range(-limit..=limit)
+                    .suffix(suffix)
+                    .speed(if suffix == "°" {
+                        0.5
+                    } else if precision == 1 {
+                        0.1
+                    } else {
+                        0.01
+                    })
+                    .fixed_decimals(precision),
+            )
+            .changed()
 }

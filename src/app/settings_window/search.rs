@@ -89,6 +89,9 @@ fn output_terms() -> Vec<String> {
 fn head_terms() -> Vec<String> {
     let mut labels = vec![
         tr::head_orientation(),
+        tr::head_status(),
+        tr::head_view(),
+        tr::head_presets(),
         tr::head_euler(),
         tr::head_yaw(),
         tr::head_pitch(),
@@ -168,6 +171,7 @@ fn speaker_terms() -> Vec<String> {
         SpeakerRenderer::SafVbap.label().to_owned(),
         SpeakerRenderer::TripleBalance.label().to_owned(),
         tr::speakers_layout(),
+        tr::speakers_geometry_title(),
         tr::speakers_metadata_compatibility(),
     ];
     labels.extend(SpeakerLayout::ALL.map(|layout| layout.label().to_owned()));

@@ -46,3 +46,5 @@ speakers-lfe-routing = LFE 路由
 speakers-lfe-copy = 等功率复制
 speakers-lfe-direct = 直通
 speakers-lfe-note = 等功率复制只复制一路有声的 LFE。两路都有信号时，各自按原电平直通。
+
+speakers-geometry-title = 系统几何

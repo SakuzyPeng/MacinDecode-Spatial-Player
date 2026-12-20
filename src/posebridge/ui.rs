@@ -172,38 +172,51 @@ impl Panel {
         service: &Service,
         enabled: bool,
     ) -> bool {
+        use crate::app::settings_rows as rows;
         let view = service.view();
+        let mut table = rows::Rows::default();
         if !enabled {
-            ui.label(tr::head_bridge_output());
+            let row = table.full(ui);
+            rows::text(ui, row, &tr::head_bridge_output(), crate::theme::LABEL);
         }
-        ui.label(head.status.name());
-        if let Some(detail) = summary_detail(&view) {
-            ui.colored_label(phase_tone(view.phase), detail);
-        }
-        let mut recenter = false;
-        ui.horizontal(|ui| {
-            if ui.button(tr::head_bridge_panel()).clicked() {
-                self.open = true;
-                // The panel can already exist behind the player or minimized.
-                // Restore it only on an explicit click, never on every repaint.
-                let viewport = egui::ViewportId::from_hash_of("posebridge-device");
-                for command in [
-                    egui::ViewportCommand::Minimized(false),
-                    egui::ViewportCommand::Visible(true),
-                    egui::ViewportCommand::Focus,
-                ] {
-                    ui.ctx().send_viewport_cmd_to(viewport, command);
-                }
+        let actions = table.row(ui, "PoseBridge");
+        let [panel, reset] = rows::cut(ui, actions, actions.width() / 2.);
+        if rows::action(
+            ui,
+            panel,
+            &tr::head_bridge_panel(),
+            rows::Style::Primary,
+            true,
+        )
+        .clicked()
+        {
+            self.open = true;
+            // The panel can already exist behind the player or minimized.
+            // Restore it only on an explicit click, never on every repaint.
+            let viewport = egui::ViewportId::from_hash_of("posebridge-device");
+            for command in [
+                egui::ViewportCommand::Minimized(false),
+                egui::ViewportCommand::Visible(true),
+                egui::ViewportCommand::Focus,
+            ] {
+                ui.ctx().send_viewport_cmd_to(viewport, command);
             }
-            recenter = ui
-                .add_enabled(
-                    matches!(head.status, crate::head_tracking::HeadStatus::BridgeActive),
-                    egui::Button::new(tr::head_bridge_recenter()),
-                )
-                .clicked();
-        });
+        }
+        let recenter = rows::action(
+            ui,
+            reset,
+            &tr::head_bridge_recenter(),
+            rows::Style::Plain,
+            matches!(head.status, crate::head_tracking::HeadStatus::BridgeActive),
+        )
+        .clicked();
+        if let Some(detail) = summary_detail(&view) {
+            let row = table.full(ui);
+            rows::text(ui, row, &detail, phase_tone(view.phase));
+        }
         if let Some(error) = self.error.as_ref().or(view.error.as_ref()) {
-            ui.colored_label(crate::theme::WARNING, error);
+            let row = table.full(ui);
+            rows::text(ui, row, error, crate::theme::WARNING);
         }
         if view.phase.busy() {
             ui.ctx().request_repaint_after(repaint_interval(view.phase));
