@@ -110,3 +110,8 @@ settings-search-hint = Search settings
 settings-search-none = No setting matches “{ $query }”.
 settings-search-section = Section
 settings-search-matches = Settings
+
+settings-hrtf-short = Free-field binaural audio with SOFA
+settings-room-short = Direct sound, early reflections and reverb
+settings-speakers-short = Multichannel or system spatial audio
+settings-windows-short = Object and channel passthrough

@@ -54,3 +54,7 @@ catalog-current-hrir = 当前 HRIR
 catalog-filter = 筛选托管目录
 catalog-empty = 没有匹配的文件
 catalog-selected = 已选用
+
+speakers-objects-note = 对象音频按所选扬声器布局渲染
+speakers-compatibility-note = 限制越界位置，头部锁定的对象按场景固定。
+speakers-atmos-note = 仅用于 7.1.4 系统空间音频，不改变解码结果。

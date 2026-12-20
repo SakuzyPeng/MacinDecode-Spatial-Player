@@ -261,7 +261,14 @@ fn draw_engine_status(
         status = status.with_min_x(status.left() + width - 9.);
     }
     if status.width() > 54. {
-        rows::text(ui, status, &subtitle, theme::TEXT_SECONDARY);
+        let short = match engine {
+            Some(ActiveEngine::SafHrtf) => tr::settings_hrtf_short(),
+            Some(ActiveEngine::Room) => tr::settings_room_short(),
+            Some(ActiveEngine::Speakers) => tr::settings_speakers_short(),
+            Some(ActiveEngine::WindowsPassthrough) => tr::settings_windows_short(),
+            None => subtitle.clone(),
+        };
+        rows::text(ui, status, &short, theme::TEXT_SECONDARY).on_hover_text(subtitle);
     }
 }
 

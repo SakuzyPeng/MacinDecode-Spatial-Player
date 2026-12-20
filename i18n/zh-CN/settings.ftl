@@ -106,3 +106,8 @@ settings-search-hint = 搜索设置
 settings-search-none = 没有与“{ $query }”匹配的设置。
 settings-search-section = 分区
 settings-search-matches = 设置项
+
+settings-hrtf-short = SOFA 自由场双耳渲染
+settings-room-short = 直达声、早期反射与后期混响
+settings-speakers-short = 多声道或系统空间音频
+settings-windows-short = 对象与声道直通

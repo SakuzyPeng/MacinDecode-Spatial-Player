@@ -265,3 +265,80 @@ fn flow_links_open_the_running_renderer_without_switching_modes() {
     assert_eq!(app.settings_section, SettingsSection::Room);
     assert_eq!(app.output.settings(), &old);
 }
+
+#[test]
+fn all_settings_pages_keep_the_first_grid_boundary_below_the_fixed_toolbar() {
+    use SettingsSection::{
+        About, Head, Headphones, Language, Library, Output, Room, SafHrtf, Speakers, Visual,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    configure_output(&mut app, &ctx);
+    for lang in crate::i18n::Language::ALL {
+        crate::i18n::with_language(lang, || {
+            for (w, h, scale) in [(920., 620., 1.), (1180., 760., 1.5), (1512., 866., 2.)] {
+                let left = shell::RAIL_WIDTH + SIDEBAR_WIDTH;
+                let top = shell::TOP_BAND;
+                let bottom = h - shell::BOTTOM_BAND;
+                for section in [
+                    Output, SafHrtf, Room, Speakers, Headphones, Head, Visual, Language, Library,
+                    About,
+                ] {
+                    app.settings_section = section;
+                    let mut raw = egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(w, h),
+                        )),
+                        ..Default::default()
+                    };
+                    raw.viewports
+                        .get_mut(&egui::ViewportId::ROOT)
+                        .unwrap()
+                        .native_pixels_per_point = Some(scale);
+                    let mut frame = ctx.run_ui(raw, |ui| draw_window(&mut app, ui));
+                    frame.textures_delta.clear();
+                    let mut rules = Vec::new();
+                    for s in &frame.shapes {
+                        if let egui::Shape::LineSegment { points: [a, b], .. } = &s.shape
+                            && (a.x - left).abs() < 0.1
+                            && (b.x - w).abs() < 1.
+                            && (a.y - b.y).abs() < 0.1
+                        {
+                            rules.push(a.y + 0.5 - top);
+                        }
+                        let egui::Shape::Text(t) = &s.shape else {
+                            continue;
+                        };
+                        let r = t.visual_bounding_rect();
+                        if !r.is_positive() || r.center().x <= left || r.bottom() > bottom {
+                            continue;
+                        }
+                        if s.clip_rect.contains(r.center()) {
+                            assert!(
+                                !t.galley.elided && s.clip_rect.expand(1.).contains_rect(r),
+                                "{lang:?} {section:?} {w} clipped '{}' {r:?} in {:?}",
+                                t.galley.job.text,
+                                s.clip_rect
+                            );
+                        }
+                        assert!(
+                            r.left() >= left - 1. && r.right() <= w + 1.,
+                            "{section:?} {} {r:?}",
+                            t.galley.job.text
+                        );
+                    }
+                    let boundary = if section == Library {
+                        crate::ui_kit::table::HEADER
+                    } else {
+                        2. * shell::CELL
+                    };
+                    assert!(
+                        rules.iter().any(|y| (y - boundary).abs() < 0.1),
+                        "{lang:?} {section:?} {w} {rules:?}"
+                    );
+                }
+            }
+        });
+    }
+}

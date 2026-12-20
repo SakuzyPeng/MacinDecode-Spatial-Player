@@ -36,7 +36,13 @@ impl Rows {
         label(ui, row, name)
     }
 
-    pub(crate) fn toggle(&mut self, ui: &mut Ui, label: &str, on: &mut bool, note: &str) {
+    pub(crate) fn toggle(
+        &mut self,
+        ui: &mut Ui,
+        label: &str,
+        on: &mut bool,
+        note: &str,
+    ) -> egui::Response {
         let row = self.full(ui);
         let cell = self::label(ui, row, label);
         let response = ui.interact(
@@ -52,7 +58,7 @@ impl Rows {
         }
         let [value, detail] = cut(ui, cell, 180_f32.min(cell.width() * 0.44));
         boolean(ui, value, on);
-        text(ui, detail, note, theme::TEXT_SECONDARY);
+        text(ui, detail, note, theme::TEXT_SECONDARY)
     }
 }
 

@@ -4254,12 +4254,14 @@ fn draw_hptf_knobs(ui: &mut egui::Ui, settings: &mut OutputSettings, can_save: b
     let ready = settings.headphones.ready();
     let tuning = settings.headphones.tuning_mut();
     let mut table = rows::Rows::default();
-    table.toggle(
-        ui,
-        &tr::hptf_auto_label(),
-        &mut tuning.auto_trim,
-        &tr::hptf_auto_trim(),
-    );
+    table
+        .toggle(
+            ui,
+            &tr::hptf_auto_label(),
+            &mut tuning.auto_trim,
+            &tr::hptf_auto_trim(),
+        )
+        .on_hover_text(tr::hptf_auto_trim_hint());
     let bass = table.row(ui, &tr::hptf_bass());
     let tilt = table.row(ui, &tr::hptf_tilt());
     let width = 110_f32.min(bass.width() * 0.33);
@@ -4471,12 +4473,8 @@ fn draw_speakers_page(
         true,
     );
     egui::Popup::menu(&trigger).show(|ui| speaker_renderer_choices(ui, settings, triple_balance));
-    rows::text(
-        ui,
-        description,
-        &tr::engine_speakers_summary(),
-        theme::LABEL,
-    );
+    rows::text(ui, description, &tr::speakers_objects_note(), theme::LABEL)
+        .on_hover_text(tr::engine_speakers_summary());
     let layouts = SpeakerLayout::ALL
         .into_iter()
         .filter(|layout| *layout != SpeakerLayout::EightOneFourFour || offers_8144)
@@ -4498,24 +4496,28 @@ fn draw_speakers_page(
     ui.add_enabled_ui(
         settings.speaker_renderer == SpeakerRenderer::TripleBalance,
         |ui| {
-            table.toggle(
-                ui,
-                &tr::speakers_metadata_compatibility(),
-                &mut settings.triple_balance_metadata_compatibility,
-                &tr::speakers_metadata_compatibility_hint(),
-            );
+            table
+                .toggle(
+                    ui,
+                    &tr::speakers_metadata_compatibility(),
+                    &mut settings.triple_balance_metadata_compatibility,
+                    &tr::speakers_compatibility_note(),
+                )
+                .on_hover_text(tr::speakers_metadata_compatibility_hint());
         },
     );
     #[cfg(all(target_os = "macos", macinrender_output))]
     {
         let app = settings.atmos_label_applicable(None);
         ui.add_enabled_ui(app, |ui| {
-            table.toggle(
-                ui,
-                &tr::speakers_atmos_label(),
-                &mut settings.atmos_label_assist,
-                &tr::speakers_atmos_label_hint(),
-            );
+            table
+                .toggle(
+                    ui,
+                    &tr::speakers_atmos_label(),
+                    &mut settings.atmos_label_assist,
+                    &tr::speakers_atmos_note(),
+                )
+                .on_hover_text(tr::speakers_atmos_label_hint());
         });
     }
     if cfg!(target_os = "macos") {
