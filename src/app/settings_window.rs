@@ -840,34 +840,43 @@ impl PlayerApp {
                         }
                         SettingsSection::Head => {
                             let mode = settings.mode.resolved();
-                            if fixed_bed {
+                            let controls = if fixed_bed {
                                 let band = rows::band(ui, super::shell::CELL);
                                 rows::text(ui, band, &tr::settings_head_paused(), theme::LABEL);
-                                return;
-                            }
-                            ui.add_enabled_ui(editable, |ui| {
-                                let (m, r) = draw_head_page(
-                                    ui,
-                                    settings,
-                                    mode,
-                                    head,
-                                    &mut self.head_camera,
-                                    self.skins.active.as_ref(),
-                                );
-                                *manual = m;
-                                *recenter |= r;
-                                #[cfg(posebridge_input)]
-                                if settings.head_source
-                                    == crate::head_tracking::HeadSource::PoseBridge
-                                {
-                                    *recenter |= self.bridge_ui.draw_summary(
+                                None
+                            } else {
+                                ui.add_enabled_ui(editable, |ui| {
+                                    let (m, r, area) = draw_head_page(
                                         ui,
+                                        settings,
+                                        mode,
                                         head,
-                                        self.output.posebridge(),
-                                        mode.carries_head_orientation(),
+                                        &mut self.head_camera,
+                                        self.skins.active.as_ref(),
                                     );
-                                }
-                            });
+                                    *manual = m;
+                                    *recenter |= r;
+                                    area
+                                })
+                                .inner
+                            };
+                            #[cfg(posebridge_input)]
+                            if editable
+                                && settings.head_source
+                                    == crate::head_tracking::HeadSource::PoseBridge
+                            {
+                                self.bridge_ui.draw_inline(
+                                    ui,
+                                    &mut settings.posebridge,
+                                    head,
+                                    self.output.posebridge(),
+                                    controls,
+                                );
+                            } else {
+                                self.bridge_ui.draw_remaining(ui, self.output.posebridge());
+                            }
+                            #[cfg(not(posebridge_input))]
+                            let _ = controls;
                         }
                         SettingsSection::Visual => {
                             self.draw_visual_settings_contents(ui, context);

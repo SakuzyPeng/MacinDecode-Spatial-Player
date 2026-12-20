@@ -2,9 +2,10 @@
 use super::configuration::Settings;
 use super::service::{Command, Phase, Service, View, configuration};
 use super::{Device, Preferences, Transport, mounting};
+use crate::app::settings_rows::{self as rows, Style};
 use crate::head_tracking::{HeadSnapshot, Quaternion};
 use crate::i18n::tr;
-use crate::scene3d::skin::Skin;
+use crate::{theme, ui_kit};
 use eframe::egui;
 use posebridge_core as pb;
 use std::time::{Duration, Instant};
@@ -31,7 +32,7 @@ fn section<R>(ui: &mut egui::Ui, title: &str, contents: impl FnOnce(&mut egui::U
 }
 
 /// Calibration belongs to one device configuration and acquisition/reference
-/// epoch. A connection can change while this window is closed.
+/// epoch. A connection can change while looking at another page.
 #[derive(Clone, PartialEq, Eq)]
 struct CheckSource {
     request: u64,
@@ -111,12 +112,9 @@ enum Tab {
 }
 #[allow(
     clippy::struct_excessive_bools,
-    reason = "window visibility, sensor mode and quit guards are independent state"
+    reason = "stream preparation and quit guards are independent state"
 )]
 pub struct Panel {
-    /// Whether the device window is showing. The audio settings keep one row;
-    /// everything else lives behind this.
-    open: bool,
     tab: Tab,
     draft: Settings,
     baseline: Option<Settings>,
@@ -135,7 +133,6 @@ pub struct Panel {
 impl Default for Panel {
     fn default() -> Self {
         Self {
-            open: false,
             tab: Tab::Tracking,
             draft: Settings::default(),
             baseline: None,
@@ -156,408 +153,250 @@ impl Panel {
     fn send(&mut self, service: &Service, command: Command) {
         self.error = service.send(command).err();
     }
-    /// Whether the device window is showing, so the coordinator can skip the
-    /// settings clone a closed window would never read.
-    pub const fn is_open(&self) -> bool {
-        self.open
-    }
-    /// The one row the audio settings keep: what the sensor is doing, the way
-    /// into the rest, and the button worth reaching for without opening it.
-    ///
-    /// Reports whether the listening direction was asked to be recentred.
-    pub fn draw_summary(
-        &mut self,
-        ui: &mut egui::Ui,
-        head: &HeadSnapshot,
-        service: &Service,
-        enabled: bool,
-    ) -> bool {
-        use crate::app::settings_rows as rows;
-        let view = service.view();
-        let mut table = rows::Rows::default();
-        if !enabled {
-            let row = table.full(ui);
-            rows::text(ui, row, &tr::head_bridge_output(), crate::theme::LABEL);
-        }
-        let actions = table.row(ui, "PoseBridge");
-        let [panel, reset] = rows::cut(ui, actions, actions.width() / 2.);
-        if rows::action(
-            ui,
-            panel,
-            &tr::head_bridge_panel(),
-            rows::Style::Primary,
-            true,
-        )
-        .clicked()
-        {
-            self.open = true;
-            // The panel can already exist behind the player or minimized.
-            // Restore it only on an explicit click, never on every repaint.
-            let viewport = egui::ViewportId::from_hash_of("posebridge-device");
-            for command in [
-                egui::ViewportCommand::Minimized(false),
-                egui::ViewportCommand::Visible(true),
-                egui::ViewportCommand::Focus,
-            ] {
-                ui.ctx().send_viewport_cmd_to(viewport, command);
-            }
-        }
-        let recenter = rows::action(
-            ui,
-            reset,
-            &tr::head_bridge_recenter(),
-            rows::Style::Plain,
-            matches!(head.status, crate::head_tracking::HeadStatus::BridgeActive),
-        )
-        .clicked();
-        if let Some(detail) = summary_detail(&view) {
-            let row = table.full(ui);
-            rows::text(ui, row, &detail, phase_tone(view.phase));
-        }
-        if let Some(error) = self.error.as_ref().or(view.error.as_ref()) {
-            let row = table.full(ui);
-            rows::text(ui, row, error, crate::theme::WARNING);
-        }
-        if view.phase.busy() {
-            ui.ctx().request_repaint_after(repaint_interval(view.phase));
-        }
-        recenter
-    }
-    /// The device panel, in a window of its own.
-    ///
-    /// Three tabs inside the audio settings' fixed 390 px had nowhere to go. A
-    /// viewport also lets the panel and the listener figure be watched at the
-    /// same time, which is what checking a mounting actually takes.
-    pub fn draw_window(
-        &mut self,
-        context: &egui::Context,
-        prefs: &mut Preferences,
-        head: &HeadSnapshot,
-        service: &Service,
-        enabled: bool,
-        skin: Option<&Skin>,
-    ) -> bool {
-        if !self.open {
-            return false;
-        }
-        let mut recenter = false;
-        let remains_open = context.show_viewport_immediate(
-            egui::ViewportId::from_hash_of("posebridge-device"),
-            egui::ViewportBuilder::default()
-                .with_title(tr::pb_window_title())
-                .with_icon(crate::app_icon::load())
-                .with_inner_size([1000.0, 700.0])
-                .with_min_inner_size([580.0, 440.0]),
-            |root, _class| {
-                let close_requested = root.ctx().input(|input| input.viewport().close_requested());
-                egui::CentralPanel::default()
-                    .frame(
-                        egui::Frame::NONE
-                            .fill(crate::theme::BACKGROUND)
-                            .inner_margin(egui::Margin::same(16)),
-                    )
-                    .show(root, |ui| {
-                        recenter = self.contents(ui, prefs, head, service, enabled, skin);
-                    });
-                !close_requested
-            },
-        );
-        self.open = remains_open;
-        // The window is an immediate viewport, so it is only redrawn when the
-        // root is. Ask the root directly rather than rely on a child request
-        // reaching it.
-        let view = service.view();
-        if view.phase.busy() || view.magnetic.is_some() {
-            context.request_repaint_after(repaint_interval(view.phase));
-        }
-        recenter
-    }
-    fn contents(
+    /// Reuse the player listener and its camera. The settings page owns scrolling.
+    pub fn draw_inline(
         &mut self,
         ui: &mut egui::Ui,
         prefs: &mut Preferences,
         head: &HeadSnapshot,
         service: &Service,
-        enabled: bool,
-        skin: Option<&Skin>,
-    ) -> bool {
+        controls: Option<egui::Rect>,
+    ) {
         let view = service.view();
+        let enabled = controls.is_some();
+        let cols = rows::Columns::new(ui.max_rect());
+        let area = controls.unwrap_or_else(|| {
+            let note = rows::band(ui, ui_kit::table::HEADER);
+            rows::text(ui, note, &tr::head_bridge_output(), theme::LABEL);
+            rows::band(ui, 4. * ui_kit::NAV_CELL_HEIGHT)
+        });
+        let label_end = if enabled {
+            cols.control_mid
+        } else {
+            cols.name_end
+        };
+        let mut console = rows::child(ui, area);
+        let mut grid = rows::Rows::default();
+        let line = grid.full(&mut console);
+        let [title, body] = rows::at(&console, line, label_end);
+        rows::text(&mut console, title, &tr::pb_sensor(), theme::LABEL);
+        let connection = cols.actions(&console, body);
+        self.connection_bar(&mut console, connection, prefs, service, &view, enabled);
         self.sync_settings(prefs, &view);
-        let recenter = egui::Frame::NONE
-            .fill(crate::theme::SURFACE)
-            .stroke(egui::Stroke::new(1.0, crate::theme::BORDER))
-            .inner_margin(egui::Margin::symmetric(8, 3))
-            .show(ui, |ui| {
-                self.connection_bar(ui, prefs, head, service, &view, enabled)
-            })
-            .inner;
+        self.advance_check(head, prefs, &view, enabled);
+        tracking(
+            &mut console,
+            head,
+            prefs,
+            service,
+            cols,
+            label_end,
+            &mut grid,
+        );
+        let line = grid.full(&mut console);
+        self.connection_note(&mut console, line, prefs, &view);
+        let mut bar = rows::Rows::default();
+        let choices = bar.row(ui, &tr::pb_tools());
         let tabs = [
-            (Tab::Tracking, tr::pb_tab_tracking()),
+            (Tab::Tracking, tr::pb_mounting_check()),
             (Tab::Device, tr::pb_tab_device()),
             (Tab::Maintenance, tr::pb_tab_maintenance()),
             (Tab::Magnetic, tr::pb_tab_magnetic()),
             (Tab::Diagnostics, tr::pb_tab_diagnostics()),
         ];
-        let tabs: Vec<_> = tabs
-            .iter()
-            .map(|(tab, name)| (*tab, name.as_str()))
-            .collect();
-        crate::ui_kit::segmented(ui, &mut self.tab, &tabs);
-        self.advance_check(head, prefs, &view, enabled);
-        ui.add_space(2.);
-        let footer = if self.tab == Tab::Device {
-            if view.apply.as_ref().is_some_and(|a| !a.complete) {
-                144.
-            } else {
-                104.
-            }
-        } else {
-            0.
-        };
-        let height = (ui.available_height() - footer).max(80.);
-        egui::ScrollArea::vertical()
-            .id_salt(match self.tab {
-                Tab::Tracking => "pose-tracking",
-                Tab::Device => "pose-device",
-                Tab::Maintenance => "pose-maintenance",
-                Tab::Magnetic => "pose-magnetic",
-                Tab::Diagnostics => "pose-diagnostics",
-            })
-            .max_height(height)
-            .auto_shrink([false, false])
-            .show(ui, |ui| match self.tab {
-                Tab::Tracking => {
-                    if wide(ui) {
-                        ui.columns(2, |columns| {
-                            section(&mut columns[0], &tr::pb_listening_direction(), |ui| {
-                                Self::tracking(ui, prefs, head, service, skin);
-                            });
-                            section(&mut columns[1], &tr::pb_mounting_check(), |ui| {
-                                self.mounting_check(ui, prefs, head);
-                            });
-                        });
-                    } else {
-                        section(ui, &tr::pb_listening_direction(), |ui| {
-                            Self::tracking(ui, prefs, head, service, skin);
-                        });
-                        ui.add_space(12.);
-                        section(ui, &tr::pb_mounting_check(), |ui| {
-                            self.mounting_check(ui, prefs, head);
-                        });
-                    }
-                }
-                Tab::Device => self.device(ui, prefs, service, &view),
-                Tab::Maintenance => self.maintenance(ui, prefs, &view),
-                Tab::Magnetic => self.calibration(ui, prefs, service, &view),
-                Tab::Diagnostics => {
-                    if wide(ui) {
-                        ui.columns(2, |columns| {
-                            section(&mut columns[0], &tr::pb_sensor_processing(), |ui| {
-                                motion_diagnostics(ui, service);
-                            });
-                            section(&mut columns[1], &tr::pb_connection_details(), |ui| {
-                                diagnostics(ui, &view, service);
-                            });
-                        });
-                    } else {
-                        section(ui, &tr::pb_sensor_processing(), |ui| {
-                            motion_diagnostics(ui, service);
-                        });
-                        ui.add_space(12.);
-                        section(ui, &tr::pb_connection_details(), |ui| {
-                            diagnostics(ui, &view, service);
-                        });
-                    }
-                }
-            });
-        if self.tab == Tab::Device {
-            self.settings_actions(ui, prefs, service, &view);
+        if rows::choices(ui, choices, "posebridge-tabs", &mut self.tab, &tabs, true) {
+            // A fresh tab starts with the whole listener in view, even in
+            // the minimum window. Selecting a tab issues no sensor command.
+            ui.scroll_to_rect(area, Some(egui::Align::Min));
+        }
+        match self.tab {
+            Tab::Tracking => self.mounting_check(ui, prefs, head),
+            Tab::Device => self.device(ui, prefs, service, &view),
+            Tab::Maintenance => self.maintenance(ui, prefs, &view),
+            Tab::Magnetic => self.calibration(ui, prefs, service, &view),
+            Tab::Diagnostics => diagnostics(ui, &view, service),
         }
         self.confirm_operation(ui.ctx(), service, &view);
         if view.phase.busy() || view.magnetic.is_some() {
             ui.ctx().request_repaint_after(repaint_interval(view.phase));
         }
-        recenter
-    }
-    fn tracking(
-        ui: &mut egui::Ui,
-        prefs: &mut Preferences,
-        head: &HeadSnapshot,
-        service: &Service,
-        skin: Option<&Skin>,
-    ) {
-        let mut angles = head.pose.euler();
-        let [yaw, pitch, roll] = angles;
-        ui.horizontal_top(|ui| {
-            let _ = crate::ui_kit::draw_head_3d(
-                ui,
-                egui::vec2(170.0, 152.0),
-                &mut angles,
-                false,
-                crate::ui_kit::HeadCamera::Iso,
-                skin,
-            );
-            ui.add_space(10.0);
-            ui.vertical(|ui| {
-                for (axis, value) in [
-                    (tr::head_yaw(), format!("{yaw:+.1}°")),
-                    (tr::head_pitch(), format!("{pitch:+.1}°")),
-                    (tr::head_roll(), format!("{roll:+.1}°")),
-                ] {
-                    crate::ui_kit::stage_box(ui, |ui| {
-                        ui.set_width(120.0);
-                        crate::ui_kit::key_value(ui, &axis, &value);
-                    });
-                    ui.add_space(4.0);
-                }
-                crate::ui_kit::badge(
-                    ui,
-                    &head.status.name(),
-                    if head.status == crate::head_tracking::HeadStatus::BridgeActive {
-                        crate::ui_kit::BadgeTone::Success
-                    } else {
-                        crate::ui_kit::BadgeTone::Neutral
-                    },
-                );
-            });
-        });
-        ui.add_space(10.0);
-        crate::ui_kit::hairline(ui);
-        ui.add_space(8.0);
-        let enhancement_label = service
-            .enhancement
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .state
-            .label();
-        let label = tr::pb_enhancement();
-        crate::ui_kit::setting_row(ui, &label, Some(&tr::pb_enhancement_hint()), |ui| {
-            crate::ui_kit::toggle_switch_with_label(ui, &mut prefs.enhanced_tracking, &label);
-            crate::ui_kit::badge(ui, &enhancement_label, crate::ui_kit::BadgeTone::Neutral);
-        });
-        ui.add_space(8.0);
-        ui.add(crate::ui_kit::slider(
-            egui::Slider::new(&mut prefs.smoothing_ms, 0.0..=50.0).text(tr::pb_smoothing()),
-        ));
-        ui.add(crate::ui_kit::slider(
-            egui::Slider::new(&mut prefs.max_age_ms, 50..=500).text(tr::pb_freeze_after()),
-        ));
-        ui.small(if prefs.enhanced_tracking {
-            tr::pb_age_enhanced()
-        } else {
-            tr::pb_age_ordinary()
-        });
-    }
-    /// Check the mounting by moving, rather than by reading three combo boxes
-    /// back and hoping.
-    ///
-    /// Each motion turns about one head axis, so whichever canonical axis the
-    /// pose turns about names the entry holding the sensor axis that motion
-    /// really used. Three motions name all three entries; see
-    /// [`super::mounting`] for why that is the whole derivation.
-    fn mounting_check(&mut self, ui: &mut egui::Ui, prefs: &mut Preferences, head: &HeadSnapshot) {
-        ui.small(tr::pb_mounting_intro());
-        if self.check.source.is_none() {
-            ui.label(tr::pb_mounting_connect());
-            return;
-        }
-        for motion in mounting::Motion::ALL {
-            self.check_row(ui, motion, head);
-        }
-        if let Some(refused) = self.check.refused {
-            ui.colored_label(crate::theme::WARNING, refused());
-        }
-        self.check_result(ui, prefs);
     }
 
-    /// One motion: the button that starts it, and what it came out as.
-    fn check_row(&mut self, ui: &mut egui::Ui, motion: mounting::Motion, head: &HeadSnapshot) {
-        let capturing = self
-            .check
-            .capturing
-            .filter(|(current, ..)| *current == motion);
-        crate::ui_kit::horizontal_controls(ui, |ui| {
-            ui.label(motion.label());
-            if let Some((_, _, until)) = capturing {
-                if ui.button(tr::pb_stop()).clicked() {
-                    self.check.capturing = None;
-                    self.check.peak = None;
-                }
-                let left = until
-                    .saturating_duration_since(Instant::now())
-                    .as_secs_f32();
-                let seconds = format!("{left:.1}");
-                ui.label(match self.check.peak {
+    /// A different orientation source stops tracking, but never authorises
+    /// losing access to an open magnetic session or an unverified stop.
+    pub fn draw_remaining(&mut self, ui: &mut egui::Ui, service: &Service) {
+        self.check = Check::default();
+        self.confirmation = None;
+        let view = service.view();
+        if view.magnetic.is_some() || view.phase.busy() {
+            self.session_controls(ui, service, &view);
+            ui.ctx().request_repaint_after(repaint_interval(view.phase));
+        }
+    }
+
+    fn session_controls(&mut self, ui: &mut egui::Ui, service: &Service, view: &View) {
+        let mut grid = rows::Rows::default();
+        let cell = grid.row(ui, "PoseBridge");
+        let [status, end, close] = rows::Columns::new(ui.max_rect()).actions(ui, cell);
+        if let Some(device) = &view.magnetic {
+            let command = Command::Write(device.clone(), pb::DeviceCommand::MagStop);
+            rows::text(ui, status, &tr::pb_magnetic_active(), theme::WARNING);
+            if rows::action(
+                ui,
+                end,
+                &tr::pb_end_calibration(),
+                Style::Primary,
+                view.admits(&command),
+            )
+            .clicked()
+            {
+                self.send(service, command);
+            }
+        } else {
+            rows::text(ui, status, &view.phase.label(), phase_tone(view.phase));
+        }
+        if view.phase.busy() {
+            self.stop_button(ui, close, service, view);
+        }
+        if let Some(error) = self.error.as_ref().or(view.error.as_ref()) {
+            let line = grid.full(ui);
+            rows::text(ui, line, error, theme::WARNING);
+        }
+    }
+
+    fn connection_note(
+        &self,
+        ui: &mut egui::Ui,
+        cell: egui::Rect,
+        prefs: &Preferences,
+        view: &View,
+    ) {
+        let (text, tone) = if let Some(error) = self.error.as_ref().or(view.error.as_ref()) {
+            (error.clone(), theme::WARNING)
+        } else if view.magnetic.is_some() {
+            (tr::pb_magnetic_active(), theme::WARNING)
+        } else if let Some(status) = summary_detail(view) {
+            let transport = match prefs.device.transport {
+                Transport::Ble => "BLE",
+                Transport::Usb => "USB",
+            };
+            (format!("{transport} · {status}"), phase_tone(view.phase))
+        } else if prefs.device.id.is_empty() {
+            (tr::pb_guide(), theme::LABEL)
+        } else if let Err(error) = configuration(&prefs.device, true) {
+            (
+                error.trim_start_matches("invalid argument: ").to_owned(),
+                theme::WARNING,
+            )
+        } else {
+            (tr::pb_next_connection(), theme::LABEL)
+        };
+        rows::text(ui, cell, &text, tone);
+    }
+
+    fn mounting_check(&mut self, ui: &mut egui::Ui, prefs: &mut Preferences, head: &HeadSnapshot) {
+        let mut grid = rows::Rows::default();
+        let cols = rows::Columns::new(ui.max_rect());
+        for motion in mounting::Motion::ALL {
+            let body = grid.row(ui, &motion.label());
+            let [status, rest] = rows::at(ui, body, cols.control_mid);
+            let [guide, action] = rows::at(ui, rest, cols.actions_mid);
+            rows::text(ui, guide, &motion.instruction(), theme::TEXT_SECONDARY)
+                .on_hover_text(tr::pb_mounting_intro());
+            let prior = self.check.results[motion.axis()];
+            if let Some((_, _, until)) = self
+                .check
+                .capturing
+                .filter(|(current, ..)| *current == motion)
+            {
+                let seconds = format!(
+                    "{:.1}",
+                    until
+                        .saturating_duration_since(Instant::now())
+                        .as_secs_f32()
+                );
+                let text = match self.check.peak {
                     Some(peak) => tr::pb_capturing(
                         mounting::Motion::angle_of(peak.axis),
-                        format!("{:.0}", peak.purity * 100.0),
+                        format!("{:.0}", peak.purity * 100.),
                         format!("{:.0}", peak.degrees),
                         seconds,
                     ),
                     None => tr::pb_seconds(seconds),
-                });
-            } else if ui
-                .add_enabled(
-                    self.check.capturing.is_none(),
-                    egui::Button::new(tr::pb_start()),
+                };
+                rows::text(ui, status, &text, theme::ACCENT_TEXT);
+                if rows::action(ui, action, &tr::pb_stop(), Style::Plain, true).clicked() {
+                    self.check.capturing = None;
+                    self.check.peak = None;
+                }
+            } else {
+                let (text, colour) = motion_result(motion, prior);
+                rows::text(ui, status, &text, colour);
+                let title = if prior.is_some() {
+                    tr::pb_retry()
+                } else {
+                    tr::pb_start()
+                };
+                if rows::action(
+                    ui,
+                    action,
+                    &title,
+                    Style::Plain,
+                    self.check.capturing.is_none() && self.check.source.is_some(),
                 )
                 .clicked()
-                && let Some(measured) = head.measurement
-            {
-                self.check.start(motion, measured);
+                    && let Some(pose) = head.measurement
+                {
+                    self.check.start(motion, pose);
+                }
             }
-        });
-        if capturing.is_some() {
-            ui.small(motion.instruction());
-            return;
         }
-        let Some(result) = self.check.results[motion.axis()] else {
-            ui.small(motion.instruction());
-            return;
-        };
-        if !result.usable() {
-            ui.small(tr::pb_not_counted());
-            return;
-        }
-        let angle = mounting::Motion::angle_of(result.axis);
-        let correct = result.axis == motion.axis() && result.positive;
-        ui.colored_label(
-            if correct {
-                crate::theme::SUCCESS
-            } else {
-                crate::theme::WARNING
-            },
-            if correct {
-                tr::pb_turned_correct(angle)
-            } else if result.axis == motion.axis() {
-                tr::pb_turned_reversed(angle)
-            } else {
-                tr::pb_turned_wrong(angle, motion.reads_as())
-            },
-        );
+        self.check_result(ui, prefs);
     }
 
-    /// What the motions add up to, and the one place a mounting is offered.
     fn check_result(&mut self, ui: &mut egui::Ui, prefs: &mut Preferences) {
-        ui.separator();
-        match self.check.calibration.resolve() {
-            Ok(resolved) if resolved == prefs.device.mounting => {
-                ui.colored_label(crate::theme::SUCCESS, tr::pb_mounting_agrees());
-            }
-            Ok(resolved) => {
-                ui.colored_label(
-                    crate::theme::WARNING,
-                    tr::pb_mounting_describes(mounting_words(resolved).join(" · ")),
-                );
-                if ui.button(tr::pb_use_mounting()).clicked() {
-                    prefs.device.mounting = resolved;
-                    self.check = Check::default();
+        let mut grid = rows::Rows::default();
+        let cell = grid.row(ui, &tr::pb_check_result());
+        let [body, reset] = rows::at(ui, cell, rows::Columns::new(ui.max_rect()).actions_mid);
+        let (message, tone) = if let Some(reason) = self.check.refused {
+            (reason(), theme::WARNING)
+        } else if self.check.source.is_none() {
+            (tr::pb_mounting_connect(), theme::LABEL)
+        } else {
+            match self.check.calibration.resolve() {
+                Ok(resolved) if resolved == prefs.device.mounting => {
+                    (tr::pb_mounting_agrees(), ui_kit::SUCCESS_TEXT)
                 }
-                ui.small(tr::pb_use_mounting_note());
+                Ok(resolved) => {
+                    let [text, apply] = rows::tail(ui, body, reset.width());
+                    rows::text(
+                        ui,
+                        text,
+                        &tr::pb_mounting_describes(mounting_words(resolved).join(" · ")),
+                        theme::WARNING,
+                    );
+                    if rows::action(ui, apply, &tr::pb_use_mounting(), Style::Primary, true)
+                        .on_hover_text(tr::pb_use_mounting_note())
+                        .clicked()
+                    {
+                        prefs.device.mounting = resolved;
+                        self.check = Check::default();
+                    }
+                    let note = grid.full(ui);
+                    rows::text(ui, note, &tr::pb_use_mounting_note(), theme::LABEL);
+                    (String::new(), theme::LABEL)
+                }
+                Err(reason) => (reason.text(), theme::LABEL),
             }
-            Err(reason) => {
-                ui.small(reason.text());
-            }
+        };
+        if !message.is_empty() {
+            rows::text(ui, body, &message, tone);
+        }
+        let dirty = self.check.results.iter().any(Option::is_some)
+            || self.check.capturing.is_some()
+            || self.check.refused.is_some();
+        if rows::action(ui, reset, &tr::pb_reset_check(), Style::Plain, dirty).clicked() {
+            self.check = Check::default();
         }
     }
 
@@ -565,7 +404,7 @@ impl Panel {
     ///
     /// Validate the source even when no capture is running: completed results
     /// must not survive a device change, reconnect or pending mounting edit.
-    fn advance_check(
+    pub fn advance_check(
         &mut self,
         head: &HeadSnapshot,
         prefs: &Preferences,
@@ -613,6 +452,12 @@ impl Panel {
                 tr::pb_refused_mixed
             },
         );
+    }
+
+    /// Keep the four-second capture tied to live measurements if the
+    /// listener switches pages or hides the window mid-motion.
+    pub const fn capturing(&self) -> bool {
+        self.check.capturing.is_some()
     }
 
     /// Runs from [`eframe::App::logic`], including when eframe skips the entire UI pass.
@@ -679,8 +524,118 @@ impl Panel {
             });
     }
 }
-/// A tracking sensor is read as fast as the panel can draw it; a scan or a
-/// write only has to look alive.
+fn motion_result(
+    motion: mounting::Motion,
+    result: Option<mounting::Observation>,
+) -> (String, egui::Color32) {
+    let Some(result) = result else {
+        return (tr::pb_pending_test(), theme::LABEL);
+    };
+    let angle = mounting::Motion::angle_of(result.axis);
+    if !result.usable() {
+        (tr::pb_not_counted(), theme::WARNING)
+    } else if result.axis != motion.axis() {
+        (
+            tr::pb_turned_wrong(angle, motion.reads_as()),
+            theme::WARNING,
+        )
+    } else if !result.positive {
+        (tr::pb_turned_reversed(angle), theme::WARNING)
+    } else {
+        (tr::pb_turned_correct(angle), ui_kit::SUCCESS_TEXT)
+    }
+}
+
+fn tracking(
+    ui: &mut egui::Ui,
+    head: &HeadSnapshot,
+    prefs: &mut Preferences,
+    service: &Service,
+    cols: rows::Columns,
+    label_end: f32,
+    grid: &mut rows::Rows,
+) {
+    let mut line = |ui: &mut egui::Ui, name: String| {
+        let row = grid.full(ui);
+        let [title, body] = rows::at(ui, row, label_end);
+        rows::text(ui, title, &name, theme::LABEL);
+        body
+    };
+    let pose = line(ui, tr::head_pose());
+    let angles = head.pose.euler();
+    for ((label, value), cell) in [
+        tr::pb_angle_yaw(),
+        tr::pb_angle_pitch(),
+        tr::pb_angle_roll(),
+    ]
+    .into_iter()
+    .zip(angles)
+    .zip(rows::thirds(ui, pose))
+    {
+        rows::text(ui, cell, &format!("{label} {value:+.1}°"), theme::TEXT);
+    }
+    let body = line(ui, tr::pb_enhance_short());
+    let [toggle, status] = rows::at(ui, body, cols.control_end);
+    rows::boolean(ui, toggle, &mut prefs.enhanced_tracking);
+    let state = service
+        .enhancement
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .state
+        .label();
+    rows::text(ui, status, &state, theme::TEXT_SECONDARY).on_hover_text(tr::pb_enhancement_hint());
+    let smoothing = line(ui, tr::pb_smoothing_short());
+    timer(
+        ui,
+        smoothing,
+        cols.actions_mid,
+        &mut prefs.smoothing_ms,
+        0.0..=50.,
+        &tr::pb_smoothing(),
+    );
+    let age = line(ui, tr::pb_expiry_short());
+    timer(
+        ui,
+        age,
+        cols.actions_mid,
+        &mut prefs.max_age_ms,
+        50..=500,
+        &if prefs.enhanced_tracking {
+            tr::pb_age_enhanced()
+        } else {
+            tr::pb_age_ordinary()
+        },
+    );
+}
+
+fn timer<T: egui::emath::Numeric>(
+    ui: &mut egui::Ui,
+    cell: egui::Rect,
+    readout: f32,
+    value: &mut T,
+    range: std::ops::RangeInclusive<T>,
+    note: &str,
+) {
+    let [rail, number] = rows::at(ui, cell, readout);
+    let mut inner = rows::child(ui, rail.shrink2(egui::vec2(10., 0.)));
+    inner.spacing_mut().slider_width = inner.available_width();
+    inner.horizontal_centered(|ui| {
+        ui.add(ui_kit::slider(
+            egui::Slider::new(value, range.clone()).show_value(false),
+        ))
+        .on_hover_text(note);
+    });
+    let mut editor = rows::child(ui, number);
+    editor.visuals_mut().widgets.inactive.bg_stroke = egui::Stroke::NONE;
+    editor.visuals_mut().widgets.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
+    editor
+        .put(
+            number.shrink2(egui::vec2(2., 3.)),
+            egui::DragValue::new(value).range(range).suffix(" ms"),
+        )
+        .on_hover_text(note);
+}
+
 fn repaint_interval(phase: Phase) -> Duration {
     if phase == Phase::Tracking {
         Duration::from_millis(33)
@@ -782,122 +737,224 @@ fn operation_result(ui: &mut egui::Ui, view: &View) {
     if let Some(s) = &view.snapshot
         && let Some(op) = &s.operation
     {
-        ui.separator();
         operation_lines(ui, op);
     }
 }
 /// One operation in the words every device operation is reported in: sent,
 /// readback, completion and persistence, none of which is accuracy.
 fn operation_lines(ui: &mut egui::Ui, op: &pb::OperationStatus) {
-    ui.label(format!("{} · {:?}", op.action, op.outcome));
-    // Fluent numbers use f64, which can round a 64-bit operation ID.
-    ui.small(tr::pb_operation_source(
-        op.id.to_string(),
-        op.source_id.clone().unwrap_or_else(tr::pb_unknown),
-    ));
-    ui.label(tr::pb_operation_flags(
-        op.completion_observed.to_string(),
-        op.register_verified.to_string(),
-        op.command_sent.to_string(),
-    ));
-    ui.label(tr::pb_operation_persistence(op.persistence.as_str()));
-    if let Some(message) = &op.message {
-        ui.label(message);
+    let mut grid = rows::Rows::default();
+    let cell = grid.row(ui, &tr::pb_reports());
+    let [outcome, source] = rows::split(ui, cell);
+    rows::text(
+        ui,
+        outcome,
+        &format!("{} · {:?}", op.action, op.outcome),
+        theme::TEXT,
+    );
+    // A Fluent number would round some 64-bit IDs.
+    rows::text(
+        ui,
+        source,
+        &tr::pb_operation_source(
+            op.id.to_string(),
+            op.source_id.clone().unwrap_or_else(tr::pb_unknown),
+        ),
+        theme::LABEL,
+    );
+    for line in [
+        tr::pb_operation_flags(
+            op.completion_observed.to_string(),
+            op.register_verified.to_string(),
+            op.command_sent.to_string(),
+        ),
+        tr::pb_operation_persistence(op.persistence.as_str()),
+    ]
+    .into_iter()
+    .chain(op.message.clone())
+    {
+        let cell = grid.full(ui);
+        rows::text(ui, cell, &line, theme::TEXT_SECONDARY);
     }
 }
-fn motion_diagnostics(ui: &mut egui::Ui, service: &Service) {
+fn diagnostics(ui: &mut egui::Ui, view: &View, service: &Service) {
     let d = *service
         .enhancement
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let dash = || "—".to_owned();
-    ui.label(d.state.label());
-    ui.label(tr::pb_attitude(if d.orientation_source.is_empty() {
-        tr::pb_unavailable()
-    } else {
-        d.orientation_source.to_owned()
-    }));
+    diagnostics_strip(ui, view, service, &d);
+    let mut grid = rows::Rows::default();
+    if let Some(warning) = &view.timing_warning {
+        let row = grid.full(ui);
+        rows::text(ui, row, warning, theme::WARNING);
+    }
+    let mut report = |label: String, value: String| {
+        let body = grid.row(ui, &label);
+        rows::text(ui, body, &value, theme::TEXT_SECONDARY)
+    };
+    report(tr::pb_sensor_processing(), d.state.label());
+    report(
+        tr::pb_acquisition_section(),
+        tr::pb_attitude(if d.orientation_source.is_empty() {
+            tr::pb_unavailable()
+        } else {
+            d.orientation_source.to_owned()
+        }),
+    );
     if let Some(w) = d.gyro {
-        ui.label(tr::pb_gyro(
-            format!("{:.2}", w[0].to_degrees()),
-            format!("{:.2}", w[1].to_degrees()),
-            format!("{:.2}", w[2].to_degrees()),
-        ));
+        report(
+            tr::pb_angular_velocity(),
+            tr::pb_gyro(
+                format!("{:.2}", w[0].to_degrees()),
+                format!("{:.2}", w[1].to_degrees()),
+                format!("{:.2}", w[2].to_degrees()),
+            ),
+        );
     }
     if let Some([ax, ay, az]) = d.acceleration {
-        ui.label(tr::pb_acceleration(
-            format!("{ax:.3}"),
-            format!("{ay:.3}"),
-            format!("{az:.3}"),
-        ));
+        report(
+            tr::pb_accel_label(),
+            tr::pb_acceleration(format!("{ax:.3}"), format!("{ay:.3}"), format!("{az:.3}")),
+        );
     }
-    ui.label(tr::pb_clock(
-        d.drift_ppm.map_or_else(dash, |v| format!("{v:.0}")),
-        d.clock_ready.to_string(),
-    ));
-    ui.label(tr::pb_excess(
-        d.excess_age_ms.map_or_else(dash, |v| format!("{v:.1}")),
-    ));
-    ui.label(tr::pb_prediction(
-        format!("{:.2}", d.prediction_degrees),
-        format!("{:.1}", d.prediction_ms),
-        d.residual_degrees.map_or_else(dash, |v| format!("{v:.2}")),
-    ));
-    ui.label(tr::pb_motion_samples(d.coalesced, d.overruns, d.samples));
-    ui.small(tr::pb_clock_note());
+    report(
+        tr::pb_drift(),
+        tr::pb_clock(
+            d.drift_ppm.map_or_else(dash, |v| format!("{v:.0}")),
+            d.clock_ready.to_string(),
+        ),
+    )
+    .on_hover_text(tr::pb_clock_note());
+    report(
+        tr::pb_age(),
+        tr::pb_excess(d.excess_age_ms.map_or_else(dash, |v| format!("{v:.1}"))),
+    )
+    .on_hover_text(tr::pb_device_time_note());
+    report(
+        tr::pb_lead(),
+        tr::pb_prediction(
+            format!("{:.2}", d.prediction_degrees),
+            format!("{:.1}", d.prediction_ms),
+            d.residual_degrees.map_or_else(dash, |v| format!("{v:.2}")),
+        ),
+    );
+    report(
+        tr::pb_stream(),
+        tr::pb_motion_samples(d.coalesced, d.overruns, d.samples),
+    );
+    link_details(ui, view, &mut grid);
 }
-fn diagnostics(ui: &mut egui::Ui, view: &View, service: &Service) {
-    if let Some(warning) = &view.timing_warning {
-        ui.colored_label(crate::theme::WARNING, warning);
-    }
-    let sample = service
+
+fn diagnostics_strip(
+    ui: &mut egui::Ui,
+    view: &View,
+    service: &Service,
+    d: &super::enhancement::Diagnostics,
+) {
+    let dash = || "—".to_owned();
+    let age = service
         .sample
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone();
-    if let Some(p) = sample {
-        ui.label(tr::pb_host_age(format!(
-            "{:.1}",
-            (p.age + p.queried_at.elapsed()).as_secs_f64() * 1000.
-        )));
-    }
-    if let Some(s) = &view.snapshot {
-        ui.label(tr::pb_acquisition(format!("{:?}", s.status.state)));
-        ui.label(tr::pb_samples(
-            s.status.session_samples,
-            format!("{:.1}", s.status.actual_rate_hz),
-        ));
-        ui.label(tr::pb_deliveries(
-            s.status.delivery.max_frames_per_read,
-            format!("{:.1}", view.delivery_hz),
-            s.status.delivery.reads,
-        ));
-        ui.label(tr::pb_reconnects(
-            s.status.invalid_poses,
-            s.status.reconnect_count,
-        ));
-        if let Some(time) = s.pose.as_ref().and_then(|p| p.sample_time) {
-            ui.label(tr::pb_sample_clock(
-                time.clock_epoch,
-                format!("{:?}", time.kind),
-                time.time_ms,
-            ));
-        } else {
-            ui.label(tr::pb_sample_time_unavailable());
+        .as_ref()
+        .map(|p| (p.age + p.queried_at.elapsed()).as_secs_f64() * 1000.);
+    let rate = view.snapshot.as_ref().map(|s| s.status.actual_rate_hz);
+    let strip = rows::band(ui, ui_kit::NAV_CELL_HEIGHT);
+    ui.painter()
+        .rect_filled(strip.with_max_y(strip.bottom() - 1.), 0., theme::STAGE);
+    let [title, body] = rows::at(ui, strip, rows::name_divider(strip));
+    let [label, status] = stack(title);
+    rows::text(ui, label, &tr::pb_link_data(), theme::LABEL);
+    rows::text(ui, status, &view.phase.label(), phase_tone(view.phase));
+    let readings = [
+        (
+            tr::pb_measured(),
+            rate.map_or_else(dash, |hz| format!("{hz:.1} Hz")),
+        ),
+        (
+            tr::pb_age(),
+            age.map_or_else(dash, |ms| format!("{ms:.1} ms")),
+        ),
+        (
+            tr::pb_lead(),
+            format!("{:.2}° / {:.1} ms", d.prediction_degrees, d.prediction_ms),
+        ),
+        (
+            tr::pb_drift(),
+            d.drift_ppm.map_or_else(dash, |n| format!("{n:+.0} ppm")),
+        ),
+    ];
+    for (i, (name, value)) in readings.into_iter().enumerate() {
+        let cell = rows::part(body, i, 4);
+        if i > 0 {
+            rows::at(ui, cell, cell.left());
         }
-        ui.small(tr::pb_device_time_note());
-        ui.label(tr::pb_configuration_valid(
-            s.descriptor
-                .device
-                .firmware_version
-                .clone()
-                .unwrap_or_else(tr::pb_unknown),
-            s.descriptor.device.valid.to_string(),
-        ));
+        let [label, stat] = stack(cell);
+        rows::text(ui, label, &name, theme::LABEL);
+        rows::text(ui, stat, &value, theme::TEXT);
+    }
+}
+
+fn link_details(ui: &mut egui::Ui, view: &View, grid: &mut rows::Rows) {
+    let mut report = |label: String, value: String| {
+        let body = grid.row(ui, &label);
+        rows::text(ui, body, &value, theme::TEXT_SECONDARY)
+    };
+    if let Some(s) = &view.snapshot {
+        report(
+            tr::pb_connection_details(),
+            tr::pb_acquisition(format!("{:?}", s.status.state)),
+        );
+        report(
+            tr::pb_sample_rate(),
+            tr::pb_samples(
+                s.status.session_samples,
+                format!("{:.1}", s.status.actual_rate_hz),
+            ),
+        );
+        report(
+            tr::pb_delivery_label(),
+            tr::pb_deliveries(
+                s.status.delivery.max_frames_per_read,
+                format!("{:.1}", view.delivery_hz),
+                s.status.delivery.reads,
+            ),
+        );
+        report(
+            tr::pb_link_data(),
+            tr::pb_reconnects(s.status.invalid_poses, s.status.reconnect_count),
+        );
+        let time = s
+            .pose
+            .as_ref()
+            .and_then(|p| p.sample_time)
+            .map_or_else(tr::pb_sample_time_unavailable, |t| {
+                tr::pb_sample_clock(t.clock_epoch, format!("{:?}", t.kind), t.time_ms)
+            });
+        report(tr::pb_time_label(), time).on_hover_text(tr::pb_device_time_note());
+        report(
+            tr::pb_settings_action(),
+            tr::pb_configuration_valid(
+                s.descriptor
+                    .device
+                    .firmware_version
+                    .clone()
+                    .unwrap_or_else(tr::pb_unknown),
+                s.descriptor.device.valid.to_string(),
+            ),
+        );
         operation_result(ui, view);
     } else {
-        ui.label(tr::pb_no_device_accessed());
+        report(tr::pb_connection_details(), tr::pb_no_device_accessed());
     }
+}
+
+fn stack(cell: egui::Rect) -> [egui::Rect; 2] {
+    [
+        cell.with_max_y(cell.center().y),
+        cell.with_min_y(cell.center().y),
+    ]
 }
 
 #[cfg(test)]
@@ -1041,91 +1098,49 @@ mod tests {
             assert!(!panel.closing);
         }
     }
-    /// The window this panel now owns sizes itself, so what is worth pinning is
-    /// the module's own claim: drawing any tab, repeatedly, issues no command.
     #[test]
-    fn drawing_the_device_page_never_accesses_hardware() {
+    fn drawing_every_inline_tab_never_accesses_hardware() {
         let context = egui::Context::default();
-        let service = Service::new();
-        let mut panel = Panel {
-            tab: Tab::Device,
-            ..Panel::default()
-        };
-        let mut prefs = Preferences::default();
-        let mut height = 0.0;
-        for frame in 0..4 {
-            let mut output = context.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(1000., 760.),
-                    )),
-                    time: Some(f64::from(frame) * 0.02),
-                    ..Default::default()
-                },
-                |root| {
-                    let window = egui::Window::new("Device panel")
-                        .default_height(560.)
-                        .default_width(520.)
-                        .show(root.ctx(), |ui| {
-                            if frame == 0 {
-                                ui.label("Previous page");
-                            } else {
-                                panel.contents(
-                                    ui,
-                                    &mut prefs,
-                                    &HeadSnapshot::default(),
-                                    &service,
-                                    true,
-                                    None,
-                                );
-                            }
-                        })
-                        .unwrap();
-                    height = window.response.rect.height();
-                },
-            );
-            output.textures_delta.clear();
-        }
-        assert!(height > 0., "the device page drew nothing");
-        assert!(service.view().snapshot.is_none());
-        assert_eq!(prefs.device.mounting, [0; 3]);
-    }
-    /// The audio settings keep one row, and a row that reaches a device would
-    /// put hardware behind simply opening the settings window.
-    #[test]
-    fn the_settings_summary_opens_nothing_on_its_own() {
-        let context = egui::Context::default();
+        crate::theme::install(&context);
         let service = Service::new();
         let mut panel = Panel::default();
-        assert!(!panel.open);
-        let mut recentred = None;
-        let mut output = context.run_ui(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(1000., 760.),
-                )),
-                ..Default::default()
-            },
-            |root| {
-                let window = egui::Window::new("Audio settings").show(root.ctx(), |ui| {
-                    panel.draw_summary(ui, &HeadSnapshot::default(), &service, true)
-                });
-                recentred = window.and_then(|window| window.inner);
-            },
-        );
-        output.textures_delta.clear();
-        assert_eq!(
-            recentred,
-            Some(false),
-            "the row drew, and asked for nothing"
-        );
-        assert!(
-            !panel.open,
-            "the summary row opened the device window by itself"
-        );
+        let mut prefs = Preferences::default();
+        for tab in [
+            Tab::Tracking,
+            Tab::Device,
+            Tab::Maintenance,
+            Tab::Magnetic,
+            Tab::Diagnostics,
+        ] {
+            panel.tab = tab;
+            for _ in 0..2 {
+                let mut output = context.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(636., 1200.),
+                        )),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        let area = rows::band(ui, 232.).with_min_x(232.);
+                        panel.draw_inline(
+                            ui,
+                            &mut prefs,
+                            &HeadSnapshot::default(),
+                            &service,
+                            Some(area),
+                        );
+                    },
+                );
+                output.textures_delta.clear();
+                assert_eq!(output.viewport_output.len(), 1);
+                assert!(!output.shapes.is_empty());
+            }
+        }
+        assert_eq!(service.view().request, 0);
         assert!(service.view().snapshot.is_none());
+        assert_eq!(prefs.device.mounting, [0; 3]);
     }
 }
 

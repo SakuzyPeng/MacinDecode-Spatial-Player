@@ -115,7 +115,24 @@ fn head_terms() -> Vec<String> {
             .map(HeadSource::name),
     );
     #[cfg(posebridge_input)]
-    labels.extend([tr::head_bridge_panel(), tr::head_bridge_recenter()]);
+    labels.extend([
+        tr::pb_tools(),
+        tr::pb_mounting_check(),
+        tr::pb_tab_device(),
+        tr::pb_tab_maintenance(),
+        tr::pb_tab_magnetic(),
+        tr::pb_tab_diagnostics(),
+        tr::pb_mounting(),
+        tr::pb_smoothing(),
+        tr::pb_enhancement(),
+        tr::pb_freeze_after(),
+        tr::pb_sample_rate(),
+        tr::pb_fusion(),
+        tr::pb_sensor(),
+        tr::pb_output_format(),
+        tr::pb_scan(),
+        tr::pb_connect(),
+    ]);
     labels
 }
 
@@ -417,7 +434,7 @@ mod tests {
                     (tr::leveling_title(), Output, cfg!(macinrender_output)),
                     (tr::speakers_atmos_label(), Speakers, mac),
                     (tr::speakers_lfe_routing(), Speakers, mac),
-                    (tr::head_bridge_panel(), Head, cfg!(posebridge_input)),
+                    (tr::pb_tools(), Head, cfg!(posebridge_input)),
                 ] {
                     let hits: Vec<_> = find(&label).into_iter().map(|h| h.section).collect();
                     assert_eq!(hits, present.then_some(section).as_slice(), "{label}");

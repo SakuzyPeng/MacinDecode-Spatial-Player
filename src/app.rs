@@ -1967,37 +1967,6 @@ impl PlayerApp {
         }
     }
 
-    /// The `PoseBridge` device panel, in a window of its own.
-    ///
-    /// It used to be a third tab bar inside the `Head` page of a fixed-width
-    /// settings window. Its own viewport gives the device list and the
-    /// diagnostics room, and lets the listener figure stay visible while a
-    /// mounting is being checked — which is the only way to see that nodding
-    /// reads as pitch rather than roll.
-    #[cfg(posebridge_input)]
-    fn draw_posebridge_window(&mut self, context: &egui::Context) {
-        if !self.bridge_ui.is_open() {
-            return;
-        }
-        let mut settings = self.output.settings().clone();
-        let head = self.output.head_snapshot();
-        // The device window can stay open after Head orientation changes.
-        let enabled = settings.head_source == crate::head_tracking::HeadSource::PoseBridge
-            && self.owns_head_orientation();
-        let recenter = self.bridge_ui.draw_window(
-            context,
-            &mut settings.posebridge,
-            &head,
-            self.output.posebridge(),
-            enabled,
-            self.skins.active.as_ref(),
-        );
-        self.change_output_settings(settings, context);
-        if recenter {
-            self.recenter_listener();
-        }
-    }
-
     /// SAF HRTF's half of the HRTF page: which ears it borrows.
     fn draw_hrtf_page(
         &mut self,
@@ -4032,8 +4001,21 @@ impl eframe::App for PlayerApp {
     /// path keeps the order it always had.
     fn logic(&mut self, context: &egui::Context, _frame: &mut eframe::Frame) {
         #[cfg(posebridge_input)]
-        self.bridge_ui
-            .guard_close(context, &self.output.posebridge().view());
+        {
+            let view = self.output.posebridge().view();
+            self.bridge_ui.guard_close(context, &view);
+            if self.bridge_ui.capturing() {
+                let settings = self.output.settings();
+                self.bridge_ui.advance_check(
+                    &self.output.head_snapshot(),
+                    &settings.posebridge,
+                    &view,
+                    self.owns_head_orientation()
+                        && settings.head_source == crate::head_tracking::HeadSource::PoseBridge,
+                );
+                context.request_repaint_after(std::time::Duration::from_millis(33));
+            }
+        }
         // eframe calls `logic` immediately before every `ui`, and *only* `logic`
         // while the window is hidden, so what the flag carries into this call is
         // exactly "was anything drawn since the last one". Reading it beats
@@ -4106,8 +4088,6 @@ impl eframe::App for PlayerApp {
         if let Some(state) = frame.wgpu_render_state() {
             self.draw_export(&context, state);
         }
-        #[cfg(posebridge_input)]
-        self.draw_posebridge_window(&context);
         #[cfg(posebridge_input)]
         self.bridge_ui
             .draw_close_prompt(&context, self.output.posebridge());
@@ -4684,7 +4664,7 @@ fn head_source_controls(
 /// The head page: where the listener is facing, and who decides that.
 ///
 /// Reports the orientation to apply and whether the listener asked to be
-/// recentred; under system spatial audio neither is ours to answer.
+/// recentred, plus the control area beside a sensor-driven preview.
 #[allow(
     clippy::too_many_lines,
     reason = "the preview and its linked controls edit the same pose"
@@ -4696,13 +4676,13 @@ fn draw_head_page(
     head: &crate::head_tracking::HeadSnapshot,
     camera: &mut ui_kit::HeadCamera,
     skin: Option<&scene3d::skin::Skin>,
-) -> (Option<[f32; 3]>, bool) {
+) -> (Option<[f32; 3]>, bool, Option<egui::Rect>) {
     use crate::head_tracking::HeadSource;
     use settings_rows::{self as rows, Style};
     if !mode.carries_head_orientation() {
         let cell = rows::band(ui, ui_kit::NAV_CELL_HEIGHT);
         rows::text(ui, cell, &tr::head_system(), theme::LABEL);
-        return (None, false);
+        return (None, false, None);
     }
     let mut table = rows::Rows::default();
     let sources = table.row(ui, &tr::head_orientation());
@@ -4750,6 +4730,10 @@ fn draw_head_page(
     );
     let mut changed = head_out.changed;
     let recenter = head_out.recenter || reset_requested;
+    if !interactive {
+        // The sensor console fills this exact half of the shared preview band.
+        return (None, recenter, Some(controls));
+    }
     let mut inner = rows::child(ui, controls);
     let ui = &mut inner;
     for (index, name) in [tr::head_yaw(), tr::head_pitch(), tr::head_roll()]
@@ -4804,21 +4788,20 @@ fn draw_head_page(
         theme::TEXT_SECONDARY,
     );
     let hint = table.full(ui);
-    rows::text(
-        ui,
-        hint,
-        &if interactive {
-            tr::head_drag_hint()
-        } else {
-            tr::head_source_posebridge()
-        },
-        theme::LABEL,
-    );
+    #[cfg(posebridge_input)]
+    let hint = {
+        let [note, switch] = rows::at(ui, hint, columns.actions_start);
+        if rows::action(ui, switch, &tr::pb_switch_source(), Style::Plain, true).clicked() {
+            settings.head_source = HeadSource::PoseBridge;
+        }
+        note
+    };
+    rows::text(ui, hint, &tr::head_drag_hint(), theme::LABEL);
     let manual = (changed && interactive).then_some(angles);
     if manual.is_some() {
         settings.head_source = HeadSource::Manual;
     }
-    (manual, recenter)
+    (manual, recenter, None)
 }
 
 fn head_camera_name(view: ui_kit::HeadCamera) -> String {

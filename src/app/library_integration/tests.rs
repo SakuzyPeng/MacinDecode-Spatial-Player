@@ -190,8 +190,6 @@ fn viewport_frame(
             },
             |ui| {
                 app.draw_settings_page(ui);
-                #[cfg(posebridge_input)]
-                app.draw_posebridge_window(context);
             },
         );
         output.textures_delta.clear();
@@ -211,8 +209,6 @@ fn viewport_frame(
         |ui| {
             draw_window(app, ui);
             app.cover_dialog(context);
-            #[cfg(posebridge_input)]
-            app.draw_posebridge_window(context);
             for action in crate::playlist_ui::management(
                 context,
                 &app.library.summaries,
@@ -464,7 +460,7 @@ fn head_preview_only_offers_gestures_when_interactive() {
 
 #[cfg(all(posebridge_input, macinrender_output))]
 #[test]
-fn posebridge_summary_follows_the_interface_language() {
+fn posebridge_tools_follow_the_interface_language() {
     use crate::backend::{OutputSettings, SpatialBackendKind};
     use crate::head_tracking::{HeadSource, HeadStatus};
     use crate::i18n::{Language, with_language};
@@ -492,8 +488,9 @@ fn posebridge_summary_follows_the_interface_language() {
         let shown = |label: &str| text.iter().any(|(s, ..)| s == label);
         assert!(shown("请连接 PoseBridge 传感器"));
         assert!(!shown("Connect a PoseBridge sensor"));
-        assert!(shown("设备面板…"));
-        assert!(shown("重设聆听朝向"));
+        assert!(shown("PoseBridge 工具"));
+        assert!(shown("安装检查"));
+        assert!(shown(&tr::head_recenter()));
 
         settings.mode = SpatialBackendKind::SystemSpatial;
         app.output.install_settings(settings);
@@ -505,13 +502,13 @@ fn posebridge_summary_follows_the_interface_language() {
         );
     });
     let text = painted_text(&ui_frame(&mut app, &context, 0.3, vec![]));
-    assert!(text.iter().any(|(s, ..)| s == "Device panel…"));
+    assert!(text.iter().any(|(s, ..)| s == "PoseBridge tools"));
     assert_eq!(app.output.posebridge().view().request, 0);
 }
 
 #[cfg(all(posebridge_input, macinrender_output))]
 #[test]
-fn posebridge_device_window_requires_the_selected_head_source() {
+fn posebridge_inline_tools_follow_the_selected_head_source() {
     use crate::backend::{OutputSettings, SpatialBackendKind};
     use crate::head_tracking::HeadSource;
     use crate::posebridge::Transport;
@@ -534,34 +531,25 @@ fn posebridge_device_window_requires_the_selected_head_source() {
     app.settings_section = SettingsSection::Head;
     let _ = ui_frame(&mut app, &context, 0.0, vec![]);
     let output = ui_frame(&mut app, &context, 0.1, vec![]);
-    let panel_button = painted_text(&output)
-        .into_iter()
-        .find(|(text, _, _)| text == "Device panel…")
-        .expect("the Head page must open the device window")
-        .1
-        .center();
-    let _ = click_widget(&mut app, &context, panel_button, 0.2);
-    assert!(app.bridge_ui.is_open());
-    app.shell.page = shell::Page::Albums;
-
+    assert_eq!(output.viewport_output.len(), 1);
     let connect_enabled = |output: &egui::FullOutput| {
-        !output
+        output
             .platform_output
             .accesskit_update
             .as_ref()
             .unwrap()
             .nodes
             .iter()
-            .find(|(_, node)| {
-                node.role() == egui::accesskit::Role::Button && node.label() == Some("Connect")
+            .find(|(_, n)| {
+                n.role() == egui::accesskit::Role::Button && n.label() == Some("Connect")
             })
-            .expect("the device window must keep its Connect button")
-            .1
-            .is_disabled()
+            .is_some_and(|(_, n)| !n.is_disabled())
     };
-    let output = ui_frame(&mut app, &context, 0.3, vec![]);
     assert!(connect_enabled(&output));
-
+    app.shell.page = shell::Page::Albums;
+    let away = ui_frame(&mut app, &context, 0.3, vec![]);
+    assert!(!connect_enabled(&away));
+    app.shell.page = shell::Page::Settings;
     for (index, source) in (1..).zip([
         HeadSource::Manual,
         HeadSource::AirPods,
@@ -572,23 +560,67 @@ fn posebridge_device_window_requires_the_selected_head_source() {
         settings.head_source = source;
         app.change_output_settings(settings.clone(), &context);
         let output = ui_frame(&mut app, &context, f64::from(index), vec![]);
-        assert!(app.bridge_ui.is_open());
         assert_eq!(
             connect_enabled(&output),
             source == HeadSource::PoseBridge,
             "Connect must follow the selected source: {source:?}"
         );
-        if source != HeadSource::PoseBridge {
-            assert!(painted_text(&output).iter().any(|(text, _, _)| {
-                text.contains("Choose PoseBridge sensor in Audio settings")
-            }));
-        }
+        assert_eq!(
+            painted_text(&output)
+                .iter()
+                .any(|(name, _, _)| name == "PoseBridge tools"),
+            source == HeadSource::PoseBridge
+        );
     }
     settings.mode = SpatialBackendKind::SystemSpatial;
     app.change_output_settings(settings, &context);
     let output = ui_frame(&mut app, &context, 6.0, vec![]);
     assert!(!connect_enabled(&output));
     assert_eq!(app.output.posebridge().view().request, 0);
+}
+
+#[cfg(all(posebridge_input, macinrender_output))]
+#[test]
+fn posebridge_inline_tabs_fit_the_minimum_window_and_only_select_tools() {
+    use crate::backend::{OutputSettings, SpatialBackendKind};
+    use crate::head_tracking::HeadSource;
+    for lang in crate::i18n::Language::ALL {
+        crate::i18n::with_language(lang, || {
+            let directory = tempfile::tempdir().unwrap();
+            let (mut app, context) = open(directory.path());
+            crate::theme::install(&context);
+            app.output.install_settings(OutputSettings {
+                null_output: true,
+                mode: SpatialBackendKind::SafBinaural,
+                head_source: HeadSource::PoseBridge,
+                ..Default::default()
+            });
+            app.shell.page = shell::Page::Settings;
+            app.settings_section = SettingsSection::Head;
+            app.shell.settings_size = egui::vec2(836., 527.);
+            let _ = ui_frame(&mut app, &context, 0., vec![]);
+            let mut t = 0.1;
+            for (tab, expected) in [
+                (tr::pb_tab_device(), tr::pb_connection()),
+                (tr::pb_tab_maintenance(), tr::pb_calibration_reference()),
+                (tr::pb_tab_magnetic(), tr::pb_mag_intro_title()),
+                (tr::pb_tab_diagnostics(), tr::pb_link_data()),
+                (tr::pb_mounting_check(), tr::pb_motion_nod()),
+            ] {
+                let frame = ui_frame(&mut app, &context, t, vec![]);
+                let target = visible_label(&frame, &tab);
+                let _ = click_widget(&mut app, &context, target.center(), t + 0.1);
+                let _ = ui_frame(&mut app, &context, t + 0.35, vec![]);
+                let next = ui_frame(&mut app, &context, t + 0.55, vec![]);
+                let tabs = visible_label(&next, &tr::pb_tools());
+                let selected = visible_label(&next, &expected);
+                assert!(selected.top() > tabs.bottom(), "{tab}");
+                assert_eq!(next.viewport_output.len(), 1);
+                assert_eq!(app.output.posebridge().view().request, 0);
+                t += 0.8;
+            }
+        });
+    }
 }
 
 // The main chart spans the page. A comparison tooltip has a separate, narrower grid.

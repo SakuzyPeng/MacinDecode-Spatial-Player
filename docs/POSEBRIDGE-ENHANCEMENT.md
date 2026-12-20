@@ -40,5 +40,5 @@ Motion 格式的加速度可显示并参与质量判断，但它缺少设备时�
 
 执行实机验收使用 [PoseBridge 的配置恢复与回读验收工具](https://github.com/SakuzyPeng/PoseBridge/blob/b8b6a415ecdff8a0e1f2fdd0979798d80f84ad21/docs/motion.md)。
 每轮先读取原配置，结束／失败后恢复并核验；不校准、归零或 Flash 保存。尚未进行本次增强开／关的实听，
-应固定同一 A4 格式、20 Hz、平滑和音频输出链路，仅切换 Tracking 中的 Sensor-side enhancement。
+应固定同一 A4 格式、20 Hz、平滑和音频输出链路，仅切换 头部追踪页中的增强追踪。
 此前“20 Hz 足够灵敏”的主观反馈不作为新算法收益的验收结果。

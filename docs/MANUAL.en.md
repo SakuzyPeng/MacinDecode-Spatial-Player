@@ -963,25 +963,22 @@ separates chain latency from head-tracking response.
 Choose **Head → Head orientation → PoseBridge sensor**. The player embeds the device library;
 no separate bridge application is needed. BWT901BLECL5.0 BLE and USB inputs are supported on macOS and Windows.
 
-The `Head` page then keeps one summary row: the orientation status, the rate samples are arriving at
-once connected, and Recenter listening direction. Everything else lives in the window **Device
-panel…** opens. That window resizes freely and can sit beside the 3D scene — which is what checking a
-mounting takes, since it means turning your head and watching whether the figure nods with you.
-The default wide layout places sensor selection, mounting and acquisition on the left, with rate, format and fusion on
-the right. Narrow windows stack these sections. Connection and recenter controls remain at the top; Device actions stay at the bottom.
+**Head Tracking** now shows one read-only 3D listener beside the sensor selector, live angles, enhancement, smoothing and expiry controls.
+The **PoseBridge tools** tabs below it cover mounting checks, device setup, maintenance, magnetic calibration and diagnostics.
+Opening these tabs does not scan or connect to a device.
 
-1. In the device window, open **Device**, select Bluetooth LE or USB serial, Scan and choose the device.
+1. In **Device setup**, select Bluetooth LE or USB serial. Choose **Scan** beside the listener, then choose your sensor from the menu.
    On macOS, BLE needs the packaged `.app` with its Bluetooth usage description; allow access on the first scan or
    connection.
 2. Choose the sensor axes pointing toward head Right, Forward and Up. They must form a right-handed basis; check all three directions while wearing it.
 3. Connect. The player reads the current format without changing device rate, output or calibration. Connection is manual on each application launch.
-4. Use Recenter listening direction, on the `Head` summary row or in the window's top bar. Initial connection and reconnection preserve the presented heading.
+4. Use **Recenter** beside the tracking status. Initial connection and reconnection preserve the presented heading.
 
-Switching to another head orientation source or system spatial audio stops tracking and disables **Connect**
-in the open device window. Choose PoseBridge sensor and a supported playback mode again to reconnect manually.
+Switching to another orientation source or system spatial audio stops tracking. Choose PoseBridge and a supported playback mode to reconnect manually.
+If a magnetic session is running, Head Tracking still offers controls to end calibration and close the session.
 
-**Check the mounting by moving.** Once connected and tracking, the **Mounting check** section on the
-`Tracking` page verifies the three axes without listening for them. Press **Start** for Nod, Shake and
+**Check the mounting by moving.** Once connected and tracking, open **Mounting check** and watch the 3D listener above it.
+Press **Start** for Nod, Shake and
 Tilt in turn; each gives a four-second window for one deliberate motion and a return — look up, turn
 left, tip toward your right shoulder. Each motion physically turns about exactly one head axis, so the
 axis it turns the pose about names the entry holding the sensor axis that motion really used, and three
@@ -1024,7 +1021,7 @@ Device clocks are unsynchronized; age excludes sensor, USB/BLE and audio delay. 
 
 #### Sensor-side enhancement
 
-**Sensor-side enhancement**, on the `Tracking` page, is off by default. On, it uses the sensor's own timestamps and
+**Enhanced**, beside the listener preview, is off by default. On, it uses the sensor's own timestamps and
 the angular velocity measured in the same frame to carry each newly measured pose a little further along the turn it
 is making, which takes back part of the delay on the way. Off is ordinary tracking.
 
@@ -1048,10 +1045,10 @@ check always read unpredicted measurements, and audio and the scene use the same
 
 #### Changing device settings
 
-Rate, output format and fusion are edited on the right of the `Device` page, as a draft:
+Changes to rate, output format and fusion in **Device setup** start as a draft.
 
 1. Press **Read settings** at the bottom to read what the device has now.
-2. Choose new values on the right. Inside each control **green ✓** marks the device's readback value and **orange •**
+2. Choose new values. In the rate and format menus, **green ✓** marks the device's readback value and **orange •**
    the value you picked, and the bottom row counts what is pending. This works while tracking too.
 3. Stop tracking with **Disconnect** in the top bar.
 4. Press **Apply changes** at the bottom. The player reads the device again, writes only what you changed, checks each
@@ -1076,7 +1073,7 @@ still shows it in Diagnostics, but without timestamps nothing is predicted.
 
 #### Diagnostics
 
-The `Diagnostics` page has two columns.
+**Diagnostics** shows the measured rate, host age, prediction and clock drift above the motion and connection details.
 
 **Sensor processing** is what enhancement works from:
 
