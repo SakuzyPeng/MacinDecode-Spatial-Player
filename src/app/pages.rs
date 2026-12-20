@@ -24,9 +24,9 @@ use crate::media::MediaCodec;
 use crate::media::format::Format;
 use crate::playlist::MediaId;
 use crate::playlist_ui::{clock, codec_label};
+use crate::ui_kit::table as grid;
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 
-const ROW: f32 = 40.0;
 const FIRST_COLUMN_INSET: f32 = 20.0;
 /// The band under a poster: a rule, the album and its badge, the artist and
 /// the year.
@@ -2543,7 +2543,7 @@ pub(super) fn favourite_button(
     .then_some(!on)
 }
 
-/// A ruled table: a 40 px header on the side colour, 40 px rows, column
+/// A ruled table: the header on the side colour, equal-height rows, column
 /// lines running to the bottom of the area even below the last row. Rows
 /// are virtual: only those on screen are painted.
 fn table(
@@ -2556,9 +2556,9 @@ fn table(
     mut paint: impl FnMut(&egui::Painter, usize, &[Rect], Rect),
 ) -> Vec<RowEvent> {
     let painter = ui.painter_at(area);
-    let header = Rect::from_min_size(area.min, vec2(area.width(), ROW));
+    let header = Rect::from_min_size(area.min, vec2(area.width(), grid::HEADER));
     painter.rect_filled(header, 0.0, theme::SIDE);
-    let header_cells = cells(columns, header, header.top(), ROW);
+    let header_cells = cells(columns, header, header.top(), grid::HEADER);
     for (c, (cell, column)) in header_cells.iter().zip(columns).enumerate() {
         cell_text(
             &painter,
@@ -2594,17 +2594,17 @@ fn table(
     egui::ScrollArea::vertical()
         .id_salt(("table", id))
         .auto_shrink([false, false])
-        .show_rows(&mut child, ROW, rows, |ui, range| {
-            for i in range {
+        .show_viewport(&mut child, |ui, viewport| {
+            for i in grid::visible(ui, viewport, rows) {
                 let (row, response) =
-                    ui.allocate_exact_size(vec2(body.width(), ROW), Sense::click());
+                    ui.allocate_exact_size(vec2(body.width(), grid::height(i)), Sense::click());
                 let painter = ui.painter();
                 if lit == Some(i) {
                     painter.rect_filled(row, 0.0, theme::PRESSED);
                 } else if response.hovered() {
                     painter.rect_filled(row, 0.0, theme::HOVER);
                 }
-                let cells = cells(columns, row, row.top(), ROW);
+                let cells = cells(columns, row, row.top(), row.height());
                 paint(painter, i, &cells, row);
                 hline(
                     painter,

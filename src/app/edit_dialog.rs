@@ -11,10 +11,10 @@ use super::{egui, theme, tr};
 use crate::library::Mutation;
 use crate::library::catalog::{Catalog, Song};
 use crate::library::overrides::TrackMetadataPatch;
+use crate::ui_kit::table;
 use egui::{Align2, FontId, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 
 const WIDTH: f32 = 520.0;
-const ROW: f32 = 40.0;
 const LABEL_WIDTH: f32 = 150.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -203,11 +203,10 @@ impl EditDialog {
         clippy::too_many_lines,
         reason = "the dialog's bands are laid out top to bottom in one place"
     )]
-    #[allow(clippy::cast_precision_loss, reason = "at most eight fields")]
     pub fn show(&mut self, ctx: &egui::Context) -> Outcome {
         let mut outcome = Outcome::Open;
         let rows = self.entries.len();
-        let height = TOP_BAND + 28.0 + ROW * rows as f32 + TOP_BAND;
+        let height = TOP_BAND + 28.0 + table::top(rows) + TOP_BAND;
         let modal = egui::Modal::new(egui::Id::new("edit-info"))
             .frame(
                 egui::Frame::NONE
@@ -265,9 +264,10 @@ impl EditDialog {
                 let enabled = !self.content_ids.is_empty();
                 // One ruled row per field: the label cell, then the field.
                 let mut top = note_rect.bottom();
-                for entry in &mut self.entries {
-                    let row = Rect::from_min_size(pos2(area.left(), top), vec2(WIDTH, ROW));
-                    let label = Rect::from_min_size(row.min, vec2(LABEL_WIDTH, ROW));
+                for (i, entry) in self.entries.iter_mut().enumerate() {
+                    let row =
+                        Rect::from_min_size(pos2(area.left(), top), vec2(WIDTH, table::height(i)));
+                    let label = Rect::from_min_size(row.min, vec2(LABEL_WIDTH, row.height()));
                     painter.rect_filled(label, 0.0, theme::SIDE);
                     painter.text(
                         pos2(label.left() + 20.0, label.center().y),
@@ -318,7 +318,7 @@ impl EditDialog {
                             .vertical_align(egui::Align::Center),
                     );
                     rule(row.bottom(), theme::RULE_SOFT);
-                    top += ROW;
+                    top = row.bottom();
                 }
                 // Actions: revert all on the left, cancel and save on the right.
                 let actions = Rect::from_min_max(pos2(area.left(), top), area.max);

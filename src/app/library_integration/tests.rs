@@ -1776,7 +1776,9 @@ fn the_playlists_page_fits_its_rows_actions_and_status_at_default_and_minimum_si
             }
             assert!(
                 text.iter().any(|(label, rect, clip)| {
-                    label == "song-0" && clip.contains_rect(*rect) && clip.height() >= 40.0
+                    label == "song-0"
+                        && clip.contains_rect(*rect)
+                        && clip.height() >= crate::ui_kit::table::height(0)
                 }),
                 "no complete playlist row at {size:?}"
             );

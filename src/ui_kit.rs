@@ -10,6 +10,70 @@ use eframe::egui::{
 use crate::i18n::tr;
 use crate::theme;
 
+/// Two-line cells in the navigation rail, playlists and settings.
+pub const NAV_CELL_HEIGHT: f32 = 58.0;
+
+/// Round the three boundaries of two rail cells once. The header is 39 pt,
+/// followed by 38, 39, 39, ... in the body. The scroll area can then round
+/// its origin to pixels without shifting every subsequent divider.
+pub mod table {
+    use super::{NAV_CELL_HEIGHT, Rect, Ui};
+    use std::ops::Range;
+
+    const GROUP: f32 = 2. * NAV_CELL_HEIGHT;
+    pub const HEADER: f32 = (GROUP / 3.).round();
+    const FIRST: f32 = GROUP - 2. * HEADER;
+
+    pub const fn height(index: usize) -> f32 {
+        if index.is_multiple_of(3) {
+            FIRST
+        } else {
+            HEADER
+        }
+    }
+
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "egui uses point coordinates for scrolling"
+    )]
+    pub fn top(index: usize) -> f32 {
+        (index / 3) as f32 * GROUP + [0., FIRST, FIRST + HEADER][index % 3]
+    }
+
+    #[allow(
+        clippy::cast_sign_loss,
+        clippy::cast_possible_truncation,
+        reason = "non-negative viewport offset in whole groups"
+    )]
+    pub fn index_at(offset: f32) -> usize {
+        let y = offset.max(0.);
+        let within = y % GROUP;
+        (y / GROUP) as usize * 3
+            + usize::from(within >= FIRST)
+            + usize::from(within >= FIRST + HEADER)
+    }
+
+    /// Virtualize only the visible body rows, preserving stable widget IDs.
+    pub fn visible(ui: &mut Ui, viewport: Rect, count: usize) -> Range<usize> {
+        let first = index_at(viewport.top()).min(count);
+        let end = (index_at(viewport.bottom()) + 1).min(count);
+        ui.set_height(top(count));
+        ui.add_space(top(first));
+        ui.skip_ahead_auto_ids(first);
+        first..end
+    }
+
+    #[test]
+    fn scroll_offsets_find_the_same_row_at_both_ends_of_a_large_table() {
+        for index in [0, 1, 2, 3, 99_997, 99_998, 99_999] {
+            assert_eq!(index_at(top(index)), index);
+            assert_eq!(index_at(top(index) + height(index) - 0.5), index);
+            assert_eq!(index_at(top(index) + height(index)), index + 1);
+            assert!((top(index + 3) - top(index) - 2. * NAV_CELL_HEIGHT).abs() < 0.01);
+        }
+    }
+}
+
 pub const BORDER_STRONG: Color32 = theme::RULE;
 pub const SUCCESS_SOFT: Color32 = Color32::from_rgb(233, 240, 233);
 pub const SUCCESS_TEXT: Color32 = Color32::from_rgb(62, 90, 64);

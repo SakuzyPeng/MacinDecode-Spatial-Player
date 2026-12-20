@@ -7,6 +7,8 @@ use super::{PlaybackMode, PlayerApp, TimelineInteraction, TransportAction, egui,
 use crate::library::catalog::{Catalog, Song};
 use crate::library::{MediaInfo, Origin};
 use crate::playlist_ui::codec_label;
+pub(super) use crate::ui_kit::NAV_CELL_HEIGHT as CELL;
+use crate::ui_kit::table;
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 
 pub(super) const RAIL_WIDTH: f32 = 84.0;
@@ -14,13 +16,10 @@ pub(super) const RAIL_WIDTH: f32 = 84.0;
 pub(super) const TOP_BAND: f32 = 57.0;
 /// The playback bar and everything aligned with it, line included.
 pub(super) const BOTTOM_BAND: f32 = 93.0;
-/// Rail cells, playlist cells and settings sections, so their lines meet.
-pub(super) const CELL: f32 = 58.0;
 /// The playback controls, here and on the stage page.
 pub(super) const CONTROL_WIDTH: f32 = 330.0;
 const ICON_BUTTON: f32 = 30.0;
 const RIGHT_ZONE: f32 = 380.0;
-const QUEUE_ROW: f32 = 40.0;
 
 /// Override only fields the listener edited. A folded version can have
 /// different file tags from the song the catalog chose to represent it.
@@ -1172,7 +1171,7 @@ impl PlayerApp {
         let spare = root.available_width() - (crate::MIN_WINDOW_WIDTH - RAIL_WIDTH);
         let below = spare < 240.0;
         let panel = if below {
-            egui::Panel::bottom("queue-bottom").exact_size(4.0 * QUEUE_ROW)
+            egui::Panel::bottom("queue-bottom").exact_size(table::HEADER + table::top(3))
         } else {
             egui::Panel::right("queue").exact_size(spare.min(300.0))
         };
@@ -1202,7 +1201,7 @@ impl PlayerApp {
                 }
                 let band = Rect::from_min_size(
                     area.min,
-                    vec2(area.width(), if below { QUEUE_ROW } else { TOP_BAND }),
+                    vec2(area.width(), if below { table::HEADER } else { TOP_BAND }),
                 );
                 hline(
                     &painter,
@@ -1305,11 +1304,11 @@ impl PlayerApp {
         child.set_clip_rect(rows.intersect(ui.clip_rect()));
         child.spacing_mut().item_spacing = egui::Vec2::ZERO;
         let scroll = queue_scroll(&child, list, current, rows.height());
-        scroll.show_rows(&mut child, QUEUE_ROW, list.entries.len(), |ui, range| {
-            for index in range {
+        scroll.show_viewport(&mut child, |ui, viewport| {
+            for index in table::visible(ui, viewport, list.entries.len()) {
                 let entry = &list.entries[index];
-                let (rect, response) =
-                    ui.allocate_exact_size(vec2(rows.width(), QUEUE_ROW), Sense::click());
+                let (rect, response) = ui
+                    .allocate_exact_size(vec2(rows.width(), table::height(index)), Sense::click());
                 let playing = current == Some(entry.id);
                 let painter = ui.painter();
                 let fill = if playing {
@@ -1417,11 +1416,7 @@ fn queue_scroll(
         previous != Some(shown)
     });
     if changed && let Some(index) = index {
-        #[allow(
-            clippy::cast_precision_loss,
-            reason = "egui scroll offsets are in points"
-        )]
-        let center = (index as f32 + 0.5) * QUEUE_ROW;
+        let center = table::top(index) + table::height(index) * 0.5;
         scroll = scroll.vertical_scroll_offset((center - height / 2.).max(0.));
     }
     scroll

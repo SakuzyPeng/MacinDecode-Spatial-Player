@@ -202,7 +202,7 @@ fn draw_settings_band(
 /// The search results: a ruled table of the sections that matched, each
 /// with the settings that did. A click opens the section and ends the search.
 fn draw_search_results(ui: &mut egui::Ui, query: &str) -> Option<SettingsSection> {
-    const ROW: f32 = 40.0;
+    use crate::ui_kit::table;
     const NAME: f32 = 220.0;
     let hits = search::results(ui.ctx(), query);
     if hits.is_empty() {
@@ -237,7 +237,8 @@ fn draw_search_results(ui: &mut egui::Ui, query: &str) -> Option<SettingsSection
         let pos = egui::pos2(rect.left() + 12.0, rect.center().y - galley.size().y / 2.0);
         ui.painter().galley(pos, galley, colour);
     };
-    let (header, _) = ui.allocate_exact_size(egui::vec2(width, ROW), egui::Sense::hover());
+    let (header, _) =
+        ui.allocate_exact_size(egui::vec2(width, table::HEADER), egui::Sense::hover());
     ui.painter().rect_filled(
         egui::Rect::from_x_y_ranges(clip.x_range(), header.y_range()),
         0.0,
@@ -263,8 +264,11 @@ fn draw_search_results(ui: &mut egui::Ui, query: &str) -> Option<SettingsSection
     rule(ui, header.bottom(), theme::RULE_SOFT);
     let top = header.top();
     let mut bottom = header.bottom();
-    for hit in hits.iter() {
-        let (row, response) = ui.allocate_exact_size(egui::vec2(width, ROW), egui::Sense::click());
+    for (index, hit) in hits.iter().enumerate() {
+        let (row, response) = ui.allocate_exact_size(
+            egui::vec2(width, table::height(index)),
+            egui::Sense::click(),
+        );
         response
             .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &hit.label));
         let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);

@@ -409,6 +409,55 @@ fn screens() {
 }
 
 #[test]
+fn three_table_rows_line_up_with_two_navigation_cells() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    settle(&mut app, &ctx);
+    let id = app.library.desired_browse.unwrap();
+    app.library.mutate(Mutation::Add(
+        id,
+        (0..16)
+            .map(|i| dir.path().join(format!("track-{i}.ac4")))
+            .collect(),
+    ));
+    settle(&mut app, &ctx);
+    app.library.catalog = Arc::new(sample_catalog());
+    for page in [
+        shell::Page::Songs,
+        shell::Page::Artists,
+        shell::Page::Playlists,
+    ] {
+        app.shell.open(page);
+        let frame = ui_frame(&mut app, &ctx, 0., vec![]);
+        let rules = frame
+            .shapes
+            .iter()
+            .filter_map(|s| {
+                let egui::Shape::LineSegment { points: [a, b], .. } = &s.shape else {
+                    return None;
+                };
+                (b.x - a.x > 70. && (a.y - b.y).abs() < 0.01).then_some((a.x, b.x, a.y))
+            })
+            .collect::<Vec<_>>();
+        for n in [2., 4., 6.] {
+            let y = shell::TOP_BAND + n * shell::CELL - 0.5;
+            assert!(
+                rules
+                    .iter()
+                    .any(|&(x, _, line)| x < 1. && (line - y).abs() < 0.1)
+            );
+            assert!(
+                rules.iter().any(|&(x, right, line)| x >= shell::RAIL_WIDTH
+                    && right - x > 300.
+                    && (line - y).abs() < 0.2),
+                "{:?} has no matching rule at {y}: {rules:?}",
+                app.shell.page
+            );
+        }
+    }
+}
+
+#[test]
 fn non_default_version_has_its_own_badge() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, ctx) = open(dir.path());

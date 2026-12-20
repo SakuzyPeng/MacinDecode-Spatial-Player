@@ -10,6 +10,7 @@ use crate::playlist::{
     PlaylistSummary,
 };
 use crate::theme;
+use crate::ui_kit::table;
 use eframe::egui::{self, RichText};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -116,10 +117,7 @@ struct DragEntries {
 #[allow(
     clippy::too_many_lines,
     clippy::too_many_arguments,
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    clippy::cast_precision_loss,
-    reason = "virtual rows use egui's bounded pixel scroll coordinates and keep row interaction together"
+    reason = "playlist rows share the same selection, drag and keyboard state"
 )]
 pub fn contents(
     ui: &mut egui::Ui,
@@ -157,13 +155,13 @@ pub fn contents(
             let columns = Columns::of(rect.x_range());
             paint_header(ui, rect, &columns);
             ui.allocate_exact_size(
-                egui::vec2(rect.width(), HEADER_HEIGHT),
+                egui::vec2(rect.width(), table::HEADER),
                 egui::Sense::hover(),
             );
-            let stride = ROW_HEIGHT;
+
             let mut scroll = egui::ScrollArea::vertical()
                 .id_salt(("playlist-rows", list.summary.id.0))
-                .max_height((rect.height() - HEADER_HEIGHT).max(0.0))
+                .max_height((rect.height() - table::HEADER).max(0.0))
                 .auto_shrink([false, false]);
             if browse.restore_scroll {
                 let index = browse
@@ -173,13 +171,18 @@ pub fn contents(
                     .copied()
                     .unwrap_or(0);
                 scroll = scroll.vertical_scroll_offset(
-                    index as f32 * stride + browse.saved.scroll_offset.clamp(0.0, stride),
+                    // A saved offset can refer to the old, taller rows.
+                    table::top(index)
+                        + browse
+                            .saved
+                            .scroll_offset
+                            .clamp(0.0, table::height(index) - 1.0),
                 );
                 browse.restore_scroll = false;
             }
             let mut row_focused = false;
-            let output = scroll.show_rows(ui, ROW_HEIGHT, list.entries.len(), |ui, range| {
-                for index in range {
+            let output = scroll.show_viewport(ui, |ui, viewport| {
+                for index in table::visible(ui, viewport, list.entries.len()) {
                     let entry = &list.entries[index];
                     let missing = library.file_missing(entry);
                     let error = library
@@ -197,7 +200,7 @@ pub fn contents(
                     let response = ui
                         .push_id(entry.id.0, |ui| {
                             let (rect, response) = ui.allocate_exact_size(
-                                egui::vec2(ui.available_width(), ROW_HEIGHT),
+                                egui::vec2(ui.available_width(), table::height(index)),
                                 egui::Sense::click_and_drag(),
                             );
                             let selected = browse.selected.contains(&entry.id);
@@ -324,10 +327,9 @@ pub fn contents(
                 }
             });
             paint_column_lines(ui, rect, &columns);
-            let top = (output.state.offset.y / stride).floor().max(0.0) as usize;
+            let top = table::index_at(output.state.offset.y);
             browse.saved.scroll_entry = list.entries.get(top).map(|e| e.id);
-            browse.saved.scroll_offset =
-                (output.state.offset.y - top as f32 * stride).clamp(0.0, stride);
+            browse.saved.scroll_offset = (output.state.offset.y - table::top(top)).max(0.0);
             // Only the empty space after the last row appends. The header
             // and the scrollbar must never accept a drop.
             let body = output.inner_rect;
@@ -727,8 +729,6 @@ pub fn folder_section(ui: &mut egui::Ui, folders: &Folders<'_>, actions: &mut Ve
 
 /// The playlist as a ruled table (design A's A5): number, title with its
 /// cover, artist, album, version, duration and status, under a header row.
-const ROW_HEIGHT: f32 = 40.0;
-const HEADER_HEIGHT: f32 = 40.0;
 const COVER_SIDE: f32 = 28.0;
 
 #[allow(
@@ -846,7 +846,7 @@ fn cell_text(
 /// even below its last row.
 fn paint_header(ui: &egui::Ui, table: egui::Rect, columns: &Columns) {
     let painter = ui.painter_at(table);
-    let header = egui::Rect::from_min_size(table.min, egui::vec2(table.width(), HEADER_HEIGHT));
+    let header = egui::Rect::from_min_size(table.min, egui::vec2(table.width(), table::HEADER));
     painter.rect_filled(header, egui::CornerRadius::ZERO, theme::SIDE);
     painter.hline(
         header.x_range(),
