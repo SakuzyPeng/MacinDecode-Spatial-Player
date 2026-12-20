@@ -771,7 +771,11 @@ impl PlayerApp {
                         let margin = if searching
                             || matches!(
                                 self.settings_section,
-                                SettingsSection::Output | SettingsSection::Language
+                                SettingsSection::Output
+                                    | SettingsSection::Language
+                                    | SettingsSection::Visual
+                                    | SettingsSection::Head
+                                    | SettingsSection::Speakers
                             ) {
                             egui::Margin::ZERO
                         } else {

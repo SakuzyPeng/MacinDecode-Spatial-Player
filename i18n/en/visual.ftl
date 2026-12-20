@@ -35,3 +35,7 @@ visual-skin-format = 64×64 or legacy 64×32 PNG
 visual-body-model = Body model
 visual-body-auto = Auto
 visual-body-auto-detected = Auto ({ $body })
+
+visual-projection = Stage projection
+visual-perspective = Perspective
+visual-ortho = Orthographic

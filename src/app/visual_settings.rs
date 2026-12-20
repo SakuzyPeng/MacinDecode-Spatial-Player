@@ -1,7 +1,8 @@
-use super::{Arc, Context, DialogWake, PlayerApp, Poll, RichText, Waker, egui, theme};
+use super::settings_rows::{self as rows, Style};
+use super::{Arc, Context, DialogWake, PlayerApp, Poll, Waker, egui, theme};
 use crate::i18n::tr;
 use crate::scene3d::skin::BodyType;
-use crate::ui_kit::{self, BadgeTone};
+use crate::ui_kit;
 
 impl PlayerApp {
     pub(super) fn restore_skin(&mut self, context: &egui::Context) {
@@ -57,191 +58,149 @@ impl PlayerApp {
         }
     }
 
-    #[allow(clippy::too_many_lines)]
     pub(super) fn draw_visual_settings_contents(
         &mut self,
         ui: &mut egui::Ui,
         context: &egui::Context,
     ) {
-        ui_kit::section_title(ui, &tr::visual_listener_avatar());
-        ui_kit::card_flush(ui, |ui| {
-            egui::Frame::NONE
-                .inner_margin(egui::Margin::symmetric(12, 8))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    self.draw_skin_settings(ui, context);
-                });
-        });
-
-        ui.add_space(6.0);
-        ui_kit::section_title(ui, &tr::visual_scene_overlays());
-        ui_kit::card_flush(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 2.0;
-            egui::Frame::NONE
-                .inner_margin(egui::Margin::symmetric(12, 4))
-                .show(ui, |ui| {
-                    let label = tr::visual_element_labels();
-                    ui_kit::setting_row(ui, &label, None, |ui| {
-                        ui_kit::toggle_switch_with_label(
-                            ui,
-                            &mut self.object_numbers_visible,
-                            &label,
-                        )
-                        .on_hover_text(tr::visual_element_labels_hint());
-                    });
-                });
-            ui_kit::hairline(ui);
-            egui::Frame::NONE
-                .inner_margin(egui::Margin::symmetric(12, 4))
-                .show(ui, |ui| {
-                    let label = tr::visual_object_loudness();
-                    ui_kit::setting_row(ui, &label, None, |ui| {
-                        ui_kit::toggle_switch_with_label(
-                            ui,
-                            &mut self.object_loudness_visible,
-                            &label,
-                        )
-                        .on_hover_text(tr::visual_object_loudness_hint());
-                    });
-                });
-            ui_kit::hairline(ui);
-            egui::Frame::NONE
-                .inner_margin(egui::Margin::symmetric(12, 4))
-                .show(ui, |ui| {
-                    let label = tr::visual_fade_silent();
-                    ui_kit::setting_row(
-                        ui,
-                        &label,
-                        Some(&tr::visual_fade_silent_subtitle()),
-                        |ui| {
-                            ui_kit::toggle_switch_with_label(
-                                ui,
-                                &mut self.fade_silent_objects,
-                                &label,
-                            );
-                        },
-                    );
-                });
-        });
-
-        ui.add_space(6.0);
-        ui_kit::section_title(ui, &tr::visual_workspace());
-        let room_active = self.output.settings().room_selected();
-        ui_kit::card_flush(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 2.0;
-            egui::Frame::NONE
-                .inner_margin(egui::Margin::symmetric(12, 4))
-                .show(ui, |ui| {
-                    let label = tr::visual_meter_bank();
-                    let subtitle = tr::visual_meter_bank_subtitle();
-                    ui_kit::setting_row(ui, &label, Some(&subtitle), |ui| {
-                        ui_kit::toggle_switch_with_label(ui, &mut self.meter_bank_open, &label)
-                            .on_hover_text(&subtitle);
-                    });
-                });
-            ui_kit::hairline(ui);
-            egui::Frame::NONE
-                .inner_margin(egui::Margin::symmetric(12, 4))
-                .show(ui, |ui| {
-                    let label = tr::visual_room();
-                    ui_kit::setting_row(ui, &label, Some(&tr::visual_room_subtitle()), |ui| {
-                        ui_kit::toggle_switch_with_label(ui, &mut self.room_view_enabled, &label)
-                            .on_hover_text(tr::visual_room_hint());
-                        ui_kit::badge(
-                            ui,
-                            &if room_active {
-                                tr::visual_room_active()
-                            } else {
-                                tr::visual_room_off()
-                            },
-                            if room_active {
-                                BadgeTone::Success
-                            } else {
-                                BadgeTone::Neutral
-                            },
-                        );
-                    });
-                });
-        });
+        use crate::scene3d::camera::ProjectionMode;
+        self.draw_skin_settings(ui, context);
+        let mut table = rows::Rows::default();
+        table.toggle(
+            ui,
+            &tr::visual_element_labels(),
+            &mut self.object_numbers_visible,
+            &tr::visual_element_labels_hint(),
+        );
+        table.toggle(
+            ui,
+            &tr::visual_object_loudness(),
+            &mut self.object_loudness_visible,
+            &tr::visual_object_loudness_hint(),
+        );
+        table.toggle(
+            ui,
+            &tr::visual_fade_silent(),
+            &mut self.fade_silent_objects,
+            &tr::visual_fade_silent_subtitle(),
+        );
+        table.toggle(
+            ui,
+            &tr::visual_meter_bank(),
+            &mut self.meter_bank_open,
+            &tr::visual_meter_bank_subtitle(),
+        );
+        table.toggle(
+            ui,
+            &tr::visual_room(),
+            &mut self.room_view_enabled,
+            &tr::visual_room_subtitle(),
+        );
+        let cell = table.row(ui, &tr::visual_projection());
+        let [control, detail] = rows::cut(ui, cell, 180_f32.min(cell.width() * 0.6));
+        let mut projection = self.camera.projection_mode();
+        if rows::choices(
+            ui,
+            control,
+            "stage-projection",
+            &mut projection,
+            &[
+                (ProjectionMode::Perspective, tr::visual_perspective()),
+                (ProjectionMode::Orthographic, tr::visual_ortho()),
+            ],
+            true,
+        ) {
+            self.camera.toggle_projection();
+        }
+        rows::reading(ui, detail, projection.label());
     }
 
     fn draw_skin_settings(&mut self, ui: &mut egui::Ui, context: &egui::Context) {
-        let busy = self.skins.busy() || self.skin_picker.is_some();
-        let row = ui.horizontal_top(|ui| {
-            let (portrait, _) =
-                ui.allocate_exact_size(egui::Vec2::splat(64.), egui::Sense::hover());
-            ui.vertical(|ui| {
-                ui.set_width(ui.available_width());
-                ui.spacing_mut().item_spacing.y = 5.0;
-                ui.add_enabled_ui(self.library.ready && !busy, |ui| {
-                    self.draw_skin_selector(ui, context);
-                    let remove = ui
-                        .add_enabled(
-                            self.preferences.skins.selected.is_some(),
-                            egui::Button::new(tr::visual_remove()),
-                        )
-                        .on_hover_text(tr::visual_remove_hint());
-                    if remove.clicked()
-                        && let Some(id) = self.preferences.skins.selected.as_deref()
-                    {
-                        match self.skins.remove(id) {
-                            Ok(()) => {
-                                self.preferences
-                                    .skins
-                                    .entries
-                                    .retain(|entry| entry.id != id);
-                                self.preferences.skins.selected = None;
-                            }
-                            Err(error) => self.skins.error = Some(error),
-                        }
-                    }
-                    self.draw_skin_body_type(ui);
-                });
-                let (status, colour) = if self.skin_picker.is_some() {
-                    (tr::visual_choosing_skin(), theme::TEXT)
-                } else if self.skins.busy() {
-                    (tr::visual_loading_skin(), theme::TEXT)
-                } else if let Some(error) = &self.skins.error {
-                    (error.clone(), theme::WARNING)
-                } else if self.skin_missing_from_list() {
-                    (tr::visual_skin_missing_from_list(), theme::WARNING)
-                } else {
-                    (tr::visual_skin_format(), theme::MUTED)
-                };
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(status.lines().next().unwrap_or_default())
-                            .size(11.0)
-                            .color(colour),
-                    )
-                    .truncate(),
-                )
-                .on_hover_text(status);
-            });
-            portrait
-        });
-        let portrait = egui::Rect::from_center_size(
-            egui::pos2(row.inner.center().x, row.response.rect.center().y),
-            row.inner.size(),
+        let side = 2. * ui_kit::NAV_CELL_HEIGHT;
+        let block = rows::band(ui, side);
+        let body = if block.width() >= 616. {
+            rows::label(ui, block, &tr::visual_listener_avatar())
+        } else {
+            block
+        };
+        let [portrait, controls] = rows::cut(ui, body, side);
+        let painter = ui.painter_at(portrait);
+        painter.rect_filled(portrait.shrink(0.5), 0., theme::STAGE);
+        crate::scene3d::head_preview::paint(
+            &painter,
+            portrait.center(),
+            portrait.width() / 13.,
+            [0.; 3],
+            ui_kit::HeadCamera::Front,
+            self.skins.active.as_ref(),
         );
-        if ui.is_rect_visible(portrait) {
-            let painter = ui.painter_at(portrait);
-            painter.rect(
-                portrait,
-                egui::CornerRadius::ZERO,
-                theme::STAGE,
-                egui::Stroke::new(1., theme::BORDER),
-                egui::StrokeKind::Inside,
-            );
-            crate::scene3d::head_preview::paint(
-                &painter,
-                portrait.center(),
-                portrait.width() / 11.,
-                [0.; 3],
-                ui_kit::HeadCamera::Front,
-                self.skins.active.as_ref(),
-            );
+        let mut inner = rows::child(ui, controls);
+        let mut table = rows::Rows::default();
+        let first = table.full(&mut inner);
+        let model = table.full(&mut inner);
+        let note = table.full(&mut inner);
+        let enabled = self.library.ready && !self.skins.busy() && self.skin_picker.is_none();
+        let [select, remove] = rows::tail(ui, first, 68.);
+        let [select, import] = rows::tail(ui, select, 83.);
+        self.draw_skin_selector(&mut inner, select, enabled, context);
+        if rows::action(
+            &mut inner,
+            import,
+            &tr::visual_import_png(),
+            Style::Plain,
+            enabled,
+        )
+        .clicked()
+        {
+            self.skin_picker = Some(Box::pin(
+                rfd::AsyncFileDialog::new()
+                    .set_title(tr::visual_import_title())
+                    .add_filter(tr::visual_import_filter(), &["png"])
+                    .pick_file(),
+            ));
         }
+        if rows::action(
+            &mut inner,
+            remove,
+            &tr::visual_remove(),
+            Style::Danger,
+            enabled && self.preferences.skins.selected.is_some(),
+        )
+        .on_hover_text(tr::visual_remove_hint())
+        .clicked()
+            && let Some(id) = self.preferences.skins.selected.as_deref()
+        {
+            match self.skins.remove(id) {
+                Ok(()) => {
+                    self.preferences
+                        .skins
+                        .entries
+                        .retain(|entry| entry.id != id);
+                    self.preferences.skins.selected = None;
+                }
+                Err(error) => self.skins.error = Some(error),
+            }
+        }
+        let choices = if model.width() >= 330. {
+            let [label, choices] = rows::cut(ui, model, 90.);
+            rows::text(&mut inner, label, &tr::visual_body_model(), theme::LABEL);
+            choices
+        } else {
+            model
+        };
+        self.draw_skin_body_type(&mut inner, choices, enabled);
+        let (status, colour) = if self.skin_picker.is_some() {
+            (tr::visual_choosing_skin(), theme::TEXT)
+        } else if self.skins.busy() {
+            (tr::visual_loading_skin(), theme::TEXT)
+        } else if let Some(error) = &self.skins.error {
+            (error.clone(), theme::WARNING)
+        } else if self.skin_missing_from_list() {
+            (tr::visual_skin_missing_from_list(), theme::WARNING)
+        } else {
+            (tr::visual_skin_format(), theme::LABEL)
+        };
+        rows::text(&mut inner, note, &status, colour);
     }
 
     /// The saved selection names an import that is no longer in the list.
@@ -253,7 +212,13 @@ impl PlayerApp {
             .is_some_and(|id| !saved.entries.iter().any(|entry| &entry.id == id))
     }
 
-    fn draw_skin_selector(&mut self, ui: &mut egui::Ui, context: &egui::Context) {
+    fn draw_skin_selector(
+        &mut self,
+        ui: &mut egui::Ui,
+        cell: egui::Rect,
+        enabled: bool,
+        context: &egui::Context,
+    ) {
         let saved = &mut self.preferences.skins;
         let selected = saved
             .selected
@@ -269,21 +234,14 @@ impl PlayerApp {
             (None, _) if saved.selected.is_some() => tr::visual_missing_skin(),
             _ => tr::visual_default_figure(),
         };
-        ui.horizontal(|ui| {
-            let menu_style = ui.style().clone();
-            ui_kit::control_row(ui);
-            let width =
-                (ui.available_width() - 108.0 - ui.spacing().item_spacing.x).clamp(1., 240.);
-            ui.allocate_ui_with_layout(
-                egui::vec2(width, ui_kit::CONTROL_HEIGHT),
-                egui::Layout::left_to_right(egui::Align::Center),
-                |ui| {
-                    egui::ComboBox::from_id_salt("listener_skin")
-                        .width(width)
-                        .truncate()
-                        .selected_text(&name)
-                        .show_ui(ui, |ui| {
-                            ui.set_style(menu_style);
+        let response = rows::menu(ui, cell, "listener-skin", &name, enabled);
+        if enabled {
+            egui::Popup::menu(&response)
+                .width(cell.width().max(200.))
+                .show(|ui| {
+                    egui::ScrollArea::vertical()
+                        .max_height(320.)
+                        .show(ui, |ui| {
                             if ui
                                 .selectable_label(
                                     saved.selected.is_none(),
@@ -311,23 +269,12 @@ impl PlayerApp {
                                     ui.close();
                                 }
                             }
-                        })
-                        .response
-                        .on_hover_text(name);
-                },
-            );
-            if ui_kit::secondary_button(ui, &tr::visual_import_png()).clicked() {
-                self.skin_picker = Some(Box::pin(
-                    rfd::AsyncFileDialog::new()
-                        .set_title(tr::visual_import_title())
-                        .add_filter(tr::visual_import_filter(), &["png"])
-                        .pick_file(),
-                ));
-            }
-        });
+                        });
+                });
+        }
     }
 
-    fn draw_skin_body_type(&mut self, ui: &mut egui::Ui) {
+    fn draw_skin_body_type(&mut self, ui: &mut egui::Ui, cell: egui::Rect, enabled: bool) {
         let saved = &mut self.preferences.skins;
         let entry = saved
             .entries
@@ -339,39 +286,18 @@ impl PlayerApp {
             tr::visual_body_auto_detected(skin.detected.name())
         });
         let editable = entry.is_some() && skin.as_ref().is_some_and(|skin| !skin.legacy());
-        // The same row remains visible for the built-in figure and legacy skins.
-        let label = |ui: &mut egui::Ui| {
-            ui.label(
-                RichText::new(tr::visual_body_model())
-                    .size(11.5)
-                    .color(theme::MUTED),
-            );
-        };
-        let mut choices = |ui: &mut egui::Ui| {
-            ui.add_enabled_ui(editable, |ui| {
-                ui.spacing_mut().button_padding.x = 6.0;
-                ui_kit::segmented_sized(
-                    ui,
-                    &mut model,
-                    &[
-                        (None, auto.as_str()),
-                        (Some(BodyType::Steve), "Steve"),
-                        (Some(BodyType::Alex), "Alex"),
-                    ],
-                    egui::vec2(84.0, ui_kit::SEGMENT_HEIGHT),
-                )
-            })
-            .inner
-        };
-        let changed = if ui.available_width() < 340.0 {
-            label(ui);
-            choices(ui)
-        } else {
-            ui_kit::horizontal_controls(ui, |ui| {
-                label(ui);
-                choices(ui)
-            })
-        };
+        let changed = rows::choices(
+            ui,
+            cell,
+            "body-model",
+            &mut model,
+            &[
+                (None, auto),
+                (Some(BodyType::Steve), "Steve".to_owned()),
+                (Some(BodyType::Alex), "Alex".to_owned()),
+            ],
+            editable && enabled,
+        );
         if changed && let (Some(entry), Some(skin)) = (entry, skin) {
             entry.model = model;
             skin.set_model(model);

@@ -36,3 +36,7 @@ visual-body-model = 体型
 visual-body-auto = 自动
 # 使用半角括号，让“自动 (Steve)”也能放进 84 点宽的按钮。
 visual-body-auto-detected = 自动 ({ $body })
+
+visual-projection = 舞台投影
+visual-perspective = 透视
+visual-ortho = 正交

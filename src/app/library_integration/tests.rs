@@ -2965,24 +2965,13 @@ fn check_avatar_layout(app: &mut PlayerApp, context: &egui::Context, dir: &Path)
                 .1
                 .center()
         };
-        let control = |name| crate::ui_kit::tests::painted_frame_at(&frame, at(name));
-        let card = frame
-            .shapes
-            .iter()
-            .find_map(|s| match &s.shape {
-                egui::Shape::Rect(r)
-                    if r.fill == crate::theme::SURFACE
-                        && r.rect.width() > 300.
-                        && r.rect.contains(at(&remove)) =>
-                {
-                    Some(r.rect)
-                }
-                _ => None,
-            })
-            .unwrap();
+        // Full-cell controls have no surrounding box. Their clip rectangles
+        // are the hit cells, independent of selection and the filename length.
+        let control = |name: &str| text.iter().find(|(t, ..)| t == name).unwrap().2;
         at(status);
+        assert!((control(&remove).height() - 39.).abs() < 0.1);
+        assert!((control(&import).right() - control(&remove).left()).abs() < 0.1);
         [
-            card,
             control(selected),
             control(&import),
             control(&remove),
