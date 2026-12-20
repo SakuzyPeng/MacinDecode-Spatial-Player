@@ -2008,7 +2008,8 @@ impl PlayerApp {
         use settings_rows::{self as rows, Style};
         let mut table = rows::Rows::default();
         let current = table.row(ui, &tr::catalog_current_hrir());
-        let [file, tag] = rows::tail(ui, current, 120.);
+        let columns = rows::Columns::new(ui.max_rect());
+        let [file, tag] = rows::at(ui, current, columns.actions_mid);
         let builtin = settings.sofa.is_empty();
         let name = if builtin {
             "SADIE II D1".to_owned()
@@ -2073,7 +2074,7 @@ impl PlayerApp {
             }
         }
         let filter = table.row(ui, &tr::catalog_filter());
-        let [query, count] = rows::tail(ui, filter, 100.);
+        let [query, count] = rows::at(ui, filter, columns.actions_mid);
         rows::filter(ui, query, &mut self.sofa_filter, &tr::hrtf_filter());
         let term = self.sofa_filter.trim().to_lowercase();
         let matches = self
@@ -2147,7 +2148,8 @@ impl PlayerApp {
         use settings_rows::{self as rows, Style};
         let mut table = rows::Rows::default();
         let comparison = table.row(ui, &tr::hptf_comparison());
-        let [control, note] = rows::cut(ui, comparison, (comparison.width() * 0.56).min(260.));
+        let columns = rows::Columns::new(ui.max_rect());
+        let [control, note] = rows::at(ui, comparison, columns.control_end);
         let applicable = settings.hptf_applicable();
         let can_bypass = applicable
             && self.pending_output_change.is_none()
@@ -2176,7 +2178,7 @@ impl PlayerApp {
         };
         rows::text(ui, note, &status, theme::LABEL);
         let strategy = table.row(ui, &tr::hptf_strategy());
-        let [options, ears] = rows::cut(ui, strategy, (strategy.width() * 0.47).min(216.));
+        let [options, ears] = rows::at(ui, strategy, columns.control_end);
         rows::choices(
             ui,
             options,
@@ -2186,12 +2188,20 @@ impl PlayerApp {
             true,
         );
         if settings.headphones.separate_ears {
-            for (index, ear) in Ear::BOTH.into_iter().enumerate() {
-                let cell = rows::part(ears, index, 2);
-                let name =
+            let [file, left, right] = columns.actions(ui, ears);
+            let name = profile_or_none(self.hptf_edited(settings).profile(settings));
+            if file.width() >= 50. {
+                rows::text(ui, file, &name, theme::TEXT).on_hover_text(tr::hptf_provenance());
+            }
+            for (ear, cell) in Ear::BOTH.into_iter().zip([left, right]) {
+                let label = match ear {
+                    Ear::Left => tr::hptf_edit_left(),
+                    Ear::Right => tr::hptf_edit_right(),
+                };
+                let detail =
                     tr::hptf_ear_profile(ear.label(), profile_or_none(ear.profile(settings)));
-                if rows::action(ui, cell, &name, Style::Choice(self.hptf_ear == ear), true)
-                    .on_hover_text(ear.choose_hint())
+                if rows::action(ui, cell, &label, Style::Choice(self.hptf_ear == ear), true)
+                    .on_hover_text(format!("{detail}\n{}", ear.choose_hint()))
                     .clicked()
                 {
                     self.hptf_ear = ear;
@@ -2207,17 +2217,22 @@ impl PlayerApp {
         } else {
             line
         };
-        let [query, actions] = rows::tail(ui, line, 295_f32.min(line.width() * 0.74));
+        let start = if line.right() - columns.actions_start < 140. {
+            columns.control_mid
+        } else {
+            columns.actions_start
+        };
+        let [query, actions] = rows::at(ui, line, start);
         rows::filter(ui, query, &mut self.hptf_filter, &tr::hptf_filter_short());
-        let [buttons, folder] = rows::tail(ui, actions, 63.);
-        let [choose, refresh] = rows::cut(ui, buttons, buttons.width() * 0.52);
+        let [choose, refresh, folder] = rows::thirds(ui, actions);
         if rows::action(
             ui,
             choose,
-            &tr::hptf_choose(),
+            &tr::hptf_import_short(),
             Style::Plain,
             !self.hptf.busy(),
         )
+        .on_hover_text(tr::hptf_choose())
         .clicked()
         {
             self.hptf_picker = Some(Box::pin(
@@ -2231,10 +2246,11 @@ impl PlayerApp {
         if rows::action(
             ui,
             refresh,
-            &tr::hptf_refresh(),
+            &tr::hptf_refresh_short(),
             Style::Plain,
             !self.hptf.busy(),
         )
+        .on_hover_text(tr::hptf_refresh())
         .clicked()
         {
             self.hptf_drawing = None;
@@ -4209,11 +4225,11 @@ fn draw_hptf_knobs(ui: &mut egui::Ui, settings: &mut OutputSettings, can_save: b
         .on_hover_text(tr::hptf_auto_trim_hint());
     let bass = table.row(ui, &tr::hptf_bass());
     let tilt = table.row(ui, &tr::hptf_tilt());
-    let width = 110_f32.min(bass.width() * 0.33);
-    let [slider, reset] = rows::tail(ui, bass, width);
+    let columns = rows::Columns::new(ui.max_rect());
+    let [slider, number, reset] = columns.actions(ui, bass);
     rows::adjust(
         ui,
-        slider,
+        [slider, number],
         &mut tuning.bass_db,
         crate::hptf_profile::BASS_LIMIT_DB,
         " dB",
@@ -4222,10 +4238,10 @@ fn draw_hptf_knobs(ui: &mut egui::Ui, settings: &mut OutputSettings, can_save: b
     );
     ui.interact(slider, ui.id().with("bass-hint"), egui::Sense::hover())
         .on_hover_text(tr::hptf_bass_hint());
-    let [slider, save] = rows::tail(ui, tilt, width);
+    let [slider, number, save] = columns.actions(ui, tilt);
     rows::adjust(
         ui,
-        slider,
+        [slider, number],
         &mut tuning.tilt_db,
         crate::hptf_profile::TILT_LIMIT_DB,
         " dB/oct",
@@ -4521,6 +4537,7 @@ fn draw_speakers_page(
         .map(|layout| (layout, layout.label().to_owned()))
         .collect::<Vec<_>>();
     let layout = table.row(ui, &tr::speakers_layout());
+    let [layout, note] = rows::split(ui, layout);
     rows::choices(
         ui,
         layout,
@@ -4529,6 +4546,8 @@ fn draw_speakers_page(
         &layouts,
         true,
     );
+    rows::text(ui, note, &tr::speakers_layout_note(), theme::LABEL)
+        .on_hover_text(tr::speakers_discrete_note());
     if settings.layout == SpeakerLayout::EightOneFourFour && !offers_8144 {
         let note = rows::band(ui, ui_kit::NAV_CELL_HEIGHT);
         rows::text(ui, note, &tr::speakers_8144_unconfirmed(), theme::WARNING);
@@ -4595,13 +4614,80 @@ fn draw_speakers_page(
     rows::text(ui, cell, &tr::speakers_geometry(geometry), theme::TEXT);
 }
 
+/// The five sources have quite different label lengths. Share the excess
+/// width, and fall back to the stage menu if any label would be clipped.
+fn head_source_controls(
+    ui: &mut egui::Ui,
+    cell: egui::Rect,
+    current: &mut crate::head_tracking::HeadSource,
+) {
+    use crate::head_tracking::HeadSource;
+    use settings_rows as rows;
+    let [choices, detail] = rows::split(ui, cell);
+    let items = HeadSource::ALL.map(|source| {
+        let label = source.tag();
+        let width = ui
+            .painter()
+            .layout_no_wrap(label.clone(), egui::FontId::proportional(11.5), theme::TEXT)
+            .size()
+            .x
+            .ceil()
+            + 10.;
+        (source, label, width)
+    });
+    let required = items.iter().map(|(_, _, width)| width).sum::<f32>();
+    if choices.width() >= required {
+        let spare = choices.with_max_x(choices.right() - required);
+        let mut rest = choices;
+        for (i, (source, label, width)) in items.into_iter().enumerate() {
+            let item = if i + 1 == HeadSource::ALL.len() {
+                rest
+            } else {
+                let [item, next] = rows::cut(
+                    ui,
+                    rest,
+                    width + rows::part(spare, i, HeadSource::ALL.len()).width(),
+                );
+                rest = next;
+                item
+            };
+            if rows::action(
+                ui,
+                item,
+                &label,
+                rows::Style::Choice(*current == source),
+                source.available(),
+            )
+            .on_hover_text(source.name())
+            .clicked()
+            {
+                *current = source;
+            }
+        }
+    } else {
+        let trigger = rows::menu(ui, choices, "orientation-source", &current.tag(), true);
+        egui::Popup::menu(&trigger).show(|ui| {
+            if let Some(source) = head_puck::source_choices(ui, *current) {
+                *current = source;
+            }
+        });
+    }
+    let note = match current {
+        HeadSource::Off => tr::head_fixed_note(),
+        HeadSource::Manual => tr::head_manual_note(),
+        HeadSource::AirPods => tr::head_airpods_note(),
+        HeadSource::PoseBridge | HeadSource::Automatic => current.name(),
+    };
+    rows::text(ui, detail, &note, theme::LABEL);
+}
+
 /// The head page: where the listener is facing, and who decides that.
 ///
 /// Reports the orientation to apply and whether the listener asked to be
 /// recentred; under system spatial audio neither is ours to answer.
 #[allow(
     clippy::too_many_lines,
-    reason = "one card reads top to bottom: source, preview, angles, presets, status"
+    reason = "the preview and its linked controls edit the same pose"
 )]
 fn draw_head_page(
     ui: &mut egui::Ui,
@@ -4620,31 +4706,10 @@ fn draw_head_page(
     }
     let mut table = rows::Rows::default();
     let sources = table.row(ui, &tr::head_orientation());
-    for (index, source) in HeadSource::ALL.into_iter().enumerate() {
-        let cell = rows::part(sources, index, HeadSource::ALL.len());
-        if index > 0 {
-            pages::vline(
-                ui.painter(),
-                cell.left(),
-                cell.top(),
-                cell.bottom(),
-                theme::RULE_SOFT,
-            );
-        }
-        if rows::action(
-            ui,
-            cell,
-            &source.tag(),
-            Style::Choice(settings.head_source == source),
-            source.available(),
-        )
-        .on_hover_text(source.name())
-        .clicked()
-        {
-            settings.head_source = source;
-        }
-    }
+    head_source_controls(ui, sources, &mut settings.head_source);
     let view = table.row(ui, &tr::head_view());
+    let [view, note] = rows::split(ui, view);
+    rows::text(ui, note, &tr::head_preview_note(), theme::LABEL);
     rows::choices(
         ui,
         view,
@@ -4653,13 +4718,27 @@ fn draw_head_page(
         &ui_kit::HeadCamera::ALL.map(|(view, _)| (view, head_camera_name(view))),
         true,
     );
+    let columns = rows::Columns::new(ui.max_rect());
     let status = table.row(ui, &tr::head_status());
+    let [status, reset] = rows::at(ui, status, columns.actions_mid);
     rows::text(ui, status, &head.status.name(), theme::TEXT);
     let mut angles = head.pose.euler();
     let interactive = settings.head_source != HeadSource::PoseBridge;
+    let can_recenter = interactive;
+    #[cfg(posebridge_input)]
+    let can_recenter =
+        can_recenter || matches!(head.status, crate::head_tracking::HeadStatus::BridgeActive);
+    let reset_requested =
+        rows::action(ui, reset, &tr::head_recenter(), Style::Plain, can_recenter).clicked();
     let size = 4. * ui_kit::NAV_CELL_HEIGHT;
     let panel = rows::band(ui, size);
-    let [preview, controls] = rows::cut(ui, panel, size.min(panel.width() * 0.46));
+    // 232 + 78 aligns the sliders with the centre of the main controls.
+    // In a compact pane keep room for the axis labels and the sliders.
+    let preview_width = size
+        .min(columns.control_mid - panel.left() - 50.)
+        .min(panel.width() * 0.46)
+        .max(1.);
+    let [preview, controls] = rows::cut(ui, panel, preview_width);
     let mut canvas = rows::child(ui, preview);
     let head_out = ui_kit::draw_head_3d(
         &mut canvas,
@@ -4670,7 +4749,7 @@ fn draw_head_page(
         skin,
     );
     let mut changed = head_out.changed;
-    let mut recenter = head_out.recenter;
+    let recenter = head_out.recenter || reset_requested;
     let mut inner = rows::child(ui, controls);
     let ui = &mut inner;
     for (index, name) in [tr::head_yaw(), tr::head_pitch(), tr::head_roll()]
@@ -4678,13 +4757,14 @@ fn draw_head_page(
         .enumerate()
     {
         let line = table.full(ui);
-        let [title, adjust] = rows::cut(ui, line, 84_f32.min(line.width() * 0.3));
+        let [title, adjust] = rows::at(ui, line, columns.control_mid);
         rows::text(ui, title, &name, theme::LABEL);
         let limit = if index == 1 { 85. } else { 180. };
-        changed |= rows::adjust(ui, adjust, &mut angles[index], limit, "°", 1, interactive);
+        let cells = rows::at(ui, adjust, columns.actions_mid);
+        changed |= rows::adjust(ui, cells, &mut angles[index], limit, "°", 1, interactive);
     }
     let presets = table.full(ui);
-    let [title, actions] = rows::cut(ui, presets, 84_f32.min(presets.width() * 0.3));
+    let [title, actions] = rows::at(ui, presets, columns.control_mid);
     rows::text(ui, title, &tr::head_presets(), theme::LABEL);
     for (index, (name, value)) in [
         (tr::head_preset_left(), [45., 0., 0.]),
@@ -4710,12 +4790,19 @@ fn draw_head_page(
             changed = true;
         }
     }
-    let reset = table.full(ui);
-    let can_recenter = interactive;
-    #[cfg(posebridge_input)]
-    let can_recenter =
-        can_recenter || matches!(head.status, crate::head_tracking::HeadStatus::BridgeActive);
-    recenter |= rows::action(ui, reset, &tr::head_recenter(), Style::Plain, can_recenter).clicked();
+    let orientation = table.full(ui);
+    let [label, angles_cell] = rows::at(ui, orientation, columns.control_mid);
+    rows::text(ui, label, &tr::head_pose(), theme::LABEL).on_hover_text(tr::head_euler());
+    rows::text(
+        ui,
+        angles_cell,
+        &tr::head_angles(
+            format!("{:.0}", angles[1]),
+            format!("{:.0}", angles[2]),
+            format!("{:.0}", angles[0]),
+        ),
+        theme::TEXT_SECONDARY,
+    );
     let hint = table.full(ui);
     rows::text(
         ui,
@@ -4823,7 +4910,7 @@ fn catalog_warnings(
     if matches!(catalog.notice, Notice::Scanning | Notice::Error(_)) || missing > 0 {
         let line = rows::band(ui, ui_kit::table::HEADER);
         let note = if missing > 0 {
-            let [note, clear] = rows::tail(ui, line, 145.);
+            let [note, clear] = rows::at(ui, line, rows::Columns::new(line).actions_start);
             if rows::action(
                 ui,
                 clear,
@@ -4845,6 +4932,32 @@ fn catalog_warnings(
     action
 }
 
+fn catalog_file_cells(
+    ui: &mut egui::Ui,
+    row: egui::Rect,
+    columns: settings_rows::Columns,
+    short_tag: bool,
+    selected: bool,
+    n: usize,
+) -> [egui::Rect; 2] {
+    use settings_rows as rows;
+    let [index, body] = rows::at(ui, row, columns.name_end);
+    if selected {
+        rows::text(ui, index, &tr::catalog_selected(), theme::ACCENT_TEXT);
+    } else {
+        rows::reading(ui, index, &format!("{n:02}"));
+    }
+    rows::at(
+        ui,
+        body,
+        if short_tag {
+            columns.actions_mid
+        } else {
+            columns.actions_start
+        },
+    )
+}
+
 fn draw_catalog_files(
     ui: &mut egui::Ui,
     catalog: &crate::file_catalog::Catalog,
@@ -4864,96 +4977,88 @@ fn draw_catalog_files(
     } else {
         (ui.clip_rect().height() - CATALOG_HEIGHT).max(CATALOG_HEIGHT)
     };
-    let offset = ui_kit::table::scroll_origin_adjustment(ui, ui.cursor().top());
-    egui::ScrollArea::vertical()
+    let scroll = egui::ScrollArea::vertical()
         .id_salt(("catalog-files", catalog.kind.slug))
         .max_height(height)
-        .auto_shrink([false, true])
-        .show(ui, |ui| {
-            ui.add_space(offset);
-            if hptf {
-                ui.set_min_height(CATALOG_HEIGHT);
+        .auto_shrink([false, true]);
+    rows::scroll(ui, scroll, |ui| {
+        if hptf {
+            ui.set_min_height(CATALOG_HEIGHT);
+        }
+        let mut table = rows::Rows::default();
+        let mut n = 0;
+        for file in &catalog.files {
+            let display_name = file.path.display().to_string();
+            if !filter_lower.is_empty() && !display_name.to_lowercase().contains(&filter_lower) {
+                continue;
             }
-            let mut table = rows::Rows::default();
-            let mut n = 0;
-            for file in &catalog.files {
-                let display_name = file.path.display().to_string();
-                if !filter_lower.is_empty() && !display_name.to_lowercase().contains(&filter_lower)
-                {
-                    continue;
-                }
-                n += 1;
-                let full_path = catalog.root.join(&file.path);
-                let is_selected = selected == full_path;
-                let active = in_use.iter().any(|path| Path::new(path) == full_path);
-                let line = table.full(ui);
-                let status = catalog_file_status(file.display_status(active));
-                let row = if file.is_missing() {
-                    let [body, forget] = rows::tail(ui, line, 76.);
-                    if rows::action(
-                        ui,
-                        forget,
-                        &tr::catalog_forget(),
-                        Style::Danger,
-                        !catalog.busy(),
-                    )
-                    .on_hover_text(tr::catalog_forget_hint(&display_name))
-                    .clicked()
-                    {
-                        action = Some(CatalogAction::ForgetMissing(Some(file.path.clone())));
-                    }
-                    body
-                } else {
-                    line
-                };
-                let response =
-                    rows::list_item(ui, row, &display_name, is_selected, file.selectable());
-                let [index, body] = rows::cut(ui, row, rows::name_divider(line) - line.left());
-                if is_selected {
-                    rows::text(ui, index, &tr::catalog_selected(), theme::ACCENT_TEXT);
-                } else {
-                    rows::reading(ui, index, &format!("{n:02}"));
-                }
-                let [name, tag] = rows::tail(ui, body, 86.);
-                let colour = if !file.selectable() {
-                    theme::MUTED
-                } else if is_selected {
-                    theme::ACCENT_TEXT
-                } else {
-                    theme::TEXT
-                };
-                rows::text(ui, name, &display_name, colour);
-                rows::text(
+            n += 1;
+            let full_path = catalog.root.join(&file.path);
+            let is_selected = selected == full_path;
+            let active = in_use.iter().any(|path| Path::new(path) == full_path);
+            let line = table.full(ui);
+            let status = catalog_file_status(file.display_status(active));
+            let columns = rows::Columns::new(line);
+            let row = if file.is_missing() {
+                let [body, forget] = rows::at(ui, line, columns.actions_mid);
+                if rows::action(
                     ui,
-                    tag,
-                    &status,
-                    if active { theme::SUCCESS } else { theme::LABEL },
-                );
-                // Only a row that can be chosen can be asked about; one still
-                // importing has no settled file to read.
-                if file.selectable() && response.hovered() {
-                    hovered = Some(HoveredCatalogFile {
-                        path: full_path.clone(),
-                        response: response.clone(),
-                    });
+                    forget,
+                    &tr::catalog_forget(),
+                    Style::Danger,
+                    !catalog.busy(),
+                )
+                .on_hover_text(tr::catalog_forget_hint(&display_name))
+                .clicked()
+                {
+                    action = Some(CatalogAction::ForgetMissing(Some(file.path.clone())));
                 }
-                if is_selected {
-                    present = true;
-                    if bring_into_view {
-                        // Minimal scrolling: a row already on screen stays
-                        // where it is rather than being jerked to the middle.
-                        response.scroll_to_me(None);
-                    }
-                }
-                if response.clicked() {
-                    action = Some(CatalogAction::Select(full_path));
+                body
+            } else {
+                line
+            };
+            let response = rows::list_item(ui, row, &display_name, is_selected, file.selectable());
+            let [name, tag] =
+                catalog_file_cells(ui, row, columns, hptf && !file.is_missing(), is_selected, n);
+            let colour = if !file.selectable() {
+                theme::MUTED
+            } else if is_selected {
+                theme::ACCENT_TEXT
+            } else {
+                theme::TEXT
+            };
+            rows::text(ui, name, &display_name, colour);
+            rows::text(
+                ui,
+                tag,
+                &status,
+                if active { theme::SUCCESS } else { theme::LABEL },
+            );
+            // Only a row that can be chosen can be asked about; one still
+            // importing has no settled file to read.
+            if file.selectable() && response.hovered() {
+                hovered = Some(HoveredCatalogFile {
+                    path: full_path.clone(),
+                    response: response.clone(),
+                });
+            }
+            if is_selected {
+                present = true;
+                if bring_into_view {
+                    // Minimal scrolling: a row already on screen stays
+                    // where it is rather than being jerked to the middle.
+                    response.scroll_to_me(None);
                 }
             }
-            if n == 0 && !filter_lower.is_empty() {
-                let empty = table.full(ui);
-                rows::text(ui, empty, &tr::catalog_empty(), theme::LABEL);
+            if response.clicked() {
+                action = Some(CatalogAction::Select(full_path));
             }
-        });
+        }
+        if n == 0 && !filter_lower.is_empty() {
+            let empty = table.full(ui);
+            rows::text(ui, empty, &tr::catalog_empty(), theme::LABEL);
+        }
+    });
     *shown = present.then(|| selected.to_path_buf());
     (action, hovered)
 }

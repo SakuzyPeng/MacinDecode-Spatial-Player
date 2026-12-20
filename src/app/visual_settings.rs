@@ -97,7 +97,7 @@ impl PlayerApp {
             &tr::visual_room_subtitle(),
         );
         let cell = table.row(ui, &tr::visual_projection());
-        let [control, detail] = rows::cut(ui, cell, 180_f32.min(cell.width() * 0.6));
+        let [control, detail] = rows::at(ui, cell, rows::Columns::new(ui.max_rect()).control_mid);
         let mut projection = self.camera.projection_mode();
         if rows::choices(
             ui,
@@ -118,18 +118,20 @@ impl PlayerApp {
     fn draw_skin_settings(&mut self, ui: &mut egui::Ui, context: &egui::Context) {
         let side = 2. * ui_kit::NAV_CELL_HEIGHT;
         let block = rows::band(ui, side);
-        let body = if block.width() >= 616. {
-            rows::label(ui, block, &tr::visual_listener_avatar())
+        let columns = rows::Columns::new(block);
+        let [portrait, controls] = if block.width() >= 600. {
+            let body = rows::label(ui, block, &tr::visual_listener_avatar());
+            rows::at(ui, body, columns.control_mid)
         } else {
-            block
+            // The portrait takes the label column when the full header cannot fit.
+            rows::at(ui, block, columns.name_end)
         };
-        let [portrait, controls] = rows::cut(ui, body, side);
         let painter = ui.painter_at(portrait);
         painter.rect_filled(portrait.shrink(0.5), 0., theme::STAGE);
         crate::scene3d::head_preview::paint(
             &painter,
             portrait.center(),
-            portrait.width() / 13.,
+            portrait.width().min(portrait.height()) / 13.,
             [0.; 3],
             ui_kit::HeadCamera::Front,
             self.skins.active.as_ref(),
@@ -140,8 +142,7 @@ impl PlayerApp {
         let model = table.full(&mut inner);
         let note = table.full(&mut inner);
         let enabled = self.library.ready && !self.skins.busy() && self.skin_picker.is_none();
-        let [select, remove] = rows::tail(ui, first, 68.);
-        let [select, import] = rows::tail(ui, select, 83.);
+        let [select, import, remove] = columns.actions(ui, first);
         self.draw_skin_selector(&mut inner, select, enabled, context);
         if rows::action(
             &mut inner,
@@ -181,8 +182,8 @@ impl PlayerApp {
                 Err(error) => self.skins.error = Some(error),
             }
         }
-        let choices = if model.width() >= 330. {
-            let [label, choices] = rows::cut(ui, model, 90.);
+        let choices = if block.right() - columns.control_end >= 164. {
+            let [label, choices] = rows::at(ui, model, columns.control_end);
             rows::text(&mut inner, label, &tr::visual_body_model(), theme::LABEL);
             choices
         } else {

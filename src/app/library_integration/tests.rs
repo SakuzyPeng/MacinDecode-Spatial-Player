@@ -670,11 +670,7 @@ fn hovering_headphone_choices_keeps_rows_and_following_controls_in_place() {
             output.textures_delta.clear();
             let text = painted_text(&output);
             let bounds = [
-                if separate {
-                    "Right: none"
-                } else {
-                    "Choose AutoEq profile…"
-                },
+                if separate { "Right ear" } else { "Import…" },
                 "profile-b.txt",
                 "Sony MDR-MV1 ParametricEq.txt",
                 "After response",
@@ -756,8 +752,8 @@ fn shared_headphone_profile_is_left_aligned_with_uniform_folder_buttons() {
     let text = painted_text(&output);
     let bounds = |label| text.iter().find(|(name, ..)| name == label).unwrap().1;
     let button = |label: &str| text.iter().find(|(name, ..)| name == label).unwrap().2;
-    let choose = button("Choose AutoEq profile…");
-    let refresh = button("Refresh profile folder");
+    let choose = button("Import…");
+    let refresh = button("Refresh");
     let folder = button("Folder");
     let profile = bounds("Profile: peq10.txt");
     assert!((profile.left() - button("Profile: peq10.txt").left() - 10.).abs() <= 3.);
@@ -894,7 +890,7 @@ fn hptf_mode_filter_and_tuning_keep_the_controls_in_place() {
         output.textures_delta.clear();
         let text = painted_text(&output);
         let anchors = [
-            "Choose AutoEq profile…",
+            "Import…",
             "Trim further if the curve still peaks above 0 dB",
             "Bass",
             "Tilt",
@@ -977,7 +973,7 @@ fn headphone_mode_switches_and_bypass_preserve_all_three_profile_choices() {
     assert_eq!(app.output.settings().headphones.ears(), ["", ""]);
     click(&mut app, "left.txt");
     assert!(app.output.settings().hptf_request().settings.is_off());
-    click(&mut app, "Right: none");
+    click(&mut app, "Right ear");
     click(&mut app, "right.txt");
     let selected = app.output.settings().headphones.clone();
     assert_eq!(Path::new(&selected.pair.left), root.join("left.txt"));
@@ -1111,7 +1107,7 @@ fn live_hptf_updates_keep_the_page_enabled_and_accept_the_next_edit() {
             .1
             .is_disabled()
     };
-    for label in [trim, "Choose AutoEq profile…", "Reset"] {
+    for label in [trim, "Import…", "Reset"] {
         assert!(
             !disabled(&pending, label),
             "{label} disabled during a filter update"
@@ -1137,7 +1133,7 @@ fn live_hptf_updates_keep_the_page_enabled_and_accept_the_next_edit() {
     app.hptf.refresh(Vec::new(), &context);
     let scanning = ui_frame(&mut app, &context, 1.2, vec![]);
     assert!(!disabled(&scanning, trim));
-    assert!(disabled(&scanning, "Refresh profile folder"));
+    assert!(disabled(&scanning, "Refresh"));
 }
 
 #[test]
@@ -1255,13 +1251,13 @@ fn audio_page_round_trips_preserve_choices_until_a_tab_is_clicked() {
     settings.mode = SpatialBackendKind::SystemSpatial;
     app.output.install_settings(settings.clone());
     let output = ui_frame(&mut app, &context, 2.0, vec![]);
-    let _ = widget(&output, "Choose AutoEq profile…");
+    let _ = widget(&output, "Import…");
     assert_eq!(app.settings_section, SettingsSection::Headphones);
 
     settings.mode = SpatialBackendKind::SafBinaural;
     app.output.install_settings(settings.clone());
     let output = ui_frame(&mut app, &context, 3.0, vec![]);
-    let _ = widget(&output, "Choose AutoEq profile…");
+    let _ = widget(&output, "Import…");
     assert_eq!(app.settings_section, SettingsSection::Headphones);
 
     // Inspecting another engine must preserve the active playback route.
@@ -5196,6 +5192,24 @@ fn about_is_inline_and_notice_shortcuts_copy_the_selected_original() {
     let notice = visible_label(&page, &tr::about_view_notice()).center();
     click_widget(&mut app, &ctx, notice, 0.7);
     let licenses = ui_frame(&mut app, &ctx, 0.9, vec![]);
+    // The list ends at the centre of the controls, and the copy button
+    // starts at the same right-hand column as the filter result count.
+    let columns = crate::app::settings_rows::Columns::new(egui::Rect::from_min_max(
+        egui::pos2(crate::app::settings_window::SIDEBAR_WIDTH, 0.),
+        app.shell.settings_size.to_pos2(),
+    ));
+    let filter = visible_label(&licenses, &tr::about_licenses());
+    let copy = visible_label(&licenses, &tr::about_copy());
+    for (x, y) in [
+        (columns.actions_mid, filter.center().y),
+        (columns.actions_mid, copy.center().y),
+        (columns.control_mid, copy.center().y),
+    ] {
+        assert!(licenses.shapes.iter().any(
+            |s| matches!(&s.shape,egui::Shape::LineSegment{points:[a,b],..}
+            if (a.x-x+0.5).abs()<0.1 && (a.x-b.x).abs()<0.1 && a.y<=y && b.y>=y)
+        ));
+    }
     let original = crate::licenses::load()
         .into_iter()
         .find(|e| e.used_by.contains("SADIE"))

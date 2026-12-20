@@ -846,7 +846,7 @@ ceiling, and switching profiles crossfades without interrupting playback.
 #### Loading a profile
 
 Find your headphone model on the [AutoEq website](https://autoeq.app/) and download a parametric EQ
-text profile, then load it on the `Headphones` page. The player accepts AutoEq's `ParametricEQ.txt`
+text profile, then choose **Import…** in **Settings → Headphones**. The player accepts AutoEq's `ParametricEQ.txt`
 format. The file you pick is copied into the `hptf/` folder in the data directory and listed with the
 same **available** / **in use** states as a SOFA.
 In either list, click **Forget** beside a missing file to remove its entry, or **Clear missing** to clear all missing entries in that list.
@@ -863,7 +863,7 @@ Hover over another profile to **overlay its original response on the current cur
 
 In **Software binaural** mode, choose **Bypass HpTF** in **Settings → Headphones** to bypass compensation for both ears. Choose **Apply HpTF** to hear the selected setup, including its Bass, Tilt and automatic trim, while playback continues.
 
-**Shared profile** uses one file for both ears. In **Separate ears**, select **Left** or **Right** and choose a file for each ear. Compensation starts for both ears once the pair is complete. Each setup remembers its own files, Bass, Tilt and automatic trim. Within the separate setup, both ears share its adjustments and trim amount.
+**Shared profile** uses one file for both ears. In **Separate ears**, select **Left ear** or **Right ear** and choose a file for each ear. The centre of the row shows the file for the ear being edited. Compensation starts for both ears once the pair is complete. Each setup remembers its own files, Bass, Tilt and automatic trim. Within the separate setup, both ears share its adjustments and trim amount.
 
 When upgrading from a saved separate-ear setup, the player restores its left and right files. Choose a shared file independently. If loading fails, the player restores the last accepted setup. You can edit the files while bypassed and switch compensation back on to listen.
 

@@ -266,6 +266,104 @@ fn flow_links_open_the_running_renderer_without_switching_modes() {
     assert_eq!(app.output.settings(), &old);
 }
 
+/// Check the actual painted dividers (including nested slider and preview
+/// panes) against the five design positions, independent of the layout code.
+fn check_column_rules(
+    frame: &egui::FullOutput,
+    section: SettingsSection,
+    width: f32,
+    (m, r): (f32, f32),
+) {
+    use SettingsSection::{
+        About, Head, Headphones, Language, Library, Output, Room, SafHrtf, Speakers, Visual,
+        WindowsPassthrough,
+    };
+    let left = shell::RAIL_WIDTH + SIDEBAR_WIDTH;
+    let name = left + 160.;
+    let (half, main) = (name + m / 2., name + m);
+    let (right, last) = (width - r, width - r / 2.);
+    let at = |y: f32, x: f32| {
+        assert!(
+            frame.shapes.iter().any(
+                |s| matches!(&s.shape,egui::Shape::LineSegment{points:[a,b],..}
+            if (a.x-x+0.5).abs()<0.1 && (a.x-b.x).abs()<0.1 && a.y<=y && b.y>=y)
+            ),
+            "{section:?} missing divider at ({x}, {y}) in a {width} pt window"
+        );
+    };
+    for x in [name, right] {
+        at(22., x);
+    }
+    let line = |offset: f32, xs: &[f32]| {
+        for &x in xs {
+            at(shell::TOP_BAND + offset, x);
+        }
+    };
+    line(19., &[name]);
+    match section {
+        Output => {
+            line(19., &[main]);
+            line(58., &[half, main, last]);
+            line(251., &[main]);
+        }
+        SafHrtf => {
+            line(19., &[last]);
+            line(97., &[last]);
+        }
+        Room => {
+            for y in [19., 58.] {
+                line(y, &[right, last]);
+            }
+            for y in [97., 251.] {
+                line(y, &[half, main]);
+            }
+            for y in [135., 174.] {
+                line(y, &[half, right, last]);
+            }
+            line(251., &[right, last]);
+            line(290., &[last]);
+            line(329., &[half]);
+        }
+        Speakers => {
+            line(19., &[main]);
+            line(58., &[main]);
+            line(97., &[half]);
+        }
+        Headphones => {
+            line(19., &[half, main]);
+            line(58., &[half, main, right, last]);
+            line(97., &[right]);
+            line(251., &[half]);
+            line(290., &[right, last]);
+            line(329., &[right, last]);
+            line(367., &[name]);
+        }
+        Head => {
+            line(19., &[main]);
+            line(58., &[main]);
+            line(97., &[last]);
+            for y in [135., 174., 213.] {
+                line(y, &[left + 232., half, last]);
+            }
+        }
+        Visual => {
+            line(19., &[half, right, last]);
+            line(58., &[half, main]);
+            line(135., &[half]);
+        }
+        Language => line(19., &[main]),
+        Library => {
+            line(19., &[half, main]);
+            line(58., &[right, last]);
+        }
+        About => {
+            line(19., &[right]);
+            line(97., &[main, right]);
+        }
+        WindowsPassthrough => {}
+    }
+}
+
 #[test]
 fn all_settings_pages_keep_the_first_grid_boundary_below_the_fixed_toolbar() {
     use SettingsSection::{
@@ -274,9 +372,22 @@ fn all_settings_pages_keep_the_first_grid_boundary_below_the_fixed_toolbar() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, ctx) = open(dir.path());
     configure_output(&mut app, &ctx);
+    let mut settings = app.output.settings().clone();
+    settings.headphones.separate_ears = true;
+    settings.room_scale = crate::backend::RoomScale::Fixed;
+    app.output.install_settings(settings);
+    app.library.roots.push(crate::library::Root {
+        id: crate::playlist::RootId(1),
+        path: "/Users/Listener/Music".into(),
+    });
     for lang in crate::i18n::Language::ALL {
         crate::i18n::with_language(lang, || {
-            for (w, h, scale) in [(920., 620., 1.), (1180., 760., 1.5), (1512., 866., 2.)] {
+            for (w, h, scale, widths) in [
+                (920., 620., 1., (246., 164.)),
+                (1024., 680., 1.25, (300., 200.)),
+                (1181., 760., 1.5, (300., 200.)),
+                (1512., 866., 2., (300., 200.)),
+            ] {
                 let left = shell::RAIL_WIDTH + SIDEBAR_WIDTH;
                 let top = shell::TOP_BAND;
                 let bottom = h - shell::BOTTOM_BAND;
@@ -298,6 +409,7 @@ fn all_settings_pages_keep_the_first_grid_boundary_below_the_fixed_toolbar() {
                         .native_pixels_per_point = Some(scale);
                     let mut frame = ctx.run_ui(raw, |ui| draw_window(&mut app, ui));
                     frame.textures_delta.clear();
+                    check_column_rules(&frame, section, w, widths);
                     let mut rules = Vec::new();
                     for s in &frame.shapes {
                         if let egui::Shape::LineSegment { points: [a, b], .. } = &s.shape

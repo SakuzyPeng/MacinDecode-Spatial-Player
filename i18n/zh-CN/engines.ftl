@@ -58,3 +58,5 @@ catalog-selected = 已选用
 speakers-objects-note = 对象音频按所选扬声器布局渲染
 speakers-compatibility-note = 限制越界位置，头部锁定的对象按场景固定。
 speakers-atmos-note = 仅用于 7.1.4 系统空间音频，不改变解码结果。
+
+speakers-layout-note = 离散声道沿用音源布局。

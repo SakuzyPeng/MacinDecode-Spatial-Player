@@ -293,8 +293,9 @@ impl PlayerApp {
         draft.normalize();
         self.room_levels_draft = (draft != settings.room_levels).then_some(draft);
 
+        let columns = rows::Columns::new(ui.max_rect());
         let scale = grid.row(ui, &tr::room_scene_unit());
-        let [options, detail] = rows::cut(ui, scale, 200_f32.min(scale.width() * 0.46));
+        let [options, detail] = rows::at(ui, scale, columns.control_end);
         rows::choices(
             ui,
             options,
@@ -307,7 +308,9 @@ impl PlayerApp {
             true,
         );
         if settings.room_scale == RoomScale::Fixed {
-            let [editor, reset] = rows::tail(ui, detail, 66.);
+            let [note, editor, reset] = columns.actions(ui, detail);
+            rows::text(ui, note, &tr::room_unit_scale(), theme::LABEL)
+                .on_hover_text(tr::room_scale_fixed_note());
             let mut inner = rows::child(ui, editor);
             inner
                 .put(
@@ -342,7 +345,7 @@ impl PlayerApp {
         match room_geometry(&mut self.room_geometry, &settings.room) {
             Ok(room) => {
                 let [x, y, z] = room.dimensions;
-                let [size, rate] = rows::tail(ui, details, 104.);
+                let [size, rate] = rows::at(ui, details, columns.actions_mid);
                 rows::text(
                     ui,
                     size,
@@ -373,7 +376,7 @@ impl PlayerApp {
             &tr::room_screen_mapping(),
             false,
         );
-        let [state, description] = rows::cut(ui, info, 76.);
+        let [state, description] = rows::at(ui, info, columns.control_mid);
         let enabled = settings.room_screen.maps();
         rows::text(
             ui,
@@ -423,22 +426,22 @@ impl PlayerApp {
         } else {
             tr::room_custom_badge()
         };
-        let width = if builtin { 220_f32 } else { 300. };
-        let [value, actions] = rows::tail(ui, cell, width.min(cell.width() * 0.67));
+        let columns = rows::Columns::new(ui.max_rect());
+        let [value, import, folder] = columns.actions(ui, cell);
+        let value = if builtin {
+            value
+        } else {
+            let [name, reset] = rows::tail(ui, value, folder.width());
+            if rows::action(ui, reset, &tr::room_use_builtin(), Style::Plain, true).clicked() {
+                settings.room.clear();
+            }
+            name
+        };
         rows::text(ui, value, &name, theme::TEXT).on_hover_text(format!(
             "{tag}\n{}\n{}",
             tr::room_switch_note(),
             settings.room
         ));
-        let [import, folder] = if builtin {
-            rows::cut(ui, actions, actions.width() * 0.54)
-        } else {
-            let [buttons, reset] = rows::tail(ui, actions, actions.width() / 3.);
-            if rows::action(ui, reset, &tr::room_use_builtin(), Style::Plain, true).clicked() {
-                settings.room.clear();
-            }
-            rows::cut(ui, buttons, buttons.width() * 0.52)
-        };
         if rows::action(ui, import, &tr::room_import(), Style::Plain, true).clicked() {
             self.pick_room_package(RoomPackage::Room, "", context);
         }
@@ -450,7 +453,7 @@ impl PlayerApp {
             self.audio_settings_error = Some(format!("Cannot open the rooms folder: {error}"));
         }
         let hrir = grid.row(ui, &tr::room_hrir());
-        let [value, buttons] = rows::tail(ui, hrir, 220_f32.min(hrir.width() * 0.59));
+        let [value, choose, reset] = columns.actions(ui, hrir);
         let name = if !settings.room_hrir.is_empty() {
             package_label(&settings.room_hrir)
         } else if settings.room.is_empty() {
@@ -463,7 +466,6 @@ impl PlayerApp {
             settings.room_hrir,
             tr::room_hrir_accepts()
         ));
-        let [choose, reset] = rows::cut(ui, buttons, buttons.width() * 0.5);
         if rows::action(ui, choose, &tr::room_choose_hrir(), Style::Plain, true).clicked() {
             self.pick_room_package(RoomPackage::Hrir, &settings.room_hrir, context);
         }
@@ -479,7 +481,7 @@ impl PlayerApp {
             settings.room_hrir.clear();
         }
         let quality = grid.row(ui, &tr::room_quality());
-        let [options, description] = rows::cut(ui, quality, 200_f32.min(quality.width() * 0.46));
+        let [options, description] = rows::at(ui, quality, columns.control_end);
         rows::choices(
             ui,
             options,
@@ -545,8 +547,7 @@ impl PlayerApp {
         let changed = draft != settings.room_screen;
         let problem = draft.problem();
         let row = grid.full(ui);
-        let [apply, body] = rows::cut(ui, row, row.width() / 3.);
-        let [revert, copy] = rows::cut(ui, body, body.width() / 2.);
+        let [apply, revert, copy] = rows::thirds(ui, row);
         if rows::action(
             ui,
             apply,
@@ -814,12 +815,12 @@ fn global_field(
         level.muted = !level.muted;
     }
     label.on_hover_text(hint);
-    let [toggle, rest] = rows::cut(ui, body, (body.width() * 0.32).clamp(82., 120.));
+    let columns = rows::Columns::new(line);
+    let [toggle, rest] = rows::at(ui, body, columns.control_mid);
     let mut on = !level.muted;
     rows::boolean(ui, toggle, &mut on);
     level.muted = !on;
-    let [adjust, clear] = rows::tail(ui, rest, 63_f32.min(rest.width() * 0.32));
-    let [slider, value] = rows::tail(ui, adjust, 69.);
+    let [slider, value, clear] = columns.actions(ui, rest);
     if slider.width() > 30. {
         let mut inner = rows::child(ui, slider.shrink2(egui::vec2(9., 0.)));
         if level.muted {
@@ -1306,16 +1307,11 @@ fn draw_per_channel_matrix(
         tr::room_global_only()
     };
     header.on_hover_text(format!("{message}\n{}", tr::room_bed_note()));
-    let actions = if body.width() > 340. {
-        let [status, actions] = rows::tail(ui, body, 272.);
-        rows::text(ui, status, &message, theme::LABEL);
-        actions
-    } else {
-        body
-    };
+    let columns = rows::Columns::new(row);
+    let [left, revert, defaults] = columns.actions(ui, body);
+    let [status, apply] = rows::tail(ui, left, defaults.width());
+    rows::text(ui, status, &message, theme::LABEL);
     let dirty = draft != applied;
-    let [apply, rest] = rows::cut(ui, actions, actions.width() / 3.);
-    let [revert, defaults] = rows::cut(ui, rest, rest.width() * 0.46);
     if rows::action(ui, apply, &tr::room_apply_levels(), Style::Primary, dirty).clicked() {
         draft.normalize();
         applied.clone_from(draft);
@@ -1346,7 +1342,7 @@ fn draw_per_channel_matrix(
 
 fn matrix_editor(ui: &mut egui::Ui, draft: &mut RoomLevels, state: &mut RoomMatrixUiState) {
     let link = rows::band(ui, ui_kit::table::HEADER);
-    let [link, info] = rows::cut(ui, link, 160.);
+    let [link, info] = rows::at(ui, link, rows::name_divider(link));
     if rows::action(
         ui,
         link,
@@ -1942,7 +1938,7 @@ fn draw_screen_geometry(
             ScreenField::AspectRatio => &mut screen.aspect_ratio,
         };
         let row = grid.row(ui, &(field.label)());
-        let [editor, info] = rows::cut(ui, row, 128.);
+        let [editor, info] = rows::at(ui, row, rows::Columns::new(ui.max_rect()).control_mid);
         let mut inner = rows::child(ui, editor);
         inner.put(
             editor.shrink2(egui::vec2(3., 3.)),

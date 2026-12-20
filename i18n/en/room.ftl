@@ -185,3 +185,5 @@ room-criterion-off-centre = { $metres } m off centre
 
 room-quality-short-light = Light
 room-quality-short-full = Full
+
+room-unit-scale = m/unit

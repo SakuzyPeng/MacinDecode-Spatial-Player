@@ -136,10 +136,10 @@ impl Page {
         self.draw_header(ui, total);
         match self.tab {
             AboutTab::Overview => {
-                egui::ScrollArea::vertical()
+                let scroll = egui::ScrollArea::vertical()
                     .id_salt("about-overview")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| self.draw_overview(ui));
+                    .auto_shrink([false, false]);
+                rows::scroll(ui, scroll, |ui| self.draw_overview(ui));
             }
             AboutTab::Licenses => self.draw_licenses(ui),
         }
@@ -147,12 +147,18 @@ impl Page {
 
     fn draw_header(&mut self, ui: &mut Ui, total: usize) {
         let band = rows::band(ui, CELL * 2.);
-        let [icon, right] = rows::cut(ui, band, rows::name_divider(band) - band.left());
+        let columns = rows::Columns::new(band);
+        let [icon, right] = rows::at(ui, band, columns.name_end);
         ui.painter().rect_filled(icon.shrink(0.5), 0., theme::STAGE);
         crate::app_icon::paint(ui.painter(), icon.center(), 56.);
         let heading = right.with_max_y(right.bottom() - crate::ui_kit::table::HEADER);
-        let line = heading.with_max_y(heading.top() + 37.);
-        let [name, platform] = rows::tail(ui, line, if line.width() >= 400. { 142. } else { 0. });
+        let (description, platform) = if heading.width() >= 400. {
+            let [description, platform] = rows::at(ui, heading, columns.actions_start);
+            (description, Some(platform))
+        } else {
+            (heading, None)
+        };
+        let name = description.with_max_y(description.top() + 37.);
         let title = concat!("MacinDecode Spatial Player  v", env!("CARGO_PKG_VERSION"));
         let mut title_ui = rows::child(ui, name);
         title_ui.put(
@@ -161,21 +167,24 @@ impl Page {
                 .truncate()
                 .halign(egui::Align::Min),
         );
-        if platform.width() > 0. {
+        if let Some(platform) = platform {
+            let (os, license) = halves(platform);
             rows::reading(
                 ui,
-                platform,
+                os,
                 &format!("{} · {}", std::env::consts::OS, std::env::consts::ARCH),
             );
+            rows::text(ui, license, env!("CARGO_PKG_LICENSE"), theme::LABEL);
         }
         rows::text(
             ui,
-            heading.with_min_y(line.bottom()),
+            description.with_min_y(name.bottom()),
             &tr::about_tagline(),
             theme::TEXT_SECONDARY,
         );
         let controls = right.with_min_y(heading.bottom());
-        let [tabs, copy] = rows::tail(ui, controls, 142_f32.min(right.width() * 0.36));
+        let [tabs, rest] = rows::at(ui, controls, columns.control_end);
+        let [_, copy] = rows::at(ui, rest, columns.actions_start);
         rows::choices(
             ui,
             tabs,
@@ -198,7 +207,8 @@ impl Page {
         let available = compiled_capabilities();
         let count = available.iter().filter(|(_, v)| *v).count();
         let band = rows::band(ui, CELL);
-        let [title, items] = rows::cut(ui, band, rows::name_divider(band) - band.left());
+        let columns = rows::Columns::new(band);
+        let [title, items] = rows::at(ui, band, columns.name_end);
         pair(
             ui,
             title,
@@ -255,7 +265,7 @@ impl Page {
         #[cfg(feature = "openjoc")]
         {
             let line = table.row(ui, crate::decoder::eac3::LABEL);
-            let [credit, action] = rows::tail(ui, line, 137.);
+            let [credit, action] = rows::at(ui, line, columns.actions_start);
             rows::text(
                 ui,
                 credit,
@@ -277,7 +287,7 @@ impl Page {
             ),
         ] {
             let line = table.row(ui, &name);
-            let [credit_cell, action] = rows::tail(ui, line, 137.);
+            let [credit_cell, action] = rows::at(ui, line, columns.actions_start);
             rows::text(ui, credit_cell, &credit, theme::LABEL);
             if rows::action(ui, action, &tr::about_view_notice(), Style::Plain, true).clicked() {
                 key.clone_into(&mut self.filter);
@@ -295,7 +305,8 @@ impl Page {
         let entries = self.entries.get_or_insert_with(load);
         let mut table = rows::Rows::default();
         let line = table.row(ui, &tr::about_licenses());
-        let [input, count] = rows::tail(ui, line, 80.);
+        let columns = rows::Columns::new(ui.max_rect());
+        let [input, count] = rows::at(ui, line, columns.actions_mid);
         rows::filter(ui, input, &mut self.filter, &tr::about_search());
         let query = self.filter.trim().to_lowercase();
         let matches: Vec<_> = entries
@@ -319,37 +330,37 @@ impl Page {
             .filter(|index| matches.iter().any(|(i, _)| i == index))
             .unwrap_or(*first);
         let body = ui.available_rect_before_wrap();
-        let [left, right] = rows::cut(ui, body, (body.width() * 0.37).min(260.));
+        let [left, right] = rows::at(ui, body, columns.control_mid);
         let mut list = rows::child(ui, left);
-        egui::ScrollArea::vertical()
+        let scroll = egui::ScrollArea::vertical()
             .id_salt("license-index")
-            .auto_shrink([false, false])
-            .show(&mut list, |ui| {
-                for (index, heading) in &matches {
-                    let row = rows::band(ui, CELL);
-                    let response = rows::list_item(ui, row, heading, *index == selected, true);
-                    let (name, users) = halves(row);
-                    rows::text(
-                        ui,
-                        name,
-                        heading,
-                        if selected == *index {
-                            theme::ACCENT_TEXT
-                        } else {
-                            theme::TEXT
-                        },
-                    );
-                    rows::text(ui, users, &entries[*index].used_by, theme::LABEL);
-                    if response.clicked() {
-                        selected = *index;
-                    }
+            .auto_shrink([false, false]);
+        rows::scroll(&mut list, scroll, |ui| {
+            for (index, heading) in &matches {
+                let row = rows::band(ui, CELL);
+                let response = rows::list_item(ui, row, heading, *index == selected, true);
+                let (name, users) = halves(row);
+                rows::text(
+                    ui,
+                    name,
+                    heading,
+                    if selected == *index {
+                        theme::ACCENT_TEXT
+                    } else {
+                        theme::TEXT
+                    },
+                );
+                rows::text(ui, users, &entries[*index].used_by, theme::LABEL);
+                if response.clicked() {
+                    selected = *index;
                 }
-            });
+            }
+        });
         self.selected = Some(selected);
         let entry = &entries[selected];
         let mut pane = rows::child(ui, right);
         let heading = rows::band(&mut pane, crate::ui_kit::table::HEADER);
-        let [name, copy] = rows::tail(&pane, heading, 85.);
+        let [name, copy] = rows::at(&pane, heading, columns.actions_mid);
         rows::text(&mut pane, name, &entry.heading.get(), theme::INK);
         let copied = self
             .copied_license

@@ -81,3 +81,8 @@ hptf-folder-label = 配置文件目录
 
 hptf-preamp = 前级 { $db } dB
 hptf-peak-alert = 峰值 { $db } dBFS
+
+hptf-edit-left = 左耳
+hptf-edit-right = 右耳
+hptf-import-short = 导入…
+hptf-refresh-short = 刷新

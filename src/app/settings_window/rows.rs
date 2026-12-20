@@ -4,7 +4,62 @@ use super::super::{pages, shell, theme};
 use crate::{i18n::tr, ui_kit::table};
 use eframe::egui::{self, Color32, FontId, Rect, Sense, Ui, pos2, vec2};
 
-const NAME_WIDTH: f32 = 160.;
+/// Absolute column positions in the settings pane, including the toolbar.
+/// Split nested rows at these positions rather than sizing them from the
+/// space left by a neighbouring button, preview or slider.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Columns {
+    pub name_end: f32,
+    pub control_mid: f32,
+    pub control_end: f32,
+    pub actions_start: f32,
+    pub actions_mid: f32,
+}
+
+impl Columns {
+    pub(crate) fn new(pane: Rect) -> Self {
+        const NAME: f32 = 160.;
+        const CONTROL: f32 = 300.;
+        const ACTIONS: f32 = 200.;
+        // Leave a flexible gap for the current file or contextual text. On
+        // narrow panes shrink both groups together, rounding their halves
+        // once so the two buttons always meet exactly at the same place.
+        const DETAIL: f32 = 80.;
+        let name_end = pane.left() + NAME.min((pane.width() * 0.38).round());
+        let scale = ((pane.right() - name_end) / (CONTROL + ACTIONS + DETAIL)).clamp(0., 1.);
+        let half_control = (CONTROL * scale / 2.).round();
+        let half_actions = (ACTIONS * scale / 2.).round();
+        Self {
+            name_end,
+            control_mid: name_end + half_control,
+            control_end: name_end + 2. * half_control,
+            actions_start: pane.right() - 2. * half_actions,
+            actions_mid: pane.right() - half_actions,
+        }
+    }
+
+    pub(crate) fn actions(self, ui: &Ui, cell: Rect) -> [Rect; 3] {
+        let [body, buttons] = at(ui, cell, self.actions_start);
+        let [first, second] = at(ui, buttons, self.actions_mid);
+        [body, first, second]
+    }
+}
+
+/// `ScrollArea` snaps both edges to physical pixels independently of the
+/// fixed toolbar. Restore the original horizontal bounds for every row,
+/// including nested file lists, while preserving the vertical scroll offset.
+pub(crate) fn scroll(ui: &mut Ui, area: egui::ScrollArea, contents: impl FnOnce(&mut Ui)) {
+    let pane = ui.available_rect_before_wrap();
+    let adjust = table::scroll_origin_adjustment(ui, pane.top());
+    area.show(ui, |ui| {
+        let bounds = Rect::from_x_y_ranges(pane.x_range(), ui.max_rect().y_range());
+        ui.scope_builder(egui::UiBuilder::new().max_rect(bounds), |ui| {
+            ui.add_space(adjust);
+            ui.spacing_mut().item_spacing.y = 0.;
+            contents(ui);
+        });
+    });
+}
 
 #[derive(Default)]
 pub(crate) struct Rows {
@@ -56,7 +111,7 @@ impl Rows {
         if response.clicked() {
             *on = !*on;
         }
-        let [value, detail] = cut(ui, cell, 180_f32.min(cell.width() * 0.44));
+        let [value, detail] = at(ui, cell, Columns::new(row).control_mid);
         boolean(ui, value, on);
         text(ui, detail, note, theme::TEXT_SECONDARY)
     }
@@ -84,7 +139,7 @@ pub(crate) fn label(ui: &mut Ui, row: Rect, name: &str) -> Rect {
 }
 
 pub(crate) fn name_divider(row: Rect) -> f32 {
-    row.left() + NAME_WIDTH.min(row.width() * 0.38)
+    Columns::new(row).name_end
 }
 
 /// Keep the table's column rules running down to the playback bar when
@@ -100,19 +155,22 @@ pub(super) fn finish(ui: &Ui) {
 }
 
 pub(crate) fn split(ui: &Ui, cell: Rect) -> [Rect; 2] {
-    let width = (cell.width() - 232.).max(cell.width() * 0.51).min(300.);
-    cut(ui, cell, width)
+    at(ui, cell, Columns::new(ui.max_rect()).control_end)
 }
 
 pub(crate) fn cut(ui: &Ui, cell: Rect, width: f32) -> [Rect; 2] {
-    let width = width.clamp(0., cell.width().max(0.));
-    let x = cell.left() + width;
+    at(ui, cell, cell.left() + width)
+}
+
+pub(crate) fn at(ui: &Ui, cell: Rect, x: f32) -> [Rect; 2] {
+    let x = x.clamp(cell.left(), cell.right().max(cell.left()));
     pages::vline(ui.painter(), x, cell.top(), cell.bottom(), theme::RULE_SOFT);
     [cell.with_max_x(x), cell.with_min_x(x)]
 }
 
 pub(crate) fn text(ui: &mut Ui, cell: Rect, label: &str, colour: Color32) -> egui::Response {
-    paint_text(ui, cell, label, 10., colour, FontId::proportional(11.5))
+    let inset = if cell.width() < 80. { 5. } else { 10. };
+    paint_text(ui, cell, label, inset, colour, FontId::proportional(11.5))
 }
 
 pub(crate) fn reading(ui: &mut Ui, cell: Rect, label: &str) {
@@ -132,7 +190,7 @@ fn paint_text(
         label.to_owned(),
         font,
         colour,
-        (cell.width() - inset - 8.).max(1.),
+        (cell.width() - inset - inset.min(8.)).max(1.),
     );
     job.wrap.max_rows = if cell.height() < 34. { 1 } else { 2 };
     let galley = painter.layout_job(job);
@@ -181,6 +239,12 @@ pub(crate) fn band(ui: &mut Ui, height: f32) -> Rect {
 
 pub(crate) fn tail(ui: &Ui, cell: Rect, width: f32) -> [Rect; 2] {
     cut(ui, cell, (cell.width() - width).max(0.))
+}
+
+pub(crate) fn thirds(ui: &Ui, cell: Rect) -> [Rect; 3] {
+    let [first, rest] = cut(ui, cell, (cell.width() / 3.).round());
+    let [second, third] = cut(ui, rest, (rest.width() / 2.).round());
+    [first, second, third]
 }
 
 pub(crate) fn part(cell: Rect, index: usize, count: usize) -> Rect {
@@ -426,14 +490,29 @@ pub(crate) fn choices<T: Copy + PartialEq>(
 
 pub(crate) fn boolean(ui: &mut Ui, cell: Rect, on: &mut bool) {
     let mut inner = child(ui, cell);
-    choices(
+    let [off, enabled] = cut(&inner, cell, (cell.width() / 2.).round());
+    if action(
         &mut inner,
-        cell,
-        "boolean",
-        on,
-        &[(false, tr::common_off()), (true, tr::common_on())],
+        off,
+        &tr::common_off(),
+        Style::Choice(!*on),
         true,
-    );
+    )
+    .clicked()
+    {
+        *on = false;
+    }
+    if action(
+        &mut inner,
+        enabled,
+        &tr::common_on(),
+        Style::Choice(*on),
+        true,
+    )
+    .clicked()
+    {
+        *on = true;
+    }
 }
 
 pub(crate) fn filter(ui: &mut Ui, cell: Rect, query: &mut String, hint: &str) {
@@ -460,15 +539,15 @@ pub(crate) fn filter(ui: &mut Ui, cell: Rect, query: &mut String, hint: &str) {
 /// Keep the drag editor at a stable width as signs and digits change.
 pub(crate) fn adjust(
     ui: &mut Ui,
-    cell: Rect,
+    cells: [Rect; 2],
     value: &mut f32,
     limit: f32,
     suffix: &str,
     precision: usize,
     enabled: bool,
 ) -> bool {
-    let [rail, number] = tail(ui, cell, if suffix == "°" { 88. } else { 100. });
-    let mut inner = child(ui, cell);
+    let [rail, number] = cells;
+    let mut inner = child(ui, rail.union(number));
     if !enabled {
         inner.disable();
     }
@@ -487,7 +566,18 @@ pub(crate) fn adjust(
             .inner
             .changed();
     }
-    let rect = Rect::from_center_size(number.center(), vec2(number.width() - 4., 32.));
+    let width = (number.width() - 4.).max(1.);
+    let rect = Rect::from_center_size(
+        number.center(),
+        vec2(
+            if suffix == "°" {
+                width.min(84.)
+            } else {
+                width
+            },
+            32.,
+        ),
+    );
     let mut editor = child(&mut inner, rect);
     editor.visuals_mut().widgets.inactive.bg_stroke = egui::Stroke::NONE;
     editor.visuals_mut().widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;

@@ -73,3 +73,10 @@ head-puck-hint-sensor =
 head-view = 预览视角
 head-status = 追踪状态
 head-presets = 快捷姿态
+
+head-preview-note = 调整听者预览的观察方向
+head-manual-note = 拖动预览或滑条调整朝向
+head-airpods-note = 使用耳机运动数据
+head-fixed-note = 朝向固定在正前方
+
+head-pose = 姿态

@@ -65,3 +65,5 @@ catalog-selected = Selected
 speakers-objects-note = Render objects in the selected speaker layout.
 speakers-compatibility-note = Limit object positions and keep head-locked objects fixed in the scene.
 speakers-atmos-note = Identifies 7.1.4 content without changing the audio.
+
+speakers-layout-note = Discrete channels keep the source layout.

@@ -1,6 +1,6 @@
 //! Playback mode chooses the output path. Its renderer and device choices
 //! follow that path, while Configure only navigates to the corresponding page.
-use super::super::{backend_mode_name, pages, speaker_renderer_choices};
+use super::super::{backend_mode_name, speaker_renderer_choices};
 use super::{
     ActiveEngine, BinauralRenderer, OutputSettings, PlayerApp, SettingsSection, SpatialBackendKind,
     rows, theme, tr,
@@ -154,14 +154,9 @@ impl PlayerApp {
         note: &str,
     ) -> egui::Response {
         let label = tr::engine_configure();
-        let width = 76_f32.max(pages::button_width(ui, &label) - 12.);
-        let button = if cell.width() >= width + 72. {
-            let [info, button] = rows::tail(ui, cell, width);
-            rows::text(ui, info, note, theme::TEXT_SECONDARY);
-            button
-        } else {
-            cell
-        };
+        let columns = rows::Columns::new(ui.max_rect());
+        let [info, button] = rows::at(ui, cell, columns.actions_mid);
+        rows::text(ui, info, note, theme::TEXT_SECONDARY);
         let response = rows::action(ui, button, &label, rows::Style::Plain, true);
         if response.clicked() {
             self.select_settings_section(section);

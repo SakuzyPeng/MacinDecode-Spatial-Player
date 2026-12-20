@@ -74,3 +74,10 @@ head-puck-hint-sensor =
 head-view = Preview view
 head-status = Tracking status
 head-presets = Presets
+
+head-preview-note = Choose the view of the listener preview.
+head-manual-note = Turn the preview or adjust the sliders.
+head-airpods-note = Use headphone motion data.
+head-fixed-note = Face straight ahead.
+
+head-pose = Pose

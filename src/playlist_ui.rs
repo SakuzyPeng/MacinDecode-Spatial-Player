@@ -641,8 +641,9 @@ pub fn folder_section(ui: &mut egui::Ui, folders: &Folders<'_>, actions: &mut Ve
     use crate::app::settings_rows::{self as rows, Style};
     let mut grid = rows::Rows::default();
     let management = grid.row(ui, &tr::playlist_folder_actions());
-    let [buttons, count] = rows::split(ui, management);
-    let [add, scan] = rows::cut(ui, buttons, buttons.width() / 2.);
+    let columns = rows::Columns::new(ui.max_rect());
+    let [buttons, count] = rows::at(ui, management, columns.control_end);
+    let [add, scan] = rows::at(ui, buttons, columns.control_mid);
     if rows::action(ui, add, &tr::playlist_add_folder(), Style::Plain, true).clicked() {
         actions.push(Action::AddFolder);
     }
@@ -675,8 +676,7 @@ pub fn folder_section(ui: &mut egui::Ui, folders: &Folders<'_>, actions: &mut Ve
             .unwrap_or_else(|| root.path.as_os_str())
             .to_string_lossy();
         let row = grid.row(ui, &name);
-        let [info, remove] = rows::tail(ui, row, 76.);
-        let [path, count] = rows::tail(ui, info, 86.);
+        let [path, count, remove] = columns.actions(ui, row);
         rows::text(ui, path, &root.path.display().to_string(), theme::TEXT);
         rows::text(
             ui,
@@ -701,7 +701,7 @@ pub fn folder_section(ui: &mut egui::Ui, folders: &Folders<'_>, actions: &mut Ve
     }
     if let Some(path) = folders.conflict {
         let row = grid.full(ui);
-        let [note, merge] = rows::tail(ui, row, 170.);
+        let [note, merge] = rows::at(ui, row, columns.actions_start);
         rows::text(ui, note, &path.display().to_string(), theme::WARNING);
         if rows::action(
             ui,
@@ -744,7 +744,7 @@ fn draw_relink_rows(
         rows::text(ui, note, &tr::playlist_moved_note(), theme::LABEL);
         for (missing, path) in &prompt.missing {
             let row = grid.full(ui);
-            let [path_cell, merge] = rows::tail(ui, row, 152.);
+            let [path_cell, merge] = rows::at(ui, row, rows::Columns::new(row).actions_start);
             rows::text(ui, path_cell, &path.display().to_string(), theme::TEXT);
             ui.push_id(("relink", found.0, missing.0), |ui| {
                 if rows::action(ui, merge, &tr::playlist_moved_merge(), Style::Plain, true)

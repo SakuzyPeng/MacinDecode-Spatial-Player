@@ -185,3 +185,5 @@ room-criterion-off-centre = 偏离中线 { $metres } m
 
 room-quality-short-light = 轻量
 room-quality-short-full = 完整
+
+room-unit-scale = 米/单位

@@ -82,3 +82,8 @@ hptf-folder-label = Profiles
 
 hptf-preamp = Preamp { $db } dB
 hptf-peak-alert = Peak { $db } dBFS
+
+hptf-edit-left = Left ear
+hptf-edit-right = Right ear
+hptf-import-short = Import…
+hptf-refresh-short = Refresh

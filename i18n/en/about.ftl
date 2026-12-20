@@ -2,7 +2,7 @@
 ## The environment summary copied for bug reports stays in English.
 
 about-window-title = About MacinDecode Spatial Player
-about-tagline = Object-based spatial audio decoder, 3D scene visualiser, and independent SAF HRTF / Room Renderer.
+about-tagline = Spatial audio decoding, 3D scenes and binaural audio with SAF HRTF or Room Renderer.
 about-overview = Overview
 about-licenses-tab = Third-party Licenses ({ $count })
 about-copy-environment = Copy environment info
