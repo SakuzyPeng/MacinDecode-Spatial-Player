@@ -40,6 +40,7 @@ pub(crate) use room_settings::RoomMatrixUiState;
 mod edit_dialog;
 mod pages;
 mod settings_window;
+pub(crate) use settings_window::rows as settings_rows;
 mod shell;
 mod stage_page;
 #[cfg(macinrender_output)]
@@ -1464,7 +1465,7 @@ impl PlayerApp {
     }
 
     fn draw_device_cell(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
-        if let Some(selected) = self.device_choice(ui, rect, true) {
+        if let Some(selected) = self.device_choice(ui, rect, true, false) {
             let mut settings = self.output.settings().clone();
             settings.select_device(selected);
             self.change_output_settings(settings, ui.ctx());
@@ -1478,6 +1479,7 @@ impl PlayerApp {
         ui: &mut egui::Ui,
         rect: egui::Rect,
         editable: bool,
+        in_table: bool,
     ) -> Option<OutputDeviceSelection> {
         let output = self.output.snapshot();
         let devices = self.output.devices();
@@ -1502,7 +1504,11 @@ impl PlayerApp {
         };
         let enabled =
             editable && self.output.settings().mode.resolved() != SpatialBackendKind::SystemSpatial;
-        let response = shell::choice_cell(ui, rect, "output-device", &preferred_label, enabled);
+        let response = if in_table {
+            settings_rows::menu(ui, rect, "output-device", &preferred_label, enabled)
+        } else {
+            shell::choice_cell(ui, rect, "output-device", &preferred_label, enabled)
+        };
         let hint = if matches!(preferred, OutputDeviceSelection::SystemDefault)
             && !output.is_preview()
             && !matches!(output.phase(), OutputPhase::Idle | OutputPhase::Unavailable)

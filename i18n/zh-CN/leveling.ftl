@@ -48,3 +48,8 @@ measure-cancelled = 已取消
 measure-done = 完成
 measure-first-errors = 前 20 个错误
 measure-show-errors = 显示错误
+
+leveling-reference = 参考规格
+leveling-track = 当前曲目读数
+leveling-applied-gain = 应用增益
+leveling-limit = 上限 { $db } dBTP

@@ -819,59 +819,112 @@ impl PlayerApp {
         rows::text(ui, detail, &note, theme::TEXT_SECONDARY)
             .on_hover_text(tr::leveling_description());
 
-        let target = table.row(ui, &tr::leveling_target());
-        rows::reading(ui, target, &format!("−{:.0} LUFS", -TARGET));
-        let headroom = table.row(ui, &tr::leveling_headroom());
-        let [value, detail] = rows::split(ui, headroom);
-        rows::reading(ui, value, &format!("{:.0} dB", -CEILING));
+        let reference = table.row(ui, &tr::leveling_reference());
+        let [value, detail] = rows::split(ui, reference);
+        let target = format!("−{:.0} LUFS", -TARGET);
+        let headroom = format!("{} {:.0} dB", tr::leveling_headroom(), -CEILING);
+        rows::text(ui, value, &format!("{target}  ·  {headroom}"), theme::TEXT)
+            .on_hover_text(tr::leveling_target());
         rows::text(
             ui,
             detail,
-            &tr::leveling_boost(format!("{MAX_BOOST:.0}")),
+            &format!(
+                "{}  ·  {}",
+                tr::leveling_limit(format!("{CEILING:.1}")),
+                tr::leveling_boost(format!("{MAX_BOOST:.0}"))
+            ),
             theme::TEXT_SECONDARY,
         );
-        if *mode == LevelingMode::Off {
-            return;
-        }
-
+        let enabled = *mode != LevelingMode::Off;
         let method = table.row(ui, &tr::leveling_measurement());
         let [value, detail] = rows::split(ui, method);
         let (route, note) = self.leveling_route();
         rows::text(ui, value, &route, theme::TEXT);
         rows::text(ui, detail, &note, theme::TEXT_SECONDARY);
+        if !enabled {
+            return;
+        }
 
-        let result = table.row(ui, &tr::leveling_measured());
-        let peak = table.row(ui, &tr::leveling_peak());
+        let strip = rows::band(ui, crate::ui_kit::NAV_CELL_HEIGHT);
+        let [title, metrics] = rows::cut(ui, strip, rows::name_divider(strip) - strip.left());
         if let Some((_, State::Ready(report))) = &self.leveling.current {
             let m = report.measurement;
-            let [value, detail] = rows::split(ui, result);
-            rows::reading(ui, value, &m.integrated());
-            if let Some(error) = &report.warning {
+            let note = report
+                .warning
+                .as_deref()
+                .map(tr::leveling_not_saved)
+                .or_else(|| report.cached.then(tr::leveling_saved));
+            let mut heading = title;
+            if let Some(note) = note {
+                heading = title.with_max_y(title.center().y);
+                let saved = title.with_min_y(title.center().y);
                 rows::text(
                     ui,
-                    detail,
-                    &tr::leveling_not_saved(error.as_str()),
-                    theme::WARNING,
+                    saved,
+                    &note,
+                    if report.warning.is_some() {
+                        theme::WARNING
+                    } else {
+                        theme::LABEL
+                    },
                 );
-            } else if report.cached {
-                rows::text(ui, detail, &tr::leveling_saved(), theme::TEXT_SECONDARY);
             }
-            let [value, detail] = rows::split(ui, peak);
-            rows::reading(ui, value, &m.true_peak());
-            rows::text(
-                ui,
-                detail,
-                &tr::leveling_gain(format!("{:+.1}", m.gain_db())),
-                theme::TEXT_SECONDARY,
-            );
+            rows::text(ui, heading, &tr::leveling_track(), theme::TEXT);
+            for (i, (label, reading)) in [
+                (tr::leveling_measured(), m.integrated()),
+                (tr::leveling_peak(), m.true_peak()),
+                (
+                    tr::leveling_applied_gain(),
+                    format!("{:+.1} dB", m.gain_db()),
+                ),
+            ]
+            .iter()
+            .enumerate()
+            {
+                let cell = rows::part(metrics, i, 3);
+                if i == 2 {
+                    ui.painter()
+                        .rect_filled(cell.with_max_y(cell.bottom() - 1.), 0., theme::STAGE);
+                }
+                if i > 0 {
+                    super::pages::vline(
+                        ui.painter(),
+                        cell.left(),
+                        cell.top(),
+                        cell.bottom(),
+                        theme::RULE_SOFT,
+                    );
+                }
+                let ink = if i == 2 {
+                    theme::ACCENT_TEXT
+                } else {
+                    theme::TEXT
+                };
+                rows::text(ui, cell.with_max_y(cell.top() + 25.), label, theme::LABEL);
+                let font = egui::FontId::monospace(if cell.width() >= 124. { 15. } else { 11.5 });
+                super::shell::text(
+                    ui.painter(),
+                    egui::pos2(cell.left() + 10., cell.top() + 39.),
+                    cell.width() - 16.,
+                    reading,
+                    font,
+                    ink,
+                );
+                ui.interact(
+                    cell.with_min_y(cell.top() + 25.),
+                    ui.id().with(("loudness-reading", i)),
+                    egui::Sense::hover(),
+                )
+                .on_hover_text(format!("{label}  {reading}"));
+            }
         } else {
-            let colour = if matches!(self.leveling.current, Some((_, State::Failed(_)))) {
+            rows::text(ui, title, &tr::leveling_track(), theme::LABEL);
+            let ink = if matches!(self.leveling.current, Some((_, State::Failed(_)))) {
                 theme::WARNING
             } else {
                 theme::TEXT_SECONDARY
             };
-            rows::text(ui, result, &self.leveling_status(), colour);
-            rows::text(ui, peak, "—", theme::MUTED);
+            rows::text(ui, metrics, &self.leveling_status(), ink);
         }
     }
 }

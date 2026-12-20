@@ -202,12 +202,13 @@ fn output_status_does_not_move_the_scrolling_page() {
             |root| {
                 draw_settings_band(
                     root,
-                    "Output & Mode",
+                    SettingsSection::Output,
                     &mut String::new(),
                     Some(ActiveEngine::SafHrtf),
                     error,
                     waiting,
                     preparing,
+                    true,
                 );
                 egui::CentralPanel::default().show(root, |ui| {
                     bounds = ui.available_rect_before_wrap();

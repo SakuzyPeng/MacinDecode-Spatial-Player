@@ -557,7 +557,7 @@ impl PlayerApp {
             theme::TEXT_SECONDARY,
         );
         self.draw_device_cell(ui, device[0].union(device[1]));
-        if let Some(source) = self.head_source_choice(ui, head[0], true) {
+        if let Some(source) = self.head_source_choice(ui, head[0], true, false) {
             self.apply_head_command(super::head_puck::Command::Source(source), ui.ctx());
         }
         let status = self.output.head_snapshot().status.name();

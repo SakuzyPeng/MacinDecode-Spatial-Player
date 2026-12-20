@@ -623,7 +623,7 @@ fn loudness_tables_show_only_integrated_loudness_and_keep_the_complete_reading()
                 "-26.2 LUFS".to_owned(),
                 tr::leveling_saved(),
                 "-12.4 dBTP".to_owned(),
-                tr::leveling_gain("+8.2"),
+                "+8.2 dB".to_owned(),
             ]
             .map(|expected| {
                 frame
@@ -641,12 +641,10 @@ fn loudness_tables_show_only_integrated_loudness_and_keep_the_complete_reading()
                     })
                     .unwrap_or_else(|| panic!("missing {expected}"))
             });
-            assert!((level.x - peak.x).abs() < 0.1 && (saved.x - gain.x).abs() < 0.1);
+            assert!(saved.x < level.x && level.x < peak.x && peak.x < gain.x);
             assert!(
-                level.y < peak.y
-                    && (peak.y - gain.y).abs() <= 1.
-                    && (level.y - saved.y).abs() <= 1.,
-                "{level:?} {saved:?} {peak:?} {gain:?}"
+                (level.y - peak.y).abs() <= 1. && (peak.y - gain.y).abs() <= 1.,
+                "{level:?} {peak:?} {gain:?}"
             );
         });
     }

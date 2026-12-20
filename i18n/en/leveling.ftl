@@ -49,3 +49,8 @@ measure-cancelled = Cancelled
 measure-done = Done
 measure-first-errors = First 20 errors
 measure-show-errors = Show errors
+
+leveling-reference = Reference levels
+leveling-track = Current track
+leveling-applied-gain = Applied gain
+leveling-limit = Ceiling { $db } dBTP

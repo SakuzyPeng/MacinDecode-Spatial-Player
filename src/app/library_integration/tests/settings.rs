@@ -222,11 +222,14 @@ fn settings_output_flow_includes_only_applied_headphone_compensation() {
     app.output.install_settings(settings.clone());
     let flow = |app: &mut PlayerApp, time| {
         let frame = ui_frame(app, &ctx, time, vec![]);
-        painted_text(&frame)
+        let y = visible_label(&frame, &tr::output_flow_section()).center().y;
+        let steps = painted_text(&frame)
             .into_iter()
-            .find(|(name, ..)| name.starts_with(&tr::flow_decoder()))
-            .unwrap()
-            .0
+            .filter(|(_, r, _)| r.left() > SIDEBAR_WIDTH + 160. && (r.center().y - y).abs() < 18.)
+            .map(|(name, ..)| name)
+            .collect::<Vec<_>>();
+        assert!(steps.contains(&tr::flow_decoder()) && steps.contains(&tr::flow_stereo_out()));
+        steps
     };
     assert!(!flow(&mut app, 0.).contains(&tr::settings_nav_headphones()));
     app.activate_demo(true);
@@ -241,4 +244,24 @@ fn settings_output_flow_includes_only_applied_headphone_compensation() {
         !app.output.settings_pending() && app.output.active_hptf().is_none()
     });
     assert!(!flow(&mut app, 0.4).contains(&tr::settings_nav_headphones()));
+}
+
+#[test]
+fn flow_links_open_the_running_renderer_without_switching_modes() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    configure_output(&mut app, &ctx);
+    let _ = ui_frame(&mut app, &ctx, 0., vec![]);
+    let frame = ui_frame(&mut app, &ctx, 0.1, vec![]);
+    let y = visible_label(&frame, &tr::output_flow_section()).center().y;
+    let pos = painted_text(&frame)
+        .into_iter()
+        .find(|(name, r, _)| name == &tr::engine_room() && (r.center().y - y).abs() < 10.)
+        .unwrap()
+        .1
+        .center();
+    let old = app.output.settings().clone();
+    click_widget(&mut app, &ctx, pos, 0.2);
+    assert_eq!(app.settings_section, SettingsSection::Room);
+    assert_eq!(app.output.settings(), &old);
 }

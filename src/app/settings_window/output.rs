@@ -1,6 +1,6 @@
 //! Playback mode chooses the output path. Its renderer and device choices
 //! follow that path, while Configure only navigates to the corresponding page.
-use super::super::{backend_mode_name, pages, shell, speaker_renderer_choices};
+use super::super::{backend_mode_name, pages, speaker_renderer_choices};
 use super::{
     ActiveEngine, BinauralRenderer, OutputSettings, PlayerApp, SettingsSection, SpatialBackendKind,
     rows, theme, tr,
@@ -24,6 +24,14 @@ impl PlayerApp {
                 .map(|mode| (mode, backend_mode_name(mode)))
                 .collect();
             let mode = table.row(ui, &tr::output_playback_mode());
+            let [mode, info] = rows::split(ui, mode);
+            if let Some(engine) = active {
+                let (description, format) = engine.overview();
+                rows::text(ui, info, &format, theme::TEXT_SECONDARY).on_hover_text(description);
+            }
+            let layout = self
+                .discrete_bed()
+                .map_or_else(|| settings.layout.label(), |bed| bed.label());
             rows::choices(
                 ui,
                 mode,
@@ -38,14 +46,29 @@ impl PlayerApp {
                 let [value, action] = rows::split(ui, renderer);
                 self.renderer_choice(ui, value, engine, settings, editable);
                 let (description, format) = engine.overview();
-                self.configure(ui, action, engine.section())
-                    .on_hover_text(format!("{description}\n{format}"));
+                self.configure(
+                    ui,
+                    action,
+                    engine.section(),
+                    &engine.detail(settings, layout),
+                )
+                .on_hover_text(format!("{description}\n{format}"));
             } else {
                 rows::text(ui, renderer, &tr::settings_no_backend(), theme::LABEL);
             }
 
             let device = table.row(ui, &tr::header_output_device());
-            if let Some(choice) = self.device_choice(ui, device, editable && active.is_some()) {
+            let [device, detail] = rows::split(ui, device);
+            let snapshot = self.output.snapshot();
+            rows::text(
+                ui,
+                detail,
+                &super::super::output_phase_label(snapshot.phase()),
+                theme::TEXT_SECONDARY,
+            )
+            .on_hover_text(snapshot.device_label());
+            if let Some(choice) = self.device_choice(ui, device, editable && active.is_some(), true)
+            {
                 settings.select_device(choice);
             }
             let headphones = table.row(ui, &tr::settings_nav_headphones());
@@ -62,7 +85,16 @@ impl PlayerApp {
                 tr::hptf_status_selected()
             };
             rows::text(ui, value, &status, theme::TEXT);
-            self.configure(ui, action, SettingsSection::Headphones);
+            self.configure(
+                ui,
+                action,
+                SettingsSection::Headphones,
+                &if settings.headphones.separate_ears {
+                    tr::hptf_separate()
+                } else {
+                    tr::hptf_shared()
+                },
+            );
 
             let head = table.row(ui, &tr::settings_nav_head());
             let [value, action] = rows::split(ui, head);
@@ -72,10 +104,21 @@ impl PlayerApp {
             } else if !self.owns_head_orientation() {
                 rows::text(ui, value, &tr::head_tag_system(), theme::LABEL)
                     .on_hover_text(tr::head_system());
-            } else if let Some(source) = self.head_source_choice(ui, value, editable) {
+            } else if let Some(source) = self.head_source_choice(ui, value, editable, true) {
                 settings.head_source = source;
             }
-            self.configure(ui, action, SettingsSection::Head);
+            let head = self.output.head_snapshot();
+            let note = if self.owns_head_orientation() {
+                let a = head.pose.euler();
+                tr::head_angles(
+                    format!("{:.0}", a[1]),
+                    format!("{:.0}", a[2]),
+                    format!("{:.0}", a[0]),
+                )
+            } else {
+                head.status.name()
+            };
+            self.configure(ui, action, SettingsSection::Head, &note);
 
             let flow = table.row(ui, &tr::output_flow_section());
             let steps = signal_flow(
@@ -84,7 +127,9 @@ impl PlayerApp {
                 self.output.fixed_discrete_bed(),
                 self.output.active_hptf().is_some(),
             );
-            draw_flow(ui, flow, &steps);
+            if let Some(section) = draw_flow(ui, flow, &steps, active) {
+                self.select_settings_section(section);
+            }
             #[cfg(macinrender_output)]
             self.draw_leveling_settings(ui, &mut table);
             #[cfg(not(windows_spatial_output))]
@@ -92,14 +137,23 @@ impl PlayerApp {
         });
     }
 
-    fn configure(&mut self, ui: &mut Ui, cell: Rect, section: SettingsSection) -> egui::Response {
+    fn configure(
+        &mut self,
+        ui: &mut Ui,
+        cell: Rect,
+        section: SettingsSection,
+        note: &str,
+    ) -> egui::Response {
         let label = tr::engine_configure();
-        let width = pages::button_width(ui, &label);
-        let rect = Rect::from_min_size(
-            pos2(cell.left() + 10., cell.center().y - 15.),
-            vec2(width, 30.),
-        );
-        let response = pages::button(ui, rect, &label, false, true);
+        let width = 76_f32.max(pages::button_width(ui, &label) - 12.);
+        let button = if cell.width() >= width + 72. {
+            let [info, button] = rows::tail(ui, cell, width);
+            rows::text(ui, info, note, theme::TEXT_SECONDARY);
+            button
+        } else {
+            cell
+        };
+        let response = rows::action(ui, button, &label, rows::Style::Plain, true);
         if response.clicked() {
             self.select_settings_section(section);
         }
@@ -133,7 +187,7 @@ impl PlayerApp {
                     rows::text(ui, cell, &tr::speakers_discrete(bed.label()), theme::TEXT)
                         .on_hover_text(tr::speakers_discrete_note());
                 } else {
-                    let trigger = shell::choice_cell(
+                    let trigger = rows::menu(
                         ui,
                         cell,
                         "speaker-renderer",
@@ -189,32 +243,107 @@ fn signal_flow(
     steps
 }
 
-fn draw_flow(ui: &mut Ui, cell: Rect, steps: &[String]) {
-    let mut job = egui::text::LayoutJob::default();
-    job.wrap.max_width = cell.width() - 20.;
-    job.wrap.max_rows = 2;
-    let font = egui::FontId::proportional(11.5);
+/// The acute joins mark direction. Only a stage with a settings page is a link.
+fn draw_flow(
+    ui: &mut Ui,
+    cell: Rect,
+    steps: &[String],
+    active: Option<ActiveEngine>,
+) -> Option<SettingsSection> {
+    let mut navigate = None;
+    let full = steps.join(" → ");
     for (index, step) in steps.iter().enumerate() {
-        if index != 0 {
-            job.append(
-                "  →  ",
-                0.,
-                egui::TextFormat::simple(font.clone(), theme::MUTED),
-            );
-        }
-        let colour = if index == 1 {
+        let target = match (index, active) {
+            (1, Some(engine)) => Some(engine.section()),
+            (2, _) if steps.len() == 4 => Some(SettingsSection::Headphones),
+            _ => None,
+        };
+        let rect = rows::part(cell, index, steps.len());
+        let response = ui.interact(
+            rect,
+            ui.id().with(("flow-step", index)),
+            if target.is_some() {
+                egui::Sense::click()
+            } else {
+                egui::Sense::hover()
+            },
+        );
+        let ink = if index == 1 {
             theme::ACCENT_TEXT
         } else {
-            theme::TEXT
+            theme::TEXT_SECONDARY
         };
-        job.append(step, 0., egui::TextFormat::simple(font.clone(), colour));
+        let fill = if target.is_some() && (response.hovered() || response.has_focus()) {
+            theme::HOVER
+        } else if index == 1 {
+            theme::ACCENT_SOFT
+        } else {
+            theme::STAGE
+        };
+        let painter = ui.painter_at(cell);
+        let base = rect.with_max_y(rect.bottom() - 1.);
+        painter.rect_filled(base, 0., fill);
+        if index > 0 {
+            let x = base.left();
+            let arrow = vec![
+                pos2(x - 1., base.top()),
+                pos2(x + 7., base.center().y),
+                pos2(x - 1., base.bottom()),
+            ];
+            painter.add(egui::Shape::convex_polygon(
+                arrow.clone(),
+                if index == 2 {
+                    theme::ACCENT_SOFT
+                } else {
+                    theme::STAGE
+                },
+                egui::Stroke::NONE,
+            ));
+            painter.add(egui::Shape::line(arrow, egui::Stroke::new(1., theme::RULE)));
+        }
+        let number = if base.width() > 142. { 22. } else { 0. };
+        if number > 0. {
+            painter.text(
+                pos2(base.left() + 11., base.center().y),
+                egui::Align2::LEFT_CENTER,
+                format!("{:02}", index + 1),
+                egui::FontId::monospace(10.),
+                theme::MUTED,
+            );
+        }
+        let right = if target.is_some() { 17. } else { 4. };
+        let mut job = egui::text::LayoutJob::simple(
+            step.clone(),
+            egui::FontId::proportional(11.5),
+            ink,
+            (base.width() - number - right - 12.).max(1.),
+        );
+        job.wrap.max_rows = 2;
+        let galley = painter.layout_job(job);
+        painter.galley(
+            pos2(base.left() + 11. + number, rows::text_top(base, &galley)),
+            galley,
+            ink,
+        );
+        if let Some(section) = target {
+            painter.text(
+                base.right_center() - vec2(8., 0.),
+                egui::Align2::CENTER_CENTER,
+                "↗",
+                egui::FontId::proportional(10.),
+                ink,
+            );
+            response
+                .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, step));
+            if response.clicked() {
+                navigate = Some(section);
+            }
+            response
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text(&full);
+        } else {
+            response.on_hover_text(&full);
+        }
     }
-    let painter = ui.painter_at(cell);
-    let galley = painter.layout_job(job);
-    let pos = pos2(cell.left() + 10., rows::text_top(cell, &galley));
-    painter.galley(pos, galley, theme::TEXT);
-    let label = steps.join(" → ");
-    let response = ui.interact(cell, ui.id().with("signal-flow"), egui::Sense::hover());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &label));
-    response.on_hover_text(label);
+    navigate
 }

@@ -299,6 +299,7 @@ impl PlayerApp {
         ui: &mut egui::Ui,
         rect: egui::Rect,
         editable: bool,
+        in_table: bool,
     ) -> Option<HeadSource> {
         let source = self.output.settings().head_source;
         let enabled = editable
@@ -312,8 +313,12 @@ impl PlayerApp {
         } else {
             source.name()
         };
-        let response = super::shell::choice_cell(ui, rect, "head-source", &source.tag(), enabled)
-            .on_hover_text(hint);
+        let response = if in_table {
+            super::settings_rows::menu(ui, rect, "head-source", &source.tag(), enabled)
+        } else {
+            super::shell::choice_cell(ui, rect, "head-source", &source.tag(), enabled)
+        }
+        .on_hover_text(hint);
         if !enabled {
             return None;
         }
