@@ -32,6 +32,7 @@ mod export_window;
 mod head_puck;
 #[cfg(macinrender_output)]
 mod leveling;
+pub(crate) mod library_grid;
 mod library_integration;
 mod lyric_ui;
 pub(crate) mod meter_paint;

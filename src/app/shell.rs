@@ -2,6 +2,7 @@
 //! playback bar along the bottom (`docs/LIBRARY_PLAN.md`, "窗口结构").
 //!
 //! The stage page takes the whole window and draws neither.
+use super::library_grid::Tracks;
 use super::stage_page::Pane;
 use super::{PlaybackMode, PlayerApp, TimelineInteraction, TransportAction, egui, theme, tr};
 use crate::library::catalog::{Catalog, Song};
@@ -19,7 +20,6 @@ pub(super) const BOTTOM_BAND: f32 = 93.0;
 /// The playback controls, here and on the stage page.
 pub(super) const CONTROL_WIDTH: f32 = 330.0;
 const ICON_BUTTON: f32 = 30.0;
-const RIGHT_ZONE: f32 = 380.0;
 
 /// Override only fields the listener edited. A folded version can have
 /// different file tags from the song the catalog chose to represent it.
@@ -606,20 +606,8 @@ impl PlayerApp {
                     theme::RULE,
                 );
                 let body = Rect::from_min_max(pos2(area.left(), area.top() + 1.0), area.max);
-                let right_width = RIGHT_ZONE
-                    .min((body.width() - CONTROL_WIDTH) * 0.5)
-                    .max(0.0);
-                // Centred in the window where there is room, never over the
-                // output table or the first 200 px of the title.
-                let centre = body
-                    .center()
-                    .x
-                    .min(body.right() - right_width - CONTROL_WIDTH * 0.5)
-                    .max(body.left() + 200.0 + CONTROL_WIDTH * 0.5);
-                let controls = Rect::from_center_size(
-                    pos2(centre, body.center().y),
-                    vec2(CONTROL_WIDTH, body.height()),
-                );
+                let tracks = Tracks::new(body);
+                let controls = tracks.controls(body);
                 let left = Rect::from_min_max(body.min, pos2(controls.left(), body.bottom()));
                 let right = Rect::from_min_max(pos2(controls.right(), body.top()), body.max);
                 painter.rect_filled(controls, 0.0, theme::PANEL);
@@ -639,7 +627,7 @@ impl PlayerApp {
                 );
                 self.draw_now_playing(ui, left, mirror_frame);
                 self.draw_controls(ui, controls);
-                self.draw_output_table(ui, right);
+                self.draw_output_table(ui, right, tracks.layout);
             });
     }
 
@@ -657,7 +645,7 @@ impl PlayerApp {
         let painter = ui.painter_at(zone);
         let side = crate::scene3d::thumbnail::SIDE;
         let thumb = Rect::from_min_size(
-            pos2(zone.left() + 16.0, zone.center().y - side / 2.0),
+            pos2(zone.left() + 20.0, zone.center().y - side / 2.0),
             vec2(side, side),
         );
         let info = self.playing_info();
@@ -706,7 +694,7 @@ impl PlayerApp {
         let playing = self.playing_song().map(|index| &catalog.songs[index]);
         if let Some(song) = playing {
             let at = pos2(zone.right() - 12.0 - ICON_BUTTON, zone.center().y - 15.0);
-            if at.x > left + 80.0 {
+            if zone.width() >= 300. && at.x > left + 80.0 {
                 width = at.x - left - 12.0;
                 if let Some(on) =
                     super::pages::favourite_button(ui, at, song.favourite, song.identified())
@@ -835,10 +823,21 @@ impl PlayerApp {
         let state = self.transport_state();
         let mut selected_mode = self.effective_playback_mode();
         let mut action = None;
-        let row = Rect::from_center_size(
-            pos2(zone.center().x, zone.top() + 22.0),
-            vec2(zone.width() - 32.0, 16.0),
-        );
+        let on_stage = self.shell.page == Page::Stage;
+        let gap = if on_stage {
+            8.
+        } else if zone.width() < CONTROL_WIDTH {
+            6.
+        } else {
+            10.
+        };
+        let span = if on_stage {
+            zone.width() - 32.
+        } else {
+            7. * ICON_BUTTON + 6. * gap
+        };
+        let row =
+            Rect::from_center_size(pos2(zone.center().x, zone.top() + 22.0), vec2(span, 16.0));
         let timeline = progress_row(
             ui,
             row,
@@ -849,8 +848,7 @@ impl PlayerApp {
         );
 
         // Seven buttons, play/pause centred.
-        let gap = 8.0;
-        let y = zone.top() + 56.0;
+        let y = zone.top() + if on_stage { 56. } else { 62. };
         let at = |i: f32| {
             Rect::from_center_size(
                 pos2(zone.center().x + (i - 3.0) * (ICON_BUTTON + gap), y),
@@ -861,7 +859,6 @@ impl PlayerApp {
             .cursor
             .as_ref()
             .is_none_or(|cursor| cursor.playlist.is_some());
-        let on_stage = self.shell.page == Page::Stage;
         let collapsed =
             on_stage && self.lyrics_need_space(ui.ctx().content_rect().width() - CONTROL_WIDTH);
         let queue_visible = if on_stage {
@@ -997,11 +994,8 @@ impl PlayerApp {
         self.timeline_dragging = timeline.dragging;
     }
 
-    /// "Output | mode | device" over "Loudness | mode | state".
-    fn draw_output_table(&mut self, ui: &mut egui::Ui, zone: Rect) {
-        if zone.width() < 120.0 {
-            return;
-        }
+    /// Both rows share the version column. The tail has room for long device names.
+    fn draw_output_table(&mut self, ui: &mut egui::Ui, zone: Rect, divider: f32) {
         let painter = ui.painter_at(zone);
         let middle = zone.center().y;
         hline(
@@ -1011,54 +1005,38 @@ impl PlayerApp {
             middle + 0.5,
             theme::RULE_SOFT,
         );
-        let label_width = 104.0;
-        let mode_width = ((zone.width() - label_width) * 0.38).max(0.0);
-        let columns = [
-            zone.left() + label_width,
-            zone.left() + label_width + mode_width,
-        ];
-        for x in columns {
-            vline(
+        vline(
+            &painter,
+            divider + 0.5,
+            zone.top(),
+            zone.bottom(),
+            theme::RULE_SOFT,
+        );
+        let top = zone.with_max_y(middle);
+        let bottom = zone.with_min_y(middle + 1.);
+        let label = |row: Rect, name: String| {
+            let r = text(
                 &painter,
-                x + 0.5,
-                zone.top(),
-                zone.bottom(),
-                theme::RULE_SOFT,
-            );
-        }
-        let rows = [
-            zone.top() + (middle - zone.top()) * 0.5,
-            middle + (zone.bottom() - middle) * 0.5,
-        ];
-        for (y, label) in rows.iter().zip([tr::shell_output(), tr::shell_loudness()]) {
-            text(
-                &painter,
-                pos2(zone.left() + 14.0, *y),
-                label_width - 18.0,
-                &label,
-                FontId::proportional(11.0),
+                pos2(row.left() + 10., row.center().y),
+                75.,
+                &name,
+                FontId::proportional(11.),
                 theme::LABEL,
             );
-        }
-        text(
-            &painter,
-            pos2(columns[0] + 10.0, rows[0]),
-            mode_width - 14.0,
+            row.with_min_x(r.right() + 1.).with_max_x(divider)
+        };
+        let backend = label(top, tr::shell_output());
+        super::settings_rows::text(
+            ui,
+            backend,
             &super::backend_mode_name(self.output.settings().mode.resolved()),
-            FontId::proportional(11.5),
             theme::TEXT,
         );
-        self.draw_device_cell(
-            ui,
-            Rect::from_min_max(pos2(columns[1], zone.top()), pos2(zone.right(), middle)),
-        );
+        self.draw_device_cell(ui, top.with_min_x(divider));
         self.draw_leveling_cells(
             ui,
-            Rect::from_min_max(
-                pos2(columns[0], middle + 1.0),
-                pos2(columns[1], zone.bottom()),
-            ),
-            Rect::from_min_max(pos2(columns[1], middle + 1.0), zone.max),
+            label(bottom, tr::shell_loudness()),
+            bottom.with_min_x(divider),
         );
     }
 
@@ -1075,7 +1053,7 @@ impl PlayerApp {
         let reading = self.loudness_cell(ui.ctx());
         ui.interact(state, ui.id().with("leveling-status"), Sense::hover())
             .on_hover_text(reading.hint);
-        text(
+        let bounds = text(
             &painter,
             pos2(state.left() + 10.0, state.center().y),
             state.width() - 16.0,
@@ -1083,6 +1061,19 @@ impl PlayerApp {
             FontId::proportional(11.0),
             theme::TEXT_SECONDARY,
         );
+        if self.shell.page != Page::Stage
+            && let Some(gain) = self.library_gain()
+        {
+            let galley = painter.layout_no_wrap(gain, FontId::proportional(11.), theme::LABEL);
+            let x = state.right() - galley.size().x - 10.;
+            if x > bounds.right() + 8. {
+                painter.galley(
+                    pos2(x, state.center().y - galley.size().y / 2.),
+                    galley,
+                    theme::LABEL,
+                );
+            }
+        }
     }
 
     #[cfg(not(macinrender_output))]

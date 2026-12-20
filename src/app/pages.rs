@@ -16,6 +16,7 @@
 use std::sync::{Arc, Weak};
 
 use super::edit_dialog::{EditDialog, Outcome};
+use super::library_grid::Tracks;
 use super::shell::{BOTTOM_BAND, CELL, Icon, Page, TOP_BAND, icon_button, paint_icon, text};
 use super::{PlayerApp, egui, theme, tr};
 use crate::library::catalog::{Album, AlbumArtist, Catalog, Name, Song, Version};
@@ -57,12 +58,35 @@ pub(super) enum SongOrder {
     Artist,
 }
 
+impl SongOrder {
+    fn label(self) -> String {
+        match self {
+            Self::Album => tr::library_column_album(),
+            Self::Title => tr::library_column_title(),
+            Self::Artist => tr::library_column_artist(),
+        }
+    }
+
+    fn arrange(self, catalog: &Catalog, indices: &mut [usize], descending: bool) {
+        match self {
+            Self::Album => {} // The catalog already supplies album, disc and track order.
+            Self::Title => indices.sort_by_cached_key(|&s| catalog.songs[s].title.to_lowercase()),
+            Self::Artist => indices
+                .sort_by_cached_key(|&s| song_artist(&catalog.songs[s].artist).to_lowercase()),
+        }
+        if descending {
+            indices.reverse();
+        }
+    }
+}
+
 /// What the pages remember between frames. Nothing here is stored.
 #[derive(Default)]
 pub(super) struct State {
     codec: CodecFilter,
     list_view: bool,
     order: SongOrder,
+    descending: bool,
     query: String,
     focus_search: bool,
     /// Leave the clicked row on screen until a second click can no longer
@@ -103,6 +127,67 @@ impl State {
             self.song_menu = None;
             self.songs = Cache::default();
             self.found = Cache::default();
+        }
+    }
+
+    fn sort_by(&mut self, key: SongOrder) {
+        self.descending = self.order == key && !self.descending;
+        self.order = key;
+        self.versions = None;
+    }
+
+    fn sort_headers(
+        &mut self,
+        ui: &mut egui::Ui,
+        body: Rect,
+        columns: &mut [Column],
+        artist: bool,
+        album: bool,
+    ) {
+        let headers = cells(columns, body, body.top(), grid::HEADER);
+        let keys = std::iter::once(SongOrder::Title)
+            .chain(artist.then_some(SongOrder::Artist))
+            .chain(album.then_some(SongOrder::Album));
+        for (i, key) in (1..).zip(keys) {
+            let response = ui.interact(headers[i], ui.id().with(("song-order", i)), Sense::click());
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(
+                    egui::WidgetType::Button,
+                    true,
+                    self.order == key,
+                    key.label(),
+                )
+            });
+            if response
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked()
+            {
+                self.sort_by(key);
+            }
+            if self.order == key {
+                columns[i]
+                    .title
+                    .push_str(if self.descending { " ▼" } else { " ▲" });
+            }
+        }
+        if !artist || !album {
+            columns[0].title.push_str(" ▾");
+            let trigger = ui.interact(
+                headers[0],
+                ui.id().with("compact-song-order"),
+                Sense::click(),
+            );
+            egui::Popup::menu(&trigger).show(|ui| {
+                for key in [SongOrder::Album, SongOrder::Title, SongOrder::Artist] {
+                    if ui
+                        .selectable_label(self.order == key, key.label())
+                        .clicked()
+                    {
+                        self.sort_by(key);
+                        ui.close();
+                    }
+                }
+            });
         }
     }
 
@@ -200,7 +285,7 @@ fn right(title: String, width: f32) -> Column {
 /// The cells of a row, left to right.
 fn cells(columns: &[Column], area: Rect, top: f32, height: f32) -> Vec<Rect> {
     let fixed: f32 = columns.iter().filter_map(|c| c.width).sum();
-    let rest = (area.width() - fixed).max(120.0);
+    let rest = (area.width() - fixed).max(0.0);
     let mut x = area.left();
     columns
         .iter()
@@ -317,14 +402,29 @@ pub(super) fn button(
     };
     let painter = ui.painter();
     painter.rect(rect, 0.0, fill, Stroke::new(1.0, edge), StrokeKind::Inside);
-    painter.text(
-        rect.center(),
-        Align2::CENTER_CENTER,
-        label,
-        FontId::proportional(12.0),
+    let mut job = egui::text::LayoutJob::simple(
+        label.to_owned(),
+        FontId::proportional(12.),
+        ink,
+        (rect.width() - 8.).max(1.),
+    );
+    job.halign = egui::Align::Center;
+    job.wrap.max_rows = 1;
+    let galley = painter.layout_job(job);
+    let elided = galley.elided;
+    painter.galley(
+        pos2(
+            rect.center().x,
+            super::settings_rows::text_top(rect, &galley),
+        ),
+        galley,
         ink,
     );
-    response
+    if elided {
+        response.on_hover_text(label)
+    } else {
+        response
+    }
 }
 
 pub(super) fn button_width(ui: &egui::Ui, label: &str) -> f32 {
@@ -449,6 +549,167 @@ fn layout_text(format: &Format) -> String {
         return format!("HOA {order}");
     }
     "—".to_owned()
+}
+
+impl CodecFilter {
+    fn codec(self) -> Option<MediaCodec> {
+        if let Self::Codec(codec) = self {
+            Some(codec)
+        } else {
+            None
+        }
+    }
+}
+
+fn song_summary(catalog: &Catalog, songs: &[usize], preferred: Option<MediaCodec>) -> String {
+    let total = songs
+        .iter()
+        .filter_map(|&s| {
+            preferred_version(&catalog.songs[s], preferred)
+                .format
+                .duration_ms
+        })
+        .sum();
+    format!("{} · {}", tr::library_song_count(songs.len()), clock(total))
+}
+
+fn band_summary(ui: &egui::Ui, area: Rect, title: &str, facts: &str) {
+    let x = area.left()
+        + FIRST_COLUMN_INSET
+        + ui.painter()
+            .layout_no_wrap(title.into(), FontId::proportional(16.), theme::TEXT)
+            .size()
+            .x
+        + 14.;
+    if area.right() > x + 20. {
+        let rect = area.with_min_x(x).with_max_x(area.right() - 8.);
+        text(
+            ui.painter(),
+            rect.left_center(),
+            rect.width(),
+            facts,
+            FontId::proportional(11.5),
+            theme::LABEL,
+        );
+        ui.interact(rect, ui.id().with("library-summary"), Sense::hover())
+            .on_hover_text(facts);
+    }
+}
+
+fn inset(cell: Rect) -> Rect {
+    Rect::from_center_size(cell.center(), vec2((cell.width() - 20.).max(1.), 30.))
+}
+
+fn segment(
+    ui: &mut egui::Ui,
+    slot: Rect,
+    label: &str,
+    active: bool,
+    first: bool,
+    last: bool,
+) -> bool {
+    let rect = Rect::from_center_size(slot.center(), vec2(slot.width(), 30.));
+    let response = ui.interact(
+        rect,
+        ui.id().with((
+            "library-option",
+            rect.left().to_bits(),
+            rect.top().to_bits(),
+        )),
+        Sense::click(),
+    );
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::Button, ui.is_enabled(), active, label)
+    });
+    let painter = ui.painter();
+    let (bg, fg) = if active {
+        (theme::ACCENT_SOFT, theme::ACCENT_TEXT)
+    } else if response.hovered() || response.has_focus() {
+        (theme::HOVER, theme::TEXT)
+    } else {
+        (theme::SURFACE, theme::TEXT_SECONDARY)
+    };
+    painter.rect_filled(rect, 0., bg);
+    hline(
+        painter,
+        rect.left(),
+        rect.right(),
+        rect.top() + 1.,
+        theme::RULE,
+    );
+    hline(
+        painter,
+        rect.left(),
+        rect.right(),
+        rect.bottom(),
+        theme::RULE,
+    );
+    if first {
+        vline(
+            painter,
+            rect.left() + 1.,
+            rect.top(),
+            rect.bottom(),
+            theme::RULE,
+        );
+    }
+    if last {
+        vline(
+            painter,
+            rect.right(),
+            rect.top(),
+            rect.bottom(),
+            theme::RULE,
+        );
+    } else {
+        vline(
+            painter,
+            rect.right() + 0.5,
+            rect.top() + 6.,
+            rect.bottom() - 6.,
+            theme::RULE,
+        );
+    }
+    if active {
+        painter.rect_filled(rect.with_min_y(rect.bottom() - 2.), 0., theme::ACCENT);
+    }
+    painter.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        label,
+        FontId::proportional(11.5),
+        fg,
+    );
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
+}
+
+fn play_tools(
+    ui: &mut egui::Ui,
+    slots: [Rect; 2],
+    play_label: &str,
+    catalog: &Catalog,
+    songs: &[usize],
+    preferred: Option<MediaCodec>,
+    requests: &mut Vec<Request>,
+) {
+    let shuffle = button(
+        ui,
+        inset(slots[0]),
+        &tr::library_shuffle_play(),
+        false,
+        !songs.is_empty(),
+    )
+    .clicked();
+    let play = button(ui, inset(slots[1]), play_label, true, !songs.is_empty()).clicked();
+    if shuffle || play {
+        let mut media = defaults(catalog, songs, preferred);
+        if shuffle {
+            shuffle_in_place(&mut media);
+        }
+        requests.push(Request::Play(media, 0));
+    }
 }
 
 /// The displayed version's badge, and "+N" for the others.
@@ -1356,6 +1617,30 @@ impl PlayerApp {
         }
     }
 
+    fn library_cover(
+        &mut self,
+        ctx: &egui::Context,
+        painter: &egui::Painter,
+        rect: Rect,
+        album: &Album,
+    ) {
+        if let Some(texture) = album
+            .cover
+            .as_deref()
+            .and_then(|key| self.covers.get(ctx, key, crate::library::COVER_SIZES[0]))
+        {
+            painter.image(
+                texture.id(),
+                rect,
+                Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+                Color32::WHITE,
+            );
+        } else {
+            painter.rect_filled(rect, 0., theme::STAGE);
+            paint_icon(painter, rect.center(), Icon::Albums, theme::LABEL);
+        }
+    }
+
     /// The song table shared by an album, the songs page, an artist and
     /// search. Double-click plays the listed songs from that one; the version
     /// cell offers the other versions.
@@ -1370,26 +1655,35 @@ impl PlayerApp {
         id: &str,
         requests: &mut Vec<Request>,
     ) {
+        let tracks = Tracks::new(ui.max_rect());
+        let [version, layout, duration] = tracks.tail(body);
         let mut columns = vec![
-            right(tr::library_column_number(), 56.0),
+            right(tr::library_column_number(), 56.),
             flex(tr::library_column_title()),
         ];
-        if wide {
-            // At the minimum page width keep space for the title and all
-            // three technical columns by sharing the squeeze with the tags.
+        let artist = wide && tracks.show_artist(body);
+        let album = wide && tracks.show_album(body);
+        if artist {
             columns.push(col(
                 tr::library_column_artist(),
-                (body.width() * 0.16).min(170.0),
-            ));
-            columns.push(col(
-                tr::library_column_album(),
-                (body.width() * 0.18).min(190.0),
+                tracks.centre - tracks.control_left,
             ));
         }
-        columns.push(col(tr::library_column_version(), 140.0));
-        columns.push(col(tr::library_column_layout(), 140.0));
-        columns.push(right(tr::library_column_duration(), 80.0));
-        let version_column = columns.len() - 3;
+        if album {
+            columns.push(col(
+                tr::library_column_album(),
+                tracks.version - tracks.centre,
+            ));
+        }
+        let version_column = columns.len();
+        columns.push(col(tr::library_column_version(), version.width()));
+        columns.push(col(tr::library_column_layout(), layout.width()));
+        columns.push(right(tr::library_column_duration(), duration.width()));
+        if self.shell.page == Page::Songs {
+            self.shell
+                .pages
+                .sort_headers(ui, body, &mut columns, artist, album);
+        }
         let playing = self
             .playing_media()
             .and_then(|media| catalog.version_for(media))
@@ -1401,7 +1695,13 @@ impl PlayerApp {
             });
         let lit = playing.map(|(row, _)| row);
         let selected = self.shell.pages.selected;
-        let preferred = self.shell.pages.preferred;
+        let preferred = if self.shell.page == Page::Songs {
+            self.shell.pages.codec.codec()
+        } else {
+            None
+        }
+        .or(self.shell.pages.preferred);
+        let ctx = ui.ctx().clone();
         let events = table(
             ui,
             body,
@@ -1416,7 +1716,7 @@ impl PlayerApp {
                     .filter(|(row, _)| *row == i)
                     .map_or(preferred_version(song, preferred), |(_, version)| version);
                 if selected == Some(songs[i]) && !is_playing {
-                    painter.rect_filled(row.shrink2(vec2(0.0, 0.5)), 0.0, theme::HOVER);
+                    painter.rect_filled(row.shrink2(vec2(0.0, 0.5)), 0.0, theme::ACCENT_SOFT);
                 }
                 // Number: the track number, never the row's position.
                 if is_playing {
@@ -1436,21 +1736,29 @@ impl PlayerApp {
                 } else {
                     theme::TEXT_SECONDARY
                 };
+                let mut title = cells[1];
+                if wide {
+                    let cover = Rect::from_center_size(
+                        pos2(title.left() + 22., title.center().y),
+                        vec2(28., 28.),
+                    );
+                    self.library_cover(&ctx, painter, cover, &catalog.albums[song.album]);
+                    title = title.with_min_x(cover.right());
+                }
                 cell_text(
                     painter,
-                    cells[1],
+                    title,
                     false,
                     false,
                     &song.title,
                     title_colour,
                     false,
                 );
-                let mut c = 2;
-                if wide {
+                if artist {
                     let colour = if song.artist_from == Origin::Tag {
                         theme::TEXT_SECONDARY
                     } else {
-                        theme::MUTED
+                        theme::LABEL
                     };
                     cell_text(
                         painter,
@@ -1461,26 +1769,41 @@ impl PlayerApp {
                         colour,
                         false,
                     );
+                }
+                if album {
                     cell_text(
                         painter,
-                        cells[3],
+                        cells[version_column - 1],
                         false,
                         false,
                         &album_title(&catalog.albums[song.album]),
                         theme::TEXT_SECONDARY,
                         false,
                     );
-                    c = 4;
                 }
+                let c = version_column;
+                let multi = song.versions.len() > 1;
+                let badge = if multi {
+                    cells[c].with_max_x(cells[c].right() - 12.)
+                } else {
+                    cells[c]
+                };
                 cell_text(
                     painter,
-                    cells[c],
+                    badge,
                     false,
                     false,
                     &version_text(song, version),
-                    theme::ACCENT_TEXT,
+                    if multi {
+                        theme::ACCENT_TEXT
+                    } else {
+                        theme::TEXT_SECONDARY
+                    },
                     false,
                 );
+                if multi {
+                    chevron(painter, cells[c]);
+                }
                 cell_text(
                     painter,
                     cells[c + 1],
@@ -1519,14 +1842,14 @@ impl PlayerApp {
                 ));
             } else if event.double {
                 requests.push(Request::Play(
-                    defaults(catalog, songs, self.shell.pages.preferred),
+                    defaults(catalog, songs, preferred),
                     event.row,
                 ));
             } else {
                 self.shell.pages.selected = Some(songs[event.row]);
             }
         }
-        self.version_menu(ui, catalog, songs, requests);
+        self.version_menu(ui, catalog, songs, preferred, requests);
         self.song_menu(ui, catalog, songs, requests);
     }
 
@@ -1588,6 +1911,7 @@ impl PlayerApp {
         ui: &mut egui::Ui,
         catalog: &Arc<Catalog>,
         songs: &[usize],
+        preferred: Option<MediaCodec>,
         requests: &mut Vec<Request>,
     ) {
         let Some((song_index, at)) = self.shell.pages.versions else {
@@ -1611,7 +1935,7 @@ impl PlayerApp {
                     );
                     for version in &song.versions {
                         if ui.button(version_choice(version)).clicked() {
-                            let mut media = defaults(catalog, songs, self.shell.pages.preferred);
+                            let mut media = defaults(catalog, songs, preferred);
                             media[row] = version.media;
                             requests.push(Request::Play(media, row));
                             close = true;
@@ -1635,117 +1959,67 @@ impl PlayerApp {
         requests: &mut Vec<Request>,
     ) {
         let (band, body) = top_band(ui, area, &tr::nav_songs());
-        let filter = self.shell.pages.codec;
-        let order = self.shell.pages.order;
-        let songs = self
-            .shell
-            .pages
+        let tracks = Tracks::new(area);
+        let [version, random, play] = tracks.tail(band);
+        let options = [
+            (CodecFilter::All, tr::library_filter_all_plain()),
+            (CodecFilter::Codec(MediaCodec::Ac4), "AC-4".into()),
+            (CodecFilter::Codec(MediaCodec::Eac3), "E-AC-3".into()),
+            (CodecFilter::Codec(MediaCodec::Apac), "APAC".into()),
+        ];
+        let group = version.with_min_x(tracks.centre);
+        let selected = self.shell.pages.codec;
+        let slots = [group.with_max_x(tracks.version), version];
+        for (i, (filter, name)) in options.iter().enumerate() {
+            let slot = slots[i / 2];
+            let inner = slot
+                .with_min_x(slot.left() + if i < 2 { 10. } else { 0. })
+                .with_max_x(slot.right() - if i >= 2 { 10. } else { 0. });
+            let rect = super::settings_rows::part(inner, i % 2, 2);
+            if segment(
+                ui,
+                rect,
+                name,
+                *filter == selected || (i == 0 && selected == CodecFilter::Demo),
+                i == 0,
+                i == 3,
+            ) {
+                self.shell.pages.codec = *filter;
+            }
+        }
+        let state = &mut self.shell.pages;
+        let (order, descending, filter) = (state.order, state.descending, state.codec);
+        let songs = state
             .songs
-            .get(format!("{filter:?}{order:?}"), || {
-                let wanted = |s: usize| {
-                    filter == CodecFilter::Demo || passes(filter, song_codecs(&catalog.songs[s]))
-                };
-                // Album order is the albums' own order, each album's songs in turn.
-                let mut songs: Vec<usize> = catalog
+            .get(format!("{filter:?}/{order:?}/{descending}"), || {
+                let mut songs = catalog
                     .albums
                     .iter()
-                    .flat_map(|album| album.songs.iter().copied())
-                    .filter(|&s| wanted(s))
-                    .collect();
-                match order {
-                    SongOrder::Album => {}
-                    SongOrder::Title => {
-                        songs.sort_by_cached_key(|&s| (catalog.songs[s].title.to_lowercase(), s));
-                    }
-                    SongOrder::Artist => songs.sort_by_cached_key(|&s| {
-                        (song_artist(&catalog.songs[s].artist).to_lowercase(), s)
-                    }),
-                }
+                    .flat_map(|a| a.songs.iter().copied())
+                    .filter(|&s| {
+                        filter == CodecFilter::Demo
+                            || passes(filter, song_codecs(&catalog.songs[s]))
+                    })
+                    .collect::<Vec<_>>();
+                order.arrange(catalog, &mut songs, descending);
                 songs
             });
-        // Facts: how many, how long.
-        let total: u64 = songs
-            .iter()
-            .filter_map(|&s| catalog.songs[s].duration_ms())
-            .sum();
-        let painter = ui.painter();
-        let mut facts = format!("{}   {}", tr::library_song_count(songs.len()), clock(total));
+        let preferred = filter.codec().or(state.preferred);
+        let mut facts = song_summary(catalog, &songs, preferred);
         if catalog.copies > 0 {
-            facts = format!("{facts}   {}", tr::library_copies(catalog.copies));
+            facts.push_str(" · ");
+            facts.push_str(&tr::library_copies(catalog.copies));
         }
-        let title_width = painter
-            .layout_no_wrap(tr::nav_songs(), FontId::proportional(16.0), theme::TEXT)
-            .size()
-            .x;
-        let facts_rect = text(
-            painter,
-            pos2(
-                band.left() + FIRST_COLUMN_INSET + title_width + 16.0,
-                band.center().y,
-            ),
-            300.0,
-            &facts,
-            FontId::proportional(11.5),
-            theme::LABEL,
-        );
-        let orders = [
-            (SongOrder::Album, tr::library_order_album()),
-            (SongOrder::Title, tr::library_order_title()),
-            (SongOrder::Artist, tr::library_order_artist()),
-        ];
-        let labels: Vec<String> = orders.iter().map(|(_, l)| l.clone()).collect();
-        let chosen = orders.iter().position(|(o, _)| *o == order).unwrap_or(0);
-        let (group, clicked) = tool_group(
+        band_summary(ui, band.with_max_x(group.left()), &tr::nav_songs(), &facts);
+        play_tools(
             ui,
-            pos2(facts_rect.right() + 16.0, band.center().y - 15.0),
-            &labels,
-            chosen,
+            [random, play],
+            &tr::library_play_all(),
+            catalog,
+            &songs,
+            preferred,
+            requests,
         );
-        if let Some(i) = clicked {
-            self.shell.pages.order = orders[i].0;
-        }
-        let codecs = [
-            (CodecFilter::All, tr::library_filter_all_plain()),
-            (CodecFilter::Codec(MediaCodec::Ac4), "AC-4".to_owned()),
-            (CodecFilter::Codec(MediaCodec::Eac3), "E-AC-3".to_owned()),
-            (CodecFilter::Codec(MediaCodec::Apac), "APAC".to_owned()),
-        ];
-        let labels: Vec<String> = codecs.iter().map(|(_, l)| l.clone()).collect();
-        let chosen = codecs.iter().position(|(f, _)| *f == filter).unwrap_or(0);
-        let (codec_rect, clicked) =
-            tool_group(ui, pos2(group.right() + 12.0, group.top()), &labels, chosen);
-        if let Some(i) = clicked {
-            self.shell.pages.codec = codecs[i].0;
-        }
-        let play = tr::library_play_all();
-        let shuffle = tr::library_shuffle_play();
-        let play_rect = Rect::from_min_size(
-            pos2(band.right() - 16.0 - button_width(ui, &play), group.top()),
-            vec2(button_width(ui, &play), 30.0),
-        );
-        let shuffle_rect = Rect::from_min_size(
-            pos2(
-                play_rect.left() - 8.0 - button_width(ui, &shuffle),
-                group.top(),
-            ),
-            vec2(button_width(ui, &shuffle), 30.0),
-        );
-        if shuffle_rect.left() > codec_rect.right() + 8.0 {
-            if button(ui, play_rect, &play, true, !songs.is_empty()).clicked() {
-                requests.push(Request::Play(
-                    defaults(catalog, &songs, self.shell.pages.preferred),
-                    0,
-                ));
-            }
-            if button(ui, shuffle_rect, &shuffle, false, !songs.is_empty()).clicked() {
-                let mut order = songs.to_vec();
-                shuffle_in_place(&mut order);
-                requests.push(Request::Play(
-                    defaults(catalog, &order, self.shell.pages.preferred),
-                    0,
-                ));
-            }
-        }
         self.song_table(ui, body, catalog, &songs, true, "songs", requests);
     }
 
@@ -2487,7 +2761,7 @@ fn paint_level(painter: &egui::Painter, cell: Rect) {
 
 /// Shuffle without a random number crate: a seeded xorshift is plenty for
 /// the order of a playlist.
-fn shuffle_in_place(items: &mut [usize]) {
+fn shuffle_in_place<T>(items: &mut [T]) {
     let mut seed = super::shuffle_seed() | 1;
     for i in (1..items.len()).rev() {
         seed ^= seed << 13;
@@ -2500,6 +2774,15 @@ fn shuffle_in_place(items: &mut [usize]) {
         let j = (seed % (i as u64 + 1)) as usize;
         items.swap(i, j);
     }
+}
+
+fn chevron(painter: &egui::Painter, cell: Rect) {
+    let c = pos2(cell.right() - 12., cell.center().y);
+    painter.add(egui::Shape::convex_polygon(
+        vec![c + vec2(-4., -2.), c + vec2(4., -2.), c + vec2(0., 2.)],
+        theme::ACCENT_TEXT,
+        Stroke::NONE,
+    ));
 }
 
 /// A click on a row.
@@ -2559,15 +2842,32 @@ fn table(
     painter.rect_filled(header, 0.0, theme::SIDE);
     let header_cells = cells(columns, header, header.top(), grid::HEADER);
     for (c, (cell, column)) in header_cells.iter().zip(columns).enumerate() {
-        cell_text(
-            &painter,
-            *cell,
-            c == 0,
-            column.right,
-            &column.title,
-            theme::LABEL,
-            false,
-        );
+        if !column.right && cell.width() < 132. {
+            let galley = painter.layout(
+                column.title.clone(),
+                FontId::proportional(11.),
+                theme::LABEL,
+                cell.width() - 16.,
+            );
+            painter.galley(
+                pos2(
+                    cell.left() + 8.,
+                    super::settings_rows::text_top(*cell, &galley),
+                ),
+                galley,
+                theme::LABEL,
+            );
+        } else {
+            cell_text(
+                &painter,
+                *cell,
+                c == 0,
+                column.right,
+                &column.title,
+                theme::LABEL,
+                false,
+            );
+        }
     }
     hline(
         &painter,
@@ -2576,15 +2876,6 @@ fn table(
         header.bottom(),
         theme::RULE_SOFT,
     );
-    for cell in header_cells.iter().skip(1) {
-        vline(
-            &painter,
-            cell.left() + 0.5,
-            area.top(),
-            area.bottom(),
-            theme::RULE_SOFT,
-        );
-    }
     let body = Rect::from_min_max(pos2(area.left(), header.bottom()), area.max);
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(body));
     child.set_clip_rect(body.intersect(ui.clip_rect()));
@@ -2594,12 +2885,16 @@ fn table(
         .id_salt(("table", id))
         .auto_shrink([false, false])
         .show_viewport(&mut child, |ui, viewport| {
+            let adjust = grid::scroll_origin_adjustment(ui, body.top());
+            ui.add_space(adjust);
             for i in grid::visible(ui, viewport, rows) {
                 let (row, response) =
                     ui.allocate_exact_size(vec2(body.width(), grid::height(i)), Sense::click());
+                let row = Rect::from_x_y_ranges(body.x_range(), row.y_range());
                 let painter = ui.painter();
                 if lit == Some(i) {
                     painter.rect_filled(row, 0.0, theme::PRESSED);
+                    painter.rect_filled(row.with_max_x(row.left() + 3.), 0., theme::ACCENT);
                 } else if response.hovered() {
                     painter.rect_filled(row, 0.0, theme::HOVER);
                 }
@@ -2626,6 +2921,15 @@ fn table(
                 }
             }
         });
+    for cell in header_cells.iter().skip(1) {
+        vline(
+            &painter,
+            cell.left() + 0.5,
+            area.top(),
+            area.bottom(),
+            theme::RULE_SOFT,
+        );
+    }
     events
 }
 

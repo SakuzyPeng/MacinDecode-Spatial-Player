@@ -793,3 +793,120 @@ fn queue_leaves_playlist_status_album_versions_and_song_columns_visible() {
         }
     }
 }
+
+#[test]
+fn songs_align_with_transport_and_keep_playback_actions_when_compact() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    crate::theme::install(&ctx);
+    settle(&mut app, &ctx);
+    app.library.catalog = Arc::new(sample_catalog());
+    app.shell.open(shell::Page::Songs);
+    for language in crate::i18n::Language::ALL {
+        crate::i18n::with_language(language, || {
+            for (w, scale) in [
+                (920., 1.),
+                (960., 2.),
+                (961., 1.25),
+                (1024., 1.5),
+                (1181., 1.5),
+                (1280., 1.),
+                (1440., 2.),
+            ] {
+                let mut input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(w, 760.),
+                    )),
+                    ..Default::default()
+                };
+                input
+                    .viewports
+                    .get_mut(&egui::ViewportId::ROOT)
+                    .unwrap()
+                    .native_pixels_per_point = Some(scale);
+                let mut frame = ctx.run_ui(input, |ui| draw_window(&mut app, ui));
+                frame.textures_delta.clear();
+                for name in [
+                    tr::library_shuffle_play(),
+                    tr::library_play_all(),
+                    tr::library_column_layout(),
+                    tr::library_column_duration(),
+                ] {
+                    assert!(frame.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t) if t.galley.job.text==name && !t.galley.elided && s.clip_rect.expand(1.).contains_rect(t.visual_bounding_rect()))),"{name} {w}");
+                }
+                let axis = |y: f32| {
+                    frame
+                        .shapes
+                        .iter()
+                        .filter_map(|s| match &s.shape {
+                            egui::Shape::LineSegment { points: [a, b], .. }
+                                if (a.x - b.x).abs() < 0.01 && a.y < y && b.y > y =>
+                            {
+                                Some(a.x)
+                            }
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>()
+                };
+                let bottom = axis(677.);
+                let headers = axis(75.);
+                let right = *bottom
+                    .iter()
+                    .filter(|x| **x > shell::RAIL_WIDTH + 1.)
+                    .max_by(|a, b| a.total_cmp(b))
+                    .unwrap();
+                assert!(
+                    headers.contains(&right),
+                    "layout edge at {w}: {right} {headers:?}"
+                );
+                if w > 1100. {
+                    let mid = w.midpoint(shell::RAIL_WIDTH);
+                    for x in [mid - 165., mid + 165.] {
+                        assert!(
+                            bottom.contains(&x) && headers.contains(&x),
+                            "{w} {bottom:?} {headers:?}"
+                        );
+                    }
+                }
+            }
+        });
+    }
+}
+
+#[test]
+fn songs_filter_versions_and_reverse_the_title_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    crate::theme::install(&ctx);
+    settle(&mut app, &ctx);
+    app.library.catalog = Arc::new(sample_catalog());
+    app.shell.open(shell::Page::Songs);
+    let _ = ui_frame(&mut app, &ctx, 0., vec![]);
+    let mut time = 0.2;
+    for name in ["E-AC-3", "Title", "Title ▲"] {
+        let frame = ui_frame(&mut app, &ctx, time, vec![]);
+        let pos = visible_label(&frame, name).center();
+        click_widget(&mut app, &ctx, pos, time + 0.1);
+        let frame = ui_frame(&mut app, &ctx, time + 0.25, vec![]);
+        assert!(
+            !painted_text(&frame)
+                .iter()
+                .any(|(text, ..)| text == "Winter Alice")
+        );
+        assert_eq!(
+            painted_text(&frame)
+                .iter()
+                .filter(|(s, ..)| s.starts_with("E-AC-3 JOC +1"))
+                .count(),
+            2
+        );
+        if name != "E-AC-3" {
+            assert_eq!(
+                visible_label(&frame, "电波").top() < visible_label(&frame, "長夜").top(),
+                name == "Title"
+            );
+        }
+        time += 0.5;
+    }
+}

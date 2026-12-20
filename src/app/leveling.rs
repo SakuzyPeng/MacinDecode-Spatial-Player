@@ -521,6 +521,19 @@ impl Leveling {
 }
 
 impl PlayerApp {
+    pub(super) fn library_gain(&self) -> Option<String> {
+        if self.preferences.volume_leveling == LevelingMode::Off {
+            return None;
+        }
+        let (_, State::Ready(report)) = self.leveling.current.as_ref()? else {
+            return None;
+        };
+        Some(tr::leveling_gain(format!(
+            "{:+.1}",
+            report.measurement.gain_db()
+        )))
+    }
+
     pub(super) fn loudness_cell(&mut self, ctx: &egui::Context) -> LoudnessCell {
         if self.shell.page == super::shell::Page::Stage
             && let Some(result) = self.apac_loudness(ctx)
