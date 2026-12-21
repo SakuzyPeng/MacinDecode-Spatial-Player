@@ -1812,6 +1812,74 @@ fn bitstream_details_button_toggles_the_details_window() {
 }
 
 #[test]
+fn playlist_tooltip_follows_the_elided_cell_instead_of_the_file_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    crate::theme::install(&ctx);
+    settle(&mut app, &ctx);
+    app.library.mutate(Mutation::Add(
+        app.library.desired_browse.unwrap(),
+        vec![dir.path().join("local-file.m4a")],
+    ));
+    settle(&mut app, &ctx);
+    let entry = &app.library.browse.as_ref().unwrap().entries[0];
+    let path = entry.source.path().display().to_string();
+    let title = "Night Signal (extended instrumental edition with orchestral accompaniment)";
+    let artist = "The Orchestra and the Guest Performers";
+    let album = "Night Signals Original Soundtrack Anniversary Box Disc 2";
+    let mut info = crate::library::MediaInfo::default();
+    info.tags.title = Some(title.into());
+    info.tags.artist = Some(artist.into());
+    info.tags.album = Some(album.into());
+    app.library.media_info.insert(entry.media, info.into());
+
+    let mut time = 0.;
+    let mut frame = |events| {
+        time += 0.75;
+        viewport_frame(&mut app, &ctx, time, events, Some(egui::vec2(1380., 760.)))
+    };
+    frame(vec![]);
+    let page = frame(vec![]);
+    let clipped = |label: &str| {
+        page.shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == label && t.galley.elided => {
+                    Some(t.visual_bounding_rect())
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing truncated {label}"))
+    };
+    let cover = clipped(title).left_center() - egui::vec2(22., 0.);
+    for (pos, expected) in [
+        (cover, path.as_str()),
+        (clipped(album).center(), album),
+        (clipped(artist).center(), artist),
+        (clipped(title).center(), title),
+        (cover, path.as_str()),
+    ] {
+        frame(vec![egui::Event::PointerMoved(pos)]);
+        frame(vec![]);
+        let hovered = frame(vec![]);
+        let tips: Vec<_> = hovered
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t)
+                    if !t.galley.elided
+                        && [title, artist, album, &path].contains(&t.galley.text()) =>
+                {
+                    Some(t.galley.text())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(tips, [expected]);
+    }
+}
+
+#[test]
 fn playlist_rows_expose_the_title_and_selection_to_screen_readers() {
     use egui::accesskit::{Role, Toggled};
 

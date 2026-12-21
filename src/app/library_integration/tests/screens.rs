@@ -802,6 +802,53 @@ fn queue_leaves_playlist_status_album_versions_and_song_columns_visible() {
 }
 
 #[test]
+fn library_album_tooltip_keeps_the_full_text_with_and_without_search_highlights() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    crate::theme::install(&ctx);
+    settle(&mut app, &ctx);
+    let mut catalog = sample_catalog();
+    let album = "Night Signals Original Soundtrack Anniversary Box Disc 2";
+    catalog.albums[0].title = catalog::Name::Named(album.into());
+    app.library.catalog = Arc::new(catalog);
+    app.shell.pages.set_query("signals");
+    for (page, time) in [(shell::Page::Songs, 0.), (shell::Page::Search, 5.)] {
+        app.shell.open(page);
+        ui_frame(&mut app, &ctx, time, vec![]);
+        let rows = ui_frame(&mut app, &ctx, time + 0.1, vec![]);
+        let pos = rows
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t)
+                    if t.galley.text() == album
+                        && t.galley.elided
+                        && t.visual_bounding_rect().center().y > 100. =>
+                {
+                    Some(t.visual_bounding_rect().center())
+                }
+                _ => None,
+            })
+            .expect("album cell");
+        ui_frame(
+            &mut app,
+            &ctx,
+            time + 0.2,
+            vec![egui::Event::PointerMoved(pos)],
+        );
+        ui_frame(&mut app, &ctx, time + 1., vec![]);
+        let hovered = ui_frame(&mut app, &ctx, time + 2., vec![]);
+        assert!(
+            hovered.shapes.iter().any(|s| matches!(&s.shape,
+                egui::Shape::Text(t) if t.galley.text() == album && !t.galley.elided
+            )),
+            "{:?}",
+            app.shell.page
+        );
+    }
+}
+
+#[test]
 fn songs_align_with_transport_and_keep_playback_actions_when_compact() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, ctx) = open(dir.path());

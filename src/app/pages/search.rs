@@ -2,9 +2,9 @@
 //! belong to an alternate file of a song, so keep the edition with the hit.
 use super::{
     Align2, Arc, CELL, Catalog, CodecFilter, Color32, FontId, Icon, MediaCodec, Page, Picks,
-    PlayerApp, Rect, Request, Sense, SongOrder, Tracks, Version, band_summary, button, cell_text,
-    clock, codec_label, codec_name, egui, hline, inset, layout_text, paint_icon, play_tools, pos2,
-    text, theme, top_band, tr, vec2, vline,
+    PlayerApp, Rect, Request, Sense, SongOrder, Tracks, Version, band_summary, button, clock,
+    codec_label, codec_name, egui, hline, inset, layout_text, paint_icon, play_tools, pos2, text,
+    theme, top_band, tr, vec2, vline,
 };
 use crate::app::settings_rows as rows;
 
@@ -132,16 +132,19 @@ fn spans(value: &str, query: &str) -> Vec<std::ops::Range<usize>> {
     ranges
 }
 
-pub(super) fn cell(painter: &egui::Painter, rect: Rect, value: &str, ink: Color32, query: &str) {
+pub(super) fn cell(
+    painter: &egui::Painter,
+    row: &egui::Response,
+    rect: Rect,
+    value: &str,
+    ink: Color32,
+    query: &str,
+) {
     let hits = if query.is_empty() {
         Vec::new()
     } else {
         spans(value, query)
     };
-    if hits.is_empty() {
-        cell_text(painter, rect, false, false, value, ink, false);
-        return;
-    }
     let normal = egui::TextFormat::simple(FontId::proportional(12.), ink);
     let emphasis = egui::TextFormat {
         background: theme::ACCENT_SOFT,
@@ -158,6 +161,7 @@ pub(super) fn cell(painter: &egui::Painter, rect: Rect, value: &str, ink: Color3
     job.append(&value[pos..], 0., normal);
     job.wrap = egui::text::TextWrapping::truncate_at_width((rect.width() - 18.).max(1.));
     let g = painter.layout_job(job);
+    super::grid::cell_tooltip(row, rect, &g);
     painter.galley(
         pos2(rect.left() + 10., rect.center().y - g.size().y / 2.),
         g,

@@ -16,12 +16,23 @@ pub const NAV_CELL_HEIGHT: f32 = 58.0;
 /// followed by 38, 39, 39, ... in the body. The scroll area can then round
 /// its origin to pixels without shifting every subsequent divider.
 pub mod table {
-    use super::{NAV_CELL_HEIGHT, Rect, Ui};
+    use super::{NAV_CELL_HEIGHT, Rect, Response, Ui, egui};
     use std::ops::Range;
 
     const GROUP: f32 = 2. * NAV_CELL_HEIGHT;
     pub const HEADER: f32 = (GROUP / 3.).round();
     const FIRST: f32 = GROUP - 2. * HEADER;
+
+    /// The whole row owns clicks and drags. Use its hover position to give
+    /// the elided cell priority over any general information about the row.
+    pub fn cell_tooltip(row: &Response, cell: Rect, galley: &egui::Galley) -> bool {
+        if galley.elided && row.hover_pos().is_some_and(|pos| cell.contains(pos)) {
+            row.clone().on_hover_text_at_pointer(galley.text());
+            true
+        } else {
+            false
+        }
+    }
 
     /// A vertical scroll area snaps its starting position to a physical pixel.
     /// Undo that initial displacement so its dividers meet the fixed rail.

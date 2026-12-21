@@ -125,8 +125,9 @@ Rows show track number, thumbnail and title, artist, album, version, layout or s
 place with **File not found** in its status cell. Click **Locate file…** to point it at a new location or
 rescan after restoring it to its original location. Decode errors appear separately and do not contribute to
 the missing file count. An item without a title tag shows
-its file name, and one without an album tag its folder's name, both in a lighter colour; hover to see where a
-value came from. A file just added shows its file name until its tags have been read in the background. The
+its file name, and one without an album tag its folder's name, both in a lighter colour.
+Hover over a truncated title, artist or album in a playlist or library table to read the full text.
+Hover over the playlist thumbnail or track number to see the file path and where inferred names came from. A file just added shows its file name until its tags have been read in the background. The
 badge says what the container declares; how the stream actually plays is in the inspection report and the
 playback status. **Single-click** an item to inspect it. **Double-click** (or press Enter, or right-click →
 Play) to start playback. Choose **Open containing folder** from the item's context menu to locate it in your

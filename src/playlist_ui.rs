@@ -258,7 +258,7 @@ pub fn contents(
                                         playing,
                                         missing,
                                         error,
-                                        hovered: response.hovered() || response.has_focus(),
+                                        response: &response,
                                     },
                                     covers,
                                 );
@@ -284,8 +284,7 @@ pub fn contents(
                             }
                             response
                         })
-                        .inner
-                        .on_hover_text(row_hover(entry.source.path(), info, error));
+                        .inner;
                     row_focused |= response.has_focus();
                     if response.clicked() {
                         response.request_focus();
@@ -586,7 +585,7 @@ struct Row<'a> {
     playing: bool,
     missing: bool,
     error: Option<&'a String>,
-    hovered: bool,
+    response: &'a egui::Response,
 }
 
 /// Where each column is; artist and album give way in a narrow table.
@@ -646,23 +645,24 @@ fn cell(range: egui::Rangef, rect: egui::Rect) -> egui::Rect {
     egui::Rect::from_x_y_ranges(range, rect.y_range())
 }
 
-/// Text cut to fit a cell, inset from its left edge or right-aligned.
+/// Returns whether this cell supplies the row's tooltip.
 fn cell_text(
-    ui: &egui::Ui,
+    row: Option<&egui::Response>,
     painter: &egui::Painter,
     cell: egui::Rect,
     text: &str,
     font: egui::FontId,
     color: egui::Color32,
     right: bool,
-) {
+) -> bool {
     let inset = 10.0;
     let mut job = egui::text::LayoutJob::single_section(
         text.to_owned(),
         egui::TextFormat::simple(font, color),
     );
     job.wrap = egui::text::TextWrapping::truncate_at_width((cell.width() - 2.0 * inset).max(0.0));
-    let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
+    let galley = painter.layout_job(job);
+    let tooltip = row.is_some_and(|row| table::cell_tooltip(row, cell, &galley));
     let x = if right {
         cell.right() - inset - galley.size().x
     } else {
@@ -673,6 +673,7 @@ fn cell_text(
         galley,
         color,
     );
+    tooltip
 }
 
 /// The header row, and the column lines down to the bottom of the table
@@ -689,7 +690,7 @@ fn paint_header(ui: &egui::Ui, table: egui::Rect, columns: &Columns) {
     let font = egui::FontId::proportional(12.0);
     let label = |range: egui::Rangef, text: String, right: bool| {
         cell_text(
-            ui,
+            None,
             &painter,
             cell(range, header),
             &text,
@@ -734,7 +735,7 @@ fn paint_row(
         theme::PRESSED
     } else if row.selected {
         theme::ACCENT_SOFT
-    } else if row.hovered {
+    } else if row.response.hovered() || row.response.has_focus() {
         theme::HOVER
     } else {
         egui::Color32::TRANSPARENT
@@ -764,7 +765,7 @@ fn paint_row(
         }
     } else {
         cell_text(
-            ui,
+            None,
             &painter,
             number,
             &row.number.to_string(),
@@ -792,8 +793,8 @@ fn paint_row(
     } else {
         theme::TEXT_SECONDARY
     };
-    cell_text(
-        ui,
+    let mut tooltip = cell_text(
+        Some(row.response),
         &painter,
         title_cell.with_min_x(cover.right()),
         &title,
@@ -804,8 +805,8 @@ fn paint_row(
     if let Some(range) = columns.artist
         && let Some(artist) = info.tags.performer()
     {
-        cell_text(
-            ui,
+        tooltip |= cell_text(
+            Some(row.response),
             &painter,
             cell(range, rect),
             artist,
@@ -817,8 +818,8 @@ fn paint_row(
     if let Some(range) = columns.album
         && let Some((album, from)) = info.album(row.path)
     {
-        cell_text(
-            ui,
+        tooltip |= cell_text(
+            Some(row.response),
             &painter,
             cell(range, rect),
             &album,
@@ -839,7 +840,7 @@ fn paint_row(
         let badge = cell(columns.version, rect);
         if let Some((song, version)) = row.editions {
             cell_text(
-                ui,
+                None,
                 &painter,
                 badge.with_max_x(badge.right() - 12.),
                 &crate::app::version_text(song, version),
@@ -850,7 +851,7 @@ fn paint_row(
             crate::app::chevron(&painter, badge);
         } else {
             cell_text(
-                ui,
+                None,
                 &painter,
                 badge,
                 &codec_label(format),
@@ -861,7 +862,7 @@ fn paint_row(
         }
         if let Some(duration) = format.duration_ms {
             cell_text(
-                ui,
+                None,
                 &painter,
                 cell(columns.duration, rect),
                 &clock(duration),
@@ -875,7 +876,7 @@ fn paint_row(
     let status = cell(columns.status, rect);
     if row.missing {
         cell_text(
-            ui,
+            None,
             &painter,
             status.with_max_y(rect.center().y + 2.0),
             &tr::playlist_file_not_found(),
@@ -884,7 +885,7 @@ fn paint_row(
             false,
         );
         cell_text(
-            ui,
+            None,
             &painter,
             status.with_min_y(rect.center().y - 2.0),
             &tr::playlist_locate(),
@@ -894,7 +895,7 @@ fn paint_row(
         );
     } else if let Some(error) = row.error {
         cell_text(
-            ui,
+            None,
             &painter,
             status,
             error.lines().next().unwrap_or_default(),
@@ -903,8 +904,8 @@ fn paint_row(
             false,
         );
     } else if let Some(format) = &info.format {
-        cell_text(
-            ui,
+        tooltip |= cell_text(
+            Some(row.response),
             &painter,
             status,
             &crate::app::layout_text(format),
@@ -912,6 +913,12 @@ fn paint_row(
             theme::TEXT_SECONDARY,
             false,
         );
+    }
+    if !tooltip && row.response.hovered() {
+        row.response.clone().on_hover_ui(|ui| {
+            ui.set_max_width(ui.spacing().tooltip_width);
+            ui.label(row_hover(row.path, row.info, row.error));
+        });
     }
 }
 

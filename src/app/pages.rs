@@ -1338,7 +1338,7 @@ impl PlayerApp {
             &columns,
             albums.len() + usize::from(demo),
             (demo && self.demo).then_some(0),
-            |painter, i, cells, _| {
+            |painter, i, cells, _, response| {
                 let values = if let Some(album) = album_at(i) {
                     let codecs: Vec<&str> = album.codecs.iter().map(|&c| codec_name(c)).collect();
                     [
@@ -1377,6 +1377,10 @@ impl PlayerApp {
                         );
                         self.library_cover(&ctx, painter, cover, album);
                         rect = rect.with_min_x(cover.right());
+                    }
+                    if !columns[c].right && album_at(i).is_some() {
+                        search::cell(painter, response, rect, &value, colour, "");
+                        continue;
                     }
                     cell_text(
                         painter,
@@ -1849,7 +1853,7 @@ impl PlayerApp {
             &columns,
             songs.len(),
             lit,
-            |painter, i, cells, row| {
+            |painter, i, cells, row, response| {
                 let song = &catalog.songs[songs[i]];
                 let is_playing = lit == Some(i);
                 let version = playing
@@ -1886,7 +1890,7 @@ impl PlayerApp {
                     title = title.with_min_x(cover.right());
                 }
                 let content = |rect: Rect, value: &str, ink: Color32| {
-                    search::cell(painter, rect, value, ink, query);
+                    search::cell(painter, response, rect, value, ink, query);
                 };
                 content(title, &song.title, title_colour);
                 if artist {
@@ -2838,7 +2842,7 @@ fn table(
     columns: &[Column],
     rows: usize,
     lit: Option<usize>,
-    mut paint: impl FnMut(&egui::Painter, usize, &[Rect], Rect),
+    mut paint: impl FnMut(&egui::Painter, usize, &[Rect], Rect, &egui::Response),
 ) -> Vec<RowEvent> {
     let painter = ui.painter_at(area);
     let header = Rect::from_min_size(area.min, vec2(area.width(), grid::HEADER));
@@ -2902,7 +2906,7 @@ fn table(
                     painter.rect_filled(row, 0.0, theme::HOVER);
                 }
                 let cells = cells(columns, row, row.top(), row.height());
-                paint(painter, i, &cells, row);
+                paint(painter, i, &cells, row, &response);
                 hline(
                     painter,
                     row.left(),
