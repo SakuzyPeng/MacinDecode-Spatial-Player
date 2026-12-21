@@ -17,6 +17,7 @@ use std::sync::{Arc, Weak};
 
 mod artists;
 mod search;
+mod versions;
 const BROWSER_WIDTH: f32 = 220.;
 
 use super::edit_dialog::{EditDialog, Outcome};
@@ -103,8 +104,7 @@ pub(super) struct State {
     /// its identity unique without keeping the old songs and artwork alive.
     catalog: Weak<Catalog>,
     selected: Option<usize>,
-    /// The song whose versions are offered, and where.
-    versions: Option<(usize, Pos2)>,
+    versions: Option<versions::Dialog>,
     /// The song whose right-click menu is open, and where.
     song_menu: Option<(usize, Pos2)>,
     /// The open Edit info dialog.
@@ -140,7 +140,13 @@ impl State {
         if !self.catalog.ptr_eq(&current) {
             self.catalog = current;
             self.selected = None;
-            self.versions = None;
+            if self
+                .versions
+                .as_ref()
+                .is_some_and(|dialog| !dialog.valid(catalog))
+            {
+                self.versions = None;
+            }
             self.song_menu = None;
             self.artist_order = Cache::default();
             self.songs = Cache::default();
@@ -566,10 +572,14 @@ fn album_title(album: &Album) -> String {
         .map_or_else(tr::library_unknown_album, str::to_owned)
 }
 
-/// Objects if the stream declares them, else its layout, else nothing.
+/// A JOC object count does not distinguish a 5.1 core from a 7.1 core.
 pub(crate) fn layout_text(format: &Format) -> String {
     if let Some(objects) = format.objects {
-        return tr::shell_objects(i64::from(objects));
+        let count = tr::shell_objects(i64::from(objects));
+        return match &format.layout {
+            Some(layout) => format!("{layout} · {count}"),
+            None => count,
+        };
     }
     if let Some(layout) = &format.layout {
         return layout.clone();
@@ -740,7 +750,7 @@ impl Picks<'_> {
     fn media(self, catalog: &Catalog, songs: &[usize]) -> Vec<MediaId> {
         songs
             .iter()
-            .map(|&s| self.version(catalog, s).media)
+            .map(|&s| self.version(catalog, s).file.media)
             .collect()
     }
 }
@@ -805,7 +815,11 @@ fn song_codecs(song: &Song) -> impl Iterator<Item = MediaCodec> + '_ {
 /// its first.
 fn preferred_version(song: &Song, preferred: Option<MediaCodec>) -> &Version {
     preferred
-        .and_then(|codec| song.versions.iter().find(|v| v.format.codec == codec))
+        .and_then(|codec| {
+            song.versions
+                .iter()
+                .find(|v| v.format.codec == codec && !v.file.unavailable)
+        })
         .unwrap_or(&song.versions[0])
 }
 
@@ -813,7 +827,7 @@ fn preferred_version(song: &Song, preferred: Option<MediaCodec>) -> &Version {
 fn defaults(catalog: &Catalog, songs: &[usize], preferred: Option<MediaCodec>) -> Vec<MediaId> {
     songs
         .iter()
-        .map(|&s| preferred_version(&catalog.songs[s], preferred).media)
+        .map(|&s| preferred_version(&catalog.songs[s], preferred).file.media)
         .collect()
 }
 
@@ -1440,7 +1454,7 @@ impl PlayerApp {
         );
         if button(ui, show_rect, &show, false, true).clicked() {
             requests.push(Request::OpenFolder(
-                catalog.songs[album.songs[0]].versions[0].path.clone(),
+                catalog.songs[album.songs[0]].versions[0].file.path.clone(),
             ));
         }
         let edit = tr::edit_info();
@@ -1812,7 +1826,7 @@ impl PlayerApp {
                 // A different file of this song can be playing outside the
                 // current results. Do not replace a matching edition with it.
                 if found.is_some() {
-                    picks.version(catalog, song).media == version.media
+                    picks.version(catalog, song).file.media == version.file.media
                 } else {
                     self.shell.page != Page::Songs
                         || passes(self.shell.pages.codec, [version.format.codec])
@@ -1891,7 +1905,7 @@ impl PlayerApp {
                     );
                 }
                 let c = version_column;
-                let multi = song.versions.len() > 1;
+                let multi = song.multiple_files();
                 let badge = if multi {
                     cells[c].with_max_x(cells[c].right() - 12.)
                 } else {
@@ -1935,20 +1949,25 @@ impl PlayerApp {
                     songs[event.row],
                     ui.ctx().pointer_latest_pos().unwrap_or_default(),
                 ));
-            } else if event.column == version_column && song.versions.len() > 1 && !event.double {
-                // Offer the versions where the version cell is.
-                self.shell.pages.versions = Some((
-                    songs[event.row],
-                    ui.ctx().pointer_latest_pos().unwrap_or_default(),
-                ));
+            } else if event.column == version_column && song.multiple_files() && !event.double {
+                self.shell
+                    .pages
+                    .manage_versions(picks.version(catalog, songs[event.row]).file.media);
             } else if event.double {
                 requests.push(Request::Play(picks.media(catalog, songs), event.row));
             } else {
                 self.shell.pages.selected = Some(songs[event.row]);
             }
         }
-        self.version_menu(ui, catalog, songs, picks, requests);
-        self.song_menu(ui, catalog, songs, requests);
+        self.song_menu(ui, catalog, songs, picks, requests);
+        if let Some((current, choice)) = self.show_versions(ui.ctx(), false)
+            && let Some((index, _)) = catalog.version_for(current)
+            && let Some(row) = songs.iter().position(|&s| s == index)
+        {
+            let mut media = picks.media(catalog, songs);
+            media[row] = choice;
+            requests.push(Request::Play(media, row));
+        }
     }
 
     /// A song's right-click menu: edit its info, favourite it.
@@ -1957,6 +1976,7 @@ impl PlayerApp {
         ui: &mut egui::Ui,
         catalog: &Arc<Catalog>,
         songs: &[usize],
+        picks: Picks<'_>,
         requests: &mut Vec<Request>,
     ) {
         let Some((index, at)) = self.shell.pages.song_menu else {
@@ -1974,6 +1994,12 @@ impl PlayerApp {
             .fixed_pos(at)
             .show(ui.ctx(), |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    if ui.button(tr::library_manage_versions()).clicked() {
+                        self.shell
+                            .pages
+                            .manage_versions(picks.version(catalog, index).file.media);
+                        close = true;
+                    }
                     if ui.button(tr::edit_info()).clicked() {
                         self.shell.pages.edit = Some(EditDialog::song(catalog, index));
                         close = true;
@@ -2000,52 +2026,6 @@ impl PlayerApp {
             || ui.input(|i| i.key_pressed(egui::Key::Escape))
         {
             self.shell.pages.song_menu = None;
-        }
-    }
-
-    /// The versions of one song, to play one of them in its place.
-    fn version_menu(
-        &mut self,
-        ui: &mut egui::Ui,
-        catalog: &Arc<Catalog>,
-        songs: &[usize],
-        picks: Picks<'_>,
-        requests: &mut Vec<Request>,
-    ) {
-        let Some((song_index, at)) = self.shell.pages.versions else {
-            return;
-        };
-        let Some(row) = songs.iter().position(|&s| s == song_index) else {
-            self.shell.pages.versions = None;
-            return;
-        };
-        let song = &catalog.songs[song_index];
-        let mut close = false;
-        let area = egui::Area::new(ui.id().with("version-menu"))
-            .order(egui::Order::Foreground)
-            .fixed_pos(at)
-            .show(ui.ctx(), |ui| {
-                egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.label(
-                        egui::RichText::new(tr::library_versions())
-                            .color(theme::LABEL)
-                            .size(11.0),
-                    );
-                    for version in &song.versions {
-                        if ui.button(version_choice(version)).clicked() {
-                            let mut media = picks.media(catalog, songs);
-                            media[row] = version.media;
-                            requests.push(Request::Play(media, row));
-                            close = true;
-                        }
-                    }
-                });
-            });
-        if close
-            || (ui.input(|i| i.pointer.any_pressed()) && !area.response.contains_pointer())
-            || ui.input(|i| i.key_pressed(egui::Key::Escape))
-        {
-            self.shell.pages.versions = None;
         }
     }
 
@@ -2599,6 +2579,23 @@ impl PlayerApp {
             }
         }
         self.playlist_footer(ui, content.with_min_y(split), &summaries);
+        if let Some((current, choice)) = self.show_versions(ui.ctx(), true)
+            && let Some(list) = &self.library.browse
+            && let Some(index) = list.entries.iter().position(|entry| entry.media == current)
+        {
+            if current == choice {
+                self.play_browsed_entry(list.entries[index].id);
+            } else {
+                let mut media: Vec<_> = list.entries.iter().map(|entry| entry.media).collect();
+                media[index] = choice;
+                self.handle_playlist_action(crate::playlist_ui::Action::Mutate(
+                    Mutation::PlayNow {
+                        media,
+                        start: index,
+                    },
+                ));
+            }
+        }
     }
 
     fn playlist_footer(
@@ -2737,19 +2734,19 @@ impl PlayerApp {
 }
 
 pub(crate) fn version_choice(version: &Version) -> String {
-    let mut label = format!(
-        "{}   {}",
-        codec_label(&version.format),
-        layout_text(&version.format)
-    );
-    if let Some(duration) = version.format.duration_ms {
-        label = format!("{label}   {}", clock(duration));
+    let format = &version.format;
+    let mut label = codec_label(format);
+    let layout = layout_text(format);
+    if layout != "—" && !label.ends_with(&layout) {
+        label = format!("{label}   {layout}");
     }
-    label = format!("{label}   {}", version.title);
-    if version.copies > 0 {
-        label = format!("{label}   {}", tr::library_copies(version.copies));
+    if let Some(duration) = format.duration_ms {
+        label = format!("{label}   {}.{:03}", clock(duration), duration % 1000);
     }
-    label
+    if let Some(rate) = format.data_rate_kbps {
+        label = format!("{label}   {rate} kb/s");
+    }
+    format!("{label}   {}", version.title)
 }
 
 /// A small level mark for the playing row, in place of its number.
@@ -2949,7 +2946,7 @@ mod tests {
         let first = Arc::new(Catalog::default());
         pages.use_catalog(&first);
         pages.selected = Some(3);
-        pages.versions = Some((3, Pos2::ZERO));
+        pages.manage_versions(MediaId(3));
         pages.songs.get("all".into(), || vec![3, 1]);
         pages.found = Some(Arc::new(search::Results::default()));
         pages.use_catalog(&first);
@@ -2967,12 +2964,16 @@ mod tests {
 
     fn version(media: i64, codec: MediaCodec) -> Version {
         Version {
-            media: MediaId(media),
+            file: crate::library::catalog::VersionFile {
+                media: MediaId(media),
+                path: format!("/m/{media}").into(),
+                stamp: None,
+                unavailable: false,
+            },
             content_id: None,
-            path: format!("/m/{media}").into(),
             title: "Song".into(),
             format: Format::new(codec, Container::Mp4),
-            copies: 0,
+            copies: Vec::new(),
         }
     }
 
@@ -2993,14 +2994,14 @@ mod tests {
             favourite: false,
             edited: false,
         };
-        assert_eq!(preferred_version(&song, None).media, MediaId(1));
+        assert_eq!(preferred_version(&song, None).file.media, MediaId(1));
         assert_eq!(
-            preferred_version(&song, Some(MediaCodec::Eac3)).media,
+            preferred_version(&song, Some(MediaCodec::Eac3)).file.media,
             MediaId(2)
         );
         // No APAC version: the song keeps its first.
         assert_eq!(
-            preferred_version(&song, Some(MediaCodec::Apac)).media,
+            preferred_version(&song, Some(MediaCodec::Apac)).file.media,
             MediaId(1)
         );
     }

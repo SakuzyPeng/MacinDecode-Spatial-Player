@@ -26,6 +26,7 @@ fn full(
         path: PathBuf::from(path),
         root: None,
         unavailable: false,
+        stamp: None,
         content_id: None,
         info: Arc::new(MediaInfo {
             tags: Tags {
@@ -562,8 +563,10 @@ fn only_identical_content_is_folded() {
     assert_eq!(catalog.songs.len(), 1);
     let versions = &catalog.songs[0].versions;
     assert_eq!(versions.len(), 2);
-    let kept = versions.iter().find(|v| v.copies == 1).unwrap();
-    assert_eq!(kept.path, Path::new("/m/甲/Album/song.m4a"));
+    let kept = versions.iter().find(|v| v.copies.len() == 1).unwrap();
+    assert_eq!(kept.file.path, Path::new("/m/甲/Album/song.m4a"));
+    assert_eq!(kept.copies[0].media, rows[0].media);
+    assert_eq!(kept.copies[0].path, rows[0].path);
     for row in &rows {
         let (index, version) = catalog.version_for(row.media).unwrap();
         assert_eq!(index, 0);

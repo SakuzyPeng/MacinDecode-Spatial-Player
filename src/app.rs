@@ -40,7 +40,7 @@ mod room_settings;
 pub(crate) use room_settings::RoomMatrixUiState;
 mod edit_dialog;
 mod pages;
-pub(crate) use pages::{chevron, layout_text, version_choice, version_text};
+pub(crate) use pages::{chevron, layout_text, version_text};
 mod settings_window;
 pub(crate) use settings_window::rows as settings_rows;
 mod shell;

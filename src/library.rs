@@ -29,6 +29,12 @@ use crate::playlist::{
 };
 use crate::preferences::{AppPreferences, DataDirectory, PreferencesStore};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Removal {
+    LibraryOnly,
+    Trash,
+}
+
 #[derive(Debug)]
 pub enum Mutation {
     Create(String),
@@ -46,6 +52,7 @@ pub enum Mutation {
         remove: bool,
     },
     Relocate(MediaId, PathBuf),
+    RemoveFile(catalog::VersionFile, Removal),
     MediaError(MediaId, Option<String>),
     /// Add a library folder; `merge` confirms replacing folders inside it.
     AddRoot {
@@ -468,6 +475,8 @@ impl LibraryController {
                     store::CatalogEdit::Saved => self.set_message(tr::edit_saved),
                     store::CatalogEdit::Reverted => self.set_message(tr::edit_reverted),
                     store::CatalogEdit::Favourite => {}
+                    store::CatalogEdit::Removed => self.set_message(tr::library_file_removed),
+                    store::CatalogEdit::Trashed => self.set_message(tr::library_file_trashed),
                 },
                 Event::Message(message) => {
                     if !message.is_empty() {
@@ -955,7 +964,9 @@ fn run(
                             let refresh = folders
                                 || matches!(
                                     mutation,
-                                    Mutation::ResolveRelink { .. } | Mutation::Relocate(..)
+                                    Mutation::ResolveRelink { .. }
+                                        | Mutation::Relocate(..)
+                                        | Mutation::RemoveFile(_, Removal::Trash)
                                 );
                             let affects_catalog = folders
                                 || matches!(
@@ -977,9 +988,11 @@ fn run(
                             if let Some(edit) = change.catalog_edit {
                                 catalog.touch();
                                 emit(Event::CatalogEdit(edit));
-                                return Ok(false);
+                                if !change.refresh_playlists {
+                                    return Ok(false);
+                                }
                             }
-                            if affects_catalog {
+                            if affects_catalog || change.restored {
                                 catalog.touch();
                             }
                             if folders {

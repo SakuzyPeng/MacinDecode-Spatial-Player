@@ -45,6 +45,7 @@ fn sample_catalog() -> catalog::Catalog {
             path: path.into(),
             root: None,
             unavailable: false,
+            stamp: None,
             content_id: None,
             info: Arc::new(crate::library::MediaInfo {
                 tags: Tags {
@@ -239,7 +240,7 @@ fn screens() {
     // Every version identified, a few favourites, one edited title.
     for (i, song) in catalog.songs.iter_mut().enumerate() {
         for version in &mut song.versions {
-            version.content_id = Some(format!("c1-{}", version.media.0));
+            version.content_id = Some(format!("c1-{}", version.file.media.0));
         }
         song.favourite = i % 3 == 0;
     }
@@ -319,7 +320,7 @@ fn screens() {
         {
             // Playing a catalog song, so the bar shows its bookmark.
             let mut entry = list.entries[0].clone();
-            entry.media = app.library.catalog.songs[0].versions[0].media;
+            entry.media = app.library.catalog.songs[0].versions[0].file.media;
             app.cursor = Some(crate::playlist::PlaybackCursor::new(list.summary.id, entry));
             app.library.playing = Some(list);
         }
@@ -420,6 +421,7 @@ fn poster_grid_keeps_square_covers_and_fits_three_full_rows_at_desktop_size() {
             path: format!("/m/Artist/Album {i}/song.m4a").into(),
             root: None,
             unavailable: false,
+            stamp: None,
             content_id: None,
             info: Arc::new(crate::library::MediaInfo {
                 tags: Tags {
@@ -676,8 +678,8 @@ fn non_default_version_has_its_own_badge() {
         PlaylistId(2),
         Entry {
             id: EntryId(50),
-            media: v.media,
-            source: SelectedSource::from_path(v.path.clone()).unwrap(),
+            media: v.file.media,
+            source: SelectedSource::from_path(v.file.path.clone()).unwrap(),
             info: None,
             error: None,
         },
@@ -967,8 +969,8 @@ fn search_matches_the_actual_version_and_respects_its_codec_filter() {
         PlaylistId(2),
         Entry {
             id: EntryId(50),
-            media: version.media,
-            source: SelectedSource::from_path(version.path.clone()).unwrap(),
+            media: version.file.media,
+            source: SelectedSource::from_path(version.file.path.clone()).unwrap(),
             info: None,
             error: None,
         },

@@ -91,6 +91,10 @@ pub(crate) struct FileStamp {
 }
 
 impl FileStamp {
+    pub(crate) fn bytes(&self) -> u64 {
+        self.length
+    }
+
     /// The stamp of a regular file, without opening it.
     pub(crate) fn of(path: &Path) -> io::Result<Self> {
         let metadata = std::fs::metadata(path)?;

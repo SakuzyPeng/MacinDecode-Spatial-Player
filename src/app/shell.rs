@@ -87,7 +87,7 @@ impl Page {
             .flat_map(|&s| &old.songs[s].versions)
             .filter_map(|v| {
                 let id = v.content_id.as_ref()?;
-                let (song, current) = new.version_for(v.media)?;
+                let (song, current) = v.files().find_map(|file| new.version_for(file.media))?;
                 (current.content_id.as_ref() == Some(id)).then_some(new.songs[song].album)
             });
         // A revert can split an album across several folders. Avoid

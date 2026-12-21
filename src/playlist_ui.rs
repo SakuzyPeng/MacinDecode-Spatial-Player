@@ -30,6 +30,7 @@ pub enum Action {
     CancelMeasurement(PlaylistId),
     Add,
     Play(EntryId),
+    ManageVersions(MediaId),
     Remove,
     Retry(EntryId),
     Relocate(MediaId),
@@ -223,7 +224,7 @@ pub fn contents(
                             .version_for(entry.media)
                             .and_then(|(index, version)| {
                                 let song = &library.catalog.songs[index];
-                                (!missing && song.versions.len() > 1).then_some((song, version))
+                                song.multiple_files().then_some((song, version))
                             });
                     let response = ui
                         .push_id(entry.id.0, |ui| {
@@ -261,7 +262,7 @@ pub fn contents(
                                     },
                                     covers,
                                 );
-                                if let Some((song, version)) = editions {
+                                if editions.is_some() {
                                     let trigger = ui
                                         .interact(
                                             cell(columns.version, rect),
@@ -276,40 +277,9 @@ pub fn contents(
                                             tr::library_versions(),
                                         )
                                     });
-                                    egui::Popup::menu(&trigger).show(|ui| {
-                                        ui.set_max_width(480.);
-                                        ui.label(tr::playlist_version_hint());
-                                        for choice in &song.versions {
-                                            let current = choice.media == version.media;
-                                            if ui
-                                                .selectable_label(
-                                                    current,
-                                                    crate::app::version_choice(choice),
-                                                )
-                                                .clicked()
-                                            {
-                                                if current {
-                                                    actions.push(Action::Play(entry.id));
-                                                } else {
-                                                    // Pick another file for this play only. Named lists
-                                                    // retain their original file and order.
-                                                    let mut media: Vec<_> = list
-                                                        .entries
-                                                        .iter()
-                                                        .map(|e| e.media)
-                                                        .collect();
-                                                    media[index] = choice.media;
-                                                    actions.push(Action::Mutate(
-                                                        Mutation::PlayNow {
-                                                            media,
-                                                            start: index,
-                                                        },
-                                                    ));
-                                                }
-                                                ui.close();
-                                            }
-                                        }
-                                    });
+                                    if trigger.clicked() {
+                                        actions.push(Action::ManageVersions(entry.media));
+                                    }
                                 }
                             }
                             response
@@ -345,6 +315,12 @@ pub fn contents(
                         }
                         if ui.button(tr::playlist_retry_media()).clicked() {
                             actions.push(Action::Retry(entry.id));
+                            ui.close();
+                        }
+                        if library.catalog.version_for(entry.media).is_some()
+                            && ui.button(tr::library_manage_versions()).clicked()
+                        {
+                            actions.push(Action::ManageVersions(entry.media));
                             ui.close();
                         }
                         if ui.button(tr::playlist_open_folder()).clicked() {

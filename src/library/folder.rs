@@ -55,3 +55,17 @@ mod tests {
         }
     }
 }
+
+/// Only use the OS trash. An unsupported volume must leave the file in place.
+pub(super) fn move_to_trash(path: &Path) -> super::store::Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        use trash::macos::{DeleteMethod, TrashContextExtMacos};
+        let mut context = trash::TrashContext::default();
+        context.set_delete_method(DeleteMethod::NsFileManager);
+        context.delete(path)?;
+    }
+    #[cfg(not(target_os = "macos"))]
+    trash::delete(path)?;
+    Ok(())
+}

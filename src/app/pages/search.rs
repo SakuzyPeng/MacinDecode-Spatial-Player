@@ -26,6 +26,12 @@ fn has(value: Option<&str>, query: &str) -> bool {
 fn version_hit(version: &Version, query: &str) -> bool {
     let format = &version.format;
     version.title.to_lowercase().contains(query)
+        || version
+            .files()
+            .any(|file| file.path.to_string_lossy().to_lowercase().contains(query))
+        || format
+            .data_rate_kbps
+            .is_some_and(|rate| format!("{rate} kb/s").contains(query))
         || codec_label(format).to_lowercase().contains(query)
         || layout_text(format).to_lowercase().contains(query)
         || has(format.layout.as_deref(), query)
@@ -60,7 +66,7 @@ impl Results {
                         filter.codec().is_none_or(|codec| v.format.codec == codec)
                             && (shared || version_hit(v, &query))
                     })
-                    .min_by_key(|(_, v)| Some(v.format.codec) != preferred)
+                    .min_by_key(|(_, v)| (v.file.unavailable, Some(v.format.codec) != preferred))
                 else {
                     continue;
                 };

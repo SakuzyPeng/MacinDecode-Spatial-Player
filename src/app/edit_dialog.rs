@@ -456,6 +456,7 @@ mod tests {
             path: format!("/music/a/{i}.m4a").into(),
             root: None,
             unavailable: false,
+            stamp: None,
             content_id: id.map(String::from),
             info: Arc::new(MediaInfo {
                 tags: Tags {

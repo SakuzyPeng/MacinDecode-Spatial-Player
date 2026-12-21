@@ -302,7 +302,7 @@ fn playing_from_the_library_goes_through_the_now_playing_list() {
     let media: Vec<_> = catalog.albums[0]
         .songs
         .iter()
-        .map(|&s| catalog.songs[s].versions[0].media)
+        .map(|&s| catalog.songs[s].versions[0].file.media)
         .collect();
 
     app.play_now(media.clone(), 1);
@@ -324,7 +324,7 @@ fn playing_from_the_library_goes_through_the_now_playing_list() {
 #[test]
 fn older_request_must_not_override_later_demo() {
     let (_dir, mut app, ctx) = scanned_album();
-    let media = app.library.catalog.songs[0].versions[0].media;
+    let media = app.library.catalog.songs[0].versions[0].file.media;
     app.play_now(vec![media], 0);
     app.activate_demo(true);
     assert!(app.demo);
@@ -346,7 +346,7 @@ fn late_queue_replacement_keeps_a_newer_explicit_playlist_choice() {
     let entry = app.library.browse.as_ref().unwrap().entries[0].id;
     app.play_browsed_entry(entry);
     settle(&mut app, &context);
-    let other = app.library.catalog.songs[1].versions[0].media;
+    let other = app.library.catalog.songs[1].versions[0].file.media;
     app.play_now(vec![other], 0);
     app.play_browsed_entry(entry);
     settle(&mut app, &context);
@@ -366,7 +366,7 @@ fn successive_library_plays_use_the_last_queue_and_preserve_browsing() {
         .catalog
         .songs
         .iter()
-        .map(|s| s.versions[0].media)
+        .map(|s| s.versions[0].file.media)
         .collect();
     let user = app.library.desired_browse;
     app.play_now(media.clone(), 0);
@@ -388,7 +388,7 @@ fn successive_library_plays_use_the_last_queue_and_preserve_browsing() {
 #[test]
 fn stage_inspects_playing_media_even_with_an_empty_browsed_list() {
     let (_dir, mut app, ctx) = scanned_album();
-    let media = app.library.catalog.songs[0].versions[0].media;
+    let media = app.library.catalog.songs[0].versions[0].file.media;
     app.play_now(vec![media], 0);
     settle(&mut app, &ctx);
     assert!(app.selected_source().is_none());
@@ -435,6 +435,7 @@ fn keep_a_playable_copy_when_one_of_two_files_is_removed() {
     let preferred = |app: &PlayerApp, suffix: &str| {
         app.library.catalog.copies == 1
             && app.library.catalog.songs[0].versions[0]
+                .file
                 .path
                 .ends_with(suffix)
     };
@@ -636,7 +637,7 @@ fn edit_info_and_favourites_go_through_the_library_and_leave_files_alone() {
     let song = catalog
         .songs
         .iter()
-        .position(|s| s.versions[0].path == file)
+        .position(|s| s.versions[0].file.path == file)
         .unwrap();
     app.shell.page = shell::Page::Album(catalog.albums[catalog.songs[song].album].key.clone());
     let _ = ui_frame(&mut app, &ctx, 0.0, vec![]);
@@ -789,7 +790,7 @@ fn playing_copy_still_has_bookmark() {
 fn the_playback_bar_prefers_edited_titles_and_artists() {
     let (_dir, mut app, ctx) = scanned_album();
     let song = &app.library.catalog.songs[0];
-    let media = song.versions[0].media;
+    let media = song.versions[0].file.media;
     let ids = song.content_ids().map(str::to_owned).collect();
     app.library.mutate(Mutation::EditMetadata {
         content_ids: ids,
@@ -926,7 +927,7 @@ fn playing_sorted_search_results_enqueues_the_displayed_order() {
         .catalog
         .songs
         .iter()
-        .map(|song| (song.title.to_lowercase(), song.versions[0].media))
+        .map(|song| (song.title.to_lowercase(), song.versions[0].file.media))
         .collect::<Vec<_>>();
     expected.sort_by(|a, b| b.0.cmp(&a.0));
     app.shell.open(shell::Page::Search);
@@ -947,12 +948,11 @@ fn playing_sorted_search_results_enqueues_the_displayed_order() {
     assert_eq!(app.library.desired_browse, original);
 }
 
-#[test]
-fn alternate_playlist_edition_plays_in_now_playing_without_editing_the_source() {
+fn matching_editions() -> (tempfile::TempDir, PlayerApp, egui::Context) {
     use crate::library::catalog::{self, Row};
     use crate::media::MediaCodec;
     use crate::media::format::{Container, Format};
-    let (_dir, mut app, ctx) = scanned_album();
+    let (dir, mut app, ctx) = scanned_album();
     crate::theme::install(&ctx);
     let list = app.library.desired_browse.unwrap();
     let versions = app
@@ -963,19 +963,24 @@ fn alternate_playlist_edition_plays_in_now_playing_without_editing_the_source() 
         .map(|s| s.versions[0].clone())
         .collect::<Vec<_>>();
     app.library
-        .mutate(Mutation::Add(list, vec![versions[0].path.clone()]));
+        .mutate(Mutation::Add(list, vec![versions[0].file.path.clone()]));
     settle(&mut app, &ctx);
     let rows = versions
         .iter()
-        .zip([MediaCodec::Ac4, MediaCodec::Eac3])
-        .map(|(v, codec)| {
-            let mut format = Format::new(codec, Container::Mp4);
-            format.duration_ms = Some(240_000);
+        .zip([("5.1", 1024), ("7.1", 1664)])
+        .map(|(v, (layout, rate))| {
+            let mut format = Format::new(MediaCodec::Eac3, Container::Mp4);
+            format.joc = true;
+            format.objects = Some(16);
+            format.layout = Some(layout.into());
+            format.data_rate_kbps = Some(rate);
+            format.duration_ms = Some(325_888);
             Row {
-                media: v.media,
-                path: v.path.clone(),
+                media: v.file.media,
+                path: v.file.path.clone(),
                 root: None,
                 unavailable: false,
+                stamp: v.file.stamp.clone(),
                 content_id: v.content_id.clone(),
                 info: Arc::new(crate::library::MediaInfo {
                     tags: crate::media::tags::Tags {
@@ -992,17 +997,88 @@ fn alternate_playlist_edition_plays_in_now_playing_without_editing_the_source() 
         })
         .collect::<Vec<_>>();
     app.library.catalog = Arc::new(catalog::build(&rows, &[]));
-    let alternate = crate::app::version_choice(&app.library.catalog.songs[0].versions[1]);
+    (dir, app, ctx)
+}
+
+#[test]
+fn alternate_playlist_edition_plays_in_now_playing_without_editing_the_source() {
+    let (_dir, mut app, ctx) = matching_editions();
+    let list = app.library.desired_browse.unwrap();
+    let catalog = Arc::clone(&app.library.catalog);
+    let versions = &catalog.songs[0].versions;
+    let alternate = crate::app::pages::version_choice(&versions[1]);
     let _ = ui_frame(&mut app, &ctx, 0., vec![]);
     let frame = ui_frame(&mut app, &ctx, 0.1, vec![]);
-    let cell = text_at(&frame, "AC-4 +1").center();
+    let cell = text_at(&frame, "E-AC-3 JOC +1").center();
     click_widget(&mut app, &ctx, cell, 0.2);
     let popup = ui_frame(&mut app, &ctx, 0.4, vec![]);
+    for (version, layout, rate) in [
+        (&versions[0], "5.1", "1024 kb/s"),
+        (&versions[1], "7.1", "1664 kb/s"),
+    ] {
+        let label = crate::app::pages::version_choice(version);
+        assert!(
+            label.contains(layout)
+                && label.contains("16 objects")
+                && label.contains(rate)
+                && label.contains("5:25.888")
+        );
+        text_at(&popup, &label);
+        text_at(&popup, &version.file.path.to_string_lossy());
+    }
     click_widget(&mut app, &ctx, text_at(&popup, &alternate).center(), 0.5);
     settle(&mut app, &ctx);
-    assert_eq!(app.cursor.as_ref().unwrap().entry.media, versions[1].media);
+    assert_eq!(
+        app.cursor.as_ref().unwrap().entry.media,
+        versions[1].file.media
+    );
     assert!(app.library.playing.as_ref().unwrap().summary.now_playing);
     let original = app.library.browse.as_ref().unwrap();
     assert_eq!(original.summary.id, list);
-    assert_eq!(original.entries[0].media, versions[0].media);
+    assert_eq!(original.entries[0].media, versions[0].file.media);
+}
+
+#[test]
+fn version_manager_confirms_the_exact_file_and_keeps_library_only_removals_off_rescans() {
+    let (_dir, mut app, ctx) = matching_editions();
+    let files = app.library.catalog.songs[0]
+        .versions
+        .iter()
+        .map(|v| v.file.clone())
+        .collect::<Vec<_>>();
+    app.shell.open(shell::Page::Songs);
+    let _ = ui_frame(&mut app, &ctx, 0., vec![]);
+    let mut time = 0.1;
+    let mut click = |app: &mut PlayerApp, label: &str| {
+        let _ = ui_frame(app, &ctx, time, vec![]);
+        let frame = ui_frame(app, &ctx, time + 0.1, vec![]);
+        let pos = text_at(&frame, label).center();
+        click_widget(app, &ctx, pos, time + 0.2);
+        time += 0.5;
+        frame
+    };
+    click(&mut app, "E-AC-3 JOC +1");
+    click(&mut app, &tr::library_trash_file());
+    let confirm = click(&mut app, &tr::playlist_cancel());
+    text_at(&confirm, &tr::library_trash_confirm());
+    text_at(&confirm, &files[1].path.to_string_lossy());
+    assert!(!app.library.busy());
+    let reopened = click(&mut app, &tr::library_remove_file());
+    text_at(&reopened, &files[1].path.to_string_lossy());
+    let confirm = click(&mut app, &tr::library_remove_file());
+    text_at(&confirm, &tr::library_remove_confirm());
+    text_at(&confirm, &files[1].path.to_string_lossy());
+    app.library.rescan();
+    until(&mut app, &ctx, |app| {
+        !app.library.busy() && app.library.catalog.version_for(files[1].media).is_none()
+    });
+    assert!(app.library.catalog.version_for(files[0].media).is_some());
+    assert!(files.iter().all(|file| file.path.is_file()));
+    assert!(app.cursor.is_none());
+    let id = app.library.desired_browse.unwrap();
+    app.library
+        .mutate(Mutation::Add(id, vec![files[1].path.clone()]));
+    until(&mut app, &ctx, |app| {
+        app.library.catalog.version_for(files[1].media).is_some()
+    });
 }

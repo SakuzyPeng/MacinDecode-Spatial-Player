@@ -80,3 +80,17 @@ library-search-none = 没有与“{ $query }”匹配的歌曲
 library-clear-search = 清空搜索条件
 
 library-column-codecs = 编码
+
+library-manage-versions = 管理版本和文件
+library-version-current = 当前版本
+library-version-playing = 正在播放
+library-version-copy = 相同拷贝
+library-copy-path = 复制路径
+library-remove-file = 从曲库移除
+library-trash-file = 移到废纸篓
+library-remove-confirm = 仅从曲库移除这个文件？源文件和播放列表会保留。重新扫描会跳过这个路径，手动添加文件即可恢复。
+library-trash-confirm = 将这个源文件移到系统废纸篓？它也会从曲库和所有播放列表中移除。其他文件不受影响。
+library-file-removed = 已从曲库移除，源文件和播放列表已保留。
+library-file-trashed = 文件已移到废纸篓，并从曲库和播放列表中移除。
+library-versions-close = 关闭
+library-file-unavailable = 文件不可用

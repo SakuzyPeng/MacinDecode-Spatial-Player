@@ -76,7 +76,7 @@ Apart from the stage page, the window has three parts:
   the app restarts.
 - **Songs** lets you filter by codec, play the results in order or shuffle them. Click Title, Artist or Album to sort. Click again to reverse the order. When a column is hidden, use the number header to choose the sort key. The codec filter takes priority over the preferred version.
 - **Artists** lists artists by name or track count on the left. Pick one, then click a release to filter the songs. Click it again or choose **All releases** to clear the filter. Double-click a cover for album details. A guest singer on a compilation has a list of their own performances.
-- **Search** matches song, artist, album, version title, codec and channel layout. Try a suggested term or type your own, then filter by format. Click a related artist or album and return to the same search. **Play results** queues the matched versions in the displayed order. **Shuffle play** shuffles that set.
+- **Search** matches song, artist, album, version title, file path, codec, channel layout and declared E-AC-3 bit rate. Try a suggested term or type your own, then filter by format. Click a related artist or album and return to the same search. **Play results** queues the matched versions in the displayed order. **Shuffle play** shuffles that set.
 - **Favourites** shows counts for songs, albums and artists. Sort or shuffle songs, switch saved albums between posters and a list, or browse an artist’s releases. Clicking an album opens it in the artist browser when the album has an artist. Compilations open in album details.
 
 In a song table, **single-click** selects and **double-click** plays the listed songs from that one. Playing
@@ -84,8 +84,13 @@ from the library puts the listed songs into the system list **Now Playing** and 
 the cursor, playback mode and resume point follow the playlist rules, and the bottom controls keep following
 it while you browse another list. **Now Playing** stays at the top of the lists and cannot be renamed or
 deleted. When a song has several versions, such as AC-4 and E-AC-3 JOC encodings, the Version column shows
-the current one and "+1"; click that cell to play another. Only identical copies of one stream are folded
-into one item. How albums are grouped is in [PLAYLISTS.md](PLAYLISTS.md#曲库与归组).
+the current one and the number of alternatives. Click a Version cell with an arrow or right-click a track and choose **Manage versions and files**. Both work in playlists too.
+Each file has its own name, full path, size and controls to play it, reveal it or copy its path. JOC shows the channel layout alongside the object count. E-AC-3 shows the declared bit rate when available. Identical audio copies count as one version, with separate controls for each file.
+
+- **Remove from library** hides only that path and keeps the file and playlists. This works even if the drive is offline. Scans skip the path until you use **Add files** in a playlist to restore it.
+- **Move to Trash** moves the selected source file to the system Trash and removes its entries from the library and all playlists. Check the path before confirming. If the system cannot trash the file, the player will never try permanent deletion.
+
+How albums are grouped is in [PLAYLISTS.md](PLAYLISTS.md#曲库与归组).
 **Right-click** a song to **Edit info…** or to **Add to favourites** / **Remove from favourites**.
 
 #### Edit info

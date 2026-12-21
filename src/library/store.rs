@@ -6,7 +6,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use super::overrides::artist_key;
 use super::probe::{self, Identified, Job, Known, MediaInfo, Probed};
-use super::{Mutation, schema};
+use super::{Mutation, Removal, schema};
 use crate::media::FileStamp;
 use crate::model::SelectedSource;
 use crate::playlist::RootId;
@@ -25,11 +25,15 @@ pub(super) enum CatalogEdit {
     Saved,
     Reverted,
     Favourite,
+    Removed,
+    Trashed,
 }
 
 #[derive(Default)]
 pub(super) struct Change {
     pub catalog_edit: Option<CatalogEdit>,
+    pub refresh_playlists: bool,
+    pub restored: bool,
     pub view: Option<PlaylistId>,
     pub message: String,
     pub media_error: Option<(MediaId, PathBuf, Option<String>)>,
@@ -497,11 +501,19 @@ impl Store {
         )?;
         Ok(())
     }
+    pub fn mutate(&mut self, mutation: Mutation) -> Result<Change> {
+        self.mutate_with_trash(mutation, super::folder::move_to_trash)
+    }
+
     #[allow(
         clippy::too_many_lines,
         reason = "each command shares one transaction with the repaired playback cursor"
     )]
-    pub fn mutate(&mut self, mutation: Mutation) -> Result<Change> {
+    fn mutate_with_trash(
+        &mut self,
+        mutation: Mutation,
+        trash: impl FnOnce(&Path) -> Result<()>,
+    ) -> Result<Change> {
         if matches!(
             mutation,
             Mutation::EditMetadata { .. }
@@ -545,6 +557,8 @@ impl Store {
         let mut probes = Vec::new();
         let mut scan = None;
         let mut play = None;
+        let mut restored = false;
+        let mut trash_file = None;
         let message = match mutation {
             Mutation::Create(name) => {
                 let name = checked_name(&name)?;
@@ -589,6 +603,9 @@ impl Store {
                 require_playlist(&tx, id)?;
                 let mut next = next_position(&tx, id)?;
                 let (mut added, mut duplicates, mut failed) = (0, 0, 0);
+                // Explicitly adding a file restores it, even to a list that already has it.
+                let mut restore =
+                    tx.prepare("DELETE FROM metadata WHERE key='excluded-path-v1/' || hex(?1)")?;
                 let mut media_insert = tx.prepare(
                     "INSERT INTO media(path,name) VALUES(?1,?2) ON CONFLICT(path) DO NOTHING",
                 )?;
@@ -605,6 +622,7 @@ impl Store {
                         continue;
                     };
                     let encoded = encode_path(source.path());
+                    restored |= restore.execute([&encoded])? != 0;
                     media_insert.execute(params![encoded, source.display_name()])?;
                     let (media, known, content_id) =
                         media_id.query_row([encoded], media_with_probe)?;
@@ -683,6 +701,30 @@ impl Store {
                     "{} {added} · merged {merged}",
                     if remove { "Moved" } else { "Copied" }
                 )
+            }
+            Mutation::RemoveFile(file, mode) => {
+                let path = encode_path(&file.path);
+                let stamp: String = tx.query_row(
+                    "SELECT p.stamp FROM media m JOIN media_probe p ON p.media_id=m.id
+                     WHERE m.id=?1 AND m.path=?2
+                       AND NOT EXISTS(SELECT 1 FROM metadata WHERE key='excluded-path-v1/' || hex(m.path))",
+                    params![file.media.0, path], |r| r.get(0),
+                ).optional()?.ok_or("This file is no longer in the library")?;
+                if probe::media_stamp(&stamp) != file.stamp {
+                    return Err("The file changed. Scan again before removing it".into());
+                }
+                if mode == Removal::LibraryOnly {
+                    tx.execute("INSERT INTO metadata(key,value) VALUES('excluded-path-v1/' || hex(?1),'1')", [path])?;
+                    tx.commit()?;
+                    return Ok(Change {
+                        catalog_edit: Some(CatalogEdit::Removed),
+                        ..Change::default()
+                    });
+                }
+                tx.execute("DELETE FROM entries WHERE media_id=?1", [file.media.0])?;
+                tx.execute("DELETE FROM media WHERE id=?1", [file.media.0])?;
+                trash_file = Some(file);
+                String::new()
             }
             Mutation::Relocate(id, path) => {
                 let source = normalized_source(&path)?;
@@ -789,8 +831,29 @@ impl Store {
                 .map(PlaylistId);
         }
         tx.execute("INSERT INTO session(id,state) VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET state=excluded.state", [serde_json::to_string(&session)?])?;
-        tx.commit()?;
+        // Prepare all SQL first. A failed OS move rolls the entire change back.
+        if let Some(file) = &trash_file {
+            if !file.path.is_absolute()
+                || file.path.canonicalize()? != file.path
+                || !file.path.symlink_metadata()?.is_file()
+                || Some(&FileStamp::of(&file.path)?) != file.stamp.as_ref()
+            {
+                return Err("The file changed. Scan again before moving it to Trash".into());
+            }
+            trash(&file.path)?;
+        }
+        if let Err(error) = tx.commit() {
+            if trash_file.is_some() {
+                return Err(
+                    format!("File moved to Trash but library update failed: {error}").into(),
+                );
+            }
+            return Err(error.into());
+        }
         Ok(Change {
+            restored,
+            catalog_edit: trash_file.as_ref().map(|_| CatalogEdit::Trashed),
+            refresh_playlists: trash_file.is_some(),
             view,
             message,
             probes,
@@ -807,9 +870,11 @@ impl Store {
         unavailable: &HashMap<MediaId, PathBuf>,
     ) -> Result<(Vec<super::catalog::Row>, Vec<PathBuf>)> {
         let mut query = self.connection.prepare(
-            "SELECT m.id,m.path,m.root_id,m.content_id,p.tags,p.format,p.cover_key
+            "SELECT m.id,m.path,m.root_id,m.content_id,p.tags,p.format,p.cover_key,p.stamp
              FROM media m JOIN media_probe p ON p.media_id=m.id
-             WHERE p.format<>'null' ORDER BY m.id",
+             WHERE p.format<>'null'
+               AND NOT EXISTS(SELECT 1 FROM metadata WHERE key='excluded-path-v1/' || hex(m.path))
+             ORDER BY m.id",
         )?;
         let rows = query.query_map([], |r| {
             Ok((
@@ -820,11 +885,12 @@ impl Store {
                 r.get::<_, String>(4)?,
                 r.get::<_, String>(5)?,
                 r.get::<_, Option<String>>(6)?,
+                r.get::<_, String>(7)?,
             ))
         })?;
         let mut catalog = Vec::new();
         for row in rows {
-            let (media, path, root, content_id, tags, format, cover) = row?;
+            let (media, path, root, content_id, tags, format, cover, stamp) = row?;
             let info = stored_info(&tags, Some(&format), cover);
             // A probe this build cannot read is left for the next probe.
             if info.format.is_some() {
@@ -834,6 +900,7 @@ impl Store {
                     media,
                     // A late result for a path since relocated cannot mark
                     // the replacement unavailable.
+                    stamp: probe::media_stamp(&stamp),
                     unavailable: unavailable.get(&media) == Some(&path),
                     path,
                     root: root.map(RootId),
@@ -2455,9 +2522,115 @@ mod tests {
             .songs
             .iter()
             .flat_map(|song| song.versions.iter().map(move |v| (song, v)))
-            .find(|(_, v)| v.path.ends_with(path))
+            .find(|(_, v)| v.file.path.ends_with(path))
             .map(|(song, _)| song.title.clone())
             .unwrap()
+    }
+
+    #[test]
+    fn library_removal_excludes_only_one_path_until_explicitly_added_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut store, list, entries) = identified(
+            dir.path(),
+            &[("a.m4a", "one"), ("b.m4a", "one"), ("c.m4a", "two")],
+        );
+        let target = catalog(&store).songs[0].versions[0].copies[0].clone();
+        let path = target.path.clone();
+        store
+            .mutate_with_trash(
+                Mutation::RemoveFile(target.clone(), Removal::LibraryOnly),
+                |_| panic!("must keep the source"),
+            )
+            .unwrap();
+        drop(store);
+        let mut store = Store::open(&dir.path().join("db")).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"audio");
+        assert_eq!(store.list(list).unwrap().unwrap().entries.len(), 3);
+        let after = catalog(&store);
+        assert!(after.version_for(target.media).is_none());
+        assert_eq!(after.songs[0].versions.len(), 2);
+        assert_eq!(after.copies, 0);
+        assert!(after.version_for(entries[0].media).is_some());
+        let restored = store.mutate(Mutation::Add(list, vec![path])).unwrap();
+        assert!(restored.restored);
+        assert_eq!(catalog(&store).copies, 1);
+        assert_eq!(store.list(list).unwrap().unwrap().entries.len(), 3);
+    }
+
+    #[test]
+    fn trash_checks_the_displayed_file_and_rolls_back_on_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut store, list, entries) = identified(
+            dir.path(),
+            &[("a.m4a", "one"), ("b.m4a", "one"), ("c.m4a", "two")],
+        );
+        let target = &entries[1];
+        let path = target.source.path();
+        let stamp = probe::stamp_json(FileStamp::of(path).unwrap());
+        store
+            .connection
+            .execute(
+                "UPDATE media_probe SET stamp=?1 WHERE media_id=?2",
+                params![stamp, target.media.0],
+            )
+            .unwrap();
+        let file = catalog(&store).songs[0].versions[0].copies[0].clone();
+        assert_eq!(file.media, target.media);
+        let all = entries.iter().map(|e| e.media).collect();
+        store
+            .mutate(Mutation::PlayNow {
+                media: all,
+                start: 1,
+            })
+            .unwrap();
+        let trash = || Mutation::RemoveFile(file.clone(), Removal::Trash);
+        let mut stale = file.clone();
+        stale.path = entries[0].source.path().to_owned();
+        assert!(
+            store
+                .mutate_with_trash(Mutation::RemoveFile(stale, Removal::Trash), |_| panic!(
+                    "stale path"
+                ))
+                .is_err()
+        );
+        assert!(
+            store
+                .mutate_with_trash(trash(), |p| {
+                    assert_eq!(p, path);
+                    Err("trash unavailable".into())
+                })
+                .is_err()
+        );
+        assert!(store.summaries().unwrap().iter().all(|p| p.count == 3));
+        assert!(catalog(&store).version_for(target.media).is_some());
+        let original = dir.path().join("original");
+        std::fs::rename(path, &original).unwrap();
+        std::fs::write(path, b"new audio").unwrap();
+        assert!(
+            store
+                .mutate_with_trash(trash(), |_| panic!("replaced source"))
+                .is_err()
+        );
+        assert_eq!(std::fs::read(path).unwrap(), b"new audio");
+        std::fs::remove_file(path).unwrap();
+        std::fs::rename(&original, path).unwrap();
+        let bin = dir.path().join("test-trash");
+        store
+            .mutate_with_trash(trash(), |p| Ok(std::fs::rename(p, &bin)?))
+            .unwrap();
+        assert_eq!(std::fs::read(bin).unwrap(), b"audio");
+        assert!(store.summaries().unwrap().iter().all(|p| p.count == 2));
+        assert!(
+            store
+                .list(list)
+                .unwrap()
+                .unwrap()
+                .entry(target.id)
+                .is_none()
+        );
+        assert!(catalog(&store).version_for(target.media).is_none());
+        assert!(entries[0].source.path().is_file());
+        assert!(entries[2].source.path().is_file());
     }
 
     #[test]

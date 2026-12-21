@@ -30,6 +30,9 @@ pub struct Format {
     pub container: Container,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sample_rate: Option<u32>,
+    /// The `data_rate` declared by an E-AC-3 sample entry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data_rate_kbps: Option<u16>,
     /// From the container. A bare stream has none until it is counted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration_ms: Option<u64>,
@@ -59,6 +62,7 @@ impl Format {
             codec,
             container,
             sample_rate: None,
+            data_rate_kbps: None,
             duration_ms: None,
             layout: None,
             channels: None,
@@ -150,6 +154,7 @@ fn eac3_mp4(moov: &[u8]) -> Result<Format, String> {
         && let Some(declared) = Dec3::parse(dec3.payload)
     {
         format.sample_rate = declared.sample_rate;
+        format.data_rate_kbps = declared.data_rate_kbps;
         format.layout = Some(declared.layout());
         format.channels = Some(declared.channels());
         format.joc = declared.joc;
@@ -229,6 +234,7 @@ fn apac(media: &Arc<OpenedMedia>, container: Container) -> Result<Format, String
 /// The fields of an `EC3SpecificBox` the summary uses (ETSI TS 102 366 F.6).
 #[derive(Debug, PartialEq, Eq)]
 struct Dec3 {
+    data_rate_kbps: Option<u16>,
     sample_rate: Option<u32>,
     /// Full-bandwidth channels of the first independent substream, plus
     /// those its dependent substreams add.
@@ -242,7 +248,7 @@ struct Dec3 {
 impl Dec3 {
     fn parse(payload: &[u8]) -> Option<Self> {
         let mut bits = Bits::new(payload);
-        bits.skip(13)?; // data_rate
+        let data_rate_kbps = u16::try_from(bits.read(13)?).ok().filter(|&rate| rate > 0);
         let independent = bits.read(3)? + 1;
         let mut first = None;
         for _ in 0..independent {
@@ -275,6 +281,7 @@ impl Dec3 {
         let pair = |n: u32| if bit(n) { 2 } else { 0 };
         let single = |n: u32| u16::from(bit(n));
         Some(Self {
+            data_rate_kbps,
             sample_rate: match fscod {
                 0 => Some(48_000),
                 1 => Some(44_100),
@@ -491,6 +498,7 @@ mod tests {
         // One dependent substream adds Lrs/Rrs; the JOC extension declares 16.
         let dec3 = Dec3::parse(&[0x18, 0x00, 0x20, 0x0f, 0x02, 0x02, 0x01, 0x10]).unwrap();
         assert_eq!(dec3.sample_rate, Some(48_000));
+        assert_eq!(dec3.data_rate_kbps, Some(768));
         assert_eq!((dec3.layout().as_str(), dec3.channels()), ("7.1", 8));
         assert!(dec3.joc);
         assert_eq!(dec3.objects, Some(16));

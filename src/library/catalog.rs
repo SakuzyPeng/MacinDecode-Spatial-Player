@@ -32,6 +32,7 @@ pub struct Row {
     pub path: PathBuf,
     pub root: Option<RootId>,
     pub unavailable: bool,
+    pub stamp: Option<crate::media::FileStamp>,
     pub content_id: Option<String>,
     pub info: Arc<MediaInfo>,
 }
@@ -70,19 +71,43 @@ impl AlbumArtist {
     }
 }
 
-/// One file of a song. Copies with the same content ID are one version.
+/// Identity of the exact file displayed, including folded copies.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VersionFile {
+    pub media: MediaId,
+    pub path: PathBuf,
+    pub stamp: Option<crate::media::FileStamp>,
+    pub unavailable: bool,
+}
+
+impl From<&Row> for VersionFile {
+    fn from(row: &Row) -> Self {
+        Self {
+            media: row.media,
+            path: row.path.clone(),
+            stamp: row.stamp.clone(),
+            unavailable: row.unavailable,
+        }
+    }
+}
+
+/// Copies with the same content ID are one version.
 #[derive(Debug, Clone)]
 pub struct Version {
-    pub media: MediaId,
+    pub file: VersionFile,
     /// The key of this version's edits and favourite; `None` until the
     /// scanner has read the whole track.
     pub content_id: Option<String>,
-    pub path: PathBuf,
     /// This file's own title, which may carry a suffix such as "(Dolby Atmos)".
     pub title: String,
     pub format: Format,
-    /// Other rows holding the same content, not listed separately.
-    pub copies: usize,
+    pub copies: Vec<VersionFile>,
+}
+
+impl Version {
+    pub fn files(&self) -> impl Iterator<Item = &VersionFile> {
+        std::iter::once(&self.file).chain(&self.copies)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -108,6 +133,10 @@ pub struct Song {
 }
 
 impl Song {
+    pub fn multiple_files(&self) -> bool {
+        self.versions.len() > 1 || !self.versions[0].copies.is_empty()
+    }
+
     /// Mutations must reach every version. Writing only the known IDs could
     /// split one song into two as soon as its edited title takes effect.
     pub fn identified(&self) -> bool {
@@ -222,7 +251,6 @@ const VERSION_DURATION_SLACK_MS: u64 = 2_000;
 /// Per row, after the first pass.
 struct Pending<'a> {
     row: &'a Row,
-    copies: usize,
     format: &'a Format,
     title: String,
     title_from: Origin,
@@ -269,7 +297,7 @@ pub fn build_with(
     let Folded { kept, aliases } = fold_copies(rows);
     let unedited = TrackOverride::default();
     let mut pending: Vec<Pending> = Vec::with_capacity(kept.len());
-    for &(row, copies) in &kept {
+    for &row in &kept {
         let Some(format) = row.info.format.as_ref() else {
             continue;
         };
@@ -314,7 +342,6 @@ pub fn build_with(
         );
         pending.push(Pending {
             row,
-            copies,
             format,
             title: title.into_owned(),
             title_from,
@@ -471,14 +498,15 @@ pub fn build_with(
     catalog.by_media.reserve(kept.len() + aliases.len());
     for (s, song) in catalog.songs.iter().enumerate() {
         for (v, version) in song.versions.iter().enumerate() {
-            catalog.by_media.insert(version.media, (s, v));
+            catalog.by_media.insert(version.file.media, (s, v));
         }
     }
-    for (media, slot) in aliases {
-        let representative = kept[slot].0.media;
-        catalog
-            .by_media
-            .insert(media, catalog.by_media[&representative]);
+    for (row, slot) in aliases {
+        let (song, version) = catalog.by_media[&kept[slot].media];
+        catalog.by_media.insert(row.media, (song, version));
+        catalog.songs[song].versions[version]
+            .copies
+            .push(row.into());
     }
     // Count after folding, off the UI thread. A track with several versions
     // or identical copies counts once in each folder that can play it.
@@ -615,9 +643,9 @@ fn artists(albums: &[Album], songs: &[Song]) -> Vec<Artist> {
 }
 
 struct Folded<'a> {
-    kept: Vec<(&'a Row, usize)>,
+    kept: Vec<&'a Row>,
     /// Point at a slot, since a better representative may replace its row.
-    aliases: Vec<(MediaId, usize)>,
+    aliases: Vec<(&'a Row, usize)>,
 }
 
 /// Prefer a present copy, then a library folder, then the first path.
@@ -627,7 +655,7 @@ fn fold_copies(rows: &[Row]) -> Folded<'_> {
         (row.unavailable, row.root.is_none(), &row.path)
     }
     let mut by_content: HashMap<&str, usize> = HashMap::new();
-    let mut kept: Vec<(&Row, usize)> = Vec::with_capacity(rows.len());
+    let mut kept: Vec<&Row> = Vec::with_capacity(rows.len());
     let mut aliases = Vec::new();
     for row in rows {
         if row.info.format.is_none() {
@@ -638,18 +666,17 @@ fn fold_copies(rows: &[Row]) -> Folded<'_> {
             .as_deref()
             .and_then(|id| by_content.get(id).copied())
         {
-            kept[at].1 += 1;
-            let other = if rank(row) < rank(kept[at].0) {
-                std::mem::replace(&mut kept[at].0, row)
+            let other = if rank(row) < rank(kept[at]) {
+                std::mem::replace(&mut kept[at], row)
             } else {
                 row
             };
-            aliases.push((other.media, at));
+            aliases.push((other, at));
         } else {
             if let Some(id) = row.content_id.as_deref() {
                 by_content.insert(id, kept.len());
             }
-            kept.push((row, 0));
+            kept.push(row);
         }
     }
     Folded { kept, aliases }
@@ -694,9 +721,11 @@ fn same_song(a: &Pending, b: &Pending) -> bool {
 fn song(pending: &[Pending], group: &[usize], album: usize, album_artist: Option<&str>) -> Song {
     let mut versions: Vec<&Pending> = group.iter().map(|&i| &pending[i]).collect();
     versions.sort_by(|a, b| {
-        codec_rank(a.format.codec)
-            .cmp(&codec_rank(b.format.codec))
-            .then_with(|| a.row.path.cmp(&b.row.path))
+        (a.row.unavailable, codec_rank(a.format.codec), &a.row.path).cmp(&(
+            b.row.unavailable,
+            codec_rank(b.format.codec),
+            &b.row.path,
+        ))
     });
     // A user's title names the song; otherwise the plainest tagged one,
     // "Song" rather than "Song (Dolby Atmos)", which names one version of it.
@@ -751,12 +780,11 @@ fn song(pending: &[Pending], group: &[usize], album: usize, album_artist: Option
         versions: versions
             .iter()
             .map(|p| Version {
-                media: p.row.media,
+                file: p.row.into(),
                 content_id: p.row.content_id.clone(),
-                path: p.row.path.clone(),
                 title: p.title.clone(),
                 format: p.format.clone(),
-                copies: p.copies,
+                copies: Vec::new(),
             })
             .collect(),
         favourite: false,

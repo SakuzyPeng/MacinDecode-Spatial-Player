@@ -101,3 +101,17 @@ library-search-none = No songs match “{ $query }”
 library-clear-search = Clear search
 
 library-column-codecs = Codecs
+
+library-manage-versions = Manage versions and files
+library-version-current = Current version
+library-version-playing = Playing
+library-version-copy = Identical copy
+library-copy-path = Copy path
+library-remove-file = Remove from library
+library-trash-file = Move to Trash
+library-remove-confirm = Remove just this file from the library? The source file and playlists will be kept. Scans will skip this path until you add the file manually.
+library-trash-confirm = Move this source file to the system Trash? It will also be removed from the library and all playlists. Other files will be kept.
+library-file-removed = Removed from the library. The file and playlists were kept.
+library-file-trashed = File moved to Trash and removed from the library and playlists.
+library-versions-close = Close
+library-file-unavailable = File unavailable

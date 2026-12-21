@@ -28,7 +28,7 @@ use crate::media::{FileStamp, MediaSource, sidecar};
 use crate::playlist::{MediaId, RootId};
 
 /// Bump when the probe learns something new; every row is then read again.
-pub const PROBE_VERSION: u32 = 2;
+pub const PROBE_VERSION: u32 = 3;
 
 /// Results go back in batches, so a large first probe does not turn into one
 /// database transaction and one interface update per file.
@@ -264,9 +264,15 @@ pub fn stamp_json(media: FileStamp) -> String {
     .unwrap()
 }
 
+pub(super) fn media_stamp(probe: &str) -> Option<FileStamp> {
+    serde_json::from_str::<ProbeStamp>(probe)
+        .ok()
+        .map(|s| s.media)
+}
+
 /// Whether a stored probe stamp describes the file state an ID was read from.
 pub fn stamp_matches(probe: &str, file: &FileStamp) -> bool {
-    serde_json::from_str::<ProbeStamp>(probe).is_ok_and(|stamp| &stamp.media == file)
+    media_stamp(probe).as_ref() == Some(file)
 }
 
 /// Root IDs are never reused. Removing one from the live set also stops a
