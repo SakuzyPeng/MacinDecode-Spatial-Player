@@ -55,6 +55,11 @@ pub fn install(context: &egui::Context) {
     visuals.handle_shape = egui::style::HandleShape::Rect { aspect_ratio: 0.5 };
     visuals.window_corner_radius = CornerRadius::ZERO;
     visuals.menu_corner_radius = CornerRadius::ZERO;
+    // Menus, tips, dialogs and windows take their frame from these three:
+    // no shadow, and the rule between regions as the border.
+    visuals.popup_shadow = egui::Shadow::NONE;
+    visuals.window_shadow = egui::Shadow::NONE;
+    visuals.window_stroke = Stroke::new(1.0, RULE);
     visuals.widgets.noninteractive.bg_fill = SURFACE;
     visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, BORDER);
     visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, MUTED);
@@ -151,5 +156,76 @@ mod tests {
         assert!(is_primary_ui_font);
         assert!(supports_proportional_text);
         assert!(supports_monospace_cjk);
+    }
+
+    /// egui frames these itself, so only the theme can keep them flat. Look at
+    /// what is painted: a frame with a shadow nests both in one shape.
+    #[test]
+    fn menus_tips_dialogs_and_windows_are_flat_and_bordered_by_a_rule() {
+        fn visit(
+            shape: &egui::Shape,
+            frames: &mut Vec<egui::epaint::RectShape>,
+            labels: &mut Vec<(String, egui::Pos2)>,
+        ) {
+            match shape {
+                egui::Shape::Rect(rect) => frames.push(rect.clone()),
+                egui::Shape::Text(text) => labels.push((
+                    text.galley.text().to_owned(),
+                    text.visual_bounding_rect().center(),
+                )),
+                egui::Shape::Vec(shapes) => {
+                    for shape in shapes {
+                        visit(shape, frames, labels);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        let context = egui::Context::default();
+        install(&context);
+        // A frame that is still fading in has other colours.
+        context.all_styles_mut(|style| style.animation_time = 0.0);
+        let (mut frames, mut labels) = (Vec::new(), Vec::new());
+        // The first pass only measures a new popup.
+        for _ in 0..3 {
+            let mut output = context.run_ui(egui::RawInput::default(), |ui| {
+                let anchor = ui.label("anchor");
+                egui::Popup::from_response(&anchor)
+                    .open(true)
+                    .show(|ui| ui.label("menu"));
+                egui::Tooltip::always_open(
+                    ui.ctx().clone(),
+                    ui.layer_id(),
+                    egui::Id::new("tip"),
+                    &anchor,
+                )
+                .show(|ui| ui.label("tip"));
+                egui::Window::new("title").show(ui.ctx(), |ui| ui.label("window"));
+                egui::Modal::new(egui::Id::new("dialog")).show(ui.ctx(), |ui| ui.label("dialog"));
+            });
+            output.textures_delta.clear();
+            (frames, labels) = (Vec::new(), Vec::new());
+            for clipped in &output.shapes {
+                visit(&clipped.shape, &mut frames, &mut labels);
+            }
+        }
+        assert!(
+            frames.iter().all(|frame| frame.blur_width <= 0.0),
+            "{frames:?}"
+        );
+        for name in ["menu", "tip", "window", "dialog"] {
+            let at = labels
+                .iter()
+                .find(|(text, _)| text == name)
+                .unwrap_or_else(|| panic!("{name} was not painted: {labels:?}"))
+                .1;
+            assert!(
+                frames.iter().any(|frame| frame.rect.contains(at)
+                    && frame.fill == SURFACE
+                    && frame.stroke == Stroke::new(1.0, RULE)),
+                "{name} has no rule around it: {frames:?}"
+            );
+        }
     }
 }
