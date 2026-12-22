@@ -269,10 +269,10 @@ impl PlayerApp {
         self.set_lyric_offset(offset);
     }
 
-    pub(in crate::app) fn lyric_menu(&mut self, ui: &mut egui::Ui) {
-        let assets = self.current_assets().cloned();
+    pub(in crate::app) fn lyric_menu_name(&self) -> String {
+        let assets = self.current_assets();
         let style = self.preferences.lyrics.style;
-        let name = if assets.as_ref().is_some_and(|a| a.lyrics.is_some()) {
+        if assets.is_some_and(|a| a.lyrics.is_some()) {
             match style.mode {
                 Mode::Off => tr::lyrics_mode_off(),
                 Mode::Subtitles => tr::lyrics_mode_subtitles(),
@@ -280,12 +280,18 @@ impl PlayerApp {
                 Mode::Wall => tr::lyrics_menu_wall(),
                 Mode::Page => tr::lyrics_title(),
             }
-        } else if assets.as_ref().is_some_and(|a| a.art.is_some()) && style.cover_on_stage() {
+        } else if assets.is_some_and(|a| a.art.is_some()) && style.cover_on_stage() {
             tr::lyrics_menu_album()
         } else {
             tr::lyrics_title()
-        };
-        let button = ui.button(name).on_hover_text(tr::lyrics_quick_controls());
+        }
+    }
+
+    pub(in crate::app) fn lyric_menu(&mut self, ui: &mut egui::Ui) {
+        let assets = self.current_assets().cloned();
+        let button = ui
+            .button(self.lyric_menu_name())
+            .on_hover_text(tr::lyrics_quick_controls());
         egui::Popup::from_toggle_button_response(&button)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .width(326.)

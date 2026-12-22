@@ -39,3 +39,4 @@ stage-tab-track = Track
 stage-tab-queue = Queue
 stage-tab-stream = Stream
 stage-tab-diagnostics = Status
+stage-meter-toggle = Meters

@@ -515,3 +515,56 @@ fn narrow_stage_queue_recovers_the_sidebar_from_the_lyrics_inspector() {
     visible_label(&last, &tr::stage_row_codec());
     named(&last, &tr::stage_back_to_track());
 }
+
+#[test]
+fn stage_camera_group_centres_on_the_scene_between_translated_controls() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    crate::theme::install(&ctx);
+    settle(&mut app, &ctx);
+    app.shell.enter_stage();
+    app.scene_renderer_ready = true;
+    app.meter_bank_open = true;
+    for language in crate::i18n::Language::ALL {
+        crate::i18n::with_language(language, || {
+            for width in [1180., 1512., 1600., 1920.] {
+                let mut draw = || {
+                    let mut out = ctx.run_ui(
+                        egui::RawInput {
+                            screen_rect: Some(egui::Rect::from_min_size(
+                                egui::Pos2::ZERO,
+                                egui::vec2(width, 760.),
+                            )),
+                            ..Default::default()
+                        },
+                        |ui| {
+                            app.draw_stage_column(ui, None);
+                            let pair = app.draw_meter_bank(ui, None);
+                            app.draw_scene(ui, None, pair);
+                        },
+                    );
+                    out.textures_delta.clear();
+                    out
+                };
+                draw();
+                let frame = draw();
+                let first = visible_label(&frame, &tr::camera_iso());
+                let last = painted_text(&frame)
+                    .into_iter()
+                    .find(|(name, ..)| name == "PERSP")
+                    .map_or_else(
+                        || visible_label(&frame, &tr::camera_side()),
+                        |(_, rect, _)| rect,
+                    );
+                let group = crate::ui_kit::tests::painted_frame_at(&frame, first.center()).union(
+                    crate::ui_kit::tests::painted_frame_at(&frame, last.center()),
+                );
+                let mid = shell::CONTROL_WIDTH.midpoint(width - crate::app::STAGE_BANK_WIDTH);
+                assert!(
+                    (group.center().x - mid).abs() <= 0.51,
+                    "{language:?} at {width}: {group:?} vs {mid}"
+                );
+            }
+        });
+    }
+}

@@ -151,7 +151,7 @@ again, click **×** or press `Esc` to return to the large cover.
 The middle column starts with a 57 px scene toolbar showing the listener's heading (a square indicator
 and the yaw), sit down / stand up, the reference-frame counts, the lyrics menu and panel, video export, and the
 `...` menu (diagnostics, the meter bank switch, **Visual settings…**). The 3D scene fills the rest, where every
-object's position is drawn live. When space is tight, **Panel** or **Recenter** moves into the `...` menu.
+object's position is drawn live. The centred camera group moves Reset and projection into the View menu first, followed by the four presets on smaller screens. Use **Meters** when visible or toggle the meter bank in `...`. **Panel** and **Recenter** can also move into the menu.
 Opening the **meter bank** adds a 196 px column on the right: the title and both
 units on top, one row per object sharing the height (scrolling when there are many), and a fixed 93 px block
 for two LFE channels at the bottom, "—" where a channel is absent. See [the meter bank](#the-meter-bank).

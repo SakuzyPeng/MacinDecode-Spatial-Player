@@ -2939,7 +2939,9 @@ impl PlayerApp {
         });
         let width = ui.available_width();
         let compact = width < 795.;
-        let overflow = width < 600.;
+        let camera_available =
+            self.scene_renderer_ready && self.display_mode() != crate::lyrics::Mode::Page;
+        let overflow = width < 600. || (camera_available && compact);
         ui.horizontal(|ui| {
             let gap = if width < 430. {
                 3.
@@ -2950,7 +2952,7 @@ impl PlayerApp {
             };
             ui.spacing_mut().item_spacing.x = gap;
             ui.spacing_mut().button_padding.x = gap + 1.;
-            if width >= 855. {
+            if width >= 1330. || (width >= 855. && !camera_available) {
                 ui.heading(RichText::new(tr::scene_title()).color(theme::TEXT));
             }
             let command = self.draw_head_puck(ui);
@@ -2968,10 +2970,7 @@ impl PlayerApp {
             if !overflow {
                 tracking_counts(ui, tracking, silent, compact);
             }
-            self.lyric_menu(ui);
-            // Budget the right-aligned controls against the space left by
-            // the actual pose, counts and localized lyrics button. Always
-            // leave room for the short export label on supported builds.
+            // Measure translated actions before placing the camera group.
             let options = scene_button_space(ui, "...");
             let recenter = self.owns_head_orientation();
             let right = options
@@ -2984,26 +2983,42 @@ impl PlayerApp {
             let export = scene_button_space(ui, &tr::scene_export_short());
             #[cfg(not(video_export))]
             let export = 0.0;
-            // The page replaces the camera and pauses its animation. Use the
-            // resolved mode so a track without display assets keeps its tools.
-            let camera_available =
-                self.scene_renderer_ready && self.display_mode() != crate::lyrics::Mode::Page;
             let panel = scene_button_space(ui, &tr::scene_panel());
-            let inline_panel = ui.available_width() >= right + export + panel;
-            let inline_camera = camera_available
-                && inline_panel
-                && ui.available_width()
-                    >= right + export + panel + Self::camera_tools_width(ui) + 2.0 * gap;
-            if inline_camera {
-                // Centre the group over the middle metric divider, leaving
-                // space for localized controls on both sides.
-                let tools = Self::camera_tools_width(ui);
-                let start = ui.next_widget_position().x;
-                let end = ui.max_rect().right() - right - export - panel - 2. * gap;
-                let ideal = ui.max_rect().center().x - tools * 0.5;
-                ui.add_space((ideal.min(end - tools) - start).max(0.));
-                self.draw_camera_tools(ui);
+            let actions = right + export + panel + gap;
+            let lyric_width = scene_button_space(ui, &self.lyric_menu_name());
+            let centre = ui.max_rect().center().x;
+            let left = centre - ui.next_widget_position().x;
+            let free = ui.max_rect().right() - centre;
+            // Keep the group centred. If the projection pair does not fit,
+            // keep the four views and offer the rest in the View menu.
+            let camera = (camera_available && width >= 580.)
+                .then(|| {
+                    [true, false].into_iter().find_map(|full| {
+                        let tools = Self::camera_tools_width(ui, full);
+                        let wing = tools / 2. + gap;
+                        if left >= wing && free >= wing + actions + lyric_width {
+                            Some((tools, full, false))
+                        } else if left >= wing + lyric_width && free >= wing + actions {
+                            Some((tools, full, true))
+                        } else {
+                            None
+                        }
+                    })
+                })
+                .flatten();
+            let lyric_left = camera.is_some_and(|(_, _, before)| before);
+            if lyric_left {
+                self.lyric_menu(ui);
             }
+            if let Some((tools, full, _)) = camera {
+                ui.add_space((centre - tools / 2. - ui.next_widget_position().x).max(0.));
+                self.draw_camera_tools(ui, full);
+            }
+            if !lyric_left {
+                self.lyric_menu(ui);
+            }
+            let inline_panel = ui.available_width() >= right + export + panel;
+            let inline_camera = camera.is_some_and(|(_, full, _)| full);
             if inline_panel
                 && ui
                     .add(egui::Button::new(tr::scene_panel()).selected(self.lyrics.open))
@@ -3011,6 +3026,19 @@ impl PlayerApp {
                     .clicked()
             {
                 self.lyrics.open = !self.lyrics.open;
+                ui.ctx().request_repaint();
+            }
+            let meters = tr::stage_meter_toggle();
+            if ui.available_width() >= right + export + scene_button_space(ui, &meters) + gap
+                && !self.lyrics_need_space(
+                    ui.ctx().content_rect().width() - shell::CONTROL_WIDTH - STAGE_BANK_WIDTH,
+                )
+                && ui
+                    .add(egui::Button::new(meters).selected(self.meter_bank_open))
+                    .on_hover_text(tr::bank_title())
+                    .clicked()
+            {
+                self.meter_bank_open = !self.meter_bank_open;
                 ui.ctx().request_repaint();
             }
             #[cfg(video_export)]
@@ -3517,25 +3545,26 @@ impl PlayerApp {
         )
     }
 
-    fn camera_tools_width(ui: &egui::Ui) -> f32 {
+    fn camera_tools_width(ui: &egui::Ui, full: bool) -> f32 {
         let (presets, projections) = Self::camera_tools();
         presets
             .iter()
             .chain(&projections)
+            .take(if full { 7 } else { 4 })
             .map(|label| pages::button_width(ui, label) - 24.0 + CAMERA_TOOL_PADDING)
             .sum::<f32>()
-            + 6.0
+            + if full { 6.0 } else { 0. }
     }
 
-    fn draw_camera_tools(&mut self, ui: &mut egui::Ui) {
+    fn draw_camera_tools(&mut self, ui: &mut egui::Ui, full: bool) {
         use scene3d::camera::{Preset, ProjectionMode};
         let (presets, projections) = Self::camera_tools();
-        let width = Self::camera_tools_width(ui);
+        let width = Self::camera_tools_width(ui, full);
         let (area, _) = ui.allocate_exact_size(egui::vec2(width, 30.0), egui::Sense::hover());
         let (group, clicked) = pages::tool_group_padded(
             ui,
             area.left_top(),
-            &presets,
+            if full { &presets } else { &presets[..4] },
             usize::MAX,
             CAMERA_TOOL_PADDING,
         );
@@ -3545,6 +3574,9 @@ impl PlayerApp {
                     .get(index)
                     .copied(),
             );
+        }
+        if !full {
+            return;
         }
         let mode = self.camera.projection_mode();
         let (projection, clicked) = pages::tool_group_padded(
