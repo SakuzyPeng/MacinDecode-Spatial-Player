@@ -52,7 +52,7 @@ pub(super) fn tab(
     }
     let mut job = egui::text::LayoutJob::simple(caption.to_owned(), font, ink, width);
     job.halign = egui::Align::Center;
-    job.wrap.max_rows = 1;
+    job.wrap.max_rows = 2;
     let g = painter.layout_job(job);
     painter.galley(
         pos2(rect.center().x, settings_rows::text_top(rect, &g)),

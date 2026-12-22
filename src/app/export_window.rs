@@ -5,7 +5,11 @@
     clippy::cast_sign_loss,
     reason = "egui coordinates, timer fractions and clamped GUI time inputs are floating point; actual media timing is integer"
 )]
-use super::{PlayerApp, theme, ui_kit};
+use super::{
+    PlayerApp, pages, panel, settings_rows as rows,
+    shell::{BOTTOM_BAND, TOP_BAND},
+    theme, ui_kit,
+};
 use crate::{
     backend::{OutputSettings, SpatialBackendKind, offline::Timeline},
     decoder::{DecodePhase, DecoderController, PlaybackSource},
@@ -302,29 +306,7 @@ fn motion_slider(
     range: std::ops::RangeInclusive<f32>,
     label: &str,
 ) {
-    ui.scope(|ui| {
-        // egui's slider_width covers only the rail. The editor and label are
-        // additional widgets, both of which must fit inside the card.
-        let measure = |text: String, style: &egui::TextStyle| {
-            ui.painter()
-                .layout_no_wrap(text, style.resolve(ui.style()), theme::TEXT)
-                .size()
-                .x
-                .ceil()
-        };
-        let editor = (measure(
-            format!("{:.2}", range.end()),
-            &ui.style().drag_value_text_style,
-        ) + 2.0 * ui.spacing().button_padding.x)
-            .max(ui.spacing().interact_size.x);
-        let reserved = editor
-            + measure(label.to_owned(), &egui::TextStyle::Body)
-            + 2.0 * ui.spacing().item_spacing.x;
-        ui.spacing_mut().slider_width = (ui.available_width() - reserved)
-            .max(32.0)
-            .min(ui.spacing().slider_width);
-        ui.add(ui_kit::slider(egui::Slider::new(value, range).text(label)));
-    });
+    panel::slider(ui, label, egui::Slider::new(value, range).max_decimals(2));
 }
 
 /// What the preview's display can show of an HDR export: whether its headroom
@@ -361,15 +343,72 @@ fn display_status(
     })
 }
 
-// The transport row can barely fit its controls at minimum width. Keep the
-// display status with the title, where even the long warning has room.
+/// The monitor and inspector share a toolbar. Report actual display
+/// headroom separately from the format selected for the output file.
 fn preview_heading(ui: &mut egui::Ui, c: &Config, stage: &Stage, surface: HdrState) {
-    ui.horizontal_wrapped(|ui| {
-        ui_kit::section_title(ui, &tr::export_composition());
-        if let Some((text, tone)) = display_status(c, stage, surface) {
-            ui_kit::badge(ui, &text, tone);
-        }
-    });
+    let band = rows::band(ui, TOP_BAND);
+    let title = if stage.title.is_empty() {
+        tr::export_composition().to_uppercase()
+    } else {
+        stage.title.clone()
+    };
+    let mut line = band.with_max_y(band.center().y + 2.);
+    if let Some((status, tone)) = display_status(c, stage, surface) {
+        let font = egui::FontId::proportional(11.);
+        let width = ui
+            .painter()
+            .layout_no_wrap(status.clone(), font.clone(), theme::LABEL)
+            .size()
+            .x
+            + 18.;
+        let cell = line
+            .with_min_x(line.right() - width.min(line.width() - 136.))
+            .shrink2(vec2(4., 3.));
+        let (fill, ink) = match tone {
+            ui_kit::BadgeTone::Warning => (ui_kit::WARNING_SOFT, theme::WARNING),
+            ui_kit::BadgeTone::Success => (ui_kit::SUCCESS_SOFT, ui_kit::SUCCESS_TEXT),
+            _ => (theme::SIDE, theme::LABEL),
+        };
+        ui.painter().rect_filled(cell, 0., fill);
+        super::shell::text(
+            ui.painter(),
+            cell.left_center() + vec2(5., 0.),
+            cell.width() - 10.,
+            &status,
+            font,
+            ink,
+        );
+        ui.interact(cell, ui.id().with("display-headroom"), egui::Sense::hover())
+            .on_hover_text(status);
+        line.max.x = cell.left() - 4.;
+    }
+    super::shell::text(
+        ui.painter(),
+        line.left_center() + vec2(14., 1.),
+        line.width() - 22.,
+        &title,
+        egui::FontId::proportional(13.5),
+        theme::TEXT,
+    );
+    ui.interact(line, ui.id().with("preview-title"), egui::Sense::hover())
+        .on_hover_text(title);
+    let spec = output_summary(c);
+    let hint = if stage.lyric_style(c).mode == crate::lyrics::Mode::Page {
+        tr::export_lyrics_page()
+    } else {
+        tr::export_orbit_hint()
+    };
+    let cell = band.with_min_y(line.bottom());
+    super::shell::text(
+        ui.painter(),
+        cell.left_center() + vec2(14., -2.),
+        cell.width() - 28.,
+        &spec,
+        egui::FontId::proportional(11.),
+        theme::LABEL,
+    );
+    ui.interact(cell, ui.id().with("output-spec"), egui::Sense::hover())
+        .on_hover_text(format!("{spec}\n{hint}"));
 }
 
 fn picture_rect(space: Rect, [width, height]: [u32; 2]) -> Rect {
@@ -378,29 +417,22 @@ fn picture_rect(space: Rect, [width, height]: [u32; 2]) -> Rect {
     Rect::from_center_size(space.center(), vec2(w, w / aspect))
 }
 
-fn output_summary(ui: &mut egui::Ui, c: &Config, page: bool) {
+fn output_summary(c: &Config) -> String {
     let codec = if c.prores { "ProRes 422" } else { "HEVC 10" };
     let color = match (c.hdr, c.prores) {
         (false, _) => "SDR Rec.709",
         (true, true) => "HDR HLG",
         (true, false) => "DV 8.4 HLG",
     };
-    let spec = format!(
-        "{}×{} · {} fps · {codec} · {color}",
+    let peak = if c.hdr && !c.prores {
+        format!(" · {} nit", c.peak)
+    } else {
+        String::new()
+    };
+    format!(
+        "{} × {} · {} fps · {codec} · {color}{peak}",
         c.size[0], c.size[1], c.fps
-    );
-    ui.horizontal(|ui| {
-        ui_kit::badge(ui, &spec, ui_kit::BadgeTone::Neutral);
-        let hint = if page {
-            tr::export_lyrics_page()
-        } else {
-            tr::export_orbit_hint()
-        };
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.add(egui::Label::new(RichText::new(&hint).size(11.).color(theme::MUTED)).truncate())
-                .on_hover_text(hint);
-        });
-    });
+    )
 }
 
 fn preview_camera_input(ui: &egui::Ui, rect: Rect, camera: &mut Camera) {
@@ -420,45 +452,60 @@ fn preview_camera_input(ui: &egui::Ui, rect: Rect, camera: &mut Camera) {
 /// The Paper row's presets, in nits.
 const PAPER_PRESETS: [(u32, &str); 4] = [(80, "80"), (100, "100"), (120, "120"), (203, "203")];
 
-/// One row of "HDR element levels": a swatch, a name, the nit readout and a
-/// full-width slider under them. A highlight above Peak shows at Peak and says
-/// so; dragging stores the new value.
+/// The swatch, calibrated slider and readout share the same columns
+/// for every element. Values above the current peak remain stored.
 fn level_row(
     ui: &mut egui::Ui,
     (fill, line): (egui::Color32, egui::Color32),
     name: &str,
     value: &mut u32,
     range: std::ops::RangeInclusive<u32>,
-    extra: impl FnOnce(&mut egui::Ui) -> bool,
+    linked: Option<&mut bool>,
 ) {
     let top = *range.end();
     let mut shown = (*value).min(top);
+    let band = panel::line(ui);
+    let [label, body] = rows::cut(ui, band, panel::label_width(band.width()));
+    let swatch = Rect::from_center_size(label.left_center() + vec2(12., 0.), vec2(10., 10.));
+    ui.painter().rect(
+        swatch,
+        0.,
+        fill,
+        Stroke::new(1., line),
+        egui::StrokeKind::Inside,
+    );
+    rows::text(ui, label.with_min_x(swatch.right()), name, theme::TEXT);
+    let [rail, readout] = rows::tail(ui, body, 82.);
+    let mut value_cell = readout;
     let mut enabled = true;
-    ui.horizontal(|ui| {
-        let (swatch, _) = ui.allocate_exact_size(vec2(13., 13.), egui::Sense::hover());
-        ui.painter().rect(
-            swatch,
-            0.,
-            fill,
-            Stroke::new(1., line),
-            egui::StrokeKind::Inside,
-        );
-        ui.label(name);
-        enabled = extra(ui);
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.label(RichText::new(format!("{shown} nit")).monospace());
-            if *value > top {
-                ui.label(
-                    RichText::new(tr::export_capped(*value))
-                        .monospace()
-                        .small()
-                        .color(theme::WARNING),
-                )
-                .on_hover_text(tr::export_capped_hint());
-            }
-        });
-    });
-    ui.scope(|ui| {
+    if let Some(link) = linked {
+        let button = readout.with_min_y(readout.center().y);
+        if rows::action(
+            ui,
+            button,
+            &tr::export_link(),
+            rows::Style::Choice(*link),
+            true,
+        )
+        .on_hover_text(tr::export_link_hint())
+        .clicked()
+        {
+            *link = !*link;
+        }
+        enabled = !*link;
+        value_cell.max.y = button.top();
+    } else if *value > top {
+        value_cell.max.y = readout.center().y;
+        rows::text(
+            ui,
+            readout.with_min_y(value_cell.bottom()),
+            &tr::export_capped(*value),
+            theme::WARNING,
+        )
+        .on_hover_text(tr::export_capped_hint());
+    }
+    rows::reading(ui, value_cell, &format!("{shown} nit"));
+    panel::inline(ui, rail.shrink2(vec2(9., 0.)), |ui| {
         ui.spacing_mut().slider_width = ui.available_width();
         let slider = egui::Slider::new(&mut shown, range).show_value(false);
         if ui.add_enabled(enabled, ui_kit::slider(slider)).changed() {
@@ -478,7 +525,7 @@ fn lyric_levels(ui: &mut egui::Ui, c: &mut Config, stage: &Stage) {
         } else {
             tr::export_credits_white()
         };
-        level_row(ui, paper, &label, &mut l.lyrics, PAPER_NITS, |_| true);
+        level_row(ui, paper, &label, &mut l.lyrics, PAPER_NITS, None);
     }
     if style.cover_on_stage() || (c.cover_badge && !style.mode.full()) {
         level_row(
@@ -487,7 +534,7 @@ fn lyric_levels(ui: &mut egui::Ui, c: &mut Config, stage: &Stage) {
             &tr::export_cover_white(),
             &mut l.artwork,
             PAPER_NITS,
-            |_| true,
+            None,
         );
     }
     if style.mode == crate::lyrics::Mode::Off || !stage.has_lyrics() {
@@ -499,7 +546,7 @@ fn lyric_levels(ui: &mut egui::Ui, c: &mut Config, stage: &Stage) {
         &tr::export_lyric_highlight(),
         &mut l.sung,
         HIGHLIGHT_FLOOR_NITS..=c.peak,
-        |_| true,
+        None,
     );
 }
 
@@ -515,7 +562,7 @@ fn hdr_levels(ui: &mut egui::Ui, c: &mut Config, stage: &Stage) {
         &tr::export_stage_paper(),
         &mut l.stage,
         PAPER_NITS,
-        |_| true,
+        None,
     );
     if l.linked {
         l.panel = l.stage;
@@ -527,16 +574,7 @@ fn hdr_levels(ui: &mut egui::Ui, c: &mut Config, stage: &Stage) {
         &tr::export_meter_panel(),
         &mut l.panel,
         PAPER_NITS,
-        |ui| {
-            if ui
-                .selectable_label(*linked, tr::export_link())
-                .on_hover_text(tr::export_link_hint())
-                .clicked()
-            {
-                *linked = !*linked;
-            }
-            !*linked
-        },
+        Some(linked),
     );
     if l.linked {
         l.panel = l.stage;
@@ -561,23 +599,24 @@ fn hdr_levels(ui: &mut egui::Ui, c: &mut Config, stage: &Stage) {
             &mut l.tips,
         ),
     ] {
-        level_row(ui, swatch, &label, value, highlight.clone(), |_| true);
+        level_row(ui, swatch, &label, value, highlight.clone(), None);
     }
-    ui_kit::hairline(ui);
-    ui.label(tr::export_rolloff());
-    let (hue, luminance) = (tr::export_rolloff_hue(), tr::export_rolloff_luminance());
-    ui_kit::segmented(
+    panel::choices(
         ui,
+        &tr::export_rolloff(),
         &mut l.rolloff,
         &[
-            (Rolloff::Hue, hue.as_str()),
-            (Rolloff::Luminance, luminance.as_str()),
+            (Rolloff::Hue, tr::export_rolloff_hue()),
+            (Rolloff::Luminance, tr::export_rolloff_luminance()),
         ],
     );
-    ui.weak(match l.rolloff {
-        Rolloff::Hue => tr::export_rolloff_hue_note(),
-        Rolloff::Luminance => tr::export_rolloff_luminance_note(),
-    });
+    inspector::note(
+        ui,
+        &match l.rolloff {
+            Rolloff::Hue => tr::export_rolloff_hue_note(),
+            Rolloff::Luminance => tr::export_rolloff_luminance_note(),
+        },
+    );
 }
 
 /// What the footer reports. An error is the export's or a worker's own text and
@@ -626,9 +665,10 @@ fn stage_name(stage: &str) -> String {
 
 pub(super) fn footer_panel() -> egui::Panel {
     egui::Panel::bottom("export-actions")
-        .exact_size(102.)
+        .exact_size(BOTTOM_BAND)
         .resizable(false)
-        .frame(egui::Frame::NONE.fill(theme::SURFACE).inner_margin(10.))
+        .show_separator_line(false)
+        .frame(egui::Frame::NONE.fill(theme::SURFACE))
 }
 
 enum FooterAction<'a> {
@@ -668,6 +708,45 @@ fn export_estimate(t: Timeline, c: &Config, audio_mode: AudioMode) -> String {
     }
 }
 
+fn action_rows(ui: &egui::Ui) -> [Rect; 2] {
+    let area = ui.max_rect();
+    let rows = area.with_min_y(area.top() + 1.);
+    pages::hline(
+        ui.painter(),
+        area.left(),
+        area.right(),
+        rows.top(),
+        theme::RULE,
+    );
+    pages::hline(
+        ui.painter(),
+        area.left(),
+        area.right(),
+        rows.center().y,
+        theme::RULE_SOFT,
+    );
+    [
+        rows.with_max_y(rows.center().y),
+        rows.with_min_y(rows.center().y),
+    ]
+}
+
+fn path_row(ui: &mut egui::Ui, cell: Rect, path: &Path) {
+    let [label, value] = rows::cut(ui, cell, 104.);
+    rows::text(ui, label, &tr::export_file(), theme::LABEL);
+    let path = path.to_string_lossy();
+    super::shell::text(
+        ui.painter(),
+        value.left_center() + vec2(12., 0.),
+        value.width() - 24.,
+        &path,
+        egui::FontId::proportional(12.),
+        theme::TEXT,
+    );
+    ui.interact(value, ui.id().with("export-path"), egui::Sense::hover())
+        .on_hover_text(path.as_ref());
+}
+
 fn idle_controls<'a>(
     ui: &mut egui::Ui,
     path: &Path,
@@ -676,101 +755,115 @@ fn idle_controls<'a>(
     can_export: bool,
     completed: Option<&'a Path>,
 ) -> Option<FooterAction<'a>> {
+    let [path_line, summary] = action_rows(ui);
+    let [mut file, choose] = rows::tail(ui, path_line, 148.);
+    let [body, start] = rows::tail(ui, summary, 148.);
     let mut action = None;
-    ui_kit::control_row(ui);
-    ui.horizontal(|ui| {
-        if ui_kit::secondary_button(ui, &tr::export_choose()).clicked() {
-            action = Some(FooterAction::Choose);
-        }
-        // Keep file actions on the path row so the result has room beside
-        // the frame count, precise duration and original-audio estimate.
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if let Some(saved) = completed
-                && ui_kit::secondary_button(
-                    ui,
-                    &if cfg!(windows) {
-                        tr::export_show_in_explorer()
-                    } else {
-                        tr::export_reveal_in_finder()
-                    },
-                )
-                .on_hover_text(saved.display().to_string())
-                .clicked()
-            {
-                action = Some(FooterAction::Reveal(saved));
-            }
-            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                ui.add(egui::Label::new(path.to_string_lossy()).truncate())
-                    .on_hover_text(path.display().to_string());
-            });
-        });
-    });
-    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-        if ui
-            .add_enabled(
-                can_export,
-                egui::Button::new(RichText::new(tr::export_video()).color(theme::SURFACE))
-                    .fill(theme::ACCENT),
-            )
+    if pages::button(
+        ui,
+        choose.shrink2(vec2(10., 8.)),
+        &tr::export_choose(),
+        false,
+        true,
+    )
+    .clicked()
+    {
+        action = Some(FooterAction::Choose);
+    }
+    if let Some(saved) = completed {
+        let [short, reveal] = rows::tail(ui, file, 156.);
+        file = short;
+        let label = if cfg!(windows) {
+            tr::export_show_in_explorer()
+        } else {
+            tr::export_reveal_in_finder()
+        };
+        if pages::button(ui, reveal.shrink2(vec2(10., 8.)), &label, false, true)
+            .on_hover_text(saved.display().to_string())
             .clicked()
         {
-            action = Some(FooterAction::Start);
+            action = Some(FooterAction::Reveal(saved));
         }
-        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-            ui.monospace(estimate);
-            if !message.is_empty() {
-                ui.separator();
-                ui.add(egui::Label::new(message).truncate())
-                    .on_hover_text(message);
-            }
+    }
+    path_row(ui, file, path);
+    if pages::button(
+        ui,
+        start.shrink2(vec2(10., 8.)),
+        &tr::export_video(),
+        true,
+        can_export,
+    )
+    .clicked()
+    {
+        action = Some(FooterAction::Start);
+    }
+    let font = egui::FontId::monospace(11.5);
+    let width = ui
+        .painter()
+        .layout_no_wrap(estimate.to_owned(), font.clone(), theme::TEXT)
+        .size()
+        .x
+        + 28.;
+    let [facts, status] = rows::cut(ui, body, width.min(body.width() - 150.));
+    super::shell::text(
+        ui.painter(),
+        facts.left_center() + vec2(12., 0.),
+        facts.width() - 20.,
+        estimate,
+        font,
+        theme::TEXT,
+    );
+    ui.interact(facts, ui.id().with("export-estimate"), egui::Sense::hover())
+        .on_hover_text(estimate);
+    if !message.is_empty() {
+        panel::inline(ui, status.shrink2(vec2(10., 0.)), |ui| {
+            ui.add(egui::Label::new(RichText::new(message).size(11.5)).truncate())
+                .on_hover_text(message);
         });
-    });
+    }
     action
 }
 
 fn progress_controls(
     ui: &mut egui::Ui,
+    path: &Path,
     progress: Option<&export::Progress>,
     fps: u32,
 ) -> egui::Response {
+    let [file, summary] = action_rows(ui);
+    path_row(ui, file, path);
+    let [body, stop] = rows::tail(ui, summary, 148.);
     if let Some(p) = progress {
-        let fraction = (p.frames as f64 / p.total.max(1) as f64).min(1.);
-        ui.visuals_mut().extreme_bg_color = theme::STAGE;
-        let bar = ui.add(
-            egui::ProgressBar::new(fraction as f32)
-                .fill(theme::ACCENT_SOFT)
-                .corner_radius(0.)
-                .text(tr::export_progress(p.frames, stage_name(&p.stage), p.total)),
-        );
-        let rail = bar.rect;
+        let fraction = (p.frames as f64 / p.total.max(1) as f64).min(1.) as f32;
+        let mut rail = body;
+        if p.elapsed > 0. && p.frames > 0 {
+            let speed = tr::export_speed(
+                format!(
+                    "{:.0}",
+                    p.elapsed * p.total.saturating_sub(p.frames) as f64 / p.frames as f64
+                ),
+                format!("{:.2}", p.frames as f64 / p.elapsed / f64::from(fps)),
+            );
+            let [left, rate] = rows::tail(ui, body, 224.);
+            rows::text(ui, rate, &speed, theme::LABEL);
+            rail = left;
+        }
+        let bar = rail.shrink2(vec2(12., 8.));
+        ui.painter().rect_filled(bar, 0., theme::STAGE);
+        let done = bar.with_max_x(bar.left() + bar.width() * fraction);
+        ui.painter().rect_filled(done, 0., theme::ACCENT_SOFT);
         ui.painter()
-            .hline(rail.x_range(), rail.bottom(), Stroke::new(3., theme::MUTED));
-        ui.painter().hline(
-            rail.left()..=rail.left() + rail.width() * fraction as f32,
-            rail.bottom(),
-            Stroke::new(3., theme::ACCENT),
+            .rect_filled(done.with_min_y(bar.bottom() - 2.), 0., theme::ACCENT);
+        rows::text(
+            ui,
+            bar,
+            &tr::export_progress(p.frames, stage_name(&p.stage), p.total),
+            theme::TEXT,
         );
     } else {
-        ui.label(tr::export_preparing());
+        rows::text(ui, body, &tr::export_preparing(), theme::LABEL);
     }
-    ui.allocate_ui_with_layout(
-        vec2(ui.available_width(), ui_kit::CONTROL_HEIGHT),
-        Layout::right_to_left(Align::Center),
-        |ui| {
-            let stop = ui_kit::danger_button(ui, &tr::export_stop());
-            if let Some(p) = progress.filter(|p| p.elapsed > 0. && p.frames > 0) {
-                ui.monospace(tr::export_speed(
-                    format!(
-                        "{:.0}",
-                        p.elapsed * p.total.saturating_sub(p.frames) as f64 / p.frames as f64
-                    ),
-                    format!("{:.2}", p.frames as f64 / p.elapsed / f64::from(fps)),
-                ));
-            }
-            stop
-        },
-    )
-    .inner
+    rows::action(ui, stop, &tr::export_stop(), rows::Style::Danger, true)
 }
 
 impl Window {
@@ -859,7 +952,7 @@ impl Window {
         self.settings_panel(root, c, |samples| gpu.supports(samples), live_camera);
         self.retime(previous, c);
         egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.fill(theme::BACKGROUND).inner_margin(12.))
+            .frame(egui::Frame::NONE.fill(theme::BACKGROUND))
             .show(root, |ui| self.canvas(ui, c, gpu, hdr));
         if self.editing_pan.is_none() {
             c.base_camera = Some(self.stage.camera.state());
@@ -936,7 +1029,7 @@ impl Window {
         ui_kit::compact_controls(ui);
         preview_heading(ui, c, &self.stage, surface);
         let page = self.stage.lyric_style(c).mode == crate::lyrics::Mode::Page;
-        output_summary(ui, c, page);
+
         if self.total == 0 {
             ui.label(if self.probe.is_some() {
                 tr::export_reading_duration()
@@ -947,8 +1040,7 @@ impl Window {
         }
         self.pan_banner(ui, c);
         self.advance_preview(self.timeline(c));
-        // Reserve exactly four compact rows plus the gaps below the picture.
-        let height = (ui.available_height() - 144.).max(64.);
+        let height = (ui.available_height() - timeline::height(ui.available_width())).max(64.);
         let (monitor, _) =
             ui.allocate_exact_size(vec2(ui.available_width(), height), egui::Sense::hover());
         let trimming = self.transport(ui, c, page);
@@ -1044,7 +1136,7 @@ impl Window {
     fn footer(&mut self, ui: &mut egui::Ui, c: &mut Config, gpu: &Gpu) {
         if let Some(job) = &self.job {
             let progress = job.progress.lock().unwrap().clone();
-            if progress_controls(ui, progress.as_ref(), c.fps).clicked() {
+            if progress_controls(ui, &job.path, progress.as_ref(), c.fps).clicked() {
                 job.stop.store(true, Ordering::Relaxed);
             }
             return;
@@ -1054,12 +1146,18 @@ impl Window {
         let estimate = export_estimate(t, c, audio_mode);
         let editing = self.editing_pan.is_some();
         let supported = gpu.supports(c.samples);
+        let ready = self.total > 0
+            && supported
+            && (self.lyrics.request.is_none() || self.stage.assets.is_some())
+            && !editing;
         let message = if editing {
             tr::export_confirm_angle()
         } else if !supported {
             tr::export_unsupported_msaa()
         } else if audio_mode != c.audio_mode && self.message.is_empty() {
             tr::export_original_needs_full()
+        } else if ready && self.message.is_empty() {
+            tr::phase_ready()
         } else {
             self.message.text()
         };
@@ -1068,10 +1166,7 @@ impl Window {
             &self.path,
             &estimate,
             &message,
-            self.total > 0
-                && supported
-                && (self.lyrics.request.is_none() || self.stage.assets.is_some())
-                && !editing,
+            ready,
             self.completed.as_deref(),
         ) {
             Some(FooterAction::Choose) => {
@@ -1333,7 +1428,8 @@ mod tests {
         });
         // The preview gets 60% of the window minus the central panel margins.
         for width in [750., 900., 1170.] {
-            let available = Rect::from_min_size(egui::Pos2::ZERO, vec2(width * 0.6 - 24., 40.));
+            let available =
+                Rect::from_min_size(egui::Pos2::ZERO, vec2(width * 0.6 - 24., TOP_BAND));
             let mut out = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(available),
@@ -1359,6 +1455,73 @@ mod tests {
                 "{title:?}, {warning:?} at {width}"
             );
             out.textures_delta.clear();
+        }
+    }
+
+    #[test]
+    fn monitor_inspector_and_path_share_the_same_bands_and_columns() {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let mut window = window();
+        window.stage.title = "An unusually long title and additional recording credits ".repeat(6);
+        let mut config = Config {
+            hdr: true,
+            ..Config::default()
+        };
+        for language in crate::i18n::Language::ALL {
+            crate::i18n::with_language(language, || {
+                for (width, height, scale) in [
+                    (750., 517., 2.),
+                    (900., 620., 1.25),
+                    (1170., 780., 1.),
+                    (1410., 860., 1.5),
+                ] {
+                    let rect = Rect::from_min_size(egui::Pos2::ZERO, vec2(width, height));
+                    let mut input = egui::RawInput {
+                        screen_rect: Some(rect),
+                        ..Default::default()
+                    };
+                    input
+                        .viewports
+                        .get_mut(&egui::ViewportId::ROOT)
+                        .unwrap()
+                        .native_pixels_per_point = Some(scale);
+                    let mut output = ctx.run_ui(input, |ui| {
+                        footer_panel().show(ui, |ui| {
+                            assert!((ui.max_rect().height() - BOTTOM_BAND).abs() < 0.1);
+                            idle_controls(ui, &window.path, "100 frames", "", true, None);
+                        });
+                        window.settings_panel(ui, &mut config, |_| true, Camera::default());
+                        egui::CentralPanel::default()
+                            .frame(egui::Frame::NONE)
+                            .show(ui, |ui| {
+                                window
+                                    .preview_layout(ui, &mut config, HdrState::Unsupported)
+                                    .unwrap();
+                            });
+                    });
+                    output.textures_delta.clear();
+                    let edges = |y: f32| {
+                        output.shapes.iter().filter(|s|matches!(&s.shape,
+                        egui::Shape::LineSegment{points:[a,b],..} if (a.y-y).abs()<0.1 && (b.y-y).abs()<0.1 && b.x-a.x>200.)).count()
+                    };
+                    assert!(edges(TOP_BAND - 0.5) >= 2);
+                    assert!(edges(height - BOTTOM_BAND + 0.5) >= 1);
+                    assert!(edges(height - 46.5) >= 1);
+                    for name in [
+                        tr::export_tab_scene(),
+                        tr::export_tab_color(),
+                        tr::export_tab_output(),
+                        tr::export_settings(),
+                        tr::export_file(),
+                        tr::export_video(),
+                    ] {
+                        assert!(output.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t)
+                            if t.galley.text()==name && !t.galley.elided && s.clip_rect.expand(1.).contains_rect(t.visual_bounding_rect()))),
+                            "{name} at {width}×{height} {scale}x");
+                    }
+                }
+            });
         }
     }
 
@@ -1432,7 +1595,7 @@ mod tests {
                         })
                         .unwrap_or_else(|| panic!("missing {expected} at {size:?}"))
                 };
-                assert!(label("Choose…").right() < label(&destination).left());
+                assert!(label(&destination).right() < label("Choose…").left());
                 assert!(label(&estimate).right() < label(message).left());
                 assert!(label(message).right() < label("Export Video").left());
                 if completed.is_some() {
@@ -1466,7 +1629,7 @@ mod tests {
                 |root| {
                     footer_panel().show(root, |ui| {
                         let bounds = ui.max_rect();
-                        let stop = progress_controls(ui, progress, 60);
+                        let stop = progress_controls(ui, Path::new("test.mp4"), progress, 60);
                         assert!(bounds.contains_rect(stop.rect));
                         assert!(ui.clip_rect().contains_rect(stop.interact_rect));
                     });

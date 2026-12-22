@@ -1209,6 +1209,9 @@ playback and needs no audio device.
 **Keep the export window open until the export finishes.** Closing the window or clicking **Export Video…**
 again in the scene toolbar cancels the running export.
 
+The preview header shows the title, output format and available HDR headroom. Below the picture are transport controls, the trim rail and the range readouts. Narrow windows place the camera graph and some trim controls on a separate row.
+The footer keeps the output path in view. Use **Choose…** to change it. The second row shows frame count, duration, estimated size and **Export Video**. During export it shows progress, speed and **Stop**.
+
 The three tabs on the right each remember their scroll position. **Scene** groups the camera,
 overlays, lyrics and artwork. **Color & HDR** hides HDR levels in SDR mode and preserves their
 values. **Output** contains format and audio controls. Expand **Advanced encoder** for MSAA

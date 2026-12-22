@@ -193,3 +193,10 @@ export-reset-clip = 重置片段
 export-in = 入点
 export-out = 出点
 export-position-hint = { $seconds } 秒 · 拖动，或输入秒数或 mm:ss
+
+export-settings = 导出设置
+export-file = 输出文件
+export-projection = 投影方式
+export-view-presets = 预设视角
+export-meter-position = 表带位置
+export-meter-unit = 电平单位

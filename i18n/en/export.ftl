@@ -195,3 +195,10 @@ export-reset-clip = Reset clip
 export-in = In
 export-out = Out
 export-position-hint = { $seconds } s · Drag or enter seconds or mm:ss
+
+export-settings = Export settings
+export-file = Output file
+export-projection = Projection
+export-view-presets = View
+export-meter-position = Position
+export-meter-unit = Meter units

@@ -3,11 +3,13 @@
 pub use crate::scene3d::head_preview::HeadCamera;
 
 use eframe::egui::{
-    self, Align, Color32, CornerRadius, FontId, Layout, Pos2, Rect, Response, RichText, Sense,
-    Stroke, StrokeKind, Ui, Vec2,
+    self, Color32, CornerRadius, FontId, Pos2, Rect, Response, RichText, Sense, Stroke, StrokeKind,
+    Ui, Vec2,
 };
 
 use crate::theme;
+#[cfg(any(video_export, windows_spatial_output))]
+use eframe::egui::{Align, Layout};
 
 /// Two-line cells in the navigation rail, playlists and settings.
 pub const NAV_CELL_HEIGHT: f32 = 58.0;
@@ -181,6 +183,7 @@ pub fn card<R>(ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> R) -> R {
         .inner
 }
 
+#[cfg(video_export)]
 pub fn card_flush<R>(ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> R) -> R {
     if is_ruled() {
         return region(ui, 0, contents);
@@ -238,6 +241,7 @@ fn badge_colours(tone: BadgeTone) -> (Color32, Color32, Color32) {
 
 pub const CONTROL_HEIGHT: f32 = 32.0;
 // Each side of the group has a one-point border and two points of padding.
+#[cfg(video_export)]
 pub const SEGMENT_HEIGHT: f32 = CONTROL_HEIGHT - 6.;
 
 /// Applied locally so compact lists and toolbar popups keep their own metrics.
@@ -268,6 +272,7 @@ fn disable_expansion(ui: &mut Ui) {
 
 /// Reserve the final height before placing the first label. A horizontal
 /// layout growing to fit a later control won't recenter earlier widgets.
+#[cfg(video_export)]
 pub fn horizontal_controls<R>(ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> R) -> R {
     ui.allocate_ui_with_layout(
         egui::vec2(ui.available_width(), CONTROL_HEIGHT),
@@ -311,7 +316,7 @@ pub fn kpi_tile(ui: &mut Ui, label: &str, value: &str, sub: &str) {
     });
 }
 
-#[cfg(any(video_export, windows_spatial_output))]
+#[cfg(windows_spatial_output)]
 pub fn key_value(ui: &mut Ui, key: &str, value: &str) {
     ui.horizontal(|ui| {
         ui.label(RichText::new(key).size(12.0).color(theme::MUTED));
@@ -319,33 +324,6 @@ pub fn key_value(ui: &mut Ui, key: &str, value: &str) {
             ui.add(egui::Label::new(RichText::new(value).size(12.0).color(theme::TEXT)).truncate());
         });
     });
-}
-
-pub fn setting_row<R>(
-    ui: &mut Ui,
-    title: &str,
-    subtitle: Option<&str>,
-    control: impl FnOnce(&mut Ui) -> R,
-) -> R {
-    let text_width = (ui.available_width() - 72.0).max(110.0);
-    ui.horizontal(|ui| {
-        let title =
-            egui::Label::new(RichText::new(title).size(12.5).strong().color(theme::TEXT)).wrap();
-        if let Some(sub) = subtitle {
-            ui.vertical(|ui| {
-                ui.set_max_width(text_width);
-                ui.add(title);
-                ui.add(egui::Label::new(RichText::new(sub).size(11.0).color(theme::MUTED)).wrap());
-            });
-        } else {
-            ui.allocate_ui(egui::vec2(text_width, ui.spacing().interact_size.y), |ui| {
-                ui.add(title);
-            });
-        }
-        ui.with_layout(Layout::right_to_left(Align::Center), control)
-            .inner
-    })
-    .inner
 }
 
 pub fn secondary_button(ui: &mut Ui, text: &str) -> Response {
@@ -370,16 +348,6 @@ pub fn primary_button(ui: &mut Ui, text: &str) -> Response {
         .stroke(Stroke::new(1.0, theme::ACCENT))
         .corner_radius(CornerRadius::ZERO)
         .min_size(egui::vec2(0.0, 28.0)),
-    )
-}
-
-pub fn danger_button(ui: &mut Ui, text: &str) -> Response {
-    ui.add(
-        egui::Button::new(RichText::new(text).size(12.0).color(theme::WARNING))
-            .fill(theme::SURFACE)
-            .stroke(Stroke::new(1.0, theme::WARNING))
-            .corner_radius(CornerRadius::ZERO)
-            .min_size(egui::vec2(0.0, 28.0)),
     )
 }
 
@@ -436,12 +404,6 @@ pub fn icon_choice<T: PartialEq + Copy>(
         );
     }
     response
-}
-
-pub fn toggle_row(ui: &mut Ui, label: &str, subtitle: Option<&str>, on: &mut bool) -> Response {
-    setting_row(ui, label, subtitle, |ui| {
-        toggle_switch_with_label(ui, on, label)
-    })
 }
 
 /// egui uses the inactive widget fill for the rail, which normally matches
@@ -511,10 +473,12 @@ pub fn toggle_switch_sized(ui: &mut Ui, on: &mut bool, label: &str, desired: Vec
 }
 
 /// Sharp segmented control (`STAGE` container, active button with `ACCENT` border).
+#[cfg(video_export)]
 pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, current: &mut T, items: &[(T, &str)]) -> bool {
     segmented_sized(ui, current, items, egui::vec2(0.0, SEGMENT_HEIGHT))
 }
 
+#[cfg(video_export)]
 pub fn segmented_sized<T: PartialEq + Copy>(
     ui: &mut Ui,
     current: &mut T,
@@ -525,6 +489,7 @@ pub fn segmented_sized<T: PartialEq + Copy>(
 }
 
 /// Preserve a fixed position for choices unavailable in the current context.
+#[cfg(video_export)]
 pub fn segmented_enabled<T: PartialEq + Copy>(
     ui: &mut Ui,
     current: &mut T,
