@@ -7,6 +7,7 @@ use eframe::egui::{self, Rect};
 use std::path::Path;
 use unicode_segmentation::UnicodeSegmentation;
 
+pub(crate) const NUMBER_WIDTH: f32 = 56.;
 pub(crate) const HEADER_HEIGHT: f32 = super::shell::TOP_BAND;
 pub(crate) const FOOTER_HEIGHT: f32 = (super::shell::BOTTOM_BAND - 1.) / 2.;
 
@@ -45,6 +46,38 @@ impl Tracks {
     }
     pub fn show_album(self, body: Rect) -> bool {
         self.centre - body.left() >= 196. && self.version - self.control_left >= CONTROL_WIDTH
+    }
+
+    /// The number/title divider bisects Add. Centre Remove on the first
+    /// visible text-column boundary with space for both movement buttons.
+    /// When the text columns collapse, the codec boundary is still present.
+    pub fn playlist_buttons(self, footer: Rect) -> [Rect; 5] {
+        let left = footer.left();
+        let divider = if self.show_artist(footer) && self.control_left - left >= 276. {
+            self.control_left
+        } else if self.show_album(footer) {
+            self.centre
+        } else {
+            self.version
+        };
+        let gap = if divider - left < 300. { 4. } else { 6. };
+        let row = footer
+            .with_min_y(footer.center().y - 14.)
+            .with_max_y(footer.center().y + 14.);
+        let add = row
+            .with_min_x(left + 10.)
+            .with_max_x(left + 2. * NUMBER_WIDTH - 10.);
+        let remove = row.with_min_x(divider - 38.).with_max_x(divider + 38.);
+        // Move down needs a little more space than Move up in English.
+        let mid = add.right().midpoint(remove.left()) - 5.;
+        let up = row.with_min_x(add.right() + gap).with_max_x(mid - gap / 2.);
+        let down = row
+            .with_min_x(mid + gap / 2.)
+            .with_max_x(remove.left() - gap);
+        let more = row
+            .with_min_x(remove.right() + gap)
+            .with_max_x(remove.right() + gap + 32.);
+        [add, up, down, remove, more]
     }
 
     pub fn controls(self, row: Rect) -> Rect {

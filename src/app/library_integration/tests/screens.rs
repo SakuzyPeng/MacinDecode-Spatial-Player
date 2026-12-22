@@ -582,11 +582,15 @@ fn playlist_footer_rules_join_and_the_settings_cell_centres_its_contents() {
                     (action.center().y - split.midpoint(bottom)).abs() < 0.51,
                     "{action:?}"
                 );
+                let new = visible_label(&frame, &tr::playlist_new());
                 let manage = visible_label(&frame, &tr::playlist_manage());
-                assert!(
-                    (buttons[0].y - manage.center().y).abs() <= 1.5,
-                    "{buttons:?}"
-                );
+                assert!(new.right() < manage.left());
+                for label in [new, manage] {
+                    assert!(
+                        (buttons[0].y - label.center().y).abs() <= 1.5,
+                        "{buttons:?} {label:?}"
+                    );
+                }
                 let settings = egui::Rect::from_min_max(
                     egui::pos2(0., bottom + 1.),
                     egui::pos2(shell::RAIL_WIDTH - 1., height),
@@ -604,6 +608,104 @@ fn playlist_footer_rules_join_and_the_settings_cell_centres_its_contents() {
                     (bounds.center().y - settings.center().y).abs() <= 1.,
                     "{language:?} at {scale}x: {bounds:?} inside {settings:?}"
                 );
+            }
+        });
+    }
+}
+
+#[test]
+fn playlist_action_centres_follow_the_drawn_dividers_at_every_column_breakpoint() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    crate::theme::install(&ctx);
+    settle(&mut app, &ctx);
+    let list = app.library.desired_browse.unwrap();
+    app.library.mutate(Mutation::Add(
+        list,
+        (0..10)
+            .map(|n| dir.path().join(format!("item-{n}.ac4")))
+            .collect(),
+    ));
+    settle(&mut app, &ctx);
+    for language in crate::i18n::Language::ALL {
+        crate::i18n::with_language(language, || {
+            for (width, scale, docked) in [
+                (920., 1., false),
+                (1093., 1.25, false),
+                (1094., 1.5, false),
+                (1180., 2., false),
+                (1246., 1., false),
+                (1405., 1.5, false),
+                (1406., 1., false),
+                (1512., 2., false),
+                (1513., 1.25, false),
+                (1920., 2., false),
+                (920., 1., true),
+                (1512., 2., true),
+            ] {
+                app.shell.queue_open = docked;
+                let mut input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, 870.),
+                    )),
+                    ..Default::default()
+                };
+                input
+                    .viewports
+                    .get_mut(&egui::ViewportId::ROOT)
+                    .unwrap()
+                    .native_pixels_per_point = Some(scale);
+                let mut frame = ctx.run_ui(input, |ui| draw_window(&mut app, ui));
+                frame.textures_delta.clear();
+                let labels = [
+                    tr::playlist_add_files(),
+                    tr::playlist_move_up(),
+                    tr::playlist_move_down(),
+                    tr::playlist_remove(),
+                    "⋯".into(),
+                ];
+                let buttons = labels.map(|name| {
+                    let label = visible_label(&frame, &name);
+                    let rect = crate::ui_kit::tests::painted_frame_at(&frame, label.center());
+                    let complete = frame.shapes.iter().any(|s| {
+                        let egui::Shape::Text(t) = &s.shape else {
+                            return false;
+                        };
+                        t.galley.text() == name
+                            && !t.galley.elided
+                            && rect.contains_rect(t.visual_bounding_rect())
+                    });
+                    assert!(
+                        complete,
+                        "{language:?} {width} {scale} {name} {rect:?} {label:?}"
+                    );
+                    rect
+                });
+                assert!(
+                    buttons
+                        .windows(2)
+                        .all(|pair| pair[0].right() < pair[1].left())
+                );
+                for button in [buttons[0], buttons[3]] {
+                    let x = button.center().x;
+                    assert!(
+                        frame.shapes.iter().any(|s| {
+                            let egui::Shape::LineSegment { points: [a, b], .. } = &s.shape else {
+                                return false;
+                            };
+                            (a.x - x).abs() < 0.01
+                                && (b.x - x).abs() < 0.01
+                                && a.y < 100.
+                                && b.y > button.top() - 12.
+                        }),
+                        "no column bisects {button:?} at {width} {scale}x, queue={docked}"
+                    );
+                }
+                if (width - 1512.).abs() < 0.01 && !docked {
+                    // The artist boundary is also the transport's left edge.
+                    assert!((buttons[3].center().x - 633.).abs() < 0.01);
+                }
             }
         });
     }

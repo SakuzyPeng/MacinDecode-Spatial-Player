@@ -708,7 +708,7 @@ impl Columns {
         let album = tracks
             .show_album(body)
             .then(|| egui::Rangef::new(tracks.centre, tracks.version));
-        let number = egui::Rangef::new(body.left(), body.left() + 56.);
+        let number = egui::Rangef::new(body.left(), body.left() + library_grid::NUMBER_WIDTH);
         let title = egui::Rangef::new(
             number.max,
             artist.or(album).map_or(tracks.version, |r| r.min),

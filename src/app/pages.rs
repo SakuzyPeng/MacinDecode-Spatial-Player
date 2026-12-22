@@ -22,7 +22,7 @@ const BROWSER_WIDTH: f32 = 220.;
 
 use super::edit_dialog::{EditDialog, Outcome};
 use super::library_grid::{self, Tracks};
-use super::shell::{BOTTOM_BAND, CELL, Icon, Page, TOP_BAND, icon_button, paint_icon, text};
+use super::shell::{CELL, Icon, Page, TOP_BAND, icon_button, paint_icon, text};
 use super::{PlayerApp, egui, theme, tr};
 use crate::library::catalog::{Album, AlbumArtist, Catalog, Name, Song};
 use crate::library::{Mutation, Origin};
@@ -1731,7 +1731,7 @@ impl PlayerApp {
         let tracks = Tracks::new(ui.max_rect());
         let [version, layout, duration] = tracks.tail(body);
         let mut columns = vec![
-            right(tr::library_column_number(), 56.),
+            right(tr::library_column_number(), library_grid::NUMBER_WIDTH),
             flex(tr::library_column_title()),
         ];
         let artist = wide
@@ -2205,11 +2205,9 @@ impl PlayerApp {
             head.bottom(),
             theme::RULE,
         );
-        // The two fixed management entries align with the playlist footer.
-        let foot = Rect::from_min_max(
-            pos2(column.left(), column.bottom() - BOTTOM_BAND + 1.0),
-            column.max,
-        );
+        // Share a single footer across both independently scrolling panes.
+        let split = area.bottom() - library_grid::FOOTER_HEIGHT;
+        let foot = column.with_min_y(split);
         let summaries = self.library.summaries.clone();
         painter.text(
             pos2(column.right() - 16., head.center().y),
@@ -2309,24 +2307,17 @@ impl PlayerApp {
         if let Some(id) = chosen {
             self.switch_playlist(id);
         }
-        hline(
-            &painter,
-            column.left(),
-            column.right(),
-            foot.top(),
-            theme::RULE,
-        );
-        // Both columns share this divider and the centre of the action row.
-        let split = foot.center().y;
-        for (i, label) in [tr::playlist_new(), tr::playlist_manage()]
+        let labels = [tr::playlist_new(), tr::playlist_manage()];
+        let galleys = labels.each_ref().map(|s| {
+            painter.layout_no_wrap(s.clone(), FontId::proportional(12.), theme::TEXT_SECONDARY)
+        });
+        // Keep the two labels centred as a pair, including their icons when
+        // both fit. Longer translations get the whole cell for the text.
+        let icons = galleys
             .iter()
-            .enumerate()
-        {
-            let cell = if i == 0 {
-                foot.with_max_y(split)
-            } else {
-                foot.with_min_y(split)
-            };
+            .all(|g| g.size().x + 34. <= foot.width() / 2.);
+        for (i, label) in labels.iter().enumerate() {
+            let cell = super::settings_rows::part(foot, i, 2);
             let response = ui.interact(cell, ui.id().with(("playlist-foot", i)), Sense::click());
             let active = i == 1 && self.playlist_ui.managing();
             response.widget_info(|| {
@@ -2348,25 +2339,33 @@ impl PlayerApp {
             } else {
                 theme::TEXT_SECONDARY
             };
-            paint_icon(
-                &painter,
-                pos2(cell.left() + FIRST_COLUMN_INSET + 6., cell.center().y),
-                if i == 0 { Icon::Add } else { Icon::Albums },
-                ink,
-            );
-            let galley = painter.layout_no_wrap(label.clone(), FontId::proportional(12.), ink);
-            painter.galley(
-                pos2(
-                    cell.left() + FIRST_COLUMN_INSET + 22.,
-                    super::settings_rows::text_top(cell, &galley),
-                ),
-                galley,
+            let galley = &galleys[i];
+            let offset = if icons { 10. } else { 0. };
+            let x = cell.center().x - galley.size().x / 2. + offset;
+            if icons {
+                paint_icon(
+                    &painter,
+                    pos2(x - 13., cell.center().y),
+                    if i == 0 { Icon::Add } else { Icon::Albums },
+                    ink,
+                );
+            }
+            painter.galley_with_override_text_color(
+                pos2(x, super::settings_rows::text_top(cell, galley)),
+                Arc::clone(galley),
                 ink,
             );
             if response.clicked() {
                 self.playlist_ui.toggle_management(i == 0);
             }
         }
+        vline(
+            &painter,
+            foot.center().x + 0.5,
+            split,
+            foot.bottom(),
+            theme::RULE_SOFT,
+        );
         let content = area.with_min_x(column.right());
         let tracks = Tracks::new(area);
         hline(
@@ -2495,46 +2494,44 @@ impl PlayerApp {
                 self.handle_playlist_action(action);
             }
         }
-        self.playlist_footer(ui, content.with_min_y(split), &summaries);
+        self.playlist_footer(ui, content.with_min_y(split), tracks, &summaries);
     }
 
     fn playlist_footer(
         &mut self,
         ui: &mut egui::Ui,
         footer: Rect,
+        tracks: Tracks,
         summaries: &[crate::playlist::PlaylistSummary],
     ) {
         use crate::playlist_ui::Action;
         let ready = self.library.ready;
         let selected = ready && !self.browse.selected.is_empty();
-        let mut x = footer.left() + 10.;
-        let mut next = |width: f32| {
-            let cell =
-                Rect::from_center_size(pos2(x + width / 2., footer.center().y), vec2(width, 28.));
-            x += width + 6.;
-            cell
-        };
-        for (width, label, enabled, action) in [
-            (92., tr::playlist_add_files(), ready, Action::Add),
+        let [add, up, down, remove, more] = tracks.playlist_buttons(footer);
+        for (rect, label, enabled, action) in [
+            (add, tr::playlist_add_files(), ready, Action::Add),
             (
-                78.,
+                up,
                 tr::playlist_move_up(),
                 selected,
                 Action::MoveSelection(true),
             ),
             (
-                88.,
+                down,
                 tr::playlist_move_down(),
                 selected,
                 Action::MoveSelection(false),
             ),
-            (76., tr::playlist_remove(), selected, Action::Remove),
+            (remove, tr::playlist_remove(), selected, Action::Remove),
         ] {
-            if button(ui, next(width), &label, false, enabled).clicked() {
+            if button(ui, rect, &label, false, enabled).clicked() {
                 self.handle_playlist_action(action);
             }
         }
-        let more = button(ui, next(32.), "⋯", false, selected);
+        let status = footer
+            .with_min_x(more.right() + 12.)
+            .with_max_x(footer.right() - 10.);
+        let more = button(ui, more, "⋯", false, selected);
         egui::Popup::menu(&more).show(|ui| {
             let Some(list) = self.library.browse.clone() else {
                 return;
@@ -2561,7 +2558,6 @@ impl PlayerApp {
                 });
             }
         });
-        let status = footer.with_min_x(x + 6.).with_max_x(footer.right() - 10.);
         if selected && self.library.error.is_none() && self.library.relink_prompts.is_empty() {
             let count = tr::playlist_selected_count(self.browse.selected.len());
             let width = ui
