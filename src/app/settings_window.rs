@@ -419,21 +419,25 @@ fn draw_sidebar(
                 ],
                 Stroke::new(1.0, theme::RULE),
             );
-            // About is fixed at the bottom with the version in view.
+            // About stays pinned to the bottom. Give it the fractional
+            // remainder so its top rule lands on the navigation grid.
+            let slots = ((area.bottom() - band.bottom() - CELL) / CELL)
+                .floor()
+                .max(0.);
             let about = egui::Rect::from_min_max(
-                egui::pos2(area.left(), area.bottom() - CELL),
+                egui::pos2(area.left(), band.bottom() + slots * CELL),
                 egui::pos2(area.right() - 1.0, area.bottom()),
             );
             painter.line_segment(
                 [
-                    egui::pos2(area.left(), about.top() + 0.5),
-                    egui::pos2(area.right(), about.top() + 0.5),
+                    egui::pos2(area.left(), about.top() - 0.5),
+                    egui::pos2(area.right(), about.top() - 0.5),
                 ],
                 Stroke::new(1.0, theme::RULE),
             );
             let about_clicked = section_cell(
                 ui,
-                about.with_min_y(about.top() + 1.0),
+                about,
                 section == SettingsSection::About,
                 &tr::header_about(),
                 (env!("CARGO_PKG_VERSION"), theme::LABEL),

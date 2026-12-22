@@ -555,3 +555,78 @@ fn check_coverage_edges(output: &egui::FullOutput) {
         assert!(has_rule(left, y), "missing coverage divider at {y}");
     }
 }
+
+#[test]
+fn expanded_speaker_table_rules_meet_the_sidebar_and_scene_controls() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    configure_output(&mut app, &ctx);
+    app.settings_section = SettingsSection::Room;
+    app.preferences.room_matrix =
+        serde_json::from_value(serde_json::json!({"open": true})).unwrap();
+    let left = shell::RAIL_WIDTH + SIDEBAR_WIDTH;
+    for lang in crate::i18n::Language::ALL {
+        crate::i18n::with_language(lang, || {
+            for (width, scale) in [(920., 1.), (1024., 1.25), (1181., 1.5), (1512., 2.)] {
+                let mut input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, 870.),
+                    )),
+                    ..Default::default()
+                };
+                input
+                    .viewports
+                    .get_mut(&egui::ViewportId::ROOT)
+                    .unwrap()
+                    .native_pixels_per_point = Some(scale);
+                let mut frame = ctx.run_ui(input, |ui| draw_window(&mut app, ui));
+                frame.textures_delta.clear();
+                let rule = |x: f32, y: f32| {
+                    frame.shapes.iter().any(|s| {
+                        let egui::Shape::LineSegment { points: [a, b], .. } = &s.shape else {
+                            return false;
+                        };
+                        (a.x - x).abs() < 0.1
+                            && (a.y - b.y).abs() < 0.1
+                            && b.x - a.x > 150.
+                            && (a.y + 0.5 - y).abs() < 0.1
+                            && s.clip_rect.expand(0.5).contains(*a)
+                    })
+                };
+                // Six navigation cells precede the table. Its header, four
+                // pairs of speakers, and the fixed About entry share the grid.
+                let top = shell::TOP_BAND + 6. * shell::CELL;
+                for step in 0u8..=5 {
+                    let y = top + f32::from(step) * shell::CELL;
+                    assert!(rule(left, y), "missing table rule at {y}, {width} {scale}x");
+                    if step <= 3 || step == 5 {
+                        assert!(
+                            rule(shell::RAIL_WIDTH, y),
+                            "missing sidebar rule at {y}, {width} {scale}x"
+                        );
+                    }
+                }
+                for name in [
+                    tr::room_column_speaker(),
+                    "M+030".into(),
+                    "M-030".into(),
+                    tr::room_scene_unit(),
+                ] {
+                    assert!(frame.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t)
+                        if t.galley.text() == name && !t.galley.elided
+                            && (t.pos.x-left-crate::app::pages::FIRST_COLUMN_INSET).abs()<0.1
+                    )), "misaligned {name} at {width}, {scale}x");
+                }
+                let scene = painted_text(&frame)
+                    .into_iter()
+                    .find(|(name, ..)| name == &tr::room_scene_unit())
+                    .unwrap();
+                assert!(
+                    (scene.2.top() - top - 5. * shell::CELL).abs() < 0.1,
+                    "{scene:?}"
+                );
+            }
+        });
+    }
+}

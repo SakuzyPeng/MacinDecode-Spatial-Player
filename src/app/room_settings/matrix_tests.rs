@@ -158,11 +158,16 @@ fn visible_speakers(output: &egui::FullOutput) -> Vec<String> {
         .iter()
         .filter_map(|s| match &s.shape {
             egui::Shape::Text(t)
-                if (t.galley.job.text.starts_with("M+")
-                    || t.galley.job.text.starts_with("M-")
-                    || t.galley.job.text.starts_with("U+")
-                    || t.galley.job.text.starts_with("U-"))
-                    && s.clip_rect.contains_rect(t.visual_bounding_rect()) =>
+                if matches!(
+                    t.galley.text().as_bytes(),
+                    [
+                        b'M' | b'U' | b'T' | b'B',
+                        b'+' | b'-',
+                        b'0'..=b'9',
+                        b'0'..=b'9',
+                        b'0'..=b'9'
+                    ]
+                ) && s.clip_rect.contains_rect(t.visual_bounding_rect()) =>
             {
                 Some(t.galley.job.text.clone())
             }
@@ -436,4 +441,39 @@ fn matrix_wheel_stops_at_both_edges_and_the_page_scrolls_outside() {
         );
     }
     assert!(page.wheel(outside, -120.) > outer);
+}
+
+#[test]
+fn short_and_scrollable_speaker_layers_occupy_whole_navigation_cells() {
+    use RoomMatrixLayer::{All, Bottom, Mid, Upper};
+    use RoomMatrixLayout::{FiveOne, NineOneSix, SevenOneFour, TwentyTwoTwo};
+    let mut page = Page::new();
+    for (layout, layer, visible) in [
+        (FiveOne, All, 5),
+        (SevenOneFour, Mid, 7),
+        (SevenOneFour, Upper, 4),
+        (NineOneSix, All, 8),
+        (NineOneSix, Upper, 6),
+        (TwentyTwoTwo, All, 8),
+        (TwentyTwoTwo, Upper, 8),
+        (TwentyTwoTwo, Bottom, 3),
+    ] {
+        page.matrix.layout = layout;
+        page.matrix.layer = layer;
+        let mut output = page.ctx.run_ui(egui::RawInput::default(), |ui| {
+            let top = ui.cursor().top();
+            draw_speaker_table(ui, &mut page.draft, page.matrix);
+            let height = ui.cursor().top() - top;
+            assert!(
+                (height % ui_kit::NAV_CELL_HEIGHT).abs() < 0.01,
+                "{layout:?} {layer:?}: {height}"
+            );
+        });
+        output.textures_delta.clear();
+        assert_eq!(
+            visible_speakers(&output).len(),
+            visible,
+            "{layout:?} {layer:?}"
+        );
+    }
 }

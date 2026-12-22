@@ -1376,8 +1376,26 @@ fn speaker_columns(ui: &egui::Ui, body: egui::Rect, cols: rows::Columns) -> [egu
 
 fn draw_speaker_table(ui: &mut egui::Ui, draft: &mut RoomLevels, state: RoomMatrixUiState) {
     const VISIBLE: usize = 8;
-    let mut grid = rows::Rows::default();
-    let header = grid.full(ui);
+    const PITCH: f32 = ui_kit::NAV_CELL_HEIGHT / 2.;
+    let speakers = state
+        .layout
+        .speakers()
+        .iter()
+        .filter(|s| state.layer == RoomMatrixLayer::All || s.layer == state.layer);
+    let count = speakers.clone().count();
+    // Two speakers share one sidebar cell. Use the other half of an
+    // odd-length layer for the header so the scene controls below always
+    // start on a full cell boundary, even when the table is shorter.
+    let visible = count.min(VISIBLE);
+    let height = f32::from(u16::try_from(visible).expect("at most eight speakers")) * PITCH;
+    let header = rows::band(
+        ui,
+        if visible.is_multiple_of(2) {
+            ui_kit::NAV_CELL_HEIGHT
+        } else {
+            PITCH
+        },
+    );
     let cols = rows::Columns::new(header);
     ui.painter()
         .rect_filled(header.with_max_y(header.bottom() - 1.), 0., theme::SIDE);
@@ -1392,13 +1410,6 @@ fn draw_speaker_table(ui: &mut egui::Ui, draft: &mut RoomLevels, state: RoomMatr
     rows::text(ui, late, &format!("{} · dB", tr::room_late()), theme::LABEL);
     rows::text(ui, reset, &tr::room_column_reset(), theme::LABEL);
 
-    let speakers = state
-        .layout
-        .speakers()
-        .iter()
-        .filter(|s| state.layer == RoomMatrixLayer::All || s.layer == state.layer);
-    let count = speakers.clone().count();
-    let height = ui_kit::table::top(count.min(VISIBLE));
     let scroll = egui::ScrollArea::vertical()
         .id_salt((
             "room-ch-matrix-scroll",
@@ -1411,8 +1422,13 @@ fn draw_speaker_table(ui: &mut egui::Ui, draft: &mut RoomLevels, state: RoomMatr
     let body = rows::band(ui, height);
     let mut list = rows::child(ui, body);
     rows::scroll(&mut list, scroll, |ui| {
-        for spec in speakers {
-            let row = grid.full(ui);
+        for (index, spec) in speakers.enumerate() {
+            let colour = if (index + 1).is_multiple_of(2) == visible.is_multiple_of(2) {
+                theme::RULE
+            } else {
+                theme::RULE_SOFT
+            };
+            let row = rows::ruled_band(ui, PITCH, colour);
             let mut ov = draft.channel(spec.code);
             let before = ov;
             let overridden = !ov.is_default();
@@ -1424,9 +1440,9 @@ fn draw_speaker_table(ui: &mut egui::Ui, draft: &mut RoomLevels, state: RoomMatr
                     .rect_filled(highlight.with_max_x(row.left() + 2.), 0., theme::ACCENT);
             }
             let [label, remaining] = rows::at(ui, row, cols.name_end);
-            rows::text(
+            rows::first_column_text(
                 ui,
-                label.with_max_x(label.left() + 64.),
+                label.with_max_x(label.center().x),
                 spec.code,
                 if overridden {
                     theme::ACCENT_TEXT
@@ -1436,7 +1452,7 @@ fn draw_speaker_table(ui: &mut egui::Ui, draft: &mut RoomLevels, state: RoomMatr
             );
             rows::text(
                 ui,
-                label.with_min_x(label.left() + 64.),
+                label.with_min_x(label.center().x),
                 spec.short,
                 theme::LABEL,
             );
@@ -1495,8 +1511,9 @@ fn speaker_field(ui: &mut egui::Ui, cell: egui::Rect, level: &mut RoomFieldLevel
             }
         }
     }
-    inner.spacing_mut().interact_size.x = 0.;
-    inner.spacing_mut().button_padding.x = 1.;
+    // Keep the number editor and its hit box within the compact row.
+    inner.spacing_mut().interact_size = egui::vec2(0., editor.height() - 6.);
+    inner.spacing_mut().button_padding = egui::vec2(1., 1.);
     inner.visuals_mut().widgets.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
     inner.visuals_mut().widgets.inactive.bg_stroke = egui::Stroke::NONE;
     inner.put(

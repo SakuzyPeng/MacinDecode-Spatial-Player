@@ -89,14 +89,12 @@ impl Rows {
             table::height(self.index - 1)
         };
         self.index += 1;
-        let row = allocate(ui, height);
         let colour = if self.index.is_multiple_of(3) {
             theme::RULE
         } else {
             theme::RULE_SOFT
         };
-        pages::hline(ui.painter(), row.left(), row.right(), row.bottom(), colour);
-        row
+        ruled_band(ui, height, colour)
     }
 
     pub(crate) fn row(&mut self, ui: &mut Ui, name: &str) -> Rect {
@@ -139,16 +137,19 @@ pub(crate) fn label(ui: &mut Ui, row: Rect, name: &str) -> Rect {
         row.bottom(),
         theme::RULE_SOFT,
     );
-    let label = row.with_max_x(divider);
+    first_column_text(ui, row.with_max_x(divider), name, theme::LABEL);
+    row.with_min_x(divider)
+}
+
+pub(crate) fn first_column_text(ui: &mut Ui, cell: Rect, name: &str, colour: Color32) {
     paint_text(
         ui,
-        label,
+        cell,
         name,
         pages::FIRST_COLUMN_INSET,
-        theme::LABEL,
+        colour,
         FontId::proportional(11.5),
     );
-    row.with_min_x(divider)
 }
 
 pub(crate) fn name_divider(row: Rect) -> f32 {
@@ -245,13 +246,17 @@ fn allocate(ui: &mut Ui, height: f32) -> Rect {
 }
 
 pub(crate) fn band(ui: &mut Ui, height: f32) -> Rect {
+    ruled_band(ui, height, theme::RULE)
+}
+
+pub(crate) fn ruled_band(ui: &mut Ui, height: f32, colour: Color32) -> Rect {
     let rect = allocate(ui, height);
     pages::hline(
         ui.painter(),
         rect.left(),
         rect.right(),
         rect.bottom(),
-        theme::RULE,
+        colour,
     );
     rect
 }
