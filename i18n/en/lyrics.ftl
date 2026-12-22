@@ -159,3 +159,14 @@ lyrics-drop-media = Drop AC-4 / APAC / E-AC-3 media files
 lyrics-drop-single = Drop a single lyrics file to link it
 lyrics-drop-link = Link lyrics to the current track
 lyrics-drop-on-stage = Drop lyrics on the stage or source card
+
+lyrics-tab-display = Look
+lyrics-tab-type = Type
+lyrics-tab-source = Source
+lyrics-source-kind = Timing
+lyrics-source-title = Track
+lyrics-source-file = Source file
+lyrics-source-actions = Files
+lyrics-source-folder = Search folder
+lyrics-align-short = Align next
+lyrics-effective-short = Total { $offset } ms

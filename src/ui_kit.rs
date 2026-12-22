@@ -204,24 +204,6 @@ pub fn stage_box<R>(ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> R) -> R {
         .inner
 }
 
-pub fn card_header(ui: &mut Ui, title: &str, right: impl FnOnce(&mut Ui)) {
-    egui::Frame::NONE
-        .fill(theme::STAGE)
-        .inner_margin(egui::Margin::symmetric(12, 7))
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(title.to_uppercase())
-                        .size(11.0)
-                        .strong()
-                        .color(theme::MUTED),
-                );
-                ui.with_layout(Layout::right_to_left(Align::Center), right);
-            });
-        });
-    hairline(ui);
-}
-
 pub fn hairline(ui: &mut Ui) {
     let width = ui.available_width().max(1.0);
     let (mut rect, _) = ui.allocate_exact_size(egui::vec2(width, 1.0), Sense::hover());

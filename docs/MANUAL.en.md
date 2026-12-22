@@ -406,7 +406,8 @@ in **Subtitles**. Browsing the library leaves the playing track's lyrics and art
 
 Click the current layout name for quick display and timing controls. Choose **Panel** or
 **Full panel →** to adjust settings beside the live stage. Narrow windows temporarily hide
-the meter bank first, then the playlist. Closing the inspector restores them.
+the meter bank first, then the left sidebar. Closing the inspector restores them.
+Use **Look** for layout and cover options, **Type** for typography and motion, and **Source** for linked files and the lyrics folder. The fixed dock shows current and next timed cues and the offset. Plain text gets line controls. When lyrics are absent, use the dock to link a file or reload.
 **Quick presets** offers minimal subtitles, a slate niche and an immersive page.
 **Reset** restores display and motion defaults and clears this track’s manual offset.
 It keeps your file links and lyrics folder.
@@ -471,7 +472,7 @@ front or album images beside the track.
 
 ### Source and timing
 
-Open **Panel → Source & sync**. The player uses the first available source in this order.
+Open **Panel → Source**. The player uses the first available source in this order.
 
 1. A local file chosen with **Link lyrics…** for this track. **Unlink** restores automatic lookup.
 2. Embedded MP4 lyrics.
@@ -484,7 +485,7 @@ the active file, or the media file for embedded lyrics. Click **Reload** after e
 
 Change **Offset** in steps of 100 or 500 ms or enter an exact value. Positive values show the
 words earlier. Negative values delay them. **0** clears the manual adjustment. **File** shows
-the offset in the lyrics file and **Effective** shows the sum. Click **Align next line to now**
+the offset in the lyrics file and **Effective** shows the sum. Click **Align next**
 as you hear the line shown under **Next** begin.
 The reader accepts UTF-8, Unicode with a BOM and GBK. It supports line timing, inline square
 or angle brackets for words, same-time translations and LyricsX translation rows.
@@ -494,7 +495,7 @@ Plain text stays on the selected line.
 
 ### Type and motion
 
-Expand **Typography & motion** and choose Fusion Pixel or Noto Sans under **Typeface**. **Translation** shows all translations,
+Select **Type** and choose Fusion Pixel or Noto Sans under **Typeface**. **Translation** shows all translations,
 the current one, none or translations only. **Highlight timed words** fills the original
 in time with the singing. **Word lift** offers Off, Single or Wave and defaults to two dots
 of lift on the active character.

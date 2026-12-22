@@ -40,7 +40,7 @@ mod room_settings;
 pub(crate) use room_settings::RoomMatrixUiState;
 mod edit_dialog;
 mod pages;
-mod panel;
+pub(crate) mod panel;
 pub(crate) use pages::{files, layout_text};
 mod settings_window;
 pub(crate) use settings_window::rows as settings_rows;
@@ -2805,7 +2805,13 @@ impl PlayerApp {
         meter_pair: Option<f32>,
     ) {
         self.lyrics.drop_zone = None;
+        // On narrow stages the transport and the sync dock share a band.
+        let collapsed =
+            self.lyrics_need_space(root.ctx().content_rect().width() - shell::CONTROL_WIDTH);
         self.lyrics_panel(root);
+        if collapsed {
+            self.draw_stage_band(root);
+        }
         let decoder = self.decoder.snapshot().clone();
         let context = root.ctx().clone();
         let target_room = self.room_view();

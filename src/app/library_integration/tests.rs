@@ -4693,6 +4693,47 @@ fn lyric_inspector_shares_quick_controls_and_preserves_the_playing_track() {
 }
 
 #[test]
+fn lyrics_dock_stays_on_the_bottom_band_across_tabs_and_source_types() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = load_display_track(dir.path(), false);
+    app.scene_renderer_ready = true;
+    app.lyrics.open = true;
+    let frame = |app: &mut PlayerApp, time| ui_frame(app, &ctx, time, vec![]);
+    frame(&mut app, 0.);
+    let empty = frame(&mut app, 0.1);
+    let y = 760. - shell::BOTTOM_BAND;
+    assert!(visible_label(&empty, &tr::lyrics_link()).top() > y);
+    let src = visible_label(&empty, &tr::lyrics_tab_source()).center();
+    click_widget(&mut app, &ctx, src, 0.25);
+    let sources = frame(&mut app, 0.4);
+    assert!(visible_label(&sources, &tr::lyrics_reveal()).bottom() < y);
+    let path = dir.path().join("header.lrc");
+    for (i, content) in [
+        (1, "First line\nSecond line"),
+        (2, "[00:00]Timed line\n[00:03]Next line"),
+    ] {
+        std::fs::write(&path, content).unwrap();
+        app.lyrics.load = crate::lyrics::Loader::default();
+        app.sync_lyrics(&ctx);
+        until(&mut app, &ctx, |app| !app.lyrics.load.pending());
+        let loaded = frame(&mut app, f64::from(i));
+        let target = if i == 1 {
+            tr::lyrics_next_line()
+        } else {
+            "+500".to_owned()
+        };
+        let button = visible_label(&loaded, &target);
+        assert!(button.top() > y + 46.);
+        click_widget(&mut app, &ctx, button.center(), f64::from(i) + 0.2);
+        if i == 1 {
+            assert_eq!(app.lyrics.page, 1);
+        } else {
+            assert_eq!(app.lyric_offset(), 500);
+        }
+    }
+}
+
+#[test]
 fn lyric_inspector_keeps_stage_and_controls_separate_at_supported_widths() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, ctx) = load_display_track(dir.path(), true);
@@ -4724,7 +4765,7 @@ fn lyric_inspector_keeps_stage_and_controls_separate_at_supported_widths() {
                 .unwrap_or_else(|| panic!("missing {label} at {w} in {labels:?}"))
                 .1
         };
-        let left = bounds("LYRICS INSPECTOR").left() - 14.;
+        let left = bounds("Look").center().x - 137.5;
         for name in ["Panel", "..."] {
             assert!(bounds(name).right() < left, "{name} at {w}");
         }
@@ -4739,10 +4780,11 @@ fn lyric_inspector_keeps_stage_and_controls_separate_at_supported_widths() {
             "Subtitles",
             "Immersive page",
             "Warm White",
-            "SOURCE & SYNC",
+            "Source",
+            "Type",
+            "Align next",
             "+500",
             "0",
-            "Reveal",
         ] {
             let r = bounds(name);
             assert!(
@@ -4972,10 +5014,8 @@ fn lyric_inspector_motion_is_reachable_in_the_smallest_window() {
             .iter()
             .any(|(s, ..)| s == "Meter bank" || s == "SOURCE")
     );
-    render(&mut app, vec![over_panel.clone()], -2000.);
-    let controls = render(&mut app, vec![], 0.);
-    let header = position(&controls, "Typography & motion");
-    assert!(!controls.iter().any(|(s, ..)| s == "Word lift"));
+    let header = position(&initial, "Type");
+    assert!(!initial.iter().any(|(s, ..)| s == "Word lift"));
     render(
         &mut app,
         vec![Event::PointerMoved(header), click(header, true)],
@@ -4985,6 +5025,7 @@ fn lyric_inspector_motion_is_reachable_in_the_smallest_window() {
     render(&mut app, vec![], 0.);
     render(&mut app, vec![over_panel], -2000.);
     let expanded = render(&mut app, vec![], 0.);
+    assert_eq!(position(&expanded, "+500"), position(&initial, "+500"));
     position(&expanded, "View transition");
     let wave = position(&expanded, "Wave");
     render(

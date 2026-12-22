@@ -27,6 +27,7 @@ struct Picker {
 #[derive(Default)]
 pub(super) struct PlayerLyrics {
     pub open: bool,
+    tab: inspector::Tab,
     pub drop_zone: Option<egui::Rect>,
     pending_link: Option<PathBuf>,
     notice: Option<(f64, BadgeTone, Text)>,
@@ -55,22 +56,29 @@ impl PlayerLyrics {
         ctx.request_repaint();
     }
 
-    pub(super) fn draw_notice(&mut self, ui: &mut egui::Ui, canvas: egui::Rect) {
-        let Some((until, tone, text)) = &self.notice else {
-            return;
-        };
-        let remaining = until - ui.input(|i| i.time);
+    fn active_notice(&mut self, ctx: &egui::Context) -> Option<(BadgeTone, String)> {
+        let (until, tone, text) = self.notice.as_ref()?;
+        let remaining = until - ctx.input(|i| i.time);
         if remaining <= 0. {
             self.notice = None;
+            return None;
+        }
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64(remaining));
+        Some((*tone, text.get()))
+    }
+
+    pub(super) fn draw_notice(&mut self, ui: &mut egui::Ui, canvas: egui::Rect) {
+        if self.open {
             return;
         }
-        ui.ctx()
-            .request_repaint_after(std::time::Duration::from_secs_f64(remaining));
+        let Some((tone, text)) = self.active_notice(ui.ctx()) else {
+            return;
+        };
         let mut area = canvas;
         area.min.y += 32.;
         ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
             ui.style_mut().interaction.selectable_labels = false;
-            ui_kit::badge(ui, &text.get(), *tone);
+            ui_kit::badge(ui, &text, tone);
         });
     }
 }

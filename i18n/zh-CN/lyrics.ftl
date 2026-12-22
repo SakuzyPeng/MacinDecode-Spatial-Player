@@ -158,3 +158,14 @@ lyrics-drop-media = 拖入 AC-4 / APAC / E-AC-3 媒体文件
 lyrics-drop-single = 拖入单个歌词文件以关联
 lyrics-drop-link = 把歌词关联到当前曲目
 lyrics-drop-on-stage = 把歌词拖到舞台或来源卡片上
+
+lyrics-tab-display = 外观
+lyrics-tab-type = 排版
+lyrics-tab-source = 来源
+lyrics-source-kind = 识别结果
+lyrics-source-title = 曲目
+lyrics-source-file = 来源文件
+lyrics-source-actions = 文件操作
+lyrics-source-folder = 搜索目录
+lyrics-align-short = 对齐下句
+lyrics-effective-short = 总计 { $offset } ms

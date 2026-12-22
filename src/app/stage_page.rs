@@ -105,7 +105,6 @@ impl PlayerApp {
         let tracking = frame.map(crate::scene_view::SceneViewFrame::tracking);
         if self.lyrics_need_space(root.available_width() - CONTROL_WIDTH) {
             self.set_cover_dock(None);
-            self.draw_stage_band(root);
             return;
         }
         if (self.shell.stage_pane == Pane::Bitstream && self.inspected_source().is_none())
@@ -260,7 +259,7 @@ impl PlayerApp {
 
     /// The column gives way to the lyrics inspector in a narrow window: the
     /// way back and the controls stay, in a band along the bottom.
-    fn draw_stage_band(&mut self, root: &mut egui::Ui) {
+    pub(super) fn draw_stage_band(&mut self, root: &mut egui::Ui) {
         egui::Panel::bottom("stage-band")
             .exact_size(BOTTOM_BAND)
             .resizable(false)
@@ -303,9 +302,10 @@ impl PlayerApp {
                 );
                 self.draw_controls(ui, controls);
                 if self.demo {
+                    let width = (area.right() - controls.right() - 20.).clamp(64., 144.);
                     let stop = Rect::from_center_size(
-                        pos2(area.right() - 86.0, area.center().y),
-                        vec2(144.0, 30.0),
+                        pos2(area.right() - 10. - width / 2., area.center().y),
+                        vec2(width, 30.),
                     );
                     if button(ui, stop, &tr::stage_stop_demo(), false, true).clicked() {
                         self.activate_demo(false);
