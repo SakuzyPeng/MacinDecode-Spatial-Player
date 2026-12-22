@@ -280,9 +280,10 @@ page, the PoseBridge tools (`posebridge/ui.rs`) sit in its Head section, Manage 
 panels. Dialogs are `egui::Modal`s (`edit_dialog`, `pages/files.rs`, the cover zoom, the sensor
 operation confirmation); the PoseBridge quit guard is a non-modal `egui::Window`.
 
-The settings page, the diagnostics readings and the export inspector run inside `ui_kit::ruled`, a
-UI-thread scope in which `card` / `card_flush` / `stage_box` / `hairline` draw ruled regions rather than
-boxes. Settings search matches a hand-written index (`app::settings_window::search`), since a closed
+The settings page, the stage column's diagnostics pane and the export inspector run inside
+`ui_kit::ruled`, a UI-thread scope in which `card` / `card_flush` / `stage_box` / `hairline` draw ruled
+regions rather than boxes. The separate diagnostics window draws the same rows outside it, as cards.
+Settings search matches a hand-written index (`app::settings_window::search`), since a closed
 section draws nothing. Design A's rules (no rounded corners or circles, ruled regions, the 57/93 px
 bands, boxed controls, `theme` tokens only) are in `docs/LIBRARY_PLAN.md`. The test harness draws pages
 exactly as `ui()` does (`draw_window`), and `open()` starts tests on the playlists page;
