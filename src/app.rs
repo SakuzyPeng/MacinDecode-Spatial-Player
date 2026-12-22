@@ -40,6 +40,7 @@ mod room_settings;
 pub(crate) use room_settings::RoomMatrixUiState;
 mod edit_dialog;
 mod pages;
+mod panel;
 pub(crate) use pages::{files, layout_text};
 mod settings_window;
 pub(crate) use settings_window::rows as settings_rows;
@@ -2637,8 +2638,6 @@ impl PlayerApp {
         lfes: &[crate::scene_view::LfeView],
         hidden: usize,
     ) -> Option<f32> {
-        /// The shortest a shared row gets before the rows scroll.
-        const MIN_ROW: f32 = 24.0;
         let readout = self.meter_readout;
         let signature = self
             .decoder
@@ -2744,7 +2743,7 @@ impl PlayerApp {
         }
         let notes = usize::from(hidden > 0);
         let count = object_rows.len() + notes;
-        let height = (rows_area.height() / count as f32).max(MIN_ROW);
+        let height = stage_page::meter_pitch(rows_area.height(), count);
         let mut pair_height = None;
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rows_area));
         child.set_clip_rect(rows_area.intersect(ui.clip_rect()));
@@ -2990,6 +2989,13 @@ impl PlayerApp {
                 && ui.available_width()
                     >= right + export + panel + Self::camera_tools_width(ui) + 2.0 * gap;
             if inline_camera {
+                // Centre the group over the middle metric divider, leaving
+                // space for localized controls on both sides.
+                let tools = Self::camera_tools_width(ui);
+                let start = ui.next_widget_position().x;
+                let end = ui.max_rect().right() - right - export - panel - 2. * gap;
+                let ideal = ui.max_rect().center().x - tools * 0.5;
+                ui.add_space((ideal.min(end - tools) - start).max(0.));
                 self.draw_camera_tools(ui);
             }
             if inline_panel
@@ -4075,7 +4081,7 @@ impl eframe::App for PlayerApp {
             .as_ref()
             .map(crate::scene_view::SceneViewFrame::tracking);
         if self.shell.page == shell::Page::Stage {
-            self.draw_stage_column(root, tracking);
+            self.draw_stage_column(root, mirror_frame.as_ref());
             let meter_pair = self.draw_meter_bank(root, mirror_frame.as_ref());
             self.draw_scene(root, mirror_frame.as_ref(), meter_pair);
         } else {

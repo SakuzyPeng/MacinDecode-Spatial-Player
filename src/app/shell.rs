@@ -489,7 +489,7 @@ pub(super) fn choice_cell(
     }
     let bar = rect.height() > 40.;
     let inset = if bar && rect.width() < 75. { 3. } else { 10. };
-    let arrow = enabled && bar;
+    let arrow = enabled;
     if arrow {
         let centre = pos2(rect.right() - 11., rect.center().y);
         painter.add(egui::Shape::convex_polygon(
@@ -503,7 +503,7 @@ pub(super) fn choice_cell(
         ));
     }
     let width = rect.width() - inset - if arrow { 20. } else { 4. };
-    let x = if arrow && id == "leveling-mode" {
+    let x = if bar && arrow && id == "leveling-mode" {
         (rect.right()
             - 20.
             - painter

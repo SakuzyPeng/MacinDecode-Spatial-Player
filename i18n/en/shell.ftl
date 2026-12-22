@@ -35,3 +35,7 @@ stage-visual-settings = Visual settings…
 shell-queue-title = Queue
 shell-queue-close = Close the queue
 shell-queue-open-list = Open the whole list
+stage-tab-track = Track
+stage-tab-queue = Queue
+stage-tab-stream = Stream
+stage-tab-diagnostics = Status

@@ -32,3 +32,7 @@ stage-visual-settings = 视觉设置…
 shell-queue-title = 播放队列
 shell-queue-close = 关闭队列
 shell-queue-open-list = 打开整张列表
+stage-tab-track = 曲目
+stage-tab-queue = 队列
+stage-tab-stream = 码流
+stage-tab-diagnostics = 诊断

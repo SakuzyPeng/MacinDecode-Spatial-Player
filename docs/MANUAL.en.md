@@ -128,16 +128,16 @@ file manager. The line under the list is the library's status, with **Retry** wh
 
 ### The stage
 
-The stage page takes the whole window. Its left column holds **Back to library**, the cover and title of what
-is playing, a five-row table (codec, render, output, head, loudness),
-**Bitstream details** and **Diagnostics**, the status line, and at the bottom the same controls as the
-playback bar. The title, artist, album and year wrap into centred lines. The whole block sits midway between
+The stage sidebar starts with Back, **Track**, **Queue**, **Stream**, **Status** and the bookmark for the current track.
+Click a warning to open diagnostics. The four rows above playback show codec, output, head tracking and loudness.
+The output row pairs the device with the renderer. Hover over the renderer for its current state.
+The title, artist, album and year wrap into centred lines. The whole block sits midway between
 the cover and the table. If the text exceeds the available height, scroll over it to read the rest.
 Click the current value in the table to change the device, head tracking source or normalization mode.
 System spatial audio controls the default device and head orientation. The head source is also read-only
 while Windows uses static speakers for discrete channels.
 
-The queue button, **Bitstream details** and **Diagnostics** each replace the large cover with a panel.
+The **Queue**, **Stream** and **Status** tabs replace the large cover with a panel.
 A small cover and the current title stay at the top. The panel follows track changes. Press the same button
 again, click **×** or press `Esc` to return to the large cover.
 
@@ -273,7 +273,7 @@ view and the meters are working; it can say nothing about the decoder. That cuts
 and usefully: when something misbehaves, playing the demo separates a decoding problem from an output
 problem in one step.
 
-The demo keeps your place in the playlist. On the stage, **Stop demo** replaces **Bitstream details**.
+The demo keeps your place in the playlist. On the stage, **Stop demo** replaces **Stream**.
 Press it to restore the previous file at its saved position, paused. Returning to the library keeps
 the demo playing. Double-click a playlist file to end the demo and play that file.
 

@@ -25,6 +25,8 @@ fn scene_metrics_align_to_two_meter_rows_and_leave_room_for_sparse_sources() {
     let key = app.decoder.playback_key();
     for (width, height, scale, channels) in [
         (1514., 866., 2., 15),
+        (1180., 760., 1.5, 16),
+        (1180., 760., 1.25, 15),
         (1180., 760., 1.5, 12),
         (920., 620., 1., 22),
         (1180., 780., 1., 25),
@@ -55,7 +57,7 @@ fn scene_metrics_align_to_two_meter_rows_and_leave_room_for_sparse_sources() {
             .unwrap()
             .native_pixels_per_point = Some(scale);
         let mut output = ctx.run_ui(raw, |ui| {
-            app.draw_stage_column(ui, None);
+            app.draw_stage_column(ui, frame.as_ref());
             let pair = app.draw_meter_bank(ui, frame.as_ref());
             app.draw_scene(ui, frame.as_ref(), pair);
         });
@@ -66,6 +68,7 @@ fn scene_metrics_align_to_two_meter_rows_and_leave_room_for_sparse_sources() {
             width
         };
         let line = metric_rule(&output, bank_left, scale, channels);
+        check_table_rules(&output, bank_left, height, scale, channels);
         for title in [
             tr::metric_objects(),
             tr::metric_lfe(),
@@ -96,6 +99,46 @@ fn scene_metrics_align_to_two_meter_rows_and_leave_room_for_sparse_sources() {
             buffer.last().unwrap().1.bottom() <= line + 0.5,
             "{buffer:?}"
         );
+    }
+}
+
+fn check_table_rules(
+    output: &egui::FullOutput,
+    bank_left: f32,
+    height: f32,
+    scale: f32,
+    channels: u64,
+) {
+    if matches!(channels, 12 | 15 | 16) {
+        let rules: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|s| {
+                let egui::Shape::LineSegment { points: [a, b], .. } = &s.shape else {
+                    return None;
+                };
+                ((a.y - b.y).abs() < 0.01
+                    && b.x - a.x > 190.
+                    && a.y > shell::TOP_BAND
+                    && a.y < height - shell::BOTTOM_BAND)
+                    .then_some(*a)
+            })
+            .collect();
+        let mut left = rules
+            .iter()
+            .filter(|p| p.x < 1.)
+            .map(|p| p.y)
+            .collect::<Vec<_>>();
+        left.sort_by(f32::total_cmp);
+        assert_eq!(left.len(), 4);
+        for y in left.into_iter().take(if channels == 16 { 4 } else { 1 }) {
+            assert!(
+                rules
+                    .iter()
+                    .any(|p| p.x >= bank_left && (p.y - y).abs() * scale < 0.51),
+                "{channels} channels, {scale}x: no meter rule at {y}, {rules:?}"
+            );
+        }
     }
 }
 
@@ -212,7 +255,7 @@ fn stage_credits_wrap_and_centre_between_artwork_and_table() {
         } else {
             shell::TOP_BAND
         };
-        let bottom = height - shell::BOTTOM_BAND - 28. - 46. - 151.;
+        let bottom = height - shell::BOTTOM_BAND - 28. - 124.;
         let name = credit(&frame, title);
         let detail = credit(&frame, &format!("{artist} — {album} · 2017"));
         assert!(name.galley.rows.len() >= 2 && !name.galley.elided);

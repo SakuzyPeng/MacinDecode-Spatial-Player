@@ -1,5 +1,5 @@
 //! The stage page's left column (`docs/LIBRARY_PLAN.md`, "舞台页"): the way
-//! back, a switchable panel, a five-row table of how the track is played,
+//! back, a switchable panel, a four-row table of how the track is played,
 //! and the playback controls at the bottom.
 //!
 //! The scene and the meter bank to its right are drawn by `draw_scene` and
@@ -11,8 +11,57 @@ use crate::decoder::TrackingSummary;
 use crate::playlist_ui::codec_label;
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, pos2, vec2};
 
-const TABLE_ROW: f32 = 30.0;
-const INSET: f32 = 20.0;
+const INSET: f32 = 16.;
+const STATUS_HEIGHT: f32 = 28.;
+const TAB_WIDTH: f32 = 55.;
+const VALUE_END: f32 = TAB_WIDTH * 4.;
+
+#[allow(clippy::cast_precision_loss, reason = "only visible meter slots")]
+pub(super) fn meter_pitch(height: f32, count: usize) -> f32 {
+    (height / count.max(1) as f32).max(24.)
+}
+
+/// The left column uses the stationary meter grid. Never move playback
+/// controls when the meter list scrolls or the stream has very few objects.
+#[derive(Clone, Copy)]
+struct Rhythm {
+    table_top: f32,
+    mini: f32,
+}
+
+impl Rhythm {
+    #[allow(clippy::cast_precision_loss, reason = "only visible meter slots")]
+    fn new(body: Rect, count: usize, scale: f32) -> Self {
+        use egui::emath::GuiRounding as _;
+        let mut result = Self {
+            table_top: body.bottom() - 124.,
+            mini: super::shell::CELL,
+        };
+        if count == 0 {
+            return result;
+        }
+        let pitch = meter_pitch(body.height(), count);
+        let origin = body.top().round_to_pixels(scale).round_ui();
+        let line = |n: f32| origin + n * pitch.round_ui();
+        let header = if pitch >= 46. { line(1.) } else { line(2.) } - body.top();
+        if (47.5..=96.5).contains(&header) {
+            result.mini = header;
+        }
+        let count = count as f32;
+        if pitch * count <= body.height() + 0.5 {
+            let span = if (28.0..=39.).contains(&pitch) {
+                4.
+            } else {
+                (124. / pitch).round().max((108. / pitch).ceil())
+            };
+            let top = line(count - span);
+            if span >= 1. && (108.0..=157.).contains(&(body.bottom() - top)) {
+                result.table_top = top;
+            }
+        }
+        result
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(super) enum Pane {
@@ -44,8 +93,16 @@ impl PlayerApp {
     pub(super) fn draw_stage_column(
         &mut self,
         root: &mut egui::Ui,
-        tracking: Option<TrackingSummary>,
+        frame: Option<&crate::scene_view::SceneViewFrame>,
     ) {
+        let bank_visible = self.meter_bank_open
+            && !self.lyrics_need_space(
+                root.ctx().content_rect().width() - CONTROL_WIDTH - super::STAGE_BANK_WIDTH,
+            );
+        let count = frame.filter(|_| bank_visible).map_or(0, |f| {
+            f.objects().len() + usize::from(f.hidden_objects() > 0)
+        });
+        let tracking = frame.map(crate::scene_view::SceneViewFrame::tracking);
         if self.lyrics_need_space(root.available_width() - CONTROL_WIDTH) {
             self.set_cover_dock(None);
             self.draw_stage_band(root);
@@ -84,29 +141,7 @@ impl PlayerApp {
                     band.bottom(),
                     theme::RULE,
                 );
-                let back = Rect::from_min_size(
-                    pos2(band.left() + 14.0, band.center().y - 15.0),
-                    vec2(30.0, 30.0),
-                );
-                let label = tr::shell_back_to_library();
-                if icon_button(ui, back, Icon::Back, true, false, false, &label).clicked()
-                    || ui
-                        .interact(
-                            Rect::from_min_max(back.right_top(), pos2(band.right(), back.bottom())),
-                            ui.id().with("back-label"),
-                            Sense::click(),
-                        )
-                        .clicked()
-                {
-                    self.shell.leave_stage();
-                }
-                painter.text(
-                    pos2(back.right() + 10.0, band.center().y),
-                    Align2::LEFT_CENTER,
-                    &label,
-                    FontId::proportional(12.5),
-                    theme::TEXT,
-                );
+                self.stage_tabs(ui, band);
                 // The controls along the bottom band.
                 let controls = Rect::from_min_max(
                     pos2(area.left(), area.bottom() - BOTTOM_BAND),
@@ -120,29 +155,107 @@ impl PlayerApp {
                     theme::RULE,
                 );
                 self.draw_controls(ui, controls.with_min_y(controls.top() + 1.0));
-                // These rows stay fixed when the panel above changes.
-                let status = Rect::from_min_max(
-                    pos2(area.left(), controls.top() - 28.0),
-                    pos2(area.left() + width, controls.top()),
-                );
-                self.draw_stage_status(ui, status);
-                let buttons = Rect::from_min_max(
-                    pos2(area.left(), status.top() - 46.0),
-                    pos2(area.left() + width, status.top()),
-                );
-                self.draw_pane_buttons(ui, buttons);
-                let table = Rect::from_min_max(
-                    pos2(area.left(), buttons.top() - 5.0 * TABLE_ROW - 1.0),
-                    pos2(area.left() + width, buttons.top()),
-                );
+                let body = band.with_min_y(band.bottom()).with_max_y(controls.top());
+                let rhythm = Rhythm::new(body, count, ui.pixels_per_point());
+                let table = body.with_min_y(rhythm.table_top);
                 self.draw_stage_table(ui, table);
-                // Only this part of the column changes height with the window.
-                let head = Rect::from_min_max(
-                    pos2(area.left(), band.bottom()),
-                    pos2(area.left() + width, table.top()),
-                );
-                self.draw_stage_head(ui, head, tracking);
+                let status = body
+                    .with_min_y(table.top() - STATUS_HEIGHT)
+                    .with_max_y(table.top());
+                self.draw_stage_status(ui, status);
+                self.draw_stage_head(ui, body.with_max_y(status.top()), tracking, rhythm.mini);
             });
+    }
+
+    fn stage_tabs(&mut self, ui: &mut egui::Ui, band: Rect) {
+        let back = Rect::from_min_size(
+            pos2(band.left() + INSET, band.center().y - 15.),
+            vec2(30., 30.),
+        );
+        if icon_button(
+            ui,
+            back,
+            Icon::Back,
+            true,
+            false,
+            false,
+            &tr::shell_back_to_library(),
+        )
+        .clicked()
+        {
+            self.shell.leave_stage();
+        }
+        let stream = if self.demo {
+            tr::stage_stop_demo()
+        } else {
+            tr::stage_tab_stream()
+        };
+        let tabs = [
+            (
+                Pane::NowPlaying,
+                tr::stage_tab_track(),
+                tr::stage_tab_track(),
+            ),
+            (Pane::Queue, tr::stage_tab_queue(), tr::shell_queue_title()),
+            (
+                Pane::Bitstream,
+                stream,
+                if self.demo {
+                    tr::stage_stop_demo()
+                } else {
+                    tr::stage_bitstream_details()
+                },
+            ),
+            (
+                Pane::Diagnostics,
+                tr::stage_tab_diagnostics(),
+                tr::stage_diagnostics(),
+            ),
+        ];
+        let mut x = band.left() + TAB_WIDTH;
+        for (pane, caption, name) in tabs {
+            let cell = band.with_min_x(x).with_max_x(x + TAB_WIDTH);
+            let enabled = pane != Pane::Bitstream || self.demo || self.inspected_source().is_some();
+            let response = super::panel::tab(
+                ui,
+                cell,
+                &caption,
+                &name,
+                self.shell.stage_pane == pane,
+                enabled,
+            );
+            if pane == Pane::Diagnostics && matches!(self.status.kind, StatusKind::Warning) {
+                ui.painter().rect_filled(
+                    Rect::from_center_size(
+                        pos2(cell.right() - 5., cell.center().y - 10.),
+                        vec2(4., 4.),
+                    ),
+                    0.,
+                    theme::WARNING,
+                );
+            }
+            if response.clicked() {
+                if self.demo && pane == Pane::Bitstream {
+                    self.activate_demo(false);
+                } else {
+                    self.shell.stage_pane.toggle(pane);
+                }
+            }
+            x += TAB_WIDTH;
+        }
+        let song = self.playing_song().map(|i| &self.library.catalog.songs[i]);
+        if let Some(on) = super::pages::favourite_button(
+            ui,
+            pos2(band.right() - INSET - 30., back.top()),
+            song.is_some_and(|s| s.favourite),
+            song.is_some_and(crate::library::catalog::Song::identified),
+        ) && let Some(song) = song
+        {
+            self.library.mutate(super::Mutation::FavouriteSongs {
+                content_ids: song.content_ids().map(str::to_owned).collect(),
+                on,
+            });
+        }
     }
 
     /// The column gives way to the lyrics inspector in a narrow window: the
@@ -265,11 +378,12 @@ impl PlayerApp {
         ui: &mut egui::Ui,
         zone: Rect,
         tracking: Option<TrackingSummary>,
+        header_height: f32,
     ) {
         let (title, detail) = self.stage_track();
         let pane = self.shell.stage_pane;
         if pane != Pane::NowPlaying {
-            let header = zone.with_max_y(zone.top() + super::shell::CELL);
+            let header = zone.with_max_y(zone.top() + header_height);
             self.pane_header(ui, header, pane, &title);
             let body = zone.with_min_y(header.bottom());
             if body.height() > 0. {
@@ -480,83 +594,70 @@ impl PlayerApp {
         }
     }
 
-    /// Codec, render, output, head and loudness share the same column starts.
+    /// The tab group's left edge and last divider continue through the table.
     fn draw_stage_table(&mut self, ui: &mut egui::Ui, zone: Rect) {
-        let painter = ui.painter_at(zone.expand(1.0));
-        let output = self.output.snapshot();
-        let decoder = self.decoder.snapshot();
+        let painter = ui.painter_at(zone.expand(1.));
         let format = self
             .playing_info()
             .and_then(|(_, info)| info.format.clone());
         let codec = if self.demo {
             tr::shell_demo_badge()
         } else {
-            format.as_ref().map_or_else(|| "—".to_owned(), codec_label)
+            format.as_ref().map_or_else(|| "—".into(), codec_label)
         };
-        let objects = decoder.metrics().map_or(0, DecodeMetrics::object_count);
+        let objects = self
+            .decoder
+            .snapshot()
+            .metrics()
+            .map_or(0, DecodeMetrics::object_count);
         let layout = if objects > 0 {
             tr::shell_objects(objects)
         } else {
             format
                 .as_ref()
-                .and_then(|f| f.layout.clone())
-                .unwrap_or_else(|| "—".to_owned())
+                .map_or_else(|| "—".into(), super::layout_text)
         };
-        let labels = [
-            tr::stage_row_codec(),
-            tr::stage_row_render(),
-            tr::stage_row_output(),
-            tr::stage_row_head(),
-            tr::shell_loudness(),
-        ];
-        let label_width = labels.iter().fold(64.0_f32, |width, label| {
-            let name =
-                painter.layout_no_wrap(label.clone(), FontId::proportional(11.), theme::LABEL);
-            width.max(INSET + name.size().x.ceil())
-        });
-        let mut top = zone.top() + 1.;
-        hline(&painter, zone.left(), zone.right(), top, theme::RULE);
-        let [codec_row, render_row, device, head, loudness] = labels.map(|label| {
-            let row = Rect::from_min_size(pos2(zone.left(), top), vec2(zone.width(), TABLE_ROW));
-            top = row.bottom();
-            hline(&painter, row.left(), row.right(), top, theme::RULE_SOFT);
-            text(
-                &painter,
-                pos2(row.left() + INSET, row.center().y),
-                label_width - INSET,
-                &label,
-                FontId::proportional(11.),
-                theme::LABEL,
-            );
-            let values = row.with_min_x(row.left() + label_width);
-            [
-                values.with_max_x(values.center().x),
-                values.with_min_x(values.center().x),
-            ]
-        });
-        let value = |cell: Rect, label: &str, colour| {
+        let [codec_row, device, head, loudness] = table_cells(&painter, zone);
+        let value = |cell: Rect, label: &str, ink| {
             text(
                 &painter,
                 pos2(cell.left() + 10., cell.center().y),
-                cell.width() - 14.,
+                cell.width() - 16.,
                 label,
-                FontId::proportional(11.5),
-                colour,
+                FontId::proportional(11.),
+                ink,
             );
         };
-        value(codec_row[0], &codec, theme::TEXT);
+        let mut primary = codec_row[0];
+        if let Some(rate) = format.as_ref().and_then(|f| f.data_rate_kbps) {
+            let rate = format!("{rate} kb/s");
+            let width = painter
+                .layout_no_wrap(rate.clone(), FontId::proportional(10.5), theme::LABEL)
+                .size()
+                .x;
+            painter.text(
+                pos2(primary.right() - 8., primary.center().y),
+                Align2::RIGHT_CENTER,
+                &rate,
+                FontId::proportional(10.5),
+                theme::LABEL,
+            );
+            primary.max.x -= width + 6.;
+        }
+        value(primary, &codec, theme::TEXT);
         value(codec_row[1], &layout, theme::TEXT_SECONDARY);
-        value(
-            render_row[0],
-            &super::backend_mode_name(self.output.settings().mode.resolved()),
-            theme::TEXT,
-        );
-        value(
-            render_row[1],
-            &super::output_phase_label(output.phase()),
-            theme::TEXT_SECONDARY,
-        );
-        self.draw_device_cell(ui, device[0].union(device[1]));
+        ui.interact(
+            codec_row[0].union(codec_row[1]),
+            ui.id().with("stage-codec"),
+            Sense::hover(),
+        )
+        .on_hover_text(format!("{codec} · {layout}"));
+        self.draw_device_cell(ui, device[0]);
+        let engine = super::backend_mode_name(self.output.settings().mode.resolved());
+        let phase = super::output_phase_label(self.output.snapshot().phase());
+        value(device[1], &engine, theme::TEXT_SECONDARY);
+        ui.interact(device[1], ui.id().with("stage-render"), Sense::hover())
+            .on_hover_text(format!("{} · {engine} · {phase}", tr::stage_row_render()));
         if let Some(source) = self.head_source_choice(ui, head[0], true, false) {
             self.apply_head_command(super::head_puck::Command::Source(source), ui.ctx());
         }
@@ -565,39 +666,6 @@ impl PlayerApp {
         ui.interact(head[1], ui.id().with("stage-head-status"), Sense::hover())
             .on_hover_text(status);
         self.draw_leveling_cells(ui, loudness[0], loudness[1]);
-    }
-
-    /// A synthesised demo has no bitstream. Its button restores the parked file.
-    fn draw_pane_buttons(&mut self, ui: &mut egui::Ui, zone: Rect) {
-        let half = (zone.width() - 2.0 * INSET - 8.0) / 2.0;
-        let cell = |x| Rect::from_min_size(pos2(x, zone.center().y - 15.0), vec2(half, 30.0));
-        let left = cell(zone.left() + INSET);
-        if self.demo {
-            if button(ui, left, &tr::stage_stop_demo(), false, true).clicked() {
-                self.activate_demo(false);
-            }
-        } else if button(
-            ui,
-            left,
-            &tr::stage_bitstream_details(),
-            self.shell.stage_pane == Pane::Bitstream,
-            self.inspected_source().is_some(),
-        )
-        .clicked()
-        {
-            self.shell.stage_pane.toggle(Pane::Bitstream);
-        }
-        if button(
-            ui,
-            cell(left.right() + 8.0),
-            &tr::stage_diagnostics(),
-            self.shell.stage_pane == Pane::Diagnostics,
-            true,
-        )
-        .clicked()
-        {
-            self.shell.stage_pane.toggle(Pane::Diagnostics);
-        }
     }
 
     /// The status line: what the player is doing, or what went wrong.
@@ -625,7 +693,78 @@ impl PlayerApp {
             FontId::proportional(11.0),
             colour,
         );
-        ui.interact(zone, ui.id().with("stage-status"), Sense::hover())
+        let warning = matches!(self.status.kind, StatusKind::Warning);
+        let status = ui
+            .interact(
+                zone,
+                ui.id().with("stage-status"),
+                if warning {
+                    Sense::click()
+                } else {
+                    Sense::hover()
+                },
+            )
             .on_hover_text(message);
+        if warning
+            && status
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked()
+        {
+            self.shell.stage_pane = Pane::Diagnostics;
+        }
     }
+}
+
+fn table_cells(painter: &egui::Painter, zone: Rect) -> [[Rect; 2]; 4] {
+    let x = zone.left() + TAB_WIDTH;
+    let end = zone.left() + VALUE_END;
+    let mut y = zone.top();
+    let cells = [
+        tr::stage_row_codec(),
+        tr::stage_row_output(),
+        tr::stage_row_head(),
+        tr::shell_loudness(),
+    ]
+    .map(|label| {
+        hline(
+            painter,
+            zone.left(),
+            zone.right(),
+            y,
+            if y <= zone.top() {
+                theme::RULE
+            } else {
+                theme::RULE_SOFT
+            },
+        );
+        let row = zone.with_min_y(y).with_max_y(y + zone.height() / 4.);
+        y = row.bottom();
+        let mut font = FontId::proportional(11.);
+        if painter
+            .layout_no_wrap(label.clone(), font.clone(), theme::LABEL)
+            .size()
+            .x
+            > TAB_WIDTH - 6.
+        {
+            font.size = 10.;
+        }
+        painter.text(
+            pos2(zone.left() + TAB_WIDTH / 2., row.center().y),
+            Align2::CENTER_CENTER,
+            label,
+            font,
+            theme::LABEL,
+        );
+        [row.with_min_x(x).with_max_x(end), row.with_min_x(end)]
+    });
+    for edge in [x, end] {
+        super::pages::vline(
+            painter,
+            edge + 0.5,
+            zone.top(),
+            zone.bottom(),
+            theme::RULE_SOFT,
+        );
+    }
+    cells
 }
