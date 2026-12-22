@@ -2632,6 +2632,7 @@ dependencies = [
  "tempfile",
  "trash",
  "unic-langid",
+ "unicode-segmentation",
  "zip",
 ]
 

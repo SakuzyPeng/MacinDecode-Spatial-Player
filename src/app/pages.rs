@@ -16,15 +16,15 @@
 use std::sync::{Arc, Weak};
 
 mod artists;
+pub(crate) mod files;
 mod search;
-mod versions;
 const BROWSER_WIDTH: f32 = 220.;
 
 use super::edit_dialog::{EditDialog, Outcome};
-use super::library_grid::Tracks;
+use super::library_grid::{self, Tracks};
 use super::shell::{BOTTOM_BAND, CELL, Icon, Page, TOP_BAND, icon_button, paint_icon, text};
 use super::{PlayerApp, egui, theme, tr};
-use crate::library::catalog::{Album, AlbumArtist, Catalog, Name, Song, Version};
+use crate::library::catalog::{Album, AlbumArtist, Catalog, Name, Song};
 use crate::library::{Mutation, Origin};
 use crate::media::MediaCodec;
 use crate::media::format::Format;
@@ -103,17 +103,13 @@ pub(super) struct State {
     /// All indexes below refer to this one snapshot. A weak reference keeps
     /// its identity unique without keeping the old songs and artwork alive.
     catalog: Weak<Catalog>,
-    selected: Option<usize>,
-    versions: Option<versions::Dialog>,
-    /// The song whose right-click menu is open, and where.
-    song_menu: Option<(usize, Pos2)>,
+    selection: files::Selection,
+    pub(in crate::app) dialog: Option<files::Dialog>,
+    album_codec: Option<(String, MediaCodec)>,
     /// The open Edit info dialog.
     pub edit: Option<EditDialog>,
     favourites: FavouritesTab,
     saved: Saved,
-    /// The codec to play when a song has a version in it; otherwise each
-    /// song's first version.
-    preferred: Option<MediaCodec>,
     songs: Cache,
     search_codec: CodecFilter,
     found: Option<Arc<search::Results>>,
@@ -139,15 +135,7 @@ impl State {
         let current = Arc::downgrade(catalog);
         if !self.catalog.ptr_eq(&current) {
             self.catalog = current;
-            self.selected = None;
-            if self
-                .versions
-                .as_ref()
-                .is_some_and(|dialog| !dialog.valid(catalog))
-            {
-                self.versions = None;
-            }
-            self.song_menu = None;
+            self.selection.refresh(catalog);
             self.artist_order = Cache::default();
             self.songs = Cache::default();
             self.found = None;
@@ -161,7 +149,6 @@ impl State {
     fn sort_by(&mut self, key: SongOrder) {
         self.descending = self.order == key && !self.descending;
         self.order = key;
-        self.versions = None;
     }
 
     fn sort_headers(
@@ -172,7 +159,7 @@ impl State {
         artist: bool,
         album: bool,
     ) {
-        let headers = cells(columns, body, body.top(), grid::HEADER);
+        let headers = cells(columns, body, body.top(), library_grid::FILE_HEIGHT);
         let keys = std::iter::once(SongOrder::Title)
             .chain(artist.then_some(SongOrder::Artist))
             .chain(album.then_some(SongOrder::Album));
@@ -232,7 +219,7 @@ impl State {
                 .as_ref()
                 .is_some_and(|(first, _)| *first == page)
         {
-            Request::Play(defaults(catalog, songs, self.preferred), 0)
+            Request::Play(playable(catalog, songs), 0)
         } else {
             Request::Open(page)
         }
@@ -240,8 +227,8 @@ impl State {
 
     pub(super) fn leave_page(&mut self) {
         self.pending_open = None;
-        self.versions = None;
-        self.song_menu = None;
+        self.selection.clear();
+        self.dialog = None;
     }
 
     #[cfg(test)]
@@ -268,8 +255,10 @@ impl Cache {
 /// Something a page asked for.
 enum Request {
     Open(Page),
+    Edit(EditDialog),
+    Playlist(crate::playlist_ui::Action),
     Back,
-    /// Play these versions, starting at the one at `start`.
+    /// Play the listed files in order, beginning at `start`.
     Play(Vec<MediaId>, usize),
     Demo,
     AddFolder,
@@ -600,16 +589,12 @@ impl CodecFilter {
     }
 }
 
-fn song_summary(catalog: &Catalog, songs: &[usize], preferred: Option<MediaCodec>) -> String {
+fn song_summary(catalog: &Catalog, songs: &[usize]) -> String {
     let total = songs
         .iter()
-        .filter_map(|&s| {
-            preferred_version(&catalog.songs[s], preferred)
-                .format
-                .duration_ms
-        })
+        .filter_map(|&i| catalog.songs[i].duration_ms())
         .sum();
-    format!("{} · {}", tr::library_song_count(songs.len()), clock(total))
+    format!("{} · {}", tr::library_file_count(songs.len()), clock(total))
 }
 
 fn band_summary(ui: &egui::Ui, area: Rect, title: &str, facts: &str) {
@@ -724,35 +709,13 @@ fn segment(
         .clicked()
 }
 
-/// The exact versions for one displayed list. Search can match a specific
-/// file title or layout, even when several versions use the same codec.
-#[derive(Clone, Copy)]
-struct Picks<'a> {
-    preferred: Option<MediaCodec>,
-    found: Option<&'a search::Results>,
-}
-
-impl Picks<'_> {
-    fn regular(preferred: Option<MediaCodec>) -> Self {
-        Self {
-            preferred,
-            found: None,
-        }
-    }
-    fn version(self, catalog: &Catalog, index: usize) -> &Version {
-        let song = &catalog.songs[index];
-        if let Some(results) = self.found {
-            &song.versions[results.editions[index]]
-        } else {
-            preferred_version(song, self.preferred)
-        }
-    }
-    fn media(self, catalog: &Catalog, songs: &[usize]) -> Vec<MediaId> {
-        songs
-            .iter()
-            .map(|&s| self.version(catalog, s).file.media)
-            .collect()
-    }
+fn playable(catalog: &Catalog, songs: &[usize]) -> Vec<MediaId> {
+    songs
+        .iter()
+        .map(|&i| &catalog.songs[i].file)
+        .filter(|file| !file.unavailable)
+        .map(|file| file.media)
+        .collect()
 }
 
 fn play_tools(
@@ -761,33 +724,24 @@ fn play_tools(
     play_label: &str,
     catalog: &Catalog,
     songs: &[usize],
-    picks: Picks<'_>,
     requests: &mut Vec<Request>,
 ) {
+    let enabled = songs.iter().any(|&i| !catalog.songs[i].file.unavailable);
     let shuffle = button(
         ui,
         inset(slots[0]),
         &tr::library_shuffle_play(),
         false,
-        !songs.is_empty(),
+        enabled,
     )
     .clicked();
-    let play = button(ui, inset(slots[1]), play_label, true, !songs.is_empty()).clicked();
+    let play = button(ui, inset(slots[1]), play_label, true, enabled).clicked();
     if shuffle || play {
-        let mut media = picks.media(catalog, songs);
+        let mut media = playable(catalog, songs);
         if shuffle {
             shuffle_in_place(&mut media);
         }
         requests.push(Request::Play(media, 0));
-    }
-}
-
-/// The displayed version's badge, and "+N" for the others.
-pub(crate) fn version_text(song: &Song, version: &Version) -> String {
-    let badge = codec_label(&version.format);
-    match song.versions.len() {
-        1 => badge,
-        n => format!("{badge} +{}", n - 1),
     }
 }
 
@@ -805,30 +759,6 @@ fn passes(filter: CodecFilter, codecs: impl IntoIterator<Item = MediaCodec>) -> 
         CodecFilter::Demo => false,
         CodecFilter::Codec(wanted) => codecs.into_iter().any(|c| c == wanted),
     }
-}
-
-fn song_codecs(song: &Song) -> impl Iterator<Item = MediaCodec> + '_ {
-    song.versions.iter().map(|v| v.format.codec)
-}
-
-/// The version a song plays: the preferred codec's where it has one, else
-/// its first.
-fn preferred_version(song: &Song, preferred: Option<MediaCodec>) -> &Version {
-    preferred
-        .and_then(|codec| {
-            song.versions
-                .iter()
-                .find(|v| v.format.codec == codec && !v.file.unavailable)
-        })
-        .unwrap_or(&song.versions[0])
-}
-
-/// The versions to play for these songs.
-fn defaults(catalog: &Catalog, songs: &[usize], preferred: Option<MediaCodec>) -> Vec<MediaId> {
-    songs
-        .iter()
-        .map(|&s| preferred_version(&catalog.songs[s], preferred).file.media)
-        .collect()
 }
 
 impl PlayerApp {
@@ -866,6 +796,8 @@ impl PlayerApp {
                         .options(|o| o.input_options.max_double_click_delay);
                     self.shell.pages.pending_open = Some((page, now + delay));
                 }
+                Request::Edit(dialog) => self.shell.pages.edit = Some(dialog),
+                Request::Playlist(action) => self.handle_playlist_action(action),
                 Request::Back => self.shell.go_back(),
                 Request::Play(media, start) => self.play_now(media, start),
                 Request::Demo => {
@@ -884,6 +816,7 @@ impl PlayerApp {
                 Request::Mutate(mutation) => self.library.mutate(mutation),
             }
         }
+        self.file_dialog(root.ctx());
         if let Some(dialog) = &mut self.shell.pages.edit {
             match dialog.show(root.ctx()) {
                 Outcome::Open => {}
@@ -932,10 +865,7 @@ impl PlayerApp {
     /// The catalog song playback is on.
     pub(super) fn playing_song(&self) -> Option<usize> {
         let media = self.playing_media()?;
-        self.library
-            .catalog
-            .version_for(media)
-            .map(|(song, _)| song)
+        self.library.catalog.song_for(media)
     }
 
     fn albums_page(
@@ -1206,8 +1136,8 @@ impl PlayerApp {
         let year = album.year.map(|y| y.to_string()).unwrap_or_default();
         let band = Rect::from_min_max(pos2(tile.left(), cover.bottom()), tile.max);
         let is_playing = playing
-            .and_then(|m| catalog.version_for(m))
-            .is_some_and(|(s, _)| catalog.songs[s].album == index);
+            .and_then(|m| catalog.song_for(m))
+            .is_some_and(|s| catalog.songs[s].album == index);
         self.paint_band(
             ui,
             band,
@@ -1338,6 +1268,7 @@ impl PlayerApp {
             &columns,
             albums.len() + usize::from(demo),
             (demo && self.demo).then_some(0),
+            TableKind::Albums,
             |painter, i, cells, _, response| {
                 let values = if let Some(album) = album_at(i) {
                     let codecs: Vec<&str> = album.codecs.iter().map(|&c| codec_name(c)).collect();
@@ -1423,6 +1354,19 @@ impl PlayerApp {
             return;
         };
         let album = &catalog.albums[index];
+        let filter = self
+            .shell
+            .pages
+            .album_codec
+            .as_ref()
+            .filter(|(k, c)| k == key && album.codecs.len() > 1 && album.codecs.contains(c))
+            .map(|(_, codec)| *codec);
+        let songs = album
+            .songs
+            .iter()
+            .copied()
+            .filter(|&s| filter.is_none_or(|c| catalog.songs[s].format.codec == c))
+            .collect::<Vec<_>>();
         let (band, body) = top_band(ui, area, "");
         if icon_button(
             ui,
@@ -1456,10 +1400,19 @@ impl PlayerApp {
             ),
             vec2(button_width(ui, &show), 30.0),
         );
-        if button(ui, show_rect, &show, false, true).clicked() {
-            requests.push(Request::OpenFolder(
-                catalog.songs[album.songs[0]].versions[0].file.path.clone(),
-            ));
+        if button(ui, show_rect, &show, false, !songs.is_empty()).clicked() {
+            let target = songs
+                .iter()
+                .copied()
+                .map(|s| &catalog.songs[s].file)
+                .min_by_key(|file| {
+                    (
+                        !self.shell.pages.selection.ids.contains(&file.media),
+                        file.unavailable,
+                    )
+                })
+                .unwrap();
+            requests.push(Request::OpenFolder(target.path.clone()));
         }
         let edit = tr::edit_info();
         let edit_rect = Rect::from_min_size(
@@ -1473,9 +1426,25 @@ impl PlayerApp {
             self.shell.pages.edit = Some(EditDialog::album(catalog, index));
         }
 
+        let add = tr::library_add_to_playlist();
+        let width = button_width(ui, &add);
+        let add_rect = Rect::from_min_size(
+            pos2(edit_rect.left() - width - 8., edit_rect.top()),
+            vec2(width, 30.),
+        );
+        let add_button = button(ui, add_rect, &add, false, !songs.is_empty());
+        egui::Popup::menu(&add_button).show(|ui| {
+            if let Some(action) =
+                files::destinations(ui, &self.library.summaries, None, false, || {
+                    songs.iter().map(|&s| catalog.songs[s].file.media).collect()
+                })
+            {
+                requests.push(Request::Playlist(action));
+            }
+        });
         // The head: the cover cell, then the name, the facts table and actions.
-        let head = Rect::from_min_size(body.min, vec2(body.width(), 181.0));
-        let cover = Rect::from_min_size(head.min, vec2(180.0, 180.0));
+        let head = Rect::from_min_size(body.min, vec2(body.width(), 3. * CELL));
+        let cover = Rect::from_min_size(head.min, vec2(3. * CELL - 1., 3. * CELL - 1.));
         let painter = ui.painter();
         hline(
             painter,
@@ -1540,18 +1509,28 @@ impl PlayerApp {
                 album.genre.clone().unwrap_or_else(|| "—".into()),
                 true,
             ),
-            (
-                tr::library_column_songs(),
-                album.songs.len().to_string(),
-                true,
-            ),
+            (tr::library_column_files(), songs.len().to_string(), true),
             (
                 tr::library_column_duration(),
-                clock(album.duration_ms),
+                clock(
+                    songs
+                        .iter()
+                        .filter_map(|&s| catalog.songs[s].duration_ms())
+                        .sum(),
+                ),
                 true,
             ),
         ];
-        let widths = [0.36, 0.12, 0.22, 0.12, 0.18];
+        // Continue the file table's three technical columns through the album facts.
+        let tracks = Tracks::new(area);
+        let [genre, count, duration] = tracks.tail(facts);
+        let widths = [
+            genre.left() - facts.left() - 88.,
+            88.,
+            genre.width(),
+            count.width(),
+            duration.width(),
+        ];
         hline(
             painter,
             facts.left(),
@@ -1582,14 +1561,13 @@ impl PlayerApp {
             theme::SIDE,
         );
         let mut x = facts.left();
-        for (i, ((label, value, tagged), w)) in fact_columns.iter().zip(widths).enumerate() {
-            let width = facts.width() * w;
+        for (i, ((label, value, tagged), width)) in fact_columns.iter().zip(widths).enumerate() {
             let cell = |top: f32| Rect::from_min_size(pos2(x, top), vec2(width, 29.0));
             cell_text(
                 painter,
                 cell(facts.top() + 1.0),
                 i == 0,
-                false,
+                i == 4,
                 label,
                 theme::LABEL,
                 false,
@@ -1598,7 +1576,7 @@ impl PlayerApp {
                 painter,
                 cell(facts.top() + 30.0),
                 i == 0,
-                false,
+                i == 4,
                 value,
                 if *tagged {
                     theme::TEXT
@@ -1625,32 +1603,19 @@ impl PlayerApp {
             pos2(info.left() + FIRST_COLUMN_INSET, y),
             vec2(button_width(ui, &play).max(80.0), 30.0),
         );
-        if button(ui, play_rect, &play, true, true).clicked() {
-            requests.push(Request::Play(
-                defaults(catalog, &album.songs, self.shell.pages.preferred),
-                0,
-            ));
+        let enabled = songs.iter().any(|&i| !catalog.songs[i].file.unavailable);
+        if button(ui, play_rect, &play, true, enabled).clicked() {
+            requests.push(Request::Play(playable(catalog, &songs), 0));
         }
         let shuffle = tr::library_shuffle_play();
         let shuffle_rect = Rect::from_min_size(
             pos2(play_rect.right() + 8.0, y),
             vec2(button_width(ui, &shuffle), 30.0),
         );
-        if button(ui, shuffle_rect, &shuffle, false, true).clicked() {
-            let mut order = album.songs.clone();
+        if button(ui, shuffle_rect, &shuffle, false, enabled).clicked() {
+            let mut order = playable(catalog, &songs);
             shuffle_in_place(&mut order);
-            requests.push(Request::Play(
-                defaults(catalog, &order, self.shell.pages.preferred),
-                0,
-            ));
-        }
-        let mut notes = Vec::new();
-        if album.untitled > 0 {
-            notes.push(tr::library_titles_from_file_names(album.untitled));
-        }
-        let versioned = album.versioned(catalog);
-        if versioned > 0 {
-            notes.push(tr::library_songs_with_versions(versioned));
+            requests.push(Request::Play(order, 0));
         }
         if let Some(on) = favourite_button(
             ui,
@@ -1667,38 +1632,31 @@ impl PlayerApp {
                 on,
             }));
         }
-        let mut note_x = shuffle_rect.right() + 8.0 + 30.0 + 16.0;
-        // Which version every song plays, when the album has more than one codec.
         if album.codecs.len() > 1 {
-            let choices: Vec<Option<MediaCodec>> = std::iter::once(None)
-                .chain(album.codecs.iter().copied().map(Some))
-                .collect();
-            let labels: Vec<String> = choices
-                .iter()
-                .map(|c| c.map_or_else(tr::library_version_default, |c| codec_name(c).to_owned()))
-                .collect();
-            let chosen = choices
-                .iter()
-                .position(|c| *c == self.shell.pages.preferred)
-                .unwrap_or(0);
-            let (group, clicked) = tool_group(ui, pos2(note_x, y), &labels, chosen);
-            ui.interact(group, ui.id().with("album-version"), Sense::hover())
-                .on_hover_text(tr::library_version_hint());
-            if let Some(index) = clicked {
-                self.shell.pages.preferred = choices[index];
-            }
-            note_x = group.right() + 16.0;
-        }
-        for note in notes {
-            let r = text(
-                ui.painter(),
-                pos2(note_x, y + 15.0),
-                info.right() - note_x - 12.0,
-                &note,
-                FontId::proportional(11.0),
-                theme::LABEL,
+            let strip = Rect::from_min_max(
+                pos2(tracks.version + 10., y),
+                pos2(info.right() - 10., y + 30.),
             );
-            note_x = r.right() + 16.0;
+            for (i, codec) in std::iter::once(None)
+                .chain(album.codecs.iter().copied().map(Some))
+                .enumerate()
+            {
+                let slot = super::settings_rows::part(strip, i, album.codecs.len() + 1);
+                let label =
+                    codec.map_or_else(tr::library_filter_all_plain, |c| codec_name(c).to_owned());
+                if segment(
+                    ui,
+                    slot,
+                    &label,
+                    filter == codec,
+                    i == 0,
+                    i == album.codecs.len(),
+                ) {
+                    self.shell.pages.album_codec = codec.map(|c| (key.to_owned(), c));
+                    self.shell.pages.selection.clear();
+                    ui.ctx().request_repaint();
+                }
+            }
         }
 
         let rest = Rect::from_min_max(pos2(body.left(), head.bottom()), body.max);
@@ -1706,9 +1664,9 @@ impl PlayerApp {
             ui,
             rest,
             catalog,
-            &album.songs,
+            &songs,
             false,
-            &format!("album-{key}"),
+            &format!("album-{key}-{filter:?}"),
             requests,
         );
     }
@@ -1758,8 +1716,7 @@ impl PlayerApp {
     }
 
     /// The song table shared by an album, the songs page, an artist and
-    /// search. Double-click plays the listed songs from that one; the version
-    /// cell offers the other versions.
+    /// search. The same file order drives selection, playback and transfers.
     #[allow(clippy::too_many_arguments, reason = "one table, several pages")]
     fn song_table(
         &mut self,
@@ -1796,7 +1753,7 @@ impl PlayerApp {
             ));
         }
         let version_column = columns.len();
-        columns.push(col(tr::library_column_version(), version.width()));
+        columns.push(col(tr::library_column_codec(), version.width()));
         columns.push(col(tr::library_column_layout(), layout.width()));
         columns.push(right(tr::library_column_duration(), duration.width()));
         if matches!(self.shell.page, Page::Songs | Page::Search)
@@ -1807,44 +1764,25 @@ impl PlayerApp {
                 .pages
                 .sort_headers(ui, body, &mut columns, artist, album);
         }
-        let selected = self.shell.pages.selected;
-        let preferred = if self.shell.page == Page::Songs {
-            self.shell.pages.codec.codec()
-        } else {
-            None
-        }
-        .or(self.shell.pages.preferred);
-        let found = if self.shell.page == Page::Search {
-            self.shell.pages.found.clone()
-        } else {
-            None
-        };
-        let picks = Picks {
-            preferred,
-            found: found.as_deref(),
-        };
-        let playing = self
+        let mut selection = std::mem::take(&mut self.shell.pages.selection);
+        selection.prepare(id, catalog, songs);
+        let query = (self.shell.page == Page::Search)
+            .then(|| self.shell.pages.found.clone())
+            .flatten();
+        let query = query.as_ref().map_or("", |f| f.query.as_str());
+        let lit = self
             .playing_media()
-            .and_then(|media| catalog.version_for(media))
-            .filter(|&(song, version)| {
-                // A different file of this song can be playing outside the
-                // current results. Do not replace a matching edition with it.
-                if found.is_some() {
-                    picks.version(catalog, song).file.media == version.file.media
-                } else {
-                    self.shell.page != Page::Songs
-                        || passes(self.shell.pages.codec, [version.format.codec])
-                        || self.shell.pages.codec == CodecFilter::Demo
-                }
-            })
-            .and_then(|(song, version)| {
-                songs
-                    .iter()
-                    .position(|&s| s == song)
-                    .map(|row| (row, version))
-            });
-        let lit = playing.map(|(row, _)| row);
-        let query = found.as_ref().map_or("", |matches| matches.query.as_str());
+            .and_then(|m| catalog.song_for(m))
+            .and_then(|s| songs.iter().position(|&i| i == s));
+        let mut body = body;
+        if !selection.ids.is_empty() {
+            let bar = body.with_min_y(body.bottom() - grid::HEADER);
+            files::info_bar(ui, bar, tracks, &mut selection, catalog);
+            body = body.with_max_y(bar.top());
+        }
+        let mut focused = false;
+        let keyboard =
+            !egui::Popup::is_any_open(ui.ctx()) && ui.memory(|m| m.top_modal_layer().is_none());
         let ctx = ui.ctx().clone();
         let events = table(
             ui,
@@ -1853,14 +1791,42 @@ impl PlayerApp {
             &columns,
             songs.len(),
             lit,
+            TableKind::Files { covers: wide },
             |painter, i, cells, row, response| {
                 let song = &catalog.songs[songs[i]];
                 let is_playing = lit == Some(i);
-                let version = playing
-                    .filter(|(row, _)| *row == i)
-                    .map_or_else(|| picks.version(catalog, songs[i]), |(_, version)| version);
-                if selected == Some(songs[i]) && !is_playing {
+                focused |= response.has_focus();
+                response.widget_info(|| {
+                    egui::WidgetInfo::selected(
+                        egui::WidgetType::Button,
+                        true,
+                        selection.ids.contains(&song.file.media),
+                        format!(
+                            "{}   {}",
+                            song.title,
+                            song.file
+                                .path
+                                .file_name()
+                                .unwrap_or_default()
+                                .to_string_lossy()
+                        ),
+                    )
+                });
+                if response.secondary_clicked() && !selection.ids.contains(&song.file.media) {
+                    selection.select(catalog, songs, i, egui::Modifiers::NONE);
+                }
+                if response.clicked() || response.secondary_clicked() {
+                    response.request_focus();
+                }
+                response.context_menu(|ui| {
+                    let chosen = selection.ordered(catalog, songs);
+                    files::menu(ui, catalog, &chosen, &self.library.summaries, requests);
+                });
+                if selection.ids.contains(&song.file.media) {
                     painter.rect_filled(row.shrink2(vec2(0.0, 0.5)), 0.0, theme::ACCENT_SOFT);
+                    if is_playing {
+                        painter.rect_filled(row.with_max_x(row.left() + 3.), 0., theme::ACCENT);
+                    }
                 }
                 // Number: the track number, never the row's position.
                 if is_playing {
@@ -1873,7 +1839,9 @@ impl PlayerApp {
                     };
                     cell_text(painter, cells[0], false, true, &number, theme::LABEL, true);
                 }
-                let title_colour = if is_playing {
+                let title_colour = if song.file.unavailable {
+                    theme::WARNING
+                } else if is_playing {
                     theme::ACCENT_TEXT
                 } else if song.title_from == Origin::Tag {
                     theme::TEXT
@@ -1882,17 +1850,32 @@ impl PlayerApp {
                 };
                 let mut title = cells[1];
                 if wide {
-                    let cover = Rect::from_center_size(
-                        pos2(title.left() + 22., title.center().y),
-                        vec2(28., 28.),
-                    );
+                    let cover = library_grid::cover(title);
                     self.library_cover(&ctx, painter, cover, &catalog.albums[song.album]);
                     title = title.with_min_x(cover.right());
                 }
                 let content = |rect: Rect, value: &str, ink: Color32| {
                     search::cell(painter, response, rect, value, ink, query);
                 };
-                content(title, &song.title, title_colour);
+                let [mut heading, filename] = library_grid::lines(title);
+                if song.favourite {
+                    paint_icon(
+                        painter,
+                        pos2(title.right() - 15., heading.center().y),
+                        Icon::Favourited,
+                        theme::ACCENT_TEXT,
+                    );
+                    heading = heading.with_max_x(heading.right() - 25.);
+                }
+                content(heading, &song.title, title_colour);
+                library_grid::filename(
+                    painter,
+                    response,
+                    filename,
+                    &song.file.path,
+                    catalog,
+                    Some(song),
+                );
                 if artist {
                     let colour = if song.artist_from == Origin::Tag {
                         theme::TEXT_SECONDARY
@@ -1909,30 +1892,25 @@ impl PlayerApp {
                     );
                 }
                 let c = version_column;
-                let multi = song.multiple_files();
-                let badge = if multi {
-                    cells[c].with_max_x(cells[c].right() - 12.)
+                let format = &song.format;
+                let badge = if let Some(rate) = format.data_rate_kbps {
+                    let [badge, sub] = library_grid::lines(cells[c]);
+                    content(sub, &format!("{rate} kb/s"), theme::LABEL);
+                    badge
                 } else {
                     cells[c]
                 };
-                content(
-                    badge,
-                    &version_text(song, version),
-                    if multi {
-                        theme::ACCENT_TEXT
-                    } else {
-                        theme::TEXT_SECONDARY
-                    },
-                );
-                if multi {
-                    chevron(painter, cells[c]);
+                content(badge, &codec_label(format), theme::TEXT_SECONDARY);
+                if song.file.unavailable {
+                    content(
+                        cells[c + 1],
+                        &tr::library_file_unavailable(),
+                        theme::WARNING,
+                    );
+                } else {
+                    content(cells[c + 1], &layout_text(format), theme::TEXT_SECONDARY);
                 }
-                content(
-                    cells[c + 1],
-                    &layout_text(&version.format),
-                    theme::TEXT_SECONDARY,
-                );
-                let duration = version.format.duration_ms.map_or_else(|| "—".into(), clock);
+                let duration = format.duration_ms.map_or_else(|| "—".into(), clock);
                 cell_text(
                     painter,
                     cells[c + 2],
@@ -1944,93 +1922,50 @@ impl PlayerApp {
                 );
             },
         );
-        for event in events {
-            let song = &catalog.songs[songs[event.row]];
-            if event.secondary {
-                self.shell.pages.selected = Some(songs[event.row]);
-                self.shell.pages.versions = None;
-                self.shell.pages.song_menu = Some((
-                    songs[event.row],
-                    ui.ctx().pointer_latest_pos().unwrap_or_default(),
-                ));
-            } else if event.column == version_column && song.multiple_files() && !event.double {
-                self.shell
-                    .pages
-                    .manage_versions(picks.version(catalog, songs[event.row]).file.media);
-            } else if event.double {
-                requests.push(Request::Play(picks.media(catalog, songs), event.row));
-            } else {
-                self.shell.pages.selected = Some(songs[event.row]);
+        if keyboard && (focused || !ui.ctx().egui_wants_keyboard_input()) {
+            if ui.input(|i| i.key_pressed(egui::Key::Escape))
+                || (events.is_empty()
+                    && ui.rect_contains_pointer(
+                        body.with_min_y(body.top() + library_grid::FILE_HEIGHT),
+                    )
+                    && ui.input(|i| i.pointer.primary_clicked()))
+            {
+                selection.clear();
+            }
+            if ui
+                .input(|i| (i.modifiers.command || i.modifiers.ctrl) && i.key_pressed(egui::Key::A))
+            {
+                selection.all(catalog, songs);
+            }
+            if !selection.ids.is_empty()
+                && ui.input(|i| {
+                    i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace)
+                })
+            {
+                let selected = selection.ordered(catalog, songs);
+                if selected.iter().any(|s| files::can_trash(s)) {
+                    self.shell.pages.dialog = Some(files::Dialog::removal(
+                        &selected,
+                        crate::library::Removal::Trash,
+                    ));
+                }
             }
         }
-        self.song_menu(ui, catalog, songs, picks, requests);
-        if let Some((current, choice)) = self.show_versions(ui.ctx(), false)
-            && let Some((index, _)) = catalog.version_for(current)
-            && let Some(row) = songs.iter().position(|&s| s == index)
-        {
-            let mut media = picks.media(catalog, songs);
-            media[row] = choice;
-            requests.push(Request::Play(media, row));
-        }
-    }
-
-    /// A song's right-click menu: edit its info, favourite it.
-    fn song_menu(
-        &mut self,
-        ui: &mut egui::Ui,
-        catalog: &Arc<Catalog>,
-        songs: &[usize],
-        picks: Picks<'_>,
-        requests: &mut Vec<Request>,
-    ) {
-        let Some((index, at)) = self.shell.pages.song_menu else {
-            return;
-        };
-        if !songs.contains(&index) {
-            self.shell.pages.song_menu = None;
-            return;
-        }
-        let song = &catalog.songs[index];
-        let identified = song.identified();
-        let mut close = false;
-        let area = egui::Area::new(ui.id().with("song-menu"))
-            .order(egui::Order::Foreground)
-            .fixed_pos(at)
-            .show(ui.ctx(), |ui| {
-                egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    if ui.button(tr::library_manage_versions()).clicked() {
-                        self.shell
-                            .pages
-                            .manage_versions(picks.version(catalog, index).file.media);
-                        close = true;
+        for event in events.into_iter().filter(|e| !e.secondary) {
+            let file = &catalog.songs[songs[event.row]].file;
+            if event.double {
+                if !file.unavailable {
+                    let media = playable(catalog, songs);
+                    if let Some(start) = media.iter().position(|&m| m == file.media) {
+                        requests.push(Request::Play(media, start));
                     }
-                    if ui.button(tr::edit_info()).clicked() {
-                        self.shell.pages.edit = Some(EditDialog::song(catalog, index));
-                        close = true;
-                    }
-                    let favourite = if song.favourite {
-                        tr::favourite_remove()
-                    } else {
-                        tr::favourite_add()
-                    };
-                    let response = ui.add_enabled(identified, egui::Button::new(favourite));
-                    if !identified {
-                        response.on_disabled_hover_text(tr::favourite_unidentified());
-                    } else if response.clicked() {
-                        requests.push(Request::Mutate(Mutation::FavouriteSongs {
-                            content_ids: song.content_ids().map(str::to_owned).collect(),
-                            on: !song.favourite,
-                        }));
-                        close = true;
-                    }
-                });
-            });
-        if close
-            || (ui.input(|i| i.pointer.any_pressed()) && !area.response.contains_pointer())
-            || ui.input(|i| i.key_pressed(egui::Key::Escape))
-        {
-            self.shell.pages.song_menu = None;
+                }
+            } else {
+                selection.select(catalog, songs, event.row, ui.input(|i| i.modifiers));
+                ui.ctx().request_repaint();
+            }
         }
+        self.shell.pages.selection = selection;
     }
 
     fn songs_page(
@@ -2067,6 +2002,7 @@ impl PlayerApp {
                 i == 3,
             ) {
                 self.shell.pages.codec = *filter;
+                self.shell.pages.selection.clear();
             }
         }
         let state = &mut self.shell.pages;
@@ -2080,18 +2016,13 @@ impl PlayerApp {
                     .flat_map(|a| a.songs.iter().copied())
                     .filter(|&s| {
                         filter == CodecFilter::Demo
-                            || passes(filter, song_codecs(&catalog.songs[s]))
+                            || passes(filter, [catalog.songs[s].format.codec])
                     })
                     .collect::<Vec<_>>();
                 order.arrange(catalog, &mut songs, descending);
                 songs
             });
-        let preferred = filter.codec().or(state.preferred);
-        let mut facts = song_summary(catalog, &songs, preferred);
-        if catalog.copies > 0 {
-            facts.push_str(" · ");
-            facts.push_str(&tr::library_copies(catalog.copies));
-        }
+        let facts = song_summary(catalog, &songs);
         band_summary(ui, band.with_max_x(group.left()), &tr::nav_songs(), &facts);
         play_tools(
             ui,
@@ -2099,7 +2030,6 @@ impl PlayerApp {
             &tr::library_play_all(),
             catalog,
             &songs,
-            Picks::regular(preferred),
             requests,
         );
         self.song_table(ui, body, catalog, &songs, true, "songs", requests);
@@ -2164,7 +2094,6 @@ impl PlayerApp {
         }
         let [bookmark, random, play] = tracks.tail(band);
         let left = band.with_max_x(tracks.control_left);
-        let preferred = state.preferred;
         let label = tr::library_play_all();
         let empty = match state.favourites {
             FavouritesTab::Songs => {
@@ -2172,17 +2101,9 @@ impl PlayerApp {
                     ui,
                     left,
                     &tr::nav_favourites(),
-                    &song_summary(catalog, &songs, preferred),
+                    &song_summary(catalog, &songs),
                 );
-                play_tools(
-                    ui,
-                    [random, play],
-                    &label,
-                    catalog,
-                    &songs,
-                    Picks::regular(preferred),
-                    requests,
-                );
+                play_tools(ui, [random, play], &label, catalog, &songs, requests);
                 songs.is_empty()
             }
             FavouritesTab::Albums => {
@@ -2214,7 +2135,7 @@ impl PlayerApp {
                         .iter()
                         .flat_map(|&a| catalog.albums[a].songs.iter().copied())
                         .collect::<Vec<_>>();
-                    requests.push(Request::Play(defaults(catalog, &all, preferred), 0));
+                    requests.push(Request::Play(playable(catalog, &all), 0));
                 }
                 albums.is_empty()
             }
@@ -2228,15 +2149,7 @@ impl PlayerApp {
                         false,
                         false,
                     );
-                    play_tools(
-                        ui,
-                        [random, play],
-                        &label,
-                        catalog,
-                        &[],
-                        Picks::regular(preferred),
-                        requests,
-                    );
+                    play_tools(ui, [random, play], &label, catalog, &[], requests);
                 }
                 artists.is_empty()
             }
@@ -2583,23 +2496,6 @@ impl PlayerApp {
             }
         }
         self.playlist_footer(ui, content.with_min_y(split), &summaries);
-        if let Some((current, choice)) = self.show_versions(ui.ctx(), true)
-            && let Some(list) = &self.library.browse
-            && let Some(index) = list.entries.iter().position(|entry| entry.media == current)
-        {
-            if current == choice {
-                self.play_browsed_entry(list.entries[index].id);
-            } else {
-                let mut media: Vec<_> = list.entries.iter().map(|entry| entry.media).collect();
-                media[index] = choice;
-                self.handle_playlist_action(crate::playlist_ui::Action::Mutate(
-                    Mutation::PlayNow {
-                        media,
-                        start: index,
-                    },
-                ));
-            }
-        }
     }
 
     fn playlist_footer(
@@ -2638,19 +2534,29 @@ impl PlayerApp {
                 self.handle_playlist_action(action);
             }
         }
-        let current = self.browse.playlist;
         let more = button(ui, next(32.), "⋯", false, selected);
         egui::Popup::menu(&more).show(|ui| {
+            let Some(list) = self.library.browse.clone() else {
+                return;
+            };
             for (label, remove) in [
                 (tr::playlist_copy_to(), false),
                 (tr::playlist_move_to(), true),
             ] {
+                if remove && list.summary.now_playing {
+                    continue;
+                }
                 ui.menu_button(label, |ui| {
-                    for p in summaries.iter().filter(|p| Some(p.id) != current) {
-                        if ui.button(p.display_name()).clicked() {
-                            self.handle_playlist_action(Action::Transfer { to: p.id, remove });
-                            ui.close();
-                        }
+                    if let Some(action) =
+                        files::destinations(ui, summaries, Some(list.summary.id), remove, || {
+                            list.entries
+                                .iter()
+                                .filter(|e| self.browse.selected.contains(&e.id))
+                                .map(|e| e.media)
+                                .collect()
+                        })
+                    {
+                        self.handle_playlist_action(action);
                     }
                 });
             }
@@ -2737,22 +2643,6 @@ impl PlayerApp {
     }
 }
 
-pub(crate) fn version_choice(version: &Version) -> String {
-    let format = &version.format;
-    let mut label = codec_label(format);
-    let layout = layout_text(format);
-    if layout != "—" && !label.ends_with(&layout) {
-        label = format!("{label}   {layout}");
-    }
-    if let Some(duration) = format.duration_ms {
-        label = format!("{label}   {}.{:03}", clock(duration), duration % 1000);
-    }
-    if let Some(rate) = format.data_rate_kbps {
-        label = format!("{label}   {rate} kb/s");
-    }
-    format!("{label}   {}", version.title)
-}
-
 /// A small level mark for the playing row, in place of its number.
 fn paint_level(painter: &egui::Painter, cell: Rect) {
     let base = pos2(cell.right() - 22.0, cell.center().y + 6.0);
@@ -2783,19 +2673,9 @@ fn shuffle_in_place<T>(items: &mut [T]) {
     }
 }
 
-pub(crate) fn chevron(painter: &egui::Painter, cell: Rect) {
-    let c = pos2(cell.right() - 12., cell.center().y);
-    painter.add(egui::Shape::convex_polygon(
-        vec![c + vec2(-4., -2.), c + vec2(4., -2.), c + vec2(0., 2.)],
-        theme::ACCENT_TEXT,
-        Stroke::NONE,
-    ));
-}
-
 /// A click on a row.
 struct RowEvent {
     row: usize,
-    column: usize,
     double: bool,
     /// A right click, for the row's menu.
     secondary: bool,
@@ -2832,9 +2712,19 @@ pub(super) fn favourite_button(
     .then_some(!on)
 }
 
+#[derive(Clone, Copy)]
+enum TableKind {
+    Albums,
+    Files { covers: bool },
+}
+
 /// A ruled table: the header on the side colour, equal-height rows, column
 /// lines running to the bottom of the area even below the last row. Rows
 /// are virtual: only those on screen are painted.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "shared table geometry and painting callback"
+)]
 fn table(
     ui: &mut egui::Ui,
     area: Rect,
@@ -2842,13 +2732,45 @@ fn table(
     columns: &[Column],
     rows: usize,
     lit: Option<usize>,
+    kind: TableKind,
     mut paint: impl FnMut(&egui::Painter, usize, &[Rect], Rect, &egui::Response),
 ) -> Vec<RowEvent> {
     let painter = ui.painter_at(area);
-    let header = Rect::from_min_size(area.min, vec2(area.width(), grid::HEADER));
+    let file_rows = matches!(kind, TableKind::Files { .. });
+    let header_height = if file_rows {
+        library_grid::FILE_HEIGHT
+    } else {
+        grid::HEADER
+    };
+    let header = Rect::from_min_size(area.min, vec2(area.width(), header_height));
     painter.rect_filled(header, 0.0, theme::SIDE);
-    let header_cells = cells(columns, header, header.top(), grid::HEADER);
+    let header_cells = cells(columns, header, header.top(), header_height);
     for (c, (cell, column)) in header_cells.iter().zip(columns).enumerate() {
+        if let TableKind::Files { covers } = kind {
+            if c == 1 {
+                let title = if covers {
+                    cell.with_min_x(library_grid::cover(*cell).right())
+                } else {
+                    *cell
+                };
+                library_grid::heading(
+                    &painter,
+                    title,
+                    &column.title,
+                    &tr::library_column_filename(),
+                );
+                continue;
+            }
+            if c == columns.len() - 3 {
+                library_grid::heading(
+                    &painter,
+                    *cell,
+                    &column.title,
+                    &tr::library_column_bitrate(),
+                );
+                continue;
+            }
+        }
         if !column.right && cell.width() < 132. {
             let galley = painter.layout(
                 column.title.clone(),
@@ -2894,9 +2816,19 @@ fn table(
         .show_viewport(&mut child, |ui, viewport| {
             let adjust = grid::scroll_origin_adjustment(ui, body.top());
             ui.add_space(adjust);
-            for i in grid::visible(ui, viewport, rows) {
+            let range = if file_rows {
+                library_grid::visible_files(ui, viewport, rows)
+            } else {
+                grid::visible(ui, viewport, rows)
+            };
+            for i in range {
+                let height = if file_rows {
+                    library_grid::FILE_HEIGHT
+                } else {
+                    grid::height(i)
+                };
                 let (row, response) =
-                    ui.allocate_exact_size(vec2(body.width(), grid::height(i)), Sense::click());
+                    ui.allocate_exact_size(vec2(body.width(), height), Sense::click());
                 let row = Rect::from_x_y_ranges(body.x_range(), row.y_range());
                 let painter = ui.painter();
                 if lit == Some(i) {
@@ -2915,13 +2847,8 @@ fn table(
                     theme::RULE_SOFT,
                 );
                 if response.clicked() || response.double_clicked() || response.secondary_clicked() {
-                    let x = response.interact_pointer_pos().map_or(row.left(), |p| p.x);
                     events.push(RowEvent {
                         row: i,
-                        column: cells
-                            .iter()
-                            .position(|c| c.x_range().contains(x))
-                            .unwrap_or(0),
                         double: response.double_clicked(),
                         secondary: response.secondary_clicked(),
                     });
@@ -2949,64 +2876,18 @@ mod tests {
         let mut pages = State::default();
         let first = Arc::new(Catalog::default());
         pages.use_catalog(&first);
-        pages.selected = Some(3);
-        pages.manage_versions(MediaId(3));
+        pages.selection.ids.insert(MediaId(3));
         pages.songs.get("all".into(), || vec![3, 1]);
         pages.found = Some(Arc::new(search::Results::default()));
         pages.use_catalog(&first);
-        assert_eq!(pages.selected, Some(3));
+        assert!(pages.selection.ids.contains(&MediaId(3)));
         assert_eq!(pages.songs.get("all".into(), || unreachable!()).len(), 2);
         drop(first);
         assert!(pages.catalog.upgrade().is_none());
 
         pages.use_catalog(&Arc::new(Catalog::default()));
-        assert!(pages.selected.is_none() && pages.versions.is_none());
+        assert!(pages.selection.ids.is_empty());
         assert!(pages.songs.get("all".into(), Vec::new).is_empty());
         assert!(pages.found.is_none());
-    }
-    use crate::media::format::Container;
-
-    fn version(media: i64, codec: MediaCodec) -> Version {
-        Version {
-            file: crate::library::catalog::VersionFile {
-                media: MediaId(media),
-                path: format!("/m/{media}").into(),
-                stamp: None,
-                unavailable: false,
-            },
-            content_id: None,
-            title: "Song".into(),
-            format: Format::new(codec, Container::Mp4),
-            copies: Vec::new(),
-        }
-    }
-
-    #[test]
-    fn the_preferred_codec_picks_a_version_only_where_the_song_has_one() {
-        let song = Song {
-            title: "Song".into(),
-            title_from: Origin::Tag,
-            artist: Name::Unknown,
-            artist_from: Origin::Tag,
-            album: 0,
-            album_artist: None,
-            year: None,
-            genre: None,
-            disc: None,
-            track: None,
-            versions: vec![version(1, MediaCodec::Ac4), version(2, MediaCodec::Eac3)],
-            favourite: false,
-            edited: false,
-        };
-        assert_eq!(preferred_version(&song, None).file.media, MediaId(1));
-        assert_eq!(
-            preferred_version(&song, Some(MediaCodec::Eac3)).file.media,
-            MediaId(2)
-        );
-        // No APAC version: the song keeps its first.
-        assert_eq!(
-            preferred_version(&song, Some(MediaCodec::Apac)).file.media,
-            MediaId(1)
-        );
     }
 }

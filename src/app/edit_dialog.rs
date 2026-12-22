@@ -60,7 +60,7 @@ pub(super) struct EditDialog {
     album: bool,
     // An inferred artist is a hint so entering that exact name is an edit.
     artist_hint: Option<String>,
-    /// What the edit is written under: every version of every song.
+    /// The selected stream or the identified streams in this album.
     content_ids: Vec<String>,
     /// Songs that cannot be edited yet: the scanner has not read them whole.
     unidentified: usize,
@@ -507,7 +507,7 @@ mod tests {
     }
 
     #[test]
-    fn edits_skip_the_whole_song_until_every_version_is_identified() {
+    fn edits_target_one_file_and_album_edits_skip_only_unidentified_rows() {
         let mut rows = [
             make_row(1, "One", Some("a")),
             make_row(2, "One", None),
@@ -522,19 +522,18 @@ mod tests {
             },
         );
         let before = build_with(&rows, &[], &edits, &Favourites::default());
-        assert_eq!(before.songs[0].versions.len(), 2);
-        assert!(!before.songs[0].identified());
-        let single = EditDialog::song(&before, 0);
-        assert!(single.content_ids.is_empty());
+        assert_eq!(before.songs.len(), 3);
+        assert_eq!(EditDialog::song(&before, 0).content_ids, ["a"]);
+        assert!(EditDialog::song(&before, 1).content_ids.is_empty());
         let album = EditDialog::album(&before, 0);
-        assert_eq!(album.content_ids, ["c"]);
+        assert_eq!(album.content_ids, ["a", "c"]);
         assert_eq!(album.unidentified, 1);
-        assert!(!album.edited, "revert must also skip the incomplete song");
+        assert!(album.edited);
 
         rows[1].content_id = Some("b".into());
         let ready = build_with(&rows, &[], &edits, &Favourites::default());
         let mut d = EditDialog::song(&ready, 0);
-        assert_eq!(d.content_ids, ["a", "b"]);
+        assert_eq!(d.content_ids, ["a"]);
         d.set(&tr::library_column_title(), "Updated");
         let patch = d.patch().unwrap();
         for id in d.content_ids {
@@ -542,9 +541,9 @@ mod tests {
             *entry = std::mem::take(entry).merged(&patch);
         }
         let after = build_with(&rows, &[], &edits, &Favourites::default());
-        assert_eq!(after.songs.len(), 2);
-        assert_eq!(after.songs[0].title, "Updated");
-        assert_eq!(after.songs[0].versions.len(), 2);
+        assert_eq!(after.songs.len(), 3);
+        assert_eq!(after.track(MediaId(1)).unwrap().title, "Updated");
+        assert_eq!(after.track(MediaId(2)).unwrap().title, "One");
     }
 
     #[test]

@@ -2,7 +2,7 @@
 use super::{
     Album, Align2, Arc, BROWSER_WIDTH, CELL, Catalog, FIRST_COLUMN_INSET, FontId, Icon, Mutation,
     Page, PlayerApp, Rect, Request, Sense, Tracks, album_title, artist_name, button, codec_name,
-    defaults, egui, hline, icon_button, inset, play_tools, pos2, song_summary, text, theme,
+    egui, hline, icon_button, inset, play_tools, playable, pos2, song_summary, text, theme,
     top_band, tr, vec2, vline,
 };
 use crate::library::catalog::Artist;
@@ -176,7 +176,7 @@ impl PlayerApp {
             if double {
                 let songs = artist_tracks(artist, catalog, None);
                 if !songs.is_empty() {
-                    requests.push(Request::Play(defaults(catalog, &songs, state.preferred), 0));
+                    requests.push(Request::Play(playable(catalog, &songs), 0));
                 }
             }
         }
@@ -197,7 +197,6 @@ impl PlayerApp {
         };
         selection.album = album.map(|a| catalog.albums[a].key.clone());
         let songs = artist_tracks(artist, catalog, album);
-        let preferred = self.shell.pages.preferred;
         if saved {
             super::band_summary(
                 ui,
@@ -214,7 +213,7 @@ impl PlayerApp {
             let summary = format!(
                 "{} · {}",
                 tr::library_album_count(artist.albums.len()),
-                song_summary(catalog, &songs, preferred)
+                song_summary(catalog, &songs)
             );
             let width = info.width() - 28.;
             text(
@@ -259,7 +258,6 @@ impl PlayerApp {
             &tr::library_play_all(),
             catalog,
             &songs,
-            super::Picks::regular(preferred),
             requests,
         );
         let key = format!("{id}-{}-{album:?}", artist.name);
@@ -542,7 +540,7 @@ fn artist_list(
             if let Some(format) = artist
                 .songs
                 .first()
-                .map(|&idx| catalog.songs[idx].versions[0].format.codec)
+                .map(|&idx| catalog.songs[idx].format.codec)
             {
                 painter.text(
                     pos2(rect.right() - 13., rect.top() + 39.),

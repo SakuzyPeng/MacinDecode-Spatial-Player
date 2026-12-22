@@ -19,23 +19,13 @@ library-column-artist = Artist
 library-column-year = Year
 library-column-genre = Genre
 library-column-songs = Songs
-library-column-version = Version
 library-column-layout = Objects / channels
 library-column-duration = Duration
 library-back = Back
 library-album-position = Album { $index } of { $total }
 library-shuffle-play = Shuffle play
 library-play-all = Play all
-library-titles-from-file-names = { $count ->
-    [one] { $count } title is the file name
-   *[other] { $count } titles are file names
-}
-library-songs-with-versions = { $count ->
-    [one] { $count } song has more than one version
-   *[other] { $count } songs have more than one version
-}
 library-not-found = This is no longer in the library.
-library-versions = Versions
 library-song-count = { $count ->
     [one] { $count } song
    *[other] { $count } songs
@@ -51,14 +41,8 @@ library-missing-count = { $count ->
 library-order-album = Album order
 library-order-title = Title
 library-order-artist = Artist
-library-search-hint = Title, artist, album or codec…
+library-search-hint = Title, file, artist or codec…
 library-search-empty = Type to search every song in the library.
-library-copies = { $count ->
-    [one] { $count } identical copy not listed
-   *[other] { $count } identical copies not listed
-}
-library-version-default = First version
-library-version-hint = Which version every song plays when it has one in this codec
 
 ## Edit info and favourites (stage 4).
 edit-info = Edit info…
@@ -69,7 +53,7 @@ edit-inferred-artist = { $artist } (inferred, type to confirm)
 edit-disc = Disc
 edit-track = Track
 edit-note = Saved in the library; the audio files are not changed. Clear a field to use the file's own value.
-edit-unidentified = Editing is available once all versions have been scanned.
+edit-unidentified = Wait for this file to finish scanning before editing.
 edit-partly-unidentified = { $count ->
     [one] One song has not been read whole yet and keeps its own values.
    *[other] { $count } songs have not been read whole yet and keep their own values.
@@ -83,7 +67,7 @@ edit-reverted = Edits reverted to the original file values.
 edit-cancel = Cancel
 favourite-add = Add to favourites
 favourite-remove = Remove from favourites
-favourite-unidentified = Wait until all versions have been scanned to change favourites.
+favourite-unidentified = Wait for the selected files to finish scanning.
 favourites-empty = No favourites here yet. Right-click a song, or use the bookmark on an album or an artist.
 
 library-artist-by-count = Songs ↓
@@ -102,16 +86,29 @@ library-clear-search = Clear search
 
 library-column-codecs = Codecs
 
-library-manage-versions = Manage versions and files
-library-version-current = Current version
-library-version-playing = Playing
-library-version-copy = Identical copy
 library-copy-path = Copy path
 library-remove-file = Remove from library
 library-trash-file = Move to Trash
-library-remove-confirm = Remove just this file from the library? The source file and playlists will be kept. Scans will skip this path until you add the file manually.
-library-trash-confirm = Move this source file to the system Trash? It will also be removed from the library and all playlists. Other files will be kept.
+library-remove-confirm = Remove the selected files from the library ({ $count })? Source files and playlists will be kept. Scans will skip these paths until you add the files manually.
+library-trash-confirm = Move the selected source files to the system Trash ({ $count })? They will also be removed from the library and every playlist.
 library-file-removed = Removed from the library. The file and playlists were kept.
-library-file-trashed = File moved to Trash and removed from the library and playlists.
+library-file-trashed = Moved to Trash and removed from the library and all playlists.
 library-versions-close = Close
 library-file-unavailable = File unavailable
+library-column-filename = File name
+library-column-bitrate = Bit rate
+library-column-codec = Codec
+library-column-files = Files
+library-file-count = { $count ->
+    [one] One file
+   *[other] { $count } files
+}
+library-play-selection = Play selection
+library-add-to-playlist = Add to playlist
+library-create-add = New playlist and add…
+library-audition = Play another version
+library-remove-from-list = Remove from this playlist
+library-selection-hint = Right-click for actions · Esc to clear
+library-unavailable-count = Unavailable · { $count }
+library-skipped-files = Skipped { $count } unavailable or unverified files.
+library-removal-failed = Removed { $done } · Failed { $failed }

@@ -1,10 +1,9 @@
-//! Live search results are scoped to one immutable catalog. A hit may
-//! belong to an alternate file of a song, so keep the edition with the hit.
+//! Search each file in the immutable catalog and queue exactly the matches.
 use super::{
-    Align2, Arc, CELL, Catalog, CodecFilter, Color32, FontId, Icon, MediaCodec, Page, Picks,
-    PlayerApp, Rect, Request, Sense, SongOrder, Tracks, Version, band_summary, button, clock,
-    codec_label, codec_name, egui, hline, inset, layout_text, paint_icon, play_tools, pos2, text,
-    theme, top_band, tr, vec2, vline,
+    Align2, Arc, CELL, Catalog, CodecFilter, Color32, FontId, Icon, MediaCodec, Page, PlayerApp,
+    Rect, Request, Sense, Song, SongOrder, Tracks, band_summary, button, clock, codec_label,
+    codec_name, egui, hline, inset, layout_text, paint_icon, play_tools, pos2, text, theme,
+    top_band, tr, vec2, vline,
 };
 use crate::app::settings_rows as rows;
 
@@ -13,7 +12,6 @@ pub(super) struct Results {
     key: String,
     pub query: String,
     songs: Vec<usize>,
-    pub editions: Vec<usize>,
     albums: Vec<usize>,
     artist: Option<String>,
     duration: u64,
@@ -23,12 +21,15 @@ fn has(value: Option<&str>, query: &str) -> bool {
     value.is_some_and(|s| s.to_lowercase().contains(query))
 }
 
-fn version_hit(version: &Version, query: &str) -> bool {
+fn version_hit(version: &Song, query: &str) -> bool {
     let format = &version.format;
     version.title.to_lowercase().contains(query)
         || version
-            .files()
-            .any(|file| file.path.to_string_lossy().to_lowercase().contains(query))
+            .file
+            .path
+            .to_string_lossy()
+            .to_lowercase()
+            .contains(query)
         || format
             .data_rate_kbps
             .is_some_and(|rate| format!("{rate} kb/s").contains(query))
@@ -43,14 +44,10 @@ impl Results {
         catalog: &Catalog,
         query: String,
         filter: CodecFilter,
-        preferred: Option<MediaCodec>,
         order: SongOrder,
         descending: bool,
     ) -> Self {
-        let mut found = Self {
-            editions: vec![0; catalog.songs.len()],
-            ..Self::default()
-        };
+        let mut found = Self::default();
         for (a, album) in catalog.albums.iter().enumerate() {
             let album_hit = has(album.title.named(), &query) || has(album.artist.named(), &query);
             let mut related = false;
@@ -58,24 +55,18 @@ impl Results {
                 let song = &catalog.songs[i];
                 let by_artist = has(song.artist.named(), &query);
                 let shared = album_hit || by_artist || song.title.to_lowercase().contains(&query);
-                let Some((index, version)) = song
-                    .versions
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, v)| {
-                        filter.codec().is_none_or(|codec| v.format.codec == codec)
-                            && (shared || version_hit(v, &query))
-                    })
-                    .min_by_key(|(_, v)| (v.file.unavailable, Some(v.format.codec) != preferred))
-                else {
+                if filter
+                    .codec()
+                    .is_some_and(|codec| song.format.codec != codec)
+                    || !(shared || version_hit(song, &query))
+                {
                     continue;
-                };
-                found.editions[i] = index;
+                }
                 found.songs.push(i);
-                found.duration += version.format.duration_ms.unwrap_or_default();
+                found.duration += song.format.duration_ms.unwrap_or_default();
                 related |= album_hit
                     || by_artist
-                    || codec_name(version.format.codec)
+                    || codec_name(song.format.codec)
                         .to_lowercase()
                         .contains(&query);
                 if by_artist && found.artist.is_none() {
@@ -257,9 +248,8 @@ impl PlayerApp {
         });
         let query = state.query.trim().to_lowercase();
         let key = format!(
-            "{:?}/{:?}/{:?}/{:?}/{:?}/{query}",
+            "{:?}/{:?}/{:?}/{:?}/{query}",
             state.search_codec,
-            state.preferred,
             state.order,
             state.descending,
             crate::i18n::language()
@@ -272,15 +262,13 @@ impl PlayerApp {
                     catalog,
                     query,
                     state.search_codec,
-                    state.preferred,
                     state.order,
                     state.descending,
                 )
             };
             results.key = key;
             state.found = Some(Arc::new(results));
-            state.versions = None;
-            state.song_menu = None;
+            state.selection.clear();
         }
         let found = Arc::clone(state.found.as_ref().expect("search just resolved"));
         let summary = if found.query.is_empty() {
@@ -288,7 +276,7 @@ impl PlayerApp {
         } else {
             format!(
                 "{} · {}",
-                tr::library_song_count(found.songs.len()),
+                tr::library_file_count(found.songs.len()),
                 clock(found.duration)
             )
         };
@@ -304,10 +292,6 @@ impl PlayerApp {
             &tr::library_play_results(),
             catalog,
             &found.songs,
-            Picks {
-                preferred: state.preferred,
-                found: Some(&found),
-            },
             requests,
         );
         if found.songs.is_empty() {

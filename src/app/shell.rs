@@ -21,8 +21,7 @@ pub(super) const BOTTOM_BAND: f32 = 93.0;
 pub(super) const CONTROL_WIDTH: f32 = 330.0;
 const ICON_BUTTON: f32 = 30.0;
 
-/// Override only fields the listener edited. A folded version can have
-/// different file tags from the song the catalog chose to represent it.
+/// Prefer explicit edits. The playlist may have fresher tags than the catalog.
 pub(super) fn track_title<'a>(
     song: Option<&'a Song>,
     info: &'a MediaInfo,
@@ -84,10 +83,11 @@ impl Page {
         let mut targets = old.albums[index]
             .songs
             .iter()
-            .flat_map(|&s| &old.songs[s].versions)
+            .map(|&s| &old.songs[s])
             .filter_map(|v| {
                 let id = v.content_id.as_ref()?;
-                let (song, current) = v.files().find_map(|file| new.version_for(file.media))?;
+                let song = new.song_for(v.file.media)?;
+                let current = &new.songs[song];
                 (current.content_id.as_ref() == Some(id)).then_some(new.songs[song].album)
             });
         // A revert can split an album across several folders. Avoid
@@ -1364,9 +1364,7 @@ impl PlayerApp {
                     .cloned()
                     .unwrap_or_default();
                 let catalog = &self.library.catalog;
-                let song = catalog
-                    .version_for(entry.media)
-                    .map(|(i, _)| &catalog.songs[i]);
+                let song = catalog.track(entry.media);
                 painter.text(
                     pos2(rect.left() + 36.0, rect.center().y),
                     Align2::RIGHT_CENTER,

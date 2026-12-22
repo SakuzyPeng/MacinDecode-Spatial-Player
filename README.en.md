@@ -46,8 +46,8 @@ Default builds include embedded PoseBridge BLE/USB head tracking and device cont
 - **Keep several playlists.** Create, rename, reorder, drag, copy or move items between lists. Close
   the app and it comes back to the same track and position, paused.
 - **Browse the library by album, song and artist.** Tags and covers come from the files; compilations,
-  discs and same-named albums are grouped by rule. One song's AC-4 and E-AC-3 releases are listed as its
-  versions, and identical copies appear once.
+  discs and same-named albums are grouped by rule. Each file has its own row. Compare versions,
+  manage copies and add a selection to a playlist.
 - **Fix tags and keep favourites.** Correct a wrong or missing tag in the player; the edit lives in the
   library and the audio file is never written. Songs, albums and artists can be favourites. Both survive
   renaming and moving the files. See the [manual](docs/MANUAL.en.md#edit-info).

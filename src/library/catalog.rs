@@ -8,10 +8,8 @@
 //!
 //! - "Various artists" and "unknown" are enum values the interface formats,
 //!   never strings stored in a name.
-//! - Nothing is folded away on a guess. Only rows holding the same content ID
-//!   (copies of one encoded stream) become one item; other files of one song,
-//!   such as its AC-4 and E-AC-3 releases, are listed side by side as
-//!   versions of it.
+//! - Each supported path owns a row. Sibling releases stay adjacent and
+//!   vote once on album credits, without hiding copies or merging their tags.
 //!
 //! An album's `key` is derived from its members and changes when they change:
 //! it only serves navigation within a session and is never stored.
@@ -71,7 +69,7 @@ impl AlbumArtist {
     }
 }
 
-/// Identity of the exact file displayed, including folded copies.
+/// Identity of the exact file displayed, including the last verified file stamp.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VersionFile {
     pub media: MediaId,
@@ -91,27 +89,14 @@ impl From<&Row> for VersionFile {
     }
 }
 
-/// Copies with the same content ID are one version.
-#[derive(Debug, Clone)]
-pub struct Version {
-    pub file: VersionFile,
-    /// The key of this version's edits and favourite; `None` until the
-    /// scanner has read the whole track.
-    pub content_id: Option<String>,
-    /// This file's own title, which may carry a suffix such as "(Dolby Atmos)".
-    pub title: String,
-    pub format: Format,
-    pub copies: Vec<VersionFile>,
-}
-
-impl Version {
-    pub fn files(&self) -> impl Iterator<Item = &VersionFile> {
-        std::iter::once(&self.file).chain(&self.copies)
-    }
-}
-
+/// A row in the library corresponds to exactly one file.
 #[derive(Debug, Clone)]
 pub struct Song {
+    pub file: VersionFile,
+    pub format: Format,
+    pub content_id: Option<String>,
+    /// Contiguous siblings in `Catalog::songs`, for comparisons and file names.
+    pub siblings: std::ops::Range<usize>,
     pub title: String,
     pub title_from: Origin,
     pub artist: Name,
@@ -124,32 +109,20 @@ pub struct Song {
     pub genre: Option<String>,
     pub disc: Option<u16>,
     pub track: Option<u16>,
-    /// At least one; the first is the one played by default.
-    pub versions: Vec<Version>,
-    /// Any of its versions is a favourite song.
     pub favourite: bool,
-    /// Any of its versions carries the user's edits.
+    /// Has a content-keyed metadata override.
     pub edited: bool,
 }
 
 impl Song {
-    pub fn multiple_files(&self) -> bool {
-        self.versions.len() > 1 || !self.versions[0].copies.is_empty()
-    }
-
-    /// Mutations must reach every version. Writing only the known IDs could
-    /// split one song into two as soon as its edited title takes effect.
     pub fn identified(&self) -> bool {
-        self.versions.iter().all(|v| v.content_id.is_some())
+        self.content_id.is_some()
     }
-
-    /// Known keys for display, including during a scan. Check `identified`
-    /// before using these to edit or favourite the song.
     pub fn content_ids(&self) -> impl Iterator<Item = &str> {
-        self.versions.iter().filter_map(|v| v.content_id.as_deref())
+        self.content_id.as_deref().into_iter()
     }
     pub fn duration_ms(&self) -> Option<u64> {
-        self.versions[0].format.duration_ms
+        self.format.duration_ms
     }
 }
 
@@ -168,22 +141,10 @@ pub struct Album {
     pub songs: Vec<usize>,
     /// Every codec among the songs' versions, in [`codec_rank`] order.
     pub codecs: Vec<MediaCodec>,
-    /// The default versions' durations; songs without one add nothing.
+    /// Total duration of the files in the album.
     pub duration_ms: u64,
-    /// Songs whose title is the file name.
-    pub untitled: usize,
     /// Any of its songs is in a favourite album group.
     pub favourite: bool,
-}
-
-impl Album {
-    /// Songs with more than one version.
-    pub fn versioned(&self, catalog: &Catalog) -> usize {
-        self.songs
-            .iter()
-            .filter(|&&s| catalog.songs[s].versions.len() > 1)
-            .count()
-    }
 }
 
 #[derive(Debug, Clone)]
@@ -201,18 +162,18 @@ pub struct Catalog {
     pub songs: Vec<Song>,
     pub albums: Vec<Album>,
     pub artists: Vec<Artist>,
-    /// Each media row, including folded copies, maps to a song and version.
-    by_media: HashMap<MediaId, (usize, usize)>,
+    by_media: HashMap<MediaId, usize>,
     /// Distinct accessible songs indexed in each watched folder.
     pub folder_counts: HashMap<RootId, usize>,
-    /// Rows not listed because another row holds the same content.
-    pub copies: usize,
 }
 
 impl Catalog {
-    pub fn version_for(&self, media: MediaId) -> Option<(usize, &Version)> {
-        let &(song, version) = self.by_media.get(&media)?;
-        Some((song, &self.songs[song].versions[version]))
+    pub fn song_for(&self, media: MediaId) -> Option<usize> {
+        self.by_media.get(&media).copied()
+    }
+
+    pub fn track(&self, media: MediaId) -> Option<&Song> {
+        self.song_for(media).map(|i| &self.songs[i])
     }
 
     /// The representative spelling may change when albums are reordered.
@@ -294,10 +255,9 @@ pub fn build_with(
     edits: &Overrides,
     favourites: &Favourites,
 ) -> Catalog {
-    let Folded { kept, aliases } = fold_copies(rows);
     let unedited = TrackOverride::default();
-    let mut pending: Vec<Pending> = Vec::with_capacity(kept.len());
-    for &row in &kept {
+    let mut pending: Vec<Pending> = Vec::with_capacity(rows.len());
+    for row in rows {
         let Some(format) = row.info.format.as_ref() else {
             continue;
         };
@@ -419,7 +379,8 @@ pub fn build_with(
         let first_song = songs.len();
         let mut tagged = Vec::new();
         let mut user = Vec::new();
-        for group in versions_of(&pending, &members) {
+        let mut representatives = Vec::new();
+        for mut group in versions_of(&pending, &members) {
             let chosen = group
                 .iter()
                 .find_map(|&i| pending[i].edit.album_artist.as_deref());
@@ -429,13 +390,27 @@ pub fn build_with(
             } else if let Some(name) = tag {
                 tagged.push(name);
             }
-            songs.push(song(&pending, &group, album, chosen.or(tag)));
+            group.sort_by_key(|&i| {
+                let p = &pending[i];
+                (p.row.unavailable, codec_rank(p.format.codec), &p.row.path)
+            });
+            let siblings = songs.len()..songs.len() + group.len();
+            representatives.push(siblings.start);
+            for i in group {
+                songs.push(song(&pending[i], album, siblings.clone()));
+            }
         }
         // The user's album artist outranks the tags; the group key already
         // keeps songs with different ones apart.
         let (artist, artist_from) = match majority(&user) {
             Some(name) => (AlbumArtist::Named(name), Origin::UserEdit),
-            None => album_artist(&songs[first_song..], &tagged),
+            None => album_artist(
+                &representatives
+                    .iter()
+                    .map(|&i| &songs[i])
+                    .collect::<Vec<_>>(),
+                &tagged,
+            ),
         };
         // Year and genre come from the first song that has one, so a few
         // untagged songs cannot clear them.
@@ -458,7 +433,10 @@ pub fn build_with(
 
         let mut indexes: Vec<usize> = (first_song..songs.len()).collect();
         indexes.sort_by(|&a, &b| {
-            let (a, b) = (&songs[a], &songs[b]);
+            let (a, b) = (
+                &songs[songs[a].siblings.start],
+                &songs[songs[b].siblings.start],
+            );
             a.disc
                 .unwrap_or(u16::MAX)
                 .cmp(&b.disc.unwrap_or(u16::MAX))
@@ -469,10 +447,7 @@ pub fn build_with(
                 )
                 .then_with(|| a.title.cmp(&b.title))
         });
-        let mut codecs: Vec<MediaCodec> = indexes
-            .iter()
-            .flat_map(|&s| songs[s].versions.iter().map(|v| v.format.codec))
-            .collect();
+        let mut codecs: Vec<MediaCodec> = indexes.iter().map(|&s| songs[s].format.codec).collect();
         codecs.sort_by_key(|&c| codec_rank(c));
         codecs.dedup();
         albums.push(Album {
@@ -485,37 +460,26 @@ pub fn build_with(
             genre,
             cover,
             duration_ms: indexes.iter().filter_map(|&s| songs[s].duration_ms()).sum(),
-            untitled: indexes
-                .iter()
-                .filter(|&&s| songs[s].title_from == Origin::FileName)
-                .count(),
             favourite: false,
             songs: indexes,
             codecs,
         });
     }
-    let mut catalog = sort_albums(albums, songs, aliases.len());
-    catalog.by_media.reserve(kept.len() + aliases.len());
-    for (s, song) in catalog.songs.iter().enumerate() {
-        for (v, version) in song.versions.iter().enumerate() {
-            catalog.by_media.insert(version.file.media, (s, v));
-        }
-    }
-    for (row, slot) in aliases {
-        let (song, version) = catalog.by_media[&kept[slot].media];
-        catalog.by_media.insert(row.media, (song, version));
-        catalog.songs[song].versions[version]
-            .copies
-            .push(row.into());
-    }
-    // Count after folding, off the UI thread. A track with several versions
+    let mut catalog = sort_albums(albums, songs);
+    catalog.by_media = catalog
+        .songs
+        .iter()
+        .enumerate()
+        .map(|(i, s)| (s.file.media, i))
+        .collect();
+    // Count on the worker. A track with several versions
     // or identical copies counts once in each folder that can play it.
     let mut counted = HashSet::new();
     for row in rows {
         if let Some(root) = row.root
             && !row.unavailable
-            && let Some(&(song, _)) = catalog.by_media.get(&row.media)
-            && counted.insert((root, song))
+            && let Some(song) = catalog.track(row.media)
+            && counted.insert((root, song.siblings.start))
         {
             *catalog.folder_counts.entry(root).or_default() += 1;
         }
@@ -547,11 +511,11 @@ fn mark_favourites(catalog: &mut Catalog, favourites: &Favourites) {
     }
 }
 
-fn album_artist(songs: &[Song], tagged: &[&str]) -> (AlbumArtist, Origin) {
+fn album_artist(songs: &[&Song], tagged: &[&str]) -> (AlbumArtist, Origin) {
     if let Some(name) = majority(tagged) {
         return (AlbumArtist::Named(name), Origin::Tag);
     }
-    let first = &songs[0];
+    let first = songs[0];
     if songs.iter().all(|song| song.artist == first.artist) {
         let artist = match &first.artist {
             Name::Named(name) => AlbumArtist::Named(name.clone()),
@@ -570,7 +534,7 @@ fn album_artist(songs: &[Song], tagged: &[&str]) -> (AlbumArtist, Origin) {
 }
 
 /// Albums by artist, then title; known names first.
-fn sort_albums(mut albums: Vec<Album>, mut songs: Vec<Song>, copies: usize) -> Catalog {
+fn sort_albums(mut albums: Vec<Album>, mut songs: Vec<Song>) -> Catalog {
     let rank = |artist: &AlbumArtist| match artist {
         AlbumArtist::Named(name) => (0, name.to_lowercase()),
         AlbumArtist::Various => (1, String::new()),
@@ -603,7 +567,6 @@ fn sort_albums(mut albums: Vec<Album>, mut songs: Vec<Song>, copies: usize) -> C
         artists,
         by_media: HashMap::new(),
         folder_counts: HashMap::new(),
-        copies,
     }
 }
 
@@ -642,46 +605,6 @@ fn artists(albums: &[Album], songs: &[Song]) -> Vec<Artist> {
     artists
 }
 
-struct Folded<'a> {
-    kept: Vec<&'a Row>,
-    /// Point at a slot, since a better representative may replace its row.
-    aliases: Vec<(&'a Row, usize)>,
-}
-
-/// Prefer a present copy, then a library folder, then the first path.
-/// Keep a representative even when every copy is temporarily unavailable.
-fn fold_copies(rows: &[Row]) -> Folded<'_> {
-    fn rank(row: &Row) -> (bool, bool, &Path) {
-        (row.unavailable, row.root.is_none(), &row.path)
-    }
-    let mut by_content: HashMap<&str, usize> = HashMap::new();
-    let mut kept: Vec<&Row> = Vec::with_capacity(rows.len());
-    let mut aliases = Vec::new();
-    for row in rows {
-        if row.info.format.is_none() {
-            continue;
-        }
-        if let Some(at) = row
-            .content_id
-            .as_deref()
-            .and_then(|id| by_content.get(id).copied())
-        {
-            let other = if rank(row) < rank(kept[at]) {
-                std::mem::replace(&mut kept[at], row)
-            } else {
-                row
-            };
-            aliases.push((other, at));
-        } else {
-            if let Some(id) = row.content_id.as_deref() {
-                by_content.insert(id, kept.len());
-            }
-            kept.push(row);
-        }
-    }
-    Folded { kept, aliases }
-}
-
 /// Songs of one album, each a list of members that are versions of it.
 ///
 /// Members are versions of one song when their titles agree once trailing
@@ -718,77 +641,32 @@ fn same_song(a: &Pending, b: &Pending) -> bool {
     agree(tags.0.disc, tags.1.disc) && agree(tags.0.track, tags.1.track) && durations
 }
 
-fn song(pending: &[Pending], group: &[usize], album: usize, album_artist: Option<&str>) -> Song {
-    let mut versions: Vec<&Pending> = group.iter().map(|&i| &pending[i]).collect();
-    versions.sort_by(|a, b| {
-        (a.row.unavailable, codec_rank(a.format.codec), &a.row.path).cmp(&(
-            b.row.unavailable,
-            codec_rank(b.format.codec),
-            &b.row.path,
-        ))
-    });
-    // A user's title names the song; otherwise the plainest tagged one,
-    // "Song" rather than "Song (Dolby Atmos)", which names one version of it.
-    let rank = |from: Origin| match from {
-        Origin::UserEdit => 0,
-        Origin::Tag => 1,
-        _ => 2,
-    };
-    let named = versions
-        .iter()
-        .min_by_key(|p| (rank(p.title_from), p.title.chars().count()))
-        .copied()
-        .unwrap_or(versions[0]);
-    let artist = versions
-        .iter()
-        .min_by_key(|p| rank(p.artist_from))
-        .copied()
-        .unwrap_or(versions[0]);
-    let mode = |pick: fn(&Pending) -> Option<u16>| {
-        let values: Vec<u16> = versions.iter().filter_map(|p| pick(p)).collect();
-        let mut counts: HashMap<u16, usize> = HashMap::new();
-        for value in &values {
-            *counts.entry(*value).or_default() += 1;
-        }
-        counts
-            .into_iter()
-            .max_by(|a, b| a.1.cmp(&b.1).then(b.0.cmp(&a.0)))
-            .map(|(value, _)| value)
-    };
+fn song(p: &Pending<'_>, album: usize, siblings: std::ops::Range<usize>) -> Song {
     Song {
-        title: named.title.clone(),
-        title_from: named.title_from,
-        artist: artist.artist.clone(),
-        artist_from: artist.artist_from,
+        file: p.row.into(),
+        content_id: p.row.content_id.clone(),
+        format: p.format.clone(),
+        siblings,
+        title: p.title.clone(),
+        title_from: p.title_from,
+        artist: p.artist.clone(),
+        artist_from: p.artist_from,
         album,
-        album_artist: album_artist.map(str::to_owned),
-        year: versions
-            .iter()
-            .find_map(|p| p.edit.year)
-            .or_else(|| versions.iter().find_map(|p| p.row.info.tags.year)),
-        genre: versions
-            .iter()
-            .find_map(|p| p.edit.genre.as_deref())
-            .or_else(|| {
-                versions
-                    .iter()
-                    .find_map(|p| nonempty(p.row.info.tags.genre.as_deref()))
-            })
-            .map(str::to_owned),
-        disc: mode(|p| p.disc),
-        track: mode(|p| p.track),
-        versions: versions
-            .iter()
-            .map(|p| Version {
-                file: p.row.into(),
-                content_id: p.row.content_id.clone(),
-                title: p.title.clone(),
-                format: p.format.clone(),
-                copies: Vec::new(),
-            })
-            .collect(),
+        album_artist: p
+            .edit
+            .album_artist
+            .clone()
+            .or_else(|| p.album_artist.map(str::to_owned)),
+        year: p.edit.year.or(p.row.info.tags.year),
+        genre: p
+            .edit
+            .genre
+            .clone()
+            .or_else(|| nonempty(p.row.info.tags.genre.as_deref()).map(str::to_owned)),
+        disc: p.disc,
+        track: p.track,
         favourite: false,
-        edited: versions.iter().any(|p| !p.edit.is_empty()),
+        edited: !p.edit.is_empty(),
     }
 }
 

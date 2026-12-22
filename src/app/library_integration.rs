@@ -390,7 +390,7 @@ impl PlayerApp {
             }
             Action::Rescan => self.library.rescan(),
             Action::Play(id) => self.play_browsed_entry(id),
-            Action::ManageVersions(media) => self.shell.pages.manage_versions(media),
+            Action::FileDialog(dialog) => self.shell.pages.dialog = Some(dialog),
             Action::Retry(id) => self.retry_entry(id),
             Action::OpenContainingFolder(path) => self.library.open_containing_folder(path),
             Action::Relocate(id) => {

@@ -4,9 +4,10 @@ use std::sync::Arc;
 
 use rusqlite::{Connection, OptionalExtension, params};
 
+use super::catalog::VersionFile;
 use super::overrides::artist_key;
 use super::probe::{self, Identified, Job, Known, MediaInfo, Probed};
-use super::{Mutation, Removal, schema};
+use super::{Destination, Mutation, schema};
 use crate::media::FileStamp;
 use crate::model::SelectedSource;
 use crate::playlist::RootId;
@@ -32,7 +33,6 @@ pub(super) enum CatalogEdit {
 #[derive(Default)]
 pub(super) struct Change {
     pub catalog_edit: Option<CatalogEdit>,
-    pub refresh_playlists: bool,
     pub restored: bool,
     pub view: Option<PlaylistId>,
     pub message: String,
@@ -501,6 +501,24 @@ impl Store {
         )?;
         Ok(())
     }
+    /// A library-only batch is a single database edit. Never read playlists,
+    /// open media, or commit a partial selection if a target is stale.
+    pub fn exclude_files(&mut self, files: &[VersionFile]) -> Result<()> {
+        let tx = self.connection.transaction()?;
+        {
+            let mut insert = tx.prepare(
+                "INSERT INTO metadata(key,value) VALUES('excluded-path-v1/' || hex(?1),'1')",
+            )?;
+            for file in files {
+                let path = verified_path(&tx, file)
+                    .map_err(|e| format!("{}: {e}", file.path.display()))?;
+                insert.execute([path])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn mutate(&mut self, mutation: Mutation) -> Result<Change> {
         self.mutate_with_trash(mutation, super::folder::move_to_trash)
     }
@@ -560,10 +578,52 @@ impl Store {
         let mut restored = false;
         let mut trash_file = None;
         let message = match mutation {
+            Mutation::AddMedia {
+                to,
+                media,
+                move_from,
+            } => {
+                if media.is_empty() {
+                    return Err("Select files first".into());
+                }
+                let to = match to {
+                    Destination::List(id) => {
+                        require_playlist(&tx, id)?;
+                        refuse_now_playing(&tx, id, "used as a destination")?;
+                        id
+                    }
+                    Destination::New(name) => create_playlist(&tx, &name)?,
+                };
+                if let Some(from) = move_from {
+                    if from == to {
+                        return Err("Choose a different destination playlist".into());
+                    }
+                    refuse_now_playing(&tx, from, "moved")?;
+                }
+                let mut next = next_position(&tx, to)?;
+                let mut insert = tx.prepare(
+                    "INSERT INTO entries(playlist_id,media_id,position) VALUES(?1,?2,?3)
+                     ON CONFLICT(playlist_id,media_id) DO NOTHING",
+                )?;
+                let mut delete =
+                    tx.prepare("DELETE FROM entries WHERE playlist_id=?1 AND media_id=?2")?;
+                let mut added = 0;
+                let total = media.len();
+                for id in media {
+                    if insert.execute(params![to.0, id.0, next])? == 1 {
+                        added += 1;
+                        next += 1;
+                    }
+                    if let Some(from) = move_from
+                        && delete.execute(params![from.0, id.0])? != 1
+                    {
+                        return Err("The source playlist changed. Select the files again".into());
+                    }
+                }
+                format!("Added {added} · already present {}", total - added)
+            }
             Mutation::Create(name) => {
-                let name = checked_name(&name)?;
-                tx.execute("INSERT INTO playlists(name,position) VALUES(?1,(SELECT COALESCE(max(position),-1)+1 FROM playlists))", [name])?;
-                view = Some(PlaylistId(tx.last_insert_rowid()));
+                view = Some(create_playlist(&tx, &name)?);
                 "Playlist created".into()
             }
             Mutation::Rename(id, name) => {
@@ -702,25 +762,8 @@ impl Store {
                     if remove { "Moved" } else { "Copied" }
                 )
             }
-            Mutation::RemoveFile(file, mode) => {
-                let path = encode_path(&file.path);
-                let stamp: String = tx.query_row(
-                    "SELECT p.stamp FROM media m JOIN media_probe p ON p.media_id=m.id
-                     WHERE m.id=?1 AND m.path=?2
-                       AND NOT EXISTS(SELECT 1 FROM metadata WHERE key='excluded-path-v1/' || hex(m.path))",
-                    params![file.media.0, path], |r| r.get(0),
-                ).optional()?.ok_or("This file is no longer in the library")?;
-                if probe::media_stamp(&stamp) != file.stamp {
-                    return Err("The file changed. Scan again before removing it".into());
-                }
-                if mode == Removal::LibraryOnly {
-                    tx.execute("INSERT INTO metadata(key,value) VALUES('excluded-path-v1/' || hex(?1),'1')", [path])?;
-                    tx.commit()?;
-                    return Ok(Change {
-                        catalog_edit: Some(CatalogEdit::Removed),
-                        ..Change::default()
-                    });
-                }
+            Mutation::TrashFile(file) => {
+                verified_path(&tx, &file)?;
                 tx.execute("DELETE FROM entries WHERE media_id=?1", [file.media.0])?;
                 tx.execute("DELETE FROM media WHERE id=?1", [file.media.0])?;
                 trash_file = Some(file);
@@ -852,8 +895,6 @@ impl Store {
         }
         Ok(Change {
             restored,
-            catalog_edit: trash_file.as_ref().map(|_| CatalogEdit::Trashed),
-            refresh_playlists: trash_file.is_some(),
             view,
             message,
             probes,
@@ -1470,6 +1511,28 @@ fn play_now(tx: &Connection, media: &[MediaId], start: usize) -> Result<(Playlis
         .or(first)
         .ok_or("None of these files are in the library any more")?;
     Ok((PlaylistId(list), EntryId(entry)))
+}
+
+fn verified_path(tx: &Connection, file: &VersionFile) -> Result<Vec<u8>> {
+    let path = encode_path(&file.path);
+    let stamp: String = tx
+        .prepare_cached(
+            "SELECT p.stamp FROM media m JOIN media_probe p ON p.media_id=m.id
+         WHERE m.id=?1 AND m.path=?2
+           AND NOT EXISTS(SELECT 1 FROM metadata WHERE key='excluded-path-v1/' || hex(m.path))",
+        )?
+        .query_row(params![file.media.0, path], |r| r.get(0))
+        .optional()?
+        .ok_or("This file is no longer in the library")?;
+    if probe::media_stamp(&stamp) != file.stamp {
+        return Err("The file changed. Scan again before removing it".into());
+    }
+    Ok(path)
+}
+
+fn create_playlist(tx: &Connection, name: &str) -> Result<PlaylistId> {
+    tx.execute("INSERT INTO playlists(name,position) VALUES(?1,(SELECT COALESCE(max(position),-1)+1 FROM playlists))", [checked_name(name)?])?;
+    Ok(PlaylistId(tx.last_insert_rowid()))
 }
 
 fn checked_name(name: &str) -> Result<&str> {
@@ -2521,10 +2584,63 @@ mod tests {
         catalog
             .songs
             .iter()
-            .flat_map(|song| song.versions.iter().map(move |v| (song, v)))
-            .find(|(_, v)| v.file.path.ends_with(path))
-            .map(|(song, _)| song.title.clone())
+            .find(|s| s.file.path.ends_with(path))
+            .map(|song| song.title.clone())
             .unwrap()
+    }
+
+    #[test]
+    fn add_to_playlist_preserves_order_and_rolls_back_a_failed_new_list_move() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut store, from, entries) =
+            identified(dir.path(), &[("one.m4a", "a"), ("two.m4a", "b")]);
+        let media = vec![entries[1].media, entries[0].media];
+        store
+            .mutate(Mutation::AddMedia {
+                to: Destination::New("Compare".into()),
+                media: media.clone(),
+                move_from: None,
+            })
+            .unwrap();
+        let id = store.summaries().unwrap()[1].id;
+        store
+            .mutate(Mutation::AddMedia {
+                to: Destination::List(id),
+                media: media.clone(),
+                move_from: None,
+            })
+            .unwrap();
+        assert_eq!(
+            store
+                .list(id)
+                .unwrap()
+                .unwrap()
+                .entries
+                .iter()
+                .map(|e| e.media)
+                .collect::<Vec<_>>(),
+            media
+        );
+        assert!(
+            store
+                .mutate(Mutation::AddMedia {
+                    to: Destination::New("invalid".into()),
+                    media: vec![entries[0].media, MediaId(-1)],
+                    move_from: Some(from)
+                })
+                .is_err()
+        );
+        assert_eq!(store.summaries().unwrap().len(), 2);
+        assert_eq!(store.list(from).unwrap().unwrap().entries.len(), 2);
+        store
+            .mutate(Mutation::AddMedia {
+                to: Destination::New("Moved".into()),
+                media,
+                move_from: Some(from),
+            })
+            .unwrap();
+        assert!(store.list(from).unwrap().unwrap().entries.is_empty());
+        assert_eq!(store.summaries().unwrap()[2].count, 2);
     }
 
     #[test]
@@ -2534,26 +2650,28 @@ mod tests {
             dir.path(),
             &[("a.m4a", "one"), ("b.m4a", "one"), ("c.m4a", "two")],
         );
-        let target = catalog(&store).songs[0].versions[0].copies[0].clone();
+        let target = catalog(&store)
+            .track(entries[1].media)
+            .unwrap()
+            .file
+            .clone();
         let path = target.path.clone();
-        store
-            .mutate_with_trash(
-                Mutation::RemoveFile(target.clone(), Removal::LibraryOnly),
-                |_| panic!("must keep the source"),
-            )
-            .unwrap();
+        let mut stale = target.clone();
+        stale.media = entries[0].media;
+        assert!(store.exclude_files(&[target.clone(), stale]).is_err());
+        assert_eq!(catalog(&store).songs.len(), 3);
+        store.exclude_files(std::slice::from_ref(&target)).unwrap();
         drop(store);
         let mut store = Store::open(&dir.path().join("db")).unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"audio");
         assert_eq!(store.list(list).unwrap().unwrap().entries.len(), 3);
         let after = catalog(&store);
-        assert!(after.version_for(target.media).is_none());
-        assert_eq!(after.songs[0].versions.len(), 2);
-        assert_eq!(after.copies, 0);
-        assert!(after.version_for(entries[0].media).is_some());
+        assert!(after.song_for(target.media).is_none());
+        assert_eq!(after.songs.len(), 2);
+        assert!(after.song_for(entries[0].media).is_some());
         let restored = store.mutate(Mutation::Add(list, vec![path])).unwrap();
         assert!(restored.restored);
-        assert_eq!(catalog(&store).copies, 1);
+        assert_eq!(catalog(&store).songs.len(), 3);
         assert_eq!(store.list(list).unwrap().unwrap().entries.len(), 3);
     }
 
@@ -2574,7 +2692,11 @@ mod tests {
                 params![stamp, target.media.0],
             )
             .unwrap();
-        let file = catalog(&store).songs[0].versions[0].copies[0].clone();
+        let file = catalog(&store)
+            .track(entries[1].media)
+            .unwrap()
+            .file
+            .clone();
         assert_eq!(file.media, target.media);
         let all = entries.iter().map(|e| e.media).collect();
         store
@@ -2583,14 +2705,12 @@ mod tests {
                 start: 1,
             })
             .unwrap();
-        let trash = || Mutation::RemoveFile(file.clone(), Removal::Trash);
+        let trash = || Mutation::TrashFile(file.clone());
         let mut stale = file.clone();
         stale.path = entries[0].source.path().to_owned();
         assert!(
             store
-                .mutate_with_trash(Mutation::RemoveFile(stale, Removal::Trash), |_| panic!(
-                    "stale path"
-                ))
+                .mutate_with_trash(Mutation::TrashFile(stale), |_| panic!("stale path"))
                 .is_err()
         );
         assert!(
@@ -2602,7 +2722,7 @@ mod tests {
                 .is_err()
         );
         assert!(store.summaries().unwrap().iter().all(|p| p.count == 3));
-        assert!(catalog(&store).version_for(target.media).is_some());
+        assert!(catalog(&store).song_for(target.media).is_some());
         let original = dir.path().join("original");
         std::fs::rename(path, &original).unwrap();
         std::fs::write(path, b"new audio").unwrap();
@@ -2628,7 +2748,7 @@ mod tests {
                 .entry(target.id)
                 .is_none()
         );
-        assert!(catalog(&store).version_for(target.media).is_none());
+        assert!(catalog(&store).song_for(target.media).is_none());
         assert!(entries[0].source.path().is_file());
         assert!(entries[2].source.path().is_file());
     }
@@ -2742,11 +2862,11 @@ mod tests {
                 on: true,
             })
             .unwrap();
-        // Same title and album: two versions of one song, which is a
-        // favourite through either; only the chosen stream is stored.
+        // Same title and album, but the bookmark belongs to one stream.
         let catalog = catalog(&store);
-        assert_eq!(catalog.songs.len(), 1);
+        assert_eq!(catalog.songs.len(), 2);
         assert!(catalog.songs[0].favourite);
+        assert!(!catalog.songs[1].favourite);
         assert_eq!(
             store.edits_and_favourites().unwrap().1.tracks,
             HashSet::from(["c1-a".to_owned()])

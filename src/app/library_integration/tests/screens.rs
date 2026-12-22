@@ -239,9 +239,7 @@ fn screens() {
     let mut catalog = sample_catalog();
     // Every version identified, a few favourites, one edited title.
     for (i, song) in catalog.songs.iter_mut().enumerate() {
-        for version in &mut song.versions {
-            version.content_id = Some(format!("c1-{}", version.file.media.0));
-        }
+        song.content_id = Some(format!("c1-{}", song.file.media.0));
         song.favourite = i % 3 == 0;
     }
     catalog.songs[0].edited = true;
@@ -320,7 +318,7 @@ fn screens() {
         {
             // Playing a catalog song, so the bar shows its bookmark.
             let mut entry = list.entries[0].clone();
-            entry.media = app.library.catalog.songs[0].versions[0].file.media;
+            entry.media = app.library.catalog.songs[0].file.media;
             app.cursor = Some(crate::playlist::PlaybackCursor::new(list.summary.id, entry));
             app.library.playing = Some(list);
         }
@@ -612,7 +610,7 @@ fn playlist_footer_rules_join_and_the_settings_cell_centres_its_contents() {
 }
 
 #[test]
-fn three_table_rows_line_up_with_two_navigation_cells() {
+fn file_rows_and_headers_line_up_with_navigation_cells() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, ctx) = open(dir.path());
     settle(&mut app, &ctx);
@@ -643,7 +641,7 @@ fn three_table_rows_line_up_with_two_navigation_cells() {
                 (b.x - a.x > 70. && (a.y - b.y).abs() < 0.01).then_some((a.x, b.x, a.y))
             })
             .collect::<Vec<_>>();
-        for n in [2., 4., 6.] {
+        for n in [2., 3., 4., 5., 6.] {
             let y = shell::TOP_BAND + n * shell::CELL - 0.5;
             assert!(
                 rules
@@ -670,9 +668,9 @@ fn non_default_version_has_its_own_badge() {
     let song = catalog
         .songs
         .iter()
-        .find(|s| s.versions.len() == 2)
+        .find(|s| s.siblings.len() == 2)
         .unwrap();
-    let v = &song.versions[1];
+    let v = &catalog.songs[song.siblings.start + 1];
     assert_eq!(v.format.codec, MediaCodec::Eac3);
     app.cursor = Some(PlaybackCursor::new(
         PlaylistId(2),
@@ -688,15 +686,11 @@ fn non_default_version_has_its_own_badge() {
     app.library.catalog = Arc::new(catalog);
     let _ = ui_frame(&mut app, &ctx, 0.1, vec![]);
     let output = ui_frame(&mut app, &ctx, 0.2, vec![]);
-    let badges: Vec<_> = painted_text(&output)
-        .into_iter()
-        .map(|(s, ..)| s)
-        .filter(|s| s.contains(" +1"))
-        .collect();
-    assert!(
-        badges.iter().any(|s| s.starts_with("E-AC-3 JOC")),
-        "badges {badges:?}"
-    );
+    let labels = painted_text(&output);
+    assert!(labels.iter().any(|(s, ..)| s == "E-AC-3 JOC"));
+    assert!(labels.iter().any(|(s, ..)| s == "AC-4"));
+    assert!(labels.iter().any(|(s, ..)| s == "0 atmos.m4a"));
+    assert!(!labels.iter().any(|(s, ..)| s.contains(" +1")));
 }
 
 #[test]
@@ -753,10 +747,10 @@ fn queue_leaves_playlist_status_album_versions_and_song_columns_visible() {
                 shell::Page::Playlists,
                 vec!["playlist-title", "File not found", "Locate file…"],
             ),
-            (album_page.clone(), vec!["First version", "AC-4", "E-AC-3"]),
+            (album_page.clone(), vec!["All", "AC-4", "E-AC-3"]),
             (
                 shell::Page::Songs,
-                vec!["Version", "Objects / channels", "Duration"],
+                vec!["Codec", "Objects / channels", "Duration"],
             ),
         ] {
             app.shell.page = page;
@@ -951,13 +945,14 @@ fn songs_filter_versions_and_reverse_the_title_order() {
         assert_eq!(
             painted_text(&frame)
                 .iter()
-                .filter(|(s, ..)| s.starts_with("E-AC-3 JOC +1"))
+                .filter(|(s, ..)| s == "E-AC-3 JOC")
                 .count(),
             2
         );
         if name != "E-AC-3" {
             assert_eq!(
-                visible_label(&frame, "电波").top() < visible_label(&frame, "長夜").top(),
+                visible_label(&frame, "电波 (Dolby Atmos)").top()
+                    < visible_label(&frame, "長夜 (Dolby Atmos)").top(),
                 name == "Title"
             );
         }
@@ -1008,9 +1003,9 @@ fn search_matches_the_actual_version_and_respects_its_codec_filter() {
         .catalog
         .songs
         .iter()
-        .find(|s| s.versions.len() > 1)
+        .find(|s| s.siblings.len() > 1)
         .unwrap();
-    let version = &song.versions[0];
+    let version = song;
     assert_eq!(version.format.codec, MediaCodec::Ac4);
     app.cursor = Some(PlaybackCursor::new(
         PlaylistId(2),
@@ -1027,7 +1022,7 @@ fn search_matches_the_actual_version_and_respects_its_codec_filter() {
     assert_eq!(
         painted_text(&results)
             .iter()
-            .filter(|(s, ..)| s.starts_with("E-AC-3 JOC +1"))
+            .filter(|(s, ..)| s == "E-AC-3 JOC")
             .count(),
         2
     );
@@ -1055,7 +1050,7 @@ fn search_matches_the_actual_version_and_respects_its_codec_filter() {
     assert!(
         !painted_text(&empty)
             .iter()
-            .any(|(s, ..)| s.contains("JOC +1"))
+            .any(|(s, ..)| s.contains("E-AC-3 JOC"))
     );
     click_widget(
         &mut app,
@@ -1205,4 +1200,33 @@ fn library_pages_share_layout_and_transport_at_all_supported_widths() {
             }
         });
     }
+}
+
+#[test]
+fn album_codec_filter_changes_the_actual_files_and_leaves_other_pages_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    crate::theme::install(&ctx);
+    settle(&mut app, &ctx);
+    let catalog = sample_catalog();
+    let album = catalog.albums.iter().find(|a| a.codecs.len() > 1).unwrap();
+    app.shell.open(shell::Page::Album(album.key.clone()));
+    app.library.catalog = Arc::new(catalog);
+    ui_frame(&mut app, &ctx, 0., vec![]);
+    let first = ui_frame(&mut app, &ctx, 0.1, vec![]);
+    click_widget(
+        &mut app,
+        &ctx,
+        visible_label(&first, "E-AC-3").center(),
+        0.2,
+    );
+    let filtered = ui_frame(&mut app, &ctx, 0.4, vec![]);
+    let names = painted_text(&filtered)
+        .into_iter()
+        .filter_map(|(s, ..)| s.contains(".m4a").then_some(s))
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["0 atmos.m4a", "1 atmos.m4a"]);
+    app.shell.open(shell::Page::Songs);
+    let all = ui_frame(&mut app, &ctx, 0.8, vec![]);
+    visible_label(&all, "AC-4");
 }

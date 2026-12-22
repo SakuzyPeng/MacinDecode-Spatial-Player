@@ -81,6 +81,7 @@ serde = { version = "1", features = ["derive"] }
 fluent-bundle = "0.16"
 sys-locale = "0.3"
 unic-langid = "0.9"
+unicode-segmentation = "1"
 
 rusqlite = { version = "0.39", features = ["bundled", "backup"] }
 tempfile = "3"

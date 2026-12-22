@@ -67,31 +67,24 @@ Apart from the stage page, the window has three parts:
   **Live synthesis** so it is never read as a decode. Along the top: a codec filter (All / AC-4 / E-AC-3 /
   APAC / Demo), posters or a list, and **Add folder…**. Click an album to open it; double-click to play it.
   An empty library lists the first steps instead: add a folder, add files, or play the demo.
-- **An album** shows its artist, year, genre, song count and duration, **Play**, **Shuffle play** and a
-  bookmark, and notes such as how many titles are file names. **Edit info…** at the top edits the whole album's
-  title, album artist, genre and year; see [Edit info](#edit-info) below. Its songs are ordered by disc and track number; a missing
-  track number shows as "—", never as the row's position. When the album has more than one codec, the actions
-  row adds a version group (**First version** / AC-4 / E-AC-3 / APAC): choose a codec and every song with a version
-  in it plays that one, the others their first. The choice holds on the songs, artist and search pages too, until
-  the app restarts.
-- **Songs** lets you filter by codec, play the results in order or shuffle them. Click Title, Artist or Album to sort. Click again to reverse the order. When a column is hidden, use the number header to choose the sort key. The codec filter takes priority over the preferred version.
+- **An album** lists files by disc and track number. A missing number appears as “—”. Choose a codec to filter the files. The file count, duration, **Play**, **Shuffle play** and **Add to playlist** follow this filter. Other pages keep their own filters. **Edit info…** and the bookmark still apply to the whole album.
+- **Songs** lets you filter by codec, play the results in order or shuffle them. Click Title, Artist or Album to sort. Click again to reverse the order. When a column is hidden, use the number header to choose the sort key. The codec filter keeps only matching files.
 - **Artists** lists artists by name or track count on the left. Pick one, then click a release to filter the songs. Click it again or choose **All releases** to clear the filter. Double-click a cover for album details. A guest singer on a compilation has a list of their own performances.
 - **Search** matches song, artist, album, version title, file path, codec, channel layout and declared E-AC-3 bit rate. Try a suggested term or type your own, then filter by format. Click a related artist or album and return to the same search. **Play results** queues the matched versions in the displayed order. **Shuffle play** shuffles that set.
 - **Favourites** shows counts for songs, albums and artists. Sort or shuffle songs, switch saved albums between posters and a list, or browse an artist’s releases. Clicking an album opens it in the artist browser when the album has an artist. Compilations open in album details.
 
-In a song table, **single-click** selects and **double-click** plays the listed songs from that one. Playing
-from the library puts the listed songs into the system list **Now Playing** and starts at the chosen one:
-the cursor, playback mode and resume point follow the playlist rules, and the bottom controls keep following
-it while you browse another list. **Now Playing** stays at the top of the lists and cannot be renamed or
-deleted. When a song has several versions, such as AC-4 and E-AC-3 JOC encodings, the Version column shows
-the current one and the number of alternatives. Click a Version cell with an arrow or right-click a track and choose **Manage versions and files**. Both work in playlists too.
-Each file has its own name, full path, size and controls to play it, reveal it or copy its path. JOC shows the channel layout alongside the object count. E-AC-3 shows the declared bit rate when available. Identical audio copies count as one version, with separate controls for each file.
+Library tables show **one file per row**, including identical copies. The file name appears under the title. If space is tight, the player shortens shared prefixes first. Matching names include directory information. Hover over a file name to see its full path. JOC shows both channel layout and object count. E-AC-3 shows the declared bit rate when available.
+
+**Click** a file to see its path, codec, bit rate and size in the information bar. Cmd/Ctrl-click toggles a file, Shift-click selects a range and Cmd/Ctrl+A selects all. With multiple files selected, the bar shows the count, total size, duration and any unavailable files. Press Esc or click the empty part of the table to clear the selection and hide the bar.
+
+**Double-click** to queue the visible files in order in **Now Playing**, starting with the clicked file and skipping unavailable files. Right-click to play only the selection or to add it to an existing or new playlist. **Now Playing** stays at the top and cannot be renamed or deleted.
+
+Right-click a file to reveal it, copy its path or edit its information. You can also favourite or remove several files together. Check the paths in the confirmation dialog before removing files.
 
 - **Remove from library** hides only that path and keeps the file and playlists. This works even if the drive is offline. Scans skip the path until you use **Add files** in a playlist to restore it.
 - **Move to Trash** moves the selected source file to the system Trash and removes its entries from the library and all playlists. Check the path before confirming. If the system cannot trash the file, the player will never try permanent deletion.
 
-How albums are grouped is in [PLAYLISTS.md](PLAYLISTS.md#曲库与归组).
-**Right-click** a song to **Edit info…** or to **Add to favourites** / **Remove from favourites**.
+In the library, Delete or Backspace opens the Trash confirmation. Unavailable or unverified files are skipped. See [album grouping](PLAYLISTS.md#曲库与归组).
 
 #### Edit info
 
@@ -108,7 +101,7 @@ To join two folders of the same album, enter the same album artist on both. If t
 suggestion, type it in to confirm it. The detail page follows a renamed album. If reverting edits splits the
 album and the original group disappears, the page returns to the album list.
 
-Every version of a song must finish scanning before you can edit or favourite it. The album editor tells you
+After a file finishes scanning you can edit or favourite it. Copies with the same audio share edits and favourites. Different streams keep their own settings. The album editor tells you
 how many unfinished songs it will skip. The album bookmark becomes available when all versions have been
 scanned. Removing an album from favourites clears its entire saved group and leaves individual song favourites
 intact. See [PLAYLISTS.md](PLAYLISTS.md#编辑信息与收藏).
@@ -121,7 +114,7 @@ The selected list has playback mode, bitstream details and playback controls at 
 After a v1 upgrade, **v1 backup** at the bottom of **Manage playlists** names
 the copy made for this upgrade. Click **Open containing folder** to locate it before returning to an earlier
 version. The [FAQ](../README.en.md#faq) covers the restore steps.
-Rows show track number, thumbnail and title, artist, album, version, layout or status, and duration. Artist and album columns collapse as space runs out. Choosing another version starts it in **Now Playing** with the playlist’s track order. The saved list retains its original files. After a rescan, a missing file stays in
+Rows show track number, cover, title and file name, artist, album, codec and bit rate, layout or status, and duration. Artist and album columns collapse as space runs out. Right-click and choose **Play another version** to audition it in **Now Playing** with the playlist’s track order. The saved list retains its original files. **Remove from this playlist** and Delete affect only the playlist. **Move to Trash** also moves the source file and removes its entries in every playlist. After a rescan, a missing file stays in
 place with **File not found** in its status cell. Click **Locate file…** to point it at a new location or
 rescan after restoring it to its original location. Decode errors appear separately and do not contribute to
 the missing file count. An item without a title tag shows

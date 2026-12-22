@@ -1634,7 +1634,8 @@ fn modifier_selection_select_all_and_group_drag_use_actual_row_events() {
         .center();
     drag_row(&mut app, &context, points[0], header, 7.0);
     assert_eq!(order(&app), ids, "dropping on the header must not reorder");
-    let target = points[3] + egui::vec2(0.0, 8.0);
+    // The title sits on the upper baseline, so drop on the file name below it.
+    let target = points[3] + egui::vec2(0., 21.);
     drag_row(&mut app, &context, points[0], target, 8.0);
     assert_eq!(order(&app), [ids[1], ids[3], ids[0], ids[2]]);
     // Let egui register the new row positions after the reorder.

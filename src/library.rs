@@ -36,7 +36,20 @@ pub enum Removal {
 }
 
 #[derive(Debug)]
+pub enum Destination {
+    List(PlaylistId),
+    New(String),
+}
+
+#[derive(Debug)]
 pub enum Mutation {
+    /// Insert the selected files in displayed order. Creation and optional
+    /// removal from the source playlist are in the same transaction.
+    AddMedia {
+        to: Destination,
+        media: Vec<MediaId>,
+        move_from: Option<PlaylistId>,
+    },
     Create(String),
     Rename(PlaylistId, String),
     Delete(PlaylistId),
@@ -52,7 +65,7 @@ pub enum Mutation {
         remove: bool,
     },
     Relocate(MediaId, PathBuf),
-    RemoveFile(catalog::VersionFile, Removal),
+    TrashFile(catalog::VersionFile),
     MediaError(MediaId, Option<String>),
     /// Add a library folder; `merge` confirms replacing folders inside it.
     AddRoot {
@@ -111,6 +124,7 @@ enum Command {
         playing: Option<PlaylistId>,
     },
     Mutate(Mutation, u64),
+    RemoveFiles(Vec<catalog::VersionFile>, Removal),
     OpenContainingFolder(PathBuf),
     Browse(PlaylistId, SavedBrowse),
     Session(SessionState),
@@ -164,6 +178,7 @@ enum Event {
     Snapshot(Snapshot),
     Message(String),
     CatalogEdit(store::CatalogEdit),
+    RemovalFailed(usize, usize, Vec<String>),
     Error(String),
     Availability(Vec<probe::Availability>),
     MediaError {
@@ -221,6 +236,7 @@ pub struct LibraryController {
     pub desired_playing: Option<PlaylistId>,
     pub ready: bool,
     pub error: Option<String>,
+    pub removal_failures: Option<(usize, usize, Vec<String>)>,
     pub v1_backup: Option<PathBuf>,
     /// Session restoration can post a warning before the first snapshot.
     /// Loading and ready are only defaults while there is no message.
@@ -298,6 +314,7 @@ impl LibraryController {
             desired_playing: None,
             ready: false,
             v1_backup: None,
+            removal_failures: None,
             error,
             message: None,
             sofa_index: None,
@@ -368,6 +385,11 @@ impl LibraryController {
     }
     pub fn set_message(&mut self, message: impl Into<Text>) {
         self.message = Some(message.into());
+    }
+    pub fn remove_files(&mut self, files: Vec<catalog::VersionFile>, mode: Removal) {
+        if !files.is_empty() {
+            self.send(Command::RemoveFiles(files, mode));
+        }
     }
     pub fn mutate(&mut self, mutation: Mutation) {
         if matches!(mutation, Mutation::PlayNow { .. }) {
@@ -470,6 +492,9 @@ impl LibraryController {
                         old,
                         new: self.playing.clone(),
                     });
+                }
+                Event::RemovalFailed(count, failed, errors) => {
+                    self.removal_failures = Some((count, failed, errors));
                 }
                 Event::CatalogEdit(edit) => match edit {
                     store::CatalogEdit::Saved => self.set_message(tr::edit_saved),
@@ -956,6 +981,43 @@ fn run(
                             watch.playing = playing;
                             Ok(true)
                         }
+                        Command::RemoveFiles(files, Removal::LibraryOnly) => {
+                            match store.exclude_files(&files) {
+                                Ok(()) => {
+                                    catalog.touch();
+                                    emit(Event::CatalogEdit(store::CatalogEdit::Removed));
+                                }
+                                Err(e) => {
+                                    emit(Event::RemovalFailed(0, files.len(), vec![e.to_string()]));
+                                }
+                            }
+                            Ok(false)
+                        }
+                        Command::RemoveFiles(files, Removal::Trash) => {
+                            // An OS trash operation is individually fallible. Commit
+                            // successful moves separately but publish just one snapshot.
+                            let mut removed = 0;
+                            let mut failures = Vec::new();
+                            for file in files {
+                                let path = file.path.clone();
+                                match store.mutate(Mutation::TrashFile(file)) {
+                                    Ok(_) => removed += 1,
+                                    Err(e) => failures.push(format!("{}: {e}", path.display())),
+                                }
+                            }
+                            if failures.is_empty() {
+                                emit(Event::CatalogEdit(store::CatalogEdit::Trashed));
+                            } else {
+                                emit(Event::RemovalFailed(removed, failures.len(), failures));
+                            }
+                            if removed == 0 {
+                                return Ok(false);
+                            }
+                            catalog.touch();
+                            refresh_prompts(store);
+                            watch.revision = watch.revision.saturating_add(1);
+                            Ok(true)
+                        }
                         Command::Mutate(mutation, play_serial) => {
                             let folders = matches!(
                                 mutation,
@@ -966,12 +1028,13 @@ fn run(
                                     mutation,
                                     Mutation::ResolveRelink { .. }
                                         | Mutation::Relocate(..)
-                                        | Mutation::RemoveFile(_, Removal::Trash)
+                                        | Mutation::TrashFile(_)
                                 );
                             let affects_catalog = folders
                                 || matches!(
                                     mutation,
                                     Mutation::Relocate(..)
+                                        | Mutation::TrashFile(_)
                                         | Mutation::ResolveRelink { from: Some(_), .. }
                                 );
                             let change = store.mutate(mutation);
@@ -988,9 +1051,7 @@ fn run(
                             if let Some(edit) = change.catalog_edit {
                                 catalog.touch();
                                 emit(Event::CatalogEdit(edit));
-                                if !change.refresh_playlists {
-                                    return Ok(false);
-                                }
+                                return Ok(false);
                             }
                             if affects_catalog || change.restored {
                                 catalog.touch();
