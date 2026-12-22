@@ -1,0 +1,629 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MacinDecode Spatial Player · 单窗口交互原型</title>
+<style>
+*{box-sizing:border-box}
+:root{--paper:#fbf7f0;--white:#fffefa;--side:#f5efe5;--line:#dacdbb;--hair:#e8ddcd;--ink:#392e23;--muted:#796a57;--orange:#b85c1e;--warm:#f7e4d1;--danger:#a4392d;--green:#537862;--bar:57px;--row:62px;--rail:90px;--ins:clamp(336px,28vw,408px);--dock:93px}
+body{margin:0;background:var(--paper);color:var(--ink);font:13px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+#app{display:grid;height:100vh;height:100dvh;grid-template-rows:minmax(0,1fr) var(--dock);min-height:460px}
+main,section,aside,nav,article,div,header,footer,span{min-width:0;min-height:0}
+main,.flex,header,footer,.pair,button,.tab,.logo,.transport,.strip,.identity,.meter,.pathhead,.status{display:flex;align-items:center}
+main{align-items:stretch}
+.grow,article{flex:1}
+.flex{gap:10px}
+.spread{justify-content:space-between}
+.wrap{flex-wrap:wrap}
+.gap{gap:6px}
+button,input{font:inherit;color:inherit;border:1px solid var(--line);border-radius:0;background:var(--white);height:32px;min-width:0;padding:0 10px}
+button{cursor:pointer;justify-content:center;gap:6px;white-space:nowrap}
+button:not(:disabled):hover{border-color:#c88752;background:#f5e9db;color:#914918}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:2px solid var(--orange);outline-offset:-2px}
+button.bare{border:none;background:none;padding:0 6px}
+.primary{background:#bc6428;color:white;border-color:#b85c1e}
+button.primary:hover:not(:disabled){background:#9e4e1a;color:white}
+button.red{border-color:#d9a99e;color:var(--danger)}
+button.red:hover:not(:disabled),button.commit{background:var(--danger);color:white;border-color:var(--danger)}
+button.on,button[aria-pressed=true]{background:var(--warm);color:#964813;border-color:#d59869}
+svg{display:block;flex:none}
+.ico{width:17px;height:17px}
+h1,h2,p{margin:0}
+h1{font-size:16px;font-weight:600}
+h2{font-size:14px;font-weight:550}
+b,strong{font-weight:550}
+small,.sub,.eyebrow{font-size:12px;color:var(--muted)}
+.eyebrow{font-size:11px;letter-spacing:1.2px;font-weight:550}
+.accent{color:#9d4e16}
+.ok{color:var(--green)}
+.warn{color:var(--danger)}
+.clip{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.mono{font:12px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace;overflow-wrap:anywhere}
+.scroll{overflow:auto;scrollbar-width:thin;scrollbar-color:#d9c9b6 transparent;overscroll-behavior:contain}
+.column,article,aside{display:flex;flex-direction:column}
+.column>*,article>*,aside>*{flex-shrink:0}
+.column>.grow,article>.grow,aside>.grow{flex:1}
+nav{width:var(--rail);background:var(--side);border-right:1px solid var(--line);display:flex;flex-direction:column;overflow:auto}
+.logo{height:var(--bar);flex:none;justify-content:center;color:var(--orange);border-bottom:1px solid var(--line)}
+.nav-label{height:36px;flex:none;display:grid;place-items:center;border-bottom:1px solid var(--hair);font-size:11px;color:var(--muted);letter-spacing:1px}
+nav button{border:0;border-bottom:1px solid var(--line);flex:none;width:100%;height:var(--row);flex-direction:column;gap:3px;background:transparent;color:#675743;font-size:12px;position:relative}
+nav button.on{box-shadow:inset 3px 0 #cc7432;border-color:var(--line)}
+nav button .ico{width:20px;height:20px}
+nav button:last-child{border-top:1px solid var(--line);border-bottom:0;height:var(--bar)}
+.dot{width:6px;height:6px;background:#ca742f;position:absolute;right:13px;top:11px}
+header,footer{height:var(--bar);padding:0 16px;gap:10px;background:var(--side);border-bottom:1px solid var(--line);flex:none}
+footer{border-top:1px solid var(--line);border-bottom:0}
+header>h1,header>h2{white-space:nowrap}
+aside{width:var(--ins);border-left:1px solid var(--line);background:var(--white)}
+aside header{background:#f6efe4}
+.tabs{display:flex}
+.tabs button{margin-left:-1px}
+.tabs button.on{z-index:1}
+.search{display:flex;align-items:center;background:var(--white);padding-left:9px;border:1px solid var(--line);color:var(--muted);gap:5px}
+.search input{border:0;background:none;flex:1;color:var(--ink);padding:0 5px;height:30px;width:100%}
+.search:focus-within{outline:1px solid var(--orange)}
+.search input:focus{outline:none}
+.libsearch{width:clamp(134px,20vw,300px)}
+.art{width:42px;height:42px;flex:none}
+.art svg{width:100%;height:100%}
+.title{font-size:13.5px}
+.filename{color:var(--muted);font-size:12px;margin-top:3px}
+.tr{display:grid;grid-template-columns:44px minmax(210px,2.45fr) minmax(98px,1fr) minmax(100px,1fr) 118px 62px;align-items:stretch;border-bottom:1px solid var(--hair);height:var(--row);cursor:pointer}
+.tr>div,.tr>label{display:flex;align-items:center;gap:10px;overflow:hidden;min-width:0;padding:0 12px;border-right:1px solid var(--hair)}
+.tr>label{position:relative;justify-content:center;cursor:pointer;padding:0}
+.tr>div:last-child{justify-content:flex-end;border:0}
+.tr:not(.th):hover,.line:hover{background:#f5ecdf}
+.tr.sel,.tr.sel:hover{background:var(--warm);box-shadow:inset 3px 0 #c67638}
+.tr.th{height:36px;color:var(--muted);font-size:12px;position:sticky;top:0;z-index:2;background:var(--side);cursor:default}
+input[type=checkbox]{margin:0;width:15px;height:15px;accent-color:var(--orange);cursor:pointer;flex:none}
+.tr input{position:absolute;opacity:0;pointer-events:none}
+.tr label:hover input,.tr.sel input,.tr:focus-within input,.tr.th input,.multi .tr input{position:static;opacity:1;pointer-events:auto}
+.tr label:hover span,.tr.sel label span,.tr:focus-within label span,.multi .tr label span{display:none}
+.status{gap:6px}
+.note,.pad,.identity{padding:16px}
+.identity{gap:14px;border-bottom:1px solid var(--hair)}
+.identity .art{width:72px;height:72px}
+.identity h2{font-size:15px;overflow-wrap:anywhere}
+.identity p{margin-top:4px;overflow-wrap:anywhere}
+.tag{display:inline-block;font-size:11px;color:#8d4c20;border:1px solid #e6bf98;background:#fcf1e4;padding:1px 6px}
+.note{color:var(--muted);font-size:12px;background:var(--side);border-bottom:1px solid var(--hair);line-height:1.7;padding-block:11px;overflow-wrap:anywhere}
+.note.warn{background:#faeae5;color:var(--danger)}
+.note.ok{background:#edf2e9;color:#466c53}
+.pair{min-height:42px;border-bottom:1px solid var(--hair);align-items:stretch}
+.pair>*{display:flex;align-items:center;min-width:0;padding:9px 15px;overflow-wrap:anywhere}
+.pair>:first-child{width:33%;color:var(--muted);font-size:12px;border-right:1px solid var(--hair);background:#fbf7f0}
+.pair>:last-child{flex:1}
+.pair input{width:100%;border:0;height:43px;background:var(--white)}
+.pair input.changed{color:var(--orange);background:#fff6e9}
+.pair input:invalid{color:var(--danger);background:#fdeae4}
+.path{padding:12px 16px;border-bottom:1px solid var(--hair);overflow-wrap:anywhere}
+.pathhead{justify-content:space-between;gap:8px;margin-bottom:5px}
+.pathhead button{height:24px;font-size:12px}
+.path b{overflow-wrap:anywhere}
+.path .mono{color:#63503c;user-select:all}
+.actions{display:grid;gap:8px;padding:14px 16px;grid-template-columns:1fr 1fr}
+.actions .wide{grid-column:1/-1}
+.empty{display:grid;place-content:center;text-align:center;gap:10px;padding:30px;min-height:180px;color:var(--muted)}
+.line{display:flex;align-items:center;gap:12px;width:100%;min-height:52px;border:0;border-bottom:1px solid var(--hair);padding:10px 16px;background:none;text-align:left;justify-content:flex-start;white-space:normal;overflow-wrap:anywhere}
+.line.on{border-color:var(--hair)}
+.strip{background:var(--side);border-top:1px solid var(--line);display:grid;grid-template-columns:minmax(210px,28%) 1fr minmax(230px,26%);height:var(--dock)}
+.strip>div{padding:0 18px;height:100%;display:flex;justify-content:center;flex-direction:column;gap:7px}
+.strip>div+div{border-left:1px solid var(--line)}
+.strip .now{flex-direction:row;gap:13px;align-items:center;justify-content:flex-start}
+button.art{padding:0;border:0;width:58px;height:58px}
+.transport{gap:14px;justify-content:center}
+.transport .ico{width:19px;height:19px}
+.transport .accent{width:auto;min-width:86px;font-size:12px}
+.transport button{width:36px;height:34px}
+input[type=range],progress{height:4px;accent-color:var(--orange);margin:0;padding:0;cursor:pointer}
+.strip small{font-size:11px}
+.output>div{display:flex;justify-content:space-between;gap:12px}
+.stageNav button{min-width:64px}
+.stagebody{display:flex;flex:1}
+.stagebody>article{overflow:auto}
+.canvas{display:grid;place-items:center;background:radial-gradient(ellipse at center,#fffdf7,#f4ecde);overflow:hidden;position:relative}
+.canvas>svg{position:absolute;width:100%;height:100%;inset:0}
+.coverLarge{position:absolute;inset:0;width:100%;height:100%;border:none;padding:0;background:transparent}
+.canvas .coverLarge:hover:not(:disabled){background:transparent}
+.canvas .art{width:90%;height:90%}
+.legend{position:absolute;left:18px;top:16px}
+.scope{background:#f7f1e8;border-bottom:1px solid var(--line);padding:14px 16px}
+.scope svg{width:100%;height:96px;margin-top:10px}
+.meter{height:30px;gap:10px;border-bottom:1px solid var(--hair);font:11px ui-monospace,monospace;color:var(--muted);padding:0 14px}
+.meter i{height:8px;flex:1;background:repeating-linear-gradient(90deg,transparent 0 5px,#fffefa 5px 6px),linear-gradient(90deg,#779680 0 var(--v),#eee6db var(--v))}
+.section{padding:10px 16px;background:var(--side);border-bottom:1px solid var(--line);font-weight:550}
+summary{cursor:pointer}
+details .pair{font:12px/1.6 ui-monospace,monospace}
+details .pair>:first-child{width:47%;font:inherit}
+.fields{padding:12px 16px;border-bottom:1px solid var(--line)}
+.fields .search{max-width:460px}
+.chart{display:grid;grid-template-columns:repeat(3,1fr);border-bottom:1px solid var(--line)}
+.chart>div{padding:16px;border-right:1px solid var(--hair)}
+.chart>div:last-child{border-right:0}
+.chart strong{display:block;font-size:22px;font-weight:450}
+.hidden,[hidden]{display:none!important}
+@media(max-width:1240px){.tr{grid-template-columns:42px minmax(0,1fr) minmax(98px,.47fr) 108px 58px}.tr>.album{display:none}.tr>div{padding-inline:9px}.optional{display:none}}
+@media(max-width:1050px){:root{--rail:72px;--ins:312px}.tr{grid-template-columns:38px minmax(0,1fr) 102px 54px}.tr>.artist,.extra{display:none}header,footer{padding:0 10px;gap:7px}.strip>div{padding:0 12px}.actions{padding:12px 10px}.stageNav button{min-width:auto}.pair>*{padding-inline:11px}}
+@media(max-width:880px){:root{--rail:64px;--ins:292px}.tr{grid-template-columns:36px minmax(0,1fr) 86px}.tr>.duration,.strip>.output,.compact{display:none}.strip{grid-template-columns:38% 1fr}.stageNav button{padding:0 8px}.stagebody aside{width:255px}.chart strong{font-size:17px}.stagebody .fields{flex-wrap:wrap}.stagebody .fields .search{flex-basis:100%}.pair>*{padding-inline:9px}.actions{gap:6px}.actions button{padding:0 5px}.stagebody .identity .art{width:48px;height:48px}}
+@media(max-width:735px){:root{--bar:50px;--dock:78px;--row:58px;--rail:56px}.library:has(+aside){display:none}main>aside{flex:1}.stagebody{flex-direction:column;overflow:auto}.stagebody>article{flex:none;height:max(340px,55vh)}.stagebody aside{width:100%;flex:none}.stagebody aside>.grow{flex:auto}.stagebody header{padding-inline:6px}.stageNav button{font-size:12px;padding:0 7px}.narrow,.strip .now .art{display:none}.strip>div{padding:0 8px}.strip{grid-template-columns:34% 1fr}.transport{gap:8px}.transport button{width:29px;height:28px}.title{font-size:12px}.chart>div{padding:10px}.tr .art{width:32px;height:32px}.libsearch{width:110px}.legend{font-size:11px}.fields{gap:6px}}
+@media(max-width:520px){
+  .strip{grid-template-columns:minmax(0,1fr) minmax(230px,2fr)}
+  .transport{gap:4px}.transport .accent{padding:0 5px;min-width:74px}
+  .stageNav button{padding:0 4px}.stageNav+span{display:none}
+  .stageNav{flex:1}.stageNav button{flex:1}
+  .stagebody .canvas{min-height:120px}
+  .stagebody>article:has(.canvas){height:auto;min-height:360px}
+  .stagebody>article:has(.canvas) .canvas{flex:auto;height:220px}
+}
+</style>
+<div id="app"></div>
+<script>
+'use strict';
+// All media, edits, device activity and exports live only in this page.
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)]
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
+const icons={
+ song:'M9 18V5l11-2v13M9 9l11-2M9 18a3 3 0 1 1-6 0 3 3 0 1 1 6 0M20 16a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
+ list:'M3 5h18M3 11h11M3 17h8M16 14v7l6-3.5Z',
+ stage:'m12 2 10 5.5V17l-10 5L2 17V7.5Zm0 10.5L2 7.5m10 5L22 7.5m-10 5V22M7 5l10 5v5',
+ track:'M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M12 6v12M6 12h12',
+ reset:'M4 4v6h6M4 10a8.5 8.5 0 1 1 1 7',
+ search:'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6',
+ close:'M5 5l14 14M5 19 19 5',back:'M21 12H4m7-7-7 7 7 7',
+ play:'M6 4v16l14-8Z',pause:'M7 5v14M17 5v14',prev:'M5 5v14M19 5 7 12l12 7Z',next:'M19 5v14M5 5l12 7-12 7Z',
+ trash:'M3 6h18m-15 0 1 15h10l1-15M9 6V3h6v3m-5 4v7m4-7v7',
+ copy:'M9 9h11v12H9zM5 15H3V3h11v2',check:'m4 12 5 5L20 6',
+ edit:'M4 16 17 3l4 4L8 20l-5 1Zm10-10 4 4',plus:'M4 12h16M12 4v16',
+ info:'M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M12 11v6m0-10v.3'
+}
+const icon=k=>'<svg aria-hidden="true" class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="'+icons[k]+'"/></svg>'
+const btn=(a,label,cls='',ic='',tip='',disabled=false)=>`<button data-a="${a}" class="${cls}" ${tip?'title="'+esc(tip)+'" aria-label="'+esc(tip)+'"':''} ${disabled?'disabled':''}>${ic?icon(ic):''}${label}</button>`
+const clip=(s,cls='')=>`<span class="clip ${cls}" title="${esc(s)}">${esc(s)}</span>`
+const pair=(k,v)=>`<div class="pair"><span>${k}</span><span>${esc(v)}</span></div>`
+const rows=a=>a.map(r=>pair(...r)).join('')
+const search=(id,v,hint)=>`<label class="search">${icon('search')}<input type="search" id="${id}" aria-label="${hint}" value="${esc(v)}" placeholder="${hint}"></label>`
+const repeat=(n,fn)=>Array.from({length:n},(_,i)=>fn(i)).join('')
+
+
+// Original geometric sleeves, drawn locally so this prototype also works offline.
+function art(i,action=''){
+ const [bg,paper,sun]=[['#322c3d','#eab188','#dc7144'],['#162e38','#99caca','#ddba87'],['#873736','#fac17c','#fff0c7'],['#244561','#c4dfdb','#d98657'],['#4b5240','#e1dcb8','#d79d4c'],['#543858','#db9fbd','#f0d8b1']][i%6]
+ const svg=`<svg viewBox="0 0 200 200" aria-hidden="true"><rect width="200" height="200" fill="${bg}"/>
+ <circle cx="${130-i*9}" cy="${65+i*6}" r="37" fill="${sun}"/>
+ <g fill="none" stroke="${paper}" stroke-width="1.4">
+ ${repeat(32,n=>`<path d="M-5 ${103+n*3} Q 35 ${125+n*4} 75 ${65+2*n+i*10} T205 ${117+3*n-i*7}"/>`)}
+ </g><path d="M17 16h166v168H17Z" stroke="${paper}" fill="none" opacity=".5"/>
+ <text x="26" y="39" font-size="11" letter-spacing="3" font-family="Georgia" fill="${paper}">${['INANE','HORTUS','奕 迹','RE:START','AURORA','DUSK'][i]}</text></svg>`
+ return action?btn(action,svg,'art','','查看封面'):`<div class="art">${svg}</div>`
+}
+const albums=[
+ ['Dead (Atmos Remix)','Sakuzyo','Inane','Electronic','2020',264],
+ ['Hortus Regis Alti ~FTSC Dolby Atmos~','FTSC','Hortus Regis Alti','Soundtrack','2024',325],
+ ['疾行锐进 (Atmos Remix)','HOYO-MiX','原神 · 纷争的盛宴','Soundtrack','2025',196],
+ ['アンノウン・マザーグース','wowaka、初音ミク','Re:Start','Electronic','2017',283],
+ ['Aurora','Lumen','Aurora','Ambient','2023',302],
+ ['Afterglow','Lumen','Dusk','Ambient','2023',202]
+]
+const original=[
+ [0,'Dead_v5_DEE71_1664K.m4a','Atmos/Mix v5',1664,'Dead (Atmos Remix v5)'],
+ [0,'Dead_v4_DEE71_1664K.m4a','Atmos/Mix v4',1664,'Dead (Atmos Remix v4)'],
+ [0,'Dead_v4_APAC.m4a','APAC/7.1.4',0,'Dead (Atmos Remix v4)'],
+ [0,'Dead_DEE71.m4a','Atmos/Original',768],
+ [1,'Hortus_Regis_Alti.m4a','FTSC/母带 A',768],
+ [1,'Hortus_Regis_Alti.m4a','FTSC/母带 B',768],
+ [2,'JiXingRuiJin_DEE71_1664K.m4a','Atmos/HOYO-MiX',1664],
+ [3,'Unknown_Mother_Goose.m4a','APAC/ReStart',0],
+ [4,'Aurora_Atmos.m4a','Atmos/Lumen',768],
+ [5,'Afterglow.m4a','APAC/Lumen',0],
+ [4,'Arctic_Light.m4a','Atmos/Lumen',768,'Arctic Light'],
+ [5,'Violet_Hour.m4a','APAC/Lumen',0,'Violet Hour']
+].map(([albumId,file,dir,rate,name],id)=>{
+ const [title,artist,album,genre,year,duration]=albums[albumId]
+ return {id,albumId,file,dir,rate,title:name||title,artist,album,albumArtist:artist,year,genre,duration:duration-(id===2?1:0),disc:'1',track:String(id+1),codec:rate?'E-AC-3 JOC':'APAC',layout:rate?'16 个对象':'7.1.4',path:'/Users/Demo/Music/'+dir+'/'+file}
+})
+const files=structuredClone(original), get=id=>files[id]
+let page='library', tab='scene', panel='info', selected=[0], showSide=!matchMedia('(max-width:735px)').matches
+let query='',filter='',hideMissing=true,fold=false,notice='',draft={},targets=[],failures=[],simulateFail=false
+let list=-1,lists=[{name:'空间音频精选',ids:[0,2,4,6]}],playlistName='',revert=false
+let current=0,playing=true,elapsed=74,libraryY=0,stageY={},view='斜视',meters=true
+let exportId=0,job=null,overwrite=false,quality='4K · 60 fps',deviceMode='',deviceMessage='',calibrating=true
+const clock=s=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0')
+const narrow=()=>matchMedia('(max-width:735px)').matches
+const active=()=>files.filter(f=>!f.trashed&&!f.removed)
+const visible=()=> (list<0?active():lists[list].ids.map(get)).filter(f=>[f.title,f.artist,f.album,f.path,f.codec].join(' ').toLowerCase().includes(query.toLowerCase().trim()))
+const src=()=>get(selected[0])
+const selectedFiles=()=>selected.map(get)
+const editFields={title:'标题',artist:'艺人',album:'专辑',albumArtist:'专辑艺人',genre:'流派',year:'年份',disc:'碟号',track:'音轨号'}
+const albumFields=['album','albumArtist','genre','year']
+function navigation(){
+ const nav=(id,title,ic)=>btn('go:'+id,title+(id==='stage'&&playing?'<i class="dot"></i>':''),page===id?'on':'',ic)
+ return `<nav aria-label="主导航"><div class="logo" title="MacinDecode Spatial Player"><svg viewBox="0 0 38 32" width="36" height="30">${[8,18,28,16,8,16,28,18,8].map((v,i)=>`<rect x="${2+i*4}" y="${16-v/2}" width="2.4" height="${v}" fill="currentColor"/>`).join('')}</svg></div>
+ <div class="nav-label">原型</div>
+ ${nav('library','歌曲','song') }${nav('lists','歌单','list')}${nav('stage','舞台','stage')}${nav('device','头部追踪','track')}
+ <div class="grow"></div>${btn('reset','重置原型','','reset','还原全部模拟数据')}</nav>`
+}
+function identity(f,cover=false){
+ return `<div class="identity">${art(f.albumId,cover?'cover':'')}<div class="grow"><h2>${esc(f.title)}</h2><p class="sub">${esc(f.artist)} · ${esc(f.album)}</p><p><span class="tag">${f.codec}</span>　<small>${clock(f.duration)}</small></p></div></div>`
+}
+const pathBlock=f=>`<div class="path"><div class="pathhead"><b>${esc(f.file)}</b>${btn('copy:'+f.id,'复制','bare accent','copy','复制完整路径')}</div><div class="mono">${esc(f.path)}</div></div>`
+function fileRows(){
+ const items=visible()
+ return `<div class="tr th"><label><input id="all" aria-label="全选" ${panel!=='info'?'disabled':''} type="checkbox" ${items.length&&items.every(f=>selected.includes(f.id))?'checked':''}></label><div>标题 / 文件名</div><div class="artist">艺人</div><div class="album">专辑</div><div>编码 / 布局</div><div class="duration">时长</div></div>`+
+ (items.map((f,i)=>{
+ const sel=selected.includes(f.id)
+ const subtitle=(f.id===4||f.id===5?f.dir.split('/').pop()+' / ':'')+f.file
+ return `<div data-id="${f.id}" class="tr ${sel?'sel':''}" tabindex="0" role="group" aria-label="${esc(f.path)}"><label><span class="sub ${f.id===current?'accent':''}">${f.id===current?icon(playing?'pause':'play'):i+1}</span><input type="checkbox" ${panel!=='info'?'disabled':''} aria-label="选择 ${esc(f.path)}" ${sel?'checked':''}></label>
+ <div>${art(f.albumId)}<div class="grow">${clip(f.title,'title')}${clip(subtitle,'filename')}</div></div>
+ <div class="artist">${clip(f.artist)}</div><div class="album">${clip(f.album)}</div>
+ <div><div>${f.codec}<div class="filename">${f.layout}</div></div></div><div class="duration">${clock(f.duration)}</div></div>`
+ }).join('')||'<div class="empty">没有符合条件的文件</div>')
+}
+function library(){
+ const inList=page==='lists'
+ if(inList&&list<0)return `<article><header><h1>播放列表</h1><small>${lists.length} 个列表</small></header><div class="grow scroll">${lists.map((l,i)=>btn('list:'+i,icon('list')+'<span class="grow">'+esc(l.name)+'</span><small>'+l.ids.length+' 首　›</small>','line')).join('')}</div></article>`
+ const locked=panel!=='info'
+ return `<article class="library"><header>${inList?btn('go:lists','','bare','back','返回歌单'):''}<h1 class="clip">${inList?esc(lists[list].name):'歌曲'}</h1><small class="compact" id="count">${visible().length} 个文件</small><div class="grow"></div><div class="libsearch">${search('query',query,'搜索标题、路径')}</div>
+ ${btn('toggleSide','','','info',showSide?'收起详情':'显示详情')}</header>
+ <div id="table" class="grow scroll ${selected.length>1?'multi':''}">${fileRows()}</div>
+ <footer>${btn('playFile','播放','','play','播放选中项',!selected.length)}${btn('inspect','查看码流','compact','','查看所选文件的码流',selected.length!==1)}
+ <small class="clip grow">${locked?'已固定操作对象':selected.length?'已选 '+selected.length+' 项':'单击选中，双击播放'}</small>
+ ${btn('showInfo',locked?'继续操作':'文件详情','', 'info','',!selected.length&&!locked)}</footer></article>
+ ${showSide?inspector():''}`
+}
+function inspector(){
+ const f=src(),n=selected.length
+ const head=name=>`<header><h2 class="grow">${name}</h2>${btn('cancelPanel','','bare','close','关闭 · Esc')}</header>`
+ const foot=(label,action,cls='primary',disabled=false)=>`<footer>${btn('cancelPanel','取消')}<div class="grow"></div>${btn(action,label,cls,'','',disabled)}</footer>`
+ let body=''
+ if(panel==='info'){
+ const single=n===1
+ body=head('文件详情')+`<div class="grow scroll" id="details">
+ ${notice?'<div class="note ok" role="status">'+esc(notice)+'</div>':''}
+ ${!n?'<div class="empty">选择文件查看详情</div>':single?identity(f)+rows([['文件格式',f.codec+' · '+f.layout],['采样率','48 kHz'],[f.rate?'声明码率':'声道布局',f.rate?f.rate+' kb/s':f.layout],['文件大小',((f.rate||920)*f.duration/8000).toFixed(1)+' MB']])+pathBlock(f):
+ '<div class="note">已选 '+n+' 个文件</div>'+selectedFiles().map(pathBlock).join('')}
+ ${n?`<div class="actions">${single?btn('edit','编辑歌曲','','edit')+btn('album','编辑专辑'):''}${btn('add','添加到播放列表','wide','plus')}</div>`:''}
+ </div>${n?`<footer>${btn('remove','从曲库移除','grow') }${btn('trash','移到废纸篓','red grow','trash')}</footer>`:''}`
+ }else if(panel==='edit'||panel==='album'){
+ const album=panel==='album'
+ const keys=album?albumFields:Object.keys(editFields)
+ body=head(album?'编辑专辑信息':'编辑歌曲信息')+`<div class="grow scroll">${identity(f)}<div class="note">${album?'整张专辑 · '+targets.length+' 个文件':'当前歌曲'}　仅保存到曲库，源文件保持不变。清空字段可恢复文件值。</div>
+ <form id="editForm">${keys.map(k=>`<label class="pair"><span>${editFields[k]}</span><input name="${k}" value="${esc(draft[k])}" class="${draft[k]!==f[k]?'changed':''}" ${['track','disc','year'].includes(k)?'inputmode="numeric" pattern="[0-9]{1,5}"':''}></label>`).join('')}</form>
+ <div class="pad">${btn('revert','恢复文件信息','bare accent','reset')}</div>
+ <div class="note warn" id="invalid" hidden>年份、碟号和音轨号应为 0 至 65535 的整数。</div></div>`+foot('保存修改','save','primary',!keys.some(k=>draft[k]!==f[k])&&!revert)
+ }else if(panel==='add'){
+ body=head('添加到播放列表')+`<div class="grow scroll"><div class="note">已选择 ${n} 个文件</div>
+ <div class="pad flex gap"><input class="grow" id="newlist" placeholder="新列表名称" value="${esc(playlistName)}">${btn('create','新建并添加','primary','','',!playlistName.trim())}</div>
+ <div class="section">已有播放列表</div>${lists.map((l,i)=>btn('append:'+i,'<span class="grow">'+esc(l.name)+'</span><small>'+l.ids.length+' 首</small>'+icon('plus'),'line')).join('')}
+ ${selectedFiles().map(pathBlock).join('')}</div><footer>${btn('cancelPanel','取消')}</footer>`
+ }else if(panel==='errors'){
+ body=head('操作结果')+`<div class="grow scroll"><div class="note warn">完成 ${targets.length-failures.length} 项，失败 ${failures.length} 项。文件正被占用，已保留原文件及曲库记录。</div>${failures.map(id=>pathBlock(get(id))).join('')}</div><footer>${btn('cancelPanel','完成')}<span class="grow"></span>${btn('retry','重试失败项','primary')}</footer>`
+ }else{
+ const trash=panel==='trash',label=trash?'移到废纸篓':'从曲库移除'
+ body=head(label)+`<div class="grow scroll"><div class="note ${trash?'warn':''}">${trash?'这 '+n+' 个源文件将移到系统废纸篓，同时移除曲库和所有播放列表中的引用。':'只隐藏这 '+n+' 个文件。保留源文件和播放列表，重新扫描时会跳过这些路径。'}</div>
+ <div class="section">核对文件 · ${n} 项</div>${selectedFiles().map(pathBlock).join('')}
+ ${trash?`<label class="pad flex sub"><input type="checkbox" id="fail" ${simulateFail?'checked':''}>原型演示：模拟首个文件被占用</label>`:''}</div>`+
+ (trash?`<footer>${btn('confirm','确认移到废纸篓 · '+n,'commit')}<span class="grow"></span>${btn('cancelPanel','取消')}</footer>`:foot('确认移除 · '+n,'confirm'))
+ }
+ return '<aside>'+body+'</aside>'
+}
+
+let inspected=null
+const stageFile=()=>get(tab==='export'?exportId:tab==='stream'&&inspected!==null?inspected:current)
+const tabs={scene:'场景',stream:'码流详情',diag:'播放诊断',export:'导出视频',cover:'封面'}
+function scene(f){
+ const positions=[[17,24],[30,17],[59,18],[86,32],[11,48],[27,57],[41,39],[71,32],[55,31],[68,56],[37,63],[80,49],[60,64],[24,42],[46,22],[50,51]]
+ const cube=(x,y,s,color)=>`<g transform="translate(${x} ${y}) scale(${s})" stroke="#694329" stroke-width=".14" stroke-linejoin="round"><path fill="${color}" d="M-1 0 0-.5 1 0 0 .5Z"/><path d="M-1 0v1.2l1 .5V.5Z" fill="${color}"/><path d="M1 0v1.2l-1 .5V.5Z" fill="${color}" filter="brightness(.73)"/></g>`
+ return `<div class="canvas grow"><svg viewBox="0 0 100 80" aria-label="空间对象示意图">
+ <g stroke="#c9bba5" stroke-width=".15" fill="none" transform="${view==='俯视'?'translate(0,-6)':'translate(0,6)'}">
+ ${repeat(11,i=>view==='俯视'?`<path d="M15 ${10+i*7}h70M${15+i*7} 10v70"/>`:`<path d="M${5+i*4.5} ${46-i*2.2}l45 22M${95-i*4.5} ${46-i*2.2}l-45 22"/>`)}
+ ${view==='斜视'?'<path d="M5 46V9L50 -13 95 9V46M50 -13V24" stroke-dasharray="1 1"/>':''}</g>
+ ${positions.slice(0,f.rate?16:12).map(([x,y],i)=>`<g><path stroke="#cf8c53" stroke-dasharray=".5 .65" stroke-width=".16" d="M${x} ${y}v${view==='斜视'?(70-Math.abs(x-50)*.47-y)*.65:0}"/>${cube(x,y,1.6+i%3*.25,i%4?'#e29b5c':'#9aafa7')}<text x="${x+2.6}" y="${y+.7}" font-size="1.5" fill="#876f55">${String(i+1).padStart(2,'0')}</text></g>`).join('')}
+ ${cube(50,42,3.8,'#555050')}<path d="m48 38 2-3 2 3" fill="#ce7430"/></svg>
+ <div class="legend"><div class="eyebrow">SPATIAL VIEW</div><small>${f.layout}　·　${view}</small></div></div>`
+}
+function metersView(f){
+ return `<div class="section">电平表　<small>dBFS</small></div>${repeat(f.rate?16:12,i=>`<div class="meter"><span>${String(i+1).padStart(2,'0')}</span><i style="--v:${70-3*i}%"></i><span>−${12+i}</span></div>`)}`
+}
+const fieldGroups=f=>[
+ ['容器 · Container',[['File name',f.file],['Source kind','ISO BMFF'],['Duration',clock(f.duration)],['Track ID','1'],['Language','未提供']]],
+ ['音频流 · Audio stream',[['Codec',f.codec],['Sample rate','48 000 Hz'],['Bit rate',f.rate?f.rate+' kb/s':'未提供'],['Channel layout',f.rate?'5.1 + JOC':f.layout],['Object count',f.rate?'16':'未提供'],['Samples per frame',f.rate?'1536':'未提供']]],
+ ['元数据 · Metadata',[['Integrated loudness','−16.2 LUFS'],['True peak','−1.4 dBTP'],['DRC profile','未提供'],['Dialogue normalization',f.rate?'−27 dB':'未提供'],['Album',f.album],['Artist',f.artist]]]
+]
+function fieldTable(f){
+ let count=0
+ const html=fieldGroups(f).map(([name,fields])=>{
+ const matches=fields.filter(([k,v])=>(!hideMissing||v!=='未提供')&&[name,k,v].join(' ').toLowerCase().includes(filter.trim().toLowerCase()))
+ count+=matches.length
+ return matches.length?`<details ${fold?'':'open'}><summary class="section">${name}　<small>${matches.length}</small></summary>${rows(matches)}</details>`:''
+ }).join('')
+ return '<div class="note">'+count+' 个字段</div>'+(html||'<div class="empty">没有匹配字段'+btn('clearFilter','清除筛选')+'</div>')
+}
+function stream(f){
+ return `<header><h1>位流详情</h1>${clip(f.file,'grow sub')}${btn('report','复制报告','','copy')}</header>
+ <div class="flex fields"><div class="grow">${search('filter',filter,'筛选字段或值，如 peak')}</div>
+ <label class="flex gap"><input type="checkbox" id="missing" ${hideMissing?'checked':''}>隐藏缺失项</label>
+ ${btn('fold',fold?'全部展开':'全部折叠','bare accent')}</div>
+ <div class="scroll grow" id="fields">${fieldTable(f)}</div>`
+}
+function diagnostic(f){
+ const sequence=Array.from({length:100},(_,i)=>52-9*Math.sin(i*.35)-6*Math.sin(i*2.3)-(i>69?13:0)).map((h,i)=>i*4+','+h).join(' ')
+ return `<header><h1>播放诊断</h1><span class="grow"></span><span class="ok">${playing?'● 正在播放':'已暂停'}</span></header>
+ <div class="scroll grow" id="diag">
+ <div class="chart"><div><small>场景缓冲</small><strong>128 ms</strong></div><div><small>输出队列</small><strong>1,024 帧</strong></div><div><small>欠载</small><strong class="ok">0 次</strong></div></div>
+ <div class="scope"><div class="flex spread"><b>场景缓冲</b><small>最近 30 秒 · 示例</small></div>
+ <svg viewBox="0 0 396 100" preserveAspectRatio="none">${repeat(5,i=>`<path d="M0 ${i*24+1}h396" stroke="#d7cab7"/>`)}
+ <polygon fill="#ce793029" points="0,98 ${sequence} 396,98"/><polyline points="${sequence}" fill="none" stroke="#c77b39" stroke-width="1.6" vector-effect="non-scaling-stroke"/></svg></div>
+ <div class="section">解码会话</div>${rows([['容器','ISO BMFF'],['解码器',f.rate?'OpenJOC':'APAC'],['场景元素',f.layout],['内容追踪','按场景默认']])}
+ <div class="section">输出通路</div>${rows([['输出设备','MacBook Pro 扬声器'],['后端策略','系统空间音频'],['播放时钟','系统媒体时钟'],['采样率','48 kHz']])}</div>`
+}
+function exporter(f){
+ const busy=job?.pct<100
+ return `<header><h1>导出视频</h1><small class="grow">${quality} · SDR</small></header>${scene(f)}
+ <div class="pad flex"><small>0:00</small><progress class="grow" max="100" value="100"></progress><small>${clock(f.duration)}</small></div>
+ <div class="path"><small>输出位置 · 模拟已有同名视频</small><div class="mono">~/Movies/${esc(f.title)}.mp4</div></div>
+ ${overwrite?`<div class="note warn">目标位置已有同名文件，替换后原视频将被覆盖。</div>
+ <footer>${btn('start','确认替换并导出','commit')}<span class="grow"></span>${btn('cancelOverwrite','取消')}</footer>`:
+ `<footer>${busy?'<progress class="grow" id="progress" max="100" value="'+job.pct+'"></progress><b id="pct">'+job.pct+'%</b>'+btn('stop','停止','red'):
+ '<span class="grow sub">'+(job?.pct===100?'模拟导出完成':'全曲 · MP4')+'</span>'+btn('export','开始导出','primary')}</footer>`}`
+}
+function stage(){
+ const f=stageFile()
+ const side=tab==='export'?`<div class="section">输出规格</div>${['4K · 60 fps','1080p · 60 fps'].map((v,i)=>btn('quality:'+i,v,'line '+(quality===v?'on':''),'','',job?.pct<100||overwrite)).join('')}${rows([['编码','HEVC'],['色彩','SDR · Rec.709'],['音轨','原始音频']])}<div class="note">切歌不会改变导出来源。可切回曲库，在底部查看导出进度。</div>${!overwrite&&(job?.pct===100||!job&&exportId!==current)?btn('stop','新建导出 · 使用当前曲目','line accent'):''}`:
+ tab==='stream'?`${pathBlock(f)}${rows([['流状态','未发现问题'],['内容',f.layout],['采样率','48 kHz'],['响度','−16.2 LUFS']])}${inspected!==null?'<div class="note">已固定曲库所选文件，播放进度仍属于当前曲目。</div><div class="pad">'+btn('follow','跟随播放')+'</div>':''}`:
+ `${rows([['输出','MacBook Pro 扬声器'],['响度','−16 LUFS'],['头部追踪','场景固定']])}${meters?metersView(f):''}`
+ return `<article><header><div class="tabs stageNav">${Object.keys(tabs).filter(k=>k!=='cover').map(k=>btn('tab:'+k,tabs[k],tab===k?'on':'')).join('')}</div><span class="grow"></span>
+ ${tab==='scene'?btn('meters','电平表','narrow '+(meters?'on':'')):btn('return','<span class="narrow">返回</span>','bare','back','返回 · Esc')}</header>
+ <div class="stagebody"><article>
+ ${tab==='stream'?stream(f):tab==='diag'?diagnostic(f):tab==='export'?exporter(f):tab==='cover'?`<div class="canvas grow">${btn('return',art(f.albumId),'coverLarge','','收起封面')}</div><footer>${clip(f.album,'grow')}${btn('return','收起封面')}</footer>`:
+ `${scene(f)}<footer><div class="tabs">${['斜视','俯视'].map((v,i)=>btn('view:'+i,v,view===v?'on':'')).join('')}</div><span class="grow"></span>${btn('cover','放大封面')}</footer>`}
+ </article><aside><div class="scroll grow" id="stageSide"><div class="section">${tab==='stream'&&inspected!==null?'所选文件':tab==='export'?'导出来源':'正在播放'}</div>${identity(f,tab!=='stream'&&tab!=='export')}${side}</div></aside></div></article>`
+}
+function device(){
+ return `<article><header><h1>头部追踪</h1><span class="grow"></span><small>PoseBridge · 演示设备</small></header>
+ <div class="scroll grow"><div class="section">设备</div>${rows([['设备名称','PoseBridge 01'],['连接状态','已连接'],['磁场校准',calibrating?'进行中':'已结束']])}
+ ${deviceMessage?'<div class="note ok">'+deviceMessage+'</div>':''}
+ <div class="section">设备操作</div>
+ ${[['reference','设置角度参考','将当前朝向记作参考方向。'],['defaults','恢复设备默认值','将覆盖并保存当前设备配置。'],['quit','模拟退出播放器','磁场校准仍在进行。结束校准后退出，不保存本次校准。']].map(([id,title,text])=>
+ `<div class="pad" style="border-bottom:1px solid var(--line)"><div class="flex spread"><b>${title}</b>${btn('prompt:'+id,deviceMode===id?'取消':'操作','',deviceMode===id?'close':'')}</div>
+ ${deviceMode===id?`<div class="flex wrap" style="margin-top:12px"><span class="grow warn">${text}</span>${btn('applyDevice',id==='quit'?'结束并退出':'确认操作','red')}</div>`:''}</div>`).join('')}</div></article>`
+}
+function dock(){
+ const f=get(current)
+ return `<div class="strip"><div class="now">${btn('go:stage',art(f.albumId),'art','','进入舞台')}<div class="grow">${clip(f.title,'title')}${clip(f.artist,'filename')}<span class="tag">${f.codec}</span></div></div>
+ <div><div class="flex"><small id="clock">${clock(elapsed)}</small><input type="range" class="grow" id="seek" aria-label="播放进度" min="0" max="${f.duration}" value="${elapsed}"><small>${clock(f.duration)}</small></div>
+ <div class="transport">${btn('prev','','bare','prev','上一首')}${btn('pause','','primary',playing?'pause':'play',playing?'暂停':'继续播放')}${btn('next','','bare','next','下一首')}
+ ${job?btn('tab:export',job.pct===100?'导出完成':'导出 '+job.pct+'%','accent','','查看导出进度'):''}</div></div>
+ <div class="output"><div><small>输出</small>MacBook Pro 扬声器</div><div><small>交互原型</small><small>模拟数据 · 不改动文件</small></div></div></div>`
+}
+
+
+let origin=null, coverFrom='scene', panelY=0, tableQuery='', panelKey=''
+function render(){
+ if($('#table'))libraryY=$('#table').scrollTop
+ if($('#details'))panelY=$('#details').scrollTop
+ for(const id of ['fields','diag','stageSide'])if($('#'+id))stageY[id]=$('#'+id).scrollTop
+ if(tableQuery!==query){libraryY=0;tableQuery=query}
+ if(panelKey!==selected.join()){panelY=0;panelKey=selected.join()}
+ $('#app').innerHTML='<main>'+navigation()+(page==='stage'?stage():page==='device'?device():library())+'</main>'+dock()
+ if($('#table'))$('#table').scrollTop=libraryY
+ if($('#details'))$('#details').scrollTop=panelY
+ for(const id of ['fields','diag','stageSide'])if($('#'+id))$('#'+id).scrollTop=stageY[id]||0
+ if($('#editForm'))validate()
+}
+function validate(){
+ const inputs=[...$('#editForm').elements], invalid=inputs.some(i=>!i.validity.valid||(i.pattern&&Number(i.value)>65535))
+ $('#invalid').hidden=!invalid
+ $('[data-a=save]').disabled=invalid||(!revert&&inputs.every(i=>i.value===src()[i.name]))
+}
+function cancelPanel(){
+ if(panel==='info')showSide=false
+ panel='info';notice='';revert=false;simulateFail=false;playlistName=''
+}
+function selectFile(id,multi=false,range=false){
+ if(panel!=='info'){showSide=true;render();return}
+ const ids=visible().map(f=>f.id),i=ids.indexOf(selected[0]),j=ids.indexOf(id)
+ if(range&&i>=0)selected=ids.slice(Math.min(i,j),Math.max(i,j)+1)
+ else if(multi)selected=selected.includes(id)?selected.filter(k=>k!==id):[...selected,id]
+ else selected=[id]
+ notice='';showSide=selected.length>0&&(!narrow()||!multi);render()
+}
+function removeFiles(ids,trash){
+ failures=simulateFail?ids.slice(0,1):[]
+ for(const id of ids){
+  if(failures.includes(id))continue
+  if(trash){
+   get(id).trashed=true
+   for(const l of lists)l.ids=l.ids.filter(k=>k!==id)
+  }else get(id).removed=true
+ }
+ if(get(current).trashed){playing=false;current=active()[0]?.id??0;elapsed=0}
+ simulateFail=false
+ selected=failures.length?failures.slice():[]
+ panel=failures.length?'errors':'info'
+ notice=trash?targets.length+' 个文件已移到废纸篓（模拟）。':targets.length+' 个文件已从曲库移除，源文件和播放列表已保留。'
+}
+function play(id){
+ if(id===undefined||get(id).trashed)return
+ current=id;elapsed=0;playing=true
+}
+function goTab(k){
+ if(k==='cover'){coverFrom=tab;tab=k;return}
+ if(k!=='stream')inspected=null
+ if(k!=='export')overwrite=false
+ else if(tab!=='export'||page!=='stage')exportId=job?.id??current
+ tab=k;page='stage'
+}
+function back(){
+ if(page==='stage'){
+  if(overwrite){overwrite=false;return}
+  if(tab==='cover'){tab=coverFrom;return}
+  if(origin){page=origin;origin=null;inspected=null;tab='scene';return}
+  if(tab!=='scene'){goTab('scene');return}
+  page=list>=0?'lists':'library'
+ }else if(page==='device'){if(deviceMode)deviceMode='';else page=list>=0?'lists':'library'}
+ else if(showSide||panel!=='info')cancelPanel()
+ else if(page==='lists')list=-1
+}
+async function copyText(button,text){
+ try{await navigator.clipboard.writeText(text);button.textContent='已复制'}
+ catch{
+  const field=document.createElement('textarea');field.readOnly=true;field.value=text
+  field.style.cssText='display:block;width:100%;height:90px'
+  button.closest('.path,header').after(field);field.select()
+  button.textContent='请手动复制'
+ }
+}
+function action(a,button){
+ const [cmd,arg]=a.split(':'),num=Number(arg)
+ switch(cmd){
+ case 'reset': location.reload();return
+ case 'go':
+ case 'list':{
+  const to=cmd==='list'?'lists':arg
+  if(to==='library'||to==='lists'){
+   // Keep an in-progress edit pinned to its files when exploring other pages.
+   if(panel!=='info'&&((list>=0)!==(to==='lists')||cmd==='go'&&to==='lists')){
+    page=list>=0?'lists':'library';showSide=true;render()
+    $('aside header').insertAdjacentHTML('afterend','<div class="note" role="status">请先完成或取消当前操作，再切换列表。</div>')
+    return
+   }
+   const newList=cmd==='list'?num:-1
+   if(newList!==list||to==='lists'&&newList===-1){
+    list=newList;selected=[];query='';notice='';showSide=false;tableQuery=null
+   }
+  }
+  page=to;origin=null;deviceMode='';overwrite=false
+  if(page==='stage')goTab('scene')
+  break
+ }
+ case 'cancelPanel':cancelPanel();break
+ case 'toggleSide':showSide=!showSide;break
+ case 'showInfo':showSide=true;break
+ case 'playFile':play(selected[0]);break
+ case 'edit':case 'album':case 'add':case 'remove':case 'trash':
+  if(!src())return
+  draft={...src()};revert=false;panel=cmd;simulateFail=false
+  targets=cmd==='album'?active().filter(f=>f.album===src().album&&f.albumArtist===src().albumArtist).map(f=>f.id):selected.slice()
+  if(cmd==='album'&&!targets.includes(src().id))targets.push(src().id)
+  showSide=true;break
+ case 'revert':
+  revert=true;draft={...original[src().id]};break
+ case 'save':{
+  if(!$('#editForm')||$('[data-a=save]').disabled)return
+  const keys=panel==='album'?albumFields:Object.keys(editFields)
+  const changes=keys.filter(k=>draft[k]!==src()[k])
+  for(const id of targets)for(const k of revert?keys:changes){
+   get(id)[k]=revert&&draft[k]===original[src().id][k]?original[id][k]:draft[k].trim()||original[id][k]
+  }
+  cancelPanel();notice='已更新 '+targets.length+' 个文件的曲库信息。';break
+ }
+ case 'create':case 'append':{
+  if(cmd==='create'&&!playlistName.trim())return
+  const l=cmd==='create'?{name:playlistName.trim(),ids:[]}:lists[num]
+  if(cmd==='create')lists.push(l)
+  const before=l.ids.length
+  l.ids=[...new Set([...l.ids,...selected])]
+  cancelPanel();notice='已加入「'+l.name+'」 · 新增 '+(l.ids.length-before)+' 项。';break
+ }
+ case 'confirm':removeFiles(targets,panel==='trash');break
+ case 'retry':removeFiles(failures,true);break
+ case 'copy':return copyText(button,get(num).path)
+ case 'report':return copyText(button,fieldGroups(stageFile()).map(([title,a])=>title+'\n'+a.map(r=>r.join('  ')).join('\n')).join('\n\n'))
+ case 'inspect':origin=page;inspected=src().id;goTab('stream');break
+ case 'follow':inspected=null;break
+ case 'tab':goTab(arg);break
+ case 'return':back();break
+ case 'cover':goTab('cover');break
+ case 'meters':meters=!meters;break
+ case 'view':view=['斜视','俯视'][num];break
+ case 'clearFilter':filter='';hideMissing=false;break
+ case 'fold':fold=!fold;break
+ case 'quality':quality=['4K · 60 fps','1080p · 60 fps'][num];job=null;break
+ case 'export':overwrite=true;break
+ case 'cancelOverwrite':overwrite=false;break
+ case 'start':job={id:exportId,pct:0};overwrite=false;break
+ case 'stop':job=null;overwrite=false;exportId=current;break
+ case 'prompt':
+  deviceMessage=''
+  if(arg==='quit'&&!calibrating){deviceMessage='已模拟安全退出。';break}
+  deviceMode=deviceMode===arg?'':arg;break
+ case 'applyDevice':
+  deviceMessage={quit:'已结束校准并模拟退出。',reference:'已设定参考方向。',defaults:'已恢复默认配置。'}[deviceMode]
+  if(deviceMode==='quit')calibrating=false
+  deviceMode='';break
+ case 'pause':if(!get(current).trashed){if(elapsed>=get(current).duration)elapsed=0;playing=!playing}break
+ case 'prev':case 'next':{
+  const ids=active().map(f=>f.id)
+  play(ids[(ids.indexOf(current)+(cmd==='prev'?-1:1)+ids.length)%ids.length]);break
+ }
+ }
+ render()
+}
+document.addEventListener('click',e=>{
+ const button=e.target.closest('button[data-a]')
+ if(button){action(button.dataset.a,button);return}
+ const row=e.target.closest('[data-id]')
+ if(row&&!e.target.closest('label')){
+  if(e.detail===2){play(+row.dataset.id);render()}
+  else selectFile(+row.dataset.id,e.metaKey||e.ctrlKey,e.shiftKey)
+ }
+})
+document.addEventListener('change',e=>{
+ const el=e.target
+ if(el.id==='fail'){simulateFail=el.checked;return}
+ if(el.id==='missing'){hideMissing=el.checked;render();return}
+ if(el.type!=='checkbox')return
+ if(panel!=='info'){showSide=true;render();return}
+ if(el.id==='all'){
+  selected=el.checked?visible().map(f=>f.id):[];notice='';showSide=!!selected.length&&!narrow();render()
+ }else if(el.closest('[data-id]'))selectFile(+el.closest('[data-id]').dataset.id,true)
+})
+document.addEventListener('input',e=>{
+ const el=e.target
+ if(el.id==='query'){
+  query=el.value;$('#table').innerHTML=fileRows();$('#table').scrollTop=0;$('#count').textContent=visible().length+' 个文件'
+ }else if(el.id==='filter'){
+  filter=el.value;fold=false;$('#fields').innerHTML=fieldTable(stageFile());$('#fields').scrollTop=0;$('[data-a=fold]').textContent='全部折叠'
+ }else if(el.id==='newlist'){
+  playlistName=el.value;$('[data-a=create]').disabled=!playlistName.trim()
+ }else if(el.id==='seek'){
+  elapsed=Number(el.value);$('#clock').textContent=clock(elapsed)
+ }else if(el.closest('#editForm')){
+  draft[el.name]=el.value;el.classList.toggle('changed',el.value!==src()[el.name]);validate()
+ }
+})
+document.addEventListener('keydown',e=>{
+ if(e.isComposing)return
+ if(e.key==='Escape'){
+  if(e.target.type==='search'&&e.target.value)return
+  e.preventDefault();back();render();return
+ }
+ if(e.target.tagName==='INPUT'){
+  if(e.key==='Enter'&&e.target.id==='newlist')action('create')
+  if(e.key==='Enter'&&e.target.closest('#editForm'))action('save')
+  return
+ }
+ if(e.target.dataset.id&&e.key==='Enter')selectFile(+e.target.dataset.id)
+ if((e.key==='Delete'||e.key==='Backspace')&&$('#table')&&panel==='info'&&selected.length){
+  e.preventDefault();action('trash')
+ }
+})
+render()
+setInterval(()=>{
+ if(playing){
+  elapsed=Math.min(get(current).duration,elapsed+1)
+  $('#clock').textContent=clock(elapsed);$('#seek').value=elapsed
+  $$('.meter i').forEach((el,i)=>el.style.setProperty('--v',(48+Math.sin(elapsed+i*12.1)*32)+'%'))
+  if(elapsed>=get(current).duration){playing=false;$('.strip').outerHTML=dock()}
+ }
+ if(job?.pct<100){
+  job.pct=Math.min(100,job.pct+4)
+  const badge=$('.transport [data-a="tab:export"]')
+  if(badge)badge.textContent=job.pct===100?'导出完成':'导出 '+job.pct+'%'
+  if($('#progress')){$('#progress').value=job.pct;$('#pct').textContent=job.pct+'%'}
+  if(job.pct===100&&$('#progress'))render()
+ }
+},1000)
+</script>
+</html>
