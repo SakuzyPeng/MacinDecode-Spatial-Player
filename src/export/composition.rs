@@ -31,6 +31,7 @@ use std::sync::Arc;
 
 #[derive(Clone, Default)]
 pub struct Stage {
+    pub track_numbers: bool,
     pub assets: Option<Arc<Assets>>,
     pub title: String,
     pub camera: Camera,
@@ -136,17 +137,25 @@ impl Composition<'_> {
     fn levels(&self) -> &[f32] {
         self.frame.meters.levels(self.settings.readout)
     }
-    fn object(&self, slot: usize) -> SceneObject<'_> {
-        let f = &self.frame.scene;
+    fn object<'a>(
+        &self,
+        f: &'a crate::scene_view::SceneViewFrame,
+        levels: &[f32],
+        slot: usize,
+    ) -> SceneObject<'a> {
         let o = &f.objects()[slot];
         SceneObject {
             channel_label: o.channel_label,
-            display_number: slot as u64 + 1,
+            display_number: if self.stage.track_numbers {
+                o.element_id
+            } else {
+                slot as u64 + 1
+            },
             element_id: o.element_id,
             position: o.position,
             active: o.active,
             gain: o.gain,
-            loudness: self.levels()[slot],
+            loudness: levels[slot],
             presence: 1.0,
             head_locked: o.tracking.head_locked(),
             screen_reference: o.screen_reference,
@@ -173,13 +182,17 @@ impl Composition<'_> {
             return SceneCallback::new(mesh, camera.view_projection(stage.aspect_ratio()))
                 .with_lyrics(layer);
         }
-        let objects = self
-            .frame
-            .scene
-            .objects()
-            .iter()
-            .enumerate()
-            .map(|(i, _)| self.object(i))
+        let objects = std::iter::once((&self.frame.scene, &self.frame.meters))
+            .chain(
+                self.frame
+                    .additional
+                    .iter()
+                    .map(|(scene, meters)| (scene, meters)),
+            )
+            .flat_map(|(scene, meters)| {
+                let levels = meters.levels(self.settings.readout);
+                (0..scene.objects().len()).map(move |i| self.object(scene, levels, i))
+            })
             .collect::<Vec<_>>();
         let lfes = self.frame.scene.lfes().count();
         scene::build(
@@ -240,7 +253,7 @@ impl Composition<'_> {
                         self.stage.fade_silent,
                         self.settings.readout,
                     ),
-                    ..self.object(i)
+                    ..self.object(&self.frame.scene, self.levels(), i)
                 })
                 .chain(self.frame.scene.lfes().enumerate().map(|(i, lfe)| {
                     let slot = LFE_METER_SLOT + i;

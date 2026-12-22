@@ -18,6 +18,8 @@ fn probe(path: &Path, options: &[&str]) -> serde_json::Value {
 
 fn full_track_job(source: &Path, total: u64, gpu: Gpu) -> Request {
     Request {
+        #[cfg(feature = "master-export")]
+        master: None,
         source: PlaybackSource::Media(crate::media::MediaSource::new(source)),
         timeline: Timeline {
             start: 0,

@@ -415,6 +415,33 @@ impl Camera {
         self
     }
 
+    /// Widen a shot once so the same zoom works at every point of a camera path.
+    #[cfg(all(video_export, feature = "master-export"))]
+    pub(crate) fn fit_path(
+        mut self,
+        views: impl Iterator<Item = Self>,
+        aspect: f32,
+        (low, high): ([f32; 3], [f32; 3]),
+    ) -> Self {
+        let mut scale = 1.0_f32;
+        for camera in views {
+            let matrix = camera.view_projection(aspect);
+            for corner in 0..8 {
+                let point = std::array::from_fn(|axis| {
+                    if corner & (1 << axis) == 0 {
+                        low[axis]
+                    } else {
+                        high[axis]
+                    }
+                });
+                let [x, y, _] = transform(matrix, point);
+                scale = scale.max(x.abs().max(y.abs()) * 1.05);
+            }
+        }
+        self.ortho_height = (self.ortho_height * scale).min(params::MAX_ORTHO_HEIGHT);
+        self
+    }
+
     /// Zoom by a scroll delta. Multiplicative so each notch feels the same at
     /// every scale.
     pub fn zoom(&mut self, scroll: f32) {

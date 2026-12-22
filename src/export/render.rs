@@ -21,6 +21,31 @@ pub struct Gpu {
     pub adapter: wgpu::Adapter,
 }
 impl Gpu {
+    #[cfg(any(test, feature = "master-export"))]
+    pub(super) fn headless() -> Result<Self, String> {
+        let mut setup = eframe::egui_wgpu::WgpuSetupCreateNew::without_display_handle();
+        setup
+            .instance_descriptor
+            .backend_options
+            .dx12
+            .shader_compiler = wgpu::Dx12Compiler::Fxc;
+        let instance = wgpu::Instance::new(setup.instance_descriptor);
+        let adapter =
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+                .map_err(|e| e.to_string())?;
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            required_features: adapter.features()
+                & wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES,
+            ..Default::default()
+        }))
+        .map_err(|e| e.to_string())?;
+        Ok(Self {
+            device,
+            queue,
+            adapter,
+        })
+    }
+
     pub fn supports(&self, n: u32) -> bool {
         [
             wgpu::TextureFormat::Rgba16Float,

@@ -49,6 +49,16 @@ fn main() {
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(macinrender_output)]
     let _builtin_sofa = macindecode_macinrender::BuiltinSofa::shared();
+    #[cfg(all(video_export, feature = "master-export"))]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--export-master")) {
+        return std::thread::Builder::new()
+            .name("master-export".into())
+            .stack_size(16 * 1024 * 1024)
+            .spawn(export::master::command)?
+            .join()
+            .map_err(|_| "Master export worker panicked")?
+            .map_err(Into::into);
+    }
     let options = install_check::Options::parse()?;
     let directory = match options.directory.clone().map_or_else(
         preferences::DataDirectory::acquire,

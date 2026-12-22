@@ -33,6 +33,8 @@ egui-wgpu = { path = "vendor/egui-wgpu" }
 openjoc-joc = { path = "vendor/openjoc-joc" }
 
 [dependencies]
+macin-atmos = { git = "https://github.com/SakuzyPeng/MacinFormat-ADM-Core", rev = "54eb6a27257667ec3db37ee651eb97a946d46ca5", features = ["read"], optional = true }
+pollster = { version = "0.4", optional = true }
 # Only the binding classifier is needed. The upstream session
 # API also pulls in openjoc-render, which enables RustFFT's default features.
 openjoc-api = { path = "vendor/openjoc-api", optional = true }
@@ -116,6 +118,7 @@ pollster = "0.4"
 ebur128 = "0.1.10"
 
 [features]
+master-export = ["video-export", "dep:macin-atmos", "dep:pollster"]
 default = ["decode", "macinrender", "posebridge", "openjoc", "video-export"]
 video-export = ["macinrender", "dep:macindecode-video-export", "dep:ebur128"]
 openjoc = ["decode", "dep:openjoc-api", "dep:openjoc-eac3", "dep:openjoc-joc", "dep:openjoc-scene", "dep:openjoc-oamd", "dep:openjoc-emdf", "dep:openjoc-container"]

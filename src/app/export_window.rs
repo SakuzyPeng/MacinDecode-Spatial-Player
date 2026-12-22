@@ -180,6 +180,7 @@ impl PlayerApp {
             )
         });
         let stage = Stage {
+            track_numbers: false,
             assets,
             title,
             camera: cfg.base_camera.map_or(self.camera, Camera::from_state),
@@ -1108,6 +1109,8 @@ impl Window {
             }
         }
         let request = export::Request {
+            #[cfg(feature = "master-export")]
+            master: None,
             full_length: (!self.clip).then_some(self.total),
             source: self.source.clone(),
             timeline: self.timeline(c),

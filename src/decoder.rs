@@ -17,6 +17,8 @@ use crate::media::MediaSource;
 pub(crate) mod demo;
 #[cfg(feature = "openjoc")]
 pub(crate) mod eac3;
+#[cfg(all(video_export, feature = "master-export"))]
+pub(crate) mod master;
 #[cfg_attr(not(feature = "decode"), allow(dead_code))]
 pub(crate) mod metadata;
 mod tracking;
@@ -1062,13 +1064,12 @@ impl SceneQueueReader {
 
 /// A fresh queue and a reader already bound to `key`.
 ///
-/// The queue's constructor is private to this module because nothing outside it
-/// should be inventing playback queues; tests in the modules that *consume* a
-/// reader still need one, and this keeps that need explicit and test-only.
-///
-/// Gated on `decode` because the only consumer is `backend::preview`, which
-/// exists only where there is a decoder to drive it.
-#[cfg(all(test, feature = "decode"))]
+/// Used by tests and the synchronous master reader, which feeds blocks
+/// directly to the preview without starting a second decoder.
+#[cfg(any(
+    all(test, feature = "decode"),
+    all(video_export, feature = "master-export")
+))]
 pub(crate) fn scene_queue_pair(key: PlaybackKey) -> (SharedSceneQueue, SceneQueueReader) {
     let queue = SharedSceneQueue::new();
     queue.reset(key);

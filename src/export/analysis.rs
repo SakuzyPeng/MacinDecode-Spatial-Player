@@ -129,7 +129,7 @@ pub(super) fn measure(
     let mut total_frames = 0u64;
     let t = job.timeline;
     offline::walk(
-        &job.source,
+        job.input(),
         t,
         normalize.then_some(audio),
         hdr,

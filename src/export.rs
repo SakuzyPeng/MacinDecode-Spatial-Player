@@ -2,6 +2,8 @@
 mod analysis;
 pub mod composition;
 pub mod config;
+#[cfg(feature = "master-export")]
+pub mod master;
 pub mod monitor;
 mod original;
 pub mod preview;
@@ -37,6 +39,10 @@ const AUDIO_IO_BUFFER_BYTES: usize = 256 * 1024;
 const AUDIO_CHUNK_FRAMES: usize = 4096;
 
 pub struct Request {
+    /// Optional ADM scene and binaural source. The companion media supplies
+    /// the unmodified spatial track and artwork only.
+    #[cfg(feature = "master-export")]
+    pub master: Option<PathBuf>,
     pub source: PlaybackSource,
     pub timeline: Timeline,
     /// None for Clip, even if both trim handles happen to be at the extremes.
@@ -49,6 +55,14 @@ pub struct Request {
     pub gpu: Gpu,
 }
 impl Request {
+    fn input(&self) -> offline::Input<'_> {
+        #[cfg(feature = "master-export")]
+        if let Some(path) = &self.master {
+            return offline::Input::Master(path);
+        }
+        (&self.source).into()
+    }
+
     #[allow(
         clippy::cast_precision_loss,
         reason = "camera animation uses display time in seconds"
@@ -351,7 +365,7 @@ fn run_with_cache(
     progress(&name, 0, epoch);
     let walk_audio =
         (job.settings.audio_mode.binaural() && cached_audio.is_none()).then_some(&audio);
-    offline::walk(&job.source, t, walk_audio, true, stop, |event| {
+    offline::walk(job.input(), t, walk_audio, true, stop, |event| {
         match event {
             Event::Stereo(pcm) => {
                 writer.audio(pcm)?;

@@ -6,27 +6,7 @@ mod hdr_preview;
 mod original_audio;
 
 fn gpu() -> Gpu {
-    let mut setup = eframe::egui_wgpu::WgpuSetupCreateNew::without_display_handle();
-    setup
-        .instance_descriptor
-        .backend_options
-        .dx12
-        .shader_compiler = wgpu::Dx12Compiler::Fxc;
-    let instance = wgpu::Instance::new(setup.instance_descriptor);
-    let adapter =
-        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
-            .unwrap();
-    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        required_features: adapter.features()
-            & wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES,
-        ..Default::default()
-    }))
-    .unwrap();
-    Gpu {
-        device,
-        queue,
-        adapter,
-    }
+    Gpu::headless().unwrap()
 }
 /// Run numerical probes against the same WGSL functions as the export pipeline.
 fn probe_pack_shader(body: &str, words: u32) -> Vec<u32> {
@@ -187,6 +167,8 @@ fn export_demo_and_real_media() {
             fps: 60,
         };
         let job = Request {
+            #[cfg(feature = "master-export")]
+            master: None,
             full_length: None,
             source,
             timeline: t,
@@ -252,6 +234,8 @@ fn normalized_export_recovers_from_audio_cache_failures() {
     let read_only = dir.path().join("read-only");
     File::create(&read_only).unwrap();
     let mut job = Request {
+        #[cfg(feature = "master-export")]
+        master: None,
         full_length: None,
         source: PlaybackSource::Demo,
         timeline: Timeline {
@@ -428,6 +412,8 @@ fn export_landscape_square_and_vertical_including_4k120() {
     for (size, hdr) in sdr.chain([([3840, 2160], true)]) {
         let samples = if gpu.supports(8) { 8 } else { 4 };
         let job = Request {
+            #[cfg(feature = "master-export")]
+            master: None,
             full_length: None,
             source: PlaybackSource::Demo,
             timeline: Timeline {
@@ -848,6 +834,8 @@ fn lyric_exports_share_cover_and_clock_across_formats() {
             ..Default::default()
         };
         let job = Request {
+            #[cfg(feature = "master-export")]
+            master: None,
             full_length: None,
             source: PlaybackSource::Demo,
             timeline: Timeline {

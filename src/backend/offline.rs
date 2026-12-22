@@ -61,6 +61,8 @@ pub struct Picture {
     pub lfe_channel_labels: [Option<&'static str>; 2],
     pub scene: SceneViewFrame,
     pub meters: crate::app::ObjectMeters,
+    /// Master-only overflow, drawn in the same camera and depth pass.
+    pub additional: Vec<(SceneViewFrame, crate::app::ObjectMeters)>,
 }
 
 #[cfg(video_export)]
@@ -241,13 +243,149 @@ impl<'a> AudioStream<'a> {
 }
 
 #[cfg(video_export)]
+#[derive(Clone, Copy)]
+pub enum Input<'a> {
+    Playback(&'a PlaybackSource),
+    #[cfg(feature = "master-export")]
+    Master(&'a std::path::Path),
+}
+
+#[cfg(video_export)]
+impl<'a> From<&'a PlaybackSource> for Input<'a> {
+    fn from(source: &'a PlaybackSource) -> Self {
+        Self::Playback(source)
+    }
+}
+
+#[cfg(video_export)]
+enum Blocks {
+    Playback(Box<DecoderController>),
+    #[cfg(feature = "master-export")]
+    Master(Box<crate::decoder::master::Stream>),
+}
+
+#[cfg(video_export)]
+impl Blocks {
+    #[cfg_attr(
+        not(feature = "master-export"),
+        allow(
+            clippy::unnecessary_wraps,
+            reason = "only ADM files are opened synchronously"
+        )
+    )]
+    fn open(source: Input<'_>) -> Result<(Self, crate::decoder::SceneQueueReader), String> {
+        match source {
+            Input::Playback(source) => {
+                let mut decoder = Box::new(DecoderController::new());
+                decoder.ensure_open_source(source);
+                let reader = decoder.scene_reader();
+                Ok((Self::Playback(decoder), reader))
+            }
+            #[cfg(feature = "master-export")]
+            Input::Master(path) => {
+                // Preview gets blocks directly via use_block. It still needs
+                // a playback key and an empty queue at block boundaries.
+                let reader =
+                    crate::decoder::scene_queue_pair(crate::decoder::PlaybackKey::new(1, 0)).1;
+                Ok((
+                    Self::Master(Box::new(crate::decoder::master::Stream::open(path)?)),
+                    reader,
+                ))
+            }
+        }
+    }
+
+    fn next(
+        &mut self,
+        reader: &crate::decoder::SceneQueueReader,
+        position: u64,
+    ) -> Result<Option<DecodedSceneBlock>, String> {
+        let decoder = match self {
+            Self::Playback(decoder) => decoder,
+            #[cfg(feature = "master-export")]
+            Self::Master(stream) => {
+                return match stream.next_block()? {
+                    Some(block) => Ok(Some(block)),
+                    None => Err(format!("ADM ended at sample {position}")),
+                };
+            }
+        };
+        decoder.poll();
+        if let Some(block) = reader.try_pop() {
+            return Ok(Some(block));
+        }
+        if matches!(
+            decoder.snapshot().phase(),
+            DecodePhase::Failed | DecodePhase::Unavailable
+        ) {
+            return Err(decoder
+                .snapshot()
+                .detail()
+                .unwrap_or("Cannot decode source")
+                .into());
+        }
+        if reader.is_end_of_stream() {
+            return Err(format!("Source ended at sample {position}"));
+        }
+        Ok(None)
+    }
+}
+
+#[cfg(video_export)]
+struct Layer {
+    preview: ScenePreview,
+    mirror: Arc<SceneViewMirror>,
+}
+
+#[cfg(video_export)]
+fn prepare_layers(
+    layers: &mut Vec<Layer>,
+    picture: &mut Picture,
+    reader: &crate::decoder::SceneQueueReader,
+    position: u64,
+    groups: impl IntoIterator<Item = (DecodedSceneBlock, SceneSignature)>,
+) -> Result<(), String> {
+    let mut count = 0;
+    for (i, (block, sig)) in groups.into_iter().enumerate() {
+        count += 1;
+        if layers
+            .get(i)
+            .is_none_or(|layer| !layer.preview.matches_signature(&sig))
+        {
+            // A changed signature invalidates the meter and trajectory history.
+            layers.truncate(i);
+            picture.additional.truncate(i.saturating_sub(1));
+            if i == 0 {
+                picture.meters = crate::app::ObjectMeters::default();
+                picture.lfe_channel_labels = sig.lfe_channel_labels;
+            } else {
+                picture.additional.push(Default::default());
+            }
+            let mirror = Arc::new(SceneViewMirror::new());
+            let preview = ScenePreview::new(
+                reader.clone(),
+                mirror.clone(),
+                sig.clone(),
+                block.sample_rate(),
+                position,
+            );
+            layers.push(Layer { preview, mirror });
+        }
+        layers[i].preview.use_block(block, sig)?;
+    }
+    layers.truncate(count);
+    picture.additional.truncate(count.saturating_sub(1));
+    Ok(())
+}
+
+#[cfg(video_export)]
 #[allow(
     clippy::too_many_lines,
     clippy::cast_precision_loss,
     reason = "one traversal keeps both consumers in lockstep; only display time is converted to seconds"
 )]
-pub fn walk(
-    source: &PlaybackSource,
+pub fn walk<'a>(
+    source: impl Into<Input<'a>>,
     t: Timeline,
     settings: Option<&OutputSettings>,
     pictures: bool,
@@ -257,14 +395,11 @@ pub fn walk(
     if t.rate == 0 || t.fps == 0 || t.end <= t.start {
         return Err("Choose a nonempty time range".into());
     }
-    let mut decoder = DecoderController::new();
-    decoder.ensure_open_source(source);
-    let reader = decoder.scene_reader();
+    let (mut blocks, reader) = Blocks::open(source.into())?;
     let key = reader.playback_key();
-    let mut mirror = Arc::new(SceneViewMirror::new());
-    let mut meters = crate::app::ObjectMeters::default();
+    let mut layers = Vec::new();
+    let mut picture = Picture::default();
     let origin = std::time::Instant::now();
-    let mut view: Option<ScenePreview> = None;
     // Video export always requests a stereo headphone render.
     let settings = settings.cloned().map(|mut settings| {
         settings.mode = SpatialBackendKind::SafBinaural;
@@ -275,24 +410,7 @@ pub fn walk(
     let mut index = 0;
     while position < t.end {
         check_cancel(stop)?;
-        decoder.poll();
-        let Some(mut block) = reader.try_pop() else {
-            if matches!(
-                decoder.snapshot().phase(),
-                DecodePhase::Failed | DecodePhase::Unavailable
-            ) {
-                return Err(decoder
-                    .snapshot()
-                    .detail()
-                    .unwrap_or("Cannot decode source")
-                    .into());
-            }
-            if reader.is_end_of_stream() {
-                return Err(format!(
-                    "Source ended at sample {position}, expected {}",
-                    t.end
-                ));
-            }
+        let Some(mut block) = blocks.next(&reader, position)? else {
             thread::sleep(Duration::from_millis(1));
             continue;
         };
@@ -324,23 +442,19 @@ pub fn walk(
                 .submit(&block, &sig, end, stop, &mut |pcm| sink(Event::Stereo(pcm)))?;
         }
         if pictures {
-            if view.as_ref().is_some_and(|v| !v.matches_signature(&sig)) {
-                // New element IDs may reuse old meter/trajectory slots.
-                view = None;
-                mirror = Arc::new(SceneViewMirror::new());
-                meters = crate::app::ObjectMeters::default();
+            match &blocks {
+                Blocks::Playback(_) => {
+                    prepare_layers(&mut layers, &mut picture, &reader, position, [(block, sig)])?;
+                }
+                #[cfg(feature = "master-export")]
+                Blocks::Master(_) => {
+                    let groups = crate::decoder::master::views(block).into_iter().map(|b| {
+                        let signature = SceneSignature::from_block(&b);
+                        (b, signature)
+                    });
+                    prepare_layers(&mut layers, &mut picture, &reader, position, groups)?;
+                }
             }
-            let view = view.get_or_insert_with(|| {
-                ScenePreview::new(
-                    reader.clone(),
-                    mirror.clone(),
-                    sig.clone(),
-                    t.rate,
-                    position,
-                )
-            });
-            let lfe_channel_labels = sig.lfe_channel_labels;
-            view.use_block(block, sig)?;
             while position < limit {
                 check_cancel(stop)?;
                 let target = t.sample(index);
@@ -349,27 +463,25 @@ pub fn walk(
                 let next = limit
                     .min(target)
                     .min(position + u64::from(t.rate.div_ceil(100)));
-                view.advance_frames(i64::try_from(next - position).expect("step bounded by 10 ms"));
-                if let Some(e) = view.error() {
-                    return Err(e.into());
-                }
+                let frames = i64::try_from(next - position).expect("step bounded by 10 ms");
                 position = next;
-                let scene = mirror.read(key).unwrap_or_default();
-                meters.advance(
-                    &scene,
-                    key,
-                    t.rate,
-                    origin + Duration::from_secs_f64(position as f64 / f64::from(t.rate)),
-                );
+                let now = origin + Duration::from_secs_f64(position as f64 / f64::from(t.rate));
+                for (i, layer) in layers.iter_mut().enumerate() {
+                    layer.preview.advance_frames(frames);
+                    if let Some(e) = layer.preview.error() {
+                        return Err(e.into());
+                    }
+                    let (scene, meters) = if i == 0 {
+                        (&mut picture.scene, &mut picture.meters)
+                    } else {
+                        let pair = &mut picture.additional[i - 1];
+                        (&mut pair.0, &mut pair.1)
+                    };
+                    *scene = layer.mirror.read(key).unwrap_or_default();
+                    meters.advance(scene, key, t.rate, now);
+                }
                 if target == position && position < limit {
-                    sink(Event::Picture(
-                        index,
-                        &Picture {
-                            lfe_channel_labels,
-                            scene,
-                            meters: meters.clone(),
-                        },
-                    ))?;
+                    sink(Event::Picture(index, &picture))?;
                     index += 1;
                 }
             }

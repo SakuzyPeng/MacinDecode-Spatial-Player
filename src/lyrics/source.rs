@@ -73,7 +73,7 @@ impl Assets {
         }
     }
 
-    fn load(media: &MediaSource, manual: &Path, folder: &Path) -> Self {
+    pub(crate) fn load(media: &MediaSource, manual: &Path, folder: &Path) -> Self {
         let path = media.path();
         let mut assets = Self::default();
         if !manual.as_os_str().is_empty() {
