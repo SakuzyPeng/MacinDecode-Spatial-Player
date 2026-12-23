@@ -7,12 +7,12 @@ use crate::app::{
 };
 use crate::i18n::tr;
 use crate::lyrics::{self, Assets, Lift, LyricsDocument, Mode, Style, Translation};
-use crate::ui_kit::{self, BadgeTone, BannerTone};
-use egui::{Align, Layout, RichText};
+use crate::ui_kit::{self, BadgeTone, BannerTone, menu};
+use egui::RichText;
 use std::path::{Path, PathBuf};
 
 use crate::theme;
-use egui::{Rect, vec2};
+use egui::{Rect, Sense, vec2};
 use rows::Style as ButtonStyle;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -23,6 +23,11 @@ pub(super) enum Tab {
     Source,
 }
 const WIDTH: f32 = 368.;
+/// The quick controls under the toolbar's button: the inspector without its
+/// line, so that their rows are the same.
+const QUICK_WIDTH: f32 = WIDTH - 1.;
+/// Half of the 93 pt dock, as every row of a footer.
+const DOCK_ROW: f32 = 46.;
 const OFFSET_LIMIT: i32 = 600_000;
 
 impl PlayerApp {
@@ -248,24 +253,7 @@ impl PlayerApp {
                 tr::lyrics_next_aligned(format!("{delta:+}"))
             });
         }
-        let [readout, adjust] = rows::cut(ui, bottom, panel::label_width(bottom.width()));
-        let effective = format!("{:+}", doc.clock(0, offset));
-        let hint = tr::lyrics_offset_detail(effective.clone(), format!("{:+}", doc.offset));
-        rows::text(
-            ui,
-            readout.with_max_y(readout.center().y),
-            &tr::lyrics_offset(),
-            theme::TEXT,
-        )
-        .on_hover_text(tr::lyrics_offset_hint());
-        rows::text(
-            ui,
-            readout.with_min_y(readout.center().y),
-            &tr::lyrics_effective_short(effective),
-            theme::LABEL,
-        )
-        .on_hover_text(hint);
-        panel::inline(ui, adjust, |ui| offset_controls(ui, &mut offset));
+        offset_row(ui, bottom, doc, &mut offset);
         self.set_lyric_offset(offset);
     }
 
@@ -292,38 +280,51 @@ impl PlayerApp {
         let button = ui
             .button(self.lyric_menu_name())
             .on_hover_text(tr::lyrics_quick_controls());
-        egui::Popup::from_toggle_button_response(&button)
-            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-            .width(326.)
-            .show(|ui| {
-                ui.set_width(312.);
-                ui_kit::compact_controls(ui);
-                ui.horizontal(|ui| {
-                    ui_kit::section_title(ui, &tr::lyrics_title());
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        source_badge(ui, &self.lyrics.load);
-                    });
+        // The inspector's own rows, ruled to the edges.
+        menu::panel(&button, QUICK_WIDTH, |ui| {
+            ui_kit::compact_controls(ui);
+            ui.spacing_mut().item_spacing.y = 0.;
+            let title = rows::band(ui, DOCK_ROW);
+            rows::text(ui, title, &tr::lyrics_title(), theme::TEXT);
+            let (status, tone) = source_status(&self.lyrics.load);
+            ui.painter().text(
+                title.right_center() - vec2(10., 0.5),
+                egui::Align2::RIGHT_CENTER,
+                status,
+                egui::FontId::proportional(11.5),
+                match tone {
+                    BadgeTone::Success => ui_kit::SUCCESS_TEXT,
+                    BadgeTone::Accent => theme::ACCENT_TEXT,
+                    _ => theme::LABEL,
+                },
+            );
+            let style = &mut self.preferences.lyrics.style;
+            // 46 pt choices with the inset of the text above them.
+            let modes = rows::ruled_band(ui, 46. + 16., theme::RULE_SOFT);
+            style.mode_buttons(&mut rows::child(ui, modes.shrink2(vec2(10., 8.))), false);
+            style.display_controls(ui, None, true);
+            if let Some(doc) = assets.as_ref().and_then(|a| a.lyrics.as_ref()) {
+                self.lyric_sync(ui, doc);
+            }
+            let (footer, _) = ui.allocate_exact_size(vec2(QUICK_WIDTH, DOCK_ROW), Sense::hover());
+            let label = tr::lyrics_full_panel();
+            let open =
+                Rect::from_center_size(footer.center(), vec2(pages::button_width(ui, &label), 30.));
+            let open = open.translate(vec2(footer.right() - 10. - open.right(), 0.));
+            if pages::button(ui, open, &label, true, true).clicked() {
+                self.lyrics.open = true;
+                ui.close();
+                ui.ctx().request_repaint();
+            }
+            if let Some(a) = &assets {
+                let file = footer
+                    .with_min_x(footer.left() + 10.)
+                    .with_max_x(open.left() - 10.);
+                panel::inline(ui, file, |ui| {
+                    origin(ui, a, &self.lyrics.load.path, &self.preferences.lyrics);
                 });
-                self.preferences
-                    .lyrics
-                    .style
-                    .display_controls(ui, None, true);
-                if let Some(doc) = assets.as_ref().and_then(|a| a.lyrics.as_ref()) {
-                    ui_kit::hairline(ui);
-                    self.lyric_sync(ui, doc);
-                }
-                ui_kit::hairline(ui);
-                ui.horizontal(|ui| {
-                    if ui_kit::primary_button(ui, &tr::lyrics_full_panel()).clicked() {
-                        self.lyrics.open = true;
-                        ui.close();
-                        ui.ctx().request_repaint();
-                    }
-                    if let Some(a) = &assets {
-                        origin(ui, a, &self.lyrics.load.path, &self.preferences.lyrics);
-                    }
-                });
-            });
+            }
+        });
     }
 
     fn lyric_source(&mut self, ui: &mut egui::Ui) {
@@ -442,23 +443,15 @@ impl PlayerApp {
     }
 
     fn lyric_sync(&mut self, ui: &mut egui::Ui, doc: &LyricsDocument) {
+        let row = rows::band(ui, DOCK_ROW);
         if !doc.timed {
-            plain_pager(ui, &mut self.lyrics.page, doc.lines.len());
+            panel::inline(ui, row.shrink2(vec2(10., 0.)), |ui| {
+                plain_pager(ui, &mut self.lyrics.page, doc.lines.len());
+            });
             return;
         }
         let mut offset = self.lyric_offset();
-        ui.horizontal(|ui| {
-            ui.label(tr::lyrics_offset());
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.weak(tr::lyrics_offset_detail(
-                    format!("{:+}", doc.clock(0, offset)),
-                    format!("{:+}", doc.offset),
-                ));
-            });
-        })
-        .response
-        .on_hover_text(tr::lyrics_offset_hint());
-        offset_controls(ui, &mut offset);
+        offset_row(ui, row, doc, &mut offset);
         self.set_lyric_offset(offset);
     }
 }
@@ -549,38 +542,35 @@ fn motion(ui: &mut egui::Ui, prefs: &mut lyrics::Preferences, album: bool) {
 }
 
 fn source_badge(ui: &mut egui::Ui, load: &Loader) {
+    let (status, tone) = source_status(load);
+    ui_kit::badge(ui, &status, tone);
+}
+
+/// What the current track has in the way of lyrics.
+fn source_status(load: &Loader) -> (String, BadgeTone) {
     let Some(assets) = load.get() else {
-        ui_kit::badge(
-            ui,
-            &if load.pending() {
-                tr::lyrics_loading()
-            } else {
-                tr::lyrics_open_track()
-            },
-            BadgeTone::Neutral,
-        );
-        return;
-    };
-    if let Some(doc) = &assets.lyrics {
-        let lines = doc.lines.len();
-        let (kind, tone) = if !doc.timed {
-            (tr::lyrics_plain_text(lines), BadgeTone::Accent)
-        } else if doc.lines.iter().any(|l| !l.spans.is_empty()) {
-            (tr::lyrics_word_timing(lines), BadgeTone::Success)
+        let status = if load.pending() {
+            tr::lyrics_loading()
         } else {
-            (tr::lyrics_line_timing(lines), BadgeTone::Success)
+            tr::lyrics_open_track()
         };
-        ui_kit::badge(ui, &kind, tone);
+        return (status, BadgeTone::Neutral);
+    };
+    let Some(doc) = &assets.lyrics else {
+        let status = if assets.art.is_some() {
+            tr::lyrics_album_only()
+        } else {
+            tr::lyrics_none_found()
+        };
+        return (status, BadgeTone::Neutral);
+    };
+    let lines = doc.lines.len();
+    if !doc.timed {
+        (tr::lyrics_plain_text(lines), BadgeTone::Accent)
+    } else if doc.lines.iter().any(|l| !l.spans.is_empty()) {
+        (tr::lyrics_word_timing(lines), BadgeTone::Success)
     } else {
-        ui_kit::badge(
-            ui,
-            &if assets.art.is_some() {
-                tr::lyrics_album_only()
-            } else {
-                tr::lyrics_none_found()
-            },
-            BadgeTone::Neutral,
-        );
+        (tr::lyrics_line_timing(lines), BadgeTone::Success)
     }
 }
 
@@ -622,6 +612,28 @@ pub(super) fn step_offset(offset: i32, step: i32) -> i32 {
     offset
         .saturating_add(step)
         .clamp(-OFFSET_LIMIT, OFFSET_LIMIT)
+}
+
+/// The offset and what it comes to with the file's own, then its controls.
+fn offset_row(ui: &mut egui::Ui, row: Rect, doc: &LyricsDocument, offset: &mut i32) {
+    let [readout, adjust] = rows::cut(ui, row, panel::label_width(row.width()));
+    let effective = format!("{:+}", doc.clock(0, *offset));
+    let hint = tr::lyrics_offset_detail(effective.clone(), format!("{:+}", doc.offset));
+    rows::text(
+        ui,
+        readout.with_max_y(readout.center().y),
+        &tr::lyrics_offset(),
+        theme::TEXT,
+    )
+    .on_hover_text(tr::lyrics_offset_hint());
+    rows::text(
+        ui,
+        readout.with_min_y(readout.center().y),
+        &tr::lyrics_effective_short(effective),
+        theme::LABEL,
+    )
+    .on_hover_text(hint);
+    panel::inline(ui, adjust, |ui| offset_controls(ui, offset));
 }
 
 pub(in crate::app) fn offset_controls(ui: &mut egui::Ui, offset: &mut i32) {

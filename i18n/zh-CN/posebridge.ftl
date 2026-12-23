@@ -193,8 +193,9 @@ pb-saved-note = 这些操作会写入传感器保存的设置。
 pb-calibration-note = 不会写入闪存。聆听方向可在预览上方回中。
 pb-magnetic-calibration = 磁场校准…
 pb-magnetic-own-page = 有单独的页面，运行时会读取磁场。
-pb-device = 设备：{ $device }
 pb-confirm = 确认操作
+pb-confirm-device = 设备
+pb-confirm-effect = 说明
 pb-cancel = 取消
 
 ## “磁场”页。

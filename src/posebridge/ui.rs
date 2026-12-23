@@ -2,6 +2,7 @@
 use super::configuration::Settings;
 use super::service::{Command, Phase, Service, View, configuration};
 use super::{Device, Preferences, Transport, mounting};
+use crate::app::dialog;
 use crate::app::settings_rows::{self as rows, Style};
 use crate::head_tracking::{HeadSnapshot, Quaternion};
 use crate::i18n::tr;
@@ -472,45 +473,52 @@ impl Panel {
         }
         context.request_repaint_after(Duration::from_millis(100));
     }
-    pub fn draw_close_prompt(&mut self, context: &egui::Context, service: &Service) {
+    pub fn draw_close_prompt(
+        &mut self,
+        context: &egui::Context,
+        service: &Service,
+        over: dialog::Over,
+    ) {
         if !self.closing {
             return;
         }
         let view = service.view();
-        // A fixed id: the title follows the language, and a window's id would
-        // otherwise come from its title.
-        egui::Window::new(tr::pb_close_title())
-            .id(egui::Id::new("posebridge-close-prompt"))
-            .collapsible(false)
-            .show(context, |ui| {
-                if let Some(device) = &view.magnetic {
-                    ui.label(tr::pb_close_magnetic());
-                    let end = Command::Write(device.clone(), pb::DeviceCommand::MagStop);
-                    if ui
-                        .add_enabled(view.admits(&end), egui::Button::new(tr::pb_end_and_quit()))
-                        .clicked()
-                    {
-                        self.send(service, end);
-                    }
-                } else {
-                    ui.label(tr::pb_close_waiting());
-                    if ui
-                        .add_enabled(
-                            view.phase != Phase::Stopping,
-                            egui::Button::new(tr::pb_cancel_and_quit()),
-                        )
-                        .clicked()
-                    {
-                        self.send(service, Command::Stop);
-                    }
-                }
-                if let Some(error) = self.error.as_ref().or(view.error.as_ref()) {
-                    ui.label(error);
-                }
-                if ui.button(tr::pb_return()).clicked() {
-                    self.closing = false;
-                }
-            });
+        let (text, quit, ready, command) = if let Some(device) = &view.magnetic {
+            let end = Command::Write(device.clone(), pb::DeviceCommand::MagStop);
+            let ready = view.admits(&end);
+            (tr::pb_close_magnetic(), tr::pb_end_and_quit(), ready, end)
+        } else {
+            let ready = view.phase != Phase::Stopping;
+            (
+                tr::pb_close_waiting(),
+                tr::pb_cancel_and_quit(),
+                ready,
+                Command::Stop,
+            )
+        };
+        let error = self.error.as_ref().or(view.error.as_ref()).cloned();
+        let cells = 2
+            + dialog::text_cells(context, over, &text)
+            + error
+                .as_deref()
+                .map_or(0, |error| dialog::text_cells(context, over, error));
+        let shown = dialog::show(context, over, "posebridge-close-prompt", cells, |sheet| {
+            sheet.title(&tr::pb_close_title(), None);
+            sheet.paragraph(&text, theme::TEXT);
+            if let Some(error) = &error {
+                sheet.paragraph(error, theme::WARNING);
+            }
+            sheet.actions(
+                None,
+                Some((&quit, dialog::Tone::Primary, ready)),
+                &tr::pb_return(),
+            )
+        });
+        if shown.inner == Some(dialog::Answer::Confirm) {
+            self.send(service, command);
+        } else if shown.inner.is_some() || shown.should_close() {
+            self.closing = false;
+        }
     }
 }
 fn motion_result(

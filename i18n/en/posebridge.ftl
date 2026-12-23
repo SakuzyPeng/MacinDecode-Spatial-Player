@@ -74,9 +74,9 @@ pb-choose-axis = Choose axis
 
 pb-close-title = Finish device operation before quitting
 pb-close-magnetic = Magnetic calibration may still be active. End it before quitting; this does not save calibration.
-pb-end-and-quit = End calibration and quit
+pb-end-and-quit = End and quit
 pb-close-waiting = Waiting for the device operation. Cancelling does not undo a command already sent.
-pb-cancel-and-quit = Cancel operation and quit
+pb-cancel-and-quit = Cancel and quit
 pb-return = Return to player
 
 ## Formats and commands.
@@ -195,8 +195,9 @@ pb-saved-note = These operations write the sensor's saved settings.
 pb-calibration-note = No Flash write. Recenter above the preview.
 pb-magnetic-calibration = Magnetic calibration…
 pb-magnetic-own-page = Has its own page, which reads the field while it runs.
-pb-device = Device: { $device }
 pb-confirm = Confirm operation
+pb-confirm-device = Device
+pb-confirm-effect = Effect
 pb-cancel = Cancel
 
 ## The Magnetic page.

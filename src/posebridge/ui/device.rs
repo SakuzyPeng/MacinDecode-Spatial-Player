@@ -3,8 +3,10 @@ use super::{
     command_effect, command_label, configuration, egui, enhanced_profile, format_label,
     operation_result, pb, rows, theme,
 };
+use crate::app::dialog;
 use crate::i18n::tr;
 use crate::posebridge::Input;
+use crate::ui_kit::menu;
 
 impl Panel {
     pub(super) fn sync_settings(&mut self, prefs: &mut Preferences, view: &View) {
@@ -74,45 +76,42 @@ impl Panel {
         } else {
             prefs.device.name.clone()
         };
-        let trigger = rows::menu(ui, picker, "posebridge-device", &name, idle);
-        if idle {
-            egui::Popup::menu(&trigger).show(|ui| {
-                ui.set_max_width(450.);
-                for d in &view.devices {
-                    let kind = if d.transport == pb::TransportKind::Ble {
-                        Transport::Ble
-                    } else {
-                        Transport::Usb
-                    };
-                    if kind == transport
-                        && ui
-                            .selectable_label(
-                                prefs.device.id == d.id,
-                                format!("{} · {}", d.name, d.id),
-                            )
-                            .clicked()
-                    {
-                        prefs.select(kind, d.id.clone(), d.name.clone());
-                    }
+        rows::dropdown(ui, picker, "posebridge-device", &name, idle, |ui| {
+            let mut listed = false;
+            for d in &view.devices {
+                let kind = if d.transport == pb::TransportKind::Ble {
+                    Transport::Ble
+                } else {
+                    Transport::Usb
+                };
+                if kind != transport {
+                    continue;
                 }
-                for d in prefs
-                    .remembered
-                    .clone()
-                    .into_iter()
-                    .filter(|d| d.transport == transport)
-                {
-                    if ui
-                        .selectable_label(prefs.device.id == d.id, tr::pb_remembered(d.id.as_str()))
-                        .clicked()
-                    {
-                        prefs.select(d.transport, d.id, d.name);
-                    }
+                listed = true;
+                let label = format!("{} · {}", d.name, d.id);
+                if menu::choice(ui, &label, prefs.device.id == d.id).clicked() {
+                    prefs.select(kind, d.id.clone(), d.name.clone());
                 }
-                if ui.button(tr::pb_tab_device()).clicked() {
-                    self.tab = Tab::Device;
+            }
+            for d in prefs
+                .remembered
+                .clone()
+                .into_iter()
+                .filter(|d| d.transport == transport)
+            {
+                listed = true;
+                let label = tr::pb_remembered(d.id.as_str());
+                if menu::choice(ui, &label, prefs.device.id == d.id).clicked() {
+                    prefs.select(d.transport, d.id, d.name);
                 }
-            });
-        }
+            }
+            if listed {
+                menu::rule(ui);
+            }
+            if menu::item(ui, &tr::pb_tab_device()).clicked() {
+                self.tab = Tab::Device;
+            }
+        });
         if let Some(device) = &view.magnetic {
             let end = Command::Write(device.clone(), pb::DeviceCommand::MagStop);
             if rows::action(
@@ -236,19 +235,12 @@ impl Panel {
             } else {
                 format!("{direction} {}", axis_name(axis))
             };
-            let trigger = rows::menu(ui, area, "mount", &name, editable)
-                .on_hover_text(tr::pb_mounting_axes());
-            if editable {
-                egui::Popup::menu(&trigger).show(|ui| {
-                    for axis in [-3, -2, -1, 1, 2, 3] {
-                        ui.selectable_value(
-                            &mut prefs.device.mounting[index],
-                            axis,
-                            axis_name(axis),
-                        );
-                    }
-                });
-            }
+            let current = &mut prefs.device.mounting[index];
+            let (trigger, _) = rows::dropdown(ui, area, "mount", &name, editable, |ui| {
+                let options = [-3, -2, -1, 1, 2, 3].map(|axis| (axis, axis_name(axis)));
+                menu::values(ui, current, options);
+            });
+            trigger.on_hover_text(tr::pb_mounting_axes());
         }
         let [note, check] = rows::at(ui, rest, rows::Columns::new(ui.max_rect()).actions_mid);
         rows::text(ui, note, &tr::pb_mounting_right_handed(), theme::LABEL);
@@ -287,42 +279,26 @@ impl Panel {
         let cell = grid.row(ui, &tr::pb_sample_rate());
         let [rates, note] = rows::split(ui, cell);
         let rate = self.draft.rate;
-        let trigger = rows::menu(ui, rates, "sensor-rate", &format!("{rate} Hz"), editable);
-        if editable {
-            egui::Popup::menu(&trigger).show(|ui| {
-                for value in [1, 2, 5, 10, 20, 50, 100, 200] {
-                    let label = choice(format!("{value} Hz"), value, rate, current.map(|s| s.rate));
-                    ui.selectable_value(&mut self.draft.rate, value, label);
-                }
-            });
-        }
+        let label = format!("{rate} Hz");
+        rows::dropdown(ui, rates, "sensor-rate", &label, editable, |ui| {
+            let device = current.map(|s| s.rate);
+            let options = [1, 2, 5, 10, 20, 50, 100, 200]
+                .map(|value| (value, marked(format!("{value} Hz"), device == Some(value))));
+            menu::values(ui, &mut self.draft.rate, options);
+        });
         indicate_setting(ui, note, current.map(|s| s.rate == self.draft.rate));
         let cell = grid.row(ui, &tr::pb_output_format());
         let [formats, note] = rows::split(ui, cell);
         let format = self.draft.format;
-        let trigger = rows::menu(
-            ui,
-            formats,
-            "sensor-format",
-            &format_label(format),
-            editable,
-        );
-        if editable {
-            egui::Popup::menu(&trigger).show(|ui| {
-                for value in [0x61, 0x81, 0x84, 0xa4]
-                    .into_iter()
-                    .chain(pb::FULL_INERTIAL_20HZ_VALIDATED.then_some(0xe4))
-                {
-                    let label = choice(
-                        format_label(value),
-                        value,
-                        format,
-                        current.map(|s| s.format),
-                    );
-                    ui.selectable_value(&mut self.draft.format, value, label);
-                }
-            });
-        }
+        let label = format_label(format);
+        rows::dropdown(ui, formats, "sensor-format", &label, editable, |ui| {
+            let device = current.map(|s| s.format);
+            let options = [0x61, 0x81, 0x84, 0xa4]
+                .into_iter()
+                .chain(pb::FULL_INERTIAL_20HZ_VALIDATED.then_some(0xe4))
+                .map(|value| (value, marked(format_label(value), device == Some(value))));
+            menu::values(ui, &mut self.draft.format, options);
+        });
         indicate_setting(ui, note, current.map(|s| s.format == self.draft.format));
         let cell = grid.row(ui, &tr::pb_fusion());
         let [modes, note] = rows::split(ui, cell);
@@ -551,29 +527,41 @@ impl Panel {
         // The service decides, not the phase: a start or save for the open
         // magnetic session goes into it while the phase reads busy.
         let refusal = view.refusal(&write);
-        let response =
-            egui::Modal::new(egui::Id::new("pose-device-confirmation")).show(context, |ui| {
-                ui.set_max_width(420.);
-                ui.strong(command_label(&command));
-                ui.label(tr::pb_device(device.id.as_str()));
-                ui.label(command_effect(&command));
-                ui.horizontal(|ui| {
-                    if ui
-                        .add_enabled(refusal.is_none(), egui::Button::new(tr::pb_confirm()))
-                        .clicked()
-                    {
-                        self.send(service, write);
-                        self.confirmation = None;
-                    }
-                    if ui.button(tr::pb_cancel()).clicked() {
-                        self.confirmation = None;
-                    }
-                });
-                if let Some(reason) = &refusal {
-                    ui.small(reason);
-                }
-            });
-        if response.should_close() {
+        let effect = command_effect(&command);
+        let over = dialog::Over::Settings;
+        let body = dialog::reading_cells(context, over, &effect);
+        #[allow(clippy::cast_precision_loss, reason = "a few cells")]
+        let rest = body as f32 * crate::ui_kit::NAV_CELL_HEIGHT - 39.;
+        let cells = 2
+            + body
+            + refusal
+                .as_deref()
+                .map_or(0, |reason| dialog::text_cells(context, over, reason));
+        let id = "pose-device-confirmation";
+        let response = dialog::show(context, over, id, cells, |sheet| {
+            sheet.title(&command_label(&command), None);
+            sheet.reading(&tr::pb_confirm_device(), device.id.as_str(), 39.);
+            sheet.reading(&tr::pb_confirm_effect(), &effect, rest);
+            if let Some(reason) = &refusal {
+                sheet.paragraph(reason, theme::WARNING);
+            }
+            let confirm = tr::pb_confirm();
+            let tone = match command {
+                pb::DeviceCommand::Save
+                | pb::DeviceCommand::ResetDefaults
+                | pb::DeviceCommand::AngleReference => dialog::Tone::Danger,
+                _ => dialog::Tone::Primary,
+            };
+            sheet.actions(
+                None,
+                Some((&confirm, tone, refusal.is_none())),
+                &tr::pb_cancel(),
+            )
+        });
+        if response.inner == Some(dialog::Answer::Confirm) {
+            self.send(service, write);
+        }
+        if response.inner.is_some() || response.should_close() {
             self.confirmation = None;
         }
     }
@@ -602,18 +590,11 @@ fn step_name(step: &str) -> String {
     }
 }
 
-fn choice<T: PartialEq + Copy>(
-    text: impl Into<String>,
-    value: T,
-    selected: T,
-    current: Option<T>,
-) -> egui::RichText {
-    let text = text.into();
-    if current.as_ref() == Some(&value) {
-        egui::RichText::new(format!("{text} ✓")).color(crate::theme::SUCCESS)
-    } else if value == selected && current.is_some() {
-        egui::RichText::new(format!("{text} •")).color(crate::theme::ACCENT)
+/// The value the device reports, beside the one the draft has selected.
+fn marked(name: String, on_device: bool) -> String {
+    if on_device {
+        format!("{name} ✓")
     } else {
-        egui::RichText::new(text)
+        name
     }
 }

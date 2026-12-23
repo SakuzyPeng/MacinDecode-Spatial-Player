@@ -6,6 +6,7 @@ use super::{
     top_band, tr, vec2, vline,
 };
 use crate::app::settings_rows as rows;
+use crate::ui_kit::menu;
 
 #[derive(Default)]
 pub(super) struct Results {
@@ -229,22 +230,20 @@ impl PlayerApp {
             .codec()
             .map_or_else(tr::library_all_codecs, |v| codec_name(v).to_owned());
         let filter = rows::menu(ui, inset(codec), "search-codec", &label, true);
-        egui::Popup::menu(&filter).show(|ui| {
-            for format in [
-                None,
-                Some(MediaCodec::Ac4),
-                Some(MediaCodec::Eac3),
-                Some(MediaCodec::Apac),
-            ] {
-                let key = format.map_or(CodecFilter::All, CodecFilter::Codec);
-                let name = format.map_or_else(tr::library_all_codecs, |v| codec_name(v).to_owned());
-                if ui
-                    .selectable_value(&mut state.search_codec, key, name)
-                    .clicked()
-                {
-                    ui.close();
-                }
-            }
+        let formats = [
+            None,
+            Some(MediaCodec::Ac4),
+            Some(MediaCodec::Eac3),
+            Some(MediaCodec::Apac),
+        ]
+        .map(|format| {
+            (
+                format.map_or(CodecFilter::All, CodecFilter::Codec),
+                format.map_or_else(tr::library_all_codecs, |v| codec_name(v).to_owned()),
+            )
+        });
+        menu::show(&filter, |ui| {
+            menu::values(ui, &mut state.search_codec, formats);
         });
         let query = state.query.trim().to_lowercase();
         let key = format!(

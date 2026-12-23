@@ -24,7 +24,6 @@ bitstream-metadata = Metadata
 bitstream-bit-rate-core = Bit rate / core
 bitstream-loudness-peak = Loudness / peak
     .hint = Whole-track loudness and true peak before loudness normalization, measured for the current output settings.
-bitstream-apac-codec = Codec / sample rate
 bitstream-apac-layout = Channel layout
 bitstream-apac-metadata = Metadata processing
 bitstream-eac3-decoder = Decoder
@@ -39,24 +38,25 @@ bitstream-issues-none = ✓ 0 issues
 bitstream-issues = ! { $count } issues
 bitstream-reveal-file = Reveal file
 bitstream-copy-report = Copy report
-bitstream-copied = Copied to clipboard
-bitstream-tile-bit-rate = Bit rate / Core
-bitstream-tile-content = Content / Profile
-bitstream-tile-loudness = Loudness / Peak
-bitstream-tile-health = Stream Health
-bitstream-no-peak = No peak metadata
-bitstream-true-peak = { $peak } true peak
-bitstream-frames = { $count } frames
-bitstream-channel-array = Channel array
+
+## The details window summary.
+
+bitstream-cell-bit-rate = Bit rate
+bitstream-cell-channels = Channels
+bitstream-cell-core = Core
+bitstream-cell-frame-rate = Frame rate
+bitstream-cell-issues = Check
+bitstream-cell-loudness = Loudness
+bitstream-cell-peak = True peak
+bitstream-cell-profile = Profile
+bitstream-cell-sample-rate = Sample rate
 
 ## The details table toolbar.
 
-bitstream-filter-hint = Filter fields (e.g. peak, DRC, CRC)…
 bitstream-collapse-all = Collapse all
 bitstream-expand-all = Expand all
 bitstream-field-count = { $count } fields
 bitstream-hide-absent = Hide absent
-bitstream-clear = Clear
 bitstream-no-match = No matching bitstream fields.
 bitstream-column-field = Field
 bitstream-column-value = Value

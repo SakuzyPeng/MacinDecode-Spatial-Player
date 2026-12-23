@@ -11,6 +11,8 @@ use crate::theme;
 #[cfg(any(video_export, windows_spatial_output))]
 use eframe::egui::{Align, Layout};
 
+pub mod menu;
+
 /// Two-line cells in the navigation rail, playlists and settings.
 pub const NAV_CELL_HEIGHT: f32 = 58.0;
 
@@ -97,7 +99,6 @@ pub const BORDER_STRONG: Color32 = theme::RULE;
 pub const SUCCESS_SOFT: Color32 = Color32::from_rgb(233, 240, 233);
 pub const SUCCESS_TEXT: Color32 = Color32::from_rgb(62, 90, 64);
 pub const WARNING_SOFT: Color32 = Color32::from_rgb(246, 228, 225);
-pub const SECTION_BG: Color32 = Color32::from_rgb(244, 237, 225);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BadgeTone {
@@ -123,6 +124,7 @@ pub fn paint_disclosure_icon(ui: &mut Ui, response: &Response, center: Pos2, ope
     );
 }
 
+#[cfg(windows_spatial_output)]
 pub fn section_title(ui: &mut Ui, title: &str) {
     ui.label(
         RichText::new(title.to_uppercase())
@@ -191,18 +193,6 @@ pub fn card_flush<R>(ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> R) -> R {
     egui::Frame::NONE
         .fill(theme::SURFACE)
         .stroke(Stroke::new(1.0, theme::BORDER))
-        .show(ui, contents)
-        .inner
-}
-
-pub fn stage_box<R>(ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> R) -> R {
-    if is_ruled() {
-        return region(ui, 10, contents);
-    }
-    egui::Frame::NONE
-        .fill(theme::STAGE)
-        .stroke(Stroke::new(1.0, theme::BORDER))
-        .inner_margin(egui::Margin::same(10))
         .show(ui, contents)
         .inner
 }
@@ -294,26 +284,6 @@ pub fn badge(ui: &mut Ui, text: &str, tone: BadgeTone) {
         .show(ui, |ui| {
             ui.label(RichText::new(text).size(11.0).strong().color(fg));
         });
-}
-
-pub fn kpi_tile(ui: &mut Ui, label: &str, value: &str, sub: &str) {
-    stage_box(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.set_min_height(56.0);
-        ui.label(RichText::new(label).size(11.0).color(theme::MUTED));
-        ui.add(
-            egui::Label::new(
-                RichText::new(value)
-                    .size(13.0)
-                    .strong()
-                    .monospace()
-                    .color(theme::INK),
-            )
-            .truncate(),
-        );
-        // Reserve the same text row even when a neighbouring tile alone has a note.
-        ui.add(egui::Label::new(RichText::new(sub).size(11.0).color(theme::MUTED)).truncate());
-    });
 }
 
 #[cfg(windows_spatial_output)]
@@ -644,6 +614,89 @@ pub(crate) mod tests {
             })
             .min_by(|a, b| a.area().total_cmp(&b.area()))
             .expect("visible control frame")
+    }
+
+    /// The bordered frames of a band that are `height` high, left to right.
+    pub(crate) fn boxes(output: &egui::FullOutput, band: Rect, height: f32) -> Vec<Rect> {
+        let mut found: Vec<Rect> = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Rect(shape)
+                    if shape.stroke.width > 0.0
+                        && (shape.rect.height() - height).abs() < 0.01
+                        && band.contains(shape.rect.center()) =>
+                {
+                    Some(shape.rect)
+                }
+                _ => None,
+            })
+            .collect();
+        found.sort_by(|a, b| a.left().total_cmp(&b.left()));
+        found
+    }
+
+    /// The right edges of the vertical rules that cross `y`, left to right.
+    pub(crate) fn rules_at(output: &egui::FullOutput, y: f32) -> Vec<f32> {
+        let mut found: Vec<f32> = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::LineSegment {
+                    points: [top, bottom],
+                    ..
+                } if (top.x - bottom.x).abs() < 0.01 && top.y < y && bottom.y > y => {
+                    Some(top.x + 0.5)
+                }
+                _ => None,
+            })
+            .collect();
+        found.sort_by(f32::total_cmp);
+        found.dedup_by(|a, b| (*a - *b).abs() < 0.01);
+        found
+    }
+
+    /// The box a painted label was laid out in, the last one of its text.
+    pub(crate) fn label_box(output: &egui::FullOutput, label: &str) -> Rect {
+        output
+            .shapes
+            .iter()
+            .rev()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) if text.galley.job.text == label => {
+                    Some(text.galley.rect.translate(text.pos.to_vec2()))
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{label:?} is not on screen"))
+    }
+
+    /// The labels that lost their end to the room they were given.
+    pub(crate) fn cut_labels(output: &egui::FullOutput) -> Vec<&str> {
+        output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) if text.galley.elided => {
+                    Some(text.galley.job.text.as_str())
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Input of one pass over a window at a pixel density.
+    pub(crate) fn window(size: egui::Vec2, density: f32) -> egui::RawInput {
+        let mut input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+            ..Default::default()
+        };
+        input
+            .viewports
+            .get_mut(&egui::ViewportId::ROOT)
+            .expect("root viewport")
+            .native_pixels_per_point = Some(density);
+        input
     }
 
     #[test]

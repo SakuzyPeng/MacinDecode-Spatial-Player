@@ -1099,7 +1099,7 @@ fn file_selection_confirms_only_visible_paths_and_keeps_removed_files_off_rescan
     click_widget(
         &mut app,
         &ctx,
-        text_at(&confirm, &tr::library_remove_file()).center(),
+        text_at(&confirm, &tr::playlist_remove()).center(),
         4.,
     );
     app.library.rescan();
@@ -1131,11 +1131,14 @@ fn playlist_audition_targets_the_other_path_without_replacing_the_saved_file() {
     ui_frame(&mut app, &ctx, 0.5, vec![egui::Event::PointerMoved(pos)]);
     ui_frame(&mut app, &ctx, 0.8, vec![]);
     let submenu = ui_frame(&mut app, &ctx, 1., vec![]);
-    let choice = painted_text(&submenu)
+    // What it is, over where it is.
+    let format = painted_text(&submenu)
         .into_iter()
-        .find(|(s, ..)| s.contains("7.1") && s.contains("02 b.ec3"))
-        .expect("alternate file");
-    click_widget(&mut app, &ctx, choice.1.center(), 1.2);
+        .rfind(|(text, ..)| text.contains("7.1"))
+        .expect("the other version");
+    let path = text_at(&submenu, &second.path.to_string_lossy());
+    assert!(format.1.bottom() <= path.top() && path.top() - format.1.bottom() < 12.);
+    click_widget(&mut app, &ctx, path.center(), 1.2);
     settle(&mut app, &ctx);
     assert_eq!(app.cursor.as_ref().unwrap().entry.media, second.media);
     assert!(app.library.playing.as_ref().unwrap().summary.now_playing);
@@ -1199,4 +1202,56 @@ fn add_album_files_to_new_playlist_in_displayed_order() {
             .map(|s| s.file.media)
             .collect::<Vec<_>>()
     );
+}
+
+/// A dialog stands on the lines of the page it covers: its dividers run on
+/// from the song table and the playback bar, its frame from the rows.
+#[test]
+fn dialogs_continue_the_lines_of_the_song_table_and_the_playback_bar() {
+    use crate::ui_kit::tests::{boxes, rules_at, window};
+    let (_dir, mut app, ctx) = scanned_album();
+    until(&mut app, &ctx, |a| a.library.catalog.songs.len() == 2);
+    app.shell.page = shell::Page::Songs;
+    let catalog = app.library.catalog.clone();
+    let songs: Vec<_> = catalog.songs.iter().collect();
+    let mut time = 10.;
+    for (width, height, density) in [(920., 620., 1.), (1180., 760., 2.), (1512., 866., 1.25)] {
+        let mut draw = |app: &mut PlayerApp| {
+            let mut last = None;
+            for _ in 0..4 {
+                time += 0.5;
+                let input = egui::RawInput {
+                    time: Some(time),
+                    ..window(egui::vec2(width, height), density)
+                };
+                let mut output = ctx.run_ui(input, |ui| draw_window(app, ui));
+                output.textures_delta.clear();
+                last = Some(output);
+            }
+            last.unwrap()
+        };
+        let page = draw(&mut app);
+        // The table's header, and the playback bar at the bottom.
+        let table = rules_at(&page, 86.);
+        let bar = rules_at(&page, height - 40.);
+        let dialog =
+            crate::app::files::Dialog::removal(&songs, crate::library::Removal::LibraryOnly);
+        app.handle_playlist_action(crate::playlist_ui::Action::FileDialog(dialog));
+        let output = draw(&mut app);
+        app.shell.pages.dialog = None;
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
+        // Title, question, two files and the buttons.
+        let frame = boxes(&output, screen, 5. * 58. + 1.);
+        let [frame] = frame[..] else {
+            panic!("{width}: {frame:?}");
+        };
+        let rows = (frame.top() + 1. - 57.) / 58.;
+        assert!((rows - rows.round()).abs() < 0.001, "{width}: {frame:?}");
+        let on = |lines: &[f32], x: f32| lines.iter().any(|line| (line - x).abs() < 0.01);
+        assert!(on(&table, frame.right()) && on(&bar, frame.right()));
+        // A divider beside its line would be one the page does not have.
+        for x in rules_at(&output, frame.top() + 1. + 2.5 * 58.) {
+            assert!(on(&table, x) || on(&bar, x), "{width}: {x} is not a line");
+        }
+    }
 }

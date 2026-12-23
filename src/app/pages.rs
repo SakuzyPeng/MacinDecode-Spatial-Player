@@ -30,7 +30,7 @@ use crate::media::MediaCodec;
 use crate::media::format::Format;
 use crate::playlist::MediaId;
 use crate::playlist_ui::{clock, codec_label};
-use crate::ui_kit::table as grid;
+use crate::ui_kit::{menu, table as grid};
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 
 pub(super) const FIRST_COLUMN_INSET: f32 = 20.0;
@@ -186,18 +186,18 @@ impl State {
             }
         }
         if !artist || !album {
-            columns[0].title.push_str(" ▾");
+            columns[0].menu = true;
             let trigger = ui.interact(
                 headers[0],
                 ui.id().with("compact-song-order"),
                 Sense::click(),
             );
-            egui::Popup::menu(&trigger).show(|ui| {
+            // Between the rail's line and that of the first column.
+            let lines = menu::ruled(headers[0]);
+            let lines = lines.with_max_x(lines.right() + 0.5);
+            menu::show_in(&trigger, lines, |ui| {
                 for key in [SongOrder::Album, SongOrder::Title, SongOrder::Artist] {
-                    if ui
-                        .selectable_label(self.order == key, key.label())
-                        .clicked()
-                    {
+                    if menu::choice(ui, &key.label(), self.order == key).clicked() {
                         self.sort_by(key);
                         ui.close();
                     }
@@ -273,6 +273,8 @@ struct Column {
     title: String,
     width: Option<f32>,
     right: bool,
+    /// The heading opens a menu, so it carries the arrow of one.
+    menu: bool,
 }
 
 fn col(title: String, width: f32) -> Column {
@@ -280,6 +282,7 @@ fn col(title: String, width: f32) -> Column {
         title,
         width: Some(width),
         right: false,
+        menu: false,
     }
 }
 
@@ -288,6 +291,7 @@ fn flex(title: String) -> Column {
         title,
         width: None,
         right: false,
+        menu: false,
     }
 }
 
@@ -296,6 +300,7 @@ fn right(title: String, width: f32) -> Column {
         title,
         width: Some(width),
         right: true,
+        menu: false,
     }
 }
 
@@ -392,12 +397,35 @@ fn top_band(ui: &egui::Ui, area: Rect, title: &str) -> (Rect, Rect) {
     )
 }
 
+/// How a boxed button reads.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Tone {
+    Plain,
+    /// The group's one solid button.
+    Primary,
+    /// What it does cannot be undone from here.
+    Danger,
+    /// A view that is on.
+    Lit,
+}
+
 /// A boxed text button 30 px high. `primary` is the group's one solid button.
-pub(super) fn button(
+pub(crate) fn button(
     ui: &mut egui::Ui,
     rect: Rect,
     label: &str,
     primary: bool,
+    enabled: bool,
+) -> egui::Response {
+    let tone = if primary { Tone::Primary } else { Tone::Plain };
+    toned(ui, rect, label, tone, enabled)
+}
+
+pub(crate) fn toned(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    label: &str,
+    tone: Tone,
     enabled: bool,
 ) -> egui::Response {
     let response = ui.interact(
@@ -410,12 +438,22 @@ pub(super) fn button(
             Sense::hover()
         },
     );
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
-    let (fill, ink, edge) = match (enabled, primary) {
-        (false, _) => (theme::SURFACE, theme::MUTED, theme::RULE),
-        (true, true) => (theme::ACCENT, theme::SURFACE, theme::ACCENT),
-        (true, false) if response.hovered() => (theme::HOVER, theme::TEXT, theme::RULE),
-        (true, false) => (theme::SURFACE, theme::TEXT, theme::RULE),
+    response.widget_info(|| {
+        if matches!(tone, Tone::Lit) {
+            egui::WidgetInfo::selected(egui::WidgetType::Button, enabled, true, label)
+        } else {
+            egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label)
+        }
+    });
+    let hovered = response.hovered();
+    let (fill, ink, edge) = match tone {
+        _ if !enabled => (theme::SURFACE, theme::MUTED, theme::RULE),
+        Tone::Primary => (theme::ACCENT, theme::SURFACE, theme::ACCENT),
+        Tone::Danger if hovered => (crate::ui_kit::WARNING_SOFT, theme::WARNING, theme::WARNING),
+        Tone::Danger => (theme::SURFACE, theme::WARNING, theme::RULE),
+        Tone::Lit => (theme::ACCENT_SOFT, theme::ACCENT_TEXT, theme::RULE),
+        Tone::Plain if hovered => (theme::HOVER, theme::TEXT, theme::RULE),
+        Tone::Plain => (theme::SURFACE, theme::TEXT, theme::RULE),
     };
     let painter = ui.painter();
     painter.rect(rect, 0.0, fill, Stroke::new(1.0, edge), StrokeKind::Inside);
@@ -436,11 +474,11 @@ pub(super) fn button(
     job.wrap.max_rows = 1;
     let galley = painter.layout_job(job);
     let elided = galley.elided;
+    // Centred by a full-height glyph rather than by its own letters, so that
+    // labels with and without descenders share a baseline side by side.
+    let line = painter.layout_no_wrap("国".to_owned(), FontId::proportional(font), ink);
     painter.galley(
-        pos2(
-            rect.center().x,
-            super::settings_rows::text_top(rect, &galley),
-        ),
+        pos2(rect.center().x, super::settings_rows::text_top(rect, &line)),
         galley,
         ink,
     );
@@ -620,7 +658,8 @@ fn band_summary(ui: &egui::Ui, area: Rect, title: &str, facts: &str) {
     }
 }
 
-fn inset(cell: Rect) -> Rect {
+/// Where a boxed button goes in its column: 10 pt from both lines.
+pub(crate) fn inset(cell: Rect) -> Rect {
     Rect::from_center_size(cell.center(), vec2((cell.width() - 20.).max(1.), 30.))
 }
 
@@ -1433,7 +1472,7 @@ impl PlayerApp {
             vec2(width, 30.),
         );
         let add_button = button(ui, add_rect, &add, false, !songs.is_empty());
-        egui::Popup::menu(&add_button).show(|ui| {
+        menu::show(&add_button, |ui| {
             if let Some(action) =
                 files::destinations(ui, &self.library.summaries, None, false, || {
                     songs.iter().map(|&s| catalog.songs[s].file.media).collect()
@@ -1818,7 +1857,7 @@ impl PlayerApp {
                 if response.clicked() || response.secondary_clicked() {
                     response.request_focus();
                 }
-                response.context_menu(|ui| {
+                menu::context(response, |ui| {
                     let chosen = selection.ordered(catalog, songs);
                     files::menu(ui, catalog, &chosen, &self.library.summaries, requests);
                 });
@@ -2435,15 +2474,10 @@ impl PlayerApp {
                 &super::playback_mode_label(summary.mode, false),
                 true,
             );
-            egui::Popup::menu(&mode).show(|ui| {
+            menu::show(&mode, |ui| {
                 for value in super::PlaybackMode::ALL {
-                    if ui
-                        .selectable_label(
-                            value == summary.mode,
-                            super::playback_mode_label(value, false),
-                        )
-                        .clicked()
-                    {
+                    let label = super::playback_mode_label(value, false);
+                    if menu::choice(ui, &label, value == summary.mode).clicked() {
                         self.handle_playlist_action(crate::playlist_ui::Action::Mutate(
                             Mutation::Mode(summary.id, value),
                         ));
@@ -2532,7 +2566,7 @@ impl PlayerApp {
             .with_min_x(more.right() + 12.)
             .with_max_x(footer.right() - 10.);
         let more = button(ui, more, "⋯", false, selected);
-        egui::Popup::menu(&more).show(|ui| {
+        menu::show(&more, |ui| {
             let Some(list) = self.library.browse.clone() else {
                 return;
             };
@@ -2543,7 +2577,7 @@ impl PlayerApp {
                 if remove && list.summary.now_playing {
                     continue;
                 }
-                ui.menu_button(label, |ui| {
+                menu::sub(ui, &label, |ui| {
                     if let Some(action) =
                         files::destinations(ui, summaries, Some(list.summary.id), remove, || {
                             list.entries
@@ -2783,6 +2817,19 @@ fn table(
                 theme::LABEL,
             );
         } else {
+            if column.menu {
+                // Before the title, which stays above the digits it heads.
+                let title = painter
+                    .layout_no_wrap(
+                        column.title.clone(),
+                        FontId::proportional(12.),
+                        theme::LABEL,
+                    )
+                    .size()
+                    .x;
+                let x = cell.right() - 10. - title - 10.;
+                menu::arrow_down(&painter, pos2(x, cell.center().y));
+            }
             cell_text(
                 &painter,
                 *cell,

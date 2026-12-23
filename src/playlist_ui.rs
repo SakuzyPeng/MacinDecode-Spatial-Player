@@ -14,7 +14,7 @@ use crate::playlist::{
     PlaylistSummary,
 };
 use crate::theme;
-use crate::ui_kit::table;
+use crate::ui_kit::{menu, table};
 use eframe::egui;
 pub(crate) use manager::management;
 use std::collections::HashSet;
@@ -291,7 +291,7 @@ pub fn contents(
                     if response.secondary_clicked() && !browse.selected.contains(&entry.id) {
                         browse.select(list, entry.id, false, false);
                     }
-                    response.context_menu(|ui| {
+                    menu::context(&response, |ui| {
                         let selected = list
                             .entries
                             .iter()
@@ -299,20 +299,15 @@ pub fn contents(
                             .collect::<Vec<_>>();
                         let multi = selected.len() > 1;
                         if multi {
-                            ui.label(tr::playlist_selected_count(selected.len()));
+                            menu::heading(ui, &tr::playlist_selected_count(selected.len()));
                         }
                         let play = if multi {
                             tr::library_play_selection()
                         } else {
                             tr::playlist_play()
                         };
-                        if ui
-                            .add_enabled(
-                                selected.iter().any(|e| !library.file_missing(e)),
-                                egui::Button::new(play),
-                            )
-                            .clicked()
-                        {
+                        let playable = selected.iter().any(|e| !library.file_missing(e));
+                        if menu::item_enabled(ui, &play, playable).clicked() {
                             if multi {
                                 let media = selected
                                     .iter()
@@ -329,26 +324,20 @@ pub fn contents(
                             && let Some(track) = song
                             && track.siblings.len() > 1
                         {
-                            ui.menu_button(tr::library_audition(), |ui| {
-                                ui.set_max_width(520.);
-                                ui.label(tr::playlist_version_hint());
+                            menu::sub(ui, &tr::library_audition(), |ui| {
+                                menu::heading(ui, &tr::playlist_version_hint());
                                 for alternative in &library.catalog.songs[track.siblings.clone()] {
                                     if alternative.file.media == entry.media {
                                         continue;
                                     }
-                                    let label = format!(
-                                        "{}   {}\n{}",
+                                    let title = format!(
+                                        "{}   {}",
                                         codec_label(&alternative.format),
                                         crate::app::layout_text(&alternative.format),
-                                        alternative.file.path.display()
                                     );
-                                    if ui
-                                        .add_enabled(
-                                            !alternative.file.unavailable,
-                                            egui::Button::new(label).wrap(),
-                                        )
-                                        .clicked()
-                                    {
+                                    let path = alternative.file.path.display().to_string();
+                                    let available = !alternative.file.unavailable;
+                                    if menu::file(ui, &title, &path, available).clicked() {
                                         let mut media: Vec<_> =
                                             list.entries.iter().map(|e| e.media).collect();
                                         media[index] = alternative.file.media;
@@ -368,7 +357,7 @@ pub fn contents(
                             if remove && list.summary.now_playing {
                                 continue;
                             }
-                            ui.menu_button(label, |ui| {
+                            menu::sub(ui, &label, |ui| {
                                 if let Some(action) = files::destinations(
                                     ui,
                                     &library.summaries,
@@ -380,38 +369,39 @@ pub fn contents(
                                 }
                             });
                         }
-                        ui.separator();
-                        if ui.button(tr::playlist_open_folder()).clicked() {
+                        menu::rule(ui);
+                        if menu::item(ui, &tr::playlist_open_folder()).clicked() {
                             actions
                                 .push(Action::OpenContainingFolder(entry.source.path().to_owned()));
                             ui.close();
                         }
                         if !multi {
-                            if ui.button(tr::library_copy_path()).clicked() {
+                            if menu::item(ui, &tr::library_copy_path()).clicked() {
                                 ui.ctx()
                                     .copy_text(entry.source.path().to_string_lossy().into_owned());
                                 ui.close();
                             }
-                            if ui.button(tr::playlist_retry_media()).clicked() {
+                            if menu::item(ui, &tr::playlist_retry_media()).clicked() {
                                 actions.push(Action::Retry(entry.id));
                                 ui.close();
                             }
-                            if ui.button(tr::playlist_locate()).clicked() {
+                            if menu::item(ui, &tr::playlist_locate()).clicked() {
                                 actions.push(Action::Relocate(entry.media));
                                 ui.close();
                             }
-                            ui.separator();
                         }
+                        menu::rule(ui);
                         for (label, up) in [
                             (tr::playlist_move_up(), true),
                             (tr::playlist_move_down(), false),
                         ] {
-                            if ui.button(label).clicked() {
+                            if menu::item(ui, &label).clicked() {
                                 actions.push(Action::MoveSelection(up));
                                 ui.close();
                             }
                         }
-                        if ui.button(tr::library_remove_from_list()).clicked() {
+                        menu::rule(ui);
+                        if menu::item(ui, &tr::library_remove_from_list()).clicked() {
                             actions.push(Action::Remove);
                             ui.close();
                         }
@@ -425,13 +415,8 @@ pub fn contents(
                                 })
                             })
                             .collect::<Vec<_>>();
-                        if ui
-                            .add_enabled(
-                                !targets.is_empty(),
-                                egui::Button::new(files::removal_label(Removal::Trash)),
-                            )
-                            .clicked()
-                        {
+                        let trash = files::removal_text(Removal::Trash);
+                        if menu::danger(ui, &trash, !targets.is_empty()).clicked() {
                             actions.push(Action::FileDialog(files::Dialog::Remove {
                                 files: targets.iter().map(|s| s.file.clone()).collect(),
                                 mode: Removal::Trash,

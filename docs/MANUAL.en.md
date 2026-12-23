@@ -79,7 +79,7 @@ Library tables show **one file per row**, including identical copies. The file n
 
 **Double-click** to queue the visible files in order in **Now Playing**, starting with the clicked file and skipping unavailable files. Right-click to play only the selection or to add it to an existing or new playlist. **Now Playing** stays at the top and cannot be renamed or deleted.
 
-Right-click a file to reveal it, copy its path or edit its information. You can also favourite or remove several files together. Check the paths in the confirmation dialog before removing files.
+Right-click a file to reveal it, copy its path or edit its information. You can also favourite or remove several files together. Check the paths in the confirmation dialog before removing files. Any file that could not be removed is listed afterwards with its path and the reason.
 
 - **Remove from library** hides only that path and keeps the file and playlists. This works even if the drive is offline. Scans skip the path until you use **Add files** in a playlist to restore it.
 - **Move to Trash** moves the selected source file to the system Trash and removes its entries from the library and all playlists. Check the path before confirming. If the system cannot trash the file, the player will never try permanent deletion.
@@ -1100,7 +1100,8 @@ Those say the command arrived and the register changed — not that a calibratio
 power cycle.
 
 Magnetic calibration has to be ended explicitly. Quitting before that is held back, even with the window minimized or
-covered, and the window comes back to show why.
+covered, and the window comes back to show why. There **End and quit** ends the calibration, and Escape returns to
+the player.
 
 #### Magnetic calibration
 

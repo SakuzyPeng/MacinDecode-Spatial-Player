@@ -277,12 +277,17 @@ Only three things open a separate viewport: Bitstream details, Playback diagnost
 else is drawn in the main window, whatever its module is called: settings (`app::settings_window`) is a
 page, the PoseBridge tools (`posebridge/ui.rs`) sit in its Head section, Manage playlists
 (`playlist_ui/manager.rs`) replaces the right-hand playlist pane, and the queue and lyrics are side
-panels. Dialogs are `egui::Modal`s (`edit_dialog`, `pages/files.rs`, the cover zoom, the sensor
-operation confirmation); the PoseBridge quit guard is a non-modal `egui::Window`.
+panels. Dialogs (`edit_dialog`, `pages/files.rs`, the sensor's operation confirmation and quit guard) go
+through `app::dialog`, an `egui::Modal` laid out on the column and row lines of the page it covers
+(`Over::Library`, `Over::Settings`); only the cover zoom is a modal of its own. Menus go through
+`ui_kit::menu`, whose border lies on the lines around the trigger (`menu::ruled`, `menu::columns`,
+`settings_rows::dropdown`) — don't open an `egui::Popup::menu` or `context_menu` directly.
 
 The settings page, the stage column's diagnostics pane and the export inspector run inside
-`ui_kit::ruled`, a UI-thread scope in which `card` / `card_flush` / `stage_box` / `hairline` draw ruled
-regions rather than boxes. The separate diagnostics window draws the same rows outside it, as cards.
+`ui_kit::ruled`, a UI-thread scope in which `card` / `card_flush` / `hairline` draw ruled regions rather
+than boxes. The separate diagnostics window and the stage pane share one ordered list of readings
+(`app::diagnostics`); the window sets them as table rows on `settings_rows::Readings`, the columns the
+bitstream window uses too.
 Settings search matches a hand-written index (`app::settings_window::search`), since a closed
 section draws nothing. Design A's rules (no rounded corners or circles, ruled regions, the 57/93 px
 bands, boxed controls, `theme` tokens only) are in `docs/LIBRARY_PLAN.md`. The test harness draws pages

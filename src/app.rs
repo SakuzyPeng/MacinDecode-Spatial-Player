@@ -38,8 +38,10 @@ mod lyric_ui;
 pub(crate) mod meter_paint;
 mod room_settings;
 pub(crate) use room_settings::RoomMatrixUiState;
+mod diagnostics;
+pub(crate) mod dialog;
 mod edit_dialog;
-mod pages;
+pub(crate) mod pages;
 pub(crate) mod panel;
 pub(crate) use pages::{files, layout_text};
 mod settings_window;
@@ -52,6 +54,7 @@ mod visual_settings;
 use crate::scene3d;
 use crate::theme;
 use crate::ui_kit;
+use crate::ui_kit::menu;
 
 /// The meter bank on the stage page (design A's right column). The exported
 /// video composes its own bank at `meter_paint::BANK_WIDTH`.
@@ -1467,8 +1470,9 @@ impl PlayerApp {
         }
     }
 
-    fn draw_device_cell(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
-        if let Some(selected) = self.device_choice(ui, rect, true, false) {
+    /// `lines` are those around the cell, which the menu's border shares.
+    fn draw_device_cell(&mut self, ui: &mut egui::Ui, rect: egui::Rect, lines: egui::Rect) {
+        if let Some(selected) = self.device_choice(ui, rect, true, Some(lines)) {
             let mut settings = self.output.settings().clone();
             settings.select_device(selected);
             self.change_output_settings(settings, ui.ctx());
@@ -1482,7 +1486,7 @@ impl PlayerApp {
         ui: &mut egui::Ui,
         rect: egui::Rect,
         editable: bool,
-        in_table: bool,
+        lines: Option<egui::Rect>,
     ) -> Option<OutputDeviceSelection> {
         let output = self.output.snapshot();
         let devices = self.output.devices();
@@ -1507,7 +1511,7 @@ impl PlayerApp {
         };
         let enabled =
             editable && self.output.settings().mode.resolved() != SpatialBackendKind::SystemSpatial;
-        let response = if in_table {
+        let response = if lines.is_none() {
             settings_rows::menu(ui, rect, "output-device", &preferred_label, enabled)
         } else {
             shell::choice_cell(ui, rect, "output-device", &preferred_label, enabled)
@@ -1525,16 +1529,12 @@ impl PlayerApp {
             return None;
         }
         let mut selected = preferred.clone();
-        egui::Popup::menu(&response)
-            .width(rect.width().clamp(230., 380.))
-            .show(|ui| {
-                ui.set_max_width(380.);
-                egui::ScrollArea::vertical()
-                    .max_height(260.)
-                    .show(ui, |ui| {
-                        self.device_choices(ui, &mut selected);
-                    });
+        let lines = lines.unwrap_or_else(|| menu::ruled(rect));
+        menu::show_in(&response, lines, |ui| {
+            menu::scroll(ui, 9. * menu::ROW, |ui| {
+                self.device_choices(ui, &mut selected);
             });
+        });
         (&selected != preferred).then_some(selected)
     }
 
@@ -1573,15 +1573,16 @@ impl PlayerApp {
                 .or_else(|| self.output.device_catalog_error())
                 .map_or_else(tr::device_select_scene, str::to_owned)
         };
-        let default_response = ui
-            .add_enabled_ui(default_eligible, |ui| {
-                ui.selectable_value(
-                    selected,
-                    OutputDeviceSelection::SystemDefault,
-                    tr::device_system_default(),
-                )
-            })
-            .inner;
+        let default = OutputDeviceSelection::SystemDefault;
+        let default_response = menu::choice_enabled(
+            ui,
+            &tr::device_system_default(),
+            *selected == default,
+            default_eligible,
+        );
+        if default_response.clicked() {
+            *selected = default;
+        }
         if !default_eligible {
             let reason = default_device
                 .and_then(|device| device.spatial_error())
@@ -1589,9 +1590,9 @@ impl PlayerApp {
                     || tr::device_default_too_small(required_objects.unwrap_or(0)),
                     str::to_owned,
                 );
-            default_response.on_hover_text(reason);
+            default_response.on_disabled_hover_text(reason);
         }
-        ui.separator();
+        menu::rule(ui);
         for device in devices {
             let required_objects = self.output.required_dynamic_objects(
                 source_objects,
@@ -1606,25 +1607,20 @@ impl PlayerApp {
             } else {
                 device.label().to_owned()
             };
-            let response = ui
-                .add_enabled_ui(eligible, |ui| {
-                    ui.selectable_value(
-                        selected,
-                        OutputDeviceSelection::EndpointId(device.id().to_owned()),
-                        label,
-                    )
-                })
-                .inner;
+            let endpoint = OutputDeviceSelection::EndpointId(device.id().to_owned());
+            let response = menu::choice_enabled(ui, &label, *selected == endpoint, eligible);
+            if response.clicked() {
+                *selected = endpoint;
+            }
             if !eligible {
                 let reason = device.spatial_error().map_or_else(
                     || tr::device_too_small(capacity.unwrap_or(0), required_objects.unwrap_or(0)),
                     str::to_owned,
                 );
-                response.on_hover_text(reason);
+                response.on_disabled_hover_text(reason);
             }
         }
-        ui.separator();
-        ui.add_enabled(false, egui::Label::new(device_detail));
+        menu::note(ui, &device_detail);
     }
 
     fn scene_signature(&self) -> Option<&crate::decoder::SceneSignature> {
@@ -2885,28 +2881,14 @@ impl PlayerApp {
         };
         let tracking = frame.tracking();
         if tracking.unsupported > 0 {
-            ui.add(
-                egui::Label::new(
-                    RichText::new(tr::scene_fallback_objects(tracking.unsupported))
-                        .color(theme::WARNING),
-                )
-                .wrap(),
-            );
+            menu::warning(ui, &tr::scene_fallback_objects(tracking.unsupported));
         }
         if tracking.head_relative > 0
             && self.output.settings().mode.resolved() == SpatialBackendKind::SystemSpatial
         {
-            ui.add(
-                egui::Label::new(RichText::new(tr::scene_head_unsupported()).color(theme::WARNING))
-                    .wrap(),
-            );
-            if ui
-                .add_enabled(
-                    !self.output.settings_pending() && self.pending_output_change.is_none(),
-                    egui::Button::new(tr::scene_use_binaural()),
-                )
-                .clicked()
-            {
+            menu::warning(ui, &tr::scene_head_unsupported());
+            let ready = !self.output.settings_pending() && self.pending_output_change.is_none();
+            if menu::item_enabled(ui, &tr::scene_use_binaural(), ready).clicked() {
                 ui.close();
                 let mut settings = self.output.settings().clone();
                 settings.mode = SpatialBackendKind::SafBinaural;
@@ -3063,55 +3045,52 @@ impl PlayerApp {
             }
             let inline_recenter = recenter && ui.available_width() >= right;
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.menu_button(
-                    RichText::new("...").color(if warning { theme::WARNING } else { theme::TEXT }),
-                    |ui| {
-                        ui.set_max_width(320.);
-                        if overflow {
-                            ui.horizontal(|ui| tracking_counts(ui, tracking, silent, false));
-                        }
-                        if !inline_panel
-                            && ui
-                                .toggle_value(&mut self.lyrics.open, tr::scene_panel())
-                                .clicked()
-                        {
-                            ui.close();
-                        }
-                        if recenter && !inline_recenter && ui.button(tr::scene_recenter()).clicked()
-                        {
-                            self.recenter_listener();
-                            ui.close();
-                        }
-                        if camera_available && !inline_camera {
-                            self.camera_menu(ui);
-                        }
-                        if ui.button(tr::scene_diagnostics()).clicked() {
-                            self.diagnostics_open = true;
-                            ui.close();
-                        }
-                        if ui
-                            .add(egui::Button::selectable(
-                                self.meter_bank_open,
-                                tr::bank_title(),
-                            ))
-                            .clicked()
-                        {
-                            self.meter_bank_open = !self.meter_bank_open;
-                            ui.close();
-                        }
-                        if ui.button(tr::stage_visual_settings()).clicked() {
-                            self.select_settings_section(settings_window::SettingsSection::Visual);
-                            self.shell.open(shell::Page::Settings);
-                            ui.close();
-                        }
-                        if warning {
-                            ui.separator();
-                            self.draw_tracking_status(ui, frame);
-                        }
-                    },
-                )
-                .response
-                .on_hover_text(if warning {
+                let options = ui.add(egui::Button::new(RichText::new("...").color(if warning {
+                    theme::WARNING
+                } else {
+                    theme::TEXT
+                })));
+                menu::show_end(&options, |ui| {
+                    ui.set_min_width(180.);
+                    if overflow {
+                        tracking_band(ui, tracking, silent);
+                    }
+                    let recenter = recenter && !inline_recenter;
+                    let camera = camera_available && !inline_camera;
+                    if !inline_panel
+                        && menu::choice(ui, &tr::scene_panel(), self.lyrics.open).clicked()
+                    {
+                        self.lyrics.open = !self.lyrics.open;
+                        ui.close();
+                    }
+                    if recenter && menu::item(ui, &tr::scene_recenter()).clicked() {
+                        self.recenter_listener();
+                        ui.close();
+                    }
+                    if camera {
+                        self.camera_menu(ui);
+                    }
+                    if !inline_panel || recenter || camera {
+                        menu::rule(ui);
+                    }
+                    if menu::item(ui, &tr::scene_diagnostics()).clicked() {
+                        self.diagnostics_open = true;
+                        ui.close();
+                    }
+                    if menu::choice(ui, &tr::bank_title(), self.meter_bank_open).clicked() {
+                        self.meter_bank_open = !self.meter_bank_open;
+                        ui.close();
+                    }
+                    if menu::item(ui, &tr::stage_visual_settings()).clicked() {
+                        self.select_settings_section(settings_window::SettingsSection::Visual);
+                        self.shell.open(shell::Page::Settings);
+                        ui.close();
+                    }
+                    if warning {
+                        self.draw_tracking_status(ui, frame);
+                    }
+                });
+                options.on_hover_text(if warning {
                     tr::scene_options_warning()
                 } else {
                     tr::scene_options()
@@ -3600,9 +3579,9 @@ impl PlayerApp {
     fn camera_menu(&mut self, ui: &mut egui::Ui) {
         use scene3d::camera::{Preset, ProjectionMode};
         let (presets, _) = Self::camera_tools();
-        ui.menu_button(tr::camera_view(), |ui| {
+        menu::sub(ui, &tr::camera_view(), |ui| {
             for (index, label) in presets.iter().enumerate() {
-                if ui.button(label).clicked() {
+                if menu::item(ui, label).clicked() {
                     self.apply_camera_choice(
                         [Preset::Iso, Preset::Top, Preset::Back, Preset::Side]
                             .get(index)
@@ -3611,16 +3590,10 @@ impl PlayerApp {
                     ui.close();
                 }
             }
-            ui.separator();
+            menu::rule(ui);
             let mode = self.camera.projection_mode();
-            for (wanted, label) in [ProjectionMode::Orthographic, ProjectionMode::Perspective]
-                .into_iter()
-                .map(|m| (m, m.label()))
-            {
-                if ui
-                    .add(egui::Button::selectable(mode == wanted, label))
-                    .clicked()
-                {
+            for wanted in [ProjectionMode::Orthographic, ProjectionMode::Perspective] {
+                if menu::choice(ui, wanted.label(), mode == wanted).clicked() {
                     if mode != wanted {
                         self.camera.toggle_projection();
                     }
@@ -3656,10 +3629,10 @@ impl PlayerApp {
                 .with_title(tr::diag_window_title())
                 .with_icon(crate::app_icon::load())
                 .with_inner_size([460.0, 390.0])
-                .with_min_inner_size([400.0, 300.0]),
+                .with_min_inner_size([448.0, 300.0]),
             |root, _class| {
                 let close_requested = root.ctx().input(|input| input.viewport().close_requested());
-                draw_diagnostics_content(root, self.backend, &decoder, &output, tracking);
+                diagnostics::draw_window(root, self.backend, &decoder, &output, tracking);
                 !close_requested
             },
         );
@@ -3682,7 +3655,7 @@ impl PlayerApp {
                 .with_title(tr::bitstream_window_title())
                 .with_icon(crate::app_icon::load())
                 .with_inner_size([760.0, 680.0])
-                .with_min_inner_size([560.0, 420.0]),
+                .with_min_inner_size([576.0, 420.0]),
             |root, _class| {
                 let close_requested = root.ctx().input(|input| input.viewport().close_requested());
                 requested_action = bitstream_ui::draw_details(root, source, state);
@@ -4136,8 +4109,15 @@ impl eframe::App for PlayerApp {
             self.draw_export(&context, state);
         }
         #[cfg(posebridge_input)]
-        self.bridge_ui
-            .draw_close_prompt(&context, self.output.posebridge());
+        {
+            let over = if self.shell.page == shell::Page::Settings {
+                dialog::Over::Settings
+            } else {
+                dialog::Over::Library
+            };
+            self.bridge_ui
+                .draw_close_prompt(&context, self.output.posebridge(), over);
+        }
         if let Some(smoke) = &mut self.smoke {
             smoke.frame(
                 &context,
@@ -4500,28 +4480,28 @@ fn speaker_renderer_choices(
     settings: &mut OutputSettings,
     triple_balance: Option<Result<(), &str>>,
 ) {
-    ui.selectable_value(
-        &mut settings.speaker_renderer,
-        SpeakerRenderer::SafVbap,
-        SpeakerRenderer::SafVbap.label(),
-    );
-    let response = ui
-        .add_enabled_ui(triple_balance.is_some_and(|result| result.is_ok()), |ui| {
-            ui.selectable_value(
-                &mut settings.speaker_renderer,
-                SpeakerRenderer::TripleBalance,
-                SpeakerRenderer::TripleBalance.label(),
-            )
-        })
-        .inner;
-    match triple_balance {
-        Some(Err(error)) => {
-            response.on_hover_text(tr::speakers_triple_unavailable(error));
+    let refusal = match triple_balance {
+        Some(Ok(())) => None,
+        Some(Err(error)) => Some(tr::speakers_triple_unavailable(error)),
+        None => Some(tr::speakers_checking()),
+    };
+    let current = &mut settings.speaker_renderer;
+    for renderer in [SpeakerRenderer::SafVbap, SpeakerRenderer::TripleBalance] {
+        let refusal = refusal
+            .as_deref()
+            .filter(|_| renderer == SpeakerRenderer::TripleBalance);
+        let response = menu::choice_enabled(
+            ui,
+            renderer.label(),
+            *current == renderer,
+            refusal.is_none(),
+        );
+        if response.clicked() {
+            *current = renderer;
         }
-        None => {
-            response.on_hover_text(tr::speakers_checking());
+        if let Some(refusal) = refusal {
+            response.on_disabled_hover_text(refusal);
         }
-        Some(Ok(())) => {}
     }
 }
 
@@ -4538,15 +4518,11 @@ fn draw_speakers_page(
     use settings_rows as rows;
     let mut table = rows::Rows::default();
     let renderer = table.row(ui, &tr::speakers_renderer());
-    let [menu, description] = rows::split(ui, renderer);
-    let trigger = rows::menu(
-        ui,
-        menu,
-        "speaker-renderer",
-        settings.speaker_renderer.label(),
-        true,
-    );
-    egui::Popup::menu(&trigger).show(|ui| speaker_renderer_choices(ui, settings, triple_balance));
+    let [cell, description] = rows::split(ui, renderer);
+    let current = settings.speaker_renderer.label();
+    rows::dropdown(ui, cell, "speaker-renderer", current, true, |ui| {
+        speaker_renderer_choices(ui, settings, triple_balance);
+    });
     rows::text(ui, description, &tr::speakers_objects_note(), theme::LABEL)
         .on_hover_text(tr::engine_speakers_summary());
     let layouts = SpeakerLayout::ALL
@@ -4683,8 +4659,8 @@ fn head_source_controls(
             }
         }
     } else {
-        let trigger = rows::menu(ui, choices, "orientation-source", &current.tag(), true);
-        egui::Popup::menu(&trigger).show(|ui| {
+        let tag = current.tag();
+        rows::dropdown(ui, choices, "orientation-source", &tag, true, |ui| {
             if let Some(source) = head_puck::source_choices(ui, *current) {
                 *current = source;
             }
@@ -5859,6 +5835,86 @@ fn tracking_counts(
     }
 }
 
+/// The same counts as the band above a menu's rows: one cell each, the badge
+/// filling the end of its cell.
+fn tracking_band(
+    ui: &mut egui::Ui,
+    tracking: Option<crate::decoder::TrackingSummary>,
+    silent: Option<usize>,
+) {
+    let scene = tracking.map(|t| t.scene_relative + t.unspecified + t.unsupported);
+    let locked = tracking.map(|t| t.head_relative);
+    let mut cells = vec![
+        (
+            tr::count_scene(),
+            tr::count_scene_hint(),
+            scene,
+            theme::ACCENT,
+            Color32::BLACK,
+        ),
+        (
+            tr::count_head(),
+            tr::count_head_hint(),
+            locked,
+            theme::ACCENT,
+            Color32::WHITE,
+        ),
+    ];
+    if let Some(count) = silent {
+        cells.push((
+            tr::count_silent(),
+            tr::count_silent_hint(),
+            Some(count),
+            theme::MUTED,
+            theme::BACKGROUND,
+        ));
+    }
+    let font = egui::FontId::proportional(11.);
+    let widest = cells
+        .iter()
+        .map(|c| {
+            ui.painter()
+                .layout_no_wrap(c.0.clone(), font.clone(), theme::LABEL)
+                .size()
+                .x
+        })
+        .fold(0., f32::max);
+    #[allow(clippy::cast_precision_loss, reason = "two or three cells")]
+    let count = cells.len() as f32;
+    let (_, band) = ui.allocate_space(egui::vec2(count * (widest + 20. + menu::ROW), menu::ROW));
+    ui.painter().rect_filled(band, 0., theme::SIDE);
+    for (i, (label, hint, value, fill, ink)) in cells.into_iter().enumerate() {
+        let cell = settings_rows::part(band, i, if silent.is_some() { 3 } else { 2 });
+        let badge = cell
+            .with_min_x(cell.right() - menu::ROW)
+            .with_max_y(cell.bottom() - 1.);
+        shell::text(
+            ui.painter(),
+            egui::pos2(cell.left() + 9., cell.center().y),
+            cell.width() - menu::ROW - 13.,
+            &label,
+            font.clone(),
+            theme::LABEL,
+        );
+        ui.painter().rect_filled(badge, 0., fill);
+        ui.painter().text(
+            badge.center(),
+            egui::Align2::CENTER_CENTER,
+            value.map_or_else(|| "—".to_owned(), |v| v.to_string()),
+            egui::FontId::proportional(12.),
+            ink,
+        );
+        ui.interact(
+            cell,
+            ui.id().with(("tracking-cell", i)),
+            egui::Sense::hover(),
+        )
+        .on_hover_text(hint);
+    }
+    ui.painter()
+        .rect_filled(band.with_min_y(band.bottom() - 1.), 0., theme::RULE_SOFT);
+}
+
 /// The count strip above the stage.
 ///
 /// `silent` is `None` when there is nothing to report — the badge is then left
@@ -5893,29 +5949,6 @@ fn draw_tracking_count_badge(
     let origin = rect.center() - galley.mesh_bounds.center().to_vec2();
     ui.painter().galley(origin, galley, colour);
     response
-}
-
-fn section_title(ui: &mut egui::Ui, title: &str) {
-    ui.label(RichText::new(title).size(11.0).strong().color(theme::MUTED));
-    ui.add_space(4.0);
-}
-
-fn key_value(ui: &mut egui::Ui, key: &str, value: &str) {
-    if ui.available_width() < shell::CONTROL_WIDTH {
-        ui.columns(2, |cells| {
-            cells[0]
-                .add(egui::Label::new(RichText::new(key).size(11.5).color(theme::LABEL)).wrap());
-            cells[1]
-                .add(egui::Label::new(RichText::new(value).size(11.5).color(theme::TEXT)).wrap());
-        });
-        return;
-    }
-    ui.horizontal(|ui| {
-        ui.label(RichText::new(key).size(12.0).color(theme::MUTED));
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.label(RichText::new(value).size(12.0).color(theme::TEXT));
-        });
-    });
 }
 
 fn decode_metric_values(decoder: &DecoderSnapshot) -> [(String, String, String); 4] {
@@ -6018,242 +6051,6 @@ fn metric_strip(ui: &egui::Ui, strip: egui::Rect, decoder: &DecoderSnapshot) {
         .on_hover_text(format!("{title}  {value}\n{detail}"));
         left = cell.right();
     }
-}
-
-fn draw_diagnostics_content(
-    root: &mut egui::Ui,
-    backend: SpatialBackendKind,
-    decoder: &DecoderSnapshot,
-    output: &OutputSnapshot,
-    tracking: Option<crate::decoder::TrackingSummary>,
-) {
-    egui::CentralPanel::default()
-        .frame(
-            egui::Frame::NONE
-                .fill(theme::BACKGROUND)
-                .inner_margin(egui::Margin::same(22)),
-        )
-        .show(root, |ui| {
-            egui::ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    ui.heading(RichText::new(tr::diag_title()).color(theme::TEXT));
-                    ui.label(
-                        RichText::new(tr::diag_subtitle())
-                            .size(11.0)
-                            .color(theme::MUTED),
-                    );
-                    ui.add_space(16.0);
-                    diagnostics_rows(ui, backend, decoder, output, tracking);
-                });
-        });
-}
-
-fn draw_diagnostics_sidebar(
-    ui: &mut egui::Ui,
-    backend: SpatialBackendKind,
-    decoder: &DecoderSnapshot,
-    output: &OutputSnapshot,
-    tracking: Option<crate::decoder::TrackingSummary>,
-) {
-    egui::ScrollArea::vertical()
-        .id_salt("stage-diagnostics")
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            egui::Frame::NONE
-                .inner_margin(egui::Margin::symmetric(14, 10))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.spacing_mut().item_spacing.y = 4.;
-                    ui_kit::ruled(|| diagnostics_rows(ui, backend, decoder, output, tracking));
-                });
-        });
-}
-
-#[allow(
-    clippy::too_many_lines,
-    reason = "both diagnostic views share the same ordered readings"
-)]
-fn diagnostics_rows(
-    ui: &mut egui::Ui,
-    backend: SpatialBackendKind,
-    decoder: &DecoderSnapshot,
-    output: &OutputSnapshot,
-    tracking: Option<crate::decoder::TrackingSummary>,
-) {
-    if let Some(tracking) = tracking {
-        section_title(ui, &tr::diag_content_tracking().to_uppercase());
-        ui_kit::card(ui, |ui| {
-            key_value(
-                ui,
-                &tr::diag_scene_head(),
-                &format!("{} / {}", tracking.scene_relative, tracking.head_relative),
-            );
-            key_value(
-                ui,
-                &tr::diag_unspecified(),
-                &tracking.unspecified.to_string(),
-            );
-            key_value(
-                ui,
-                &tr::diag_unsupported(),
-                &tracking.unsupported.to_string(),
-            );
-            if let Some((element, issue)) = tracking.first_issue {
-                ui.colored_label(
-                    theme::WARNING,
-                    tr::diag_issue(element, tracking_issue_text(issue)),
-                );
-            }
-        });
-        ui.add_space(16.0);
-    }
-    section_title(ui, &tr::diag_session().to_uppercase());
-    ui_kit::card(ui, |ui| {
-        let metrics = decoder.metrics();
-        key_value(
-            ui,
-            &tr::diag_container(),
-            &metrics.map_or_else(tr::diag_not_connected, |value| {
-                container_label(value.container())
-            }),
-        );
-        ui.separator();
-        key_value(
-            ui,
-            &tr::diag_decoder_session(),
-            &decode_phase_label(decoder.phase()),
-        );
-        ui.separator();
-        key_value(
-            ui,
-            &tr::diag_scene_elements(),
-            &metrics.map_or_else(
-                || "—".to_owned(),
-                |value| tr::diag_scene_elements_value(value.lfe_count(), value.object_count()),
-            ),
-        );
-        ui.separator();
-        key_value(
-            ui,
-            &tr::diag_decoded(),
-            &metrics.map_or_else(
-                || "0 / 0".to_owned(),
-                |value| {
-                    format!(
-                        "{} / {}",
-                        value.decoded_access_units(),
-                        value.decoded_scene_frames()
-                    )
-                },
-            ),
-        );
-        ui.separator();
-        key_value(
-            ui,
-            &tr::diag_scene_buffer(),
-            &metrics.map_or_else(
-                || "0 ms".to_owned(),
-                |value| format!("{} ms", value.buffered_milliseconds()),
-            ),
-        );
-        ui.separator();
-        key_value(ui, &tr::diag_backend_policy(), &backend_mode_name(backend));
-        ui.separator();
-        key_value(
-            ui,
-            &tr::diag_available_modes(),
-            &SpatialBackendKind::ALL
-                .into_iter()
-                .filter(|mode| *mode != SpatialBackendKind::Automatic && mode.supported())
-                .count()
-                .to_string(),
-        );
-        ui.separator();
-        key_value(
-            ui,
-            &tr::diag_spatial_stream(),
-            &output_phase_label(output.phase()),
-        );
-        ui.separator();
-        key_value(ui, &tr::diag_endpoint(), output.device_label());
-        ui.separator();
-        key_value(
-            ui,
-            &if backend.resolved() == SpatialBackendKind::WindowsSpatialAudio {
-                tr::diag_dynamic_objects()
-            } else {
-                tr::diag_scene_objects()
-            },
-            &if backend.resolved() == SpatialBackendKind::WindowsSpatialAudio {
-                tr::diag_dynamic_objects_value(
-                    output.active_dynamic_objects(),
-                    output.max_dynamic_objects(),
-                    output.reserved_dynamic_objects(),
-                )
-            } else {
-                tr::diag_scene_objects_value(
-                    output.active_dynamic_objects(),
-                    output.reserved_dynamic_objects(),
-                )
-            },
-        );
-        ui.separator();
-        key_value(ui, &tr::diag_clock(), &output_clock_label(output.clock()));
-        ui.separator();
-        key_value(
-            ui,
-            &tr::diag_queued(),
-            &output
-                .queued_output_frames()
-                .map_or_else(tr::diag_not_reported, |n| n.to_string()),
-        );
-        ui.separator();
-        key_value(
-            ui,
-            &tr::diag_render_updates(),
-            &format!(
-                "{} / {}",
-                output.render_updates(),
-                output.submitted_frames()
-            ),
-        );
-        ui.separator();
-        key_value(
-            ui,
-            &tr::diag_object_buffers(),
-            &format!(
-                "{} / {}",
-                output.object_buffer_submissions(),
-                output.position_updates()
-            ),
-        );
-        ui.separator();
-        key_value(ui, &tr::diag_underruns(), &output.underruns().to_string());
-        #[cfg(all(target_os = "macos", macinrender_output))]
-        if let Some(status) = output.atmos_assist_status() {
-            ui.separator();
-            ui.label(
-                RichText::new(tr::diag_atmos_helper())
-                    .size(11.0)
-                    .color(theme::MUTED),
-            );
-            ui.add(egui::Label::new(RichText::new(status).size(11.0).color(theme::TEXT)).wrap());
-        }
-    });
-    ui.add_space(12.0);
-    ui.label(
-        RichText::new(format!(
-            "{} {}{}",
-            backend_availability(backend),
-            tr::diag_independent(),
-            output
-                .error()
-                .map_or_else(String::new, |error| format!(" {}", tr::diag_error(error)))
-        ))
-        .size(10.0)
-        .color(theme::MUTED),
-    );
 }
 
 fn draw_drop_overlay(context: &egui::Context, rect: egui::Rect, message: &str) {

@@ -8,6 +8,7 @@ use crate::{
     app::{MeterReadout, lyric_ui, pages, panel, settings_rows as rows, shell::TOP_BAND},
     export::config::{AudioMode, AudioTrack, Curve, Levels, Quality, SIZES, Sound},
     lyrics::Mode,
+    ui_kit::menu,
 };
 use eframe::egui::{self, RichText, Ui, vec2};
 use rows::Style;
@@ -509,16 +510,9 @@ impl Window {
             }
         }
         let (_, cell) = panel::row(ui, &tr::export_resolution());
-        let trigger = rows::menu(ui, cell, "export-resolution", &resolution(c.size), true);
-        egui::Popup::menu(&trigger).show(|ui| {
-            for size in SIZES {
-                if ui
-                    .selectable_value(&mut c.size, size, resolution(size))
-                    .clicked()
-                {
-                    ui.close();
-                }
-            }
+        let current = resolution(c.size);
+        rows::dropdown(ui, cell, "export-resolution", &current, true, |ui| {
+            menu::values(ui, &mut c.size, SIZES.map(|size| (size, resolution(size))));
         });
         panel::choices(
             ui,

@@ -3254,7 +3254,7 @@ fn diagnostics_follow_the_interface_language() {
                 )),
                 ..Default::default()
             },
-            |ui| super::super::draw_diagnostics_content(ui, app.backend, &decoder, &output, None),
+            |ui| super::super::diagnostics::draw_window(ui, app.backend, &decoder, &output, None),
         );
         frame.textures_delta.clear();
         painted_text(&frame)

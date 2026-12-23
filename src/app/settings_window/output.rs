@@ -67,7 +67,7 @@ impl PlayerApp {
                 theme::TEXT_SECONDARY,
             )
             .on_hover_text(snapshot.device_label());
-            if let Some(choice) = self.device_choice(ui, device, editable && active.is_some(), true)
+            if let Some(choice) = self.device_choice(ui, device, editable && active.is_some(), None)
             {
                 settings.select_device(choice);
             }
@@ -129,7 +129,7 @@ impl PlayerApp {
         } else if !self.owns_head_orientation() {
             rows::text(ui, value, &tr::head_tag_system(), theme::LABEL)
                 .on_hover_text(tr::head_system());
-        } else if let Some(source) = self.head_source_choice(ui, value, editable, true) {
+        } else if let Some(source) = self.head_source_choice(ui, value, editable, None) {
             settings.head_source = source;
         }
         let head = self.output.head_snapshot();
@@ -191,19 +191,11 @@ impl PlayerApp {
                     rows::text(ui, cell, &tr::speakers_discrete(bed.label()), theme::TEXT)
                         .on_hover_text(tr::speakers_discrete_note());
                 } else {
-                    let trigger = rows::menu(
-                        ui,
-                        cell,
-                        "speaker-renderer",
-                        settings.speaker_renderer.label(),
-                        editable,
-                    );
-                    if editable {
-                        egui::Popup::menu(&trigger).show(|ui| {
-                            let support = self.output.triple_balance_support(settings.layout);
-                            speaker_renderer_choices(ui, settings, support);
-                        });
-                    }
+                    let current = settings.speaker_renderer.label();
+                    rows::dropdown(ui, cell, "speaker-renderer", current, editable, |ui| {
+                        let support = self.output.triple_balance_support(settings.layout);
+                        speaker_renderer_choices(ui, settings, support);
+                    });
                 }
             }
             ActiveEngine::WindowsPassthrough => {

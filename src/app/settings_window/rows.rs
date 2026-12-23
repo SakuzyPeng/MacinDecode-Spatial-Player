@@ -48,6 +48,80 @@ impl Columns {
     }
 }
 
+/// The dividers of a window of readings: the name column, then four equal
+/// parts, as in the sensor diagnostics. Every band of the window divides at
+/// these places only, so a line runs on from one to the next at any width.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Readings {
+    pub name: f32,
+    pub parts: [f32; 3],
+}
+
+impl Readings {
+    pub(crate) fn new(pane: Rect) -> Self {
+        let name = Columns::new(pane).name_end;
+        let body = pane.with_min_x(name);
+        Self {
+            name,
+            parts: [1, 2, 3].map(|i| part(body, i, 4).left()),
+        }
+    }
+
+    /// The name column and the four parts of a band, without their lines.
+    pub(crate) fn spans(self, band: Rect) -> [Rect; 5] {
+        let [first, second, third] = self.parts;
+        let edges = [band.left(), self.name, first, second, third, band.right()];
+        std::array::from_fn(|i| band.with_min_x(edges[i]).with_max_x(edges[i + 1]))
+    }
+
+    /// The same, ruled at every line.
+    pub(crate) fn cells(self, ui: &Ui, band: Rect) -> [Rect; 5] {
+        for x in [self.name].into_iter().chain(self.parts) {
+            at(ui, band, x);
+        }
+        self.spans(band)
+    }
+}
+
+/// A name over its reading, one navigation row high. The inset is that of
+/// the rows below at any width, so their readings start under this one. What
+/// does not fit is set smaller before it is cut, as on a button.
+pub(crate) fn stacked(ui: &mut Ui, cell: Rect, name: &str, value: &str, first: bool, ink: Color32) {
+    let inset = if first {
+        pages::FIRST_COLUMN_INSET
+    } else {
+        10.
+    };
+    let width = cell.width() - inset - 4.;
+    for (offset, text, ink) in [(-9., name, theme::LABEL), (9., value, ink)] {
+        let at = pos2(cell.left() + inset, cell.center().y + offset);
+        let font = FontId::proportional(11.5);
+        let natural = ui
+            .painter()
+            .layout_no_wrap(text.to_owned(), font.clone(), ink)
+            .size()
+            .x;
+        let font = if natural > width {
+            FontId::proportional(10.5)
+        } else {
+            font
+        };
+        shell::text(ui.painter(), at, width, text, font, ink);
+    }
+    let response = ui.interact(
+        cell,
+        ui.next_auto_id().with(("stacked", name)),
+        Sense::hover(),
+    );
+    ui.skip_ahead_auto_ids(1);
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Label, true, format!("{name} {value}"))
+    });
+    if !value.is_empty() {
+        response.on_hover_text(format!("{name}\n{value}"));
+    }
+}
+
 /// `ScrollArea` snaps both edges to physical pixels independently of the
 /// fixed toolbar. Restore the original horizontal bounds for every row,
 /// including nested file lists, while preserving the vertical scroll offset.
@@ -426,6 +500,34 @@ pub(crate) fn list_item(
     }
 }
 
+struct MenuLabel {
+    inset: f32,
+    /// What the label leaves for its insets and the arrow.
+    space: f32,
+    /// From the arrow's centre to the line behind it.
+    arrow: f32,
+    font: f32,
+}
+
+/// A narrow trigger sets its label smaller and closer to the line.
+fn menu_label(cell: Rect) -> MenuLabel {
+    if cell.width() < 110. {
+        MenuLabel {
+            inset: 5.,
+            space: 22.,
+            arrow: 9.,
+            font: 10.5,
+        }
+    } else {
+        MenuLabel {
+            inset: 10.,
+            space: 32.,
+            arrow: 13.,
+            font: 11.5,
+        }
+    }
+}
+
 pub(crate) fn menu(
     ui: &mut Ui,
     cell: Rect,
@@ -450,12 +552,12 @@ pub(crate) fn menu(
             theme::STAGE
         },
     );
-    let compact = cell.width() < 110.;
-    let (inset, space, font) = if compact {
-        (5., 22., 10.5)
-    } else {
-        (10., 32., 11.5)
-    };
+    let MenuLabel {
+        inset,
+        space,
+        arrow,
+        font,
+    } = menu_label(cell);
     shell::text(
         inner.painter(),
         pos2(cell.left() + inset, cell.center().y),
@@ -465,21 +567,32 @@ pub(crate) fn menu(
         theme::TEXT,
     );
     if enabled {
-        let centre = pos2(
-            cell.right() - if compact { 9. } else { 13. },
-            cell.center().y,
-        );
-        inner.painter().add(egui::Shape::convex_polygon(
-            vec![
-                centre + vec2(-4., -2.),
-                centre + vec2(4., -2.),
-                centre + vec2(0., 2.),
-            ],
-            theme::LABEL,
-            egui::Stroke::NONE,
-        ));
+        let centre = pos2(cell.right() - arrow, cell.center().y);
+        ui_kit::menu::arrow_down(inner.painter(), centre);
     }
     response.on_hover_text(label)
+}
+
+/// A `menu` that fills its cell, and what it opens between the cell's lines.
+pub(crate) fn dropdown<R>(
+    ui: &mut Ui,
+    cell: Rect,
+    id: &'static str,
+    label: &str,
+    enabled: bool,
+    contents: impl FnOnce(&mut Ui) -> R,
+) -> (egui::Response, Option<R>) {
+    let trigger = menu(ui, cell, id, label, enabled);
+    let shown = enabled
+        .then(|| {
+            ui_kit::menu::show_in(&trigger, ui_kit::menu::ruled(cell), |ui| {
+                // The rows start where the trigger's label does.
+                ui.spacing_mut().button_padding.x = menu_label(cell).inset;
+                contents(ui)
+            })
+        })
+        .flatten();
+    (trigger, shown)
 }
 
 pub(crate) fn choices<T: Copy + PartialEq>(
@@ -531,16 +644,9 @@ pub(crate) fn choices<T: Copy + PartialEq>(
             .iter()
             .find(|(v, _)| v == value)
             .map_or("—", |(_, name)| name.as_str());
-        let response = menu(&mut inner, cell, id, label, enabled);
-        if enabled {
-            egui::Popup::menu(&response).show(|ui| {
-                for (option, name) in options {
-                    if ui.selectable_value(value, *option, name).clicked() {
-                        ui.close();
-                    }
-                }
-            });
-        }
+        dropdown(&mut inner, cell, id, label, enabled, |ui| {
+            ui_kit::menu::values(ui, value, options.iter().cloned());
+        });
     }
     *value != before
 }
@@ -596,6 +702,45 @@ pub(crate) fn filter(ui: &mut Ui, cell: Rect, query: &mut String, hint: &str) {
             .hint_text(hint)
             .vertical_align(egui::Align::Center),
     );
+}
+
+/// The same as a box of its own beside boxed buttons, like the search page's.
+pub(crate) fn filter_box(ui: &mut Ui, field: Rect, query: &mut String, hint: &str) {
+    let edge = egui::Stroke::new(1., theme::RULE);
+    ui.painter()
+        .rect(field, 0., theme::SURFACE, edge, egui::StrokeKind::Inside);
+    let icon = pos2(field.left() + 16., field.center().y);
+    shell::paint_icon(ui.painter(), icon, shell::Icon::Search, theme::LABEL);
+    let inner = field.shrink2(vec2(29., 1.));
+    let response = child(ui, inner).put(
+        inner,
+        egui::TextEdit::singleline(query)
+            .id_salt("filter-input")
+            .frame(egui::Frame::NONE)
+            .hint_text(hint)
+            .vertical_align(egui::Align::Center),
+    );
+    if query.is_empty() {
+        return;
+    }
+    let clear = ui.interact(
+        field.with_min_x(field.right() - 28.),
+        ui.id().with("filter-clear"),
+        Sense::click(),
+    );
+    clear.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tr::common_clear())
+    });
+    let ink = if clear.hovered() {
+        theme::ACCENT_TEXT
+    } else {
+        theme::LABEL
+    };
+    shell::paint_icon(ui.painter(), clear.rect.center(), shell::Icon::Close, ink);
+    if clear.on_hover_text(tr::common_clear()).clicked() {
+        query.clear();
+        response.request_focus();
+    }
 }
 
 /// Keep the drag editor at a stable width as signs and digits change.

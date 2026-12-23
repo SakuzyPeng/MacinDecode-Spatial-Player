@@ -227,7 +227,10 @@ impl Style {
         if album {
             ui.label(tr::lyrics_album_display());
         }
-        self.mode_buttons(ui, album);
+        // The quick panel sets these into a row of its own.
+        if !quick {
+            self.mode_buttons(ui, album);
+        }
         ui.spacing_mut().item_spacing.y = 0.;
         if self.mode == Mode::Off {
             return;

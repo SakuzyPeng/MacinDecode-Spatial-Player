@@ -2,7 +2,7 @@ use super::settings_rows::{self as rows, Style};
 use super::{Arc, Context, DialogWake, PlayerApp, Poll, Waker, egui, theme};
 use crate::i18n::tr;
 use crate::scene3d::skin::BodyType;
-use crate::ui_kit;
+use crate::ui_kit::{self, menu};
 
 impl PlayerApp {
     pub(super) fn restore_skin(&mut self, context: &egui::Context) {
@@ -235,44 +235,23 @@ impl PlayerApp {
             (None, _) if saved.selected.is_some() => tr::visual_missing_skin(),
             _ => tr::visual_default_figure(),
         };
-        let response = rows::menu(ui, cell, "listener-skin", &name, enabled);
-        if enabled {
-            egui::Popup::menu(&response)
-                .width(cell.width().max(200.))
-                .show(|ui| {
-                    egui::ScrollArea::vertical()
-                        .max_height(320.)
-                        .show(ui, |ui| {
-                            if ui
-                                .selectable_label(
-                                    saved.selected.is_none(),
-                                    tr::visual_default_figure(),
-                                )
-                                .clicked()
-                            {
-                                saved.selected = None;
-                                self.skins.clear();
-                                ui.close();
-                            }
-                            for entry in &saved.entries {
-                                if ui
-                                    .add(
-                                        egui::Button::selectable(
-                                            saved.selected.as_ref() == Some(&entry.id),
-                                            &entry.name,
-                                        )
-                                        .truncate(),
-                                    )
-                                    .on_hover_text(&entry.name)
-                                    .clicked()
-                                {
-                                    self.skins.select(entry.clone(), context);
-                                    ui.close();
-                                }
-                            }
-                        });
-                });
-        }
+        rows::dropdown(ui, cell, "listener-skin", &name, enabled, |ui| {
+            menu::scroll(ui, 11. * menu::ROW, |ui| {
+                let default = tr::visual_default_figure();
+                if menu::choice(ui, &default, saved.selected.is_none()).clicked() {
+                    saved.selected = None;
+                    self.skins.clear();
+                    ui.close();
+                }
+                for entry in &saved.entries {
+                    let selected = saved.selected.as_ref() == Some(&entry.id);
+                    if menu::choice(ui, &entry.name, selected).clicked() {
+                        self.skins.select(entry.clone(), context);
+                        ui.close();
+                    }
+                }
+            });
+        });
     }
 
     fn draw_skin_body_type(&mut self, ui: &mut egui::Ui, cell: egui::Rect, enabled: bool) {

@@ -32,6 +32,7 @@
 use super::{PlayerApp, RichText, Stroke, egui, theme};
 use crate::head_tracking::{Confidence, HeadSnapshot, HeadSource};
 use crate::i18n::tr;
+use crate::ui_kit::menu;
 
 /// The puck in the scene header, in points. One line of the heading beside it.
 pub const HEADER_SIZE: f32 = 26.0;
@@ -194,12 +195,7 @@ const fn turnable(source: HeadSource) -> bool {
 pub(super) fn source_choices(ui: &mut egui::Ui, source: HeadSource) -> Option<HeadSource> {
     let mut chosen = None;
     for option in HeadSource::ALL {
-        if ui
-            .add_enabled(
-                option.available(),
-                egui::Button::selectable(option == source, option.name()),
-            )
-            .clicked()
+        if menu::choice_enabled(ui, &option.name(), option == source, option.available()).clicked()
         {
             chosen = Some(option);
             ui.close();
@@ -250,12 +246,12 @@ pub fn draw(
     if response.double_clicked() {
         command = Some(Command::Recenter);
     }
-    response.context_menu(|ui| {
+    menu::context(&response, |ui| {
         if let Some(source) = source_choices(ui, source) {
             command = Some(Command::Source(source));
         }
-        ui.separator();
-        if ui.button(tr::head_recenter()).clicked() {
+        menu::rule(ui);
+        if menu::item(ui, &tr::head_recenter()).clicked() {
             command = Some(Command::Recenter);
             ui.close();
         }
@@ -294,12 +290,13 @@ impl PlayerApp {
 
     /// Both the stage and the settings table respect system tracking and
     /// fixed speaker beds. Let the caller apply the choice to its own draft.
+    /// Outside the table, `lines` are those around the cell.
     pub(super) fn head_source_choice(
         &self,
         ui: &mut egui::Ui,
         rect: egui::Rect,
         editable: bool,
-        in_table: bool,
+        lines: Option<egui::Rect>,
     ) -> Option<HeadSource> {
         let source = self.output.settings().head_source;
         let enabled = editable
@@ -313,7 +310,7 @@ impl PlayerApp {
         } else {
             source.name()
         };
-        let response = if in_table {
+        let response = if lines.is_none() {
             super::settings_rows::menu(ui, rect, "head-source", &source.tag(), enabled)
         } else {
             super::shell::choice_cell(ui, rect, "head-source", &source.tag(), enabled)
@@ -322,9 +319,8 @@ impl PlayerApp {
         if !enabled {
             return None;
         }
-        egui::Popup::menu(&response)
-            .show(|ui| source_choices(ui, source))
-            .and_then(|response| response.inner)
+        let lines = lines.unwrap_or_else(|| menu::ruled(rect));
+        menu::show_in(&response, lines, |ui| source_choices(ui, source)).flatten()
     }
 
     /// The indicator in the scene toolbar and the bearing beside it, drawn

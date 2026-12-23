@@ -3,10 +3,12 @@ use super::{
     Catalog, EditDialog, MediaId, Mutation, PlayerApp, Request, Song, Tracks, clock, codec_label,
     egui, text, theme, tr,
 };
+use crate::app::dialog::{self, Answer, End, File, Over, Tone};
 use crate::library::{Destination, Removal, catalog::VersionFile};
 use crate::playlist::{PlaylistId, PlaylistSummary};
 use crate::playlist_ui::Action;
-use egui::{FontId, Rect, RichText, ScrollArea};
+use crate::ui_kit::menu;
+use egui::{FontId, Rect};
 use std::collections::HashSet;
 
 #[derive(Default)]
@@ -139,18 +141,21 @@ pub(crate) fn destinations(
     media: impl FnOnce() -> Vec<MediaId>,
 ) -> Option<Action> {
     let mut choice = None;
-    ScrollArea::vertical().max_height(300.).show(ui, |ui| {
-        for list in lists
-            .iter()
-            .filter(|l| !l.now_playing && Some(l.id) != exclude)
-        {
-            if ui.button(list.display_name()).clicked() {
-                choice = Some(list.id);
+    let mut lists = lists
+        .iter()
+        .filter(|l| !l.now_playing && Some(l.id) != exclude)
+        .peekable();
+    if lists.peek().is_some() {
+        menu::scroll(ui, 10. * menu::ROW, |ui| {
+            for list in lists {
+                if menu::item(ui, &list.display_name()).clicked() {
+                    choice = Some(list.id);
+                }
             }
-        }
-    });
-    ui.separator();
-    let new = ui.button(tr::library_create_add()).clicked();
+        });
+        menu::rule(ui);
+    }
+    let new = menu::item(ui, &tr::library_create_add()).clicked();
     if !new && choice.is_none() {
         return None;
     }
@@ -190,20 +195,15 @@ pub(super) fn menu(
         return;
     };
     if selected.len() > 1 {
-        ui.label(tr::playlist_selected_count(selected.len()));
+        menu::heading(ui, &tr::playlist_selected_count(selected.len()));
     }
     let play = if selected.len() == 1 {
         tr::playlist_play()
     } else {
         tr::library_play_selection()
     };
-    if ui
-        .add_enabled(
-            selected.iter().any(|s| !s.file.unavailable),
-            egui::Button::new(play),
-        )
-        .clicked()
-    {
+    let playable = selected.iter().any(|s| !s.file.unavailable);
+    if menu::item_enabled(ui, &play, playable).clicked() {
         requests.push(Request::Play(
             selected
                 .iter()
@@ -214,25 +214,25 @@ pub(super) fn menu(
         ));
         ui.close();
     }
-    ui.menu_button(tr::library_add_to_playlist(), |ui| {
+    menu::sub(ui, &tr::library_add_to_playlist(), |ui| {
         if let Some(action) = destinations(ui, lists, None, false, || {
             selected.iter().map(|s| s.file.media).collect()
         }) {
             requests.push(Request::Playlist(action));
         }
     });
-    ui.separator();
+    menu::rule(ui);
     if selected.len() == 1 {
-        if ui.button(tr::playlist_open_folder()).clicked() {
+        if menu::item(ui, &tr::playlist_open_folder()).clicked() {
             requests.push(Request::OpenFolder(first.file.path.clone()));
             ui.close();
         }
-        if ui.button(tr::library_copy_path()).clicked() {
+        if menu::item(ui, &tr::library_copy_path()).clicked() {
             ui.ctx()
                 .copy_text(first.file.path.to_string_lossy().into_owned());
             ui.close();
         }
-        if ui.button(tr::edit_info()).clicked()
+        if menu::item(ui, &tr::edit_info()).clicked()
             && let Some(i) = catalog.song_for(first.file.media)
         {
             requests.push(Request::Edit(EditDialog::song(catalog, i)));
@@ -245,11 +245,8 @@ pub(super) fn menu(
     } else {
         tr::favourite_add()
     };
-    if ui
-        .add_enabled(
-            selected.iter().all(|s| s.identified()),
-            egui::Button::new(label),
-        )
+    let identified = selected.iter().all(|s| s.identified());
+    if menu::item_enabled(ui, &label, identified)
         .on_disabled_hover_text(tr::favourite_unidentified())
         .clicked()
     {
@@ -262,13 +259,18 @@ pub(super) fn menu(
         }));
         ui.close();
     }
-    ui.separator();
+    menu::rule(ui);
     for mode in [Removal::LibraryOnly, Removal::Trash] {
-        let enabled = mode == Removal::LibraryOnly || selected.iter().any(|s| can_trash(s));
-        if ui
-            .add_enabled(enabled, egui::Button::new(removal_label(mode)))
-            .clicked()
-        {
+        let response = if mode == Removal::LibraryOnly {
+            menu::item(ui, &removal_text(mode))
+        } else {
+            menu::danger(
+                ui,
+                &removal_text(mode),
+                selected.iter().any(|s| can_trash(s)),
+            )
+        };
+        if response.clicked() {
             requests.push(Request::Playlist(Action::FileDialog(Dialog::removal(
                 selected, mode,
             ))));
@@ -277,10 +279,10 @@ pub(super) fn menu(
     }
 }
 
-pub(crate) fn removal_label(mode: Removal) -> RichText {
+pub(crate) fn removal_text(mode: Removal) -> String {
     match mode {
-        Removal::LibraryOnly => RichText::new(tr::library_remove_file()),
-        Removal::Trash => RichText::new(tr::library_trash_file()).color(theme::WARNING),
+        Removal::LibraryOnly => tr::library_remove_file(),
+        Removal::Trash => tr::library_trash_file(),
     }
 }
 
@@ -385,114 +387,118 @@ pub(super) fn info_bar(
 }
 
 impl PlayerApp {
+    /// A file as the tables name it: the song's title over the whole path.
+    fn dialog_file(&self, file: &VersionFile, end: impl FnOnce(&str) -> End) -> File {
+        let song = self.library.catalog.track(file.media);
+        File {
+            title: song.map_or_else(
+                || {
+                    file.path
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned()
+                },
+                |song| song.title.clone(),
+            ),
+            path: file.path.to_string_lossy().into_owned(),
+            end: end(&song.map_or_else(String::new, |s| codec_label(&s.format))),
+        }
+    }
+
     pub(super) fn file_dialog(&mut self, ctx: &egui::Context) {
-        let bounds = ctx.content_rect().shrink(36.);
         if let Some((done, failed, failures)) = &self.library.removal_failures {
-            let dialog = egui::Modal::new(egui::Id::new("file-errors")).show(ctx, |ui| {
-                ui.set_width(bounds.width().min(600.));
-                ui.colored_label(theme::WARNING, tr::library_removal_failed(*done, *failed));
-                ScrollArea::vertical()
-                    .max_height(bounds.height() * 0.6)
-                    .show(ui, |ui| {
-                        for error in failures {
-                            ui.add(egui::Label::new(error).wrap());
-                        }
-                    });
-                ui.button(tr::library_versions_close()).clicked()
+            let files: Vec<_> = failures
+                .iter()
+                .map(|failure| match &failure.file {
+                    Some(file) => self.dialog_file(file, |_| End::Reason(failure.error.clone())),
+                    None => File {
+                        title: tr::library_removal_title(),
+                        path: String::new(),
+                        end: End::Reason(failure.error.clone()),
+                    },
+                })
+                .collect();
+            let rows = dialog::list_cells(ctx, Over::Library, &files, 2);
+            let shown = dialog::show(ctx, Over::Library, "file-errors", rows + 2, |sheet| {
+                let counts = tr::library_removal_failed(*done, *failed);
+                sheet.title(
+                    &tr::library_removal_title(),
+                    Some((&counts, theme::WARNING)),
+                );
+                sheet.files(sheet.left() - super::CELL, &files);
+                sheet.actions(None, None, &tr::library_versions_close())
             });
-            if dialog.inner || dialog.should_close() {
+            if shown.inner.is_some() || shown.should_close() {
                 self.library.removal_failures = None;
             }
             return;
         }
-        let Some(mut dialog) = self.shell.pages.dialog.take() else {
+        let Some(mut open) = self.shell.pages.dialog.take() else {
             return;
         };
-        let mut confirm = false;
-        let mut cancel = false;
-        let modal = egui::Modal::new(egui::Id::new("file-operation"))
-            .frame(
-                egui::Frame::NONE
-                    .fill(theme::SURFACE)
-                    .stroke(egui::Stroke::new(1., theme::RULE))
-                    .inner_margin(16),
-            )
-            .show(ctx, |ui| {
-                ui.spacing_mut().item_spacing.y = 8.;
-                let (label, enabled) = match &mut dialog {
-                    Dialog::Create { name, media, .. } => {
-                        ui.set_width(bounds.width().min(410.));
-                        ui.heading(tr::library_create_add());
-                        ui.label(tr::playlist_selected_count(media.len()));
-                        let response = ui.add(
-                            egui::TextEdit::singleline(name)
-                                .desired_width(f32::INFINITY)
-                                .hint_text(tr::playlist_name()),
-                        );
-                        if !response.has_focus() {
-                            response.request_focus();
-                        }
-                        let valid = !name.trim().is_empty();
-                        confirm = valid && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                        (RichText::new(tr::playlist_create()), valid)
+        let mut entered = false;
+        let modal = match &mut open {
+            Dialog::Create { name, media, .. } => {
+                dialog::show(ctx, Over::Library, "file-operation", 3, |sheet| {
+                    let count = tr::playlist_selected_count(media.len());
+                    sheet.title(&tr::playlist_new(), Some((&count, theme::LABEL)));
+                    let response = sheet.input(&tr::playlist_name(), super::CELL, name);
+                    if !response.has_focus() {
+                        response.request_focus();
                     }
-                    Dialog::Remove {
-                        files,
-                        mode,
-                        skipped,
-                    } => {
-                        ui.set_width(bounds.width().min(640.));
-                        ui.heading(removal_label(*mode));
-                        ui.label(match mode {
-                            Removal::LibraryOnly => tr::library_remove_confirm(files.len()),
-                            Removal::Trash => tr::library_trash_confirm(files.len()),
-                        });
-                        if *skipped > 0 {
-                            ui.colored_label(theme::WARNING, tr::library_skipped_files(*skipped));
-                        }
-                        ScrollArea::vertical()
-                            .max_height((bounds.height() - 190.).clamp(80., 340.))
-                            .show(ui, |ui| {
-                                for file in files.iter() {
-                                    ui.separator();
-                                    let name =
-                                        file.path.file_name().unwrap_or_default().to_string_lossy();
-                                    let codec = self
-                                        .library
-                                        .catalog
-                                        .track(file.media)
-                                        .map_or_else(String::new, |s| codec_label(&s.format));
-                                    ui.label(
-                                        RichText::new(format!(
-                                            "{codec}   {name}   {}",
-                                            bytes(file).map_or_else(String::new, size)
-                                        ))
-                                        .strong(),
-                                    );
-                                    ui.add(
-                                        egui::Label::new(
-                                            RichText::new(file.path.to_string_lossy())
-                                                .color(theme::TEXT_SECONDARY),
-                                        )
-                                        .wrap()
-                                        .selectable(true),
-                                    );
-                                }
-                            });
-                        (removal_label(*mode), !files.is_empty())
-                    }
-                };
-                ui.separator();
-                ui.horizontal(|ui| {
-                    cancel = ui.button(tr::playlist_cancel()).clicked();
-                    confirm |= ui.add_enabled(enabled, egui::Button::new(label)).clicked();
-                });
-            });
-        if cancel || modal.should_close() {
+                    let valid = !name.trim().is_empty();
+                    entered = valid && sheet.ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    let create = tr::playlist_create();
+                    sheet.actions(
+                        None,
+                        Some((&create, Tone::Primary, valid)),
+                        &tr::playlist_cancel(),
+                    )
+                })
+            }
+            Dialog::Remove {
+                files,
+                mode,
+                skipped,
+            } => {
+                let listed: Vec<_> = files
+                    .iter()
+                    .map(|file| {
+                        let size = bytes(file).map_or_else(|| "—".to_owned(), size);
+                        self.dialog_file(file, |codec| End::Facts(codec.to_owned(), size))
+                    })
+                    .collect();
+                let rows = dialog::list_cells(ctx, Over::Library, &listed, 3);
+                dialog::show(ctx, Over::Library, "file-operation", rows + 3, |sheet| {
+                    let label = removal_text(*mode);
+                    let (question, ink) = match mode {
+                        Removal::LibraryOnly => (
+                            tr::library_remove_confirm(files.len()),
+                            theme::TEXT_SECONDARY,
+                        ),
+                        Removal::Trash => (tr::library_trash_confirm(files.len()), theme::WARNING),
+                    };
+                    let left_out = tr::library_skipped_files(*skipped);
+                    let aside = (*skipped > 0).then_some((left_out.as_str(), theme::WARNING));
+                    sheet.title(&label, aside);
+                    sheet.note(&question, ink);
+                    sheet.files(sheet.left() - super::CELL, &listed);
+                    // The title names the library; the button need not again.
+                    let (confirm, tone) = match mode {
+                        Removal::LibraryOnly => (tr::playlist_remove(), Tone::Primary),
+                        Removal::Trash => (label.clone(), Tone::Danger),
+                    };
+                    let confirm = (confirm.as_str(), tone, !files.is_empty());
+                    sheet.actions(None, Some(confirm), &tr::playlist_cancel())
+                })
+            }
+        };
+        if modal.inner == Some(Answer::Cancel) || modal.should_close() {
             return;
         }
-        if confirm {
-            match dialog {
+        if entered || modal.inner == Some(Answer::Confirm) {
+            match open {
                 Dialog::Create {
                     name,
                     media,
@@ -505,7 +511,7 @@ impl PlayerApp {
                 Dialog::Remove { files, mode, .. } => self.library.remove_files(files, mode),
             }
         } else {
-            self.shell.pages.dialog = Some(dialog);
+            self.shell.pages.dialog = Some(open);
         }
     }
 }

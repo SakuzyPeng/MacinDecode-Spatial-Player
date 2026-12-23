@@ -9,7 +9,7 @@ use crate::library::catalog::{Catalog, Song};
 use crate::library::{MediaInfo, Origin};
 use crate::playlist_ui::codec_label;
 pub(super) use crate::ui_kit::NAV_CELL_HEIGHT as CELL;
-use crate::ui_kit::table;
+use crate::ui_kit::{menu, table};
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 
 pub(super) const RAIL_WIDTH: f32 = 84.0;
@@ -492,15 +492,7 @@ pub(super) fn choice_cell(
     let arrow = enabled;
     if arrow {
         let centre = pos2(rect.right() - 11., rect.center().y);
-        painter.add(egui::Shape::convex_polygon(
-            vec![
-                centre + vec2(-4., -2.),
-                centre + vec2(4., -2.),
-                centre + vec2(0., 2.),
-            ],
-            theme::LABEL,
-            Stroke::NONE,
-        ));
+        menu::arrow_down(&painter, centre);
     }
     let width = rect.width() - inset - if arrow { 20. } else { 4. };
     let x = if bar && arrow && id == "leveling-mode" {
@@ -1011,12 +1003,14 @@ impl PlayerApp {
             false,
             &tr::transport_volume(format!("{:.0}", self.volume * 100.0)),
         );
-        egui::Popup::menu(&volume)
-            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-            .show(|ui| {
-                let (rect, _) = ui.allocate_exact_size(vec2(180.0, 28.0), Sense::hover());
-                super::volume_control(ui, rect, &mut self.volume, &mut self.muted);
-            });
+        // As high as the timeline's half of the bar, so that the upper border
+        // lies on the bar's own line and the lower one on the button's.
+        let size = vec2(200., volume.rect.top() - zone.top());
+        menu::panel(&volume, size.x, |ui| {
+            let (row, _) = ui.allocate_exact_size(size, Sense::hover());
+            let rect = Rect::from_center_size(row.center(), vec2(180., 28.));
+            super::volume_control(ui, rect, &mut self.volume, &mut self.muted);
+        });
         self.apply_transport(action, &timeline, selected_mode);
         self.timeline_dragging = timeline.dragging;
     }
@@ -1094,23 +1088,39 @@ impl PlayerApp {
         }
         ui.interact(backend, ui.id().with("library-output-mode"), Sense::hover())
             .on_hover_text(name);
-        self.draw_device_cell(ui, top.with_min_x(divider));
+        // What the two menus open between: the columns' lines, the bar's upper
+        // one and the one that halves it.
+        let device = Rect::from_min_max(
+            pos2(divider - 0.5, zone.top() - 1.),
+            pos2(zone.right(), middle + 0.5),
+        );
+        let leveling = Rect::from_min_max(
+            pos2(zone.left() - 0.5, middle - 0.5),
+            pos2(divider + 0.5, zone.bottom()),
+        );
+        self.draw_device_cell(ui, top.with_min_x(divider), device);
         self.draw_leveling_cells(
             ui,
             label(bottom, tr::shell_loudness()),
+            leveling,
             bottom.with_min_x(divider),
         );
     }
 
     #[cfg(macinrender_output)]
-    pub(super) fn draw_leveling_cells(&mut self, ui: &mut egui::Ui, mode: Rect, state: Rect) {
+    pub(super) fn draw_leveling_cells(
+        &mut self,
+        ui: &mut egui::Ui,
+        mode: Rect,
+        lines: Rect,
+        state: Rect,
+    ) {
         let label = super::leveling::mode_label(self.preferences.volume_leveling);
         let response = choice_cell(ui, mode, "leveling-mode", &label, true);
         let painter = ui.painter_at(state);
-        egui::Popup::menu(&response).show(|ui| {
-            for (value, name) in super::leveling::modes() {
-                ui.selectable_value(&mut self.preferences.volume_leveling, value, name);
-            }
+        menu::show_in(&response, lines, |ui| {
+            let current = &mut self.preferences.volume_leveling;
+            menu::values(ui, current, super::leveling::modes());
         });
         let reading = self.loudness_cell(ui.ctx());
         ui.interact(state, ui.id().with("leveling-status"), Sense::hover())
@@ -1143,7 +1153,13 @@ impl PlayerApp {
         clippy::unused_self,
         reason = "the same call as the build with leveling"
     )]
-    pub(super) fn draw_leveling_cells(&mut self, ui: &mut egui::Ui, mode: Rect, state: Rect) {
+    pub(super) fn draw_leveling_cells(
+        &mut self,
+        ui: &mut egui::Ui,
+        mode: Rect,
+        _lines: Rect,
+        state: Rect,
+    ) {
         let painter = ui.painter_at(mode.union(state));
         for rect in [mode, state] {
             text(

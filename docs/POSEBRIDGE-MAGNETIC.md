@@ -9,8 +9,8 @@
 
 Maintenance 页的“校准与参考方向”分栏原先有 `MagStart`，走会话之外的老路：PoseBridge 为一次写入单独开连接、
 写 CALSW、回读、关闭，播放器看不到磁场，等于盲校。现在那里只剩一个通往 Magnetic 页的按钮，开始校准只能在
-会话里发。老路只留给结束：锁存的设备没有打开的会话时，连接栏和退出拦截里的 **End calibration**（`MagStop`）
-仍这样发。`service.rs` 的 `observe_magnetic` 维护锁存：写入尝试过的 `mag_start`（包括结果不确定的）和回读到的
+会话里发。老路只留给结束：锁存的设备没有打开的会话时，连接栏的 **End calibration** 和退出拦截里的 **End and quit**
+（`MagStop`）仍这样发。`service.rs` 的 `observe_magnetic` 维护锁存：写入尝试过的 `mag_start`（包括结果不确定的）和回读到的
 `calsw == 7` 都会锁存，只有回读验证成功的 `mag_stop` 能清除。锁存期间只放行原设备的 `MagStop`、
 `Inspect`、磁场会话与停止；Connect、Apply 和安装检查都用不了，退出也会被拦下。
 
@@ -154,7 +154,7 @@ Maintenance 页的“校准与参考方向”分栏原先有 `MagStart`，走会
 同一台设备时，`admit` 放行它并保持 `Phase::Magnetic`，worker 把它送进会话的命令通道，会话、游标和各轮读数都
 不重置；PoseBridge 拒收（会话未就绪，或上一条操作还没完）只写入错误，会话照旧。别的命令一律按忙拒绝，只有
 Stop 能收掉会话。准入规则只有 `admit` 一处，控件用 `View::admits` 去问它，要原因时问 `View::refusal`：
-连接栏和退出拦截里的 **End calibration** 在会话就绪且没有写入待完成时可用，单看阶段却会误判为忙。
+连接栏的 **End calibration** 和退出拦截里的 **End and quit** 在会话就绪且没有写入待完成时可用，单看阶段却会误判为忙。
 会话失败后保留的 `Run` 只用于收尾和展示，不再接收会话内命令；首次 **End calibration** 就先回收失败任务，
 再作为独立操作重新连接原设备，不让旧任务的错误吞掉这次恢复请求。
 
