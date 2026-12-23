@@ -283,8 +283,8 @@ through `app::dialog`, an `egui::Modal` laid out on the column and row lines of 
 `ui_kit::menu`, whose border lies on the lines around the trigger (`menu::ruled`, `menu::columns`,
 `settings_rows::dropdown`) — don't open an `egui::Popup::menu` or `context_menu` directly. An on/off
 setting is two cells on the settings page (`settings_rows::boolean`) and a sliding switch at the end of an
-undivided row in the lyric panels and the export inspector (`panel::toggle`). The difference is deliberate;
-don't unify them.
+undivided row in the lyric panels and the export inspector (`panel::toggle`, or `panel::toggles` for two to a
+row). The difference is deliberate; don't unify them.
 
 The settings page, the stage column's diagnostics pane and the export inspector run inside
 `ui_kit::ruled`, a UI-thread scope in which `card` / `card_flush` / `hairline` draw ruled regions rather

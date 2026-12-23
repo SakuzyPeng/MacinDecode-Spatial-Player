@@ -145,29 +145,99 @@ pub(crate) fn choices<T: Copy + PartialEq>(
     settings_rows::choices(ui, body, "panel-choice", current, options, true)
 }
 
-/// On or off: a name and, at the other end of its row, a sliding switch. No
-/// line divides the two, so the row stays open and a long name has room.
-/// Anywhere on the row turns it.
+/// On or off, under a name.
+pub(crate) struct Switch<'a> {
+    pub name: &'a str,
+    pub on: &'a mut bool,
+    pub enabled: bool,
+}
+
+impl<'a> Switch<'a> {
+    const SIZE: f32 = 11.5;
+
+    pub(crate) fn new(name: &'a str, on: &'a mut bool) -> Self {
+        Self {
+            name,
+            on,
+            enabled: true,
+        }
+    }
+
+    /// The room for the name and, at the end of `area`, the switch.
+    fn places(area: Rect) -> [Rect; 2] {
+        let area = area.shrink2(vec2(10., 0.));
+        let switch = egui::Align2::RIGHT_CENTER.anchor_size(area.right_center(), vec2(40., 22.));
+        [area.with_max_x(switch.left() - 8.), switch]
+    }
+
+    /// Whether `area` has room for the whole name.
+    fn fits(&self, ui: &Ui, area: Rect) -> bool {
+        let font = FontId::proportional(Self::SIZE);
+        let name = self.name.to_owned();
+        let text = ui.painter().layout_no_wrap(name, font, theme::TEXT);
+        text.size().x <= Self::places(area)[0].width()
+    }
+
+    /// Anywhere in `area` turns it.
+    fn show(self, ui: &mut Ui, area: Rect) -> egui::Response {
+        let mut inner = settings_rows::child(ui, area);
+        if !self.enabled {
+            inner.disable();
+        }
+        let ui = &mut inner;
+        let [name, switch] = Self::places(area);
+        let painter = ui.painter();
+        let top = settings_rows::line_top(painter, area, Self::SIZE);
+        let mut job = egui::text::LayoutJob::simple_singleline(
+            self.name.to_owned(),
+            FontId::proportional(Self::SIZE),
+            theme::TEXT_SECONDARY,
+        );
+        job.wrap = egui::text::TextWrapping::truncate_at_width(name.width());
+        let text = painter.layout_job(job);
+        painter.galley(pos2(name.left(), top), text, theme::TEXT_SECONDARY);
+        let id = ui.id().with(("toggle", self.name));
+        let mut response = ui.interact(area, id, Sense::click());
+        if response.clicked() {
+            *self.on = !*self.on;
+            response.mark_changed();
+        }
+        let (enabled, on) = (ui.is_enabled(), *self.on);
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(egui::WidgetType::Checkbox, enabled, on, self.name)
+        });
+        ui_kit::paint_switch(ui, switch, on, &response);
+        if enabled {
+            response.on_hover_cursor(egui::CursorIcon::PointingHand)
+        } else {
+            response
+        }
+    }
+}
+
+/// A name and, at the other end of its row, a sliding switch. No line divides
+/// the two, so the row stays open and a long name has room.
 pub(crate) fn toggle(ui: &mut Ui, label: &str, on: &mut bool) -> egui::Response {
     let row = line(ui);
-    let end = row.right_center() - vec2(10., 0.);
-    let switch = egui::Align2::RIGHT_CENTER.anchor_size(end, vec2(40., 22.));
-    let name = row.with_max_x(switch.left());
-    settings_rows::text(ui, name, label, theme::TEXT_SECONDARY);
-    let mut response = ui.interact(row, ui.id().with(("toggle", label)), Sense::click());
-    if response.clicked() {
-        *on = !*on;
-        response.mark_changed();
+    Switch::new(label, on).show(ui, row)
+}
+
+/// Two switches that belong together, each in half of a row. Where a name
+/// would not keep to one line there, each has a row of its own.
+pub(crate) fn toggles(ui: &mut Ui, pair: [Switch<'_>; 2]) -> [egui::Response; 2] {
+    let row = line(ui);
+    let halves = [0, 1].map(|i| settings_rows::part(row, i, 2));
+    let [first, second] = pair;
+    if !first.fits(ui, halves[0]) || !second.fits(ui, halves[1]) {
+        let first = first.show(ui, row);
+        let below = line(ui);
+        return [first, second.show(ui, below)];
     }
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), *on, label)
-    });
-    ui_kit::paint_switch(ui, switch, *on, &response);
-    if ui.is_enabled() {
-        response.on_hover_cursor(egui::CursorIcon::PointingHand)
-    } else {
-        response
-    }
+    // The first switch is nearer to the second name than to its own. The short
+    // rule of the tool groups keeps them apart without making cells of them.
+    let (x, y) = (halves[1].left(), row.center().y);
+    pages::vline(ui.painter(), x, y - 8., y + 8., theme::RULE);
+    [first.show(ui, halves[0]), second.show(ui, halves[1])]
 }
 
 pub(crate) fn slider(ui: &mut Ui, label: &str, slider: egui::Slider<'_>) -> egui::Response {
@@ -184,114 +254,194 @@ mod tests {
     use crate::i18n::{Language, tr, with_language};
     use crate::ui_kit::tests::{boxes, cut_labels, label_box, rules_at};
 
-    fn draw(
+    /// The narrowest export card, both lyric panels and the widest inspector.
+    const WIDTHS: [f32; 3] = [276., 367., 430.];
+
+    fn pass(
         ctx: &egui::Context,
         width: f32,
         events: Vec<egui::Event>,
-        names: &[String; 3],
-        on: &mut [bool; 3],
-        enabled: bool,
-    ) -> (egui::FullOutput, [bool; 3]) {
-        let mut changed = [false; 3];
+        draw: impl FnMut(&mut Ui),
+    ) -> egui::FullOutput {
         let input = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 200.))),
             events,
             ..Default::default()
         };
-        let mut output = ctx.run_ui(input, |ui| {
-            if !enabled {
-                ui.disable();
-            }
-            for ((name, on), changed) in names.iter().zip(on.iter_mut()).zip(&mut changed) {
-                *changed = toggle(ui, name, on).changed();
-            }
-        });
+        let mut output = ctx.run_ui(input, draw);
         output.textures_delta.clear();
-        (output, changed)
+        output
+    }
+
+    fn click(ctx: &egui::Context, width: f32, pos: egui::Pos2, mut draw: impl FnMut(&mut Ui)) {
+        // A press is matched against the rows of the last pass.
+        pass(ctx, width, vec![], &mut draw);
+        for pressed in [true, false] {
+            let events = vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ];
+            pass(ctx, width, events, &mut draw);
+        }
+    }
+
+    fn context() -> egui::Context {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        ctx.all_styles_mut(|style| style.animation_time = 0.);
+        ctx
+    }
+
+    fn near(a: f32, b: f32) -> bool {
+        (a - b).abs() < 0.01
+    }
+
+    /// One switch at the end of `area`, its knob on the side of the value and
+    /// its name on one line before it.
+    fn check(page: &egui::FullOutput, area: Rect, name: &str, on: bool) {
+        let found = boxes(page, area, 22.);
+        let [switch] = found[..] else {
+            panic!("{name}: {found:?}");
+        };
+        assert!(near(switch.right(), area.right() - 10.), "{switch:?}");
+        assert!(near(switch.width(), 40.), "{switch:?}");
+        assert!(near(switch.center().y, area.center().y), "{switch:?}");
+        let text = label_box(page, name);
+        assert!(near(text.left(), area.left() + 10.), "{name} {text:?}");
+        assert!(text.right() < switch.left() && text.height() < 20.);
+        let fill = if on { theme::ACCENT } else { theme::MUTED };
+        let knob = page
+            .shapes
+            .iter()
+            .find_map(|item| match &item.shape {
+                egui::Shape::Rect(r) if r.fill == fill && switch.contains_rect(r.rect) => {
+                    Some(r.rect)
+                }
+                _ => None,
+            })
+            .expect("knob");
+        let gap = if on {
+            switch.right() - knob.right()
+        } else {
+            knob.left() - switch.left()
+        };
+        assert!(near(gap, 3.), "{on} {knob:?} in {switch:?}");
     }
 
     #[test]
     fn a_switch_ends_an_undivided_row_that_turns_anywhere() {
         for language in Language::ALL {
             with_language(language, || {
-                // The narrowest export card, the quick panel and the dock.
-                for width in [276., 312., 367.] {
-                    check_switches(width);
+                // The longest name there is.
+                let name = tr::export_normalize();
+                for width in WIDTHS {
+                    let ctx = context();
+                    let row = Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 40.));
+                    let mut on = false;
+                    for x in [20., width / 2., width - 30.] {
+                        let page = pass(&ctx, width, vec![], |ui| {
+                            toggle(ui, &name, &mut on);
+                        });
+                        check(&page, row, &name, on);
+                        assert!(cut_labels(&page).is_empty());
+                        assert!(rules_at(&page, row.center().y).is_empty());
+                        let (before, mut changes) = (on, 0);
+                        click(&ctx, width, pos2(x, 20.), |ui| {
+                            changes += u32::from(toggle(ui, &name, &mut on).changed());
+                        });
+                        assert_eq!((on, changes), (!before, 1), "{x}");
+                    }
                 }
             });
         }
     }
 
-    fn check_switches(width: f32) {
-        let ctx = egui::Context::default();
-        theme::install(&ctx);
-        ctx.all_styles_mut(|style| style.animation_time = 0.);
-        // The longest names there are.
-        let names = [
-            tr::lyrics_fade_over_lyrics(),
-            tr::export_normalize(),
-            tr::export_include_hptf(),
-        ];
-        let mut on = [true, false, true];
-        let (page, _) = draw(&ctx, width, vec![], &names, &mut on, true);
-        assert!(cut_labels(&page).is_empty(), "{width}");
-        let rows = [0., 40., 80.].map(|y| Rect::from_min_size(pos2(0., y), vec2(width, 40.)));
-        for ((row, name), on) in rows.into_iter().zip(&names).zip(on) {
-            let found = boxes(&page, row, 22.);
-            let [switch] = found[..] else {
-                panic!("{name}: {found:?}");
-            };
-            assert!((switch.right() - (width - 10.)).abs() < 0.01, "{switch:?}");
-            assert!((switch.width() - 40.).abs() < 0.01, "{switch:?}");
-            assert!((switch.center().y - row.center().y).abs() < 0.01);
-            let text = label_box(&page, name);
-            assert!((text.left() - 10.).abs() < 0.01, "{text:?}");
-            assert!(text.right() < switch.left() && text.height() < 20.);
-            assert!(rules_at(&page, row.center().y).is_empty());
-            let fill = if on { theme::ACCENT } else { theme::MUTED };
-            let knob = page
-                .shapes
-                .iter()
-                .find_map(|item| match &item.shape {
-                    egui::Shape::Rect(r) if r.fill == fill && switch.contains_rect(r.rect) => {
-                        Some(r.rect)
-                    }
-                    _ => None,
-                })
-                .expect("knob");
-            let gap = if on {
-                switch.right() - knob.right()
-            } else {
-                knob.left() - switch.left()
-            };
-            assert!((gap - 3.).abs() < 0.01, "{on} {knob:?} in {switch:?}");
+    /// Draw the pair, `second` enabled or not, and count the changes.
+    fn pair(
+        ui: &mut Ui,
+        names: &[String; 2],
+        on: &mut [bool; 2],
+        second: bool,
+        changes: &mut [u32; 2],
+    ) {
+        let [a, b] = on;
+        let second = Switch {
+            enabled: second,
+            ..Switch::new(&names[1], b)
+        };
+        let shown = toggles(ui, [Switch::new(&names[0], a), second]);
+        for (count, response) in changes.iter_mut().zip(shown) {
+            *count += u32::from(response.changed());
         }
-        for (index, row) in rows.into_iter().enumerate() {
-            for x in [20., width / 2., width - 30.] {
-                for enabled in [true, false] {
-                    // A press is matched against the rows of the last pass.
-                    draw(&ctx, width, vec![], &names, &mut on, enabled);
-                    let before = on;
-                    let mut changed = [false; 3];
-                    for pressed in [true, false] {
-                        let pos = pos2(x, row.center().y);
-                        let events = vec![
-                            egui::Event::PointerMoved(pos),
-                            egui::Event::PointerButton {
-                                pos,
-                                button: egui::PointerButton::Primary,
-                                pressed,
-                                modifiers: egui::Modifiers::NONE,
-                            },
-                        ];
-                        (_, changed) = draw(&ctx, width, events, &names, &mut on, enabled);
+    }
+
+    #[test]
+    fn two_switches_share_a_row_only_where_both_names_fit() {
+        for language in Language::ALL {
+            with_language(language, || {
+                let pairs = [
+                    [tr::lyrics_album_cover(), tr::lyrics_cover_on_screen()],
+                    [tr::lyrics_pixel_arrow(), tr::lyrics_dim_distant()],
+                    [tr::export_hud(), tr::export_room()],
+                    [tr::lyrics_hide_objects(), tr::lyrics_fade_over_lyrics()],
+                    [tr::export_include_hptf(), tr::export_normalize()],
+                ];
+                let long = language != Language::English;
+                for (names, side_by_side) in pairs.iter().zip([true, true, true, long, false]) {
+                    // The width of both lyric panels.
+                    assert_eq!(check_pair(names, 367.), side_by_side, "{names:?}");
+                    for width in WIDTHS {
+                        check_pair(names, width);
                     }
-                    let expected = std::array::from_fn(|i| enabled && i == index);
-                    assert_eq!(changed, expected, "{x} {enabled}");
-                    let turned: [bool; 3] = std::array::from_fn(|i| on[i] != before[i]);
-                    assert_eq!(turned, expected, "{x} {enabled}");
+                }
+            });
+        }
+    }
+
+    /// Where the two went, after checking them there.
+    fn check_pair(names: &[String; 2], width: f32) -> bool {
+        let ctx = context();
+        let mut on = [true, false];
+        let mut none = [0; 2];
+        let page = pass(&ctx, width, vec![], |ui| {
+            pair(ui, names, &mut on, true, &mut none);
+        });
+        assert!(cut_labels(&page).is_empty(), "{names:?} {width}");
+        let row = Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 40.));
+        let together = boxes(&page, row, 22.).len() == 2;
+        let areas = if together {
+            let middle = (width / 2.).round();
+            // A short rule: at the names' height, and clear of the lines.
+            assert_eq!(rules_at(&page, 20.), [middle]);
+            assert!(rules_at(&page, 5.).is_empty() && rules_at(&page, 34.).is_empty());
+            let [first, second] = names.each_ref().map(|name| label_box(&page, name));
+            assert!(near(first.top(), second.top()), "{first:?} {second:?}");
+            [row.with_max_x(middle), row.with_min_x(middle)]
+        } else {
+            [row, row.translate(vec2(0., 40.))]
+        };
+        for i in [0, 1] {
+            check(&page, areas[i], &names[i], on[i]);
+        }
+        for (i, area) in areas.into_iter().enumerate() {
+            // egui looks 5 pt around a press for something to turn.
+            for x in [area.left() + 6., area.center().x, area.right() - 6.] {
+                for enabled in [true, false] {
+                    let (before, mut changes) = (on, [0; 2]);
+                    click(&ctx, width, pos2(x, area.center().y), |ui| {
+                        pair(ui, names, &mut on, enabled, &mut changes);
+                    });
+                    let turned: [bool; 2] = std::array::from_fn(|k| k == i && (k == 0 || enabled));
+                    assert_eq!(changes, turned.map(u32::from), "{x} {enabled}");
+                    assert_eq!(on, std::array::from_fn(|k| before[k] != turned[k]));
                 }
             }
         }
+        together
     }
 }

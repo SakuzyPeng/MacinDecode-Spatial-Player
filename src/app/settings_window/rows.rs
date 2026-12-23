@@ -312,6 +312,15 @@ pub(crate) fn text_top(cell: Rect, galley: &egui::Galley) -> f32 {
     cell.center().y - bounds.center().y
 }
 
+/// The same for a line beside another one. It goes by a full-height glyph and
+/// not by its own letters, so that names with and without descenders share a
+/// baseline.
+pub(crate) fn line_top(painter: &egui::Painter, cell: Rect, size: f32) -> f32 {
+    let font = FontId::proportional(size);
+    let full = painter.layout_no_wrap("国".to_owned(), font, theme::TEXT);
+    text_top(cell, &full)
+}
+
 /// A band consumes its full pitch, including the bottom rule.
 fn allocate(ui: &mut Ui, height: f32) -> Rect {
     ui.spacing_mut().item_spacing.y = 0.;

@@ -474,14 +474,8 @@ pub(crate) fn toned(
     job.wrap.max_rows = 1;
     let galley = painter.layout_job(job);
     let elided = galley.elided;
-    // Centred by a full-height glyph rather than by its own letters, so that
-    // labels with and without descenders share a baseline side by side.
-    let line = painter.layout_no_wrap("国".to_owned(), FontId::proportional(font), ink);
-    painter.galley(
-        pos2(rect.center().x, super::settings_rows::text_top(rect, &line)),
-        galley,
-        ink,
-    );
+    let top = super::settings_rows::line_top(painter, rect, font);
+    painter.galley(pos2(rect.center().x, top), galley, ink);
     if elided {
         response.on_hover_text(label)
     } else {
