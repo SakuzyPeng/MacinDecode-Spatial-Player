@@ -390,56 +390,31 @@ pub fn slider(slider: egui::Slider<'_>) -> impl egui::Widget + '_ {
     }
 }
 
-/// Sharp `0 px` mechanical toggle switch.
-#[allow(dead_code)]
-pub fn toggle_switch(ui: &mut Ui, on: &mut bool) -> Response {
-    toggle_switch_with_label(ui, on, "")
-}
-
-/// Sharp `0 px` mechanical toggle switch with an explicit AccessKit label.
-pub fn toggle_switch_with_label(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
-    toggle_switch_sized(ui, on, label, egui::vec2(40.0, 22.0))
-}
-
-pub fn toggle_switch_sized(ui: &mut Ui, on: &mut bool, label: &str, desired: Vec2) -> Response {
-    let (rect, mut response) = ui.allocate_exact_size(desired, Sense::click());
-    if response.clicked() {
-        *on = !*on;
-        response.mark_changed();
+/// A sharp sliding switch: a square knob in a frame, at its right end when on.
+/// `response` is whatever turns it, which may be larger than what is drawn.
+pub fn paint_switch(ui: &Ui, rect: Rect, on: bool, response: &Response) {
+    let how_on = ui.ctx().animate_bool_responsive(response.id, on);
+    if !ui.is_rect_visible(rect) {
+        return;
     }
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), *on, label)
-    });
-    if ui.is_rect_visible(rect) {
-        let how_on = ui.ctx().animate_bool_responsive(response.id, *on);
-        let fill = if *on {
-            theme::ACCENT_SOFT
-        } else {
-            theme::STAGE
-        };
-        let border = if *on || response.hovered() {
-            theme::ACCENT
-        } else {
-            BORDER_STRONG
-        };
-        let painter = ui.painter();
-        painter.rect(
-            rect,
-            CornerRadius::ZERO,
-            fill,
-            Stroke::new(1.0, border),
-            StrokeKind::Inside,
-        );
-        let knob_size = rect.height() - 6.0;
-        let x = egui::lerp(
-            (rect.left() + 3.0)..=(rect.right() - 3.0 - knob_size),
-            how_on,
-        );
-        let knob = Rect::from_min_size(Pos2::new(x, rect.top() + 3.0), Vec2::splat(knob_size));
-        let knob_fill = if *on { theme::ACCENT } else { theme::MUTED };
-        painter.rect_filled(knob, CornerRadius::ZERO, knob_fill);
-    }
-    response
+    let (fill, knob) = if on {
+        (theme::ACCENT_SOFT, theme::ACCENT)
+    } else {
+        (theme::STAGE, theme::MUTED)
+    };
+    let border = if on || response.hovered() || response.has_focus() {
+        theme::ACCENT
+    } else {
+        BORDER_STRONG
+    };
+    let edge = Stroke::new(1.0, border);
+    let painter = ui.painter();
+    painter.rect(rect, CornerRadius::ZERO, fill, edge, StrokeKind::Inside);
+    let track = rect.shrink(3.0);
+    let side = track.height();
+    let x = egui::lerp(track.left()..=track.right() - side, how_on);
+    let place = Rect::from_min_size(Pos2::new(x, track.top()), Vec2::splat(side));
+    painter.rect_filled(place, CornerRadius::ZERO, knob);
 }
 
 /// Sharp segmented control (`STAGE` container, active button with `ACCENT` border).

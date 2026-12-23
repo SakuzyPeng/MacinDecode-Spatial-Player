@@ -39,9 +39,14 @@ pub fn columns(cell: Rect) -> Rect {
 
 fn style(style: &mut Style) {
     menu_style(style);
+    flush(style);
+    style.spacing.button_padding.x = INSET;
+}
+
+/// The contents reach the border and rule themselves.
+fn flush(style: &mut Style) {
     style.spacing.menu_margin = egui::Margin::ZERO;
     style.spacing.item_spacing.y = 0.;
-    style.spacing.button_padding.x = INSET;
 }
 
 fn inset(ui: &Ui) -> f32 {
@@ -93,10 +98,12 @@ fn popup<'a>(trigger: &Response, lines: Rect, align: RectAlign) -> Popup<'a> {
     Popup::menu(&anchor).align(align).gap(-1.).style(style)
 }
 
-/// Controls rather than a list, `width` points between the borders. It stays
-/// open until a click outside.
+/// Controls rather than a list, `width` points between the borders. They keep
+/// the frames that egui takes from the rows of a menu. It stays open until a
+/// click outside.
 pub fn panel<R>(trigger: &Response, width: f32, contents: impl FnOnce(&mut Ui) -> R) -> Option<R> {
     popup(trigger, trigger.rect, RectAlign::BOTTOM_START)
+        .style(flush)
         .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
         .show(|ui| {
             ui.set_width(width);

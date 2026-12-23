@@ -4667,6 +4667,27 @@ fn lyric_inspector_shares_quick_controls_and_preserves_the_playing_track() {
         click_widget(app, &ctx, p, time + 0.05);
     };
     click(&mut app, 0., "Subtitles");
+    // Every row ends at one line, and the value has the frame of an editor.
+    let quick = ui_frame(&mut app, &ctx, 0.15, vec![]);
+    let at = |label: &str| visible_label(&quick, label).center();
+    let frame = |point| crate::ui_kit::tests::painted_frame_at(&quick, point);
+    let end = frame(at("Full panel →")).right();
+    let mut zeros: Vec<_> = painted_text(&quick)
+        .into_iter()
+        .filter(|(text, r, _)| text == "0" && (r.center().y - at("+100").y).abs() < 1.)
+        .map(|(_, r, _)| frame(r.center()))
+        .collect();
+    zeros.sort_by(|a, b| a.left().total_cmp(&b.left()));
+    let [value, last] = zeros[..] else {
+        panic!("{zeros:?}");
+    };
+    assert!((last.right() - end).abs() < 0.01, "{last:?} {end}");
+    assert!((value.height() - 28.).abs() < 0.01, "{value:?}");
+    for name in [tr::lyrics_album_cover(), tr::lyrics_cover_on_wall()] {
+        let switch = frame(egui::pos2(end - 20., at(&name).y));
+        assert!((switch.right() - end).abs() < 0.01, "{name} {switch:?}");
+        assert!((switch.width() - 40.).abs() < 0.01, "{name} {switch:?}");
+    }
     click(&mut app, 0.2, "+100");
     click(&mut app, 0.4, "+500");
     assert_eq!(app.lyric_offset(), 600);

@@ -633,18 +633,31 @@ fn offset_row(ui: &mut egui::Ui, row: Rect, doc: &LyricsDocument, offset: &mut i
         theme::LABEL,
     )
     .on_hover_text(hint);
-    panel::inline(ui, adjust, |ui| offset_controls(ui, offset));
+    // Boxed buttons stand 10 pt from the lines around them.
+    panel::inline(ui, adjust.shrink2(vec2(10., 0.)), |ui| {
+        offset_controls(ui, offset);
+    });
 }
 
 pub(in crate::app) fn offset_controls(ui: &mut egui::Ui, offset: &mut i32) {
     ui.horizontal(|ui| {
-        let compact = ui.available_width() < 265.;
-        ui.spacing_mut().item_spacing.x = if compact { 2. } else { 4. };
-        ui.spacing_mut().button_padding.x = if compact { 3. } else { 4. };
+        let room = ui.available_width();
+        let (gap, padding) = if room < 265. { (2., 3.) } else { (4., 4.) };
+        ui.spacing_mut().item_spacing.x = gap;
+        ui.spacing_mut().button_padding.x = padding;
+        // Fixed widths around the value, which takes what they and the five
+        // gaps leave: in a dock both ends of the row then keep to the lines.
+        let [minus, plus, reset] = [25., 27., 8.].map(|text| text + 2. * padding);
+        let value = (room - 2. * (minus + plus) - reset - 5. * gap).clamp(64., 88.);
+        let button = |ui: &mut egui::Ui, width: f32, label: &str| {
+            ui.add_sized([width, 28.], |ui: &mut egui::Ui| {
+                ui_kit::secondary_button(ui, label)
+            })
+        };
         for step in [-500, -100, 100, 500] {
             if step == 100 {
                 ui.add_sized(
-                    [88., 28.],
+                    [value, 28.],
                     egui::DragValue::new(offset)
                         .range(-OFFSET_LIMIT..=OFFSET_LIMIT)
                         .speed(10)
@@ -652,11 +665,12 @@ pub(in crate::app) fn offset_controls(ui: &mut egui::Ui, offset: &mut i32) {
                 )
                 .on_hover_text(tr::lyrics_offset_drag_hint());
             }
-            if ui_kit::secondary_button(ui, &format!("{step:+}")).clicked() {
+            let width = if step < 0 { minus } else { plus };
+            if button(ui, width, &format!("{step:+}")).clicked() {
                 *offset = step_offset(*offset, step);
             }
         }
-        if ui_kit::secondary_button(ui, "0")
+        if button(ui, reset, "0")
             .on_hover_text(tr::lyrics_offset_reset_hint())
             .clicked()
         {
@@ -718,9 +732,12 @@ mod tests {
                         .unwrap_or_else(|| panic!("missing {name}"))
                 };
                 let speed = text("1×");
+                // Off and on slide at the right end of the row.
+                let words = egui::pos2(346. - 30., text("Highlight timed words").center().y);
+                let words = ui_kit::tests::painted_frame_at(&output, words);
                 for (label, control) in [
                     ("Typeface", text("Fusion Pixel")),
-                    ("Highlight timed words", text("ON")),
+                    ("Highlight timed words", words),
                     ("Word lift", text("Wave")),
                     ("Height (dots)", text("2")),
                     ("View transition", speed),
@@ -740,6 +757,39 @@ mod tests {
                     assert_eq!((field, speed), bounds, "{density}× {ms} ms");
                 }
                 previous = Some((field, speed));
+            }
+        }
+    }
+
+    #[test]
+    fn offset_buttons_keep_ten_points_from_the_lines_around_them() {
+        let doc = LyricsDocument::parse(b"[00:00]line").unwrap();
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        for mut offset in [0, OFFSET_LIMIT, -OFFSET_LIMIT] {
+            let row = Rect::from_min_size(egui::Pos2::ZERO, vec2(QUICK_WIDTH, DOCK_ROW));
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                ui_kit::compact_controls(ui);
+                offset_row(ui, row, &doc, &mut offset);
+            });
+            output.textures_delta.clear();
+            let boxes = ui_kit::tests::boxes(&output, row, 28.);
+            assert_eq!(boxes.len(), 6, "{boxes:?}");
+            let line = panel::label_width(row.width());
+            assert!((boxes[0].left() - line - 10.).abs() < 0.01, "{boxes:?}");
+            assert!(
+                (row.right() - boxes[5].right() - 10.).abs() < 0.01,
+                "{boxes:?}"
+            );
+            for pair in boxes.windows(2) {
+                assert!((pair[1].left() - pair[0].right() - 2.).abs() < 0.01);
+            }
+            for label in ["-500", "+500", "0", &offset.to_string(), " ms"] {
+                let text = ui_kit::tests::label_box(&output, label);
+                assert!(
+                    boxes.iter().any(|r| r.contains_rect(text)),
+                    "{label} {text:?} in {boxes:?}"
+                );
             }
         }
     }
