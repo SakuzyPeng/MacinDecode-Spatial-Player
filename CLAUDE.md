@@ -92,8 +92,8 @@ cargo test decoder::tests::scene_queue_is_bounded_to_two_seconds_and_pop_release
 cargo test -p macindecode-windows-spatial-audio
 ```
 
-`default-members` is `[".", "crates/windows-spatial-audio"]`, so a bare `cargo test` does not run
-`macindecode-macinrender`'s own tests; ask for `-p macindecode-macinrender` (which needs the native
+`default-members` is `[".", "crates/media-controls", "crates/windows-spatial-audio"]`, so a bare `cargo test`
+does not run `macindecode-macinrender`'s own tests; ask for `-p macindecode-macinrender` (which needs the native
 library built, see below).
 
 ### Build inputs the repository does not carry
@@ -242,13 +242,25 @@ each frame.
 - `head_tracking::HeadTracker` — its own clock, independent of egui repainting. Whether its pose means
   anything is `SpatialBackendKind::carries_head_orientation()`; the tracker's own enable, the Head page,
   its PoseBridge tools and the scene header puck all ask that one function, because under every other
-  mode it publishes an identity pose that a control surface must not draw as an orientation. The
-  listener keys in `app/head_puck.rs` are the only ones the main window answers on every page: read
-  before the panels and only while `egui_wants_keyboard_input()` is false, so a bare letter never
-  reaches a shortcut and a text field at once. Other keys belong to one place — selection keys in the
-  song and playlist tables, Escape on the stage column and in Manage playlists, Space and Escape in the
-  export window (`export_window/timeline.rs`) — and check for an open popup or modal where they could
-  act underneath one.
+  mode it publishes an identity pose that a control surface must not draw as an orientation. OSC `/ypr`
+  (`head_tracking/osc.rs`) is a source of its own, apart from PoseBridge: the tracker's thread owns the UDP
+  socket and binds it only while OSC is selected and the output carries an orientation. It listens on
+  loopback; accepting the network is never saved (`docs/MACINRENDER.md`).
+
+The main window answers two sets of keys on every page, both read in `ui()` before the panels: playback
+(`PlayerApp::transport_shortcuts` in `app/transport.rs`: Space or K, J and L, Command/Ctrl with the left and
+right arrows) and the listener (`app/head_puck.rs`). Playback keys give way to text entry, an open menu, a modal
+and a timeline drag, but not to a focused table row; listener keys are read only while
+`egui_wants_keyboard_input()` is false. A bare letter therefore never reaches a shortcut and a text field at once,
+and a new global key must not collide with either set. Other keys belong to one place — selection keys in the song
+and playlist tables, Escape on the stage column and in Manage playlists, Space and Escape in the export window
+(`export_window/timeline.rs`) — and check for an open popup or modal where they could act underneath one.
+
+Every transport control goes through `app::transport` (`run_transport`): the playback bar, the keys and the
+system's media controls. `app::system_media` holds one system session for the main window. Its native callbacks
+only queue commands and wake the window; `logic()` runs them before `tick()` and publishes track, cover and
+position after it, so they work while minimized. It takes the session only once a real output has played: never
+for a restored paused track, the scene preview or the export preview.
 
 ### Window shell and pages
 
@@ -393,7 +405,7 @@ Session.
 
 ### unsafe boundary
 
-The main crate is `unsafe_code = "forbid"` (both `Cargo.toml` lints and `main.rs`). Three crates hold
+The main crate is `unsafe_code = "forbid"` (both `Cargo.toml` lints and `main.rs`). Four crates hold
 all of it, each `unsafe_op_in_unsafe_fn = "deny"` and each exposing a safe surface:
 
 - `crates/windows-spatial-audio` — COM, WASAPI, raw buffers (`Renderer`, `SpatialSource`,
@@ -407,6 +419,9 @@ all of it, each `unsafe_op_in_unsafe_fn = "deny"` and each exposing a safe surfa
   executable (`Contents/Frameworks/video-export` in the macOS bundle, the Cargo `OUT_DIR` copy in a dev
   build). `external.rs` drives a user-chosen `ffmpeg` with 10-bit `libx265` as a child process instead.
   Only `src/export.rs`, `src/export/` and the install check call it.
+- `crates/media-controls` — the system's media session: `MPRemoteCommandCenter` / `MPNowPlayingInfoCenter` on
+  macOS (`now_playing.m`), SMTC on Windows (`Session`, `Command`, `Playback`, `Track`). `Session` exists only on
+  those two. `app/system_media.rs` is its only user; `Command` is also the app's `TransportAction`.
 
 ### Four Scene producers
 
@@ -670,7 +685,7 @@ conjunctions by hand.
   `"--cfg=video_export"` added to that `rustflags` list, and `VIDEO_EXPORT_DEV_RUNTIME` set to any
   path, since `crates/video-export` reads it with `env!` even where its SDK does not exist.
 - **`spatial_output`** = the union, i.e. *some* real output exists. Deliberately rare now (a repaint
-  cadence and a few test gates) — prefer the specific gate that matches the code you are writing.
+  cadence, `app::system_media` and a few test gates) — prefer the specific gate that matches the code you are writing.
 
 Bare Windows checks (`target_os = "windows"` or `windows`) survive only where the OS itself is the
 subject, for example native paths, share-mode file opening in `media.rs`, the 8.1.4.4 entry in
