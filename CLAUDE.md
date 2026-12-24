@@ -293,7 +293,8 @@ there was such a view. The picture shows a thing where it is heard: `scene::obje
 ceiling by `Camera::entered`, and `app::listener_view` decides which way it looks. A drag turns the listener, and the
 sound with them, only where this program holds the head; under a sensor or the system spatializer the picture faces
 front and a drag is a glance that ends with it. An exported binaural track turns with this camera too
-(`offline::Binaural::facing`), block by block.
+(`offline::Binaural::facing`), block by block, except under a full lyrics or album page: that replaces the scene, and
+the listener faces front (`composition::Stage::listener_visible`).
 
 The stage column's large cover is mounted by `app::mount`: a sheet of board under the top band and the picture
 at its own ratio in a window cut out of it. `lyrics::paint` cuts the same window into every display, so
