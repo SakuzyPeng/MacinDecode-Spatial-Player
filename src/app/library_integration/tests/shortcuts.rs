@@ -262,11 +262,8 @@ fn a_key_in_use_moves_only_when_asked_to() {
     }
     // The clipboard's keys never arrive as such.
     let output = window.draw(vec![Event::Copy]);
-    assert!(
-        painted_text(&output)
-            .iter()
-            .any(|(said, ..)| said.ends_with("C is kept for lists, dialogs and the window"))
-    );
+    let copy = crate::shortcuts::command_label(Key::C);
+    assert!(says(&output, &tr::shortcuts_reserved(copy)));
     window.press(Key::L, Modifiers::NONE);
     let output = window.click(&tr::shortcuts_take());
     assert_eq!(window.label(Action::Backward).as_deref(), Some("L"));
