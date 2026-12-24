@@ -691,7 +691,7 @@ fn stage_credits_wrap_and_centre_between_artwork_and_table() {
         } else {
             shell::TOP_BAND
         };
-        let bottom = height - shell::BOTTOM_BAND - 28. - 124.;
+        let bottom = height - shell::BOTTOM_BAND - 124. - 1.;
         let name = credit(&frame, title);
         let detail = credit(&frame, &format!("{artist} — {album} · 2017"));
         assert!(name.galley.rows.len() >= 2 && !name.galley.elided);
@@ -757,7 +757,7 @@ fn oversized_stage_credits_scroll_without_moving_the_cover_or_controls() {
 }
 
 #[test]
-fn stage_buttons_switch_in_place_and_can_open_separate_windows() {
+fn stage_buttons_switch_in_place_and_details_open_in_a_window() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, ctx) = load_display_track(dir.path(), false);
     ctx.enable_accesskit();
@@ -785,12 +785,9 @@ fn stage_buttons_switch_in_place_and_can_open_separate_windows() {
     click_widget(&mut app, &ctx, diagnostics, 0.6);
     let frame = ui_frame(&mut app, &ctx, 0.7, vec![]);
     assert_eq!(app.shell.stage_pane, Pane::Diagnostics);
-    assert!(!app.diagnostics_open);
     visible_label(&frame, &tr::diag_container());
     assert_eq!(named(&frame, &tr::shell_queue()), queue);
     assert_eq!(visible_label(&frame, &tr::stage_row_codec()), table);
-    click_widget(&mut app, &ctx, window, 0.8);
-    assert!(app.diagnostics_open);
     click_widget(&mut app, &ctx, diagnostics, 1.0);
     assert_eq!(app.shell.stage_pane, Pane::NowPlaying);
     click_widget(&mut app, &ctx, queue, 1.2);
@@ -802,7 +799,7 @@ fn stage_buttons_switch_in_place_and_can_open_separate_windows() {
     assert_eq!(app.shell.stage_pane, Pane::NowPlaying);
     assert_eq!(art(&frame), large);
     assert_eq!(app.shell.page, shell::Page::Stage);
-    assert!(app.bitstream_details_open && app.diagnostics_open);
+    assert!(app.bitstream_details_open);
 }
 
 #[test]
@@ -910,11 +907,318 @@ fn diagnostics_scroll_inside_the_minimum_stage_column_in_both_languages() {
                 }],
             );
             let last = frame(0.6, vec![]);
-            let end = visible_label(&last, &tr::diag_underruns());
+            let end = visible_label(&last, &tr::diag_object_buffers());
             assert!(end.bottom() < codec.top());
             assert_eq!(visible_label(&last, &tr::stage_row_codec()), codec);
             assert_eq!(art(&first), art(&last));
         });
+    }
+}
+
+/// The first line of every text in the column between two heights: what it
+/// says, where it begins and the baseline it stands on.
+fn lines(frame: &egui::FullOutput, from: f32, to: f32) -> Vec<(&str, f32, f32)> {
+    frame
+        .shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(text) if text.pos.x < shell::CONTROL_WIDTH => {
+                let row = text.galley.rows.first()?;
+                let y = text.pos.y + row.pos.y + row.glyphs.first()?.pos.y;
+                let shown = clipped.clip_rect.y_range().contains(y) && y > from && y < to;
+                shown.then_some((text.galley.job.text.as_str(), text.pos.x, y))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// The lines that cross the whole column.
+fn column_rules(frame: &egui::FullOutput) -> Vec<f32> {
+    let rules = frame.shapes.iter().filter_map(|s| match &s.shape {
+        egui::Shape::LineSegment { points: [a, b], .. }
+            if (a.y - b.y).abs() < 0.01 && a.x <= 0. && b.x >= shell::CONTROL_WIDTH - 1. =>
+        {
+            Some(a.y + 0.5)
+        }
+        _ => None,
+    });
+    rules.collect()
+}
+
+fn clipboard(frame: &egui::FullOutput) -> Option<String> {
+    let commands = frame.platform_output.commands.iter();
+    commands.rev().find_map(|command| match command {
+        egui::OutputCommand::CopyText(text) => Some(text.clone()),
+        _ => None,
+    })
+}
+
+#[test]
+fn diagnostics_line_up_with_the_column_and_are_copied_as_they_are_shown() {
+    use crate::i18n::{self, Language};
+    use crate::scene_view::{ObjectView, SceneViewMirror};
+    use crate::ui_kit::tests::{boxes, window};
+    for language in Language::ALL {
+        i18n::with_language(language, || {
+            let dir = tempfile::tempdir().unwrap();
+            let (mut app, ctx) = load_display_track(dir.path(), false);
+            app.shell.stage_pane = Pane::Diagnostics;
+            app.status = StatusLine::warning("The endpoint went away. ".repeat(8));
+            let mirror = SceneViewMirror::new();
+            let key = app.decoder.playback_key();
+            mirror.write(key, [ObjectView::default()], 0, 48_000);
+            let scene = mirror.read(key);
+            let mut time = 0.;
+            // High enough to show every reading at once.
+            let mut draw = |scale, events: Vec<Event>| {
+                time += 0.1;
+                let mut raw = window(egui::vec2(1180., 1200.), scale);
+                (raw.time, raw.events) = (Some(time), events);
+                let mut frame = ctx.run_ui(raw, |ui| app.draw_stage_column(ui, scene.as_ref()));
+                frame.textures_delta.clear();
+                frame
+            };
+            for scale in [1., 1.25, 2.] {
+                draw(scale, vec![]);
+                let frame = draw(scale, vec![]);
+                let tabs = egui::Rect::from_x_y_ranges(0. ..=shell::CONTROL_WIDTH, 0. ..=57.);
+                let tabs = boxes(&frame, tabs, 30.);
+                let top = shell::TOP_BAND + shell::CELL;
+                let pane = egui::Rect::from_x_y_ranges(tabs[0].x_range(), 57. ..=1200.);
+                // The button ends where the one that closes the pane does.
+                let column = pane.with_min_x(0.).with_max_x(shell::CONTROL_WIDTH);
+                let buttons = boxes(&frame, column.with_max_y(top + 45.), 30.);
+                let [copy, close] = buttons[..] else {
+                    panic!("{buttons:?}")
+                };
+                assert!((copy.right() - close.right()).abs() < 0.01);
+                assert!((copy.width() - 102.).abs() < 0.01);
+
+                let table = visible_label(&frame, &tr::stage_row_codec()).top();
+                let shown = lines(&frame, copy.bottom(), table - 20.);
+                let title = tr::diag_section_decoder().to_uppercase();
+                let first = shown.iter().position(|line| line.0 == title).unwrap();
+                let (messages, readings) = shown.split_at(first);
+                let warning = messages[0];
+                assert!(warning.0.ends_with("went away. "), "{warning:?}");
+                // Names begin with the cover above, values behind the line
+                // between two tabs, and each value on its name's baseline.
+                let left = art(&frame).left() - 1.;
+                let names: Vec<_> = readings
+                    .iter()
+                    .filter(|r| (r.1 - left).abs() < 1.)
+                    .collect();
+                let values: Vec<_> = readings
+                    .iter()
+                    .filter(|r| (r.1 - tabs[2].right() - 10.).abs() < 1.)
+                    .collect();
+                assert_eq!(names.len(), values.len() + 3, "{readings:?}");
+                assert_eq!(names.len() + values.len(), readings.len());
+                assert!(values.len() >= 17);
+                let rules = column_rules(&frame);
+                let mut said = Vec::new();
+                for (value, _, level) in &values {
+                    let (name, ..) = names
+                        .iter()
+                        .find(|n| (n.2 - level).abs() * scale < 0.51)
+                        .unwrap_or_else(|| panic!("no name beside {value}"));
+                    said.push(format!("{name}: {value}"));
+                    // A row of one line is half a cell, and ruled across.
+                    let rule = rules.iter().find(|y| **y > *level).unwrap();
+                    assert!((rule - level - 10.).abs() < 1.5 || rule - level > 24.);
+                }
+                let elided = |s: &egui::epaint::ClippedShape| {
+                    matches!(&s.shape, egui::Shape::Text(t) if t.galley.elided
+                        && t.pos.y > copy.top() && t.pos.y < table - 20.)
+                };
+                assert!(!frame.shapes.iter().any(elided));
+
+                // What is copied is what is shown, the warning included.
+                let pos = copy.center();
+                let press = |pressed| Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                };
+                draw(scale, vec![Event::PointerMoved(pos), press(true)]);
+                let copied = draw(scale, vec![press(false)]);
+                let text = clipboard(&copied).expect("the report on the clipboard");
+                assert!(text.contains(env!("CARGO_PKG_VERSION")));
+                assert!(text.contains(warning.0));
+                for line in said {
+                    assert!(text.lines().any(|l| l == line), "{line} in {text}");
+                }
+                visible_label(&draw(scale, vec![]), &tr::stage_copied());
+                for _ in 0..20 {
+                    draw(scale, vec![]);
+                }
+                visible_label(&draw(scale, vec![]), &tr::bitstream_copy_report());
+            }
+        });
+    }
+}
+
+#[test]
+fn a_message_takes_one_more_row_of_the_table_and_moves_nothing_else() {
+    use crate::app::NOTICE_DELAY;
+    for height in [620., 760., 1000.] {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, ctx) = load_display_track(dir.path(), false);
+        let size = Some(egui::vec2(1180., height));
+        let mut time = 0.;
+        let mut draw = |app: &mut PlayerApp, events| {
+            time += 0.1;
+            viewport_frame(app, &ctx, time, events, size)
+        };
+        let texts = |frame: &egui::FullOutput| -> Vec<String> {
+            let above = visible_label(frame, &tr::stage_row_codec()).top() - 1.;
+            let found = lines(frame, art(frame).bottom(), above);
+            found.into_iter().map(|line| line.0.to_owned()).collect()
+        };
+        draw(&mut app, vec![]);
+        app.status = StatusLine::quiet();
+        let quiet = draw(&mut app, vec![]);
+        let credits = texts(&quiet);
+        let rules = column_rules(&quiet);
+
+        // Work that is soon over is not announced at all.
+        app.status = StatusLine::notice("Opening the endpoint");
+        app.time_notice(&ctx);
+        assert_eq!(texts(&draw(&mut app, vec![])), credits);
+        let since = app.notice_since.unwrap();
+        app.status = StatusLine::notice("Buffering");
+        app.time_notice(&ctx);
+        assert_eq!(app.notice_since, Some(since));
+        app.notice_since = Instant::now().checked_sub(NOTICE_DELAY);
+        let notice = draw(&mut app, vec![]);
+        // Nor does an empty row stay when the work ends between two ticks.
+        app.status = StatusLine::quiet();
+        assert_eq!(texts(&draw(&mut app, vec![])), credits);
+        app.time_notice(&ctx);
+        assert!(app.notice_since.is_none());
+
+        // A warning is, and at once.
+        let reason = "The audio endpoint was disconnected while it was playing. ".repeat(3);
+        app.status = StatusLine::warning(reason.clone());
+        let warning = draw(&mut app, vec![]);
+        for (frame, text) in [(&notice, "Buffering"), (&warning, reason.as_str())] {
+            // The smallest window keeps the title and lets the artist go.
+            let kept = &credits[..if height > 700. { credits.len() } else { 1 }];
+            assert_eq!(texts(frame).len(), kept.len() + 1);
+            assert_eq!(art(frame), art(&quiet));
+            let codec = visible_label(frame, &tr::stage_row_codec());
+            assert_eq!(codec, visible_label(&quiet, &tr::stage_row_codec()));
+            let found = lines(frame, 0., height);
+            let line = |text: &str| *found.iter().find(|line| line.0 == text).unwrap();
+            let message = line(text);
+            // Its row is as high as the table's and in the same columns.
+            let below = line(&tr::stage_row_codec()).2;
+            let pitch = line(&tr::stage_row_output()).2 - below;
+            assert!((below - message.2 - pitch).abs() < 1.1);
+            assert!(
+                found
+                    .iter()
+                    .any(|value| value.2 > below - 1. && (value.1 - message.1).abs() < 0.6),
+                "{message:?} over {found:?}"
+            );
+            let added: Vec<_> = column_rules(frame)
+                .into_iter()
+                .filter(|y| !rules.iter().any(|old| (old - y).abs() < 0.01))
+                .collect();
+            assert_eq!(added.len(), 1, "{added:?}");
+            // The credits stay clear of it.
+            for credit in kept {
+                let bounds = visible_label(frame, credit);
+                assert!(bounds.bottom() < added[0] && bounds.top() > art(frame).bottom());
+            }
+            if height > 700. {
+                assert_eq!(
+                    visible_label(frame, &credits[0]),
+                    visible_label(&quiet, &credits[0])
+                );
+            }
+        }
+
+        // The rest of a warning is in the diagnostics, which need no row.
+        let (_, x, y) = *lines(&warning, 0., height)
+            .iter()
+            .find(|line| line.0 == reason)
+            .unwrap();
+        let pos = egui::pos2(x + 20., y - 4.);
+        for pressed in [true, false] {
+            let press = Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            draw(&mut app, vec![Event::PointerMoved(pos), press]);
+        }
+        assert_eq!(app.shell.stage_pane, Pane::Diagnostics);
+        let opened = draw(&mut app, vec![]);
+        let shown: Vec<_> = opened
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.job.text == reason => Some(t.galley.elided),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(shown, [false]);
+    }
+}
+
+#[test]
+fn nothing_playing_says_how_to_begin() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    crate::theme::install(&ctx);
+    settle(&mut app, &ctx);
+    app.shell.enter_stage();
+    let _ = ui_frame(&mut app, &ctx, 0., vec![]);
+    let frame = ui_frame(&mut app, &ctx, 0.1, vec![]);
+    let title = visible_label(&frame, &tr::shell_nothing_playing());
+    let hint = visible_label(&frame, &tr::status_add_or_drop());
+    assert!(title.bottom() < hint.top());
+    assert!((title.center().x - hint.center().x).abs() < 1.);
+}
+
+#[test]
+fn the_scene_menu_opens_the_diagnostics_in_the_column() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = load_display_track(dir.path(), true);
+    app.scene_renderer_ready = true;
+    for (width, stays) in [(920., false), (1700., true)] {
+        app.lyrics.open = true;
+        app.shell.stage_pane = Pane::NowPlaying;
+        let size = Some(egui::vec2(width, 760.));
+        let start = f64::from(width);
+        let _ = viewport_frame(&mut app, &ctx, start, vec![], size);
+        let frame = viewport_frame(&mut app, &ctx, start + 0.1, vec![], size);
+        let mut at = visible_label(&frame, "...").center();
+        for step in [0.2, 0.6] {
+            for (offset, pressed) in [(0., true), (0.05, false)] {
+                let press = Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                };
+                let events = vec![Event::PointerMoved(at), press];
+                viewport_frame(&mut app, &ctx, start + step + offset, events, size);
+            }
+            let menu = viewport_frame(&mut app, &ctx, start + step + 0.2, vec![], size);
+            if step < 0.5 {
+                at = visible_label(&menu, &tr::scene_diagnostics()).center();
+            }
+        }
+        assert_eq!(app.shell.stage_pane, Pane::Diagnostics);
+        // Only a narrow window has no room for both.
+        assert_eq!(app.lyrics.open, stays, "{width}");
+        let frame = viewport_frame(&mut app, &ctx, start + 1., vec![], size);
+        visible_label(&frame, &tr::diag_container());
     }
 }
 

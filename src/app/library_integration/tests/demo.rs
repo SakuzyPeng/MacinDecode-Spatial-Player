@@ -790,6 +790,38 @@ fn switching_room_rates_rebuilds_at_the_presented_source_position() {
     );
 }
 
+/// Its readings are in the diagnostics. Only a stage without sound says so.
+#[test]
+#[cfg(all(feature = "decode", any(macinrender_output, not(spatial_output))))]
+fn a_track_that_simply_plays_has_nothing_to_say() {
+    use crate::app::StatusKind;
+    use crate::backend::OutputPhase;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    settle(&mut app, &ctx);
+    start_demo(&mut app, &ctx);
+    let quiet = |app: &PlayerApp| {
+        if app.output.snapshot().is_preview() {
+            app.status.text.get() == tr::preview_silent()
+        } else {
+            app.status.kind == StatusKind::Quiet
+        }
+    };
+    let from = app.output.snapshot().playhead_frames();
+    until(&mut app, &ctx, |a| {
+        // A machine that falls behind has something to say.
+        let output = a.output.snapshot();
+        assert!(output.is_buffering() || quiet(a), "{}", a.status.text.get());
+        output.playhead_frames() > from + 24_000
+    });
+    app.output.pause();
+    app.playback_intent = false;
+    until(&mut app, &ctx, |a| {
+        a.output.snapshot().phase() == OutputPhase::Paused
+    });
+    assert!(quiet(&app));
+}
+
 #[test]
 #[cfg(all(feature = "decode", any(macinrender_output, not(spatial_output))))]
 fn transport_shortcuts_and_buttons_step_five_seconds_on_the_source_clock() {

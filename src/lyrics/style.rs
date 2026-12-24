@@ -474,12 +474,10 @@ mod tests {
             let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
                 ui.set_width(346.);
                 ui_kit::compact_controls(ui);
-                ui_kit::card(ui, |ui| {
-                    style.display_controls(ui, None, false);
-                    style.motion_controls(ui, false);
-                    assert_eq!(ui.visuals().widgets.inactive.bg_fill, theme::SURFACE);
-                    assert_eq!(ui.visuals().selection.bg_fill, theme::ACCENT_SOFT);
-                });
+                style.display_controls(ui, None, false);
+                style.motion_controls(ui, false);
+                assert_eq!(ui.visuals().widgets.inactive.bg_fill, theme::SURFACE);
+                assert_eq!(ui.visuals().selection.bg_fill, theme::ACCENT_SOFT);
             });
             output.textures_delta.clear();
             let tracks = |colour| {

@@ -52,7 +52,7 @@ pub enum DecodeContainer {
     ///
     /// It enters the pipeline downstream of Core, so it exercises everything
     /// from the FIFO outwards and nothing before it. The label is what the
-    /// status line shows, and it says so: a demo that read as a decode result
+    /// diagnostics show, and it says so: a demo that read as a decode result
     /// would be claiming something about the decoder that it cannot support.
     Generated,
 }

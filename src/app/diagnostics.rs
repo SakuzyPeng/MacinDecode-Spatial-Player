@@ -1,27 +1,40 @@
-//! Playback diagnostics. The separate window and the stage column read one
-//! ordered list, so a reading is never in one of them only.
+//! Playback diagnostics, a pane of the stage column: what the decoder and the
+//! output report, in the order the signal takes, to look at or to copy.
 use super::settings_rows as rows;
 use super::{
-    Align, Color32, DecodeMetrics, DecoderSnapshot, Layout, OutputPhase, OutputSnapshot, RichText,
+    Arc, DecodeMetrics, DecodePhase, DecoderSnapshot, OutputPhase, OutputSnapshot,
     SpatialBackendKind, backend_availability, backend_mode_name, container_label,
-    decode_phase_label, egui, output_clock_label, output_phase_label, pages, shell, theme, tr,
+    decode_phase_label, egui, output_clock_label, output_phase_label, stage_page, theme, tr,
     tracking_issue_text, ui_kit,
 };
 use crate::decoder::TrackingSummary;
-use egui::{FontId, Rect, Ui, pos2, vec2};
+use egui::{Color32, FontId, Rect, Ui, pos2, vec2};
+
+/// Half a cell of the navigation rail, the pitch of a menu.
+const ROW: f32 = ui_kit::NAV_CELL_HEIGHT / 2.;
+/// The values begin behind a divider of the tabs above, as those of the table
+/// below do.
+const VALUES: f32 = 3. * stage_page::TAB_WIDTH + 10.;
+const FONT: f32 = 11.5;
+
+/// A sentence above the readings: what went wrong, or what is being waited for.
+pub(super) struct Message {
+    pub text: String,
+    pub warning: bool,
+}
 
 /// Numbers are set in fixed-width digits, so a live one does not shift.
 struct Reading {
     name: String,
     value: String,
     number: bool,
+    hint: Option<String>,
 }
 
 fn number(name: String, value: impl std::fmt::Display) -> Reading {
     Reading {
-        name,
-        value: format!("{value}"),
         number: true,
+        ..word(name, format!("{value}"))
     }
 }
 
@@ -30,112 +43,172 @@ fn word(name: String, value: impl Into<String>) -> Reading {
         name,
         value: value.into(),
         number: false,
+        hint: None,
     }
 }
 
-/// What the content asks of head tracking.
-fn tracking_readings(tracking: TrackingSummary) -> [Reading; 3] {
-    let TrackingSummary {
-        scene_relative,
-        head_relative,
-        ..
-    } = tracking;
-    [
-        number(
-            tr::diag_scene_head(),
-            format!("{scene_relative} / {head_relative}"),
-        ),
-        number(tr::diag_unspecified(), tracking.unspecified),
-        number(tr::diag_unsupported(), tracking.unsupported),
-    ]
+struct Section {
+    title: String,
+    readings: Vec<Reading>,
+    issue: Option<String>,
 }
 
-fn tracking_issue(tracking: TrackingSummary) -> Option<String> {
-    let (element, issue) = tracking.first_issue?;
-    Some(tr::diag_issue(element, tracking_issue_text(issue)))
+/// Everything the pane shows. What is copied is written from the same list, so
+/// a reading is never in one of the two only.
+pub(super) struct Report {
+    /// The output's own phase, and whether the decoder has given up before it.
+    phase: OutputPhase,
+    undecoded: bool,
+    messages: Vec<Message>,
+    sections: Vec<Section>,
 }
 
-/// The session's readings, in the order they follow the signal.
-#[allow(
-    clippy::too_many_lines,
-    reason = "one ordered list, a reading at a time"
-)]
-fn session_readings(
-    backend: SpatialBackendKind,
-    decoder: &DecoderSnapshot,
-    output: &OutputSnapshot,
-) -> Vec<Reading> {
+impl Report {
+    pub(super) fn new(
+        backend: SpatialBackendKind,
+        decoder: &DecoderSnapshot,
+        output: &OutputSnapshot,
+        tracking: Option<TrackingSummary>,
+        status: Option<Message>,
+    ) -> Self {
+        let mut messages = Vec::from_iter(status);
+        for (reason, warning) in [
+            (decoder.detail(), decoder.phase() == DecodePhase::Failed),
+            (output.error(), output.phase() == OutputPhase::Failed),
+        ] {
+            // The status mostly names the reason already.
+            if let Some(reason) = reason
+                && !messages.iter().any(|m| m.text.contains(reason))
+            {
+                messages.push(Message {
+                    text: tr::diag_error(reason),
+                    warning,
+                });
+            }
+        }
+        let mut sections = vec![decoder_section(decoder), output_section(backend, output)];
+        sections.extend(tracking.map(tracking_section));
+        Self {
+            phase: output.phase(),
+            undecoded: decoder.phase() == DecodePhase::Failed,
+            messages,
+            sections,
+        }
+    }
+
+    /// The same as plain text, with what a reader elsewhere has to ask for
+    /// first: the version, the system and the features.
+    fn text(&self) -> String {
+        use std::fmt::Write as _;
+        let mut text = crate::licenses::environment_summary();
+        let state = output_phase_label(self.phase);
+        write!(
+            text,
+            "\n\n{}\n{}: {state}",
+            tr::diag_title(),
+            tr::diag_spatial_stream()
+        )
+        .expect("writing a String");
+        for message in &self.messages {
+            write!(text, "\n{}", message.text).expect("writing a String");
+        }
+        for section in &self.sections {
+            write!(text, "\n\n{}", section.title).expect("writing a String");
+            for Reading { name, value, .. } in &section.readings {
+                write!(text, "\n{name}: {value}").expect("writing a String");
+            }
+            if let Some(issue) = &section.issue {
+                write!(text, "\n{issue}").expect("writing a String");
+            }
+        }
+        text.push('\n');
+        text
+    }
+}
+
+fn decoder_section(decoder: &DecoderSnapshot) -> Section {
     let metrics = decoder.metrics();
-    let modes = SpatialBackendKind::ALL
-        .into_iter()
-        .filter(|mode| *mode != SpatialBackendKind::Automatic && mode.supported())
-        .count();
-    vec![
-        word(
-            tr::diag_container(),
-            metrics.map_or_else(tr::diag_not_connected, |v| container_label(v.container())),
-        ),
-        word(
-            tr::diag_decoder_session(),
-            decode_phase_label(decoder.phase()),
-        ),
-        word(
-            tr::diag_scene_elements(),
-            metrics.map_or_else(
-                || "—".to_owned(),
-                |v| tr::diag_scene_elements_value(v.lfe_count(), v.object_count()),
-            ),
-        ),
-        number(
-            tr::diag_decoded(),
-            metrics.map_or_else(
-                || "0 / 0".to_owned(),
-                |v| {
-                    format!(
-                        "{} / {}",
-                        v.decoded_access_units(),
-                        v.decoded_scene_frames()
-                    )
-                },
-            ),
-        ),
-        number(
-            tr::diag_scene_buffer(),
-            format!(
-                "{} ms",
-                metrics.map_or(0, DecodeMetrics::buffered_milliseconds)
-            ),
-        ),
-        word(tr::diag_backend_policy(), backend_mode_name(backend)),
-        number(tr::diag_available_modes(), modes),
-        word(
-            tr::diag_spatial_stream(),
-            output_phase_label(output.phase()),
-        ),
-        word(tr::diag_endpoint(), output.device_label()),
-        if backend.resolved() == SpatialBackendKind::WindowsSpatialAudio {
+    Section {
+        title: tr::diag_section_decoder(),
+        readings: vec![
             word(
-                tr::diag_dynamic_objects(),
-                tr::diag_dynamic_objects_value(
-                    output.active_dynamic_objects(),
-                    output.max_dynamic_objects(),
-                    output.reserved_dynamic_objects(),
-                ),
-            )
-        } else {
+                tr::diag_container(),
+                metrics.map_or_else(tr::diag_not_connected, |v| container_label(v.container())),
+            ),
             word(
-                tr::diag_scene_objects(),
-                tr::diag_scene_objects_value(
-                    output.active_dynamic_objects(),
-                    output.reserved_dynamic_objects(),
+                tr::diag_decoder_session(),
+                decode_phase_label(decoder.phase()),
+            ),
+            word(
+                tr::diag_scene_elements(),
+                metrics.map_or_else(
+                    || "—".to_owned(),
+                    |v| tr::diag_scene_elements_value(v.lfe_count(), v.object_count()),
                 ),
-            )
+            ),
+            number(
+                tr::diag_scene_buffer(),
+                format!(
+                    "{} ms",
+                    metrics.map_or(0, DecodeMetrics::buffered_milliseconds)
+                ),
+            ),
+            number(
+                tr::diag_decoded(),
+                metrics.map_or_else(
+                    || "0 / 0".to_owned(),
+                    |v| {
+                        format!(
+                            "{} / {}",
+                            v.decoded_access_units(),
+                            v.decoded_scene_frames()
+                        )
+                    },
+                ),
+            ),
+        ],
+        issue: None,
+    }
+}
+
+/// Where the sound goes and whether it arrives, then what has been submitted.
+fn output_section(backend: SpatialBackendKind, output: &OutputSnapshot) -> Section {
+    let open = !matches!(output.phase(), OutputPhase::Idle | OutputPhase::Unavailable);
+    let objects = if backend.resolved() == SpatialBackendKind::WindowsSpatialAudio {
+        word(
+            tr::diag_dynamic_objects(),
+            tr::diag_dynamic_objects_value(
+                output.active_dynamic_objects(),
+                output.max_dynamic_objects(),
+                output.reserved_dynamic_objects(),
+            ),
+        )
+    } else {
+        word(
+            tr::diag_scene_objects(),
+            tr::diag_scene_objects_value(
+                output.active_dynamic_objects(),
+                output.reserved_dynamic_objects(),
+            ),
+        )
+    };
+    let mut readings = vec![
+        Reading {
+            hint: Some(backend_availability(backend)),
+            ..word(tr::diag_backend_policy(), backend_mode_name(backend))
         },
-        word(tr::diag_clock(), output_clock_label(output.clock())),
+        word(
+            tr::diag_endpoint(),
+            if open { output.device_label() } else { "—" },
+        ),
+        number(tr::diag_underruns(), output.underruns()),
         output.queued_output_frames().map_or_else(
             || word(tr::diag_queued(), tr::diag_not_reported()),
             |frames| number(tr::diag_queued(), frames),
         ),
+        word(tr::diag_clock(), output_clock_label(output.clock())),
+        number(tr::diag_playhead(), output.playhead_frames()),
+        objects,
         number(
             tr::diag_render_updates(),
             format!(
@@ -152,12 +225,39 @@ fn session_readings(
                 output.position_updates()
             ),
         ),
-        number(tr::diag_underruns(), output.underruns()),
-    ]
+    ];
+    readings.extend(atmos_assist(output).map(|status| word(tr::diag_atmos_helper(), status)));
+    Section {
+        title: tr::diag_section_output(),
+        readings,
+        issue: None,
+    }
 }
 
-/// What the Atmos label assist reported last. A sentence rather than a
-/// reading, so both views give it a line of its own.
+/// What the content asks of head tracking.
+fn tracking_section(tracking: TrackingSummary) -> Section {
+    let TrackingSummary {
+        scene_relative,
+        head_relative,
+        ..
+    } = tracking;
+    Section {
+        title: tr::diag_content_tracking(),
+        readings: vec![
+            number(
+                tr::diag_scene_head(),
+                format!("{scene_relative} / {head_relative}"),
+            ),
+            number(tr::diag_unspecified(), tracking.unspecified),
+            number(tr::diag_unsupported(), tracking.unsupported),
+        ],
+        issue: tracking
+            .first_issue
+            .map(|(element, issue)| tr::diag_issue(element, tracking_issue_text(issue))),
+    }
+}
+
+/// What the Atmos label assist reported last.
 #[cfg(all(target_os = "macos", macinrender_output))]
 fn atmos_assist(output: &OutputSnapshot) -> Option<&str> {
     output.atmos_assist_status()
@@ -168,323 +268,172 @@ fn atmos_assist(_output: &OutputSnapshot) -> Option<&str> {
     None
 }
 
-/// The window: the state at a glance, then every reading, arranged as the
-/// sensor's own diagnostics are.
-pub(super) fn draw_window(
-    root: &mut Ui,
-    backend: SpatialBackendKind,
-    decoder: &DecoderSnapshot,
-    output: &OutputSnapshot,
-    tracking: Option<TrackingSummary>,
-) {
-    egui::CentralPanel::default()
-        .frame(egui::Frame::NONE.fill(theme::BACKGROUND))
-        .show(root, |ui| {
-            ui.spacing_mut().item_spacing.y = 0.;
-            let grid = rows::Readings::new(ui.max_rect());
-            summary(ui, grid, decoder, output);
-            let mut body = rows::child(ui, ui.available_rect_before_wrap());
-            let scroll = egui::ScrollArea::vertical().auto_shrink([false, false]);
-            rows::scroll(&mut body, scroll, |ui| {
-                let mut table = rows::Rows::default();
-                if let Some(tracking) = tracking {
-                    section(ui, &mut table, &tr::diag_content_tracking());
-                    for line in tracking_readings(tracking) {
-                        reading(ui, &mut table, grid, &line);
-                    }
-                    if let Some(issue) = tracking_issue(tracking) {
-                        paragraph(ui, &issue, theme::WARNING);
-                    }
-                }
-                section(ui, &mut table, &tr::diag_session());
-                for line in session_readings(backend, decoder, output) {
-                    reading(ui, &mut table, grid, &line);
-                }
-                if let Some(status) = atmos_assist(output) {
-                    let status = format!("{}: {status}", tr::diag_atmos_helper());
-                    paragraph(ui, &status, theme::TEXT);
-                }
-                if let Some(error) = output.error() {
-                    paragraph(ui, &tr::diag_error(error), theme::WARNING);
-                }
-                for note in [backend_availability(backend), tr::diag_independent()] {
-                    paragraph(ui, &note, theme::LABEL);
-                }
-            });
-        });
-}
-
-fn summary(ui: &mut Ui, grid: rows::Readings, decoder: &DecoderSnapshot, output: &OutputSnapshot) {
-    let band = rows::band(ui, shell::TOP_BAND);
-    let fill = band.with_max_y(band.bottom() - 1.);
-    ui.painter().rect_filled(fill, 0., theme::STAGE);
-    let [title, cells @ ..] = grid.cells(ui, band);
-    let tone = match output.phase() {
-        OutputPhase::Playing => ui_kit::SUCCESS_TEXT,
-        OutputPhase::Failed => theme::WARNING,
-        _ => theme::TEXT_SECONDARY,
-    };
-    let phase = output_phase_label(output.phase());
-    rows::stacked(ui, title, &tr::diag_title(), &phase, true, tone);
-    let metrics = decoder.metrics();
-    let dash = || "—".to_owned();
-    let strip = [
-        (tr::diag_cell_decoder(), decode_phase_label(decoder.phase())),
-        (
-            tr::metric_objects(),
-            metrics.map_or_else(dash, |v| v.object_count().to_string()),
-        ),
-        (
-            tr::metric_buffer(),
-            metrics.map_or_else(dash, |v| format!("{} ms", v.buffered_milliseconds())),
-        ),
-        (tr::diag_underruns(), output.underruns().to_string()),
-    ];
-    for (cell, (name, value)) in cells.into_iter().zip(strip) {
-        rows::stacked(ui, cell, &name, &value, false, theme::TEXT);
-    }
-}
-
-fn section(ui: &mut Ui, table: &mut rows::Rows, title: &str) {
-    let row = table.full(ui);
-    let fill = row.with_max_y(row.bottom() - 1.);
-    ui.painter().rect_filled(fill, 0., theme::SIDE);
-    rows::first_column_text(ui, row, &title.to_uppercase(), theme::LABEL);
-}
-
-fn reading(ui: &mut Ui, table: &mut rows::Rows, grid: rows::Readings, line: &Reading) {
-    let cell = table.row(ui, &line.name);
-    let font = if line.number {
-        FontId::monospace(11.5)
-    } else {
-        FontId::proportional(11.5)
-    };
-    // A name that joins two readings has a cell for each.
-    if line.name.contains(" / ")
-        && let Some((first, second)) = line.value.split_once(" / ")
-        && !second.contains(" / ")
-    {
-        for (cell, value) in rows::at(ui, cell, grid.parts[1])
-            .into_iter()
-            .zip([first, second])
-        {
-            selectable(ui, cell, value, font.clone());
+pub(super) fn draw(ui: &mut Ui, report: &Report) {
+    ui.spacing_mut().item_spacing.y = 0.;
+    band(ui, report);
+    let sentences: Vec<_> = report
+        .messages
+        .iter()
+        .map(|message| Sentence::new(ui, &message.text, message.warning))
+        .collect();
+    // They stay in sight while the readings scroll, unless they would leave
+    // those no room.
+    let height: f32 = sentences.iter().map(Sentence::height).sum();
+    let pinned = height <= ui.available_height() / 2.;
+    let mut sentences = Some(sentences);
+    let mut show = |ui: &mut Ui| {
+        for sentence in sentences.take().into_iter().flatten() {
+            sentence.show(ui);
         }
+    };
+    if pinned {
+        show(ui);
+    }
+    let scroll = egui::ScrollArea::vertical()
+        .id_salt("stage-diagnostics")
+        .auto_shrink([false, false]);
+    rows::scroll(ui, scroll, |ui| {
+        show(ui);
+        for section in &report.sections {
+            let title = rows::band(ui, ROW);
+            let fill = title.with_max_y(title.bottom() - 1.);
+            ui.painter().rect_filled(fill, 0., theme::SIDE);
+            let text = fill.shrink2(vec2(stage_page::PANE_INSET, 0.));
+            line(ui, text, &section.title.to_uppercase(), FONT, theme::LABEL);
+            named(ui, title, &section.title);
+            for entry in &section.readings {
+                reading(ui, entry);
+            }
+            if let Some(issue) = &section.issue {
+                Sentence::new(ui, issue, true).show(ui);
+            }
+        }
+    });
+}
+
+/// One line of text in the middle of a row, level with the button beside it.
+fn line(ui: &Ui, cell: Rect, text: &str, size: f32, ink: Color32) {
+    let format = egui::TextFormat::simple(FontId::proportional(size), ink);
+    let mut job = egui::text::LayoutJob::single_section(text.to_owned(), format);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(cell.width());
+    let galley = ui.painter().layout_job(job);
+    let at = pos2(cell.left(), rows::line_top(ui.painter(), cell, size));
+    ui.painter().galley(at, galley, ink);
+}
+
+/// Where the first line of a text stands. A name and its value share it, in
+/// whichever font and of whatever letters they are.
+fn baseline(galley: &egui::Galley) -> f32 {
+    let row = galley.rows.first();
+    row.and_then(|row| Some(row.pos.y + row.glyphs.first()?.pos.y))
+        .unwrap_or_default()
+}
+
+/// What stands in a place, for a screen reader: names and values are painted
+/// apart from each other.
+fn named(ui: &mut Ui, place: Rect, text: &str) -> egui::Response {
+    let id = ui.next_auto_id().with("diagnostics");
+    ui.skip_ahead_auto_ids(1);
+    let response = ui.interact(place, id, egui::Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, text));
+    response
+}
+
+/// The state at a glance, and the button.
+fn band(ui: &mut Ui, report: &Report) {
+    let (state, button) = stage_page::pane_band(ui);
+    let phase = if report.undecoded {
+        OutputPhase::Failed
     } else {
-        selectable(ui, cell, &line.value, font);
+        report.phase
+    };
+    let mark = match phase {
+        OutputPhase::Playing => theme::SUCCESS,
+        OutputPhase::Failed => theme::WARNING,
+        _ => theme::MUTED,
+    };
+    let square = Rect::from_center_size(pos2(state.left() + 3., state.center().y), vec2(6., 6.));
+    ui.painter().rect_filled(square, 0., mark);
+    let phase = output_phase_label(phase);
+    let text = state.with_min_x(square.right() + 8.);
+    line(ui, text, &phase, 12., theme::TEXT);
+    named(ui, state, &format!("{}: {phase}", tr::diag_title()));
+    let id = ui.id().with("copy-diagnostics");
+    stage_page::pane_copy(ui, button, id, || report.text());
+}
+
+/// A name and its value. What does not fit on a line makes the row higher.
+fn reading(ui: &mut Ui, line: &Reading) {
+    let width = ui.available_width();
+    let name = ui.painter().layout(
+        line.name.clone(),
+        FontId::proportional(FONT),
+        theme::LABEL,
+        VALUES - stage_page::PANE_INSET - 6.,
+    );
+    let font = if line.number {
+        FontId::monospace(FONT)
+    } else {
+        FontId::proportional(FONT)
+    };
+    let value = ui.painter().layout(
+        line.value.clone(),
+        font,
+        theme::TEXT,
+        width - VALUES - stage_page::PANE_INSET,
+    );
+    let more =
+        [&name, &value].map(|text| text.size().y - text.rows.first().map_or(0., |row| row.size.y));
+    let row = rows::ruled_band(ui, ROW + more[0].max(more[1]).ceil(), theme::RULE_SOFT);
+    // The first lines stand where they would in a row of one.
+    let first = row.with_max_y(row.top() + ROW - 1.);
+    let top = rows::line_top(ui.painter(), first, FONT);
+    let level = top + baseline(&name) - baseline(&value);
+    let left = row.left() + stage_page::PANE_INSET;
+    ui.painter().galley(pos2(left, top), name, theme::LABEL);
+    selectable(ui, pos2(row.left() + VALUES, level), value);
+    let response = named(ui, row, &format!("{}: {}", line.name, line.value));
+    if let Some(hint) = &line.hint {
+        response.on_hover_text(hint);
     }
 }
 
-/// A value placed as `rows::text` places one, that can also be copied out.
-fn selectable(ui: &mut Ui, cell: Rect, value: &str, font: FontId) {
-    let mut job =
-        egui::text::LayoutJob::simple(value.to_owned(), font, theme::TEXT, cell.width() - 18.);
-    job.wrap.max_rows = 2;
-    let galley = ui.painter().layout_job(job);
-    let elided = galley.elided;
-    let at = pos2(cell.left() + 10., rows::text_top(cell, &galley));
+/// Never cut short: this is where a warning can be read to its end.
+struct Sentence {
+    text: Arc<egui::Galley>,
+    fill: Color32,
+}
+
+impl Sentence {
+    fn new(ui: &Ui, text: &str, warning: bool) -> Self {
+        let (ink, fill) = if warning {
+            (theme::WARNING, ui_kit::WARNING_SOFT)
+        } else {
+            (theme::TEXT_SECONDARY, theme::BACKGROUND)
+        };
+        let width = ui.available_width() - 2. * stage_page::PANE_INSET;
+        let font = FontId::proportional(FONT);
+        let text = ui.painter().layout(text.to_owned(), font, ink, width);
+        Self { text, fill }
+    }
+
+    fn height(&self) -> f32 {
+        (self.text.size().y + 17.).ceil()
+    }
+
+    fn show(self, ui: &mut Ui) {
+        let row = rows::band(ui, self.height());
+        let body = row.with_max_y(row.bottom() - 1.);
+        ui.painter().rect_filled(body, 0., self.fill);
+        let left = row.left() + stage_page::PANE_INSET;
+        let at = pos2(left, rows::text_top(body, &self.text));
+        selectable(ui, at, self.text);
+    }
+}
+
+/// Text that can also be copied out a piece at a time.
+fn selectable(ui: &mut Ui, at: egui::Pos2, galley: Arc<egui::Galley>) {
     let place = Rect::from_min_size(at, galley.size());
     let label = egui::Label::new(galley).selectable(true);
-    let response = rows::child(ui, place).put(place, label);
-    if elided {
-        response.on_hover_text(value);
-    }
-}
-
-/// A sentence across the table: a row for one line, whole half cells for more.
-/// An error is never cut short here, and can be copied out.
-fn paragraph(ui: &mut Ui, text: &str, ink: Color32) {
-    const HALF: f32 = ui_kit::NAV_CELL_HEIGHT / 2.;
-    let width = ui.available_width() - 2. * pages::FIRST_COLUMN_INSET;
-    let font = FontId::proportional(11.5);
-    let galley = ui.painter().layout(text.to_owned(), font, ink, width);
-    let height = if galley.rows.len() < 2 {
-        ui_kit::table::HEADER
-    } else {
-        ((galley.size().y + 16.) / HALF).ceil() * HALF
-    };
-    let row = rows::ruled_band(ui, height, theme::RULE_SOFT);
-    let at = pos2(
-        row.left() + pages::FIRST_COLUMN_INSET,
-        row.center().y - 0.5 - galley.size().y / 2.,
-    );
-    let place = Rect::from_min_size(at, vec2(width, galley.size().y));
-    let label = egui::Label::new(galley).selectable(true);
-    rows::child(ui, place).put(place, label.halign(Align::Min));
-}
-
-/// The stage column's pane: the same readings as ruled pairs.
-pub(super) fn draw_sidebar(
-    ui: &mut Ui,
-    backend: SpatialBackendKind,
-    decoder: &DecoderSnapshot,
-    output: &OutputSnapshot,
-    tracking: Option<TrackingSummary>,
-) {
-    egui::ScrollArea::vertical()
-        .id_salt("stage-diagnostics")
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            egui::Frame::NONE
-                .inner_margin(egui::Margin::symmetric(14, 10))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.spacing_mut().item_spacing.y = 4.;
-                    ui_kit::ruled(|| sidebar_rows(ui, backend, decoder, output, tracking));
-                });
-        });
-}
-
-fn sidebar_rows(
-    ui: &mut Ui,
-    backend: SpatialBackendKind,
-    decoder: &DecoderSnapshot,
-    output: &OutputSnapshot,
-    tracking: Option<TrackingSummary>,
-) {
-    if let Some(tracking) = tracking {
-        sidebar_title(ui, &tr::diag_content_tracking().to_uppercase());
-        ui_kit::card(ui, |ui| {
-            for line in tracking_readings(tracking) {
-                key_value(ui, &line);
-            }
-            if let Some(issue) = tracking_issue(tracking) {
-                ui.colored_label(theme::WARNING, issue);
-            }
-        });
-        ui.add_space(16.0);
-    }
-    sidebar_title(ui, &tr::diag_session().to_uppercase());
-    ui_kit::card(ui, |ui| {
-        for (index, line) in session_readings(backend, decoder, output)
-            .iter()
-            .enumerate()
-        {
-            if index > 0 {
-                ui.separator();
-            }
-            key_value(ui, line);
-        }
-        if let Some(status) = atmos_assist(output) {
-            ui.separator();
-            ui.label(
-                RichText::new(tr::diag_atmos_helper())
-                    .size(11.0)
-                    .color(theme::MUTED),
-            );
-            ui.add(egui::Label::new(RichText::new(status).size(11.0).color(theme::TEXT)).wrap());
-        }
-    });
-    ui.add_space(12.0);
-    ui.label(
-        RichText::new(format!(
-            "{} {}{}",
-            backend_availability(backend),
-            tr::diag_independent(),
-            output
-                .error()
-                .map_or_else(String::new, |error| format!(" {}", tr::diag_error(error)))
-        ))
-        .size(10.0)
-        .color(theme::MUTED),
-    );
-}
-
-fn sidebar_title(ui: &mut Ui, title: &str) {
-    ui.label(RichText::new(title).size(11.0).strong().color(theme::MUTED));
-    ui.add_space(4.0);
-}
-
-fn key_value(ui: &mut Ui, line: &Reading) {
-    let Reading { name, value, .. } = line;
-    if ui.available_width() < shell::CONTROL_WIDTH {
-        ui.columns(2, |cells| {
-            cells[0]
-                .add(egui::Label::new(RichText::new(name).size(11.5).color(theme::LABEL)).wrap());
-            cells[1]
-                .add(egui::Label::new(RichText::new(value).size(11.5).color(theme::TEXT)).wrap());
-        });
-        return;
-    }
-    ui.horizontal(|ui| {
-        ui.label(RichText::new(name).size(12.0).color(theme::MUTED));
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.label(RichText::new(value).size(12.0).color(theme::TEXT));
-        });
-    });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::decoder::DecoderController;
-    use crate::ui_kit::tests::{cut_labels, label_box, rules_at, window};
-
-    fn drawn(width: f32, tracking: Option<TrackingSummary>) -> egui::FullOutput {
-        let ctx = egui::Context::default();
-        theme::install(&ctx);
-        let decoder = DecoderController::new();
-        let output = OutputSnapshot::idle();
-        let mut pass = ctx.run_ui(window(vec2(width, 1200.), 1.), |ui| {
-            let backend = SpatialBackendKind::Automatic;
-            draw_window(ui, backend, decoder.snapshot(), &output, tracking);
-        });
-        pass.textures_delta.clear();
-        pass
-    }
-
-    /// The strip at the top and every row below divide at the same places.
-    #[test]
-    fn the_window_has_one_set_of_columns_at_any_width() {
-        let tracking = TrackingSummary {
-            // Numbers no other reading shows on any platform.
-            scene_relative: 41,
-            head_relative: 23,
-            ..Default::default()
-        };
-        for width in [448., 460., 700.] {
-            let output = drawn(width, Some(tracking));
-            let pane = Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 1200.));
-            let grid = rows::Readings::new(pane);
-            let [first, second, third] = grid.parts;
-            assert_eq!(rules_at(&output, 28.), [grid.name, first, second, third]);
-            // A name with two readings has two cells, any other has one.
-            let y = |name: &str| label_box(&output, name).center().y;
-            assert_eq!(
-                rules_at(&output, y(&tr::diag_scene_head())),
-                [grid.name, second]
-            );
-            assert_eq!(rules_at(&output, y(&tr::diag_unspecified())), [grid.name]);
-            for (value, line) in [("41", grid.name), ("23", second)] {
-                let left = label_box(&output, value).left();
-                assert!(
-                    (left - line - 10.).abs() < 0.6,
-                    "{width}: {value} at {left}"
-                );
-            }
-        }
-    }
-
-    /// A reading is in both views or in neither.
-    #[test]
-    fn the_window_and_the_stage_column_show_the_same_readings() {
-        let ctx = egui::Context::default();
-        theme::install(&ctx);
-        let decoder = DecoderController::new();
-        let output = OutputSnapshot::idle();
-        let backend = SpatialBackendKind::Automatic;
-        let mut sidebar = ctx.run_ui(window(vec2(330., 1600.), 1.), |ui| {
-            draw_sidebar(ui, backend, decoder.snapshot(), &output, None);
-        });
-        sidebar.textures_delta.clear();
-        let window = drawn(460., None);
-        for line in session_readings(backend, decoder.snapshot(), &output) {
-            for view in [&window, &sidebar] {
-                label_box(view, &line.name);
-            }
-        }
-        for width in [448., 460.] {
-            assert_eq!(cut_labels(&drawn(width, None)), [""; 0], "{width}");
-        }
-    }
+    rows::child(ui, place).put(place, label);
 }

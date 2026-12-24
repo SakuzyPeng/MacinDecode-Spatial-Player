@@ -32,14 +32,6 @@ impl Readings {
         let edges = [band.left(), self.name, first, second, third, band.right()];
         std::array::from_fn(|i| band.with_min_x(edges[i]).with_max_x(edges[i + 1]))
     }
-
-    /// The same, ruled at every line.
-    pub(crate) fn cells(self, ui: &Ui, band: Rect) -> [Rect; 5] {
-        for x in [self.name].into_iter().chain(self.parts) {
-            at(ui, band, x);
-        }
-        self.spans(band)
-    }
 }
 
 /// A name over its reading, one navigation row high. The inset is that of
@@ -129,24 +121,6 @@ impl Rows {
         };
         ruled_band(ui, height, colour)
     }
-
-    pub(crate) fn row(&mut self, ui: &mut Ui, name: &str) -> Rect {
-        let row = self.full(ui);
-        label(ui, row, name)
-    }
-}
-
-pub(crate) fn label(ui: &mut Ui, row: Rect, name: &str) -> Rect {
-    let divider = name_divider(row);
-    pages::vline(
-        ui.painter(),
-        divider,
-        row.top(),
-        row.bottom(),
-        theme::RULE_SOFT,
-    );
-    first_column_text(ui, row.with_max_x(divider), name, theme::LABEL);
-    row.with_min_x(divider)
 }
 
 pub(crate) fn first_column_text(ui: &mut Ui, cell: Rect, name: &str, colour: Color32) {

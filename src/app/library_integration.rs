@@ -1,10 +1,10 @@
 //! Connect persisted library identities to the existing decoder/output lifecycle.
 use super::{
     AppPreferences, Arc, Context, DecodePhase, DialogWake, Duration, EntryId, Future, Instant,
-    MediaSource, Mutation, Path, PathBuf, Pin, PlaybackCursor, PlaybackMode, PlaybackSource,
-    PlayerApp, PlaylistId, PlaylistStep, Poll, SelectedSource, SessionState, StatusLine, Waker,
-    decoder_status_line, egui, scene3d, should_handle_completed_item,
-    should_replay_current_on_completion, shuffled_source_index,
+    MediaSource, Mutation, NOTICE_DELAY, Path, PathBuf, Pin, PlaybackCursor, PlaybackMode,
+    PlaybackSource, PlayerApp, PlaylistId, PlaylistStep, Poll, SelectedSource, SessionState,
+    StatusKind, StatusLine, Waker, decoder_status_line, egui, scene3d,
+    should_handle_completed_item, should_replay_current_on_completion, shuffled_source_index,
 };
 use crate::i18n::tr;
 use crate::library::Notice;
@@ -54,7 +54,20 @@ impl PlayerApp {
         #[cfg(macinrender_output)]
         self.tick_leveling(context);
         self.sync_lyrics(context);
+        self.time_notice(context);
         self.persist_state(context, false);
+    }
+    /// One notice may follow another within a single wait, so the time counts
+    /// from the first of them.
+    fn time_notice(&mut self, context: &egui::Context) {
+        if self.status.kind != StatusKind::Notice {
+            self.notice_since = None;
+            return;
+        }
+        let waited = self.notice_since.get_or_insert_with(Instant::now).elapsed();
+        if let Some(rest) = NOTICE_DELAY.checked_sub(waited) {
+            context.request_repaint_after(rest);
+        }
     }
     pub(super) fn retry_playback(&mut self) {
         if self.demo {
@@ -142,11 +155,11 @@ impl PlayerApp {
             self.resume = self.cursor.as_ref().map(|_| self.checkpoint.clone());
         }
         self.demo = on;
-        self.status = StatusLine::idle(if on {
-            tr::status_demo_opening
+        self.status = if on {
+            StatusLine::notice(tr::status_demo_opening)
         } else {
-            tr::status_demo_stopped
-        });
+            StatusLine::quiet()
+        };
     }
 
     pub(super) fn playback_media(&mut self) -> Option<MediaSource> {
@@ -516,7 +529,7 @@ impl PlayerApp {
             self.shuffle_history.clear();
         }
         let name = entry.source.display_name().to_string();
-        self.status = StatusLine::idle(move || tr::status_opening(name.as_str()));
+        self.status = StatusLine::notice(move || tr::status_opening(name.as_str()));
         self.cursor = Some(PlaybackCursor::new(list, entry));
         self.checkpoint = SessionState {
             browse: self.library.desired_browse,
@@ -743,7 +756,7 @@ impl PlayerApp {
             self.playback_intent = false;
         } else if saved.frame > 0 {
             match self.decoder.seek(saved.frame) {
-                Ok(()) => self.status = StatusLine::idle(tr::status_position_restored),
+                Ok(()) => self.status = StatusLine::quiet(),
                 Err(error) => {
                     self.status = StatusLine::warning(error);
                     self.checkpoint.frame = 0;

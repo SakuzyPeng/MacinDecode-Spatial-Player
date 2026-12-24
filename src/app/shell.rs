@@ -788,7 +788,7 @@ impl PlayerApp {
             {
                 self.shell.open(Page::Playlists);
             }
-        } else if matches!(self.status.kind, super::StatusKind::Warning) {
+        } else if self.status.kind == super::StatusKind::Warning {
             // What went wrong with playback, wherever the user is.
             let message = self.status.text.get();
             let line = Rect::from_min_size(pos2(left, zone.center().y - 8.0), vec2(width, 16.0));

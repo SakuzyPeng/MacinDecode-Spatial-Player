@@ -45,6 +45,7 @@ mod edit_dialog;
 pub(crate) mod pages;
 pub(crate) mod panel;
 pub(crate) use pages::{files, layout_text};
+pub(crate) use stage_page::{PANE_INSET, pane_band, pane_copy};
 mod settings_window;
 pub(crate) use settings_window::{form as settings_form, rows as settings_rows};
 mod shell;
@@ -115,6 +116,8 @@ pub struct PlayerApp {
     output_revision: u64,
     backend: SpatialBackendKind,
     status: StatusLine,
+    /// Since when the status has been a notice.
+    notice_since: Option<Instant>,
     timeline_preview: f32,
     timeline_dragging: bool,
     playback_restore_pending: bool,
@@ -137,7 +140,6 @@ pub struct PlayerApp {
     #[cfg(macinrender_output)]
     leveling: leveling::Leveling,
     bitstream_details_open: bool,
-    diagnostics_open: bool,
     pending_output_change: Option<OutputSettings>,
     audio_settings_error: Option<String>,
     sofa_picker: Option<Pin<Box<dyn Future<Output = Option<rfd::FileHandle>>>>>,
@@ -958,7 +960,8 @@ impl PlayerApp {
             output,
             output_revision: 0,
             backend: SpatialBackendKind::Automatic,
-            status: StatusLine::idle(tr::status_add_or_drop),
+            status: StatusLine::quiet(),
+            notice_since: None,
             timeline_preview: 0.0,
             lyrics: lyric_ui::PlayerLyrics::default(),
             timeline_dragging: false,
@@ -976,7 +979,6 @@ impl PlayerApp {
             #[cfg(macinrender_output)]
             leveling: leveling::Leveling::default(),
             bitstream_details_open: false,
-            diagnostics_open: false,
             pending_output_change: None,
             audio_settings_error: None,
             sofa_picker: None,
@@ -1031,7 +1033,7 @@ impl PlayerApp {
             Ok(()) => {
                 self.timeline_preview = 0.0;
                 self.playback_restore_pending = true;
-                self.status = StatusLine::idle(tr::status_replaying);
+                self.status = StatusLine::notice(tr::status_replaying);
             }
             Err(error) => {
                 self.playback_intent = false;
@@ -1183,7 +1185,7 @@ impl PlayerApp {
         if let Some(result) = self.output.take_settings_result() {
             self.audio_settings_error = result.as_ref().err().cloned();
             self.status = match result {
-                Ok(()) => StatusLine::idle(tr::status_settings_applied),
+                Ok(()) => StatusLine::quiet(),
                 Err(error) => {
                     StatusLine::warning(move || tr::status_settings_unchanged(error.as_str()))
                 }
@@ -1272,7 +1274,7 @@ impl PlayerApp {
                     Ok(()) => {
                         self.waiting_for_device = None;
                         self.playback_restore_pending = true;
-                        self.status = StatusLine::idle(tr::status_endpoint_restored);
+                        self.status = StatusLine::notice(tr::status_endpoint_restored);
                         context.request_repaint_after(Duration::from_millis(20));
                     }
                     Err(error) => {
@@ -1316,7 +1318,7 @@ impl PlayerApp {
                 match self.decoder.seek(target) {
                     Ok(()) => {
                         self.playback_restore_pending = true;
-                        self.status = StatusLine::idle(tr::status_adapting_topology);
+                        self.status = StatusLine::notice(tr::status_adapting_topology);
                         context.request_repaint_after(Duration::from_millis(20));
                         return;
                     }
@@ -1339,7 +1341,7 @@ impl PlayerApp {
                 .min(metrics.duration_frames().unwrap_or(u64::MAX));
             match self.seek_for_endpoint_switch(target) {
                 Ok(()) => {
-                    self.status = StatusLine::idle(tr::status_switching_endpoint);
+                    self.status = StatusLine::notice(tr::status_switching_endpoint);
                     context.request_repaint_after(Duration::from_millis(20));
                     return;
                 }
@@ -1756,7 +1758,7 @@ impl PlayerApp {
                 });
                 match result {
                     Ok(()) => {
-                        self.status = StatusLine::idle(tr::status_preparing_settings);
+                        self.status = StatusLine::notice(tr::status_preparing_settings);
                     }
                     Err(error) => {
                         self.audio_settings_error = Some(error.clone());
@@ -1775,7 +1777,7 @@ impl PlayerApp {
                     self.output.reset();
                     self.output.install_settings(settings);
                     self.playback_restore_pending = true;
-                    self.status = StatusLine::idle(tr::status_reconfiguring);
+                    self.status = StatusLine::notice(tr::status_reconfiguring);
                 }
                 Err(error) => {
                     self.audio_settings_error = Some(error.clone());
@@ -1919,7 +1921,7 @@ impl PlayerApp {
         });
         match result {
             Ok(()) => {
-                self.status = StatusLine::idle(tr::status_applying_prepared);
+                self.status = StatusLine::notice(tr::status_applying_prepared);
                 context.request_repaint_after(Duration::from_millis(20));
                 true
             }
@@ -3035,7 +3037,7 @@ impl PlayerApp {
                         menu::rule(ui);
                     }
                     if menu::item(ui, &tr::scene_diagnostics()).clicked() {
-                        self.diagnostics_open = true;
+                        self.show_diagnostics(ui.ctx());
                         ui.close();
                     }
                     if menu::choice(ui, &tr::bank_title(), self.meter_bank_open).clicked() {
@@ -3573,33 +3575,6 @@ impl PlayerApp {
         }
     }
 
-    fn draw_diagnostics_window(
-        &mut self,
-        context: &egui::Context,
-        tracking: Option<crate::decoder::TrackingSummary>,
-    ) {
-        if !self.diagnostics_open {
-            return;
-        }
-
-        let decoder = self.decoder.snapshot().clone();
-        let output = self.output.snapshot().clone();
-        let remains_open = context.show_viewport_immediate(
-            egui::ViewportId::from_hash_of("playback-diagnostics"),
-            egui::ViewportBuilder::default()
-                .with_title(tr::diag_window_title())
-                .with_icon(crate::app_icon::load())
-                .with_inner_size([460.0, 390.0])
-                .with_min_inner_size([448.0, 300.0]),
-            |root, _class| {
-                let close_requested = root.ctx().input(|input| input.viewport().close_requested());
-                diagnostics::draw_window(root, self.backend, &decoder, &output, tracking);
-                !close_requested
-            },
-        );
-        self.diagnostics_open = remains_open;
-    }
-
     fn draw_bitstream_details_window(&mut self, context: &egui::Context) {
         if !self.bitstream_details_open {
             return;
@@ -3898,9 +3873,6 @@ impl eframe::App for PlayerApp {
                 Instant::now(),
             );
         }
-        let tracking = mirror_frame
-            .as_ref()
-            .map(crate::scene_view::SceneViewFrame::tracking);
         if self.shell.page == shell::Page::Stage {
             self.draw_stage_column(root, mirror_frame.as_ref());
             let meter_pair = self.draw_meter_bank(root, mirror_frame.as_ref());
@@ -3913,7 +3885,6 @@ impl eframe::App for PlayerApp {
         }
         self.cover_dialog(&context);
         self.draw_bitstream_details_window(&context);
-        self.draw_diagnostics_window(&context, tracking);
         #[cfg(video_export)]
         if let Some(state) = frame.wgpu_render_state() {
             self.draw_export(&context, state);
@@ -3968,24 +3939,26 @@ impl eframe::App for PlayerApp {
     }
 }
 
-/// The line under the transport. Its text is formatted when drawn, so the
-/// line an event left follows a change of language (see [`i18n::Text`]).
+/// What the player has to say beyond what is on the page anyway. A track that
+/// simply plays says nothing; its readings are in the diagnostics. The text is
+/// formatted when drawn, so the line an event left follows a change of
+/// language (see [`i18n::Text`]).
 struct StatusLine {
     kind: StatusKind,
     text: i18n::Text,
 }
 
 impl StatusLine {
-    fn idle(text: impl Into<i18n::Text>) -> Self {
+    fn quiet() -> Self {
         Self {
-            kind: StatusKind::Idle,
-            text: text.into(),
+            kind: StatusKind::Quiet,
+            text: String::new().into(),
         }
     }
 
-    fn ready(text: impl Into<i18n::Text>) -> Self {
+    fn notice(text: impl Into<i18n::Text>) -> Self {
         Self {
-            kind: StatusKind::Ready,
+            kind: StatusKind::Notice,
             text: text.into(),
         }
     }
@@ -3996,21 +3969,20 @@ impl StatusLine {
             text: text.into(),
         }
     }
-
-    const fn color(&self) -> Color32 {
-        match self.kind {
-            StatusKind::Idle => theme::MUTED,
-            StatusKind::Ready => theme::SUCCESS,
-            StatusKind::Warning => theme::WARNING,
-        }
-    }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum StatusKind {
-    Idle,
-    Ready,
+    Quiet,
+    /// Work the listener waits for, or something this track cannot do. Shown
+    /// once it has stood for [`NOTICE_DELAY`].
+    Notice,
     Warning,
 }
+
+/// Opening a file or seeking is over sooner than this, and a line that came
+/// and went with every jump would only flicker.
+const NOTICE_DELAY: Duration = Duration::from_secs(1);
 
 /// The two knobs that sit on top of a profile, and the trim under them.
 ///
@@ -5410,43 +5382,27 @@ fn decoder_status_line(decoder: &DecoderSnapshot) -> StatusLine {
     let source = move || source.clone().unwrap_or_else(tr::decoder_source);
     let detail = decoder.detail().map(str::to_owned);
     match decoder.phase() {
-        DecodePhase::Unavailable => StatusLine::idle(move || {
+        DecodePhase::Unavailable => StatusLine::notice(move || {
             detail
                 .clone()
                 .unwrap_or_else(tr::decoder_worker_unavailable)
         }),
-        DecodePhase::Idle => StatusLine::idle(tr::decoder_idle),
-        DecodePhase::Opening => StatusLine::idle(move || tr::decoder_opening(source())),
+        DecodePhase::Idle => StatusLine::quiet(),
+        DecodePhase::Opening => StatusLine::notice(move || tr::decoder_opening(source())),
         DecodePhase::Seeking => {
-            let target = decoder.metrics().map_or(0, DecodeMetrics::target_frame);
-            StatusLine::idle(move || tr::decoder_seeking(target, source()))
+            let (target, rate) = decoder.metrics().map_or((0, 0), |metrics| {
+                (metrics.target_frame(), metrics.sample_rate())
+            });
+            let time = format_timestamp(target, rate);
+            StatusLine::notice(move || tr::status_seeking_to(time.as_str()))
         }
         DecodePhase::Buffering => {
             let buffered = decoder
                 .metrics()
                 .map_or(0, DecodeMetrics::buffered_milliseconds);
-            StatusLine::idle(move || tr::decoder_buffering(buffered, PREBUFFER_MILLISECONDS))
+            StatusLine::notice(move || tr::decoder_buffering(buffered, PREBUFFER_MILLISECONDS))
         }
-        DecodePhase::Ready => {
-            let metrics = decoder.metrics().expect("ready decode state has metrics");
-            let (objects, lfe, buffered) = (
-                metrics.object_count(),
-                metrics.lfe_count(),
-                metrics.buffered_milliseconds(),
-            );
-            let suffix = seek_index_suffix(decoder);
-            StatusLine::ready(move || tr::decoder_ready(buffered, lfe, objects) + &suffix.get())
-        }
-        DecodePhase::EndOfStream => {
-            let metrics = decoder
-                .metrics()
-                .expect("end-of-stream decode state has metrics");
-            let (units, milliseconds) = (
-                metrics.decoded_access_units(),
-                metrics.decoded_milliseconds(),
-            );
-            StatusLine::ready(move || tr::decoder_ended(milliseconds, source(), units))
-        }
+        DecodePhase::Ready | DecodePhase::EndOfStream => seek_status_line(decoder),
         DecodePhase::Failed => StatusLine::warning(move || {
             tr::decoder_failed(
                 detail.clone().unwrap_or_else(tr::decoder_unknown_error),
@@ -5457,91 +5413,48 @@ fn decoder_status_line(decoder: &DecoderSnapshot) -> StatusLine {
 }
 
 fn output_status_line(output: &OutputSnapshot, decoder: &DecoderSnapshot) -> StatusLine {
-    if output.is_preview() {
-        return preview_status_line(output, decoder);
-    }
-    let frame = output.playhead_frames();
-    let suffix = seek_index_suffix(decoder);
-    let error = output.error().map(str::to_owned);
     match output.phase() {
         OutputPhase::Unavailable | OutputPhase::Idle => decoder_status_line(decoder),
         OutputPhase::Initializing => {
             let device = output.device_label().to_owned();
-            StatusLine::idle(move || tr::output_opening(device.as_str()))
+            StatusLine::notice(move || tr::output_opening(device.as_str()))
         }
-        OutputPhase::Ready => {
-            let (reserved, available) = (
-                output.reserved_dynamic_objects(),
-                output.max_dynamic_objects(),
-            );
-            StatusLine::ready(move || tr::output_ready(available, reserved) + &suffix.get())
+        OutputPhase::Playing if output.is_buffering() => StatusLine::notice(tr::output_buffering),
+        OutputPhase::Ready | OutputPhase::Playing | OutputPhase::Paused | OutputPhase::Ended => {
+            let line = seek_status_line(decoder);
+            // Nobody should read the preview's stage as audible.
+            if output.is_preview() && line.kind == StatusKind::Quiet {
+                StatusLine::notice(tr::preview_silent)
+            } else {
+                line
+            }
         }
-        OutputPhase::Playing if output.is_buffering() => {
-            StatusLine::idle(move || tr::output_buffering(frame) + &suffix.get())
-        }
-        OutputPhase::Playing if output.queued_output_frames().is_some() => {
-            let queued = output.queued_output_frames().unwrap_or(0);
-            let underruns = output.underruns();
-            StatusLine::ready(move || {
-                tr::output_playing_queued(frame, queued, underruns) + &suffix.get()
-            })
-        }
-        OutputPhase::Playing => {
-            let (buffers, underruns) = (output.object_buffer_submissions(), output.underruns());
-            StatusLine::ready(move || tr::output_playing(buffers, frame, underruns) + &suffix.get())
-        }
-        OutputPhase::Paused => StatusLine::idle(move || tr::output_paused(frame)),
-        OutputPhase::Ended => StatusLine::ready(move || tr::output_ended(frame)),
-        OutputPhase::Failed => StatusLine::warning(move || {
-            tr::output_failed(error.clone().unwrap_or_else(tr::output_unknown_error))
-        }),
-    }
-}
-
-/// The same states, worded so nobody reads the stage as audible.
-///
-/// The preview walks the decoded scene without an audio device behind it, so
-/// every line here says so rather than borrowing playback's vocabulary.
-fn preview_status_line(output: &OutputSnapshot, decoder: &DecoderSnapshot) -> StatusLine {
-    let frame = output.playhead_frames();
-    let suffix = seek_index_suffix(decoder);
-    match output.phase() {
-        OutputPhase::Playing => {
-            StatusLine::ready(move || tr::preview_playing(frame) + &suffix.get())
-        }
-        OutputPhase::Paused => StatusLine::idle(move || tr::preview_paused(frame)),
-        OutputPhase::Ended => StatusLine::ready(move || tr::preview_ended(frame)),
         OutputPhase::Failed => {
+            let preview = output.is_preview();
             let error = output.error().map(str::to_owned);
             StatusLine::warning(move || {
-                tr::preview_failed(error.clone().unwrap_or_else(tr::preview_unknown_error))
+                let error = error.clone();
+                if preview {
+                    tr::preview_failed(error.unwrap_or_else(tr::preview_unknown_error))
+                } else {
+                    tr::output_failed(error.unwrap_or_else(tr::output_unknown_error))
+                }
             })
-        }
-        _ => {
-            let objects = output.reserved_dynamic_objects();
-            StatusLine::ready(move || tr::preview_ready(objects) + &suffix.get())
         }
     }
 }
 
-/// How far seeking has come, appended to a status line. Empty when seeking
-/// needs no mention.
-fn seek_index_suffix(decoder: &DecoderSnapshot) -> i18n::Text {
+/// Why the timeline of a track that plays cannot be moved, if it cannot.
+fn seek_status_line(decoder: &DecoderSnapshot) -> StatusLine {
     let Some(metrics) = decoder.metrics() else {
-        return String::new().into();
+        return StatusLine::quiet();
     };
     if metrics.waiting_for_seek_index() {
-        tr::seek_indexing.into()
-    } else if metrics.is_indexing() {
-        tr::seek_checkpoints.into()
+        StatusLine::notice(tr::seek_indexing)
+    } else if let Some(error) = metrics.index_error().map(str::to_owned) {
+        StatusLine::notice(move || tr::seek_unavailable(error.as_str()))
     } else {
-        let error = metrics.index_error().map(str::to_owned);
-        (move || {
-            error
-                .as_deref()
-                .map_or_else(String::new, tr::seek_unavailable)
-        })
-        .into()
+        StatusLine::quiet()
     }
 }
 
@@ -6042,7 +5955,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
-                    ui_kit::card(ui, |ui| draw_hptf_knobs(ui, &mut settings, true));
+                    draw_hptf_knobs(ui, &mut settings, true);
                 },
             );
             output.textures_delta.clear();
