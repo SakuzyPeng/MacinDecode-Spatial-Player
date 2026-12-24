@@ -152,13 +152,17 @@ file manager. The line under the list is the library's status, with **Retry** wh
 ### The stage
 
 The stage sidebar starts with Back, **Track**, **Queue**, **Stream**, **Status** and the bookmark for the current track.
-Click a warning to open diagnostics. The four rows above playback show codec, output, head tracking and loudness.
+The four rows above playback show codec, output, head tracking and loudness.
 The output row pairs the device with the renderer. Hover over the renderer for its current state.
 The cover keeps its own proportions, set into a window cut out of a sheet of board. A square cover is as wide
 as the buttons above it, a portrait one grows with the window, and without a cover the window stays empty.
 Black bars that belong to the picture itself are shown as they are.
 The title, artist, album and year wrap into centred lines. The whole block sits midway between
 the board and the table. If the text exceeds the available height, scroll over it to read the rest.
+There is no status text while a track simply plays. A message takes one more row above the table when something
+takes longer than a second, when seeking is not possible yet, or when something went wrong. It leaves when that is
+over. A red one is a warning: click it to read all of it under **Status**.
+On builds with silent scene preview, the stage indicates that there is no audio output even while paused or indexing.
 Click the current value in the table to change the device, head tracking source or normalization mode.
 System spatial audio controls the default device and head orientation. The head source is also read-only
 while Windows uses static speakers for discrete channels.
@@ -171,8 +175,10 @@ again, click **×** or press `Esc` to return to the large cover.
   The list icon at the top right opens the full playlist.
 - **Bitstream details** groups the current file's fields. Click a heading to expand or collapse it. Filter by
   field name or value, including fields in closed groups. Click a row to copy its value or **Copy report** for the full report.
-- **Diagnostics** shows live buffering, decoder and output status. The diagonal arrow in either details or diagnostics
-  opens a separate window.
+  The diagonal arrow opens the details in a separate window.
+- **Diagnostics** shows live readings of the decoder, the buffers and the output, such as the playhead, the output
+  queue and the underruns. A warning stands above them in full. **Copy report** copies every reading together with the
+  version, the system and the compiled features, ready to paste into a bug report.
 
 The middle column starts with a 57 px scene toolbar showing the listener's heading (a square indicator
 and the yaw), sit down / stand up, the reference-frame counts, the lyrics menu and panel, video export, and the
@@ -297,7 +303,7 @@ playing controls for **Play once** to stop after one run. Pause, resume, seeking
 the ordinary transport controls. The demo's mode does not change any playlist's mode.
 
 **It is not decoded.** The sound is synthesised by the application in real time and never passes
-through the decoder, which is why the container field in the status line reads `built-in demo`
+through the decoder, which is why the container under **Status** reads `built-in demo`
 rather than `raw AC-4` or `ISO BMFF`. It can show you that the output path, the renderer, the scene
 view and the meters are working; it can say nothing about the decoder. That cuts the other way too,
 and usefully: when something misbehaves, playing the demo separates a decoding problem from an output
@@ -759,7 +765,7 @@ playback with the former 30-second loop. **The audio itself is rendered exactly 
 
 For object audio in system spatial mode, **Speakers → Speaker renderer** selects SAF VBAP or Triple Balance. SAF VBAP is the default. On macOS it uses Apple geometry and Triple Balance uses standard geometry. On Windows both use a preset for the active endpoint format. Spatial sound off, Windows Sonic, Dolby Atmos for Headphones and DTS Headphone:X have presets. Home theater and unknown formats use standard geometry. The player leaves the system format unchanged. The default is 7.1.4. Other choices are 9.1.6 and 22.2. On Windows, a compatible endpoint also offers 8.1.4.4 with back center, four height and four bottom speakers, and one LFE. It uses no dynamic objects. If a selected 8.1.4.4 bed becomes unavailable, the player holds the current position and layout. Reconnect a compatible default endpoint or select another layout to resume with the previous transport state. Discrete programs continue to use their source bed. This preference does not change software binaural rendering or Windows object passthrough.
 
-Triple Balance becomes available after the background playback probe succeeds. Its LFE is carried by a complete 7.1.2 bed with nine silent lanes; ordinary objects remain separate. LFE-bearing input and 22.2 output require 48 kHz. Triple Balance uses one LFE bus in all these layouts. After applying gain and mute, a lone audible input passes at its original level. Blocks with two audible inputs use `(LFE1 + LFE2) / √2`. In 22.2 the combined signal goes to the first LFE output. The routing selector is hidden. Source Z must be nonnegative for 7.1.4/9.1.6; 8.1.4.4 and 22.2 support lower channels. With **Metadata compatibility** off (the default), an unsupported position or head lock stops playback and the status line identifies the object and frame. Changing algorithms prepares a new output and resumes at the current position on success; a preparation failure keeps the previous settings.
+Triple Balance becomes available after the background playback probe succeeds. Its LFE is carried by a complete 7.1.2 bed with nine silent lanes; ordinary objects remain separate. LFE-bearing input and 22.2 output require 48 kHz. Triple Balance uses one LFE bus in all these layouts. After applying gain and mute, a lone audible input passes at its original level. Blocks with two audible inputs use `(LFE1 + LFE2) / √2`. In 22.2 the combined signal goes to the first LFE output. The routing selector is hidden. Source Z must be nonnegative for 7.1.4/9.1.6; 8.1.4.4 and 22.2 support lower channels. With **Metadata compatibility** off (the default), an unsupported position or head lock stops playback and the warning on the stage identifies the object and frame. Changing algorithms prepares a new output and resumes at the current position on success; a preparation failure keeps the previous settings.
 
 **Settings → Speakers / System → Metadata compatibility** keeps Triple Balance selected. It clamps finite object coordinates to the layout bounds and treats head-locked objects as scene-relative, so they no longer follow the listener’s head. The source file and scene inspector retain the authored metadata. Sample rate and LFE requirements still apply. The built-in demo checks its below-plane bass and head-locked violin before starting; enable compatibility to play it with Triple Balance. Other tracks are checked as their objects and updates arrive.
 
@@ -1425,8 +1431,8 @@ shows the result. Except for the clip range, export settings are kept across res
   sample rate — rather than AC-4's fields. E-AC-3 files show the decoder, container, encoded layout,
   actual playback mode and sample rate, plus **I0 compatibility playback** and **Object binding** when
   they apply (see [E-AC-3](#e-ac-3-playback-experimental-third-party)).
-- The **`...`** menu next to the scene heading — output compatibility notices, the software-binaural
-  shortcut, and **Playback diagnostics** for buffering, decode and output state. The menu button
+- The stage's **Status** tab — buffering, decode and output state. The **`...`** menu next to the scene
+  heading opens it too, beside output compatibility notices and the software-binaural shortcut. The menu button
   changes color when a notice is available, without taking a separate row above the scene.
   Diagnostics help distinguish a file problem from a device problem.
 

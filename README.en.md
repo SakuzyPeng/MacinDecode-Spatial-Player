@@ -54,7 +54,7 @@ and can receive [OSC `/ypr` from external trackers](docs/MANUAL.en.md#osc-head-t
   renaming and moving the files. See the [manual](docs/MANUAL.en.md#edit-info).
 - **Watch the scene in 3D.** Every audio object moves in space as playback advances, from any angle
   you like. One dBFS / LUFS-M button controls the scene and meter readings for all objects and LFE channel 0.
-- **Diagnose problems.** A diagnostics window shows buffering, decode and output state, so you can
+- **Diagnose problems.** The stage's **Status** tab shows buffering, decode and output state and copies it in one click, so you can
   tell a file problem from a device problem.
 - **Play the built-in demo.** Click the **Built-in demo** tile on the Albums page and something is playing without a file of
   any kind — immersive AC-4 material is hard to come by. It loops by default, supports pause and
@@ -166,8 +166,8 @@ a cube, the four marks on a meter row — is in the
 [manual](docs/MANUAL.en.md#visual-settings).
 
 On the stage, choose **Queue**, **Bitstream details** or **Diagnostics** to switch tracks or inspect playback
-in the sidebar. Press the same button again or press `Esc` to return to the large cover. Details and diagnostics
-can also open in separate windows. On the playlists page, **Bitstream details** opens a window for the selected file.
+in the sidebar. Press the same button again or press `Esc` to return to the large cover. Bitstream details
+can also open in a separate window. On the playlists page, **Bitstream details** opens a window for the selected file.
 
 ## Choosing a playback mode
 
@@ -236,7 +236,7 @@ is short of.
 ## FAQ
 
 **Why is there no sound?**
-Check the status line and the diagnostics window first. A decode failure means this file's AC-4
+Check the warning on the stage and its **Status** tab first. A decode failure means this file's AC-4
 flavor or APAC layout (HOA, for instance) is not supported yet; an unavailable output usually means the playback mode does not match
 the device. Windows object passthrough needs a device with enough dynamic-object slots (see above).
 To check the file itself first, switch to **Software binaural** — it only needs ordinary headphones.

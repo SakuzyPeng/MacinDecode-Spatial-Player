@@ -1,7 +1,7 @@
 //! The stage, playback bar and keyboard all control the same source clock.
 use super::{
     DecodeMetrics, DecodePhase, Mutation, OutputPhase, PlaybackMode, PlayerApp, PlaylistStep,
-    StatusLine, TimelineInteraction, egui, format_timestamp, playback_mode_label, tr,
+    StatusLine, TimelineInteraction, egui, format_timestamp, tr,
 };
 
 impl PlayerApp {
@@ -37,11 +37,8 @@ impl PlayerApp {
                     (
                         metrics.duration_frames(),
                         metrics.sample_rate(),
-                        metrics.sample_rate() > 0
-                            && self.decoder.snapshot().phase() != DecodePhase::Failed
-                            && metrics
-                                .seekable_from_frame()
-                                .is_some_and(|first| metrics.can_seek_to(first)),
+                        self.decoder.snapshot().phase() != DecodePhase::Failed
+                            && metrics.has_seek_target(),
                     )
                 });
         TransportState {
@@ -81,10 +78,6 @@ impl PlayerApp {
             if !self.demo {
                 self.shuffle_history.clear();
             }
-            let demo = self.demo;
-            self.status = StatusLine::idle(move || {
-                tr::status_playback_mode(playback_mode_label(selected_mode, demo))
-            });
         }
 
         self.timeline_dragging = timeline.dragging;
@@ -131,7 +124,7 @@ impl PlayerApp {
                 self.lyrics.follow_playback();
                 self.playback_restore_pending = true;
                 let time = format_timestamp(target, rate);
-                self.status = StatusLine::idle(move || tr::status_seeking_to(time.as_str()));
+                self.status = StatusLine::notice(move || tr::status_seeking_to(time.as_str()));
             }
             Err(e) => {
                 self.playback_restore_pending = false;

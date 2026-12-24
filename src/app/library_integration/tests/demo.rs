@@ -790,6 +790,110 @@ fn switching_room_rates_rebuilds_at_the_presented_source_position() {
     );
 }
 
+/// Its readings are in the diagnostics. Only a stage without sound says so.
+#[test]
+#[cfg(all(feature = "decode", any(macinrender_output, not(spatial_output))))]
+fn a_track_that_simply_plays_has_nothing_to_say() {
+    use crate::backend::OutputPhase;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    settle(&mut app, &ctx);
+    start_demo(&mut app, &ctx);
+    let quiet = |app: &PlayerApp| {
+        app.status.kind == StatusKind::Quiet
+            && app.stage_message().map(|m| m.text)
+                == app.output.snapshot().is_preview().then(tr::preview_silent)
+    };
+    let from = app.output.snapshot().playhead_frames();
+    until(&mut app, &ctx, |a| {
+        // A machine that falls behind has something to say.
+        let output = a.output.snapshot();
+        assert!(output.is_buffering() || quiet(a), "{}", a.status.text.get());
+        output.playhead_frames() > from + 24_000
+    });
+    app.output.pause();
+    app.playback_intent = false;
+    until(&mut app, &ctx, |a| {
+        a.output.snapshot().phase() == OutputPhase::Paused
+    });
+    assert!(quiet(&app));
+}
+
+#[test]
+#[cfg(all(feature = "decode", not(spatial_output)))]
+fn silent_preview_survives_decoder_updates_and_seek_notices() {
+    use crate::backend::OutputPhase;
+    use crate::decoder::{DecodeContainer, DecoderSnapshot};
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    settle(&mut app, &ctx);
+    start_demo(&mut app, &ctx);
+    app.playback_intent = false;
+    app.output.pause();
+    for phase in [OutputPhase::Paused, OutputPhase::Ready] {
+        if phase == OutputPhase::Ready {
+            app.seek_to_frame(240_000, 48_000);
+        }
+        until(&mut app, &ctx, |a| a.output.snapshot().phase() == phase);
+        let revision = app.decoder.revision();
+        until(&mut app, &ctx, |a| a.decoder.revision() > revision);
+        assert_eq!(app.output.snapshot().phase(), phase);
+        assert_eq!(app.stage_message().unwrap().text, tr::preview_silent());
+        assert!(app.notice_since.is_none());
+    }
+
+    let mut metrics = app.decoder.snapshot().metrics().unwrap().clone();
+    metrics.container = DecodeContainer::RawAc4;
+    metrics.seekable_from_frame = None;
+    for error in [None, Some("index read error")] {
+        metrics.indexing = error.is_none();
+        metrics.index_error = error.map(str::to_owned);
+        let decoder = DecoderSnapshot::progress(DecodePhase::Ready, None, metrics.clone());
+        app.status = crate::app::output_status_line(app.output.snapshot(), &decoder);
+        app.notice_since = None;
+        app.time_notice(&ctx);
+        assert_eq!(app.stage_message().unwrap().text, tr::preview_silent());
+        app.notice_since = Instant::now().checked_sub(NOTICE_DELAY);
+        let message = app.stage_message().unwrap();
+        assert!(message.text.contains(&tr::preview_silent()));
+        assert!(
+            message
+                .text
+                .contains(&error.map_or_else(tr::seek_indexing, tr::seek_unavailable))
+        );
+        assert!(!message.warning);
+    }
+}
+
+#[test]
+#[cfg(all(feature = "decode", any(macinrender_output, not(spatial_output))))]
+fn an_empty_seek_index_explains_why_the_timeline_is_disabled() {
+    use crate::decoder::{DecodeContainer, DecoderSnapshot};
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    settle(&mut app, &ctx);
+    start_demo(&mut app, &ctx);
+    let mut metrics = app.decoder.snapshot().metrics().unwrap().clone();
+    metrics.container = DecodeContainer::RawAc4;
+    metrics.seekable_from_frame = None;
+    assert!(metrics.can_seek_to(metrics.duration_frames().unwrap()));
+    assert!(!metrics.has_seek_target());
+    for phase in [DecodePhase::Ready, DecodePhase::EndOfStream] {
+        let decoder = DecoderSnapshot::progress(phase, None, metrics.clone());
+        let line = decoder_status_line(&decoder);
+        assert_eq!(line.kind, StatusKind::Notice);
+        assert_eq!(line.text.get(), tr::seek_no_point());
+    }
+
+    // APAC can seek before its background checkpoints are complete.
+    metrics.container = DecodeContainer::ApacCaf;
+    metrics.indexing = true;
+    metrics.seekable_from_frame = Some(0);
+    assert!(metrics.has_seek_target());
+    let decoder = DecoderSnapshot::progress(DecodePhase::Ready, None, metrics);
+    assert_eq!(decoder_status_line(&decoder).kind, StatusKind::Quiet);
+}
+
 #[test]
 #[cfg(all(feature = "decode", any(macinrender_output, not(spatial_output))))]
 fn transport_shortcuts_and_buttons_step_five_seconds_on_the_source_clock() {
@@ -836,8 +940,14 @@ fn transport_shortcuts_and_buttons_step_five_seconds_on_the_source_clock() {
     press(&mut app, Key::J);
     assert_eq!(target(&app), at + step);
     until(&mut app, &ctx, |a| {
-        a.output.snapshot().phase() == OutputPhase::Paused
-            && a.output.snapshot().playhead_frames() == at + step
+        let output = a.output.snapshot();
+        // After a seek a device waits as Paused, the scene preview as Ready.
+        let waiting = if output.is_preview() {
+            OutputPhase::Ready
+        } else {
+            OutputPhase::Paused
+        };
+        output.phase() == waiting && output.playhead_frames() == at + step
     });
     let _ = ui_frame(&mut app, &ctx, 1., vec![]);
     let output = ui_frame(&mut app, &ctx, 1.1, vec![]);

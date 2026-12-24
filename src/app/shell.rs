@@ -126,6 +126,8 @@ pub(super) struct Shell {
     pub queue_open: bool,
     /// The stage has its own queue view, independent of the library panel.
     pub stage_pane: Pane,
+    /// A click on the warning should reveal it even after scrolling the report.
+    pub reveal_warning: bool,
     /// The size tests draw the settings page at.
     #[cfg(test)]
     pub settings_size: egui::Vec2,
@@ -141,6 +143,7 @@ impl Default for Shell {
             before_stage: None,
             queue_open: false,
             stage_pane: Pane::NowPlaying,
+            reveal_warning: false,
             settings_size: egui::vec2(820.0, 640.0),
         }
     }
@@ -788,7 +791,7 @@ impl PlayerApp {
             {
                 self.shell.open(Page::Playlists);
             }
-        } else if matches!(self.status.kind, super::StatusKind::Warning) {
+        } else if self.status.kind == super::StatusKind::Warning {
             // What went wrong with playback, wherever the user is.
             let message = self.status.text.get();
             let line = Rect::from_min_size(pos2(left, zone.center().y - 8.0), vec2(width, 16.0));

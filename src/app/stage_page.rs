@@ -4,19 +4,22 @@
 //!
 //! The scene and the meter bank to its right are drawn by `draw_scene` and
 //! `draw_meter_bank`, as before.
+use super::diagnostics::{Message, Report};
 use super::pages::button;
 use super::shell::{
     BOTTOM_BAND, CELL, CONTROL_WIDTH, Icon, TOP_BAND, icon_button, paint_icon, text,
 };
-use super::{DecodeMetrics, PlayerApp, StatusKind, egui, mount, theme, tr};
+use super::{DecodeMetrics, NOTICE_DELAY, PlayerApp, StatusKind, egui, mount, theme, tr};
 use crate::decoder::TrackingSummary;
 use crate::playlist_ui::codec_label;
-use crate::ui_kit::menu;
+use crate::ui_kit::{self, menu};
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2, pos2, vec2};
 
 const INSET: f32 = 16.;
-const STATUS_HEIGHT: f32 = 28.;
-const TAB_WIDTH: f32 = 55.;
+/// The panes begin where the small cover above them does, and end with the
+/// buttons beside it.
+pub(crate) const PANE_INSET: f32 = 14.;
+pub(super) const TAB_WIDTH: f32 = 55.;
 const VALUE_END: f32 = TAB_WIDTH * 4.;
 
 #[allow(clippy::cast_precision_loss, reason = "only visible meter slots")]
@@ -89,15 +92,43 @@ impl Pane {
 /// Covers up to a square share one height, so that the rule below stays where
 /// it is from track to track. A taller one gets more board to grow into.
 fn board(zone: Rect, cover: Vec2, credits: f32) -> Rect {
-    // Two cells for the credits, or what a square board leaves of them.
+    // Two cells and a message's row for the credits, or what a square board
+    // leaves of them.
     let spare = zone.height() - zone.width();
-    let credits = credits.max(spare.min(2. * CELL));
+    let credits = credits.max(spare.min(2.5 * CELL));
     // Even very long tags leave the board half of the column's head.
     let room = (zone.height() - credits).max(zone.height() * 0.5);
     // The board on which the cover is as wide as the buttons above. What a
     // tall window has beyond that goes to the board and the credits alike.
     let full = (zone.width() - 2. * INSET) * (cover.y / cover.x).max(1.) + 2. * INSET;
     zone.with_max_y(zone.top() + full.min(room).midpoint(room))
+}
+
+/// The band under a pane's title: its state or its filter, and the place of
+/// [`pane_copy`], which is the same in every pane.
+pub(crate) fn pane_band(ui: &mut egui::Ui) -> (Rect, Rect) {
+    let band = super::settings_rows::band(ui, 45.);
+    let row = band.with_max_y(band.bottom() - 1.);
+    let row = row.shrink2(vec2(PANE_INSET, 7.));
+    let button = row.with_min_x(row.right() - 102.);
+    (row.with_max_x(button.left() - 6.), button)
+}
+
+/// The band's button: it copies the whole of what the pane shows.
+pub(crate) fn pane_copy(
+    ui: &mut egui::Ui,
+    place: Rect,
+    id: egui::Id,
+    report: impl FnOnce() -> String,
+) {
+    let label = if ui_kit::copied(ui, id) {
+        tr::stage_copied()
+    } else {
+        tr::bitstream_copy_report()
+    };
+    if button(ui, place, &label, false, true).clicked() {
+        ui_kit::copy(ui, id, report());
+    }
 }
 
 fn hline(painter: &egui::Painter, left: f32, right: f32, y: f32, colour: Color32) {
@@ -176,11 +207,17 @@ impl PlayerApp {
                 let rhythm = Rhythm::new(body, count, ui.pixels_per_point());
                 let table = body.with_min_y(rhythm.table_top);
                 self.draw_stage_table(ui, table);
-                let status = body
-                    .with_min_y(table.top() - STATUS_HEIGHT)
-                    .with_max_y(table.top());
-                self.draw_stage_status(ui, status);
-                self.draw_stage_head(ui, body.with_max_y(status.top()), tracking, rhythm.mini);
+                // A message takes one more row of the table while it stands.
+                // What ends above either of them leaves its upper line alone.
+                let head = body.with_max_y(table.top() - 1.);
+                let row = table.translate(vec2(0., -table.height() / 4.));
+                let row = row.with_max_y(table.top());
+                let free = if self.draw_stage_message(ui, row) {
+                    row.top() - 1.
+                } else {
+                    head.bottom()
+                };
+                self.draw_stage_head(ui, head, free, tracking, rhythm.mini);
             });
     }
 
@@ -241,7 +278,7 @@ impl PlayerApp {
                 self.shell.stage_pane == pane,
                 enabled,
             );
-            if pane == Pane::Diagnostics && matches!(self.status.kind, StatusKind::Warning) {
+            if pane == Pane::Diagnostics && self.status.kind == StatusKind::Warning {
                 ui.painter().rect_filled(
                     Rect::from_center_size(
                         pos2(cell.right() - 5., cell.center().y - 10.),
@@ -415,14 +452,16 @@ impl PlayerApp {
             }
             (title.into_owned(), detail)
         } else {
-            (tr::shell_nothing_playing(), String::new())
+            (tr::shell_nothing_playing(), tr::status_add_or_drop())
         }
     }
 
+    /// `free` is where a message begins, or the end of the zone without one.
     fn draw_stage_head(
         &mut self,
         ui: &mut egui::Ui,
         zone: Rect,
+        free: f32,
         tracking: Option<TrackingSummary>,
         header_height: f32,
     ) {
@@ -431,7 +470,7 @@ impl PlayerApp {
         if pane != Pane::NowPlaying {
             let header = zone.with_max_y(zone.top() + header_height);
             self.pane_header(ui, header, pane, &title);
-            let body = zone.with_min_y(header.bottom());
+            let body = zone.with_min_y(header.bottom()).with_max_y(free);
             if body.height() > 0. {
                 self.pane_content(ui, body, pane, tracking);
             }
@@ -450,27 +489,42 @@ impl PlayerApp {
             ui.painter().layout_job(job)
         };
         let title = wrap(title, 15., theme::TEXT);
-        let detail = (!detail.is_empty()).then(|| wrap(detail, 11.5, theme::TEXT_SECONDARY));
+        let mut detail = (!detail.is_empty()).then(|| wrap(detail, 11.5, theme::TEXT_SECONDARY));
         // Centre the visible glyphs as a group. Font line boxes can leave
         // uneven space above and below a mix of CJK and Latin characters.
         let below = vec2(0., title.size().y + 5.);
-        let mut ink = title.mesh_bounds;
-        if let Some(line) = &detail {
-            ink = ink.union(line.mesh_bounds.translate(below));
-        }
-        if !ink.is_positive() {
-            ink = title.rect;
-        }
-        let height = ink.height();
+        let glyphs = |detail: Option<&std::sync::Arc<egui::Galley>>| {
+            let mut ink = title.mesh_bounds;
+            if let Some(line) = detail {
+                ink = ink.union(line.mesh_bounds.translate(below));
+            }
+            if ink.is_positive() { ink } else { title.rect }
+        };
+        let mut ink = glyphs(detail.as_ref());
         let padding = 10.;
 
         // Give wrapped credits their measured height before sizing the board.
         if self.preferences.lyrics.style.cover {
             // Short credits keep a slot of 56 pt.
-            area.min.y = self.stage_cover(ui, zone, (height + 2. * padding).max(56.));
+            let slot = (ink.height() + 2. * padding).max(56.);
+            area.min.y = self.stage_cover(ui, zone, slot);
         } else {
             self.set_cover_dock(None);
         }
+        // A message moves the credits only where the two would touch, and the
+        // cover never. A short artist line can give way to the message in a
+        // small window. Keep wrapped credits together in the scrolling area.
+        if free < zone.bottom() && area.center().y + ink.height() / 2. + padding > free {
+            area.max.y = free;
+            if ink.height() > area.height()
+                && title.rows.len() == 1
+                && detail.as_ref().is_some_and(|line| line.rows.len() == 1)
+            {
+                detail = None;
+                ink = glyphs(None);
+            }
+        }
+        let height = ink.height();
 
         let paint = |painter: &egui::Painter, top: f32| {
             let origin = pos2(area.center().x, top - ink.top());
@@ -483,7 +537,7 @@ impl PlayerApp {
             paint(&ui.painter_at(zone), area.center().y - height / 2.);
         } else {
             // Keep the table and controls fixed while the whole tag remains readable.
-            let scroll = zone.with_min_y(area.top());
+            let scroll = Rect::from_x_y_ranges(zone.x_range(), area.y_range());
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(scroll));
             child.set_clip_rect(scroll.intersect(ui.clip_rect()));
             egui::ScrollArea::vertical()
@@ -504,16 +558,28 @@ impl PlayerApp {
         hline(&painter, bar.left(), bar.right(), bar.bottom(), theme::RULE);
         let center = bar.center().y;
         let left = if self.preferences.lyrics.style.cover {
-            let slot = Rect::from_center_size(pos2(bar.left() + 34., center), vec2(40., 40.));
+            let slot = pos2(bar.left() + PANE_INSET + 20., center);
+            let slot = Rect::from_center_size(slot, vec2(40., 40.));
             self.small_cover(ui, slot);
             slot.right() + 10.
         } else {
             self.set_cover_dock(None);
-            bar.left() + 14.
+            bar.left() + PANE_INSET
         };
-        let close = Rect::from_center_size(pos2(bar.right() - 29., center), vec2(30., 30.));
+        let close =
+            Rect::from_center_size(pos2(bar.right() - PANE_INSET - 15., center), vec2(30., 30.));
         let open = close.translate(vec2(-36., 0.));
-        let width = open.left() - left - 8.;
+        let action = match pane {
+            Pane::Queue => Some((
+                Icon::Playlists,
+                tr::shell_queue_open_list(),
+                self.library.playing.is_some(),
+            )),
+            Pane::Bitstream => Some((Icon::OpenWindow, tr::stage_open_window(), true)),
+            Pane::Diagnostics | Pane::NowPlaying => None,
+        };
+        let end = if action.is_some() { open } else { close };
+        let width = end.left() - left - 8.;
         let label = match pane {
             Pane::Queue => {
                 self.library
@@ -553,21 +619,13 @@ impl PlayerApp {
             Sense::hover(),
         )
         .on_hover_text(format!("{label}\n{title}"));
-        let (icon, action, enabled) = if pane == Pane::Queue {
-            (
-                Icon::Playlists,
-                tr::shell_queue_open_list(),
-                self.library.playing.is_some(),
-            )
-        } else {
-            (Icon::OpenWindow, tr::stage_open_window(), true)
-        };
-        if icon_button(ui, open, icon, enabled, false, false, &action).clicked() {
-            match pane {
-                Pane::Queue => self.show_queue(),
-                Pane::Bitstream => self.bitstream_details_open = true,
-                Pane::Diagnostics => self.diagnostics_open = true,
-                Pane::NowPlaying => {}
+        if let Some((icon, name, enabled)) = action
+            && icon_button(ui, open, icon, enabled, false, false, &name).clicked()
+        {
+            if pane == Pane::Queue {
+                self.show_queue();
+            } else {
+                self.bitstream_details_open = true;
             }
         }
         if icon_button(
@@ -621,13 +679,15 @@ impl PlayerApp {
                 }
             }
             Pane::Diagnostics => {
-                super::diagnostics::draw_sidebar(
-                    &mut child,
+                let report = Report::new(
                     self.backend,
                     self.decoder.snapshot(),
                     self.output.snapshot(),
                     tracking,
+                    self.stage_message(),
                 );
+                let reveal = std::mem::take(&mut self.shell.reveal_warning);
+                super::diagnostics::draw(&mut child, &report, reveal);
             }
             Pane::NowPlaying => {}
         }
@@ -709,50 +769,87 @@ impl PlayerApp {
         self.draw_leveling_cells(ui, loudness[0], lines, loudness[1]);
     }
 
-    /// The status line: what the player is doing, or what went wrong.
-    fn draw_stage_status(&mut self, ui: &mut egui::Ui, zone: Rect) {
-        let painter = ui.painter_at(zone);
-        let colour = if matches!(self.status.kind, StatusKind::Warning) {
-            theme::WARNING
+    /// The silent preview is a property of the current output. Its snapshot
+    /// can stay still while decoder updates replace the transient status.
+    pub(super) fn stage_message(&self) -> Option<Message> {
+        let stands = match self.status.kind {
+            StatusKind::Quiet => false,
+            StatusKind::Notice => self
+                .notice_since
+                .is_some_and(|since| since.elapsed() >= NOTICE_DELAY),
+            StatusKind::Warning => true,
+        };
+        let warning = self.status.kind == StatusKind::Warning;
+        let preview = self.output.snapshot().is_preview() && !warning;
+        let text = match (preview, stands) {
+            (false, false) => return None,
+            (false, true) => self.status.text.get(),
+            (true, false) => tr::preview_silent(),
+            (true, true) => format!("{} · {}", tr::preview_silent(), self.status.text.get()),
+        };
+        Some(Message { text, warning })
+    }
+
+    /// Open the diagnostics. In a narrow window the lyrics inspector gives the
+    /// column its space back.
+    pub(super) fn show_diagnostics(&mut self, ctx: &egui::Context) {
+        if self.lyrics_need_space(ctx.content_rect().width() - CONTROL_WIDTH) {
+            self.lyrics.open = false;
+        }
+        self.shell.stage_pane = Pane::Diagnostics;
+    }
+
+    /// A message in the table's columns, on a row of its own above it. The
+    /// diagnostics show it themselves, in full.
+    fn draw_stage_message(&mut self, ui: &mut egui::Ui, row: Rect) -> bool {
+        if self.shell.stage_pane == Pane::Diagnostics {
+            return false;
+        }
+        let Some(Message {
+            text: message,
+            warning,
+        }) = self.stage_message()
+        else {
+            return false;
+        };
+        let painter = ui.painter_at(row.expand(1.));
+        hline(&painter, row.left(), row.right(), row.top(), theme::RULE);
+        let [name, cell] = super::settings_rows::cut(ui, row, TAB_WIDTH + 0.5);
+        let (mark, ink) = if warning {
+            (theme::WARNING, theme::WARNING)
         } else {
-            theme::LABEL
+            (theme::MUTED, theme::TEXT_SECONDARY)
         };
         painter.rect_filled(
-            Rect::from_center_size(
-                pos2(zone.left() + INSET + 3.0, zone.center().y),
-                vec2(6.0, 6.0),
-            ),
-            0.0,
-            self.status.color(),
+            Rect::from_center_size(name.center(), vec2(6., 6.)),
+            0.,
+            mark,
         );
-        let message = self.status.text.get();
         text(
             &painter,
-            pos2(zone.left() + INSET + 14.0, zone.center().y),
-            zone.width() - 2.0 * INSET - 14.0,
+            pos2(cell.left() + 9.5, cell.center().y),
+            cell.width() - 16.,
             &message,
-            FontId::proportional(11.0),
-            colour,
+            FontId::proportional(11.),
+            ink,
         );
-        let warning = matches!(self.status.kind, StatusKind::Warning);
-        let status = ui
-            .interact(
-                zone,
-                ui.id().with("stage-status"),
-                if warning {
-                    Sense::click()
-                } else {
-                    Sense::hover()
-                },
-            )
+        let sense = if warning {
+            Sense::click()
+        } else {
+            Sense::hover()
+        };
+        let response = ui
+            .interact(row, ui.id().with("stage-message"), sense)
             .on_hover_text(message);
         if warning
-            && status
+            && response
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .clicked()
         {
             self.shell.stage_pane = Pane::Diagnostics;
+            self.shell.reveal_warning = true;
         }
+        true
     }
 }
 

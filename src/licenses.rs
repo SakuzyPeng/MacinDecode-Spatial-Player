@@ -380,7 +380,8 @@ fn compiled_capabilities() -> [(Capability, bool); 5] {
     ]
 }
 
-fn environment_summary() -> String {
+/// The version, the system and the features, for a report of a problem.
+pub(crate) fn environment_summary() -> String {
     let caps = i18n::with_language(Language::English, || {
         compiled_capabilities()
             .into_iter()

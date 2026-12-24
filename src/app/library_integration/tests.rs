@@ -3342,18 +3342,18 @@ fn diagnostics_follow_the_interface_language() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, context) = open(dir.path());
     settle(&mut app, &context);
-    let decoder = app.decoder.snapshot().clone();
-    let output = app.output.snapshot().clone();
-    let shown = || {
+    app.shell.enter_stage();
+    app.shell.stage_pane = super::super::stage_page::Pane::Diagnostics;
+    let mut shown = || {
         let mut frame = context.run_ui(
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
-                    egui::vec2(460., 1200.),
+                    egui::vec2(1180., 1200.),
                 )),
                 ..Default::default()
             },
-            |ui| super::super::diagnostics::draw_window(ui, app.backend, &decoder, &output, None),
+            |ui| app.draw_stage_column(ui, None),
         );
         frame.textures_delta.clear();
         painted_text(&frame)
@@ -3370,24 +3370,18 @@ fn diagnostics_follow_the_interface_language() {
     let english = shown();
     for expected in [
         "Playback diagnostics",
-        "SESSION",
+        "Copy report",
+        "DECODER",
         "Not connected",
-        "Spatial stream",
+        "OUTPUT",
         "Playback clock",
-        "Decoder ownership remains independent",
     ] {
         has(&english, expected);
     }
     crate::i18n::with_language(crate::i18n::Language::SimplifiedChinese, || {
         let chinese = shown();
-        for expected in [
-            "播放诊断",
-            "会话",
-            "未连接",
-            "空间流",
-            "播放时钟",
-            "相互独立",
-        ] {
+        for expected in ["播放诊断", "复制报告", "解码", "未连接", "输出", "播放时钟"]
+        {
             has(&chinese, expected);
         }
     });

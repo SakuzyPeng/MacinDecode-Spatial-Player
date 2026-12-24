@@ -624,7 +624,7 @@ impl PlayerApp {
                     .is_configured_for_playback(request, self.decoder.playback_epoch())
             {
                 self.leveling.waiting = true;
-                self.status = StatusLine::idle(self.leveling_status());
+                self.status = StatusLine::notice(self.leveling_status());
             }
         }
         self.leveling.waiting

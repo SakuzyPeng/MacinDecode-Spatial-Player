@@ -92,8 +92,8 @@ cargo test decoder::tests::scene_queue_is_bounded_to_two_seconds_and_pop_release
 cargo test -p macindecode-windows-spatial-audio
 ```
 
-`default-members` is `[".", "crates/windows-spatial-audio"]`, so a bare `cargo test` does not run
-`macindecode-macinrender`'s own tests; ask for `-p macindecode-macinrender` (which needs the native
+`default-members` is `[".", "crates/media-controls", "crates/windows-spatial-audio"]`, so a bare `cargo test`
+does not run `macindecode-macinrender`'s own tests; ask for `-p macindecode-macinrender` (which needs the native
 library built, see below).
 
 ### Build inputs the repository does not carry
@@ -194,8 +194,8 @@ eframe runs **no egui pass at all** while the window is minimized or hidden, so 
 repaint requests, and `ui()` only draws. `tick()` order is `poll_library` → the four managed-folder
 pickers (`poll_sofa_picker`, `poll_hptf_picker`, `poll_room_picker`, `poll_skin_picker`) →
 `sync_inspection` → `sync_decoder` → (`restore_session_seek` or `sync_output`) →
-`LibraryController::report_playback` → `tick_leveling` → `sync_lyrics` → `persist_state`. A demo that
-the current output settings cannot play skips `sync_decoder` and `sync_output` and only polls the
+`LibraryController::report_playback` → `tick_leveling` → `sync_lyrics` → `time_notice` →
+`persist_state`. A demo that the current output settings cannot play skips `sync_decoder` and `sync_output` and only polls the
 output. The order matters: `sync_output` reads the decoder's phase and current key, and calls
 `sync_leveling` before configuring an output so that Wait can hold playback until the track's gain is
 known. `tick_leveling` keeps batch measurements running with no output device and while the window is
@@ -242,21 +242,34 @@ each frame.
 - `head_tracking::HeadTracker` — its own clock, independent of egui repainting. Whether its pose means
   anything is `SpatialBackendKind::carries_head_orientation()`; the tracker's own enable, the Head page,
   its PoseBridge tools and the scene header puck all ask that one function, because under every other
-  mode it publishes an identity pose that a control surface must not draw as an orientation. The
-  listener keys in `app/head_puck.rs` are the only ones the main window answers on every page: read
-  before the panels and only while `egui_wants_keyboard_input()` is false, so a bare letter never
-  reaches a shortcut and a text field at once. Other keys belong to one place — selection keys in the
-  song and playlist tables, Escape on the stage column and in Manage playlists, Space and Escape in the
-  export window (`export_window/timeline.rs`) — and check for an open popup or modal where they could
-  act underneath one.
+  mode it publishes an identity pose that a control surface must not draw as an orientation. OSC `/ypr`
+  (`head_tracking/osc.rs`) is a source of its own, apart from PoseBridge: the tracker's thread owns the UDP
+  socket and binds it only while OSC is selected and the output carries an orientation. It listens on
+  loopback; accepting the network is never saved (`docs/MACINRENDER.md`).
+
+The main window answers two sets of keys on every page, both read in `ui()` before the panels: playback
+(`PlayerApp::transport_shortcuts` in `app/transport.rs`: Space or K, J and L, Command/Ctrl with the left and
+right arrows) and the listener (`app/head_puck.rs`). Playback keys give way to text entry, an open menu, a modal
+and a timeline drag, but not to a focused table row; listener keys are read only while
+`egui_wants_keyboard_input()` is false. A bare letter therefore never reaches a shortcut and a text field at once,
+and a new global key must not collide with either set. Other keys belong to one place — selection keys in the song
+and playlist tables, Escape on the stage column and in Manage playlists, Space and Escape in the export window
+(`export_window/timeline.rs`) — and check for an open popup or modal where they could act underneath one.
+
+Every transport control goes through `app::transport` (`run_transport`): the playback bar, the keys and the
+system's media controls. `app::system_media` holds one system session for the main window. Its native callbacks
+only queue commands and wake the window; `logic()` runs them before `tick()` and publishes track, cover and
+position after it, so they work while minimized. It takes the session only once a real output has played: never
+for a restored paused track, the scene preview or the export preview.
 
 ### Window shell and pages
 
 `ui()` draws one page at a time (`app::shell::Page`). The stage page (`app::stage_page` for its left
 column, plus `draw_meter_bank` and `draw_scene`) takes the whole window. The column's `Pane` switches
 between artwork, the playback queue, bitstream fields and live diagnostics. The library and stage share
-queue rows. The sidebar and separate windows share inspection results and diagnostic readings, with
-independent visibility. Placing artwork on the wall keeps the sidebar cover available for zoom. Every
+queue rows. The bitstream pane and its window share inspection results, with independent visibility. The
+diagnostics are a pane only; `app::diagnostics::Report` is one list, drawn and copied from. Placing
+artwork on the wall keeps the sidebar cover available for zoom. Every
 other page sits between the 84 px navigation rail and the 93 px playback bar (`app::shell`).
 `app::pages` draws the albums wall, an album, songs, artists, an artist, search, favourites and
 playlists from the immutable `library::catalog::Catalog`, which `player-library` rebuilds when it goes
@@ -277,8 +290,14 @@ at its own ratio in a window cut out of it. `lyrics::paint` cuts the same window
 `Frame::cover` is the picture alone and `Frame::mount` what surrounds it; place text beside the mount, not the
 picture. Black bars inside a picture belong to it and are never trimmed.
 
-Only three things open a separate viewport: Bitstream details, Playback diagnostics
-(`draw_bitstream_details_window` / `draw_diagnostics_window` in `app.rs`) and Export Video. Everything
+A track that simply plays has no status text: `StatusLine` (`app.rs`) is `Quiet`, and its readings are in the
+diagnostics. A `Notice` — work in progress, or something this track or build cannot do — appears once it has stood
+for `NOTICE_DELAY`, a `Warning` at once and on the playback bar too. On the stage a message takes one more row of
+the table under the cover (`draw_stage_message`), and the cover never moves for it. The silent preview
+label comes directly from the output snapshot so a decoder update cannot clear it or restart the notice timer.
+
+Only two things open a separate viewport: Bitstream details (`draw_bitstream_details_window` in `app.rs`, which is
+also how the playlists page looks into a file that isn't playing) and Export Video. Everything
 else is drawn in the main window, whatever its module is called: settings (`app::settings_window`) is a
 page, the PoseBridge tools (`posebridge/ui.rs`) sit in its Head section, Manage playlists
 (`playlist_ui/manager.rs`) replaces the right-hand playlist pane, and the queue and lyrics are side
@@ -300,11 +319,9 @@ its own. A long explanation is the hint, a name or a note is never cut at any su
 fit becomes a menu, and a button with nothing to do is only its name. Dialogs over the page take the place of the
 left half and its button slots.
 
-The stage column's diagnostics pane and the export inspector run inside
-`ui_kit::ruled`, a UI-thread scope in which `card` / `card_flush` / `hairline` draw ruled regions rather
-than boxes. The separate diagnostics window and the stage pane share one ordered list of readings
-(`app::diagnostics`); the window sets them as table rows on `settings_rows::Readings`, the columns the
-bitstream window uses too.
+The export inspector runs inside `ui_kit::ruled`, a UI-thread scope in which `card_flush` / `hairline`
+draw ruled regions rather than boxes. The stage's bitstream and diagnostics panes begin with the same band
+(`stage_page::pane_band`, with `pane_copy` at its end); the bitstream window is laid out on `settings_rows::Readings`.
 Settings search matches a hand-written index (`app::settings_window::search`), since a closed
 section draws nothing. Design A's rules (no rounded corners or circles, ruled regions, the 57/93 px
 bands, boxed controls, `theme` tokens only) are in `docs/LIBRARY_PLAN.md`. The test harness draws pages
@@ -393,7 +410,7 @@ Session.
 
 ### unsafe boundary
 
-The main crate is `unsafe_code = "forbid"` (both `Cargo.toml` lints and `main.rs`). Three crates hold
+The main crate is `unsafe_code = "forbid"` (both `Cargo.toml` lints and `main.rs`). Four crates hold
 all of it, each `unsafe_op_in_unsafe_fn = "deny"` and each exposing a safe surface:
 
 - `crates/windows-spatial-audio` — COM, WASAPI, raw buffers (`Renderer`, `SpatialSource`,
@@ -407,6 +424,9 @@ all of it, each `unsafe_op_in_unsafe_fn = "deny"` and each exposing a safe surfa
   executable (`Contents/Frameworks/video-export` in the macOS bundle, the Cargo `OUT_DIR` copy in a dev
   build). `external.rs` drives a user-chosen `ffmpeg` with 10-bit `libx265` as a child process instead.
   Only `src/export.rs`, `src/export/` and the install check call it.
+- `crates/media-controls` — the system's media session: `MPRemoteCommandCenter` / `MPNowPlayingInfoCenter` on
+  macOS (`now_playing.m`), SMTC on Windows (`Session`, `Command`, `Playback`, `Track`). `Session` exists only on
+  those two. `app/system_media.rs` is its only user; `Command` is also the app's `TransportAction`.
 
 ### Four Scene producers
 
@@ -670,7 +690,7 @@ conjunctions by hand.
   `"--cfg=video_export"` added to that `rustflags` list, and `VIDEO_EXPORT_DEV_RUNTIME` set to any
   path, since `crates/video-export` reads it with `env!` even where its SDK does not exist.
 - **`spatial_output`** = the union, i.e. *some* real output exists. Deliberately rare now (a repaint
-  cadence and a few test gates) — prefer the specific gate that matches the code you are writing.
+  cadence, `app::system_media` and a few test gates) — prefer the specific gate that matches the code you are writing.
 
 Bare Windows checks (`target_os = "windows"` or `windows`) survive only where the OS itself is the
 subject, for example native paths, share-mode file opening in `media.rs`, the 8.1.4.4 entry in

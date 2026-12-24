@@ -124,14 +124,38 @@ pub fn paint_disclosure_icon(ui: &mut Ui, response: &Response, center: Pos2, ope
     );
 }
 
+/// Put `text` on the clipboard and let [`copied`] say so of `id`.
+pub fn copy(ui: &Ui, id: egui::Id, text: String) {
+    ui.ctx().copy_text(text);
+    let until = ui.input(|input| input.time) + 1.5;
+    ui.data_mut(|data| data.insert_temp(egui::Id::new("copied"), (id, until)));
+    ui.ctx().request_repaint();
+}
+
+/// Whether `id` is what was copied last, a moment ago.
+pub fn copied(ui: &Ui, id: egui::Id) -> bool {
+    let last = ui.data(|data| data.get_temp::<(egui::Id, f64)>(egui::Id::new("copied")));
+    let Some((last, until)) = last else {
+        return false;
+    };
+    let rest = until - ui.input(|input| input.time);
+    if last != id || rest <= 0. {
+        return false;
+    }
+    ui.request_repaint_after(std::time::Duration::from_secs_f64(rest));
+    true
+}
+
+#[cfg(video_export)]
 thread_local! {
     static RULED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Draw `contents` with cards as ruled regions (design A, rule 2: regions
-/// are divided by lines, not raised as boxes). The stage's diagnostics and
-/// the export inspector use it; windows drawn outside keep their cards.
-/// UI-thread only, like the interface language.
+/// are divided by lines, not raised as boxes). The export inspector uses it;
+/// what is drawn outside keeps its cards. UI-thread only, like the interface
+/// language.
+#[cfg(video_export)]
 pub fn ruled<R>(contents: impl FnOnce() -> R) -> R {
     struct Restore(bool);
     impl Drop for Restore {
@@ -143,16 +167,16 @@ pub fn ruled<R>(contents: impl FnOnce() -> R) -> R {
     contents()
 }
 
+#[cfg(video_export)]
 fn is_ruled() -> bool {
     RULED.with(std::cell::Cell::get)
 }
 
 /// A ruled region: no fill or frame of its own, and one rule under it across
 /// the whole visible width.
-fn region<R>(ui: &mut Ui, margin: i8, contents: impl FnOnce(&mut Ui) -> R) -> R {
-    let shown = egui::Frame::NONE
-        .inner_margin(egui::Margin::symmetric(0, margin))
-        .show(ui, contents);
+#[cfg(video_export)]
+fn region<R>(ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> R) -> R {
+    let shown = egui::Frame::NONE.show(ui, contents);
     let y = shown.response.rect.bottom() - 0.5;
     let clip = ui.clip_rect();
     ui.painter().line_segment(
@@ -162,30 +186,19 @@ fn region<R>(ui: &mut Ui, margin: i8, contents: impl FnOnce(&mut Ui) -> R) -> R 
     shown.inner
 }
 
-pub fn card<R>(ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> R) -> R {
+#[cfg(video_export)]
+pub fn card_flush<R>(ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> R) -> R {
     if is_ruled() {
-        return region(ui, 14, contents);
+        return region(ui, contents);
     }
     egui::Frame::NONE
         .fill(theme::SURFACE)
         .stroke(Stroke::new(1.0, theme::BORDER))
-        .inner_margin(egui::Margin::same(14))
         .show(ui, contents)
         .inner
 }
 
 #[cfg(video_export)]
-pub fn card_flush<R>(ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> R) -> R {
-    if is_ruled() {
-        return region(ui, 0, contents);
-    }
-    egui::Frame::NONE
-        .fill(theme::SURFACE)
-        .stroke(Stroke::new(1.0, theme::BORDER))
-        .show(ui, contents)
-        .inner
-}
-
 pub fn hairline(ui: &mut Ui) {
     let width = ui.available_width().max(1.0);
     let (mut rect, _) = ui.allocate_exact_size(egui::vec2(width, 1.0), Sense::hover());

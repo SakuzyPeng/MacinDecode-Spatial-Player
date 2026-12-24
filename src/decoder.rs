@@ -52,7 +52,7 @@ pub enum DecodeContainer {
     ///
     /// It enters the pipeline downstream of Core, so it exercises everything
     /// from the FIFO outwards and nothing before it. The label is what the
-    /// status line shows, and it says so: a demo that read as a decode result
+    /// diagnostics show, and it says so: a demo that read as a decode result
     /// would be claiming something about the decoder that it cannot support.
     Generated,
 }
@@ -345,6 +345,15 @@ impl DecodeMetrics {
 
     pub const fn target_frame(&self) -> u64 {
         self.target_frame
+    }
+
+    /// The timeline needs a usable starting point. An empty index can still
+    /// report a duration and accept a seek to the end of the stream.
+    pub(crate) fn has_seek_target(&self) -> bool {
+        self.sample_rate > 0
+            && self
+                .seekable_from_frame()
+                .is_some_and(|first| self.can_seek_to(first))
     }
 
     pub fn can_seek_to(&self, target_frame: u64) -> bool {
