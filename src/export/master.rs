@@ -19,6 +19,38 @@ use std::{
     sync::{Arc, atomic::AtomicBool},
 };
 
+#[derive(Clone, Copy)]
+enum Palette {
+    Instruments,
+    Amber,
+}
+
+const AMBER: Color32 = Color32::from_rgb(211, 148, 81);
+const MIST_BLUE: Color32 = Color32::from_rgb(132, 159, 175);
+const TERRACOTTA: Color32 = Color32::from_rgb(203, 121, 96);
+const WARM_GREY: Color32 = Color32::from_rgb(184, 174, 160);
+
+// A vocal ambience return belongs to the room, leaving the lead as the
+// only red accent. Untagged sources stay in the main warm colour.
+fn amber_colour(name: &str) -> Color32 {
+    let name = name.to_ascii_lowercase();
+    let has = |words: &[&str]| {
+        name.split(|c: char| !c.is_alphanumeric())
+            .any(|token| words.contains(&token))
+    };
+    if has(&["residual"]) {
+        WARM_GREY
+    } else if has(&[
+        "ambience", "ambiance", "ambient", "hall", "reverb", "return",
+    ]) {
+        MIST_BLUE
+    } else if has(&["vocal", "vocals", "voice", "solo"]) {
+        TERRACOTTA
+    } else {
+        AMBER
+    }
+}
+
 // ADM names are free text. Match whole tokens so "bass" does not match
 // "bassoon", and leave unknown sources in the usual stage accent.
 fn instrument_colour(name: &str) -> Color32 {
@@ -57,10 +89,17 @@ fn instrument_colour(name: &str) -> Color32 {
     Color32::from_rgb(r, g, b)
 }
 
-fn palette(stream: Stream) -> Result<BTreeMap<u64, Color32>, String> {
+fn palette(stream: Stream, style: Palette) -> Result<BTreeMap<u64, Color32>, String> {
+    let (colour, bed_colour) = match style {
+        Palette::Instruments => (
+            instrument_colour as fn(&str) -> Color32,
+            crate::theme::ACCENT,
+        ),
+        Palette::Amber => (amber_colour as fn(&str) -> Color32, AMBER),
+    };
     let mut colours: BTreeMap<_, _> = stream
         .object_names()
-        .map(|(id, name)| (id, instrument_colour(name)))
+        .map(|(id, name)| (id, colour(name)))
         .collect();
     let bed = stream.sounding_bed()?;
     eprintln!(
@@ -68,7 +107,7 @@ fn palette(stream: Stream) -> Result<BTreeMap<u64, Color32>, String> {
         colours.len(),
         bed.len()
     );
-    colours.extend(bed.into_iter().map(|id| (id, crate::theme::ACCENT)));
+    colours.extend(bed.into_iter().map(|id| (id, bed_colour)));
     Ok(colours)
 }
 
@@ -97,14 +136,15 @@ fn preset(mut c: Config, compact: bool) -> Config {
 pub fn command() -> Result<(), String> {
     let args: Vec<_> = std::env::args_os().skip(2).map(PathBuf::from).collect();
     let [settings_path, master, companion, output, options @ ..] = args.as_slice() else {
-        return Err("Usage: --export-master SETTINGS.json MASTER.wav COMPANION.m4a OUTPUT.mp4 [--compact] [--lyrics FILE.lrc] [--prefix-frames COUNT]".into());
+        return Err("Usage: --export-master SETTINGS.json MASTER.wav COMPANION.m4a OUTPUT.mp4 [--compact | --compact-amber] [--lyrics FILE.lrc] [--prefix-frames COUNT]".into());
     };
     if output.try_exists().map_err(|e| e.to_string())? {
         return Err(format!("Output already exists: {}", output.display()));
     }
-    let (compact, options) = match options {
-        [flag, rest @ ..] if flag == "--compact" => (true, rest),
-        _ => (false, options),
+    let (style, options) = match options {
+        [flag, rest @ ..] if flag == "--compact" => (Some(Palette::Instruments), rest),
+        [flag, rest @ ..] if flag == "--compact-amber" => (Some(Palette::Amber), rest),
+        _ => (None, options),
     };
     let (lyrics, prefix) = options_from(options)?;
     let request = request(
@@ -114,7 +154,7 @@ pub fn command() -> Result<(), String> {
         output,
         lyrics,
         prefix,
-        compact,
+        style,
     )?;
     let mut last = None;
     run(&request, &Arc::new(AtomicBool::new(false)), |progress| {
@@ -162,8 +202,9 @@ fn request(
     output: &Path,
     lyrics: &Path,
     prefix: Option<u64>,
-    compact: bool,
+    style: Option<Palette>,
 ) -> Result<Request, String> {
+    let compact = style.is_some();
     let prefs = preferences::read_document(settings_path)?;
     let settings = preset(prefs.video_export, compact);
     let mut audio = prefs.output;
@@ -212,7 +253,7 @@ fn request(
         settings.orbit_period,
         assets.lyrics.is_some()
     );
-    let compact_palette = compact.then(|| palette(stream)).transpose()?;
+    let compact_palette = style.map(|style| palette(stream, style)).transpose()?;
     let base = Camera::from_state(settings.base_camera.unwrap_or(prefs.camera));
     let base = if compact {
         base.with_angles(base.azimuth_degrees(), 26.)
@@ -261,6 +302,17 @@ fn request(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn amber_palette_separates_leads_from_their_returns() {
+        assert_eq!(amber_colour("vocals_vocals:direct"), TERRACOTTA);
+        assert_eq!(amber_colour("vocals_vocals:ambience R"), MIST_BLUE);
+        assert_eq!(amber_colour("Hall return 4"), MIST_BLUE);
+        assert_eq!(amber_colour("Residual L"), WARM_GREY);
+        assert_eq!(amber_colour("drums_kick L"), AMBER);
+        assert_eq!(amber_colour("six_stem_guitar R"), AMBER);
+        assert_eq!(amber_colour("unknown"), AMBER);
+    }
 
     #[test]
     fn compact_palette_uses_names_without_confusing_bass_and_bassoon() {
