@@ -210,6 +210,8 @@ fn terms(section: SettingsSection) -> Vec<String> {
             tr::catalog_current_hrir(),
             tr::hrtf_builtin(),
             tr::hrtf_custom(),
+            tr::catalog_import(),
+            tr::catalog_refresh(),
             tr::hrtf_choose(),
             tr::hrtf_use_sadie(),
             tr::hrtf_refresh(),
@@ -379,7 +381,7 @@ mod tests {
 
     #[test]
     fn finds_control_labels_in_every_interface_language() {
-        use SettingsSection::{Head, Headphones, Library, Room, Visual};
+        use SettingsSection::{Head, Headphones, Library, Room, SafHrtf, Visual};
         for language in Language::ALL {
             with_language(language, || {
                 for (label, section) in [
@@ -388,6 +390,8 @@ mod tests {
                     (tr::visual_body_model(), Visual),
                     (tr::room_screen_mapping(), Room),
                     (tr::room_link_lr(), Room),
+                    (tr::catalog_import(), SafHrtf),
+                    (tr::catalog_refresh(), SafHrtf),
                     (tr::hptf_auto_trim(), Headphones),
                     ("HpTF".to_owned(), Headphones),
                     (tr::playlist_scan_again(), Library),
