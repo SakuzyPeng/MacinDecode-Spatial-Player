@@ -20,6 +20,7 @@ headphone compensation appears in only one of them, see [playback modes](#playba
 - [Loudness normalization](#loudness-normalization)
 - [The built-in demo](#the-built-in-demo)
 - [The 3D scene](#the-3d-scene)
+  - [The listener's view](#the-listeners-view)
 - [Lyrics and covers](#lyrics-and-covers)
 - [Visual settings](#visual-settings)
   - [Element labels (IDs)](#element-labels-ids)
@@ -183,7 +184,7 @@ again, click **×** or press `Esc` to return to the large cover.
 The middle column starts with a 57 px scene toolbar showing the listener's heading (a square indicator
 and the yaw), sit down / stand up, the reference-frame counts, the lyrics menu and panel, video export, and the
 `...` menu (diagnostics, the meter bank switch, **Visual settings…**). The 3D scene fills the rest, where every
-object's position is drawn live. The centred camera group moves Reset and projection into the View menu first, followed by the four presets on smaller screens. Use **Meters** when visible or toggle the meter bank in `...`. **Panel** and **Recenter** can also move into the menu.
+object's position is drawn live. The camera group stays centred. When space runs out, Reset and projection move into the View menu first; the counts shorten to **Scene** and **Head** and then move into the menu; the views themselves go last. Use **Meters** when visible or toggle the meter bank in `...`. **Panel** and **Recenter** can also move into the menu.
 Opening the **meter bank** adds a 196 px column on the right: the title and both
 units on top, one row per object sharing the height (scrolling when there are many), and a fixed 93 px block
 for two LFE channels at the bottom, "—" where a channel is absent. See [the meter bank](#the-meter-bank).
@@ -357,7 +358,7 @@ watch how much more, or less, of that height contour you can actually hear.
 
 Drag to **orbit the scene**. Both azimuth and elevation stay where you release the pointer.
 Use `Shift` + drag to pan and scroll to zoom. Select `ISO` / `TOP` / `BACK` / `SIDE` in the scene
-toolbar for a preset view. `RESET` restores the default angles, zoom and pan. The `ORTHO` / `PERSP`
+toolbar for a preset view, or `POV` for [the listener's view](#the-listeners-view). `RESET` restores the default angles, zoom and pan. The `ORTHO` / `PERSP`
 group next to them switches between orthographic and perspective projection. When the toolbar has no
 room for them (a narrow window, or the lyrics panel open), both groups move into **View** in the **...** menu.
 While **Page** displays lyrics or cover art in place of the 3D scene, both groups are hidden.
@@ -432,6 +433,38 @@ Trails clear in two places: when the playback key changes (a seek, a new source)
 
 The scene answers where a sounding object is. How much it is sounding is what the switches below
 decide.
+
+### The listener's view
+
+Click **POV** in the toolbar and the camera flies into the listener's head, to look out from where they are.
+Any other view flies back out, with the projection and zoom as you left them.
+
+**You see a thing where you hear it.** What sounds on the left is on the left of the picture, and what sounds
+high up is high up: the ordinary box draws heights at half their size, but in here objects stand at the
+directions the renderer really uses. [The room view](#the-room-view) places them where they sound to begin
+with. Inside it all six surfaces are there, with the lyrics and the cover on the front wall straight ahead.
+
+**Dragging the picture turns your head, and the sound turns with it.** It does what dragging the indicator in
+the toolbar does: the source becomes Manual, and you stay facing where you let go. The arrow keys, `R` and
+**Recenter** work as before. Double-click an empty part of the scene, or click **POV** once more, to face the
+front as `R` does. A head-locked object now stays put in the picture, because it stays put in your ears.
+
+Where the orientation is not the player's to set, a drag is only a glance. Let go and you face front again:
+
+- **The source is AirPods, PoseBridge or OSC.** Your real head turns, the screen does not, and neither does
+  anything you hear. A picture that turned as well would move everything twice, so it keeps facing front.
+  Press `H` to hold the orientation, and the picture turns to where it was held.
+- **System spatial audio,** and builds that only preview the scene. There the system decides, or there is
+  nothing to hear.
+
+Scroll to widen or narrow the view. There is no panning in here, and the projection switch and **Sit down**
+have nothing to do. An object close to your head fades, so that one cube cannot fill the picture, and trails
+are drawn finer.
+
+The **plan** at the bottom right shows your surroundings from above. The black square is you, the wedge is what the
+picture covers, orange objects are in the picture, and grey ones are beside you, behind you, or above or below it.
+The bottom left gives the direction and the field of view: `az` is positive to the left and `el` upwards, as for an
+object's azimuth and elevation. With the system set to reduce motion, the view changes at once instead of flying.
 
 ## Lyrics and covers
 
@@ -982,6 +1015,7 @@ this program's:
 Arrow keys and dragging both select Manual, which is how you take the orientation back from AirPods.
 With OSC or PoseBridge selected, arrow keys and dragging have no effect. Press `R` or double-click the indicator
 in the stage toolbar to reset the sensor's reference orientation. There is no key for roll.
+Dragging the picture in [the listener's view](#the-listeners-view) turns the head too, but does not take over from AirPods while they track.
 
 Hold lasts only for the current session and does not change the saved orientation source. The status
 reads `Orientation held · H to resume`; the sensor keeps sampling, and resuming uses the same recenter
@@ -1324,6 +1358,10 @@ trails and objects match normal playback. Progress reads **Preparing clip histor
 
 - **Ortho / Persp** switches projection; **Sync from player** copies the main window's current view; **Iso**,
   **Back**, **Side** and **Top** are presets.
+- **POV** looks out of the listener's head, like [the listener's view](#the-listeners-view) on the stage. The
+  listener in the binaural track turns their head with the camera, so through a sway, an orbit or a two-point pan you
+  keep hearing a thing where you see it. Seen from outside they always face front. The original track is turned by
+  whatever plays it, not by the camera.
 - Pick one motion: **Static** holds the view you dragged to; **Sway** swings left–right (**Yaw ±°**)
   and up–down (**Pitch ±°**) with a period and a **Sine / Ease² / Linear** curve; **360° orbit** circles the
   scene with a period, a pitch wave and **Clockwise**; **2-point pan** moves between two views.
@@ -1338,7 +1376,8 @@ trails and objects match normal playback. Progress reads **Preparing clip histor
 **Object IDs** puts channel names or object numbers on the cubes, and **+ dB** adds the level.
 **Trails** draws trails and floor marks. **Meters** places the meter bank at the **Bottom**
 or **Right**, in **LUFS-M** or **Fast**, as in the main window's [meter bank](#the-meter-bank); **Title and
-timecode** adds both; with a room loaded, **Physical room** draws it.
+timecode** adds both; with a room loaded, **Physical room** draws it. The listener's view adds **Plan of the
+surroundings**, which decides whether the objects around it are drawn in the bottom right corner.
 
 ### Audio track
 

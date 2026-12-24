@@ -285,6 +285,16 @@ including LFE-only frames, without touching the FIFO. `scene3d::thumbnail` sets 
 uses colour to show measured levels. The thumbnail shares the stage's `SceneRenderer` and has a separate
 offscreen target so it can alternate with the SDR export preview without reallocating either target.
 
+`Preset::Listener` puts the eye in the listener's head (`scene3d::listener`); every other view stands far outside,
+where one direction and one scale hold for the whole scene. Code under `scene3d` must therefore ask `ViewContext`
+for a point's `toward_eye` and `units_per_point_at` instead of reading `direction` and `world_units_per_point`, and
+ask `Camera::faces` before projecting a point. With no `ViewContext::eye` the output is bit for bit what it was before
+there was such a view. The picture shows a thing where it is heard: `scene::object_position` gives up the box's low
+ceiling by `Camera::entered`, and `app::listener_view` decides which way it looks. A drag turns the listener, and the
+sound with them, only where this program holds the head; under a sensor or the system spatializer the picture faces
+front and a drag is a glance that ends with it. An exported binaural track turns with this camera too
+(`offline::Binaural::facing`), block by block.
+
 The stage column's large cover is mounted by `app::mount`: a sheet of board under the top band and the picture
 at its own ratio in a window cut out of it. `lyrics::paint` cuts the same window into every display, so
 `Frame::cover` is the picture alone and `Frame::mount` what surrounds it; place text beside the mount, not the
