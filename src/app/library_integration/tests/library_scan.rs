@@ -1214,7 +1214,7 @@ fn add_album_files_to_new_playlist_in_displayed_order() {
 /// from the song table and the playback bar, its frame from the rows.
 #[test]
 fn dialogs_continue_the_lines_of_the_song_table_and_the_playback_bar() {
-    use crate::ui_kit::tests::{boxes, rules_at, window};
+    use crate::ui_kit::tests::{painted_frame_at, rules_at, window};
     let (_dir, mut app, ctx) = scanned_album();
     until(&mut app, &ctx, |a| a.library.catalog.songs.len() == 2);
     app.shell.page = shell::Page::Songs;
@@ -1245,12 +1245,16 @@ fn dialogs_continue_the_lines_of_the_song_table_and_the_playback_bar() {
         app.handle_playlist_action(crate::playlist_ui::Action::FileDialog(dialog));
         let output = draw(&mut app);
         app.shell.pages.dialog = None;
-        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
-        // Title, question, two files and the buttons.
-        let frame = boxes(&output, screen, 5. * 58. + 1.);
-        let [frame] = frame[..] else {
-            panic!("{width}: {frame:?}");
-        };
+        // The temporary directory can make either path wrap. Locate the
+        // frame by its question and check both edges against the grid.
+        let question = text_at(&output, &tr::library_remove_confirm(songs.len()));
+        let frame = painted_frame_at(&output, question.center());
+        let cells = (frame.height() - 1.) / 58.;
+        assert!(
+            cells >= 5. && (cells - cells.round()).abs() < 0.001,
+            "{width}: {frame:?}"
+        );
+        assert!(frame.bottom() <= height - shell::BOTTOM_BAND);
         let rows = (frame.top() + 1. - 57.) / 58.;
         assert!((rows - rows.round()).abs() < 0.001, "{width}: {frame:?}");
         let on = |lines: &[f32], x: f32| lines.iter().any(|line| (line - x).abs() < 0.01);
