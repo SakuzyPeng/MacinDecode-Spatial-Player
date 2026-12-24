@@ -193,7 +193,11 @@ pub fn shortcut(
                 | Action::Backward
                 | Action::Forward
                 | Action::Previous
-                | Action::Next => return true,
+                | Action::Next
+                | Action::VolumeDown
+                | Action::VolumeUp
+                | Action::Mute
+                | Action::NextView => return true,
             };
             if source.sensor_controlled() {
                 return true;

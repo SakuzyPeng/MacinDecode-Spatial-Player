@@ -134,19 +134,35 @@ impl PlayerApp {
             self.shortcut_row(ui, cell, action, "");
         }
         form::end_group(ui);
-        let hint = tr::shortcuts_listener_hint();
-        let mut cells = form::many(ui, 6);
-        for action in [
-            Action::TurnLeft,
-            Action::TurnRight,
-            Action::LookUp,
-            Action::LookDown,
-            Action::Recenter,
-            Action::Hold,
+        let listener = tr::shortcuts_listener_hint();
+        for (hint, group) in [
+            (
+                "",
+                &[
+                    Action::VolumeDown,
+                    Action::VolumeUp,
+                    Action::Mute,
+                    Action::NextView,
+                ][..],
+            ),
+            (
+                &listener,
+                &[
+                    Action::TurnLeft,
+                    Action::TurnRight,
+                    Action::LookUp,
+                    Action::LookDown,
+                    Action::Recenter,
+                    Action::Hold,
+                ],
+            ),
         ] {
-            self.shortcut_row(ui, cells.next(), action, &hint);
+            let mut cells = form::many(ui, group.len());
+            for &action in group {
+                self.shortcut_row(ui, cells.next(), action, hint);
+            }
+            form::end_group(ui);
         }
-        form::end_group(ui);
         fixed_keys(ui);
     }
 

@@ -76,6 +76,7 @@ camera-listener = 听者
 camera-listener-hint-turns = 从听者的位置看出去。拖动画面转头，声音跟着转
 camera-listener-hint-glance = 从听者的位置看出去。拖动画面看四周，松手回到正前方
 camera-reset = 重置
+camera-next-hint = 按 { $key } 换到下一个视角
 camera-view = 视角
 camera-to-perspective = 切换到透视投影
 camera-to-orthographic = 切换到正交投影

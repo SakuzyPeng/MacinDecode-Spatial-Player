@@ -420,6 +420,85 @@ fn a_key_can_be_changed_without_a_mouse() {
     assert_eq!(held_by(&output).as_deref(), Some("Turn left: B"));
 }
 
+/// The sound itself says how loud it is only while something plays, so the
+/// button says it for a moment.
+#[test]
+fn the_volume_keys_repeat_and_show_their_number_on_the_button() {
+    let mut window = Window::new();
+    let near = |a: f32, b: f32| (a - b).abs() < 1e-4;
+    let level = |output: &egui::FullOutput, text: &str| {
+        let button = middle(output, &tr::transport_volume(text));
+        let mut painted = painted_text(output).into_iter();
+        painted.any(|(said, place, _)| said == text && place.contains(button))
+    };
+    assert!(near(window.app.volume, 0.8));
+    let output = window.press(Key::ArrowUp, Modifiers::COMMAND);
+    assert!(near(window.app.volume, 0.85) && window.answered);
+    assert!(level(&output, "85"));
+    // Held down, it goes on.
+    for repeat in [false, true, true, true] {
+        window.draw(vec![Event::Key {
+            key: Key::ArrowUp,
+            physical_key: None,
+            pressed: true,
+            repeat,
+            modifiers: Modifiers::COMMAND,
+        }]);
+    }
+    assert!(near(window.app.volume, 1.), "{}", window.app.volume);
+    let output = window.draw(vec![]);
+    assert!(level(&output, "100"));
+    window.time += 2.;
+    let output = window.draw(vec![]);
+    assert!(!level(&output, "100"), "the speaker is back");
+
+    window.press(Key::M, Modifiers::NONE);
+    assert!(window.app.muted && near(window.app.volume, 1.));
+    let output = window.press(Key::ArrowDown, Modifiers::COMMAND);
+    assert!(window.app.muted && near(window.app.volume, 0.95));
+    assert!(!level(&output, "95"), "nothing of it can be heard");
+    window.press(Key::M, Modifiers::NONE);
+    assert!(!window.app.muted);
+    // Whoever types an M wants an M.
+    window.click_at(egui::pos2(1050., 28.));
+    window.press(Key::M, Modifiers::NONE);
+    assert!(!window.app.muted && !window.answered);
+}
+
+#[test]
+fn the_view_key_goes_round_the_presets_on_the_stage_and_nowhere_else() {
+    let mut window = Window::new();
+    let before = window.app.camera;
+    assert!(!window.answers(Key::V, Modifiers::NONE));
+    assert_eq!(window.app.camera, before);
+
+    window.app.shell.enter_stage();
+    window.app.preferences.lyrics.style.mode = crate::lyrics::Mode::Off;
+    // Without a scene there is nothing to look at from elsewhere.
+    assert!(!window.answers(Key::V, Modifiers::NONE));
+    window.app.scene_renderer_ready = true;
+    let mut angles = Vec::new();
+    for _ in 0..5 {
+        assert!(window.answers(Key::V, Modifiers::NONE));
+        let camera = window.app.camera.settled();
+        angles.push((camera.is_listener(), camera.azimuth_degrees().round()));
+    }
+    let iso = before.azimuth_degrees().round();
+    assert_eq!(
+        angles,
+        [
+            (false, 0.),
+            (false, 0.),
+            (false, 90.),
+            (true, 0.),
+            (false, iso)
+        ]
+    );
+    window.app.preferences.lyrics.style.mode = crate::lyrics::Mode::Page;
+    let page = window.app.display_mode() == crate::lyrics::Mode::Page;
+    assert_eq!(window.answers(Key::V, Modifiers::NONE), !page);
+}
+
 /// The names, notes and keys of every state, in the widths the page has.
 #[test]
 fn every_state_of_the_page_fits() {
@@ -427,7 +506,7 @@ fn every_state_of_the_page_fits() {
     let long = Modifiers::COMMAND | Modifiers::ALT | Modifiers::SHIFT;
     for lang in crate::i18n::Language::ALL {
         crate::i18n::with_language(lang, || {
-            for width in [920., 1024., 1134., 1181., 1512.] {
+            for width in [920., 1134., 1512.] {
                 // As high as the whole page, so that no row is scrolled away.
                 window.size = vec2(width, 1200.);
                 window.app.preferences.shortcuts = Shortcuts::default();

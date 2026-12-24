@@ -72,6 +72,9 @@ These are the default keys. Change any of them under **Settings → Shortcuts**.
 | Play or pause | Space or `K` | Space or `K` |
 | Back / forward 5 seconds | `J` / `L` | `J` / `L` |
 | Previous / next track | `⌘ ←` / `⌘ →` | `Ctrl ←` / `Ctrl →` |
+| Volume down / up | `⌘ ↓` / `⌘ ↑` | `Ctrl ↓` / `Ctrl ↑` |
+| Mute | `M` | `M` |
+| Next view | `V` | `V` |
 | Turn left / right | `←` / `→` | `←` / `→` |
 | Look up / down | `↑` / `↓` | `↑` / `↓` |
 | Recenter / hold orientation | `R` / `H` | `R` / `H` |
@@ -79,6 +82,10 @@ These are the default keys. Change any of them under **Settings → Shortcuts**.
 They work on every page of the main window. Text and number fields, open menus and modal dialogs keep their keyboard input.
 Turning, recentering and holding need the player to be in charge of the orientation: see
 [Head tracking and listener orientation](#head-tracking-and-listener-orientation).
+The volume moves by 5%, and keeps going while the key is held down. Its button shows the percentage for a moment.
+Turning the volume up ends a mute, turning it down does not.
+**Next view** works on the stage. It goes through the toolbar's presets in order: `ISO`, `TOP`, `BACK`, `SIDE` and
+`POV`. From an angle you dragged to, it starts at `ISO`.
 When the timeline is seekable, **−5** and **+5** beside Play make the same jumps. Repeated presses add up to the earliest seekable position or the end of the track. Seeking while paused leaves playback paused.
 
 **To change a key,** click its box and press the new key or combination. It works at once, and tooltips name the new one.

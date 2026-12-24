@@ -77,6 +77,7 @@ camera-listener = POV
 camera-listener-hint-turns = See the scene from where the listener is. Drag to turn their head and the sound with it
 camera-listener-hint-glance = See the scene from where the listener is. Drag to look around; it faces front again when you let go
 camera-reset = RESET
+camera-next-hint = { $key } goes to the next view
 camera-view = View
 camera-to-perspective = Switch to perspective projection
 camera-to-orthographic = Switch to orthographic projection

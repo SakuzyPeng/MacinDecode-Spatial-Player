@@ -220,6 +220,8 @@ pub(super) enum Icon {
     RepeatOne,
     Volume,
     Muted,
+    /// The volume in percent, for a moment in the place of the speaker.
+    Level(u8),
     Back,
     Add,
     OpenWindow,
@@ -356,6 +358,16 @@ pub(super) fn paint_icon(painter: &egui::Painter, center: Pos2, icon: Icon, colo
                 line(&[p(3.0, -3.0), p(5.0, 0.0), p(3.0, 3.0)]);
                 line(&[p(5.5, -6.0), p(8.5, 0.0), p(5.5, 6.0)]);
             }
+        }
+        Icon::Level(percent) => {
+            let size = if percent < 100 { 13. } else { 11. };
+            painter.text(
+                center,
+                Align2::CENTER_CENTER,
+                percent,
+                FontId::monospace(size),
+                color,
+            );
         }
         Icon::Back => line(&[p(2.0, -6.0), p(-4.0, 0.0), p(2.0, 6.0)]),
         Icon::Close => {
@@ -978,7 +990,7 @@ impl PlayerApp {
                     node.set_keyboard_shortcut(key);
                 });
             }
-            if button.on_hover_text(keys.hint(&name, shortcut)).clicked() {
+            if button.on_hover_text(keys.hint(&name, [shortcut])).clicked() {
                 action = super::transport::command(shortcut);
             }
         }
@@ -1000,29 +1012,39 @@ impl PlayerApp {
         {
             selected_mode = next_repeat(selected_mode, self.demo);
         }
-        let volume_icon = if self.muted || self.volume <= f32::EPSILON {
-            Icon::Muted
-        } else {
-            Icon::Volume
-        };
-        let volume = icon_button(
-            ui,
-            at(8.0),
-            volume_icon,
-            true,
-            false,
-            false,
-            &tr::transport_volume(format!("{:.0}", self.volume * 100.0)),
-        );
+        let level = tr::transport_volume(format!("{:.0}", self.volume * 100.0));
+        let icon = self.volume_icon(ui.ctx());
+        let volume = bare_icon_button(ui, at(8.0), icon, true, false, false, &level)
+            .on_hover_text(super::volume_hint(self.volume, &keys));
         // As high as the timeline's half of the bar, so that the upper border
         // lies on the bar's own line and the lower one on the button's.
         let size = vec2(200., volume.rect.top() - zone.top());
         menu::panel(&volume, size.x, |ui| {
             let (row, _) = ui.allocate_exact_size(size, Sense::hover());
             let rect = Rect::from_center_size(row.center(), vec2(180., 28.));
-            super::volume_control(ui, rect, &mut self.volume, &mut self.muted);
+            super::volume_control(ui, rect, &mut self.volume, &mut self.muted, &keys);
         });
         self.apply_transport(action, &timeline, selected_mode);
+    }
+
+    /// A speaker or, right after a key has changed the volume, its number.
+    /// There is nothing else to see it by while the slider is closed.
+    fn volume_icon(&mut self, ctx: &egui::Context) -> Icon {
+        if self.muted || self.volume <= f32::EPSILON {
+            return Icon::Muted;
+        }
+        let left = self.volume_shown.map(|end| end - ctx.input(|i| i.time));
+        let Some(left) = left.filter(|left| *left > 0.) else {
+            self.volume_shown = None;
+            return Icon::Volume;
+        };
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64(left));
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "from nothing to a hundred percent"
+        )]
+        Icon::Level((self.volume * 100.).round() as u8)
     }
 
     /// Both rows share the version column. The tail has room for long device names.

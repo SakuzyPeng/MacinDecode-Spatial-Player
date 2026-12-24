@@ -20,6 +20,11 @@ pub enum Action {
     Forward,
     Previous,
     Next,
+    VolumeDown,
+    VolumeUp,
+    Mute,
+    /// The next of the stage's views.
+    NextView,
     TurnLeft,
     TurnRight,
     LookUp,
@@ -29,12 +34,17 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Self; 11] = [
+    /// In the order the settings list them.
+    pub const ALL: [Self; 15] = [
         Self::PlayPause,
         Self::Backward,
         Self::Forward,
         Self::Previous,
         Self::Next,
+        Self::VolumeDown,
+        Self::VolumeUp,
+        Self::Mute,
+        Self::NextView,
         Self::TurnLeft,
         Self::TurnRight,
         Self::LookUp,
@@ -51,6 +61,10 @@ impl Action {
             Self::Forward => "forward",
             Self::Previous => "previous",
             Self::Next => "next",
+            Self::VolumeDown => "volume-down",
+            Self::VolumeUp => "volume-up",
+            Self::Mute => "mute",
+            Self::NextView => "next-view",
             Self::TurnLeft => "turn-left",
             Self::TurnRight => "turn-right",
             Self::LookUp => "look-up",
@@ -86,6 +100,10 @@ impl Action {
             Self::Forward => Chord::bare(Key::L),
             Self::Previous => Chord::command(Key::ArrowLeft),
             Self::Next => Chord::command(Key::ArrowRight),
+            Self::VolumeDown => Chord::command(Key::ArrowDown),
+            Self::VolumeUp => Chord::command(Key::ArrowUp),
+            Self::Mute => Chord::bare(Key::M),
+            Self::NextView => Chord::bare(Key::V),
             Self::TurnLeft => Chord::bare(Key::ArrowLeft),
             Self::TurnRight => Chord::bare(Key::ArrowRight),
             Self::LookUp => Chord::bare(Key::ArrowUp),
@@ -114,6 +132,10 @@ impl Action {
             Self::Forward => tr::shortcut_forward(),
             Self::Previous => tr::shortcut_previous(),
             Self::Next => tr::shortcut_next(),
+            Self::VolumeDown => tr::shortcut_volume_down(),
+            Self::VolumeUp => tr::shortcut_volume_up(),
+            Self::Mute => tr::shortcut_mute(),
+            Self::NextView => tr::shortcut_next_view(),
             Self::TurnLeft => tr::shortcut_turn_left(),
             Self::TurnRight => tr::shortcut_turn_right(),
             Self::LookUp => tr::shortcut_look_up(),
@@ -130,6 +152,9 @@ impl Action {
             Self::Forward => tr::shortcut_forward_note(),
             Self::Previous => tr::shortcut_previous_note(),
             Self::Next => tr::shortcut_next_note(),
+            Self::VolumeDown | Self::VolumeUp => tr::shortcut_volume_note(),
+            Self::Mute => tr::shortcut_mute_note(),
+            Self::NextView => tr::shortcut_next_view_note(),
             Self::TurnLeft | Self::TurnRight => tr::shortcut_turn_note(),
             Self::LookUp | Self::LookDown => tr::shortcut_look_note(),
             Self::Recenter => tr::shortcut_recenter_note(),
@@ -455,11 +480,16 @@ impl Shortcuts {
         keys.next().map(Chord::label)
     }
 
-    /// What a button does and, after it, the key that does the same.
-    pub fn hint(&self, text: &str, action: Action) -> String {
-        match self.label(action) {
-            Some(key) => tr::shortcut_hint(key, text),
-            None => text.to_owned(),
+    /// What a control does and, after it, the keys that do the same.
+    pub fn hint<const N: usize>(&self, text: &str, actions: [Action; N]) -> String {
+        let keys: Vec<_> = actions
+            .into_iter()
+            .filter_map(|action| self.label(action))
+            .collect();
+        if keys.is_empty() {
+            text.to_owned()
+        } else {
+            tr::shortcut_hint(keys.join(" / "), text)
         }
     }
 
@@ -568,6 +598,10 @@ mod tests {
             (key(Key::L, &[]), Action::Forward),
             (key(Key::ArrowLeft, &["command"]), Action::Previous),
             (key(Key::ArrowRight, &["command"]), Action::Next),
+            (key(Key::ArrowDown, &["command"]), Action::VolumeDown),
+            (key(Key::ArrowUp, &["command"]), Action::VolumeUp),
+            (key(Key::M, &[]), Action::Mute),
+            (key(Key::V, &[]), Action::NextView),
             (key(Key::ArrowLeft, &[]), Action::TurnLeft),
             (key(Key::R, &[]), Action::Recenter),
             (key(Key::H, &[]), Action::Hold),
@@ -670,8 +704,10 @@ mod tests {
         assert_eq!(keys.keys(Action::Forward), [None]);
         keys.clear(Action::Hold, 0);
         assert_eq!(keys.label(Action::Hold), None);
-        assert_eq!(keys.hint("Hold", Action::Hold), "Hold");
-        assert_eq!(keys.hint("Back", Action::Backward), "Back (J)");
+        assert_eq!(keys.hint("Hold", [Action::Hold]), "Hold");
+        assert_eq!(keys.hint("Back", [Action::Backward]), "Back (J)");
+        let two = [Action::Hold, Action::Mute, Action::Recenter];
+        assert_eq!(keys.hint("Both", two), "Both (M / R)");
         for action in Action::ALL {
             keys.reset(action);
         }
@@ -717,8 +753,8 @@ mod tests {
         assert_eq!(keys.find(key(Key::J, &[])), Some((Action::Next, false)));
         assert_eq!(keys.keys(Action::Backward), [None]);
         // One key for two actions is no longer possible, whoever wrote it.
-        let keys = read(r#"{"next":["M"],"previous":["M"]}"#);
-        assert_eq!(keys.find(key(Key::M, &[])), Some((Action::Next, false)));
+        let keys = read(r#"{"next":["N"],"previous":["N"]}"#);
+        assert_eq!(keys.find(key(Key::N, &[])), Some((Action::Next, false)));
         assert_eq!(keys.keys(Action::Previous), [None]);
     }
 

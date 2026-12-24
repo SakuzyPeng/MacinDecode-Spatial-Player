@@ -201,6 +201,7 @@ impl PlayerApp {
         }
     }
 
+    /// The keys for playback, for the volume and for the view of the stage.
     pub(super) fn transport_shortcuts(&mut self, ctx: &egui::Context) {
         // Playlist rows keep focus after a double-click. Only text entry, a
         // modal or an open menu takes precedence over playback shortcuts.
@@ -212,6 +213,7 @@ impl PlayerApp {
             return;
         }
         let keys = self.preferences.shortcuts;
+        let view = self.shell.page == super::shell::Page::Stage && self.camera_available();
         let actions = ctx.input_mut(|input| {
             let mut actions = Vec::new();
             if input.focused {
@@ -227,10 +229,12 @@ impl PlayerApp {
                         return true;
                     };
                     let asked = keys.asked(*key, *physical_key, *modifiers);
-                    let Some(action) = asked.and_then(|(action, _)| command(action)) else {
+                    let Some((action, _)) = asked.filter(|(action, _)| answers(*action, view))
+                    else {
                         return true;
                     };
-                    if !repeat {
+                    // A key held down repeats, and only the volume goes on.
+                    if !repeat || matches!(action, Action::VolumeDown | Action::VolumeUp) {
                         actions.push(action);
                     }
                     false
@@ -239,13 +243,46 @@ impl PlayerApp {
             actions
         });
         for action in actions {
-            self.run_transport(action);
+            self.run_shortcut(action, ctx);
             ctx.request_repaint();
+        }
+    }
+
+    fn run_shortcut(&mut self, action: Action, ctx: &egui::Context) {
+        match action {
+            Action::VolumeDown | Action::VolumeUp => {
+                let up = action == Action::VolumeUp;
+                super::step_volume(&mut self.volume, &mut self.muted, up);
+                self.volume_shown = Some(ctx.input(|input| input.time) + VOLUME_SHOWN);
+            }
+            Action::Mute => super::toggle_mute(&mut self.volume, &mut self.muted),
+            Action::NextView => {
+                let next = self.camera.next_preset();
+                self.apply_camera_choice(Some(next), ctx);
+            }
+            action => {
+                if let Some(command) = command(action) {
+                    self.run_transport(command);
+                }
+            }
         }
     }
 }
 
-/// What a key asks of the transport. The listener's keys ask nothing.
+/// How long the volume button shows the number that a key has set, in seconds.
+const VOLUME_SHOWN: f64 = 1.2;
+
+/// Whether a key is read here and not with the listener's. The one for the
+/// view is left alone where there is none to change.
+const fn answers(action: Action, view: bool) -> bool {
+    match action {
+        Action::VolumeDown | Action::VolumeUp | Action::Mute => true,
+        Action::NextView => view,
+        action => command(action).is_some(),
+    }
+}
+
+/// What an action asks of the transport, if it is one of its own.
 pub(super) const fn command(action: Action) -> Option<TransportAction> {
     match action {
         Action::PlayPause => Some(TransportAction::Toggle),
@@ -253,7 +290,11 @@ pub(super) const fn command(action: Action) -> Option<TransportAction> {
         Action::Forward => Some(TransportAction::Forward),
         Action::Previous => Some(TransportAction::Previous),
         Action::Next => Some(TransportAction::Next),
-        Action::TurnLeft
+        Action::VolumeDown
+        | Action::VolumeUp
+        | Action::Mute
+        | Action::NextView
+        | Action::TurnLeft
         | Action::TurnRight
         | Action::LookUp
         | Action::LookDown
