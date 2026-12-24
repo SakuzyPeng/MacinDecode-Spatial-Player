@@ -809,7 +809,7 @@ fn transport_shortcuts_and_buttons_step_five_seconds_on_the_source_clock() {
             repeat: false,
             modifiers: Modifiers::NONE,
         });
-        let _ = ctx.run_ui(
+        let mut output = ctx.run_ui(
             egui::RawInput {
                 events: events.into(),
                 ..Default::default()
@@ -818,6 +818,7 @@ fn transport_shortcuts_and_buttons_step_five_seconds_on_the_source_clock() {
                 app.transport_shortcuts(ui.ctx());
             },
         );
+        output.textures_delta.clear();
     };
     press(&mut app, Key::Space);
     until(&mut app, &ctx, |a| {

@@ -5677,10 +5677,11 @@ fn transport_does_not_take_keys_from_editors_or_handle_key_repeats() {
         repeat,
         modifiers: egui::Modifiers::NONE,
     };
-    let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+    let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
         ui.text_edit_singleline(&mut text).request_focus();
     });
-    let _ = ctx.run_ui(
+    output.textures_delta.clear();
+    let mut output = ctx.run_ui(
         egui::RawInput {
             events: vec![event(false), egui::Event::Text(" ".into())],
             ..Default::default()
@@ -5691,9 +5692,10 @@ fn transport_does_not_take_keys_from_editors_or_handle_key_repeats() {
             ui.text_edit_singleline(&mut text).surrender_focus();
         },
     );
+    output.textures_delta.clear();
     assert_eq!(text, " ");
     app.activate_demo(true);
-    let _ = ctx.run_ui(
+    let mut output = ctx.run_ui(
         egui::RawInput {
             events: vec![event(true)],
             ..Default::default()
@@ -5702,5 +5704,6 @@ fn transport_does_not_take_keys_from_editors_or_handle_key_repeats() {
             app.transport_shortcuts(ui.ctx());
         },
     );
+    output.textures_delta.clear();
     assert!(app.playback_intent);
 }
