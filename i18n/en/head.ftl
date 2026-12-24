@@ -21,10 +21,12 @@ head-source-automatic = Auto · AirPods / manual
 head-source-manual = Manual
 head-source-airpods = AirPods
 head-source-posebridge = PoseBridge sensor
+head-source-osc = OSC head tracker (/ypr)
 head-source-off = Fixed orientation
 head-tag-system = System
 head-tag-automatic = Auto
 head-tag-posebridge = PoseBridge
+head-tag-osc = OSC
 head-tag-off = Fixed
 
 ## The head preview's camera.
@@ -39,6 +41,11 @@ head-camera-top = Top
 head-status-bridge-active = PoseBridge tracking
 head-status-bridge-waiting = Connect a PoseBridge sensor
 head-status-bridge-frozen = PoseBridge stale · orientation frozen
+head-status-osc-waiting = Waiting for OSC /ypr
+head-status-osc-active = OSC tracking
+head-status-osc-frozen = OSC timed out · orientation frozen
+head-status-osc-busy = UDP port in use · choose another port
+head-status-osc-error = OSC input failed · retrying
 head-status-fixed = Fixed orientation
 head-status-held = Orientation held · H to resume
 head-status-system = Orientation controlled by the system
@@ -48,6 +55,17 @@ head-status-waiting = Waiting for AirPods · manual active
 head-status-denied = Motion permission denied · manual active
 head-status-disconnected = AirPods unavailable · manual active
 head-status-missing-bundle = AirPods motion requires the packaged app · manual active
+
+## OSC head tracking
+
+head-osc-note = Dolby Atmos Renderer /ypr format
+head-osc-port = UDP port
+head-osc-format = /ypr ,fff · yaw, pitch and roll in degrees
+head-osc-address = Listening address
+head-osc-network = Allow network input
+head-osc-network-note = All IPv4 interfaces until you quit
+head-osc-network-hint = Use only on a trusted network. Send to this computer’s local IPv4 address
+head-osc-expiry = Freeze the current orientation after this long without a valid /ypr message
 
 ## PoseBridge status in the Head tracking page.
 

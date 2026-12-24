@@ -420,7 +420,7 @@ fn head_preview_only_offers_gestures_when_interactive() {
     crate::theme::install(&context);
     for language in crate::i18n::Language::ALL {
         crate::i18n::with_language(language, || {
-            for head_source in [HeadSource::Manual, HeadSource::PoseBridge] {
+            for head_source in [HeadSource::Manual, HeadSource::PoseBridge, HeadSource::Osc] {
                 let mut settings = OutputSettings {
                     head_source,
                     ..Default::default()
@@ -442,6 +442,10 @@ fn head_preview_only_offers_gestures_when_interactive() {
                     shown(&tr::head_drag_hint()),
                     head_source == HeadSource::Manual
                 );
+                let osc = head_source == HeadSource::Osc;
+                assert_eq!(shown(&tr::head_osc_port()), osc);
+                assert_eq!(shown(&tr::head_osc_network()), osc);
+                assert_eq!(shown("127.0.0.1:8000"), osc);
                 assert!(shown(&tr::head_recenter()));
             }
         });

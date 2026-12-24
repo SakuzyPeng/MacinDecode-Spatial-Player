@@ -1170,6 +1170,12 @@ impl PlayerApp {
         // the head lags the person wearing the sensor by whole seconds.
         if head.status.confidence() == crate::head_tracking::Confidence::Tracking {
             context.request_repaint_after(Duration::from_millis(33));
+        } else if showing
+            && self.output.settings().head_source == crate::head_tracking::HeadSource::Osc
+            && head.status.confidence() == crate::head_tracking::Confidence::Degraded
+        {
+            // Pick up the first datagram or recovery promptly while paused.
+            context.request_repaint_after(Duration::from_millis(100));
         }
         if self.output.room_switch_pending() {
             context.request_repaint_after(Duration::from_millis(100));
@@ -1965,12 +1971,11 @@ impl PlayerApp {
     /// Recentre the listener, from wherever it was asked for.
     ///
     /// A manual recentre *is* a manual pose of zero, so the stored pose follows
-    /// it. A bridge recentre re-references the sensor and leaves the manual
-    /// pose alone: zeroing it here would quietly discard the angles someone
-    /// typed before a sensor was ever connected.
+    /// it. For OSC and `PoseBridge`, change the sensor reference and keep the
+    /// manual angles the listener entered before connecting.
     fn recenter_listener(&mut self) {
         self.output.recenter_head();
-        if self.output.settings().head_source != crate::head_tracking::HeadSource::PoseBridge {
+        if !self.output.settings().head_source.sensor_controlled() {
             self.preferences.manual_head = [0.0; 3];
         }
     }
@@ -4453,6 +4458,7 @@ fn draw_head_page(
         HeadSource::Off => tr::head_fixed_note(),
         HeadSource::Manual => tr::head_manual_note(),
         HeadSource::AirPods => tr::head_airpods_note(),
+        HeadSource::Osc => tr::head_osc_note(),
         HeadSource::PoseBridge | HeadSource::Automatic => current.name(),
     };
     let (_, chosen) = Setting::new(&tr::head_orientation(), &note).dropdown(
@@ -4478,8 +4484,8 @@ fn draw_head_page(
         .pose
         .euler()
         .map(|angle| if angle.abs() < 0.05 { 0. } else { angle });
-    let interactive = settings.head_source != HeadSource::PoseBridge;
-    let can_recenter = interactive;
+    let interactive = !settings.head_source.sensor_controlled();
+    let can_recenter = interactive || head.status == crate::head_tracking::HeadStatus::OscActive;
     #[cfg(posebridge_input)]
     let can_recenter =
         can_recenter || matches!(head.status, crate::head_tracking::HeadStatus::BridgeActive);
@@ -4511,6 +4517,10 @@ fn draw_head_page(
     caption.paint(ui, canvas);
     let recenter = head_out.recenter || reset.clicked();
     form::end_group(ui);
+    if settings.head_source == HeadSource::Osc {
+        draw_osc_input(ui, side, &mut rows, &mut settings.osc);
+        return (None, recenter, None);
+    }
     if !interactive {
         let console = HeadConsole {
             sensor: side,
@@ -4526,6 +4536,50 @@ fn draw_head_page(
         settings.head_source = HeadSource::Manual;
     }
     (manual, recenter, None)
+}
+
+fn draw_osc_input(
+    ui: &mut egui::Ui,
+    port: settings_form::Cell,
+    rows: &mut settings_form::Cells,
+    osc: &mut crate::head_tracking::OscSettings,
+) {
+    use settings_form::{Level, Setting};
+    Setting::new(&tr::head_osc_port(), &tr::head_osc_format()).number(
+        ui,
+        port,
+        egui::DragValue::new(&mut osc.port)
+            .range(1..=u16::MAX)
+            .update_while_editing(false),
+    );
+    Setting::reading(&tr::head_osc_address(), &osc.endpoint().to_string()).plain(ui, rows.next());
+    Setting::new(&tr::head_osc_network(), &tr::head_osc_network_note())
+        .hint(&tr::head_osc_network_hint())
+        .switch(ui, rows.next(), &mut osc.network);
+    let milliseconds = |range| Level {
+        range,
+        suffix: " ms",
+        speed: 1.0,
+        decimals: 0,
+        neutral: None,
+        enabled: true,
+    };
+    Setting::new(&tr::pb_smoothing_short(), "").level(
+        ui,
+        rows.next(),
+        &mut osc.smoothing_ms,
+        None,
+        &milliseconds(0..=50),
+    );
+    Setting::new(&tr::pb_expiry_short(), "")
+        .hint(&tr::head_osc_expiry())
+        .level(
+            ui,
+            rows.next(),
+            &mut osc.max_age_ms,
+            None,
+            &milliseconds(50..=500),
+        );
 }
 
 /// Where the listener faces and, in a build that reads sensors, the way to

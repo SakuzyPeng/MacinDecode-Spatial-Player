@@ -29,7 +29,7 @@
 - [文档](#文档)
 - [许可证](#许可证)
 
-默认构建包含内置 PoseBridge BLE／USB 头追和设备管理，详见[操作手册](docs/MANUAL.md#posebridge-传感器)。
+默认构建支持[内置 PoseBridge BLE／USB 头追和设备管理](docs/MANUAL.md#posebridge-传感器)，也可接收外部追踪器发来的 [OSC `/ypr`](docs/MANUAL.md#osc-头追)。
 
 ## 能用它做什么
 
@@ -158,7 +158,7 @@ Bass / Tilt 与逐段核对、逐对象头追与听者朝向，都在
 | 解码 | ✅ | ✅ | ✅ |
 | 播放 | 对象直通 / 系统空间音频 / 软件双耳 | 系统空间音频 / 软件双耳 | ❌ |
 | 三维场景 | ✅ | ✅ | ✅（按真实时间轴推进的静音预览） |
-| 头部追踪 | PoseBridge BLE/USB 或手动 | PoseBridge BLE/USB、AirPods（正式 `.app`）或手动 | — |
+| 头部追踪 | OSC、PoseBridge BLE/USB 或手动 | OSC、PoseBridge BLE/USB、AirPods（正式 `.app`）或手动 | — |
 
 建议保持 Windows 11 更新，以获得更完整的空间音频支持。Windows 10 的空间音频限制见下一节。
 

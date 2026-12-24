@@ -395,11 +395,11 @@ Degraded 红。Tracking 期间 `sync_output` 额外请求 33 ms 重绘——传�
 全局按键（`R` 回正、`H` 暂停跟随、方向键转头，`Shift` 为细步长）在面板之前读取，且仅当
 `egui_wants_keyboard_input()` 为假，即无任何控件持有键盘焦点时；`consume_key` 取走该次按下，
 使同一帧后绘的控件收不到。`consume_key` 对多出的 `Shift`/`Alt` 也匹配，因此细步长必须先判。
-方向键与拖动都走 `manual_head`，其本身即切换到 Manual——这正是从 AirPods 接管的方式；选中 PoseBridge
-时拒绝转动（下一采样即覆盖），但接受回正，那是重建传感器参考。roll 不在任何按键或拖动轴上。
+方向键与拖动都走 `manual_head`，可切换到 Manual 并从 AirPods 接管朝向。选中 PoseBridge 或 OSC
+时禁用手动转动，回正只重建传感器参考。roll 不在任何按键或拖动轴上。
 
 `H` 只在头追线程的 `Desired::held_pose` 中保存当前呈现姿态，不改 `HeadSource` 或持久设置。
-暂停期间 AirPods/PoseBridge 继续采样并保持参考，线程向场景及音频输出发布同一个冻结姿态，状态为
+暂停期间 AirPods、PoseBridge 和 OSC 继续采样并保持参考，线程向场景及音频输出发布同一个冻结姿态，状态为
 `HeadStatus::Held`。再次按下后恢复当前采样；手动调整、回正、改变来源或停用播放器头控会清除暂停。
 固定朝向来源下 `H` 不改变任何状态。
 
@@ -559,10 +559,28 @@ MSVC 构建会自动查找 `rc.exe`。
 首次检测到支持设备时可能出现系统运动权限提示。实际三轴方向还应通过 AirPods 真机听验确认。
 
 
+## OSC 外部头追
+
+`HeadSource::Osc` 与内置设备库相互独立。只在输出允许播放器控制朝向且用户选择 OSC 时绑定 UDP，
+默认监听 `127.0.0.1:8000`。允许网络接收时改为 `0.0.0.0`，此开关不写入偏好。
+朝向线程以非阻塞方式读取，每轮最多处理 64 个数据报，采用最后一条有效姿态。端口冲突或接收错误会显示状态，
+每秒重试一次。更换端口、监听范围、来源或停用头控都会关闭原套接字并清除回中参考。
+
+每包只接受一条 28 字节的 [OSC 1.0 消息](https://opensoundcontrol.stanford.edu/spec-1_0.html)，
+地址 `/ypr`，类型 `,fff`，三个有限的 float32 大端度数。地址和旋转语义按
+[PoseBridge 的 Dolby Atmos Renderer 输出](https://github.com/SakuzyPeng/PoseBridge/blob/bfac1ecaa2a41ae8229b06253d0afde31d0b3f4a/docs/dolby.md)。
+后／右／上基底中的世界到头部旋转 `Rz(-yaw) Ry(-pitch) Rx(roll)`，换基并取逆得到右／前／上基底中的
+`Ry(roll) Rx(pitch) Rz(yaw)`。在四元数上做相对回中和平滑，保留俯仰极点，最后按播放器的 ZXY 顺序输出。
+
+首包沿用发送端参考。仅在追踪有效时用 `R` 设本地参考，`H` 保持期间继续收包。消息没有采样时钟或序号，
+以本机读到有效报文的时间计算超时。平滑默认 10 ms（0–50 ms），超时默认 100 ms（50–500 ms）。
+相同角度的新报文也刷新渲染保活。超时后冻结已经呈现的姿态并停止保活，收到有效报文才恢复。
+Windows 仅在有效追踪期间请求 1 ms 定时精度。使用方法见[操作手册](MANUAL.md#osc-头追)。
+
 ## PoseBridge 内置设备头追
 
-默认 `posebridge` feature 在 macOS/Windows 直接静态编入公开仓库的 `posebridge-core` 0.4，
-锁定 Git 提交；不运行 CLI、不加载 PoseBridge DLL，也不开放 OSC 端口。
+默认 `posebridge` feature 在 macOS/Windows 直接静态编入公开仓库的 `posebridge-core` 0.7，
+锁定 Git 提交。选择内置 PoseBridge 来源时不运行 CLI、不加载 PoseBridge DLL，也不开放 OSC 端口。
 `posebridge-device` 工作线程串行管理 Controller、只读检查和显式控制，GUI 只发命令。
 扫描/寄存器操作/取消不会进入音频回调；最新姿态经头追线程复用 Scene setter 与 Windows 对象输出。
 

@@ -3,7 +3,7 @@
 //! HEAD selects off/held/posebridge; `FULL_TRACK` keeps tracking through EOF.
 use super::*;
 use crate::decoder::{DecodePhase, DecoderController};
-use crate::head_tracking::{HeadSource, HeadStatus, HeadTracker};
+use crate::head_tracking::{HeadSource, HeadStatus, HeadTracker, OscSettings};
 use crate::posebridge::service::Command;
 use serde_json::json;
 use std::time::Instant;
@@ -134,7 +134,7 @@ fn current_player_saf_pose_underrun_probe() {
             decoder.snapshot()
         );
         if head != "off" && elapsed >= Duration::from_secs(10) && !started {
-            tracker.configure(HeadSource::PoseBridge, true, false);
+            tracker.configure(HeadSource::PoseBridge, true, false, OscSettings::default());
             tracker.set_target(Some(runtime.control_slot()));
             tracker
                 .bridge

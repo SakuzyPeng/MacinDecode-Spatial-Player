@@ -20,10 +20,12 @@ head-source-automatic = 自动 · AirPods / 手动
 head-source-manual = 手动
 head-source-airpods = AirPods
 head-source-posebridge = PoseBridge 传感器
+head-source-osc = OSC 头追（/ypr）
 head-source-off = 固定朝向
 head-tag-system = 系统
 head-tag-automatic = 自动
 head-tag-posebridge = PoseBridge
+head-tag-osc = OSC
 head-tag-off = 固定
 
 ## 头部预览的视角。
@@ -38,6 +40,11 @@ head-camera-top = 顶部
 head-status-bridge-active = PoseBridge 追踪中
 head-status-bridge-waiting = 请连接 PoseBridge 传感器
 head-status-bridge-frozen = PoseBridge 数据过期 · 朝向已冻结
+head-status-osc-waiting = 等待 OSC /ypr 数据
+head-status-osc-active = OSC 追踪中
+head-status-osc-frozen = OSC 数据超时 · 朝向已冻结
+head-status-osc-busy = UDP 端口已占用 · 请更换端口
+head-status-osc-error = OSC 接收失败 · 正在重试
 head-status-fixed = 固定朝向
 head-status-held = 朝向已保持 · 按 H 恢复
 head-status-system = 朝向由系统控制
@@ -47,6 +54,17 @@ head-status-waiting = 等待 AirPods · 使用手动
 head-status-denied = 运动权限被拒绝 · 使用手动
 head-status-disconnected = AirPods 不可用 · 使用手动
 head-status-missing-bundle = AirPods 运动数据需要打包的应用 · 使用手动
+
+## OSC 头部追踪
+
+head-osc-note = 兼容 Dolby Atmos Renderer 的 /ypr 格式
+head-osc-port = UDP 端口
+head-osc-format = /ypr ,fff · 偏航、俯仰、翻滚（度）
+head-osc-address = 监听地址
+head-osc-network = 允许网络接收
+head-osc-network-note = 本次运行期间监听所有 IPv4 接口
+head-osc-network-hint = 仅在可信网络开启。发送端应填写这台电脑的局域网 IPv4 地址
+head-osc-expiry = 超过这段时间未收到有效的 /ypr 报文时，保持当前朝向
 
 ## 头部追踪页内的 PoseBridge 状态。
 

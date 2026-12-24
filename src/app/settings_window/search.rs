@@ -114,6 +114,17 @@ fn head_terms() -> Vec<String> {
             .filter(|source| source.available())
             .map(HeadSource::name),
     );
+    if HeadSource::Osc.available() {
+        labels.extend([
+            tr::head_osc_note(),
+            tr::head_osc_port(),
+            tr::head_osc_address(),
+            tr::head_osc_network(),
+        ]);
+    }
+    if HeadSource::Osc.available() || HeadSource::PoseBridge.available() {
+        labels.extend([tr::pb_smoothing_short(), tr::pb_expiry_short()]);
+    }
     #[cfg(posebridge_input)]
     labels.extend([
         tr::pb_tools(),
@@ -123,9 +134,7 @@ fn head_terms() -> Vec<String> {
         tr::pb_tab_magnetic(),
         tr::pb_tab_diagnostics(),
         tr::pb_mounting(),
-        tr::pb_smoothing_short(),
         tr::pb_enhance_short(),
-        tr::pb_expiry_short(),
         tr::pb_sample_rate(),
         tr::pb_fusion(),
         tr::pb_sensor(),
@@ -424,6 +433,7 @@ mod tests {
                     (tr::speakers_atmos_label(), Speakers, mac),
                     (tr::speakers_lfe_routing(), Speakers, mac),
                     (tr::pb_tools(), Head, cfg!(posebridge_input)),
+                    (tr::head_osc_port(), Head, cfg!(spatial_output)),
                 ] {
                     let hits: Vec<_> = find(&label).into_iter().map(|h| h.section).collect();
                     assert_eq!(hits, present.then_some(section).as_slice(), "{label}");

@@ -6,7 +6,7 @@ use super::{OutputDeviceSelection, SpatialBackendKind, SystemBed};
 #[cfg(macinrender_output)]
 use crate::decoder::BedSpeaker;
 use crate::decoder::SceneSignature;
-use crate::head_tracking::HeadSource;
+use crate::head_tracking::{HeadSource, OscSettings};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -320,6 +320,7 @@ pub struct OutputSettings {
     pub native_device: OutputDeviceSelection,
     pub stereo_device: OutputDeviceSelection,
     pub head_source: HeadSource,
+    pub osc: OscSettings,
     pub posebridge: crate::posebridge::Preferences,
 }
 impl Default for OutputSettings {
@@ -346,6 +347,7 @@ impl Default for OutputSettings {
             native_device: OutputDeviceSelection::SystemDefault,
             stereo_device: OutputDeviceSelection::SystemDefault,
             head_source: HeadSource::Automatic,
+            osc: OscSettings::default(),
             posebridge: crate::posebridge::Preferences::default(),
         }
     }
@@ -426,8 +428,9 @@ impl OutputSettings {
             self.layout = SpeakerLayout::SevenOneFour;
         }
         self.room_levels.normalize();
+        self.osc.validate();
         self.posebridge.validate();
-        if self.head_source == HeadSource::PoseBridge && !cfg!(posebridge_input) {
+        if !self.head_source.available() {
             self.head_source = HeadSource::Manual;
         }
         if !self.mode.supported() {
@@ -451,9 +454,6 @@ impl OutputSettings {
             ROOM_METRES_PER_UNIT_DEFAULT
         };
         self.room_screen = self.room_screen.validated();
-        if self.head_source == HeadSource::AirPods && !cfg!(target_os = "macos") {
-            self.head_source = HeadSource::Manual;
-        }
         for device in [&mut self.native_device, &mut self.stereo_device] {
             if let OutputDeviceSelection::EndpointId(id) = device
                 && (id.is_empty() || id.contains('\0'))

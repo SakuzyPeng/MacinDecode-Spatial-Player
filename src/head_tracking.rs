@@ -10,6 +10,9 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+mod osc;
+pub use osc::Settings as OscSettings;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum HeadSource {
     #[default]
@@ -17,14 +20,16 @@ pub enum HeadSource {
     Manual,
     AirPods,
     PoseBridge,
+    Osc,
     Off,
 }
 impl HeadSource {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Automatic,
         Self::Manual,
         Self::AirPods,
         Self::PoseBridge,
+        Self::Osc,
         Self::Off,
     ];
     /// The source's name in the interface language.
@@ -34,6 +39,7 @@ impl HeadSource {
             Self::Manual => tr::head_source_manual(),
             Self::AirPods => tr::head_source_airpods(),
             Self::PoseBridge => tr::head_source_posebridge(),
+            Self::Osc => tr::head_source_osc(),
             Self::Off => tr::head_source_off(),
         }
     }
@@ -43,6 +49,7 @@ impl HeadSource {
         match self {
             Self::Automatic => tr::head_tag_automatic(),
             Self::PoseBridge => tr::head_tag_posebridge(),
+            Self::Osc => tr::head_tag_osc(),
             Self::Off => tr::head_tag_off(),
             Self::Manual | Self::AirPods => self.name(),
         }
@@ -50,15 +57,22 @@ impl HeadSource {
 
     /// Whether this build can drive the pose from this source at all.
     ///
-    /// The Head page and the scene header offer the same five, and a build that
+    /// The Head page and the scene header offer the same list, and a build that
     /// cannot reach one has to say so in both places. Keeping the conjunction
     /// here is what stops the two lists from drifting apart.
     pub const fn available(self) -> bool {
         match self {
             Self::AirPods => cfg!(target_os = "macos"),
             Self::PoseBridge => cfg!(posebridge_input),
+            Self::Osc => cfg!(spatial_output),
             Self::Automatic | Self::Manual | Self::Off => true,
         }
+    }
+
+    /// These inputs own their reference until the listener switches sources.
+    /// A manual turn can still take over from `AirPods`.
+    pub const fn sensor_controlled(self) -> bool {
+        matches!(self, Self::PoseBridge | Self::Osc)
     }
 }
 
@@ -92,13 +106,18 @@ impl Quaternion {
         ])
     }
     pub fn from_euler([yaw, pitch, roll]: [f32; 3]) -> Self {
+        let [z, x, y] = Self::euler_axes([yaw, pitch.clamp(-85.0, 85.0), roll]);
+        z.multiply(x).multiply(y).normalized()
+    }
+    fn euler_axes([yaw, pitch, roll]: [f32; 3]) -> [Self; 3] {
         let (sy, cy) = (f64::from(yaw).to_radians() * 0.5).sin_cos();
-        let (sp, cp) = (f64::from(pitch.clamp(-85.0, 85.0)).to_radians() * 0.5).sin_cos();
+        let (sp, cp) = (f64::from(pitch).to_radians() * 0.5).sin_cos();
         let (sr, cr) = (f64::from(roll).to_radians() * 0.5).sin_cos();
-        Self([cy, 0.0, 0.0, sy])
-            .multiply(Self([cp, sp, 0.0, 0.0]))
-            .multiply(Self([cr, 0.0, sr, 0.0]))
-            .normalized()
+        [
+            Self([cy, 0.0, 0.0, sy]),
+            Self([cp, sp, 0.0, 0.0]),
+            Self([cr, 0.0, sr, 0.0]),
+        ]
     }
     #[allow(
         clippy::cast_possible_truncation,
@@ -176,6 +195,11 @@ pub enum HeadStatus {
     Denied,
     Disconnected,
     MissingBundle,
+    OscWaiting,
+    OscActive,
+    OscFrozen,
+    OscBusy,
+    OscError,
     #[cfg(posebridge_input)]
     BridgeActive,
     #[cfg(posebridge_input)]
@@ -202,6 +226,11 @@ impl HeadStatus {
             Self::Denied => tr::head_status_denied(),
             Self::Disconnected => tr::head_status_disconnected(),
             Self::MissingBundle => tr::head_status_missing_bundle(),
+            Self::OscWaiting => tr::head_status_osc_waiting(),
+            Self::OscActive => tr::head_status_osc_active(),
+            Self::OscFrozen => tr::head_status_osc_frozen(),
+            Self::OscBusy => tr::head_status_osc_busy(),
+            Self::OscError => tr::head_status_osc_error(),
         }
     }
     pub const fn confidence(self) -> Confidence {
@@ -210,11 +239,16 @@ impl HeadStatus {
             Self::BridgeActive => Confidence::Tracking,
             #[cfg(posebridge_input)]
             Self::BridgeWaiting | Self::BridgeFrozen => Confidence::Degraded,
-            Self::AirPods => Confidence::Tracking,
+            Self::AirPods | Self::OscActive => Confidence::Tracking,
             Self::Fixed | Self::Held | Self::System | Self::Manual => Confidence::Held,
-            Self::Waiting | Self::Denied | Self::Disconnected | Self::MissingBundle => {
-                Confidence::Degraded
-            }
+            Self::Waiting
+            | Self::Denied
+            | Self::Disconnected
+            | Self::MissingBundle
+            | Self::OscWaiting
+            | Self::OscFrozen
+            | Self::OscBusy
+            | Self::OscError => Confidence::Degraded,
         }
     }
 }
@@ -280,6 +314,7 @@ impl PoseMirror {
 #[derive(Clone)]
 struct Desired {
     source: HeadSource,
+    osc: OscSettings,
     enabled: bool,
     system: bool,
     manual: Quaternion,
@@ -299,6 +334,7 @@ impl Default for Desired {
     fn default() -> Self {
         Self {
             source: HeadSource::Automatic,
+            osc: OscSettings::default(),
             enabled: false,
             system: false,
             manual: Quaternion::default(),
@@ -365,6 +401,7 @@ impl HeadTracker {
                 let mut revision = 0;
                 let mut recenter = 0;
                 let mut last_tick = Instant::now();
+                let mut osc = osc::Receiver::default();
                 #[cfg(macinrender_output)]
                 let mut sensor = None::<macindecode_macinrender::motion::Motion>;
                 #[cfg(macinrender_output)]
@@ -394,8 +431,8 @@ impl HeadTracker {
                     let mut status = HeadStatus::Manual;
                     #[allow(unused_mut)]
                     let mut measurement=None;
-                    #[allow(unused_mut)]
-                    let mut bridge_frozen=false;
+                    let mut sensor_frozen = false;
+                    let mut smoothing = 0.024;
                     if !desired.enabled || desired.source == HeadSource::Off {
                         goal = Quaternion::default();
                         status = if desired.system {
@@ -403,6 +440,19 @@ impl HeadTracker {
                         } else {
                             HeadStatus::Fixed
                         };
+                    }
+                    let using_osc = desired.enabled && desired.source == HeadSource::Osc;
+                    let osc_reading = osc.poll(
+                        using_osc.then_some(desired.osc),
+                        last_tick,
+                        desired.recenter != recenter,
+                    );
+                    if let Some(reading) = osc_reading {
+                        status = reading.status;
+                        goal = reading.goal.unwrap_or(resolved);
+                        sensor_frozen = reading.goal.is_none();
+                        smoothing = f64::from(desired.osc.smoothing_ms) / 1000.0;
+                        fallback = resolved;
                     }
                     #[cfg(macinrender_output)]
                     {
@@ -474,9 +524,10 @@ impl HeadTracker {
                             enhancement.recenter(now, max_age);
                         }
                         measurement = enhancement.measured();
-                        (goal, bridge_frozen) = enhancement.apply(consumer.goal, resolved, consumer.active,
+                        (goal, sensor_frozen) = enhancement.apply(consumer.goal, resolved, consumer.active,
                             desired.bridge_enhanced, desired.held_pose.is_some(), now, max_age);
-                        if bridge_frozen {consumer.active=false;}
+                        if sensor_frozen {consumer.active=false;}
+                        smoothing = f64::from(desired.bridge_smoothing_ms) / 1000.0;
                         *bridge_diagnostics.lock().unwrap_or_else(std::sync::PoisonError::into_inner)=enhancement.diagnostics();
                         status = if consumer.active {
                             HeadStatus::BridgeActive
@@ -495,21 +546,15 @@ impl HeadTracker {
                     }
                     if recenter != desired.recenter {
                         recenter = desired.recenter;
-                        if desired.source != HeadSource::PoseBridge {
+                        if !desired.source.sensor_controlled() {
                             goal = Quaternion::default();
                             fallback = goal;
                         }
                     }
-                    #[allow(unused_mut)]
-                    let mut smoothing = 0.024;
-                    #[cfg(posebridge_input)]
-                    if using_bridge {
-                        smoothing = f64::from(desired.bridge_smoothing_ms) / 1000.0;
-                    }
                     resolved = if let Some(held) = desired.held_pose {
                         status = HeadStatus::Held;
                         held
-                    } else if bridge_frozen || !desired.enabled || smoothing <= 0.0 {
+                    } else if sensor_frozen || !desired.enabled || smoothing <= 0.0 {
                         goal
                     } else {
                         resolved.slerp(goal, 1.0 - (-elapsed / smoothing).exp())
@@ -540,14 +585,14 @@ impl HeadTracker {
                             [0.0; 3]
                         };
                         #[allow(unused_mut)]
-                        let mut send_fresh = false;
+                        let mut send_fresh = osc_reading.is_some_and(|input| input.new_sample);
+                        let new_target = last_sent.is_none_or(|(id, _)| id != target_id);
                         #[allow(unused_mut)]
-                        let mut allow_send = true;
+                        let mut allow_send = !sensor_frozen || new_target;
                         #[cfg(posebridge_input)]
                         if using_bridge {
                             send_fresh = bridge_new_sample;
-                            allow_send =
-                                consumer.active || last_sent.is_none_or(|(id, _)| id != target_id);
+                            allow_send = consumer.active || new_target;
                         }
                         if allow_send
                             && (send_fresh
@@ -563,9 +608,7 @@ impl HeadTracker {
                             last_sent = Some((target_id, pose));
                         }
                     }
-                    let fast = cfg!(posebridge_input)
-                        && desired.enabled
-                        && desired.source == HeadSource::PoseBridge;
+                    let fast = desired.enabled && desired.source.sensor_controlled();
                     thread::park_timeout(Duration::from_millis(if fast { 5 } else { 16 }));
                 }
             })
@@ -593,7 +636,7 @@ impl HeadTracker {
     pub fn snapshot(&self) -> HeadSnapshot {
         self.mirror.snapshot()
     }
-    pub fn configure(&self, source: HeadSource, enabled: bool, system: bool) {
+    pub fn configure(&self, source: HeadSource, enabled: bool, system: bool, osc: OscSettings) {
         #[cfg(posebridge_input)]
         if source != HeadSource::PoseBridge || !enabled {
             self.bridge.stop_tracking();
@@ -602,12 +645,16 @@ impl HeadTracker {
             .desired
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if source != desired.source || !enabled {
+        if source != desired.source
+            || !enabled
+            || (source == HeadSource::Osc && desired.osc.endpoint() != osc.endpoint())
+        {
             desired.held_pose = None;
         }
         desired.source = source;
         desired.enabled = enabled;
         desired.system = system;
+        desired.osc = osc;
     }
     #[cfg(posebridge_input)]
     pub fn configure_bridge(&self, preferences: &crate::posebridge::Preferences) {
@@ -725,10 +772,76 @@ mod tests {
         }
     }
 
+    #[cfg(posebridge_input)]
+    #[test]
+    fn osc_worker_tracks_posebridge_dolby_output_without_ui_or_device() {
+        use posebridge_core::{Config, Controller, DolbyOscConfig, Pattern, Source};
+        use std::net::{Ipv4Addr, UdpSocket};
+
+        let target = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
+            .unwrap()
+            .local_addr()
+            .unwrap();
+        let osc = OscSettings {
+            port: target.port(),
+            smoothing_ms: 0,
+            ..OscSettings::default()
+        };
+        let tracker = HeadTracker::new();
+        tracker.configure(HeadSource::Osc, true, false, osc);
+        let status = |expected| until(|| tracker.snapshot().status == expected);
+        status(HeadStatus::OscWaiting);
+        let mut sender = Controller::new().unwrap();
+        let config = |euler_deg| Config {
+            source: Source::Simulate {
+                pattern: Pattern::Fixed,
+                euler_deg,
+                rate_hz: 100,
+                sample_clock: false,
+            },
+            dolby_osc: Some(DolbyOscConfig {
+                target,
+                ..DolbyOscConfig::default()
+            }),
+            ..Config::default()
+        };
+        sender.set_config(config([35., 25., -10.])).unwrap();
+        sender.start().unwrap();
+        status(HeadStatus::OscActive);
+        let pose = tracker.snapshot().pose;
+        for (actual, expected) in pose.euler().into_iter().zip([35., 25., -10.]) {
+            assert!((actual - expected).abs() < 0.001);
+        }
+        tracker.toggle_hold();
+        status(HeadStatus::Held);
+        sender.stop().unwrap();
+        sender.set_config(config([-45., 0., 0.])).unwrap();
+        sender.start().unwrap();
+        until(|| {
+            sender
+                .snapshot()
+                .status
+                .dolby_osc
+                .is_some_and(|d| d.sent >= 4)
+        });
+        assert_eq!(tracker.snapshot().pose, pose);
+        tracker.toggle_hold();
+        until(|| (tracker.snapshot().pose.euler()[0] + 45.).abs() < 0.001);
+        tracker.recenter();
+        until(|| tracker.snapshot().pose.euler()[0].abs() < 0.001);
+        sender.stop().unwrap();
+        status(HeadStatus::OscFrozen);
+        let frozen = tracker.snapshot().pose;
+        assert!(frozen.euler()[0].abs() < 0.001);
+        tracker.configure(HeadSource::Osc, false, true, osc);
+        status(HeadStatus::System);
+        UdpSocket::bind(target).unwrap();
+    }
+
     #[test]
     fn holding_preserves_the_presented_pose_and_source() {
         let tracker = HeadTracker::new();
-        tracker.configure(HeadSource::Manual, true, false);
+        tracker.configure(HeadSource::Manual, true, false, OscSettings::default());
         tracker.manual([45.0, 20.0, -10.0]);
         until(|| (tracker.snapshot().pose.euler()[0] - 45.0).abs() < 0.01);
         tracker.toggle_hold();
@@ -736,7 +849,7 @@ mod tests {
         let held = tracker.snapshot().pose;
         assert!((held.euler()[0] - 45.0).abs() < 0.01);
         // Unrelated output settings may configure the same source again.
-        tracker.configure(HeadSource::Manual, true, false);
+        tracker.configure(HeadSource::Manual, true, false, OscSettings::default());
         thread::sleep(Duration::from_millis(50));
         assert_eq!(tracker.snapshot().pose, held);
         assert_eq!(tracker.snapshot().status, HeadStatus::Held);
@@ -749,7 +862,7 @@ mod tests {
     fn explicit_head_controls_release_a_hold() {
         let tracker = HeadTracker::new();
         for action in 0..4 {
-            tracker.configure(HeadSource::Manual, true, false);
+            tracker.configure(HeadSource::Manual, true, false, OscSettings::default());
             tracker.manual([45.0, 0.0, 0.0]);
             until(|| (tracker.snapshot().pose.euler()[0] - 45.0).abs() < 0.01);
             tracker.toggle_hold();
@@ -764,11 +877,11 @@ mod tests {
                     (HeadStatus::Manual, 0.0)
                 }
                 2 => {
-                    tracker.configure(HeadSource::Off, true, false);
+                    tracker.configure(HeadSource::Off, true, false, OscSettings::default());
                     (HeadStatus::Fixed, 0.0)
                 }
                 _ => {
-                    tracker.configure(HeadSource::Manual, false, true);
+                    tracker.configure(HeadSource::Manual, false, true, OscSettings::default());
                     (HeadStatus::System, 0.0)
                 }
             };
@@ -779,7 +892,7 @@ mod tests {
         }
         // A system-owned pose cannot acquire a hidden hold to apply later.
         tracker.toggle_hold();
-        tracker.configure(HeadSource::Manual, true, false);
+        tracker.configure(HeadSource::Manual, true, false, OscSettings::default());
         until(|| tracker.snapshot().status == HeadStatus::Manual);
     }
 
@@ -853,7 +966,7 @@ mod bridge_tests {
             ..Preferences::default()
         };
         tracker.configure_bridge(&prefs);
-        tracker.configure(HeadSource::PoseBridge, true, false);
+        tracker.configure(HeadSource::PoseBridge, true, false, OscSettings::default());
         tracker.bridge.send(Command::Simulate { rate: 20 }).unwrap();
         until(|| tracker.bridge.enhancement.lock().unwrap().samples >= 10);
         assert_eq!(
@@ -890,7 +1003,7 @@ mod bridge_tests {
             smoothing_ms: 0.0,
             ..Default::default()
         });
-        tracker.configure(HeadSource::PoseBridge, true, false);
+        tracker.configure(HeadSource::PoseBridge, true, false, OscSettings::default());
         publish(&tracker, 1, [0.; 3], true);
         until(|| tracker.snapshot().status == HeadStatus::BridgeActive);
         publish(&tracker, 2, [60., 20., 10.], true);
@@ -913,7 +1026,7 @@ mod bridge_tests {
             max_age_ms: 500,
             ..Default::default()
         });
-        tracker.configure(HeadSource::PoseBridge, true, false);
+        tracker.configure(HeadSource::PoseBridge, true, false, OscSettings::default());
         publish(&tracker, 1, [0.0; 3], true);
         until(|| tracker.snapshot().status == HeadStatus::BridgeActive);
         publish(&tracker, 2, [40.0, 20.0, 10.0], true);

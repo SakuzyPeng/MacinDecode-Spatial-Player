@@ -159,7 +159,7 @@ pub fn shortcut(context: &egui::Context, angles: [f32; 3], source: HeadSource) -
         if input.consume_key(egui::Modifiers::NONE, egui::Key::H) {
             return Some(Command::Hold);
         }
-        if !turnable(source) {
+        if source.sensor_controlled() {
             return None;
         }
         for (key, direction) in [
@@ -179,16 +179,6 @@ pub fn shortcut(context: &egui::Context, angles: [f32; 3], source: HeadSource) -
         }
         None
     })
-}
-
-/// Whether a pose set here would survive the next sample.
-///
-/// A `PoseBridge` sensor overrules a manual pose immediately, so turning under
-/// one would read as the key or the drag having done nothing. `AirPods` is not
-/// excluded for the same reason the Head page does not exclude it: taking the
-/// pose by hand is how you leave that source, and `manual_head` says so.
-const fn turnable(source: HeadSource) -> bool {
-    !matches!(source, HeadSource::PoseBridge)
 }
 
 /// Use the same hardware availability and labels in all three source pickers.
@@ -239,7 +229,7 @@ pub fn draw(
         0.0,
         tone,
     );
-    if turnable(source) && response.dragged() {
+    if !source.sensor_controlled() && response.dragged() {
         let delta = response.drag_delta() * -DRAG_DEGREES_PER_POINT;
         command = Some(Command::Turn(turn(angles, [delta.x, delta.y])));
     }
@@ -267,10 +257,10 @@ pub fn draw(
             .color(theme::MUTED),
         );
         ui.separator();
-        ui.small(if turnable(source) {
-            tr::head_puck_hint_turnable()
-        } else {
+        ui.small(if source.sensor_controlled() {
             tr::head_puck_hint_sensor()
+        } else {
+            tr::head_puck_hint_turnable()
         });
     });
     command
@@ -627,24 +617,26 @@ mod tests {
     #[test]
     fn a_sensor_pose_is_recentred_by_key_but_never_nudged() {
         let context = egui::Context::default();
-        assert_eq!(
-            pressed(
-                &context,
-                vec![key(egui::Key::ArrowLeft, egui::Modifiers::NONE)],
-                HeadSource::PoseBridge
-            )
-            .0,
-            None
-        );
-        assert_eq!(
-            pressed(
-                &context,
-                vec![key(egui::Key::R, egui::Modifiers::NONE)],
-                HeadSource::PoseBridge
-            )
-            .0,
-            Some(Command::Recenter)
-        );
+        for sensor in [HeadSource::PoseBridge, HeadSource::Osc] {
+            assert_eq!(
+                pressed(
+                    &context,
+                    vec![key(egui::Key::ArrowLeft, egui::Modifiers::NONE)],
+                    sensor
+                )
+                .0,
+                None
+            );
+            assert_eq!(
+                pressed(
+                    &context,
+                    vec![key(egui::Key::R, egui::Modifiers::NONE)],
+                    sensor
+                )
+                .0,
+                Some(Command::Recenter)
+            );
+        }
     }
 
     /// Bare letters are shortcuts only while nothing is being typed into.
@@ -713,6 +705,7 @@ mod tests {
             (HeadSource::Manual, Some(Command::Turn([-7.0, -3.5, 0.0]))),
             // A sensor writes the pose back on its next sample.
             (HeadSource::PoseBridge, None),
+            (HeadSource::Osc, None),
         ] {
             let context = egui::Context::default();
             let grab = egui::pos2(20.0, 20.0);

@@ -503,6 +503,7 @@ impl SpatialOutputController {
             self.settings.head_source,
             mode.carries_head_orientation() && !self.fixed_discrete_bed(),
             mode == SpatialBackendKind::SystemSpatial,
+            self.settings.osc,
         );
     }
     #[cfg(posebridge_input)]

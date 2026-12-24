@@ -196,6 +196,67 @@ fn a_temporary_hold_preserves_the_saved_source_and_manual_pose() {
     });
 }
 
+#[test]
+fn osc_reopens_the_saved_port_without_reusing_the_reference_or_losing_manual_angles() {
+    use std::net::{Ipv4Addr, UdpSocket};
+
+    let directory = tempfile::tempdir().unwrap();
+    let (mut app, context) = open(directory.path());
+    settle(&mut app, &context);
+    configure(
+        &mut app,
+        &context,
+        SpatialBackendKind::SafBinaural,
+        HeadSource::Manual,
+    );
+    app.apply_head_command(Command::Turn([15., 0., 0.]), &context);
+    let sender = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let target = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let mut settings = app.output.settings().clone();
+    settings.head_source = HeadSource::Osc;
+    settings.osc.port = target.port();
+    settings.osc.smoothing_ms = 0;
+    settings.osc.max_age_ms = 500;
+    assert!(!app.output.settings().needs_rebuild(&settings));
+    app.change_output_settings(settings, &context);
+    let send = |app: &mut PlayerApp, context: &egui::Context| {
+        until(app, context, |app| {
+            app.output.head_snapshot().status == HeadStatus::OscWaiting
+        });
+        let mut packet = [0u8; 28];
+        packet[..16].copy_from_slice(b"/ypr\0\0\0\0,fff\0\0\0\0");
+        packet[16..20].copy_from_slice(&30.0_f32.to_be_bytes());
+        sender.send_to(&packet, target).unwrap();
+        until(app, context, |app| {
+            let head = app.output.head_snapshot();
+            head.status == HeadStatus::OscActive && (head.pose.euler()[0] - 30.).abs() < 0.001
+        });
+    };
+    send(&mut app, &context);
+    app.apply_head_command(Command::Recenter, &context);
+    until(&mut app, &context, |app| {
+        app.output.head_snapshot().pose.euler()[0].abs() < 0.001
+    });
+    app.flush_persistence();
+    app.library.shutdown();
+    drop(app);
+
+    let (mut app, context) = open(directory.path());
+    settle(&mut app, &context);
+    assert_eq!(app.output.settings().head_source, HeadSource::Osc);
+    assert_eq!(app.output.settings().osc.port, target.port());
+    assert!((app.preferences.manual_head[0] - 15.).abs() < 0.001);
+    send(&mut app, &context);
+    app.apply_head_command(Command::Source(HeadSource::Manual), &context);
+    until(&mut app, &context, |app| {
+        app.output.head_snapshot().status == HeadStatus::Manual
+    });
+    UdpSocket::bind(target).unwrap();
+}
+
 #[cfg(posebridge_input)]
 #[test]
 fn holding_keeps_posebridge_sampling_and_releases_without_reconnecting() {
