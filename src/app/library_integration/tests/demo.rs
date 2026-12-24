@@ -794,18 +794,15 @@ fn switching_room_rates_rebuilds_at_the_presented_source_position() {
 #[test]
 #[cfg(all(feature = "decode", any(macinrender_output, not(spatial_output))))]
 fn a_track_that_simply_plays_has_nothing_to_say() {
-    use crate::app::StatusKind;
     use crate::backend::OutputPhase;
     let dir = tempfile::tempdir().unwrap();
     let (mut app, ctx) = open(dir.path());
     settle(&mut app, &ctx);
     start_demo(&mut app, &ctx);
     let quiet = |app: &PlayerApp| {
-        if app.output.snapshot().is_preview() {
-            app.status.text.get() == tr::preview_silent()
-        } else {
-            app.status.kind == StatusKind::Quiet
-        }
+        app.status.kind == StatusKind::Quiet
+            && app.stage_message().map(|m| m.text)
+                == app.output.snapshot().is_preview().then(tr::preview_silent)
     };
     let from = app.output.snapshot().playhead_frames();
     until(&mut app, &ctx, |a| {
@@ -820,6 +817,52 @@ fn a_track_that_simply_plays_has_nothing_to_say() {
         a.output.snapshot().phase() == OutputPhase::Paused
     });
     assert!(quiet(&app));
+}
+
+#[test]
+#[cfg(all(feature = "decode", not(spatial_output)))]
+fn silent_preview_survives_decoder_updates_and_seek_notices() {
+    use crate::backend::OutputPhase;
+    use crate::decoder::{DecodeContainer, DecoderSnapshot};
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    settle(&mut app, &ctx);
+    start_demo(&mut app, &ctx);
+    app.playback_intent = false;
+    app.output.pause();
+    for phase in [OutputPhase::Paused, OutputPhase::Ready] {
+        if phase == OutputPhase::Ready {
+            app.seek_to_frame(240_000, 48_000);
+        }
+        until(&mut app, &ctx, |a| a.output.snapshot().phase() == phase);
+        let revision = app.decoder.revision();
+        until(&mut app, &ctx, |a| a.decoder.revision() > revision);
+        assert_eq!(app.output.snapshot().phase(), phase);
+        assert_eq!(app.stage_message().unwrap().text, tr::preview_silent());
+        assert!(app.notice_since.is_none());
+    }
+
+    let mut metrics = app.decoder.snapshot().metrics().unwrap().clone();
+    metrics.container = DecodeContainer::RawAc4;
+    metrics.seekable_from_frame = None;
+    for error in [None, Some("index read error")] {
+        metrics.indexing = error.is_none();
+        metrics.index_error = error.map(str::to_owned);
+        let decoder = DecoderSnapshot::progress(DecodePhase::Ready, None, metrics.clone());
+        app.status = crate::app::output_status_line(app.output.snapshot(), &decoder);
+        app.notice_since = None;
+        app.time_notice(&ctx);
+        assert_eq!(app.stage_message().unwrap().text, tr::preview_silent());
+        app.notice_since = Instant::now().checked_sub(NOTICE_DELAY);
+        let message = app.stage_message().unwrap();
+        assert!(message.text.contains(&tr::preview_silent()));
+        assert!(
+            message
+                .text
+                .contains(&error.map_or_else(tr::seek_indexing, tr::seek_unavailable))
+        );
+        assert!(!message.warning);
+    }
 }
 
 #[test]

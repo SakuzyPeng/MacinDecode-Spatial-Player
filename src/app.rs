@@ -5421,13 +5421,7 @@ fn output_status_line(output: &OutputSnapshot, decoder: &DecoderSnapshot) -> Sta
         }
         OutputPhase::Playing if output.is_buffering() => StatusLine::notice(tr::output_buffering),
         OutputPhase::Ready | OutputPhase::Playing | OutputPhase::Paused | OutputPhase::Ended => {
-            let line = seek_status_line(decoder);
-            // Nobody should read the preview's stage as audible.
-            if output.is_preview() && line.kind == StatusKind::Quiet {
-                StatusLine::notice(tr::preview_silent)
-            } else {
-                line
-            }
+            seek_status_line(decoder)
         }
         OutputPhase::Failed => {
             let preview = output.is_preview();

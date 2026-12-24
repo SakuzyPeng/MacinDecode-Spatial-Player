@@ -765,8 +765,9 @@ impl PlayerApp {
         self.draw_leveling_cells(ui, loudness[0], lines, loudness[1]);
     }
 
-    /// What the status has to say, once it is worth a line.
-    fn stage_message(&self) -> Option<Message> {
+    /// The silent preview is a property of the current output. Its snapshot
+    /// can stay still while decoder updates replace the transient status.
+    pub(super) fn stage_message(&self) -> Option<Message> {
         let stands = match self.status.kind {
             StatusKind::Quiet => false,
             StatusKind::Notice => self
@@ -774,10 +775,15 @@ impl PlayerApp {
                 .is_some_and(|since| since.elapsed() >= NOTICE_DELAY),
             StatusKind::Warning => true,
         };
-        stands.then(|| Message {
-            text: self.status.text.get(),
-            warning: self.status.kind == StatusKind::Warning,
-        })
+        let warning = self.status.kind == StatusKind::Warning;
+        let preview = self.output.snapshot().is_preview() && !warning;
+        let text = match (preview, stands) {
+            (false, false) => return None,
+            (false, true) => self.status.text.get(),
+            (true, false) => tr::preview_silent(),
+            (true, true) => format!("{} · {}", tr::preview_silent(), self.status.text.get()),
+        };
+        Some(Message { text, warning })
     }
 
     /// Open the diagnostics. In a narrow window the lyrics inspector gives the

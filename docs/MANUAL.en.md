@@ -162,6 +162,7 @@ the board and the table. If the text exceeds the available height, scroll over i
 There is no status text while a track simply plays. A message takes one more row above the table when something
 takes longer than a second, when seeking is not possible yet, or when something went wrong. It leaves when that is
 over. A red one is a warning: click it to read all of it under **Status**.
+On builds with silent scene preview, the stage indicates that there is no audio output even while paused or indexing.
 Click the current value in the table to change the device, head tracking source or normalization mode.
 System spatial audio controls the default device and head orientation. The head source is also read-only
 while Windows uses static speakers for discrete channels.
