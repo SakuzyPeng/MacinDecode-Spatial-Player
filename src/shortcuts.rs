@@ -163,18 +163,20 @@ impl Action {
     }
 }
 
-/// Signs that one keyboard types with Shift and another without it.
-const fn is_sign(key: Key) -> bool {
-    matches!(
-        key,
-        Key::Colon
-            | Key::Pipe
-            | Key::Questionmark
-            | Key::Exclamationmark
-            | Key::OpenCurlyBracket
-            | Key::CloseCurlyBracket
-            | Key::Plus
-    )
+/// For punctuation that changes its logical key with Shift, use the reported
+/// key position. Fall back to egui's US positions only when none is supplied.
+fn shifted_position(key: Key, physical: Option<Key>) -> Key {
+    let fallback = match key {
+        Key::Colon => Key::Semicolon,
+        Key::Pipe => Key::Backslash,
+        Key::Questionmark => Key::Slash,
+        Key::Exclamationmark => Key::Num1,
+        Key::OpenCurlyBracket => Key::OpenBracket,
+        Key::CloseCurlyBracket => Key::CloseBracket,
+        Key::Plus => Key::Equals,
+        _ => return key,
+    };
+    physical.unwrap_or(fallback)
 }
 
 /// A key, and what is held down with it.
@@ -201,16 +203,21 @@ impl Chord {
 
     /// As a key event reports it, in the one form that two of them are
     /// compared in.
-    pub fn new(key: Key, held: Modifiers) -> Self {
+    pub fn from_event(key: Key, physical: Option<Key>, held: Modifiers) -> Self {
         // Control is a key of its own only on a Mac. Elsewhere it is the
         // command key, and an event reports it as both.
         let ctrl = held.ctrl && (held.mac_cmd || !held.command);
-        // For a sign, Shift is a matter of the keyboard and not of the hand.
+        // Shift+/ must mean the same thing when checking for conflicts and
+        // when dispatching a press. Command+Plus belongs to egui on any layout.
+        let key = if held.shift && !(held.command && key == Key::Plus) {
+            shifted_position(key, physical)
+        } else {
+            key
+        };
         Self {
             key,
             held: Modifiers {
                 ctrl,
-                shift: held.shift && !is_sign(key),
                 mac_cmd: false,
                 ..held
             },
@@ -240,8 +247,9 @@ impl Chord {
             | Key::Copy
             | Key::Cut
             | Key::Paste => true,
-            Key::A
-            | Key::C
+            // Both song and playlist tables accept Control+A on a Mac too.
+            Key::A => self.held.command || self.held.ctrl,
+            Key::C
             | Key::V
             | Key::X
             | Key::Q
@@ -400,18 +408,13 @@ impl Shortcuts {
     }
 
     /// What a key event asks for, and whether it is the fine step of a turn.
-    /// `physical` is the key by its place: with Shift, one that turns the
-    /// listener may type a sign, and is still the one that turns them.
     pub fn asked(
         &self,
         key: Key,
         physical: Option<Key>,
         held: Modifiers,
     ) -> Option<(Action, bool)> {
-        self.find(Chord::new(key, held)).or_else(|| {
-            let place = physical.filter(|_| held.shift && is_sign(key))?;
-            self.find(Chord::new(place, held)).filter(|(_, fine)| *fine)
-        })
+        self.find(Chord::from_event(key, physical, held))
     }
 
     fn find(&self, pressed: Chord) -> Option<(Action, bool)> {
@@ -571,7 +574,7 @@ mod tests {
     }
 
     fn key(key: Key, names: &[&str]) -> Chord {
-        Chord::new(key, held(names))
+        Chord::from_event(key, None, held(names))
     }
 
     #[test]
@@ -623,8 +626,12 @@ mod tests {
             assert!(other.held.ctrl && other != next);
             assert_eq!(Shortcuts::default().find(other), None);
         }
-        // Typed with Shift here and without it there.
+        // A dedicated question-mark key is distinct from Shift+/.
         assert_eq!(
+            key(Key::Questionmark, &["shift"]),
+            key(Key::Slash, &["shift"])
+        );
+        assert_ne!(
             key(Key::Questionmark, &["shift"]),
             key(Key::Questionmark, &[])
         );
@@ -653,6 +660,11 @@ mod tests {
             Some((Action::TurnLeft, true))
         );
         assert_eq!(shift(Key::Exclamationmark, Key::Num1), None);
+        // A different layout reports the same sign at a different position.
+        assert_eq!(
+            shift(Key::Exclamationmark, Key::Slash),
+            Some((Action::TurnLeft, true))
+        );
         // By their place alone, keys mean nothing.
         assert_eq!(shift(Key::Q, Key::Slash), None);
     }
@@ -665,6 +677,7 @@ mod tests {
             (key(Key::Escape, &[]), Refusal::Reserved),
             (key(Key::Tab, &["command"]), Refusal::Reserved),
             (key(Key::A, &["command"]), Refusal::Reserved),
+            (key(Key::A, &["ctrl"]), Refusal::Reserved),
             (key(Key::Q, &["command", "shift"]), Refusal::Reserved),
             (key(Key::J, &[]), Refusal::Taken(Action::Backward)),
             // The other place of the same action, too.
@@ -743,6 +756,7 @@ mod tests {
             r#"{"next":["Hyper+Right"]}"#,
             r#"{"next":["NoSuchKey"]}"#,
             r#"{"next":["Escape"]}"#,
+            r#"{"next":["Control+A"]}"#,
             r#"{"look-up":["Shift+W"]}"#,
             r#"{"teleport":["T"]}"#,
         ] {

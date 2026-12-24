@@ -75,20 +75,20 @@ impl KeyChange {
                         if !self.captured.insert(place) || *repeat {
                             return false;
                         }
-                        (*key, *modifiers)
+                        (*key, *physical_key, *modifiers)
                     }
                     _ if !recording => return true,
                     // The clipboard's keys arrive as what they do.
-                    Event::Copy => (Key::C, egui::Modifiers::COMMAND),
-                    Event::Cut => (Key::X, egui::Modifiers::COMMAND),
-                    Event::Paste(_) => (Key::V, egui::Modifiers::COMMAND),
+                    Event::Copy => (Key::C, None, egui::Modifiers::COMMAND),
+                    Event::Cut => (Key::X, None, egui::Modifiers::COMMAND),
+                    Event::Paste(_) => (Key::V, None, egui::Modifiers::COMMAND),
                     Event::Text(_) => return false,
                     _ => return true,
                 });
                 false
             });
         });
-        for (key, held) in pressed {
+        for (key, physical, held) in pressed {
             let Some(waiting) = &mut self.waiting else {
                 break;
             };
@@ -100,7 +100,7 @@ impl KeyChange {
                     self.stop(ctx);
                 }
                 _ => {
-                    let chord = Chord::new(key, held);
+                    let chord = Chord::from_event(key, physical, held);
                     if let Some(why) = keys.refusal(action, slot, chord) {
                         waiting.refused = Some((chord, why));
                     } else {

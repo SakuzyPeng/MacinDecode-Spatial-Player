@@ -200,6 +200,43 @@ fn key_event(key: Key, pressed: bool) -> Event {
 }
 
 #[test]
+fn shifted_punctuation_cannot_take_a_fine_turn_without_confirmation() {
+    let mut window = Window::new();
+    window.click("Turn left: ←");
+    window.press(Key::Slash, Modifiers::NONE);
+    let fine = |window: &Window| {
+        window
+            .keys()
+            .asked(Key::Questionmark, Some(Key::Slash), Modifiers::SHIFT)
+    };
+    assert_eq!(fine(&window), Some((Action::TurnLeft, true)));
+    window.click("Mute: M");
+    for pressed in [true, false] {
+        window.draw(vec![Event::Key {
+            key: Key::Questionmark,
+            physical_key: Some(Key::Slash),
+            pressed,
+            repeat: false,
+            modifiers: Modifiers::SHIFT,
+        }]);
+    }
+    assert_eq!(window.label(Action::Mute).as_deref(), Some("M"));
+    assert_eq!(fine(&window), Some((Action::TurnLeft, true)));
+    window.click(&tr::shortcuts_take());
+    assert_eq!(window.label(Action::TurnLeft), None);
+    assert_eq!(fine(&window), Some((Action::Mute, false)));
+    let saved = serde_json::to_string(&window.keys()).unwrap();
+    assert_eq!(
+        serde_json::from_str::<Shortcuts>(&saved).unwrap(),
+        window.keys()
+    );
+    window.click("Turn left: Not set");
+    window.press(Key::Slash, Modifiers::NONE);
+    assert_eq!(window.label(Action::TurnLeft), None);
+    assert_eq!(fine(&window), Some((Action::Mute, false)));
+}
+
+#[test]
 fn recording_owns_a_held_key_until_release() {
     let mut window = Window::new();
     window.app.muted = true;
