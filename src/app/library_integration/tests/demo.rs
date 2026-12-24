@@ -867,6 +867,35 @@ fn silent_preview_survives_decoder_updates_and_seek_notices() {
 
 #[test]
 #[cfg(all(feature = "decode", any(macinrender_output, not(spatial_output))))]
+fn an_empty_seek_index_explains_why_the_timeline_is_disabled() {
+    use crate::decoder::{DecodeContainer, DecoderSnapshot};
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    settle(&mut app, &ctx);
+    start_demo(&mut app, &ctx);
+    let mut metrics = app.decoder.snapshot().metrics().unwrap().clone();
+    metrics.container = DecodeContainer::RawAc4;
+    metrics.seekable_from_frame = None;
+    assert!(metrics.can_seek_to(metrics.duration_frames().unwrap()));
+    assert!(!metrics.has_seek_target());
+    for phase in [DecodePhase::Ready, DecodePhase::EndOfStream] {
+        let decoder = DecoderSnapshot::progress(phase, None, metrics.clone());
+        let line = decoder_status_line(&decoder);
+        assert_eq!(line.kind, StatusKind::Notice);
+        assert_eq!(line.text.get(), tr::seek_no_point());
+    }
+
+    // APAC can seek before its background checkpoints are complete.
+    metrics.container = DecodeContainer::ApacCaf;
+    metrics.indexing = true;
+    metrics.seekable_from_frame = Some(0);
+    assert!(metrics.has_seek_target());
+    let decoder = DecoderSnapshot::progress(DecodePhase::Ready, None, metrics);
+    assert_eq!(decoder_status_line(&decoder).kind, StatusKind::Quiet);
+}
+
+#[test]
+#[cfg(all(feature = "decode", any(macinrender_output, not(spatial_output))))]
 fn transport_shortcuts_and_buttons_step_five_seconds_on_the_source_clock() {
     use crate::backend::OutputPhase;
     use egui::{Event, Key, Modifiers};

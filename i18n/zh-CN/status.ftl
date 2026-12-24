@@ -31,6 +31,7 @@ decoder-unknown-error = 未知解码错误
 ## 正在播放的曲目为什么不能跳转。
 
 seek-indexing = 正在建立定位索引，完成后才能跳转
+seek-no-point = 当前曲目没有可用的安全跳转点
 seek-unavailable = 无法跳转：{ $error }
 
 ## 音频输出状态。

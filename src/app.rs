@@ -5447,6 +5447,8 @@ fn seek_status_line(decoder: &DecoderSnapshot) -> StatusLine {
         StatusLine::notice(tr::seek_indexing)
     } else if let Some(error) = metrics.index_error().map(str::to_owned) {
         StatusLine::notice(move || tr::seek_unavailable(error.as_str()))
+    } else if !metrics.has_seek_target() {
+        StatusLine::notice(tr::seek_no_point)
     } else {
         StatusLine::quiet()
     }

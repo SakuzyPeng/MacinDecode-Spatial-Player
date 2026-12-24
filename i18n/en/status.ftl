@@ -32,6 +32,7 @@ decoder-unknown-error = unknown decode error
 ## Why the timeline of a track that plays cannot be moved.
 
 seek-indexing = Seeking starts once the index is built
+seek-no-point = No safe seek point was found in this track
 seek-unavailable = Seeking is unavailable: { $error }
 
 ## The audio output's state.

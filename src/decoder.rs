@@ -347,6 +347,15 @@ impl DecodeMetrics {
         self.target_frame
     }
 
+    /// The timeline needs a usable starting point. An empty index can still
+    /// report a duration and accept a seek to the end of the stream.
+    pub(crate) fn has_seek_target(&self) -> bool {
+        self.sample_rate > 0
+            && self
+                .seekable_from_frame()
+                .is_some_and(|first| self.can_seek_to(first))
+    }
+
     pub fn can_seek_to(&self, target_frame: u64) -> bool {
         if self.waiting_for_seek_index() || self.index_error.is_some() {
             return false;

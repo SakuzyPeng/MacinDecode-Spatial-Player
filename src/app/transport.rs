@@ -37,11 +37,8 @@ impl PlayerApp {
                     (
                         metrics.duration_frames(),
                         metrics.sample_rate(),
-                        metrics.sample_rate() > 0
-                            && self.decoder.snapshot().phase() != DecodePhase::Failed
-                            && metrics
-                                .seekable_from_frame()
-                                .is_some_and(|first| metrics.can_seek_to(first)),
+                        self.decoder.snapshot().phase() != DecodePhase::Failed
+                            && metrics.has_seek_target(),
                     )
                 });
         TransportState {
