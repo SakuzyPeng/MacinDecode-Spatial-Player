@@ -425,22 +425,32 @@ fn covers_are_drawn_from_the_smallest_copy_that_is_large_enough() {
     );
 }
 
+fn probe_cover(app: &mut PlayerApp, media: crate::playlist::MediaId, key: Option<&str>) {
+    let info = crate::library::MediaInfo {
+        cover: key.map(str::to_owned),
+        ..Default::default()
+    };
+    app.library.media_info.insert(media, info.into());
+}
+
+/// Leave the current request pending without racing the worker.
+fn hold_load(app: &mut PlayerApp, ctx: &egui::Context) {
+    app.lyrics.load = crate::lyrics::Loader::default();
+    app.lyrics.load.request = Some(app.decoder.request_id());
+    app.lyrics.load.path = app.cursor.as_ref().unwrap().entry.source.path().to_owned();
+    app.sync_lyrics(ctx);
+    assert!(app.lyrics.load.pending());
+}
+
 #[test]
 fn a_cached_thumbnail_opens_on_the_first_click_and_upgrades_in_place() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, ctx) = load_display_track(dir.path(), true);
     app.shell.stage_pane = Pane::Queue;
     app.preferences.lyrics.switch_ms = 0;
-    let entry = &app.cursor.as_ref().unwrap().entry;
-    let info = crate::library::MediaInfo {
-        cover: Some("cached".into()),
-        ..Default::default()
-    };
-    app.library.media_info.insert(entry.media, info.into());
-    // Hold the full picture back while the queue and dialog read thumbnails.
-    app.lyrics.load = crate::lyrics::Loader::default();
-    app.lyrics.load.request = Some(app.decoder.request_id());
-    app.lyrics.load.path = entry.source.path().to_owned();
+    let media = app.cursor.as_ref().unwrap().entry.media;
+    probe_cover(&mut app, media, Some("cached"));
+    hold_load(&mut app, &ctx);
     let covers = dir.path().join("covers");
     std::fs::create_dir_all(&covers).unwrap();
     for side in [64, 512] {
@@ -488,26 +498,19 @@ fn an_album_keeps_its_cover_while_the_next_file_is_read() {
         settle(&mut app, &ctx);
     }
     let entries = app.library.browse.as_ref().unwrap().entries.clone();
-    for (entry, key) in entries.iter().zip(["album", "album", "another"]) {
-        let info = crate::library::MediaInfo {
-            cover: Some(key.into()),
-            ..Default::default()
-        };
-        app.library.media_info.insert(entry.media, info.into());
-    }
+    let key = crate::library::cover_key(&std::fs::read(dir.path().join("cover.png")).unwrap());
+    // The decoder beats the probe on a newly added album.
+    probe_cover(&mut app, entries[0].media, None);
     let _ = ui_frame(&mut app, &ctx, 0., vec![]);
+    probe_cover(&mut app, entries[0].media, Some(&key));
+    probe_cover(&mut app, entries[1].media, Some(&key));
+    probe_cover(&mut app, entries[2].media, Some("another"));
     let first = drawn(&ui_frame(&mut app, &ctx, 0.1, vec![]), &ctx);
     // The next file is still being read, and its cover is the same.
     let mut time = 1.;
     let mut switch = |app: &mut PlayerApp, entry: &crate::playlist::Entry| {
         app.cursor = Some(PlaybackCursor::new(id, entry.clone()));
-        let mut load = crate::lyrics::Loader::default();
-        (load.request, load.path) = (
-            Some(app.decoder.request_id()),
-            entry.source.path().to_owned(),
-        );
-        app.lyrics.load = load;
-        assert!(app.lyrics.load.pending());
+        hold_load(app, &ctx);
         time += 1.;
         ui_frame(app, &ctx, time, vec![])
     };
@@ -522,6 +525,30 @@ fn an_album_keeps_its_cover_while_the_next_file_is_read() {
             if mesh.texture_id != egui::TextureId::default())
     });
     assert!(!picture, "the last album's cover is still there");
+}
+
+#[test]
+fn a_rescan_cannot_lend_a_replaced_picture_to_the_old_album() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = load_track(dir.path(), false, [24, 36]);
+    let id = app.library.desired_browse.unwrap();
+    let path = dir.path().join("old.ac4");
+    std::fs::write(&path, [0xac, 0x40, 0]).unwrap();
+    app.library.mutate(Mutation::Add(id, vec![path]));
+    settle(&mut app, &ctx);
+    let entries = app.library.browse.as_ref().unwrap().entries.clone();
+    // The database still lists both tracks under the old cover hash.
+    for entry in &entries {
+        probe_cover(&mut app, entry.media, Some("old"));
+    }
+    let _ = ui_frame(&mut app, &ctx, 0., vec![]);
+    let key = crate::library::cover_key(&std::fs::read(dir.path().join("cover.png")).unwrap());
+    probe_cover(&mut app, entries[0].media, Some(&key));
+    let _ = ui_frame(&mut app, &ctx, 0.1, vec![]);
+    assert_eq!(app.cover_size(), egui::vec2(24., 36.));
+    app.cursor = Some(PlaybackCursor::new(id, entries[1].clone()));
+    hold_load(&mut app, &ctx);
+    assert_eq!(app.cover_size(), egui::Vec2::splat(1.));
 }
 
 #[test]

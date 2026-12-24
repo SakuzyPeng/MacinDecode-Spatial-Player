@@ -27,7 +27,7 @@ struct Picker {
 /// The cover on screen and the copies of it drawn so far.
 struct Shown {
     art: Arc<TrackArtwork>,
-    /// What the library calls this cover, once it has read the file.
+    /// Derived from the picture itself, independent of the library probe.
     key: Option<String>,
     copies: Vec<(usize, egui::TextureHandle)>,
 }
@@ -289,16 +289,15 @@ impl PlayerApp {
     /// The track's own cover, or until its file is read the same one from the
     /// last track.
     fn shown_cover(&mut self) -> Option<&mut Shown> {
-        if let Some(art) = self.current_assets().map(|assets| assets.art.clone()) {
-            let same = match (&self.lyrics.shown, &art) {
+        if let Some(assets) = self.current_assets() {
+            let same = match (&self.lyrics.shown, &assets.art) {
                 (Some(shown), Some(art)) => Arc::ptr_eq(&shown.art, art),
                 (shown, art) => shown.is_none() && art.is_none(),
             };
             if !same {
-                let key = self.cover_key();
-                self.lyrics.shown = art.map(|art| Shown {
-                    art,
-                    key,
+                self.lyrics.shown = assets.art.as_ref().map(|art| Shown {
+                    art: art.clone(),
+                    key: assets.art_key.clone(),
                     copies: Vec::new(),
                 });
             }

@@ -108,18 +108,27 @@ pub struct Assets {
     pub artist: String,
     pub lyrics: Option<LyricsDocument>,
     pub art: Option<Arc<TrackArtwork>>,
+    /// Library key of the encoded bytes actually decoded by this request.
+    pub art_key: Option<String>,
     pub origin: Option<PathBuf>,
     pub manual_failed: bool,
 }
 
 impl Assets {
+    fn read_cover(&mut self, bytes: &[u8]) {
+        if let Some(art) = TrackArtwork::decode(bytes) {
+            self.art_key = Some(crate::library::cover_key(bytes));
+            self.art = Some(Arc::new(art));
+        }
+    }
+
     fn embedded(&mut self, bytes: &[u8]) {
         let items = tags::items(bytes);
         for item in &items {
             if &item.atom == b"\xa9lyr" && self.lyrics.is_none() {
                 self.lyrics = LyricsDocument::parse(item.data);
             } else if &item.atom == b"covr" && self.art.is_none() {
-                self.art = TrackArtwork::decode(item.data).map(Arc::new);
+                self.read_cover(item.data);
             }
         }
         let tags = tags::Tags::from_items(&items);
@@ -174,12 +183,14 @@ impl Assets {
                 }
             }
         }
-        if assets.art.is_none() {
-            assets.art = sidecar::COVER_NAMES.iter().find_map(|name| {
-                sidecar::read(&path.with_file_name(name), sidecar::MAX_COVER_BYTES)
-                    .and_then(|b| TrackArtwork::decode(&b))
-                    .map(Arc::new)
-            });
+        for name in sidecar::COVER_NAMES {
+            if assets.art.is_some() {
+                break;
+            }
+            if let Some(bytes) = sidecar::read(&path.with_file_name(name), sidecar::MAX_COVER_BYTES)
+            {
+                assets.read_cover(&bytes);
+            }
         }
         assets
     }
@@ -421,6 +432,7 @@ mod tests {
         a.embedded(&bytes);
         assert_eq!(a.lyrics.unwrap().lines[0].text, "embedded");
         assert_eq!(a.art.unwrap().size, [12, 8]);
+        assert_eq!(a.art_key, Some(crate::library::cover_key(pic.get_ref())));
         assert_eq!(a.artist, "artist");
         let dir = tempfile::tempdir().unwrap();
         let song = dir.path().join("a.b.ac4");
