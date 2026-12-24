@@ -88,7 +88,10 @@ impl Request {
     ) -> offline::Binaural<'a> {
         offline::Binaural {
             settings,
-            facing: self.stage.camera.is_listener().then_some(facing),
+            facing: self
+                .stage
+                .listener_visible(&self.settings)
+                .then_some(facing),
         }
     }
 }

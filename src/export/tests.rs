@@ -811,6 +811,37 @@ fn album_fixture(lyrics: Option<crate::lyrics::LyricsDocument>) -> Arc<crate::ly
 }
 
 #[test]
+fn a_full_page_suspends_the_binaural_camera_only_while_it_is_shown() {
+    use crate::lyrics::{Mode, Style};
+    use crate::scene3d::camera::Preset;
+    let mut stage = Stage::default();
+    let mut settings = Config {
+        lyrics: Style {
+            mode: Mode::Page,
+            cover: true,
+            ..Default::default()
+        },
+        motion: config::Motion::Orbit,
+        ..Default::default()
+    };
+    stage.camera.apply_preset(Preset::Listener, 1.);
+    stage.camera.advance(1.);
+    // No artwork or lyrics: the requested Page falls back to the scene.
+    assert!(stage.listener_visible(&settings));
+    stage.assets = Some(album_fixture(None));
+    assert!(!stage.listener_visible(&settings));
+    settings.lyrics.cover = false;
+    stage.assets = Some(album_fixture(crate::lyrics::LyricsDocument::parse(
+        b"[00:00]line",
+    )));
+    assert!(!stage.listener_visible(&settings));
+    settings.lyrics.mode = Mode::Wall;
+    assert!(stage.listener_visible(&settings));
+    stage.camera.apply_preset(Preset::Iso, 1.);
+    assert!(!stage.listener_visible(&settings));
+}
+
+#[test]
 #[ignore = "requires a GPU, HEVC Main 10, ProRes, ffmpeg and ffprobe"]
 fn lyric_exports_share_cover_and_clock_across_formats() {
     use crate::lyrics::{LyricsDocument, Mode, Style};

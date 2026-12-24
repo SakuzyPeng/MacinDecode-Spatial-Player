@@ -48,6 +48,10 @@ impl Stage {
     pub fn lyric_style(&self, settings: &Config) -> Style {
         settings.lyrics.for_assets(self.assets.as_deref())
     }
+    /// A full-page lyric or album replaces the camera but keeps its settings.
+    pub(super) fn listener_visible(&self, settings: &Config) -> bool {
+        self.camera.is_listener() && self.lyric_style(settings).mode != Mode::Page
+    }
 }
 
 fn inside(view: &RoomView) -> InRoom<'_> {

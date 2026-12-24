@@ -1324,7 +1324,9 @@ track order, default track, camera motion and trim range.
 Opening the window copies the active lyric settings. Edits under **Lyrics & cover** apply
 to this export window. Choose one layout per video. Use **Subtitles** or **Floating**
 for lyrics that stay visible throughout an orbit. **Page** hides the 3D scene,
-camera controls, object labels and meters. For plain text select a **Static line**. For timed lyrics, adjust **Export timing offset** in 100 or 500 ms steps or enter an exact value.
+camera controls, object labels and meters. On a full page, the binaural listener faces forward throughout
+the export. Your POV and motion settings are preserved for the scene.
+For plain text select a **Static line**. For timed lyrics, adjust **Export timing offset** in 100 or 500 ms steps or enter an exact value.
 
 For tracks with artwork and no lyrics, choose **Front**, **Screen**, **Wall**
 or **Page** under **Lyrics & cover → Album display**. Select **Off** to use the corner
