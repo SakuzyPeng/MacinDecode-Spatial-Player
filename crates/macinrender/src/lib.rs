@@ -1916,6 +1916,7 @@ mod tests {
             size_of::<raw::HptfStereoInfo>(),
             size_of::<raw::RoomConfig>(),
             size_of::<raw::OutputFormat>(),
+            size_of::<raw::StreamStatus>(),
         ];
         for (index, size) in sizes.into_iter().enumerate() {
             // SAFETY: probe is built from the upstream header and returns a scalar.
@@ -1963,6 +1964,8 @@ mod tests {
             std::mem::offset_of!(raw::HptfStereoInfo, right),
             std::mem::offset_of!(raw::RoomConfig, late_level_db),
             std::mem::offset_of!(raw::RoomConfig, source_levels_json),
+            std::mem::offset_of!(raw::StreamStatus, queued_samples),
+            std::mem::offset_of!(raw::StreamStatus, failed),
         ];
         for (index, offset) in offsets.into_iter().enumerate() {
             // SAFETY: C's offsetof probe returns a scalar from the pinned headers.

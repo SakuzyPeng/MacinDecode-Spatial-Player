@@ -38,6 +38,7 @@ size_t macinrender_abi_size(uint32_t type) {
     case 18: return sizeof(adm_hptf_stereo_info_t);
     case 19: return sizeof(adm_room_config_t);
     case 20: return sizeof(adm_scene_output_format_t);
+    case 21: return sizeof(adm_scene_stream_status_t);
     default: return 0;
     }
 }
@@ -81,6 +82,8 @@ size_t macinrender_abi_offset(uint32_t field) {
     case 34: return offsetof(adm_hptf_stereo_info_t, right);
     case 35: return offsetof(adm_room_config_t, late_level_db);
     case 36: return offsetof(adm_room_config_t, source_levels_json);
+    case 37: return offsetof(adm_scene_stream_status_t, queued_input_samples);
+    case 38: return offsetof(adm_scene_stream_status_t, failed);
     default: return (size_t)-1;
     }
 }
