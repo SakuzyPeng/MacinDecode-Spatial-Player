@@ -9,4 +9,3 @@ language-system-current = Follow the system ({ $language })
 language-system-short = System
 language-english-title = Kept in English
 language-english-note = Error messages and specification terms in Bitstream Details
-
