@@ -204,7 +204,7 @@ impl PlayerApp {
             .for_assets(self.display_assets().map(Arc::as_ref))
             .mode
     }
-    fn current_assets(&self) -> Option<&Arc<Assets>> {
+    pub(super) fn current_assets(&self) -> Option<&Arc<Assets>> {
         if self.demo
             || self.lyrics.load.request != Some(self.decoder.request_id())
             || self.cursor.as_ref()?.entry.source.path() != self.lyrics.load.path

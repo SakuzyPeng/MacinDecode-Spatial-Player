@@ -89,6 +89,11 @@ MacinRender 系统空间音频／软件双耳输出。MacinRender 还在不打�
 - `app` 连接上一曲/下一曲、顺序/单曲循环/列表循环/随机播放、Play/Pause、精确 seek、持久化设备
   选择与持久化相机视角、断开回退/恢复、拓扑自动重建、音量/静音和真实输出诊断。
 
+`app::transport` 统一处理主窗口快捷键、播放条按钮和系统命令。前后跳 5 秒按源采样率计算，输出尚未接上当前解码轮次时以最近一次定位目标为准。
+`crates/media-controls` 封装 macOS 的 `MPRemoteCommandCenter` 与 `MPNowPlayingInfoCenter`，以及 Windows 主窗口的 SMTC。
+原生回调只投递命令并唤醒主窗口。`app::system_media` 在 eframe 的 `logic` 中取出命令，正常同步解码器和输出后再发布曲目、封面和源时间。
+仅在实际播放后取得系统控制，暂停时保留会话，曲目结束且队列不再推进时清除。导出预览和静音场景预览不参与。
+
 输出设备选择和相机视角在 `settings.json` 中保存，并在**读回时**做校验，而不是假定
 文件是自己写的。旧 eframe RON 业务键仅作为首次迁移来源。相机不直接 serde
 `Camera` 本身，而是过一层 `CameraState` 快照：预设缓动属于会话内状态，不该落盘；读回时每个字段都

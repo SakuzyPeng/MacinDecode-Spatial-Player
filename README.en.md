@@ -144,6 +144,7 @@ the checksum and build information attachments do not need to be installed. You 
 4. Choose a playback mode on the **Settings** page, and an output device in the playback bar's device cell.
 5. Press Space to play or pause. Jump back or forward 5 seconds with `J` or `L`, or click **−5** or **+5** in the playback bar.
    Click the thumbnail on its left to open the **stage** and its 3D scene.
+   macOS and Windows also support [headset and system media controls](docs/MANUAL.en.md#system-media-controls).
 
 In the **Loudness** row of the playback bar, choose **Wait** to measure before playback
 or **Fast** to listen immediately and fade in the gain when ready. Both target −18 LUFS and

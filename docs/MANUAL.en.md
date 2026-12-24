@@ -14,6 +14,8 @@ headphone compensation appears in only one of them, see [playback modes](#playba
 ## Contents
 
 - [The window](#the-window)
+  - [Playback shortcuts](#playback-shortcuts)
+  - [System media controls](#system-media-controls)
 - [Interface language](#interface-language)
 - [Loudness normalization](#loudness-normalization)
 - [The built-in demo](#the-built-in-demo)
@@ -69,6 +71,15 @@ Apart from the stage page, the window has three parts:
 
 These shortcuts work across the main window, including the stage. Text and number fields, open menus and modal dialogs keep their keyboard input.
 When the timeline is seekable, **−5** and **+5** beside Play make the same jumps. Repeated presses add up to the earliest seekable position or the end of the track. Seeking while paused leaves playback paused.
+
+### System media controls
+
+On macOS and Windows, start playback to use the keyboard media keys, headset controls and system media panel. They also work when the window is minimized.
+On AirPods with press controls, press once to play or pause, twice for the next track and three times for the previous track. Track availability follows the queue and playback order.
+
+The player shares the title, artist, album, cover and position with the system panel. Drag the system timeline when it is available and the track supports seeking.
+On macOS, previous and next take priority. When neither is available, the player offers five-second jumps. The system decides which controls to show.
+Headset controls go to the system’s current media app. If another app takes over, click Play in this player. Restoring a paused session leaves other apps in control.
 
 ### Albums, songs, artists, search and favourites
 

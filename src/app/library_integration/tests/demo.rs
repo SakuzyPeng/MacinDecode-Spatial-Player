@@ -863,3 +863,41 @@ fn transport_shortcuts_and_buttons_step_five_seconds_on_the_source_clock() {
     });
     assert_eq!(target(&app), end - step);
 }
+
+#[cfg(macinrender_output)]
+#[test]
+fn remote_commands_are_idempotent_and_seeking_preserves_a_paused_session() {
+    use crate::backend::OutputPhase;
+    use macindecode_media_controls::Command;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    settle(&mut app, &ctx);
+    assert!(app.system_playback(false).is_none());
+    start_demo(&mut app, &ctx);
+    let state = app.system_playback(false).unwrap();
+    assert!(state.playing && !state.previous && !state.next);
+    assert_eq!(state.seek_from, Some(Duration::ZERO));
+    app.run_transport(Command::Pause);
+    app.run_transport(Command::Pause);
+    assert!(!app.playback_intent);
+    until(&mut app, &ctx, |a| {
+        a.output.snapshot().phase() == OutputPhase::Paused
+    });
+    assert!(app.system_playback(false).is_none());
+    assert!(!app.system_playback(true).unwrap().playing);
+    let position = Duration::from_millis(12_345);
+    app.run_transport(Command::Seek(position));
+    assert_eq!(app.system_playback(true).unwrap().position, position);
+    until(&mut app, &ctx, |a| {
+        !a.playback_restore_pending && a.output.snapshot().phase() == OutputPhase::Paused
+    });
+    let paused = app.system_playback(true).unwrap();
+    assert_eq!(paused.position, position);
+    assert!(!paused.playing);
+    app.run_transport(Command::Play);
+    app.run_transport(Command::Play);
+    assert!(app.playback_intent);
+    until(&mut app, &ctx, |a| a.output.snapshot().is_playing());
+    app.activate_demo(false);
+    assert!(app.system_playback(true).is_none());
+}

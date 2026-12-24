@@ -49,6 +49,8 @@ mod settings_window;
 pub(crate) use settings_window::{form as settings_form, rows as settings_rows};
 mod shell;
 mod stage_page;
+#[cfg(spatial_output)]
+mod system_media;
 mod transport;
 #[cfg(macinrender_output)]
 pub(crate) use settings_window::ActiveEngine;
@@ -70,6 +72,8 @@ const CAMERA_TOOL_PADDING: f32 = 12.0;
     reason = "independent UI toggles and pointer interaction flags are not one state machine"
 )]
 pub struct PlayerApp {
+    #[cfg(spatial_output)]
+    system_media: Option<system_media::SystemMedia>,
     lyrics: lyric_ui::PlayerLyrics,
     #[cfg(posebridge_input)]
     bridge_ui: crate::posebridge::ui::Panel,
@@ -916,6 +920,8 @@ impl PlayerApp {
         preferences.language = language;
         crate::i18n::set_language(language.resolve());
         Self {
+            #[cfg(spatial_output)]
+            system_media: None,
             library,
             #[cfg(video_export)]
             export_window: None,
@@ -3838,6 +3844,9 @@ impl eframe::App for PlayerApp {
         // decides whether a pass runs is eframe's own, and copying it here would
         // leave two versions to drift apart.
         let showing = std::mem::take(&mut self.stage_drawn);
+        #[cfg(spatial_output)]
+        self.tick_with_media(context, showing);
+        #[cfg(not(spatial_output))]
         self.tick(context, showing);
         self.poll_file_catalogs(context);
     }

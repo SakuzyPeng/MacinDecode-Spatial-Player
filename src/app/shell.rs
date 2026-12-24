@@ -855,9 +855,9 @@ impl PlayerApp {
         let mut action = None;
         let on_stage = self.shell.page == Page::Stage;
         let compact = zone.width() < CONTROL_WIDTH;
-        let side = if compact { 26. } else { ICON_BUTTON };
+        let button_size = if compact { 26. } else { ICON_BUTTON };
         let gap = if compact { 3. } else { 4. };
-        let span = 9. * side + 8. * gap;
+        let span = 9. * button_size + 8. * gap;
         let row =
             Rect::from_center_size(pos2(zone.center().x, zone.top() + 22.0), vec2(span, 16.0));
         let timeline = progress_row(
@@ -873,8 +873,8 @@ impl PlayerApp {
         let y = zone.top() + if on_stage { 56. } else { 62. };
         let at = |i: f32| {
             Rect::from_center_size(
-                pos2(zone.center().x + (i - 4.0) * (side + gap), y),
-                vec2(side, side),
+                pos2(zone.center().x + (i - 4.0) * (button_size + gap), y),
+                vec2(button_size, button_size),
             )
         };
         let modes_enabled = self

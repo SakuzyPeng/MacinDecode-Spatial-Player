@@ -5677,7 +5677,7 @@ fn transport_does_not_take_keys_from_editors_or_handle_key_repeats() {
         repeat,
         modifiers: egui::Modifiers::NONE,
     };
-    let _ = ctx.run_ui(Default::default(), |ui| {
+    let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
         ui.text_edit_singleline(&mut text).request_focus();
     });
     let _ = ctx.run_ui(

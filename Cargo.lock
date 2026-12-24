@@ -2590,6 +2590,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "macindecode-media-controls"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "raw-window-handle",
+ "windows 0.62.2",
+]
+
+[[package]]
 name = "macindecode-spatial-player"
 version = "0.2.0"
 dependencies = [
@@ -2611,6 +2620,7 @@ dependencies = [
  "macindecode-ac4-mp4",
  "macindecode-ac4-scene",
  "macindecode-macinrender",
+ "macindecode-media-controls",
  "macindecode-video-export",
  "macindecode-windows-spatial-audio",
  "opener",

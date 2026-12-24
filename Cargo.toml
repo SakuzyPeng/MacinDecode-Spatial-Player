@@ -7,8 +7,8 @@ license = "MIT"
 publish = false
 
 [workspace]
-members = ["crates/windows-spatial-audio", "crates/macinrender", "crates/video-export", "vendor/openjoc-api", "vendor/openjoc-joc"]
-default-members = [".", "crates/windows-spatial-audio"]
+members = ["crates/media-controls", "crates/windows-spatial-audio", "crates/macinrender", "crates/video-export", "vendor/openjoc-api", "vendor/openjoc-joc"]
+default-members = [".", "crates/media-controls", "crates/windows-spatial-audio"]
 # Patched in, not developed here: keep its upstream lints out of the workspace gate.
 exclude = ["vendor/egui-wgpu"]
 resolver = "3"
@@ -33,6 +33,7 @@ egui-wgpu = { path = "vendor/egui-wgpu" }
 openjoc-joc = { path = "vendor/openjoc-joc" }
 
 [dependencies]
+macindecode-media-controls = { path = "crates/media-controls" }
 # Only the binding classifier is needed. The upstream session
 # API also pulls in openjoc-render, which enables RustFFT's default features.
 openjoc-api = { path = "vendor/openjoc-api", optional = true }

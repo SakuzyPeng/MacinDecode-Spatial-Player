@@ -11,6 +11,7 @@ import sys
 import time
 
 WINDOWS_SYSTEM_DLLS = set("""
+api-ms-win-shcore-stream-winrt-l1-1-0.dll
 advapi32.dll avrt.dll bcrypt.dll bcryptprimitives.dll cfgmgr32.dll combase.dll
 comctl32.dll comdlg32.dll crypt32.dll d3d12.dll d3dcompiler_47.dll dcomp.dll
 dwmapi.dll dxgi.dll gdi32.dll hid.dll imm32.dll kernel32.dll kernelbase.dll

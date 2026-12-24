@@ -147,7 +147,7 @@ impl PlayerApp {
         let state = self.transport_state();
         match action {
             TransportAction::Previous if state.can_previous => {
-                self.select_neighbor(PlaylistStep::Previous)
+                self.select_neighbor(PlaylistStep::Previous);
             }
             TransportAction::Next if state.can_next => self.select_neighbor(PlaylistStep::Next),
             TransportAction::Backward | TransportAction::Forward if state.seekable => {
@@ -161,29 +161,49 @@ impl PlayerApp {
                     });
                 }
             }
-            TransportAction::Toggle if state.can_toggle => self.toggle_playback(&state),
+            TransportAction::Seek(position) if state.seekable => {
+                // Round to the nearest source sample, including 44.1 kHz
+                // tracks rendered through a 48 kHz device.
+                let frames = (position.as_nanos() * u128::from(state.sample_rate) + 500_000_000)
+                    / 1_000_000_000;
+                self.seek_bounded(u64::try_from(frames).unwrap_or(u64::MAX));
+            }
+            // Test the intent, not the last output snapshot. Duplicate Play
+            // or Pause commands can arrive before the audio thread catches up.
+            TransportAction::Play if state.can_toggle && !self.playback_intent => {
+                self.play_source(&state);
+            }
+            TransportAction::Pause if self.playback_intent => self.pause_source(),
+            TransportAction::Toggle if state.can_toggle => {
+                if self.playback_intent {
+                    self.pause_source();
+                } else {
+                    self.play_source(&state);
+                }
+            }
             _ => {}
         }
     }
 
-    fn toggle_playback(&mut self, state: &TransportState) {
+    fn pause_source(&mut self) {
+        self.playback_intent = false;
+        self.output.pause();
+    }
+
+    fn play_source(&mut self, state: &TransportState) {
         if !state.has_source {
             if let Some(id) = self.browse.saved.focus {
                 self.play_browsed_entry(id);
             }
         } else if state.waiting {
-            self.playback_intent = !self.playback_intent;
+            self.playback_intent = true;
         } else if state.retry_failed_decode {
             self.retry_current_source();
         } else if state.output_phase == OutputPhase::Ended {
             self.replay_current_source();
         } else {
-            self.playback_intent = !self.playback_intent;
-            if self.playback_intent {
-                self.output.play();
-            } else {
-                self.output.pause();
-            }
+            self.playback_intent = true;
+            self.output.play();
         }
     }
 
@@ -264,14 +284,7 @@ pub(super) struct TransportState {
     pub seekable: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum TransportAction {
-    Previous,
-    Backward,
-    Toggle,
-    Forward,
-    Next,
-}
+pub(super) use macindecode_media_controls::Command as TransportAction;
 
 #[cfg(test)]
 mod tests {
