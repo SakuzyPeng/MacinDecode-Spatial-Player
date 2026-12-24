@@ -476,8 +476,8 @@ current line, fine-tune timing or change the screen settings available in this l
 Click artwork to enlarge it and click again
 or press Esc to return. **Album cover** toggles artwork. The player keeps its aspect ratio
 and square corners. On the front wall and every display the cover sits in the same kind of window with a fine
-line around it, and so it does in exported video. The player uses embedded JPEG or PNG artwork first, then looks for cover, folder,
-front or album images beside the track.
+line around it, and so it does in exported video. The player uses embedded JPEG or PNG artwork first, then
+looks for cover, folder, front or album images beside the track.
 
 ### Source and timing
 
