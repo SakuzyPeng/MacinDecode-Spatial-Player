@@ -723,6 +723,11 @@ fn stage_credits_wrap_and_centre_between_artwork_and_table() {
 
 #[test]
 fn oversized_stage_credits_scroll_without_moving_the_cover_or_controls() {
+    check_scrolling_credits(egui::vec2(920., 620.), false);
+    check_scrolling_credits(egui::vec2(1180., 880.), true);
+}
+
+fn check_scrolling_credits(size: egui::Vec2, warning: bool) {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, ctx) = load_display_track(dir.path(), false);
     let media = app.cursor.as_ref().unwrap().entry.media;
@@ -730,15 +735,21 @@ fn oversized_stage_credits_scroll_without_moving_the_cover_or_controls() {
     info.tags.title = Some("A long track name ".repeat(30));
     info.tags.album = Some("Last credit".into());
     app.library.media_info.insert(media, info.into());
-    let mut frame =
-        |time, events| viewport_frame(&mut app, &ctx, time, events, Some(egui::vec2(920., 620.)));
+    let message = "Audio endpoint disconnected";
+    if warning {
+        app.status = StatusLine::warning(message);
+    }
+    let mut frame = |time, events| viewport_frame(&mut app, &ctx, time, events, Some(size));
     let _ = frame(0., vec![]);
     let first = frame(0.1, vec![]);
     let table = visible_label(&first, &tr::stage_row_codec());
-    let _ = frame(
-        0.2,
-        vec![Event::PointerMoved(egui::pos2(150., table.top() - 40.))],
-    );
+    let bottom = if warning {
+        visible_label(&first, message).top()
+    } else {
+        table.top()
+    };
+    let at = egui::pos2(150., art(&first).bottom().midpoint(bottom));
+    let _ = frame(0.2, vec![Event::PointerMoved(at)]);
     let _ = frame(
         0.3,
         vec![Event::MouseWheel {
@@ -750,7 +761,7 @@ fn oversized_stage_credits_scroll_without_moving_the_cover_or_controls() {
     );
     let last = frame(0.6, vec![]);
     let album = visible_label(&last, "Last credit");
-    assert!(album.bottom() < table.top() && album.top() > art(&last).bottom());
+    assert!(album.bottom() < bottom && album.top() > art(&last).bottom());
     assert!((album.center().x - art(&last).center().x).abs() < 2.);
     assert_eq!(visible_label(&last, &tr::stage_row_codec()), table);
     assert_eq!(art(&first), art(&last));

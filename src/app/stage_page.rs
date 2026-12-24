@@ -512,11 +512,14 @@ impl PlayerApp {
             self.set_cover_dock(None);
         }
         // A message moves the credits only where the two would touch, and the
-        // cover never. In a small window it stands in for the artist, as a
-        // warning does on the playback bar.
+        // cover never. A short artist line can give way to the message in a
+        // small window. Keep wrapped credits together in the scrolling area.
         if free < zone.bottom() && area.center().y + ink.height() / 2. + padding > free {
             area.max.y = free;
-            if ink.height() > area.height() {
+            if ink.height() > area.height()
+                && title.rows.len() == 1
+                && detail.as_ref().is_some_and(|line| line.rows.len() == 1)
+            {
                 detail = None;
                 ink = glyphs(None);
             }
