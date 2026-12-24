@@ -122,6 +122,8 @@ bank-row-clipped = clipped: a sample reached full scale
 
 transport-previous = Previous playlist item
 transport-next = Next playlist item
+transport-backward = Back 5 seconds (J)
+transport-forward = Forward 5 seconds (L)
 transport-play = Play
 transport-pause = Pause
 transport-mute = Mute

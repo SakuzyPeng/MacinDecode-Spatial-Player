@@ -207,6 +207,8 @@ pub(super) enum Icon {
     Queue,
     Shuffle,
     Previous,
+    Backward,
+    Forward,
     Play,
     Pause,
     Next,
@@ -295,6 +297,15 @@ pub(super) fn paint_icon(painter: &egui::Painter, center: Pos2, icon: Icon, colo
             line(&[p(-7.0, 4.0), p(-3.0, 4.0), p(3.0, -4.0), p(6.0, -4.0)]);
             fill(vec![p(5.0, -7.0), p(8.5, -4.0), p(5.0, -1.0)]);
             fill(vec![p(5.0, 1.0), p(8.5, 4.0), p(5.0, 7.0)]);
+        }
+        Icon::Backward | Icon::Forward => {
+            painter.text(
+                center,
+                Align2::CENTER_CENTER,
+                if icon == Icon::Backward { "−5" } else { "+5" },
+                FontId::monospace(13.),
+                color,
+            );
         }
         Icon::Previous => {
             painter.rect_filled(
@@ -834,27 +845,19 @@ impl PlayerApp {
 
     #[allow(
         clippy::too_many_lines,
-        reason = "the progress row and the seven buttons share one layout"
+        reason = "the progress row and the buttons share one layout"
     )]
-    /// The progress row over seven boxed buttons, play/pause in the middle.
+    /// The progress row over nine boxed buttons, play/pause in the middle.
     /// The stage page's control block is this same control.
     pub(super) fn draw_controls(&mut self, ui: &mut egui::Ui, zone: Rect) {
         let state = self.transport_state();
         let mut selected_mode = self.effective_playback_mode();
         let mut action = None;
         let on_stage = self.shell.page == Page::Stage;
-        let gap = if on_stage {
-            8.
-        } else if zone.width() < CONTROL_WIDTH {
-            6.
-        } else {
-            10.
-        };
-        let span = if on_stage {
-            zone.width() - 32.
-        } else {
-            7. * ICON_BUTTON + 6. * gap
-        };
+        let compact = zone.width() < CONTROL_WIDTH;
+        let side = if compact { 26. } else { ICON_BUTTON };
+        let gap = if compact { 3. } else { 4. };
+        let span = 9. * side + 8. * gap;
         let row =
             Rect::from_center_size(pos2(zone.center().x, zone.top() + 22.0), vec2(span, 16.0));
         let timeline = progress_row(
@@ -866,12 +869,12 @@ impl PlayerApp {
             state.seekable,
         );
 
-        // Seven buttons, play/pause centred.
+        // Nine buttons, play/pause centred.
         let y = zone.top() + if on_stage { 56. } else { 62. };
         let at = |i: f32| {
             Rect::from_center_size(
-                pos2(zone.center().x + (i - 3.0) * (ICON_BUTTON + gap), y),
-                vec2(ICON_BUTTON, ICON_BUTTON),
+                pos2(zone.center().x + (i - 4.0) * (side + gap), y),
+                vec2(side, side),
             )
         };
         let modes_enabled = self
@@ -940,6 +943,19 @@ impl PlayerApp {
         if icon_button(
             ui,
             at(3.0),
+            Icon::Backward,
+            state.seekable,
+            false,
+            false,
+            &tr::transport_backward(),
+        )
+        .clicked()
+        {
+            action = Some(TransportAction::Backward);
+        }
+        if icon_button(
+            ui,
+            at(4.0),
             if state.playing {
                 Icon::Pause
             } else {
@@ -960,7 +976,20 @@ impl PlayerApp {
         }
         if icon_button(
             ui,
-            at(4.0),
+            at(5.0),
+            Icon::Forward,
+            state.seekable,
+            false,
+            false,
+            &tr::transport_forward(),
+        )
+        .clicked()
+        {
+            action = Some(TransportAction::Forward);
+        }
+        if icon_button(
+            ui,
+            at(6.0),
             Icon::Next,
             state.can_next,
             false,
@@ -978,7 +1007,7 @@ impl PlayerApp {
         };
         if icon_button(
             ui,
-            at(5.0),
+            at(7.0),
             repeat_icon,
             modes_enabled,
             repeating,
@@ -996,7 +1025,7 @@ impl PlayerApp {
         };
         let volume = icon_button(
             ui,
-            at(6.0),
+            at(8.0),
             volume_icon,
             true,
             false,
@@ -1012,7 +1041,6 @@ impl PlayerApp {
             super::volume_control(ui, rect, &mut self.volume, &mut self.muted);
         });
         self.apply_transport(action, &timeline, selected_mode);
-        self.timeline_dragging = timeline.dragging;
     }
 
     /// Both rows share the version column. The tail has room for long device names.

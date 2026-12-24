@@ -51,13 +51,24 @@ Apart from the stage page, the window has three parts:
   During playback the thumbnail shows a fixed angled view of the live scene. The listener follows your head
   orientation, and each cube and LFE cabinet deepens in colour as its level rises. When playback pauses or ends,
   or when no scene is available, the thumbnail shows the cover or, if missing, the stage icon.
-  Click the thumbnail to open the stage. When there is room, use the bookmark at the right to add or remove the current song. In the middle, the timeline over seven buttons: queue, shuffle,
-  previous, play/pause, next, repeat and volume. Repeat steps through repeat all, repeat one and off. On the
+  Click the thumbnail to open the stage. When there is room, use the bookmark at the right to add or remove the current song. Below the timeline are queue, shuffle,
+  previous, back 5 seconds, play/pause, forward 5 seconds, next, repeat and volume. Repeat steps through repeat all, repeat one and off. On the
   right, select an output device and a normalization mode. When there is room the bar also shows the gain calculated for the track. When the library or playback fails, the line under the
   title turns into the error, in red. The **Queue** shows the list playback follows, with the current row
   highlighted. It opens on the right in wide windows. In narrow windows it shows three rows above the
   playback bar and scrolls to the rest. Double-click a row to jump to it. **Open the whole list** closes
   the queue and takes you to that playlist. On the stage, the queue opens in the left column.
+
+### Playback shortcuts
+
+| Action | macOS | Windows and Linux |
+| --- | --- | --- |
+| Play or pause | Space or `K` | Space or `K` |
+| Back / forward 5 seconds | `J` / `L` | `J` / `L` |
+| Previous / next track | `⌘ ←` / `⌘ →` | `Ctrl ←` / `Ctrl →` |
+
+These shortcuts work across the main window, including the stage. Text and number fields, open menus and modal dialogs keep their keyboard input.
+When the timeline is seekable, **−5** and **+5** beside Play make the same jumps. Repeated presses add up to the earliest seekable position or the end of the track. Seeking while paused leaves playback paused.
 
 ### Albums, songs, artists, search and favourites
 

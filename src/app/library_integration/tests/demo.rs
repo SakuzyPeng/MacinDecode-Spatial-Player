@@ -789,3 +789,77 @@ fn switching_room_rates_rebuilds_at_the_presented_source_position() {
         48_000
     );
 }
+
+#[test]
+#[cfg(all(feature = "decode", any(macinrender_output, not(spatial_output))))]
+fn transport_shortcuts_and_buttons_step_five_seconds_on_the_source_clock() {
+    use crate::backend::OutputPhase;
+    use egui::{Event, Key, Modifiers};
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    ctx.enable_accesskit();
+    settle(&mut app, &ctx);
+    start_demo(&mut app, &ctx);
+
+    let press = |app: &mut PlayerApp, key| {
+        let events = [true, false].map(|pressed| Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        });
+        let _ = ctx.run_ui(
+            egui::RawInput {
+                events: events.into(),
+                ..Default::default()
+            },
+            |ui| {
+                app.transport_shortcuts(ui.ctx());
+            },
+        );
+    };
+    press(&mut app, Key::Space);
+    until(&mut app, &ctx, |a| {
+        a.output.snapshot().phase() == OutputPhase::Paused
+    });
+    let at = app.output.snapshot().playhead_frames();
+    let metrics = app.decoder.snapshot().metrics().unwrap();
+    let step = u64::from(metrics.sample_rate()) * 5;
+    let end = metrics.duration_frames().unwrap();
+    let target = |a: &PlayerApp| a.decoder.snapshot().metrics().unwrap().target_frame();
+
+    press(&mut app, Key::L);
+    press(&mut app, Key::L);
+    assert_eq!(target(&app), at + 2 * step);
+    press(&mut app, Key::J);
+    assert_eq!(target(&app), at + step);
+    until(&mut app, &ctx, |a| {
+        a.output.snapshot().phase() == OutputPhase::Paused
+            && a.output.snapshot().playhead_frames() == at + step
+    });
+    let _ = ui_frame(&mut app, &ctx, 1., vec![]);
+    let output = ui_frame(&mut app, &ctx, 1.1, vec![]);
+    click_widget(
+        &mut app,
+        &ctx,
+        named(&output, &tr::transport_backward()),
+        1.2,
+    );
+    assert_eq!(target(&app), at);
+    press(&mut app, Key::J);
+    assert_eq!(target(&app), 0);
+    let epoch = app.decoder.playback_epoch();
+    press(&mut app, Key::J);
+    assert_eq!(epoch, app.decoder.playback_epoch());
+    seek_demo(&mut app, end - 1);
+    press(&mut app, Key::L);
+    assert_eq!(target(&app), end);
+    assert!(!app.playback_intent);
+    press(&mut app, Key::J);
+    press(&mut app, Key::K);
+    until(&mut app, &ctx, |a| {
+        a.output.snapshot().is_playing() && !a.playback_restore_pending
+    });
+    assert_eq!(target(&app), end - step);
+}

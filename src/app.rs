@@ -49,8 +49,10 @@ mod settings_window;
 pub(crate) use settings_window::{form as settings_form, rows as settings_rows};
 mod shell;
 mod stage_page;
+mod transport;
 #[cfg(macinrender_output)]
 pub(crate) use settings_window::ActiveEngine;
+use transport::TransportAction;
 mod visual_settings;
 use crate::scene3d;
 use crate::theme;
@@ -3613,161 +3615,6 @@ impl PlayerApp {
         self.bitstream_details_open = remains_open;
         self.handle_bitstream_action(requested_action);
     }
-
-    #[allow(
-        clippy::too_many_lines,
-        reason = "transport layout and its immediate seek actions are intentionally colocated"
-    )]
-    pub(super) fn transport_state(&self) -> TransportState {
-        let output_phase = self.output.snapshot().phase();
-        let has_source = self.demo || self.cursor.is_some();
-        let retry_failed_decode =
-            self.decoder.snapshot().phase() == DecodePhase::Failed && has_source;
-        #[cfg(macinrender_output)]
-        let measuring = self.leveling.waiting;
-        #[cfg(not(macinrender_output))]
-        let measuring = false;
-        let can_toggle = (!has_source && self.selected_source().is_some())
-            || measuring
-            || self.resume.is_some()
-            || self.output.snapshot().can_play()
-            || (output_phase == OutputPhase::Ended && has_source)
-            || retry_failed_decode;
-        let playing = if measuring {
-            self.playback_intent
-        } else {
-            self.output.snapshot().is_playing()
-        };
-        let can_previous = self.can_select_neighbor(PlaylistStep::Previous);
-        let can_next = self.can_select_neighbor(PlaylistStep::Next);
-        let (duration_frames, sample_rate, seekable) =
-            self.decoder
-                .snapshot()
-                .metrics()
-                .map_or((None, 0, false), |metrics| {
-                    (
-                        metrics.duration_frames(),
-                        metrics.sample_rate(),
-                        metrics
-                            .seekable_from_frame()
-                            .is_some_and(|first| metrics.can_seek_to(first)),
-                    )
-                });
-        TransportState {
-            output_phase,
-            has_source,
-            retry_failed_decode,
-            measuring,
-            can_toggle,
-            playing,
-            can_previous,
-            can_next,
-            duration_frames,
-            sample_rate,
-            seekable,
-        }
-    }
-
-    /// Carry out what a transport control asked for: a button, a seek or a
-    /// playback mode.
-    pub(super) fn apply_transport(
-        &mut self,
-        action: Option<TransportAction>,
-        timeline: &TimelineInteraction,
-        selected_mode: PlaybackMode,
-    ) {
-        let TransportState {
-            output_phase,
-            has_source,
-            retry_failed_decode,
-            measuring,
-            playing,
-            sample_rate,
-            ..
-        } = self.transport_state();
-        if self.effective_playback_mode() != selected_mode {
-            if self.demo {
-                self.demo_playback_mode = selected_mode;
-            } else if let Some(id) = self
-                .cursor
-                .as_ref()
-                .and_then(|c| c.playlist)
-                .or(self.browse.playlist)
-            {
-                self.library.mutate(Mutation::Mode(id, selected_mode));
-            }
-            if !self.demo {
-                self.shuffle_history.clear();
-            }
-            let demo = self.demo;
-            self.status = StatusLine::idle(move || {
-                tr::status_playback_mode(playback_mode_label(selected_mode, demo))
-            });
-        }
-
-        self.timeline_dragging = timeline.dragging;
-        if let Some(target_frame) = timeline.seek_target {
-            self.seek_to_frame(target_frame, sample_rate);
-        }
-
-        match action {
-            Some(TransportAction::Previous) => {
-                self.select_neighbor(PlaylistStep::Previous);
-            }
-            Some(TransportAction::Toggle) if !has_source => {
-                if let Some(id) = self.browse.saved.focus {
-                    self.play_browsed_entry(id);
-                }
-            }
-            Some(TransportAction::Toggle) if self.resume.is_some() || measuring => {
-                self.playback_intent = !self.playback_intent;
-            }
-            Some(TransportAction::Toggle) if retry_failed_decode => {
-                self.retry_current_source();
-            }
-            Some(TransportAction::Toggle) if output_phase == OutputPhase::Ended => {
-                self.replay_current_source();
-            }
-            Some(TransportAction::Toggle) if playing => {
-                self.playback_intent = false;
-                self.output.pause();
-            }
-            Some(TransportAction::Toggle) => {
-                self.playback_intent = true;
-                self.output.play();
-            }
-            Some(TransportAction::Next) => {
-                self.select_neighbor(PlaylistStep::Next);
-            }
-            None => {}
-        }
-    }
-}
-
-/// What the transport controls can do right now.
-#[allow(
-    clippy::struct_excessive_bools,
-    reason = "independent facts about the playback state, read together"
-)]
-pub(super) struct TransportState {
-    output_phase: OutputPhase,
-    has_source: bool,
-    retry_failed_decode: bool,
-    measuring: bool,
-    pub can_toggle: bool,
-    pub playing: bool,
-    pub can_previous: bool,
-    pub can_next: bool,
-    pub duration_frames: Option<u64>,
-    pub sample_rate: u32,
-    pub seekable: bool,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum TransportAction {
-    Previous,
-    Toggle,
-    Next,
 }
 
 /// The interface's name for a playback mode. `PlaybackMode::label` stays
@@ -4014,6 +3861,7 @@ impl eframe::App for PlayerApp {
         // rather than left for whichever widget happens to be drawn under the
         // pointer. Focus is resolved at the end of a pass, so the guard inside
         // reads the focus this key was typed against.
+        self.transport_shortcuts(&context);
         if let Some(command) = self.head_shortcut(&context) {
             self.apply_head_command(command, &context);
         }

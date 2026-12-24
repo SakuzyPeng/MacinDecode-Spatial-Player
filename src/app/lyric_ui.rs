@@ -171,25 +171,6 @@ impl PlayerApp {
                 .start(id, media, manual, folder, ctx.clone());
         }
     }
-    pub(super) fn seek_to_frame(&mut self, target: u64, rate: u32) {
-        self.resume = None;
-        self.output.pause();
-        match self.decoder.seek(target) {
-            Ok(()) => {
-                self.lyrics.follow_playback();
-                self.playback_restore_pending = true;
-                let time = super::format_timestamp(target, rate);
-                self.status = super::StatusLine::idle(move || tr::status_seeking_to(time.as_str()));
-            }
-            Err(e) => {
-                self.playback_restore_pending = false;
-                if self.playback_intent {
-                    self.output.play();
-                }
-                self.status = super::StatusLine::warning(e);
-            }
-        }
-    }
     pub(super) fn lyric_offset(&self) -> i32 {
         self.preferences
             .lyrics
@@ -211,15 +192,10 @@ impl PlayerApp {
     }
     fn lyric_media_ms(&self) -> Option<i64> {
         let metrics = self.decoder.snapshot().metrics()?;
-        let sample = if self
-            .output
-            .is_configured_for_playback(self.decoder.request_id(), self.decoder.playback_epoch())
-        {
-            self.output.snapshot().playhead_frames()
-        } else {
-            metrics.target_frame()
-        };
-        Some(milliseconds(sample, metrics.sample_rate()))
+        Some(milliseconds(
+            self.source_frame(metrics),
+            metrics.sample_rate(),
+        ))
     }
     pub(super) fn display_mode(&self) -> Mode {
         self.preferences

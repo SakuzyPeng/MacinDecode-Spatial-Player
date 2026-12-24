@@ -1,0 +1,301 @@
+//! The stage, playback bar and keyboard all control the same source clock.
+use super::{
+    DecodeMetrics, DecodePhase, Mutation, OutputPhase, PlaybackMode, PlayerApp, PlaylistStep,
+    StatusLine, TimelineInteraction, egui, format_timestamp, playback_mode_label, tr,
+};
+
+impl PlayerApp {
+    pub(super) fn transport_state(&self) -> TransportState {
+        let output_phase = self.output.snapshot().phase();
+        let has_source = self.demo || self.cursor.is_some();
+        let retry_failed_decode =
+            self.decoder.snapshot().phase() == DecodePhase::Failed && has_source;
+        #[cfg(macinrender_output)]
+        let measuring = self.leveling.waiting;
+        #[cfg(not(macinrender_output))]
+        let measuring = false;
+        let waiting = self.resume.is_some()
+            || measuring
+            || (self.playback_restore_pending && has_source && !retry_failed_decode);
+        let can_toggle = (!has_source && self.selected_source().is_some())
+            || waiting
+            || self.output.snapshot().can_play()
+            || (output_phase == OutputPhase::Ended && has_source)
+            || retry_failed_decode;
+        let playing = if waiting {
+            self.playback_intent
+        } else {
+            self.output.snapshot().is_playing()
+        };
+        let can_previous = self.can_select_neighbor(PlaylistStep::Previous);
+        let can_next = self.can_select_neighbor(PlaylistStep::Next);
+        let (duration_frames, sample_rate, seekable) =
+            self.decoder
+                .snapshot()
+                .metrics()
+                .map_or((None, 0, false), |metrics| {
+                    (
+                        metrics.duration_frames(),
+                        metrics.sample_rate(),
+                        metrics.sample_rate() > 0
+                            && self.decoder.snapshot().phase() != DecodePhase::Failed
+                            && metrics
+                                .seekable_from_frame()
+                                .is_some_and(|first| metrics.can_seek_to(first)),
+                    )
+                });
+        TransportState {
+            output_phase,
+            has_source,
+            retry_failed_decode,
+            waiting,
+            can_toggle,
+            playing,
+            can_previous,
+            can_next,
+            duration_frames,
+            sample_rate,
+            seekable,
+        }
+    }
+
+    /// Carry out what a transport control asked for: a button, a seek or a
+    /// playback mode.
+    pub(super) fn apply_transport(
+        &mut self,
+        action: Option<TransportAction>,
+        timeline: &TimelineInteraction,
+        selected_mode: PlaybackMode,
+    ) {
+        if self.effective_playback_mode() != selected_mode {
+            if self.demo {
+                self.demo_playback_mode = selected_mode;
+            } else if let Some(id) = self
+                .cursor
+                .as_ref()
+                .and_then(|c| c.playlist)
+                .or(self.browse.playlist)
+            {
+                self.library.mutate(Mutation::Mode(id, selected_mode));
+            }
+            if !self.demo {
+                self.shuffle_history.clear();
+            }
+            let demo = self.demo;
+            self.status = StatusLine::idle(move || {
+                tr::status_playback_mode(playback_mode_label(selected_mode, demo))
+            });
+        }
+
+        self.timeline_dragging = timeline.dragging;
+        if let Some(target_frame) = timeline.seek_target {
+            self.seek_bounded(target_frame);
+        }
+        if let Some(action) = action {
+            self.run_transport(action);
+        }
+    }
+
+    /// The audio playhead is authoritative only for the current decoder epoch.
+    /// While seeking, repeated jumps build on the last requested sample.
+    pub(super) fn source_frame(&self, metrics: &DecodeMetrics) -> u64 {
+        if self
+            .output
+            .is_configured_for_playback(self.decoder.request_id(), self.decoder.playback_epoch())
+        {
+            self.output.snapshot().playhead_frames()
+        } else {
+            metrics.target_frame()
+        }
+    }
+
+    fn seek_bounded(&mut self, target: u64) {
+        let Some(metrics) = self.decoder.snapshot().metrics() else {
+            return;
+        };
+        let (Some(first), Some(end)) = (metrics.seekable_from_frame(), metrics.duration_frames())
+        else {
+            return;
+        };
+        let target = target.max(first).min(end);
+        if target != self.source_frame(metrics) && self.decoder.validate_seek(target).is_ok() {
+            self.seek_to_frame(target, metrics.sample_rate());
+        }
+    }
+
+    pub(super) fn seek_to_frame(&mut self, target: u64, rate: u32) {
+        self.resume = None;
+        self.output.pause();
+        match self.decoder.seek(target) {
+            Ok(()) => {
+                self.lyrics.follow_playback();
+                self.playback_restore_pending = true;
+                let time = format_timestamp(target, rate);
+                self.status = StatusLine::idle(move || tr::status_seeking_to(time.as_str()));
+            }
+            Err(e) => {
+                self.playback_restore_pending = false;
+                if self.playback_intent {
+                    self.output.play();
+                }
+                self.status = StatusLine::warning(e);
+            }
+        }
+    }
+
+    pub(super) fn run_transport(&mut self, action: TransportAction) {
+        let state = self.transport_state();
+        match action {
+            TransportAction::Previous if state.can_previous => {
+                self.select_neighbor(PlaylistStep::Previous)
+            }
+            TransportAction::Next if state.can_next => self.select_neighbor(PlaylistStep::Next),
+            TransportAction::Backward | TransportAction::Forward if state.seekable => {
+                if let Some(metrics) = self.decoder.snapshot().metrics() {
+                    let at = self.source_frame(metrics);
+                    let step = 5 * u64::from(metrics.sample_rate());
+                    self.seek_bounded(if action == TransportAction::Forward {
+                        at.saturating_add(step)
+                    } else {
+                        at.saturating_sub(step)
+                    });
+                }
+            }
+            TransportAction::Toggle if state.can_toggle => self.toggle_playback(&state),
+            _ => {}
+        }
+    }
+
+    fn toggle_playback(&mut self, state: &TransportState) {
+        if !state.has_source {
+            if let Some(id) = self.browse.saved.focus {
+                self.play_browsed_entry(id);
+            }
+        } else if state.waiting {
+            self.playback_intent = !self.playback_intent;
+        } else if state.retry_failed_decode {
+            self.retry_current_source();
+        } else if state.output_phase == OutputPhase::Ended {
+            self.replay_current_source();
+        } else {
+            self.playback_intent = !self.playback_intent;
+            if self.playback_intent {
+                self.output.play();
+            } else {
+                self.output.pause();
+            }
+        }
+    }
+
+    pub(super) fn transport_shortcuts(&mut self, ctx: &egui::Context) {
+        // Playlist rows keep focus after a double-click. Only text entry, a
+        // modal or an open menu takes precedence over playback shortcuts.
+        if self.timeline_dragging
+            || ctx.text_edit_focused()
+            || egui::Popup::is_any_open(ctx)
+            || ctx.memory(|m| m.top_modal_layer().is_some())
+        {
+            return;
+        }
+        let actions = ctx.input_mut(|input| {
+            let mut actions = Vec::new();
+            if input.focused {
+                input.events.retain(|event| {
+                    let egui::Event::Key {
+                        key,
+                        pressed: true,
+                        repeat,
+                        modifiers,
+                        ..
+                    } = event
+                    else {
+                        return true;
+                    };
+                    let Some(action) = shortcut(*key, *modifiers) else {
+                        return true;
+                    };
+                    if !repeat {
+                        actions.push(action);
+                    }
+                    false
+                });
+            }
+            actions
+        });
+        for action in actions {
+            self.run_transport(action);
+            ctx.request_repaint();
+        }
+    }
+}
+
+fn shortcut(key: egui::Key, modifiers: egui::Modifiers) -> Option<TransportAction> {
+    use egui::Key;
+    match key {
+        Key::Space | Key::K if modifiers.is_none() => Some(TransportAction::Toggle),
+        Key::J if modifiers.is_none() => Some(TransportAction::Backward),
+        Key::L if modifiers.is_none() => Some(TransportAction::Forward),
+        Key::ArrowLeft if modifiers.matches_exact(egui::Modifiers::COMMAND) => {
+            Some(TransportAction::Previous)
+        }
+        Key::ArrowRight if modifiers.matches_exact(egui::Modifiers::COMMAND) => {
+            Some(TransportAction::Next)
+        }
+        _ => None,
+    }
+}
+
+/// What the transport controls can do right now.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent facts about the playback state, read together"
+)]
+pub(super) struct TransportState {
+    output_phase: OutputPhase,
+    has_source: bool,
+    retry_failed_decode: bool,
+    waiting: bool,
+    pub can_toggle: bool,
+    pub playing: bool,
+    pub can_previous: bool,
+    pub can_next: bool,
+    pub duration_frames: Option<u64>,
+    pub sample_rate: u32,
+    pub seekable: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum TransportAction {
+    Previous,
+    Backward,
+    Toggle,
+    Forward,
+    Next,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Key, Modifiers};
+
+    #[test]
+    fn modified_keys_preserve_head_controls_and_text_shortcuts() {
+        for modifiers in [Modifiers::NONE, Modifiers::SHIFT] {
+            assert_eq!(shortcut(Key::ArrowRight, modifiers), None);
+            assert_eq!(shortcut(Key::ArrowLeft, modifiers), None);
+        }
+        assert_eq!(
+            shortcut(Key::ArrowLeft, Modifiers::COMMAND),
+            Some(TransportAction::Previous)
+        );
+        assert_eq!(
+            shortcut(Key::ArrowRight, Modifiers::COMMAND),
+            Some(TransportAction::Next)
+        );
+        for key in [Key::J, Key::K, Key::Space, Key::L] {
+            for modifiers in [Modifiers::ALT, Modifiers::SHIFT, Modifiers::COMMAND] {
+                assert_eq!(shortcut(key, modifiers), None);
+            }
+        }
+    }
+}

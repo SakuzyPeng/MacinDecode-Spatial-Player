@@ -22,7 +22,7 @@ pub(crate) struct Tracks {
 
 impl Tracks {
     pub fn new(area: Rect) -> Self {
-        // Allow all seven controls and two time labels. Reserve the technical
+        // Allow all nine controls and two time labels. Reserve the technical
         // columns *before* dividing the wings, even between viewport presets.
         const MIN_RIGHT: f32 = 340.;
         let width = area.width();

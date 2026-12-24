@@ -16,7 +16,7 @@ pub(super) struct Browse {
 }
 
 impl PlayerLyrics {
-    pub(super) fn follow_playback(&mut self) {
+    pub(in crate::app) fn follow_playback(&mut self) {
         self.browse = None;
         self.scroll = 0.;
     }

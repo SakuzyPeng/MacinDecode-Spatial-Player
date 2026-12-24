@@ -121,6 +121,8 @@ bank-row-clipped = 已削波：有样本达到满刻度
 
 transport-previous = 上一项
 transport-next = 下一项
+transport-backward = 后退 5 秒 (J)
+transport-forward = 前进 5 秒 (L)
 transport-play = 播放
 transport-pause = 暂停
 transport-mute = 静音

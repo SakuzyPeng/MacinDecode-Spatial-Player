@@ -5663,3 +5663,44 @@ fn the_playback_bar_thumbnail_is_live_only_with_a_renderer_and_a_frame() {
     assert!(lfe_only.objects().is_empty());
     assert_eq!(draw(&mut app, Some(&lfe_only)), (true, 1), "LFE only");
 }
+
+#[test]
+fn transport_does_not_take_keys_from_editors_or_handle_key_repeats() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    settle(&mut app, &ctx);
+    let mut text = String::new();
+    let event = |repeat| egui::Event::Key {
+        key: egui::Key::Space,
+        physical_key: None,
+        pressed: true,
+        repeat,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let _ = ctx.run_ui(Default::default(), |ui| {
+        ui.text_edit_singleline(&mut text).request_focus();
+    });
+    let _ = ctx.run_ui(
+        egui::RawInput {
+            events: vec![event(false), egui::Event::Text(" ".into())],
+            ..Default::default()
+        },
+        |ui| {
+            app.transport_shortcuts(ui.ctx());
+            assert!(ui.input(|i| i.key_pressed(egui::Key::Space)));
+            ui.text_edit_singleline(&mut text).surrender_focus();
+        },
+    );
+    assert_eq!(text, " ");
+    app.activate_demo(true);
+    let _ = ctx.run_ui(
+        egui::RawInput {
+            events: vec![event(true)],
+            ..Default::default()
+        },
+        |ui| {
+            app.transport_shortcuts(ui.ctx());
+        },
+    );
+    assert!(app.playback_intent);
+}
