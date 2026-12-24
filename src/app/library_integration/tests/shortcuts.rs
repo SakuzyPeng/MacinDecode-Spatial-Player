@@ -18,21 +18,13 @@ struct Window {
 }
 
 impl Window {
-    fn new() -> Self {
-        let dir = tempfile::tempdir().unwrap();
+    fn before_boot(dir: tempfile::TempDir) -> Self {
         let (mut app, ctx) = open(dir.path());
         ctx.enable_accesskit();
         crate::theme::install(&ctx);
-        settle(&mut app, &ctx);
         app.shell.page = shell::Page::Settings;
         app.settings_section = SettingsSection::Shortcuts;
-        // The listener's keys answer where this program turns the sound.
-        let mut settings = app.output.settings().clone();
-        settings.null_output = true;
-        settings.mode = crate::backend::SpatialBackendKind::SafBinaural;
-        settings.head_source = crate::head_tracking::HeadSource::Manual;
-        app.output.install_settings(settings);
-        let mut window = Self {
+        Self {
             app,
             ctx,
             time: 0.,
@@ -40,7 +32,18 @@ impl Window {
             focused: true,
             answered: false,
             dir,
-        };
+        }
+    }
+
+    fn new() -> Self {
+        let mut window = Self::before_boot(tempfile::tempdir().unwrap());
+        settle(&mut window.app, &window.ctx);
+        // The listener's keys answer where this program turns the sound.
+        let mut settings = window.app.output.settings().clone();
+        settings.null_output = true;
+        settings.mode = crate::backend::SpatialBackendKind::SafBinaural;
+        settings.head_source = crate::head_tracking::HeadSource::Manual;
+        window.app.output.install_settings(settings);
         window.draw(vec![]);
         window.draw(vec![]);
         window
@@ -269,6 +272,60 @@ fn a_key_that_is_recorded_is_not_carried_out() {
     window.turned(11.);
     window.press(Key::ArrowLeft, Modifiers::NONE);
     window.turned(11.);
+}
+
+#[test]
+fn edits_before_boot_survive_loading_and_preserve_recovered_bindings() {
+    for recover in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = dir.path().join("settings.json");
+        let doc = serde_json::json!({
+            "version": 3, "preferences": {
+                "shortcuts": {"next-view": ["N"], "mute": ["U"]},
+                "volume": 0.35
+            }
+        });
+        std::fs::write(&settings, doc.to_string()).unwrap();
+        if recover {
+            std::fs::rename(&settings, settings.with_extension("json.bak")).unwrap();
+            std::fs::write(&settings, b"{").unwrap();
+        }
+        let mut window = Window::before_boot(dir);
+        window.draw(vec![]);
+        window.draw(vec![]);
+        window.click(if recover { "Mute: M" } else { "Mute: U" });
+        window.press(Key::B, Modifiers::NONE);
+        window.click("Play or pause: Space");
+        window.press(Key::Backspace, Modifiers::NONE);
+        assert!(!window.app.library.ready);
+        assert_eq!(window.label(Action::Mute).as_deref(), Some("B"));
+        let Window {
+            mut app, ctx, dir, ..
+        } = window;
+        if recover {
+            until(&mut app, &ctx, |app| {
+                app.library.ready && !app.library.busy()
+            });
+            assert!(
+                app.library
+                    .error
+                    .as_deref()
+                    .is_some_and(|e| e.contains("loaded the previous preferences"))
+            );
+        } else {
+            settle(&mut app, &ctx);
+        }
+        let keys = app.preferences.shortcuts;
+        assert_eq!(keys.label(Action::Mute).as_deref(), Some("B"));
+        assert_eq!(keys.label(Action::PlayPause).as_deref(), Some("K"));
+        assert_eq!(keys.label(Action::NextView).as_deref(), Some("N"));
+        assert!((app.volume - 0.35).abs() < 1e-4);
+        // Check the regular debounced save before closing the app.
+        *app.preferences_dirty_at.as_mut().unwrap() -= Duration::from_secs(1);
+        app.persist_state(&ctx, false);
+        app.library.shutdown();
+        assert_eq!(crate::preferences::startup_controls(dir.path()).1, keys);
+    }
 }
 
 #[test]

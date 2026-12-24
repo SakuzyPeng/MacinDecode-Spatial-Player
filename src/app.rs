@@ -918,15 +918,15 @@ impl PlayerApp {
         let rooms = room_settings::RoomFolder::new(
             directory.path.join(crate::room_package::storage::DIRECTORY),
         );
-        // Match the first labels and radio selection to the saved choice while
-        // the library loads. Keep its recovery defaults independent of this read.
-        let language = crate::preferences::saved_language(&directory.path);
+        // Keep the library's recovery defaults independent of this early read.
+        let (language, shortcuts) = crate::preferences::startup_controls(&directory.path);
         let covers = crate::cover_textures::CoverTextures::new(
             directory.path.join("covers"),
             context.clone(),
         );
         let library = LibraryController::new(directory, preferences.clone(), context.clone());
         preferences.language = language;
+        preferences.shortcuts = shortcuts;
         crate::i18n::set_language(language.resolve());
         Self {
             #[cfg(spatial_output)]

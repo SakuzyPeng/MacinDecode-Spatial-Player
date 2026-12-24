@@ -470,6 +470,21 @@ impl Shortcuts {
         self.0[action as usize][slot] = None;
     }
 
+    /// Replay only edits made while the library loaded. Recovery may have
+    /// supplied a different set of keys for the untouched slots.
+    pub fn apply_edits(&mut self, initial: &Self, edited: &Self) {
+        for action in Action::ALL {
+            for (slot, &key) in edited.keys(action).iter().enumerate() {
+                if key != initial.keys(action)[slot] {
+                    match key {
+                        Some(chord) => self.assign(action, slot, chord),
+                        None => self.clear(action, slot),
+                    }
+                }
+            }
+        }
+    }
+
     /// Back to the keys it came with, also where another action has one of
     /// them by now.
     pub fn reset(&mut self, action: Action) {

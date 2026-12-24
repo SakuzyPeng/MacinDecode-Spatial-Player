@@ -209,6 +209,8 @@ impl PlayerApp {
                     let edited_language = (self.preferences.language
                         != self.preferences_observed.language)
                         .then_some(self.preferences.language);
+                    let initial_keys = self.preferences_observed.shortcuts;
+                    let edited_keys = self.preferences.shortcuts;
                     self.preferences = *prefs;
                     self.output.manual_head(self.preferences.manual_head);
                     self.output
@@ -232,6 +234,9 @@ impl PlayerApp {
                     if let Some(language) = edited_language {
                         self.preferences.language = language;
                     }
+                    self.preferences
+                        .shortcuts
+                        .apply_edits(&initial_keys, &edited_keys);
                     crate::i18n::set_language(self.preferences.language.resolve());
                     self.cursor.clone_from(&session.cursor);
                     self.checkpoint = session.clone();
