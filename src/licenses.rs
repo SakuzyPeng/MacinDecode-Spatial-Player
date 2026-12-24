@@ -148,7 +148,17 @@ impl Page {
     /// The player's own name, version and licence, and which part is shown.
     fn draw_header(&mut self, ui: &mut Ui, total: usize) {
         const SIDE: f32 = 96.;
-        let (picture, mut cells) = form::beside(ui, 2, Beside::Above(2. * form::ROW));
+        const NAME: &str = "MacinDecode Spatial Player";
+        const VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
+        // With the queue docked below, stacking the icon can leave no room
+        // after the filter and copy rows. Keep two rows for reading if possible.
+        let compact = !form::paired(ui.max_rect()) && ui.available_height() < 8. * form::ROW;
+        let narrow = if compact {
+            Beside::Left(SIDE + 2. * form::INSET)
+        } else {
+            Beside::Above(2. * form::ROW)
+        };
+        let (picture, mut cells) = form::beside(ui, 2, narrow);
         let (version, license) = (cells.next(), cells.next());
         form::end_group(ui);
         let corner = picture.min + vec2(form::INSET, form::GAP);
@@ -157,20 +167,20 @@ impl Page {
         ui.painter()
             .rect(icon, 0., theme::STAGE, edge, egui::StrokeKind::Inside);
         crate::app_icon::paint(ui.painter(), icon.center(), 56.);
-        let words = picture
-            .with_min_x(icon.right())
-            .with_min_y(icon.center().y - form::HALF)
-            .with_max_y(icon.center().y + form::HALF);
-        Setting::new("MacinDecode Spatial Player", &tr::about_tagline())
-            .plain(ui, version.at(words));
+        let platform = format!("{} · {}", std::env::consts::OS, std::env::consts::ARCH);
+        let (name, note) = if compact {
+            (NAME, format!("{VERSION} · {platform}"))
+        } else {
+            let words = picture
+                .with_min_x(icon.right())
+                .with_min_y(icon.center().y - form::HALF)
+                .with_max_y(icon.center().y + form::HALF);
+            Setting::new(NAME, &tr::about_tagline()).plain(ui, version.at(words));
+            (VERSION, platform)
+        };
         let copied = self.copied_env_until.is_some_and(|t| Instant::now() < t);
         let label = copy_label(ui, copied, tr::about_copy_environment());
-        let platform = format!("{} · {}", std::env::consts::OS, std::env::consts::ARCH);
-        let [copy] = Setting::new(concat!("v", env!("CARGO_PKG_VERSION")), &platform).buttons(
-            ui,
-            version,
-            [Button::new(&label)],
-        );
+        let [copy] = Setting::new(name, &note).buttons(ui, version, [Button::new(&label)]);
         if copy.clicked() {
             ui.ctx().copy_text(environment_summary());
             self.copied_env_until = Some(Instant::now() + Duration::from_millis(1400));

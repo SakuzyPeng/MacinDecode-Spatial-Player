@@ -5416,6 +5416,42 @@ fn immersive_page_hides_camera_tools_in_the_toolbar_and_menu() {
 }
 
 #[test]
+fn license_text_remains_readable_above_the_docked_queue() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    settle(&mut app, &ctx);
+    app.shell.page = shell::Page::Settings;
+    app.settings_section = SettingsSection::About;
+    app.shell.queue_open = true;
+    let mut frame = |events| {
+        let mut input = crate::ui_kit::tests::window(egui::vec2(crate::MIN_WINDOW_WIDTH, 620.), 1.);
+        input.events = events;
+        let mut output = ctx.run_ui(input, |ui| draw_window(&mut app, ui));
+        output.textures_delta.clear();
+        output
+    };
+    let page = frame(vec![]);
+    let tab = tr::about_licenses_tab(crate::licenses::load().len());
+    let pos = visible_label(&page, &tab).center();
+    for pressed in [true, false] {
+        frame(vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]);
+    }
+    let page = frame(vec![]);
+    visible_label(&page, &tr::about_copy());
+    assert!(painted_text(&page).iter().any(|(text, rect, clip)| {
+        text.contains("Michael Fischer v. Mollard") && rect.intersect(*clip).height() >= 20.
+    }));
+}
+
+#[test]
 fn about_is_inline_and_notice_shortcuts_copy_the_selected_original() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, ctx) = open(dir.path());
