@@ -109,6 +109,8 @@ struct AudioStream<'a> {
     signature: Option<SceneSignature>,
     buffer: Vec<f32>,
     #[cfg(video_export)]
+    facing: Option<&'a dyn Fn(u64) -> [f32; 3]>,
+    #[cfg(video_export)]
     pose: [f32; 3],
 }
 impl<'a> AudioStream<'a> {
@@ -149,19 +151,25 @@ impl<'a> AudioStream<'a> {
             signature: None,
             buffer: vec![0.0; 4096 * channels],
             #[cfg(video_export)]
+            facing: None,
+            #[cfg(video_export)]
             pose: [0.; 3],
         })
     }
 
-    /// Face the listener this way for the input submitted from here on. A
-    /// listener who does not turn costs nothing: the renderer keeps its queue.
+    /// Sample the middle of the input actually being submitted. An edit-list
+    /// gap has its own blocks, and overlapping input has already been trimmed.
     #[cfg(video_export)]
-    fn face(
+    fn face_block(
         &mut self,
-        pose: [f32; 3],
+        frames: u32,
         stop: &AtomicBool,
         sink: &mut impl FnMut(&[f32]) -> Result<(), String>,
     ) -> Result<(), String> {
+        let Some(facing) = self.facing else {
+            return Ok(());
+        };
+        let pose = facing(self.input.cast_unsigned() + u64::from(frames / 2));
         if pose.map(f32::to_bits) == self.pose.map(f32::to_bits) {
             return Ok(());
         }
@@ -221,6 +229,8 @@ impl<'a> AudioStream<'a> {
         while self.input < gap_end {
             check_cancel(stop)?;
             let n = u32::try_from((gap_end - self.input).min(1024)).expect("short positive gap");
+            #[cfg(video_export)]
+            self.face_block(n, stop, sink)?;
             if submit_gap(
                 self.session.producer(),
                 1,
@@ -239,6 +249,8 @@ impl<'a> AudioStream<'a> {
         }
         let offset = u32::try_from(self.input - block.start_frame())
             .map_err(|_| "Invalid offline block offset")?;
+        #[cfg(video_export)]
+        self.face_block(block.duration_frames() - offset, stop, sink)?;
         while !submit_offline(
             self.session.producer(),
             block,
@@ -356,19 +368,12 @@ pub fn walk(
         let sig = SceneSignature::from_block(&block);
         if let Some(settings) = &settings {
             if audio.is_none() {
-                audio = Some(AudioStream::new(
-                    settings,
-                    settings.renderer_for(Some(&sig)),
-                    t,
-                )?);
+                let mut stream = AudioStream::new(settings, settings.renderer_for(Some(&sig)), t)?;
+                stream.facing = facing;
+                audio = Some(stream);
             }
             let audio = audio.as_mut().unwrap();
             let mut stereo = |pcm: &[f32]| sink(Event::Stereo(pcm));
-            if let Some(facing) = facing {
-                // One heading for the block, from its middle. That is a few
-                // hundredths of a second, and the filters fade between them.
-                audio.face(facing(position.midpoint(limit)), stop, &mut stereo)?;
-            }
             audio.submit(&block, &sig, end, stop, &mut stereo)?;
         }
         if pictures {
@@ -612,6 +617,56 @@ mod tests {
         )
         .unwrap();
         assert_eq!(count, timeline.frame_count());
+    }
+
+    #[cfg(feature = "openjoc")]
+    #[test]
+    fn a_leading_empty_edit_does_not_shift_the_first_audible_heading() {
+        // The fixture has a 48 kHz movie clock and a 1000-sample media edit.
+        // Extend only its leading empty edit to one second.
+        let mut data = include_bytes!("../../tests/fixtures/openjoc/edited-joc.m4a").to_vec();
+        for (tag, offset, duration) in [
+            (b"elst", 12, 48_000_u32),
+            (b"tkhd", 24, 49_000),
+            (b"mvhd", 20, 49_000),
+        ] {
+            let at = data.windows(4).position(|b| b == tag).unwrap() + offset;
+            data[at..at + 4].copy_from_slice(&duration.to_be_bytes());
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("gap.m4a");
+        std::fs::write(&file, data).unwrap();
+        let source = PlaybackSource::Media(crate::media::MediaSource::new(&file));
+        let settings = OutputSettings {
+            sofa: super::super::TEST_SOFA.into(),
+            binaural_renderer: super::super::BinauralRenderer::SafHrtf,
+            ..Default::default()
+        };
+        for (end, last) in [(48_000, 47_552), (49_000, 48_500)] {
+            let at = std::cell::Cell::new(0);
+            let facing = |sample| {
+                at.set(sample);
+                [0.; 3]
+            };
+            walk(
+                &source,
+                Timeline {
+                    start: 0,
+                    end,
+                    rate: 48_000,
+                    fps: 60,
+                },
+                Some(Binaural {
+                    settings: &settings,
+                    facing: Some(&facing),
+                }),
+                false,
+                &AtomicBool::default(),
+                |_| Ok(()),
+            )
+            .unwrap();
+            assert_eq!(at.get(), last);
+        }
     }
 
     #[cfg(feature = "openjoc")]
