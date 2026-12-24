@@ -53,17 +53,20 @@ speakers-lfe-routing = LFE routing
 speakers-lfe-copy = Equal-power copy
 speakers-lfe-direct = Direct
 speakers-lfe-note = Equal-power copy duplicates only one audible LFE. When both have signal, each passes through at its original level.
+speakers-lfe-short = Copies a lone audible LFE
 
 speakers-geometry-title = System geometry
 
-catalog-management = Manage files
 catalog-current-hrir = Current HRIR
-catalog-filter = Filter folder
 catalog-empty = No matching files
 catalog-selected = Selected
+catalog-import = Import…
+catalog-refresh = Refresh
+catalog-none = No files yet. Imported files appear here.
+catalog-missing-title = Missing files: { $count }
 
-speakers-objects-note = Render objects in the selected speaker layout.
-speakers-compatibility-note = Limit object positions and keep head-locked objects fixed in the scene.
-speakers-atmos-note = Identifies 7.1.4 content without changing the audio.
+speakers-objects-note = Renders objects to the layout
+speakers-compatibility-note = Limits positions, fixes head-locked objects in the scene
+speakers-atmos-note = Identifies 7.1.4 content without changing the audio
 
-speakers-layout-note = Discrete channels keep the source layout.
+speakers-layout-note = Channels keep their own layout

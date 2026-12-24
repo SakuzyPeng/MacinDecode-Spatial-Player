@@ -123,9 +123,9 @@ fn head_terms() -> Vec<String> {
         tr::pb_tab_magnetic(),
         tr::pb_tab_diagnostics(),
         tr::pb_mounting(),
-        tr::pb_smoothing(),
-        tr::pb_enhancement(),
-        tr::pb_freeze_after(),
+        tr::pb_smoothing_short(),
+        tr::pb_enhance_short(),
+        tr::pb_expiry_short(),
         tr::pb_sample_rate(),
         tr::pb_fusion(),
         tr::pb_sensor(),
@@ -148,10 +148,6 @@ fn room_terms() -> Vec<String> {
         tr::room_quality(),
         tr::room_quality_short_light(),
         tr::room_quality_short_full(),
-        tr::room_quality_light(),
-        tr::room_quality_realtime(),
-        tr::room_levels_section(),
-        tr::room_global_fields(),
         tr::room_early(),
         tr::room_late(),
         tr::room_per_channel(),
@@ -159,11 +155,9 @@ fn room_terms() -> Vec<String> {
         tr::room_matrix_layout(),
         tr::room_matrix_layer(),
         tr::room_criteria(),
-        tr::room_speaker_table(),
         tr::room_apply_levels(),
         tr::room_revert(),
         tr::room_reset_levels(),
-        tr::room_scene_section(),
         tr::room_scene_unit(),
         tr::room_scale_automatic(),
         tr::room_scale_fixed(),
@@ -183,14 +177,12 @@ fn room_terms() -> Vec<String> {
         tr::room_distance(),
         tr::room_width(),
         tr::room_apply(),
-        tr::room_reset(),
         tr::room_copy_json(),
     ]
 }
 
 fn speaker_terms() -> Vec<String> {
     let mut labels = vec![
-        tr::settings_speakers_title(),
         tr::speakers_renderer(),
         SpeakerRenderer::SafVbap.label().to_owned(),
         SpeakerRenderer::TripleBalance.label().to_owned(),
@@ -216,8 +208,6 @@ fn terms(section: SettingsSection) -> Vec<String> {
         SettingsSection::Output => output_terms(),
         SettingsSection::SafHrtf => vec![
             tr::catalog_current_hrir(),
-            tr::catalog_management(),
-            tr::catalog_filter(),
             tr::hrtf_builtin(),
             tr::hrtf_custom(),
             tr::hrtf_choose(),
@@ -235,33 +225,29 @@ fn terms(section: SettingsSection) -> Vec<String> {
         ],
         SettingsSection::Headphones => vec![
             "HpTF".to_owned(),
-            #[cfg(macinrender_output)]
-            tr::settings_headphones_bypass_ab(),
             tr::hptf_comparison(),
+            tr::hptf_apply(),
+            tr::settings_headphones_bypass(),
             tr::hptf_strategy(),
             tr::hptf_auto_label(),
             tr::hptf_edit_left(),
             tr::hptf_edit_right(),
-            tr::hptf_import_short(),
-            tr::hptf_refresh_short(),
+            tr::catalog_import(),
+            tr::catalog_refresh(),
             tr::hptf_choose(),
             tr::hptf_refresh(),
             tr::hptf_folder(),
-            tr::hptf_search(),
             tr::hptf_shared(),
             tr::hptf_separate(),
             tr::hptf_auto_trim(),
             tr::hptf_bass(),
             tr::hptf_tilt(),
-            tr::hptf_reset(),
             tr::hptf_save(),
             tr::hptf_response(),
         ],
         SettingsSection::Head => head_terms(),
         SettingsSection::Visual => vec![
             tr::visual_listener_avatar(),
-            tr::visual_scene_overlays(),
-            tr::visual_workspace(),
             tr::visual_element_labels(),
             tr::visual_object_loudness(),
             tr::visual_fade_silent(),
@@ -279,18 +265,17 @@ fn terms(section: SettingsSection) -> Vec<String> {
             BodyType::Alex.name().to_owned(),
         ],
         SettingsSection::Language => {
-            let mut labels = vec![tr::language_system_current(
-                Language::system().native_name(),
-            )];
+            let mut labels = vec![
+                tr::language_title(),
+                tr::language_system_current(Language::system().native_name()),
+            ];
             labels.extend(Language::ALL.map(|lang| lang.native_name().to_owned()));
             labels
         }
         SettingsSection::About => vec![
             tr::about_overview(),
-            tr::about_capabilities(),
             tr::about_copy_environment(),
             tr::about_search(),
-            tr::about_acknowledgements(),
             tr::about_licenses(),
             tr::about_sadie(),
             tr::about_demo_score(),

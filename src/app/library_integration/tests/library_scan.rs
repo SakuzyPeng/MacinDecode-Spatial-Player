@@ -207,7 +207,7 @@ fn unanswered_relink_survives_restart_and_the_next_checkpoint_tracks_the_merge()
 }
 
 #[test]
-fn a_long_relink_offer_scrolls_to_its_last_candidate_and_dismiss_button() {
+fn a_long_relink_offer_can_be_dismissed_at_once_and_scrolls_to_its_last_candidate() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, ctx) = open(dir.path());
     crate::theme::install(&ctx);
@@ -242,27 +242,33 @@ fn a_long_relink_offer_scrolls_to_its_last_candidate_and_dismiss_button() {
         .unwrap()
         .1
         .center();
-    for i in 0..12 {
-        let _ = ui_frame(
-            &mut app,
-            &ctx,
-            1. + f64::from(i) / 10.,
-            scroll_at(pos, -180.),
-        );
-    }
-    let painted = painted_text(&ui_frame(&mut app, &ctx, 2.5, vec![]));
-    assert!(
-        painted
-            .iter()
-            .any(|(s, rect, clip)| s.ends_with("old-39.ec3") && clip.contains_rect(*rect))
-    );
+    // Declining does not take a way past every candidate.
     let dismiss = painted
         .iter()
         .find(|(s, rect, clip)| s == &tr::playlist_moved_dismiss() && clip.contains_rect(*rect))
         .unwrap()
         .1
         .center();
-    click_widget(&mut app, &ctx, dismiss, 2.7);
+    let mut time = 1.;
+    let bounds = loop {
+        let _ = ui_frame(&mut app, &ctx, time, scroll_at(pos, -180.));
+        time += 0.1;
+        let painted = painted_text(&ui_frame(&mut app, &ctx, time, vec![]));
+        let found = painted
+            .iter()
+            .find(|(s, rect, clip)| s == "old-39.ec3" && clip.contains_rect(*rect));
+        if let Some((_, rect, _)) = found {
+            break *rect;
+        }
+        time += 0.1;
+        assert!(time < 12.);
+    };
+    assert!(bounds.left() > crate::app::settings_window::SIDEBAR_WIDTH);
+    for _ in 0..60 {
+        let _ = ui_frame(&mut app, &ctx, time, scroll_at(pos, 180.));
+        time += 0.1;
+    }
+    click_widget(&mut app, &ctx, dismiss, time + 0.2);
     settle(&mut app, &ctx);
     assert!(app.library.relink_prompts.is_empty());
 }

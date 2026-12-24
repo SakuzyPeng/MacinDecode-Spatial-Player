@@ -193,7 +193,10 @@ fn render_result(
             ..Default::default()
         },
         |root| {
-            egui::CentralPanel::default().show(root, |ui| panel.check_result(ui, prefs));
+            egui::CentralPanel::default().show(root, |ui| {
+                let cell = form::row(ui).rect;
+                panel.check_result(ui, Cell::whole(cell), prefs);
+            });
         },
     );
     output.textures_delta.clear();

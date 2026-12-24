@@ -288,21 +288,16 @@ impl PlayerApp {
             && !self.output.fixed_discrete_bed()
     }
 
-    /// Both the stage and the settings table respect system tracking and
-    /// fixed speaker beds. Let the caller apply the choice to its own draft.
-    /// Outside the table, `lines` are those around the cell.
+    /// The source in the stage's cell. `lines` are those around it, which the
+    /// menu's border shares.
     pub(super) fn head_source_choice(
         &self,
         ui: &mut egui::Ui,
         rect: egui::Rect,
-        editable: bool,
-        lines: Option<egui::Rect>,
+        lines: egui::Rect,
     ) -> Option<HeadSource> {
         let source = self.output.settings().head_source;
-        let enabled = editable
-            && self.owns_head_orientation()
-            && !self.output.settings_pending()
-            && (self.pending_output_change.is_none() || self.waiting_for_device.is_some());
+        let enabled = self.head_source_selectable();
         let hint = if self.output.fixed_discrete_bed() {
             tr::settings_head_paused()
         } else if !self.owns_head_orientation() {
@@ -310,17 +305,18 @@ impl PlayerApp {
         } else {
             source.name()
         };
-        let response = if lines.is_none() {
-            super::settings_rows::menu(ui, rect, "head-source", &source.tag(), enabled)
-        } else {
-            super::shell::choice_cell(ui, rect, "head-source", &source.tag(), enabled)
-        }
-        .on_hover_text(hint);
+        let response = super::shell::choice_cell(ui, rect, "head-source", &source.tag(), enabled)
+            .on_hover_text(hint);
         if !enabled {
             return None;
         }
-        let lines = lines.unwrap_or_else(|| menu::ruled(rect));
         menu::show_in(&response, lines, |ui| source_choices(ui, source)).flatten()
+    }
+
+    pub(super) fn head_source_selectable(&self) -> bool {
+        self.owns_head_orientation()
+            && !self.output.settings_pending()
+            && (self.pending_output_change.is_none() || self.waiting_for_device.is_some())
     }
 
     /// The indicator in the scene toolbar and the bearing beside it, drawn

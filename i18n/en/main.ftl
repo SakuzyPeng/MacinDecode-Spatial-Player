@@ -25,6 +25,10 @@ mode-automatic = Automatic
 mode-windows-passthrough = Windows object passthrough
 mode-system-spatial = System spatial audio
 mode-software-binaural = Software binaural
+mode-automatic-short = Auto
+mode-windows-passthrough-short = Objects
+mode-system-spatial-short = System
+mode-software-binaural-short = Binaural
 
 ## The source sidebar.
 

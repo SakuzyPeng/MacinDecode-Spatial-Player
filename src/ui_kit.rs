@@ -124,25 +124,14 @@ pub fn paint_disclosure_icon(ui: &mut Ui, response: &Response, center: Pos2, ope
     );
 }
 
-#[cfg(windows_spatial_output)]
-pub fn section_title(ui: &mut Ui, title: &str) {
-    ui.label(
-        RichText::new(title.to_uppercase())
-            .size(11.0)
-            .strong()
-            .color(theme::MUTED),
-    );
-    ui.add_space(4.0);
-}
-
 thread_local! {
     static RULED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Draw `contents` with cards as ruled regions (design A, rule 2: regions
-/// are divided by lines, not raised as boxes). The settings page uses it;
-/// windows drawn outside keep their cards. UI-thread only, like the
-/// interface language.
+/// are divided by lines, not raised as boxes). The stage's diagnostics and
+/// the export inspector use it; windows drawn outside keep their cards.
+/// UI-thread only, like the interface language.
 pub fn ruled<R>(contents: impl FnOnce() -> R) -> R {
     struct Restore(bool);
     impl Drop for Restore {
@@ -284,16 +273,6 @@ pub fn badge(ui: &mut Ui, text: &str, tone: BadgeTone) {
         .show(ui, |ui| {
             ui.label(RichText::new(text).size(11.0).strong().color(fg));
         });
-}
-
-#[cfg(windows_spatial_output)]
-pub fn key_value(ui: &mut Ui, key: &str, value: &str) {
-    ui.horizontal(|ui| {
-        ui.label(RichText::new(key).size(12.0).color(theme::MUTED));
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.add(egui::Label::new(RichText::new(value).size(12.0).color(theme::TEXT)).truncate());
-        });
-    });
 }
 
 pub fn secondary_button(ui: &mut Ui, text: &str) -> Response {
@@ -496,10 +475,12 @@ pub struct Head3dOutput {
     pub recenter: bool,
 }
 
-/// Drag to turn the selected listener, shift-drag to roll, or double-click to recenter.
+/// Drag to turn the selected listener, shift-drag to roll, or double-click to
+/// recenter. No pose reaches the lowest `caption` points.
 pub fn draw_head_3d(
     ui: &mut Ui,
     size: Vec2,
+    caption: f32,
     angles_deg: &mut [f32; 3],
     interactive: bool,
     camera: HeadCamera,
@@ -534,13 +515,7 @@ pub fn draw_head_3d(
     }
 
     let painter = ui.painter_at(rect);
-    painter.rect(
-        rect,
-        CornerRadius::ZERO,
-        theme::STAGE,
-        Stroke::new(1.0, theme::BORDER),
-        StrokeKind::Inside,
-    );
+    painter.rect_filled(rect, CornerRadius::ZERO, theme::STAGE);
 
     // Subtle architectural grid dots
     let dot_color = Color32::from_rgb(228, 217, 199);
@@ -558,10 +533,11 @@ pub fn draw_head_3d(
         gx += 18.0;
     }
 
+    let room = rect.with_max_y(rect.bottom() - caption);
     crate::scene3d::head_preview::paint(
         &painter,
-        rect.center(),
-        rect.size().min_elem() / 16.,
+        room.center(),
+        room.size().min_elem() / 16.,
         *angles_deg,
         camera,
         skin,
@@ -631,6 +607,12 @@ pub(crate) mod tests {
         found
     }
 
+    /// Painted text as it was written, without what keeps words together where
+    /// a line breaks.
+    pub(crate) fn plain(text: &str) -> String {
+        text.replace('\u{a0}', " ")
+    }
+
     /// The box a painted label was laid out in, the last one of its text.
     pub(crate) fn label_box(output: &egui::FullOutput, label: &str) -> Rect {
         output
@@ -638,7 +620,7 @@ pub(crate) mod tests {
             .iter()
             .rev()
             .find_map(|clipped| match &clipped.shape {
-                egui::Shape::Text(text) if text.galley.job.text == label => {
+                egui::Shape::Text(text) if plain(&text.galley.job.text) == label => {
                     Some(text.galley.rect.translate(text.pos.to_vec2()))
                 }
                 _ => None,
@@ -700,6 +682,7 @@ pub(crate) mod tests {
                     let gesture = draw_head_3d(
                         ui,
                         egui::vec2(180.0, 160.0),
+                        0.,
                         &mut angles,
                         true,
                         HeadCamera::Front,

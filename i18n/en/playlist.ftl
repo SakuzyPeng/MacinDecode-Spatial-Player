@@ -36,12 +36,13 @@ playlist-objects =
     }
 playlist-library-folders = Library folders
 playlist-library-folders-note = Files in these folders are read in the background. When a file that left a playlist turns up here with the same audio, every playlist follows it.
-playlist-no-folders = No library folders yet.
+playlist-no-folders = No library folders yet
 playlist-add-folder = Add folder…
 playlist-choose-folder = Choose a library folder
 playlist-scan-again = Scan again
 playlist-remove-folder = Remove
 playlist-merge-folders = Merge them into this folder
+playlist-contained-folders = The new folder contains others
 playlist-moved-files = Moved files
 playlist-moved-found = Found: { $path }
 playlist-moved-note = It has the same audio as the items below, whose files are gone. Choose one to point its playlist entries at the found file.
@@ -51,6 +52,7 @@ playlist-column-status = Status
 playlist-file-not-found = File not found
 
 playlist-folder-actions = Manage folders
+playlist-folder-actions-note = Read in the background. Playlists follow files moved here
 
 playlist-name = Playlist name
 playlist-mode = Play mode

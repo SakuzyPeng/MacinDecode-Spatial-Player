@@ -519,140 +519,114 @@ pub fn contents(
 
 /// Folder management in Settings.
 pub fn folder_section(ui: &mut egui::Ui, folders: &Folders<'_>, actions: &mut Vec<Action>) {
-    use crate::app::settings_rows::{self as rows, Style};
-    let mut grid = rows::Rows::default();
-    let management = grid.row(ui, &tr::playlist_folder_actions());
-    let columns = rows::Columns::new(ui.max_rect());
-    let [buttons, count] = rows::at(ui, management, columns.control_end);
-    let [add, scan] = rows::at(ui, buttons, columns.control_mid);
-    if rows::action(ui, add, &tr::playlist_add_folder(), Style::Plain, true).clicked() {
+    use crate::app::settings_form::{self as form, Button, Setting};
+    let row = form::row(ui);
+    let labels = [tr::playlist_add_folder(), tr::playlist_scan_again()];
+    let [add, scan] = Setting::new(
+        &tr::playlist_folder_actions(),
+        &tr::playlist_folder_actions_note(),
+    )
+    .hint(&tr::playlist_library_folders_note())
+    .buttons(
+        ui,
+        row,
+        [
+            Button::new(&labels[0]),
+            Button::new(&labels[1]).enabled(!folders.roots.is_empty()),
+        ],
+    );
+    if add.clicked() {
         actions.push(Action::AddFolder);
     }
-    if rows::action(
-        ui,
-        scan,
-        &tr::playlist_scan_again(),
-        Style::Plain,
-        !folders.roots.is_empty(),
-    )
-    .clicked()
-    {
+    if scan.clicked() {
         actions.push(Action::Rescan);
     }
-    rows::text(
-        ui,
-        count,
-        &tr::settings_nav_folders(folders.roots.len()),
-        theme::LABEL,
-    )
-    .on_hover_text(tr::playlist_library_folders_note());
+    form::end_group(ui);
     if folders.roots.is_empty() {
-        let empty = grid.full(ui);
-        rows::text(ui, empty, &tr::playlist_no_folders(), theme::MUTED);
+        form::remark(ui, &tr::playlist_no_folders(), theme::LABEL);
     }
+    let remove = tr::playlist_remove_folder();
+    let mut cells = form::many(ui, folders.roots.len());
     for root in folders.roots {
         let name = root
             .path
             .file_name()
             .unwrap_or_else(|| root.path.as_os_str())
             .to_string_lossy();
-        let row = grid.row(ui, &name);
-        let [path, count, remove] = columns.actions(ui, row);
-        rows::text(ui, path, &root.path.display().to_string(), theme::TEXT);
-        rows::text(
-            ui,
-            count,
-            &tr::library_song_count(folders.counts.get(&root.id).copied().unwrap_or(0)),
-            theme::LABEL,
-        );
+        let path = root.path.display().to_string();
+        let count = folders.counts.get(&root.id).copied().unwrap_or(0);
+        let note = format!("{} · {path}", tr::library_song_count(count));
         ui.push_id(("library-root", root.id.0), |ui| {
-            if rows::action(
+            let [remove] = Setting::new(&name, &note).hint(&path).buttons(
                 ui,
-                remove,
-                &tr::playlist_remove_folder(),
-                Style::Danger,
-                true,
-            )
-            .on_hover_text(root.path.display().to_string())
-            .clicked()
-            {
+                cells.next(),
+                [Button::danger(&remove)],
+            );
+            if remove.clicked() {
                 actions.push(Action::Mutate(Mutation::RemoveRoot(root.id)));
             }
         });
     }
+    form::end_group(ui);
     if let Some(path) = folders.conflict {
-        let row = grid.full(ui);
-        let [note, merge] = rows::at(ui, row, columns.actions_start);
-        rows::text(ui, note, &path.display().to_string(), theme::WARNING);
-        if rows::action(
-            ui,
-            merge,
-            &tr::playlist_merge_folders(),
-            Style::Primary,
-            true,
+        let row = form::row(ui);
+        let merge = tr::playlist_merge_folders();
+        let [merge] = Setting::new(
+            &tr::playlist_contained_folders(),
+            &path.display().to_string(),
         )
-        .clicked()
-        {
+        .ink(theme::WARNING)
+        .buttons(ui, row, [Button::primary(&merge)]);
+        if merge.clicked() {
             actions.push(Action::MergeFolders(path.to_owned()));
         }
     }
-    draw_relink_rows(ui, &mut grid, folders.prompts, actions);
+    draw_relink_rows(ui, folders.prompts, actions);
 }
 
+/// Files that turned up with the audio of entries whose own file is gone.
 fn draw_relink_rows(
     ui: &mut egui::Ui,
-    grid: &mut crate::app::settings_rows::Rows,
     prompts: &[crate::library::RelinkPrompt],
     actions: &mut Vec<Action>,
 ) {
-    use crate::app::settings_rows::{self as rows, Style};
+    use crate::app::settings_form::{self as form, Button, Setting};
+    let labels = [tr::playlist_moved_dismiss(), tr::playlist_moved_merge()];
     for prompt in prompts {
         let (found, found_path) = &prompt.found;
-        let header = grid.full(ui);
-        ui.painter().rect_filled(
-            header.with_max_y(header.bottom() - 1.),
-            0.,
-            crate::ui_kit::WARNING_SOFT,
-        );
-        let title = rows::label(ui, header, &tr::playlist_moved_files());
-        rows::text(
-            ui,
-            title,
-            &tr::playlist_moved_found(found_path.display().to_string()),
-            theme::WARNING,
-        );
-        let note = grid.full(ui);
-        rows::text(ui, note, &tr::playlist_moved_note(), theme::LABEL);
+        let mut resolve = |from| {
+            actions.push(Action::Mutate(Mutation::ResolveRelink {
+                prompt: Box::new(prompt.clone()),
+                from,
+            }));
+        };
+        let row = form::row(ui);
+        let place = tr::playlist_moved_found(found_path.display().to_string());
+        ui.push_id(("relink", found.0), |ui| {
+            let [dismiss] = Setting::new(&tr::playlist_moved_files(), &place)
+                .ink(theme::WARNING)
+                .buttons(ui, row, [Button::new(&labels[0])]);
+            if dismiss.clicked() {
+                resolve(None);
+            }
+        });
+        form::remark(ui, &tr::playlist_moved_note(), theme::LABEL);
+        let mut cells = form::many(ui, prompt.missing.len());
         for (missing, path) in &prompt.missing {
-            let row = grid.full(ui);
-            let [path_cell, merge] = rows::at(ui, row, rows::Columns::new(row).actions_start);
-            rows::text(ui, path_cell, &path.display().to_string(), theme::TEXT);
+            let name = path.file_name().unwrap_or(path.as_os_str());
+            let place = path.display().to_string();
             ui.push_id(("relink", found.0, missing.0), |ui| {
-                if rows::action(ui, merge, &tr::playlist_moved_merge(), Style::Plain, true)
-                    .clicked()
-                {
-                    actions.push(Action::Mutate(Mutation::ResolveRelink {
-                        prompt: Box::new(prompt.clone()),
-                        from: Some(*missing),
-                    }));
+                let [merge] = Setting::new(&name.to_string_lossy(), &place).buttons(
+                    ui,
+                    cells.next(),
+                    [Button::new(&labels[1])],
+                );
+                if merge.clicked() {
+                    resolve(Some(*missing));
                 }
             });
         }
-        let dismiss = grid.full(ui);
-        if rows::action(
-            ui,
-            dismiss,
-            &tr::playlist_moved_dismiss(),
-            Style::Plain,
-            true,
-        )
-        .clicked()
-        {
-            actions.push(Action::Mutate(Mutation::ResolveRelink {
-                prompt: Box::new(prompt.clone()),
-                from: None,
-            }));
-        }
+        form::end_group(ui);
     }
 }
 

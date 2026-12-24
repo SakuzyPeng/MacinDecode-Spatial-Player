@@ -113,7 +113,7 @@ fn painted_text(output: &egui::FullOutput) -> Vec<(String, egui::Rect, egui::Rec
     ) {
         match shape {
             egui::Shape::Text(value) => text.push((
-                value.galley.job.text.clone(),
+                crate::ui_kit::tests::plain(&value.galley.job.text),
                 value.visual_bounding_rect(),
                 clip,
             )),
@@ -328,9 +328,7 @@ fn changing_language_before_boot_survives_loading_and_the_next_launch() {
         app.settings_section = SettingsSection::Language;
         let label = match chosen {
             LanguagePreference::Fixed(language) => language.native_name().to_owned(),
-            LanguagePreference::System => {
-                tr::language_system_current(Language::system().native_name())
-            }
+            LanguagePreference::System => tr::language_system_short(),
         };
         let _ = ui_frame(&mut app, &ctx, 0., vec![]);
         let output = ui_frame(&mut app, &ctx, 0.1, vec![]);
@@ -591,11 +589,18 @@ fn posebridge_inline_tabs_fit_the_minimum_window_and_only_select_tools() {
             app.settings_section = SettingsSection::Head;
             app.shell.settings_size = egui::vec2(836., 527.);
             let _ = ui_frame(&mut app, &context, 0., vec![]);
+            // The smallest window has one setting to a row, and the tools
+            // begin under the preview.
             let mut t = 0.1;
+            for _ in 0..4 {
+                let events = scroll_at(egui::pos2(600., 300.), -200.);
+                let _ = ui_frame(&mut app, &context, t, events);
+                t += 0.1;
+            }
             for (tab, expected) in [
                 (tr::pb_tab_device(), tr::pb_connection()),
                 (tr::pb_tab_maintenance(), tr::pb_calibration_reference()),
-                (tr::pb_tab_magnetic(), tr::pb_mag_intro_title()),
+                (tr::pb_tab_magnetic(), tr::pb_mag_check_mounting()),
                 (tr::pb_tab_diagnostics(), tr::pb_link_data()),
                 (tr::pb_mounting_check(), tr::pb_motion_nod()),
             ] {
@@ -738,6 +743,7 @@ fn sofa_filter_clear_button_follows_the_interface_language() {
     crate::theme::install(&context);
     let mut settings = app.output.settings().clone();
     app.sofa_filter = "D1".into();
+    context.enable_accesskit();
     for (language, clear) in [
         (Language::English, "Clear"),
         (Language::SimplifiedChinese, "清除"),
@@ -748,46 +754,63 @@ fn sofa_filter_clear_button_follows_the_interface_language() {
             })
         });
         frame.textures_delta.clear();
-        assert!(painted_text(&frame).iter().any(|(text, ..)| text == clear));
+        // The button is a cross, so its name is what follows the language.
+        named(&frame, clear);
         assert_eq!(app.sofa_filter, "D1");
     }
 }
 
 #[test]
-fn shared_headphone_profile_is_left_aligned_with_uniform_folder_buttons() {
+fn headphone_profiles_and_folder_buttons_keep_the_columns_of_the_page() {
+    use crate::app::settings_form as form;
+    use crate::ui_kit::tests::{boxes, label_box, window};
     let dir = tempfile::tempdir().unwrap();
     let (mut app, context) = open(dir.path());
     crate::theme::install(&context);
     let mut settings = app.output.settings().clone();
-    settings.headphones.shared.profile = "peq10.txt".into();
-    let mut output = context.run_ui(
-        egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(560., 600.),
-            )),
-            ..Default::default()
-        },
-        |ui| {
+    settings.headphones.separate_ears = true;
+    settings.headphones.pair.left = "peq10.txt".into();
+    settings.headphones.pair.right = "peq32.txt".into();
+    for width in [560., 896., 1228.] {
+        let mut output = context.run_ui(window(egui::vec2(width, 600.), 1.), |ui| {
             app.draw_hptf_chooser(ui, &mut settings, &context);
-        },
-    );
-    output.textures_delta.clear();
-    let text = painted_text(&output);
-    let bounds = |label| text.iter().find(|(name, ..)| name == label).unwrap().1;
-    let button = |label: &str| text.iter().find(|(name, ..)| name == label).unwrap().2;
-    let choose = button("Import…");
-    let refresh = button("Refresh");
-    let folder = button("Folder");
-    let profile = bounds("Profile: peq10.txt");
-    assert!((profile.left() - button("Profile: peq10.txt").left() - 10.).abs() <= 3.);
-    assert!(
-        (choose.right() - refresh.left()).abs() < 0.1
-            && (refresh.right() - folder.left()).abs() < 0.1
-    );
-    for other in [refresh, folder] {
-        assert!((choose.top() - other.top()).abs() <= 0.5);
-        assert!((choose.bottom() - other.bottom()).abs() <= 0.5);
+        });
+        output.textures_delta.clear();
+        let pane = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 600.));
+        let right = if form::paired(pane) {
+            pane.center().x.round()
+        } else {
+            0.
+        };
+        // Each ear over its profile, in its own half where there are two.
+        for (ear, profile, left) in [
+            ("Left ear", "peq10.txt", 0.),
+            ("Right ear", "peq32.txt", right),
+        ] {
+            for label in [ear, profile] {
+                let at = label_box(&output, label).left();
+                assert!(
+                    (at - left - form::INSET).abs() < 0.1,
+                    "{width} {label}: {at}"
+                );
+            }
+        }
+        // The three buttons are alike, end where every control does and are
+        // as far from each other as from the edge.
+        let folder = label_box(&output, "Folder").center().y;
+        let band = pane.with_min_y(folder - 20.).with_max_y(folder + 20.);
+        let found = boxes(&output, band, 30.);
+        let [field, import, refresh, folder] = found[..] else {
+            panic!("{width}: {found:?}");
+        };
+        assert!((folder.right() - width + form::GAP).abs() < 0.1);
+        for (before, after) in [(field, import), (import, refresh), (refresh, folder)] {
+            assert!((after.left() - before.right() - form::GAP).abs() < 0.1);
+            assert!((after.top() - before.top()).abs() < 0.1);
+        }
+        assert!((import.width() - folder.width()).abs() < 0.1);
+        assert!((refresh.width() - folder.width()).abs() < 0.1);
+        assert!((field.left() - form::INSET).abs() < 0.1);
     }
 }
 
@@ -809,56 +832,53 @@ fn hptf_legend_keeps_profiles_and_state_in_the_plot_strip() {
     settings.headphones.pair.right = right;
     for language in crate::i18n::Language::ALL {
         crate::i18n::with_language(language, || {
-            for width in [398., 636., 1200.] {
+            for width in [560., 636., 850., 1200.] {
                 for separate in [true, false] {
                     settings.headphones.separate_ears = separate;
                     settings.headphones.tuning_mut().auto_trim = true;
                     settings.headphones.tuning_mut().bass_db = 1.;
                     let mut height = 0.;
-                    let mut frame = ctx.run_ui(
-                        egui::RawInput {
-                            screen_rect: Some(egui::Rect::from_min_size(
-                                egui::Pos2::ZERO,
-                                egui::vec2(width, 600.),
-                            )),
-                            ..Default::default()
-                        },
-                        |ui| {
-                            app.draw_hptf_response(ui, &settings, None, false, &ctx);
-                            height = ui.cursor().top();
-                        },
-                    );
+                    let size = egui::vec2(width, 600.);
+                    let mut frame = ctx.run_ui(crate::ui_kit::tests::window(size, 1.), |ui| {
+                        app.draw_hptf_response(ui, &settings, None, false, &ctx);
+                        height = ui.cursor().top();
+                    });
                     frame.textures_delta.clear();
                     let band = 3. * shell::CELL;
                     assert!((height - band).abs() < 0.1, "unexpected footer: {height}");
-                    let x = visible_label(&frame, "0 dBFS").left();
-                    let mut labels = vec![
-                        tr::hptf_response(),
-                        "20 Hz – 20 kHz".into(),
-                        tr::hptf_dashed(),
-                    ];
-                    if separate {
-                        labels.extend([
-                            tr::hptf_ear_line(tr::hptf_ear_left(), names[0]),
-                            tr::hptf_ear_line(tr::hptf_ear_right(), names[1]),
-                        ]);
-                    } else {
-                        labels.push(names[0].into());
-                    }
-                    labels.push(tr::hptf_status_selected_trim());
-                    let mut bottom = 0.;
-                    for label in labels {
-                        let bounds = visible_label(&frame, &label);
+                    let cut = crate::ui_kit::tests::cut_labels(&frame);
+                    assert!(cut.is_empty(), "{language:?} {width}: {cut:?}");
+                    // The key stands over the curves, never across them.
+                    let axis = visible_label(&frame, "0 dBFS");
+                    let title = visible_label(&frame, &tr::hptf_response());
+                    let state = visible_label(&frame, &tr::hptf_status_selected_trim());
+                    assert!((title.center().y - state.center().y).abs() < 2.);
+                    assert!((state.right() - width + 10.).abs() < 1.5, "{state:?}");
+                    let mut before = title;
+                    let ears = [tr::hptf_ear_left(), tr::hptf_ear_right()];
+                    let mut keys: Vec<_> = ears
+                        .into_iter()
+                        .zip(["peq32-left", "peq32-right"])
+                        .map(|(ear, name)| {
+                            if separate {
+                                tr::hptf_ear_line(ear, name)
+                            } else {
+                                name.to_owned()
+                            }
+                        })
+                        .collect();
+                    keys.truncate(if separate { 2 } else { 1 });
+                    keys.push(tr::hptf_dashed());
+                    for key in keys {
+                        let bounds = visible_label(&frame, &key);
                         assert!(
-                            bounds.top() >= bottom && bounds.bottom() <= band && bounds.right() < x,
-                            "{language:?} {label} at {width}: {bounds:?} after {bottom}"
+                            bounds.bottom() <= axis.top()
+                                && bounds.right() <= width - 10.
+                                && !bounds.intersects(state)
+                                && (bounds.left() > before.right() || bounds.top() > before.top()),
+                            "{language:?} {key} at {width}: {bounds:?} after {before:?}"
                         );
-                        assert!(
-                            frame.shapes.iter().any(|s| matches!(&s.shape,
-                            egui::Shape::Text(t) if t.galley.job.text==label && !t.galley.elided)),
-                            "{language:?} {label} elided at {width}"
-                        );
-                        bottom = bounds.bottom();
+                        before = bounds;
                     }
                 }
             }
@@ -928,6 +948,10 @@ fn hptf_mode_filter_and_tuning_keep_the_controls_in_place() {
                 .1
                 .min
         });
+        // Two ears have a row of their own over the folder. Nothing else
+        // moves what follows, by the filter or by the values.
+        let ears = if separate { 2. * shell::CELL } else { 0. };
+        let anchors = anchors.map(|at| at - egui::vec2(0., ears));
         if let Some(before) = previous {
             assert_eq!(
                 anchors, before,
@@ -1006,7 +1030,7 @@ fn headphone_mode_switches_and_bypass_preserve_all_three_profile_choices() {
     assert!(app.output.settings().hptf_request().settings.is_off());
     click(&mut app, "Apply HpTF");
     assert_eq!(app.output.settings().headphones, selected);
-    click(&mut app, "Shared profile");
+    click(&mut app, "Shared");
     assert_eq!(
         Path::new(app.output.settings().headphones.ears()[0]),
         root.join("both.txt")
@@ -1202,11 +1226,13 @@ fn the_pair_applies_both_profiles_and_their_common_trim_together() {
     });
     app.shell.page = shell::Page::Settings;
     app.settings_section = SettingsSection::Headphones;
+    app.shell.settings_size = egui::vec2(1096., 760.);
     let _ = ui_frame(&mut app, &context, 0.0, vec![]);
     let frame = ui_frame(&mut app, &context, 0.1, vec![]);
     let axis = visible_label(&frame, "0 dBFS");
     let readouts = app.output.hptf_readout();
-    let mut previous = axis.bottom();
+    // Both ears and their common trim, in that order at the end of the key.
+    let mut previous = visible_label(&frame, &tr::hptf_response());
     for label in [
         tr::hptf_ear_line(
             tr::hptf_ear_left(),
@@ -1220,11 +1246,12 @@ fn the_pair_applies_both_profiles_and_their_common_trim_together() {
     ] {
         let r = visible_label(&frame, &label);
         assert!(
-            r.right() < axis.left()
-                && r.top() >= previous
-                && r.bottom() <= shell::TOP_BAND + 9. * shell::CELL
+            r.left() > previous.right()
+                && (r.center().y - previous.center().y).abs() < 3.
+                && r.bottom() < axis.top(),
+            "{label}: {r:?} after {previous:?}"
         );
-        previous = r.bottom();
+        previous = r;
     }
 
     let right = readouts[1];
@@ -2376,7 +2403,7 @@ fn screen_edits_reach_the_settings_only_when_applied_and_valid() {
     draft.reproduction.width = 90.0;
     app.room_screen_draft = Some(draft);
     let output = frame(&mut app, &context, &mut settings, 0.0, vec![]);
-    assert!(drawn(&output, "Not applied yet."));
+    assert!(drawn(&output, "Not applied yet"));
     assert!(drawn(&output, "Spans azimuth -45.0° to +45.0°"));
     assert_eq!(settings.room_screen, ScreenSettings::default());
     click(&mut app, &context, &mut settings, &output, "Apply", 0.5);
@@ -2401,44 +2428,63 @@ fn screen_edits_reach_the_settings_only_when_applied_and_valid() {
 }
 
 #[test]
-fn room_actions_and_switches_fill_their_grid_rows() {
+fn room_controls_share_their_edges_down_the_page() {
+    use crate::app::settings_form as form;
+    use crate::ui_kit::tests::{boxes, cut_labels, window};
     let directory = tempfile::tempdir().unwrap();
     let (mut app, context) = open(directory.path());
     crate::theme::install(&context);
-    let mut settings = crate::backend::OutputSettings::default();
-    for width in [368., 560., 900.] {
-        let mut output = context.run_ui(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(width, 1600.),
-                )),
-                ..Default::default()
-            },
-            |ui| app.draw_room_controls(ui, &mut settings, &context),
-        );
-        output.textures_delta.clear();
-        let text = painted_text(&output);
-        for (label, height) in [
-            ("Import room package…", 39.),
-            ("Open rooms folder", 39.),
-            ("Choose HRIR…", 38.),
-            ("Use room default", 38.),
-        ] {
-            let (_, bounds, cell) = text.iter().find(|(s, ..)| s == label).unwrap();
-            assert!(
-                cell.contains(bounds.center()) && (cell.height() - height).abs() < 0.1,
-                "{width} {label}: {cell:?}"
-            );
-        }
-        for label in ["ON", "OFF"] {
-            let cells = text
-                .iter()
-                .filter(|(s, r, _)| s == label && r.center().y < 232.)
-                .map(|(_, _, clip)| clip.height())
-                .collect::<Vec<_>>();
-            assert_eq!(cells, [39., 38.]);
-        }
+    let mut settings = crate::backend::OutputSettings {
+        // With one chosen, both of its buttons have something to do.
+        room_hrir: "ears.sofa".into(),
+        ..Default::default()
+    };
+    for language in crate::i18n::Language::ALL {
+        crate::i18n::with_language(language, || {
+            for width in [560., 636., 850., 896., 1228.] {
+                let size = egui::vec2(width, 1600.);
+                let mut output = context.run_ui(window(size, 1.), |ui| {
+                    app.draw_room_controls(ui, &mut settings, &context);
+                });
+                output.textures_delta.clear();
+                assert!(cut_labels(&output).is_empty(), "{:?}", cut_labels(&output));
+                let pane = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+                let paired = form::paired(pane);
+                let halves = if paired {
+                    let middle = pane.center().x.round();
+                    vec![pane.with_max_x(middle), pane.with_min_x(middle)]
+                } else {
+                    vec![pane]
+                };
+                // The package and its HRIR, the quality and the scene unit,
+                // then both fields: three rows of two, or six of one.
+                let rows = 6 / halves.len();
+                let mut edges: Vec<(f32, f32)> = Vec::new();
+                for half in &halves {
+                    for row in 0u8..u8::try_from(rows).unwrap() {
+                        let top = f32::from(row) * shell::CELL;
+                        let row = half.with_min_y(top).with_max_y(top + shell::CELL);
+                        let found = boxes(&output, row, 30.);
+                        let (first, last) = (found[0], found[found.len() - 1]);
+                        assert!((last.right() - half.right() + form::GAP).abs() < 0.1);
+                        assert!((row.center().y - first.center().y).abs() < 0.1);
+                        // A level's slider starts where the boxes of the other
+                        // rows do; its own box is the number.
+                        if found.len() > 1 || first.width() > 200. {
+                            edges.push((first.left() - half.left(), last.right() - half.left()));
+                        }
+                    }
+                }
+                assert!(edges.len() >= 4, "{edges:?}");
+                let (left, right) = edges[0];
+                assert!(
+                    edges
+                        .iter()
+                        .all(|(l, r)| (l - left).abs() < 1. && (r - right).abs() < 1.),
+                    "{language:?} {width}: {edges:?}"
+                );
+            }
+        });
     }
 }
 
@@ -2497,10 +2543,10 @@ fn room_and_hrir_names_have_separate_space_from_their_actions() {
                     egui::pos2(b.x1 as f32, b.y1 as f32),
                 )
             };
-            let mut room_buttons =
-                vec![button("Import room package…"), button("Open rooms folder")];
             if custom {
-                room_buttons.push(button("Use built-in room"));
+                // The way back follows the name, before both buttons.
+                let back = label("Use built-in");
+                assert!(back.left() >= 20. && back.right() < button("Import…").left());
             }
             for (name, buttons) in [
                 (
@@ -2509,11 +2555,11 @@ fn room_and_hrir_names_have_separate_space_from_their_actions() {
                     } else {
                         "Balanced reference listening room v1"
                     },
-                    room_buttons,
+                    vec![button("Import…"), button("Open folder")],
                 ),
                 (
                     long_hrir.as_str(),
-                    vec![button("Choose HRIR…"), button("Use room default")],
+                    vec![button("Choose…"), button("Room default")],
                 ),
             ] {
                 let bounds = label(name);
@@ -2585,7 +2631,7 @@ fn screen_mapping_matches_the_painted_room_geometry_triangle() {
         );
         page.textures_delta.clear();
         let (_, native) =
-            visible_disclosure(&page, "Room geometry details", false).expect("geometry disclosure");
+            visible_disclosure(&page, "Room geometry", false).expect("geometry disclosure");
         let (_, mapping) =
             visible_disclosure(&page, "Screen mapping", open).expect("screen disclosure");
         assert!(
@@ -2642,7 +2688,7 @@ fn the_room_settings_can_scroll_to_apply_at_the_default_window_size() {
     let _ = ui_frame(&mut app, &context, 0.0, vec![]);
     let output = ui_frame(&mut app, &context, 0.2, vec![]);
     let navigation = visible(&output, "Headphones").unwrap();
-    let pointer = visible(&output, "ROOM PACKAGE & HRIR").unwrap();
+    let pointer = visible(&output, "Room package").unwrap();
     let scroll = |pos| scroll_at(pos, -550.0);
     let mut time = 0.3;
     let arrow = loop {
@@ -2687,31 +2733,72 @@ fn the_room_settings_can_scroll_to_apply_at_the_default_window_size() {
     assert_eq!(app.settings_section, SettingsSection::Headphones);
 }
 
+fn room_card(
+    app: &mut PlayerApp,
+    context: &egui::Context,
+    settings: &crate::backend::OutputSettings,
+    events: Vec<egui::Event>,
+) -> egui::FullOutput {
+    let mut output = context.run_ui(
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(600.0, 900.0),
+            )),
+            events,
+            ..Default::default()
+        },
+        |ui| app.draw_room_geometry(ui, settings),
+    );
+    output.textures_delta.clear();
+    output
+}
+
+fn room_card_text(
+    app: &mut PlayerApp,
+    context: &egui::Context,
+    settings: &crate::backend::OutputSettings,
+) -> Vec<String> {
+    painted_text(&room_card(app, context, settings, vec![]))
+        .into_iter()
+        .map(|(text, _, _)| text)
+        .collect()
+}
+
+/// What the button beside the package puts on the clipboard.
+fn copied_hash(
+    app: &mut PlayerApp,
+    context: &egui::Context,
+    settings: &crate::backend::OutputSettings,
+) -> String {
+    let shown = room_card(app, context, settings, vec![]);
+    let pos = visible_label(&shown, &tr::room_copy()).center();
+    let press = |pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    room_card(
+        app,
+        context,
+        settings,
+        vec![egui::Event::PointerMoved(pos), press(true)],
+    );
+    let output = room_card(app, context, settings, vec![press(false)]);
+    let commands = output.platform_output.commands;
+    commands
+        .into_iter()
+        .find_map(|command| match command {
+            egui::OutputCommand::CopyText(text) => Some(text),
+            _ => None,
+        })
+        .expect("a copied hash")
+}
+
 #[test]
 fn the_room_card_reads_the_chosen_manifest_and_follows_the_scene_unit() {
     use crate::backend::{OutputSettings, RoomScale};
-
-    fn frame(
-        app: &mut PlayerApp,
-        context: &egui::Context,
-        settings: &OutputSettings,
-    ) -> Vec<String> {
-        let mut output = context.run_ui(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(600.0, 900.0),
-                )),
-                ..Default::default()
-            },
-            |ui| app.draw_room_geometry(ui, settings),
-        );
-        output.textures_delta.clear();
-        painted_text(&output)
-            .into_iter()
-            .map(|(text, _, _)| text)
-            .collect()
-    }
 
     let dir = tempfile::tempdir().unwrap();
     let (mut app, context) = open(dir.path());
@@ -2737,12 +2824,12 @@ fn the_room_card_reads_the_chosen_manifest_and_follows_the_scene_unit() {
         ..OutputSettings::default()
     };
 
-    let text = frame(&mut app, &context, &settings);
+    let text = room_card_text(&mut app, &context, &settings);
     let has = |text: &[String], wanted: &str| text.iter().any(|line| line.starts_with(wanted));
     assert!(has(&text, "Corrected reference listening room"));
     // Same geometry as the published preset, but not its bytes.
     assert!(has(&text, "Not a published preset"));
-    assert!(has(&text, "42.0 m² · 134.4 m³"));
+    assert!(has(&text, "7.00 × 6.00 × 3.20 m · 42.0 m² · 134.4 m³"));
     assert!(has(&text, "0.276 s"));
     assert!(has(&text, "0.94 on every surface and band"));
     assert_eq!(text.iter().filter(|line| *line == "✓").count(), 6);
@@ -2758,14 +2845,14 @@ fn the_room_card_reads_the_chosen_manifest_and_follows_the_scene_unit() {
     assert!(has(&text, "Unit distance plays -4.3 to +6.0 dB"));
 
     settings.room_scale = RoomScale::Fixed;
-    let text = frame(&mut app, &context, &settings);
+    let text = room_card_text(&mut app, &context, &settings);
     assert_eq!(text.iter().filter(|line| *line == "✓").count(), 6);
     assert!(has(&text, "At 1.50 m, unit distance clears every wall"));
     assert!(has(&text, "Unit distance plays +2.9 dB"));
 
     // At the room's own reference distance, the ceiling is nearer than that.
     settings.room_metres_per_unit = 2.1;
-    let text = frame(&mut app, &context, &settings);
+    let text = room_card_text(&mut app, &context, &settings);
     assert!(has(
         &text,
         "At 2.10 m, the walls pull in unit distance at overhead"
@@ -2775,23 +2862,24 @@ fn the_room_card_reads_the_chosen_manifest_and_follows_the_scene_unit() {
     // The published manifest itself is recognised.
     std::fs::write(&manifest, crate::room_package::BUILTIN_MANIFEST).unwrap();
     app.room_geometry = None;
-    let text = frame(&mut app, &context, &settings);
+    let text = room_card_text(&mut app, &context, &settings);
     assert!(has(
         &text,
         "✓ Published preset reference-7x6x3.2-v1-audition-48000"
     ));
-    assert!(has(&text, "f727c031ff5f33c0…"));
+    let hash = copied_hash(&mut app, &context, &settings);
+    assert!(hash.starts_with("f727c031ff5f33c0") && hash.len() == 64);
 
     settings.room.clear();
-    let text = frame(&mut app, &context, &settings);
+    let text = room_card_text(&mut app, &context, &settings);
     assert!(has(&text, "Balanced reference listening room v1"));
-    assert!(has(&text, "f727c031ff5f33c0…"));
+    assert_eq!(copied_hash(&mut app, &context, &settings), hash);
 
     // A file that is not a room says so instead of drawing a card.
     let other = dir.path().join("hrir.json");
     std::fs::write(&other, r#"{"schema": "mradm.hrir", "version": 1}"#).unwrap();
     settings.room = other.to_str().unwrap().into();
-    let text = frame(&mut app, &context, &settings);
+    let text = room_card_text(&mut app, &context, &settings);
     assert!(has(&text, "This is not a room manifest"));
     assert!(!text.iter().any(|line| line == "Room"));
 }
@@ -3070,7 +3158,7 @@ fn skin_import_switch_override_and_restore_use_the_visual_settings_widgets() {
         clip.contains_rect(meter_label),
         "the last visual switch must fit at the default window size"
     );
-    let _ = widget(&output, "Auto (Steve)");
+    let _ = widget(&output, "Detected: Steve");
     let _ = click_widget(&mut app, &context, widget(&output, "Alex"), 4.0);
     assert_eq!(app.skins.active.as_ref().unwrap().model, BodyType::Alex);
     app.flush_persistence();
@@ -3122,7 +3210,7 @@ fn check_avatar_layout(app: &mut PlayerApp, context: &egui::Context, dir: &Path)
 
     let remove = tr::visual_remove();
     let import = tr::visual_import_png();
-    let layout = |app: &mut PlayerApp, width, selected: &str, status: &str| {
+    let layout = |app: &mut PlayerApp, width: f32, selected: &str, status: &str| {
         let mut frame = context.run_ui(
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
@@ -3142,23 +3230,30 @@ fn check_avatar_layout(app: &mut PlayerApp, context: &egui::Context, dir: &Path)
                 .1
                 .center()
         };
-        // Full-cell controls have no surrounding box. Their clip rectangles
-        // are the hit cells, independent of selection and the filename length.
-        let control = |name: &str| text.iter().find(|(t, ..)| t == name).unwrap().2;
-        at(status);
-        assert!((control(&remove).height() - 39.).abs() < 0.1);
-        assert!((control(&import).right() - control(&remove).left()).abs() < 0.1);
-        [
-            control(selected),
-            control(&import),
-            control(&remove),
-            control("Steve"),
-            control("Alex"),
-        ]
+        for name in [selected, status, &remove, &import] {
+            at(name);
+        }
+        // The portrait, the file and the body model, whatever the names in
+        // them are. A button that has nothing to do is only its name, which
+        // stays where it is.
+        let block = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 232.));
+        let mut boxes = crate::ui_kit::tests::boxes(&frame, block, 30.);
+        boxes.retain(|area| {
+            [&remove, &import]
+                .iter()
+                .all(|name| !area.contains(at(name)))
+        });
+        assert_eq!(boxes.len(), 2, "{width}: {boxes:?}");
+        boxes.extend(crate::ui_kit::tests::boxes(&frame, block, 96.));
+        assert_eq!(boxes.len(), 3, "{width}: {boxes:?}");
+        // The same name is painted a fraction of a point apart in its frame
+        // and without one.
+        let names = [&import, &remove].map(|name| (at(name).x / 2.).round());
+        (boxes, names)
     };
     let hint = tr::visual_skin_format();
     let loading = tr::visual_loading_skin();
-    let widths = [368., 560.];
+    let widths = [560., 636., 896.];
     let mut selected = tr::visual_default_figure();
     let expected = widths.map(|w| layout(app, w, &selected, &hint));
     let check = |app: &mut PlayerApp, selected: &str, status: &str| {
@@ -5324,6 +5419,7 @@ fn immersive_page_hides_camera_tools_in_the_toolbar_and_menu() {
 fn about_is_inline_and_notice_shortcuts_copy_the_selected_original() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, ctx) = open(dir.path());
+    ctx.enable_accesskit();
     crate::theme::install(&ctx);
     settle(&mut app, &ctx);
     app.shell.page = shell::Page::Settings;
@@ -5344,27 +5440,25 @@ fn about_is_inline_and_notice_shortcuts_copy_the_selected_original() {
         0.5,
     );
     assert!(environment.platform_output.commands.iter().any(|c| matches!(c,egui::OutputCommand::CopyText(t) if t.contains("OS/Arch:") && t.contains("Features:"))));
+    // The credits follow the capabilities, below the fold of a small window.
+    let pointer = egui::pos2(500., 500.);
+    let _ = ui_frame(&mut app, &ctx, 0.55, scroll_at(pointer, -400.));
+    let _ = ui_frame(&mut app, &ctx, 0.6, vec![]);
+    let page = ui_frame(&mut app, &ctx, 0.65, vec![]);
     let notice = visible_label(&page, &tr::about_view_notice()).center();
     click_widget(&mut app, &ctx, notice, 0.7);
     let licenses = ui_frame(&mut app, &ctx, 0.9, vec![]);
-    // The list ends at the centre of the controls, and the copy button
-    // starts at the same right-hand column as the filter result count.
-    let columns = crate::app::settings_rows::Columns::new(egui::Rect::from_min_max(
-        egui::pos2(crate::app::settings_window::SIDEBAR_WIDTH, 0.),
-        app.shell.settings_size.to_pos2(),
-    ));
-    let filter = visible_label(&licenses, &tr::about_licenses());
+    // The list and the text meet at one line, and the copy button ends where
+    // the search field over it does.
     let copy = visible_label(&licenses, &tr::about_copy());
-    for (x, y) in [
-        (columns.actions_mid, filter.center().y),
-        (columns.actions_mid, copy.center().y),
-        (columns.control_mid, copy.center().y),
-    ] {
-        assert!(licenses.shapes.iter().any(
-            |s| matches!(&s.shape,egui::Shape::LineSegment{points:[a,b],..}
-            if (a.x-x+0.5).abs()<0.1 && (a.x-b.x).abs()<0.1 && a.y<=y && b.y>=y)
-        ));
-    }
+    let row = egui::Rect::from_center_size(copy.center(), egui::vec2(200., 40.));
+    let copy_box = crate::ui_kit::tests::boxes(&licenses, row, 30.)[0];
+    let width = app.shell.settings_size.x;
+    assert!((copy_box.right() - width + 10.).abs() < 0.1);
+    let left = crate::app::settings_window::SIDEBAR_WIDTH;
+    let divider = (left + (width - left) * 0.42).round();
+    let rules = crate::ui_kit::tests::rules_at(&licenses, copy.center().y);
+    assert!(rules.iter().any(|x| (x - divider).abs() < 0.1), "{rules:?}");
     let original = crate::licenses::load()
         .into_iter()
         .find(|e| e.used_by.contains("SADIE"))
@@ -5384,12 +5478,7 @@ fn about_is_inline_and_notice_shortcuts_copy_the_selected_original() {
             .any(|c| matches!(c,egui::OutputCommand::CopyText(t) if t==&original))
     );
     let frame = ui_frame(&mut app, &ctx, 1.2, vec![]);
-    click_widget(
-        &mut app,
-        &ctx,
-        visible_label(&frame, &tr::common_clear()).center(),
-        1.4,
-    );
+    click_widget(&mut app, &ctx, named(&frame, &tr::common_clear()), 1.4);
     let frame = ui_frame(&mut app, &ctx, 1.6, vec![]);
     let demo = painted_text(&frame)
         .into_iter()

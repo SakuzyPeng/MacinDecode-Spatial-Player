@@ -7,47 +7,6 @@ use crate::{
 };
 use eframe::egui::{self, Color32, FontId, Rect, Sense, Ui, pos2, vec2};
 
-/// Absolute column positions in the settings pane, including the toolbar.
-/// Split nested rows at these positions rather than sizing them from the
-/// space left by a neighbouring button, preview or slider.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Columns {
-    pub name_end: f32,
-    pub control_mid: f32,
-    pub control_end: f32,
-    pub actions_start: f32,
-    pub actions_mid: f32,
-}
-
-impl Columns {
-    pub(crate) fn new(pane: Rect) -> Self {
-        const NAME: f32 = 160.;
-        const CONTROL: f32 = 300.;
-        const ACTIONS: f32 = 200.;
-        // Leave a flexible gap for the current file or contextual text. On
-        // narrow panes shrink both groups together, rounding their halves
-        // once so the two buttons always meet exactly at the same place.
-        const DETAIL: f32 = 80.;
-        let name_end = pane.left() + NAME.min((pane.width() * 0.38).round());
-        let scale = ((pane.right() - name_end) / (CONTROL + ACTIONS + DETAIL)).clamp(0., 1.);
-        let half_control = (CONTROL * scale / 2.).round();
-        let half_actions = (ACTIONS * scale / 2.).round();
-        Self {
-            name_end,
-            control_mid: name_end + half_control,
-            control_end: name_end + 2. * half_control,
-            actions_start: pane.right() - 2. * half_actions,
-            actions_mid: pane.right() - half_actions,
-        }
-    }
-
-    pub(crate) fn actions(self, ui: &Ui, cell: Rect) -> [Rect; 3] {
-        let [body, buttons] = at(ui, cell, self.actions_start);
-        let [first, second] = at(ui, buttons, self.actions_mid);
-        [body, first, second]
-    }
-}
-
 /// The dividers of a window of readings: the name column, then four equal
 /// parts, as in the sensor diagnostics. Every band of the window divides at
 /// these places only, so a line runs on from one to the next at any width.
@@ -59,7 +18,7 @@ pub(crate) struct Readings {
 
 impl Readings {
     pub(crate) fn new(pane: Rect) -> Self {
-        let name = Columns::new(pane).name_end;
+        let name = name_divider(pane);
         let body = pane.with_min_x(name);
         Self {
             name,
@@ -175,31 +134,6 @@ impl Rows {
         let row = self.full(ui);
         label(ui, row, name)
     }
-
-    pub(crate) fn toggle(
-        &mut self,
-        ui: &mut Ui,
-        label: &str,
-        on: &mut bool,
-        note: &str,
-    ) -> egui::Response {
-        let row = self.full(ui);
-        let cell = self::label(ui, row, label);
-        let response = ui.interact(
-            row.with_max_x(cell.left()),
-            ui.next_auto_id().with("switch-label"),
-            Sense::click(),
-        );
-        response.widget_info(|| {
-            egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), *on, label)
-        });
-        if response.clicked() {
-            *on = !*on;
-        }
-        let [value, detail] = at(ui, cell, Columns::new(row).control_mid);
-        boolean(ui, value, on);
-        text(ui, detail, note, theme::TEXT_SECONDARY)
-    }
 }
 
 pub(crate) fn label(ui: &mut Ui, row: Rect, name: &str) -> Rect {
@@ -226,24 +160,9 @@ pub(crate) fn first_column_text(ui: &mut Ui, cell: Rect, name: &str, colour: Col
     );
 }
 
+/// Where the column of names ends in a pane, a window or a dialog.
 pub(crate) fn name_divider(row: Rect) -> f32 {
-    Columns::new(row).name_end
-}
-
-/// Keep the table's column rules running down to the playback bar when
-/// there are no more settings below it.
-#[cfg(not(windows_spatial_output))]
-pub(super) fn finish(ui: &Ui) {
-    let rest = ui.available_rect_before_wrap().intersect(ui.clip_rect());
-    if rest.is_positive() {
-        let x = name_divider(rest);
-        pages::vline(ui.painter(), x, rest.top(), rest.bottom(), theme::RULE_SOFT);
-        split(ui, rest.with_min_x(x));
-    }
-}
-
-pub(crate) fn split(ui: &Ui, cell: Rect) -> [Rect; 2] {
-    at(ui, cell, Columns::new(ui.max_rect()).control_end)
+    row.left() + (row.width() * 0.38).round().min(160.)
 }
 
 pub(crate) fn cut(ui: &Ui, cell: Rect, width: f32) -> [Rect; 2] {
@@ -261,6 +180,7 @@ pub(crate) fn text(ui: &mut Ui, cell: Rect, label: &str, colour: Color32) -> egu
     paint_text(ui, cell, label, inset, colour, FontId::proportional(11.5))
 }
 
+#[cfg(video_export)]
 pub(crate) fn reading(ui: &mut Ui, cell: Rect, label: &str) {
     paint_text(ui, cell, label, 10., theme::TEXT, FontId::monospace(11.5));
 }
@@ -348,12 +268,6 @@ pub(crate) fn tail(ui: &Ui, cell: Rect, width: f32) -> [Rect; 2] {
     cut(ui, cell, (cell.width() - width).max(0.))
 }
 
-pub(crate) fn thirds(ui: &Ui, cell: Rect) -> [Rect; 3] {
-    let [first, rest] = cut(ui, cell, (cell.width() / 3.).round());
-    let [second, third] = cut(ui, rest, (rest.width() / 2.).round());
-    [first, second, third]
-}
-
 pub(crate) fn part(cell: Rect, index: usize, count: usize) -> Rect {
     let n = f32::from(u16::try_from(count).expect("short control group"));
     let i = f32::from(u16::try_from(index).expect("short control group"));
@@ -383,11 +297,6 @@ pub(crate) enum Style {
     Primary,
     Danger,
     Choice(bool),
-    /// Switches distinguish the selected value from a mode or a tab.
-    Switch {
-        on: bool,
-        selected: bool,
-    },
 }
 
 /// The hit area reaches the cell boundaries. Leave the table's own
@@ -406,7 +315,7 @@ pub(crate) fn action(
     let enabled = inner.is_enabled();
     let response = inner.interact(cell, inner.next_auto_id(), Sense::click());
     response.widget_info(|| match style {
-        Style::Choice(selected) | Style::Switch { selected, .. } => {
+        Style::Choice(selected) => {
             egui::WidgetInfo::selected(egui::WidgetType::Button, enabled, selected, label)
         }
         _ => egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label),
@@ -416,25 +325,6 @@ pub(crate) fn action(
         .with_max_y(cell.bottom() - 1.);
     let hover = enabled && (response.hovered() || response.has_focus());
     let (fill, ink, underline) = match style {
-        Style::Switch {
-            on: true,
-            selected: true,
-        } => (
-            ui_kit::SUCCESS_SOFT,
-            ui_kit::SUCCESS_TEXT,
-            Some(theme::SUCCESS),
-        ),
-        Style::Switch {
-            on: false,
-            selected: true,
-        } => (theme::PRESSED, theme::TEXT_SECONDARY, Some(theme::MUTED)),
-        Style::Switch {
-            selected: false, ..
-        } => (
-            if hover { theme::HOVER } else { theme::SURFACE },
-            theme::TEXT,
-            None,
-        ),
         Style::Choice(true) => (theme::ACCENT_SOFT, theme::ACCENT_TEXT, Some(theme::ACCENT)),
         Style::Primary if hover => (theme::ACCENT, theme::SURFACE, None),
         Style::Primary => (theme::ACCENT_SOFT, theme::ACCENT_TEXT, None),
@@ -465,45 +355,6 @@ pub(crate) fn action(
     };
     if elided {
         response.on_hover_text(label)
-    } else {
-        response
-    }
-}
-
-pub(crate) fn list_item(
-    ui: &mut Ui,
-    cell: Rect,
-    name: &str,
-    selected: bool,
-    enabled: bool,
-) -> egui::Response {
-    let mut inner = child(ui, cell);
-    if !enabled {
-        inner.disable();
-    }
-    let response = inner.interact(cell, inner.next_auto_id(), Sense::click());
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::Button, inner.is_enabled(), selected, name)
-    });
-    let r = cell.with_max_y(cell.bottom() - 1.);
-    if selected || response.hovered() || response.has_focus() {
-        inner.painter().rect_filled(
-            r,
-            0.,
-            if selected {
-                theme::ACCENT_SOFT
-            } else {
-                theme::HOVER
-            },
-        );
-    }
-    if selected {
-        inner
-            .painter()
-            .rect_filled(r.with_max_x(r.left() + 2.), 0., theme::ACCENT);
-    }
-    if inner.is_enabled() {
-        response.on_hover_cursor(egui::CursorIcon::PointingHand)
     } else {
         response
     }
@@ -660,59 +511,6 @@ pub(crate) fn choices<T: Copy + PartialEq>(
     *value != before
 }
 
-pub(crate) fn boolean(ui: &mut Ui, cell: Rect, on: &mut bool) {
-    switch(
-        ui,
-        cell,
-        on,
-        [(false, tr::common_off()), (true, tr::common_on())],
-        true,
-    );
-}
-
-/// Labels may appear in either order, e.g. Apply / Bypass for `HpTF`.
-pub(crate) fn switch(
-    ui: &mut Ui,
-    cell: Rect,
-    on: &mut bool,
-    options: [(bool, String); 2],
-    enabled: bool,
-) {
-    let mut inner = child(ui, cell);
-    let cells = cut(&inner, cell, (cell.width() / 2.).round());
-    let current = *on;
-    for ((value, label), rect) in options.into_iter().zip(cells) {
-        let style = Style::Switch {
-            on: value,
-            selected: current == value,
-        };
-        if action(&mut inner, rect, &label, style, enabled).clicked() {
-            *on = value;
-        }
-    }
-}
-
-pub(crate) fn filter(ui: &mut Ui, cell: Rect, query: &mut String, hint: &str) {
-    let input = if query.is_empty() {
-        cell
-    } else {
-        let [input, clear] = tail(ui, cell, 55.);
-        if action(ui, clear, &tr::common_clear(), Style::Plain, true).clicked() {
-            query.clear();
-        }
-        input
-    };
-    let mut inner = child(ui, input);
-    inner.put(
-        input.shrink2(vec2(8., 1.)),
-        egui::TextEdit::singleline(query)
-            .id_salt("filter-input")
-            .frame(egui::Frame::NONE)
-            .hint_text(hint)
-            .vertical_align(egui::Align::Center),
-    );
-}
-
 /// The same as a box of its own beside boxed buttons, like the search page's.
 pub(crate) fn filter_box(ui: &mut Ui, field: Rect, query: &mut String, hint: &str) {
     let edge = egui::Stroke::new(1., theme::RULE);
@@ -721,8 +519,17 @@ pub(crate) fn filter_box(ui: &mut Ui, field: Rect, query: &mut String, hint: &st
     let icon = pos2(field.left() + 16., field.center().y);
     shell::paint_icon(ui.painter(), icon, shell::Icon::Search, theme::LABEL);
     let inner = field.shrink2(vec2(29., 1.));
+    // egui centres the line by its box. Set it level with the icon and with
+    // the names beside the field.
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let font = ui.style().override_font_id.clone().unwrap_or(font);
+    let size = font.size;
+    let galley = ui
+        .painter()
+        .layout_no_wrap("0".to_owned(), font, theme::TEXT);
+    let shift = line_top(ui.painter(), inner, size) - inner.center().y + galley.size().y / 2.;
     let response = child(ui, inner).put(
-        inner,
+        inner.translate(vec2(0., shift)),
         egui::TextEdit::singleline(query)
             .id_salt("filter-input")
             .frame(egui::Frame::NONE)
@@ -749,136 +556,5 @@ pub(crate) fn filter_box(ui: &mut Ui, field: Rect, query: &mut String, hint: &st
     if clear.on_hover_text(tr::common_clear()).clicked() {
         query.clear();
         response.request_focus();
-    }
-}
-
-/// Keep the drag editor at a stable width as signs and digits change.
-pub(crate) fn adjust(
-    ui: &mut Ui,
-    cells: [Rect; 2],
-    value: &mut f32,
-    limit: f32,
-    suffix: &str,
-    precision: usize,
-    enabled: bool,
-) -> bool {
-    let [rail, number] = cells;
-    let mut inner = child(ui, rail.union(number));
-    if !enabled {
-        inner.disable();
-    }
-    let mut changed = false;
-    if rail.width() > 36. {
-        let mut track = child(&mut inner, rail.shrink2(vec2(10., 0.)));
-        track.spacing_mut().slider_width = track.available_width();
-        changed = track
-            .horizontal_centered(|ui| {
-                ui.add(crate::ui_kit::slider(
-                    egui::Slider::new(value, -limit..=limit)
-                        .show_value(false)
-                        .fixed_decimals(precision),
-                ))
-            })
-            .inner
-            .changed();
-    }
-    let width = (number.width() - 4.).max(1.);
-    let rect = Rect::from_center_size(
-        number.center(),
-        vec2(
-            if suffix == "°" {
-                width.min(84.)
-            } else {
-                width
-            },
-            32.,
-        ),
-    );
-    let mut editor = child(&mut inner, rect);
-    editor.visuals_mut().widgets.inactive.bg_stroke = egui::Stroke::NONE;
-    editor.visuals_mut().widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
-    changed
-        | editor
-            .add_sized(
-                rect.size(),
-                egui::DragValue::new(value)
-                    .range(-limit..=limit)
-                    .suffix(suffix)
-                    .speed(if suffix == "°" {
-                        0.5
-                    } else if precision == 1 {
-                        0.1
-                    } else {
-                        0.01
-                    })
-                    .fixed_decimals(precision),
-            )
-            .changed()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn switch_colours_follow_the_value_in_either_order_and_modes_keep_the_accent() {
-        let ctx = egui::Context::default();
-        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            for mut on in [true, false] {
-                let cells = band(ui, 39.);
-                boolean(ui, cells, &mut on);
-            }
-            for mut apply in [true, false] {
-                let cells = band(ui, 39.);
-                switch(
-                    ui,
-                    cells,
-                    &mut apply,
-                    [
-                        (true, tr::hptf_apply()),
-                        (false, tr::settings_headphones_bypass()),
-                    ],
-                    true,
-                );
-            }
-            let mode = band(ui, 39.);
-            action(ui, mode, "5.1", Style::Choice(true), true);
-        });
-        output.textures_delta.clear();
-        let green = (ui_kit::SUCCESS_SOFT, ui_kit::SUCCESS_TEXT, theme::SUCCESS);
-        let muted = (theme::PRESSED, theme::TEXT_SECONDARY, theme::MUTED);
-        let orange = (theme::ACCENT_SOFT, theme::ACCENT_TEXT, theme::ACCENT);
-        let cases = [
-            (tr::common_on(), green),
-            (tr::common_off(), muted),
-            (tr::hptf_apply(), green),
-            (tr::settings_headphones_bypass(), muted),
-            ("5.1".to_owned(), orange),
-        ];
-        for (i, (label, (fill, ink, line))) in (0u8..).zip(cases) {
-            let y = f32::from(i) * 39.;
-            let background = output
-                .shapes
-                .iter()
-                .find_map(|item| match &item.shape {
-                    egui::Shape::Rect(r) if r.fill == fill && (r.rect.top() - y).abs() < 0.01 => {
-                        Some(r.rect)
-                    }
-                    _ => None,
-                })
-                .expect("selected background");
-            let underline = background.with_min_y(background.bottom() - 2.);
-            assert!(
-                output.shapes.iter().any(|item| {
-                    matches!(&item.shape,egui::Shape::Rect(r) if r.fill==line && r.rect==underline)
-                }),
-                "{label}"
-            );
-            assert!(output.shapes.iter().any(|item| {
-                matches!(&item.shape,egui::Shape::Text(t)
-                    if t.galley.job.text==label && background.contains(t.visual_bounding_rect().center())
-                        && t.galley.job.sections[0].format.color==ink)
-            }),"{label}");
-        }
     }
 }

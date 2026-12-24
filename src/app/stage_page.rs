@@ -659,8 +659,8 @@ impl PlayerApp {
         value(device[1], &engine, theme::TEXT_SECONDARY);
         ui.interact(device[1], ui.id().with("stage-render"), Sense::hover())
             .on_hover_text(format!("{} · {engine} · {phase}", tr::stage_row_render()));
-        let lines = Some(menu::columns(head[0]));
-        if let Some(source) = self.head_source_choice(ui, head[0], true, lines) {
+        let lines = menu::columns(head[0]);
+        if let Some(source) = self.head_source_choice(ui, head[0], lines) {
             self.apply_head_command(super::head_puck::Command::Source(source), ui.ctx());
         }
         let status = self.output.head_snapshot().status.name();

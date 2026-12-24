@@ -45,7 +45,7 @@ pub(crate) mod pages;
 pub(crate) mod panel;
 pub(crate) use pages::{files, layout_text};
 mod settings_window;
-pub(crate) use settings_window::rows as settings_rows;
+pub(crate) use settings_window::{form as settings_form, rows as settings_rows};
 mod shell;
 mod stage_page;
 #[cfg(macinrender_output)]
@@ -1472,26 +1472,32 @@ impl PlayerApp {
 
     /// `lines` are those around the cell, which the menu's border shares.
     fn draw_device_cell(&mut self, ui: &mut egui::Ui, rect: egui::Rect, lines: egui::Rect) {
-        if let Some(selected) = self.device_choice(ui, rect, true, Some(lines)) {
+        let (label, hint) = self.device_label();
+        let enabled = self.device_selectable();
+        let response = shell::choice_cell(ui, rect, "output-device", &label, enabled);
+        let response = response.on_hover_text(hint);
+        if !enabled {
+            return;
+        }
+        let chosen = menu::show_in(&response, lines, |ui| self.device_menu(ui));
+        if let Some(Some(selected)) = chosen {
             let mut settings = self.output.settings().clone();
             settings.select_device(selected);
             self.change_output_settings(settings, ui.ctx());
         }
     }
 
-    /// The settings page collects edits in one draft. Stage and the playback
-    /// bar apply a returned choice immediately.
-    fn device_choice(
-        &self,
-        ui: &mut egui::Ui,
-        rect: egui::Rect,
-        editable: bool,
-        lines: Option<egui::Rect>,
-    ) -> Option<OutputDeviceSelection> {
+    /// The system spatializer takes the system's own device.
+    fn device_selectable(&self) -> bool {
+        self.output.settings().mode.resolved() != SpatialBackendKind::SystemSpatial
+    }
+
+    /// The preferred device as its trigger names it, and what it adds on
+    /// hovering.
+    fn device_label(&self) -> (String, String) {
         let output = self.output.snapshot();
-        let devices = self.output.devices();
         let preferred = self.output.preferred_device();
-        let preferred_label = match preferred {
+        let label = match preferred {
             OutputDeviceSelection::SystemDefault if output.is_preview() => {
                 output.device_label().to_owned()
             }
@@ -1503,18 +1509,12 @@ impl PlayerApp {
             OutputDeviceSelection::WindowsSystemDefault { .. } => tr::device_system_default(),
             OutputDeviceSelection::EndpointId(id)
             | OutputDeviceSelection::WindowsDiscrete { id, .. } => {
+                let devices = self.output.devices();
                 devices.iter().find(|device| device.id() == id).map_or_else(
                     || tr::device_preferred_unavailable(output.device_label()),
                     |device| device.label().to_owned(),
                 )
             }
-        };
-        let enabled =
-            editable && self.output.settings().mode.resolved() != SpatialBackendKind::SystemSpatial;
-        let response = if lines.is_none() {
-            settings_rows::menu(ui, rect, "output-device", &preferred_label, enabled)
-        } else {
-            shell::choice_cell(ui, rect, "output-device", &preferred_label, enabled)
         };
         let hint = if matches!(preferred, OutputDeviceSelection::SystemDefault)
             && !output.is_preview()
@@ -1522,18 +1522,18 @@ impl PlayerApp {
         {
             tr::device_system_default_with(output.device_label())
         } else {
-            preferred_label
+            label.clone()
         };
-        let response = response.on_hover_text(hint);
-        if !enabled {
-            return None;
-        }
+        (label, hint)
+    }
+
+    /// The devices to choose from. The settings page collects edits in one
+    /// draft; the stage and the playback bar apply a choice at once.
+    fn device_menu(&self, ui: &mut egui::Ui) -> Option<OutputDeviceSelection> {
+        let preferred = self.output.preferred_device();
         let mut selected = preferred.clone();
-        let lines = lines.unwrap_or_else(|| menu::ruled(rect));
-        menu::show_in(&response, lines, |ui| {
-            menu::scroll(ui, 9. * menu::ROW, |ui| {
-                self.device_choices(ui, &mut selected);
-            });
+        menu::scroll(ui, 9. * menu::ROW, |ui| {
+            self.device_choices(ui, &mut selected);
         });
         (&selected != preferred).then_some(selected)
     }
@@ -1916,26 +1916,24 @@ impl PlayerApp {
     }
 
     fn draw_speaker_settings(&self, ui: &mut egui::Ui, settings: &mut OutputSettings) {
+        use settings_form::{self as form, Setting};
         if let Some(layout) = self.discrete_bed() {
-            let mut table = settings_rows::Rows::default();
-            let value = table.row(ui, &tr::speakers_layout());
-            settings_rows::text(
+            let atmos = cfg!(all(target_os = "macos", macinrender_output))
+                && layout == crate::backend::SystemBed::Immersive(SpeakerLayout::SevenOneFour);
+            let mut cells = form::many(ui, 1 + usize::from(atmos));
+            let value = tr::speakers_discrete(layout.label());
+            Setting::new(&tr::speakers_layout(), &tr::speakers_discrete_note()).value(
                 ui,
-                value,
-                &tr::speakers_discrete(layout.label()),
-                theme::TEXT,
+                cells.next(),
+                &value,
+                theme::TEXT_SECONDARY,
             );
-            let note = table.full(ui);
-            settings_rows::text(ui, note, &tr::speakers_discrete_note(), theme::LABEL);
-            #[cfg(all(target_os = "macos", macinrender_output))]
-            if layout == crate::backend::SystemBed::Immersive(SpeakerLayout::SevenOneFour) {
-                table.toggle(
-                    ui,
-                    &tr::speakers_atmos_label(),
-                    &mut settings.atmos_label_assist,
-                    &tr::speakers_atmos_label_hint(),
-                );
+            if atmos {
+                Setting::new(&tr::speakers_atmos_label(), &tr::speakers_atmos_note())
+                    .hint(&tr::speakers_atmos_label_hint())
+                    .switch(ui, cells.next(), &mut settings.atmos_label_assist);
             }
+            form::end_group(ui);
             return;
         }
         let support = self.output.triple_balance_support(settings.layout);
@@ -1973,87 +1971,57 @@ impl PlayerApp {
         settings: &mut OutputSettings,
         context: &egui::Context,
     ) {
-        use settings_rows::{self as rows, Style};
-        let mut table = rows::Rows::default();
-        let current = table.row(ui, &tr::catalog_current_hrir());
-        let columns = rows::Columns::new(ui.max_rect());
-        let [file, tag] = rows::at(ui, current, columns.actions_mid);
+        use settings_form::{self as form, Button, Setting};
         let builtin = settings.sofa.is_empty();
-        let name = if builtin {
-            "SADIE II D1".to_owned()
+        let current = if builtin {
+            format!("SADIE II D1 · {}", tr::hrtf_builtin())
         } else {
-            profile_name(&settings.sofa)
+            format!("{} · {}", profile_name(&settings.sofa), tr::hrtf_custom())
         };
-        rows::text(ui, file, &name, theme::TEXT);
-        rows::text(
+        let row = form::row(ui);
+        let sadie = tr::hrtf_use_sadie();
+        let [reset] = Setting::new(&tr::catalog_current_hrir(), &current).buttons(
             ui,
-            tag,
-            &if builtin {
-                tr::hrtf_builtin()
-            } else {
-                tr::hrtf_custom()
-            },
-            theme::LABEL,
+            row,
+            [Button::new(&sadie).enabled(!builtin)],
         );
-        let actions = table.row(ui, &tr::catalog_management());
-        for (index, title) in [
-            tr::hrtf_choose(),
-            tr::hrtf_use_sadie(),
-            tr::hrtf_refresh(),
-            tr::hrtf_folder(),
-        ]
-        .iter()
-        .enumerate()
-        {
-            let button = rows::part(actions, index, 4);
-            if index > 0 {
-                pages::vline(
-                    ui.painter(),
-                    button.left(),
-                    button.top(),
-                    button.bottom(),
-                    theme::RULE_SOFT,
-                );
-            }
-            let response = rows::action(ui, button, title, Style::Plain, true);
-            if response.clicked() {
-                match index {
-                    0 => {
-                        self.sofa_picker = Some(Box::pin(
-                            rfd::AsyncFileDialog::new()
-                                .set_directory(&self.sofa.root)
-                                .add_filter("SOFA HRIR", &["sofa"])
-                                .pick_file(),
-                        ));
-                        context.request_repaint();
-                    }
-                    1 => settings.sofa.clear(),
-                    2 => self.sofa.refresh(Vec::new(), context),
-                    _ => {
-                        if let Err(error) = opener::open(&self.sofa.root) {
-                            self.audio_settings_error =
-                                Some(format!("Cannot open the SOFA folder: {error}"));
-                        }
-                    }
-                }
-            }
-            if index == 3 {
-                response.on_hover_text(self.sofa.root.display().to_string());
-            }
+        if reset.clicked() {
+            settings.sofa.clear();
         }
-        let filter = table.row(ui, &tr::catalog_filter());
-        let [query, count] = rows::at(ui, filter, columns.actions_mid);
-        rows::filter(ui, query, &mut self.sofa_filter, &tr::hrtf_filter());
+        form::end_group(ui);
         let term = self.sofa_filter.trim().to_lowercase();
-        let matches = self
-            .sofa
-            .files
-            .iter()
-            .filter(|f| {
-                term.is_empty() || f.path.display().to_string().to_lowercase().contains(&term)
-            })
-            .count();
-        rows::reading(ui, count, &format!("{matches} / {}", self.sofa.files.len()));
+        let count = catalog_count(&self.sofa, &term);
+        let labels = [
+            tr::catalog_import(),
+            tr::catalog_refresh(),
+            tr::hrtf_folder(),
+        ];
+        let [import, refresh, folder] = form::filter(
+            ui,
+            &mut self.sofa_filter,
+            &tr::hrtf_filter(),
+            &count,
+            [0, 1, 2].map(|i| Button::new(&labels[i])),
+        );
+        if import.on_hover_text(tr::hrtf_choose()).clicked() {
+            self.sofa_picker = Some(Box::pin(
+                rfd::AsyncFileDialog::new()
+                    .set_directory(&self.sofa.root)
+                    .add_filter("SOFA HRIR", &["sofa"])
+                    .pick_file(),
+            ));
+            context.request_repaint();
+        }
+        if refresh.on_hover_text(tr::hrtf_refresh()).clicked() {
+            self.sofa.refresh(Vec::new(), context);
+        }
+        if folder
+            .on_hover_text(self.sofa.root.display().to_string())
+            .clicked()
+            && let Err(error) = opener::open(&self.sofa.root)
+        {
+            self.audio_settings_error = Some(format!("Cannot open the SOFA folder: {error}"));
+        }
         let (action, _) = draw_catalog_files(
             ui,
             &self.sofa,
@@ -2105,135 +2073,69 @@ impl PlayerApp {
         }
     }
 
-    /// The comparison, ear selector and file controls always occupy three rows.
-    #[allow(clippy::too_many_lines)]
+    /// The comparison and which ears share a profile, then the profile folder.
     fn draw_hptf_chooser(
         &mut self,
         ui: &mut egui::Ui,
         settings: &mut OutputSettings,
         context: &egui::Context,
     ) -> Option<HoveredCatalogFile> {
-        use settings_rows::{self as rows, Style};
-        let mut table = rows::Rows::default();
-        let comparison = table.row(ui, &tr::hptf_comparison());
-        let columns = rows::Columns::new(ui.max_rect());
-        let [control, note] = rows::at(ui, comparison, columns.control_end);
-        let applicable = settings.hptf_applicable();
-        let can_bypass = applicable
+        use settings_form::{self as form, Setting};
+        let [comparison, strategy] = form::cells(ui);
+        let can_bypass = settings.hptf_applicable()
             && self.pending_output_change.is_none()
             && !self.output.renderer_change_pending();
-        let mut apply = !settings.headphones.bypassed;
-        rows::switch(
+        let state = self.hptf_state(settings);
+        Setting::new(&tr::hptf_comparison(), &state).choice(
             ui,
-            control,
-            &mut apply,
-            [
-                (true, tr::hptf_apply()),
-                (false, tr::settings_headphones_bypass()),
+            comparison,
+            &mut settings.headphones.bypassed,
+            &[
+                (false, tr::hptf_apply()),
+                (true, tr::settings_headphones_bypass()),
             ],
             can_bypass,
         );
-        settings.headphones.bypassed = !apply;
-        let status = if !applicable {
-            tr::output_not_applicable()
-        } else if settings.headphones.bypassed {
-            tr::settings_nav_headphones_bypassed()
-        } else if self.output.hptf_is_applied(settings) {
-            tr::common_active()
-        } else if !settings.headphones.ready() {
-            tr::output_no_profile()
+        let separate = &mut settings.headphones.separate_ears;
+        let note = if *separate {
+            tr::hptf_separate_note()
         } else {
-            tr::hptf_status_selected()
+            tr::hptf_shared_note()
         };
-        rows::text(ui, note, &status, theme::LABEL);
-        let strategy = table.row(ui, &tr::hptf_strategy());
-        let [options, ears] = rows::at(ui, strategy, columns.control_end);
-        rows::choices(
-            ui,
-            options,
-            "headphone-mode",
-            &mut settings.headphones.separate_ears,
-            &[(false, tr::hptf_shared()), (true, tr::hptf_separate())],
-            true,
-        );
+        Setting::new(&tr::hptf_strategy(), &note)
+            .hint(&tr::hptf_provenance())
+            .choice(
+                ui,
+                strategy,
+                separate,
+                &[(false, tr::hptf_shared()), (true, tr::hptf_separate())],
+                true,
+            );
         if settings.headphones.separate_ears {
-            let [file, left, right] = columns.actions(ui, ears);
-            let name = profile_or_none(self.hptf_edited(settings).profile(settings));
-            if file.width() >= 50. {
-                rows::text(ui, file, &name, theme::TEXT).on_hover_text(tr::hptf_provenance());
-            }
-            for (ear, cell) in Ear::BOTH.into_iter().zip([left, right]) {
-                let label = match ear {
+            // The list below chooses for the lit one.
+            for (ear, cell) in Ear::BOTH.into_iter().zip(form::cells::<2>(ui)) {
+                let name = match ear {
                     Ear::Left => tr::hptf_edit_left(),
                     Ear::Right => tr::hptf_edit_right(),
                 };
-                let detail =
-                    tr::hptf_ear_profile(ear.label(), profile_or_none(ear.profile(settings)));
-                if rows::action(ui, cell, &label, Style::Choice(self.hptf_ear == ear), true)
-                    .on_hover_text(format!("{detail}\n{}", ear.choose_hint()))
+                let profile = profile_or_none(ear.profile(settings));
+                let edited = self.hptf_ear == ear;
+                let tag = if edited {
+                    tr::hptf_choosing()
+                } else {
+                    String::new()
+                };
+                if Setting::new(&name, &profile)
+                    .hint(&ear.choose_hint())
+                    .pick(ui, cell, edited, &tag)
                     .clicked()
                 {
                     self.hptf_ear = ear;
                 }
             }
-        } else {
-            let name = tr::hptf_profile(profile_or_none(&settings.headphones.shared.profile));
-            rows::text(ui, ears, &name, theme::TEXT).on_hover_text(tr::hptf_provenance());
         }
-        let line = table.full(ui);
-        let line = if line.width() >= 610. {
-            rows::label(ui, line, &tr::hptf_folder_label())
-        } else {
-            line
-        };
-        let start = if line.right() - columns.actions_start < 140. {
-            columns.control_mid
-        } else {
-            columns.actions_start
-        };
-        let [query, actions] = rows::at(ui, line, start);
-        rows::filter(ui, query, &mut self.hptf_filter, &tr::hptf_filter_short());
-        let [choose, refresh, folder] = rows::thirds(ui, actions);
-        if rows::action(
-            ui,
-            choose,
-            &tr::hptf_import_short(),
-            Style::Plain,
-            !self.hptf.busy(),
-        )
-        .on_hover_text(tr::hptf_choose())
-        .clicked()
-        {
-            self.hptf_picker = Some(Box::pin(
-                rfd::AsyncFileDialog::new()
-                    .set_directory(&self.hptf.root)
-                    .add_filter("AutoEq ParametricEQ", &["txt"])
-                    .pick_file(),
-            ));
-            context.request_repaint();
-        }
-        if rows::action(
-            ui,
-            refresh,
-            &tr::hptf_refresh_short(),
-            Style::Plain,
-            !self.hptf.busy(),
-        )
-        .on_hover_text(tr::hptf_refresh())
-        .clicked()
-        {
-            self.hptf_drawing = None;
-            self.hptf_drawing_right = None;
-            self.hptf_ghost = None;
-            self.hptf.refresh(Vec::new(), context);
-        }
-        if rows::action(ui, folder, &tr::hptf_folder(), Style::Plain, true)
-            .on_hover_text(self.hptf.root.display().to_string())
-            .clicked()
-            && let Err(error) = opener::open(&self.hptf.root)
-        {
-            self.audio_settings_error = Some(format!("Cannot open the HpTF folder: {error}"));
-        }
+        form::end_group(ui);
+        self.draw_hptf_folder(ui, context);
         let edited = self.hptf_edited(settings);
         let active = self.output.active_hptf();
         let (action, hovered) = draw_catalog_files(
@@ -2244,6 +2146,7 @@ impl PlayerApp {
             &mut self.hptf_shown,
             &self.hptf_filter,
         );
+        form::end_group(ui);
         if let Some(full_path) =
             action.and_then(|action| action.apply(&mut self.hptf, &mut self.library))
         {
@@ -2255,6 +2158,52 @@ impl PlayerApp {
             }
         }
         hovered
+    }
+
+    /// The filter over the profile list and what can be done with its folder.
+    fn draw_hptf_folder(&mut self, ui: &mut egui::Ui, context: &egui::Context) {
+        use settings_form::{self as form, Button};
+        let term = self.hptf_filter.trim().to_lowercase();
+        let count = catalog_count(&self.hptf, &term);
+        let idle = !self.hptf.busy();
+        let labels = [
+            tr::catalog_import(),
+            tr::catalog_refresh(),
+            tr::hptf_folder(),
+        ];
+        let [import, refresh, folder] = form::filter(
+            ui,
+            &mut self.hptf_filter,
+            &tr::hptf_filter_short(),
+            &count,
+            [
+                Button::new(&labels[0]).enabled(idle),
+                Button::new(&labels[1]).enabled(idle),
+                Button::new(&labels[2]),
+            ],
+        );
+        if import.on_hover_text(tr::hptf_choose()).clicked() {
+            self.hptf_picker = Some(Box::pin(
+                rfd::AsyncFileDialog::new()
+                    .set_directory(&self.hptf.root)
+                    .add_filter("AutoEq ParametricEQ", &["txt"])
+                    .pick_file(),
+            ));
+            context.request_repaint();
+        }
+        if refresh.on_hover_text(tr::hptf_refresh()).clicked() {
+            self.hptf_drawing = None;
+            self.hptf_drawing_right = None;
+            self.hptf_ghost = None;
+            self.hptf.refresh(Vec::new(), context);
+        }
+        if folder
+            .on_hover_text(self.hptf.root.display().to_string())
+            .clicked()
+            && let Err(error) = opener::open(&self.hptf.root)
+        {
+            self.audio_settings_error = Some(format!("Cannot open the HpTF folder: {error}"));
+        }
     }
 
     /// Everything that follows from the profiles and the knobs: the curves,
@@ -2358,17 +2307,7 @@ impl PlayerApp {
         let ghost_curve = ghost.and_then(|drawing| drawing.curve.as_ref().ok());
         let any_curve = traces.iter().any(|trace| trace.curve.is_some());
         let any_reference = traces.iter().any(|trace| trace.reference.is_some());
-        let strip = settings_rows::band(ui, 3. * ui_kit::NAV_CELL_HEIGHT);
-        let [legend, plot] =
-            settings_rows::cut(ui, strip, settings_rows::name_divider(strip) - strip.left());
-        let [header, profiles, status] = [0., 1., 2.].map(|i| {
-            let top = legend.top() + i * ui_kit::NAV_CELL_HEIGHT;
-            legend
-                .with_min_y(top)
-                .with_max_y(top + ui_kit::NAV_CELL_HEIGHT)
-        });
-        draw_hptf_legend(ui, header, profiles, settings, any_reference, ghost_path);
-
+        let plot = settings_rows::ruled_band(ui, 3. * ui_kit::NAV_CELL_HEIGHT, theme::RULE_SOFT);
         let main_axis = traces
             .iter()
             .flat_map(|trace| [trace.curve.as_ref(), trace.reference])
@@ -2377,12 +2316,13 @@ impl PlayerApp {
         draw_hptf_curve(
             &mut settings_rows::child(ui, plot),
             plot.height(),
+            hptf_key_height(plot, separate),
             &traces,
             ghost_curve.filter(|_| any_curve || any_reference),
             main_axis,
         );
-        if running {
-            draw_hptf_readouts(ui, status, &readouts, adjustment, separate);
+        let states = if running {
+            hptf_readouts(&readouts, adjustment, separate)
         } else {
             let message = if !settings.headphones.ready() && separate {
                 tr::hptf_status_both()
@@ -2397,8 +2337,13 @@ impl PlayerApp {
             } else {
                 tr::hptf_status_choose()
             };
-            settings_rows::text(ui, status, &message, theme::TEXT_SECONDARY);
-        }
+            vec![HptfState {
+                text: message,
+                ink: theme::TEXT_SECONDARY,
+                detail: String::new(),
+            }]
+        };
+        draw_hptf_key(ui, plot, settings, any_reference, &states);
         if let (Some(path), Some(file)) = (ghost_path, hovered) {
             let edited_drawn = traces
                 .get(if separate { edited as usize } else { 0 })
@@ -2422,7 +2367,7 @@ impl PlayerApp {
                                 format!("{:+.0}", full_axis.1),
                             ));
                         }
-                        draw_hptf_curve(ui, 104., &traces, ghost_curve, full_axis);
+                        draw_hptf_curve(ui, 104., 0., &traces, ghost_curve, full_axis);
                     }
                 }
                 if let Some(check) = ghost.and_then(|drawing| drawing.disagreement.as_ref()) {
@@ -2439,23 +2384,23 @@ impl PlayerApp {
             }
         };
         for (&(ear, drawing), trace) in drawings.iter().zip(&traces) {
+            let mut warn = |text: String| {
+                settings_form::remark(ui, &named(ear, text), theme::WARNING);
+            };
             if let Some(Err(error)) = drawing.map(HptfDrawing::running) {
-                ui.colored_label(
-                    theme::WARNING,
-                    named(ear, tr::hptf_cannot_read(error.as_str())),
-                );
+                warn(tr::hptf_cannot_read(error.as_str()));
             }
             // The parse comparison wins over the running one: it
             // names the band, it does not wait for playback, and
             // when the two parses differ the running comparison
             // would only report the same fault as a moved peak.
             if let Some(check) = drawing.and_then(|drawing| drawing.disagreement.as_ref()) {
-                ui.colored_label(theme::WARNING, named(ear, profile_check_text(check)));
+                warn(profile_check_text(check));
             } else if running
                 && let Some(curve) = &trace.curve
                 && let Some(note) = hptf_disagreement(curve, &readouts[ear as usize])
             {
-                ui.colored_label(theme::WARNING, named(ear, note));
+                warn(note);
             }
         }
         if save_requested {
@@ -4209,119 +4154,153 @@ enum StatusKind {
 /// controls do not. Reports whether the listener asked for what they add to
 /// be written out as a profile of its own.
 fn draw_hptf_knobs(ui: &mut egui::Ui, settings: &mut OutputSettings, can_save: bool) -> bool {
-    use settings_rows::{self as rows, Style};
+    use settings_form::{self as form, Button, Level, Setting};
     let ready = settings.headphones.ready();
     let tuning = settings.headphones.tuning_mut();
-    let mut table = rows::Rows::default();
-    table
-        .toggle(
+    let [trim, save, bass, tilt] = form::cells(ui);
+    Setting::new(&tr::hptf_auto_label(), &tr::hptf_auto_trim())
+        .hint(&tr::hptf_auto_trim_hint())
+        .switch(ui, trim, &mut tuning.auto_trim);
+    let level = |limit: f32, suffix, decimals| Level {
+        range: -limit..=limit,
+        suffix,
+        speed: if decimals == 1 { 0.1 } else { 0.01 },
+        decimals,
+        neutral: Some(0.),
+        enabled: ready,
+    };
+    Setting::new(&tr::hptf_bass(), "")
+        .hint(&tr::hptf_bass_hint())
+        .level(
             ui,
-            &tr::hptf_auto_label(),
-            &mut tuning.auto_trim,
-            &tr::hptf_auto_trim(),
-        )
-        .on_hover_text(tr::hptf_auto_trim_hint());
-    let bass = table.row(ui, &tr::hptf_bass());
-    let tilt = table.row(ui, &tr::hptf_tilt());
-    let columns = rows::Columns::new(ui.max_rect());
-    let [slider, number, reset] = columns.actions(ui, bass);
-    rows::adjust(
-        ui,
-        [slider, number],
-        &mut tuning.bass_db,
-        crate::hptf_profile::BASS_LIMIT_DB,
-        " dB",
-        1,
-        ready,
-    );
-    ui.interact(slider, ui.id().with("bass-hint"), egui::Sense::hover())
-        .on_hover_text(tr::hptf_bass_hint());
-    let [slider, number, save] = columns.actions(ui, tilt);
-    rows::adjust(
-        ui,
-        [slider, number],
-        &mut tuning.tilt_db,
-        crate::hptf_profile::TILT_LIMIT_DB,
-        " dB/oct",
-        2,
-        ready,
-    );
-    ui.interact(slider, ui.id().with("tilt-hint"), egui::Sense::hover())
-        .on_hover_text(tr::hptf_tilt_hint(format!(
-            "{:.0}",
-            crate::hptf_profile::TILT_PIVOT_HZ
-        )));
+            bass,
+            &mut tuning.bass_db,
+            None,
+            &level(crate::hptf_profile::BASS_LIMIT_DB, " dB", 1),
+        );
+    let pivot = format!("{:.0}", crate::hptf_profile::TILT_PIVOT_HZ);
+    Setting::new(&tr::hptf_tilt(), "")
+        .hint(&tr::hptf_tilt_hint(pivot))
+        .level(
+            ui,
+            tilt,
+            &mut tuning.tilt_db,
+            None,
+            &level(crate::hptf_profile::TILT_LIMIT_DB, " dB/oct", 2),
+        );
     let moved = tuning.bass_db != 0. || tuning.tilt_db != 0.;
-    if rows::action(ui, reset, &tr::hptf_reset(), Style::Plain, ready && moved).clicked() {
-        tuning.bass_db = 0.;
-        tuning.tilt_db = 0.;
-    }
-    rows::action(
-        ui,
-        save,
-        &tr::hptf_save(),
-        Style::Plain,
-        ready && moved && can_save,
-    )
-    .on_hover_text(tr::hptf_save_hint())
-    .clicked()
+    let label = tr::hptf_save();
+    let [response] = Setting::new(&tr::hptf_save_title(), &tr::hptf_save_note())
+        .hint(&tr::hptf_save_hint())
+        .buttons(
+            ui,
+            save,
+            [Button::new(&label).enabled(ready && moved && can_save)],
+        );
+    form::end_group(ui);
+    response.on_hover_text(tr::hptf_save_hint()).clicked()
 }
 
-/// The three navigation cells beside the graph hold the key, profiles
-/// and status. Hovering and live filter updates never resize the graph.
-fn draw_hptf_legend(
+/// One of the renderer's figures at the end of the key, or why there is none.
+struct HptfState {
+    text: String,
+    ink: Color32,
+    /// The full report, on hovering.
+    detail: String,
+}
+
+/// How much of the plot its key takes. It goes by the page alone: neither
+/// pointing at a file nor an update of the filter moves the curves.
+fn hptf_key_height(plot: egui::Rect, separate: bool) -> f32 {
+    if settings_form::paired(plot) && !separate {
+        36.
+    } else {
+        56.
+    }
+}
+
+/// What the lines are, along the top of their plot, and at its right end what
+/// the renderer reports of them.
+fn draw_hptf_key(
     ui: &mut egui::Ui,
-    header: egui::Rect,
-    profiles: egui::Rect,
+    plot: egui::Rect,
     settings: &OutputSettings,
     reference: bool,
-    ghost: Option<&str>,
+    states: &[HptfState],
 ) {
-    use settings_rows as rows;
-    let title = header.with_max_y(header.top() + 24.);
-    rows::text(ui, title, &tr::hptf_response(), theme::TEXT);
-    let frequency = header.with_min_y(title.bottom());
-    let frequency = if reference {
-        let y = frequency.center().y;
-        rows::text(
+    use settings_form::{GAP, INSET, line, text_width};
+    let separate = settings.headphones.separate_ears;
+    let y = plot.top() + 18.;
+    let mut end = plot.right() - GAP;
+    for (index, state) in states.iter().enumerate().rev() {
+        let width = text_width(ui, &state.text, 11.);
+        let left = (end - width).max(plot.center().x);
+        line(
             ui,
-            frequency.with_min_y(y),
-            &tr::hptf_dashed(),
-            theme::LABEL,
-        )
-        .on_hover_text(tr::hptf_dashed_hint());
-        frequency.with_max_y(y)
-    } else {
-        frequency
-    };
-    rows::reading(ui, frequency, "20 Hz – 20 kHz");
-
-    let third = profiles.height() / 3.;
-    let files = profiles.with_max_y(profiles.bottom() - third);
-    if settings.headphones.separate_ears {
-        let cells = [
-            files.with_max_y(files.center().y),
-            files.with_min_y(files.center().y),
-        ];
-        for (ear, cell) in Ear::BOTH.into_iter().zip(cells) {
-            let label = tr::hptf_ear_line(ear.label(), profile_or_none(ear.profile(settings)));
-            rows::text(ui, cell, &label, ear.text_colour());
+            egui::pos2(left, y),
+            end - left,
+            &state.text,
+            11.,
+            state.ink,
+        );
+        let area = egui::Rect::from_x_y_ranges(left..=end, y - 9.0..=y + 9.);
+        let id = ui.id().with(("hptf-state", index));
+        let response = ui.interact(area, id, egui::Sense::hover());
+        if !state.detail.is_empty() {
+            response.on_hover_text(&state.detail);
         }
-    } else if settings.headphones.ready() {
-        rows::text(
-            ui,
-            files,
-            &profile_name(&settings.headphones.shared.profile),
-            Ear::Left.text_colour(),
-        );
+        end = left - 16.;
     }
-    if let Some(path) = ghost {
-        rows::text(
-            ui,
-            profiles.with_min_y(files.bottom()),
-            &profile_name(path),
-            theme::LABEL,
-        );
+    let title = tr::hptf_response();
+    let left = plot.left() + INSET;
+    let (title_end, _) = line(
+        ui,
+        egui::pos2(left, y),
+        end - left,
+        &title,
+        12.,
+        theme::TEXT,
+    );
+    let (mut x, y, end) = if hptf_key_height(plot, separate) < 40. {
+        (title_end + 24., y, end)
+    } else {
+        (left, y + 20., plot.right() - GAP)
+    };
+    let mut entry = |ui: &egui::Ui, label: &str, ink: Color32, stroke: Stroke, dashed: bool| {
+        let sample = [egui::pos2(x, y), egui::pos2(x + 18., y)];
+        if dashed {
+            let line = egui::Shape::dashed_line(&sample, stroke, 4., 3.);
+            ui.painter().extend(line);
+        } else {
+            ui.painter().line_segment(sample, stroke);
+        }
+        let room = (end - x - 26.).min(240.);
+        let (label_end, _) = line(ui, egui::pos2(x + 26., y), room, label, 11., ink);
+        x = label_end + 24.;
+    };
+    let headphones = &settings.headphones;
+    for ear in Ear::BOTH {
+        let profile = ear.profile(settings);
+        if profile.is_empty() || (ear == Ear::Right && !separate) {
+            continue;
+        }
+        let name = profile_title(profile);
+        let label = if separate {
+            tr::hptf_ear_line(ear.label(), name)
+        } else {
+            name
+        };
+        let colour = if headphones.separate_ears {
+            ear.colour()
+        } else {
+            theme::ACCENT
+        };
+        let stroke = Stroke::new(1.5, colour);
+        entry(ui, &label, ear.text_colour(), stroke, false);
+    }
+    if reference {
+        let stroke = Stroke::new(1.4, theme::TEXT.gamma_multiply(0.6));
+        entry(ui, &tr::hptf_dashed(), theme::LABEL, stroke, true);
     }
 }
 
@@ -4359,35 +4338,18 @@ fn draw_ghost_legend(
 
 /// Both ears share one automatic trim. Keep the full per-ear report,
 /// including the number of adjustment bands, on the corresponding value.
-fn draw_hptf_readouts(
-    ui: &mut egui::Ui,
-    cell: egui::Rect,
+fn hptf_readouts(
     readouts: &[crate::backend::HptfReadout; 2],
     adjustment: crate::hptf_profile::Adjustment,
     separate: bool,
-) {
-    let trim = readouts[0].auto_trim_db;
-    let values = if trim == 0. {
-        cell
-    } else {
-        let y = cell.bottom() - cell.height() / 3.;
-        settings_rows::text(
-            ui,
-            cell.with_min_y(y),
-            &tr::hptf_trimmed(format!("{trim:+.1}")),
-            theme::LABEL,
-        );
-        cell.with_max_y(y)
-    };
+) -> Vec<HptfState> {
+    let mut states = Vec::new();
     for ear in Ear::BOTH {
-        let rect = match (ear, separate) {
-            (Ear::Left, true) => values.with_max_y(values.center().y),
-            (Ear::Right, true) => values.with_min_y(values.center().y),
-            (Ear::Left, false) => values,
-            (Ear::Right, false) => break,
-        };
+        if ear == Ear::Right && !separate {
+            break;
+        }
         let readout = &readouts[ear as usize];
-        let (label, colour) = if readout.max_response_db > 0. {
+        let (label, ink) = if readout.max_response_db > 0. {
             (
                 tr::hptf_peak_alert(format!("{:+.1}", readout.max_response_db)),
                 theme::WARNING,
@@ -4398,14 +4360,25 @@ fn draw_hptf_readouts(
                 ear.text_colour(),
             )
         };
-        let label = if separate {
-            tr::hptf_ear_line(ear.label(), label)
-        } else {
-            label
-        };
-        let detail = hptf_readout_text(readout, adjustment, separate.then_some(ear));
-        settings_rows::text(ui, rect, &label, colour).on_hover_text(detail);
+        states.push(HptfState {
+            text: if separate {
+                tr::hptf_ear_line(ear.label(), label)
+            } else {
+                label
+            },
+            ink,
+            detail: hptf_readout_text(readout, adjustment, separate.then_some(ear)),
+        });
     }
+    let trim = readouts[0].auto_trim_db;
+    if trim != 0. {
+        states.push(HptfState {
+            text: tr::hptf_trimmed(format!("{trim:+.1}")),
+            ink: theme::LABEL,
+            detail: String::new(),
+        });
+    }
+    states
 }
 
 fn hptf_readout_text(
@@ -4506,7 +4479,6 @@ fn speaker_renderer_choices(
 }
 
 /// The speakers page: the bed the system spatializer is handed.
-#[allow(clippy::too_many_lines)]
 fn draw_speakers_page(
     ui: &mut egui::Ui,
     settings: &mut OutputSettings,
@@ -4515,174 +4487,91 @@ fn draw_speakers_page(
     geometry: &str,
     offers_8144: bool,
 ) {
-    use settings_rows as rows;
-    let mut table = rows::Rows::default();
-    let renderer = table.row(ui, &tr::speakers_renderer());
-    let [cell, description] = rows::split(ui, renderer);
+    use settings_form::{self as form, Setting};
+    let mac = cfg!(target_os = "macos");
+    let atmos = cfg!(all(target_os = "macos", macinrender_output));
+    let mut cells = form::many(ui, 4 + usize::from(mac) + usize::from(atmos));
     let current = settings.speaker_renderer.label();
-    rows::dropdown(ui, cell, "speaker-renderer", current, true, |ui| {
-        speaker_renderer_choices(ui, settings, triple_balance);
-    });
-    rows::text(ui, description, &tr::speakers_objects_note(), theme::LABEL)
-        .on_hover_text(tr::engine_speakers_summary());
+    Setting::new(&tr::speakers_renderer(), &tr::speakers_objects_note())
+        .hint(&tr::engine_speakers_summary())
+        .dropdown(ui, cells.next(), current, true, |ui| {
+            speaker_renderer_choices(ui, settings, triple_balance);
+        });
     let layouts = SpeakerLayout::ALL
         .into_iter()
         .filter(|layout| *layout != SpeakerLayout::EightOneFourFour || offers_8144)
         .map(|layout| (layout, layout.label().to_owned()))
         .collect::<Vec<_>>();
-    let layout = table.row(ui, &tr::speakers_layout());
-    let [layout, note] = rows::split(ui, layout);
-    rows::choices(
+    Setting::new(&tr::speakers_layout(), &tr::speakers_layout_note())
+        .hint(&tr::speakers_discrete_note())
+        .choice(ui, cells.next(), &mut settings.layout, &layouts, true);
+    Setting::new(
+        &tr::speakers_metadata_compatibility(),
+        &tr::speakers_compatibility_note(),
+    )
+    .hint(&tr::speakers_metadata_compatibility_hint())
+    .enabled(settings.speaker_renderer == SpeakerRenderer::TripleBalance)
+    .switch(
         ui,
-        layout,
-        "speaker-layout",
-        &mut settings.layout,
-        &layouts,
-        true,
-    );
-    rows::text(ui, note, &tr::speakers_layout_note(), theme::LABEL)
-        .on_hover_text(tr::speakers_discrete_note());
-    if settings.layout == SpeakerLayout::EightOneFourFour && !offers_8144 {
-        let note = rows::band(ui, ui_kit::NAV_CELL_HEIGHT);
-        rows::text(ui, note, &tr::speakers_8144_unconfirmed(), theme::WARNING);
-    }
-    ui.add_enabled_ui(
-        settings.speaker_renderer == SpeakerRenderer::TripleBalance,
-        |ui| {
-            table
-                .toggle(
-                    ui,
-                    &tr::speakers_metadata_compatibility(),
-                    &mut settings.triple_balance_metadata_compatibility,
-                    &tr::speakers_compatibility_note(),
-                )
-                .on_hover_text(tr::speakers_metadata_compatibility_hint());
-        },
+        cells.next(),
+        &mut settings.triple_balance_metadata_compatibility,
     );
     #[cfg(all(target_os = "macos", macinrender_output))]
-    {
-        let app = settings.atmos_label_applicable(None);
-        ui.add_enabled_ui(app, |ui| {
-            table
-                .toggle(
-                    ui,
-                    &tr::speakers_atmos_label(),
-                    &mut settings.atmos_label_assist,
-                    &tr::speakers_atmos_note(),
-                )
-                .on_hover_text(tr::speakers_atmos_label_hint());
-        });
-    }
-    if cfg!(target_os = "macos") {
-        let routing = table.row(ui, &tr::speakers_lfe_routing());
-        let [control, note] = rows::split(ui, routing);
+    Setting::new(&tr::speakers_atmos_label(), &tr::speakers_atmos_note())
+        .hint(&tr::speakers_atmos_label_hint())
+        .enabled(settings.atmos_label_applicable(None))
+        .switch(ui, cells.next(), &mut settings.atmos_label_assist);
+    if mac {
         let enabled = settings.offers_lfe_routing();
-        rows::choices(
-            ui,
-            control,
-            "lfe-routing",
-            &mut settings.split_lfe,
-            &[
-                (true, tr::speakers_lfe_copy()),
-                (false, tr::speakers_lfe_direct()),
-            ],
-            enabled,
-        );
-        let info = if enabled {
-            tr::speakers_lfe_note()
+        let note = if enabled {
+            tr::speakers_lfe_short()
         } else {
             tr::output_not_applicable()
         };
-        rows::text(
-            ui,
-            note,
-            &info,
-            if lfe_count > 1 && enabled {
-                theme::TEXT
-            } else {
-                theme::LABEL
-            },
-        );
+        let ink = if lfe_count > 1 && enabled {
+            theme::TEXT
+        } else {
+            theme::LABEL
+        };
+        Setting::new(&tr::speakers_lfe_routing(), &note)
+            .ink(ink)
+            .hint(&tr::speakers_lfe_note())
+            .choice(
+                ui,
+                cells.next(),
+                &mut settings.split_lfe,
+                &[
+                    (true, tr::speakers_lfe_copy()),
+                    (false, tr::speakers_lfe_direct()),
+                ],
+                enabled,
+            );
     }
-    let cell = table.row(ui, &tr::speakers_geometry_title());
-    rows::text(ui, cell, &tr::speakers_geometry(geometry), theme::TEXT);
+    let geometry = tr::speakers_geometry(geometry);
+    Setting::reading(&tr::speakers_geometry_title(), &geometry).plain(ui, cells.next());
+    if settings.layout == SpeakerLayout::EightOneFourFour && !offers_8144 {
+        form::remark(ui, &tr::speakers_8144_unconfirmed(), theme::WARNING);
+    }
+    form::end_group(ui);
 }
 
-/// The five sources have quite different label lengths. Share the excess
-/// width, and fall back to the stage menu if any label would be clipped.
-fn head_source_controls(
-    ui: &mut egui::Ui,
-    cell: egui::Rect,
-    current: &mut crate::head_tracking::HeadSource,
-) {
-    use crate::head_tracking::HeadSource;
-    use settings_rows as rows;
-    let [choices, detail] = rows::split(ui, cell);
-    let items = HeadSource::ALL.map(|source| {
-        let label = source.tag();
-        let width = ui
-            .painter()
-            .layout_no_wrap(label.clone(), egui::FontId::proportional(11.5), theme::TEXT)
-            .size()
-            .x
-            .ceil()
-            + 10.;
-        (source, label, width)
-    });
-    let required = items.iter().map(|(_, _, width)| width).sum::<f32>();
-    if choices.width() >= required {
-        let spare = choices.with_max_x(choices.right() - required);
-        let mut rest = choices;
-        for (i, (source, label, width)) in items.into_iter().enumerate() {
-            let item = if i + 1 == HeadSource::ALL.len() {
-                rest
-            } else {
-                let [item, next] = rows::cut(
-                    ui,
-                    rest,
-                    width + rows::part(spare, i, HeadSource::ALL.len()).width(),
-                );
-                rest = next;
-                item
-            };
-            if rows::action(
-                ui,
-                item,
-                &label,
-                rows::Style::Choice(*current == source),
-                source.available(),
-            )
-            .on_hover_text(source.name())
-            .clicked()
-            {
-                *current = source;
-            }
-        }
-    } else {
-        let tag = current.tag();
-        rows::dropdown(ui, choices, "orientation-source", &tag, true, |ui| {
-            if let Some(source) = head_puck::source_choices(ui, *current) {
-                *current = source;
-            }
-        });
-    }
-    let note = match current {
-        HeadSource::Off => tr::head_fixed_note(),
-        HeadSource::Manual => tr::head_manual_note(),
-        HeadSource::AirPods => tr::head_airpods_note(),
-        HeadSource::PoseBridge | HeadSource::Automatic => current.name(),
-    };
-    rows::text(ui, detail, &note, theme::LABEL);
+/// Where the sensor's own controls go on the head page: beside the tracking
+/// status, and beside the preview.
+#[cfg_attr(
+    not(posebridge_input),
+    allow(dead_code, reason = "only the sensor fills the places left to it")
+)]
+pub(crate) struct HeadConsole {
+    pub(crate) sensor: settings_form::Cell,
+    pub(crate) rows: settings_form::Cells,
+    /// The preview, which stays in view while the tools below it change.
+    pub(crate) preview: egui::Rect,
 }
 
 /// The head page: where the listener is facing, and who decides that.
 ///
 /// Reports the orientation to apply and whether the listener asked to be
-/// recentred, plus the control area beside a sensor-driven preview.
-#[allow(
-    clippy::too_many_lines,
-    reason = "the preview and its linked controls edit the same pose"
-)]
+/// recentred, plus the places a sensor-driven preview leaves to the sensor.
 fn draw_head_page(
     ui: &mut egui::Ui,
     settings: &mut OutputSettings,
@@ -4690,132 +4579,161 @@ fn draw_head_page(
     head: &crate::head_tracking::HeadSnapshot,
     camera: &mut ui_kit::HeadCamera,
     skin: Option<&scene3d::skin::Skin>,
-) -> (Option<[f32; 3]>, bool, Option<egui::Rect>) {
+) -> (Option<[f32; 3]>, bool, Option<HeadConsole>) {
     use crate::head_tracking::HeadSource;
-    use settings_rows::{self as rows, Style};
+    use settings_form::{self as form, Beside, Button, Setting};
     if !mode.carries_head_orientation() {
-        let cell = rows::band(ui, ui_kit::NAV_CELL_HEIGHT);
-        rows::text(ui, cell, &tr::head_system(), theme::LABEL);
+        form::remark(ui, &tr::head_system(), theme::LABEL);
         return (None, false, None);
     }
-    let mut table = rows::Rows::default();
-    let sources = table.row(ui, &tr::head_orientation());
-    head_source_controls(ui, sources, &mut settings.head_source);
-    let view = table.row(ui, &tr::head_view());
-    let [view, note] = rows::split(ui, view);
-    rows::text(ui, note, &tr::head_preview_note(), theme::LABEL);
-    rows::choices(
+    let [source, view, status, side] = form::cells(ui);
+    form::end_group(ui);
+    let current = settings.head_source;
+    let note = match current {
+        HeadSource::Off => tr::head_fixed_note(),
+        HeadSource::Manual => tr::head_manual_note(),
+        HeadSource::AirPods => tr::head_airpods_note(),
+        HeadSource::PoseBridge | HeadSource::Automatic => current.name(),
+    };
+    let (_, chosen) = Setting::new(&tr::head_orientation(), &note).dropdown(
+        ui,
+        source,
+        &current.tag(),
+        true,
+        |ui| head_puck::source_choices(ui, current),
+    );
+    if let Some(Some(chosen)) = chosen {
+        settings.head_source = chosen;
+    }
+    Setting::new(&tr::head_view(), &tr::head_preview_note()).choice(
         ui,
         view,
-        "head-camera",
         camera,
         &ui_kit::HeadCamera::ALL.map(|(view, _)| (view, head_camera_name(view))),
         true,
     );
-    let columns = rows::Columns::new(ui.max_rect());
-    let status = table.row(ui, &tr::head_status());
-    let [status, reset] = rows::at(ui, status, columns.actions_mid);
-    rows::text(ui, status, &head.status.name(), theme::TEXT);
-    let mut angles = head.pose.euler();
+    // A tenth of a degree is as fine as it is shown. Anything less would read
+    // as minus zero.
+    let mut angles = head
+        .pose
+        .euler()
+        .map(|angle| if angle.abs() < 0.05 { 0. } else { angle });
     let interactive = settings.head_source != HeadSource::PoseBridge;
     let can_recenter = interactive;
     #[cfg(posebridge_input)]
     let can_recenter =
         can_recenter || matches!(head.status, crate::head_tracking::HeadStatus::BridgeActive);
-    let reset_requested =
-        rows::action(ui, reset, &tr::head_recenter(), Style::Plain, can_recenter).clicked();
-    let size = 4. * ui_kit::NAV_CELL_HEIGHT;
-    let panel = rows::band(ui, size);
-    // 232 + 78 aligns the sliders with the centre of the main controls.
-    // In a compact pane keep room for the axis labels and the sliders.
-    let preview_width = size
-        .min(columns.control_mid - panel.left() - 50.)
-        .min(panel.width() * 0.46)
-        .max(1.);
-    let [preview, controls] = rows::cut(ui, panel, preview_width);
-    let mut canvas = rows::child(ui, preview);
+    let label = tr::head_recenter();
+    let [reset] = Setting::new(&tr::head_status(), &head.status.name()).buttons(
+        ui,
+        status,
+        [Button::new(&label).enabled(can_recenter)],
+    );
+    let (preview, mut rows) = form::beside(ui, 4, Beside::Left(4. * form::ROW));
+    let canvas = egui::Rect::from_min_max(preview.min, preview.max - egui::vec2(1., 1.));
+    let [yaw, pitch, roll] = angles.map(|angle| format!("{:.0}", angle.round() + 0.));
+    let pose = tr::head_angles(pitch, roll, yaw);
+    let caption = if interactive {
+        tr::head_drag_hint()
+    } else {
+        pose.clone()
+    };
+    let caption = form::Caption::new(ui, canvas, &caption);
     let head_out = ui_kit::draw_head_3d(
-        &mut canvas,
-        preview.size(),
+        &mut settings_rows::child(ui, canvas),
+        canvas.size(),
+        caption.height(),
         &mut angles,
         interactive,
         *camera,
         skin,
     );
-    let mut changed = head_out.changed;
-    let recenter = head_out.recenter || reset_requested;
+    caption.paint(ui, canvas);
+    let recenter = head_out.recenter || reset.clicked();
+    form::end_group(ui);
     if !interactive {
-        // The sensor console fills this exact half of the shared preview band.
-        return (None, recenter, Some(controls));
+        let console = HeadConsole {
+            sensor: side,
+            rows,
+            preview,
+        };
+        return (None, recenter, Some(console));
     }
-    let mut inner = rows::child(ui, controls);
-    let ui = &mut inner;
-    for (index, name) in [tr::head_yaw(), tr::head_pitch(), tr::head_roll()]
-        .into_iter()
-        .enumerate()
-    {
-        let line = table.full(ui);
-        let [title, adjust] = rows::at(ui, line, columns.control_mid);
-        rows::text(ui, title, &name, theme::LABEL);
-        let limit = if index == 1 { 85. } else { 180. };
-        let cells = rows::at(ui, adjust, columns.actions_mid);
-        changed |= rows::adjust(ui, cells, &mut angles[index], limit, "°", 1, interactive);
-    }
-    let presets = table.full(ui);
-    let [title, actions] = rows::at(ui, presets, columns.control_mid);
-    rows::text(ui, title, &tr::head_presets(), theme::LABEL);
-    for (index, (name, value)) in [
-        (tr::head_preset_left(), [45., 0., 0.]),
-        (tr::head_preset_right(), [-45., 0., 0.]),
-        (tr::head_preset_up(), [0., 30., 0.]),
-        (tr::head_preset_tilt(), [15., -10., 22.]),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let r = rows::part(actions, index, 4);
-        if index > 0 {
-            pages::vline(
-                ui.painter(),
-                r.left(),
-                r.top(),
-                r.bottom(),
-                theme::RULE_SOFT,
-            );
-        }
-        if rows::action(ui, r, &name, Style::Plain, interactive).clicked() {
-            angles = value;
-            changed = true;
-        }
-    }
-    let orientation = table.full(ui);
-    let [label, angles_cell] = rows::at(ui, orientation, columns.control_mid);
-    rows::text(ui, label, &tr::head_pose(), theme::LABEL).on_hover_text(tr::head_euler());
-    rows::text(
-        ui,
-        angles_cell,
-        &tr::head_angles(
-            format!("{:.0}", angles[1]),
-            format!("{:.0}", angles[2]),
-            format!("{:.0}", angles[0]),
-        ),
-        theme::TEXT_SECONDARY,
-    );
-    let hint = table.full(ui);
-    #[cfg(posebridge_input)]
-    let hint = {
-        let [note, switch] = rows::at(ui, hint, columns.actions_start);
-        if rows::action(ui, switch, &tr::pb_switch_source(), Style::Plain, true).clicked() {
-            settings.head_source = HeadSource::PoseBridge;
-        }
-        note
-    };
-    rows::text(ui, hint, &tr::head_drag_hint(), theme::LABEL);
-    let manual = (changed && interactive).then_some(angles);
+    draw_head_pose(ui, side, settings, &pose);
+    let turned = draw_head_angles(ui, &mut rows, &mut angles);
+    let manual = (head_out.changed || turned).then_some(angles);
     if manual.is_some() {
         settings.head_source = HeadSource::Manual;
     }
     (manual, recenter, None)
+}
+
+/// Where the listener faces and, in a build that reads sensors, the way to
+/// let one decide it.
+fn draw_head_pose(
+    ui: &mut egui::Ui,
+    cell: settings_form::Cell,
+    settings: &mut OutputSettings,
+    pose: &str,
+) {
+    use settings_form::Setting;
+    let name = tr::head_pose();
+    let hint = tr::head_euler();
+    let setting = Setting::reading(&name, pose).hint(&hint);
+    #[cfg(posebridge_input)]
+    {
+        let label = tr::pb_switch_source();
+        let [switch] = setting.buttons(ui, cell, [settings_form::Button::new(&label)]);
+        if switch.clicked() {
+            settings.head_source = crate::head_tracking::HeadSource::PoseBridge;
+        }
+    }
+    #[cfg(not(posebridge_input))]
+    {
+        let _ = settings;
+        setting.plain(ui, cell);
+    }
+}
+
+/// The three angles and the poses that set all of them at once.
+fn draw_head_angles(
+    ui: &mut egui::Ui,
+    rows: &mut settings_form::Cells,
+    angles: &mut [f32; 3],
+) -> bool {
+    use settings_form::{Level, Setting};
+    let mut changed = false;
+    for (index, (name, limit)) in [
+        (tr::head_yaw(), 180.),
+        (tr::head_pitch(), 85.),
+        (tr::head_roll(), 180.),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let level = Level {
+            range: -limit..=limit,
+            suffix: "°",
+            speed: 0.5,
+            decimals: 1,
+            neutral: None,
+            enabled: true,
+        };
+        changed |= Setting::new(&name, "").level(ui, rows.next(), &mut angles[index], None, &level);
+    }
+    let mut preset = None;
+    let presets = [
+        (Some([45., 0., 0.]), tr::head_preset_left()),
+        (Some([-45., 0., 0.]), tr::head_preset_right()),
+        (Some([0., 30., 0.]), tr::head_preset_up()),
+        (Some([15., -10., 22.]), tr::head_preset_tilt()),
+    ];
+    Setting::new(&tr::head_presets(), "").choice(ui, rows.next(), &mut preset, &presets, true);
+    if let Some(preset) = preset {
+        *angles = preset;
+        changed = true;
+    }
+    changed
 }
 
 fn head_camera_name(view: ui_kit::HeadCamera) -> String {
@@ -4891,68 +4809,47 @@ fn catalog_file_status(status: crate::file_catalog::FileStatus<'_>) -> String {
     }
 }
 
+/// How many of the folder's files the filter leaves.
+fn catalog_count(catalog: &crate::file_catalog::Catalog, term: &str) -> String {
+    let total = catalog.files.len();
+    if term.is_empty() {
+        return total.to_string();
+    }
+    let matches = catalog.files.iter().filter(|file| file.matches(term));
+    format!("{} / {total}", matches.count())
+}
+
+/// A scan in progress or what it found wrong, over the files.
 fn catalog_warnings(
     ui: &mut egui::Ui,
     catalog: &crate::file_catalog::Catalog,
 ) -> Option<CatalogAction> {
     use crate::file_catalog::Notice;
-    use settings_rows::{self as rows, Style};
-    let mut action = None;
+    use settings_form::{self as form, Button, Setting};
     let missing = catalog
         .files
         .iter()
         .filter(|entry| entry.is_missing())
         .count();
-    ui.spacing_mut().item_spacing.y = 0.;
-    if matches!(catalog.notice, Notice::Scanning | Notice::Error(_)) || missing > 0 {
-        let line = rows::band(ui, ui_kit::table::HEADER);
-        let note = if missing > 0 {
-            let [note, clear] = rows::at(ui, line, rows::Columns::new(line).actions_start);
-            if rows::action(
-                ui,
-                clear,
-                &tr::catalog_clear_missing(missing),
-                Style::Danger,
-                !catalog.busy(),
-            )
-            .on_hover_text(tr::catalog_clear_missing_hint())
-            .clicked()
-            {
-                action = Some(CatalogAction::ForgetMissing(None));
-            }
-            note
-        } else {
-            line
-        };
-        rows::text(ui, note, &catalog_notice(catalog), theme::LABEL);
+    let failed = matches!(catalog.notice, Notice::Error(_));
+    if missing == 0 && !failed && !matches!(catalog.notice, Notice::Scanning) {
+        return None;
     }
-    action
-}
-
-fn catalog_file_cells(
-    ui: &mut egui::Ui,
-    row: egui::Rect,
-    columns: settings_rows::Columns,
-    short_tag: bool,
-    selected: bool,
-    n: usize,
-) -> [egui::Rect; 2] {
-    use settings_rows as rows;
-    let [index, body] = rows::at(ui, row, columns.name_end);
-    if selected {
-        rows::text(ui, index, &tr::catalog_selected(), theme::ACCENT_TEXT);
-    } else {
-        rows::reading(ui, index, &format!("{n:02}"));
+    let notice = catalog_notice(catalog);
+    let ink = if failed { theme::WARNING } else { theme::LABEL };
+    if missing == 0 {
+        form::remark(ui, &notice, ink);
+        return None;
     }
-    rows::at(
-        ui,
-        body,
-        if short_tag {
-            columns.actions_mid
-        } else {
-            columns.actions_start
-        },
-    )
+    let row = form::row(ui);
+    let label = tr::catalog_clear_missing(missing);
+    let [clear] = Setting::new(&tr::catalog_missing_title(missing), &notice)
+        .ink(ink)
+        .buttons(ui, row, [Button::danger(&label).enabled(!catalog.busy())]);
+    clear
+        .on_hover_text(tr::catalog_clear_missing_hint())
+        .clicked()
+        .then_some(CatalogAction::ForgetMissing(None))
 }
 
 fn draw_catalog_files(
@@ -4964,8 +4861,8 @@ fn draw_catalog_files(
     filter: &str,
 ) -> (Option<CatalogAction>, Option<HoveredCatalogFile>) {
     use crate::file_catalog::HPTF;
-    use settings_rows::{self as rows, Style};
-    let filter_lower = filter.trim().to_lowercase();
+    use settings_form as form;
+    let term = filter.trim().to_lowercase();
     let bring_into_view = shown.as_deref() != Some(selected);
     let (mut action, mut hovered, mut present) = (catalog_warnings(ui, catalog), None, false);
     let hptf = catalog.kind == HPTF;
@@ -4978,59 +4875,33 @@ fn draw_catalog_files(
         .id_salt(("catalog-files", catalog.kind.slug))
         .max_height(height)
         .auto_shrink([false, true]);
-    rows::scroll(ui, scroll, |ui| {
+    settings_rows::scroll(ui, scroll, |ui| {
         if hptf {
             ui.set_min_height(CATALOG_HEIGHT);
         }
-        let mut table = rows::Rows::default();
-        let mut n = 0;
-        for file in &catalog.files {
-            let display_name = file.path.display().to_string();
-            if !filter_lower.is_empty() && !display_name.to_lowercase().contains(&filter_lower) {
-                continue;
-            }
-            n += 1;
+        let files: Vec<_> = catalog
+            .files
+            .iter()
+            .filter(|file| file.matches(&term))
+            .collect();
+        if files.is_empty() {
+            let note = if catalog.files.is_empty() {
+                tr::catalog_none()
+            } else {
+                tr::catalog_empty()
+            };
+            form::remark(ui, &note, theme::LABEL);
+        }
+        let mut cells = form::list(ui, files.len());
+        for file in files {
             let full_path = catalog.root.join(&file.path);
-            let is_selected = selected == full_path;
+            let chosen = selected == full_path;
             let active = in_use.iter().any(|path| Path::new(path) == full_path);
-            let line = table.full(ui);
-            let status = catalog_file_status(file.display_status(active));
-            let columns = rows::Columns::new(line);
-            let row = if file.is_missing() {
-                let [body, forget] = rows::at(ui, line, columns.actions_mid);
-                if rows::action(
-                    ui,
-                    forget,
-                    &tr::catalog_forget(),
-                    Style::Danger,
-                    !catalog.busy(),
-                )
-                .on_hover_text(tr::catalog_forget_hint(&display_name))
-                .clicked()
-                {
-                    action = Some(CatalogAction::ForgetMissing(Some(file.path.clone())));
-                }
-                body
-            } else {
-                line
-            };
-            let response = rows::list_item(ui, row, &display_name, is_selected, file.selectable());
-            let [name, tag] =
-                catalog_file_cells(ui, row, columns, hptf && !file.is_missing(), is_selected, n);
-            let colour = if !file.selectable() {
-                theme::MUTED
-            } else if is_selected {
-                theme::ACCENT_TEXT
-            } else {
-                theme::TEXT
-            };
-            rows::text(ui, name, &display_name, colour);
-            rows::text(
-                ui,
-                tag,
-                &status,
-                if active { theme::SUCCESS } else { theme::LABEL },
-            );
+            let cell = cells.next();
+            let (response, forget) = catalog_file(ui, cell, catalog, file, chosen, active);
+            if forget {
+                action = Some(CatalogAction::ForgetMissing(Some(file.path.clone())));
+            }
             // Only a row that can be chosen can be asked about; one still
             // importing has no settled file to read.
             if file.selectable() && response.hovered() {
@@ -5039,25 +4910,69 @@ fn draw_catalog_files(
                     response: response.clone(),
                 });
             }
-            if is_selected {
+            if chosen {
                 present = true;
                 if bring_into_view {
                     // Minimal scrolling: a row already on screen stays
-                    // where it is rather than being jerked to the middle.
-                    response.scroll_to_me(None);
+                    // where it is rather than being jerked to the middle. With
+                    // its rule, for the list to start on a whole row.
+                    ui.scroll_to_rect(cell.rect, None);
                 }
             }
             if response.clicked() {
                 action = Some(CatalogAction::Select(full_path));
             }
         }
-        if n == 0 && !filter_lower.is_empty() {
-            let empty = table.full(ui);
-            rows::text(ui, empty, &tr::catalog_empty(), theme::LABEL);
-        }
     });
     *shown = present.then(|| selected.to_path_buf());
     (action, hovered)
+}
+
+/// One file of a managed folder and its state. A missing one can be taken off
+/// the list; reports whether that was asked for.
+fn catalog_file(
+    ui: &mut egui::Ui,
+    cell: settings_form::Cell,
+    catalog: &crate::file_catalog::Catalog,
+    file: &crate::file_catalog::Entry,
+    selected: bool,
+    active: bool,
+) -> (egui::Response, bool) {
+    use settings_form::{Button, Item};
+    let name = file.path.display().to_string();
+    let mut end = cell.rect.right();
+    let mut forget = false;
+    if file.is_missing() {
+        let label = tr::catalog_forget();
+        let width = pages::button_width(ui, &label);
+        let area = cell.boxed(end - settings_form::GAP - width, end - settings_form::GAP);
+        let id = ui.id().with(("forget", &name));
+        forget = Button::danger(&label)
+            .enabled(!catalog.busy())
+            .show(ui, area, id)
+            .on_hover_text(tr::catalog_forget_hint(&name))
+            .clicked();
+        end = area.left() - settings_form::GAP;
+    }
+    let (tag, tag_ink) = if active {
+        (tr::catalog_in_use(), ui_kit::SUCCESS_TEXT)
+    } else if selected && file.selectable() {
+        (tr::catalog_selected(), theme::ACCENT_TEXT)
+    } else {
+        (
+            catalog_file_status(file.display_status(active)),
+            theme::LABEL,
+        )
+    };
+    let response = Item {
+        name: &name,
+        tag: &tag,
+        tag_ink,
+        selected,
+        enabled: file.selectable(),
+    }
+    .show(ui, cell, end);
+    (response, forget)
 }
 
 /// Centre and height of the geometry under a nameplate. An LFE cabinet has
@@ -5153,6 +5068,15 @@ fn profile_name(path: &str) -> String {
         .unwrap_or_default()
         .to_string_lossy()
         .into_owned()
+}
+
+/// A headphone profile without what every `AutoEq` file name repeats.
+fn profile_title(path: &str) -> String {
+    let name = profile_name(path);
+    let stem = name.strip_suffix(".txt").unwrap_or(&name);
+    stem.strip_suffix(" ParametricEQ")
+        .unwrap_or(stem)
+        .to_owned()
 }
 
 /// A profile read once for drawing, with what the renderer's own parser made of
@@ -5366,11 +5290,12 @@ fn extend_hptf_axis((top, bottom): (f32, f32), curve: &crate::hptf_profile::Curv
 fn draw_hptf_curve(
     ui: &mut egui::Ui,
     height: f32,
+    key: f32,
     traces: &[HptfTrace<'_>],
     ghost: Option<&crate::hptf_profile::Curve>,
     (top, bottom): (f32, f32),
 ) {
-    const LABELS: f32 = 13.0;
+    const LABELS: f32 = 16.0;
     const COLUMNS: usize = 512;
     let (rect, _) = ui.allocate_exact_size(
         egui::vec2(ui.available_width(), height),
@@ -5394,41 +5319,44 @@ fn draw_hptf_curve(
         return;
     }
 
-    let plot = egui::Rect::from_min_max(rect.min, egui::pos2(rect.max.x, rect.max.y - LABELS));
+    let plot = egui::Rect::from_min_max(
+        egui::pos2(rect.left(), rect.top() + key),
+        egui::pos2(rect.right(), rect.bottom() - LABELS),
+    );
     let y = |db: f32| plot.top() + (top - db) / (top - bottom) * plot.height();
     let x = |hz: f64| plot.left() + crate::hptf_profile::Curve::position(hz) * plot.width();
-
+    let font = egui::FontId::monospace(9.0);
+    let base = rect.bottom() - 4.;
     for (hz, label) in [(100.0, "100"), (1000.0, "1k"), (10_000.0, "10k")] {
         painter.line_segment(
             [
                 egui::pos2(x(hz), plot.top()),
-                egui::pos2(x(hz), plot.bottom()),
+                egui::pos2(x(hz), rect.bottom() - 1.),
             ],
-            Stroke::new(1.0, theme::BORDER),
+            Stroke::new(1.0, theme::RULE_SOFT),
         );
-        painter.text(
-            egui::pos2(x(hz), rect.max.y - 1.0),
-            Align2::CENTER_BOTTOM,
-            label,
-            egui::FontId::monospace(8.0),
-            theme::MUTED,
-        );
+        let at = egui::pos2(x(hz) + 4., base);
+        painter.text(at, Align2::LEFT_BOTTOM, label, font.clone(), theme::LABEL);
     }
-    for (hz, align, label) in [
-        (crate::hptf_profile::MIN_HZ, Align2::LEFT_BOTTOM, "20 Hz"),
-        (crate::hptf_profile::MAX_HZ, Align2::RIGHT_BOTTOM, "20k"),
+    let edge = settings_form::GAP;
+    for (at, align, label) in [
+        (plot.left() + edge, Align2::LEFT_BOTTOM, "20 Hz"),
+        (plot.right() - edge, Align2::RIGHT_BOTTOM, "20k"),
     ] {
-        painter.text(
-            egui::pos2(x(hz), rect.max.y - 1.0),
-            align,
-            label,
-            egui::FontId::monospace(8.0),
-            theme::MUTED,
-        );
+        let at = egui::pos2(at, base);
+        painter.text(at, align, label, font.clone(), theme::LABEL);
     }
-    for (db, colour, label) in [
-        (-6.0_f32, theme::BORDER, "-6"),
-        (0.0, theme::MUTED, "0 dBFS"),
+    // The two labels keep out of the space between their lines, which is where
+    // most profiles run.
+    for (db, colour, align, gap, label) in [
+        (
+            -6.0_f32,
+            theme::RULE_SOFT,
+            Align2::RIGHT_TOP,
+            3.,
+            "\u{2212}6",
+        ),
+        (0.0, theme::MUTED, Align2::RIGHT_BOTTOM, -2., "0 dBFS"),
     ] {
         painter.line_segment(
             [
@@ -5437,13 +5365,8 @@ fn draw_hptf_curve(
             ],
             Stroke::new(1.0, colour),
         );
-        painter.text(
-            egui::pos2(plot.left() + 3.0, y(db) - 1.0),
-            Align2::LEFT_BOTTOM,
-            label,
-            egui::FontId::monospace(8.0),
-            theme::MUTED,
-        );
+        let at = egui::pos2(plot.right() - edge, y(db) + gap);
+        painter.text(at, align, label, font.clone(), theme::LABEL);
     }
 
     // The stored curve is far denser than any panel is wide, and the extra
@@ -6279,15 +6202,64 @@ mod tests {
                 .collect();
             assert_eq!(bounds.len(), 3);
             for rect in &bounds {
-                assert!(
-                    (rect.width() - 84.).abs() < 0.01 && (rect.height() - 32.).abs() < 0.01,
-                    "{rect:?}"
-                );
+                // Inside the number's frame.
+                let width = f64::from(settings_form::NUMBER) - 2.;
+                assert!((rect.width() - width).abs() < 0.01, "{rect:?}");
             }
             if let Some(previous) = previous {
                 assert_eq!(bounds, previous);
             }
             previous = Some(bounds);
+        }
+    }
+
+    /// However the listener is turned, the figure stays in its picture and
+    /// clear of the caption, which takes two lines in a narrow pane.
+    #[test]
+    fn the_listener_never_covers_its_caption() {
+        use crate::head_tracking::{HeadSnapshot, Quaternion};
+        let context = egui::Context::default();
+        theme::install(&context);
+        let mut settings = OutputSettings::default();
+        for lang in i18n::Language::ALL {
+            i18n::with_language(lang, || {
+                for width in [636., 896., 1228.] {
+                    for angles in [[0.; 3], [45., 35., 45.], [-130., -60., 90.]] {
+                        let head = HeadSnapshot {
+                            pose: Quaternion::from_euler(angles),
+                            ..Default::default()
+                        };
+                        let input = ui_kit::tests::window(egui::vec2(width, 600.), 1.);
+                        let mut output = context.run_ui(input, |ui| {
+                            draw_head_page(
+                                ui,
+                                &mut settings,
+                                SpatialBackendKind::SafBinaural,
+                                &head,
+                                &mut ui_kit::HeadCamera::Iso,
+                                None,
+                            );
+                        });
+                        output.textures_delta.clear();
+                        let caption = ui_kit::tests::label_box(&output, &tr::head_drag_hint());
+                        let figure = output.shapes.iter().find_map(|clipped| {
+                            let egui::Shape::Mesh(mesh) = &clipped.shape else {
+                                return None;
+                            };
+                            Some((mesh.calc_bounds(), clipped.clip_rect))
+                        });
+                        let (figure, picture) = figure.expect("the listener");
+                        assert!(
+                            picture.contains_rect(figure) && picture.contains_rect(caption),
+                            "{width} {angles:?}: {figure:?} {caption:?} in {picture:?}"
+                        );
+                        assert!(
+                            figure.bottom() <= caption.top(),
+                            "{width} {angles:?}: {figure:?} over {caption:?}"
+                        );
+                    }
+                }
+            });
         }
     }
 

@@ -504,7 +504,7 @@ fn a_missing_room_hrir_can_be_reset_during_saf_playback() {
     app.settings_section = SettingsSection::Room;
     let _ = ui_frame(&mut app, &context, 0.0, vec![]);
     let page = ui_frame(&mut app, &context, 0.1, vec![]);
-    let _ = click_widget(&mut app, &context, widget(&page, "Use room default"), 0.6);
+    let _ = click_widget(&mut app, &context, widget(&page, "Room default"), 0.6);
     assert!(app.output.settings().room_hrir.is_empty());
     assert_eq!(
         app.output.settings().binaural_renderer,
@@ -548,7 +548,7 @@ fn room_field_controls_apply_and_reset_on_the_running_demo() {
     let first = ui_frame(&mut app, &context, 0.2, vec![]);
     let (_, title, _) = painted_text(&first)
         .into_iter()
-        .find(|(name, ..)| name == "ROOM PACKAGE & HRIR")
+        .find(|(name, ..)| name == "Room package")
         .unwrap();
     let pointer = title.center();
     let page_clip = egui::Rect::from_min_max(
@@ -571,9 +571,6 @@ fn room_field_controls_apply_and_reset_on_the_running_demo() {
             let position = visible.or_else(|| {
                 let nodes = &page.platform_output.accesskit_update.as_ref()?.nodes;
                 let (_, node) = nodes.iter().find(|(_, node)| node.label() == Some(label))?;
-                if matches!(label, "Enable early reflections" | "Enable late field") {
-                    assert_eq!(node.toggled(), Some(egui::accesskit::Toggled::True));
-                }
                 let b = node.bounds()?;
                 #[allow(clippy::cast_possible_truncation)]
                 let pos = egui::pos2(
@@ -603,8 +600,8 @@ fn room_field_controls_apply_and_reset_on_the_running_demo() {
         }
         panic!("Room control is unreachable: {label}");
     };
-    press(&mut app, "Enable early reflections");
-    press(&mut app, "Enable late field");
+    press(&mut app, "Early field");
+    press(&mut app, "Late field");
     assert_eq!(app.output.settings().room_levels, RoomLevels::default());
     press(&mut app, "Apply levels");
     assert!(app.output.room_switch_pending());

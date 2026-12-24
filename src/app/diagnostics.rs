@@ -437,8 +437,9 @@ mod tests {
     #[test]
     fn the_window_has_one_set_of_columns_at_any_width() {
         let tracking = TrackingSummary {
-            scene_relative: 14,
-            head_relative: 2,
+            // Numbers no other reading shows on any platform.
+            scene_relative: 41,
+            head_relative: 23,
             ..Default::default()
         };
         for width in [448., 460., 700.] {
@@ -454,7 +455,7 @@ mod tests {
                 [grid.name, second]
             );
             assert_eq!(rules_at(&output, y(&tr::diag_unspecified())), [grid.name]);
-            for (value, line) in [("14", grid.name), ("2", second)] {
+            for (value, line) in [("41", grid.name), ("23", second)] {
                 let left = label_box(&output, value).left();
                 assert!(
                     (left - line - 10.).abs() < 0.6,

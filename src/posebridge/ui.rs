@@ -2,8 +2,8 @@
 use super::configuration::Settings;
 use super::service::{Command, Phase, Service, View, configuration};
 use super::{Device, Preferences, Transport, mounting};
-use crate::app::dialog;
-use crate::app::settings_rows::{self as rows, Style};
+use crate::app::settings_form::{self as form, Button, Cell, Cells, Level, Setting};
+use crate::app::{HeadConsole, dialog};
 use crate::head_tracking::{HeadSnapshot, Quaternion};
 use crate::i18n::tr;
 use crate::{theme, ui_kit};
@@ -137,50 +137,33 @@ impl Panel {
     fn send(&mut self, service: &Service, command: Command) {
         self.error = service.send(command).err();
     }
-    /// Reuse the player listener and its camera. The settings page owns scrolling.
+    /// The sensor beside the listener's preview, and its tools below. The
+    /// settings page owns scrolling, the preview and its camera.
     pub fn draw_inline(
         &mut self,
         ui: &mut egui::Ui,
         prefs: &mut Preferences,
         head: &HeadSnapshot,
         service: &Service,
-        controls: Option<egui::Rect>,
+        console: Option<HeadConsole>,
     ) {
         let view = service.view();
-        let enabled = controls.is_some();
-        let cols = rows::Columns::new(ui.max_rect());
-        let area = controls.unwrap_or_else(|| {
-            let note = rows::band(ui, ui_kit::NAV_CELL_HEIGHT);
-            rows::text(ui, note, &tr::head_bridge_output(), theme::LABEL);
-            rows::band(ui, 4. * ui_kit::NAV_CELL_HEIGHT)
-        });
-        let label_end = if enabled {
-            cols.control_mid
+        let enabled = console.is_some();
+        let (sensor, mut cells, preview) = if let Some(console) = console {
+            (console.sensor, console.rows, console.preview)
         } else {
-            cols.name_end
+            form::remark(ui, &tr::head_bridge_output(), theme::LABEL);
+            let top = ui.cursor();
+            let mut cells = form::many(ui, 5);
+            form::end_group(ui);
+            (cells.next(), cells, top)
         };
-        let mut console = rows::child(ui, area);
-        let mut grid = rows::Rows::default();
-        let line = grid.full(&mut console);
-        let [title, body] = rows::at(&console, line, label_end);
-        rows::text(&mut console, title, &tr::pb_sensor(), theme::LABEL);
-        let connection = cols.actions(&console, body);
-        self.connection_bar(&mut console, connection, prefs, service, &view, enabled);
+        self.connection(ui, sensor, prefs, service, &view, enabled);
+        self.device_choice(ui, cells.next(), prefs, &view);
         self.sync_settings(prefs, &view);
         self.advance_check(head, prefs, &view, enabled);
-        tracking(
-            &mut console,
-            head,
-            prefs,
-            service,
-            cols,
-            label_end,
-            &mut grid,
-        );
-        let line = grid.full(&mut console);
-        self.connection_note(&mut console, line, prefs, &view);
-        let mut bar = rows::Rows::default();
-        let choices = bar.row(ui, &tr::pb_tools());
+        tracking(ui, &mut cells, prefs, service);
+        let row = form::row(ui);
         let tabs = [
             (Tab::Tracking, tr::pb_mounting_check()),
             (Tab::Device, tr::pb_tab_device()),
@@ -188,19 +171,32 @@ impl Panel {
             (Tab::Magnetic, tr::pb_tab_magnetic()),
             (Tab::Diagnostics, tr::pb_tab_diagnostics()),
         ];
-        let changed = rows::choices(ui, choices, "posebridge-tabs", &mut self.tab, &tabs, true);
+        let area = row.wide();
+        Setting::new(&tr::pb_tools(), "").before(ui, row, area.left());
+        let id = ui.id().with("posebridge-tabs");
+        let changed = form::segments(ui, area, id, &mut self.tab, &tabs, true);
+        form::end_group(ui);
+        // How far down the tab reaches that has to be seen at once.
+        let mut seen = row.rect.bottom();
         match self.tab {
             Tab::Tracking => self.mounting_check(ui, prefs, head),
             Tab::Device => self.device(ui, prefs, service, &view),
             Tab::Maintenance => self.maintenance(ui, prefs, &view),
-            Tab::Magnetic => self.calibration(ui, prefs, service, &view, &mut bar),
+            Tab::Magnetic => seen = self.calibration(ui, prefs, service, &view),
             Tab::Diagnostics => diagnostics(ui, &view, service),
         }
+        form::end_group(ui);
         if changed {
             // Avoid scrolling to a partial row when the tab is only a few
-            // points taller than the pane. Keep the listener fully in view.
-            let target = if ui.cursor().top() - area.top() >= ui.clip_rect().height() {
-                area
+            // points taller than the pane. Keep the listener fully in view,
+            // unless that hides the magnetic grid: a session pauses tracking,
+            // so the listener stands still and the grid has to be followed.
+            let height = ui.clip_rect().height();
+            let below = |rect: egui::Rect| ui.cursor().top() - rect.top() >= height;
+            let target = if seen - preview.top() > height && below(row.rect) {
+                row.rect
+            } else if below(preview) {
+                preview
             } else {
                 ui.max_rect()
             };
@@ -224,53 +220,38 @@ impl Panel {
         }
     }
 
+    /// What the sensor is doing once another source decides the orientation.
     fn session_controls(&mut self, ui: &mut egui::Ui, service: &Service, view: &View) {
-        let mut grid = rows::Rows::default();
-        let cell = grid.row(ui, "PoseBridge");
-        let [status, end, close] = rows::Columns::new(ui.max_rect()).actions(ui, cell);
-        if let Some(device) = &view.magnetic {
-            let command = Command::Write(device.clone(), pb::DeviceCommand::MagStop);
-            rows::text(ui, status, &tr::pb_magnetic_active(), theme::WARNING);
-            if rows::action(
-                ui,
-                end,
-                &tr::pb_end_calibration(),
-                Style::Primary,
-                view.admits(&command),
-            )
-            .clicked()
-            {
-                self.send(service, command);
-            }
+        let cell = form::row(ui);
+        let (status, tone) = if let Some(error) = self.error.as_ref().or(view.error.as_ref()) {
+            (error.clone(), theme::WARNING)
+        } else if view.magnetic.is_some() {
+            (tr::pb_magnetic_active(), theme::WARNING)
         } else {
-            rows::text(ui, status, &view.phase.label(), phase_tone(view.phase));
+            (view.phase.label(), phase_tone(view.phase))
+        };
+        Setting::new("PoseBridge", &status)
+            .ink(tone)
+            .before(ui, cell, cell.slot(1).left());
+        let id = ui.id().with("posebridge-session");
+        if let Some(device) = &view.magnetic {
+            self.end_calibration(ui, cell.slot(1), id, device, service, view);
         }
         if view.phase.busy() {
-            self.stop_button(ui, close, service, view);
+            self.stop_button(ui, cell.slot(0), id, service, view);
         }
-        if let Some(error) = self.error.as_ref().or(view.error.as_ref()) {
-            let line = grid.full(ui);
-            rows::text(ui, line, error, theme::WARNING);
-        }
+        form::end_group(ui);
     }
 
-    fn connection_note(
-        &self,
-        ui: &mut egui::Ui,
-        cell: egui::Rect,
-        prefs: &Preferences,
-        view: &View,
-    ) {
-        let (text, tone) = if let Some(error) = self.error.as_ref().or(view.error.as_ref()) {
+    /// The state of the connection: what is wrong, what the sensor is doing,
+    /// or what is still to be set.
+    fn connection_note(&self, prefs: &Preferences, view: &View) -> (String, egui::Color32) {
+        if let Some(error) = self.error.as_ref().or(view.error.as_ref()) {
             (error.clone(), theme::WARNING)
         } else if view.magnetic.is_some() {
             (tr::pb_magnetic_active(), theme::WARNING)
         } else if let Some(status) = summary_detail(view) {
-            let transport = match prefs.device.transport {
-                Transport::Ble => "BLE",
-                Transport::Usb => "USB",
-            };
-            (format!("{transport} · {status}"), phase_tone(view.phase))
+            (status, phase_tone(view.phase))
         } else if prefs.device.id.is_empty() {
             (tr::pb_guide(), theme::LABEL)
         } else if let Err(error) = configuration(&prefs.device, true) {
@@ -280,31 +261,22 @@ impl Panel {
             )
         } else {
             (tr::pb_next_connection(), theme::LABEL)
-        };
-        rows::text(ui, cell, &text, tone);
+        }
     }
 
     fn mounting_check(&mut self, ui: &mut egui::Ui, prefs: &mut Preferences, head: &HeadSnapshot) {
-        let mut grid = rows::Rows::default();
-        let cols = rows::Columns::new(ui.max_rect());
+        let mut cells = form::many(ui, 4);
         for motion in mounting::Motion::ALL {
-            let body = grid.row(ui, &motion.label());
-            let [status, rest] = rows::at(ui, body, cols.control_mid);
-            let [guide, action] = rows::at(ui, rest, cols.actions_mid);
-            rows::text(ui, guide, &motion.instruction(), theme::TEXT_SECONDARY)
-                .on_hover_text(tr::pb_mounting_intro());
+            let instruction = motion.instruction();
             let prior = self.check.results[motion.axis()];
-            if let Some((_, _, until)) = self
+            let capture = self
                 .check
                 .capturing
-                .filter(|(current, ..)| *current == motion)
-            {
-                let seconds = format!(
-                    "{:.1}",
-                    until
-                        .saturating_duration_since(Instant::now())
-                        .as_secs_f32()
-                );
+                .filter(|(current, ..)| *current == motion);
+            let ready = self.check.capturing.is_none() && self.check.source.is_some();
+            let (note, ink, title, ready) = if let Some((_, _, until)) = capture {
+                let left = until.saturating_duration_since(Instant::now());
+                let seconds = format!("{:.1}", left.as_secs_f32());
                 let text = match self.check.peak {
                     Some(peak) => tr::pb_capturing(
                         mounting::Motion::angle_of(peak.axis),
@@ -314,78 +286,72 @@ impl Panel {
                     ),
                     None => tr::pb_seconds(seconds),
                 };
-                rows::text(ui, status, &text, theme::ACCENT_TEXT);
-                if rows::action(ui, action, &tr::pb_stop(), Style::Plain, true).clicked() {
-                    self.check.capturing = None;
-                    self.check.peak = None;
-                }
+                (text, theme::ACCENT_TEXT, tr::pb_stop(), true)
+            } else if prior.is_some() {
+                let (text, ink) = motion_result(motion, prior);
+                (text, ink, tr::pb_retry(), ready)
             } else {
-                let (text, colour) = motion_result(motion, prior);
-                rows::text(ui, status, &text, colour);
-                let title = if prior.is_some() {
-                    tr::pb_retry()
-                } else {
-                    tr::pb_start()
-                };
-                if rows::action(
-                    ui,
-                    action,
-                    &title,
-                    Style::Plain,
-                    self.check.capturing.is_none() && self.check.source.is_some(),
-                )
-                .clicked()
-                    && let Some(pose) = head.measurement
-                {
-                    self.check.start(motion, pose);
-                }
+                (instruction.clone(), theme::LABEL, tr::pb_start(), ready)
+            };
+            let hint = format!("{instruction}\n{}", tr::pb_mounting_intro());
+            let [button] = Setting::new(&motion.label(), &note)
+                .ink(ink)
+                .hint(&hint)
+                .buttons(ui, cells.next(), [Button::new(&title).enabled(ready)]);
+            if !button.clicked() {
+                continue;
+            }
+            if capture.is_some() {
+                self.check.capturing = None;
+                self.check.peak = None;
+            } else if let Some(pose) = head.measurement {
+                self.check.start(motion, pose);
             }
         }
-        self.check_result(ui, prefs);
+        self.check_result(ui, cells.next(), prefs);
     }
 
-    fn check_result(&mut self, ui: &mut egui::Ui, prefs: &mut Preferences) {
-        let mut grid = rows::Rows::default();
-        let cell = grid.row(ui, &tr::pb_check_result());
-        let [body, reset] = rows::at(ui, cell, rows::Columns::new(ui.max_rect()).actions_mid);
+    fn check_result(&mut self, ui: &mut egui::Ui, cell: Cell, prefs: &mut Preferences) {
+        let resolved = self.check.calibration.resolve();
+        let name = tr::pb_check_result();
+        let label = tr::pb_reset_check();
+        let dirty = self.check.results.iter().any(Option::is_some)
+            || self.check.capturing.is_some()
+            || self.check.refused.is_some();
+        let reset = Button::new(&label).enabled(dirty);
         let (message, tone) = if let Some(reason) = self.check.refused {
             (reason(), theme::WARNING)
         } else if self.check.source.is_none() {
             (tr::pb_mounting_connect(), theme::LABEL)
         } else {
-            match self.check.calibration.resolve() {
-                Ok(resolved) if resolved == prefs.device.mounting => {
+            match resolved {
+                Ok(found) if found == prefs.device.mounting => {
                     (tr::pb_mounting_agrees(), ui_kit::SUCCESS_TEXT)
                 }
-                Ok(resolved) => {
-                    let [text, apply] = rows::tail(ui, body, reset.width());
-                    rows::text(
-                        ui,
-                        text,
-                        &tr::pb_mounting_describes(mounting_words(resolved).join(" · ")),
-                        theme::WARNING,
-                    );
-                    if rows::action(ui, apply, &tr::pb_use_mounting(), Style::Primary, true)
-                        .on_hover_text(tr::pb_use_mounting_note())
-                        .clicked()
-                    {
-                        prefs.device.mounting = resolved;
+                Ok(found) => {
+                    let words = tr::pb_mounting_describes(mounting_words(found).join(" · "));
+                    let hint = tr::pb_use_mounting_note();
+                    let take = tr::pb_use_mounting();
+                    let [apply, reset] = Setting::new(&name, &words)
+                        .ink(theme::WARNING)
+                        .hint(&hint)
+                        .buttons(ui, cell, [Button::primary(&take), reset]);
+                    form::remark(ui, &hint, theme::LABEL);
+                    if apply.on_hover_text(&hint).clicked() {
+                        prefs.device.mounting = found;
+                        self.check = Check::default();
+                    } else if reset.clicked() {
                         self.check = Check::default();
                     }
-                    let note = grid.full(ui);
-                    rows::text(ui, note, &tr::pb_use_mounting_note(), theme::LABEL);
-                    (String::new(), theme::LABEL)
+                    return;
                 }
                 Err(reason) => (reason.text(), theme::LABEL),
             }
         };
-        if !message.is_empty() {
-            rows::text(ui, body, &message, tone);
-        }
-        let dirty = self.check.results.iter().any(Option::is_some)
-            || self.check.capturing.is_some()
-            || self.check.refused.is_some();
-        if rows::action(ui, reset, &tr::pb_reset_check(), Style::Plain, dirty).clicked() {
+        let [reset] = Setting::new(&name, &message)
+            .ink(tone)
+            .buttons(ui, cell, [reset]);
+        if reset.clicked() {
             self.check = Check::default();
         }
     }
@@ -543,94 +509,47 @@ fn motion_result(
     }
 }
 
-fn tracking(
-    ui: &mut egui::Ui,
-    head: &HeadSnapshot,
-    prefs: &mut Preferences,
-    service: &Service,
-    cols: rows::Columns,
-    label_end: f32,
-    grid: &mut rows::Rows,
-) {
-    let mut line = |ui: &mut egui::Ui, name: String| {
-        let row = grid.full(ui);
-        let [title, body] = rows::at(ui, row, label_end);
-        rows::text(ui, title, &name, theme::LABEL);
-        body
-    };
-    let pose = line(ui, tr::head_pose());
-    let angles = head.pose.euler();
-    for ((label, value), cell) in [
-        tr::pb_angle_yaw(),
-        tr::pb_angle_pitch(),
-        tr::pb_angle_roll(),
-    ]
-    .into_iter()
-    .zip(angles)
-    .zip(rows::thirds(ui, pose))
-    {
-        rows::text(ui, cell, &format!("{label} {value:+.1}°"), theme::TEXT);
-    }
-    let body = line(ui, tr::pb_enhance_short());
-    let [toggle, status] = rows::at(ui, body, cols.control_end);
-    rows::boolean(ui, toggle, &mut prefs.enhanced_tracking);
+/// How the sensor's pose is refined, smoothed and given up.
+fn tracking(ui: &mut egui::Ui, cells: &mut Cells, prefs: &mut Preferences, service: &Service) {
     let state = service
         .enhancement
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .state
         .label();
-    rows::text(ui, status, &state, theme::TEXT_SECONDARY).on_hover_text(tr::pb_enhancement_hint());
-    let smoothing = line(ui, tr::pb_smoothing_short());
-    timer(
+    Setting::new(&tr::pb_enhance_short(), &state)
+        .hint(&tr::pb_enhance_short_hint())
+        .switch(ui, cells.next(), &mut prefs.enhanced_tracking);
+    Setting::new(&tr::pb_smoothing_short(), "").level(
         ui,
-        smoothing,
-        cols.actions_mid,
+        cells.next(),
         &mut prefs.smoothing_ms,
-        0.0..=50.,
-        &tr::pb_smoothing(),
+        None,
+        &milliseconds(0.0..=50., 1),
     );
-    let age = line(ui, tr::pb_expiry_short());
-    timer(
+    let age = if prefs.enhanced_tracking {
+        tr::pb_age_enhanced()
+    } else {
+        tr::pb_age_ordinary()
+    };
+    Setting::new(&tr::pb_expiry_short(), "").hint(&age).level(
         ui,
-        age,
-        cols.actions_mid,
+        cells.next(),
         &mut prefs.max_age_ms,
-        50..=500,
-        &if prefs.enhanced_tracking {
-            tr::pb_age_enhanced()
-        } else {
-            tr::pb_age_ordinary()
-        },
+        None,
+        &milliseconds(50..=500, 0),
     );
 }
 
-fn timer<T: egui::emath::Numeric>(
-    ui: &mut egui::Ui,
-    cell: egui::Rect,
-    readout: f32,
-    value: &mut T,
-    range: std::ops::RangeInclusive<T>,
-    note: &str,
-) {
-    let [rail, number] = rows::at(ui, cell, readout);
-    let mut inner = rows::child(ui, rail.shrink2(egui::vec2(10., 0.)));
-    inner.spacing_mut().slider_width = inner.available_width();
-    inner.horizontal_centered(|ui| {
-        ui.add(ui_kit::slider(
-            egui::Slider::new(value, range.clone()).show_value(false),
-        ))
-        .on_hover_text(note);
-    });
-    let mut editor = rows::child(ui, number);
-    editor.visuals_mut().widgets.inactive.bg_stroke = egui::Stroke::NONE;
-    editor.visuals_mut().widgets.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
-    editor
-        .put(
-            number.shrink2(egui::vec2(2., 3.)),
-            egui::DragValue::new(value).range(range).suffix(" ms"),
-        )
-        .on_hover_text(note);
+fn milliseconds<T>(range: std::ops::RangeInclusive<T>, decimals: usize) -> Level<T> {
+    Level {
+        range,
+        suffix: " ms",
+        speed: if decimals == 0 { 1. } else { 0.1 },
+        decimals,
+        neutral: None,
+        enabled: true,
+    }
 }
 
 fn repaint_interval(phase: Phase) -> Duration {
@@ -718,6 +637,17 @@ fn command_label(command: &pb::DeviceCommand) -> String {
         _ => tr::pb_command_other(),
     }
 }
+/// The same on a button, whose row already says what it acts on.
+fn command_short(command: &pb::DeviceCommand) -> String {
+    match command {
+        pb::DeviceCommand::ZeroYaw => tr::pb_command_zero_yaw_short(),
+        pb::DeviceCommand::AngleReference => tr::pb_command_angle_reference_short(),
+        pb::DeviceCommand::AccelCalibrate => tr::pb_command_accel_short(),
+        pb::DeviceCommand::Save => tr::pb_command_save_short(),
+        pb::DeviceCommand::ResetDefaults => tr::pb_command_reset_short(),
+        _ => command_label(command),
+    }
+}
 fn command_effect(command: &pb::DeviceCommand) -> String {
     match command {
         pb::DeviceCommand::AngleReference => tr::pb_command_angle_reference_effect(),
@@ -740,109 +670,127 @@ fn operation_result(ui: &mut egui::Ui, view: &View) {
 /// One operation in the words every device operation is reported in: sent,
 /// readback, completion and persistence, none of which is accuracy.
 fn operation_lines(ui: &mut egui::Ui, op: &pb::OperationStatus) {
-    let mut grid = rows::Rows::default();
-    let cell = grid.row(ui, &tr::pb_reports());
-    let [outcome, source] = rows::split(ui, cell);
-    rows::text(
-        ui,
-        outcome,
-        &format!("{} · {:?}", op.action, op.outcome),
-        theme::TEXT,
+    let [outcome, record] = form::cells(ui);
+    let result = format!(
+        "{} · {:?} · {}",
+        op.action,
+        op.outcome,
+        tr::pb_operation_persistence(op.persistence.as_str())
     );
+    Setting::reading(&tr::pb_reports(), &result).plain(ui, outcome);
     // A Fluent number would round some 64-bit IDs.
-    rows::text(
-        ui,
-        source,
-        &tr::pb_operation_source(
-            op.id.to_string(),
-            op.source_id.clone().unwrap_or_else(tr::pb_unknown),
-        ),
-        theme::LABEL,
+    let source = tr::pb_operation_source(
+        op.id.to_string(),
+        op.source_id.clone().unwrap_or_else(tr::pb_unknown),
     );
-    for line in [
-        tr::pb_operation_flags(
-            op.completion_observed.to_string(),
-            op.register_verified.to_string(),
-            op.command_sent.to_string(),
-        ),
-        tr::pb_operation_persistence(op.persistence.as_str()),
-    ]
-    .into_iter()
-    .chain(op.message.clone())
-    {
-        let cell = grid.full(ui);
-        rows::text(ui, cell, &line, theme::TEXT_SECONDARY);
+    let flags = tr::pb_operation_flags(
+        op.completion_observed.to_string(),
+        op.register_verified.to_string(),
+        op.command_sent.to_string(),
+    );
+    Setting::reading(&source, &flags).plain(ui, record);
+    if let Some(message) = &op.message {
+        form::remark(ui, message, theme::LABEL);
     }
 }
+
+/// One line of the diagnostics: its name, its value and what neither says.
+struct Reading {
+    name: String,
+    value: String,
+    hint: String,
+}
+
+impl Reading {
+    fn new(name: String, value: String) -> Self {
+        Self {
+            name,
+            value,
+            hint: String::new(),
+        }
+    }
+
+    fn hint(self, hint: String) -> Self {
+        Self { hint, ..self }
+    }
+}
+
 fn diagnostics(ui: &mut egui::Ui, view: &View, service: &Service) {
     let d = *service
         .enhancement
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let dash = || "—".to_owned();
     diagnostics_strip(ui, view, service, &d);
-    let mut grid = rows::Rows::default();
+    form::end_group(ui);
     if let Some(warning) = &view.timing_warning {
-        let row = grid.full(ui);
-        rows::text(ui, row, warning, theme::WARNING);
+        form::remark(ui, warning, theme::WARNING);
     }
-    let mut report = |label: String, value: String| {
-        let body = grid.row(ui, &label);
-        rows::text(ui, body, &value, theme::TEXT_SECONDARY)
-    };
-    report(tr::pb_sensor_processing(), d.state.label());
-    report(
-        tr::pb_acquisition_section(),
-        tr::pb_attitude(if d.orientation_source.is_empty() {
-            tr::pb_unavailable()
-        } else {
-            d.orientation_source.to_owned()
-        }),
-    );
-    if let Some(w) = d.gyro {
-        report(
-            tr::pb_angular_velocity(),
-            tr::pb_gyro(
-                format!("{:.2}", w[0].to_degrees()),
-                format!("{:.2}", w[1].to_degrees()),
-                format!("{:.2}", w[2].to_degrees()),
-            ),
-        );
+    let mut lines = motion_readings(&d);
+    lines.extend(link_readings(view));
+    let mut cells = form::many(ui, lines.len());
+    for line in &lines {
+        Setting::reading(&line.name, &line.value)
+            .hint(&line.hint)
+            .plain(ui, cells.next());
     }
-    if let Some([ax, ay, az]) = d.acceleration {
-        report(
-            tr::pb_accel_label(),
-            tr::pb_acceleration(format!("{ax:.3}"), format!("{ay:.3}"), format!("{az:.3}")),
-        );
+    if view.snapshot.is_some() {
+        operation_result(ui, view);
     }
-    report(
-        tr::pb_drift(),
-        tr::pb_clock(
-            d.drift_ppm.map_or_else(dash, |v| format!("{v:.0}")),
-            d.clock_ready.to_string(),
-        ),
-    )
-    .on_hover_text(tr::pb_clock_note());
-    report(
-        tr::pb_age(),
-        tr::pb_excess(d.excess_age_ms.map_or_else(dash, |v| format!("{v:.1}"))),
-    )
-    .on_hover_text(tr::pb_device_time_note());
-    report(
-        tr::pb_lead(),
-        tr::pb_prediction(
-            format!("{:.2}", d.prediction_degrees),
-            format!("{:.1}", d.prediction_ms),
-            d.residual_degrees.map_or_else(dash, |v| format!("{v:.2}")),
-        ),
-    );
-    report(
-        tr::pb_stream(),
-        tr::pb_motion_samples(d.coalesced, d.overruns, d.samples),
-    );
-    link_details(ui, view, &mut grid);
 }
 
+/// What tracking makes of the sensor's motion.
+fn motion_readings(d: &super::enhancement::Diagnostics) -> Vec<Reading> {
+    let dash = || "—".to_owned();
+    let source = if d.orientation_source.is_empty() {
+        tr::pb_unavailable()
+    } else {
+        d.orientation_source.to_owned()
+    };
+    let mut lines = vec![
+        Reading::new(tr::pb_sensor_processing(), d.state.label()),
+        Reading::new(tr::pb_acquisition_section(), tr::pb_attitude(source)),
+    ];
+    if let Some(w) = d.gyro {
+        let [x, y, z] = w.map(|v| format!("{:.2}", v.to_degrees()));
+        lines.push(Reading::new(
+            tr::pb_angular_velocity(),
+            tr::pb_gyro(x, y, z),
+        ));
+    }
+    if let Some(a) = d.acceleration {
+        let [x, y, z] = a.map(|v| format!("{v:.3}"));
+        lines.push(Reading::new(
+            tr::pb_accel_label(),
+            tr::pb_acceleration(x, y, z),
+        ));
+    }
+    let drift = d.drift_ppm.map_or_else(dash, |v| format!("{v:.0}"));
+    let excess = d.excess_age_ms.map_or_else(dash, |v| format!("{v:.1}"));
+    let residual = d.residual_degrees.map_or_else(dash, |v| format!("{v:.2}"));
+    lines.extend([
+        Reading::new(
+            tr::pb_drift(),
+            tr::pb_clock(drift, d.clock_ready.to_string()),
+        )
+        .hint(tr::pb_clock_note()),
+        Reading::new(tr::pb_age(), tr::pb_excess(excess)).hint(tr::pb_device_time_note()),
+        Reading::new(
+            tr::pb_lead(),
+            tr::pb_prediction(
+                format!("{:.2}", d.prediction_degrees),
+                format!("{:.1}", d.prediction_ms),
+                residual,
+            ),
+        ),
+        Reading::new(
+            tr::pb_stream(),
+            tr::pb_motion_samples(d.coalesced, d.overruns, d.samples),
+        ),
+    ]);
+    lines
+}
+
+/// The link at a glance.
 fn diagnostics_strip(
     ui: &mut egui::Ui,
     view: &View,
@@ -857,80 +805,79 @@ fn diagnostics_strip(
         .as_ref()
         .map(|p| (p.age + p.queried_at.elapsed()).as_secs_f64() * 1000.);
     let rate = view.snapshot.as_ref().map(|s| s.status.actual_rate_hz);
-    let strip = rows::band(ui, ui_kit::NAV_CELL_HEIGHT);
-    ui.painter()
-        .rect_filled(strip.with_max_y(strip.bottom() - 1.), 0., theme::STAGE);
-    let [title, body] = rows::at(ui, strip, rows::name_divider(strip));
-    let [label, status] = stack(title);
-    rows::text(ui, label, &tr::pb_link_data(), theme::LABEL);
-    rows::text(ui, status, &view.phase.label(), phase_tone(view.phase));
-    let readings = [
-        (
-            tr::pb_measured(),
-            rate.map_or_else(dash, |hz| format!("{hz:.1} Hz")),
-        ),
-        (
-            tr::pb_age(),
-            age.map_or_else(dash, |ms| format!("{ms:.1} ms")),
-        ),
-        (
-            tr::pb_lead(),
-            format!("{:.2}° / {:.1} ms", d.prediction_degrees, d.prediction_ms),
-        ),
-        (
-            tr::pb_drift(),
-            d.drift_ppm.map_or_else(dash, |n| format!("{n:+.0} ppm")),
-        ),
-    ];
-    for (i, (name, value)) in readings.into_iter().enumerate() {
-        let cell = rows::part(body, i, 4);
-        if i > 0 {
-            rows::at(ui, cell, cell.left());
-        }
-        let [label, stat] = stack(cell);
-        rows::text(ui, label, &name, theme::LABEL);
-        rows::text(ui, stat, &value, theme::TEXT);
-    }
+    let row = form::row(ui);
+    let left = form::readings(
+        ui,
+        row,
+        [
+            (
+                &tr::pb_measured(),
+                &rate.map_or_else(dash, |hz| format!("{hz:.1} Hz")),
+                theme::TEXT,
+            ),
+            (
+                &tr::pb_age(),
+                &age.map_or_else(dash, |ms| format!("{ms:.1} ms")),
+                theme::TEXT,
+            ),
+            (
+                &tr::pb_lead(),
+                &format!("{:.2}° / {:.1} ms", d.prediction_degrees, d.prediction_ms),
+                theme::TEXT,
+            ),
+            (
+                &tr::pb_drift(),
+                &d.drift_ppm.map_or_else(dash, |n| format!("{n:+.0} ppm")),
+                theme::TEXT,
+            ),
+        ],
+    );
+    Setting::new(&tr::pb_link_data(), &view.phase.label())
+        .ink(phase_tone(view.phase))
+        .before(ui, row, left);
 }
 
-fn link_details(ui: &mut egui::Ui, view: &View, grid: &mut rows::Rows) {
-    let mut report = |label: String, value: String| {
-        let body = grid.row(ui, &label);
-        rows::text(ui, body, &value, theme::TEXT_SECONDARY)
+/// What the connection itself reports.
+fn link_readings(view: &View) -> Vec<Reading> {
+    let Some(s) = &view.snapshot else {
+        return vec![Reading::new(
+            tr::pb_connection_details(),
+            tr::pb_no_device_accessed(),
+        )];
     };
-    if let Some(s) = &view.snapshot {
-        report(
+    let time = s
+        .pose
+        .as_ref()
+        .and_then(|p| p.sample_time)
+        .map_or_else(tr::pb_sample_time_unavailable, |t| {
+            tr::pb_sample_clock(t.clock_epoch, format!("{:?}", t.kind), t.time_ms)
+        });
+    vec![
+        Reading::new(
             tr::pb_connection_details(),
             tr::pb_acquisition(format!("{:?}", s.status.state)),
-        );
-        report(
+        ),
+        Reading::new(
             tr::pb_sample_rate(),
             tr::pb_samples(
                 s.status.session_samples,
                 format!("{:.1}", s.status.actual_rate_hz),
             ),
-        );
-        report(
+        ),
+        Reading::new(
             tr::pb_delivery_label(),
             tr::pb_deliveries(
                 s.status.delivery.max_frames_per_read,
                 format!("{:.1}", view.delivery_hz),
                 s.status.delivery.reads,
             ),
-        );
-        report(
+        ),
+        Reading::new(
             tr::pb_link_data(),
             tr::pb_reconnects(s.status.invalid_poses, s.status.reconnect_count),
-        );
-        let time = s
-            .pose
-            .as_ref()
-            .and_then(|p| p.sample_time)
-            .map_or_else(tr::pb_sample_time_unavailable, |t| {
-                tr::pb_sample_clock(t.clock_epoch, format!("{:?}", t.kind), t.time_ms)
-            });
-        report(tr::pb_time_label(), time).on_hover_text(tr::pb_device_time_note());
-        report(
+        ),
+        Reading::new(tr::pb_time_label(), time).hint(tr::pb_device_time_note()),
+        Reading::new(
             tr::pb_settings_action(),
             tr::pb_configuration_valid(
                 s.descriptor
@@ -940,17 +887,7 @@ fn link_details(ui: &mut egui::Ui, view: &View, grid: &mut rows::Rows) {
                     .unwrap_or_else(tr::pb_unknown),
                 s.descriptor.device.valid.to_string(),
             ),
-        );
-        operation_result(ui, view);
-    } else {
-        report(tr::pb_connection_details(), tr::pb_no_device_accessed());
-    }
-}
-
-fn stack(cell: egui::Rect) -> [egui::Rect; 2] {
-    [
-        cell.with_max_y(cell.center().y),
-        cell.with_min_y(cell.center().y),
+        ),
     ]
 }
 
@@ -1110,24 +1047,25 @@ mod tests {
             Tab::Diagnostics,
         ] {
             panel.tab = tab;
-            for language in crate::i18n::Language::ALL {
+            let sizes = [egui::vec2(636., 1700.), egui::vec2(850., 1100.)];
+            for (language, size) in crate::i18n::Language::ALL
+                .into_iter()
+                .flat_map(|language| sizes.map(|size| (language, size)))
+            {
                 let mut output = crate::i18n::with_language(language, || {
                     context.run_ui(
                         egui::RawInput {
-                            screen_rect: Some(egui::Rect::from_min_size(
-                                egui::Pos2::ZERO,
-                                egui::vec2(636., 1200.),
-                            )),
+                            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
                             ..Default::default()
                         },
                         |ui| {
-                            let area = rows::band(ui, 232.).with_min_x(232.);
+                            let console = layout_tests::console(ui);
                             panel.draw_inline(
                                 ui,
                                 &mut prefs,
                                 &HeadSnapshot::default(),
                                 &service,
-                                Some(area),
+                                Some(console),
                             );
                         },
                     )

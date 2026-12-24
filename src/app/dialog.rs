@@ -9,12 +9,14 @@
 //! - Over the library: the two halves of the transport, where the artist and
 //!   album columns are, then the codec column, on whose line the dialog ends.
 //!   The first column mirrors that one about the transport's axis.
-//! - Over the settings: the name column and the two halves of the control,
-//!   from the sidebar's edge on. There is no second column of its own.
+//! - Over the settings: the place of the first setting in a row, from the
+//!   sidebar's edge to the line between the halves, or across a pane that has
+//!   one setting to a row. The buttons stand where those of the rows do.
 //!
 //! Down: whole navigation cells, on the lines of the rail and of the rows.
 use super::library_grid::{self, Tracks};
 pub(crate) use super::pages::Tone;
+use super::settings_form as form;
 use super::settings_rows as rows;
 use super::settings_window::SIDEBAR_WIDTH;
 use super::shell::{self, BOTTOM_BAND, CELL, RAIL_WIDTH, TOP_BAND};
@@ -53,15 +55,32 @@ impl Over {
                 ]
             }
             Self::Settings => {
-                let left = page.left() + SIDEBAR_WIDTH;
-                let columns = rows::Columns::new(page.with_min_x(left));
+                let rows = page.with_min_x(page.left() + SIDEBAR_WIDTH);
+                let right = form::column_end(rows);
+                let [back, ahead] = self.buttons(window, rows.with_max_x(right));
                 [
-                    left,
-                    columns.name_end,
-                    columns.name_end,
-                    columns.control_mid,
-                    columns.control_end,
+                    rows.left(),
+                    rows::name_divider(rows),
+                    back.left() - form::GAP,
+                    ahead.left() - form::GAP,
+                    right,
                 ]
+            }
+        }
+    }
+
+    /// Where going back and going ahead stand in a row of the dialog.
+    fn buttons(self, window: Rect, row: Rect) -> [Rect; 2] {
+        match self {
+            Self::Library => {
+                let [.., centre, version, layout] = self.lines(window);
+                [(centre, version), (version, layout)]
+                    .map(|(left, right)| pages::inset(row.with_min_x(left).with_max_x(right)))
+            }
+            Self::Settings => {
+                let left = window.left() + RAIL_WIDTH + SIDEBAR_WIDTH;
+                let cell = form::Cell::whole(window.with_min_x(left)).at(row);
+                [cell.slot(1), cell.slot(0)]
             }
         }
     }
@@ -309,16 +328,15 @@ impl Sheet<'_> {
                 answer = Some(Answer::Other);
             }
         }
-        let back = if confirm.is_some() { 2 } else { 3 };
-        let place = pages::inset(self.column(band, back, back + 1));
+        let [back, ahead] = self.over.buttons(self.ui.ctx().content_rect(), band);
+        let place = if confirm.is_some() { back } else { ahead };
         if pages::toned(self.ui, place, cancel, Tone::Plain, true).clicked() {
             answer = Some(Answer::Cancel);
         }
-        if let Some((label, tone, enabled)) = confirm {
-            let place = pages::inset(self.column(band, 3, 4));
-            if pages::toned(self.ui, place, label, tone, enabled).clicked() {
-                answer = Some(Answer::Confirm);
-            }
+        if let Some((label, tone, enabled)) = confirm
+            && pages::toned(self.ui, ahead, label, tone, enabled).clicked()
+        {
+            answer = Some(Answer::Confirm);
         }
         answer
     }
@@ -572,15 +590,23 @@ mod tests {
                     &what,
                 );
                 let buttons = boxes(&output, row(3.), 30.);
+                // The headers of the library have a line between two buttons,
+                // which the rows of the settings do not.
+                let between = if over == Over::Library { 10. } else { 0. };
                 close(
                     &buttons,
                     &[
                         (lines[0] + INSET, lines[1] - 10.),
-                        (lines[2] + 10., lines[3] - 10.),
+                        (lines[2] + 10., lines[3] - between),
                         (lines[3] + 10., lines[4] - 10.),
                     ],
                     &what,
                 );
+                // Beside the settings below, which have one width of button.
+                if over == Over::Settings {
+                    let width = buttons[2].width();
+                    assert!((buttons[1].width() - width).abs() < 0.01, "{what}");
+                }
                 for (button, label) in buttons.iter().zip(["Revert", "Cancel", "Save"]) {
                     let offset = label_box(&output, label).center().x - button.center().x;
                     assert!(offset.abs() < 0.6, "{what} {label}: {offset}");

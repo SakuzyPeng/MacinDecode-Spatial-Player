@@ -811,140 +811,93 @@ impl PlayerApp {
         }
     }
 
-    pub(super) fn draw_leveling_settings(
+    pub(super) fn draw_leveling_choice(
         &mut self,
         ui: &mut egui::Ui,
-        table: &mut super::settings_window::rows::Rows,
+        cell: super::settings_form::Cell,
     ) {
-        use super::settings_window::rows;
-        use crate::theme;
-        let row = table.row(ui, &tr::leveling_title());
-        let [control, detail] = rows::split(ui, row);
         let mode = &mut self.preferences.volume_leveling;
-        if rows::choices(ui, control, "normalization", mode, &modes(), true) {
-            ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
-        }
         let note = match mode {
             LevelingMode::Off => tr::leveling_off_note(),
             LevelingMode::Wait => tr::leveling_wait_note(),
             LevelingMode::Fast => tr::leveling_fast_note(),
         };
-        rows::text(ui, detail, &note, theme::TEXT_SECONDARY)
-            .on_hover_text(tr::leveling_description());
-
-        let reference = table.row(ui, &tr::leveling_reference());
-        let [value, detail] = rows::split(ui, reference);
-        let target = format!("−{:.0} LUFS", -TARGET);
-        let headroom = format!("{} {:.0} dB", tr::leveling_headroom(), -CEILING);
-        rows::text(ui, value, &format!("{target}  ·  {headroom}"), theme::TEXT)
-            .on_hover_text(tr::leveling_target());
-        rows::text(
-            ui,
-            detail,
-            &format!(
-                "{}  ·  {}",
-                tr::leveling_limit(format!("{CEILING:.1}")),
-                tr::leveling_boost(format!("{MAX_BOOST:.0}"))
-            ),
-            theme::TEXT_SECONDARY,
-        );
-        let enabled = *mode != LevelingMode::Off;
-        let method = table.row(ui, &tr::leveling_measurement());
-        let [value, detail] = rows::split(ui, method);
-        let (route, note) = self.leveling_route();
-        rows::text(ui, value, &route, theme::TEXT);
-        rows::text(ui, detail, &note, theme::TEXT_SECONDARY);
-        if !enabled {
-            return;
+        let hint = tr::leveling_description();
+        let changed = super::settings_form::Setting::new(&tr::leveling_title(), &note)
+            .hint(&hint)
+            .choice(ui, cell, mode, &modes(), true);
+        if changed {
+            ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
         }
+    }
 
-        self.draw_track_readings(ui);
+    /// What the levels are held to, how they are measured and, unless
+    /// normalization is off, what the current track measured.
+    pub(super) fn draw_leveling_details(&self, ui: &mut egui::Ui) {
+        use super::settings_form::{self as form, Setting};
+        let [reference, method] = form::cells(ui);
+        let levels = [
+            format!("−{:.0} LUFS", -TARGET),
+            tr::leveling_limit(format!("\u{2212}{:.1}", -CEILING)),
+            tr::leveling_boost(format!("{MAX_BOOST:.0}")),
+        ]
+        .join(" · ");
+        Setting::reading(&tr::leveling_reference(), &levels)
+            .hint(&format!(
+                "{} · {} {:.0} dB",
+                tr::leveling_target(),
+                tr::leveling_headroom(),
+                -CEILING
+            ))
+            .plain(ui, reference);
+        let (route, note) = self.leveling_route();
+        let route = format!("{route} · {note}");
+        Setting::reading(&tr::leveling_measurement(), &route).plain(ui, method);
+        if self.preferences.volume_leveling != LevelingMode::Off {
+            self.draw_track_readings(ui);
+        }
+        form::end_group(ui);
     }
 
     fn draw_track_readings(&self, ui: &mut egui::Ui) {
-        use super::settings_window::rows;
+        use super::settings_form::{self as form, Setting};
         use crate::theme;
-        let strip = rows::band(ui, crate::ui_kit::NAV_CELL_HEIGHT);
-        let [title, metrics] = rows::cut(ui, strip, rows::name_divider(strip) - strip.left());
-        if let Some((_, State::Ready(report))) = &self.leveling.current {
-            let m = report.measurement;
-            let note = report
-                .warning
-                .as_deref()
-                .map(tr::leveling_not_saved)
-                .or_else(|| report.cached.then(tr::leveling_saved));
-            let mut heading = title;
-            if let Some(note) = note {
-                heading = title.with_max_y(title.center().y);
-                let saved = title.with_min_y(title.center().y);
-                rows::text(
-                    ui,
-                    saved,
-                    &note,
-                    if report.warning.is_some() {
-                        theme::WARNING
-                    } else {
-                        theme::LABEL
-                    },
-                );
-            }
-            rows::text(ui, heading, &tr::leveling_track(), theme::TEXT);
-            for (i, (label, reading)) in [
-                (tr::leveling_measured(), m.integrated()),
-                (tr::leveling_peak(), m.true_peak()),
-                (
-                    tr::leveling_applied_gain(),
-                    format!("{:+.1} dB", m.gain_db()),
-                ),
-            ]
-            .iter()
-            .enumerate()
-            {
-                let cell = rows::part(metrics, i, 3);
-                if i == 2 {
-                    ui.painter()
-                        .rect_filled(cell.with_max_y(cell.bottom() - 1.), 0., theme::STAGE);
-                }
-                if i > 0 {
-                    super::pages::vline(
-                        ui.painter(),
-                        cell.left(),
-                        cell.top(),
-                        cell.bottom(),
-                        theme::RULE_SOFT,
-                    );
-                }
-                let ink = if i == 2 {
-                    theme::ACCENT_TEXT
-                } else {
-                    theme::TEXT
-                };
-                rows::text(ui, cell.with_max_y(cell.top() + 25.), label, theme::LABEL);
-                let font = egui::FontId::monospace(if cell.width() >= 124. { 15. } else { 11.5 });
-                super::shell::text(
-                    ui.painter(),
-                    egui::pos2(cell.left() + 10., cell.top() + 39.),
-                    cell.width() - 16.,
-                    reading,
-                    font,
-                    ink,
-                );
-                ui.interact(
-                    cell.with_min_y(cell.top() + 25.),
-                    ui.id().with(("loudness-reading", i)),
-                    egui::Sense::hover(),
-                )
-                .on_hover_text(format!("{label}  {reading}"));
-            }
-        } else {
-            rows::text(ui, title, &tr::leveling_track(), theme::LABEL);
+        let row = form::row(ui);
+        let name = tr::leveling_track();
+        let Some((_, State::Ready(report))) = &self.leveling.current else {
             let ink = if matches!(self.leveling.current, Some((_, State::Failed(_)))) {
                 theme::WARNING
             } else {
-                theme::TEXT_SECONDARY
+                theme::LABEL
             };
-            rows::text(ui, metrics, &self.leveling_status(), ink);
-        }
+            let status = self.leveling_status();
+            Setting::new(&name, &status).ink(ink).plain(ui, row);
+            return;
+        };
+        let measured = report.measurement;
+        let (note, ink) = match &report.warning {
+            Some(warning) => (tr::leveling_not_saved(warning.as_str()), theme::WARNING),
+            None if report.cached => (tr::leveling_saved(), theme::LABEL),
+            None => (String::new(), theme::LABEL),
+        };
+        let left = form::readings(
+            ui,
+            row,
+            [
+                (
+                    &tr::leveling_measured(),
+                    &measured.integrated(),
+                    theme::TEXT,
+                ),
+                (&tr::leveling_peak(), &measured.true_peak(), theme::TEXT),
+                (
+                    &tr::leveling_applied_gain(),
+                    &format!("{:+.1} dB", measured.gain_db()),
+                    theme::ACCENT_TEXT,
+                ),
+            ],
+        );
+        Setting::new(&name, &note).ink(ink).before(ui, row, left);
     }
 }
 

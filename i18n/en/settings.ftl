@@ -10,7 +10,7 @@ engine-speakers = Speakers / System
 engine-windows-passthrough = Windows Object Passthrough
 engine-saf-hrtf-summary = Free-field binaural audio with a SOFA dataset and no room reflections.
 engine-saf-hrtf-format = Stereo · SOFA
-engine-room-summary = Direct sound, early reflections and reverb at the room’s native rate.
+engine-room-summary = Direct sound, early reflections and reverb at the room's native rate.
 engine-room-format = Stereo · MacinRender
 engine-speakers-summary = SAF VBAP or Triple Balance for object audio. Discrete channels follow their source layout.
 engine-speakers-format = Multichannel · System
@@ -56,29 +56,27 @@ chain-windows = Objects + LFE → Windows Spatial Audio
 
 settings-status-room-pending = Room change pending. Resume playback to apply it.
 settings-status-preparing = Preparing audio settings…
-settings-status-current = Current output
+settings-status-current = Current output: { $engine }
 settings-no-backend = No playback backend available
 
 ## Engine pages.
 
 settings-saf-hrtf-subtitle = Free-field binaural convolution directly from a SOFA dataset. Independent of Room Renderer.
 settings-room-subtitle = Independent physical listening-room acoustic renderer (direct + early + late). Replaces SAF HRTF.
-settings-speakers-title = Speakers / System Spatial
 settings-speakers-subtitle = Multi-channel speaker bed handed to the OS spatialiser or multichannel output.
 settings-windows-subtitle = Sends objects and discrete channels directly to Windows Spatial Audio without local speaker panning or binaural convolution.
 settings-windows-pipeline = Passthrough Pipeline
 settings-windows-pipeline-body = When dynamic slots run short, discrete channels use matching static speakers. The entire layout stays fixed and player head tracking pauses until all channels can use dynamic objects again.
 settings-windows-configure-head = Configure Head Tracking →
 settings-headphones-bypass = Bypass HpTF
-settings-headphones-bypass-ab = Bypass HpTF (A/B)
 settings-head-paused = Head tracking is paused while discrete channels use static speakers. Your tracking settings are preserved.
 
 ## Windows endpoint capabilities (Output & Mode, Windows only).
 
 endpoints-title = Windows endpoint capabilities
-endpoints-none = No active render endpoints.
+endpoints-none = No active render endpoints
+endpoints-note = Open an endpoint for what it supports
 endpoints-checking = Checking audio endpoints…
-endpoints-system-default = { $device } · system default
 endpoints-max-dynamic = Maximum dynamic objects
 endpoints-dynamic-unavailable = Dynamic object capacity unavailable
 endpoints-active-format = Active spatial format
@@ -96,7 +94,7 @@ output-engine-section = Renderer
 output-not-applicable = Not applicable
 output-no-profile = No profile selected
 output-playback-mode = Playback mode
-output-flow-section = Active Signal Flow
+output-flow-section = Signal flow
 flow-decoder = Decoder
 flow-stereo-out = Stereo Out
 flow-discrete = Discrete channels
@@ -107,9 +105,7 @@ flow-wasapi = WASAPI Endpoint
 
 ## Settings search.
 settings-search-hint = Search settings
-settings-search-none = No setting matches “{ $query }”.
-settings-search-section = Section
-settings-search-matches = Settings
+settings-search-none = No setting matches “{ $query }”
 
 settings-hrtf-short = Free-field binaural audio with SOFA
 settings-room-short = Direct sound, early reflections and reverb

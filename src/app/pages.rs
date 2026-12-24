@@ -445,9 +445,28 @@ pub(crate) fn toned(
             egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label)
         }
     });
-    let hovered = response.hovered();
-    let (fill, ink, edge) = match tone {
-        _ if !enabled => (theme::SURFACE, theme::MUTED, theme::RULE),
+    let elided = if enabled {
+        paint_button(ui.painter(), rect, label, tone, response.hovered())
+    } else {
+        let inks = (theme::SURFACE, theme::MUTED, theme::RULE);
+        paint_box(ui.painter(), rect, label, inks)
+    };
+    if elided {
+        response.on_hover_text(label)
+    } else {
+        response
+    }
+}
+
+/// The look of a boxed button. Returns whether its name was cut.
+pub(super) fn paint_button(
+    painter: &egui::Painter,
+    rect: Rect,
+    label: &str,
+    tone: Tone,
+    hovered: bool,
+) -> bool {
+    let inks = match tone {
         Tone::Primary => (theme::ACCENT, theme::SURFACE, theme::ACCENT),
         Tone::Danger if hovered => (crate::ui_kit::WARNING_SOFT, theme::WARNING, theme::WARNING),
         Tone::Danger => (theme::SURFACE, theme::WARNING, theme::RULE),
@@ -455,7 +474,16 @@ pub(crate) fn toned(
         Tone::Plain if hovered => (theme::HOVER, theme::TEXT, theme::RULE),
         Tone::Plain => (theme::SURFACE, theme::TEXT, theme::RULE),
     };
-    let painter = ui.painter();
+    paint_box(painter, rect, label, inks)
+}
+
+/// A name in the middle of a box, set smaller before it is cut.
+fn paint_box(
+    painter: &egui::Painter,
+    rect: Rect,
+    label: &str,
+    (fill, ink, edge): (Color32, Color32, Color32),
+) -> bool {
     painter.rect(rect, 0.0, fill, Stroke::new(1.0, edge), StrokeKind::Inside);
     let width = (rect.width() - 8.).max(1.);
     let font = if painter
@@ -476,11 +504,7 @@ pub(crate) fn toned(
     let elided = galley.elided;
     let top = super::settings_rows::line_top(painter, rect, font);
     painter.galley(pos2(rect.center().x, top), galley, ink);
-    if elided {
-        response.on_hover_text(label)
-    } else {
-        response
-    }
+    elided
 }
 
 pub(super) fn button_width(ui: &egui::Ui, label: &str) -> f32 {

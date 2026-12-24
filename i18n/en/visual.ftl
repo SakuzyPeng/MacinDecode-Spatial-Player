@@ -2,19 +2,17 @@
 ## Steve and Alex are the names of the two skin body models and stay as they are.
 
 visual-listener-avatar = Listener Avatar
-visual-scene-overlays = Scene Overlays
-visual-workspace = Workspace & Room View
 
 visual-element-labels = Element labels (IDs)
-    .hint = Show source channel names for channel audio and numbers for spatial objects.
+    .hint = Source channel names for channels, numbers for objects
 visual-object-loudness = Object loudness (LVL)
-    .hint = Show measured levels above objects, in their footprints and along their trails.
+    .hint = Measured levels above objects, in footprints and trails
 visual-fade-silent = Fade persistently silent objects
-    .subtitle = Quiet objects fade after ~2 s and return when sound resumes.
+    .subtitle = They fade after about 2 s and return with the sound
 visual-meter-bank = Meter bank (side panel)
-    .subtitle = A row per object beside the scene: level, metadata gain, peak and clipping.
+    .subtitle = A row per object: level, metadata gain, peak and clipping
 visual-room = Draw the modelled room
-    .subtitle = Draws the room at real proportions while Room Renderer is active.
+    .subtitle = At real proportions while Room Renderer is active
     .hint = While the room renderer forms the headphone feed, draw its room at real proportions instead of the panner's box.
 visual-room-active = Room active
 visual-room-off = Room off
@@ -33,9 +31,12 @@ visual-choosing-skin = Choosing skin…
 visual-loading-skin = Loading skin…
 visual-skin-format = 64×64 or legacy 64×32 PNG
 visual-body-model = Body model
+visual-body-note = Read from the skin file
+visual-body-detected = Detected: { $body }
 visual-body-auto = Auto
-visual-body-auto-detected = Auto ({ $body })
 
 visual-projection = Stage projection
 visual-perspective = Perspective
+visual-perspective-note = Nearer objects look larger
 visual-ortho = Orthographic
+visual-ortho-note = One size at any distance

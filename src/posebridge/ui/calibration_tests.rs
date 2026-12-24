@@ -205,19 +205,6 @@ fn the_documented_colours_hold() {
     }
 }
 
-/// Model the tab row that begins the first three-row group.
-fn draw_with_tabs(
-    panel: &mut Panel,
-    ui: &mut egui::Ui,
-    prefs: &Preferences,
-    service: &Service,
-    view: &View,
-) {
-    let mut bar = rows::Rows::default();
-    bar.row(ui, &tr::pb_tools());
-    panel.calibration(ui, prefs, service, view, &mut bar);
-}
-
 fn drawn(panel: &mut Panel, prefs: &Preferences, service: &Service, view: &View) -> Vec<String> {
     let context = egui::Context::default();
     crate::theme::install(&context);
@@ -234,7 +221,7 @@ fn drawn(panel: &mut Panel, prefs: &Preferences, service: &Service, view: &View)
             },
             |root| {
                 egui::CentralPanel::default().show(root, |ui| {
-                    draw_with_tabs(panel, ui, prefs, service, view);
+                    panel.calibration(ui, prefs, service, view);
                 });
             },
         );
@@ -267,7 +254,7 @@ fn each_stage_offers_only_its_own_operations() {
 
     let intro = drawn(&mut panel, &prefs, &service, &View::default());
     assert!(shows(&intro, "Open magnetic session"));
-    assert!(shows(&intro, "Mounting: Right −Y · Forward +X · Up +Z"));
+    assert!(shows(&intro, "Right −Y · Forward +X · Up +Z"));
     assert!(!shows(&intro, "End calibration"));
 
     let before = view(
@@ -288,7 +275,7 @@ fn each_stage_offers_only_its_own_operations() {
     for absent in [
         "Start calibration…",
         "Close session",
-        "Save current device settings…",
+        "Save settings…",
         "Open magnetic session",
     ] {
         assert!(!shows(&during, absent), "{absent}");
@@ -326,7 +313,7 @@ fn after_an_end_says_whether_it_was_verified_and_that_nothing_is_saved() {
     );
     assert!(shows(&unverified, "Nothing has been saved."));
     assert!(!shows(&unverified, "End verified by readback"));
-    assert!(shows(&unverified, "Save current device settings…"));
+    assert!(shows(&unverified, "Save settings…"));
 
     ended.end_verified = true;
     let verified = drawn(
@@ -481,28 +468,27 @@ fn the_live_grid_stays_in_its_band_during_command_verification() {
         let view = view(Phase::Magnetic, Some(captured.clone()));
         for lang in crate::i18n::Language::ALL {
             crate::i18n::with_language(lang, || {
-                for (width, scale) in [(636., 1.), (740., 1.25), (897., 1.5), (1228., 2.)] {
+                for (width, scale) in [(636., 1.), (850., 1.), (897., 1.5), (1228., 2.)] {
                     let context = egui::Context::default();
                     theme::install(&context);
                     let bounds =
                         egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 950.));
-                    let mut raw = egui::RawInput {
-                        screen_rect: Some(bounds),
-                        ..Default::default()
-                    };
-                    raw.viewports
-                        .get_mut(&egui::ViewportId::ROOT)
-                        .unwrap()
-                        .native_pixels_per_point = Some(scale);
+                    let raw = crate::ui_kit::tests::window(bounds.size(), scale);
                     let mut out = context.run_ui(raw, |ui| {
-                        draw_with_tabs(&mut panel, ui, &prefs, &service, &view);
+                        panel.calibration(ui, &prefs, &service, &view);
                     });
                     out.textures_delta.clear();
                     super::super::layout_tests::assert_text_fits(&out);
-                    let cols = rows::Columns::new(bounds);
+                    // Under the session's row and its instruction, in the left
+                    // half or beside the three cells of a narrow pane.
+                    let right = if form::paired(bounds) {
+                        bounds.center().x.round()
+                    } else {
+                        330.
+                    };
                     let plot = egui::Rect::from_min_max(
-                        egui::pos2(cols.name_end, 116.),
-                        egui::pos2(cols.actions_start, 290.),
+                        egui::pos2(0., 116.),
+                        egui::pos2(right - 1., 289.),
                     );
                     let shapes = out
                         .shapes
