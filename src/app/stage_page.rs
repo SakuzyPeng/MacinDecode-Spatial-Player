@@ -761,7 +761,8 @@ impl PlayerApp {
         if let Some(source) = self.head_source_choice(ui, head[0], lines) {
             self.apply_head_command(super::head_puck::Command::Source(source), ui.ctx());
         }
-        let status = self.output.head_snapshot().status.name();
+        let status = self.output.head_snapshot().status;
+        let status = super::head_puck::status_text(status, &self.preferences.shortcuts);
         value(head[1], &status, theme::TEXT_SECONDARY);
         ui.interact(head[1], ui.id().with("stage-head-status"), Sense::hover())
             .on_hover_text(status);

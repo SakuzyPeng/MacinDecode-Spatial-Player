@@ -141,7 +141,7 @@ pub(crate) fn line(
 }
 
 /// One line in the middle of `area`.
-pub(super) fn centred(ui: &Ui, area: Rect, text: &str, size: f32, ink: Color32) -> bool {
+pub(crate) fn centred(ui: &Ui, area: Rect, text: &str, size: f32, ink: Color32) -> bool {
     let galley = laid(ui, text, size, ink, area.width() - 8., 1);
     let cut = galley.elided;
     let left = area.center().x - galley.size().x / 2.;

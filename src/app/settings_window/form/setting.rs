@@ -1,5 +1,7 @@
 //! A setting in its cell: the words, and whichever control changes it.
-use super::controls::{Button, dropdown_in, link, number_in, paint_pick, segments, switch_in};
+use super::controls::{
+    Button, KeyBox, dropdown_in, link, number_in, paint_pick, segments, switch_in,
+};
 use super::text::{explain, line, note_lines, text_width};
 use super::{
     CLEAR, CONTROL_SIZE, Cell, FIRST, GAP, INSET, NAME_SIZE, NOTE_SIZE, NUMBER, SWITCH, rows, theme,
@@ -309,6 +311,30 @@ impl<'a> Setting<'a> {
         };
         self.before(ui, cell, place(0).left());
         std::array::from_fn(|i| buttons[i].show(ui, place(i), id))
+    }
+
+    /// The keys of an action, in the places of the buttons of other rows.
+    pub(crate) fn keys(self, ui: &mut Ui, cell: Cell, keys: &[KeyBox<'_>]) -> Vec<Response> {
+        let id = self.control_id(ui);
+        let room = cell.slot(0).width() - 2. * GAP;
+        // One that waits stays as it is while modifiers come and go in it.
+        let wide = match keys {
+            [KeyBox::Key(label)] => text_width(ui, label, NAME_SIZE) > room,
+            _ => false,
+        };
+        let place = |i: usize| {
+            if wide {
+                cell.control()
+            } else {
+                cell.slot(u8::try_from(keys.len() - 1 - i).expect("a few keys"))
+            }
+        };
+        let name = self.name;
+        self.before(ui, cell, place(0).left());
+        keys.iter()
+            .enumerate()
+            .map(|(i, key)| key.show(ui, place(i), id.with(i), name))
+            .collect()
     }
 
     /// A slider and its number, after a switch if the level has one. Returns

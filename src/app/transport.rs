@@ -3,6 +3,7 @@ use super::{
     DecodeMetrics, DecodePhase, Mutation, OutputPhase, PlaybackMode, PlayerApp, PlaylistStep,
     StatusLine, TimelineInteraction, egui, format_timestamp, tr,
 };
+use crate::shortcuts::Action;
 
 impl PlayerApp {
     pub(super) fn transport_state(&self) -> TransportState {
@@ -210,21 +211,23 @@ impl PlayerApp {
         {
             return;
         }
+        let keys = self.preferences.shortcuts;
         let actions = ctx.input_mut(|input| {
             let mut actions = Vec::new();
             if input.focused {
                 input.events.retain(|event| {
                     let egui::Event::Key {
                         key,
+                        physical_key,
                         pressed: true,
                         repeat,
                         modifiers,
-                        ..
                     } = event
                     else {
                         return true;
                     };
-                    let Some(action) = shortcut(*key, *modifiers) else {
+                    let asked = keys.asked(*key, *physical_key, *modifiers);
+                    let Some(action) = asked.and_then(|(action, _)| command(action)) else {
                         return true;
                     };
                     if !repeat {
@@ -242,19 +245,20 @@ impl PlayerApp {
     }
 }
 
-fn shortcut(key: egui::Key, modifiers: egui::Modifiers) -> Option<TransportAction> {
-    use egui::Key;
-    match key {
-        Key::Space | Key::K if modifiers.is_none() => Some(TransportAction::Toggle),
-        Key::J if modifiers.is_none() => Some(TransportAction::Backward),
-        Key::L if modifiers.is_none() => Some(TransportAction::Forward),
-        Key::ArrowLeft if modifiers.matches_exact(egui::Modifiers::COMMAND) => {
-            Some(TransportAction::Previous)
-        }
-        Key::ArrowRight if modifiers.matches_exact(egui::Modifiers::COMMAND) => {
-            Some(TransportAction::Next)
-        }
-        _ => None,
+/// What a key asks of the transport. The listener's keys ask nothing.
+pub(super) const fn command(action: Action) -> Option<TransportAction> {
+    match action {
+        Action::PlayPause => Some(TransportAction::Toggle),
+        Action::Backward => Some(TransportAction::Backward),
+        Action::Forward => Some(TransportAction::Forward),
+        Action::Previous => Some(TransportAction::Previous),
+        Action::Next => Some(TransportAction::Next),
+        Action::TurnLeft
+        | Action::TurnRight
+        | Action::LookUp
+        | Action::LookDown
+        | Action::Recenter
+        | Action::Hold => None,
     }
 }
 
@@ -282,10 +286,15 @@ pub(super) use macindecode_media_controls::Command as TransportAction;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shortcuts::Shortcuts;
     use egui::{Key, Modifiers};
 
     #[test]
     fn modified_keys_preserve_head_controls_and_text_shortcuts() {
+        let shortcut = |key, modifiers| {
+            let asked = Shortcuts::default().asked(key, None, modifiers);
+            asked.and_then(|(action, _)| command(action))
+        };
         for modifiers in [Modifiers::NONE, Modifiers::SHIFT] {
             assert_eq!(shortcut(Key::ArrowRight, modifiers), None);
             assert_eq!(shortcut(Key::ArrowLeft, modifiers), None);

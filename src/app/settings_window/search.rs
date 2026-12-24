@@ -9,6 +9,7 @@ use crate::backend::{SpatialBackendKind, SpeakerLayout, SpeakerRenderer};
 use crate::head_tracking::HeadSource;
 use crate::i18n::{Language, tr};
 use crate::scene3d::skin::BodyType;
+use crate::shortcuts::Action;
 use eframe::egui::{self, cache};
 use std::sync::Arc;
 
@@ -23,6 +24,7 @@ pub(super) fn section_label(section: SettingsSection) -> String {
         SettingsSection::Headphones => tr::settings_nav_headphones(),
         SettingsSection::Head => tr::settings_nav_head(),
         SettingsSection::Visual => tr::settings_nav_visual(),
+        SettingsSection::Shortcuts => tr::shortcuts_nav(),
         SettingsSection::Language => tr::language_nav(),
         SettingsSection::Library => tr::playlist_library_folders(),
         SettingsSection::About => tr::header_about(),
@@ -37,8 +39,9 @@ fn sections() -> Vec<SettingsSection> {
         SettingsSection::Headphones,
         SettingsSection::Head,
         SettingsSection::Visual,
-        SettingsSection::Language,
+        SettingsSection::Shortcuts,
         SettingsSection::Library,
+        SettingsSection::Language,
         SettingsSection::About,
     ]);
     sections
@@ -210,6 +213,20 @@ fn speaker_terms() -> Vec<String> {
     labels
 }
 
+fn shortcut_terms() -> Vec<String> {
+    let mut labels = vec![tr::shortcuts_all(), tr::shortcuts_reset_all()];
+    labels.extend(Action::ALL.map(Action::name));
+    labels.extend([
+        tr::shortcut_select_all(),
+        tr::shortcut_play_selected(),
+        tr::shortcut_remove_selected(),
+        tr::shortcut_dismiss(),
+        tr::shortcut_zoom(),
+        tr::shortcut_quit(),
+    ]);
+    labels
+}
+
 /// Index the controls this build can show, including those behind a choice
 /// or a disclosure in the section.
 fn terms(section: SettingsSection) -> Vec<String> {
@@ -275,6 +292,7 @@ fn terms(section: SettingsSection) -> Vec<String> {
             BodyType::Steve.name().to_owned(),
             BodyType::Alex.name().to_owned(),
         ],
+        SettingsSection::Shortcuts => shortcut_terms(),
         SettingsSection::Language => {
             let mut labels = vec![
                 tr::language_title(),
@@ -390,7 +408,7 @@ mod tests {
 
     #[test]
     fn finds_control_labels_in_every_interface_language() {
-        use SettingsSection::{Head, Headphones, Library, Room, SafHrtf, Visual};
+        use SettingsSection::{Head, Headphones, Library, Room, SafHrtf, Shortcuts, Visual};
         for language in Language::ALL {
             with_language(language, || {
                 for (label, section) in [
@@ -404,6 +422,8 @@ mod tests {
                     (tr::hptf_auto_trim(), Headphones),
                     ("HpTF".to_owned(), Headphones),
                     (tr::playlist_scan_again(), Library),
+                    (tr::shortcut_hold(), Shortcuts),
+                    (tr::shortcuts_reset_all(), Shortcuts),
                 ] {
                     let hits = find(&label);
                     assert!(

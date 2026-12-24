@@ -409,7 +409,8 @@ fn check_columns(frame: &egui::FullOutput, section: SettingsSection, pane: egui:
 #[test]
 fn all_settings_pages_keep_to_the_navigation_grid_and_one_divider() {
     use SettingsSection::{
-        About, Head, Headphones, Language, Library, Output, Room, SafHrtf, Speakers, Visual,
+        About, Head, Headphones, Language, Library, Output, Room, SafHrtf, Shortcuts, Speakers,
+        Visual,
     };
     let dir = tempfile::tempdir().unwrap();
     let (mut app, ctx) = open(dir.path());
@@ -450,8 +451,8 @@ fn all_settings_pages_keep_to_the_navigation_grid_and_one_divider() {
                     egui::pos2(w, h - shell::BOTTOM_BAND),
                 );
                 for section in [
-                    Output, SafHrtf, Room, Speakers, Headphones, Head, Visual, Language, Library,
-                    About,
+                    Output, SafHrtf, Room, Speakers, Headphones, Head, Visual, Shortcuts, Library,
+                    Language, About,
                 ] {
                     app.settings_section = section;
                     let frame = page(&mut app, &ctx, egui::vec2(w, h), scale);

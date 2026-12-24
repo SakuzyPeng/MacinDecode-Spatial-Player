@@ -47,7 +47,8 @@ head-status-osc-frozen = OSC timed out · orientation frozen
 head-status-osc-busy = UDP port in use · choose another port
 head-status-osc-error = OSC input failed · retrying
 head-status-fixed = Fixed orientation
-head-status-held = Orientation held · H to resume
+head-status-held = Orientation held
+head-status-held-key = Orientation held · { $key } to resume
 head-status-system = Orientation controlled by the system
 head-status-manual = Manual orientation
 head-status-airpods = AirPods tracking
@@ -80,12 +81,12 @@ head-bridge-failed = Device operation failed
 ## The puck. Angles arrive rounded to whole degrees.
 
 head-angles = Yaw { $yaw }° · Pitch { $pitch }° · Roll { $roll }°
-head-puck-hint-turnable =
-    Drag to turn · double-click to recentre · right-click for the source
-    R recentre · H hold · arrow keys turn, with Shift by 1°
-head-puck-hint-sensor =
-    Double-click to recentre the sensor · right-click for the source
-    R recentre · H hold
+head-puck-hint-turnable = Drag to turn · double-click to recentre · right-click for the source
+head-puck-hint-sensor = Double-click to recentre the sensor · right-click for the source
+head-puck-key-recenter = { $key } recentre
+head-puck-key-hold = { $key } hold
+head-puck-key-turn = { $keys } turn, with Shift by 1°
+head-puck-key-arrows = arrow keys turn, with Shift by 1°
 
 head-view = Preview view
 head-status = Tracking status

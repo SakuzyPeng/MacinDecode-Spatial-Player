@@ -13,6 +13,7 @@ mod listener_view;
 mod screens;
 #[cfg(macinrender_output)]
 mod settings;
+mod shortcuts;
 mod stage_panes;
 
 fn open(path: &Path) -> (PlayerApp, egui::Context) {
@@ -434,6 +435,7 @@ fn head_preview_only_offers_gestures_when_interactive() {
                         &HeadSnapshot::default(),
                         &mut crate::ui_kit::HeadCamera::default(),
                         None,
+                        &crate::shortcuts::Shortcuts::default(),
                     );
                 });
                 output.textures_delta.clear();

@@ -1,0 +1,514 @@
+//! Settings → Shortcuts: changing a key, what can stand in the way of it, and
+//! what is said about the keys elsewhere.
+use super::*;
+use crate::app::settings_form as form;
+use crate::app::settings_window::SIDEBAR_WIDTH;
+use crate::shortcuts::{Action, Shortcuts};
+use egui::{Event, Key, Modifiers, PointerButton, vec2};
+
+struct Window {
+    app: PlayerApp,
+    ctx: egui::Context,
+    time: f64,
+    size: egui::Vec2,
+    focused: bool,
+    /// Whether the window answered to the last key before it drew anything.
+    answered: bool,
+    dir: tempfile::TempDir,
+}
+
+impl Window {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, ctx) = open(dir.path());
+        ctx.enable_accesskit();
+        crate::theme::install(&ctx);
+        settle(&mut app, &ctx);
+        app.shell.page = shell::Page::Settings;
+        app.settings_section = SettingsSection::Shortcuts;
+        // The listener's keys answer where this program turns the sound.
+        let mut settings = app.output.settings().clone();
+        settings.null_output = true;
+        settings.mode = crate::backend::SpatialBackendKind::SafBinaural;
+        settings.head_source = crate::head_tracking::HeadSource::Manual;
+        app.output.install_settings(settings);
+        let mut window = Self {
+            app,
+            ctx,
+            time: 0.,
+            size: vec2(1180., 760.),
+            focused: true,
+            answered: false,
+            dir,
+        };
+        window.draw(vec![]);
+        window.draw(vec![]);
+        window
+    }
+
+    fn draw(&mut self, mut events: Vec<Event>) -> egui::FullOutput {
+        self.time += 0.05;
+        let held = events.iter().rev().find_map(|event| match event {
+            Event::Key { modifiers, .. } => Some(*modifiers),
+            _ => None,
+        });
+        events.insert(0, Event::ModifiersChanged(held.unwrap_or_default()));
+        let pressed = |event: &Event| matches!(event, Event::Key { pressed: true, .. });
+        let asked = events.iter().any(pressed);
+        let (app, answered) = (&mut self.app, &mut self.answered);
+        let mut output = self.ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, self.size)),
+                time: Some(self.time),
+                events,
+                focused: self.focused,
+                ..Default::default()
+            },
+            |ui| {
+                app.read_keys(ui.ctx());
+                if asked {
+                    *answered = !ui.input(|input| input.events.iter().any(pressed));
+                }
+                draw_window(app, ui);
+            },
+        );
+        output.textures_delta.clear();
+        output
+    }
+
+    /// A key pressed and let go, and the pass that shows what came of it.
+    fn press(&mut self, key: Key, held: Modifiers) -> egui::FullOutput {
+        for pressed in [true, false] {
+            self.draw(vec![Event::Key {
+                key,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers: held,
+            }]);
+        }
+        self.draw(vec![])
+    }
+
+    /// Whether this key does anything on every page.
+    fn answers(&mut self, key: Key, held: Modifiers) -> bool {
+        self.press(key, held);
+        self.answered
+    }
+
+    fn click_at(&mut self, pos: egui::Pos2) -> egui::FullOutput {
+        for pressed in [true, false] {
+            self.draw(vec![
+                Event::PointerMoved(pos),
+                Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                },
+            ]);
+        }
+        // Past the time in which one more press makes a double click.
+        self.time += 1.;
+        self.draw(vec![])
+    }
+
+    /// A press on whatever has this accessible name.
+    fn click(&mut self, label: &str) -> egui::FullOutput {
+        let output = self.draw(vec![]);
+        self.click_at(named(&output, label))
+    }
+
+    fn keys(&self) -> Shortcuts {
+        self.app.preferences.shortcuts
+    }
+
+    fn label(&self, action: Action) -> Option<String> {
+        self.keys().label(action)
+    }
+
+    /// The keys have turned the listener this far to the left, and the tracker
+    /// is there too. A step goes on from where it says they face.
+    #[cfg(macinrender_output)]
+    #[track_caller]
+    fn turned(&self, yaw: f32) {
+        let near = |angle: f32| (angle - yaw).abs() < 0.01;
+        let asked = self.app.preferences.manual_head[0];
+        assert!(near(asked), "{asked} instead of {yaw}");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !near(self.app.output.head_snapshot().pose.euler()[0]) {
+            assert!(Instant::now() < deadline, "the tracker never got to {yaw}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
+/// The middle of a button of the playback bar, whether it can be used or not.
+#[allow(clippy::cast_possible_truncation, reason = "screen coordinates")]
+fn middle(output: &egui::FullOutput, label: &str) -> egui::Pos2 {
+    let update = output.platform_output.accesskit_update.as_ref();
+    let nodes = &update.expect("accesskit enabled").nodes;
+    let found = nodes.iter().filter(|(_, node)| node.label() == Some(label));
+    let bounds = found.filter_map(|(_, node)| node.bounds());
+    let bar = bounds
+        .max_by(|a, b| a.y0.total_cmp(&b.y0))
+        .expect("a button");
+    egui::pos2(
+        bar.x0.midpoint(bar.x1) as f32,
+        bar.y0.midpoint(bar.y1) as f32,
+    )
+}
+
+fn says(output: &egui::FullOutput, text: &str) -> bool {
+    painted_text(output).iter().any(|(said, ..)| said == text)
+}
+
+/// Whether something on the page goes by this name, whatever its state.
+fn has(output: &egui::FullOutput, label: &str) -> bool {
+    let update = output.platform_output.accesskit_update.as_ref();
+    let nodes = &update.expect("accesskit enabled").nodes;
+    nodes.iter().any(|(_, node)| node.label() == Some(label))
+}
+
+/// The key that a screen reader names for a button.
+fn key_of(output: &egui::FullOutput, button: &str) -> Option<String> {
+    let update = output.platform_output.accesskit_update.as_ref();
+    let nodes = &update.expect("accesskit enabled").nodes;
+    let named = |node: &&egui::accesskit::Node| node.label() == Some(button);
+    let mut buttons = nodes.iter().map(|(_, node)| node).filter(named);
+    buttons
+        .find_map(|node| node.keyboard_shortcut())
+        .map(str::to_owned)
+}
+
+/// The name of what holds the keyboard.
+fn held_by(output: &egui::FullOutput) -> Option<String> {
+    let update = output.platform_output.accesskit_update.as_ref()?;
+    let (_, node) = update.nodes.iter().find(|(id, _)| *id == update.focus)?;
+    node.label().map(str::to_owned)
+}
+
+#[test]
+#[cfg(macinrender_output)]
+fn a_key_that_is_recorded_is_not_carried_out() {
+    let mut window = Window::new();
+    window.press(Key::ArrowLeft, Modifiers::NONE);
+    window.turned(5.);
+    window.click("Turn left: ←");
+    window.press(Key::A, Modifiers::NONE);
+    window.turned(5.);
+    window.press(Key::A, Modifiers::NONE);
+    window.turned(10.);
+    window.press(Key::A, Modifiers::SHIFT);
+    window.turned(11.);
+    window.press(Key::ArrowLeft, Modifiers::NONE);
+    window.turned(11.);
+}
+
+#[test]
+fn a_new_key_works_at_once_and_is_there_the_next_time() {
+    let mut window = Window::new();
+    assert!(window.answers(Key::J, Modifiers::NONE));
+    assert!(!window.answers(Key::B, Modifiers::NONE));
+
+    let output = window.click("Back 5 seconds: J");
+    assert!(has(&output, "Back 5 seconds: Press a key"));
+    assert!(says(&output, "Esc cancels, Backspace clears") || cfg!(target_os = "macos"));
+    // The modifiers show up as soon as they are held.
+    let output = window.draw(vec![Event::Key {
+        key: Key::F20,
+        physical_key: None,
+        pressed: false,
+        repeat: false,
+        modifiers: Modifiers::ALT | Modifiers::COMMAND,
+    }]);
+    assert!(has(&output, "Back 5 seconds: Ctrl Alt …") || cfg!(target_os = "macos"));
+
+    let output = window.press(Key::B, Modifiers::NONE);
+    assert!(has(&output, "Back 5 seconds: B"));
+    assert!(window.answers(Key::B, Modifiers::NONE));
+    assert!(!window.answers(Key::B, Modifiers::SHIFT));
+    assert!(!window.answers(Key::J, Modifiers::NONE));
+
+    let Window {
+        mut app, ctx, dir, ..
+    } = window;
+    app.persist_state(&ctx, true);
+    app.library.shutdown();
+    drop(app);
+    let (mut reopened, ctx) = open(dir.path());
+    settle(&mut reopened, &ctx);
+    let keys = reopened.preferences.shortcuts;
+    assert_eq!(keys.label(Action::Backward).as_deref(), Some("B"));
+    assert_eq!(keys.changed(), 1);
+}
+
+#[test]
+fn a_key_in_use_moves_only_when_asked_to() {
+    let mut window = Window::new();
+    window.click("Back 5 seconds: J");
+    for (key, held, why) in [
+        (Key::Enter, Modifiers::NONE, tr::shortcuts_reserved("Enter")),
+        (
+            Key::L,
+            Modifiers::NONE,
+            tr::shortcuts_taken("Forward 5 seconds", "L"),
+        ),
+    ] {
+        let output = window.press(key, held);
+        assert!(says(&output, &why), "{why}");
+        assert!(has(&output, "Back 5 seconds: Press a key"));
+        assert_eq!(window.keys(), Shortcuts::default());
+    }
+    // The clipboard's keys never arrive as such.
+    let output = window.draw(vec![Event::Copy]);
+    assert!(
+        painted_text(&output)
+            .iter()
+            .any(|(said, ..)| said.ends_with("C is kept for lists, dialogs and the window"))
+    );
+    window.press(Key::L, Modifiers::NONE);
+    let output = window.click(&tr::shortcuts_take());
+    assert_eq!(window.label(Action::Backward).as_deref(), Some("L"));
+    assert_eq!(window.label(Action::Forward), None);
+    assert!(has(&output, "Forward 5 seconds: Not set"));
+    // The buttons go by what is true now.
+    assert_eq!(key_of(&output, "Back 5 seconds").as_deref(), Some("L"));
+    assert_eq!(key_of(&output, "Forward 5 seconds"), None);
+    window.ctx.all_styles_mut(|style| {
+        style.interaction.tooltip_delay = 0.;
+        style.interaction.show_tooltips_only_when_still = false;
+    });
+    for (label, tip) in [
+        ("Back 5 seconds", "Back 5 seconds (L)"),
+        ("Forward 5 seconds", "Forward 5 seconds"),
+    ] {
+        window.draw(vec![Event::PointerMoved(middle(&output, label))]);
+        // Above the bar, and below the page's own rows of that name.
+        let bar = window.size.y - shell::BOTTOM_BAND - 60.;
+        let shown = (0..5).any(|_| {
+            let text = painted_text(&window.draw(vec![]));
+            let mut low = text.iter().filter(|(_, place, _)| place.top() > bar);
+            low.any(|(said, ..)| said == tip)
+        });
+        assert!(shown, "{tip}");
+    }
+    assert!(says(&output, "2 changed"));
+
+    // The one left without a key can have the other's, and then nothing is
+    // where it was but everything has a place.
+    window.click("Forward 5 seconds: Not set");
+    let output = window.press(Key::J, Modifiers::NONE);
+    assert_eq!(key_of(&output, "Forward 5 seconds").as_deref(), Some("J"));
+    // Going back to one's own key takes it from whatever has it by now.
+    let row = |output: &egui::FullOutput| {
+        let name = visible_label_in(output, "Back 5 seconds");
+        name.center().y
+    };
+    let y = row(&output);
+    let reset = painted_text(&output)
+        .into_iter()
+        .find(|(said, place, _)| *said == tr::common_reset() && (place.center().y - y).abs() < 3.)
+        .expect("a way back beside the name");
+    window.click_at(reset.1.center());
+    assert_eq!(window.label(Action::Backward).as_deref(), Some("J"));
+    assert_eq!(window.label(Action::Forward), None);
+    window.click(&tr::shortcuts_reset_all());
+    assert_eq!(window.keys(), Shortcuts::default());
+}
+
+/// Painted in the settings pane, not in the list of sections beside it.
+fn visible_label_in(output: &egui::FullOutput, label: &str) -> egui::Rect {
+    let left = shell::RAIL_WIDTH + SIDEBAR_WIDTH;
+    painted_text(output)
+        .into_iter()
+        .find(|(said, place, _)| said == label && place.left() > left)
+        .unwrap_or_else(|| panic!("missing {label}"))
+        .1
+}
+
+#[test]
+fn the_wait_can_be_given_up_in_every_way() {
+    type Way = (&'static str, fn(&mut Window));
+    let ways: [Way; 7] = [
+        ("Escape", |w| {
+            w.press(Key::Escape, Modifiers::NONE);
+        }),
+        ("a press on the same key", |w| {
+            w.click("Back 5 seconds: Press a key");
+        }),
+        ("a press elsewhere", |w| {
+            w.click_at(egui::pos2(700., 640.));
+        }),
+        ("another section", |w| {
+            w.app.select_settings_section(SettingsSection::Language);
+            w.draw(vec![]);
+        }),
+        ("another page", |w| {
+            w.app.shell.page = shell::Page::Albums;
+            w.draw(vec![]);
+        }),
+        ("a search", |w| {
+            w.app.settings_query = "key".into();
+            w.draw(vec![]);
+        }),
+        ("another window", |w| {
+            w.focused = false;
+            w.draw(vec![]);
+            w.focused = true;
+        }),
+    ];
+    for (name, give_up) in ways {
+        let mut window = Window::new();
+        window.click("Back 5 seconds: J");
+        give_up(&mut window);
+        // The keys do again what they always did, and no more than that.
+        assert!(!window.answers(Key::B, Modifiers::NONE), "{name}");
+        assert!(window.answers(Key::J, Modifiers::NONE), "{name}");
+        assert_eq!(window.keys(), Shortcuts::default(), "{name}");
+    }
+    // A press on another key waits for that one instead.
+    let mut window = Window::new();
+    window.click("Back 5 seconds: J");
+    let output = window.click("Forward 5 seconds: L");
+    assert!(has(&output, "Back 5 seconds: J"));
+    assert!(has(&output, "Forward 5 seconds: Press a key"));
+    window.press(Key::Escape, Modifiers::NONE);
+
+    window.click("Hold orientation: H");
+    let output = window.press(Key::Backspace, Modifiers::NONE);
+    assert_eq!(window.label(Action::Hold), None);
+    assert!(has(&output, "Hold orientation: Not set"));
+    // The second of two keys goes on its own.
+    window.click("Play or pause: Space");
+    window.press(Key::Delete, Modifiers::NONE);
+    assert_eq!(window.label(Action::PlayPause).as_deref(), Some("K"));
+}
+
+#[test]
+fn a_key_can_be_changed_without_a_mouse() {
+    let mut window = Window::new();
+    let mut output = window.draw(vec![]);
+    for _ in 0..80 {
+        if held_by(&output).as_deref() == Some("Turn left: ←") {
+            break;
+        }
+        output = window.press(Key::Tab, Modifiers::NONE);
+    }
+    assert_eq!(held_by(&output).as_deref(), Some("Turn left: ←"));
+    // Held down, the key that starts it does not count as an answer.
+    let enter = |repeat| Event::Key {
+        key: Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat,
+        modifiers: Modifiers::NONE,
+    };
+    window.draw(vec![enter(false)]);
+    window.draw(vec![enter(true)]);
+    window.draw(vec![]);
+    // The arrows and Tab move nothing while it waits.
+    for key in [Key::ArrowRight, Key::Tab] {
+        let output = window.press(key, Modifiers::NONE);
+        assert_eq!(
+            held_by(&output).as_deref(),
+            Some("Turn left: Press a key"),
+            "{key:?}"
+        );
+    }
+    let output = window.press(Key::B, Modifiers::NONE);
+    assert_eq!(held_by(&output).as_deref(), Some("Turn left: B"));
+}
+
+/// The names, notes and keys of every state, in the widths the page has.
+#[test]
+fn every_state_of_the_page_fits() {
+    let mut window = Window::new();
+    let long = Modifiers::COMMAND | Modifiers::ALT | Modifiers::SHIFT;
+    for lang in crate::i18n::Language::ALL {
+        crate::i18n::with_language(lang, || {
+            for width in [920., 1024., 1134., 1181., 1512.] {
+                // As high as the whole page, so that no row is scrolled away.
+                window.size = vec2(width, 1200.);
+                window.app.preferences.shortcuts = Shortcuts::default();
+                let none = tr::shortcuts_none();
+                check(&window.draw(vec![]), &window, "usual");
+                for (action, name) in Action::ALL.map(|action| (action, action.name())) {
+                    let usual = window.label(action).unwrap();
+                    let output = window.click(&format!("{name}: {usual}"));
+                    check(&output, &window, "waiting");
+                    for (key, held) in [
+                        (Key::Enter, long),
+                        (Key::PageDown, Modifiers::SHIFT),
+                        // Whichever of the two is not its own is taken.
+                        (Key::J, Modifiers::NONE),
+                        (Key::H, Modifiers::NONE),
+                    ] {
+                        if window.app.preferences.shortcuts != Shortcuts::default() {
+                            break;
+                        }
+                        let output = window.press(key, held);
+                        check(&output, &window, "refused");
+                    }
+                    window.press(Key::Escape, Modifiers::NONE);
+                    window.app.preferences.shortcuts = Shortcuts::default();
+                    // A key too long for its box, and none at all.
+                    window.click(&format!("{name}: {usual}"));
+                    let long = if action.turns() {
+                        Modifiers::COMMAND | Modifiers::ALT
+                    } else {
+                        long
+                    };
+                    let output = window.press(Key::PageDown, long);
+                    assert_ne!(window.keys(), Shortcuts::default());
+                    if action != Action::PlayPause {
+                        check(&output, &window, "long");
+                    }
+                    let label = window.label(action).unwrap();
+                    window.click(&format!("{name}: {label}"));
+                    let output = window.press(Key::Delete, Modifiers::NONE);
+                    assert!(has(&output, &format!("{name}: {none}")));
+                    check(&output, &window, "none");
+                    window.app.preferences.shortcuts = Shortcuts::default();
+                }
+            }
+        });
+    }
+}
+
+/// Nothing in the pane is cut short, and every key ends where the controls of
+/// the settings do.
+fn check(output: &egui::FullOutput, window: &Window, state: &str) {
+    let left = shell::RAIL_WIDTH + SIDEBAR_WIDTH;
+    let pane = egui::Rect::from_min_max(
+        egui::pos2(left, shell::TOP_BAND),
+        window.size.to_pos2() - vec2(0., shell::BOTTOM_BAND),
+    );
+    for shape in &output.shapes {
+        if let egui::Shape::Text(text) = &shape.shape
+            && pane.contains(text.visual_bounding_rect().center())
+        {
+            let words = &text.galley.job.text;
+            assert!(!text.galley.elided, "{state}: {words} at {}", window.size.x);
+        }
+    }
+    let middle = pane.center().x.round();
+    let ends = if form::paired(pane) {
+        vec![middle, pane.right()]
+    } else {
+        vec![pane.right()]
+    };
+    let slot = form::Cell::whole(pane).slot(0).width() + form::GAP;
+    let boxes = crate::ui_kit::tests::boxes(output, pane, 30.);
+    assert!(boxes.len() >= Action::ALL.len(), "{state}: {}", boxes.len());
+    for area in boxes {
+        assert!(
+            ends.iter().any(|end| {
+                let off = end - form::GAP - area.right();
+                off.abs() < 0.6 || (off - slot).abs() < 0.6
+            }),
+            "{state}: {area:?} at {}",
+            window.size.x
+        );
+    }
+}

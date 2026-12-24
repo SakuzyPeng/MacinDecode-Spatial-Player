@@ -106,6 +106,7 @@ pub struct AppPreferences {
     pub meter_readout: MeterReadout,
     pub skins: crate::skin_library::Preferences,
     pub manual_head: [f32; 3],
+    pub shortcuts: crate::shortcuts::Shortcuts,
     #[serde(with = "crate::playlist::native_path")]
     pub last_directory: PathBuf,
 }
@@ -134,6 +135,7 @@ impl Default for AppPreferences {
             meter_readout: MeterReadout::Fast,
             skins: crate::skin_library::Preferences::default(),
             manual_head: [0.0; 3],
+            shortcuts: crate::shortcuts::Shortcuts::default(),
             last_directory: PathBuf::new(),
         }
     }
