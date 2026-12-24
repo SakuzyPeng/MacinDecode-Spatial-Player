@@ -258,7 +258,7 @@ impl PlayerApp {
     }
 
     pub(in crate::app) fn lyric_menu_name(&self) -> String {
-        let assets = self.current_assets();
+        let assets = self.display_assets();
         let style = self.preferences.lyrics.style;
         if assets.is_some_and(|a| a.lyrics.is_some()) {
             match style.mode {

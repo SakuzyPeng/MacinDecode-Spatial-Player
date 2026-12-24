@@ -499,6 +499,8 @@ fn an_album_keeps_its_cover_while_the_next_file_is_read() {
     }
     let entries = app.library.browse.as_ref().unwrap().entries.clone();
     let key = crate::library::cover_key(&std::fs::read(dir.path().join("cover.png")).unwrap());
+    app.preferences.lyrics.style.wall_cover = true;
+    app.preferences.lyrics.switch_ms = 0;
     // The decoder beats the probe on a newly added album.
     probe_cover(&mut app, entries[0].media, None);
     let _ = ui_frame(&mut app, &ctx, 0., vec![]);
@@ -516,8 +518,16 @@ fn an_album_keeps_its_cover_while_the_next_file_is_read() {
     };
     let next = switch(&mut app, &entries[1]);
     assert_eq!(drawn(&next, &ctx), first);
+    assert_eq!(app.display_mode(), crate::lyrics::Mode::Subtitles);
+    let mut front = app.playback_lyrics(&ctx, 1.6).unwrap();
+    let _ = scene3d::screen::place(app.camera, None, Some(&mut front), 0);
+    assert!(front.album_plane.is_some() && front.cover.is_some());
+    assert_eq!(front.assets.art_key.as_ref(), Some(&key));
+    assert!(front.assets.title.is_empty() && front.assets.lyrics.is_none());
+    assert!(app.lyrics.load.pending());
     // Another album has to wait for its own.
     let other = switch(&mut app, &entries[2]);
+    assert!(app.playback_lyrics(&ctx, 1.6).is_none());
     let (_, opening) = window(&other);
     assert!((opening.width() - opening.height()).abs() < 0.01);
     let picture = other.shapes.iter().any(|s| {
@@ -525,6 +535,31 @@ fn an_album_keeps_its_cover_while_the_next_file_is_read() {
             if mesh.texture_id != egui::TextureId::default())
     });
     assert!(!picture, "the last album's cover is still there");
+}
+
+#[test]
+fn a_scene_without_the_sidebar_can_hold_its_own_cover_until_the_file_arrives() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = load_track(dir.path(), false, [24, 36]);
+    app.preferences.lyrics.style.mode = crate::lyrics::Mode::Page;
+    let first = app.playback_lyrics(&ctx, 1.6).unwrap().assets;
+    assert!(!first.title.is_empty());
+    let media = app.cursor.as_ref().unwrap().entry.media;
+    probe_cover(&mut app, media, first.art_key.as_deref());
+    hold_load(&mut app, &ctx);
+    let pending = app.playback_lyrics(&ctx, 1.6).unwrap().assets;
+    assert!(pending.title.is_empty());
+    assert!(Arc::ptr_eq(
+        first.art.as_ref().unwrap(),
+        pending.art.as_ref().unwrap()
+    ));
+    // A completed load with no artwork supersedes even a matching cached key.
+    std::fs::remove_file(dir.path().join("cover.png")).unwrap();
+    app.lyrics.load = crate::lyrics::Loader::default();
+    app.sync_lyrics(&ctx);
+    until(&mut app, &ctx, |a| !a.lyrics.load.pending());
+    assert!(app.playback_lyrics(&ctx, 1.6).is_none());
+    assert_eq!(app.cover_size(), egui::Vec2::splat(1.));
 }
 
 #[test]

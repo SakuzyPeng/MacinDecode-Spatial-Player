@@ -4,9 +4,8 @@ pub(super) use inspector::{offset_controls, plain_pager};
 mod stage;
 use super::{DialogWake, PlayerApp, egui};
 use crate::i18n::{Text, tr};
-use crate::lyrics::{Link, Loader};
 use crate::lyrics::{
-    Mode, TrackArtwork,
+    Assets, Link, Loader, Mode,
     layout::{Frame, Pose},
     milliseconds,
 };
@@ -26,9 +25,9 @@ struct Picker {
 
 /// The cover on screen and the copies of it drawn so far.
 struct Shown {
-    art: Arc<TrackArtwork>,
-    /// Derived from the picture itself, independent of the library probe.
-    key: Option<String>,
+    /// Only the picture and its key. A waiting stage must never display the
+    /// previous track's lyrics, title or artist.
+    album: Arc<Assets>,
     copies: Vec<(usize, egui::TextureHandle)>,
 }
 
@@ -222,16 +221,14 @@ impl PlayerApp {
         };
         Some(milliseconds(sample, metrics.sample_rate()))
     }
-    fn display_style(&self) -> crate::lyrics::Style {
+    pub(super) fn display_mode(&self) -> Mode {
         self.preferences
             .lyrics
             .style
-            .for_assets(self.current_assets().map(Arc::as_ref))
+            .for_assets(self.display_assets().map(Arc::as_ref))
+            .mode
     }
-    pub(super) fn display_mode(&self) -> Mode {
-        self.display_style().mode
-    }
-    fn current_assets(&self) -> Option<&Arc<crate::lyrics::Assets>> {
+    fn current_assets(&self) -> Option<&Arc<Assets>> {
         if self.demo
             || self.lyrics.load.request != Some(self.decoder.request_id())
             || self.cursor.as_ref()?.entry.source.path() != self.lyrics.load.path
@@ -240,9 +237,17 @@ impl PlayerApp {
         }
         self.lyrics.load.get()
     }
+    /// The temporary picture belongs to the player only. The inspector and
+    /// export continue to follow the actual request and its completion.
+    fn display_assets(&self) -> Option<&Arc<Assets>> {
+        self.current_assets().or_else(|| self.shared_album())
+    }
     pub(super) fn playback_lyrics(&mut self, ctx: &egui::Context, aspect: f32) -> Option<Frame> {
-        let assets = self.current_assets()?.clone();
-        let mut style = self.display_style();
+        // The inspector can displace the sidebar, leaving the scene as the
+        // only place that has seen the current picture.
+        self.sync_cover();
+        let assets = self.display_assets()?.clone();
+        let mut style = self.preferences.lyrics.style.for_assets(Some(&assets));
         self.lyrics.expire_browse(ctx, style.mode);
         let duration = self.motion_duration(ctx);
         if reduced(ctx) {
@@ -277,46 +282,61 @@ impl PlayerApp {
         self.playing_info()?.1.cover.clone()
     }
 
+    fn shared_album(&self) -> Option<&Arc<Assets>> {
+        let album = &self.lyrics.shown.as_ref()?.album;
+        (album.art_key.as_deref()? == self.cover_key()?).then_some(album)
+    }
+
     /// Drop the last track's cover unless this one has the same: an album then
     /// keeps it on screen while the next file is read.
     fn release_cover(&mut self) {
-        let key = self.cover_key();
-        self.lyrics
-            .shown
-            .take_if(|shown| key.is_none() || shown.key != key);
+        if self.shared_album().is_none() {
+            self.lyrics.shown = None;
+        }
     }
 
     /// The track's own cover, or until its file is read the same one from the
     /// last track.
-    fn shown_cover(&mut self) -> Option<&mut Shown> {
+    fn sync_cover(&mut self) {
         if let Some(assets) = self.current_assets() {
-            let same = match (&self.lyrics.shown, &assets.art) {
-                (Some(shown), Some(art)) => Arc::ptr_eq(&shown.art, art),
-                (shown, art) => shown.is_none() && art.is_none(),
-            };
-            if !same {
-                self.lyrics.shown = assets.art.as_ref().map(|art| Shown {
-                    art: art.clone(),
-                    key: assets.art_key.clone(),
-                    copies: Vec::new(),
-                });
+            let previous = self
+                .lyrics
+                .shown
+                .as_ref()
+                .and_then(|s| s.album.art.as_ref());
+            if let (Some(old), Some(new)) = (previous, &assets.art)
+                && Arc::ptr_eq(old, new)
+            {
+                return;
             }
+            self.lyrics.shown = assets.art.as_ref().map(|art| Shown {
+                album: Arc::new(Assets {
+                    art: Some(art.clone()),
+                    art_key: assets.art_key.clone(),
+                    ..Default::default()
+                }),
+                copies: Vec::new(),
+            });
         } else {
             self.release_cover();
         }
-        self.lyrics.shown.as_mut()
     }
 
     /// The proportions of the cover. The library's thumbnails are square, and
     /// so is an empty window.
     pub(super) fn cover_size(&mut self) -> egui::Vec2 {
+        self.sync_cover();
         #[allow(
             clippy::cast_precision_loss,
             reason = "cover edges are at most 2048 px"
         )]
-        self.shown_cover().map_or(egui::Vec2::splat(1.), |shown| {
-            shown.art.size.map(|edge| edge as f32).into()
-        })
+        self.lyrics
+            .shown
+            .as_ref()
+            .and_then(|s| s.album.art.as_ref())
+            .map_or(egui::Vec2::splat(1.), |art| {
+                art.size.map(|edge| edge as f32).into()
+            })
     }
 
     /// The track's own cover to be drawn at `size`, in the smallest copy that
@@ -326,14 +346,15 @@ impl PlayerApp {
         ctx: &egui::Context,
         size: egui::Vec2,
     ) -> Option<egui::TextureHandle> {
-        let shown = self.shown_cover()?;
+        self.sync_cover();
+        let shown = self.lyrics.shown.as_mut()?;
+        let art = shown.album.art.as_ref()?;
         let wanted = size * ctx.pixels_per_point();
         #[allow(
             clippy::cast_precision_loss,
             reason = "cover edges are at most 2048 px"
         )]
-        let level = shown
-            .art
+        let level = art
             .levels()
             .take_while(|([width, height], _)| {
                 *width as f32 >= wanted.x && *height as f32 >= wanted.y
@@ -343,7 +364,7 @@ impl PlayerApp {
         if let Some((_, copy)) = shown.copies.iter().find(|(drawn, _)| *drawn == level) {
             return Some(copy.clone());
         }
-        let (size, rgba) = shown.art.levels().nth(level)?;
+        let (size, rgba) = art.levels().nth(level)?;
         let image = egui::ColorImage::from_rgba_unmultiplied(size.map(|n| n as usize), rgba);
         let copy = ctx.load_texture("Album cover", image, egui::TextureOptions::LINEAR);
         shown.copies.push((level, copy.clone()));
