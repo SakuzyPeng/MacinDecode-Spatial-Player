@@ -73,6 +73,25 @@ impl Page {
         }
     }
 
+    /// Move across several frames so the Reset link appears while the
+    /// slider or number still owns the pointer.
+    fn drag_left(&mut self, start: egui::Pos2) {
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        self.frame(vec![egui::Event::PointerMoved(start)]);
+        self.frame(vec![button(start, true)]);
+        let mut pos = start;
+        for _ in 0..5 {
+            pos.x -= 8.;
+            self.frame(vec![egui::Event::PointerMoved(pos)]);
+        }
+        self.frame(vec![button(pos, false)]);
+    }
+
     fn wheel(&mut self, pos: egui::Pos2, delta: f32) -> f32 {
         self.frame(vec![
             egui::Event::PointerMoved(pos),
@@ -174,6 +193,40 @@ fn visible_speakers(output: &egui::FullOutput) -> Vec<String> {
             _ => None,
         })
         .collect()
+}
+
+#[test]
+fn reset_appearing_does_not_interrupt_level_drags() {
+    let mut page = Page {
+        width: 896.,
+        ..Page::new()
+    };
+    let open = page.open();
+    let slider = open
+        .platform_output
+        .accesskit_update
+        .as_ref()
+        .unwrap()
+        .nodes
+        .iter()
+        .filter(|(_, n)| n.role() == egui::accesskit::Role::Slider)
+        .map(|(_, n)| bounds(n))
+        .min_by(|a, b| a.left().total_cmp(&b.left()))
+        .unwrap();
+    // 0 dB lies five sixths of the way up the −30 to +6 dB rail.
+    page.drag_left(slider.lerp_inside(egui::vec2(0.8, 0.5)));
+    assert!(page.draft.early.db <= -10);
+    assert_eq!(page.draft.late.db, 0);
+
+    let (frame, _) = page.frame(vec![]);
+    let minus = in_row(&frame, "M+030", "−")[0];
+    let plus = in_row(&frame, "M+030", "+")[0];
+    page.drag_left(minus.union(plus).center());
+    for code in ["M+030", "M-030"] {
+        let levels = page.draft.channel(code);
+        assert_eq!(levels.early.db, -10);
+        assert_eq!(levels.late.db, 0);
+    }
 }
 
 #[test]

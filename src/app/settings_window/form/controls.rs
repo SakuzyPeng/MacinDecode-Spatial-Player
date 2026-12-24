@@ -15,20 +15,28 @@ fn frame(ui: &Ui, area: Rect, fill: Color32, edge: Color32) {
 
 /// Text that acts where it stands, such as the way to a renderer's own page.
 /// `at` is its left end at half its height.
-pub(crate) fn link(ui: &mut Ui, at: egui::Pos2, id: Id, label: &str, enabled: bool) -> Response {
+pub(crate) fn link(ui: &Ui, at: egui::Pos2, id: Id, label: &str, enabled: bool) -> Response {
     let width = text_width(ui, label, NOTE_SIZE);
     let area = Rect::from_min_size(at - vec2(4., 9.), vec2(width + 8., 18.));
-    let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(area));
+    // Reset appears mid-drag. Creating a child here would shift the automatic
+    // IDs of the slider and number editor that still own the pointer.
+    let enabled = enabled && ui.is_enabled();
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let response = ui.interact(area, id, sense);
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Link, enabled, label));
     if !enabled {
-        inner.disable();
+        line(ui, at, f32::INFINITY, label, NOTE_SIZE, theme::MUTED);
+        return response;
     }
-    let response = inner.interact(area, id, Sense::click());
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Link, inner.is_enabled(), label));
     let ink = theme::ACCENT_TEXT;
-    line(&inner, at, f32::INFINITY, label, NOTE_SIZE, ink);
-    if inner.is_enabled() && (response.hovered() || response.has_focus()) {
+    line(ui, at, f32::INFINITY, label, NOTE_SIZE, ink);
+    if response.hovered() || response.has_focus() {
         let y = at.y + 7.;
-        pages::hline(inner.painter(), at.x, at.x + width, y, ink);
+        pages::hline(ui.painter(), at.x, at.x + width, y, ink);
     }
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
