@@ -76,7 +76,8 @@ fn paper() -> ColorImage {
 /// The picture at its own ratio, as large as `area` allows, on whole pixels.
 pub(super) fn fit(picture: Vec2, area: Rect, scale: f32) -> Rect {
     let size = picture * (area.width() / picture.x).min(area.height() / picture.y);
-    Rect::from_center_size(area.center(), size.max(Vec2::ZERO)).round_to_pixels(scale)
+    // A very thin panorama can round to zero pixels on the short axis.
+    Rect::from_center_size(area.center(), size.max(Vec2::splat(1. / scale))).round_to_pixels(scale)
 }
 
 /// What surrounds the picture: the cut, a strip of plain paper and the line.

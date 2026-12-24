@@ -347,8 +347,9 @@ impl PlayerApp {
         );
         let sheet = board.with_max_y(board.bottom() - 1.);
         self.board.paint(&painter, sheet);
-        let picture = mount::fit(size, sheet.shrink(INSET), ui.pixels_per_point());
-        let visible = picture.width().min(picture.height()) >= 24.;
+        let slot = sheet.shrink(INSET);
+        let picture = mount::fit(size, slot, ui.pixels_per_point());
+        let visible = slot.size().min_elem() >= 24.;
         self.set_cover_dock(visible.then_some(picture));
         if visible {
             mount::window(&painter, picture);

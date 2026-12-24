@@ -321,6 +321,29 @@ fn covers_are_mounted_in_line_with_the_buttons_and_portraits_grow_with_the_windo
     assert!(square[4].3.width() > 210.);
 }
 
+#[test]
+fn narrow_covers_stay_visible_and_clickable_in_the_full_slot() {
+    for shape in [[1600, 100], [1, 2048]] {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, ctx) = load_track(dir.path(), false, shape);
+        app.preferences.lyrics.switch_ms = 0;
+        let _ = ui_frame(&mut app, &ctx, 0., vec![]);
+        let frame = ui_frame(&mut app, &ctx, 0.1, vec![]);
+        let picture = art(&frame);
+        assert!(picture.size().max_elem() > 250.);
+        assert!((1. ..24.).contains(&picture.size().min_elem()));
+        assert_eq!(window(&frame).1, picture);
+        let offset = if shape[0] > shape[1] {
+            egui::vec2(0., 10.)
+        } else {
+            egui::vec2(10., 0.)
+        };
+        click_widget(&mut app, &ctx, picture.center() + offset, 0.2);
+        let _ = ui_frame(&mut app, &ctx, 0.4, vec![]);
+        assert!(ctx.memory(|m| m.top_modal_layer().is_some()), "{shape:?}");
+    }
+}
+
 /// The cover's place on screen and the size of the texture it is drawn from.
 fn drawn(frame: &egui::FullOutput, ctx: &egui::Context) -> (egui::Rect, [usize; 2]) {
     let (bounds, id) = frame

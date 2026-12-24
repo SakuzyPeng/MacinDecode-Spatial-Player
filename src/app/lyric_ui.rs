@@ -375,8 +375,11 @@ impl PlayerApp {
     }
 
     pub(super) fn cover_zoom_button(&mut self, ui: &egui::Ui, rect: egui::Rect) {
+        // Keep narrow prints clickable. The animation still starts at the picture.
+        let hit =
+            egui::Rect::from_center_size(rect.center(), rect.size().max(egui::Vec2::splat(24.)));
         if ui
-            .interact(rect, ui.id().with("docked-cover"), egui::Sense::click())
+            .interact(hit, ui.id().with("docked-cover"), egui::Sense::click())
             .on_hover_cursor(egui::CursorIcon::ZoomIn)
             .clicked()
         {
