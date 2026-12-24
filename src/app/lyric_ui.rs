@@ -102,7 +102,11 @@ impl PlayerApp {
         });
         if self.lyrics.load.get().is_none() {
             self.release_cover();
-            self.lyrics.zoom = false;
+            // A click on a thumbnail can open the dialog during this load.
+            // Starting a different request below still closes it.
+            if !self.lyrics.load.pending() {
+                self.lyrics.zoom = false;
+            }
             self.lyrics.follow_playback();
         }
         let prefs = &mut self.preferences.lyrics;
@@ -358,7 +362,8 @@ impl PlayerApp {
             let sizes = crate::library::COVER_SIZES;
             #[allow(clippy::cast_precision_loss, reason = "thumbnail edges")]
             let thumbnail = sizes.iter().find(|size| **size as f32 >= edge);
-            self.covers.get(ctx, &key, *thumbnail.unwrap_or(&sizes[2]))
+            self.covers
+                .get_or_cached(ctx, &key, *thumbnail.unwrap_or(&sizes[2]))
         })
     }
 

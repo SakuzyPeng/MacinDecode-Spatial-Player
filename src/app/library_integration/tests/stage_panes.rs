@@ -426,6 +426,57 @@ fn covers_are_drawn_from_the_smallest_copy_that_is_large_enough() {
 }
 
 #[test]
+fn a_cached_thumbnail_opens_on_the_first_click_and_upgrades_in_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = load_display_track(dir.path(), true);
+    app.shell.stage_pane = Pane::Queue;
+    app.preferences.lyrics.switch_ms = 0;
+    let entry = &app.cursor.as_ref().unwrap().entry;
+    let info = crate::library::MediaInfo {
+        cover: Some("cached".into()),
+        ..Default::default()
+    };
+    app.library.media_info.insert(entry.media, info.into());
+    // Hold the full picture back while the queue and dialog read thumbnails.
+    app.lyrics.load = crate::lyrics::Loader::default();
+    app.lyrics.load.request = Some(app.decoder.request_id());
+    app.lyrics.load.path = entry.source.path().to_owned();
+    let covers = dir.path().join("covers");
+    std::fs::create_dir_all(&covers).unwrap();
+    for side in [64, 512] {
+        image::DynamicImage::new_rgb8(side, side)
+            .save(crate::library::cover_path(&covers, "cached", side))
+            .unwrap();
+    }
+
+    let deadline = Instant::now() + Duration::from_secs(4);
+    let mut time = 0.;
+    while app.docked_cover(&ctx, egui::Vec2::splat(38.)).is_none() {
+        assert!(Instant::now() < deadline);
+        let _ = ui_frame(&mut app, &ctx, time, vec![]);
+        time += 0.01;
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let (place, size) = drawn(&ui_frame(&mut app, &ctx, time, vec![]), &ctx);
+    assert_eq!(size, [64; 2]);
+    click_widget(&mut app, &ctx, place.center(), time + 0.1);
+    time += 0.2;
+    loop {
+        assert!(Instant::now() < deadline);
+        app.sync_lyrics(&ctx);
+        let frame = ui_frame(&mut app, &ctx, time, vec![]);
+        assert!(ctx.memory(|m| m.top_modal_layer().is_some()));
+        let (bounds, size) = drawn(&frame, &ctx);
+        if size == [512; 2] {
+            assert!(bounds.width() > 500.);
+            break;
+        }
+        time += 0.01;
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
 fn an_album_keeps_its_cover_while_the_next_file_is_read() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, ctx) = load_track(dir.path(), false, [24, 36]);
