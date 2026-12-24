@@ -194,8 +194,8 @@ eframe runs **no egui pass at all** while the window is minimized or hidden, so 
 repaint requests, and `ui()` only draws. `tick()` order is `poll_library` → the four managed-folder
 pickers (`poll_sofa_picker`, `poll_hptf_picker`, `poll_room_picker`, `poll_skin_picker`) →
 `sync_inspection` → `sync_decoder` → (`restore_session_seek` or `sync_output`) →
-`LibraryController::report_playback` → `tick_leveling` → `sync_lyrics` → `persist_state`. A demo that
-the current output settings cannot play skips `sync_decoder` and `sync_output` and only polls the
+`LibraryController::report_playback` → `tick_leveling` → `sync_lyrics` → `time_notice` →
+`persist_state`. A demo that the current output settings cannot play skips `sync_decoder` and `sync_output` and only polls the
 output. The order matters: `sync_output` reads the decoder's phase and current key, and calls
 `sync_leveling` before configuring an output so that Wait can hold playback until the track's gain is
 known. `tick_leveling` keeps batch measurements running with no output device and while the window is
@@ -267,8 +267,9 @@ for a restored paused track, the scene preview or the export preview.
 `ui()` draws one page at a time (`app::shell::Page`). The stage page (`app::stage_page` for its left
 column, plus `draw_meter_bank` and `draw_scene`) takes the whole window. The column's `Pane` switches
 between artwork, the playback queue, bitstream fields and live diagnostics. The library and stage share
-queue rows. The sidebar and separate windows share inspection results and diagnostic readings, with
-independent visibility. Placing artwork on the wall keeps the sidebar cover available for zoom. Every
+queue rows. The bitstream pane and its window share inspection results, with independent visibility. The
+diagnostics are a pane only; `app::diagnostics::Report` is one list, drawn and copied from. Placing
+artwork on the wall keeps the sidebar cover available for zoom. Every
 other page sits between the 84 px navigation rail and the 93 px playback bar (`app::shell`).
 `app::pages` draws the albums wall, an album, songs, artists, an artist, search, favourites and
 playlists from the immutable `library::catalog::Catalog`, which `player-library` rebuilds when it goes
@@ -289,8 +290,13 @@ at its own ratio in a window cut out of it. `lyrics::paint` cuts the same window
 `Frame::cover` is the picture alone and `Frame::mount` what surrounds it; place text beside the mount, not the
 picture. Black bars inside a picture belong to it and are never trimmed.
 
-Only three things open a separate viewport: Bitstream details, Playback diagnostics
-(`draw_bitstream_details_window` / `draw_diagnostics_window` in `app.rs`) and Export Video. Everything
+A track that simply plays has no status text: `StatusLine` (`app.rs`) is `Quiet`, and its readings are in the
+diagnostics. A `Notice` — work in progress, or something this track or build cannot do — appears once it has stood
+for `NOTICE_DELAY`, a `Warning` at once and on the playback bar too. On the stage a message takes one more row of
+the table under the cover (`draw_stage_message`), and the cover never moves for it.
+
+Only two things open a separate viewport: Bitstream details (`draw_bitstream_details_window` in `app.rs`, which is
+also how the playlists page looks into a file that isn't playing) and Export Video. Everything
 else is drawn in the main window, whatever its module is called: settings (`app::settings_window`) is a
 page, the PoseBridge tools (`posebridge/ui.rs`) sit in its Head section, Manage playlists
 (`playlist_ui/manager.rs`) replaces the right-hand playlist pane, and the queue and lyrics are side
@@ -312,11 +318,9 @@ its own. A long explanation is the hint, a name or a note is never cut at any su
 fit becomes a menu, and a button with nothing to do is only its name. Dialogs over the page take the place of the
 left half and its button slots.
 
-The stage column's diagnostics pane and the export inspector run inside
-`ui_kit::ruled`, a UI-thread scope in which `card` / `card_flush` / `hairline` draw ruled regions rather
-than boxes. The separate diagnostics window and the stage pane share one ordered list of readings
-(`app::diagnostics`); the window sets them as table rows on `settings_rows::Readings`, the columns the
-bitstream window uses too.
+The export inspector runs inside `ui_kit::ruled`, a UI-thread scope in which `card_flush` / `hairline`
+draw ruled regions rather than boxes. The stage's bitstream and diagnostics panes begin with the same band
+(`stage_page::pane_band`, with `pane_copy` at its end); the bitstream window is laid out on `settings_rows::Readings`.
 Settings search matches a hand-written index (`app::settings_window::search`), since a closed
 section draws nothing. Design A's rules (no rounded corners or circles, ruled regions, the 57/93 px
 bands, boxed controls, `theme` tokens only) are in `docs/LIBRARY_PLAN.md`. The test harness draws pages

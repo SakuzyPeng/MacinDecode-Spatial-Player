@@ -53,7 +53,7 @@ MacinRender 系统空间音频／软件双耳输出。MacinRender 还在不打�
 - 窗口外壳在 `app::shell`：左侧导航栏、底部播放条和页面切换（`Page`）。`app::pages` 画专辑、歌曲、艺人、搜索、收藏和播放列表页，
   只读不可变的曲库快照，从曲库播放时经 `Mutation::PlayNow` 写入系统列表「正在播放」，事务提交后才开始播放；
   `app::stage_page::Pane` 切换左栏的封面、播放队列、码流详情和诊断。队列读取播放列表快照，码流面板复用当前文件的检查报告，
-  诊断与场景、表带共享本帧的场景镜像。独立窗口的开关与左栏选择互相独立。设置页复用原设置窗口的各分区。
+  诊断与场景、表带共享本帧的场景镜像。码流详情窗口的开关与左栏选择互相独立。设置页复用原设置窗口的各分区。
   `preferences` 管理版本化 JSON、原子替换、备份与应用数据目录锁，详见 [播放列表与持久化](PLAYLISTS.md)；
 - `inspection` 在常驻的 `media-inspection` 线程上按 `media::MediaCodec` 分派到 `macindecode-ac4-inspect`、
   APAC 容器元数据或 `decoder::eac3::inspect`，缓存 owned report，不阻塞 GUI；过期请求被取消；
@@ -331,8 +331,8 @@ EOS、不再轮询 decoder，也能进入恢复流程。已经锁定的同一错
 - **时间累进带亚帧余数**，并把单次 tick 截到 0.25 秒。48 kHz 下 16 ms 恰好是 768 帧，但帧时间不保证
   整除，每 tick 丢掉余数会让预览可测量地走慢；截断则是防止窗口被拖住几秒后一次性冲掉整个缓冲。
 
-`OutputSnapshot::is_preview()` 让 UI 说实话：设备标签是 `Scene preview · no audio output`，状态行也
-换成对应措辞。相位仍然走 Ready/Playing/Paused/Ended/Failed，因为传输控件、时间轴和重绘节奏本来就该
+`OutputSnapshot::is_preview()` 让 UI 说实话：设备标签是 `Scene preview · no audio output`，信息表上方一直
+写着没有音频输出。相位仍然走 Ready/Playing/Paused/Ended/Failed，因为传输控件、时间轴和重绘节奏本来就该
 一视同仁。清空预览同时重置输出快照并更新 revision，删除文件后不会残留可播放状态。
 
 Windows 上不构造预览：那里 render source 拥有 FIFO，多一个消费者就是在和音频抢数据。
@@ -344,7 +344,7 @@ Windows 上不构造预览：那里 render source 拥有 FIFO，多一个消费�
 看到的演示曲目与看到一次解码完全一样——没有一个消费者为它改过一行。
 
 **它不是 AC-4，也不假装是。** 合成从 Core 之后插入，所以它验证不了解码器的任何一行。
-`DecodeContainer::Generated` 的标签就是 `built-in demo`，状态行照实显示。它与文件共用同一个
+`DecodeContainer::Generated` 的标签就是 `built-in demo`，诊断照实显示。它与文件共用同一个
 `PlaybackKey`、同一条 FIFO、同一套相位和 EOS；`PlaybackSource` 在控制器一层区分两者，
 `media::MediaSource` 保持纯文件语义——演示曲目没有路径，给它编一个就等于让库、文件目录和重定位
 对话框各自把它当成一个失踪的文件。
