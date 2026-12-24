@@ -836,8 +836,14 @@ fn transport_shortcuts_and_buttons_step_five_seconds_on_the_source_clock() {
     press(&mut app, Key::J);
     assert_eq!(target(&app), at + step);
     until(&mut app, &ctx, |a| {
-        a.output.snapshot().phase() == OutputPhase::Paused
-            && a.output.snapshot().playhead_frames() == at + step
+        let output = a.output.snapshot();
+        // After a seek a device waits as Paused, the scene preview as Ready.
+        let waiting = if output.is_preview() {
+            OutputPhase::Ready
+        } else {
+            OutputPhase::Paused
+        };
+        output.phase() == waiting && output.playhead_frames() == at + step
     });
     let _ = ui_frame(&mut app, &ctx, 1., vec![]);
     let output = ui_frame(&mut app, &ctx, 1.1, vec![]);
