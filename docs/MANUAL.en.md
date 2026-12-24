@@ -14,7 +14,7 @@ headphone compensation appears in only one of them, see [playback modes](#playba
 ## Contents
 
 - [The window](#the-window)
-  - [Playback shortcuts](#playback-shortcuts)
+  - [Keyboard shortcuts](#keyboard-shortcuts)
   - [System media controls](#system-media-controls)
 - [Interface language](#interface-language)
 - [Loudness normalization](#loudness-normalization)
@@ -63,16 +63,34 @@ Apart from the stage page, the window has three parts:
   playback bar and scrolls to the rest. Double-click a row to jump to it. **Open the whole list** closes
   the queue and takes you to that playlist. On the stage, the queue opens in the left column.
 
-### Playback shortcuts
+### Keyboard shortcuts
+
+These are the default keys. Change any of them under **Settings → Shortcuts**.
 
 | Action | macOS | Windows and Linux |
 | --- | --- | --- |
 | Play or pause | Space or `K` | Space or `K` |
 | Back / forward 5 seconds | `J` / `L` | `J` / `L` |
 | Previous / next track | `⌘ ←` / `⌘ →` | `Ctrl ←` / `Ctrl →` |
+| Turn left / right | `←` / `→` | `←` / `→` |
+| Look up / down | `↑` / `↓` | `↑` / `↓` |
+| Recenter / hold orientation | `R` / `H` | `R` / `H` |
 
-These shortcuts work across the main window, including the stage. Text and number fields, open menus and modal dialogs keep their keyboard input.
+They work on every page of the main window. Text and number fields, open menus and modal dialogs keep their keyboard input.
+Turning, recentering and holding need the player to be in charge of the orientation: see
+[Head tracking and listener orientation](#head-tracking-and-listener-orientation).
 When the timeline is seekable, **−5** and **+5** beside Play make the same jumps. Repeated presses add up to the earliest seekable position or the end of the track. Seeking while paused leaves playback paused.
+
+**To change a key,** click its box and press the new key or combination. It works at once, and tooltips name the new one.
+Esc or a click elsewhere gives up. Backspace takes the key away and leaves the action without one. Play or pause can have
+two keys, every other action has one.
+
+- If another action has the key, the line under the name says which. Click **Use it here** to move it. The other action
+  is then **Not set**.
+- Esc, Enter, Tab, Delete and Backspace are kept for lists, dialogs and the window, and so are the combinations for
+  selecting all, the clipboard, the interface's size and quitting. The bottom of the page lists the usual ones.
+- With `Shift`, a turn takes a step of 1°, so its key cannot include `Shift`.
+- **Reset** appears beside an action whose key you changed. **Reset all** brings back every default.
 
 ### System media controls
 
@@ -1003,7 +1021,7 @@ beside the preview. With OSC or PoseBridge selected, the preview and angles are 
 Use **Recenter** while tracking.
 
 **Keys**, window-wide whenever nothing holds keyboard focus, and again only where the orientation is
-this program's:
+this program's. These are the defaults, which you can [change](#keyboard-shortcuts) under **Settings → Shortcuts**:
 
 | Key | Does |
 | --- | --- |

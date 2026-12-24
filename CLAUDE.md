@@ -247,14 +247,17 @@ each frame.
   socket and binds it only while OSC is selected and the output carries an orientation. It listens on
   loopback; accepting the network is never saved (`docs/MACINRENDER.md`).
 
-The main window answers two sets of keys on every page, both read in `ui()` before the panels: playback
-(`PlayerApp::transport_shortcuts` in `app/transport.rs`: Space or K, J and L, Command/Ctrl with the left and
-right arrows) and the listener (`app/head_puck.rs`). Playback keys give way to text entry, an open menu, a modal
-and a timeline drag, but not to a focused table row; listener keys are read only while
-`egui_wants_keyboard_input()` is false. A bare letter therefore never reaches a shortcut and a text field at once,
-and a new global key must not collide with either set. Other keys belong to one place — selection keys in the song
-and playlist tables, Escape on the stage column and in Manage playlists, Space and Escape in the export window
-(`export_window/timeline.rs`) — and check for an open popup or modal where they could act underneath one.
+The keys the main window answers to on every page are one table, `shortcuts::Shortcuts`, edited under Settings →
+Shortcuts (`app::shortcuts_page`) and stored in `preferences.shortcuts`. `PlayerApp::read_keys` reads them in `ui()`
+before the panels, for playback (`transport_shortcuts` in `app/transport.rs`) and for the listener
+(`app/head_puck.rs`). Playback keys give way to text entry, an open menu, a modal and a timeline drag, but not to a
+focused table row; listener keys are read only while `egui_wants_keyboard_input()` is false. A bare letter therefore
+never reaches a shortcut and a text field at once. A new global key is a new `Action` with its usual key, never an
+`egui::Key` compared on the spot, and text that names a key asks `Shortcuts::label` or `hint` instead of spelling it in
+the catalog. Other keys belong to one place — selection keys in the song and playlist tables, Escape on the stage
+column and in Manage playlists, Space and Escape in the export window (`export_window/timeline.rs`) — and check for an
+open popup or modal where they could act underneath one. `Chord::reserved` keeps those of the main window, and egui's
+own for zooming and quitting, out of the table; add to it when a list or a dialog gets another key.
 
 Every transport control goes through `app::transport` (`run_transport`): the playback bar, the keys and the
 system's media controls. `app::system_media` holds one system session for the main window. Its native callbacks

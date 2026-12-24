@@ -144,6 +144,7 @@ the checksum and build information attachments do not need to be installed. You 
    **Manage playlists** on the Playlists page create, rename, order and delete lists.
 4. Choose a playback mode on the **Settings** page, and an output device in the playback bar's device cell.
 5. Press Space to play or pause. Jump back or forward 5 seconds with `J` or `L`, or click **−5** or **+5** in the playback bar.
+   [Change the keys](docs/MANUAL.en.md#keyboard-shortcuts) under **Settings → Shortcuts**.
    Click the thumbnail on its left to open the **stage** and its 3D scene.
    macOS and Windows also support [headset and system media controls](docs/MANUAL.en.md#system-media-controls).
 

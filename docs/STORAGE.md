@@ -16,6 +16,18 @@
 设置文件版本。启动时 `preferences::saved_language` 先只读出这一项，让窗口一打开就是该语言，完整读入仍走
 曲库线程。约定见 [I18N.md](I18N.md)。
 
+## 快捷键
+
+`preferences.shortcuts` 只记录改过的动作，未改的随版本的默认值走。键是动作名，值是按键列表，`null` 表示这个位置没有按键：
+
+```json
+"shortcuts": { "play-pause": ["Space", null], "next": ["Shift+Command+Right"] }
+```
+
+修饰键写作 `Control`、`Alt`、`Shift`、`Command`，其中 `Command` 在 Windows 和 Linux 上是 Ctrl，`Control` 只在 macOS 上有意义。
+读入时，认不出的动作忽略，认不出或不允许的按键让该动作保持默认。两个动作写了同一个键时，页面上靠后的动作得到它；
+用户选的键优先于其他动作的默认键。新增该字段不改变设置文件版本。
+
 ## 响度归一化
 
 `settings.json` v3 中的 `preferences.volume_leveling` 取 `off`（默认）、`wait` 或 `fast`。
