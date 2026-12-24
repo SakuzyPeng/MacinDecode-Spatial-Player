@@ -250,9 +250,9 @@ each frame.
 The keys the main window answers to on every page are one table, `shortcuts::Shortcuts`, edited under Settings →
 Shortcuts (`app::shortcuts_page`) and stored in `preferences.shortcuts`. `PlayerApp::read_keys` reads them in `ui()`
 before the panels, for playback, the volume and the stage's view (`transport_shortcuts` in `app/transport.rs`) and for
-the listener (`app/head_puck.rs`). The former give way to text entry, an open menu, a modal and a timeline drag, but not
-to a focused table row; listener keys are read only while `egui_wants_keyboard_input()` is false. A bare letter therefore
-never reaches a shortcut and a text field at once. A new global key is a new `Action` with its usual key, never an
+the listener (`app/head_puck.rs`). All give way to menus, modals and other windows. Playback keys also give way to
+text entry and timeline drags, and still work with a focused table row. Listener keys require
+`egui_wants_keyboard_input()` to be false. A new global key is a new `Action` with its usual key, never an
 `egui::Key` compared on the spot, and text that names a key asks `Shortcuts::label` or `hint` instead of spelling it in
 the catalog. Other keys belong to one place — selection keys in the song and playlist tables, Escape on the stage
 column and in Manage playlists, Space and Escape in the export window (`export_window/timeline.rs`) — and check for an

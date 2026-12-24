@@ -123,13 +123,17 @@ impl PlayerApp {
             self.key_change.captured.clear();
             return;
         }
-        if self.shell.page != shell::Page::Settings
+        // A menu or modal may be open without a single focused widget.
+        let overlay =
+            egui::Popup::is_any_open(ctx) || ctx.memory(|m| m.top_modal_layer().is_some());
+        if overlay
+            || self.shell.page != shell::Page::Settings
             || self.settings_section != SettingsSection::Shortcuts
             || !self.settings_query.trim().is_empty()
         {
             self.key_change.stop(ctx);
         }
-        if self.key_change.take(ctx, &mut self.preferences.shortcuts) {
+        if self.key_change.take(ctx, &mut self.preferences.shortcuts) || overlay {
             return;
         }
         self.transport_shortcuts(ctx);

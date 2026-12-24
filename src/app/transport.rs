@@ -203,43 +203,36 @@ impl PlayerApp {
 
     /// The keys for playback, for the volume and for the view of the stage.
     pub(super) fn transport_shortcuts(&mut self, ctx: &egui::Context) {
-        // Playlist rows keep focus after a double-click. Only text entry, a
-        // modal or an open menu takes precedence over playback shortcuts.
-        if self.timeline_dragging
-            || ctx.text_edit_focused()
-            || egui::Popup::is_any_open(ctx)
-            || ctx.memory(|m| m.top_modal_layer().is_some())
-        {
+        // Playlist rows keep focus after a double-click. Only text entry needs
+        // keyboard focus to itself here. read_keys handles menus and modals.
+        if self.timeline_dragging || ctx.text_edit_focused() {
             return;
         }
         let keys = self.preferences.shortcuts;
         let view = self.shell.page == super::shell::Page::Stage && self.camera_available();
         let actions = ctx.input_mut(|input| {
             let mut actions = Vec::new();
-            if input.focused {
-                input.events.retain(|event| {
-                    let egui::Event::Key {
-                        key,
-                        physical_key,
-                        pressed: true,
-                        repeat,
-                        modifiers,
-                    } = event
-                    else {
-                        return true;
-                    };
-                    let asked = keys.asked(*key, *physical_key, *modifiers);
-                    let Some((action, _)) = asked.filter(|(action, _)| answers(*action, view))
-                    else {
-                        return true;
-                    };
-                    // A key held down repeats, and only the volume goes on.
-                    if !repeat || matches!(action, Action::VolumeDown | Action::VolumeUp) {
-                        actions.push(action);
-                    }
-                    false
-                });
-            }
+            input.events.retain(|event| {
+                let egui::Event::Key {
+                    key,
+                    physical_key,
+                    pressed: true,
+                    repeat,
+                    modifiers,
+                } = event
+                else {
+                    return true;
+                };
+                let asked = keys.asked(*key, *physical_key, *modifiers);
+                let Some((action, _)) = asked.filter(|(action, _)| answers(*action, view)) else {
+                    return true;
+                };
+                // A key held down repeats, and only the volume goes on.
+                if !repeat || matches!(action, Action::VolumeDown | Action::VolumeUp) {
+                    actions.push(action);
+                }
+                false
+            });
             actions
         });
         for action in actions {

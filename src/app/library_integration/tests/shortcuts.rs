@@ -259,6 +259,25 @@ fn recording_owns_a_held_key_until_release() {
 
 #[test]
 #[cfg(macinrender_output)]
+fn an_open_volume_menu_keeps_the_listener_and_transport_keys() {
+    let mut window = Window::new();
+    window.click("Turn left: ←");
+    window.press(Key::B, Modifiers::NONE);
+    let output = window.draw(vec![]);
+    window.click_at(middle(&output, &tr::transport_volume("80")));
+    assert!(egui::Popup::is_any_open(&window.ctx));
+    assert!(!window.ctx.egui_wants_keyboard_input());
+    assert!(!window.answers(Key::B, Modifiers::NONE));
+    assert!(!window.answers(Key::M, Modifiers::NONE));
+    assert!(!window.app.muted);
+    window.turned(0.);
+    window.press(Key::Escape, Modifiers::NONE);
+    assert!(window.answers(Key::B, Modifiers::NONE));
+    window.turned(5.);
+}
+
+#[test]
+#[cfg(macinrender_output)]
 fn a_key_that_is_recorded_is_not_carried_out() {
     let mut window = Window::new();
     window.press(Key::ArrowLeft, Modifiers::NONE);
