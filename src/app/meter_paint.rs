@@ -273,6 +273,10 @@ fn draw_meter_track(
     fill
 }
 
+/// Nearer ahead of the eye than this, a plate would swing across the picture
+/// with the least turn of the head.
+const NAMEPLATE_NEAR: f32 = 0.12;
+
 #[allow(
     clippy::too_many_arguments,
     reason = "optional protected area shares the scene projection"
@@ -296,20 +300,28 @@ pub(crate) fn nameplates(
     // Without a depth buffer this is the only ordering available, and it is
     // at least the ordering the objects themselves have.
     let direction = camera.direction();
+    let eye = camera.eye(stage.aspect_ratio());
     let mut plates: Vec<_> = objects
         .iter()
         .filter(|object| object.active)
         .filter_map(|object| {
-            let ([x, y, z], height) = nameplate_anchor(object, room)?;
+            let ([x, y, z], height) = nameplate_anchor(object, room, camera.entered())?;
             let depth = x * direction[0] + y * direction[1] + z * direction[2];
             let point = [x, y + height / 2.0 + scene3d::params::NAMEPLATE_OFFSET, z];
-            Some((depth, point, object))
+            // From among the objects each is at a distance of its own, and the
+            // ones behind have no place in the picture to be named at.
+            let (depth, clear) = match eye {
+                Some(eye) if eye.depth(point) <= NAMEPLATE_NEAR => return None,
+                Some(eye) => (-eye.away(point), 1.0 - eye.crowding([x, y, z])),
+                None => (depth, 1.0),
+            };
+            Some((depth, point, object, clear))
         })
         .collect();
     plates.sort_by(|(left, ..), (right, ..)| left.total_cmp(right));
 
     let painter = painter.with_clip_rect(stage);
-    for (_, point, object) in plates {
+    for (_, point, object, clear) in plates {
         let anchor = camera.project(point, stage);
         // A plate that says nothing but -∞ forever is what crowds the
         // view, so it steps back as soon as it has nothing to report and,
@@ -317,7 +329,7 @@ pub(crate) fn nameplates(
         // all. The count above the stage is where that object is accounted
         // for from then on.
         let silent = object.loudness == 0.0;
-        let alpha = plate_alpha(silent, object.presence);
+        let alpha = plate_alpha(silent, object.presence) * clear;
         if alpha <= 0.0 {
             continue;
         }

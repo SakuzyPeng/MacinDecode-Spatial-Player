@@ -2477,7 +2477,7 @@ mod tests {
                     position,
                     ..Default::default()
                 };
-                let drawn = object_position(&object, position, Some(InRoom::settled(&view)));
+                let drawn = object_position(&object, position, Some(InRoom::settled(&view)), 0.0);
                 let heard = view.world(control.room_source(id).unwrap().unwrap().position);
                 assert!(
                     drawn.iter().zip(heard).all(|(a, b)| (a - b).abs() < 1e-5),

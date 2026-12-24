@@ -437,7 +437,7 @@ impl PlayerApp {
 
 static MOTION_QUERY: std::sync::Once = std::sync::Once::new();
 static REDUCED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-fn reduced(ctx: &egui::Context) -> bool {
+pub(super) fn reduced(ctx: &egui::Context) -> bool {
     ctx.global_style().animation_time <= 0. || REDUCED.get().copied().unwrap_or(false)
 }
 /// Clockwise from the top left.

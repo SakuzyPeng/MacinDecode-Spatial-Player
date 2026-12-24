@@ -317,11 +317,12 @@ impl PlayerApp {
         }
         let head = self.output.head_snapshot();
         let command = draw(ui, &head, self.output.settings().head_source, HEADER_SIZE);
+        // Adding zero turns a rounded `-0` into a plain one.
         let yaw = head.pose.euler()[0];
         ui.label(
             // Reserve the sign and three digits even when looking straight
             // ahead. Tracking must not move the buttons under the pointer.
-            RichText::new(format!("{yaw:+4.0}°"))
+            RichText::new(format!("{:+4.0}°", yaw.round() + 0.0))
                 .monospace()
                 .size(11.0)
                 .color(theme::LABEL),
@@ -341,12 +342,17 @@ impl PlayerApp {
     /// Apply one command from either the puck or a key.
     pub(super) fn apply_head_command(&mut self, command: Command, context: &egui::Context) {
         match command {
-            Command::Recenter => self.recenter_listener(),
+            Command::Recenter => {
+                self.recenter_listener();
+                self.listener_view.settle();
+                context.request_repaint();
+            }
             Command::Turn(angles) => {
                 // `manual_head` selects the manual source itself, which is what
                 // makes turning by hand the way to leave a sensor behind.
                 self.output.manual_head(angles);
                 self.preferences.manual_head = angles;
+                self.listener_view.settle();
             }
             Command::Source(source) => self.change_head_source(source, context),
             Command::Hold => {

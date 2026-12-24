@@ -78,6 +78,24 @@ impl OfflineSession {
         &mut self.producer
     }
 
+    /// Face the listener this way, as [`super::Control::orientation`] takes it,
+    /// from the next frame submitted on.
+    ///
+    /// For rate conversion, queue the heading with the source frame. The sinc
+    /// filter still needs more input to deliver the preceding frame, so the
+    /// native barrier runs when the converted frame is ready. As for
+    /// [`Session::submit`], false means the consumer must make room and retry.
+    pub fn face(&mut self, pose: [f32; 3]) -> Result<bool, String> {
+        if self.producer.inner.room_clock.is_some() {
+            if !pose.into_iter().all(f32::is_finite) {
+                return Err("Invalid offline listener orientation".into());
+            }
+            self.producer.room_pose = Some(pose);
+            return Ok(true);
+        }
+        self.producer.face_native(pose)
+    }
+
     pub fn set_headphones(
         &mut self,
         left: &HptfProfile,
@@ -191,6 +209,31 @@ fn meter_channels(settings: &RendererSettings) -> Result<Vec<MeterChannel>, Stri
         .collect())
 }
 
+impl Session {
+    /// The renderer takes a heading together with its next input. Wait for all
+    /// native input for the old heading to be rendered before changing it.
+    pub(super) fn face_native(&self, pose: [f32; 3]) -> Result<bool, String> {
+        let s = &self.inner;
+        let mut status = raw::StreamStatus {
+            size: u32::try_from(size_of::<raw::StreamStatus>()).expect("fixed C ABI header"),
+            ..Default::default()
+        };
+        // SAFETY: the stream is live and status provides the complete writable ABI record.
+        s.error(
+            unsafe { (s.api.adm_scene_stream_get_status)(s.stream, &raw mut status) },
+            1,
+        )?;
+        if status.failed != 0 {
+            return Err("Offline Scene stream failed while turning the listener".into());
+        }
+        if status.queued_samples > 0 {
+            return Ok(false);
+        }
+        self.control().orientation(pose)?;
+        Ok(true)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -248,5 +291,102 @@ mod tests {
         }
         meter.add_frames(&pcm).unwrap();
         assert!(meter.integrated().unwrap().is_finite());
+    }
+
+    /// Noise straight ahead of a listener who faces each of these ways for a
+    /// tenth of a second: how much louder the left ear is, in decibels.
+    fn heard_facing(yaws: &[f32]) -> Vec<f64> {
+        use crate::{Frame, ObjectState, Plane};
+        const BLOCK: u32 = 1200;
+        const BLOCKS: usize = 4;
+        let mut session = OfflineSession::new(
+            &RendererSettings {
+                binaural: true,
+                layout: "4+7+0".into(),
+                ..speakers("4+7+0")
+            },
+            48_000,
+        )
+        .unwrap();
+        let state = ObjectState {
+            active: true,
+            gain: 1.0,
+            position: Some([0.0, 1.0, 0.0]),
+            head_locked: false,
+            screen_reference: None,
+        };
+        session.producer().configure(1, 1, &[7], None).unwrap();
+        let mut noise = 1_u32;
+        let mut pcm = Vec::new();
+        let mut buffer = vec![0.0; 2 * 4096];
+        let mut take = |session: &mut OfflineSession| {
+            let pull = session.pull(&mut buffer).unwrap();
+            pcm.extend_from_slice(&buffer[..2 * pull.frames]);
+            if pull.frames == 0 && !pull.ended {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            pull.ended
+        };
+        let mut start = 0;
+        for yaw in yaws {
+            while !session.face([*yaw, 0.0, 0.0]).unwrap() {
+                take(&mut session);
+            }
+            for _ in 0..BLOCKS {
+                #[allow(clippy::cast_precision_loss, reason = "test noise")]
+                let samples: Vec<f32> = (0..BLOCK)
+                    .map(|_| {
+                        noise = noise.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                        (noise >> 16) as f32 / 65_536.0 - 0.5
+                    })
+                    .collect();
+                let frame = Frame {
+                    epoch: 1,
+                    generation: 1,
+                    start,
+                    duration: BLOCK,
+                    complete: true,
+                    planes: &[Plane {
+                        element: 7,
+                        samples: &samples,
+                    }],
+                    initial: &[(7, state)],
+                    updates: &[],
+                };
+                while !session.producer().submit(&frame).unwrap() {
+                    take(&mut session);
+                }
+                start += i64::from(BLOCK);
+            }
+        }
+        session.producer().end(1, start).unwrap();
+        while !take(&mut session) {}
+        pcm.as_chunks::<{ 2 * BLOCK as usize * BLOCKS }>()
+            .0
+            .iter()
+            .map(|part| {
+                // Past the previous heading's tail.
+                let part = &part[BLOCK as usize * 2..];
+                let level = |ear: usize| {
+                    let sum: f64 = part
+                        .iter()
+                        .skip(ear)
+                        .step_by(2)
+                        .map(|v| f64::from(*v).powi(2))
+                        .sum();
+                    10.0 * sum.max(1e-30).log10()
+                };
+                level(0) - level(1)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_heading_holds_from_the_next_frame_on_and_turns_the_scene_the_other_way() {
+        let heard = heard_facing(&[0.0, 90.0, -90.0, 0.0]);
+        assert_eq!(heard.len(), 4);
+        assert!(heard[0].abs() < 2.0 && heard[3].abs() < 2.0, "{heard:?}");
+        // Facing left, what was ahead is on the right.
+        assert!(heard[1] < -6.0 && heard[2] > 6.0, "{heard:?}");
     }
 }

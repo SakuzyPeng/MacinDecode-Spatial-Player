@@ -372,6 +372,45 @@ pub const ISO_ELEVATION_DEGREES: f32 = 20.0;
 /// Easing time for camera presets and reset.
 pub const CAMERA_TRANSITION_SECONDS: f32 = 0.22;
 
+/// The listener's own view: how wide a square picture sees, by default and at
+/// most either way. A right angle keeps the front wall and whatever is on it in
+/// the picture, corner to corner, on a stage wider than it is high.
+pub const LISTENER_FIELD_DEGREES: f32 = 90.0;
+pub const MIN_LISTENER_FIELD_DEGREES: f32 = 45.0;
+pub const MAX_LISTENER_FIELD_DEGREES: f32 = 115.0;
+/// As far up or down as a head pose goes.
+pub const MAX_LISTENER_PITCH_DEGREES: f32 = 85.0;
+/// How long the eye takes from outside into the listener's head, and back.
+/// Longer than a preset: it goes somewhere else instead of round the same thing.
+pub const LISTENER_TRANSITION_SECONDS: f32 = 0.55;
+/// The distance an orthographic view starts from on its way in. Far enough that
+/// nothing jumps when the parallel projection becomes a perspective one.
+pub const FLAT_DISTANCE: f32 = 400.0;
+/// The nearest thing the listener's view draws, in world units.
+pub const LISTENER_NEAR: f32 = 0.03;
+/// Closer than this an object fades, and over this span it is almost gone. Its
+/// cube would otherwise fill the picture as it passes the head.
+pub const LISTENER_CLEAR: f32 = 0.50;
+pub const LISTENER_CLEAR_SPAN: f32 = 0.30;
+/// The alpha, out of 255, a cube at the listener's face has given up.
+pub const LISTENER_CLEAR_FADE: f32 = 215.0;
+/// Breadcrumbs are seen from a tenth of the usual distance, where they would
+/// run together into a ribbon: this much of their size, and less within
+/// [`LISTENER_TRAIL_REACH`], where they keep one apparent size.
+pub const LISTENER_TRAIL_SCALE: f32 = 0.42;
+pub const LISTENER_TRAIL_REACH: f32 = 0.6;
+/// Aerial perspective by distance from the eye: how much at most, where it
+/// begins and over what span.
+pub const LISTENER_AIR: f32 = 0.34;
+pub const LISTENER_AIR_START: f32 = 0.35;
+pub const LISTENER_AIR_SPAN: f32 = 1.2;
+/// The listener's figure is gone before the eye is inside it.
+pub const LISTENER_FIGURE_GONE: f32 = 0.7;
+pub const LISTENER_FIGURE_SPAN: f32 = 1.1;
+/// A wall between the eye and the room is cut away. It comes back over this
+/// distance once the eye has passed through it.
+pub const LISTENER_WALL_SPAN: f32 = 0.35;
+
 /// Elevation limit. Deliberately short of 90 degrees: looking exactly down the
 /// Y axis degenerates the view matrix's up vector. This is a numerical guard,
 /// not a design restriction — every angle inside it is reachable.

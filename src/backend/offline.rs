@@ -78,6 +78,25 @@ pub fn check_cancel(stop: &AtomicBool) -> Result<(), String> {
     }
 }
 
+/// What a [`walk`] renders to stereo.
+#[cfg(video_export)]
+#[derive(Clone, Copy)]
+pub struct Binaural<'a> {
+    pub settings: &'a OutputSettings,
+    /// Where the listener faces at a sample of the source: yaw, pitch and roll.
+    /// Without it they face the front throughout.
+    pub facing: Option<&'a dyn Fn(u64) -> [f32; 3]>,
+}
+#[cfg(video_export)]
+impl<'a> From<&'a OutputSettings> for Binaural<'a> {
+    fn from(settings: &'a OutputSettings) -> Self {
+        Self {
+            settings,
+            facing: None,
+        }
+    }
+}
+
 struct AudioStream<'a> {
     settings: &'a OutputSettings,
     session: OfflineSession,
@@ -89,6 +108,10 @@ struct AudioStream<'a> {
     input: i64,
     signature: Option<SceneSignature>,
     buffer: Vec<f32>,
+    #[cfg(video_export)]
+    facing: Option<&'a dyn Fn(u64) -> [f32; 3]>,
+    #[cfg(video_export)]
+    pose: [f32; 3],
 }
 impl<'a> AudioStream<'a> {
     fn new(
@@ -127,7 +150,34 @@ impl<'a> AudioStream<'a> {
             input: 0,
             signature: None,
             buffer: vec![0.0; 4096 * channels],
+            #[cfg(video_export)]
+            facing: None,
+            #[cfg(video_export)]
+            pose: [0.; 3],
         })
+    }
+
+    /// Sample the middle of the input actually being submitted. An edit-list
+    /// gap has its own blocks, and overlapping input has already been trimmed.
+    #[cfg(video_export)]
+    fn face_block(
+        &mut self,
+        frames: u32,
+        stop: &AtomicBool,
+        sink: &mut impl FnMut(&[f32]) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let Some(facing) = self.facing else {
+            return Ok(());
+        };
+        let pose = facing(self.input.cast_unsigned() + u64::from(frames / 2));
+        if pose.map(f32::to_bits) == self.pose.map(f32::to_bits) {
+            return Ok(());
+        }
+        while !self.session.face(pose)? {
+            self.wait(stop, sink)?;
+        }
+        self.pose = pose;
+        Ok(())
     }
 
     fn pull(
@@ -179,6 +229,8 @@ impl<'a> AudioStream<'a> {
         while self.input < gap_end {
             check_cancel(stop)?;
             let n = u32::try_from((gap_end - self.input).min(1024)).expect("short positive gap");
+            #[cfg(video_export)]
+            self.face_block(n, stop, sink)?;
             if submit_gap(
                 self.session.producer(),
                 1,
@@ -197,6 +249,8 @@ impl<'a> AudioStream<'a> {
         }
         let offset = u32::try_from(self.input - block.start_frame())
             .map_err(|_| "Invalid offline block offset")?;
+        #[cfg(video_export)]
+        self.face_block(block.duration_frames() - offset, stop, sink)?;
         while !submit_offline(
             self.session.producer(),
             block,
@@ -249,7 +303,7 @@ impl<'a> AudioStream<'a> {
 pub fn walk(
     source: &PlaybackSource,
     t: Timeline,
-    settings: Option<&OutputSettings>,
+    audio: Option<Binaural<'_>>,
     pictures: bool,
     stop: &AtomicBool,
     mut sink: impl FnMut(Event) -> Result<(), String>,
@@ -266,7 +320,9 @@ pub fn walk(
     let origin = std::time::Instant::now();
     let mut view: Option<ScenePreview> = None;
     // Video export always requests a stereo headphone render.
-    let settings = settings.cloned().map(|mut settings| {
+    let facing = audio.and_then(|audio| audio.facing);
+    let settings = audio.map(|audio| {
+        let mut settings = audio.settings.clone();
         settings.mode = SpatialBackendKind::SafBinaural;
         settings
     });
@@ -312,16 +368,13 @@ pub fn walk(
         let sig = SceneSignature::from_block(&block);
         if let Some(settings) = &settings {
             if audio.is_none() {
-                audio = Some(AudioStream::new(
-                    settings,
-                    settings.renderer_for(Some(&sig)),
-                    t,
-                )?);
+                let mut stream = AudioStream::new(settings, settings.renderer_for(Some(&sig)), t)?;
+                stream.facing = facing;
+                audio = Some(stream);
             }
-            audio
-                .as_mut()
-                .unwrap()
-                .submit(&block, &sig, end, stop, &mut |pcm| sink(Event::Stereo(pcm)))?;
+            let audio = audio.as_mut().unwrap();
+            let mut stereo = |pcm: &[f32]| sink(Event::Stereo(pcm));
+            audio.submit(&block, &sig, end, stop, &mut stereo)?;
         }
         if pictures {
             if view.as_ref().is_some_and(|v| !v.matches_signature(&sig)) {
@@ -568,6 +621,56 @@ mod tests {
 
     #[cfg(feature = "openjoc")]
     #[test]
+    fn a_leading_empty_edit_does_not_shift_the_first_audible_heading() {
+        // The fixture has a 48 kHz movie clock and a 1000-sample media edit.
+        // Extend only its leading empty edit to one second.
+        let mut data = include_bytes!("../../tests/fixtures/openjoc/edited-joc.m4a").to_vec();
+        for (tag, offset, duration) in [
+            (b"elst", 12, 48_000_u32),
+            (b"tkhd", 24, 49_000),
+            (b"mvhd", 20, 49_000),
+        ] {
+            let at = data.windows(4).position(|b| b == tag).unwrap() + offset;
+            data[at..at + 4].copy_from_slice(&duration.to_be_bytes());
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("gap.m4a");
+        std::fs::write(&file, data).unwrap();
+        let source = PlaybackSource::Media(crate::media::MediaSource::new(&file));
+        let settings = OutputSettings {
+            sofa: super::super::TEST_SOFA.into(),
+            binaural_renderer: super::super::BinauralRenderer::SafHrtf,
+            ..Default::default()
+        };
+        for (end, last) in [(48_000, 47_552), (49_000, 48_500)] {
+            let at = std::cell::Cell::new(0);
+            let facing = |sample| {
+                at.set(sample);
+                [0.; 3]
+            };
+            walk(
+                &source,
+                Timeline {
+                    start: 0,
+                    end,
+                    rate: 48_000,
+                    fps: 60,
+                },
+                Some(Binaural {
+                    settings: &settings,
+                    facing: Some(&facing),
+                }),
+                false,
+                &AtomicBool::default(),
+                |_| Ok(()),
+            )
+            .unwrap();
+            assert_eq!(at.get(), last);
+        }
+    }
+
+    #[cfg(feature = "openjoc")]
+    #[test]
     fn room_clips_use_the_package_clock_and_preserve_the_final_partial_block() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("tone.ec3");
@@ -595,28 +698,51 @@ mod tests {
                 rate: 44_100,
                 fps: 30,
             };
-            let mut samples = 0;
-            let mut peak = 0_f32;
-            walk(
-                &source,
-                t,
-                Some(&settings),
-                false,
-                &AtomicBool::default(),
-                |event| {
-                    if let Event::Stereo(pcm) = event {
-                        samples += pcm.len() as u64 / 2;
-                        for s in pcm {
-                            assert!(s.is_finite());
-                            peak = peak.max(s.abs());
+            let render = |facing: Option<&dyn Fn(u64) -> [f32; 3]>| {
+                let mut samples = Vec::new();
+                walk(
+                    &source,
+                    t,
+                    Some(Binaural {
+                        settings: &settings,
+                        facing,
+                    }),
+                    false,
+                    &AtomicBool::default(),
+                    |event| {
+                        if let Event::Stereo(pcm) = event {
+                            samples.extend_from_slice(pcm);
                         }
-                    }
-                    Ok(())
-                },
-            )
-            .unwrap();
-            assert_eq!(samples, t.at_rate(t.end, rate) - t.at_rate(t.start, rate));
-            assert!(peak > 1e-5);
+                        Ok(())
+                    },
+                )
+                .unwrap();
+                assert_eq!(
+                    samples.len() as u64 / 2,
+                    t.at_rate(t.end, rate) - t.at_rate(t.start, rate)
+                );
+                assert!(samples.iter().all(|s| s.is_finite()));
+                assert!(samples.iter().any(|s| s.abs() > 1e-5));
+                samples
+            };
+            let front = render(None);
+            // The filter still holds the previous block when the turn arrives.
+            // It must keep the old heading until the new block's first sample.
+            let change = 4 * 1536;
+            let turned = render(Some(&|at| {
+                if at < change { [0.; 3] } else { [90., 0., 0.] }
+            }));
+            let first = front
+                .iter()
+                .zip(&turned)
+                .position(|(a, b)| (a - b).abs() > 1e-6)
+                .expect("the listener turned") as u64
+                / 2;
+            let boundary = t.at_rate(change, rate) - t.at_rate(t.start, rate);
+            assert!(
+                first >= boundary,
+                "{rate} Hz: changed at {first} before {boundary}"
+            );
         }
     }
 
@@ -639,7 +765,7 @@ mod tests {
         walk(
             &PlaybackSource::Demo,
             t,
-            Some(&settings),
+            Some((&settings).into()),
             true,
             &AtomicBool::new(false),
             |event| {
@@ -664,5 +790,59 @@ mod tests {
         assert!(measured);
         let fractional = Timeline { rate: 44_100, ..t };
         assert_eq!(fractional.sample(120) - t.start, 44_100);
+    }
+
+    /// A stretch of the demo for a listener who faces this way.
+    fn heard(facing: Option<&dyn Fn(u64) -> [f32; 3]>) -> Vec<f32> {
+        let settings = OutputSettings {
+            sofa: super::super::TEST_SOFA.into(),
+            binaural_renderer: super::super::BinauralRenderer::SafHrtf,
+            ..Default::default()
+        };
+        let mut samples = Vec::new();
+        walk(
+            &PlaybackSource::Demo,
+            Timeline {
+                start: 4_800,
+                end: 28_800,
+                rate: 48_000,
+                fps: 30,
+            },
+            Some(Binaural {
+                settings: &settings,
+                facing,
+            }),
+            false,
+            &AtomicBool::new(false),
+            |event| {
+                if let Event::Stereo(pcm) = event {
+                    samples.extend_from_slice(pcm);
+                }
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(samples.len(), 2 * 24_000);
+        samples
+    }
+
+    #[test]
+    fn the_listener_turns_in_the_block_the_picture_turns_in_every_time() {
+        // For a while after a heading the renderer works in shorter pieces,
+        // which only rounds differently, some 150 dB down.
+        const ALIKE: f32 = 1e-6;
+        let apart = |a: &[f32], b: &[f32]| a.iter().zip(b).position(|(a, b)| (a - b).abs() > ALIKE);
+        let front = heard(None);
+        assert_eq!(apart(&heard(Some(&|_| [0.; 3])), &front), None);
+        let left = heard(Some(&|_| [90., 0., 0.]));
+        assert!(apart(&left, &front).is_some());
+
+        // Everything before the turn is through before the heading changes, so
+        // it does not depend on how far ahead of the renderer the walk is.
+        let turning = |sample: u64| [if sample < 16_800 { 90. } else { 0. }, 0., 0.];
+        let turned = heard(Some(&turning));
+        assert_eq!(apart(&heard(Some(&turning)), &turned), None);
+        let frame = apart(&turned, &left).expect("the turn is heard") / 2;
+        assert!((12_000 - 2_048..12_000 + 2_048).contains(&frame), "{frame}");
     }
 }

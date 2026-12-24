@@ -25,7 +25,9 @@ use crate::head_tracking::Quaternion;
 use crate::room_package::{RoomGeometry, Surface};
 
 use super::figure::Stance;
+use super::listener::Eye;
 use super::params;
+use super::switch::mix;
 
 /// Width, in metres, of one module of wall treatment: the pitch panels are laid
 /// at, whatever share of it a surface's absorption fills.
@@ -345,6 +347,19 @@ impl RoomView {
         let facing = super::mesh::dot(Self::inward(surface), towards_eye);
         let t = (facing / params::ROOM_CUTAWAY_DEGREES.to_radians().sin()).clamp(0., 1.);
         t * t * (3. - 2. * t)
+    }
+
+    /// The same for an eye that may be in the room. Then what counts is which
+    /// side of the surface the eye is on: all six stand once it is inside, and
+    /// the ones it comes in through stay away until it has passed them.
+    pub fn opacity(&self, surface: Surface, towards_eye: [f32; 3], eye: Option<&Eye>) -> f32 {
+        let outside = Self::surface_opacity(surface, towards_eye);
+        let Some(eye) = eye else {
+            return outside;
+        };
+        let passed = super::mesh::dot(eye.from(self.corners(surface)[0]), Self::inward(surface));
+        let t = (passed / params::LISTENER_WALL_SPAN).clamp(0., 1.);
+        mix(outside, t * t * (3. - 2. * t), eye.entered)
     }
 
     /// The surface's absorption averaged over its bands: how much of each

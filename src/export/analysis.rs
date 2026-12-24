@@ -128,10 +128,11 @@ pub(super) fn measure(
         .map(|f| BufWriter::with_capacity(AUDIO_IO_BUFFER_BYTES, f));
     let mut total_frames = 0u64;
     let t = job.timeline;
+    let facing = |sample| job.facing(sample);
     offline::walk(
         &job.source,
         t,
-        normalize.then_some(audio),
+        normalize.then(|| job.binaural(audio, &facing)),
         hdr,
         stop,
         |event| {

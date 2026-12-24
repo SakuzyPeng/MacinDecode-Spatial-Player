@@ -275,6 +275,26 @@ pub struct OutputFormat {
 
 #[repr(C)]
 #[derive(Default)]
+pub struct StreamStatus {
+    pub size: u32,
+    pub state: i32,
+    pub epoch: u64,
+    pub generation: u64,
+    /// Samples submitted and not rendered yet.
+    pub queued_samples: u64,
+    pub queued_bytes: u64,
+    pub buffered_frames: u64,
+    pub media_frames_pulled: u64,
+    pub underruns: u64,
+    pub semantic_degradations: u64,
+    pub semantic_policy_revision: u64,
+    pub ring_fill: f32,
+    pub ended: i32,
+    pub failed: i32,
+}
+
+#[repr(C)]
+#[derive(Default)]
 pub struct PullResult {
     pub size: u32,
     pub flags: u32,

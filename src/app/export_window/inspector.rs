@@ -165,12 +165,18 @@ impl Window {
         if heading_action(ui, &tr::export_camera(), &tr::export_sync_camera()) {
             self.stage.camera = live_camera;
         }
-        let mut persp = self.stage.camera.projection_mode() == ProjectionMode::Perspective;
-        if panel::choices(
+        // The listener sees in perspective, whatever the view outside is set to.
+        let listener = self.stage.camera.is_listener();
+        let mut persp =
+            listener || self.stage.camera.projection_mode() == ProjectionMode::Perspective;
+        let (_, projection) = panel::row(ui, &tr::export_projection());
+        if rows::choices(
             ui,
-            &tr::export_projection(),
+            projection,
+            "projection",
             &mut persp,
             &[(false, tr::export_ortho()), (true, tr::export_persp())],
+            !listener,
         ) {
             self.stage.camera.toggle_projection();
         }
@@ -180,16 +186,28 @@ impl Window {
             (Preset::Back, tr::export_view_back()),
             (Preset::Side, tr::export_view_side()),
             (Preset::Top, tr::export_view_top()),
+            (Preset::Listener, tr::export_view_listener()),
         ]
         .into_iter()
         .enumerate()
         {
-            if rows::action(ui, rows::part(views, i, 4), &label, Style::Plain, true).clicked() {
+            let style = if preset == Preset::Listener {
+                Style::Choice(listener)
+            } else {
+                Style::Plain
+            };
+            if rows::action(ui, rows::part(views, i, 5), &label, style, true).clicked() {
                 self.stage
                     .camera
                     .apply_preset(preset, c.size[0] as f32 / c.size[1] as f32);
                 self.stage.camera.advance(1.);
+                if preset == Preset::Listener {
+                    self.stage.camera.look([0.; 3]);
+                }
             }
+        }
+        if listener && c.audio_mode.binaural() {
+            note(ui, &tr::export_listener_note());
         }
         if strip(
             ui,
@@ -384,6 +402,9 @@ impl Window {
             enabled: self.stage.room.is_some(),
         };
         panel::toggles(ui, [Switch::new(&hud, &mut c.hud), room]);
+        if self.stage.camera.is_listener() {
+            panel::toggle(ui, &tr::export_plan(), &mut c.plan);
+        }
     }
 
     fn lyric_controls(&self, ui: &mut Ui, c: &mut Config) {
@@ -939,6 +960,50 @@ mod tests {
         });
         click(&ctx, "Dual", 0, |ui| window.audio_controls(ui, &mut c));
         assert_eq!(c.audio_mode, AudioMode::VideoOnly);
+    }
+
+    #[test]
+    fn the_listeners_view_is_one_of_five_and_brings_its_note_and_its_plan() {
+        let ctx = card_context();
+        for language in crate::i18n::Language::ALL {
+            crate::i18n::with_language(language, || {
+                let mut window = super::super::tests::window();
+                let mut c = Config::default();
+                let outside = window.stage.camera.projection_mode();
+                let press = |window: &mut Window, c: &mut Config, label: String| {
+                    click(&ctx, &label, 0, |ui| {
+                        window.camera_controls(ui, c, Camera::default());
+                        window.stage_controls(ui, c);
+                    });
+                    draw_card(&ctx, vec![], |ui| {
+                        window.camera_controls(ui, c, Camera::default());
+                        window.stage_controls(ui, c);
+                    })
+                };
+                let has = |text: &[(String, egui::Pos2)], label: &str| {
+                    text.iter()
+                        .any(|(shown, _)| shown.replace(['\n', ' '], "") == label.replace(' ', ""))
+                };
+
+                let text = press(&mut window, &mut c, tr::export_view_listener());
+                assert!(window.stage.camera.is_listener());
+                // It is there at once: the preview is no place to fly in.
+                assert!((window.stage.camera.entered() - 1.).abs() < 1e-6);
+                assert!(has(&text, &tr::export_listener_note()), "{text:?}");
+                assert!(c.plan && has(&text, &tr::export_plan()), "{text:?}");
+                press(&mut window, &mut c, tr::export_plan());
+                assert!(!c.plan);
+                // A track without the binaural mix has nobody to turn.
+                c.audio_mode = AudioMode::Original;
+                let text = press(&mut window, &mut c, tr::export_ortho());
+                assert!(!has(&text, &tr::export_listener_note()));
+                assert_eq!(window.stage.camera.projection_mode(), outside);
+
+                let text = press(&mut window, &mut c, tr::export_view_back());
+                assert!(!window.stage.camera.is_listener());
+                assert!(!has(&text, &tr::export_plan()));
+            });
+        }
     }
 
     #[test]

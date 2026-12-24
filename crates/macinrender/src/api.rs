@@ -59,6 +59,7 @@ api! {
     adm_scene_stream_get_output_format(*mut c_void, *mut raw::OutputFormat) -> i32;
     adm_scene_stream_pull(*mut c_void, *mut f32, u32, *mut raw::PullResult) -> i32;
     adm_scene_stream_signal_end(*mut c_void, u64, i64) -> i32;
+    adm_scene_stream_get_status(*mut c_void, *mut raw::StreamStatus) -> i32;
     adm_scene_stream_switch_backend_ex(*const c_void, *const raw::RendererConfig, *mut *mut c_char) -> i32;
     adm_scene_stream_set_listener_orientation(*mut c_void, f32, f32, f32) -> i32;
     adm_create_scene_output(*mut c_void, *const c_void, *const raw::OutputConfig, *mut *mut c_void) -> i32;

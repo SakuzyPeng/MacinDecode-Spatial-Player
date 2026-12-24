@@ -713,6 +713,7 @@ mod tests {
             direction: [0.577, 0.577, 0.577],
             degeneracy: 0.0,
             world_units_per_point: 0.01,
+            eye: None,
             ink: Rgb::from_color32(eframe::egui::Color32::from_rgb(51, 42, 31)),
             stage: Rgb::from_color32(eframe::egui::Color32::from_rgb(248, 243, 234)),
         }

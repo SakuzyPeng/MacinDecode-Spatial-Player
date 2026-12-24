@@ -7,10 +7,15 @@
 //! The matrix built here is the single source of truth for projection. The GPU
 //! receives it as a uniform and the UI reuses it on the CPU for labels and
 //! hit-testing; deriving either side separately guarantees they drift.
+//!
+//! One view is not an orbit: [`Preset::Listener`] puts the eye in the
+//! listener's head ([`super::listener`]). The camera keeps the view outside
+//! while it is in there, which is what leaving goes back to.
 
-use eframe::egui::{Pos2, Rect};
+use eframe::egui::{Pos2, Rect, Vec2};
 use serde::{Deserialize, Serialize};
 
+use super::listener::{self, Axes, Eye, Listener, ListenerState};
 use super::params;
 
 /// Column-major 4x4, matching what the shader expects.
@@ -50,17 +55,24 @@ pub enum Preset {
     Top,
     Back,
     Side,
+    /// Out of the listener's own head, which is not an angle to look in from.
+    Listener,
 }
 
 impl Preset {
-    fn angles(self) -> (f32, f32) {
-        match self {
+    /// In the order the toolbar lists them.
+    pub const ALL: [Self; 5] = [Self::Iso, Self::Top, Self::Back, Self::Side, Self::Listener];
+
+    /// The angles to look in from, for a view that does.
+    fn angles(self) -> Option<(f32, f32)> {
+        Some(match self {
             Self::Iso => (params::ISO_AZIMUTH_DEGREES, params::ISO_ELEVATION_DEGREES),
             Self::Top => (0.0, params::MAX_ELEVATION_DEGREES),
             // The listener faces -Z, so an eye on +Z sees their back.
             Self::Back => (0.0, 0.0),
             Self::Side => (90.0, 0.0),
-        }
+            Self::Listener => return None,
+        })
     }
 }
 
@@ -80,6 +92,7 @@ pub struct Camera {
     target: [f32; 3],
     projection_mode: ProjectionMode,
     animation: Option<Animation>,
+    listener: Listener,
 }
 
 impl Default for Camera {
@@ -91,6 +104,7 @@ impl Default for Camera {
             target: [0.0; 3],
             projection_mode: ProjectionMode::Orthographic,
             animation: None,
+            listener: Listener::default(),
         }
     }
 }
@@ -110,12 +124,16 @@ pub struct CameraState {
     ortho_height: f32,
     target: [f32; 3],
     projection_mode: ProjectionMode,
+    /// Absent from a store written before there was such a view.
+    #[serde(default)]
+    listener: ListenerState,
 }
 
 impl Camera {
-    /// Fit the embedded wall without changing the stored camera.
+    /// Fit the embedded wall without changing the stored camera. The listener
+    /// has the wall in front of them, so this is for the view outside.
     pub(super) fn frame_display(mut self, aspect: f32, extent: [f32; 3], strength: f32) -> Self {
-        let direction = self.direction().map(f32::abs);
+        let direction = self.outside_direction().map(f32::abs);
         let span = extent[0] * direction[2] + extent[2] * direction[0];
         let height =
             extent[1] + direction[1] * (extent[0] * direction[0] + extent[2] * direction[2]);
@@ -158,6 +176,7 @@ impl Camera {
                 .map(|axis| restored(axis, -params::MAX_PAN, params::MAX_PAN, 0.0)),
             projection_mode: state.projection_mode,
             animation: None,
+            listener: Listener::from_state(state.listener),
         }
     }
 
@@ -182,17 +201,75 @@ impl Camera {
             ortho_height,
             target,
             projection_mode: self.projection_mode,
+            listener: self.listener.state(),
         }
     }
 
+    /// Where the eye stands around the scene, or for the listener's view which
+    /// way it looks: to the left, as objects are placed.
     #[must_use]
     pub fn azimuth_degrees(&self) -> f32 {
-        self.azimuth_degrees
+        if self.listener.active {
+            self.listener.azimuth_degrees
+        } else {
+            self.azimuth_degrees
+        }
     }
 
+    /// How high the eye stands, or for the listener's view how far up it looks.
     #[must_use]
     pub fn elevation_degrees(&self) -> f32 {
-        self.elevation_degrees
+        if self.listener.active {
+            self.listener.elevation_degrees
+        } else {
+            self.elevation_degrees
+        }
+    }
+
+    /// Whether this is the view out of the listener's head, or the eye is on
+    /// its way there.
+    #[must_use]
+    pub fn is_listener(&self) -> bool {
+        self.listener.active
+    }
+
+    /// How far in the eye has come: `0.0` outside, `1.0` in the listener's head.
+    #[must_use]
+    pub fn entered(&self) -> f32 {
+        self.listener.entered()
+    }
+
+    /// How wide a square picture of the listener's view would see.
+    #[must_use]
+    pub fn listener_field_degrees(&self) -> f32 {
+        self.listener.field_degrees
+    }
+
+    /// Turn the listener's view the way a head pose reads: yaw to the left,
+    /// pitch up, roll toward the right shoulder.
+    pub fn look(&mut self, pose: [f32; 3]) {
+        self.listener.look(pose);
+    }
+
+    /// The head pose that sees this picture, or `None` from outside, where the
+    /// view and the listener have nothing to do with each other.
+    #[cfg(any(video_export, test))]
+    #[must_use]
+    pub fn listener_pose(&self) -> Option<[f32; 3]> {
+        self.listener.active.then_some([
+            self.listener.azimuth_degrees,
+            self.listener.elevation_degrees,
+            self.listener.roll_degrees,
+        ])
+    }
+
+    /// The turn of the head that keeps what is under the pointer there, in the
+    /// middle of the picture: `[yaw, pitch]` in degrees for a drag in points.
+    #[must_use]
+    pub fn listener_turn(&self, drag: Vec2, viewport: Vec2) -> [f32; 2] {
+        let slope = self.listener.slope(viewport.x / viewport.y.max(1.0));
+        let turn = drag * (2.0 * slope / viewport.y.max(1.0)).to_degrees();
+        [turn.x, turn.y]
     }
 
     #[must_use]
@@ -213,9 +290,18 @@ impl Camera {
         };
     }
 
-    /// Unit vector from the view target toward the eye.
+    /// Unit vector from the view target toward the eye, which is the way the
+    /// eye does not look.
     #[must_use]
     pub fn direction(&self) -> [f32; 3] {
+        if self.listener.entered() > 0.0 {
+            self.axes()[2]
+        } else {
+            self.outside_direction()
+        }
+    }
+
+    fn outside_direction(&self) -> [f32; 3] {
         let azimuth = self.azimuth_degrees.to_radians();
         let elevation = self.elevation_degrees.to_radians();
         [
@@ -253,23 +339,90 @@ impl Camera {
         self.ortho_height / viewport_height_points
     }
 
+    /// Right, up and back of the eye, wherever it is on the way in. Turning
+    /// from one angle to the other rather than cutting straight across lets the
+    /// eye swing round the listener as it comes, whatever side it starts on.
+    fn axes(&self) -> Axes {
+        let entered = self.listener.entered();
+        let (azimuth, elevation) = (
+            self.listener.azimuth_degrees,
+            // Looking up is an eye that would stand below.
+            -self.listener.elevation_degrees,
+        );
+        if entered >= 1.0 {
+            return listener::axes(azimuth, elevation, self.listener.roll_degrees);
+        }
+        // Near either pole the outside view takes its up from -Z. Resolve
+        // that vector in the orbit's tangent plane so the first step keeps
+        // the same horizon, even when the eye is directly over the back wall.
+        let [right, up, back] = listener::axes(self.azimuth_degrees, self.elevation_degrees, 0.);
+        let reference = outside_up(back);
+        let roll = dot(reference, right).atan2(dot(reference, up)).to_degrees();
+        listener::axes(
+            self.azimuth_degrees + angle_delta(self.azimuth_degrees, azimuth) * entered,
+            self.elevation_degrees + (elevation - self.elevation_degrees) * entered,
+            roll + angle_delta(roll, self.listener.roll_degrees) * entered,
+        )
+    }
+
+    /// Where the eye is in a picture of this shape, once it has left its place
+    /// outside. `None` while the scene is seen from far away, where one
+    /// direction and one scale do for all of it.
+    #[must_use]
+    pub fn eye(&self, aspect: f32) -> Option<Eye> {
+        let entered = self.listener.entered();
+        if entered <= 0.0 {
+            return None;
+        }
+        // What the target plane shows shrinks steadily while the lens opens.
+        // The distance follows from the two, and the scene never shrinks.
+        let half_height = self.ortho_height / 2.0;
+        let from = match self.projection_mode {
+            ProjectionMode::Orthographic => params::FLAT_DISTANCE,
+            ProjectionMode::Perspective => params::CAMERA_DISTANCE,
+        };
+        let outside = (half_height / from).atan();
+        let inside = self.listener.slope(aspect).atan();
+        let slope = (outside + (inside - outside) * entered).tan();
+        let remaining = 1.0 - entered;
+        let distance = half_height * remaining / slope;
+        let axes = self.axes();
+        Some(Eye {
+            position: std::array::from_fn(|axis| {
+                self.target[axis] * remaining + axes[2][axis] * distance
+            }),
+            axes,
+            slope,
+            distance,
+            entered,
+        })
+    }
+
+    /// Whether a point is in front of the eye. From outside all of them are.
+    #[must_use]
+    pub fn faces(&self, point: [f32; 3], aspect: f32) -> bool {
+        self.eye(aspect)
+            .is_none_or(|eye| eye.depth(point) > eye.planes()[0])
+    }
+
     /// Combined view-projection matrix for a viewport of the given aspect.
     #[must_use]
     pub fn view_projection(&self, aspect: f32) -> Matrix4 {
-        let direction = self.direction();
+        if let Some(eye) = self.eye(aspect) {
+            let [near, far] = eye.planes();
+            let height = 2.0 * params::CAMERA_DISTANCE * eye.slope;
+            return multiply(
+                perspective(height, aspect.max(f32::EPSILON), near, far),
+                view_matrix(eye.axes, eye.position),
+            );
+        }
+        let direction = self.outside_direction();
         let eye = [
             self.target[0] + direction[0] * params::CAMERA_DISTANCE,
             self.target[1] + direction[1] * params::CAMERA_DISTANCE,
             self.target[2] + direction[2] * params::CAMERA_DISTANCE,
         ];
-        // Straight down would make the conventional up vector parallel to the
-        // view direction. The elevation clamp keeps us off that pole, but pick a
-        // safe fallback anyway rather than depending on the clamp.
-        let up = if direction[1].abs() > 0.999 {
-            [0.0, 0.0, -1.0]
-        } else {
-            [0.0, 1.0, 0.0]
-        };
+        let up = outside_up(direction);
 
         let aspect = aspect.max(f32::EPSILON);
         let near = params::CAMERA_DISTANCE - params::DEPTH_HALF_RANGE;
@@ -309,7 +462,10 @@ impl Camera {
 
     /// Ease toward a named viewpoint while preserving the room's apparent size.
     pub fn apply_preset(&mut self, preset: Preset, viewport_aspect: f32) {
-        let (azimuth, elevation) = preset.angles();
+        let Some((azimuth, elevation)) = preset.angles() else {
+            self.enter_listener();
+            return;
+        };
         let current_span = projected_room_span(
             self.projection_mode,
             self.azimuth_degrees,
@@ -344,7 +500,28 @@ impl Camera {
         ));
     }
 
+    /// Go into the listener's head. From inside this only widens the view back
+    /// to where it started.
+    fn enter_listener(&mut self) {
+        self.listener.active = true;
+        self.listener.field_degrees = params::LISTENER_FIELD_DEGREES;
+    }
+
     fn animate_to(&mut self, to: (f32, f32, f32, [f32; 3])) {
+        if self.listener.progress > 0.0 {
+            // On its way out the eye heads straight for that view. Turning the
+            // one it left behind at the same time would send it in a curl.
+            self.listener.active = false;
+            self.animation = None;
+            (
+                self.azimuth_degrees,
+                self.elevation_degrees,
+                self.ortho_height,
+                self.target,
+            ) = to;
+            return;
+        }
+        self.listener.active = false;
         self.animation = Some(Animation {
             from: (
                 self.azimuth_degrees,
@@ -361,6 +538,31 @@ impl Camera {
     /// Advance any in-flight easing. Returns `true` while it is still running,
     /// which the caller uses to keep requesting repaints.
     pub fn advance(&mut self, delta_seconds: f32) -> bool {
+        let entering = self.advance_listener(delta_seconds);
+        self.advance_animation(delta_seconds) || entering
+    }
+
+    /// This view once it has arrived, for a copy that nobody will advance.
+    #[cfg(any(video_export, test))]
+    #[must_use]
+    pub fn settled(mut self) -> Self {
+        self.advance(1.0);
+        self
+    }
+
+    fn advance_listener(&mut self, delta_seconds: f32) -> bool {
+        let goal = f32::from(u8::from(self.listener.active));
+        let step = delta_seconds.max(0.0) / params::LISTENER_TRANSITION_SECONDS;
+        let progress = &mut self.listener.progress;
+        *progress = if *progress < goal {
+            (*progress + step).min(goal)
+        } else {
+            (*progress - step).max(goal)
+        };
+        (*progress - goal).abs() > 0.0
+    }
+
+    fn advance_animation(&mut self, delta_seconds: f32) -> bool {
         let Some(mut animation) = self.animation else {
             return false;
         };
@@ -395,7 +597,8 @@ impl Camera {
         self.animation = None;
     }
 
-    /// Orbit by a pointer drag measured in egui points.
+    /// Orbit by a pointer drag measured in egui points. The listener's view has
+    /// nothing to orbit; see [`Self::listener_turn`].
     pub fn orbit(&mut self, delta: [f32; 2]) {
         self.azimuth_degrees = wrap_degrees(self.azimuth_degrees - delta[0] * 0.4);
         self.elevation_degrees = (self.elevation_degrees + delta[1] * 0.3).clamp(
@@ -406,6 +609,10 @@ impl Camera {
 
     #[cfg(any(video_export, test))]
     pub fn with_angles(mut self, azimuth: f32, elevation: f32) -> Self {
+        if self.listener.active {
+            self.listener.look([azimuth, elevation, 0.0]);
+            return self;
+        }
         self.cancel_animation();
         self.azimuth_degrees = wrap_degrees(azimuth);
         self.elevation_degrees = elevation.clamp(
@@ -416,8 +623,16 @@ impl Camera {
     }
 
     /// Zoom by a scroll delta. Multiplicative so each notch feels the same at
-    /// every scale.
+    /// every scale. The listener cannot step back, so theirs widens the view.
     pub fn zoom(&mut self, scroll: f32) {
+        if self.listener.active {
+            self.listener.field_degrees = (self.listener.field_degrees * (scroll * 0.0012).exp())
+                .clamp(
+                    params::MIN_LISTENER_FIELD_DEGREES,
+                    params::MAX_LISTENER_FIELD_DEGREES,
+                );
+            return;
+        }
         self.ortho_height = (self.ortho_height * (scroll * 0.0012).exp())
             .clamp(params::MIN_ORTHO_HEIGHT, params::MAX_ORTHO_HEIGHT);
     }
@@ -568,11 +783,23 @@ fn perspective(target_plane_height: f32, aspect: f32, near: f32, far: f32) -> Ma
     matrix
 }
 
+/// Keep the reference for up independent of the eye's direction near a pole.
+fn outside_up(direction: [f32; 3]) -> [f32; 3] {
+    if direction[1].abs() > 0.999 {
+        [0.0, 0.0, -1.0]
+    } else {
+        [0.0, 1.0, 0.0]
+    }
+}
+
 fn look_at(eye: [f32; 3], centre: [f32; 3], up: [f32; 3]) -> Matrix4 {
     let back = normalise([eye[0] - centre[0], eye[1] - centre[1], eye[2] - centre[2]]);
     let right = normalise(cross(up, back));
-    let true_up = cross(back, right);
+    view_matrix([right, cross(back, right), back], eye)
+}
 
+/// The world as an eye at this place sees it, with its right, up and back.
+fn view_matrix([right, true_up, back]: Axes, eye: [f32; 3]) -> Matrix4 {
     let mut matrix = [0.0; 16];
     matrix[0] = right[0];
     matrix[4] = right[1];
@@ -999,6 +1226,7 @@ mod tests {
             ortho_height: 0.0,
             target: [f32::INFINITY, -1e30, f32::NAN],
             projection_mode: ProjectionMode::Perspective,
+            listener: ListenerState::default(),
         });
 
         assert!((camera.azimuth_degrees() - params::ISO_AZIMUTH_DEGREES).abs() < 1e-4);
@@ -1026,5 +1254,247 @@ mod tests {
         while settled.advance(0.02) {}
 
         assert_eq!(Camera::from_state(interrupted.state()), settled);
+    }
+
+    /// A settled view is drawn from numbers no transition has touched.
+    fn same(a: f32, b: f32) -> bool {
+        a.to_bits() == b.to_bits()
+    }
+
+    /// The listener's view, arrived, facing the front.
+    fn inside() -> Camera {
+        let mut camera = Camera::default();
+        camera.apply_preset(Preset::Listener, VIEWPORT.aspect_ratio());
+        while camera.advance(0.02) {}
+        camera
+    }
+
+    /// A point one unit away, at the angles an object is placed by.
+    fn heard_from(azimuth: f32, elevation: f32) -> [f32; 3] {
+        let (sin, cos) = azimuth.to_radians().sin_cos();
+        let (up, level) = elevation.to_radians().sin_cos();
+        [-sin * level, up, -cos * level]
+    }
+
+    #[test]
+    fn the_listener_sees_a_thing_where_it_is_heard() {
+        let mut camera = inside();
+        assert!(camera.is_listener());
+        assert!(same(camera.entered(), 1.0));
+        let aspect = VIEWPORT.aspect_ratio();
+        let eye = camera.eye(aspect).unwrap();
+        let origin = eye.position.iter().all(|axis| axis.abs() < 1e-9);
+        assert!(origin, "the eye is the acoustic origin");
+        let place = |camera: &Camera, azimuth, elevation| {
+            let at = camera.project(heard_from(azimuth, elevation), VIEWPORT) - VIEWPORT.center();
+            [at.x, at.y].map(|v| v / (VIEWPORT.height() / 2.0) * eye.slope)
+        };
+        let close = |[x, y]: [f32; 2], to: [f32; 2]| {
+            assert!(
+                (x - to[0]).abs() < 1e-4 && (y - to[1]).abs() < 1e-4,
+                "{x} {y}"
+            );
+        };
+        let tan = |degrees: f32| degrees.to_radians().tan();
+        close(place(&camera, 0.0, 0.0), [0.0, 0.0]);
+        // Left is left and up is up, by as much as the angle says.
+        close(place(&camera, 30.0, 0.0), [-tan(30.0), 0.0]);
+        close(place(&camera, 0.0, 25.0), [0.0, -tan(25.0)]);
+
+        camera.look([110.0, 20.0, 0.0]);
+        close(place(&camera, 110.0, 20.0), [0.0, 0.0]);
+        assert_eq!(camera.listener_pose(), Some([110.0, 20.0, 0.0]));
+        assert_eq!(Camera::default().listener_pose(), None);
+        // Tipped toward the right shoulder, the world leans to the left.
+        camera.look([0.0, 0.0, 30.0]);
+        let [x, y] = place(&camera, 0.0, 25.0);
+        assert!(x < -0.1 && y < 0.0, "{x} {y}");
+
+        camera.look([0.0; 3]);
+        for (azimuth, seen) in [(0.0, true), (80.0, true), (100.0, false), (180.0, false)] {
+            assert_eq!(
+                camera.faces(heard_from(azimuth, 0.0), aspect),
+                seen,
+                "{azimuth}"
+            );
+        }
+        assert!(Camera::default().faces([0.0, 0.0, 5.0], aspect));
+    }
+
+    #[test]
+    fn entering_from_either_pole_preserves_the_horizon() {
+        let point = [0.7, 0., 0.];
+        for azimuth in [0., 90., 180., 270.] {
+            for elevation in [-89., 89.] {
+                for mode in [ProjectionMode::Orthographic, ProjectionMode::Perspective] {
+                    let mut camera = Camera::default().with_angles(azimuth, elevation);
+                    camera.projection_mode = mode;
+                    let before = camera.project(point, VIEWPORT);
+                    camera.apply_preset(Preset::Listener, VIEWPORT.aspect_ratio());
+                    camera.advance(1. / 120.);
+                    let after = camera.project(point, VIEWPORT);
+                    assert!(
+                        before.distance(after) < 1.,
+                        "{azimuth} {elevation} {mode:?}: {before:?} to {after:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_eye_flies_in_and_out_without_a_jump() {
+        // The far end of the room, which stays in the picture all the way.
+        let watched = [[0.0, 0.0, -1.0], [0.5, 0.2, -1.0], [-0.5, -0.3, -1.0]];
+        for projection_mode in [ProjectionMode::Orthographic, ProjectionMode::Perspective] {
+            for preset in [Preset::Iso, Preset::Back, Preset::Side, Preset::Top] {
+                let aspect = VIEWPORT.aspect_ratio();
+                let mut camera = Camera {
+                    projection_mode,
+                    ..Camera::default()
+                };
+                camera.apply_preset(preset, aspect);
+                camera.advance(1.0);
+                camera.pan([20.0, -10.0], VIEWPORT.height());
+                let outside = camera;
+                let places = |camera: &Camera| watched.map(|point| camera.project(point, VIEWPORT));
+                let mut before = places(&camera);
+                let mut flight = |camera: &mut Camera| {
+                    let mut frames = 0;
+                    loop {
+                        let moving = camera.advance(1.0 / 240.0);
+                        for value in camera.view_projection(aspect) {
+                            assert!(value.is_finite());
+                        }
+                        let now = places(camera);
+                        for (from, to) in before.iter().zip(now) {
+                            assert!(
+                                from.distance(to) < 24.0,
+                                "{projection_mode:?}/{preset:?} jumped {from:?} to {to:?} at {}",
+                                camera.entered()
+                            );
+                        }
+                        before = now;
+                        frames += 1;
+                        if !moving {
+                            return frames;
+                        }
+                    }
+                };
+                camera.apply_preset(Preset::Listener, aspect);
+                assert!(flight(&mut camera) > 60, "it cut straight to the end");
+                assert!(same(camera.entered(), 1.0));
+
+                camera.apply_preset(preset, aspect);
+                assert!(!camera.is_listener());
+                flight(&mut camera);
+                assert!(same(camera.entered(), 0.0));
+                assert!(
+                    camera.eye(aspect).is_none(),
+                    "the diagram is a diagram again"
+                );
+                assert!((camera.azimuth_degrees - outside.azimuth_degrees).abs() < 1e-3);
+                assert_eq!(camera.projection_mode, projection_mode);
+            }
+        }
+    }
+
+    #[test]
+    fn a_copy_taken_on_the_way_is_the_view_it_was_going_to() {
+        for preset in Preset::ALL {
+            for start in [Camera::default().with_angles(120.0, 40.0), inside()] {
+                let mut camera = start;
+                camera.apply_preset(preset, VIEWPORT.aspect_ratio());
+                camera.advance(0.05);
+                let copy = camera.settled();
+                while camera.advance(0.02) {}
+                assert_eq!(copy, camera, "{preset:?}");
+                assert!(same(
+                    copy.entered(),
+                    f32::from(u8::from(copy.is_listener()))
+                ));
+            }
+        }
+    }
+
+    #[test]
+    fn the_scene_never_shrinks_on_the_way_in() {
+        let aspect = VIEWPORT.aspect_ratio();
+        for projection_mode in [ProjectionMode::Orthographic, ProjectionMode::Perspective] {
+            let mut camera = Camera {
+                projection_mode,
+                ..Camera::default()
+            };
+            camera.apply_preset(Preset::Back, aspect);
+            camera.advance(1.0);
+            camera.apply_preset(Preset::Listener, aspect);
+            let width = |camera: &Camera| {
+                camera.project([1.0, 0.0, -1.0], VIEWPORT).x
+                    - camera.project([-1.0, 0.0, -1.0], VIEWPORT).x
+            };
+            let start = width(&camera);
+            while camera.advance(1.0 / 120.0) {
+                let now = width(&camera);
+                assert!(now >= start - 2.0, "{projection_mode:?}: {start} to {now}");
+            }
+            assert!(width(&camera) > start);
+        }
+    }
+
+    #[test]
+    fn a_drag_in_the_listeners_view_carries_what_is_under_the_pointer() {
+        for size in [Vec2::new(800.0, 600.0), Vec2::new(1280.0, 720.0)] {
+            let viewport = Rect::from_min_size(Pos2::ZERO, size);
+            let mut camera = Camera::default();
+            camera.apply_preset(Preset::Listener, viewport.aspect_ratio());
+            camera.advance(1.0);
+            let drag = Vec2::new(40.0, -24.0);
+            let [yaw, pitch] = camera.listener_turn(drag, size);
+            let front = [0.0, 0.0, -1.0];
+            let before = camera.project(front, viewport);
+            camera.look([yaw, pitch, 0.0]);
+            let moved = camera.project(front, viewport) - before;
+            assert!((moved - drag).length() < 0.5, "{moved:?} for {drag:?}");
+        }
+    }
+
+    #[test]
+    fn the_listener_widens_the_view_instead_of_stepping_back() {
+        let mut camera = inside();
+        let outside = camera.ortho_height;
+        camera.zoom(100_000.0);
+        assert!(same(
+            camera.listener_field_degrees(),
+            params::MAX_LISTENER_FIELD_DEGREES
+        ));
+        camera.zoom(-100_000.0);
+        assert!(same(
+            camera.listener_field_degrees(),
+            params::MIN_LISTENER_FIELD_DEGREES
+        ));
+        assert!(same(camera.ortho_height, outside));
+        // The same press again is where the view starts.
+        camera.apply_preset(Preset::Listener, VIEWPORT.aspect_ratio());
+        assert!(same(
+            camera.listener_field_degrees(),
+            params::LISTENER_FIELD_DEGREES
+        ));
+    }
+
+    #[test]
+    fn the_listeners_view_survives_a_restart_and_an_older_store_has_none() {
+        let mut camera = inside();
+        camera.look([-75.0, 12.0, 0.0]);
+        camera.zoom(120.0);
+        let encoded = serde_json::to_string(&camera.state()).unwrap();
+        assert_eq!(
+            Camera::from_state(serde_json::from_str(&encoded).unwrap()),
+            camera
+        );
+
+        let mut older: serde_json::Value = serde_json::from_str(&encoded).unwrap();
+        older.as_object_mut().unwrap().remove("listener");
+        let older: CameraState = serde_json::from_value(older).unwrap();
+        assert!(!Camera::from_state(older).is_listener());
     }
 }

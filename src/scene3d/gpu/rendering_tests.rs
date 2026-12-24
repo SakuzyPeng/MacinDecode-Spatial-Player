@@ -58,7 +58,7 @@ fn callback(rect: Rect, skin: Option<&crate::scene3d::skin::Skin>) -> SceneCallb
     scene::build(
         &mut mesh,
         &camera,
-        rect.height(),
+        rect.size(),
         SceneInput {
             objects: &objects,
             skin,
@@ -337,7 +337,7 @@ fn room_switch_keeps_footprints_visible_and_opens_the_dashed_edges_smoothly() {
         scene::build(
             &mut mesh,
             camera,
-            rect.height(),
+            rect.size(),
             SceneInput {
                 objects,
                 room: Some(InRoom {
@@ -417,7 +417,7 @@ fn room_surfaces_leave_the_view_without_a_step_during_orbit() {
         scene::build(
             &mut mesh,
             &camera,
-            rect.height(),
+            rect.size(),
             SceneInput {
                 room: Some(InRoom::settled(&room)),
                 ..Default::default()
@@ -507,7 +507,7 @@ fn square_lamp_letters_remain_distinct_at_two_viewing_scales() {
             scene::build(
                 &mut mesh,
                 &camera,
-                rect.height(),
+                rect.size(),
                 SceneInput {
                     has_lfe: true,
                     lfe_count: 1,
@@ -614,7 +614,7 @@ fn rotating_past_the_embedded_caption_edge_does_not_pop_a_cube() {
         scene::build(
             &mut mesh,
             &camera,
-            rect.height(),
+            rect.size(),
             SceneInput {
                 board,
                 objects: &[object],
@@ -711,7 +711,7 @@ fn lyrics_render_timed_text_onto_the_scene() {
                 scene::build(
                     &mut mesh,
                     &camera,
-                    viewport.height(),
+                    viewport.size(),
                     SceneInput {
                         board,
                         ..Default::default()
@@ -767,7 +767,7 @@ fn a_fine_drawing_on_the_front_wall_blends_instead_of_breaking_up() {
     scene::build(
         &mut mesh,
         &camera,
-        viewport.height(),
+        viewport.size(),
         SceneInput {
             board,
             ..Default::default()
@@ -832,7 +832,7 @@ fn playback_bar_thumbnail_shows_levels_without_replacing_the_preview_target() {
         scene::build(
             &mut mesh,
             &camera,
-            rect.height(),
+            rect.size(),
             thumbnail::input(&[object], &[], crate::head_tracking::Quaternion::default()),
         );
         scene_callback(rect, &camera, &mesh).for_thumbnail()
@@ -908,7 +908,7 @@ fn the_playback_bar_thumbnail_draws_a_full_scene_cheaply() {
         scene::build(
             &mut mesh,
             &camera,
-            rect.height(),
+            rect.size(),
             thumbnail::input(
                 &objects,
                 &[0.5],

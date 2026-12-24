@@ -157,7 +157,7 @@ fn outer_layer_holes_and_partial_alpha_survive_head_tracking() {
     scene::build(
         &mut mesh,
         &Camera::default(),
-        600.0,
+        eframe::egui::vec2(800.0, 600.0),
         SceneInput {
             figure,
             skin: Some(&skin),
