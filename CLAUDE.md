@@ -282,11 +282,20 @@ through `app::dialog`, an `egui::Modal` laid out on the column and row lines of 
 (`Over::Library`, `Over::Settings`); only the cover zoom is a modal of its own. Menus go through
 `ui_kit::menu`, whose border lies on the lines around the trigger (`menu::ruled`, `menu::columns`,
 `settings_rows::dropdown`) — don't open an `egui::Popup::menu` or `context_menu` directly. An on/off
-setting is two cells on the settings page (`settings_rows::boolean`) and a sliding switch at the end of an
-undivided row in the lyric panels and the export inspector (`panel::toggle`, or `panel::toggles` for two to a
-row). The difference is deliberate; don't unify them.
+setting is a sliding switch at the end of its row or cell, turned by a press anywhere in it: `Setting::switch`
+on the settings page, `panel::toggle` in the lyric panels and the export inspector (`panel::toggles` for two to
+a row).
 
-The settings page, the stage column's diagnostics pane and the export inspector run inside
+The settings page is arranged by `app::settings_window::form` (`settings_form` elsewhere), not by the rows and cells
+of `settings_rows`, which dialogs, the report windows, the side panels and the export inspector keep. A pane from
+`PAIRED` (850 pt) up has two settings to a 58 pt row, a narrower one has one; the line between the halves is the only
+vertical one. A `Setting` puts its name over a one-sentence note without a full stop and its control in a box that has
+the same width and edges in every row, so a new setting goes through `Setting` and `Cell` rather than coordinates of
+its own. A long explanation is the hint, a name or a note is never cut at any supported width, a choice that does not
+fit becomes a menu, and a button with nothing to do is only its name. Dialogs over the page take the place of the
+left half and its button slots.
+
+The stage column's diagnostics pane and the export inspector run inside
 `ui_kit::ruled`, a UI-thread scope in which `card` / `card_flush` / `hairline` draw ruled regions rather
 than boxes. The separate diagnostics window and the stage pane share one ordered list of readings
 (`app::diagnostics`); the window sets them as table rows on `settings_rows::Readings`, the columns the
