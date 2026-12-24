@@ -92,8 +92,8 @@ When the timeline is seekable, **−5** and **+5** beside Play make the same jum
 Esc or a click elsewhere gives up. Backspace takes the key away and leaves the action without one. Play or pause can have
 two keys, every other action has one.
 
-- If another action has the key, the line under the name says which. Click **Use it here** to move it. The other action
-  is then **Not set**.
+- The line under the name lists any bindings that would be removed. A turn also takes the combination with Shift.
+  Click **Use it here** to remove all listed bindings and move the key, or press Esc to keep the current settings.
 - Esc, Enter, Tab, Delete and Backspace are kept for lists, dialogs and the window, and so are the combinations for
   selecting all, the clipboard, the interface's size and quitting. The bottom of the page lists the usual ones.
 - With `Shift`, a turn takes a step of 1°, so its key cannot include `Shift`.

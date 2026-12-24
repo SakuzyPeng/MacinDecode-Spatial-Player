@@ -362,14 +362,14 @@ pub fn backspace_label() -> String {
 }
 
 /// Why an action cannot have a key.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum Refusal {
     /// A list, a dialog or the window itself goes by it.
     Reserved,
     /// Shift is the fine step of a turn.
     Fine,
-    /// Another action has it, or this one has it in its other place.
-    Taken(Action),
+    /// Every binding that would be removed, including a turn's fine step.
+    Taken(Vec<(Action, Chord)>),
 }
 
 /// Which keys every action has.
@@ -431,7 +431,7 @@ impl Shortcuts {
     }
 
     /// The places elsewhere in the table that this key would answer to too.
-    fn clashes(&self, action: Action, slot: usize, chord: Chord) -> Vec<(Action, usize)> {
+    fn clashes(&self, action: Action, slot: usize, chord: Chord) -> Vec<(Action, usize, Chord)> {
         let mut places = Vec::new();
         for other in Action::ALL {
             for (index, theirs) in self.keys(other).iter().enumerate() {
@@ -439,7 +439,7 @@ impl Shortcuts {
                     && let Some(theirs) = theirs
                     && clash((action, chord), (other, *theirs))
                 {
-                    places.push((other, index));
+                    places.push((other, index, *theirs));
                 }
             }
         }
@@ -449,14 +449,18 @@ impl Shortcuts {
     /// What stands against giving the action this key.
     pub fn refusal(&self, action: Action, slot: usize, chord: Chord) -> Option<Refusal> {
         action.unfit(chord).or_else(|| {
-            let places = self.clashes(action, slot, chord);
-            places.first().map(|&(other, _)| Refusal::Taken(other))
+            let conflicts: Vec<_> = self
+                .clashes(action, slot, chord)
+                .into_iter()
+                .map(|(other, _, key)| (other, key))
+                .collect();
+            (!conflicts.is_empty()).then_some(Refusal::Taken(conflicts))
         })
     }
 
     /// Give the action this key. Whatever had it goes without one.
     pub fn assign(&mut self, action: Action, slot: usize, chord: Chord) {
-        for (other, index) in self.clashes(action, slot, chord) {
+        for (other, index, _) in self.clashes(action, slot, chord) {
             self.0[other as usize][index] = None;
         }
         self.0[action as usize][slot] = Some(chord);
@@ -679,13 +683,19 @@ mod tests {
             (key(Key::A, &["command"]), Refusal::Reserved),
             (key(Key::A, &["ctrl"]), Refusal::Reserved),
             (key(Key::Q, &["command", "shift"]), Refusal::Reserved),
-            (key(Key::J, &[]), Refusal::Taken(Action::Backward)),
+            (
+                key(Key::J, &[]),
+                Refusal::Taken(vec![(Action::Backward, key(Key::J, &[]))]),
+            ),
             // The other place of the same action, too.
-            (key(Key::K, &[]), Refusal::Taken(Action::PlayPause)),
+            (
+                key(Key::K, &[]),
+                Refusal::Taken(vec![(Action::PlayPause, key(Key::K, &[]))]),
+            ),
             // Shift with a turn's key is that turn's fine step.
             (
                 key(Key::ArrowUp, &["shift"]),
-                Refusal::Taken(Action::LookUp),
+                Refusal::Taken(vec![(Action::LookUp, key(Key::ArrowUp, &[]))]),
             ),
         ] {
             assert_eq!(refused(&keys, Action::PlayPause, chord), Some(why));
@@ -698,7 +708,10 @@ mod tests {
         keys.assign(Action::Next, 0, key(Key::W, &["shift"]));
         assert_eq!(
             refused(&keys, Action::TurnLeft, key(Key::W, &[])),
-            Some(Refusal::Taken(Action::Next))
+            Some(Refusal::Taken(vec![(
+                Action::Next,
+                key(Key::W, &["shift"])
+            )]))
         );
         // Its own key again changes nothing.
         let own = key(Key::W, &["shift"]);

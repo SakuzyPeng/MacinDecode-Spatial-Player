@@ -310,6 +310,34 @@ fn a_new_key_works_at_once_and_is_there_the_next_time() {
 }
 
 #[test]
+fn moving_a_turn_key_names_both_bindings_before_removing_them() {
+    let mut window = Window::new();
+    window.size.x = 1134.;
+    window.click("Next view: V");
+    window.press(Key::M, Modifiers::SHIFT);
+    let before = window.keys();
+    window.click("Turn left: ←");
+    let output = window.press(Key::M, Modifiers::NONE);
+    assert_eq!(window.keys(), before);
+    let plain = tr::shortcuts_taken("Mute", "M");
+    let fine = tr::shortcuts_taken("Next view", "Shift M");
+    assert!(
+        painted_text(&output)
+            .iter()
+            .any(|(text, ..)| text.contains(&plain) && text.contains(&fine))
+    );
+    check(&output, &window, "two conflicts");
+    window.press(Key::Escape, Modifiers::NONE);
+    assert_eq!(window.keys(), before);
+    window.click("Turn left: ←");
+    window.press(Key::M, Modifiers::NONE);
+    window.click(&tr::shortcuts_take());
+    assert_eq!(window.label(Action::TurnLeft).as_deref(), Some("M"));
+    assert_eq!(window.label(Action::Mute), None);
+    assert_eq!(window.label(Action::NextView), None);
+}
+
+#[test]
 fn a_key_in_use_moves_only_when_asked_to() {
     let mut window = Window::new();
     window.click("Back 5 seconds: J");

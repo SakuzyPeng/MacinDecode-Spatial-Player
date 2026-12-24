@@ -204,7 +204,10 @@ impl PlayerApp {
             setting = setting.ink(ink);
         }
         let waiting = change.at(action).map(|waiting| waiting.slot);
-        match change.at(action).and_then(|waiting| waiting.refused) {
+        match change
+            .at(action)
+            .and_then(|waiting| waiting.refused.as_ref())
+        {
             Some((_, Refusal::Taken(_))) => setting = setting.link(&take_label, &mut take),
             _ if waiting.is_none() && !keys.is_usual(action) => setting = setting.reset(&mut reset),
             _ => {}
@@ -269,7 +272,7 @@ impl PlayerApp {
         }
         if take
             && let Some(waiting) = &change.waiting
-            && let Some((chord, _)) = waiting.refused
+            && let Some((chord, Refusal::Taken(_))) = waiting.refused
         {
             keys.assign(action, waiting.slot, chord);
             change.stop(ui.ctx());
@@ -293,14 +296,18 @@ fn note(waiting: Option<&Waiting>, action: Action) -> (String, Option<Color32>) 
     let Some(waiting) = waiting else {
         return (action.note(), None);
     };
-    let Some((chord, why)) = waiting.refused else {
+    let Some((chord, why)) = &waiting.refused else {
         let how = tr::shortcuts_recording(shortcuts::backspace_label());
         return (how, None);
     };
     let text = match why {
         Refusal::Reserved => tr::shortcuts_reserved(chord.label()),
         Refusal::Fine => tr::shortcuts_fine(),
-        Refusal::Taken(other) => tr::shortcuts_taken(other.name(), chord.label()),
+        Refusal::Taken(bindings) => bindings
+            .iter()
+            .map(|(other, key)| tr::shortcuts_taken(other.name(), key.label()))
+            .collect::<Vec<_>>()
+            .join(" · "),
     };
     (text, Some(theme::WARNING))
 }
