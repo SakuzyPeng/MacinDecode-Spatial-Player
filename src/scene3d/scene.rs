@@ -74,6 +74,9 @@ pub enum LevelDisplay<'a> {
     #[default]
     Off,
     Footprints,
+    /// Compact master view. The palette includes every object and only the
+    /// bed elements with nonzero PCM somewhere in the programme.
+    Compact(&'a std::collections::BTreeMap<u64, eframe::egui::Color32>),
     /// Tint the object faces and each occupied LFE cabinet independently.
     Colour {
         lfe_levels: &'a [f32],
@@ -185,7 +188,19 @@ pub fn build(
     let stages =
         Stages::at(input.room.map_or(0.0, |room| room.progress)).with_seating(input.seating);
     let stance = if let Some(inside) = input.room {
-        add_switching_room(mesh, inside, stages, &view, input.board.and_then(|b| b.cut))
+        let scale = if matches!(input.levels, LevelDisplay::Compact(_)) {
+            0.85
+        } else {
+            1.
+        };
+        add_switching_room(
+            mesh,
+            inside,
+            stages,
+            &view,
+            input.board.and_then(|b| b.cut),
+            scale,
+        )
     } else {
         add_panner_box(mesh, PANNER_BOX, &view);
         add_floor_grid(mesh, |point| point, 0.0, &view);
@@ -229,6 +244,11 @@ pub fn build(
     // in the one place guaranteed to look deliberate. Leaving it out is the
     // honest reading of "we do not know where this is".
     for object in input.objects.iter().filter(|object| object.active) {
+        if let LevelDisplay::Compact(colours) = input.levels
+            && !colours.contains_key(&object.element_id)
+        {
+            continue;
+        }
         add_trail(
             mesh,
             object,
@@ -340,8 +360,8 @@ impl LfeCabinet {
             if show_number {
                 add_box_label(
                     mesh,
-                    0,
-                    channel_label,
+                    (0, channel_label),
+                    params::OBJECT_LABEL_FACE_FILL,
                     centre,
                     size,
                     |normal| (shade_face(colour, normal, view), number_colour(false)),
@@ -386,6 +406,7 @@ fn add_switching_room(
     stages: Stages,
     view: &ViewContext,
     cut: Option<super::screen::Cutout>,
+    listener_scale: f32,
 ) -> Stance {
     let room = inside.view;
     let floor = floor_of(Some(inside));
@@ -412,7 +433,14 @@ fn add_switching_room(
     }
     add_switching_box(mesh, room, stages, view);
     let standing = Stance::standing(FLOOR_Y);
-    let standing = Stance::standing_at(floor, mix(standing.unit, room.stance().unit, stages.morph));
+    let standing = Stance::standing_at(
+        floor,
+        mix(
+            standing.unit,
+            room.stance().unit * listener_scale,
+            stages.morph,
+        ),
+    );
     add_listener_seat(mesh, standing, floor, stages, view)
 }
 
@@ -813,9 +841,21 @@ fn add_object(
 ) {
     let [x, y, z] = object_position(object, object.position, room);
     let floor = floor_of(room);
-    let edge = params::OBJECT_EDGE;
     let level = highlight(object.loudness);
-    let mut base = receded(object_colour(object, view), object, view);
+    let (edge, colour, fill) = if let LevelDisplay::Compact(colours) = levels {
+        // Meter ballistics already smooth the level. Keep labels nearly
+        // constant in size on loud objects and inside the face on quiet ones.
+        let edge = 0.045 + 0.035 * level;
+        let fill = (0.052 / edge).min(0.86);
+        (edge, Rgb::from_color32(colours[&object.element_id]), fill)
+    } else {
+        (
+            params::OBJECT_EDGE,
+            object_colour(object, view),
+            params::OBJECT_LABEL_FACE_FILL,
+        )
+    };
+    let mut base = receded(colour, object, view);
     if matches!(levels, LevelDisplay::Colour { .. }) {
         base = level_tint(base, level, view);
     }
@@ -830,8 +870,8 @@ fn add_object(
         let fade = silence_fade(object.presence);
         add_box_label(
             mesh,
-            object.display_number,
-            object.channel_label,
+            (object.display_number, object.channel_label),
+            fill,
             [x, y, z],
             [edge; 3],
             // The side faces are shaded after the cube recedes. Fading a
@@ -943,8 +983,8 @@ struct LabelFace {
 /// The colour callback keeps a fading number's contrast tied to its own face.
 fn add_box_label(
     mesh: &mut MeshBuilder,
-    number: u64,
-    channel_label: Option<&str>,
+    (number, channel_label): (u64, Option<&str>),
+    fill: f32,
     centre: [f32; 3],
     size: [f32; 3],
     colours_for_face: impl Fn([f32; 3]) -> (Rgb, Rgb),
@@ -971,8 +1011,7 @@ fn add_box_label(
             right,
             up,
             normal_offset: aligned_extent(size, normal) / 2.0 + params::OBJECT_LABEL_SURFACE_OFFSET,
-            scale: (w * params::OBJECT_LABEL_FACE_FILL / total_width)
-                .min(h * params::OBJECT_LABEL_FACE_FILL),
+            scale: (w * fill / total_width).min(h * fill),
         };
         if !numeric {
             channel_font::draw(mesh, glyphs, centre, face, [w, h], colours, view);
@@ -2100,6 +2139,40 @@ mod tests {
     }
 
     #[test]
+    fn compact_view_changes_size_without_moving_or_hiding_quiet_objects() {
+        let palette = std::collections::BTreeMap::from([(1, theme::ACCENT)]);
+        let draw = |objects: &[SceneObject<'_>]| {
+            with_input(SceneInput {
+                objects,
+                levels: LevelDisplay::Compact(&palette),
+                hide_floor_marks: true,
+                ..Default::default()
+            })
+        };
+        let empty = draw(&[]).solid.len();
+        let object = sounding([0.3, 0.4, 0.2]);
+        assert_eq!(
+            draw(&[SceneObject {
+                element_id: 2,
+                ..object
+            }])
+            .solid
+            .len(),
+            empty
+        );
+        for (loudness, edge) in [(0., 0.045), (1., 0.080)] {
+            let mesh = draw(&[SceneObject { loudness, ..object }]);
+            let (lo, hi) = mesh.solid[empty..]
+                .iter()
+                .fold((f32::MAX, f32::MIN), |(lo, hi), v| {
+                    (lo.min(v.position[0]), hi.max(v.position[0]))
+                });
+            assert!((hi - lo - edge).abs() < 1e-6);
+            assert!((f32::midpoint(lo, hi) - 0.3).abs() < 1e-6);
+        }
+    }
+
+    #[test]
     fn the_footprint_grows_with_gain_between_the_silence_floor_and_unity() {
         assert!(
             (footprint_scale(1.0) - params::FOOTPRINT_MAX_SCALE).abs() < 1e-6,
@@ -2309,8 +2382,8 @@ mod tests {
             let mut mesh = MeshBuilder::default();
             add_box_label(
                 &mut mesh,
-                0,
-                Some(label),
+                (0, Some(label)),
+                params::OBJECT_LABEL_FACE_FILL,
                 [0.; 3],
                 [params::OBJECT_EDGE; 3],
                 |_| (view.stage, ink),
@@ -2357,8 +2430,8 @@ mod tests {
             let mut mesh = MeshBuilder::default();
             add_box_label(
                 &mut mesh,
-                0,
-                Some("LFE"),
+                (0, Some("LFE")),
+                params::OBJECT_LABEL_FACE_FILL,
                 [0.; 3],
                 size,
                 |_| (view.stage, ink),

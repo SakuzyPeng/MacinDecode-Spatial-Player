@@ -181,6 +181,7 @@ impl PlayerApp {
         });
         let stage = Stage {
             track_numbers: false,
+            compact_palette: None,
             assets,
             title,
             camera: cfg.base_camera.map_or(self.camera, Camera::from_state),

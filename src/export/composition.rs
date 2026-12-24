@@ -32,6 +32,7 @@ use std::sync::Arc;
 #[derive(Clone, Default)]
 pub struct Stage {
     pub track_numbers: bool,
+    pub compact_palette: Option<std::collections::BTreeMap<u64, Color32>>,
     pub assets: Option<Arc<Assets>>,
     pub title: String,
     pub camera: Camera,
@@ -204,7 +205,10 @@ impl Composition<'_> {
                 hide_objects: layer.as_ref().is_some_and(|f| f.style.hides_objects()),
                 objects: &objects,
                 show_element_numbers: self.settings.labels,
-                levels: scene::LevelDisplay::Footprints,
+                levels: self.stage.compact_palette.as_ref().map_or(
+                    scene::LevelDisplay::Footprints,
+                    scene::LevelDisplay::Compact,
+                ),
                 hide_floor_marks: !self.settings.trails,
                 has_lfe: lfes > 0,
                 lfe_count: lfes,

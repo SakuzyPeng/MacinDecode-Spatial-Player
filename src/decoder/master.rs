@@ -13,6 +13,7 @@ use std::{collections::VecDeque, path::Path};
 
 const BLOCK: usize = 1024;
 const LFE: usize = 3;
+const BED_ID_BASE: u64 = 0x1_0000;
 // ADM room-centric Cartesian coordinates. LFE is submitted without a position.
 const BED: [[f32; 3]; BED_CHANNELS] = [
     [-1., 1., 0.],
@@ -107,6 +108,47 @@ impl Stream {
         self.states.len()
     }
 
+    pub fn object_names(&self) -> impl Iterator<Item = (u64, &str)> {
+        self.reader
+            .spec()
+            .objects
+            .iter()
+            .map(|object| (object.id.0, object.name.as_str()))
+    }
+
+    /// Scan the entire mapped programme, even for a prefix export. A single
+    /// nonzero sample anywhere keeps the bed channel visible for the shot.
+    /// LFE has no position and stays on its own path.
+    pub fn sounding_bed(mut self) -> Result<Vec<u64>, String> {
+        let width = self.reader.spec().channels() * 3;
+        let mut found = [false; BED_CHANNELS];
+        let mut remaining = self.frames();
+        while remaining > 0 {
+            let n = self
+                .audio
+                .read_s24(8192, &mut self.pcm)
+                .map_err(|e| e.to_string())?;
+            if n == 0 || self.pcm.len() != n * width {
+                return Err("Incomplete PCM during ADM bed scan".into());
+            }
+            for frame in self.pcm.chunks_exact(width) {
+                for (hit, sample) in found.iter_mut().zip(frame.chunks_exact(3)) {
+                    *hit |= sample != [0, 0, 0];
+                }
+            }
+            remaining -= n as u64;
+            if found.iter().all(|hit| *hit) {
+                break;
+            }
+        }
+        Ok(found
+            .into_iter()
+            .enumerate()
+            .filter(|(i, hit)| *hit && *i != LFE)
+            .map(|(i, _)| BED_ID_BASE + i as u64)
+            .collect())
+    }
+
     #[allow(clippy::cast_possible_truncation)]
     pub fn next_block(&mut self) -> Result<Option<DecodedSceneBlock>, String> {
         let n = self
@@ -136,7 +178,7 @@ impl Stream {
             let samples = plane(&self.pcm, channels, i);
             // Reserve a separate ID range so even a reordered master cannot
             // collide with the original 1-based object track IDs.
-            let id = 0x1_0000 + i as u64;
+            let id = BED_ID_BASE + i as u64;
             if i == LFE {
                 lfe = Some(
                     SceneLfePcm::new(id, Some(value), samples).with_channel_label(BED_LABELS[i]),
@@ -241,6 +283,22 @@ mod tests {
     use crate::backend::offline::{self, Event, Input, Timeline};
     use crate::decoder::metadata::element_state_at;
     use macin_atmos::{MasterSpec, MasterWriter, ObjectPatch, ObjectSpec, PcmBlock, TrackId};
+
+    #[test]
+    fn compact_bed_scan_keeps_a_late_signal_and_ignores_lfe() {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("bed.wav");
+        let mut pcm = vec![0.; BED_CHANNELS * 8193];
+        pcm[LFE] = 0.25;
+        *pcm.last_mut().unwrap() = -0.125;
+        let mut writer = MasterWriter::create(&file, MasterSpec::default()).unwrap();
+        writer
+            .write_block(PcmBlock::F32Interleaved(&pcm), &[])
+            .unwrap();
+        writer.finish().unwrap();
+        let stream = Stream::open(&file).unwrap();
+        assert_eq!(stream.sounding_bed().unwrap(), [BED_ID_BASE + 9]);
+    }
 
     #[test]
     fn master_preserves_pcm_ids_and_motion_across_blocks() {
