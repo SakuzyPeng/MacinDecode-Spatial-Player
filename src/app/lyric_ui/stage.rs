@@ -3,7 +3,7 @@
 use super::{Frame, PlayerApp, PlayerLyrics, egui, inspector};
 use crate::i18n::tr;
 use crate::lyrics::{LyricsDocument, Mode, layout::Target};
-use crate::ui_kit::{self, BadgeTone};
+use crate::ui_kit::{self, BadgeTone, menu};
 use std::time::Duration;
 
 const RETURN_SECONDS: f64 = 4.;
@@ -76,7 +76,7 @@ impl PlayerApp {
         canvas: egui::Rect,
         frame: &mut Frame,
     ) {
-        response.context_menu(|ui| self.lyric_context_menu(ui, frame));
+        menu::context(response, |ui| self.lyric_context_menu(ui, frame));
         let Some(pos) = response.hover_pos() else {
             return;
         };
@@ -172,7 +172,7 @@ impl PlayerApp {
             } else {
                 tr::lyrics_use_slate()
             };
-            if ui.button(surface).clicked() {
+            if menu::item(ui, &surface).clicked() {
                 style.dark_screen = !style.dark_screen;
                 ui.close();
             }
@@ -182,7 +182,7 @@ impl PlayerApp {
                 } else {
                     tr::lyrics_float()
                 };
-                if ui.button(mount).clicked() {
+                if menu::item(ui, &mount).clicked() {
                     style.outside = !style.outside;
                     ui.close();
                 }
@@ -193,17 +193,17 @@ impl PlayerApp {
                 } else {
                     tr::lyrics_hide_objects()
                 };
-                if ui.button(objects).clicked() {
+                if menu::item(ui, &objects).clicked() {
                     style.hide_objects = !style.hide_objects;
                     ui.close();
                 }
             }
-            ui_kit::hairline(ui);
+            menu::rule(ui);
         }
         if let Some(doc) = &frame.assets.lyrics {
             let current = if doc.timed {
                 for (label, step) in [(tr::lyrics_delay(), -100), (tr::lyrics_advance(), 100)] {
-                    if ui.button(label).clicked() {
+                    if menu::item(ui, &label).clicked() {
                         let offset = inspector::step_offset(self.lyric_offset(), step);
                         self.set_lyric_offset(offset);
                         self.lyrics.notify(ui.ctx(), BadgeTone::Accent, move || {
@@ -217,9 +217,7 @@ impl PlayerApp {
                 Some(self.lyrics.page)
             };
             let line = current.and_then(|i| doc.lines.get(i));
-            if ui
-                .add_enabled(line.is_some(), egui::Button::new(tr::lyrics_copy_line()))
-                .clicked()
+            if menu::item_enabled(ui, &tr::lyrics_copy_line(), line.is_some()).clicked()
                 && let Some(line) = line
             {
                 ui.ctx().copy_text(line.text.clone());
@@ -228,7 +226,7 @@ impl PlayerApp {
                 ui.close();
             }
         }
-        if frame.assets.art.is_some() && ui.button(tr::lyrics_enlarge_cover()).clicked() {
+        if frame.assets.art.is_some() && menu::item(ui, &tr::lyrics_enlarge_cover()).clicked() {
             self.lyrics.origin = self
                 .lyrics
                 .projected_cover
@@ -236,7 +234,7 @@ impl PlayerApp {
             self.lyrics.zoom = true;
             ui.close();
         }
-        if ui.button(tr::lyrics_open_inspector()).clicked() {
+        if menu::item(ui, &tr::lyrics_open_inspector()).clicked() {
             self.lyrics.open = true;
             ui.close();
         }

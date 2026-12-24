@@ -5,9 +5,15 @@ use super::{
 };
 use crate::i18n::tr;
 use crate::{
-    app::{MeterReadout, lyric_ui, pages, panel, settings_rows as rows, shell::TOP_BAND},
+    app::{
+        MeterReadout, lyric_ui, pages,
+        panel::{self, Switch},
+        settings_rows as rows,
+        shell::TOP_BAND,
+    },
     export::config::{AudioMode, AudioTrack, Curve, Levels, Quality, SIZES, Sound},
     lyrics::Mode,
+    ui_kit::menu,
 };
 use eframe::egui::{self, RichText, Ui, vec2};
 use rows::Style;
@@ -371,10 +377,13 @@ impl Window {
                 ],
             );
         }
-        panel::toggle(ui, &tr::export_hud(), &mut c.hud);
-        ui.add_enabled_ui(self.stage.room.is_some(), |ui| {
-            panel::toggle(ui, &tr::export_room(), &mut c.room);
-        });
+        let (hud, room) = (tr::export_hud(), tr::export_room());
+        let room = Switch {
+            name: &room,
+            on: &mut c.room,
+            enabled: self.stage.room.is_some(),
+        };
+        panel::toggles(ui, [Switch::new(&hud, &mut c.hud), room]);
     }
 
     fn lyric_controls(&self, ui: &mut Ui, c: &mut Config) {
@@ -509,16 +518,9 @@ impl Window {
             }
         }
         let (_, cell) = panel::row(ui, &tr::export_resolution());
-        let trigger = rows::menu(ui, cell, "export-resolution", &resolution(c.size), true);
-        egui::Popup::menu(&trigger).show(|ui| {
-            for size in SIZES {
-                if ui
-                    .selectable_value(&mut c.size, size, resolution(size))
-                    .clicked()
-                {
-                    ui.close();
-                }
-            }
+        let current = resolution(c.size);
+        rows::dropdown(ui, cell, "export-resolution", &current, true, |ui| {
+            menu::values(ui, &mut c.size, SIZES.map(|size| (size, resolution(size))));
         });
         panel::choices(
             ui,
@@ -615,10 +617,14 @@ impl Window {
             audio,
             if c.prores { &codecs[..2] } else { &codecs },
         );
-        ui.add_enabled_ui(self.audio.headphones.ready(), |ui| {
-            panel::toggle(ui, &tr::export_include_hptf(), &mut c.headphones);
-        });
-        panel::toggle(ui, &tr::export_normalize(), &mut c.normalize);
+        let (hptf, normalize) = (tr::export_include_hptf(), tr::export_normalize());
+        let hptf = Switch {
+            name: &hptf,
+            on: &mut c.headphones,
+            enabled: self.audio.headphones.ready(),
+        };
+        let normalize = Switch::new(&normalize, &mut c.normalize);
+        panel::toggles(ui, [hptf, normalize]);
     }
 }
 

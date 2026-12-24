@@ -244,8 +244,8 @@ fn several_arguments_land_in_their_own_places() {
     assert_eq!(tr::diag_scene_objects_value(3, 16), "3 active / 16 total");
     assert_eq!(tr::room_layout_tab(11, "7.1.4"), "7.1.4 (11 ch)");
     assert_eq!(
-        tr::room_lfe_note(22, "22.2", "LFE1/LFE2"),
-        "22.2 · 22 full-range + LFE1/LFE2"
+        tr::room_lfe_note(22, "LFE1/LFE2"),
+        "22 full-range + LFE1/LFE2"
     );
     assert_eq!(
         tr::room_unit_pulled("ear level, overhead", "1.80"),

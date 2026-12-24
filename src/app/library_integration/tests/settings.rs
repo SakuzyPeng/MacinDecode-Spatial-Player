@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::settings_form as form;
 use crate::app::settings_window::SIDEBAR_WIDTH;
 use crate::backend::{BinauralRenderer, OutputDeviceSelection, SpatialBackendKind};
 use crate::head_tracking::HeadSource;
@@ -24,77 +25,122 @@ fn settings_output_rows_align_with_the_navigation_and_fit_both_languages() {
     configure_output(&mut app, &ctx);
     for lang in crate::i18n::Language::ALL {
         crate::i18n::with_language(lang, || {
-            for (width, height, scale) in [(920., 620., 1.), (1180., 760., 1.5), (1512., 866., 2.)]
+            for (width, height, scale) in [(920., 700., 1.), (1180., 760., 1.5), (1512., 866., 2.)]
             {
-                let mut input = egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(width, height),
-                    )),
-                    ..Default::default()
-                };
-                input
-                    .viewports
-                    .get_mut(&egui::ViewportId::ROOT)
-                    .unwrap()
-                    .native_pixels_per_point = Some(scale);
-                let mut frame = ctx.run_ui(input, |ui| draw_window(&mut app, ui));
-                frame.textures_delta.clear();
+                let size = egui::vec2(width, height);
+                let frame = page(&mut app, &ctx, size, scale);
+                check_words(&frame, size);
                 let left = shell::RAIL_WIDTH + SIDEBAR_WIDTH;
-                let top = shell::TOP_BAND;
-                let bottom = height - shell::BOTTOM_BAND;
-                let mut actions = vec![];
-                let mut labels = vec![];
-                for shape in &frame.shapes {
-                    let egui::Shape::Text(t) = &shape.shape else {
-                        continue;
+                let pane = egui::Rect::from_min_max(
+                    egui::pos2(left, shell::TOP_BAND),
+                    size.to_pos2() - egui::vec2(0., shell::BOTTOM_BAND),
+                );
+                let middle = pane.center().x.round();
+                let names = [
+                    tr::output_playback_mode(),
+                    tr::output_engine_section(),
+                    tr::header_output_device(),
+                    tr::settings_nav_head(),
+                    tr::settings_nav_headphones(),
+                    tr::leveling_title(),
+                ];
+                let sections = [
+                    tr::settings_nav_output(),
+                    tr::engine_saf_hrtf(),
+                    tr::engine_room(),
+                ];
+                // By the line and not by the letters that are in it.
+                let middle_of = |name: &str, edge: f32| {
+                    let place = frame.shapes.iter().find_map(|shape| {
+                        let egui::Shape::Text(t) = &shape.shape else {
+                            return None;
+                        };
+                        let line = t.galley.rect.translate(t.pos.to_vec2());
+                        (t.galley.job.text == name
+                            && (line.left() - edge - form::INSET).abs() < 0.1)
+                            .then(|| line.center().y)
+                    });
+                    place.unwrap_or_else(|| panic!("{name} at {width}"))
+                };
+                // They are read across and then down.
+                for (index, name) in (0u8..).zip(&names) {
+                    let (row, edge) = if form::paired(pane) {
+                        (index / 2, if index % 2 == 0 { left } else { middle })
+                    } else {
+                        (index, left)
                     };
-                    let text = t.galley.job.text.as_str();
-                    let bounds = t.visual_bounding_rect();
-                    if text.is_empty()
-                        || bounds.left() < left
-                        || bounds.center().y < top
-                        || bounds.bottom() > bottom
-                    {
-                        continue;
-                    }
-                    assert!(
-                        !t.galley.elided && shape.clip_rect.expand(1.).contains_rect(bounds),
-                        "{text} at {width}x{height} scale {scale} in {bounds:?} clipped by {:?}",
-                        shape.clip_rect
-                    );
-                    if text == tr::engine_configure() {
-                        actions.push(bounds.left());
-                    }
-                    if (t.pos.x - left - 20.).abs() < 1. {
-                        labels.push(text);
+                    let top = pane.top() + f32::from(row) * shell::CELL;
+                    let y = middle_of(name, edge);
+                    assert!((y - top - 18.5).abs() < 2., "{name} at {width}: {y}");
+                    // A section's name is level with the settings beside it.
+                    if let Some(section) = sections.get(usize::from(row)) {
+                        let beside = middle_of(section, shell::RAIL_WIDTH);
+                        assert!((y - beside).abs() < 0.6, "{name} {y} {section} {beside}");
                     }
                 }
-                assert_eq!(actions.len(), 3, "{labels:?}");
-                assert!(actions.iter().all(|x| (x - actions[0]).abs() < 1.));
-                assert_eq!(
-                    labels[..6],
-                    [
-                        tr::output_playback_mode(),
-                        tr::output_engine_section(),
-                        tr::header_output_device(),
-                        tr::settings_nav_headphones(),
-                        tr::settings_nav_head(),
-                        tr::output_flow_section(),
-                    ]
-                );
-                assert_eq!(labels[6], tr::leveling_title());
-                for group in 1u8..=3 {
-                    let y = top + f32::from(group) * 2. * shell::CELL - 0.5;
-                    for x in [shell::RAIL_WIDTH, left] {
-                        assert!(frame.shapes.iter().any(|shape| matches!(&shape.shape,
-                            egui::Shape::LineSegment { points: [a, b], .. } if
-                            (a.x - x).abs() < 0.1 && (a.y - y).abs() < 0.1 && (a.y - b.y).abs() < 0.1
-                        )), "missing divider at {x}, {y} for scale {scale}");
-                    }
+                let configure = tr::engine_configure();
+                let links = painted_text(&frame);
+                let links = links.iter().filter(|(text, ..)| *text == configure);
+                assert_eq!(links.count(), 3);
+                // A group ends in a line that runs on from the sidebar's.
+                let rows: u8 = if form::paired(pane) { 3 } else { 6 };
+                for x in [shell::RAIL_WIDTH, left] {
+                    let y = pane.top() + f32::from(rows) * shell::CELL;
+                    assert!(rule(&frame, x, y), "no divider at {x}, {y} for {scale}x");
                 }
             }
         });
+    }
+}
+
+/// One pass over the whole window.
+fn page(
+    app: &mut PlayerApp,
+    ctx: &egui::Context,
+    size: egui::Vec2,
+    scale: f32,
+) -> egui::FullOutput {
+    let input = crate::ui_kit::tests::window(size, scale);
+    let mut frame = ctx.run_ui(input, |ui| draw_window(app, ui));
+    frame.textures_delta.clear();
+    frame
+}
+
+/// A horizontal line that starts at `x` and lies just above `y`.
+fn rule(frame: &egui::FullOutput, x: f32, y: f32) -> bool {
+    frame.shapes.iter().any(|shape| {
+        matches!(&shape.shape, egui::Shape::LineSegment { points: [a, b], .. } if
+            (a.x - x).abs() < 0.1 && (a.y + 0.5 - y).abs() < 0.1 && (a.y - b.y).abs() < 0.1
+                && b.x - a.x > 150.)
+    })
+}
+
+/// Nothing in the settings pane is cut short or leaves it.
+fn check_words(frame: &egui::FullOutput, size: egui::Vec2) {
+    let left = shell::RAIL_WIDTH + SIDEBAR_WIDTH;
+    for shape in &frame.shapes {
+        let egui::Shape::Text(t) = &shape.shape else {
+            continue;
+        };
+        let bounds = t.visual_bounding_rect();
+        if !bounds.is_positive()
+            || bounds.center().x <= left
+            || bounds.bottom() > size.y - shell::BOTTOM_BAND
+            || !shape.clip_rect.contains(bounds.center())
+        {
+            continue;
+        }
+        assert!(
+            !t.galley.elided && shape.clip_rect.expand(1.).contains_rect(bounds),
+            "'{}' at {size:?} in {bounds:?} clipped by {:?}",
+            t.galley.job.text,
+            shape.clip_rect
+        );
+        assert!(
+            bounds.left() >= left - 1. && bounds.right() <= size.x + 1.,
+            "{} {bounds:?}",
+            t.galley.job.text
+        );
     }
 }
 
@@ -108,6 +154,27 @@ fn value(frame: &egui::FullOutput, label: &str) -> egui::Pos2 {
                 && clip.contains(rect.center())
         })
         .unwrap_or_else(|| panic!("missing {label}: {:?}", painted_text(frame)))
+        .1
+        .center()
+}
+
+/// What stands at the right end of the setting called `name`.
+fn value_of(frame: &egui::FullOutput, name: &str, label: &str) -> egui::Pos2 {
+    let text = painted_text(frame);
+    let row = text
+        .iter()
+        .find(|(text, rect, _)| {
+            text == name && (rect.left() - SIDEBAR_WIDTH - form::INSET).abs() < 2.
+        })
+        .unwrap_or_else(|| panic!("missing {name}"))
+        .1;
+    text.iter()
+        .find(|(text, rect, _)| {
+            text == label
+                && rect.left() > row.right()
+                && (rect.center().y - row.center().y - 10.).abs() < 12.
+        })
+        .unwrap_or_else(|| panic!("{name} without {label}: {text:?}"))
         .1
         .center()
 }
@@ -155,56 +222,43 @@ fn settings_output_edits_share_device_tracking_and_loudness_without_overwriting_
     );
     let frame = ui_frame(&mut app, &ctx, 1.5, vec![]);
     let old = app.output.settings().clone();
-    click_widget(&mut app, &ctx, value(&frame, &tr::engine_configure()), 1.7);
+    let configure = visible_label(&frame, &tr::engine_configure()).center();
+    click_widget(&mut app, &ctx, configure, 1.7);
     assert_eq!(app.settings_section, SettingsSection::SafHrtf);
     assert_eq!(app.output.settings(), &old);
 }
 
 #[test]
-fn settings_output_narrow_mode_menu_preserves_the_binaural_renderer() {
+fn settings_output_modes_keep_the_binaural_renderer_and_lock_what_the_system_owns() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, ctx) = open(dir.path());
     configure_output(&mut app, &ctx);
-    app.shell.settings_size = egui::vec2(600., 500.);
+    app.shell.settings_size = egui::vec2(836., 527.);
     let _ = ui_frame(&mut app, &ctx, 0., vec![]);
     let frame = ui_frame(&mut app, &ctx, 0.1, vec![]);
-    click_widget(
-        &mut app,
-        &ctx,
-        value(&frame, &tr::mode_software_binaural()),
-        0.2,
-    );
-    assert!(egui::Popup::is_any_open(&ctx));
-    let menu = ui_frame(&mut app, &ctx, 0.3, vec![]);
-    click_widget(
-        &mut app,
-        &ctx,
-        value(&menu, &tr::mode_system_spatial()),
-        0.4,
-    );
+    let mode = tr::output_playback_mode();
+    let system = value_of(&frame, &mode, &tr::mode_system_spatial_short());
+    click_widget(&mut app, &ctx, system, 0.2);
     assert_eq!(
         app.output.settings().mode,
         SpatialBackendKind::SystemSpatial
     );
     assert!(!egui::Popup::is_any_open(&ctx));
     let frame = ui_frame(&mut app, &ctx, 0.6, vec![]);
-    for (time, label) in [
-        (0.7, tr::device_system_default()),
-        (1., tr::head_tag_system()),
+    for (time, name, label) in [
+        (0.7, tr::header_output_device(), tr::device_system_default()),
+        (1., tr::settings_nav_head(), tr::head_tag_system()),
     ] {
-        click_widget(&mut app, &ctx, value(&frame, &label), time);
+        click_widget(&mut app, &ctx, value_of(&frame, &name, &label), time);
         assert!(!egui::Popup::is_any_open(&ctx));
     }
-    value(&frame, &tr::output_not_applicable());
-    app.shell.settings_size = egui::vec2(1100., 640.);
-    let _ = ui_frame(&mut app, &ctx, 1.2, vec![]);
-    let frame = ui_frame(&mut app, &ctx, 1.3, vec![]);
-    click_widget(
-        &mut app,
-        &ctx,
-        value(&frame, &tr::mode_software_binaural()),
-        1.4,
+    value_of(
+        &frame,
+        &tr::settings_nav_headphones(),
+        &tr::output_not_applicable(),
     );
+    let binaural = value_of(&frame, &mode, &tr::mode_software_binaural_short());
+    click_widget(&mut app, &ctx, binaural, 1.4);
     assert!(app.output.settings().room_selected());
 }
 
@@ -225,7 +279,7 @@ fn settings_output_flow_includes_only_applied_headphone_compensation() {
         let y = visible_label(&frame, &tr::output_flow_section()).center().y;
         let steps = painted_text(&frame)
             .into_iter()
-            .filter(|(_, r, _)| r.left() > SIDEBAR_WIDTH + 160. && (r.center().y - y).abs() < 18.)
+            .filter(|(_, r, _)| r.left() > SIDEBAR_WIDTH + 120. && (r.center().y - y).abs() < 18.)
             .map(|(name, ..)| name)
             .collect::<Vec<_>>();
         assert!(steps.contains(&tr::flow_decoder()) && steps.contains(&tr::flow_stereo_out()));
@@ -266,106 +320,92 @@ fn flow_links_open_the_running_renderer_without_switching_modes() {
     assert_eq!(app.output.settings(), &old);
 }
 
-/// Check the actual painted dividers (including nested slider and preview
-/// panes) against the five design positions, independent of the layout code.
-fn check_column_rules(
-    frame: &egui::FullOutput,
-    section: SettingsSection,
-    width: f32,
-    (m, r): (f32, f32),
-) {
-    use SettingsSection::{
-        About, Head, Headphones, Language, Library, Output, Room, SafHrtf, Speakers, Visual,
-        WindowsPassthrough,
+/// The one vertical line of the page is between its halves, and every row ends
+/// its controls 10 pt before it or before the edge. Measured from what is
+/// painted, independent of the layout code.
+fn check_columns(frame: &egui::FullOutput, section: SettingsSection, pane: egui::Rect) {
+    let paired = form::paired(pane);
+    let middle = pane.center().x.round();
+    // Curves have a grid of their own.
+    let plots: Vec<_> = frame
+        .shapes
+        .iter()
+        .filter_map(|shape| match &shape.shape {
+            egui::Shape::Rect(r) if r.fill == crate::theme::STAGE && r.rect.height() > 150. => {
+                Some(r.rect.expand(1.))
+            }
+            _ => None,
+        })
+        .collect();
+    let mut lines = Vec::new();
+    for shape in &frame.shapes {
+        let egui::Shape::LineSegment { points: [a, b], .. } = &shape.shape else {
+            continue;
+        };
+        let inside = a.x > pane.left() + 1.
+            && a.y >= pane.top() - 1.
+            && a.y < pane.bottom()
+            && !plots
+                .iter()
+                .any(|plot| plot.contains(*a) && plot.contains(*b));
+        // The short rules between the parts of a choice are not dividers.
+        if inside && (a.x - b.x).abs() < 0.1 && b.y - a.y > 25. {
+            lines.push(a.x + 0.5);
+        }
+    }
+    let allowed: &[f32] = match section {
+        _ if paired => &[middle],
+        // A list or a picture beside what belongs to it.
+        SettingsSection::Head => &[pane.left() + 4. * shell::CELL],
+        _ => &[],
     };
-    let left = shell::RAIL_WIDTH + SIDEBAR_WIDTH;
-    let name = left + 160.;
-    let (half, main) = (name + m / 2., name + m);
-    let (right, last) = (width - r, width - r / 2.);
-    let at = |y: f32, x: f32| {
+    for x in &lines {
         assert!(
-            frame.shapes.iter().any(
-                |s| matches!(&s.shape,egui::Shape::LineSegment{points:[a,b],..}
-            if (a.x-x+0.5).abs()<0.1 && (a.x-b.x).abs()<0.1 && a.y<=y && b.y>=y)
-            ),
-            "{section:?} missing divider at ({x}, {y}) in a {width} pt window"
+            allowed.iter().any(|a| (x - a).abs() < 0.6),
+            "{section:?} has a line at {x} in {pane:?}, not in {allowed:?}"
         );
-    };
-    for x in [name, right] {
-        at(22., x);
     }
-    let line = |offset: f32, xs: &[f32]| {
-        for &x in xs {
-            at(shell::TOP_BAND + offset, x);
-        }
+    // These two may have a row for each of their settings.
+    let single = matches!(
+        section,
+        SettingsSection::SafHrtf | SettingsSection::Language
+    );
+    assert!(!paired || single || !lines.is_empty(), "{section:?}");
+    let mut ends = 0;
+    let columns = if paired {
+        vec![pane.with_max_x(middle), pane.with_min_x(middle)]
+    } else {
+        vec![pane]
     };
-    line(19., &[name]);
-    match section {
-        Output => {
-            line(19., &[main]);
-            line(58., &[half, main, last]);
-            line(251., &[main]);
-        }
-        SafHrtf => {
-            line(19., &[last]);
-            line(97., &[last]);
-        }
-        Room => {
-            for y in [19., 58.] {
-                line(y, &[right, last]);
-            }
-            for y in [97., 251.] {
-                line(y, &[half, main]);
-            }
-            for y in [135., 174.] {
-                line(y, &[half, right, last]);
-            }
-            line(251., &[right, last]);
-            line(290., &[last]);
-            line(329., &[half]);
-        }
-        Speakers => {
-            line(19., &[main]);
-            line(58., &[main]);
-            line(97., &[half]);
-        }
-        Headphones => {
-            line(19., &[half, main]);
-            line(58., &[half, main, right, last]);
-            line(97., &[right]);
-            line(251., &[half]);
-            line(290., &[right, last]);
-            line(329., &[right, last]);
-            line(367., &[name]);
-        }
-        Head => {
-            line(19., &[main]);
-            line(58., &[main]);
-            line(97., &[last]);
-            for y in [135., 174., 213.] {
-                line(y, &[left + 232., half, last]);
+    for column in columns {
+        let mut top = pane.top();
+        while top + shell::CELL <= pane.bottom() {
+            let row = column.with_min_y(top).with_max_y(top + shell::CELL);
+            top += shell::CELL;
+            let mut found = crate::ui_kit::tests::boxes(frame, row, 30.);
+            // A filter has the page's width, up to the buttons after it.
+            found.retain(|area| column.contains_rect(*area));
+            if let Some(last) = found.last() {
+                // A button that has nothing to do has no frame, so one before
+                // it may be the last.
+                let end = column.right() - form::GAP;
+                let slot = form::Cell::whole(pane).slot(0).width() + form::GAP;
+                assert!(
+                    [0., 1., 2.]
+                        .iter()
+                        .any(|n| (last.right() - end + n * slot).abs() < 0.6),
+                    "{section:?}: {last:?} in {row:?}"
+                );
+                assert!((last.center().y - row.center().y).abs() < 0.6);
+                ends += 1;
             }
         }
-        Visual => {
-            line(19., &[half, right, last]);
-            line(58., &[half, main]);
-            line(135., &[half]);
-        }
-        Language => line(19., &[main]),
-        Library => {
-            line(19., &[half, main]);
-            line(58., &[right, last]);
-        }
-        About => {
-            line(19., &[right]);
-            line(97., &[main, right]);
-        }
-        WindowsPassthrough => {}
     }
+    assert!(ends > 0, "{section:?} without a control");
 }
 
 #[test]
-fn all_settings_pages_keep_the_first_grid_boundary_below_the_fixed_toolbar() {
+fn all_settings_pages_keep_to_the_navigation_grid_and_one_divider() {
     use SettingsSection::{
         About, Head, Headphones, Language, Library, Output, Room, SafHrtf, Speakers, Visual,
     };
@@ -375,78 +415,76 @@ fn all_settings_pages_keep_the_first_grid_boundary_below_the_fixed_toolbar() {
     let mut settings = app.output.settings().clone();
     settings.headphones.separate_ears = true;
     settings.room_scale = crate::backend::RoomScale::Fixed;
+    // Whatever has left its usual value has a way back after its name.
+    settings.headphones.pair.tuning.bass_db = 1.5;
+    settings.room_metres_per_unit = 2.1;
+    let away = crate::backend::RoomFieldLevel {
+        db: -3,
+        muted: false,
+    };
+    settings.room_levels.early = away;
+    settings.room_levels.late = away;
     app.output.install_settings(settings);
-    app.library.roots.push(crate::library::Root {
-        id: crate::playlist::RootId(1),
-        path: "/Users/Listener/Music".into(),
-    });
+    for (id, path) in [(1, "/Users/Listener/Music"), (2, "/Volumes/Atmos/Albums")] {
+        app.library.roots.push(crate::library::Root {
+            id: crate::playlist::RootId(id),
+            path: path.into(),
+        });
+    }
     for lang in crate::i18n::Language::ALL {
         crate::i18n::with_language(lang, || {
-            for (w, h, scale, widths) in [
-                (920., 620., 1., (246., 164.)),
-                (1024., 680., 1.25, (300., 200.)),
-                (1181., 760., 1.5, (300., 200.)),
-                (1512., 866., 2., (300., 200.)),
+            for (w, h, scale) in [
+                (920., 620., 1.),
+                (1024., 680., 1.25),
+                // The narrowest window with two settings to a row.
+                (1134., 720., 1.),
+                (1181., 760., 1.5),
+                (1512., 866., 2.),
             ] {
                 let left = shell::RAIL_WIDTH + SIDEBAR_WIDTH;
                 let top = shell::TOP_BAND;
-                let bottom = h - shell::BOTTOM_BAND;
+                let pane = egui::Rect::from_min_max(
+                    egui::pos2(left, top),
+                    egui::pos2(w, h - shell::BOTTOM_BAND),
+                );
                 for section in [
                     Output, SafHrtf, Room, Speakers, Headphones, Head, Visual, Language, Library,
                     About,
                 ] {
                     app.settings_section = section;
-                    let mut raw = egui::RawInput {
-                        screen_rect: Some(egui::Rect::from_min_size(
-                            egui::Pos2::ZERO,
-                            egui::vec2(w, h),
-                        )),
-                        ..Default::default()
-                    };
-                    raw.viewports
-                        .get_mut(&egui::ViewportId::ROOT)
-                        .unwrap()
-                        .native_pixels_per_point = Some(scale);
-                    let mut frame = ctx.run_ui(raw, |ui| draw_window(&mut app, ui));
-                    frame.textures_delta.clear();
-                    check_column_rules(&frame, section, w, widths);
+                    let frame = page(&mut app, &ctx, egui::vec2(w, h), scale);
+                    check_words(&frame, egui::vec2(w, h));
+                    check_columns(&frame, section, pane);
                     let mut rules = Vec::new();
-                    for s in &frame.shapes {
-                        if let egui::Shape::LineSegment { points: [a, b], .. } = &s.shape
+                    for shape in &frame.shapes {
+                        if let egui::Shape::LineSegment { points: [a, b], .. } = &shape.shape
                             && (a.x - left).abs() < 0.1
                             && (b.x - w).abs() < 1.
                             && (a.y - b.y).abs() < 0.1
+                            && a.y + 0.5 > top
+                            && a.y < pane.bottom()
                         {
                             rules.push(a.y + 0.5 - top);
                         }
-                        let egui::Shape::Text(t) = &s.shape else {
-                            continue;
-                        };
-                        let r = t.visual_bounding_rect();
-                        if !r.is_positive() || r.center().x <= left || r.bottom() > bottom {
-                            continue;
-                        }
-                        if s.clip_rect.contains(r.center()) {
-                            assert!(
-                                !t.galley.elided && s.clip_rect.expand(1.).contains_rect(r),
-                                "{lang:?} {section:?} {w} clipped '{}' {r:?} in {:?}",
-                                t.galley.job.text,
-                                s.clip_rect
-                            );
-                        }
+                    }
+                    // Rows end with a cell of the sidebar. Only a table has
+                    // rows of half a cell, and a list three to two cells.
+                    for y in &rules {
+                        let within = y.rem_euclid(shell::CELL);
                         assert!(
-                            r.left() >= left - 1. && r.right() <= w + 1.,
-                            "{section:?} {} {r:?}",
-                            t.galley.job.text
+                            [0., 19., 29., 39., shell::CELL]
+                                .iter()
+                                .any(|part| (within - part).abs() < 0.1),
+                            "{lang:?} {section:?} {w}: a line at {y}"
                         );
                     }
-                    let boundary = if section == Library {
-                        crate::ui_kit::table::HEADER
-                    } else {
+                    let first = if matches!(section, Visual | About) {
                         2. * shell::CELL
+                    } else {
+                        shell::CELL
                     };
                     assert!(
-                        rules.iter().any(|y| (y - boundary).abs() < 0.1),
+                        rules.iter().any(|y| (y - first).abs() < 0.1),
                         "{lang:?} {section:?} {w} {rules:?}"
                     );
                 }
@@ -466,6 +504,10 @@ fn magnetic_coverage_edges_match_the_settings_sidebar() {
         (1512., 1000., 2.),
         (1512., 1060., 2.),
     ] {
+        let pane = egui::Rect::from_min_max(
+            egui::pos2(shell::RAIL_WIDTH + SIDEBAR_WIDTH, shell::TOP_BAND),
+            egui::pos2(w, h - shell::BOTTOM_BAND),
+        );
         let dir = tempfile::tempdir().unwrap();
         let (mut app, ctx) = open(dir.path());
         configure_output(&mut app, &ctx);
@@ -496,12 +538,35 @@ fn magnetic_coverage_edges_match_the_settings_sidebar() {
             frame
         };
         let _ = frame(&mut app, 0., vec![]);
-        let initial = frame(&mut app, 0.1, vec![]);
-        let pos = visible_label(&initial, &tr::pb_tab_magnetic()).center();
-        for (time, pressed) in [(0.2, true), (0.3, false)] {
+        // In a low window the tools begin below the fold. Wait for the wheel
+        // to come to rest before taking aim.
+        let mut time = 0.1;
+        let mut last = None;
+        let pos = loop {
+            let shown = frame(&mut app, time, vec![]);
+            let tab = tr::pb_tab_magnetic();
+            let found = painted_text(&shown)
+                .into_iter()
+                .find(|(text, r, clip)| *text == tab && clip.contains_rect(*r))
+                .map(|(_, r, _)| r.center());
+            time += 0.2;
+            assert!(time < 20.);
+            if let Some(tab) = found
+                && found == last
+            {
+                break tab;
+            }
+            last = found;
+            if found.is_none() {
+                let pointer = egui::pos2(w - 60., 300.);
+                frame(&mut app, time, scroll_at(pointer, -60.));
+                time += 0.2;
+            }
+        };
+        for (step, pressed) in [(0.1, true), (0.2, false)] {
             frame(
                 &mut app,
-                time,
+                time + step,
                 vec![
                     egui::Event::PointerMoved(pos),
                     egui::Event::PointerButton {
@@ -513,51 +578,58 @@ fn magnetic_coverage_edges_match_the_settings_sidebar() {
                 ],
             );
         }
-        for t in [0.4, 0.6, 0.9] {
-            frame(&mut app, t, vec![]);
+        for step in [0.3, 0.5, 0.8] {
+            frame(&mut app, time + step, vec![]);
         }
         for configured in [true, false] {
             if !configured {
                 settings.posebridge.device = crate::posebridge::Device::default();
                 app.output.install_settings(settings.clone());
             }
-            let output = frame(&mut app, if configured { 1. } else { 1.2 }, vec![]);
-            check_coverage_edges(&output);
+            let step = if configured { 1. } else { 1.2 };
+            let output = frame(&mut app, time + step, vec![]);
+            check_coverage_edges(&output, pane);
             assert_eq!(app.output.posebridge().view().request, 0);
         }
     }
 }
 
 #[cfg(all(posebridge_input, macinrender_output))]
-fn check_coverage_edges(output: &egui::FullOutput) {
-    let label = tr::pb_mag_directions();
-    let top = painted_text(output)
-        .into_iter()
-        .find(|(text, _, _)| *text == label)
-        .expect("coverage label")
-        .2
-        .top();
-    let left = shell::RAIL_WIDTH + SIDEBAR_WIDTH;
-    let has_rule = |x: f32, y: f32| {
-        output.shapes.iter().any(|shape| {
-            matches!(&shape.shape,egui::Shape::LineSegment{points:[a,b],..}
-            if (a.x-x).abs()<0.1 && (a.y-b.y).abs()<0.1 && b.x-a.x>150.
-                && (a.y+0.5-y).abs()<0.1)
-        })
+fn check_coverage_edges(output: &egui::FullOutput, pane: egui::Rect) {
+    let label = visible_label(output, &tr::pb_mag_directions());
+    // The name is the first line of its cell.
+    let row = (label.center().y - shell::TOP_BAND - 18.5) / shell::CELL;
+    assert!(
+        (row - row.round()).abs() < 0.05,
+        "a cell off the grid: {row}"
+    );
+    let top = shell::TOP_BAND + row.round() * shell::CELL;
+    let split = if form::paired(pane) {
+        pane.center().x.round()
+    } else {
+        pane.left() + 330.
     };
-    // The first two edges are beside actual sidebar entries, including
-    // after automatic scrolling. The whole plot spans three rail cells.
-    for y in [top, top + shell::CELL] {
-        assert!(has_rule(shell::RAIL_WIDTH, y), "no sidebar divider at {y}");
+    // The grid is as high as three cells, whose lines run from it to the edge.
+    for (y, x) in [
+        (top, pane.left()),
+        (top + shell::CELL, split),
+        (top + 2. * shell::CELL, split),
+        (top + 3. * shell::CELL, pane.left()),
+    ] {
+        assert!(rule(output, x, y), "missing coverage divider at {x}, {y}");
     }
-    for i in 0u8..=3 {
-        let y = top + f32::from(i) * shell::CELL;
-        assert!(has_rule(left, y), "missing coverage divider at {y}");
+    // The first two edges are beside actual sidebar entries, including after
+    // automatic scrolling.
+    for y in [top, top + shell::CELL] {
+        assert!(
+            rule(output, shell::RAIL_WIDTH, y),
+            "no sidebar divider at {y}"
+        );
     }
 }
 
 #[test]
-fn expanded_speaker_table_rules_meet_the_sidebar_and_scene_controls() {
+fn expanded_speaker_table_rules_meet_the_sidebar_and_what_follows() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, ctx) = open(dir.path());
     configure_output(&mut app, &ctx);
@@ -568,64 +640,51 @@ fn expanded_speaker_table_rules_meet_the_sidebar_and_scene_controls() {
     for lang in crate::i18n::Language::ALL {
         crate::i18n::with_language(lang, || {
             for (width, scale) in [(920., 1.), (1024., 1.25), (1181., 1.5), (1512., 2.)] {
-                let mut input = egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(width, 870.),
-                    )),
-                    ..Default::default()
-                };
-                input
-                    .viewports
-                    .get_mut(&egui::ViewportId::ROOT)
-                    .unwrap()
-                    .native_pixels_per_point = Some(scale);
-                let mut frame = ctx.run_ui(input, |ui| draw_window(&mut app, ui));
-                frame.textures_delta.clear();
-                let rule = |x: f32, y: f32| {
-                    frame.shapes.iter().any(|s| {
-                        let egui::Shape::LineSegment { points: [a, b], .. } = &s.shape else {
-                            return false;
-                        };
-                        (a.x - x).abs() < 0.1
-                            && (a.y - b.y).abs() < 0.1
-                            && b.x - a.x > 150.
-                            && (a.y + 0.5 - y).abs() < 0.1
-                            && s.clip_rect.expand(0.5).contains(*a)
-                    })
-                };
-                // Six navigation cells precede the table. Its header, four
-                // pairs of speakers, and the fixed About entry share the grid.
-                let top = shell::TOP_BAND + 6. * shell::CELL;
-                for step in 0u8..=5 {
-                    let y = top + f32::from(step) * shell::CELL;
-                    assert!(rule(left, y), "missing table rule at {y}, {width} {scale}x");
-                    if step <= 3 || step == 5 {
+                let size = egui::vec2(width, 1200.);
+                let frame = page(&mut app, &ctx, size, scale);
+                check_words(&frame, size);
+                let pane = egui::Rect::from_min_max(
+                    egui::pos2(left, shell::TOP_BAND),
+                    egui::pos2(width, 1200.),
+                );
+                let paired = form::paired(pane);
+                // Five rows of two settings stand over the table, or ten of
+                // one. It has a header, then a row for a pair or a speaker.
+                let above: u8 = if paired { 5 } else { 10 };
+                let rows: u8 = if paired { 6 } else { 8 };
+                let top = pane.top() + f32::from(above) * shell::CELL;
+                for step in 0..=rows + 1 {
+                    let y = top + f32::from(step) * form::HALF;
+                    assert!(rule(&frame, left, y), "no table rule at {y}, {width}");
+                    // Every other one runs on from the sidebar, as far as
+                    // that has sections.
+                    if step % 2 == 0 && y < pane.top() + 9. * shell::CELL {
                         assert!(
-                            rule(shell::RAIL_WIDTH, y),
+                            rule(&frame, shell::RAIL_WIDTH, y),
                             "missing sidebar rule at {y}, {width} {scale}x"
                         );
                     }
                 }
-                for name in [
-                    tr::room_column_speaker(),
-                    "M+030".into(),
-                    "M-030".into(),
-                    tr::room_scene_unit(),
+                let middle = if paired {
+                    pane.center().x.round()
+                } else {
+                    left
+                };
+                for (name, edge) in [
+                    ("M+030".to_owned(), left),
+                    ("M-030".to_owned(), middle),
+                    (tr::room_levels_applied(), left),
                 ] {
-                    assert!(frame.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t)
-                        if t.galley.text() == name && !t.galley.elided
-                            && (t.pos.x-left-crate::app::pages::FIRST_COLUMN_INSET).abs()<0.1
-                    )), "misaligned {name} at {width}, {scale}x");
+                    let at = crate::ui_kit::tests::label_box(&frame, &name).left();
+                    assert!(
+                        (at - edge - form::INSET).abs() < 0.1,
+                        "misaligned {name} at {at}, {width}, {scale}x"
+                    );
                 }
-                let scene = painted_text(&frame)
-                    .into_iter()
-                    .find(|(name, ..)| name == &tr::room_scene_unit())
-                    .unwrap();
-                assert!(
-                    (scene.2.top() - top - 5. * shell::CELL).abs() < 0.1,
-                    "{scene:?}"
-                );
+                // The note under the table fills up its last cell.
+                let applied = visible_label(&frame, &tr::room_levels_applied());
+                let cells = (applied.center().y - 18.5 - pane.top()) / shell::CELL;
+                assert!((cells - cells.round()).abs() < 0.05, "{cells} at {width}");
             }
         });
     }

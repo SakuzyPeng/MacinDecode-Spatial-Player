@@ -44,15 +44,10 @@ impl Page {
                 }
                 offset = outer
                     .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 0.;
                         ui.add_space(450.);
-                        let row = rows::band(ui, 39.);
-                        draw_per_channel_matrix(
-                            ui,
-                            row,
-                            &mut self.draft,
-                            &mut self.matrix,
-                            &mut RoomLevels::default(),
-                        );
+                        let applied = &mut RoomLevels::default();
+                        draw_levels(ui, &mut self.draft, &mut self.matrix, applied);
                         ui.add_space(1000.);
                     })
                     .state
@@ -78,6 +73,25 @@ impl Page {
         }
     }
 
+    /// Move across several frames so the Reset link appears while the
+    /// slider or number still owns the pointer.
+    fn drag_left(&mut self, start: egui::Pos2) {
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        self.frame(vec![egui::Event::PointerMoved(start)]);
+        self.frame(vec![button(start, true)]);
+        let mut pos = start;
+        for _ in 0..5 {
+            pos.x -= 8.;
+            self.frame(vec![egui::Event::PointerMoved(pos)]);
+        }
+        self.frame(vec![button(pos, false)]);
+    }
+
     fn wheel(&mut self, pos: egui::Pos2, delta: f32) -> f32 {
         self.frame(vec![
             egui::Event::PointerMoved(pos),
@@ -94,17 +108,20 @@ impl Page {
     fn open(&mut self) -> egui::FullOutput {
         let label = tr::room_per_channel();
         let (closed, _) = self.frame(vec![]);
-        let checkbox = node(&closed, &label);
-        assert_eq!(checkbox.toggled(), Some(egui::accesskit::Toggled::False));
-        let rect = bounds(checkbox);
+        let more = node(&closed, &label);
+        assert_eq!(more.is_expanded(), Some(false));
+        let rect = bounds(more);
         self.click(egui::pos2(rect.left() + 10., rect.center().y));
         self.frame(vec![]);
         let (open, _) = self.frame(vec![]);
-        assert_eq!(
-            node(&open, &label).toggled(),
-            Some(egui::accesskit::Toggled::True)
-        );
+        assert_eq!(node(&open, &label).is_expanded(), Some(true));
         open
+    }
+
+    /// What `label` names in the page as it stands.
+    fn at(&mut self, label: &str) -> egui::Rect {
+        let (output, _) = self.frame(vec![]);
+        bounds(node(&output, label))
     }
 }
 
@@ -130,26 +147,28 @@ fn bounds(node: &egui::accesskit::Node) -> egui::Rect {
     )
 }
 
-fn first_toggle(output: &egui::FullOutput) -> egui::Rect {
-    let off = tr::common_off();
-    let speaker = tr::room_speaker_table();
-    let header = bounds(node(output, &speaker));
-    output
+/// The switch of a speaker's early field.
+fn early(code: &str) -> String {
+    format!("{code} {}", tr::room_early())
+}
+
+/// Every control of one kind in the row of `code`, from the left.
+fn in_row(output: &egui::FullOutput, code: &str, label: &str) -> Vec<egui::Rect> {
+    let y = bounds(node(output, &early(code))).center().y;
+    let nodes = &output
         .platform_output
         .accesskit_update
         .as_ref()
         .unwrap()
-        .nodes
+        .nodes;
+    let mut found: Vec<_> = nodes
         .iter()
-        .filter(|(_, n)| n.label() == Some(off.as_str()))
+        .filter(|(_, n)| n.label() == Some(label) && n.bounds().is_some())
         .map(|(_, n)| bounds(n))
-        .filter(|rect| rect.top() >= header.bottom() - 0.5)
-        .min_by(|a, b| {
-            a.top()
-                .total_cmp(&b.top())
-                .then_with(|| a.left().total_cmp(&b.left()))
-        })
-        .unwrap()
+        .filter(|r| (r.center().y - y).abs() < 1.)
+        .collect();
+    found.sort_by(|a, b| a.left().total_cmp(&b.left()));
+    found
 }
 
 fn visible_speakers(output: &egui::FullOutput) -> Vec<String> {
@@ -177,6 +196,40 @@ fn visible_speakers(output: &egui::FullOutput) -> Vec<String> {
 }
 
 #[test]
+fn reset_appearing_does_not_interrupt_level_drags() {
+    let mut page = Page {
+        width: 896.,
+        ..Page::new()
+    };
+    let open = page.open();
+    let slider = open
+        .platform_output
+        .accesskit_update
+        .as_ref()
+        .unwrap()
+        .nodes
+        .iter()
+        .filter(|(_, n)| n.role() == egui::accesskit::Role::Slider)
+        .map(|(_, n)| bounds(n))
+        .min_by(|a, b| a.left().total_cmp(&b.left()))
+        .unwrap();
+    // 0 dB lies five sixths of the way up the −30 to +6 dB rail.
+    page.drag_left(slider.lerp_inside(egui::vec2(0.8, 0.5)));
+    assert!(page.draft.early.db <= -10);
+    assert_eq!(page.draft.late.db, 0);
+
+    let (frame, _) = page.frame(vec![]);
+    let minus = in_row(&frame, "M+030", "−")[0];
+    let plus = in_row(&frame, "M+030", "+")[0];
+    page.drag_left(minus.union(plus).center());
+    for code in ["M+030", "M-030"] {
+        let levels = page.draft.channel(code);
+        assert_eq!(levels.early.db, -10);
+        assert_eq!(levels.late.db, 0);
+    }
+}
+
+#[test]
 fn matrix_controls_survive_restart_without_applying_levels() {
     let dir = tempfile::tempdir().unwrap();
     let (mut store, mut prefs, warning) =
@@ -184,18 +237,18 @@ fn matrix_controls_survive_restart_without_applying_levels() {
     assert!(warning.is_none());
 
     let mut page = Page::new();
-    let open = page.open();
-    page.click(bounds(node(&open, "Link L/R pairs")).center());
-    page.click(bounds(node(&open, "9.1.6")).center());
-    let open = page.frame(vec![]).0;
-    page.click(first_toggle(&open).center());
+    page.open();
+    let link = page.at(&tr::room_link_lr());
+    page.click(link.center());
+    let layout = page.at("9.1.6");
+    page.click(layout.center());
+    let speaker = page.at(&early("M+030"));
+    page.click(speaker.center());
     let edited = page.draft.clone();
     assert_ne!(edited, RoomLevels::default());
-    page.click(bounds(node(&open, "Speaker table")).center());
-    let (folded, _) = page.frame(vec![]);
-    assert_eq!(node(&folded, "Speaker table").is_expanded(), Some(false));
-    assert!(visible_speakers(&folded).is_empty());
-    page.click(bounds(node(&folded, "Upper")).center());
+    assert!(page.draft.channel("M-030").is_default());
+    let upper = page.at(&tr::room_layer_upper());
+    page.click(upper.center());
     assert_eq!(page.draft, edited);
     prefs.room_matrix = page.matrix;
     store.save(&prefs).unwrap();
@@ -207,86 +260,102 @@ fn matrix_controls_survive_restart_without_applying_levels() {
     restarted.matrix = prefs.room_matrix;
     let (open, _) = restarted.frame(vec![]);
     assert_eq!(
-        node(&open, "Per-channel Early / Late").toggled(),
-        Some(egui::accesskit::Toggled::True)
+        node(&open, &tr::room_per_channel()).is_expanded(),
+        Some(true)
     );
     assert_eq!(
-        node(&open, "Link L/R pairs").toggled(),
+        node(&open, &tr::room_link_lr()).toggled(),
         Some(egui::accesskit::Toggled::False)
     );
     assert_eq!(restarted.matrix.layout, RoomMatrixLayout::NineOneSix);
     assert_eq!(restarted.matrix.layer, RoomMatrixLayer::Upper);
-    assert!(visible_speakers(&open).is_empty());
-    restarted.click(bounds(node(&open, "Speaker table")).center());
-    let speakers = visible_speakers(&restarted.frame(vec![]).0);
+    let speakers = visible_speakers(&open);
     assert!(!speakers.is_empty());
     assert!(speakers.iter().all(|speaker| speaker.starts_with('U')));
 }
 
+/// Preferences written while the table had a fold of its own still load.
 #[test]
-fn matrix_shows_eight_rows_and_uses_the_settings_columns() {
+fn an_older_state_with_a_folded_table_opens_as_saved() {
+    let state: RoomMatrixUiState = serde_json::from_value(serde_json::json!({
+        "open": true, "table_open": false, "link_lr": false, "layout": "nine_one_six"
+    }))
+    .unwrap();
+    assert!(state.open && !state.link_lr);
+    assert_eq!(state.layout, RoomMatrixLayout::NineOneSix);
+}
+
+#[test]
+fn matrix_pairs_the_speakers_and_uses_the_settings_columns() {
     for language in crate::i18n::Language::ALL {
         crate::i18n::with_language(language, || {
-            for width in [636., 740., 897., 1228.] {
+            for width in [636., 850., 897., 1228.] {
+                check_matrix_columns(width);
                 check_matrix_controls(width);
             }
         });
     }
 }
 
-fn check_field_columns(
-    open: &egui::FullOutput,
-    cols: rows::Columns,
-    controls: &[(&egui::accesskit::Node, egui::Rect)],
-) {
-    let field_width = (cols.actions_mid - cols.name_end) / 2.;
-    let centre = cols.name_end + field_width;
-    let mut editors: Vec<_> = controls
-        .iter()
-        .filter(|(n, _)| n.role() == egui::accesskit::Role::SpinButton)
-        .map(|(_, r)| *r)
-        .collect();
-    editors.sort_by(|a, b| a.left().total_cmp(&b.left()));
-    assert_eq!(editors.len(), 2);
-    assert!((editors[0].width() - editors[1].width()).abs() <= 1.);
-    for (i, editor) in (0u8..).zip(editors) {
-        let expected = cols.name_end + (f32::from(i) + 0.75) * field_width;
-        assert!(
-            (editor.center().x - expected).abs() <= 1.,
-            "{editor:?} expected centre at {expected}"
-        );
-    }
-    for label in [
-        tr::common_off(),
-        tr::common_on(),
-        "−".to_owned(),
-        "+".to_owned(),
+fn check_matrix_columns(width: f32) {
+    let near = |a: f32, b: f32| (a - b).abs() < 0.6;
+    let mut page = Page {
+        width,
+        ..Page::new()
+    };
+    let open = page.open();
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 660.));
+    let paired = form::paired(screen);
+    // All eleven speakers side by side, or eight rows of one each.
+    let shown = visible_speakers(&open).len();
+    assert_eq!(shown, if paired { 11 } else { 8 }, "{width}");
+    let middle = screen.center().x.round();
+    let (left, right) = if paired {
+        (middle, middle)
+    } else {
+        (width, 0.)
+    };
+    // Both choices have the edges of every other control of their half.
+    for (first, last, end) in [
+        ("5.1".to_owned(), "22.2".to_owned(), left),
+        (tr::room_layer_all(), tr::room_layer_upper(), width),
     ] {
-        let mut pair: Vec<_> = controls
-            .iter()
-            .filter(|(n, _)| n.label() == Some(label.as_str()))
-            .map(|(_, r)| *r)
-            .collect();
-        pair.sort_by(|a, b| a.left().total_cmp(&b.left()));
-        assert_eq!(pair.len(), 2);
-        assert!(
-            (pair[0].width() - pair[1].width()).abs() < 0.1,
-            "{label} {pair:?}"
-        );
-        assert!(
-            (pair[1].left() - pair[0].left() - field_width).abs() < 0.1,
-            "{label} {pair:?}"
-        );
+        let start = bounds(node(&open, &first));
+        let stop = bounds(node(&open, &last));
+        let control = Cell::whole(screen).control();
+        assert!(near(stop.right(), end - form::GAP), "{width}: {stop:?}");
+        assert!(near(stop.right() - start.left(), control.width()));
+        assert!(near(start.top(), stop.top()));
     }
-    // The header and the first body row meet at the very same centre line.
-    let label = format!("{} · dB", tr::room_late());
-    let header = open
-        .shapes
-        .iter()
-        .find(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.job.text == label))
-        .unwrap();
-    assert!((header.clip_rect.left() - centre).abs() < 0.1);
-    assert!((header.clip_rect.width() - field_width).abs() < 0.1);
+    // A speaker and its mirror have their controls at the same places of
+    // their halves, and the two fields are drawn alike.
+    let rows: &[(&str, f32)] = if paired {
+        &[("M+030", 0.), ("M-030", 1.)]
+    } else {
+        &[("M+030", 0.), ("M-030", 0.)]
+    };
+    for &(code, half) in rows {
+        let columns = SpeakerColumns::new(if half > 0. {
+            screen.with_min_x(right)
+        } else {
+            screen.with_max_x(left)
+        });
+        let fields = [tr::room_early(), tr::room_late()];
+        for (field, x) in fields.iter().zip(columns.fields) {
+            let switch = bounds(node(&open, &format!("{code} {field}")));
+            assert!(near(switch.left() + 4., x), "{width} {code}: {switch:?}");
+            let sign = |label: &str| {
+                in_row(&open, code, label)
+                    .into_iter()
+                    .find(|r| r.left() > switch.right())
+                    .unwrap()
+            };
+            let (minus, plus) = (sign("−"), sign("+"));
+            // The narrowest halves leave a little less between the steps.
+            let end = plus.right() - x;
+            assert!(near(minus.left() - x, 40.) && (139.5..142.5).contains(&end));
+        }
+    }
 }
 
 fn check_matrix_controls(width: f32) {
@@ -295,80 +364,40 @@ fn check_matrix_controls(width: f32) {
         ..Page::new()
     };
     let open = page.open();
-    assert_eq!(visible_speakers(&open).len(), 8);
-    let cols = rows::Columns::new(egui::Rect::from_min_size(
-        egui::Pos2::ZERO,
-        egui::vec2(width, 660.),
-    ));
-    for (first, last) in [
-        ("5.1".to_owned(), "22.2".to_owned()),
-        (tr::room_layer_all(), tr::room_layer_upper()),
-    ] {
-        let start = bounds(node(&open, &first));
-        let end = bounds(node(&open, &last));
-        assert!((start.left() - cols.name_end).abs() < 0.5);
-        assert!((end.right() - cols.control_end).abs() < 0.5);
-        assert!((start.top() - end.top()).abs() < 0.5);
-    }
-    let toggle = first_toggle(&open);
-    let controls: Vec<_> = open
-        .platform_output
-        .accesskit_update
-        .as_ref()
-        .unwrap()
-        .nodes
-        .iter()
-        .filter_map(|(_, n)| n.bounds().map(|_| (n, bounds(n))))
-        .filter(|(n, r)| {
-            matches!(
-                n.role(),
-                egui::accesskit::Role::Button | egui::accesskit::Role::SpinButton
-            ) && (r.center().y - toggle.center().y).abs() < 0.5
-        })
-        .collect();
-    let button = |name: &str| {
-        controls
-            .iter()
-            .filter(|(n, _)| n.label() == Some(name))
-            .min_by(|(_, a), (_, b)| a.left().total_cmp(&b.left()))
-            .unwrap()
-    };
-    let (widget, reset) = button(&tr::room_reset());
-    assert!(widget.is_disabled());
-    let row_reset = reset.center();
-    assert!((toggle.left() - cols.name_end).abs() < 0.5);
-    assert!((reset.left() - cols.actions_mid).abs() < 0.5);
-    check_field_columns(&open, cols, &controls);
-    page.click(button("+").1.center());
+    let toggle = bounds(node(&open, &early("M+030")));
+    let plus = in_row(&open, "M+030", "+")[0];
+    page.click(plus.center());
     for code in ["M+030", "M-030"] {
         assert_eq!(page.draft.channel(code).early.db, 1);
     }
     page.click(toggle.center());
     assert!(page.draft.channel("M+030").early.muted && page.draft.channel("M-030").early.muted);
-    page.click(button("+").1.center());
+    page.click(plus.center());
     assert_eq!(
         page.draft.channel("M+030").early.db,
         1,
         "muted level must stay disabled"
     );
     let per_channel = tr::room_per_channel();
-    page.click(bounds(node(&open, &per_channel)).center());
+    let more = page.at(&per_channel);
+    page.click(more.center());
     let closed = page.frame(vec![]).0;
-    assert_eq!(
-        node(&closed, &per_channel).toggled(),
-        Some(egui::accesskit::Toggled::False)
-    );
+    assert_eq!(node(&closed, &per_channel).is_expanded(), Some(false));
     assert!(visible_speakers(&closed).is_empty());
     assert!(page.draft.channel("M+030").early.muted);
-    page.click(bounds(node(&closed, &per_channel)).center());
-    page.frame(vec![]);
-    page.click(row_reset);
+    page.click(more.center());
+    let open = page.frame(vec![]).0;
+    // The way back appears with the first change, and undoes both sides.
+    let reset = in_row(&open, "M+030", &tr::common_reset())[0];
+    page.click(reset.center());
     assert!(page.draft.channel("M+030").is_default());
     assert!(page.draft.channel("M-030").is_default());
+    let clean = page.frame(vec![]).0;
+    assert!(in_row(&clean, "M+030", &tr::common_reset()).is_empty());
 }
 
 #[test]
-fn matrix_controls_keep_the_explanation_and_layout_summary_separate() {
+fn matrix_keeps_the_explanation_and_the_layout_summary_apart() {
     let mut page = Page::new();
     page.matrix.open = true;
     for (width, layout) in [
@@ -376,42 +405,38 @@ fn matrix_controls_keep_the_explanation_and_layout_summary_separate() {
         (760., RoomMatrixLayout::TwentyTwoTwo),
     ] {
         page.matrix.layout = layout;
-        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 740.));
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 840.));
         let mut output = page.ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(screen),
                 ..Default::default()
             },
             |ui| {
-                let row = rows::band(ui, 39.);
-                draw_per_channel_matrix(
-                    ui,
-                    row,
-                    &mut page.draft,
-                    &mut page.matrix,
-                    &mut RoomLevels::default(),
-                );
+                let applied = &mut RoomLevels::default();
+                draw_levels(ui, &mut page.draft, &mut page.matrix, applied);
             },
         );
         output.textures_delta.clear();
-        let visible_bounds = |prefix: &str| {
+        let visible_bounds = |label: &str| {
             let (rect, clip) = output
                 .shapes
                 .iter()
                 .find_map(|item| match &item.shape {
-                    egui::Shape::Text(text) if text.galley.job.text.starts_with(prefix) => {
+                    egui::Shape::Text(text)
+                        if text.galley.job.text == label && !text.galley.elided =>
+                    {
                         Some((text.visual_bounding_rect(), item.clip_rect))
                     }
                     _ => None,
                 })
-                .unwrap_or_else(|| panic!("missing {prefix}"));
+                .unwrap_or_else(|| panic!("missing {label}"));
             assert!(
                 clip.intersect(screen).contains_rect(rect),
-                "width={width}: {prefix} occupies {rect:?}, visible in {clip:?}"
+                "width={width}: {label} occupies {rect:?}, visible in {clip:?}"
             );
             rect
         };
-        let explanation = visible_bounds("Overrides are keyed by BS.2051");
+        let explanation = visible_bounds(&tr::room_overrides_note());
         let summary = visible_bounds(&layout.lfe_note());
         assert!(
             summary.bottom() <= explanation.top(),
@@ -422,25 +447,32 @@ fn matrix_controls_keep_the_explanation_and_layout_summary_separate() {
 
 #[test]
 fn matrix_wheel_stops_at_both_edges_and_the_page_scrolls_outside() {
-    let mut page = Page::new();
-    let open = page.open();
-    let inside = first_toggle(&open).center();
-    let outside = bounds(node(&open, "Per-channel Early / Late")).center();
-    let (_, outer) = page.frame(vec![]);
-    assert!(outer > 0.);
-    for delta in [-120., 120.] {
-        for _ in 0..16 {
-            assert!((page.wheel(inside, delta) - outer).abs() < 0.01);
+    // One speaker to a row, then the pairs of the largest layout.
+    for (width, layout, last) in [
+        (636., RoomMatrixLayout::SevenOneFour, "U-135"),
+        (897., RoomMatrixLayout::TwentyTwoTwo, "B-045"),
+    ] {
+        let mut page = Page {
+            width,
+            ..Page::new()
+        };
+        page.matrix.layout = layout;
+        let first = layout.speakers()[0].code;
+        let open = page.open();
+        let inside = bounds(node(&open, &early(first))).center();
+        let outside = bounds(node(&open, &tr::room_per_channel())).center();
+        let (_, outer) = page.frame(vec![]);
+        assert!(outer > 0.);
+        for delta in [-120., 120.] {
+            for _ in 0..16 {
+                assert!((page.wheel(inside, delta) - outer).abs() < 0.01);
+            }
+            let speakers = visible_speakers(&page.frame(vec![]).0);
+            let edge = if delta < 0. { last } else { first };
+            assert!(speakers.iter().any(|s| s == edge), "{edge}: {speakers:?}");
         }
-        let speakers = visible_speakers(&page.frame(vec![]).0);
-        assert!(
-            speakers
-                .iter()
-                .any(|s| s == if delta < 0. { "U-135" } else { "M+030" }),
-            "{speakers:?}"
-        );
+        assert!(page.wheel(outside, -120.) > outer);
     }
-    assert!(page.wheel(outside, -120.) > outer);
 }
 
 #[test]
@@ -448,32 +480,39 @@ fn short_and_scrollable_speaker_layers_occupy_whole_navigation_cells() {
     use RoomMatrixLayer::{All, Bottom, Mid, Upper};
     use RoomMatrixLayout::{FiveOne, NineOneSix, SevenOneFour, TwentyTwoTwo};
     let mut page = Page::new();
-    for (layout, layer, visible) in [
-        (FiveOne, All, 5),
-        (SevenOneFour, Mid, 7),
-        (SevenOneFour, Upper, 4),
-        (NineOneSix, All, 8),
-        (NineOneSix, Upper, 6),
-        (TwentyTwoTwo, All, 8),
-        (TwentyTwoTwo, Upper, 8),
-        (TwentyTwoTwo, Bottom, 3),
+    // How many speakers are in sight with one to a row, and in pairs.
+    for (layout, layer, single, pairs) in [
+        (FiveOne, All, 5, 5),
+        (SevenOneFour, Mid, 7, 7),
+        (SevenOneFour, Upper, 4, 4),
+        (NineOneSix, All, 8, 15),
+        (NineOneSix, Upper, 6, 6),
+        (TwentyTwoTwo, All, 8, 13),
+        (TwentyTwoTwo, Upper, 8, 9),
+        (TwentyTwoTwo, Bottom, 3, 3),
     ] {
         page.matrix.layout = layout;
         page.matrix.layer = layer;
-        let mut output = page.ctx.run_ui(egui::RawInput::default(), |ui| {
-            let top = ui.cursor().top();
-            draw_speaker_table(ui, &mut page.draft, page.matrix);
-            let height = ui.cursor().top() - top;
-            assert!(
-                (height % ui_kit::NAV_CELL_HEIGHT).abs() < 0.01,
-                "{layout:?} {layer:?}: {height}"
-            );
-        });
-        output.textures_delta.clear();
-        assert_eq!(
-            visible_speakers(&output).len(),
-            visible,
-            "{layout:?} {layer:?}"
-        );
+        for (width, visible) in [(700., single), (900., pairs)] {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, 600.),
+                )),
+                ..Default::default()
+            };
+            let mut output = page.ctx.run_ui(input, |ui| {
+                let top = ui.cursor().top();
+                draw_speaker_table(ui, &mut page.draft, page.matrix);
+                let height = ui.cursor().top() - top;
+                assert!(
+                    (height % ui_kit::NAV_CELL_HEIGHT).abs() < 0.01,
+                    "{layout:?} {layer:?}: {height}"
+                );
+            });
+            output.textures_delta.clear();
+            let shown = visible_speakers(&output).len();
+            assert_eq!(shown, visible, "{layout:?} {layer:?} at {width}");
+        }
     }
 }

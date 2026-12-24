@@ -1,8 +1,8 @@
-use super::settings_rows::{self as rows, Style};
+use super::settings_form::{self as form, Beside, Button, Cell, Setting};
 use super::{Arc, Context, DialogWake, PlayerApp, Poll, Waker, egui, theme};
 use crate::i18n::tr;
 use crate::scene3d::skin::BodyType;
-use crate::ui_kit;
+use crate::ui_kit::{self, menu};
 
 impl PlayerApp {
     pub(super) fn restore_skin(&mut self, context: &egui::Context) {
@@ -65,93 +65,120 @@ impl PlayerApp {
     ) {
         use crate::scene3d::camera::ProjectionMode;
         self.draw_skin_settings(ui, context);
-        let mut table = rows::Rows::default();
-        table.toggle(
+        let [labels, loudness, fade, bank, room, projection] = form::cells(ui);
+        for (cell, name, note, on) in [
+            (
+                labels,
+                tr::visual_element_labels(),
+                tr::visual_element_labels_hint(),
+                &mut self.object_numbers_visible,
+            ),
+            (
+                loudness,
+                tr::visual_object_loudness(),
+                tr::visual_object_loudness_hint(),
+                &mut self.object_loudness_visible,
+            ),
+            (
+                fade,
+                tr::visual_fade_silent(),
+                tr::visual_fade_silent_subtitle(),
+                &mut self.fade_silent_objects,
+            ),
+            (
+                bank,
+                tr::visual_meter_bank(),
+                tr::visual_meter_bank_subtitle(),
+                &mut self.meter_bank_open,
+            ),
+            (
+                room,
+                tr::visual_room(),
+                tr::visual_room_subtitle(),
+                &mut self.room_view_enabled,
+            ),
+        ] {
+            Setting::new(&name, &note).switch(ui, cell, on);
+        }
+        let mut mode = self.camera.projection_mode();
+        let note = match mode {
+            ProjectionMode::Perspective => tr::visual_perspective_note(),
+            ProjectionMode::Orthographic => tr::visual_ortho_note(),
+        };
+        let changed = Setting::new(&tr::visual_projection(), &note).choice(
             ui,
-            &tr::visual_element_labels(),
-            &mut self.object_numbers_visible,
-            &tr::visual_element_labels_hint(),
-        );
-        table.toggle(
-            ui,
-            &tr::visual_object_loudness(),
-            &mut self.object_loudness_visible,
-            &tr::visual_object_loudness_hint(),
-        );
-        table.toggle(
-            ui,
-            &tr::visual_fade_silent(),
-            &mut self.fade_silent_objects,
-            &tr::visual_fade_silent_subtitle(),
-        );
-        table.toggle(
-            ui,
-            &tr::visual_meter_bank(),
-            &mut self.meter_bank_open,
-            &tr::visual_meter_bank_subtitle(),
-        );
-        table.toggle(
-            ui,
-            &tr::visual_room(),
-            &mut self.room_view_enabled,
-            &tr::visual_room_subtitle(),
-        );
-        let cell = table.row(ui, &tr::visual_projection());
-        let [control, detail] = rows::at(ui, cell, rows::Columns::new(ui.max_rect()).control_mid);
-        let mut projection = self.camera.projection_mode();
-        if rows::choices(
-            ui,
-            control,
-            "stage-projection",
-            &mut projection,
+            projection,
+            &mut mode,
             &[
                 (ProjectionMode::Perspective, tr::visual_perspective()),
                 (ProjectionMode::Orthographic, tr::visual_ortho()),
             ],
             true,
-        ) {
+        );
+        if changed {
             self.camera.toggle_projection();
         }
-        rows::reading(ui, detail, projection.label());
+        form::end_group(ui);
     }
 
+    /// The listener's figure beside what it is made of.
     fn draw_skin_settings(&mut self, ui: &mut egui::Ui, context: &egui::Context) {
-        let side = 2. * ui_kit::NAV_CELL_HEIGHT;
-        let block = rows::band(ui, side);
-        let columns = rows::Columns::new(block);
-        let [portrait, controls] = if block.width() >= 600. {
-            let body = rows::label(ui, block, &tr::visual_listener_avatar());
-            rows::at(ui, body, columns.control_mid)
-        } else {
-            // The portrait takes the label column when the full header cannot fit.
-            rows::at(ui, block, columns.name_end)
-        };
-        let painter = ui.painter_at(portrait);
-        painter.rect_filled(portrait.shrink(0.5), 0., theme::STAGE);
+        const SIDE: f32 = 96.;
+        let (picture, mut cells) = form::beside(ui, 2, Beside::Above(2. * form::ROW));
+        let (skin, body) = (cells.next(), cells.next());
+        form::end_group(ui);
+        let corner = picture.min + egui::vec2(form::INSET, form::GAP);
+        let portrait = egui::Rect::from_min_size(corner, egui::Vec2::splat(SIDE));
+        let edge = egui::Stroke::new(1., theme::RULE);
+        ui.painter()
+            .rect(portrait, 0., theme::STAGE, edge, egui::StrokeKind::Inside);
         crate::scene3d::head_preview::paint(
-            &painter,
+            &ui.painter_at(portrait),
             portrait.center(),
-            portrait.width().min(portrait.height()) / 13.,
+            SIDE / 13.,
             [0.; 3],
             ui_kit::HeadCamera::Front,
             self.skins.active.as_ref(),
         );
-        let mut inner = rows::child(ui, controls);
-        let mut table = rows::Rows::default();
-        let first = table.full(&mut inner);
-        let model = table.full(&mut inner);
-        let note = table.full(&mut inner);
-        let enabled = self.library.ready && !self.skins.busy() && self.skin_picker.is_none();
-        let [select, import, remove] = columns.actions(ui, first);
-        self.draw_skin_selector(&mut inner, select, enabled, context);
-        if rows::action(
-            &mut inner,
-            import,
-            &tr::visual_import_png(),
-            Style::Plain,
-            enabled,
-        )
-        .clicked()
+        let (status, colour) = if self.skin_picker.is_some() {
+            (tr::visual_choosing_skin(), theme::TEXT)
+        } else if self.skins.busy() {
+            (tr::visual_loading_skin(), theme::TEXT)
+        } else if let Some(error) = &self.skins.error {
+            (error.clone(), theme::WARNING)
+        } else if self.skin_missing_from_list() {
+            (tr::visual_skin_missing_from_list(), theme::WARNING)
+        } else {
+            (tr::visual_skin_format(), theme::LABEL)
+        };
+        // The words stand level with the middle of the portrait.
+        let words = picture
+            .with_min_x(portrait.right())
+            .with_min_y(portrait.center().y - form::HALF)
+            .with_max_y(portrait.center().y + form::HALF);
+        Setting::new(&tr::visual_listener_avatar(), &status)
+            .ink(colour)
+            .plain(ui, skin.at(words));
+        self.draw_skin_file(ui, skin, context);
+        self.draw_skin_body_type(ui, body);
+    }
+
+    fn skin_editable(&self) -> bool {
+        self.library.ready && !self.skins.busy() && self.skin_picker.is_none()
+    }
+
+    /// Which imported file the figure wears, and the ways to add and drop one.
+    fn draw_skin_file(&mut self, ui: &mut egui::Ui, cell: Cell, context: &egui::Context) {
+        let enabled = self.skin_editable();
+        let control = cell.control();
+        let select = cell.boxed(cell.rect.left() + form::INSET, control.left() - form::GAP);
+        self.draw_skin_selector(ui, select, enabled, context);
+        let id = ui.id().with("listener-skin");
+        let (import, remove) = (tr::visual_import_png(), tr::visual_remove());
+        if Button::new(&import)
+            .enabled(enabled)
+            .show(ui, cell.slot(1), id)
+            .clicked()
         {
             self.skin_picker = Some(Box::pin(
                 rfd::AsyncFileDialog::new()
@@ -160,15 +187,11 @@ impl PlayerApp {
                     .pick_file(),
             ));
         }
-        if rows::action(
-            &mut inner,
-            remove,
-            &tr::visual_remove(),
-            Style::Danger,
-            enabled && self.preferences.skins.selected.is_some(),
-        )
-        .on_hover_text(tr::visual_remove_hint())
-        .clicked()
+        if Button::danger(&remove)
+            .enabled(enabled && self.preferences.skins.selected.is_some())
+            .show(ui, cell.slot(0), id)
+            .on_hover_text(tr::visual_remove_hint())
+            .clicked()
             && let Some(id) = self.preferences.skins.selected.as_deref()
         {
             match self.skins.remove(id) {
@@ -182,26 +205,6 @@ impl PlayerApp {
                 Err(error) => self.skins.error = Some(error),
             }
         }
-        let choices = if block.right() - columns.control_end >= 164. {
-            let [label, choices] = rows::at(ui, model, columns.control_end);
-            rows::text(&mut inner, label, &tr::visual_body_model(), theme::LABEL);
-            choices
-        } else {
-            model
-        };
-        self.draw_skin_body_type(&mut inner, choices, enabled);
-        let (status, colour) = if self.skin_picker.is_some() {
-            (tr::visual_choosing_skin(), theme::TEXT)
-        } else if self.skins.busy() {
-            (tr::visual_loading_skin(), theme::TEXT)
-        } else if let Some(error) = &self.skins.error {
-            (error.clone(), theme::WARNING)
-        } else if self.skin_missing_from_list() {
-            (tr::visual_skin_missing_from_list(), theme::WARNING)
-        } else {
-            (tr::visual_skin_format(), theme::LABEL)
-        };
-        rows::text(&mut inner, note, &status, colour);
     }
 
     /// The saved selection names an import that is no longer in the list.
@@ -216,7 +219,7 @@ impl PlayerApp {
     fn draw_skin_selector(
         &mut self,
         ui: &mut egui::Ui,
-        cell: egui::Rect,
+        area: egui::Rect,
         enabled: bool,
         context: &egui::Context,
     ) {
@@ -235,47 +238,28 @@ impl PlayerApp {
             (None, _) if saved.selected.is_some() => tr::visual_missing_skin(),
             _ => tr::visual_default_figure(),
         };
-        let response = rows::menu(ui, cell, "listener-skin", &name, enabled);
-        if enabled {
-            egui::Popup::menu(&response)
-                .width(cell.width().max(200.))
-                .show(|ui| {
-                    egui::ScrollArea::vertical()
-                        .max_height(320.)
-                        .show(ui, |ui| {
-                            if ui
-                                .selectable_label(
-                                    saved.selected.is_none(),
-                                    tr::visual_default_figure(),
-                                )
-                                .clicked()
-                            {
-                                saved.selected = None;
-                                self.skins.clear();
-                                ui.close();
-                            }
-                            for entry in &saved.entries {
-                                if ui
-                                    .add(
-                                        egui::Button::selectable(
-                                            saved.selected.as_ref() == Some(&entry.id),
-                                            &entry.name,
-                                        )
-                                        .truncate(),
-                                    )
-                                    .on_hover_text(&entry.name)
-                                    .clicked()
-                                {
-                                    self.skins.select(entry.clone(), context);
-                                    ui.close();
-                                }
-                            }
-                        });
-                });
-        }
+        let id = ui.id().with("listener-skin");
+        form::dropdown_in(ui, area, id, &name, enabled, |ui| {
+            menu::scroll(ui, 11. * menu::ROW, |ui| {
+                let default = tr::visual_default_figure();
+                if menu::choice(ui, &default, saved.selected.is_none()).clicked() {
+                    saved.selected = None;
+                    self.skins.clear();
+                    ui.close();
+                }
+                for entry in &saved.entries {
+                    let selected = saved.selected.as_ref() == Some(&entry.id);
+                    if menu::choice(ui, &entry.name, selected).clicked() {
+                        self.skins.select(entry.clone(), context);
+                        ui.close();
+                    }
+                }
+            });
+        });
     }
 
-    fn draw_skin_body_type(&mut self, ui: &mut egui::Ui, cell: egui::Rect, enabled: bool) {
+    fn draw_skin_body_type(&mut self, ui: &mut egui::Ui, cell: Cell) {
+        let enabled = self.skin_editable();
         let saved = &mut self.preferences.skins;
         let entry = saved
             .entries
@@ -283,17 +267,16 @@ impl PlayerApp {
             .find(|entry| Some(&entry.id) == saved.selected.as_ref());
         let skin = self.skins.active.as_mut();
         let mut model = entry.as_ref().and_then(|entry| entry.model);
-        let auto = skin.as_ref().map_or_else(tr::visual_body_auto, |skin| {
-            tr::visual_body_auto_detected(skin.detected.name())
+        let note = skin.as_ref().map_or_else(tr::visual_body_note, |skin| {
+            tr::visual_body_detected(skin.detected.name())
         });
         let editable = entry.is_some() && skin.as_ref().is_some_and(|skin| !skin.legacy());
-        let changed = rows::choices(
+        let changed = Setting::new(&tr::visual_body_model(), &note).choice(
             ui,
             cell,
-            "body-model",
             &mut model,
             &[
-                (None, auto),
+                (None, tr::visual_body_auto()),
                 (Some(BodyType::Steve), "Steve".to_owned()),
                 (Some(BodyType::Alex), "Alex".to_owned()),
             ],

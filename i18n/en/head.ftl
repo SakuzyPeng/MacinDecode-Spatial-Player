@@ -2,7 +2,7 @@
 ## and the head puck in the scene header (src/app/head_puck.rs). AirPods and
 ## PoseBridge are names.
 
-head-system = Head orientation is controlled by the system spatializer.
+head-system = Head orientation is controlled by the system spatializer
 head-orientation = Head orientation
 head-euler = Orientation (Euler)
 head-yaw = Yaw
@@ -29,7 +29,7 @@ head-tag-off = Fixed
 
 ## The head preview's camera.
 
-head-camera-iso = 3/4 View
+head-camera-iso = 3/4
 head-camera-front = Front
 head-camera-side = Side
 head-camera-top = Top
@@ -51,7 +51,7 @@ head-status-missing-bundle = AirPods motion requires the packaged app · manual 
 
 ## PoseBridge status in the Head tracking page.
 
-head-bridge-output = To track a sensor, select { mode-software-binaural } or { mode-windows-passthrough }.
+head-bridge-output = To track a sensor, select { mode-software-binaural } or { mode-windows-passthrough }
 head-bridge-scanning = Looking for devices…
 head-bridge-inspecting = Reading device configuration…
 head-bridge-operating = Applying a device operation…
@@ -73,9 +73,9 @@ head-view = Preview view
 head-status = Tracking status
 head-presets = Presets
 
-head-preview-note = Choose the view of the listener preview.
-head-manual-note = Turn the preview or adjust the sliders.
-head-airpods-note = Use headphone motion data.
-head-fixed-note = Face straight ahead.
+head-preview-note = Where the preview looks from
+head-manual-note = Turn the preview or adjust the sliders
+head-airpods-note = Use headphone motion data
+head-fixed-note = Face straight ahead
 
 head-pose = Pose

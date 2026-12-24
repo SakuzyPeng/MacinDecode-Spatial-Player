@@ -5,7 +5,7 @@
 
 diag-window-title = MacinDecode Spatial Player Diagnostics
 diag-title = Playback diagnostics
-diag-subtitle = Live status for the decoder and native spatial output path.
+diag-cell-decoder = Decoder
 
 ## Content tracking.
 

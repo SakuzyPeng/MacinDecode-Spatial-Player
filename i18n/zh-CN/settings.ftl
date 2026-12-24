@@ -52,29 +52,27 @@ chain-windows = 对象 + LFE → Windows 空间音频
 
 settings-status-room-pending = 房间更改待应用。继续播放后生效。
 settings-status-preparing = 正在准备音频设置…
-settings-status-current = 当前输出
+settings-status-current = 正在使用：{ $engine }
 settings-no-backend = 没有可用的播放后端
 
 ## 引擎页面。
 
 settings-saf-hrtf-subtitle = 直接用 SOFA 数据集做自由场双耳卷积。与房间渲染器相互独立。
 settings-room-subtitle = 独立的物理听音室声学渲染器（直达声 + 早期反射 + 后期混响）。替代 SAF HRTF。
-settings-speakers-title = 扬声器 / 系统空间音频
 settings-speakers-subtitle = 多声道扬声器床，交给系统空间化或多声道输出。
 settings-windows-subtitle = 把对象和离散声道直接交给 Windows 空间音频，不经本地扬声器渲染或双耳卷积。
 settings-windows-pipeline = 直通管线
 settings-windows-pipeline-body = 动态对象槽位不足时，离散声道改用对应的静态扬声器。整个布局保持固定，播放器的头部追踪暂停，直到所有声道都能重新使用动态对象。
 settings-windows-configure-head = 配置头部追踪 →
 settings-headphones-bypass = 旁路 HpTF
-settings-headphones-bypass-ab = 旁路 HpTF（A/B）
 settings-head-paused = 离散声道使用静态扬声器时，头部追踪暂停。追踪设置会保留。
 
 ## Windows 端点能力（输出与模式，仅 Windows）。
 
 endpoints-title = Windows 端点能力
-endpoints-none = 没有活动的输出端点。
+endpoints-none = 没有活动的输出端点
+endpoints-note = 展开端点查看它支持的格式
 endpoints-checking = 正在检查音频端点…
-endpoints-system-default = { $device } · 系统默认
 endpoints-max-dynamic = 最大动态对象数
 endpoints-dynamic-unavailable = 无法获取动态对象容量
 endpoints-active-format = 活动空间格式
@@ -92,7 +90,7 @@ output-engine-section = 渲染器
 output-not-applicable = 不适用
 output-no-profile = 未选择配置
 output-playback-mode = 播放模式
-output-flow-section = 当前信号流
+output-flow-section = 信号流
 flow-decoder = 解码器
 flow-stereo-out = 立体声输出
 flow-discrete = 离散声道
@@ -103,9 +101,7 @@ flow-wasapi = WASAPI 端点
 
 ## 设置搜索。
 settings-search-hint = 搜索设置
-settings-search-none = 没有与“{ $query }”匹配的设置。
-settings-search-section = 分区
-settings-search-matches = 设置项
+settings-search-none = 没有与“{ $query }”匹配的设置
 
 settings-hrtf-short = SOFA 自由场双耳渲染
 settings-room-short = 直达声、早期反射与后期混响

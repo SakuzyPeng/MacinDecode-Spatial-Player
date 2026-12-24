@@ -111,4 +111,5 @@ library-remove-from-list = Remove from this playlist
 library-selection-hint = Right-click for actions · Esc to clear
 library-unavailable-count = Unavailable · { $count }
 library-skipped-files = Skipped { $count } unavailable or unverified files.
-library-removal-failed = Removed { $done } · Failed { $failed }
+library-removal-title = Some files were not removed
+library-removal-failed = Removed { $done }, failed { $failed }

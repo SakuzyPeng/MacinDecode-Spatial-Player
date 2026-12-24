@@ -207,7 +207,7 @@ fn unanswered_relink_survives_restart_and_the_next_checkpoint_tracks_the_merge()
 }
 
 #[test]
-fn a_long_relink_offer_scrolls_to_its_last_candidate_and_dismiss_button() {
+fn a_long_relink_offer_can_be_dismissed_at_once_and_scrolls_to_its_last_candidate() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, ctx) = open(dir.path());
     crate::theme::install(&ctx);
@@ -242,27 +242,33 @@ fn a_long_relink_offer_scrolls_to_its_last_candidate_and_dismiss_button() {
         .unwrap()
         .1
         .center();
-    for i in 0..12 {
-        let _ = ui_frame(
-            &mut app,
-            &ctx,
-            1. + f64::from(i) / 10.,
-            scroll_at(pos, -180.),
-        );
-    }
-    let painted = painted_text(&ui_frame(&mut app, &ctx, 2.5, vec![]));
-    assert!(
-        painted
-            .iter()
-            .any(|(s, rect, clip)| s.ends_with("old-39.ec3") && clip.contains_rect(*rect))
-    );
+    // Declining does not take a way past every candidate.
     let dismiss = painted
         .iter()
         .find(|(s, rect, clip)| s == &tr::playlist_moved_dismiss() && clip.contains_rect(*rect))
         .unwrap()
         .1
         .center();
-    click_widget(&mut app, &ctx, dismiss, 2.7);
+    let mut time = 1.;
+    let bounds = loop {
+        let _ = ui_frame(&mut app, &ctx, time, scroll_at(pos, -180.));
+        time += 0.1;
+        let painted = painted_text(&ui_frame(&mut app, &ctx, time, vec![]));
+        let found = painted
+            .iter()
+            .find(|(s, rect, clip)| s == "old-39.ec3" && clip.contains_rect(*rect));
+        if let Some((_, rect, _)) = found {
+            break *rect;
+        }
+        time += 0.1;
+        assert!(time < 12.);
+    };
+    assert!(bounds.left() > crate::app::settings_window::SIDEBAR_WIDTH);
+    for _ in 0..60 {
+        let _ = ui_frame(&mut app, &ctx, time, scroll_at(pos, 180.));
+        time += 0.1;
+    }
+    click_widget(&mut app, &ctx, dismiss, time + 0.2);
     settle(&mut app, &ctx);
     assert!(app.library.relink_prompts.is_empty());
 }
@@ -967,6 +973,10 @@ fn playing_sorted_search_results_enqueues_the_displayed_order() {
 }
 
 fn matching_editions() -> (tempfile::TempDir, PlayerApp, egui::Context) {
+    editions_with_extra_copies(0)
+}
+
+fn editions_with_extra_copies(copies: i64) -> (tempfile::TempDir, PlayerApp, egui::Context) {
     use crate::library::catalog::{self, Row};
     use crate::media::MediaCodec;
     use crate::media::format::{Container, Format};
@@ -977,7 +987,7 @@ fn matching_editions() -> (tempfile::TempDir, PlayerApp, egui::Context) {
     app.library
         .mutate(Mutation::Add(list, vec![versions[0].file.path.clone()]));
     settle(&mut app, &ctx);
-    let rows = versions
+    let mut rows = versions
         .iter()
         .zip([("5.1", 1024), ("7.1", 1664)])
         .map(|(v, (layout, rate))| {
@@ -1008,6 +1018,14 @@ fn matching_editions() -> (tempfile::TempDir, PlayerApp, egui::Context) {
             }
         })
         .collect::<Vec<_>>();
+    for i in 0..copies {
+        let mut copy = rows[1].clone();
+        copy.media = crate::playlist::MediaId(100 + i);
+        copy.path.set_file_name(format!(
+            "02 b - Alternate edition with a long file name {i:02}.ec3"
+        ));
+        rows.push(copy);
+    }
     app.library.catalog = Arc::new(catalog::build(&rows, &[]));
     (dir, app, ctx)
 }
@@ -1099,7 +1117,7 @@ fn file_selection_confirms_only_visible_paths_and_keeps_removed_files_off_rescan
     click_widget(
         &mut app,
         &ctx,
-        text_at(&confirm, &tr::library_remove_file()).center(),
+        text_at(&confirm, &tr::playlist_remove()).center(),
         4.,
     );
     app.library.rescan();
@@ -1117,25 +1135,58 @@ fn file_selection_confirms_only_visible_paths_and_keeps_removed_files_off_rescan
     });
 }
 
+fn open_audition_menu(app: &mut PlayerApp, ctx: &egui::Context) -> egui::FullOutput {
+    ui_frame(app, ctx, 0., vec![]);
+    let frame = ui_frame(app, ctx, 0.1, vec![]);
+    right_click(app, ctx, text_at(&frame, "01 a.ec3").center(), 0.2);
+    let menu = ui_frame(app, ctx, 0.4, vec![]);
+    let pos = text_at(&menu, &tr::library_audition()).center();
+    ui_frame(app, ctx, 0.5, vec![egui::Event::PointerMoved(pos)]);
+    ui_frame(app, ctx, 0.8, vec![]);
+    ui_frame(app, ctx, 1., vec![])
+}
+
+#[test]
+fn playlist_audition_scrolls_to_the_last_version() {
+    let (_dir, mut app, ctx) = editions_with_extra_copies(16);
+    let catalog = Arc::clone(&app.library.catalog);
+    let versions = &catalog.songs[catalog.songs[0].siblings.clone()];
+    assert_eq!(versions.len(), 18);
+    let first = versions[1].file.path.to_string_lossy();
+    let last = versions.last().unwrap().file.path.to_string_lossy();
+    let menu = open_audition_menu(&mut app, &ctx);
+    let pos = visible_label(&menu, &first).center();
+    let visible = |frame: &egui::FullOutput| {
+        painted_text(frame).iter().any(|(label, rect, clip)| {
+            label == &last && clip.contains_rect(*rect) && ctx.content_rect().contains_rect(*rect)
+        })
+    };
+    assert!(!visible(&menu));
+    for step in 1..=16 {
+        let time = 1. + f64::from(step) * 0.2;
+        ui_frame(&mut app, &ctx, time, scroll_at(pos, -240.));
+        if visible(&ui_frame(&mut app, &ctx, time + 0.1, vec![])) {
+            return;
+        }
+    }
+    panic!("last version is unreachable: {last}");
+}
+
 #[test]
 fn playlist_audition_targets_the_other_path_without_replacing_the_saved_file() {
     let (_dir, mut app, ctx) = matching_editions();
     let catalog = Arc::clone(&app.library.catalog);
     let first = &catalog.songs[0].file;
     let second = &catalog.songs[1].file;
-    ui_frame(&mut app, &ctx, 0., vec![]);
-    let frame = ui_frame(&mut app, &ctx, 0.1, vec![]);
-    right_click(&mut app, &ctx, text_at(&frame, "01 a.ec3").center(), 0.2);
-    let menu = ui_frame(&mut app, &ctx, 0.4, vec![]);
-    let pos = text_at(&menu, &tr::library_audition()).center();
-    ui_frame(&mut app, &ctx, 0.5, vec![egui::Event::PointerMoved(pos)]);
-    ui_frame(&mut app, &ctx, 0.8, vec![]);
-    let submenu = ui_frame(&mut app, &ctx, 1., vec![]);
-    let choice = painted_text(&submenu)
+    let submenu = open_audition_menu(&mut app, &ctx);
+    // What it is, over where it is.
+    let format = painted_text(&submenu)
         .into_iter()
-        .find(|(s, ..)| s.contains("7.1") && s.contains("02 b.ec3"))
-        .expect("alternate file");
-    click_widget(&mut app, &ctx, choice.1.center(), 1.2);
+        .rfind(|(text, ..)| text.contains("7.1"))
+        .expect("the other version");
+    let path = text_at(&submenu, &second.path.to_string_lossy());
+    assert!(format.1.bottom() <= path.top() && path.top() - format.1.bottom() < 12.);
+    click_widget(&mut app, &ctx, path.center(), 1.2);
     settle(&mut app, &ctx);
     assert_eq!(app.cursor.as_ref().unwrap().entry.media, second.media);
     assert!(app.library.playing.as_ref().unwrap().summary.now_playing);
@@ -1199,4 +1250,60 @@ fn add_album_files_to_new_playlist_in_displayed_order() {
             .map(|s| s.file.media)
             .collect::<Vec<_>>()
     );
+}
+
+/// A dialog stands on the lines of the page it covers: its dividers run on
+/// from the song table and the playback bar, its frame from the rows.
+#[test]
+fn dialogs_continue_the_lines_of_the_song_table_and_the_playback_bar() {
+    use crate::ui_kit::tests::{painted_frame_at, rules_at, window};
+    let (_dir, mut app, ctx) = scanned_album();
+    until(&mut app, &ctx, |a| a.library.catalog.songs.len() == 2);
+    app.shell.page = shell::Page::Songs;
+    let catalog = app.library.catalog.clone();
+    let songs: Vec<_> = catalog.songs.iter().collect();
+    let mut time = 10.;
+    for (width, height, density) in [(920., 620., 1.), (1180., 760., 2.), (1512., 866., 1.25)] {
+        let mut draw = |app: &mut PlayerApp| {
+            let mut last = None;
+            for _ in 0..4 {
+                time += 0.5;
+                let input = egui::RawInput {
+                    time: Some(time),
+                    ..window(egui::vec2(width, height), density)
+                };
+                let mut output = ctx.run_ui(input, |ui| draw_window(app, ui));
+                output.textures_delta.clear();
+                last = Some(output);
+            }
+            last.unwrap()
+        };
+        let page = draw(&mut app);
+        // The table's header, and the playback bar at the bottom.
+        let table = rules_at(&page, 86.);
+        let bar = rules_at(&page, height - 40.);
+        let dialog =
+            crate::app::files::Dialog::removal(&songs, crate::library::Removal::LibraryOnly);
+        app.handle_playlist_action(crate::playlist_ui::Action::FileDialog(dialog));
+        let output = draw(&mut app);
+        app.shell.pages.dialog = None;
+        // The temporary directory can make either path wrap. Locate the
+        // frame by its question and check both edges against the grid.
+        let question = text_at(&output, &tr::library_remove_confirm(songs.len()));
+        let frame = painted_frame_at(&output, question.center());
+        let cells = (frame.height() - 1.) / 58.;
+        assert!(
+            cells >= 5. && (cells - cells.round()).abs() < 0.001,
+            "{width}: {frame:?}"
+        );
+        assert!(frame.bottom() <= height - shell::BOTTOM_BAND);
+        let rows = (frame.top() + 1. - 57.) / 58.;
+        assert!((rows - rows.round()).abs() < 0.001, "{width}: {frame:?}");
+        let on = |lines: &[f32], x: f32| lines.iter().any(|line| (line - x).abs() < 0.01);
+        assert!(on(&table, frame.right()) && on(&bar, frame.right()));
+        // A divider beside its line would be one the page does not have.
+        for x in rules_at(&output, frame.top() + 1. + 2.5 * 58.) {
+            assert!(on(&table, x) || on(&bar, x), "{width}: {x} is not a line");
+        }
+    }
 }

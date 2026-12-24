@@ -5,17 +5,13 @@
 //! Only the fields the user changed are sent, so a value the catalog merely
 //! guessed (a folder name, a majority) is not turned into one the user chose.
 //! A field cleared to nothing reverts to the file's own value.
-use super::pages::button;
-use super::shell::TOP_BAND;
+use super::dialog::{self, Answer, Over, Tone};
+use super::shell::CELL;
 use super::{egui, theme, tr};
 use crate::library::Mutation;
 use crate::library::catalog::{Catalog, Song};
 use crate::library::overrides::TrackMetadataPatch;
 use crate::ui_kit::table;
-use egui::{Align2, FontId, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
-
-const WIDTH: f32 = 520.0;
-const LABEL_WIDTH: f32 = 150.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Field {
@@ -199,181 +195,99 @@ impl EditDialog {
     }
 
     /// Draw the dialog over the window.
-    #[allow(
-        clippy::too_many_lines,
-        reason = "the dialog's bands are laid out top to bottom in one place"
-    )]
     pub fn show(&mut self, ctx: &egui::Context) -> Outcome {
-        let mut outcome = Outcome::Open;
         let rows = self.entries.len();
-        let height = TOP_BAND + 28.0 + table::top(rows) + TOP_BAND;
-        let modal = egui::Modal::new(egui::Id::new("edit-info"))
-            .frame(
-                egui::Frame::NONE
-                    .fill(theme::SURFACE)
-                    .stroke(Stroke::new(1.0, theme::RULE)),
-            )
-            .show(ctx, |ui| {
-                let (area, _) = ui.allocate_exact_size(vec2(WIDTH, height), Sense::hover());
-                let painter = ui.painter().clone();
-                let rule = |y: f32, colour| {
-                    painter.line_segment(
-                        [pos2(area.left(), y - 0.5), pos2(area.right(), y - 0.5)],
-                        Stroke::new(1.0, colour),
-                    );
-                };
-                // Title band.
-                let band = Rect::from_min_size(area.min, vec2(WIDTH, TOP_BAND));
-                painter.text(
-                    pos2(band.left() + 20.0, band.center().y),
-                    Align2::LEFT_CENTER,
-                    if self.album {
-                        tr::edit_album_title()
-                    } else {
-                        tr::edit_song_title()
-                    },
-                    FontId::proportional(16.0),
-                    theme::TEXT,
-                );
-                rule(band.bottom(), theme::RULE);
-                // What saving does, or why it cannot.
-                let note = if self.content_ids.is_empty() {
-                    (tr::edit_unidentified(), theme::WARNING)
-                } else if self.invalid {
-                    (tr::edit_invalid_number(), theme::WARNING)
-                } else if self.unidentified > 0 {
-                    (
-                        tr::edit_partly_unidentified(self.unidentified),
-                        theme::LABEL,
-                    )
-                } else {
-                    (tr::edit_note(), theme::LABEL)
-                };
-                let note_rect =
-                    Rect::from_min_size(pos2(area.left(), band.bottom()), vec2(WIDTH, 28.0));
-                painter.rect_filled(note_rect, 0.0, theme::SIDE);
-                super::shell::text(
-                    &painter,
-                    pos2(note_rect.left() + 20.0, note_rect.center().y),
-                    WIDTH - 40.0,
-                    &note.0,
-                    FontId::proportional(11.0),
-                    note.1,
-                );
-                rule(note_rect.bottom(), theme::RULE_SOFT);
-                let enabled = !self.content_ids.is_empty();
-                // One ruled row per field: the label cell, then the field.
-                let mut top = note_rect.bottom();
-                for (i, entry) in self.entries.iter_mut().enumerate() {
-                    let row =
-                        Rect::from_min_size(pos2(area.left(), top), vec2(WIDTH, table::height(i)));
-                    let label = Rect::from_min_size(row.min, vec2(LABEL_WIDTH, row.height()));
-                    painter.rect_filled(label, 0.0, theme::SIDE);
-                    painter.text(
-                        pos2(label.left() + 20.0, label.center().y),
-                        Align2::LEFT_CENTER,
-                        entry.field.label(),
-                        FontId::proportional(12.0),
-                        theme::LABEL,
-                    );
-                    painter.line_segment(
-                        [
-                            pos2(label.right() + 0.5, row.top()),
-                            pos2(label.right() + 0.5, row.bottom()),
-                        ],
-                        Stroke::new(1.0, theme::RULE_SOFT),
-                    );
-                    let field = Rect::from_min_max(
-                        pos2(label.right() + 12.0, row.top() + 6.0),
-                        pos2(row.right() - 12.0, row.bottom() - 6.0),
-                    );
-                    let changed = entry.value.trim() != entry.initial.trim();
-                    let id = ui.id().with(("edit-field", entry.field));
-                    if std::mem::take(&mut entry.reset) {
-                        egui::TextEdit::store_state(
-                            ctx,
-                            id,
-                            egui::text_edit::TextEditState::default(),
-                        );
-                    }
-                    let hint = if entry.field == Field::AlbumArtist
-                        && entry.initial.is_empty()
-                        && let Some(artist) = self.artist_hint.as_deref()
-                    {
-                        tr::edit_inferred_artist(artist)
-                    } else {
-                        tr::edit_file_value()
-                    };
-                    ui.put(
-                        field,
-                        egui::TextEdit::singleline(&mut entry.value)
-                            .id(id)
-                            .interactive(enabled)
-                            .hint_text(hint)
-                            .text_color(if changed {
-                                theme::ACCENT_TEXT
-                            } else {
-                                theme::TEXT
-                            })
-                            .vertical_align(egui::Align::Center),
-                    );
-                    rule(row.bottom(), theme::RULE_SOFT);
-                    top = row.bottom();
-                }
-                // Actions: revert all on the left, cancel and save on the right.
-                let actions = Rect::from_min_max(pos2(area.left(), top), area.max);
-                rule(actions.top() + 1.0, theme::RULE);
-                let y = actions.center().y - 15.0;
-                let width = |label: &str| {
-                    painter
-                        .layout_no_wrap(label.to_owned(), FontId::proportional(12.0), theme::TEXT)
-                        .size()
-                        .x
-                        + 24.0
-                };
-                let revert = tr::edit_revert_all();
-                if button(
-                    ui,
-                    Rect::from_min_size(pos2(actions.left() + 20.0, y), vec2(width(&revert), 30.0)),
-                    &revert,
-                    false,
-                    enabled && self.edited,
+        // The note is the header of the 39, 38, 39 pt cycle, so three rows make
+        // two cells. An album's four fields leave room for an empty fifth.
+        let blank = usize::from(rows % 3 == 1);
+        let body = table::HEADER + table::top(rows + blank);
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a few cells"
+        )]
+        let cells = 2 + (body / CELL).round() as usize;
+        let mut outcome = Outcome::Open;
+        let modal = dialog::show(ctx, Over::Library, "edit-info", cells, |sheet| {
+            let title = if self.album {
+                tr::edit_album_title()
+            } else {
+                tr::edit_song_title()
+            };
+            sheet.title(&title, None);
+            // What saving does, or why it cannot.
+            let (note, ink) = if self.content_ids.is_empty() {
+                (tr::edit_unidentified(), theme::WARNING)
+            } else if self.invalid {
+                (tr::edit_invalid_number(), theme::WARNING)
+            } else if self.unidentified > 0 {
+                (
+                    tr::edit_partly_unidentified(self.unidentified),
+                    theme::LABEL,
                 )
-                .clicked()
+            } else {
+                (tr::edit_note(), theme::LABEL)
+            };
+            sheet.heading(&note, ink, table::HEADER);
+            let enabled = !self.content_ids.is_empty();
+            for (i, entry) in self.entries.iter_mut().enumerate() {
+                let cell = sheet.field(&entry.field.label(), table::height(i));
+                let field = dialog::input_place(cell, cell.height() - 12.);
+                let changed = entry.value.trim() != entry.initial.trim();
+                let id = sheet.ui.id().with(("edit-field", entry.field));
+                if std::mem::take(&mut entry.reset) {
+                    egui::TextEdit::store_state(ctx, id, egui::text_edit::TextEditState::default());
+                }
+                let hint = if entry.field == Field::AlbumArtist
+                    && entry.initial.is_empty()
+                    && let Some(artist) = self.artist_hint.as_deref()
                 {
+                    tr::edit_inferred_artist(artist)
+                } else {
+                    tr::edit_file_value()
+                };
+                super::settings_rows::child(sheet.ui, cell).put(
+                    field,
+                    egui::TextEdit::singleline(&mut entry.value)
+                        .id(id)
+                        .interactive(enabled)
+                        .hint_text(hint)
+                        .text_color(if changed {
+                            theme::ACCENT_TEXT
+                        } else {
+                            theme::TEXT
+                        })
+                        .vertical_align(egui::Align::Center),
+                );
+            }
+            if blank > 0 {
+                sheet.field("", table::height(rows));
+            }
+            let patch = self.patch();
+            self.invalid = patch.is_none();
+            let has_changes = patch.as_ref().is_some_and(|p| !p.is_empty());
+            let revert = tr::edit_revert_all();
+            let save = tr::edit_save();
+            match sheet.actions(
+                Some((&revert, enabled && self.edited)),
+                Some((&save, Tone::Primary, enabled && has_changes)),
+                &tr::edit_cancel(),
+            ) {
+                Some(Answer::Other) => {
                     outcome = Outcome::Save(Mutation::RevertMetadata(self.content_ids.clone()));
                 }
-                let save = tr::edit_save();
-                let save_rect = Rect::from_min_size(
-                    pos2(actions.right() - 20.0 - width(&save).max(80.0), y),
-                    vec2(width(&save).max(80.0), 30.0),
-                );
-                let patch = self.patch();
-                self.invalid = patch.is_none();
-                let has_changes = patch.as_ref().is_some_and(|p| !p.is_empty());
-                if button(ui, save_rect, &save, true, enabled && has_changes).clicked()
-                    && let Some(patch) = patch
-                {
-                    outcome = Outcome::Save(Mutation::EditMetadata {
-                        content_ids: self.content_ids.clone(),
-                        patch,
-                    });
+                Some(Answer::Confirm) => {
+                    if let Some(patch) = patch {
+                        outcome = Outcome::Save(Mutation::EditMetadata {
+                            content_ids: self.content_ids.clone(),
+                            patch,
+                        });
+                    }
                 }
-                let cancel = tr::edit_cancel();
-                let cancel_rect = Rect::from_min_size(
-                    pos2(save_rect.left() - 8.0 - width(&cancel), y),
-                    vec2(width(&cancel), 30.0),
-                );
-                if button(ui, cancel_rect, &cancel, false, true).clicked() {
-                    outcome = Outcome::Cancel;
-                }
-                ui.painter().rect_stroke(
-                    area,
-                    0.0,
-                    Stroke::new(1.0, theme::RULE),
-                    StrokeKind::Inside,
-                );
-            });
+                Some(Answer::Cancel) => outcome = Outcome::Cancel,
+                None => {}
+            }
+        });
         if matches!(outcome, Outcome::Open) && modal.should_close() {
             outcome = Outcome::Cancel;
         }

@@ -79,7 +79,7 @@ Library tables show **one file per row**, including identical copies. The file n
 
 **Double-click** to queue the visible files in order in **Now Playing**, starting with the clicked file and skipping unavailable files. Right-click to play only the selection or to add it to an existing or new playlist. **Now Playing** stays at the top and cannot be renamed or deleted.
 
-Right-click a file to reveal it, copy its path or edit its information. You can also favourite or remove several files together. Check the paths in the confirmation dialog before removing files.
+Right-click a file to reveal it, copy its path or edit its information. You can also favourite or remove several files together. Check the paths in the confirmation dialog before removing files. Any file that could not be removed is listed afterwards with its path and the reason.
 
 - **Remove from library** hides only that path and keeps the file and playlists. This works even if the drive is offline. Scans skip the path until you use **Add files** in a playlist to restore it.
 - **Move to Trash** moves the selected source file to the system Trash and removes its entries from the library and all playlists. Check the path before confirming. If the system cannot trash the file, the player will never try permanent deletion.
@@ -169,17 +169,21 @@ The top line on the right shows the section name and the current output or error
 **Search settings**. Click a result or a section in the sidebar to end the search and open that section.
 Opening **Visual settings** from the stage also clears the search.
 
-In **Output & Mode**, choose a **Playback mode**, then a **Renderer**. For example, choose **Software binaural**
-and then **SAF HRTF** or **Room Renderer**. Click **Configure →** or a linked step in **Active Signal Flow** to open its settings.
-Browsing other sections preserves the current playback mode. Click the **Output device** or **Head Tracking**
-value to change it. These controls are read-only when managed by the system. **Active Signal Flow** shows
-headphone compensation only while it is applied. **Loudness normalization** shares its mode with the stage
-and playback bar. Hover over the mode description for details. When enabled, loudness, true peak and gain
-appear side by side under **Current track**.
+Every setting has its name and a short note on the left and its control on the right, two to a row where the window
+is wide enough. Some explain more when you hover over the name or the note. A switch can be turned anywhere in its cell.
+**Reset** appears beside the name of a level or a tone control that has left its usual value.
 
-In **About → Overview**, click **Copy environment info** for an English build summary. **View notice**
-opens the corresponding license. In **Third-party Licenses**, filter by license or dependency, select an
-entry on the left and read or copy its original text on the right.
+In **Output & Mode**, choose a **Playback mode**, then a **Renderer**. For example, choose **Binaural**
+and then **SAF HRTF** or **Room Renderer**. Click **Configure →**, or the renderer or headphone compensation in
+**Signal flow**, to open its settings. Browsing other sections preserves the current playback mode; **Switch to**
+in the top line activates the renderer you are looking at. The **Output device** and **Head Tracking** menus are
+read-only when managed by the system. **Signal flow** shows headphone compensation only while it is applied.
+**Loudness normalization** shares its mode with the stage and playback bar. Hover over the mode description
+for details. When enabled, loudness, true peak and gain appear side by side under **Current track**.
+
+**About → Overview** lists what this build was compiled with. Click **Copy environment info** for an English build
+summary. **View notice** opens the corresponding license. Under **Licenses**, filter by license or dependency, select
+an entry on the left and read or copy its original text on the right.
 
 **Library folders** adds, removes and rescans folders. Each folder counts available songs once, including songs with several encodings or identical copies. The player reads their files in the background and
 fingerprints each one by its audio, pausing for ten seconds whenever playback stutters. When a file moves into
@@ -192,9 +196,9 @@ item's playlist entries, choose **Dismiss**, or leave the decision for the next 
 
 Choose the interface language under **Settings → Language**:
 
-- **Follow the system** (the default) — goes down the system's list of preferred languages and takes
+- **System** (the default) — goes down the system's list of preferred languages and takes
   the first one it knows, or English if it knows none. Every Chinese locale, Traditional Chinese ones
-  included, shows Simplified Chinese. The parentheses name the language it has picked.
+  included, shows Simplified Chinese. Hover over the note to see which language it has picked.
 - **English** or **简体中文** — always that language, whatever the system says.
 
 Each language is listed in its own script, so you can find yours without reading the current one. The
@@ -454,7 +458,8 @@ remembers its own **Niche depth** or **Slab thickness** from 0.5% to 6% of room 
 respectively. Moving the camera keeps the layout fixed. The embedded screen cuts away with
 the front wall. Choose **BACK** to look over the listener's shoulder. **Fade objects over lyrics**
 gradually fades cubes, numbers and channel lettering as they cover the current line or album
-details. They return to full opacity as they move clear or the display turns edge-on.
+details. They return to full opacity as they move clear or the display turns edge-on. The switch is
+unavailable while **Hide objects** is on.
 The floating display faces the viewer above the objects
 through pans, zooms and orbits. It holds the previous line at lower brightness during rests
 and shows the first line before singing starts. Screen geometry only affects the picture.
@@ -748,13 +753,13 @@ is compatible, preserving all measurement directions and the interpolation resol
 
 #### Room binaural
 
-In **Settings → Output & Mode**, choose **Software binaural** and **Room Renderer**. Click **Configure →** to manage room packages.
+In **Settings → Output & Mode**, choose **Binaural** and **Room Renderer**. Click **Configure →** to manage room packages.
 
 Room is MacinRender's native room renderer: a fixed listening position inside a modelled
 room, rendered to two channels through personal HRIRs with 3DoF head rotation at the room's native sample rate.
 **Room quality** defaults to **Light**, which uses shorter filters and fewer early reflections. **Full** retains the full filters.
 The built-in room uses 48 kHz. Imported rooms support 48 or 96 kHz. Playback, loudness scans
-and video export automatically resample channels and objects to the room’s rate when needed.
+and video export automatically resample channels and objects to the room's rate when needed.
 For example, a 44.1 kHz APAC track can play in the built-in room. Seeking and progress follow
 the original track, and the file stays unchanged. Switching to a room at a different rate prepares
 a new output and resumes from the current position. Personal HRIR packages still need to be
@@ -763,35 +768,40 @@ programme ends. Choosing Room for the first time uses the built-in 48 kHz Balanc
 the **Room Renderer** page to reach the geometry and screen controls.
 
 - **Room** — open **Room Renderer** in the sidebar to manage packages.
-  Choose **Import room package…** and select the room's `room.json`. The manifest, its components and
-  any bundled default HRIR are copied together into a subfolder of `rooms/`. Use **Open rooms folder**
+  Choose **Import…** and select the room's `room.json`. The manifest, its components and
+  any bundled default HRIR are copied together into a subfolder of `rooms/`. Use **Open folder**
   to find it. You can move the original files after import. Importing the same package reuses its copy.
   Older selections still use their original paths until you import them. Select a managed `room.json`
-  to switch rooms or use **Use built-in room** to return to the built-in room.
-- In **Choose HRIR…**, select the collection's `distance_index.json` to import multi-distance SOFA. The player copies the
+  to switch rooms or use **Use built-in**, after the room's name, to return to the built-in room.
+- Click **Choose…** under **Room HRIR** and select the collection's `distance_index.json` to import multi-distance SOFA. The player copies the
   index and its distance layers into a subfolder of `rooms/` in the background and uses the managed copy. Selecting the
   same collection again reuses its copy. Reselect an existing external index to import it. Single SOFA files and prepared
-  `hrir.json` packages are read from the selected path. **Use room default** restores the room's HRIR.
+  `hrir.json` packages are read from the selected path. **Room default** restores the room's HRIR.
   While SAF HRTF is playing, you can also change or clear the Room HRIR in **Room Renderer** before switching renderers.
-- **Early reflections (per bounce)** and **Late field** each cover −30 to +6 dB relative to the room package.
-  Early gain applies at each wall bounce (up to full reflection) and once to the spatial room’s early scatter.
-  Late gain adjusts the reverberant tail. **Mute early** and **Mute late** silence each field independently.
-  Muting both leaves the spatialized direct sound. **Apply levels** crossfades to the new settings during playback.
-  **Reset levels** restores both to 0 dB and clears both mutes. The player remembers the applied levels across rooms and restarts.
-- Open **Per-channel Early / Late**, choose the layout and layer, then switch each field on or off. Use the − and + buttons for 1 dB steps, drag the value or type it. Orange marks indicate overrides. Linking a pair also mirrors resets. Choose **Apply levels** to use the edits.
+- **Early field** (the early reflections) and **Late field** each cover −30 to +6 dB relative to the room package.
+  Early gain applies at each wall bounce (up to full reflection) and once to the spatial room's early scatter.
+  Late gain adjusts the reverberant tail. The switch before each slider silences that field.
+  With both off, the spatialized direct sound remains.
+- Open **Per-channel levels**, choose the layout and layer, then switch each field on or off. A left speaker and its
+  right one share a row, or have one each in a narrow window. Use the − and + buttons for 1 dB steps, drag the value
+  or type it. An orange mark indicates a speaker with levels of its own, and its **Reset** returns them to 0 dB.
+  **Link left and right** mirrors changes and resets to the other side of the pair.
+- These edits stay in a draft. **Apply levels**, under the table, crossfades to them during playback. **Revert** drops
+  them, and **Reset levels** restores every level to 0 dB and clears the mutes. The player remembers the applied levels
+  across rooms and restarts.
 - **Scene unit** — how Scene distance becomes metres in the room. **Automatic** (the default, and the
   renderer's own) maps each axis on its own from the listener: ±1 reaches the wall in that direction,
   kept the room's boundary clearance away from it, so sources stay inside and unit distance differs
   by direction. **Fixed** uses one scale in every direction, 0.01–100 m, 1.5 m by default; the value
   is kept while Automatic is chosen, so choosing Fixed again returns to it.
-- **Room geometry** — six rows of data and five geometry checks read from the
+- **Room geometry** — the room's data and five geometry checks, read from the
   dimensions, listening position and distances in its `room.json`.
-  - **Package** and **SHA-256** — whether this is a preset MacinRender publishes, recognised by
+  - Under the room's name, whether this is a preset MacinRender publishes, recognised by
     the SHA-256 of `room.json`'s exact bytes. The manifest pins the hash of every component and the
-    renderer checks them on load, so this one hash stands for the whole package. Copy it to compare
-    with upstream's `SHA256SUMS`.
-  - The room's name, size (front–back × left–right × height), listening position, floor area and
-    volume, and the nominal reverberation time Tm = 0.25·(V/100 m³)^⅓ with its ±0.05 s window from
+    renderer checks them on load, so this one hash stands for the whole package. **Copy SHA-256** copies it
+    for comparison with upstream's `SHA256SUMS`.
+  - The size (front–back × left–right × height), floor area and volume, listening position,
+    and the nominal reverberation time Tm = 0.25·(V/100 m³)^⅓ with its ±0.05 s window from
     200 Hz to 4 kHz — a target, not a measurement of the package.
   - **Absorption** — the share of early-reflection energy each of the six surfaces absorbs,
     averaged over its eight bands, or one number when they are all the same. A parameter of the
@@ -814,7 +824,7 @@ the **Room Renderer** page to reach the geometry and screen controls.
 - **Screen mapping** (collapsed) — objects carrying an AC-4 screen factor move from the
   **reference screen** they were mixed against onto the **reproduction screen** using the polar
   edge transform from BS.2127-1 §7.3.3. The room view applies the same transform. Mapping needs **Reproduction
-  screen** ticked; **Reference screen** is the standard one (straight ahead, 58° wide, 1.78:1)
+  screen** switched on; **Reference screen** is the standard one (straight ahead, 58° wide, 1.78:1)
   unless set to Custom. Each screen takes polar coordinates (azimuth positive to the left,
   elevation, distance, angular width) or Cartesian ones (x right, y front, z up, width along X);
   switching converts to the same screen, and the four edges are shown live, or what the renderer
@@ -844,11 +854,11 @@ format. The file you pick is copied into the `hptf/` folder in the data director
 same **available** / **in use** states as a SOFA.
 In either list, click **Forget** beside a missing file to remove its entry, or **Clear missing** to clear all missing entries in that list.
 
-The profile list shows three rows at a time and supports scrolling and filtering. The graph below plots the profile's response with the preamp and any applied automatic trim
+The profile list shows three rows at a time, with two profiles to a row in a wide window, and supports scrolling and filtering. The graph below plots the profile's response with the preamp and any applied automatic trim
 folded in, so full scale is the top rule and you can see what it lifts and how much headroom is left.
 During live edits with automatic trim enabled, the plot previews the common trim from the selected response peaks until the renderer confirms its value. When a curve still peaks above 0 dBFS, you can have the player trim further.
 
-The legend on the left shows profile names and compensation status. Each ear’s name matches its curve colour. During playback, hover over a preamp or peak reading for the band count, preamp and automatic trim.
+The top of the graph names the profiles, with the compensation status at its right end. Each ear's name matches its curve colour. During playback, hover over a preamp or peak reading for the band count, preamp and automatic trim.
 
 Hover over another profile to **overlay its original response on the current curve**. The main plot keeps its scale. A tooltip names the files and shows the full comparison if the preview exceeds that scale. When no profile is selected, the tooltip shows the preview curve. Playback continues with the current settings.
 
@@ -856,7 +866,7 @@ Hover over another profile to **overlay its original response on the current cur
 
 In **Software binaural** mode, choose **Bypass HpTF** in **Settings → Headphones** to bypass compensation for both ears. Choose **Apply HpTF** to hear the selected setup, including its Bass, Tilt and automatic trim, while playback continues.
 
-**Shared profile** uses one file for both ears. In **Separate ears**, select **Left ear** or **Right ear** and choose a file for each ear. The centre of the row shows the file for the ear being edited. Compensation starts for both ears once the pair is complete. Each setup remembers its own files, Bass, Tilt and automatic trim. Within the separate setup, both ears share its adjustments and trim amount.
+**Shared** uses one file for both ears. **Separate ears** adds a cell for **Left ear** and one for **Right ear**, each with its current file. Select one, then choose its file from the list below. Compensation starts for both ears once the pair is complete. Each setup remembers its own files, Bass, Tilt and automatic trim. Within the separate setup, both ears share its adjustments and trim amount.
 
 When upgrading from a saved separate-ear setup, the player restores its left and right files. Choose a shared file independently. If loading fails, the player restores the last accepted setup. You can edit the files while bypassed and switch compensation back on to listen.
 
@@ -880,7 +890,7 @@ the file exactly as written.
 
 #### Saving the result
 
-**Save as profile…** writes the two together into `hptf/` as an ordinary profile, selects it and
+**Save as…** writes the two together into `hptf/` as an ordinary profile, selects it and
 returns the knobs to rest. A setting worth keeping becomes a file you can copy and share rather than
 two numbers in the settings. With separate ears it writes one profile per ear and selects each on its
 own ear (one file for both if both ears use the same profile).
@@ -955,11 +965,12 @@ separates chain latency from head-tracking response.
 Choose **Head → Head orientation → PoseBridge sensor**. The player embeds the device library;
 no separate bridge application is needed. BWT901BLECL5.0 BLE and USB inputs are supported on macOS and Windows.
 
-**Head Tracking** now shows one read-only 3D listener beside the sensor selector, live angles, enhancement, smoothing and expiry controls.
+**Head Tracking** then shows a read-only 3D listener with the live angles under it, beside the device, enhancement,
+smoothing and expiry controls. The **Sensor** cell scans, connects and says what the sensor is doing.
 The **PoseBridge tools** tabs below it cover mounting checks, device setup, maintenance, magnetic calibration and diagnostics.
 Opening these tabs does not scan or connect to a device.
 
-1. In **Device setup**, select Bluetooth LE or USB serial. Choose **Scan** beside the listener, then choose your sensor from the menu.
+1. In **Device setup**, select Bluetooth LE or USB serial. Choose **Scan** in the **Sensor** cell, then choose your sensor from the **Device** menu.
    On macOS, BLE needs the packaged `.app` with its Bluetooth usage description; allow access on the first scan or
    connection.
 2. Choose the sensor axes pointing toward head Right, Forward and Up. They must form a right-handed basis; check all three directions while wearing it.
@@ -1013,7 +1024,7 @@ Device clocks are unsynchronized; age excludes sensor, USB/BLE and audio delay. 
 
 #### Sensor-side enhancement
 
-**Enhanced**, beside the listener preview, is off by default. On, it uses the sensor's own timestamps and
+**Enhanced tracking**, beside the listener preview, is off by default. On, it uses the sensor's own timestamps and
 the angular velocity measured in the same frame to carry each newly measured pose a little further along the turn it
 is making, which takes back part of the delay on the way. Off is ordinary tracking.
 
@@ -1040,9 +1051,10 @@ check always read unpredicted measurements, and audio and the scene use the same
 Changes to rate, output format and fusion in **Device setup** start as a draft.
 
 1. Press **Read settings** at the bottom to read what the device has now.
-2. Choose new values. In the rate and format menus, **green ✓** marks the device's readback value and **orange •**
-   the value you picked, and the bottom row counts what is pending. This works while tracking too.
-3. Stop tracking with **Disconnect** in the top bar.
+2. Choose new values. Under each name, a green **✓ Device value** says that the value matches the device's readback and
+   an orange **• Pending change** that it is still to be written. The menus mark the device's own value with ✓, and the
+   bottom row counts what is pending. This works while tracking too.
+3. Stop tracking with **Disconnect** in the **Sensor** cell.
 4. Press **Apply changes** at the bottom. The player reads the device again, writes only what you changed, checks each
    write, then verifies the whole configuration.
 5. **Connect** again by hand.
@@ -1086,27 +1098,28 @@ device operation.
 
 #### Calibration, zeroing and saving
 
-These live on the `Maintenance` page, in two columns. Each opens a confirmation dialog saying what it will do, and none
+These live on the `Maintenance` page. Each opens a confirmation dialog saying what it will do, and none
 of them joins **Apply changes**.
 
-- **Calibration and reference** — nothing here saves to Flash. **Zero device yaw** needs six-axis mode, which the player
-  will not switch to for you; **Calibrate accelerometer** wants the sensor level and still; **Magnetic calibration…**
-  leads to the Magnetic page below, since magnetic calibration does not start here.
-- **Saved device settings** — these write what the device keeps, and their buttons are in the warning colour:
-  **Save current device settings**, **Set device angle reference and save**, **Restore device defaults and save**.
+- **Calibration and reference** — nothing here saves to Flash. **Zero yaw** needs six-axis mode, which the player
+  will not switch to for you; **Accelerometer** calibrates with the sensor level and still.
+- **Saved device settings** and **Angle reference** — these write what the device keeps, and their buttons are in the
+  warning colour: **Save settings**, **Restore defaults** and **Set and save**.
+- **Magnetic calibration…** leads to the Magnetic page below, since magnetic calibration does not start here.
 
 **Connect** again by hand afterwards. Results are reported as sent, read back, completion observed and persistence.
 Those say the command arrived and the register changed — not that a calibration is accurate, nor that it survives a
 power cycle.
 
 Magnetic calibration has to be ended explicitly. Quitting before that is held back, even with the window minimized or
-covered, and the window comes back to show why.
+covered, and the window comes back to show why. There **End and quit** ends the calibration, and Escape returns to
+the player.
 
 #### Magnetic calibration
 
-Open **Head Tracking → PoseBridge tools → Magnetic calibration** to preview the empty grid. **Open magnetic session** starts reading,
+Open **Head Tracking → PoseBridge tools → Magnetic** to preview the empty grid. **Open magnetic session** starts reading,
 and the session holds the sensor exclusively, so head tracking stops for as long as it lasts and the listening
-direction holds where it was (playback carries on). The top bar's button reads **Close session** meanwhile. The session
+direction holds where it was (playback carries on). The button in the **Sensor** cell reads **Close session** meanwhile. The session
 reads the field the sensor reports five times a second, writes nothing by itself, and draws where the readings have
 come from on a grid of 48 cells: 12 columns of heading, forward in the middle and behind at both edges, by 4 rows of
 elevation, with the horizon across the middle. Every cell holds the same share of the sphere, so a full grid means
@@ -1135,7 +1148,7 @@ The indicator follows the sensor through three sweeps of the same grid.
    the device applies the calibration to its own output; only then do the spreads compare.
 
 **Chase the outlined cell.** One cell is outlined, the nearest direction not read yet, and a small square marks where
-the latest reading falls. The instruction on the left of the grid names the motion that brings the reading there: tip the front
+the latest reading falls. **Next motion**, beside the grid, names the motion that brings the reading there: tip the front
 up or down, turn it left or right, roll it left or right. The square is the field as the headset sees it, and the
 field holds still, so the square moves *against* the headset — follow the words, not the square. An instruction stays
 a moment before another replaces it, so two nearly equal motions do not flicker. When the readings lie close to one
@@ -1146,9 +1159,9 @@ on real headsets.
 ![Following an instruction: the field is an arrow fixed in the room, 50° right of where the headset first faces. After turning the headset 30° to its left, as Turn it to its left asks, the field has not moved and its bearing from the headset is 80°; in the grid row below, the square has moved one column right, into the outlined cell.](../assets/readme/magnetic-turn.svg)
 
 **Nothing is saved on its own.** After an end the page says whether it was verified by readback.
-**Save current device settings…** is a separate confirmation, and a sent SAVE is not proof that it survives a power
+**Save settings…** is a separate confirmation, and a sent SAVE is not proof that it survives a power
 cycle. **Close session** ends the session at any stage; a calibration the session started is ended on the way out,
-but the top bar's warning stays until an **End calibration** is verified by readback. If the sensor reports a
+but the warning in the **Sensor** cell stays until an **End calibration** is verified by readback. If the sensor reports a
 calibration the session did not start, every sweep so far is discarded. Disabled buttons say why beneath them.
 Afterwards, connect and check that the listening direction holds: the spread says only that the readings agree with
 one another.

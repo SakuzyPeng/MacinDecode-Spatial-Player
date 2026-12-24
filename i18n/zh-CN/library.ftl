@@ -96,4 +96,5 @@ library-remove-from-list = 从当前列表移除
 library-selection-hint = 右键批量操作 · Esc 取消选择
 library-unavailable-count = 不可用 { $count } 项
 library-skipped-files = 已跳过 { $count } 个不可用或尚未核实的文件。
-library-removal-failed = 已移除 { $done } 项 · 失败 { $failed } 项
+library-removal-title = 有文件未移除
+library-removal-failed = 已移除 { $done } 项，失败 { $failed } 项

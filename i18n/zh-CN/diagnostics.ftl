@@ -4,7 +4,7 @@
 
 diag-window-title = MacinDecode Spatial Player 诊断
 diag-title = 播放诊断
-diag-subtitle = 解码器和原生空间输出通路的实时状态。
+diag-cell-decoder = 解码
 
 ## 内容追踪。
 

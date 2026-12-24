@@ -173,7 +173,7 @@ fn output_status_does_not_move_the_scrolling_page() {
     theme::install(&ctx);
     let mut page = None;
     for (error, waiting, preparing, message) in [
-        (None, false, false, "Current output"),
+        (None, false, false, "Current output: SAF HRTF"),
         (None, false, true, "Preparing audio settings…"),
         (
             None,
@@ -193,7 +193,7 @@ fn output_status_does_not_move_the_scrolling_page() {
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
-                    egui::vec2(410., 500.),
+                    egui::vec2(636., 500.),
                 )),
                 ..Default::default()
             },
@@ -230,4 +230,61 @@ fn automatic_shows_an_engine_only_if_a_playback_backend_exists() {
         None
     };
     assert_eq!(ActiveEngine::of(&OutputSettings::default()), expected);
+}
+
+/// The rows of an output endpoint are those of the settings: two readings to a
+/// row, and the endpoint's own name to open and close them with.
+#[test]
+fn an_endpoint_opens_over_its_readings() {
+    use crate::ui_kit::tests::{cut_labels, label_box, window};
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    let readings = [
+        ("Format", "48.0 kHz · 32-bit float"),
+        ("Dynamic objects", "128"),
+        ("Static objects", "FL FR FC LFE BL BR SL SR"),
+    ]
+    .map(|(name, value)| (name.to_owned(), value.to_owned()));
+    let pos = egui::pos2(60., 20.);
+    let mut heights = Vec::new();
+    for (width, rows) in [(896., 2.), (636., 3.)] {
+        for events in [
+            vec![],
+            vec![egui::Event::PointerMoved(pos), press(pos, true)],
+            vec![press(pos, false)],
+            vec![],
+        ] {
+            let mut input = window(egui::vec2(width, 600.), 1.);
+            input.events = events;
+            let mut height = 0.;
+            let mut output = ctx.run_ui(input, |ui| {
+                draw_endpoint(ui, "id", "Speakers (USB Audio)", true, &readings);
+                height = ui.cursor().top();
+            });
+            output.textures_delta.clear();
+            assert_eq!(cut_labels(&output), [""; 0]);
+            if height > 58. {
+                let left = label_box(&output, "Format").left();
+                assert!((left - 20.).abs() < 0.01 && (height - 58. * (rows + 1.)).abs() < 0.01);
+            }
+            heights.push(height);
+        }
+        // It starts open for the default endpoint, and a click closes it.
+        assert!(
+            (heights[heights.len() - 1] - 58.).abs() < 0.01,
+            "{heights:?}"
+        );
+        ctx.data_mut(|data| {
+            data.insert_temp(egui::Id::new(("spatial-capabilities", "id")), true);
+        });
+    }
+}
+
+fn press(pos: egui::Pos2, pressed: bool) -> egui::Event {
+    egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    }
 }

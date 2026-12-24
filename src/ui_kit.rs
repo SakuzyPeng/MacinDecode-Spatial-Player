@@ -11,6 +11,8 @@ use crate::theme;
 #[cfg(any(video_export, windows_spatial_output))]
 use eframe::egui::{Align, Layout};
 
+pub mod menu;
+
 /// Two-line cells in the navigation rail, playlists and settings.
 pub const NAV_CELL_HEIGHT: f32 = 58.0;
 
@@ -97,7 +99,6 @@ pub const BORDER_STRONG: Color32 = theme::RULE;
 pub const SUCCESS_SOFT: Color32 = Color32::from_rgb(233, 240, 233);
 pub const SUCCESS_TEXT: Color32 = Color32::from_rgb(62, 90, 64);
 pub const WARNING_SOFT: Color32 = Color32::from_rgb(246, 228, 225);
-pub const SECTION_BG: Color32 = Color32::from_rgb(244, 237, 225);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BadgeTone {
@@ -123,24 +124,14 @@ pub fn paint_disclosure_icon(ui: &mut Ui, response: &Response, center: Pos2, ope
     );
 }
 
-pub fn section_title(ui: &mut Ui, title: &str) {
-    ui.label(
-        RichText::new(title.to_uppercase())
-            .size(11.0)
-            .strong()
-            .color(theme::MUTED),
-    );
-    ui.add_space(4.0);
-}
-
 thread_local! {
     static RULED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Draw `contents` with cards as ruled regions (design A, rule 2: regions
-/// are divided by lines, not raised as boxes). The settings page uses it;
-/// windows drawn outside keep their cards. UI-thread only, like the
-/// interface language.
+/// are divided by lines, not raised as boxes). The stage's diagnostics and
+/// the export inspector use it; windows drawn outside keep their cards.
+/// UI-thread only, like the interface language.
 pub fn ruled<R>(contents: impl FnOnce() -> R) -> R {
     struct Restore(bool);
     impl Drop for Restore {
@@ -191,18 +182,6 @@ pub fn card_flush<R>(ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> R) -> R {
     egui::Frame::NONE
         .fill(theme::SURFACE)
         .stroke(Stroke::new(1.0, theme::BORDER))
-        .show(ui, contents)
-        .inner
-}
-
-pub fn stage_box<R>(ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> R) -> R {
-    if is_ruled() {
-        return region(ui, 10, contents);
-    }
-    egui::Frame::NONE
-        .fill(theme::STAGE)
-        .stroke(Stroke::new(1.0, theme::BORDER))
-        .inner_margin(egui::Margin::same(10))
         .show(ui, contents)
         .inner
 }
@@ -294,36 +273,6 @@ pub fn badge(ui: &mut Ui, text: &str, tone: BadgeTone) {
         .show(ui, |ui| {
             ui.label(RichText::new(text).size(11.0).strong().color(fg));
         });
-}
-
-pub fn kpi_tile(ui: &mut Ui, label: &str, value: &str, sub: &str) {
-    stage_box(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.set_min_height(56.0);
-        ui.label(RichText::new(label).size(11.0).color(theme::MUTED));
-        ui.add(
-            egui::Label::new(
-                RichText::new(value)
-                    .size(13.0)
-                    .strong()
-                    .monospace()
-                    .color(theme::INK),
-            )
-            .truncate(),
-        );
-        // Reserve the same text row even when a neighbouring tile alone has a note.
-        ui.add(egui::Label::new(RichText::new(sub).size(11.0).color(theme::MUTED)).truncate());
-    });
-}
-
-#[cfg(windows_spatial_output)]
-pub fn key_value(ui: &mut Ui, key: &str, value: &str) {
-    ui.horizontal(|ui| {
-        ui.label(RichText::new(key).size(12.0).color(theme::MUTED));
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.add(egui::Label::new(RichText::new(value).size(12.0).color(theme::TEXT)).truncate());
-        });
-    });
 }
 
 pub fn secondary_button(ui: &mut Ui, text: &str) -> Response {
@@ -420,56 +369,31 @@ pub fn slider(slider: egui::Slider<'_>) -> impl egui::Widget + '_ {
     }
 }
 
-/// Sharp `0 px` mechanical toggle switch.
-#[allow(dead_code)]
-pub fn toggle_switch(ui: &mut Ui, on: &mut bool) -> Response {
-    toggle_switch_with_label(ui, on, "")
-}
-
-/// Sharp `0 px` mechanical toggle switch with an explicit AccessKit label.
-pub fn toggle_switch_with_label(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
-    toggle_switch_sized(ui, on, label, egui::vec2(40.0, 22.0))
-}
-
-pub fn toggle_switch_sized(ui: &mut Ui, on: &mut bool, label: &str, desired: Vec2) -> Response {
-    let (rect, mut response) = ui.allocate_exact_size(desired, Sense::click());
-    if response.clicked() {
-        *on = !*on;
-        response.mark_changed();
+/// A sharp sliding switch: a square knob in a frame, at its right end when on.
+/// `response` is whatever turns it, which may be larger than what is drawn.
+pub fn paint_switch(ui: &Ui, rect: Rect, on: bool, response: &Response) {
+    let how_on = ui.ctx().animate_bool_responsive(response.id, on);
+    if !ui.is_rect_visible(rect) {
+        return;
     }
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), *on, label)
-    });
-    if ui.is_rect_visible(rect) {
-        let how_on = ui.ctx().animate_bool_responsive(response.id, *on);
-        let fill = if *on {
-            theme::ACCENT_SOFT
-        } else {
-            theme::STAGE
-        };
-        let border = if *on || response.hovered() {
-            theme::ACCENT
-        } else {
-            BORDER_STRONG
-        };
-        let painter = ui.painter();
-        painter.rect(
-            rect,
-            CornerRadius::ZERO,
-            fill,
-            Stroke::new(1.0, border),
-            StrokeKind::Inside,
-        );
-        let knob_size = rect.height() - 6.0;
-        let x = egui::lerp(
-            (rect.left() + 3.0)..=(rect.right() - 3.0 - knob_size),
-            how_on,
-        );
-        let knob = Rect::from_min_size(Pos2::new(x, rect.top() + 3.0), Vec2::splat(knob_size));
-        let knob_fill = if *on { theme::ACCENT } else { theme::MUTED };
-        painter.rect_filled(knob, CornerRadius::ZERO, knob_fill);
-    }
-    response
+    let (fill, knob) = if on {
+        (theme::ACCENT_SOFT, theme::ACCENT)
+    } else {
+        (theme::STAGE, theme::MUTED)
+    };
+    let border = if on || response.hovered() || response.has_focus() {
+        theme::ACCENT
+    } else {
+        BORDER_STRONG
+    };
+    let edge = Stroke::new(1.0, border);
+    let painter = ui.painter();
+    painter.rect(rect, CornerRadius::ZERO, fill, edge, StrokeKind::Inside);
+    let track = rect.shrink(3.0);
+    let side = track.height();
+    let x = egui::lerp(track.left()..=track.right() - side, how_on);
+    let place = Rect::from_min_size(Pos2::new(x, track.top()), Vec2::splat(side));
+    painter.rect_filled(place, CornerRadius::ZERO, knob);
 }
 
 /// Sharp segmented control (`STAGE` container, active button with `ACCENT` border).
@@ -551,10 +475,12 @@ pub struct Head3dOutput {
     pub recenter: bool,
 }
 
-/// Drag to turn the selected listener, shift-drag to roll, or double-click to recenter.
+/// Drag to turn the selected listener, shift-drag to roll, or double-click to
+/// recenter. No pose reaches the lowest `caption` points.
 pub fn draw_head_3d(
     ui: &mut Ui,
     size: Vec2,
+    caption: f32,
     angles_deg: &mut [f32; 3],
     interactive: bool,
     camera: HeadCamera,
@@ -589,13 +515,7 @@ pub fn draw_head_3d(
     }
 
     let painter = ui.painter_at(rect);
-    painter.rect(
-        rect,
-        CornerRadius::ZERO,
-        theme::STAGE,
-        Stroke::new(1.0, theme::BORDER),
-        StrokeKind::Inside,
-    );
+    painter.rect_filled(rect, CornerRadius::ZERO, theme::STAGE);
 
     // Subtle architectural grid dots
     let dot_color = Color32::from_rgb(228, 217, 199);
@@ -613,10 +533,11 @@ pub fn draw_head_3d(
         gx += 18.0;
     }
 
+    let room = rect.with_max_y(rect.bottom() - caption);
     crate::scene3d::head_preview::paint(
         &painter,
-        rect.center(),
-        rect.size().min_elem() / 16.,
+        room.center(),
+        room.size().min_elem() / 16.,
         *angles_deg,
         camera,
         skin,
@@ -646,6 +567,95 @@ pub(crate) mod tests {
             .expect("visible control frame")
     }
 
+    /// The bordered frames of a band that are `height` high, left to right.
+    pub(crate) fn boxes(output: &egui::FullOutput, band: Rect, height: f32) -> Vec<Rect> {
+        let mut found: Vec<Rect> = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Rect(shape)
+                    if shape.stroke.width > 0.0
+                        && (shape.rect.height() - height).abs() < 0.01
+                        && band.contains(shape.rect.center()) =>
+                {
+                    Some(shape.rect)
+                }
+                _ => None,
+            })
+            .collect();
+        found.sort_by(|a, b| a.left().total_cmp(&b.left()));
+        found
+    }
+
+    /// The right edges of the vertical rules that cross `y`, left to right.
+    pub(crate) fn rules_at(output: &egui::FullOutput, y: f32) -> Vec<f32> {
+        let mut found: Vec<f32> = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::LineSegment {
+                    points: [top, bottom],
+                    ..
+                } if (top.x - bottom.x).abs() < 0.01 && top.y < y && bottom.y > y => {
+                    Some(top.x + 0.5)
+                }
+                _ => None,
+            })
+            .collect();
+        found.sort_by(f32::total_cmp);
+        found.dedup_by(|a, b| (*a - *b).abs() < 0.01);
+        found
+    }
+
+    /// Painted text as it was written, without what keeps words together where
+    /// a line breaks.
+    pub(crate) fn plain(text: &str) -> String {
+        text.replace('\u{a0}', " ")
+    }
+
+    /// The box a painted label was laid out in, the last one of its text.
+    pub(crate) fn label_box(output: &egui::FullOutput, label: &str) -> Rect {
+        output
+            .shapes
+            .iter()
+            .rev()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) if plain(&text.galley.job.text) == label => {
+                    Some(text.galley.rect.translate(text.pos.to_vec2()))
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{label:?} is not on screen"))
+    }
+
+    /// The labels that lost their end to the room they were given.
+    pub(crate) fn cut_labels(output: &egui::FullOutput) -> Vec<&str> {
+        output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) if text.galley.elided => {
+                    Some(text.galley.job.text.as_str())
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Input of one pass over a window at a pixel density.
+    pub(crate) fn window(size: egui::Vec2, density: f32) -> egui::RawInput {
+        let mut input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+            ..Default::default()
+        };
+        input
+            .viewports
+            .get_mut(&egui::ViewportId::ROOT)
+            .expect("root viewport")
+            .native_pixels_per_point = Some(density);
+        input
+    }
+
     #[test]
     fn double_click_recenters_without_requesting_a_manual_pose() {
         let ctx = egui::Context::default();
@@ -672,6 +682,7 @@ pub(crate) mod tests {
                     let gesture = draw_head_3d(
                         ui,
                         egui::vec2(180.0, 160.0),
+                        0.,
                         &mut angles,
                         true,
                         HeadCamera::Front,

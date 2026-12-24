@@ -16,7 +16,8 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use super::settings_rows::{self as rows, Style};
+use super::settings_form::{self as form, Button, Cell, Level, Setting};
+use super::settings_rows as rows;
 use super::{Arc, Context, DialogWake, PlayerApp, Poll, Waker, egui, theme};
 use crate::backend::{
     BinauralRenderer, OutputSettings, ROOM_METRES_PER_UNIT_DEFAULT, ROOM_METRES_PER_UNIT_RANGE,
@@ -252,203 +253,142 @@ impl PlayerApp {
         self.change_output_settings(settings, context);
     }
 
-    #[allow(clippy::too_many_lines)]
     pub(super) fn draw_room_controls(
         &mut self,
         ui: &mut egui::Ui,
         settings: &mut OutputSettings,
         context: &egui::Context,
     ) {
-        let mut grid = rows::Rows::default();
-        self.room_resources(ui, &mut grid, settings, context);
+        let [package, hrir, quality, unit] = form::cells(ui);
+        self.room_package(ui, package, settings, context);
+        self.room_hrir(ui, hrir, settings, context);
+        let note = match settings.room_quality {
+            RoomQuality::Light => tr::room_quality_short_light_note(),
+            RoomQuality::Realtime => tr::room_quality_short_full_note(),
+        };
+        Setting::new(&tr::room_quality(), &note)
+            .hint(&tr::room_footer())
+            .choice(
+                ui,
+                quality,
+                &mut settings.room_quality,
+                &[
+                    (RoomQuality::Light, tr::room_quality_short_light()),
+                    (RoomQuality::Realtime, tr::room_quality_short_full()),
+                ],
+                true,
+            );
+        scene_unit(ui, unit, settings);
+        form::end_group(ui);
+        self.room_levels(ui, settings);
+        form::end_group(ui);
+        self.room_details(ui, settings);
+        if let Some(notice) = self.rooms.notice.text() {
+            form::remark(ui, &notice, theme::LABEL);
+        }
+        form::end_group(ui);
+    }
+
+    fn room_levels(&mut self, ui: &mut egui::Ui, settings: &mut OutputSettings) {
         let mut draft = self
             .room_levels_draft
             .take()
             .unwrap_or_else(|| settings.room_levels.clone());
-        for (level, title, name, hint) in [
-            (
-                &mut draft.early,
-                tr::room_early(),
-                tr::room_early_enable(),
-                tr::room_early_hint(),
-            ),
-            (
-                &mut draft.late,
-                tr::room_late(),
-                tr::room_late_enable(),
-                tr::room_late_hint(),
-            ),
-        ] {
-            let line = grid.full(ui);
-            global_field(ui, line, &title, &name, level, &hint);
-        }
-        let matrix = grid.full(ui);
-        draw_per_channel_matrix(
-            ui,
-            matrix,
-            &mut draft,
-            &mut self.preferences.room_matrix,
-            &mut settings.room_levels,
-        );
+        let state = &mut self.preferences.room_matrix;
+        draw_levels(ui, &mut draft, state, &mut settings.room_levels);
         draft.normalize();
         self.room_levels_draft = (draft != settings.room_levels).then_some(draft);
+    }
 
-        let columns = rows::Columns::new(ui.max_rect());
-        let scale = grid.row(ui, &tr::room_scene_unit());
-        let [options, detail] = rows::at(ui, scale, columns.control_end);
-        rows::choices(
-            ui,
-            options,
-            "scene-scale",
-            &mut settings.room_scale,
-            &[
-                (RoomScale::Automatic, tr::room_scale_automatic()),
-                (RoomScale::Fixed, tr::room_scale_fixed()),
-            ],
-            true,
-        );
-        if settings.room_scale == RoomScale::Fixed {
-            let [note, editor, reset] = columns.actions(ui, detail);
-            rows::text(ui, note, &tr::room_unit_scale(), theme::LABEL)
-                .on_hover_text(tr::room_scale_fixed_note());
-            let mut inner = rows::child(ui, editor);
-            inner
-                .put(
-                    editor.shrink2(egui::vec2(5., 3.)),
-                    egui::DragValue::new(&mut settings.room_metres_per_unit)
-                        .range(ROOM_METRES_PER_UNIT_RANGE)
-                        .speed(0.01)
-                        .max_decimals(2)
-                        .suffix(" m"),
-                )
-                .on_hover_text(tr::room_scene_unit_hint());
-            if rows::action(
-                ui,
-                reset,
-                &tr::room_reset(),
-                Style::Plain,
-                settings.room_metres_per_unit.to_bits() != ROOM_METRES_PER_UNIT_DEFAULT.to_bits(),
-            )
-            .clicked()
-            {
-                settings.room_metres_per_unit = ROOM_METRES_PER_UNIT_DEFAULT;
-            }
-        } else {
-            rows::text(ui, detail, &tr::room_scale_automatic_note(), theme::LABEL);
-        }
-
-        let geometry = grid.full(ui);
-        let [button, details] =
-            rows::cut(ui, geometry, rows::name_divider(geometry) - geometry.left());
-        let show_geometry =
-            disclosure(ui, button, "room-geometry-open", &tr::room_details(), false);
-        match room_geometry(&mut self.room_geometry, &settings.room) {
+    /// The room's geometry and its screens, each below this row once opened.
+    fn room_details(&mut self, ui: &mut egui::Ui, settings: &mut OutputSettings) {
+        let [geometry, screens] = form::cells(ui);
+        let (note, ink) = match room_geometry(&mut self.room_geometry, &settings.room) {
             Ok(room) => {
                 let [x, y, z] = room.dimensions;
-                let [size, rate] = rows::at(ui, details, columns.actions_mid);
-                rows::text(
-                    ui,
-                    size,
-                    &format!("{x:.2} × {y:.2} × {z:.2} m"),
-                    theme::TEXT,
+                let rate = room.sample_rate;
+                (
+                    format!("{x:.2} × {y:.2} × {z:.2} m · {rate} Hz"),
+                    theme::LABEL,
                 )
-                .on_hover_text(tr::room_geometry_title());
-                rows::reading(ui, rate, &format!("{} Hz", room.sample_rate));
             }
-            Err(err) => {
-                rows::text(ui, details, err, theme::WARNING);
-            }
-        }
+            Err(error) => (error.clone(), theme::WARNING),
+        };
+        let show_geometry = disclosure(
+            ui,
+            geometry,
+            "room-geometry-open",
+            Setting::new(&tr::room_details(), &note)
+                .ink(ink)
+                .hint(&tr::room_geometry_title()),
+        );
+        let state = if settings.room_screen.maps() {
+            tr::common_on()
+        } else {
+            tr::common_off()
+        };
+        let note = format!("{state} · {}", tr::room_screen_mapping_note());
+        let show_screens = disclosure(
+            ui,
+            screens,
+            "room-screen-mapping-open",
+            Setting::new(&tr::room_screen_mapping(), &note),
+        );
         if show_geometry {
+            form::end_group(ui);
             self.draw_room_geometry(ui, settings);
         }
-        let screen = grid.full(ui);
-        let [button, info] = rows::cut(ui, screen, rows::name_divider(screen) - screen.left());
-        let open = disclosure(
-            ui,
-            button,
-            "room-screen-mapping-open",
-            &tr::room_screen_mapping(),
-            false,
-        );
-        let [state, description] = rows::at(ui, info, columns.control_mid);
-        let enabled = settings.room_screen.maps();
-        rows::text(
-            ui,
-            state,
-            &if enabled {
-                tr::common_on()
-            } else {
-                tr::common_off()
-            },
-            if enabled {
-                theme::SUCCESS
-            } else {
-                theme::MUTED
-            },
-        );
-        rows::text(
-            ui,
-            description,
-            &tr::room_screen_mapping_note(),
-            theme::LABEL,
-        );
-        if open {
+        if show_screens {
+            form::end_group(ui);
             self.draw_room_screens(ui, settings);
-        }
-        if let Some(notice) = self.rooms.notice.text() {
-            let line = grid.full(ui);
-            rows::text(ui, line, &notice, theme::LABEL);
         }
     }
 
-    fn room_resources(
+    fn room_package(
         &mut self,
         ui: &mut egui::Ui,
-        grid: &mut rows::Rows,
+        cell: Cell,
         settings: &mut OutputSettings,
         context: &egui::Context,
     ) {
         let builtin = settings.room.is_empty();
-        let cell = grid.row(ui, &tr::room_package_section().to_uppercase());
-        let name = if builtin {
-            tr::room_builtin_name()
+        let (name, tag) = if builtin {
+            (tr::room_builtin_name(), tr::room_builtin_badge())
         } else {
-            package_label(&settings.room)
+            (package_label(&settings.room), tr::room_custom_badge())
         };
-        let tag = if builtin {
-            tr::room_builtin_badge()
-        } else {
-            tr::room_custom_badge()
-        };
-        let columns = rows::Columns::new(ui.max_rect());
-        let [value, import, folder] = columns.actions(ui, cell);
-        let value = if builtin {
-            value
-        } else {
-            let [name, reset] = rows::tail(ui, value, folder.width());
-            if rows::action(ui, reset, &tr::room_use_builtin(), Style::Plain, true).clicked() {
-                settings.room.clear();
-            }
-            name
-        };
-        rows::text(ui, value, &name, theme::TEXT).on_hover_text(format!(
-            "{tag}\n{}\n{}",
-            tr::room_switch_note(),
-            settings.room
-        ));
-        if rows::action(ui, import, &tr::room_import(), Style::Plain, true).clicked() {
+        let hint = format!("{tag}\n{}\n{}", tr::room_switch_note(), settings.room);
+        let labels = [tr::room_import(), tr::room_open_folder()];
+        let mut reset = false;
+        let back = tr::room_use_builtin();
+        let title = tr::room_package_section();
+        let mut setting = Setting::new(&title, &name).hint(hint.trim_end());
+        if !builtin {
+            setting = setting.link(&back, &mut reset);
+        }
+        let [import, folder] = setting.buttons(ui, cell, [0, 1].map(|i| Button::new(&labels[i])));
+        if reset {
+            settings.room.clear();
+        }
+        if import.clicked() {
             self.pick_room_package(RoomPackage::Room, "", context);
         }
-        if rows::action(ui, folder, &tr::room_open_folder(), Style::Plain, true)
+        if folder
             .on_hover_text(self.rooms.root.display().to_string())
             .clicked()
             && let Err(error) = opener::open(&self.rooms.root)
         {
             self.audio_settings_error = Some(format!("Cannot open the rooms folder: {error}"));
         }
-        let hrir = grid.row(ui, &tr::room_hrir());
-        let [value, choose, reset] = columns.actions(ui, hrir);
+    }
+
+    fn room_hrir(
+        &mut self,
+        ui: &mut egui::Ui,
+        cell: Cell,
+        settings: &mut OutputSettings,
+        context: &egui::Context,
+    ) {
         let name = if !settings.room_hrir.is_empty() {
             package_label(&settings.room_hrir)
         } else if settings.room.is_empty() {
@@ -456,43 +396,24 @@ impl PlayerApp {
         } else {
             tr::room_hrir_default()
         };
-        rows::text(ui, value, &name, theme::TEXT).on_hover_text(format!(
-            "{}\n{}",
-            settings.room_hrir,
-            tr::room_hrir_accepts()
-        ));
-        if rows::action(ui, choose, &tr::room_choose_hrir(), Style::Plain, true).clicked() {
+        let hint = format!("{}\n{}", settings.room_hrir, tr::room_hrir_accepts());
+        let labels = [tr::room_choose_hrir(), tr::room_use_default()];
+        let [choose, reset] = Setting::new(&tr::room_hrir(), &name)
+            .hint(hint.trim_start())
+            .buttons(
+                ui,
+                cell,
+                [
+                    Button::new(&labels[0]),
+                    Button::new(&labels[1]).enabled(!settings.room_hrir.is_empty()),
+                ],
+            );
+        if choose.clicked() {
             self.pick_room_package(RoomPackage::Hrir, &settings.room_hrir, context);
         }
-        if rows::action(
-            ui,
-            reset,
-            &tr::room_use_default(),
-            Style::Plain,
-            !settings.room_hrir.is_empty(),
-        )
-        .clicked()
-        {
+        if reset.clicked() {
             settings.room_hrir.clear();
         }
-        let quality = grid.row(ui, &tr::room_quality());
-        let [options, description] = rows::at(ui, quality, columns.control_end);
-        rows::choices(
-            ui,
-            options,
-            "room-quality",
-            &mut settings.room_quality,
-            &[
-                (RoomQuality::Light, tr::room_quality_short_light()),
-                (RoomQuality::Realtime, tr::room_quality_short_full()),
-            ],
-            true,
-        );
-        let note = match settings.room_quality {
-            RoomQuality::Light => tr::room_quality_light_note(),
-            RoomQuality::Realtime => tr::room_quality_realtime_note(),
-        };
-        rows::text(ui, description, &note, theme::LABEL).on_hover_text(tr::room_footer());
     }
 
     /// The two screens, edited as a draft and applied as one change.
@@ -503,85 +424,65 @@ impl PlayerApp {
     /// renderer every half-typed geometry on the way.
     pub(super) fn draw_room_screens(&mut self, ui: &mut egui::Ui, settings: &mut OutputSettings) {
         let mut draft = self.room_screen_draft.unwrap_or(settings.room_screen);
-        let mut grid = rows::Rows::default();
-        grid.toggle(
-            ui,
-            &tr::room_reproduction(),
-            &mut draft.reproduction_enabled,
-            &tr::room_reproduction_hint(),
-        );
-        if draft.reproduction_enabled {
-            draw_screen_geometry(
+        let [reproduction, reference] = form::cells(ui);
+        let (shown, mixed) = (tr::room_reproduction(), tr::room_reference());
+        Setting::new(&shown, &tr::room_reproduction_note())
+            .hint(&tr::room_reproduction_hint())
+            .switch(ui, reproduction, &mut draft.reproduction_enabled);
+        Setting::new(&mixed, &tr::room_reference_note())
+            .hint(&tr::room_reference_hint())
+            .choice(
                 ui,
-                &mut grid,
-                "room-reproduction-grid",
-                &mut draft.reproduction,
+                reference,
+                &mut draft.reference_custom,
+                &[
+                    (false, tr::room_reference_standard()),
+                    (true, tr::room_reference_custom()),
+                ],
+                true,
             );
+        if draft.reproduction_enabled {
+            draw_screen_geometry(ui, &shown, &mut draft.reproduction);
         }
-        let reference = grid.row(ui, &tr::room_reference());
-        rows::choices(
-            ui,
-            reference,
-            "screen-reference",
-            &mut draft.reference_custom,
-            &[
-                (false, tr::room_reference_standard()),
-                (true, tr::room_reference_custom()),
-            ],
-            true,
-        );
-        ui.interact(
-            reference,
-            ui.id().with("reference-hint"),
-            egui::Sense::hover(),
-        )
-        .on_hover_text(tr::room_reference_hint());
         if draft.reference_custom {
-            draw_screen_geometry(ui, &mut grid, "room-reference-grid", &mut draft.reference);
+            draw_screen_geometry(ui, &mixed, &mut draft.reference);
         }
         let changed = draft != settings.room_screen;
         let problem = draft.problem();
-        let row = grid.full(ui);
-        let [apply, revert, copy] = rows::thirds(ui, row);
-        if rows::action(
-            ui,
-            apply,
-            &tr::room_apply(),
-            Style::Primary,
-            changed && problem.is_none(),
-        )
-        .clicked()
-        {
-            settings.room_screen = draft;
-        }
-        if rows::action(ui, revert, &tr::room_revert(), Style::Plain, changed).clicked() {
-            draft = settings.room_screen;
-        }
-        if rows::action(
-            ui,
-            copy,
-            &tr::room_copy_json(),
-            Style::Plain,
-            problem.is_none(),
-        )
-        .on_hover_text(tr::room_copy_json_hint())
-        .clicked()
-        {
+        let (state, ink) = if let Some(problem) = &problem {
+            (problem.clone(), theme::WARNING)
+        } else if draft.reproduction_enabled && !draft.maps() {
+            (tr::room_screens_match(), theme::LABEL)
+        } else {
+            (tr::room_screens_note(), theme::LABEL)
+        };
+        let title = if changed {
+            tr::room_not_applied()
+        } else {
+            tr::room_screens_applied()
+        };
+        let labels = [tr::room_copy_json(), tr::room_revert(), tr::room_apply()];
+        let row = form::row(ui);
+        let [copy, revert, apply] = Setting::new(&title, &state)
+            .ink(ink)
+            .hint(&tr::room_screens_note())
+            .buttons(
+                ui,
+                row,
+                [
+                    Button::new(&labels[0]).enabled(problem.is_none()),
+                    Button::new(&labels[1]).enabled(changed),
+                    Button::primary(&labels[2]).enabled(changed && problem.is_none()),
+                ],
+            );
+        if copy.on_hover_text(tr::room_copy_json_hint()).clicked() {
             ui.ctx().copy_text(draft.config_json());
         }
-        let mut note = |text: &str, ink| {
-            let line = grid.full(ui);
-            rows::text(ui, line, text, ink);
-        };
-        if let Some(problem) = &problem {
-            note(problem, theme::WARNING);
-        } else if changed {
-            note(&tr::room_not_applied(), theme::LABEL);
+        if apply.clicked() {
+            settings.room_screen = draft;
+        } else if revert.clicked() {
+            draft = settings.room_screen;
         }
-        if draft.reproduction_enabled && !draft.maps() {
-            note(&tr::room_screens_match(), theme::LABEL);
-        }
-        note(&tr::room_screens_note(), theme::LABEL);
         self.room_screen_draft = (draft != settings.room_screen).then_some(draft);
     }
 
@@ -614,10 +515,12 @@ impl PlayerApp {
     /// recommendations, and how the current scene unit sits inside it.
     pub(super) fn draw_room_geometry(&mut self, ui: &mut egui::Ui, settings: &OutputSettings) {
         match room_geometry(&mut self.room_geometry, &settings.room) {
-            Ok(room) => draw_room_facts(ui, room, settings.room_fixed_scale()),
+            Ok(room) => {
+                let builtin = settings.room.is_empty();
+                draw_room_facts(ui, room, builtin, settings.room_fixed_scale());
+            }
             Err(error) => {
-                let band = rows::band(ui, ui_kit::NAV_CELL_HEIGHT);
-                rows::text(ui, band, error, theme::WARNING);
+                form::remark(ui, error, theme::WARNING);
             }
         }
     }
@@ -686,98 +589,160 @@ pub(super) fn room_view_of(
     Some(view)
 }
 
-fn disclosure(
-    ui: &mut egui::Ui,
-    cell: egui::Rect,
-    id: &str,
-    title: &str,
-    default_open: bool,
-) -> bool {
+/// A setting that opens more below its row, for as long as the player runs.
+fn disclosure(ui: &mut egui::Ui, cell: Cell, id: &str, setting: Setting<'_>) -> bool {
     let id = egui::Id::new(id);
-    let mut open = ui
-        .ctx()
-        .data(|d| d.get_temp::<bool>(id))
-        .unwrap_or(default_open);
-    let response = ui.interact(cell, id, egui::Sense::click());
-    if response.clicked() {
-        open = !open;
+    let mut open = ui.ctx().data(|d| d.get_temp(id)).unwrap_or(false);
+    if setting.disclosure(ui, cell, &mut open).clicked() {
         ui.ctx().data_mut(|d| d.insert_temp(id, open));
     }
-    if response.hovered() {
-        ui.painter().rect_filled(cell.shrink(1.), 0., theme::HOVER);
-    }
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), title)
-    });
-    ui.ctx()
-        .accesskit_node_builder(response.id, |node| node.set_expanded(open));
-    ui_kit::paint_disclosure_icon(
-        ui,
-        &response,
-        egui::pos2(cell.left() + 12., cell.center().y),
-        open,
-    );
-    rows::text(ui, cell.with_min_x(cell.left() + 14.), title, theme::TEXT);
     open
 }
 
-fn global_field(
+/// How far one unit of the scene reaches in the room: up to its walls, or a
+/// distance that stands beside the choice.
+fn scene_unit(ui: &mut egui::Ui, cell: Cell, settings: &mut OutputSettings) {
+    let fixed = settings.room_scale == RoomScale::Fixed;
+    let (note, hint) = if fixed {
+        (tr::room_unit_scale(), tr::room_scale_fixed_note())
+    } else {
+        (tr::room_scale_short(), tr::room_scale_automatic_note())
+    };
+    let hint = format!("{}\n{hint}", tr::room_scene_unit_hint());
+    let control = cell.control();
+    let number = control.with_min_x(control.right() - form::NUMBER);
+    let changed =
+        fixed && settings.room_metres_per_unit.to_bits() != ROOM_METRES_PER_UNIT_DEFAULT.to_bits();
+    let mut reset = false;
+    let name = tr::room_scene_unit();
+    let mut setting = Setting::new(&name, &note).hint(&hint);
+    if changed {
+        setting = setting.reset(&mut reset);
+    }
+    setting.before(ui, cell, control.left());
+    let group = if fixed {
+        control.with_max_x(number.left() - form::GAP)
+    } else {
+        control
+    };
+    let id = ui.id().with("scene-scale");
+    form::segments(
+        ui,
+        group,
+        id,
+        &mut settings.room_scale,
+        &[
+            (RoomScale::Automatic, tr::room_scale_automatic()),
+            (RoomScale::Fixed, tr::room_scale_fixed()),
+        ],
+        true,
+    );
+    if fixed {
+        let metres = egui::DragValue::new(&mut settings.room_metres_per_unit)
+            .range(ROOM_METRES_PER_UNIT_RANGE)
+            .speed(0.01)
+            .max_decimals(2)
+            .suffix(" m");
+        form::number_in(ui, number, metres, true).on_hover_text(tr::room_scene_unit_hint());
+    }
+    if reset {
+        settings.room_metres_per_unit = ROOM_METRES_PER_UNIT_DEFAULT;
+    }
+}
+
+/// Both fields and the speakers set apart from them, edited as a draft and
+/// applied as one change.
+fn draw_levels(
     ui: &mut egui::Ui,
-    line: egui::Rect,
-    title: &str,
-    control: &str,
-    level: &mut RoomFieldLevel,
-    hint: &str,
+    draft: &mut RoomLevels,
+    state: &mut RoomMatrixUiState,
+    applied: &mut RoomLevels,
 ) {
-    let body = rows::label(ui, line, title);
-    let label = ui.interact(
-        line.with_max_x(body.left()),
-        ui.next_auto_id().with("field-toggle"),
-        egui::Sense::click(),
+    let previous = *state;
+    let [early, late, channels, link] = form::cells(ui);
+    for (cell, level, name, hint) in [
+        (
+            early,
+            &mut draft.early,
+            tr::room_early(),
+            tr::room_early_hint(),
+        ),
+        (late, &mut draft.late, tr::room_late(), tr::room_late_hint()),
+    ] {
+        let mut on = !level.muted;
+        Setting::new(&name, "").hint(&hint).level(
+            ui,
+            cell,
+            &mut level.db,
+            Some(&mut on),
+            &Level {
+                range: RoomFieldLevel::RANGE,
+                suffix: " dB",
+                speed: 0.25,
+                decimals: 0,
+                neutral: Some(0),
+                enabled: true,
+            },
+        );
+        level.muted = !on;
+    }
+    let message = if draft.early.muted && draft.late.muted {
+        tr::room_direct_only()
+    } else if draft.channels.is_empty() {
+        tr::room_global_only()
+    } else {
+        tr::room_overrides(draft.channels.len())
+    };
+    Setting::new(&tr::room_per_channel(), &message)
+        .hint(&tr::room_bed_note())
+        .disclosure(ui, channels, &mut state.open);
+    Setting::new(&tr::room_link_lr(), &tr::room_link_lr_hint()).switch(
+        ui,
+        link,
+        &mut state.link_lr,
     );
-    label.widget_info(|| {
-        egui::WidgetInfo::selected(
-            egui::WidgetType::Checkbox,
-            ui.is_enabled(),
-            !level.muted,
-            control,
-        )
-    });
-    if label.clicked() {
-        level.muted = !level.muted;
+    if state.open {
+        matrix_editor(ui, draft, state);
     }
-    label.on_hover_text(hint);
-    let columns = rows::Columns::new(line);
-    let [toggle, rest] = rows::at(ui, body, columns.control_mid);
-    let mut on = !level.muted;
-    rows::boolean(ui, toggle, &mut on);
-    level.muted = !on;
-    let [slider, value, clear] = columns.actions(ui, rest);
-    if slider.width() > 30. {
-        let mut inner = rows::child(ui, slider.shrink2(egui::vec2(9., 0.)));
-        if level.muted {
-            inner.disable();
-        }
-        inner.spacing_mut().slider_width = inner.available_width();
-        inner.horizontal_centered(|ui| {
-            ui.add(ui_kit::slider(
-                egui::Slider::new(&mut level.db, RoomFieldLevel::RANGE).show_value(false),
-            ))
-            .on_hover_text(hint);
-        });
+    if *state != previous {
+        ui.ctx().request_repaint();
     }
-    let mut inner = rows::child(ui, value);
-    if level.muted {
-        inner.disable();
-    }
-    inner.put(
-        value.shrink2(egui::vec2(2., 3.)),
-        egui::DragValue::new(&mut level.db)
-            .range(RoomFieldLevel::RANGE)
-            .suffix(" dB"),
+    level_actions(ui, draft, applied);
+}
+
+/// What becomes of the levels above. The room keeps the applied ones until
+/// then.
+fn level_actions(ui: &mut egui::Ui, draft: &mut RoomLevels, applied: &mut RoomLevels) {
+    let dirty = draft != applied;
+    let (title, note) = if dirty {
+        (tr::room_levels_changed(), tr::room_levels_changed_note())
+    } else {
+        (tr::room_levels_applied(), tr::room_levels_applied_note())
+    };
+    let touched = *draft != RoomLevels::default() || *applied != RoomLevels::default();
+    let labels = [
+        tr::room_reset_levels(),
+        tr::room_revert(),
+        tr::room_apply_levels(),
+    ];
+    let row = form::row(ui);
+    let [defaults, revert, apply] = Setting::new(&title, &note).buttons(
+        ui,
+        row,
+        [
+            Button::new(&labels[0]).enabled(touched),
+            Button::new(&labels[1]).enabled(dirty),
+            Button::primary(&labels[2]).enabled(dirty),
+        ],
     );
-    if rows::action(ui, clear, &tr::room_reset(), Style::Plain, level.db != 0).clicked() {
-        level.db = 0;
+    if apply.clicked() {
+        draft.normalize();
+        applied.clone_from(draft);
+    } else if revert.clicked() {
+        draft.clone_from(applied);
+    } else if defaults.clicked() {
+        *draft = RoomLevels::default();
+        applied.clone_from(draft);
     }
 }
 
@@ -1160,13 +1125,13 @@ impl RoomMatrixLayout {
     }
 
     fn lfe_note(self) -> String {
-        let (layout, channels) = self.shape();
+        let (_, channels) = self.shape();
         let lfe = if self == Self::TwentyTwoTwo {
             "LFE1/LFE2"
         } else {
             "LFE1"
         };
-        tr::room_lfe_note(channels, layout, lfe)
+        tr::room_lfe_note(channels, lfe)
     }
 }
 
@@ -1174,7 +1139,6 @@ impl RoomMatrixLayout {
 #[serde(default)]
 pub(crate) struct RoomMatrixUiState {
     open: bool,
-    table_open: bool,
     link_lr: bool,
     layout: RoomMatrixLayout,
     layer: RoomMatrixLayer,
@@ -1184,7 +1148,6 @@ impl Default for RoomMatrixUiState {
     fn default() -> Self {
         Self {
             open: false,
-            table_open: true,
             link_lr: true,
             layout: RoomMatrixLayout::SevenOneFour,
             layer: RoomMatrixLayer::All,
@@ -1192,93 +1155,9 @@ impl Default for RoomMatrixUiState {
     }
 }
 
-fn draw_per_channel_matrix(
-    ui: &mut egui::Ui,
-    row: egui::Rect,
-    draft: &mut RoomLevels,
-    state: &mut RoomMatrixUiState,
-    applied: &mut RoomLevels,
-) {
-    let previous = *state;
-    let [toggle, body] = rows::cut(ui, row, rows::name_divider(row) - row.left());
-    let mut disclosure = rows::child(ui, toggle);
-    let header = disclosure.interact(toggle, disclosure.next_auto_id(), egui::Sense::click());
-    if header.clicked() {
-        state.open = !state.open;
-    }
-    header.widget_info(|| {
-        egui::WidgetInfo::selected(
-            egui::WidgetType::Checkbox,
-            disclosure.is_enabled(),
-            state.open,
-            tr::room_per_channel(),
-        )
-    });
-    ui_kit::paint_disclosure_icon(
-        &mut disclosure,
-        &header,
-        egui::pos2(toggle.left() + 12., toggle.center().y),
-        state.open,
-    );
-    rows::text(
-        ui,
-        toggle.with_min_x(toggle.left() + 14.),
-        &tr::room_per_channel(),
-        theme::TEXT,
-    );
-    let message = if draft.early.muted && draft.late.muted {
-        tr::room_direct_only()
-    } else if !draft.channels.is_empty() {
-        tr::room_overrides(draft.channels.len())
-    } else {
-        tr::room_global_only()
-    };
-    header.on_hover_text(format!("{message}\n{}", tr::room_bed_note()));
-    let columns = rows::Columns::new(row);
-    let [left, revert, defaults] = columns.actions(ui, body);
-    let [status, apply] = rows::tail(ui, left, defaults.width());
-    rows::text(ui, status, &message, theme::LABEL);
-    let dirty = draft != applied;
-    if rows::action(ui, apply, &tr::room_apply_levels(), Style::Primary, dirty).clicked() {
-        draft.normalize();
-        applied.clone_from(draft);
-    }
-    if rows::action(ui, revert, &tr::room_revert(), Style::Plain, dirty).clicked() {
-        draft.clone_from(applied);
-    }
-    if rows::action(
-        ui,
-        defaults,
-        &tr::room_reset_levels(),
-        Style::Plain,
-        *draft != RoomLevels::default() || *applied != RoomLevels::default(),
-    )
-    .clicked()
-    {
-        *draft = RoomLevels::default();
-        applied.clone_from(draft);
-    }
-    if state.open {
-        matrix_editor(ui, draft, state);
-    }
-
-    if *state != previous {
-        ui.ctx().request_repaint();
-    }
-}
-
+/// Which speakers the table shows, then the table.
 fn matrix_editor(ui: &mut egui::Ui, draft: &mut RoomLevels, state: &mut RoomMatrixUiState) {
-    let columns = rows::Columns::new(ui.max_rect());
-    let mut grid = rows::Rows::default();
-    grid.toggle(
-        ui,
-        &tr::room_link_lr(),
-        &mut state.link_lr,
-        &tr::room_link_lr_hint(),
-    )
-    .on_hover_text(tr::room_bed_note());
-    let body = grid.row(ui, &tr::room_matrix_layout());
-    let [layout, note] = rows::at(ui, body, columns.control_end);
+    let [layout, layer] = form::cells(ui);
     let options = [
         RoomMatrixLayout::FiveOne,
         RoomMatrixLayout::SevenOneFour,
@@ -1286,19 +1165,16 @@ fn matrix_editor(ui: &mut egui::Ui, draft: &mut RoomLevels, state: &mut RoomMatr
         RoomMatrixLayout::TwentyTwoTwo,
     ]
     .map(|key| (key, key.shape().0.to_owned()));
-    if rows::choices(
+    let note = state.layout.lfe_note();
+    if Setting::new(&tr::room_matrix_layout(), &note).choice(
         ui,
         layout,
-        "room-matrix-layout",
         &mut state.layout,
         &options,
         true,
     ) {
         state.layer = RoomMatrixLayer::All;
     }
-    rows::text(ui, note, &state.layout.lfe_note(), theme::LABEL)
-        .on_hover_text(tr::room_overrides_note());
-
     let layers = [
         (RoomMatrixLayer::All, tr::room_layer_all()),
         (RoomMatrixLayer::Mid, tr::room_layer_mid()),
@@ -1316,100 +1192,109 @@ fn matrix_editor(ui: &mut egui::Ui, draft: &mut RoomLevels, state: &mut RoomMatr
     {
         state.layer = RoomMatrixLayer::All;
     }
-    let body = grid.row(ui, &tr::room_matrix_layer());
-    let [controls, rest] = rows::at(ui, body, columns.control_end);
-    rows::choices(
+    Setting::new(&tr::room_matrix_layer(), &tr::room_matrix_layer_note()).choice(
         ui,
-        controls,
-        "room-matrix-layer",
+        layer,
         &mut state.layer,
         &layers[..count],
         count > 1,
     );
-    let [note, button] = rows::at(ui, rest, columns.actions_mid);
-    rows::text(ui, note, &tr::room_overrides_note(), theme::LABEL);
-    let toggle = ui.interact(
-        button,
-        ui.make_persistent_id("room-table-fold"),
-        egui::Sense::click(),
-    );
-    toggle.widget_info(|| {
-        egui::WidgetInfo::labeled(
-            egui::WidgetType::Button,
-            ui.is_enabled(),
-            tr::room_speaker_table(),
-        )
-    });
-    if toggle.hovered() || toggle.has_focus() {
-        ui.painter()
-            .rect_filled(button.shrink(1.), 0., theme::HOVER);
-    }
-    rows::text(
-        ui,
-        button.with_min_x(button.left() + 15.),
-        &tr::room_speaker_table(),
-        theme::TEXT,
-    );
-    if toggle.clicked() {
-        state.table_open = !state.table_open;
-    }
-    ui.ctx()
-        .accesskit_node_builder(toggle.id, |node| node.set_expanded(state.table_open));
-    ui_kit::paint_disclosure_icon(
-        ui,
-        &toggle,
-        egui::pos2(button.left() + 8., button.center().y),
-        state.table_open,
-    );
-    if state.table_open {
-        draw_speaker_table(ui, draft, *state);
+    form::end_group(ui);
+    draw_speaker_table(ui, draft, *state);
+}
+
+/// Where a speaker's name and its two fields stand in half of the table.
+struct SpeakerColumns {
+    code: f32,
+    short: f32,
+    /// Where the way back to the usual levels ends.
+    reset: f32,
+    fields: [f32; 2],
+    /// How wide a field is, the space before the next one left out.
+    field: f32,
+}
+
+impl SpeakerColumns {
+    /// From the edge to the first field.
+    const LABEL: f32 = 134.;
+    /// A switch, a level and its two steps.
+    const FIELD: f32 = 142.;
+
+    fn new(half: egui::Rect) -> Self {
+        let left = half.left();
+        let field = ((half.width() - Self::LABEL) / 2.).round();
+        Self {
+            code: left + form::INSET,
+            short: left + 62.,
+            reset: left + Self::LABEL - 8.,
+            fields: [left + Self::LABEL, left + Self::LABEL + field],
+            field: (field - 6.).min(Self::FIELD),
+        }
     }
 }
 
-/// Keep the outer columns aligned with the settings page. Inside them,
-/// the two acoustic fields have identical controls and share the width.
-fn speaker_columns(ui: &egui::Ui, body: egui::Rect, cols: rows::Columns) -> [egui::Rect; 3] {
-    let [fields, reset] = rows::at(ui, body, cols.actions_mid);
-    let [early, late] = rows::at(ui, fields, fields.center().x);
-    [early, late, reset]
-}
-
-fn draw_speaker_table(ui: &mut egui::Ui, draft: &mut RoomLevels, state: RoomMatrixUiState) {
-    const VISIBLE: usize = 8;
-    const PITCH: f32 = ui_kit::NAV_CELL_HEIGHT / 2.;
-    let speakers = state
+/// The table's rows: a left speaker beside its right one, a middle one alone.
+/// In a pane for one column every speaker has a row, in the layout's order.
+fn speaker_rows(state: RoomMatrixUiState, paired: bool) -> Vec<Vec<&'static SpeakerSpec>> {
+    let shown = state
         .layout
         .speakers()
         .iter()
         .filter(|s| state.layer == RoomMatrixLayer::All || s.layer == state.layer);
-    let count = speakers.clone().count();
-    // Two speakers share one sidebar cell. Use the other half of an
-    // odd-length layer for the header so the scene controls below always
-    // start on a full cell boundary, even when the table is shorter.
-    let visible = count.min(VISIBLE);
-    let height = f32::from(u16::try_from(visible).expect("at most eight speakers")) * PITCH;
-    let header = rows::band(
-        ui,
-        if visible.is_multiple_of(2) {
-            ui_kit::NAV_CELL_HEIGHT
-        } else {
-            PITCH
-        },
-    );
-    let cols = rows::Columns::new(header);
-    ui.painter()
-        .rect_filled(header.with_max_y(header.bottom() - 1.), 0., theme::SIDE);
-    let body = rows::label(ui, header, &tr::room_column_speaker());
-    let [early, late, reset] = speaker_columns(ui, body, cols);
-    rows::text(
-        ui,
-        early,
-        &format!("{} · dB", tr::room_early()),
-        theme::LABEL,
-    );
-    rows::text(ui, late, &format!("{} · dB", tr::room_late()), theme::LABEL);
-    rows::text(ui, reset, &tr::room_column_reset(), theme::LABEL);
+    if !paired {
+        return shown.map(|spec| vec![spec]).collect();
+    }
+    let speakers: Vec<_> = shown.collect();
+    let mut rows = Vec::new();
+    for spec in &speakers {
+        // The right one of a pair is drawn with its left one.
+        if spec.mirror.is_some() && spec.code.contains('-') {
+            continue;
+        }
+        let mirror = speakers
+            .iter()
+            .find(|other| spec.mirror == Some(other.code));
+        rows.push(
+            [Some(spec), mirror]
+                .into_iter()
+                .flatten()
+                .copied()
+                .collect(),
+        );
+    }
+    rows
+}
 
+fn draw_speaker_table(ui: &mut egui::Ui, draft: &mut RoomLevels, state: RoomMatrixUiState) {
+    const VISIBLE: usize = 8;
+    let paired = form::paired(ui.max_rect());
+    let table = speaker_rows(state, paired);
+    let titles = if paired {
+        vec![tr::room_side_left(), tr::room_side_right()]
+    } else {
+        vec![tr::room_column_speaker()]
+    };
+    let header = form::header(ui, titles.len());
+    for (half, title) in header.into_iter().zip(&titles) {
+        let columns = SpeakerColumns::new(half);
+        let y = half.center().y;
+        for (x, name) in [
+            (columns.code, title),
+            (columns.fields[0], &tr::room_early()),
+            (columns.fields[1], &tr::room_late()),
+        ] {
+            let at = egui::pos2(x, y);
+            form::line(ui, at, half.right() - x, name, 11., theme::LABEL);
+        }
+    }
+    let visible = table.len().min(VISIBLE);
+    #[allow(clippy::cast_precision_loss, reason = "at most eight rows")]
+    let height = visible as f32 * form::HALF;
+    let (body, _) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), height),
+        egui::Sense::hover(),
+    );
+    let mut list = rows::child(ui, body);
     let scroll = egui::ScrollArea::vertical()
         .id_salt((
             "room-ch-matrix-scroll",
@@ -1419,110 +1304,131 @@ fn draw_speaker_table(ui: &mut egui::Ui, draft: &mut RoomLevels, state: RoomMatr
         .min_scrolled_height(height)
         .max_height(height)
         .auto_shrink([false, false]);
-    let body = rows::band(ui, height);
-    let mut list = rows::child(ui, body);
     rows::scroll(&mut list, scroll, |ui| {
-        for (index, spec) in speakers.enumerate() {
-            let colour = if (index + 1).is_multiple_of(2) == visible.is_multiple_of(2) {
-                theme::RULE
-            } else {
-                theme::RULE_SOFT
-            };
-            let row = rows::ruled_band(ui, PITCH, colour);
-            let mut ov = draft.channel(spec.code);
-            let before = ov;
-            let overridden = !ov.is_default();
-            if overridden {
-                let highlight = row.with_max_y(row.bottom() - 1.);
-                ui.painter()
-                    .rect_filled(highlight, 0., theme::ACCENT_SOFT.gamma_multiply(0.35));
-                ui.painter()
-                    .rect_filled(highlight.with_max_x(row.left() + 2.), 0., theme::ACCENT);
-            }
-            let [label, remaining] = rows::at(ui, row, cols.name_end);
-            rows::first_column_text(
-                ui,
-                label.with_max_x(label.center().x),
-                spec.code,
-                if overridden {
-                    theme::ACCENT_TEXT
-                } else {
-                    theme::TEXT
-                },
-            );
-            rows::text(
-                ui,
-                label.with_min_x(label.center().x),
-                spec.short,
-                theme::LABEL,
-            );
-            let [early, late, reset] = speaker_columns(ui, remaining, cols);
-            speaker_field(ui, early, &mut ov.early);
-            speaker_field(ui, late, &mut ov.late);
-            if rows::action(ui, reset, &tr::room_reset(), Style::Plain, overridden)
-                .on_hover_text(tr::room_reset_speaker())
-                .clicked()
-            {
-                ov = RoomChannelOverride::default();
-            }
-            if ov != before {
-                draft.set_channel(spec.code, ov);
-                if state.link_lr
-                    && let Some(mirror) = spec.mirror
-                {
-                    draft.set_channel(mirror, ov);
-                }
+        for speakers in &table {
+            let halves = form::table_row(ui, titles.len());
+            for (half, spec) in halves.into_iter().zip(speakers) {
+                speaker_cell(ui, half, spec, draft, state.link_lr);
             }
         }
     });
     // Keep the wheel on a scrollable matrix even at either boundary.
-    if count > VISIBLE && list.is_enabled() && list.rect_contains_pointer(body) {
+    if table.len() > VISIBLE && list.is_enabled() && list.rect_contains_pointer(body) {
         list.input_mut(|input| input.smooth_scroll_delta.y = 0.);
+    }
+    // Its header, rows and note end on a cell of the sidebar.
+    let whole = (visible + 2).is_multiple_of(2);
+    let note = rows::ruled_band(
+        ui,
+        if whole { form::HALF } else { form::ROW },
+        theme::RULE_SOFT,
+    );
+    form::sentence(ui, note, &tr::room_overrides_note(), theme::LABEL);
+}
+
+/// One speaker: its label, a way back to the global levels and both fields.
+fn speaker_cell(
+    ui: &mut egui::Ui,
+    half: egui::Rect,
+    spec: &SpeakerSpec,
+    draft: &mut RoomLevels,
+    linked: bool,
+) {
+    let columns = SpeakerColumns::new(half);
+    let y = half.center().y;
+    let mut levels = draft.channel(spec.code);
+    let before = levels;
+    let changed = !levels.is_default();
+    let ink = if changed {
+        let bar = half.with_max_y(half.bottom() - 1.);
+        let bar = bar.with_max_x(half.left() + 2.);
+        ui.painter().rect_filled(bar, 0., theme::ACCENT);
+        theme::ACCENT_TEXT
+    } else {
+        theme::TEXT
+    };
+    let at = |x: f32| egui::pos2(x, y);
+    form::line(ui, at(columns.code), 60., spec.code, 11.5, ink);
+    form::line(ui, at(columns.short), 60., spec.short, 11.5, theme::LABEL);
+    let id = ui.id().with(spec.code);
+    if changed {
+        let reset = tr::common_reset();
+        let left = columns.reset - form::text_width(ui, &reset, 11.);
+        let clear = form::link(ui, at(left), id.with("reset"), &reset, true);
+        if clear.on_hover_text(tr::room_reset_speaker()).clicked() {
+            levels = RoomChannelOverride::default();
+        }
+    }
+    for (x, level, field) in [
+        (columns.fields[0], &mut levels.early, tr::room_early()),
+        (columns.fields[1], &mut levels.late, tr::room_late()),
+    ] {
+        let name = format!("{} {field}", spec.code);
+        let area = half.with_min_x(x).with_max_x(x + columns.field);
+        speaker_field(ui, area, id.with(&field), &name, level);
+    }
+    if levels != before {
+        draft.set_channel(spec.code, levels);
+        if linked && let Some(mirror) = spec.mirror {
+            draft.set_channel(mirror, levels);
+        }
     }
 }
 
-fn speaker_field(ui: &mut egui::Ui, cell: egui::Rect, level: &mut RoomFieldLevel) {
-    let [toggle, value] = rows::at(ui, cell, cell.center().x);
+/// A field of one speaker: a switch, then its level between two steps.
+fn speaker_field(
+    ui: &mut egui::Ui,
+    area: egui::Rect,
+    id: egui::Id,
+    name: &str,
+    level: &mut RoomFieldLevel,
+) {
+    const STEP: f32 = 24.;
+    let middle = area.left_center();
+    let switch = egui::Rect::from_min_size(middle - egui::vec2(0., 9.), egui::vec2(32., 18.));
     let mut on = !level.muted;
-    rows::boolean(ui, toggle, &mut on);
+    let target = switch.expand2(egui::vec2(4., 5.));
+    form::switch_in(ui, switch, target, id, name, "", &mut on);
     level.muted = !on;
-    let mut inner = rows::child(ui, value);
+    let area = egui::Rect::from_min_max(
+        egui::pos2(switch.right() + 8., middle.y - 12.),
+        egui::pos2(area.right(), middle.y + 12.),
+    );
+    let mut inner = rows::child(ui, area);
     if !on {
         inner.disable();
     }
-    // At the minimum window size both groups still fit −30 dB and two step buttons.
-    let width = ((value.width() - 58.) / 2.).floor().clamp(0., 28.);
-    let mut editor = value;
-    if width >= 18. {
-        let [minus, rest] = rows::cut(&inner, value, width);
-        let [middle, plus] = rows::tail(&inner, rest, width);
-        editor = middle;
-        for (cell, name, step) in [(minus, "−", -1), (plus, "+", 1)] {
-            if rows::action(
-                &mut inner,
-                cell,
-                name,
-                Style::Plain,
-                RoomFieldLevel::RANGE.contains(&(level.db + step)),
-            )
-            .clicked()
-            {
-                level.db += step;
-            }
+    let ui = &mut inner;
+    let changed = level.db != 0;
+    for (area, sign, step) in [
+        (area.with_max_x(area.left() + STEP), "−", -1),
+        (area.with_min_x(area.right() - STEP), "+", 1),
+    ] {
+        let next = level.db + step;
+        if form::step(
+            ui,
+            area,
+            id.with(sign),
+            sign,
+            RoomFieldLevel::RANGE.contains(&next),
+        ) {
+            level.db = next;
         }
     }
-    // Keep the number editor and its hit box within the compact row.
-    inner.spacing_mut().interact_size = egui::vec2(0., editor.height() - 6.);
-    inner.spacing_mut().button_padding = egui::vec2(1., 1.);
-    inner.visuals_mut().widgets.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
-    inner.visuals_mut().widgets.inactive.bg_stroke = egui::Stroke::NONE;
-    inner.put(
-        editor.shrink2(egui::vec2(1., 3.)),
-        egui::DragValue::new(&mut level.db)
-            .range(RoomFieldLevel::RANGE)
-            .speed(0.25)
-            .suffix(if editor.width() >= 58. { " dB" } else { "" }),
-    );
+    let number = area.shrink2(egui::vec2(STEP, 0.));
+    let value = egui::DragValue::new(&mut level.db)
+        .range(RoomFieldLevel::RANGE)
+        .speed(0.25)
+        .suffix(" dB");
+    form::bare_number(ui, number, value, changed);
+}
+
+/// Distances one after another. Each stays whole where the line has to break.
+fn distances_in_line(distances: impl Iterator<Item = (String, f64)>) -> String {
+    distances
+        .map(|(name, metres)| format!("{name} {metres:.2} m").replace(' ', "\u{a0}"))
+        .collect::<Vec<_>>()
+        .join(" · ")
 }
 
 fn elevation_label(elevation: i32) -> String {
@@ -1533,94 +1439,80 @@ fn elevation_label(elevation: i32) -> String {
     }
 }
 
-fn draw_room_facts(ui: &mut egui::Ui, room: &RoomGeometry, fixed: Option<f64>) {
-    let cols = rows::Columns::new(ui.max_rect());
-    let mut grid = rows::Rows::default();
-    let package = grid.row(ui, &tr::room_fact_package());
-    let [name, rest] = rows::at(ui, package, cols.control_end);
-    let [hash, copy] = rows::at(ui, rest, cols.actions_mid);
-    let [title, preset] = vertical_pair(name);
-    rows::text(
-        ui,
-        title,
-        if room.name.is_empty() {
-            &room.id
-        } else {
-            &room.name
-        },
-        theme::TEXT,
-    )
-    .on_hover_text(&room.id);
-    let (status, colour) = match room.known_preset() {
+/// The package, its dimensions and what they make of the scene, then the
+/// recommendations they are held against.
+fn draw_room_facts(ui: &mut egui::Ui, room: &RoomGeometry, builtin: bool, fixed: Option<f64>) {
+    let [
+        package,
+        size,
+        listener,
+        decay,
+        absorption,
+        unit,
+        clearance,
+        gain,
+    ] = form::cells(ui);
+    let name = if builtin {
+        tr::room_builtin_name()
+    } else if room.name.is_empty() {
+        room.id.clone()
+    } else {
+        room.name.clone()
+    };
+    let (status, ink) = match room.known_preset() {
         Some(id) => (tr::room_published(id), ui_kit::SUCCESS_TEXT),
         None => (tr::room_not_published(), theme::LABEL),
     };
-    rows::text(ui, preset, &status, colour).on_hover_text(tr::room_fact_package_hint());
-    rows::text(
+    let label = tr::room_copy();
+    let hint = format!("{}\n{}", room.name, tr::room_fact_package_hint());
+    let [copy] = Setting::new(&name, &status).ink(ink).hint(&hint).buttons(
         ui,
-        hash,
-        &format!("{}…", &room.manifest_sha256[..16]),
-        theme::LABEL,
-    )
-    .on_hover_text(format!("SHA-256  {}", room.manifest_sha256));
-    if rows::action(ui, copy, &tr::room_copy(), Style::Plain, true).clicked() {
+        package,
+        [Button::new(&label)],
+    );
+    if copy
+        .on_hover_text(format!("SHA-256  {}", room.manifest_sha256))
+        .clicked()
+    {
         ui.ctx().copy_text(room.manifest_sha256.clone());
     }
-
     let [front, width, height] = room.dimensions;
-    let [size, area] = {
-        let cell = grid.row(ui, &tr::room_fact_size());
-        rows::split(ui, cell)
-    };
-    rows::text(
-        ui,
-        size,
-        &format!("{front:.2} × {width:.2} × {height:.2} m"),
-        theme::TEXT,
-    )
-    .on_hover_text(tr::room_fact_size_hint());
-    rows::text(
-        ui,
-        area,
-        &format!("{:.1} m² · {:.1} m³", room.floor_area(), room.volume()),
-        theme::TEXT_SECONDARY,
-    )
-    .on_hover_text(tr::room_fact_floor_volume());
-
+    let value = format!(
+        "{front:.2} × {width:.2} × {height:.2} m · {:.1} m² · {:.1} m³",
+        room.floor_area(),
+        room.volume()
+    );
+    let hint = format!(
+        "{}\n{}",
+        tr::room_fact_size_hint(),
+        tr::room_fact_floor_volume()
+    );
+    Setting::reading(&tr::room_fact_size(), &value)
+        .hint(&hint)
+        .plain(ui, size);
     let [x, y, z] = room.listener;
-    let [listener, calibration] = {
-        let cell = grid.row(ui, &tr::room_fact_listener());
-        rows::split(ui, cell)
-    };
-    rows::reading(ui, listener, &format!("({x:.2}, {y:.2}, {z:.2}) m"));
-    let [layouts, rate] = rows::at(ui, calibration, cols.actions_mid);
+    let mut value = format!("({x:.2}, {y:.2}, {z:.2}) m · {} Hz", room.sample_rate);
     if !room.calibrated_layouts.is_empty() {
-        rows::text(
-            ui,
-            layouts,
-            &room.calibrated_layouts.join(" / "),
-            theme::TEXT_SECONDARY,
-        )
-        .on_hover_text(tr::room_fact_calibration());
+        value = format!("{value} · {}", room.calibrated_layouts.join(" / "));
     }
-    rows::reading(ui, rate, &format!("{} Hz", room.sample_rate));
-    let [tm, absorption] = {
-        let cell = grid.row(ui, &tr::room_acoustics());
-        rows::split(ui, cell)
-    };
+    let hint = format!(
+        "{}\n{}",
+        tr::room_fact_listener_hint(),
+        tr::room_fact_calibration()
+    );
+    Setting::reading(&tr::room_fact_listener(), &value)
+        .hint(&hint)
+        .plain(ui, listener);
     let nominal = room.nominal_reverberation();
-    rows::text(
-        ui,
-        tm,
-        &format!(
-            "{nominal:.3} s ({:.3}–{:.3} s)",
-            nominal - REVERBERATION_TOLERANCE,
-            nominal + REVERBERATION_TOLERANCE
-        ),
-        theme::TEXT,
-    )
-    .on_hover_text(tr::room_fact_tm_hint());
-    let description = if room.treatment_regions > 0 {
+    let value = format!(
+        "{nominal:.3} s ({:.3}–{:.3} s)",
+        nominal - REVERBERATION_TOLERANCE,
+        nominal + REVERBERATION_TOLERANCE
+    );
+    Setting::reading(&tr::room_fact_tm(), &value)
+        .hint(&tr::room_fact_tm_hint())
+        .plain(ui, decay);
+    let value = if room.treatment_regions > 0 {
         tr::room_treatment_regions(room.treatment_regions)
     } else if room.uniform_absorption() {
         tr::room_uniform_absorption(format!("{:.2}", room.absorption[0][0]))
@@ -1629,22 +1521,18 @@ fn draw_room_facts(ui: &mut egui::Ui, room: &RoomGeometry, fixed: Option<f64>) {
             .map(|face| format!("{} {:.2}", surface_name(face), room.mean_absorption(face)))
             .join(" · ")
     };
-    rows::text(ui, absorption, &description, theme::TEXT_SECONDARY)
-        .on_hover_text(tr::room_fact_absorption_hint());
-    draw_room_reach(ui, &mut grid, room, fixed);
+    Setting::reading(&tr::room_fact_absorption(), &value)
+        .hint(&tr::room_fact_absorption_hint())
+        .plain(ui, absorption);
+    draw_room_reach(ui, [unit, clearance, gain], room, fixed);
+    form::end_group(ui);
     draw_room_criteria(ui, room);
 }
 
-fn vertical_pair(cell: egui::Rect) -> [egui::Rect; 2] {
-    [
-        cell.with_max_y(cell.center().y),
-        cell.with_min_y(cell.center().y),
-    ]
-}
-
+/// How the current scene unit sits inside the room.
 fn draw_room_reach(
     ui: &mut egui::Ui,
-    grid: &mut rows::Rows,
+    [unit, clearance, level]: [Cell; 3],
     room: &RoomGeometry,
     fixed: Option<f64>,
 ) {
@@ -1668,12 +1556,10 @@ fn draw_room_reach(
                 format!("{:+.1}", room.unit_distance_gain_db(metres)),
                 reference,
             ),
-            tr::room_clear_up_to(
+            distances_in_line(
                 reach
                     .iter()
-                    .map(|r| format!("{} {:.2} m", elevation_label(r.elevation), r.metres))
-                    .collect::<Vec<_>>()
-                    .join(" · "),
+                    .map(|r| (elevation_label(r.elevation), r.metres)),
             ),
         )
     } else {
@@ -1691,52 +1577,47 @@ fn draw_room_reach(
                 format!("{:+.1}", room.unit_distance_gain_db(near)),
                 reference,
             ),
-            walls
-                .iter()
-                .map(|(wall, metres)| format!("{} {metres:.2} m", wall_direction(*wall)))
-                .collect::<Vec<_>>()
-                .join(" · "),
+            distances_in_line(walls.iter().map(|(wall, m)| (wall_direction(*wall), *m))),
         )
     };
-    let body = grid.row(ui, &tr::room_unit_in_room());
-    let [status, level] = rows::split(ui, body);
-    let [symbol, label] = rows::cut(ui, status, 22.);
-    verdict(ui, symbol, clear);
-    rows::text(ui, label, &summary, theme::TEXT);
-    rows::text(ui, level, &gain, theme::TEXT_SECONDARY);
-    let body = grid.row(ui, &tr::room_clearance());
-    rows::text(ui, body, &distances, theme::TEXT).on_hover_text(tr::room_clear_up_to_hint());
+    let (mark, ink) = verdict(clear);
+    Setting::reading(&tr::room_unit_in_room(), &summary).value(ui, unit, mark, ink);
+    Setting::reading(&tr::room_clearance(), &distances)
+        .hint(&tr::room_clearance_hint())
+        .plain(ui, clearance);
+    Setting::reading(&tr::room_unit_gain_title(), &gain).plain(ui, level);
 }
 
-fn verdict(ui: &mut egui::Ui, cell: egui::Rect, met: bool) {
+const fn verdict(met: bool) -> (&'static str, egui::Color32) {
     if met {
-        rows::text(ui, cell, "✓", ui_kit::SUCCESS_TEXT);
+        ("✓", ui_kit::SUCCESS_TEXT)
     } else {
-        rows::text(ui, cell, "×", theme::WARNING);
+        ("×", theme::WARNING)
     }
 }
 
+/// Each recommendation, what this room has and, at the end, whether it is met.
 fn draw_room_criteria(ui: &mut egui::Ui, room: &RoomGeometry) {
     let criteria = room.criteria();
     let passed = criteria.iter().filter(|c| c.met).count();
-    let band = rows::band(ui, ui_kit::NAV_CELL_HEIGHT);
-    ui.painter()
-        .rect_filled(band.with_max_y(band.bottom() - 1.), 0., theme::STAGE);
-    let [left, body] = rows::at(ui, band, rows::name_divider(band));
-    let [title, count] = vertical_pair(left);
-    rows::text(ui, title, &tr::room_criteria(), theme::LABEL)
-        .on_hover_text(tr::room_geometry_title());
-    rows::text(
-        ui,
-        count,
+    let mut cells = form::many(ui, 1 + criteria.len());
+    let ink = if passed == criteria.len() {
+        ui_kit::SUCCESS_TEXT
+    } else {
+        theme::WARNING
+    };
+    let hint = format!(
+        "{}\n{}",
+        tr::room_geometry_title(),
+        tr::room_geometry_only()
+    );
+    Setting::new(
+        &tr::room_criteria(),
         &tr::room_passed(passed, criteria.len()),
-        if passed == criteria.len() {
-            ui_kit::SUCCESS_TEXT
-        } else {
-            theme::WARNING
-        },
     )
-    .on_hover_text(tr::room_geometry_only());
+    .ink(ink)
+    .hint(&hint)
+    .plain(ui, cells.next());
     let names = [
         tr::room_floor_area(),
         tr::room_ratios(),
@@ -1744,23 +1625,11 @@ fn draw_room_criteria(ui: &mut egui::Ui, room: &RoomGeometry) {
         tr::room_integer(),
         tr::room_centre(),
     ];
-    for (i, (criterion, name)) in criteria.iter().zip(names).enumerate() {
-        let cell = rows::part(body, i, criteria.len());
-        if i > 0 {
-            super::pages::vline(
-                ui.painter(),
-                cell.left(),
-                cell.top(),
-                cell.bottom(),
-                theme::RULE_SOFT,
-            );
-        }
-        let [top, detail] = vertical_pair(cell);
-        let mark = top.with_max_x(top.left() + 18.);
-        verdict(ui, mark, criterion.met);
-        rows::text(ui, top.with_min_x(mark.right()), &name, theme::TEXT)
-            .on_hover_text(&criterion.label);
-        rows::text(ui, detail, &criterion.detail, theme::LABEL).on_hover_text(&criterion.label);
+    for (criterion, name) in criteria.iter().zip(names) {
+        let (mark, ink) = verdict(criterion.met);
+        Setting::new(&name, &criterion.detail)
+            .hint(&criterion.label)
+            .value(ui, cells.next(), mark, ink);
     }
 }
 
@@ -1879,71 +1748,58 @@ const CARTESIAN_ROWS: [ScreenRow; 5] = [
     ASPECT_RATIO,
 ];
 
-/// One screen's form: its coordinate system, where it is, how big, and the
-/// edges that come out of those, or why there are none.
-fn draw_screen_geometry(
-    ui: &mut egui::Ui,
-    grid: &mut rows::Rows,
-    id: &'static str,
-    screen: &mut ScreenGeometry,
-) {
-    let cell = grid.row(ui, &tr::room_coordinates());
-    let mut coordinates = screen.coordinates;
-    if rows::choices(
-        ui,
-        cell,
-        id,
-        &mut coordinates,
-        &[
-            (ScreenCoordinates::Polar, tr::room_polar()),
-            (ScreenCoordinates::Cartesian, tr::room_cartesian()),
-        ],
-        true,
-    ) {
-        *screen = screen.converted(coordinates);
-    }
-    let fields = match screen.coordinates {
-        ScreenCoordinates::Polar => &POLAR_ROWS,
-        ScreenCoordinates::Cartesian => &CARTESIAN_ROWS,
+/// One screen's form: the edges that come out of it, or why there are none,
+/// then its coordinate system, where it is and how big.
+fn draw_screen_geometry(ui: &mut egui::Ui, name: &str, screen: &mut ScreenGeometry) {
+    let (edges, ink) = match screen.edges() {
+        Ok(edges) => (
+            tr::room_spans(
+                format!("{:+.1}", edges.bottom),
+                format!("{:+.1}", edges.left),
+                format!("{:+.1}", edges.right),
+                format!("{:+.1}", edges.top),
+            ),
+            theme::TEXT,
+        ),
+        Err(error) => (error.to_string(), theme::WARNING),
     };
-    for field in fields {
-        let value = match field.field {
-            ScreenField::Centre(index) => &mut screen.centre[index],
-            ScreenField::Width => &mut screen.width,
-            ScreenField::AspectRatio => &mut screen.aspect_ratio,
+    form::end_group(ui);
+    let row = form::row(ui);
+    Setting::reading(name, &edges).ink(ink).plain(ui, row);
+    ui.push_id(("screen-geometry", name), |ui| {
+        let fields = match screen.coordinates {
+            ScreenCoordinates::Polar => &POLAR_ROWS,
+            ScreenCoordinates::Cartesian => &CARTESIAN_ROWS,
         };
-        let row = grid.row(ui, &(field.label)());
-        let [editor, info] = rows::at(ui, row, rows::Columns::new(ui.max_rect()).control_mid);
-        let mut inner = rows::child(ui, editor);
-        inner.put(
-            editor.shrink2(egui::vec2(3., 3.)),
-            egui::DragValue::new(value)
+        let mut cells = form::many(ui, 1 + fields.len());
+        let mut coordinates = screen.coordinates;
+        let changed = Setting::new(&tr::room_coordinates(), &tr::room_coordinates_note()).choice(
+            ui,
+            cells.next(),
+            &mut coordinates,
+            &[
+                (ScreenCoordinates::Polar, tr::room_polar()),
+                (ScreenCoordinates::Cartesian, tr::room_cartesian()),
+            ],
+            true,
+        );
+        for field in fields {
+            let value = match field.field {
+                ScreenField::Centre(index) => &mut screen.centre[index],
+                ScreenField::Width => &mut screen.width,
+                ScreenField::AspectRatio => &mut screen.aspect_ratio,
+            };
+            let editor = egui::DragValue::new(value)
                 .range(field.range.0..=field.range.1)
                 .speed(field.speed)
                 .max_decimals(3)
-                .suffix(field.suffix),
-        );
-        rows::text(ui, info, &(field.hover)(), theme::LABEL);
-    }
-    let status = grid.full(ui);
-    match screen.edges() {
-        Ok(edges) => {
-            rows::text(
-                ui,
-                status,
-                &tr::room_spans(
-                    format!("{:+.1}", edges.bottom),
-                    format!("{:+.1}", edges.left),
-                    format!("{:+.1}", edges.right),
-                    format!("{:+.1}", edges.top),
-                ),
-                theme::TEXT_SECONDARY,
-            );
+                .suffix(field.suffix);
+            Setting::new(&(field.label)(), &(field.hover)()).number(ui, cells.next(), editor);
         }
-        Err(error) => {
-            rows::text(ui, status, error, theme::WARNING);
+        if changed {
+            *screen = screen.converted(coordinates);
         }
-    }
+    });
 }
 
 fn axis_x() -> String {

@@ -32,12 +32,13 @@ playlist-album-from-folder = 专辑取自所在文件夹名：文件里没有专
 playlist-objects = { $count } 个对象
 playlist-library-folders = 曲库文件夹
 playlist-library-folders-note = 后台读取这些文件夹里的文件。离开播放列表的文件以相同的音频出现在这里时，所有播放列表都会跟过去。
-playlist-no-folders = 还没有曲库文件夹。
+playlist-no-folders = 还没有曲库文件夹
 playlist-add-folder = 添加文件夹…
 playlist-choose-folder = 选择曲库文件夹
 playlist-scan-again = 重新扫描
 playlist-remove-folder = 移除
 playlist-merge-folders = 合并到这个文件夹
+playlist-contained-folders = 新文件夹包含已有的文件夹
 playlist-moved-files = 被移走的文件
 playlist-moved-found = 找到：{ $path }
 playlist-moved-note = 它的音频与下面这些条目相同，而它们的文件已经不在了。选一个，把它在播放列表里的条目改指向找到的文件。
@@ -47,6 +48,7 @@ playlist-column-status = 状态
 playlist-file-not-found = 找不到文件
 
 playlist-folder-actions = 目录管理
+playlist-folder-actions-note = 后台读取。移动过的文件，播放列表会自动跟随
 
 playlist-name = 播放列表名称
 playlist-mode = 播放模式

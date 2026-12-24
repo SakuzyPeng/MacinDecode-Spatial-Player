@@ -160,7 +160,7 @@ AC-4 Scene 的 `screen_factor` 按 Core 的 ADM 导出规则转换成 `screenRef
 `adm_room_config_t.hrir_manifest` 传入；会话经 `adm_create_scene_stream_with_room_quality` 创建，房间包用
 `adm_room_load` 载入、调用返回即释放（上游的流与切换请求各自持有所需的包）。Light 档需要 C ABI 1.51。
 
-- **Room quality** 支持 Light acoustics (lower load)（默认，`light`）和 Full acoustics (higher load)（`realtime`）。
+- **Room quality** 支持 Light（默认，`light`）和 Full（`realtime`）。
   Light 使用较短的滤波器、二阶早反射和单晚场以减少计算量。Realtime 保留完整滤波器和多锚点晚场。
   切换档位会准备新的播放会话。
 - **早反射与晚场电平**是可热切换的房间参数。晚场增益通过 C ABI 1.52 的 `late_level_db` 传入，完全静音时将播放用清单的 `late_energy` 置零。早反射按各频带剩余反射能量乘以 `10^(dB/10)`，每次反射最多保留全部入射能量。空间包的 `early_scatter` FIR 按振幅增益缩放，早场静音时写为零。后台从原始包准备临时清单，校验原资产并保留原 HRIR 绑定，两项 0 dB 时直接使用原始清单。
@@ -294,13 +294,13 @@ C ABI 1.50 的 `adm_scene_output_set_hptf_stereo_ex`（左右各一个文件）�
 准备失败时，控制器恢复上次被接受的完整 HpTF 设置，包括旁路状态和两个方案，避免把一侧的文件写入另一套配置。新输出尚无已接受的配置时保持旁路，文件选择保留供修正。
 `active_hptf` 对照运行中的修订号返回正在生效的左右路径。共享模式下两者相同。
 
-「Save as profile…」在分耳时每耳各写一份（来源相同则只写一份、两耳共用），文件导入改为
+「Save as…」在分耳时每耳各写一份（来源相同则只写一份、两耳共用），文件导入改为
 `Catalog::refresh(Vec<PathBuf>)` 按序导入多份，`hptf_targets` 记下每份对应哪只耳朵；选中与旋钮归零仍是同一次 settings 变更。
 每份文件单独暂存，导入器负责处理目标目录重名。批次失败时会回滚本次创建的文件。
 
 ### 存成 profile
 
-「Save as profile…」把 profile 加调整写成一份普通的 ParametricEQ 文件，经**现有的导入路径**进 `hptf/`，
+「Save as…」把 profile 加调整写成一份普通的 ParametricEQ 文件，经**现有的导入路径**进 `hptf/`，
 选中它，旋钮归零。调好的设置于是变成一份正常的、有哈希有索引、可以拷给别人的 profile，而不是
 `settings.json` 里两个别人看不见的数。
 

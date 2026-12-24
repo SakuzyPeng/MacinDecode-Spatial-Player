@@ -9,6 +9,7 @@ use super::shell::{BOTTOM_BAND, CONTROL_WIDTH, Icon, TOP_BAND, icon_button, pain
 use super::{DecodeMetrics, PlayerApp, StatusKind, egui, theme, tr};
 use crate::decoder::TrackingSummary;
 use crate::playlist_ui::codec_label;
+use crate::ui_kit::menu;
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, pos2, vec2};
 
 const INSET: f32 = 16.;
@@ -582,7 +583,7 @@ impl PlayerApp {
                 }
             }
             Pane::Diagnostics => {
-                super::draw_diagnostics_sidebar(
+                super::diagnostics::draw_sidebar(
                     &mut child,
                     self.backend,
                     self.decoder.snapshot(),
@@ -652,20 +653,22 @@ impl PlayerApp {
             Sense::hover(),
         )
         .on_hover_text(format!("{codec} · {layout}"));
-        self.draw_device_cell(ui, device[0]);
+        self.draw_device_cell(ui, device[0], menu::columns(device[0]));
         let engine = super::backend_mode_name(self.output.settings().mode.resolved());
         let phase = super::output_phase_label(self.output.snapshot().phase());
         value(device[1], &engine, theme::TEXT_SECONDARY);
         ui.interact(device[1], ui.id().with("stage-render"), Sense::hover())
             .on_hover_text(format!("{} · {engine} · {phase}", tr::stage_row_render()));
-        if let Some(source) = self.head_source_choice(ui, head[0], true, false) {
+        let lines = menu::columns(head[0]);
+        if let Some(source) = self.head_source_choice(ui, head[0], lines) {
             self.apply_head_command(super::head_puck::Command::Source(source), ui.ctx());
         }
         let status = self.output.head_snapshot().status.name();
         value(head[1], &status, theme::TEXT_SECONDARY);
         ui.interact(head[1], ui.id().with("stage-head-status"), Sense::hover())
             .on_hover_text(status);
-        self.draw_leveling_cells(ui, loudness[0], loudness[1]);
+        let lines = menu::columns(loudness[0]);
+        self.draw_leveling_cells(ui, loudness[0], lines, loudness[1]);
     }
 
     /// The status line: what the player is doing, or what went wrong.

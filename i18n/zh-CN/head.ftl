@@ -1,7 +1,7 @@
 ## 设置窗口的头部追踪页（src/app.rs 的 draw_head_page）和场景标题栏里的头部圆盘
 ## （src/app/head_puck.rs）。AirPods 和 PoseBridge 是名称。
 
-head-system = 头部朝向由系统空间化器控制。
+head-system = 头部朝向由系统空间化器控制
 head-orientation = 头部朝向
 head-euler = 朝向（欧拉角）
 head-yaw = 偏航
@@ -28,7 +28,7 @@ head-tag-off = 固定
 
 ## 头部预览的视角。
 
-head-camera-iso = 3/4 视角
+head-camera-iso = 斜角
 head-camera-front = 正面
 head-camera-side = 侧面
 head-camera-top = 顶部
@@ -50,7 +50,7 @@ head-status-missing-bundle = AirPods 运动数据需要打包的应用 · 使用
 
 ## 头部追踪页内的 PoseBridge 状态。
 
-head-bridge-output = 如需使用传感器追踪头部，请选择“{ mode-software-binaural }”或“{ mode-windows-passthrough }”。
+head-bridge-output = 如需使用传感器追踪头部，请选择“{ mode-software-binaural }”或“{ mode-windows-passthrough }”
 head-bridge-scanning = 正在搜索设备…
 head-bridge-inspecting = 正在读取设备配置…
 head-bridge-operating = 正在执行设备操作…

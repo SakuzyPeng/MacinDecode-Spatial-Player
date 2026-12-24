@@ -496,7 +496,7 @@ impl OutputSnapshot {
         self.atmos_assist.as_deref()
     }
 
-    fn idle() -> Self {
+    pub(crate) fn idle() -> Self {
         Self {
             #[cfg(all(target_os = "macos", macinrender_output))]
             atmos_assist: None,

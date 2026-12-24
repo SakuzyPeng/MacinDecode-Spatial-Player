@@ -173,12 +173,19 @@ struct Snapshot {
     browse: Option<Arc<PlaylistSnapshot>>,
     playing: Option<Arc<PlaylistSnapshot>>,
 }
+/// Why a file could not be removed. A failure of the whole request names none.
+#[derive(Debug, Clone)]
+pub struct RemovalFailure {
+    pub file: Option<catalog::VersionFile>,
+    pub error: String,
+}
+
 enum Event {
     Boot(Box<AppPreferences>, SessionState, Option<PathBuf>),
     Snapshot(Snapshot),
     Message(String),
     CatalogEdit(store::CatalogEdit),
-    RemovalFailed(usize, usize, Vec<String>),
+    RemovalFailed(usize, usize, Vec<RemovalFailure>),
     Error(String),
     Availability(Vec<probe::Availability>),
     MediaError {
@@ -236,7 +243,7 @@ pub struct LibraryController {
     pub desired_playing: Option<PlaylistId>,
     pub ready: bool,
     pub error: Option<String>,
-    pub removal_failures: Option<(usize, usize, Vec<String>)>,
+    pub removal_failures: Option<(usize, usize, Vec<RemovalFailure>)>,
     pub v1_backup: Option<PathBuf>,
     /// Session restoration can post a warning before the first snapshot.
     /// Loading and ready are only defaults while there is no message.
@@ -988,7 +995,14 @@ fn run(
                                     emit(Event::CatalogEdit(store::CatalogEdit::Removed));
                                 }
                                 Err(e) => {
-                                    emit(Event::RemovalFailed(0, files.len(), vec![e.to_string()]));
+                                    emit(Event::RemovalFailed(
+                                        0,
+                                        files.len(),
+                                        vec![RemovalFailure {
+                                            file: None,
+                                            error: e.to_string(),
+                                        }],
+                                    ));
                                 }
                             }
                             Ok(false)
@@ -999,10 +1013,12 @@ fn run(
                             let mut removed = 0;
                             let mut failures = Vec::new();
                             for file in files {
-                                let path = file.path.clone();
-                                match store.mutate(Mutation::TrashFile(file)) {
+                                match store.mutate(Mutation::TrashFile(file.clone())) {
                                     Ok(_) => removed += 1,
-                                    Err(e) => failures.push(format!("{}: {e}", path.display())),
+                                    Err(e) => failures.push(RemovalFailure {
+                                        file: Some(file),
+                                        error: e.to_string(),
+                                    }),
                                 }
                             }
                             if failures.is_empty() {

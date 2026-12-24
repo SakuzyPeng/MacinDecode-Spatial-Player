@@ -1,4 +1,7 @@
-use crate::app::{panel, settings_rows as rows};
+use crate::app::{
+    panel::{self, Switch},
+    settings_rows as rows,
+};
 use crate::i18n::tr;
 use crate::ui_kit;
 use eframe::egui::{self, Rect, Stroke, pos2, vec2};
@@ -227,7 +230,10 @@ impl Style {
         if album {
             ui.label(tr::lyrics_album_display());
         }
-        self.mode_buttons(ui, album);
+        // The quick panel sets these into a row of its own.
+        if !quick {
+            self.mode_buttons(ui, album);
+        }
         ui.spacing_mut().item_spacing.y = 0.;
         if self.mode == Mode::Off {
             return;
@@ -249,21 +255,7 @@ impl Style {
             );
         }
         if !album && export.is_none_or(|a| a.art.is_some()) {
-            if export.is_none() || self.mode.full() {
-                panel::toggle(ui, &tr::lyrics_album_cover(), &mut self.cover);
-            }
-            let placement = match self.mode {
-                Mode::Subtitles => Some((&mut self.wall_cover, tr::lyrics_cover_on_wall())),
-                Mode::Screen => Some((&mut self.screen_cover, tr::lyrics_cover_on_screen())),
-                _ => None,
-            };
-            if let Some((place, label)) = placement {
-                let mut enabled = self.cover && *place;
-                if panel::toggle(ui, &label, &mut enabled).changed() {
-                    *place = enabled;
-                    self.cover |= enabled;
-                }
-            }
+            self.cover_controls(ui, export.is_none() || self.mode.full());
         }
         if self.mode.physical() || self.album_wall() {
             segments(
@@ -292,17 +284,56 @@ impl Style {
                 .on_hover_text(tr::lyrics_depth_hint());
             }
             if inset {
-                panel::toggle(ui, &tr::lyrics_hide_objects(), &mut self.hide_objects)
-                    .on_hover_text(tr::lyrics_hide_objects_hint());
-                if !quick && !self.hide_objects {
-                    let label = if album {
+                let label = tr::lyrics_hide_objects();
+                let hide = if quick {
+                    panel::toggle(ui, &label, &mut self.hide_objects)
+                } else {
+                    let fade = if album {
                         tr::lyrics_fade_over_album()
                     } else {
                         tr::lyrics_fade_over_lyrics()
                     };
-                    panel::toggle(ui, &label, &mut self.fade);
-                }
+                    // Hidden objects have nothing to fade.
+                    let fade = Switch {
+                        name: &fade,
+                        on: &mut self.fade,
+                        enabled: !self.hide_objects,
+                    };
+                    let hide = Switch::new(&label, &mut self.hide_objects);
+                    let [hide, _] = panel::toggles(ui, [hide, fade]);
+                    hide
+                };
+                hide.on_hover_text(tr::lyrics_hide_objects_hint());
             }
+        }
+    }
+
+    /// The artwork, where it is `offered` as a choice, and its place in the
+    /// scene. Placing it shows it.
+    fn cover_controls(&mut self, ui: &mut egui::Ui, offered: bool) {
+        let cover = tr::lyrics_album_cover();
+        let placement = match self.mode {
+            Mode::Subtitles => Some((&mut self.wall_cover, tr::lyrics_cover_on_wall())),
+            Mode::Screen => Some((&mut self.screen_cover, tr::lyrics_cover_on_screen())),
+            _ => None,
+        };
+        let Some((place, label)) = placement else {
+            if offered {
+                panel::toggle(ui, &cover, &mut self.cover);
+            }
+            return;
+        };
+        let mut placed = self.cover && *place;
+        let response = if offered {
+            let cover = Switch::new(&cover, &mut self.cover);
+            let [_, response] = panel::toggles(ui, [cover, Switch::new(&label, &mut placed)]);
+            response
+        } else {
+            panel::toggle(ui, &label, &mut placed)
+        };
+        if response.changed() {
+            *place = placed;
+            self.cover |= placed;
         }
     }
 
@@ -358,8 +389,9 @@ impl Style {
         }
 
         if self.mode.full() {
-            panel::toggle(ui, &tr::lyrics_pixel_arrow(), &mut self.arrow);
-            panel::toggle(ui, &tr::lyrics_dim_distant(), &mut self.dim);
+            let (arrow, dim) = (tr::lyrics_pixel_arrow(), tr::lyrics_dim_distant());
+            let arrow = Switch::new(&arrow, &mut self.arrow);
+            panel::toggles(ui, [arrow, Switch::new(&dim, &mut self.dim)]);
             panel::toggle(ui, &tr::lyrics_pixel_scroll(), &mut self.scroll);
         } else {
             panel::section(ui, &tr::lyrics_line_transition());

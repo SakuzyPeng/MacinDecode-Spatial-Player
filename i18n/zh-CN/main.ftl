@@ -24,6 +24,10 @@ mode-automatic = 自动
 mode-windows-passthrough = Windows 对象直通
 mode-system-spatial = 系统空间音频
 mode-software-binaural = 软件双耳
+mode-automatic-short = 自动
+mode-windows-passthrough-short = 对象直通
+mode-system-spatial-short = 系统空间
+mode-software-binaural-short = 软件双耳
 
 ## 左侧来源栏。
 

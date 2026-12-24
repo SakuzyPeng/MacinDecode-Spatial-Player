@@ -31,7 +31,7 @@ catalog-unreadable = 无法读取
 ## 扬声器 / 系统。
 
 speakers-discrete = 离散声道 → { $layout }
-speakers-discrete-note = 扬声器布局由音源决定，对象渲染器和 LFE 复制设置不适用。
+speakers-discrete-note = 扬声器布局由音源决定，对象渲染器和 LFE 复制设置不适用
 speakers-atmos-label = 控制中心 Atmos 标签
     .hint = 仅用于 7.1.4 系统空间音频输出。改变的是系统对内容的识别，解码出的音频不变。
 speakers-renderer = 扬声器渲染器
@@ -46,17 +46,20 @@ speakers-lfe-routing = LFE 路由
 speakers-lfe-copy = 等功率复制
 speakers-lfe-direct = 直通
 speakers-lfe-note = 等功率复制只复制一路有声的 LFE。两路都有信号时，各自按原电平直通。
+speakers-lfe-short = 只有一路有声时复制到另一路
 
 speakers-geometry-title = 系统几何
 
-catalog-management = 文件管理
 catalog-current-hrir = 当前 HRIR
-catalog-filter = 筛选托管目录
 catalog-empty = 没有匹配的文件
 catalog-selected = 已选用
+catalog-import = 导入…
+catalog-refresh = 刷新
+catalog-none = 文件夹里还没有文件，导入后显示在这里
+catalog-missing-title = { $count } 个文件缺失
 
-speakers-objects-note = 对象音频按所选扬声器布局渲染
-speakers-compatibility-note = 限制越界位置，头部锁定的对象按场景固定。
-speakers-atmos-note = 仅用于 7.1.4 系统空间音频，不改变解码结果。
+speakers-objects-note = 对象按所选布局渲染
+speakers-compatibility-note = 限制越界位置，头部锁定的对象按场景固定
+speakers-atmos-note = 仅用于 7.1.4 系统空间音频，不改变解码结果
 
-speakers-layout-note = 离散声道沿用音源布局。
+speakers-layout-note = 离散声道沿用音源布局

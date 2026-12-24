@@ -6,6 +6,7 @@ use crate::app::{
     playback_mode_label,
     settings_rows::{self as rows, Style},
 };
+use crate::ui_kit::menu;
 use egui::{Rect, Ui, vec2};
 
 fn columns(ui: &Ui, line: Rect, tracks: Tracks) -> [Rect; 4] {
@@ -106,19 +107,11 @@ fn manage_row(
 ) {
     let list = &summaries[i];
     rows::text(ui, count, &tr::library_song_count(list.count), theme::LABEL);
-    let trigger = rows::menu(
-        ui,
-        mode,
-        "manage-mode",
-        &playback_mode_label(list.mode, false),
-        true,
-    );
-    egui::Popup::menu(&trigger).show(|ui| {
+    let current = playback_mode_label(list.mode, false);
+    rows::dropdown(ui, mode, "manage-mode", &current, true, |ui| {
         for choice in PlaybackMode::ALL {
-            if ui
-                .selectable_label(list.mode == choice, playback_mode_label(choice, false))
-                .clicked()
-            {
+            let label = playback_mode_label(choice, false);
+            if menu::choice(ui, &label, list.mode == choice).clicked() {
                 actions.push(Action::Mutate(Mutation::Mode(list.id, choice)));
                 ui.close();
             }

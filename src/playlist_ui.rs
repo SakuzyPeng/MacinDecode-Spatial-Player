@@ -14,7 +14,7 @@ use crate::playlist::{
     PlaylistSummary,
 };
 use crate::theme;
-use crate::ui_kit::table;
+use crate::ui_kit::{menu, table};
 use eframe::egui;
 pub(crate) use manager::management;
 use std::collections::HashSet;
@@ -291,7 +291,7 @@ pub fn contents(
                     if response.secondary_clicked() && !browse.selected.contains(&entry.id) {
                         browse.select(list, entry.id, false, false);
                     }
-                    response.context_menu(|ui| {
+                    menu::context(&response, |ui| {
                         let selected = list
                             .entries
                             .iter()
@@ -299,20 +299,15 @@ pub fn contents(
                             .collect::<Vec<_>>();
                         let multi = selected.len() > 1;
                         if multi {
-                            ui.label(tr::playlist_selected_count(selected.len()));
+                            menu::heading(ui, &tr::playlist_selected_count(selected.len()));
                         }
                         let play = if multi {
                             tr::library_play_selection()
                         } else {
                             tr::playlist_play()
                         };
-                        if ui
-                            .add_enabled(
-                                selected.iter().any(|e| !library.file_missing(e)),
-                                egui::Button::new(play),
-                            )
-                            .clicked()
-                        {
+                        let playable = selected.iter().any(|e| !library.file_missing(e));
+                        if menu::item_enabled(ui, &play, playable).clicked() {
                             if multi {
                                 let media = selected
                                     .iter()
@@ -329,35 +324,17 @@ pub fn contents(
                             && let Some(track) = song
                             && track.siblings.len() > 1
                         {
-                            ui.menu_button(tr::library_audition(), |ui| {
-                                ui.set_max_width(520.);
-                                ui.label(tr::playlist_version_hint());
-                                for alternative in &library.catalog.songs[track.siblings.clone()] {
-                                    if alternative.file.media == entry.media {
-                                        continue;
-                                    }
-                                    let label = format!(
-                                        "{}   {}\n{}",
-                                        codec_label(&alternative.format),
-                                        crate::app::layout_text(&alternative.format),
-                                        alternative.file.path.display()
-                                    );
-                                    if ui
-                                        .add_enabled(
-                                            !alternative.file.unavailable,
-                                            egui::Button::new(label).wrap(),
-                                        )
-                                        .clicked()
-                                    {
-                                        let mut media: Vec<_> =
-                                            list.entries.iter().map(|e| e.media).collect();
-                                        media[index] = alternative.file.media;
-                                        actions.push(Action::Mutate(Mutation::PlayNow {
-                                            media,
-                                            start: index,
-                                        }));
-                                        ui.close();
-                                    }
+                            menu::sub(ui, &tr::library_audition(), |ui| {
+                                let versions = &library.catalog.songs[track.siblings.clone()];
+                                if let Some(chosen) = audition_choice(ui, versions, entry.media) {
+                                    let mut media: Vec<_> =
+                                        list.entries.iter().map(|e| e.media).collect();
+                                    media[index] = chosen;
+                                    actions.push(Action::Mutate(Mutation::PlayNow {
+                                        media,
+                                        start: index,
+                                    }));
+                                    ui.close();
                                 }
                             });
                         }
@@ -368,7 +345,7 @@ pub fn contents(
                             if remove && list.summary.now_playing {
                                 continue;
                             }
-                            ui.menu_button(label, |ui| {
+                            menu::sub(ui, &label, |ui| {
                                 if let Some(action) = files::destinations(
                                     ui,
                                     &library.summaries,
@@ -380,38 +357,39 @@ pub fn contents(
                                 }
                             });
                         }
-                        ui.separator();
-                        if ui.button(tr::playlist_open_folder()).clicked() {
+                        menu::rule(ui);
+                        if menu::item(ui, &tr::playlist_open_folder()).clicked() {
                             actions
                                 .push(Action::OpenContainingFolder(entry.source.path().to_owned()));
                             ui.close();
                         }
                         if !multi {
-                            if ui.button(tr::library_copy_path()).clicked() {
+                            if menu::item(ui, &tr::library_copy_path()).clicked() {
                                 ui.ctx()
                                     .copy_text(entry.source.path().to_string_lossy().into_owned());
                                 ui.close();
                             }
-                            if ui.button(tr::playlist_retry_media()).clicked() {
+                            if menu::item(ui, &tr::playlist_retry_media()).clicked() {
                                 actions.push(Action::Retry(entry.id));
                                 ui.close();
                             }
-                            if ui.button(tr::playlist_locate()).clicked() {
+                            if menu::item(ui, &tr::playlist_locate()).clicked() {
                                 actions.push(Action::Relocate(entry.media));
                                 ui.close();
                             }
-                            ui.separator();
                         }
+                        menu::rule(ui);
                         for (label, up) in [
                             (tr::playlist_move_up(), true),
                             (tr::playlist_move_down(), false),
                         ] {
-                            if ui.button(label).clicked() {
+                            if menu::item(ui, &label).clicked() {
                                 actions.push(Action::MoveSelection(up));
                                 ui.close();
                             }
                         }
-                        if ui.button(tr::library_remove_from_list()).clicked() {
+                        menu::rule(ui);
+                        if menu::item(ui, &tr::library_remove_from_list()).clicked() {
                             actions.push(Action::Remove);
                             ui.close();
                         }
@@ -425,13 +403,8 @@ pub fn contents(
                                 })
                             })
                             .collect::<Vec<_>>();
-                        if ui
-                            .add_enabled(
-                                !targets.is_empty(),
-                                egui::Button::new(files::removal_label(Removal::Trash)),
-                            )
-                            .clicked()
-                        {
+                        let trash = files::removal_text(Removal::Trash);
+                        if menu::danger(ui, &trash, !targets.is_empty()).clicked() {
                             actions.push(Action::FileDialog(files::Dialog::Remove {
                                 files: targets.iter().map(|s| s.file.clone()).collect(),
                                 mode: Removal::Trash,
@@ -532,142 +505,150 @@ pub fn contents(
     actions
 }
 
+/// Keep the explanation pinned while scrolling versions with wrapped paths.
+fn audition_choice(
+    ui: &mut egui::Ui,
+    versions: &[crate::library::catalog::Song],
+    current: MediaId,
+) -> Option<MediaId> {
+    menu::heading(ui, &tr::playlist_version_hint());
+    menu::scroll(ui, 14. * menu::ROW, |ui| {
+        let mut chosen = None;
+        for version in versions {
+            let file = &version.file;
+            if file.media == current {
+                continue;
+            }
+            let title = format!(
+                "{}   {}",
+                codec_label(&version.format),
+                crate::app::layout_text(&version.format),
+            );
+            if menu::file(
+                ui,
+                &title,
+                &file.path.display().to_string(),
+                !file.unavailable,
+            )
+            .clicked()
+            {
+                chosen = Some(file.media);
+            }
+        }
+        chosen
+    })
+}
+
 /// Folder management in Settings.
 pub fn folder_section(ui: &mut egui::Ui, folders: &Folders<'_>, actions: &mut Vec<Action>) {
-    use crate::app::settings_rows::{self as rows, Style};
-    let mut grid = rows::Rows::default();
-    let management = grid.row(ui, &tr::playlist_folder_actions());
-    let columns = rows::Columns::new(ui.max_rect());
-    let [buttons, count] = rows::at(ui, management, columns.control_end);
-    let [add, scan] = rows::at(ui, buttons, columns.control_mid);
-    if rows::action(ui, add, &tr::playlist_add_folder(), Style::Plain, true).clicked() {
+    use crate::app::settings_form::{self as form, Button, Setting};
+    let row = form::row(ui);
+    let labels = [tr::playlist_add_folder(), tr::playlist_scan_again()];
+    let [add, scan] = Setting::new(
+        &tr::playlist_folder_actions(),
+        &tr::playlist_folder_actions_note(),
+    )
+    .hint(&tr::playlist_library_folders_note())
+    .buttons(
+        ui,
+        row,
+        [
+            Button::new(&labels[0]),
+            Button::new(&labels[1]).enabled(!folders.roots.is_empty()),
+        ],
+    );
+    if add.clicked() {
         actions.push(Action::AddFolder);
     }
-    if rows::action(
-        ui,
-        scan,
-        &tr::playlist_scan_again(),
-        Style::Plain,
-        !folders.roots.is_empty(),
-    )
-    .clicked()
-    {
+    if scan.clicked() {
         actions.push(Action::Rescan);
     }
-    rows::text(
-        ui,
-        count,
-        &tr::settings_nav_folders(folders.roots.len()),
-        theme::LABEL,
-    )
-    .on_hover_text(tr::playlist_library_folders_note());
+    form::end_group(ui);
     if folders.roots.is_empty() {
-        let empty = grid.full(ui);
-        rows::text(ui, empty, &tr::playlist_no_folders(), theme::MUTED);
+        form::remark(ui, &tr::playlist_no_folders(), theme::LABEL);
     }
+    let remove = tr::playlist_remove_folder();
+    let mut cells = form::many(ui, folders.roots.len());
     for root in folders.roots {
         let name = root
             .path
             .file_name()
             .unwrap_or_else(|| root.path.as_os_str())
             .to_string_lossy();
-        let row = grid.row(ui, &name);
-        let [path, count, remove] = columns.actions(ui, row);
-        rows::text(ui, path, &root.path.display().to_string(), theme::TEXT);
-        rows::text(
-            ui,
-            count,
-            &tr::library_song_count(folders.counts.get(&root.id).copied().unwrap_or(0)),
-            theme::LABEL,
-        );
+        let path = root.path.display().to_string();
+        let count = folders.counts.get(&root.id).copied().unwrap_or(0);
+        let note = format!("{} · {path}", tr::library_song_count(count));
         ui.push_id(("library-root", root.id.0), |ui| {
-            if rows::action(
+            let [remove] = Setting::new(&name, &note).hint(&path).buttons(
                 ui,
-                remove,
-                &tr::playlist_remove_folder(),
-                Style::Danger,
-                true,
-            )
-            .on_hover_text(root.path.display().to_string())
-            .clicked()
-            {
+                cells.next(),
+                [Button::danger(&remove)],
+            );
+            if remove.clicked() {
                 actions.push(Action::Mutate(Mutation::RemoveRoot(root.id)));
             }
         });
     }
+    form::end_group(ui);
     if let Some(path) = folders.conflict {
-        let row = grid.full(ui);
-        let [note, merge] = rows::at(ui, row, columns.actions_start);
-        rows::text(ui, note, &path.display().to_string(), theme::WARNING);
-        if rows::action(
-            ui,
-            merge,
-            &tr::playlist_merge_folders(),
-            Style::Primary,
-            true,
+        let row = form::row(ui);
+        let merge = tr::playlist_merge_folders();
+        let [merge] = Setting::new(
+            &tr::playlist_contained_folders(),
+            &path.display().to_string(),
         )
-        .clicked()
-        {
+        .ink(theme::WARNING)
+        .buttons(ui, row, [Button::primary(&merge)]);
+        if merge.clicked() {
             actions.push(Action::MergeFolders(path.to_owned()));
         }
     }
-    draw_relink_rows(ui, &mut grid, folders.prompts, actions);
+    draw_relink_rows(ui, folders.prompts, actions);
 }
 
+/// Files that turned up with the audio of entries whose own file is gone.
 fn draw_relink_rows(
     ui: &mut egui::Ui,
-    grid: &mut crate::app::settings_rows::Rows,
     prompts: &[crate::library::RelinkPrompt],
     actions: &mut Vec<Action>,
 ) {
-    use crate::app::settings_rows::{self as rows, Style};
+    use crate::app::settings_form::{self as form, Button, Setting};
+    let labels = [tr::playlist_moved_dismiss(), tr::playlist_moved_merge()];
     for prompt in prompts {
         let (found, found_path) = &prompt.found;
-        let header = grid.full(ui);
-        ui.painter().rect_filled(
-            header.with_max_y(header.bottom() - 1.),
-            0.,
-            crate::ui_kit::WARNING_SOFT,
-        );
-        let title = rows::label(ui, header, &tr::playlist_moved_files());
-        rows::text(
-            ui,
-            title,
-            &tr::playlist_moved_found(found_path.display().to_string()),
-            theme::WARNING,
-        );
-        let note = grid.full(ui);
-        rows::text(ui, note, &tr::playlist_moved_note(), theme::LABEL);
+        let mut resolve = |from| {
+            actions.push(Action::Mutate(Mutation::ResolveRelink {
+                prompt: Box::new(prompt.clone()),
+                from,
+            }));
+        };
+        let row = form::row(ui);
+        let place = tr::playlist_moved_found(found_path.display().to_string());
+        ui.push_id(("relink", found.0), |ui| {
+            let [dismiss] = Setting::new(&tr::playlist_moved_files(), &place)
+                .ink(theme::WARNING)
+                .buttons(ui, row, [Button::new(&labels[0])]);
+            if dismiss.clicked() {
+                resolve(None);
+            }
+        });
+        form::remark(ui, &tr::playlist_moved_note(), theme::LABEL);
+        let mut cells = form::many(ui, prompt.missing.len());
         for (missing, path) in &prompt.missing {
-            let row = grid.full(ui);
-            let [path_cell, merge] = rows::at(ui, row, rows::Columns::new(row).actions_start);
-            rows::text(ui, path_cell, &path.display().to_string(), theme::TEXT);
+            let name = path.file_name().unwrap_or(path.as_os_str());
+            let place = path.display().to_string();
             ui.push_id(("relink", found.0, missing.0), |ui| {
-                if rows::action(ui, merge, &tr::playlist_moved_merge(), Style::Plain, true)
-                    .clicked()
-                {
-                    actions.push(Action::Mutate(Mutation::ResolveRelink {
-                        prompt: Box::new(prompt.clone()),
-                        from: Some(*missing),
-                    }));
+                let [merge] = Setting::new(&name.to_string_lossy(), &place).buttons(
+                    ui,
+                    cells.next(),
+                    [Button::new(&labels[1])],
+                );
+                if merge.clicked() {
+                    resolve(Some(*missing));
                 }
             });
         }
-        let dismiss = grid.full(ui);
-        if rows::action(
-            ui,
-            dismiss,
-            &tr::playlist_moved_dismiss(),
-            Style::Plain,
-            true,
-        )
-        .clicked()
-        {
-            actions.push(Action::Mutate(Mutation::ResolveRelink {
-                prompt: Box::new(prompt.clone()),
-                from: None,
-            }));
-        }
+        form::end_group(ui);
     }
 }
 
