@@ -268,7 +268,7 @@ fn atmos_assist(_output: &OutputSnapshot) -> Option<&str> {
     None
 }
 
-pub(super) fn draw(ui: &mut Ui, report: &Report) {
+pub(super) fn draw(ui: &mut Ui, report: &Report, reveal_warning: bool) {
     ui.spacing_mut().item_spacing.y = 0.;
     band(ui, report);
     let sentences: Vec<_> = report
@@ -289,9 +289,12 @@ pub(super) fn draw(ui: &mut Ui, report: &Report) {
     if pinned {
         show(ui);
     }
-    let scroll = egui::ScrollArea::vertical()
+    let mut scroll = egui::ScrollArea::vertical()
         .id_salt("stage-diagnostics")
         .auto_shrink([false, false]);
+    if reveal_warning && !pinned {
+        scroll = scroll.vertical_scroll_offset(0.);
+    }
     rows::scroll(ui, scroll, |ui| {
         show(ui);
         for section in &report.sections {

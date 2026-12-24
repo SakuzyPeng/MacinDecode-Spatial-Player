@@ -880,6 +880,59 @@ fn escape_closes_a_zoomed_cover_before_the_sidebar() {
 }
 
 #[test]
+fn opening_a_long_warning_reveals_it_once_then_allows_scrolling() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = load_display_track(dir.path(), false);
+    app.shell.stage_pane = Pane::Diagnostics;
+    let mut time = 0.;
+    let mut draw = |app: &mut PlayerApp, events| {
+        time += 0.15;
+        viewport_frame(app, &ctx, time, events, Some(egui::vec2(920., 620.)))
+    };
+    let wheel = || Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0., -3000.),
+        phase: egui::TouchPhase::Move,
+        modifiers: Modifiers::NONE,
+    };
+    draw(&mut app, vec![]);
+    let first = draw(&mut app, vec![]);
+    let point = visible_label(&first, &tr::diag_container()).center();
+    draw(&mut app, vec![Event::PointerMoved(point)]);
+    draw(&mut app, vec![wheel()]);
+    visible_label(&draw(&mut app, vec![]), &tr::diag_object_buffers());
+    draw(&mut app, vec![escape()]);
+    assert_eq!(app.shell.stage_pane, Pane::NowPlaying);
+
+    // The message is too tall to pin above the readings in this window.
+    let reason = "The audio endpoint was disconnected while it was playing. ".repeat(8);
+    app.status = StatusLine::warning(reason.clone());
+    let warning = draw(&mut app, vec![]);
+    let (_, x, y) = lines(&warning, 0., 620.)
+        .into_iter()
+        .find(|line| line.0 == reason)
+        .unwrap();
+    let pos = egui::pos2(x + 20., y - 4.);
+    for pressed in [true, false] {
+        let press = Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        draw(&mut app, vec![Event::PointerMoved(pos), press]);
+    }
+    assert_eq!(app.shell.stage_pane, Pane::Diagnostics);
+    let opened = draw(&mut app, vec![]);
+    let text = visible_label(&opened, &reason);
+    assert!(text.top() > visible_label(&opened, &tr::bitstream_copy_report()).bottom());
+    assert!(text.bottom() < visible_label(&opened, &tr::stage_row_codec()).top());
+    draw(&mut app, vec![Event::PointerMoved(point)]);
+    draw(&mut app, vec![wheel()]);
+    visible_label(&draw(&mut app, vec![]), &tr::diag_object_buffers());
+}
+
+#[test]
 fn diagnostics_scroll_inside_the_minimum_stage_column_in_both_languages() {
     use crate::i18n::{self, Language};
     for language in [Language::English, Language::SimplifiedChinese] {

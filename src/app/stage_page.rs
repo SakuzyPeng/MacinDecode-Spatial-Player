@@ -683,7 +683,8 @@ impl PlayerApp {
                     tracking,
                     self.stage_message(),
                 );
-                super::diagnostics::draw(&mut child, &report);
+                let reveal = std::mem::take(&mut self.shell.reveal_warning);
+                super::diagnostics::draw(&mut child, &report, reveal);
             }
             Pane::NowPlaying => {}
         }
@@ -843,6 +844,7 @@ impl PlayerApp {
                 .clicked()
         {
             self.shell.stage_pane = Pane::Diagnostics;
+            self.shell.reveal_warning = true;
         }
         true
     }
