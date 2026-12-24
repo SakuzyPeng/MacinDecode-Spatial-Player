@@ -19,7 +19,7 @@ pub(super) struct Renderer {
     vertices: Vec<Vertex>,
     buffer: wgpu::Buffer,
 }
-fn texture(device: &wgpu::Device, [width, height]: [u32; 2]) -> wgpu::Texture {
+fn texture(device: &wgpu::Device, [width, height]: [u32; 2], levels: u32) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
         label: Some("lyrics texture"),
         size: wgpu::Extent3d {
@@ -27,7 +27,7 @@ fn texture(device: &wgpu::Device, [width, height]: [u32; 2]) -> wgpu::Texture {
             height,
             depth_or_array_layers: 1,
         },
-        mip_level_count: 1,
+        mip_level_count: levels,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba8Unorm,
@@ -38,6 +38,7 @@ fn texture(device: &wgpu::Device, [width, height]: [u32; 2]) -> wgpu::Texture {
 fn write(
     queue: &wgpu::Queue,
     texture: &wgpu::Texture,
+    level: u32,
     [x, y]: [u32; 2],
     [width, height]: [u32; 2],
     bytes: &[u8],
@@ -45,7 +46,7 @@ fn write(
     queue.write_texture(
         wgpu::TexelCopyTextureInfo {
             texture,
-            mip_level: 0,
+            mip_level: level,
             origin: wgpu::Origin3d { x, y, z: 0 },
             aspect: wgpu::TextureAspect::All,
         },
@@ -125,15 +126,18 @@ impl Renderer {
         let filtering = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            // A wall seen from the side shrinks the cover in one direction.
+            anisotropy_clamp: 4,
             ..Default::default()
         });
         Self {
             pipeline,
             sampler: filtering,
             fonts: fonts::atlas(),
-            atlas: texture(device, [1, 1]),
+            atlas: texture(device, [1, 1], 1),
             art: None,
-            cover: texture(device, [1, 1]),
+            cover: texture(device, [1, 1], 1),
             group: None,
             vertices: Vec::new(),
             buffer: vertex_buffer(device, 65536),
@@ -152,12 +156,13 @@ impl Renderer {
             let small = |v: usize| u32::try_from(v).expect("glyph atlas size");
             let size = img.size.map(small);
             if delta.pos.is_none() {
-                self.atlas = texture(device, size);
+                self.atlas = texture(device, size, 1);
                 self.group = None;
             }
             write(
                 queue,
                 &self.atlas,
+                0,
                 delta.pos.unwrap_or_default().map(small),
                 size,
                 bytemuck::cast_slice(img.pixels.as_slice()),
@@ -171,8 +176,12 @@ impl Renderer {
         if let Some(pic) = art
             && self.art.as_ref().is_none_or(|a| !Arc::ptr_eq(a, pic))
         {
-            self.cover = texture(device, pic.size);
-            write(queue, &self.cover, [0, 0], pic.size, &pic.rgba);
+            let levels: Vec<_> = (0..).zip(pic.levels()).collect();
+            let count = levels.last().map_or(1, |(level, _)| level + 1);
+            self.cover = texture(device, pic.size, count);
+            for (level, (size, rgba)) in levels {
+                write(queue, &self.cover, level, [0, 0], size, rgba);
+            }
             self.art = Some(pic.clone());
             self.group = None;
         }

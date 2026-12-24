@@ -5,12 +5,14 @@
 //! The scene and the meter bank to its right are drawn by `draw_scene` and
 //! `draw_meter_bank`, as before.
 use super::pages::button;
-use super::shell::{BOTTOM_BAND, CONTROL_WIDTH, Icon, TOP_BAND, icon_button, paint_icon, text};
-use super::{DecodeMetrics, PlayerApp, StatusKind, egui, theme, tr};
+use super::shell::{
+    BOTTOM_BAND, CELL, CONTROL_WIDTH, Icon, TOP_BAND, icon_button, paint_icon, text,
+};
+use super::{DecodeMetrics, PlayerApp, StatusKind, egui, mount, theme, tr};
 use crate::decoder::TrackingSummary;
 use crate::playlist_ui::codec_label;
 use crate::ui_kit::menu;
-use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, pos2, vec2};
+use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2, pos2, vec2};
 
 const INSET: f32 = 16.;
 const STATUS_HEIGHT: f32 = 28.;
@@ -36,7 +38,7 @@ impl Rhythm {
         use egui::emath::GuiRounding as _;
         let mut result = Self {
             table_top: body.bottom() - 124.,
-            mini: super::shell::CELL,
+            mini: CELL,
         };
         if count == 0 {
             return result;
@@ -81,6 +83,21 @@ impl Pane {
             requested
         };
     }
+}
+
+/// The board a cover of this size is mounted on, above credits of this height.
+/// Covers up to a square share one height, so that the rule below stays where
+/// it is from track to track. A taller one gets more board to grow into.
+fn board(zone: Rect, cover: Vec2, credits: f32) -> Rect {
+    // Two cells for the credits, or what a square board leaves of them.
+    let spare = zone.height() - zone.width();
+    let credits = credits.max(spare.min(2. * CELL));
+    // Even very long tags leave the board half of the column's head.
+    let room = (zone.height() - credits).max(zone.height() * 0.5);
+    // The board on which the cover is as wide as the buttons above. What a
+    // tall window has beyond that goes to the board and the credits alike.
+    let full = (zone.width() - 2. * INSET) * (cover.y / cover.x).max(1.) + 2. * INSET;
+    zone.with_max_y(zone.top() + full.min(room).midpoint(room))
 }
 
 fn hline(painter: &egui::Painter, left: f32, right: f32, y: f32, colour: Color32) {
@@ -315,30 +332,58 @@ impl PlayerApp {
             });
     }
 
-    fn stage_cover(&mut self, ui: &mut egui::Ui, cover: Rect) {
-        let painter = ui.painter_at(cover);
-        let side = cover.width();
-        let visible = side >= 24.0 && self.preferences.lyrics.style.cover;
-        self.set_cover_dock(visible.then_some(cover));
+    /// The cover on its board, or an empty window without one. Returns where
+    /// the credits begin.
+    fn stage_cover(&mut self, ui: &mut egui::Ui, zone: Rect, credits: f32) -> f32 {
+        let size = self.cover_size();
+        let board = board(zone, size, credits);
+        let painter = ui.painter_at(board);
+        hline(
+            &painter,
+            board.left(),
+            board.right(),
+            board.bottom(),
+            theme::RULE,
+        );
+        let sheet = board.with_max_y(board.bottom() - 1.);
+        self.board.paint(&painter, sheet);
+        let slot = sheet.shrink(INSET);
+        let picture = mount::fit(size, slot, ui.pixels_per_point());
+        let visible = slot.size().min_elem() >= 24.;
+        self.set_cover_dock(visible.then_some(picture));
         if visible {
-            if let Some(texture) = self.docked_cover(ui.ctx()) {
-                let texture_size = texture.size_vec2();
-                let fitted = Rect::from_center_size(
-                    cover.center(),
-                    texture_size * (side / texture_size.max_elem()),
-                );
-                painter.rect_filled(cover, 0.0, theme::STAGE);
-                painter.image(
-                    texture.id(),
-                    fitted,
-                    Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)),
-                    Color32::WHITE,
-                );
-                self.cover_zoom_button(ui, fitted);
-            } else {
-                painter.rect_filled(cover, 0.0, theme::STAGE);
-                paint_icon(&painter, cover.center(), Icon::Stage, theme::LABEL);
-            }
+            mount::window(&painter, picture);
+            self.paint_cover(ui, picture);
+        }
+        board.bottom()
+    }
+
+    /// The cover beside a panel's title, too small to mount: a line around it.
+    fn small_cover(&mut self, ui: &mut egui::Ui, slot: Rect) {
+        let size = self.cover_size();
+        let picture = mount::fit(size, slot.shrink(1.), ui.pixels_per_point());
+        self.set_cover_dock(Some(picture));
+        ui.painter().rect_stroke(
+            picture,
+            0.,
+            Stroke::new(1., theme::RULE),
+            egui::StrokeKind::Outside,
+        );
+        self.paint_cover(ui, picture);
+    }
+
+    fn paint_cover(&mut self, ui: &egui::Ui, picture: Rect) {
+        if let Some(texture) = self.docked_cover(ui.ctx(), picture.size()) {
+            ui.painter().image(
+                texture.id(),
+                picture,
+                Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+                Color32::WHITE,
+            );
+            self.cover_zoom_button(ui, picture);
+        } else {
+            ui.painter().rect_filled(picture, 0., theme::STAGE);
+            paint_icon(ui.painter(), picture.center(), Icon::Stage, theme::LABEL);
         }
     }
 
@@ -419,18 +464,10 @@ impl PlayerApp {
         let height = ink.height();
         let padding = 10.;
 
-        // Give wrapped credits their measured height before sizing the cover.
-        // Even very long tags leave half the column head available for artwork.
+        // Give wrapped credits their measured height before sizing the board.
         if self.preferences.lyrics.style.cover {
-            let top = area.top() + 16.;
-            // Keep the original 56 pt slot for short credits.
-            let side = (area.bottom() - top - (height + 2. * padding).max(56.))
-                .max(area.height() * 0.5)
-                .min(area.width());
-            let cover =
-                Rect::from_min_size(pos2(area.center().x - side / 2., top), vec2(side, side));
-            self.stage_cover(ui, cover);
-            area.min.y = cover.bottom();
+            // Short credits keep a slot of 56 pt.
+            area.min.y = self.stage_cover(ui, zone, (height + 2. * padding).max(56.));
         } else {
             self.set_cover_dock(None);
         }
@@ -466,11 +503,12 @@ impl PlayerApp {
         let painter = ui.painter_at(bar);
         hline(&painter, bar.left(), bar.right(), bar.bottom(), theme::RULE);
         let center = bar.center().y;
-        let cover = Rect::from_center_size(pos2(bar.left() + 34., center), vec2(40., 40.));
-        self.stage_cover(ui, cover);
         let left = if self.preferences.lyrics.style.cover {
-            cover.right() + 10.
+            let slot = Rect::from_center_size(pos2(bar.left() + 34., center), vec2(40., 40.));
+            self.small_cover(ui, slot);
+            slot.right() + 10.
         } else {
+            self.set_cover_dock(None);
             bar.left() + 14.
         };
         let close = Rect::from_center_size(pos2(bar.right() - 29., center), vec2(30., 30.));

@@ -738,6 +738,80 @@ fn lyrics_render_timed_text_onto_the_scene() {
 }
 
 #[test]
+#[ignore = "requires a GPU to sample the smaller copies of a cover"]
+fn a_fine_drawing_on_the_front_wall_blends_instead_of_breaking_up() {
+    use crate::lyrics::{
+        Assets, Mode, Style, TrackArtwork,
+        layout::{Frame, Pose},
+    };
+    let (device, queue) = device_and_queue();
+    let rect = Rect::from_min_max(pos2(0., 0.), pos2(168., 124.));
+    // Black and white lines one texel wide, many to a pixel on the wall.
+    let lines = (0..512 * 512)
+        .flat_map(|i| [[0, 0, 0, 255], [255; 4]][i % 2])
+        .collect();
+    let data = std::sync::Arc::new(Assets {
+        art: Some(std::sync::Arc::new(TrackArtwork::new([512; 2], lines))),
+        ..Assets::default()
+    });
+    let style = Style {
+        mode: Mode::Subtitles,
+        wall_cover: true,
+        ..Style::default()
+    };
+    let mut layer = Frame::new(data, style, Pose::of(style), 0, 0, rect.aspect_ratio());
+    let camera = Camera::default().with_angles(0., 12.);
+    let (camera, board) = crate::scene3d::screen::place(camera, None, Some(&mut layer), 0);
+    let viewport = layer.scene_rect(rect);
+    let mut mesh = MeshBuilder::default();
+    scene::build(
+        &mut mesh,
+        &camera,
+        viewport.height(),
+        SceneInput {
+            board,
+            ..Default::default()
+        },
+    );
+    let (cover, plane) = (layer.cover.unwrap(), layer.cover_plane());
+    let mut callback = scene_callback(viewport, &camera, &mesh).with_lyrics(Some(layer));
+    callback.rect = rect;
+    let image = render(
+        &device,
+        &queue,
+        wgpu::TextureFormat::Rgba8Unorm,
+        &callback,
+        false,
+    );
+    let pixel = |uv| {
+        let [x, y, _, w] = plane.map(cover.lerp_inside(uv));
+        let (x, y) = (f32::midpoint(1., x / w), f32::midpoint(1., -y / w));
+        rect.lerp_inside(eframe::egui::vec2(x, y)) * 1.5
+    };
+    // The listener's head hides the lower part from behind.
+    let area = Rect::from_two_pos(
+        pixel(eframe::egui::vec2(0.1, 0.1)),
+        pixel(eframe::egui::vec2(0.9, 0.35)),
+    );
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "pixels of the small target"
+    )]
+    let [left, top, right, bottom] =
+        [area.left(), area.top(), area.right(), area.bottom()].map(|v| v as usize);
+    assert!(right > left + 20 && bottom > top + 8, "{area:?}");
+    let levels = (top..bottom)
+        .flat_map(|y| (left..right).map(move |x| (y * WIDTH as usize + x) * 4))
+        .map(|i| image[i]);
+    let (low, high) = levels.fold((u8::MAX, 0), |(low, high), level| {
+        (low.min(level), high.max(level))
+    });
+    // As much black as white in every pixel makes one even grey.
+    assert!(low >= 112 && high <= 144, "{low}..{high}");
+}
+
+#[test]
 #[ignore = "requires a GPU adapter for alternating SDR preview and thumbnail draws"]
 fn playback_bar_thumbnail_shows_levels_without_replacing_the_preview_target() {
     use crate::scene3d::thumbnail;

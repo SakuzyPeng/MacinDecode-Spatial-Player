@@ -130,8 +130,10 @@ fn check_table_rules(
             .map(|p| p.y)
             .collect::<Vec<_>>();
         left.sort_by(f32::total_cmp);
-        assert_eq!(left.len(), 4);
-        for y in left.into_iter().take(if channels == 16 { 4 } else { 1 }) {
+        // The first one closes the cover's board.
+        assert_eq!(left.len(), 5);
+        let table = left.into_iter().skip(1);
+        for y in table.take(if channels == 16 { 4 } else { 1 }) {
             assert!(
                 rules
                     .iter()
@@ -189,6 +191,452 @@ fn art(frame: &egui::FullOutput) -> egui::Rect {
         .expect("sidebar artwork")
 }
 
+/// The board under the column's top band, down to its rule.
+fn board(frame: &egui::FullOutput) -> egui::Rect {
+    let sheet = frame
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Rect(r) if r.brush.is_some() => Some(r.rect),
+            _ => None,
+        })
+        .expect("board");
+    let board = sheet.with_max_y(sheet.bottom() + 1.);
+    assert!((board.top() - shell::TOP_BAND).abs() < 0.01 && board.left().abs() < 0.01);
+    assert!((board.right() - shell::CONTROL_WIDTH + 1.).abs() < 0.01);
+    let ruled = frame.shapes.iter().any(|s| match &s.shape {
+        egui::Shape::LineSegment { points: [a, b], .. } => {
+            [a.y, b.y]
+                .iter()
+                .all(|y| (y + 0.5 - board.bottom()).abs() < 0.01)
+                && a.x <= board.left()
+                && b.x >= board.right()
+        }
+        _ => false,
+    });
+    assert!(ruled, "no rule under {board:?}");
+    board
+}
+
+/// The line around the window and the opening it surrounds.
+fn window(frame: &egui::FullOutput) -> (egui::Rect, egui::Rect) {
+    let line = frame.shapes.iter().find_map(|s| match &s.shape {
+        egui::Shape::Rect(r) if r.stroke.color == crate::theme::MUTED => Some(r.rect),
+        _ => None,
+    });
+    let cut = frame.shapes.iter().find_map(|s| match &s.shape {
+        egui::Shape::Mesh(m) if m.vertices[0].color == crate::theme::BOARD_CUT[0] => {
+            // Each face lists two corners outside, then two of the opening.
+            Some(egui::Rect::from_points(
+                &[2, 3, 10, 11].map(|i| m.vertices[i].pos),
+            ))
+        }
+        _ => None,
+    });
+    (line.expect("line"), cut.expect("cut"))
+}
+
+#[test]
+fn covers_are_mounted_in_line_with_the_buttons_and_portraits_grow_with_the_window() {
+    let shapes = [[24, 24], [36, 24], [22, 36]];
+    let mut boards = Vec::new();
+    for shape in shapes {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, ctx) = load_track(dir.path(), false, shape);
+        for (height, scale) in [
+            (760., 1.),
+            (872., 2.),
+            (872., 1.25),
+            (1200., 1.5),
+            (620., 1.),
+        ] {
+            let mut raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1180., height),
+                )),
+                ..Default::default()
+            };
+            raw.viewports
+                .get_mut(&egui::ViewportId::ROOT)
+                .unwrap()
+                .native_pixels_per_point = Some(scale);
+            let mut frame = ctx.run_ui(raw, |ui| app.draw_stage_column(ui, None));
+            frame.textures_delta.clear();
+            let (board, picture, (line, opening)) = (board(&frame), art(&frame), window(&frame));
+            let pixel = 1. / scale;
+            assert!(picture.expand(0.01).contains_rect(opening));
+            assert!(opening.expand(0.01).contains_rect(picture));
+            // The picture keeps its ratio, centred on what shows of the sheet.
+            let ratio = f32::from(u8::try_from(shape[0]).unwrap())
+                / f32::from(u8::try_from(shape[1]).unwrap());
+            assert!((picture.width() - picture.height() * ratio).abs() < 2.5 * pixel);
+            let sheet = board.with_max_y(board.bottom() - 1.);
+            let off = picture.center() - sheet.center();
+            assert!(off.x.abs() < pixel && off.y.abs() < pixel, "{off:?}");
+            // The line lies halfway between the picture and the nearest edge.
+            for (side, gap) in [
+                (line.left() - sheet.left(), picture.left() - line.left()),
+                (sheet.right() - line.right(), line.right() - picture.right()),
+                (line.top() - sheet.top(), picture.top() - line.top()),
+                (
+                    sheet.bottom() - line.bottom(),
+                    line.bottom() - picture.bottom(),
+                ),
+            ] {
+                assert!(
+                    (gap - 8.).abs() < pixel && side > 8. - pixel,
+                    "{side} {gap}"
+                );
+            }
+            let nearest = (line.left() - sheet.left()).min(line.top() - sheet.top());
+            assert!((nearest - 8.).abs() < 1. || height > 700., "{nearest}");
+            // As wide as the row of buttons in the band above.
+            let buttons = frame
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Rect(r) if r.rect.bottom() < shell::TOP_BAND => Some(r.rect),
+                    _ => None,
+                })
+                .filter(|r| (r.width() - 30.).abs() < 0.1)
+                .fold(egui::Rect::NOTHING, egui::Rect::union);
+            if height > 700. && shape[0] >= shape[1] {
+                assert!((picture.left() - buttons.left()).abs() < pixel);
+                assert!((picture.right() - buttons.right()).abs() < pixel);
+            }
+            boards.push((shape, height, board.bottom(), picture));
+        }
+    }
+    let [square, wide, tall] = [0, 5, 10].map(|i| &boards[i..i + 5]);
+    for ((a, b), c) in square.iter().zip(wide).zip(tall) {
+        // The rule below stays where it is unless the cover is a portrait.
+        assert!((a.2 - b.2).abs() < 0.01 && c.2 >= a.2);
+    }
+    // A taller window shows more of a portrait, a square has all its width.
+    let height = |i: usize| tall[i].3.height();
+    assert!(height(1) > height(0) + 100. && height(3) > height(1));
+    assert!((height(3) * 22. / 36. - 297.).abs() < 2.);
+    assert!(square[..4].iter().all(|s| (s.3.width() - 297.).abs() < 1.));
+    assert!(square[4].3.width() > 210.);
+}
+
+#[test]
+fn narrow_covers_stay_visible_and_clickable_in_the_full_slot() {
+    for shape in [[1600, 100], [1, 2048]] {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, ctx) = load_track(dir.path(), false, shape);
+        app.preferences.lyrics.switch_ms = 0;
+        let _ = ui_frame(&mut app, &ctx, 0., vec![]);
+        let frame = ui_frame(&mut app, &ctx, 0.1, vec![]);
+        let picture = art(&frame);
+        assert!(picture.size().max_elem() > 250.);
+        assert!((1. ..24.).contains(&picture.size().min_elem()));
+        assert_eq!(window(&frame).1, picture);
+        let offset = if shape[0] > shape[1] {
+            egui::vec2(0., 10.)
+        } else {
+            egui::vec2(10., 0.)
+        };
+        click_widget(&mut app, &ctx, picture.center() + offset, 0.2);
+        let _ = ui_frame(&mut app, &ctx, 0.4, vec![]);
+        assert!(ctx.memory(|m| m.top_modal_layer().is_some()), "{shape:?}");
+    }
+}
+
+/// The cover's place on screen and the size of the texture it is drawn from.
+fn drawn(frame: &egui::FullOutput, ctx: &egui::Context) -> (egui::Rect, [usize; 2]) {
+    let (bounds, id) = frame
+        .shapes
+        .iter()
+        .rev()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Mesh(mesh) if mesh.texture_id != egui::TextureId::default() => {
+                Some((mesh.calc_bounds(), mesh.texture_id))
+            }
+            _ => None,
+        })
+        .expect("artwork");
+    (bounds, ctx.tex_manager().read().meta(id).unwrap().size)
+}
+
+#[test]
+fn covers_are_drawn_from_the_smallest_copy_that_is_large_enough() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = load_track(dir.path(), false, [1200, 1200]);
+    app.preferences.lyrics.switch_ms = 0;
+    let frame = |app: &mut PlayerApp, time, scale, events| {
+        let mut raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1180., 760.),
+            )),
+            time: Some(time),
+            events,
+            ..Default::default()
+        };
+        raw.viewports
+            .get_mut(&egui::ViewportId::ROOT)
+            .unwrap()
+            .native_pixels_per_point = Some(scale);
+        let mut frame = ctx.run_ui(raw, |ui| {
+            app.draw_stage_column(ui, None);
+            app.cover_dialog(ui.ctx());
+        });
+        frame.textures_delta.clear();
+        drawn(&frame, &ctx)
+    };
+    let mut time = 0.;
+    for (pane, scale, edge) in [
+        (Pane::NowPlaying, 1., 300),
+        (Pane::NowPlaying, 1.5, 600),
+        (Pane::NowPlaying, 2., 600),
+        (Pane::Queue, 1., 75),
+        (Pane::Queue, 2., 150),
+    ] {
+        app.shell.stage_pane = pane;
+        let _ = frame(&mut app, time, scale, vec![]);
+        let (place, copy) = frame(&mut app, time + 0.1, scale, vec![]);
+        assert_eq!(copy, [edge; 2], "{pane:?} at {scale}x");
+        assert!(place.width() * scale <= 75. || copy[0] < 1200);
+        time += 1.;
+    }
+    // Enlarged, it takes the picture itself.
+    app.shell.stage_pane = Pane::NowPlaying;
+    let (place, _) = frame(&mut app, time, 2., vec![]);
+    for pressed in [true, false] {
+        time += 0.05;
+        let press = vec![
+            Event::PointerMoved(place.center()),
+            Event::PointerButton {
+                pos: place.center(),
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            },
+        ];
+        let _ = frame(&mut app, time, 2., press);
+    }
+    let _ = frame(&mut app, time + 0.5, 2., vec![]);
+    let (large, copy) = frame(&mut app, time + 1., 2., vec![]);
+    assert!(
+        large.width() > 500. && copy == [1200; 2],
+        "{large:?} {copy:?}"
+    );
+}
+
+fn probe_cover(app: &mut PlayerApp, media: crate::playlist::MediaId, key: Option<&str>) {
+    let info = crate::library::MediaInfo {
+        cover: key.map(str::to_owned),
+        ..Default::default()
+    };
+    app.library.media_info.insert(media, info.into());
+}
+
+/// Leave the current request pending without racing the worker.
+fn hold_load(app: &mut PlayerApp, ctx: &egui::Context) {
+    app.lyrics.load = crate::lyrics::Loader::default();
+    app.lyrics.load.request = Some(app.decoder.request_id());
+    app.lyrics.load.path = app.cursor.as_ref().unwrap().entry.source.path().to_owned();
+    app.sync_lyrics(ctx);
+    assert!(app.lyrics.load.pending());
+}
+
+#[test]
+fn a_cached_thumbnail_opens_on_the_first_click_and_upgrades_in_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = load_display_track(dir.path(), true);
+    app.shell.stage_pane = Pane::Queue;
+    app.preferences.lyrics.switch_ms = 0;
+    let media = app.cursor.as_ref().unwrap().entry.media;
+    probe_cover(&mut app, media, Some("cached"));
+    hold_load(&mut app, &ctx);
+    let covers = dir.path().join("covers");
+    std::fs::create_dir_all(&covers).unwrap();
+    for side in [64, 512] {
+        image::DynamicImage::new_rgb8(side, side)
+            .save(crate::library::cover_path(&covers, "cached", side))
+            .unwrap();
+    }
+
+    let deadline = Instant::now() + Duration::from_secs(4);
+    let mut time = 0.;
+    while app.docked_cover(&ctx, egui::Vec2::splat(38.)).is_none() {
+        assert!(Instant::now() < deadline);
+        let _ = ui_frame(&mut app, &ctx, time, vec![]);
+        time += 0.01;
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let (place, size) = drawn(&ui_frame(&mut app, &ctx, time, vec![]), &ctx);
+    assert_eq!(size, [64; 2]);
+    click_widget(&mut app, &ctx, place.center(), time + 0.1);
+    time += 0.2;
+    loop {
+        assert!(Instant::now() < deadline);
+        app.sync_lyrics(&ctx);
+        let frame = ui_frame(&mut app, &ctx, time, vec![]);
+        assert!(ctx.memory(|m| m.top_modal_layer().is_some()));
+        let (bounds, size) = drawn(&frame, &ctx);
+        if size == [512; 2] {
+            assert!(bounds.width() > 500.);
+            break;
+        }
+        time += 0.01;
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn an_album_keeps_its_cover_while_the_next_file_is_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = load_track(dir.path(), false, [24, 36]);
+    let id = app.library.desired_browse.unwrap();
+    for name in ["same.ac4", "other.ac4"] {
+        let path = dir.path().join(name);
+        std::fs::write(&path, [0xac, 0x40, 0]).unwrap();
+        app.library.mutate(Mutation::Add(id, vec![path]));
+        settle(&mut app, &ctx);
+    }
+    let entries = app.library.browse.as_ref().unwrap().entries.clone();
+    let key = crate::library::cover_key(&std::fs::read(dir.path().join("cover.png")).unwrap());
+    app.preferences.lyrics.style.wall_cover = true;
+    app.preferences.lyrics.switch_ms = 0;
+    // The decoder beats the probe on a newly added album.
+    probe_cover(&mut app, entries[0].media, None);
+    let _ = ui_frame(&mut app, &ctx, 0., vec![]);
+    probe_cover(&mut app, entries[0].media, Some(&key));
+    probe_cover(&mut app, entries[1].media, Some(&key));
+    probe_cover(&mut app, entries[2].media, Some("another"));
+    let first = drawn(&ui_frame(&mut app, &ctx, 0.1, vec![]), &ctx);
+    // The next file is still being read, and its cover is the same.
+    let mut time = 1.;
+    let mut switch = |app: &mut PlayerApp, entry: &crate::playlist::Entry| {
+        app.cursor = Some(PlaybackCursor::new(id, entry.clone()));
+        hold_load(app, &ctx);
+        time += 1.;
+        ui_frame(app, &ctx, time, vec![])
+    };
+    let next = switch(&mut app, &entries[1]);
+    assert_eq!(drawn(&next, &ctx), first);
+    assert_eq!(app.display_mode(), crate::lyrics::Mode::Subtitles);
+    let mut front = app.playback_lyrics(&ctx, 1.6).unwrap();
+    let _ = scene3d::screen::place(app.camera, None, Some(&mut front), 0);
+    assert!(front.album_plane.is_some() && front.cover.is_some());
+    assert_eq!(front.assets.art_key.as_ref(), Some(&key));
+    assert!(front.assets.title.is_empty() && front.assets.lyrics.is_none());
+    assert!(app.lyrics.load.pending());
+    // Another album has to wait for its own.
+    let other = switch(&mut app, &entries[2]);
+    assert!(app.playback_lyrics(&ctx, 1.6).is_none());
+    let (_, opening) = window(&other);
+    assert!((opening.width() - opening.height()).abs() < 0.01);
+    let picture = other.shapes.iter().any(|s| {
+        matches!(&s.shape, egui::Shape::Mesh(mesh)
+            if mesh.texture_id != egui::TextureId::default())
+    });
+    assert!(!picture, "the last album's cover is still there");
+}
+
+#[test]
+fn a_scene_without_the_sidebar_can_hold_its_own_cover_until_the_file_arrives() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = load_track(dir.path(), false, [24, 36]);
+    app.preferences.lyrics.style.mode = crate::lyrics::Mode::Page;
+    let first = app.playback_lyrics(&ctx, 1.6).unwrap().assets;
+    assert!(!first.title.is_empty());
+    let media = app.cursor.as_ref().unwrap().entry.media;
+    probe_cover(&mut app, media, first.art_key.as_deref());
+    hold_load(&mut app, &ctx);
+    let pending = app.playback_lyrics(&ctx, 1.6).unwrap().assets;
+    assert!(pending.title.is_empty());
+    assert!(Arc::ptr_eq(
+        first.art.as_ref().unwrap(),
+        pending.art.as_ref().unwrap()
+    ));
+    // A completed load with no artwork supersedes even a matching cached key.
+    std::fs::remove_file(dir.path().join("cover.png")).unwrap();
+    app.lyrics.load = crate::lyrics::Loader::default();
+    app.sync_lyrics(&ctx);
+    until(&mut app, &ctx, |a| !a.lyrics.load.pending());
+    assert!(app.playback_lyrics(&ctx, 1.6).is_none());
+    assert_eq!(app.cover_size(), egui::Vec2::splat(1.));
+}
+
+#[test]
+fn a_rescan_cannot_lend_a_replaced_picture_to_the_old_album() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = load_track(dir.path(), false, [24, 36]);
+    let id = app.library.desired_browse.unwrap();
+    let path = dir.path().join("old.ac4");
+    std::fs::write(&path, [0xac, 0x40, 0]).unwrap();
+    app.library.mutate(Mutation::Add(id, vec![path]));
+    settle(&mut app, &ctx);
+    let entries = app.library.browse.as_ref().unwrap().entries.clone();
+    // The database still lists both tracks under the old cover hash.
+    for entry in &entries {
+        probe_cover(&mut app, entry.media, Some("old"));
+    }
+    let _ = ui_frame(&mut app, &ctx, 0., vec![]);
+    let key = crate::library::cover_key(&std::fs::read(dir.path().join("cover.png")).unwrap());
+    probe_cover(&mut app, entries[0].media, Some(&key));
+    let _ = ui_frame(&mut app, &ctx, 0.1, vec![]);
+    assert_eq!(app.cover_size(), egui::vec2(24., 36.));
+    app.cursor = Some(PlaybackCursor::new(id, entries[1].clone()));
+    hold_load(&mut app, &ctx);
+    assert_eq!(app.cover_size(), egui::Vec2::splat(1.));
+}
+
+#[test]
+fn a_track_without_a_cover_leaves_the_window_empty() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = load_display_track(dir.path(), true);
+    let _ = ui_frame(&mut app, &ctx, 0., vec![]);
+    let frame = ui_frame(&mut app, &ctx, 0.1, vec![]);
+    let (_, opening) = window(&frame);
+    assert!((opening.width() - opening.height()).abs() < 0.01 && opening.width() > 240.);
+    assert!(board(&frame).contains_rect(opening));
+    let filled = frame.shapes.iter().any(|s| {
+        matches!(&s.shape, egui::Shape::Rect(r)
+            if r.fill == crate::theme::STAGE && r.rect == opening)
+    });
+    assert!(filled, "an empty window shows plain paper");
+    // Without the cover the whole head belongs to the credits.
+    app.preferences.lyrics.style.cover = false;
+    let frame = ui_frame(&mut app, &ctx, 0.2, vec![]);
+    assert!(
+        !frame
+            .shapes
+            .iter()
+            .any(|s| { matches!(&s.shape, egui::Shape::Rect(r) if r.brush.is_some()) })
+    );
+}
+
+#[test]
+fn the_cover_beside_a_panel_title_keeps_its_ratio_inside_a_line() {
+    for shape in [[24, 24], [36, 24], [22, 36]] {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, ctx) = load_track(dir.path(), false, shape);
+        app.shell.stage_pane = Pane::Queue;
+        let _ = ui_frame(&mut app, &ctx, 0., vec![]);
+        let frame = ui_frame(&mut app, &ctx, 0.1, vec![]);
+        let picture = art(&frame);
+        let ratio =
+            f32::from(u8::try_from(shape[0]).unwrap()) / f32::from(u8::try_from(shape[1]).unwrap());
+        assert!((picture.width() - picture.height() * ratio).abs() < 2.);
+        assert!((picture.width().max(picture.height()) - 38.).abs() < 0.01);
+        assert!(frame.shapes.iter().any(|s| {
+            matches!(&s.shape, egui::Shape::Rect(r)
+                if r.rect == picture && r.stroke.color == crate::theme::RULE)
+        }));
+        assert!(
+            !frame
+                .shapes
+                .iter()
+                .any(|s| { matches!(&s.shape, egui::Shape::Rect(r) if r.brush.is_some()) })
+        );
+    }
+}
+
 fn credit<'a>(frame: &'a egui::FullOutput, text: &str) -> &'a egui::epaint::TextShape {
     frame
         .shapes
@@ -239,19 +687,7 @@ fn stage_credits_wrap_and_centre_between_artwork_and_table() {
         let mut frame = ctx.run_ui(raw, |ui| app.draw_stage_column(ui, None));
         frame.textures_delta.clear();
         let top = if cover {
-            let image = art(&frame);
-            frame
-                .shapes
-                .iter()
-                .find_map(|s| match &s.shape {
-                    egui::Shape::Rect(r)
-                        if r.fill == crate::theme::STAGE && r.rect.contains_rect(image) =>
-                    {
-                        Some(r.rect.bottom())
-                    }
-                    _ => None,
-                })
-                .unwrap()
+            board(&frame).bottom()
         } else {
             shell::TOP_BAND
         };

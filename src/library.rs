@@ -9,7 +9,7 @@ mod schema;
 mod store;
 mod walk;
 
-pub use cover::{SIZES as COVER_SIZES, path as cover_path};
+pub use cover::{SIZES as COVER_SIZES, key as cover_key, path as cover_path};
 pub use probe::{MediaInfo, Origin};
 #[cfg(test)]
 pub(crate) use schema::tests::v1_fixture;

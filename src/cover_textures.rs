@@ -102,6 +102,29 @@ impl CoverTextures {
         None
     }
 
+    /// Request the preferred size, keeping the best available copy of this
+    /// same cover on screen while the worker reads it.
+    pub fn get_or_cached(
+        &mut self,
+        context: &egui::Context,
+        key: &str,
+        size: u32,
+    ) -> Option<egui::TextureHandle> {
+        self.get(context, key, size).or_else(|| {
+            let mut candidate = (key.to_owned(), size);
+            for edge in crate::library::COVER_SIZES.into_iter().rev() {
+                candidate.1 = edge;
+                if let Some(slot) = self.slots.get_mut(&candidate)
+                    && let Some(texture) = &slot.texture
+                {
+                    slot.used = self.pass;
+                    return Some(texture.clone());
+                }
+            }
+            None
+        })
+    }
+
     fn receive(&mut self, context: &egui::Context) {
         while let Ok((key, image)) = self.results.try_recv() {
             let retry_miss = self.pending.remove(&key).unwrap_or(false);

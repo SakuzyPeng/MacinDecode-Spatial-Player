@@ -4533,6 +4533,14 @@ fn lyrics_follow_playback_across_browsing_seek_reload_and_demo() {
 }
 
 fn load_display_track(directory: &Path, lyrics: bool) -> (PlayerApp, egui::Context) {
+    load_track(directory, lyrics, [12, 8])
+}
+
+fn load_track(
+    directory: &Path,
+    lyrics: bool,
+    [width, height]: [u32; 2],
+) -> (PlayerApp, egui::Context) {
     let (mut app, ctx) = open(directory);
     crate::theme::install(&ctx);
     settle(&mut app, &ctx);
@@ -4541,7 +4549,7 @@ fn load_display_track(directory: &Path, lyrics: bool) -> (PlayerApp, egui::Conte
     if lyrics {
         std::fs::write(path.with_extension("lrc"), "[00:00]line").unwrap();
     } else {
-        image::DynamicImage::new_rgb8(12, 8)
+        image::DynamicImage::new_rgb8(width, height)
             .save(directory.join("cover.png"))
             .unwrap();
     }
@@ -4584,7 +4592,7 @@ fn docked_cover_can_be_enlarged_and_hidden() {
     let _ = ui_frame(&mut app, &ctx, 0.9, vec![]);
     assert!(ctx.memory(|m| m.top_modal_layer().is_none()));
     app.preferences.lyrics.style.cover = false;
-    assert!(app.docked_cover(&ctx).is_none());
+    assert!(app.docked_cover(&ctx, egui::vec2(297., 297.)).is_none());
     assert!(cover(&ui_frame(&mut app, &ctx, 1.0, vec![])).is_none());
 }
 

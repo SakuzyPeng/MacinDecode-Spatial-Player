@@ -131,8 +131,11 @@ file manager. The line under the list is the library's status, with **Retry** wh
 The stage sidebar starts with Back, **Track**, **Queue**, **Stream**, **Status** and the bookmark for the current track.
 Click a warning to open diagnostics. The four rows above playback show codec, output, head tracking and loudness.
 The output row pairs the device with the renderer. Hover over the renderer for its current state.
+The cover keeps its own proportions, set into a window cut out of a sheet of board. A square cover is as wide
+as the buttons above it, a portrait one grows with the window, and without a cover the window stays empty.
+Black bars that belong to the picture itself are shown as they are.
 The title, artist, album and year wrap into centred lines. The whole block sits midway between
-the cover and the table. If the text exceeds the available height, scroll over it to read the rest.
+the board and the table. If the text exceeds the available height, scroll over it to read the rest.
 Click the current value in the table to change the device, head tracking source or normalization mode.
 System spatial audio controls the default device and head orientation. The head source is also read-only
 while Windows uses static speakers for discrete channels.
@@ -472,8 +475,9 @@ current line, fine-tune timing or change the screen settings available in this l
 
 Click artwork to enlarge it and click again
 or press Esc to return. **Album cover** toggles artwork. The player keeps its aspect ratio
-and square corners. It uses embedded JPEG or PNG artwork first, then looks for cover, folder,
-front or album images beside the track.
+and square corners. On the front wall and every display the cover sits in the same kind of window with a fine
+line around it, and so it does in exported video. The player uses embedded JPEG or PNG artwork first, then
+looks for cover, folder, front or album images beside the track.
 
 ### Source and timing
 

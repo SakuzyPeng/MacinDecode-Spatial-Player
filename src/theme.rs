@@ -36,6 +36,16 @@ pub const ACCENT_TEXT: Color32 = Color32::from_rgb(156, 82, 29);
 pub const SIDE: Color32 = Color32::from_rgb(246, 240, 230);
 /// The stage's left column and the playback bar's controls.
 pub const PANEL: Color32 = Color32::from_rgb(244, 237, 226);
+/// The sheet of board a cover is mounted on, a step darker than `PANEL`.
+pub const BOARD: Color32 = Color32::from_rgb(232, 222, 208);
+/// The faces of the cut around the window in that board, lit from above:
+/// top, right, bottom, left.
+pub const BOARD_CUT: [Color32; 4] = [
+    Color32::from_rgb(171, 166, 158),
+    Color32::from_rgb(227, 225, 219),
+    Color32::from_rgb(251, 250, 246),
+    Color32::from_rgb(203, 199, 193),
+];
 /// A pressed toggle; its text is `ACCENT_TEXT`.
 pub const PRESSED: Color32 = Color32::from_rgb(239, 227, 209);
 

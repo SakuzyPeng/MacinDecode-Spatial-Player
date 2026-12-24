@@ -36,6 +36,7 @@ pub(crate) mod library_grid;
 mod library_integration;
 mod lyric_ui;
 pub(crate) mod meter_paint;
+mod mount;
 mod room_settings;
 pub(crate) use room_settings::RoomMatrixUiState;
 mod diagnostics;
@@ -83,6 +84,7 @@ pub struct PlayerApp {
     playlist_ui: playlist_ui::State,
     shell: shell::Shell,
     covers: crate::cover_textures::CoverTextures,
+    board: mount::Board,
     file_picker: Option<library_integration::FilePick>,
     /// The last library folder asked for, for the merge offer.
     folder_request: Option<PathBuf>,
@@ -925,6 +927,7 @@ impl PlayerApp {
             playlist_ui: playlist_ui::State::default(),
             shell: shell::Shell::default(),
             covers,
+            board: mount::Board::default(),
             file_picker: None,
             folder_request: None,
             inspection_media: None,

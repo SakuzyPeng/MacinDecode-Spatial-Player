@@ -272,6 +272,11 @@ including LFE-only frames, without touching the FIFO. `scene3d::thumbnail` sets 
 uses colour to show measured levels. The thumbnail shares the stage's `SceneRenderer` and has a separate
 offscreen target so it can alternate with the SDR export preview without reallocating either target.
 
+The stage column's large cover is mounted by `app::mount`: a sheet of board under the top band and the picture
+at its own ratio in a window cut out of it. `lyrics::paint` cuts the same window into every display, so
+`Frame::cover` is the picture alone and `Frame::mount` what surrounds it; place text beside the mount, not the
+picture. Black bars inside a picture belong to it and are never trimmed.
+
 Only three things open a separate viewport: Bitstream details, Playback diagnostics
 (`draw_bitstream_details_window` / `draw_diagnostics_window` in `app.rs`) and Export Video. Everything
 else is drawn in the main window, whatever its module is called: settings (`app::settings_window`) is a
