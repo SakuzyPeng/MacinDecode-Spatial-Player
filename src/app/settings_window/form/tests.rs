@@ -159,6 +159,31 @@ fn names_and_notes_stand_on_the_same_lines_in_both_halves() {
     assert_eq!(cut_labels(&output), [""; 0]);
 }
 
+#[test]
+fn long_profile_filters_scroll_before_the_result_count() {
+    let ctx = context();
+    let name = "Sennheiser HD 800 S (2020)";
+    let mut query = name.to_owned();
+    let count = "12 / 1234";
+    let output = draw(&ctx, 636., |ui| {
+        let buttons = ["Import…", "Refresh", "Folder"].map(Button::new);
+        filter(ui, &mut query, "Filter…", count, buttons);
+    });
+    let editor = output
+        .shapes
+        .iter()
+        .find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.job.text == name => Some(shape.clip_rect),
+            _ => None,
+        })
+        .expect("visible query");
+    let counter = label_box(&output, count);
+    assert!(
+        editor.width() > 0. && editor.right() < counter.left(),
+        "{editor:?} {counter:?}"
+    );
+}
+
 /// The name turns the switch and takes nothing else with it. A greyed out one
 /// cannot be turned.
 #[test]

@@ -208,7 +208,7 @@ fn draw_settings_band(
                 end = button.left() - form::GAP;
             }
             let hint = tr::settings_search_hint();
-            form::search(ui, field, "settings-search", query, &hint);
+            form::search(ui, field, "settings-search", query, &hint, None);
             let title = search::section_label(section);
             let start = form::title(ui, cell, &title);
             let status = cell.boxed(start, end);

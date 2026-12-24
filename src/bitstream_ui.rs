@@ -410,7 +410,13 @@ fn draw_ready_details(ui: &mut egui::Ui, grid: Readings, report: &InspectionRepo
     let band = rows::band(ui, ui_kit::NAV_CELL_HEIGHT);
     let [.., hide, expand, collapse] = grid.spans(band).map(pages::inset);
     let query = pages::inset(band.with_max_x(grid.parts[0])).with_min_x(band.left() + INSET);
-    rows::filter_box(ui, query, &mut filter.query, &tr::stage_filter_fields());
+    rows::filter_box(
+        ui,
+        query,
+        &mut filter.query,
+        &tr::stage_filter_fields(),
+        None,
+    );
     let tone = if filter.hide_absent {
         Tone::Lit
     } else {

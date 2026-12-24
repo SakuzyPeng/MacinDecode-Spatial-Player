@@ -512,13 +512,32 @@ pub(crate) fn choices<T: Copy + PartialEq>(
 }
 
 /// The same as a box of its own beside boxed buttons, like the search page's.
-pub(crate) fn filter_box(ui: &mut Ui, field: Rect, query: &mut String, hint: &str) {
+pub(crate) fn filter_box(
+    ui: &mut Ui,
+    field: Rect,
+    query: &mut String,
+    hint: &str,
+    count: Option<&str>,
+) {
     let edge = egui::Stroke::new(1., theme::RULE);
     ui.painter()
         .rect(field, 0., theme::SURFACE, edge, egui::StrokeKind::Inside);
     let icon = pos2(field.left() + 16., field.center().y);
     shell::paint_icon(ui.painter(), icon, shell::Icon::Search, theme::LABEL);
-    let inner = field.shrink2(vec2(29., 1.));
+    let mut inner = field.shrink2(vec2(29., 1.));
+    // Reserve room for the count and clear button before the editor lays out
+    // and scrolls its text. On very narrow fields the query takes priority.
+    let count = count.and_then(|text| {
+        let galley =
+            ui.painter()
+                .layout_no_wrap(text.to_owned(), FontId::proportional(11.), theme::LABEL);
+        let end = field.right() - 34. - galley.size().x - 10.;
+        if end < inner.left() + 48. {
+            return None;
+        }
+        inner.max.x = end;
+        Some(galley)
+    });
     // egui centres the line by its box. Set it level with the icon and with
     // the names beside the field.
     let font = egui::TextStyle::Body.resolve(ui.style());
@@ -536,6 +555,11 @@ pub(crate) fn filter_box(ui: &mut Ui, field: Rect, query: &mut String, hint: &st
             .hint_text(hint)
             .vertical_align(egui::Align::Center),
     );
+    if let Some(count) = count {
+        let right = field.right() - if query.is_empty() { 10. } else { 34. };
+        let at = pos2(right - count.size().x, line_top(ui.painter(), field, 11.));
+        ui.painter().galley(at, count, theme::LABEL);
+    }
     if query.is_empty() {
         return;
     }

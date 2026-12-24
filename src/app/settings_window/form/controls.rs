@@ -344,12 +344,19 @@ pub(crate) fn switch_in(
 }
 
 /// A field to look something up in, as high as the buttons beside it.
-pub(crate) fn search(ui: &mut Ui, field: Rect, id: &str, query: &mut String, hint: &str) {
+pub(crate) fn search(
+    ui: &mut Ui,
+    field: Rect,
+    id: &str,
+    query: &mut String,
+    hint: &str,
+    count: Option<&str>,
+) {
     // The editor keeps its id whatever is drawn before it.
     let place = egui::UiBuilder::new().id_salt(id).max_rect(field);
     let mut inner = ui.new_child(place);
     inner.style_mut().override_font_id = Some(FontId::proportional(CONTROL_SIZE));
-    rows::filter_box(&mut inner, field, query, hint);
+    rows::filter_box(&mut inner, field, query, hint, count);
 }
 
 /// Short readings where the buttons of other rows are, each under its name.
@@ -399,11 +406,7 @@ pub(crate) fn filter<const N: usize>(
         place(0).left() - GAP
     };
     let field = cell.boxed(cell.rect.left() + INSET, end);
-    search(ui, field, "list-filter", query, hint);
-    let right = field.right() - if query.is_empty() { GAP } else { 34. };
-    let left = right - text_width(ui, count, NOTE_SIZE);
-    let at = pos2(left, field.center().y);
-    line(ui, at, f32::INFINITY, count, NOTE_SIZE, theme::LABEL);
+    search(ui, field, "list-filter", query, hint, Some(count));
     let id = ui.id().with(("filter", hint));
     std::array::from_fn(|i| buttons[i].show(ui, place(i), id))
 }
