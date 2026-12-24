@@ -183,6 +183,7 @@ fn value_of(frame: &egui::FullOutput, name: &str, label: &str) -> egui::Pos2 {
 fn settings_output_edits_share_device_tracking_and_loudness_without_overwriting_each_other() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, ctx) = open(dir.path());
+    ctx.enable_accesskit();
     configure_output(&mut app, &ctx);
     let _ = ui_frame(&mut app, &ctx, 0., vec![]);
     let frame = ui_frame(&mut app, &ctx, 0.1, vec![]);
@@ -190,7 +191,8 @@ fn settings_output_edits_share_device_tracking_and_loudness_without_overwriting_
     let device = value(&frame, &tr::device_system_default());
     click_widget(&mut app, &ctx, manual, 0.2);
     let menu = ui_frame(&mut app, &ctx, 0.3, vec![]);
-    let fixed = visible_label(&menu, &HeadSource::Off.name()).center();
+    // The live status can still have the same text as the menu option.
+    let fixed = named(&menu, &HeadSource::Off.name());
     click_widget(&mut app, &ctx, fixed, 0.4);
     assert_eq!(app.output.settings().head_source, HeadSource::Off);
 
@@ -201,7 +203,7 @@ fn settings_output_edits_share_device_tracking_and_loudness_without_overwriting_
     let _ = ui_frame(&mut app, &ctx, 0.6, vec![]);
     click_widget(&mut app, &ctx, device, 0.7);
     let menu = ui_frame(&mut app, &ctx, 0.8, vec![]);
-    let default = visible_label(&menu, &tr::device_system_default()).center();
+    let default = named(&menu, &tr::device_system_default());
     click_widget(&mut app, &ctx, default, 0.9);
     assert_eq!(
         app.output.settings().stereo_device,

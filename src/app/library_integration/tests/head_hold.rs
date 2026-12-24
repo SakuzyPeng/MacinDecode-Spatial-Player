@@ -22,6 +22,7 @@ fn stage_device_head_and_loudness_menus_align_and_apply_the_selected_values() {
     use crate::preferences::LevelingMode;
     let dir = tempfile::tempdir().unwrap();
     let (mut app, ctx) = open(dir.path());
+    ctx.enable_accesskit();
     crate::theme::install(&ctx);
     settle(&mut app, &ctx);
     app.shell.enter_stage();
@@ -55,7 +56,9 @@ fn stage_device_head_and_loudness_menus_align_and_apply_the_selected_values() {
     let head = visible_label(&frame, &HeadSource::Manual.tag()).center();
     click_widget(&mut app, &ctx, head, 0.3);
     let menu = ui_frame(&mut app, &ctx, 0.4, vec![]);
-    let fixed = visible_label(&menu, &HeadSource::Off.name()).center();
+    // Until the tracker publishes its first manual pose the status cell can
+    // also say "Fixed orientation". Click the menu control by its accessible name.
+    let fixed = named(&menu, &HeadSource::Off.name());
     click_widget(&mut app, &ctx, fixed, 0.5);
     assert_eq!(app.output.settings().head_source, HeadSource::Off);
     assert_eq!(app.preferences.volume_leveling, LevelingMode::Wait);
@@ -71,7 +74,7 @@ fn stage_device_head_and_loudness_menus_align_and_apply_the_selected_values() {
         0.8,
     );
     let menu = ui_frame(&mut app, &ctx, 0.9, vec![]);
-    let default = visible_label(&menu, &tr::device_system_default()).center();
+    let default = named(&menu, &tr::device_system_default());
     click_widget(&mut app, &ctx, default, 1.1);
     assert_eq!(
         app.output.settings().stereo_device,
