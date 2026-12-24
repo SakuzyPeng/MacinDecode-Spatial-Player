@@ -9,7 +9,7 @@ use egui::{Color32, ColorImage, Mesh, Painter, Rect, Stroke, StrokeKind, Vec2, e
 /// From the picture to the outer edge of the cut.
 const CUT: f32 = 3.;
 /// From the picture to the outer edge of the line around it.
-pub(super) const LINE: f32 = 8.;
+const LINE: f32 = 8.;
 /// The edge of the paper's tile, in physical pixels.
 const TILE: usize = 256;
 

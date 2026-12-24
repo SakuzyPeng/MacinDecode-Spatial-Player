@@ -4592,7 +4592,7 @@ fn docked_cover_can_be_enlarged_and_hidden() {
     let _ = ui_frame(&mut app, &ctx, 0.9, vec![]);
     assert!(ctx.memory(|m| m.top_modal_layer().is_none()));
     app.preferences.lyrics.style.cover = false;
-    assert!(app.docked_cover(&ctx).is_none());
+    assert!(app.docked_cover(&ctx, egui::vec2(297., 297.)).is_none());
     assert!(cover(&ui_frame(&mut app, &ctx, 1.0, vec![])).is_none());
 }
 

@@ -321,6 +321,135 @@ fn covers_are_mounted_in_line_with_the_buttons_and_portraits_grow_with_the_windo
     assert!(square[4].3.width() > 210.);
 }
 
+/// The cover's place on screen and the size of the texture it is drawn from.
+fn drawn(frame: &egui::FullOutput, ctx: &egui::Context) -> (egui::Rect, [usize; 2]) {
+    let (bounds, id) = frame
+        .shapes
+        .iter()
+        .rev()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Mesh(mesh) if mesh.texture_id != egui::TextureId::default() => {
+                Some((mesh.calc_bounds(), mesh.texture_id))
+            }
+            _ => None,
+        })
+        .expect("artwork");
+    (bounds, ctx.tex_manager().read().meta(id).unwrap().size)
+}
+
+#[test]
+fn covers_are_drawn_from_the_smallest_copy_that_is_large_enough() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = load_track(dir.path(), false, [1200, 1200]);
+    app.preferences.lyrics.switch_ms = 0;
+    let frame = |app: &mut PlayerApp, time, scale, events| {
+        let mut raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1180., 760.),
+            )),
+            time: Some(time),
+            events,
+            ..Default::default()
+        };
+        raw.viewports
+            .get_mut(&egui::ViewportId::ROOT)
+            .unwrap()
+            .native_pixels_per_point = Some(scale);
+        let mut frame = ctx.run_ui(raw, |ui| {
+            app.draw_stage_column(ui, None);
+            app.cover_dialog(ui.ctx());
+        });
+        frame.textures_delta.clear();
+        drawn(&frame, &ctx)
+    };
+    let mut time = 0.;
+    for (pane, scale, edge) in [
+        (Pane::NowPlaying, 1., 300),
+        (Pane::NowPlaying, 1.5, 600),
+        (Pane::NowPlaying, 2., 600),
+        (Pane::Queue, 1., 75),
+        (Pane::Queue, 2., 150),
+    ] {
+        app.shell.stage_pane = pane;
+        let _ = frame(&mut app, time, scale, vec![]);
+        let (place, copy) = frame(&mut app, time + 0.1, scale, vec![]);
+        assert_eq!(copy, [edge; 2], "{pane:?} at {scale}x");
+        assert!(place.width() * scale <= 75. || copy[0] < 1200);
+        time += 1.;
+    }
+    // Enlarged, it takes the picture itself.
+    app.shell.stage_pane = Pane::NowPlaying;
+    let (place, _) = frame(&mut app, time, 2., vec![]);
+    for pressed in [true, false] {
+        time += 0.05;
+        let press = vec![
+            Event::PointerMoved(place.center()),
+            Event::PointerButton {
+                pos: place.center(),
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            },
+        ];
+        let _ = frame(&mut app, time, 2., press);
+    }
+    let _ = frame(&mut app, time + 0.5, 2., vec![]);
+    let (large, copy) = frame(&mut app, time + 1., 2., vec![]);
+    assert!(
+        large.width() > 500. && copy == [1200; 2],
+        "{large:?} {copy:?}"
+    );
+}
+
+#[test]
+fn an_album_keeps_its_cover_while_the_next_file_is_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = load_track(dir.path(), false, [24, 36]);
+    let id = app.library.desired_browse.unwrap();
+    for name in ["same.ac4", "other.ac4"] {
+        let path = dir.path().join(name);
+        std::fs::write(&path, [0xac, 0x40, 0]).unwrap();
+        app.library.mutate(Mutation::Add(id, vec![path]));
+        settle(&mut app, &ctx);
+    }
+    let entries = app.library.browse.as_ref().unwrap().entries.clone();
+    for (entry, key) in entries.iter().zip(["album", "album", "another"]) {
+        let info = crate::library::MediaInfo {
+            cover: Some(key.into()),
+            ..Default::default()
+        };
+        app.library.media_info.insert(entry.media, info.into());
+    }
+    let _ = ui_frame(&mut app, &ctx, 0., vec![]);
+    let first = drawn(&ui_frame(&mut app, &ctx, 0.1, vec![]), &ctx);
+    // The next file is still being read, and its cover is the same.
+    let mut time = 1.;
+    let mut switch = |app: &mut PlayerApp, entry: &crate::playlist::Entry| {
+        app.cursor = Some(PlaybackCursor::new(id, entry.clone()));
+        let mut load = crate::lyrics::Loader::default();
+        (load.request, load.path) = (
+            Some(app.decoder.request_id()),
+            entry.source.path().to_owned(),
+        );
+        app.lyrics.load = load;
+        assert!(app.lyrics.load.pending());
+        time += 1.;
+        ui_frame(app, &ctx, time, vec![])
+    };
+    let next = switch(&mut app, &entries[1]);
+    assert_eq!(drawn(&next, &ctx), first);
+    // Another album has to wait for its own.
+    let other = switch(&mut app, &entries[2]);
+    let (_, opening) = window(&other);
+    assert!((opening.width() - opening.height()).abs() < 0.01);
+    let picture = other.shapes.iter().any(|s| {
+        matches!(&s.shape, egui::Shape::Mesh(mesh)
+            if mesh.texture_id != egui::TextureId::default())
+    });
+    assert!(!picture, "the last album's cover is still there");
+}
+
 #[test]
 fn a_track_without_a_cover_leaves_the_window_empty() {
     let dir = tempfile::tempdir().unwrap();

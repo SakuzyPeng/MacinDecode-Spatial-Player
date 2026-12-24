@@ -100,11 +100,6 @@ fn board(zone: Rect, cover: Vec2, credits: f32) -> Rect {
     zone.with_max_y(zone.top() + full.min(room).midpoint(room))
 }
 
-/// An empty window is square.
-fn cover_size(texture: Option<&egui::TextureHandle>) -> Vec2 {
-    texture.map_or(Vec2::splat(1.), egui::TextureHandle::size_vec2)
-}
-
 fn hline(painter: &egui::Painter, left: f32, right: f32, y: f32, colour: Color32) {
     painter.line_segment(
         [pos2(left, y - 0.5), pos2(right, y - 0.5)],
@@ -340,8 +335,7 @@ impl PlayerApp {
     /// The cover on its board, or an empty window without one. Returns where
     /// the credits begin.
     fn stage_cover(&mut self, ui: &mut egui::Ui, zone: Rect, credits: f32) -> f32 {
-        let texture = self.docked_cover(ui.ctx());
-        let size = cover_size(texture.as_ref());
+        let size = self.cover_size();
         let board = board(zone, size, credits);
         let painter = ui.painter_at(board);
         hline(
@@ -358,15 +352,14 @@ impl PlayerApp {
         self.set_cover_dock(visible.then_some(picture));
         if visible {
             mount::window(&painter, picture);
-            self.paint_cover(ui, picture, texture.as_ref());
+            self.paint_cover(ui, picture);
         }
         board.bottom()
     }
 
     /// The cover beside a panel's title, too small to mount: a line around it.
     fn small_cover(&mut self, ui: &mut egui::Ui, slot: Rect) {
-        let texture = self.docked_cover(ui.ctx());
-        let size = cover_size(texture.as_ref());
+        let size = self.cover_size();
         let picture = mount::fit(size, slot.shrink(1.), ui.pixels_per_point());
         self.set_cover_dock(Some(picture));
         ui.painter().rect_stroke(
@@ -375,11 +368,11 @@ impl PlayerApp {
             Stroke::new(1., theme::RULE),
             egui::StrokeKind::Outside,
         );
-        self.paint_cover(ui, picture, texture.as_ref());
+        self.paint_cover(ui, picture);
     }
 
-    fn paint_cover(&mut self, ui: &egui::Ui, picture: Rect, texture: Option<&egui::TextureHandle>) {
-        if let Some(texture) = texture {
+    fn paint_cover(&mut self, ui: &egui::Ui, picture: Rect) {
+        if let Some(texture) = self.docked_cover(ui.ctx(), picture.size()) {
             ui.painter().image(
                 texture.id(),
                 picture,

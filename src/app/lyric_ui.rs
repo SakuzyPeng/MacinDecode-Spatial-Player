@@ -24,6 +24,14 @@ struct Picker {
     future: Pin<Box<dyn Future<Output = Option<rfd::FileHandle>>>>,
 }
 
+/// The cover on screen and the copies of it drawn so far.
+struct Shown {
+    art: Arc<TrackArtwork>,
+    /// What the library calls this cover, once it has read the file.
+    key: Option<String>,
+    copies: Vec<(usize, egui::TextureHandle)>,
+}
+
 #[derive(Default)]
 pub(super) struct PlayerLyrics {
     pub open: bool,
@@ -36,7 +44,7 @@ pub(super) struct PlayerLyrics {
     pub page: usize,
     scroll: f32,
     browse: Option<stage::Browse>,
-    art: Option<(Arc<TrackArtwork>, egui::TextureHandle)>,
+    shown: Option<Shown>,
     zoom: bool,
     /// Freeze the clicked copy's bounds for the entire zoom, including close.
     origin: Option<[egui::Pos2; 4]>,
@@ -93,7 +101,7 @@ impl PlayerApp {
                 });
         });
         if self.lyrics.load.get().is_none() {
-            self.lyrics.art = None;
+            self.release_cover();
             self.lyrics.zoom = false;
             self.lyrics.follow_playback();
         }
@@ -149,7 +157,7 @@ impl PlayerApp {
         let manual = prefs.link(path).map(|l| l.file.clone()).unwrap_or_default();
         let folder = prefs.folder.clone();
         if let Some(media) = self.playback_media() {
-            self.lyrics.art = None;
+            self.release_cover();
             self.lyrics.zoom = false;
             self.lyrics.page = 0;
             self.lyrics.follow_playback();
@@ -261,36 +269,109 @@ impl PlayerApp {
         Some(frame)
     }
 
-    fn cover_texture(&mut self, ctx: &egui::Context) -> Option<egui::TextureHandle> {
-        let art = self.current_assets()?.art.clone()?;
-        if self
-            .lyrics
-            .art
-            .as_ref()
-            .is_none_or(|(a, _)| !Arc::ptr_eq(a, &art))
-        {
-            let image =
-                egui::ColorImage::from_rgba_unmultiplied(art.size.map(|n| n as usize), &art.rgba);
-            self.lyrics.art = Some((
-                art,
-                ctx.load_texture("Album cover", image, egui::TextureOptions::LINEAR),
-            ));
-        }
-        self.lyrics.art.as_ref().map(|(_, t)| t.clone())
+    fn cover_key(&self) -> Option<String> {
+        self.playing_info()?.1.cover.clone()
     }
-    fn cover_or_thumbnail(&mut self, ctx: &egui::Context) -> Option<egui::TextureHandle> {
-        self.cover_texture(ctx).or_else(|| {
-            let (_, info) = self.playing_info()?;
-            self.covers
-                .get(ctx, info.cover.as_deref()?, crate::library::COVER_SIZES[2])
+
+    /// Drop the last track's cover unless this one has the same: an album then
+    /// keeps it on screen while the next file is read.
+    fn release_cover(&mut self) {
+        let key = self.cover_key();
+        self.lyrics
+            .shown
+            .take_if(|shown| key.is_none() || shown.key != key);
+    }
+
+    /// The track's own cover, or until its file is read the same one from the
+    /// last track.
+    fn shown_cover(&mut self) -> Option<&mut Shown> {
+        if let Some(art) = self.current_assets().map(|assets| assets.art.clone()) {
+            let same = match (&self.lyrics.shown, &art) {
+                (Some(shown), Some(art)) => Arc::ptr_eq(&shown.art, art),
+                (shown, art) => shown.is_none() && art.is_none(),
+            };
+            if !same {
+                let key = self.cover_key();
+                self.lyrics.shown = art.map(|art| Shown {
+                    art,
+                    key,
+                    copies: Vec::new(),
+                });
+            }
+        } else {
+            self.release_cover();
+        }
+        self.lyrics.shown.as_mut()
+    }
+
+    /// The proportions of the cover. The library's thumbnails are square, and
+    /// so is an empty window.
+    pub(super) fn cover_size(&mut self) -> egui::Vec2 {
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "cover edges are at most 2048 px"
+        )]
+        self.shown_cover().map_or(egui::Vec2::splat(1.), |shown| {
+            shown.art.size.map(|edge| edge as f32).into()
         })
     }
 
-    pub(super) fn docked_cover(&mut self, ctx: &egui::Context) -> Option<egui::TextureHandle> {
+    /// The track's own cover to be drawn at `size`, in the smallest copy that
+    /// is not enlarged by it.
+    fn cover_texture(
+        &mut self,
+        ctx: &egui::Context,
+        size: egui::Vec2,
+    ) -> Option<egui::TextureHandle> {
+        let shown = self.shown_cover()?;
+        let wanted = size * ctx.pixels_per_point();
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "cover edges are at most 2048 px"
+        )]
+        let level = shown
+            .art
+            .levels()
+            .take_while(|([width, height], _)| {
+                *width as f32 >= wanted.x && *height as f32 >= wanted.y
+            })
+            .count()
+            .saturating_sub(1);
+        if let Some((_, copy)) = shown.copies.iter().find(|(drawn, _)| *drawn == level) {
+            return Some(copy.clone());
+        }
+        let (size, rgba) = shown.art.levels().nth(level)?;
+        let image = egui::ColorImage::from_rgba_unmultiplied(size.map(|n| n as usize), rgba);
+        let copy = ctx.load_texture("Album cover", image, egui::TextureOptions::LINEAR);
+        shown.copies.push((level, copy.clone()));
+        Some(copy)
+    }
+
+    fn cover_or_thumbnail(
+        &mut self,
+        ctx: &egui::Context,
+        size: egui::Vec2,
+    ) -> Option<egui::TextureHandle> {
+        self.cover_texture(ctx, size).or_else(|| {
+            let key = self.cover_key()?;
+            let edge = size.max_elem() * ctx.pixels_per_point();
+            let sizes = crate::library::COVER_SIZES;
+            #[allow(clippy::cast_precision_loss, reason = "thumbnail edges")]
+            let thumbnail = sizes.iter().find(|size| **size as f32 >= edge);
+            self.covers.get(ctx, &key, *thumbnail.unwrap_or(&sizes[2]))
+        })
+    }
+
+    /// The cover to draw at `size` outside the scene.
+    pub(super) fn docked_cover(
+        &mut self,
+        ctx: &egui::Context,
+        size: egui::Vec2,
+    ) -> Option<egui::TextureHandle> {
         if !self.preferences.lyrics.style.cover {
             return None;
         }
-        self.cover_or_thumbnail(ctx)
+        self.cover_or_thumbnail(ctx, size)
     }
 
     pub(super) fn cover_zoom_button(&mut self, ui: &egui::Ui, rect: egui::Rect) {
@@ -322,7 +403,10 @@ impl PlayerApp {
         if !self.lyrics.zoom && amount <= 0. {
             return;
         }
-        let Some(texture) = self.cover_or_thumbnail(ctx) else {
+        let size = self.cover_size();
+        let bounds = ctx.content_rect().size() * 0.77;
+        let size = size * (bounds.x / size.x).min(bounds.y / size.y);
+        let Some(texture) = self.cover_or_thumbnail(ctx, size) else {
             self.lyrics.zoom = false;
             return;
         };
@@ -330,12 +414,7 @@ impl PlayerApp {
             .frame(egui::Frame::NONE)
             .backdrop_color(egui::Color32::from_black_alpha(220).gamma_multiply(amount))
             .show(ctx, |ui| {
-                let size = texture.size_vec2();
-                let bounds = ctx.content_rect().size() * 0.77;
-                let (rect, click) = ui.allocate_exact_size(
-                    size * (bounds.x / size.x).min(bounds.y / size.y),
-                    egui::Sense::click(),
-                );
+                let (rect, click) = ui.allocate_exact_size(size, egui::Sense::click());
                 let end = corners(rect);
                 cover_quad(
                     &ui.painter().with_clip_rect(ctx.content_rect()),
@@ -414,7 +493,8 @@ impl PlayerApp {
         self.lyrics.projected_cover = Some(to);
         if amount < 1.
             && let Some(r) = self.lyrics.dock
-            && let Some(tex) = self.cover_texture(ctx)
+            && let Some(tex) =
+                self.cover_texture(ctx, r.size().max(egui::Rect::from_points(&to).size()))
         {
             let painter = ctx.layer_painter(egui::LayerId::new(
                 egui::Order::Middle,

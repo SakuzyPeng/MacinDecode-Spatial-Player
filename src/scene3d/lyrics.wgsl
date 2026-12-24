@@ -14,13 +14,18 @@ struct Out {
     return Out(p,uv,tint,material,pattern);
 }
 fn pixel(in:Out)->vec4f{
+    // Derivatives have to come before any pixel goes a way of its own.
+    let dx=dpdx(in.uv);
+    let dy=dpdy(in.uv);
     // The album wall and the caption card share this pass. A zoomed
     // wall must stop at the camera viewport, even beyond its front edge.
     if in.material.w>0. && in.p.y>=in.material.w { discard; }
     let kind=in.material.x;
     var ink=in.tint;
     if kind==3.0 {
-        ink*=textureSampleLevel(cover,filtering,in.uv,0.);
+        // A display shows the cover far smaller than the file: take the copy
+        // of the size it is drawn at.
+        ink*=textureSampleGrad(cover,filtering,in.uv,dx,dy);
     } else if kind<0.0 {
         // Architectural slate / paper niche backing: subtle top cove wash,
         // perspective-uniform recess shadow around all four edges, and an
