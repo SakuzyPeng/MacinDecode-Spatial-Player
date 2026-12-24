@@ -274,13 +274,39 @@ fn a_long_relink_offer_can_be_dismissed_at_once_and_scrolls_to_its_last_candidat
 }
 
 fn scanned_album() -> (tempfile::TempDir, PlayerApp, egui::Context) {
+    scan_album_with(|music| {
+        // Two different streams: identical copies would be one song.
+        for (source, name) in [("48000-6ch.ec3", "01 a.ec3"), ("48000-2ch.ec3", "02 b.ec3")] {
+            fs::copy(fixture(source), music.join(name)).unwrap();
+        }
+    })
+}
+
+/// These tests start playback. A missing E-AC-3 decoder would replace the
+/// artist with a warning and cancel the play request before the assertions.
+fn playback_album() -> (tempfile::TempDir, PlayerApp, egui::Context) {
+    #[cfg(any(not(feature = "decode"), feature = "openjoc"))]
+    {
+        scanned_album()
+    }
+    #[cfg(all(feature = "decode", not(feature = "openjoc")))]
+    {
+        use crate::apac::test_media::{caf, fixtures, hex};
+        scan_album_with(|music| {
+            for (name, stream) in ["01 a.caf", "02 b.caf"].into_iter().zip(fixtures()) {
+                let cookie = hex(stream["cookie"].as_str().unwrap());
+                let packet = hex(stream["first"].as_str().unwrap());
+                fs::write(music.join(name), caf(&cookie, &packet, 64)).unwrap();
+            }
+        })
+    }
+}
+
+fn scan_album_with(populate: impl FnOnce(&Path)) -> (tempfile::TempDir, PlayerApp, egui::Context) {
     let dir = tempfile::tempdir().unwrap();
     let music = dir.path().join("Music").join("Album");
     fs::create_dir_all(&music).unwrap();
-    // Two different streams: identical copies would be one song.
-    for (source, name) in [("48000-6ch.ec3", "01 a.ec3"), ("48000-2ch.ec3", "02 b.ec3")] {
-        fs::copy(fixture(source), music.join(name)).unwrap();
-    }
+    populate(&music);
     let (mut app, context) = open(dir.path());
     settle(&mut app, &context);
     let mut settings = app.output.settings().clone();
@@ -301,7 +327,7 @@ fn scanned_album() -> (tempfile::TempDir, PlayerApp, egui::Context) {
 /// browsed list alone.
 #[test]
 fn playing_from_the_library_goes_through_the_now_playing_list() {
-    let (_dir, mut app, context) = scanned_album();
+    let (_dir, mut app, context) = playback_album();
     let browsed = app.library.desired_browse.unwrap();
     let catalog = Arc::clone(&app.library.catalog);
     assert_eq!(catalog.albums.len(), 1);
@@ -812,7 +838,7 @@ fn playing_copy_still_has_bookmark() {
 
 #[test]
 fn the_playback_bar_prefers_edited_titles_and_artists() {
-    let (_dir, mut app, ctx) = scanned_album();
+    let (_dir, mut app, ctx) = playback_album();
     let song = &app.library.catalog.songs[0];
     let media = song.file.media;
     let ids = song.content_ids().map(str::to_owned).collect();
