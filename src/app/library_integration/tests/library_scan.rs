@@ -973,6 +973,10 @@ fn playing_sorted_search_results_enqueues_the_displayed_order() {
 }
 
 fn matching_editions() -> (tempfile::TempDir, PlayerApp, egui::Context) {
+    editions_with_extra_copies(0)
+}
+
+fn editions_with_extra_copies(copies: i64) -> (tempfile::TempDir, PlayerApp, egui::Context) {
     use crate::library::catalog::{self, Row};
     use crate::media::MediaCodec;
     use crate::media::format::{Container, Format};
@@ -983,7 +987,7 @@ fn matching_editions() -> (tempfile::TempDir, PlayerApp, egui::Context) {
     app.library
         .mutate(Mutation::Add(list, vec![versions[0].file.path.clone()]));
     settle(&mut app, &ctx);
-    let rows = versions
+    let mut rows = versions
         .iter()
         .zip([("5.1", 1024), ("7.1", 1664)])
         .map(|(v, (layout, rate))| {
@@ -1014,6 +1018,14 @@ fn matching_editions() -> (tempfile::TempDir, PlayerApp, egui::Context) {
             }
         })
         .collect::<Vec<_>>();
+    for i in 0..copies {
+        let mut copy = rows[1].clone();
+        copy.media = crate::playlist::MediaId(100 + i);
+        copy.path.set_file_name(format!(
+            "02 b - Alternate edition with a long file name {i:02}.ec3"
+        ));
+        rows.push(copy);
+    }
     app.library.catalog = Arc::new(catalog::build(&rows, &[]));
     (dir, app, ctx)
 }
@@ -1123,20 +1135,50 @@ fn file_selection_confirms_only_visible_paths_and_keeps_removed_files_off_rescan
     });
 }
 
+fn open_audition_menu(app: &mut PlayerApp, ctx: &egui::Context) -> egui::FullOutput {
+    ui_frame(app, ctx, 0., vec![]);
+    let frame = ui_frame(app, ctx, 0.1, vec![]);
+    right_click(app, ctx, text_at(&frame, "01 a.ec3").center(), 0.2);
+    let menu = ui_frame(app, ctx, 0.4, vec![]);
+    let pos = text_at(&menu, &tr::library_audition()).center();
+    ui_frame(app, ctx, 0.5, vec![egui::Event::PointerMoved(pos)]);
+    ui_frame(app, ctx, 0.8, vec![]);
+    ui_frame(app, ctx, 1., vec![])
+}
+
+#[test]
+fn playlist_audition_scrolls_to_the_last_version() {
+    let (_dir, mut app, ctx) = editions_with_extra_copies(16);
+    let catalog = Arc::clone(&app.library.catalog);
+    let versions = &catalog.songs[catalog.songs[0].siblings.clone()];
+    assert_eq!(versions.len(), 18);
+    let first = versions[1].file.path.to_string_lossy();
+    let last = versions.last().unwrap().file.path.to_string_lossy();
+    let menu = open_audition_menu(&mut app, &ctx);
+    let pos = visible_label(&menu, &first).center();
+    let visible = |frame: &egui::FullOutput| {
+        painted_text(frame).iter().any(|(label, rect, clip)| {
+            label == &last && clip.contains_rect(*rect) && ctx.content_rect().contains_rect(*rect)
+        })
+    };
+    assert!(!visible(&menu));
+    for step in 1..=16 {
+        let time = 1. + f64::from(step) * 0.2;
+        ui_frame(&mut app, &ctx, time, scroll_at(pos, -240.));
+        if visible(&ui_frame(&mut app, &ctx, time + 0.1, vec![])) {
+            return;
+        }
+    }
+    panic!("last version is unreachable: {last}");
+}
+
 #[test]
 fn playlist_audition_targets_the_other_path_without_replacing_the_saved_file() {
     let (_dir, mut app, ctx) = matching_editions();
     let catalog = Arc::clone(&app.library.catalog);
     let first = &catalog.songs[0].file;
     let second = &catalog.songs[1].file;
-    ui_frame(&mut app, &ctx, 0., vec![]);
-    let frame = ui_frame(&mut app, &ctx, 0.1, vec![]);
-    right_click(&mut app, &ctx, text_at(&frame, "01 a.ec3").center(), 0.2);
-    let menu = ui_frame(&mut app, &ctx, 0.4, vec![]);
-    let pos = text_at(&menu, &tr::library_audition()).center();
-    ui_frame(&mut app, &ctx, 0.5, vec![egui::Event::PointerMoved(pos)]);
-    ui_frame(&mut app, &ctx, 0.8, vec![]);
-    let submenu = ui_frame(&mut app, &ctx, 1., vec![]);
+    let submenu = open_audition_menu(&mut app, &ctx);
     // What it is, over where it is.
     let format = painted_text(&submenu)
         .into_iter()

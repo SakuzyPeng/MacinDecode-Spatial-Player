@@ -325,28 +325,16 @@ pub fn contents(
                             && track.siblings.len() > 1
                         {
                             menu::sub(ui, &tr::library_audition(), |ui| {
-                                menu::heading(ui, &tr::playlist_version_hint());
-                                for alternative in &library.catalog.songs[track.siblings.clone()] {
-                                    if alternative.file.media == entry.media {
-                                        continue;
-                                    }
-                                    let title = format!(
-                                        "{}   {}",
-                                        codec_label(&alternative.format),
-                                        crate::app::layout_text(&alternative.format),
-                                    );
-                                    let path = alternative.file.path.display().to_string();
-                                    let available = !alternative.file.unavailable;
-                                    if menu::file(ui, &title, &path, available).clicked() {
-                                        let mut media: Vec<_> =
-                                            list.entries.iter().map(|e| e.media).collect();
-                                        media[index] = alternative.file.media;
-                                        actions.push(Action::Mutate(Mutation::PlayNow {
-                                            media,
-                                            start: index,
-                                        }));
-                                        ui.close();
-                                    }
+                                let versions = &library.catalog.songs[track.siblings.clone()];
+                                if let Some(chosen) = audition_choice(ui, versions, entry.media) {
+                                    let mut media: Vec<_> =
+                                        list.entries.iter().map(|e| e.media).collect();
+                                    media[index] = chosen;
+                                    actions.push(Action::Mutate(Mutation::PlayNow {
+                                        media,
+                                        start: index,
+                                    }));
+                                    ui.close();
                                 }
                             });
                         }
@@ -515,6 +503,40 @@ pub fn contents(
         },
     );
     actions
+}
+
+/// Keep the explanation pinned while scrolling versions with wrapped paths.
+fn audition_choice(
+    ui: &mut egui::Ui,
+    versions: &[crate::library::catalog::Song],
+    current: MediaId,
+) -> Option<MediaId> {
+    menu::heading(ui, &tr::playlist_version_hint());
+    menu::scroll(ui, 14. * menu::ROW, |ui| {
+        let mut chosen = None;
+        for version in versions {
+            let file = &version.file;
+            if file.media == current {
+                continue;
+            }
+            let title = format!(
+                "{}   {}",
+                codec_label(&version.format),
+                crate::app::layout_text(&version.format),
+            );
+            if menu::file(
+                ui,
+                &title,
+                &file.path.display().to_string(),
+                !file.unavailable,
+            )
+            .clicked()
+            {
+                chosen = Some(file.media);
+            }
+        }
+        chosen
+    })
 }
 
 /// Folder management in Settings.
