@@ -221,17 +221,14 @@ impl Eye {
 
 /// Where the panner's box shows an object at the direction it is heard from.
 ///
-/// Below the ears the floor is nearer than the unit it stands for, so what is
-/// lower than the floor comes up along its own direction until it is on it.
+/// A rotated head-locked source can extend past any wall, even if every
+/// original coordinate was in range. Scale the entire ray to the first
+/// boundary it meets, including the floor below the ears.
 #[must_use]
 pub fn heard_position(position: [f32; 3]) -> [f32; 3] {
-    let clamped = position.map(|axis| axis.clamp(-1.0, 1.0));
-    let floor = params::ROOM_FLOOR_Y;
-    if clamped[1] < floor {
-        clamped.map(|axis| axis * (floor / clamped[1]))
-    } else {
-        clamped
-    }
+    let [x, y, z] = position;
+    let extent = x.abs().max(z.abs()).max(y).max(y / params::ROOM_FLOOR_Y);
+    position.map(|axis| axis / extent.max(1.0))
 }
 
 #[cfg(test)]
@@ -286,8 +283,12 @@ mod tests {
             [-1.0, 0.35, 0.2],
             [0.8, -0.5, -0.6],
             [1.0, -1.0, -1.0],
+            [0.6, 0.0, -1.28],
+            [-1.3, -0.9, 0.5],
+            [0.5, 1.2, 0.7],
         ] {
             let shown = heard_position(position);
+            assert!(shown.iter().all(|v| v.abs() <= 1.0));
             assert!(shown[1] >= params::ROOM_FLOOR_Y - 1e-6, "{shown:?}");
             let unit = |v: [f32; 3]| {
                 let length = dot(v, v).sqrt();
@@ -296,6 +297,26 @@ mod tests {
             for (a, b) in unit(shown).into_iter().zip(unit(position)) {
                 assert!((a - b).abs() < 1e-5, "{position:?} was moved to {shown:?}");
             }
+        }
+    }
+
+    #[test]
+    fn turning_past_a_corner_keeps_a_head_locked_source_in_place() {
+        use crate::scene3d::camera::{Camera, Preset};
+        use eframe::egui::{Pos2, Rect, vec2};
+        let viewport = Rect::from_min_size(Pos2::ZERO, vec2(1920., 1080.));
+        let mut camera = Camera::default();
+        camera.apply_preset(Preset::Listener, viewport.aspect_ratio());
+        camera.advance(1.);
+        let source = [1., 0., -1.];
+        let expected = camera.project(source, viewport);
+        for pose in [[20., 0., 0.], [70., 0., 0.], [74., -58., 10.]] {
+            camera.look(pose);
+            let world = Quaternion::from_euler(pose)
+                .conjugate()
+                .rotate_listener(source);
+            let seen = camera.project(heard_position(world), viewport);
+            assert!(seen.distance(expected) < 0.01, "{pose:?}: {seen:?}");
         }
     }
 
