@@ -6,6 +6,7 @@ use super::{PlayerApp, shell, theme};
 use crate::i18n::tr;
 use crate::shortcuts::{self, Action, Chord, Refusal, Shortcuts};
 use eframe::egui::{self, Color32, Event, Id, Key, Ui, pos2};
+use std::collections::HashSet;
 
 /// The key that is being changed.
 struct Waiting {
@@ -20,47 +21,76 @@ struct Waiting {
 }
 
 #[derive(Default)]
-pub(super) struct KeyChange(Option<Waiting>);
+pub(super) struct KeyChange {
+    waiting: Option<Waiting>,
+    /// A press belongs to the recorder through its release, even when the
+    /// first event finished recording and the new binding allows repeats.
+    captured: HashSet<Key>,
+}
 
 impl KeyChange {
     fn at(&self, action: Action) -> Option<&Waiting> {
-        self.0.as_ref().filter(|waiting| waiting.action == action)
+        self.waiting
+            .as_ref()
+            .filter(|waiting| waiting.action == action)
     }
 
     fn stop(&mut self, ctx: &egui::Context) {
-        if let Some(waiting) = self.0.take()
-            && !waiting.by_key
-        {
-            ctx.memory_mut(|memory| memory.surrender_focus(waiting.id));
+        if let Some(waiting) = self.waiting.take() {
+            ctx.memory_mut(|memory| {
+                if waiting.by_key {
+                    memory.set_focus_lock_filter(waiting.id, egui::EventFilter::default());
+                } else {
+                    memory.surrender_focus(waiting.id);
+                }
+            });
         }
     }
 
-    /// Take all of this pass's keys, so that none of them does anything else.
-    fn take(&mut self, ctx: &egui::Context, keys: &mut Shortcuts) {
+    /// While waiting, take all keys. Afterwards take only the rest of the
+    /// presses we already handled. A release and a new press can share a pass.
+    fn take(&mut self, ctx: &egui::Context, keys: &mut Shortcuts) -> bool {
+        let recording = self.waiting.is_some();
+        if !recording && self.captured.is_empty() {
+            return false;
+        }
         let mut pressed = Vec::new();
         ctx.input_mut(|input| {
             input.events.retain(|event| {
                 pressed.push(match event {
                     Event::Key {
                         key,
-                        pressed: true,
-                        repeat: false,
+                        physical_key,
+                        pressed: down,
+                        repeat,
                         modifiers,
-                        ..
-                    } => (*key, *modifiers),
+                    } => {
+                        let place = physical_key.unwrap_or(*key);
+                        if !down {
+                            return !self.captured.remove(&place) && !recording;
+                        }
+                        if !recording {
+                            return !self.captured.contains(&place);
+                        }
+                        if !self.captured.insert(place) || *repeat {
+                            return false;
+                        }
+                        (*key, *modifiers)
+                    }
+                    _ if !recording => return true,
                     // The clipboard's keys arrive as what they do.
                     Event::Copy => (Key::C, egui::Modifiers::COMMAND),
                     Event::Cut => (Key::X, egui::Modifiers::COMMAND),
                     Event::Paste(_) => (Key::V, egui::Modifiers::COMMAND),
-                    Event::Key { .. } | Event::Text(_) => return false,
+                    Event::Text(_) => return false,
                     _ => return true,
                 });
                 false
             });
         });
         for (key, held) in pressed {
-            let Some(waiting) = &mut self.0 else {
-                return;
+            let Some(waiting) = &mut self.waiting else {
+                break;
             };
             let (action, slot) = (waiting.action, waiting.slot);
             match key {
@@ -80,36 +110,32 @@ impl KeyChange {
                 }
             }
         }
+        recording
     }
 }
 
 impl PlayerApp {
     /// The keys the main window answers to on every page.
     pub(super) fn read_keys(&mut self, ctx: &egui::Context) {
-        if self.take_shortcut_key(ctx) {
+        if !ctx.input(|input| input.focused) {
+            // Window switches can lose key-up events.
+            self.key_change.stop(ctx);
+            self.key_change.captured.clear();
+            return;
+        }
+        if self.shell.page != shell::Page::Settings
+            || self.settings_section != SettingsSection::Shortcuts
+            || !self.settings_query.trim().is_empty()
+        {
+            self.key_change.stop(ctx);
+        }
+        if self.key_change.take(ctx, &mut self.preferences.shortcuts) {
             return;
         }
         self.transport_shortcuts(ctx);
         if let Some(command) = self.head_shortcut(ctx) {
             self.apply_head_command(command, ctx);
         }
-    }
-
-    /// While a shortcut waits for its new key, no key does anything else.
-    /// Returns whether one was waiting.
-    fn take_shortcut_key(&mut self, ctx: &egui::Context) -> bool {
-        if self.key_change.0.is_none() {
-            return false;
-        }
-        let shown = self.shell.page == shell::Page::Settings
-            && self.settings_section == SettingsSection::Shortcuts
-            && self.settings_query.trim().is_empty();
-        if !shown || !ctx.input(|input| input.focused) {
-            self.key_change.stop(ctx);
-            return false;
-        }
-        self.key_change.take(ctx, &mut self.preferences.shortcuts);
-        true
     }
 
     pub(super) fn draw_shortcuts_page(&mut self, ui: &mut Ui) {
@@ -228,7 +254,7 @@ impl PlayerApp {
         {
             change.stop(ui.ctx());
             if waiting != Some(slot) {
-                change.0 = Some(Waiting {
+                change.waiting = Some(Waiting {
                     action,
                     slot,
                     refused: None,
@@ -242,7 +268,7 @@ impl PlayerApp {
             keys.reset(action);
         }
         if take
-            && let Some(waiting) = &change.0
+            && let Some(waiting) = &change.waiting
             && let Some((chord, _)) = waiting.refused
         {
             keys.assign(action, waiting.slot, chord);

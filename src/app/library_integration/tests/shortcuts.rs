@@ -188,6 +188,35 @@ fn held_by(output: &egui::FullOutput) -> Option<String> {
     node.label().map(str::to_owned)
 }
 
+fn key_event(key: Key, pressed: bool) -> Event {
+    Event::Key {
+        key,
+        physical_key: Some(key),
+        pressed,
+        // egui derives repeat from the sequence of presses and releases.
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    }
+}
+
+#[test]
+fn recording_owns_a_held_key_until_release() {
+    let mut window = Window::new();
+    window.app.muted = true;
+    let up = window.label(Action::VolumeUp).unwrap();
+    window.click(&format!("Volume up: {up}"));
+    for _ in 0..3 {
+        window.draw(vec![key_event(Key::U, true)]);
+        assert_eq!(window.label(Action::VolumeUp).as_deref(), Some("U"));
+        assert!(window.app.muted);
+        assert!((window.app.volume - 0.8).abs() < 1e-4);
+    }
+    assert!(window.answers(Key::J, Modifiers::NONE));
+    window.draw(vec![key_event(Key::U, false), key_event(Key::U, true)]);
+    assert!(!window.app.muted);
+    assert!((window.app.volume - 0.85).abs() < 1e-4);
+}
+
 #[test]
 #[cfg(macinrender_output)]
 fn a_key_that_is_recorded_is_not_carried_out() {
@@ -394,15 +423,9 @@ fn a_key_can_be_changed_without_a_mouse() {
     }
     assert_eq!(held_by(&output).as_deref(), Some("Turn left: ←"));
     // Held down, the key that starts it does not count as an answer.
-    let enter = |repeat| Event::Key {
-        key: Key::Enter,
-        physical_key: None,
-        pressed: true,
-        repeat,
-        modifiers: Modifiers::NONE,
-    };
-    window.draw(vec![enter(false)]);
-    window.draw(vec![enter(true)]);
+    window.draw(vec![key_event(Key::Enter, true)]);
+    window.draw(vec![key_event(Key::Enter, true)]);
+    window.draw(vec![key_event(Key::Enter, false)]);
     window.draw(vec![]);
     // The arrows and Tab move nothing while it waits.
     for key in [Key::ArrowRight, Key::Tab] {
@@ -415,6 +438,13 @@ fn a_key_can_be_changed_without_a_mouse() {
     }
     let output = window.press(Key::B, Modifiers::NONE);
     assert_eq!(held_by(&output).as_deref(), Some("Turn left: B"));
+    // The box keeps focus but must release its navigation keys.
+    let output = window.press(Key::Tab, Modifiers::NONE);
+    assert_eq!(held_by(&output).as_deref(), Some("Turn right: →"));
+    window.press(Key::Enter, Modifiers::NONE);
+    window.press(Key::Escape, Modifiers::NONE);
+    let output = window.press(Key::Tab, Modifiers::NONE);
+    assert_eq!(held_by(&output).as_deref(), Some("Look up: ↑"));
 }
 
 /// The sound itself says how loud it is only while something plays, so the
