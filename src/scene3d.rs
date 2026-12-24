@@ -20,6 +20,7 @@ pub mod camera;
 pub mod figure;
 pub mod gpu;
 pub mod head_preview;
+pub mod listener;
 mod lyrics_gpu;
 pub mod mesh;
 pub mod params;

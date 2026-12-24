@@ -247,6 +247,8 @@ pub struct Config {
     pub meters: bool,
     pub right: bool,
     pub hud: bool,
+    /// The plan of what is beside and behind, in the listener's view.
+    pub plan: bool,
     pub room: bool,
     pub readout: MeterReadout,
 }
@@ -293,6 +295,7 @@ impl Default for Config {
             meters: true,
             right: false,
             hud: true,
+            plan: true,
             room: true,
             readout: MeterReadout::Momentary,
         }

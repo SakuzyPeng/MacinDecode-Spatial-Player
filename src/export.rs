@@ -64,6 +64,33 @@ impl Request {
             duration: t.motion_duration(),
         }
     }
+
+    /// Where the listener faces at a sample of the source. Their own view turns
+    /// their head with the picture, so that what it shows is where it sounds.
+    /// Seen from outside they face the front, however the camera moves.
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "camera animation uses display time in seconds"
+    )]
+    fn facing(&self, sample: u64) -> [f32; 3] {
+        let t = self.timeline;
+        let seconds = sample.saturating_sub(t.start) as f64 / f64::from(t.rate);
+        self.settings
+            .camera(self.stage.camera, seconds, t.motion_duration())
+            .listener_pose()
+            .unwrap_or_default()
+    }
+
+    fn binaural<'a>(
+        &self,
+        settings: &'a OutputSettings,
+        facing: &'a dyn Fn(u64) -> [f32; 3],
+    ) -> offline::Binaural<'a> {
+        offline::Binaural {
+            settings,
+            facing: self.stage.camera.is_listener().then_some(facing),
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -349,8 +376,9 @@ fn run_with_cache(
     epoch = Instant::now();
     let mut last = Instant::now();
     progress(&name, 0, epoch);
-    let walk_audio =
-        (job.settings.audio_mode.binaural() && cached_audio.is_none()).then_some(&audio);
+    let facing = |sample| job.facing(sample);
+    let walk_audio = (job.settings.audio_mode.binaural() && cached_audio.is_none())
+        .then(|| job.binaural(&audio, &facing));
     offline::walk(&job.source, t, walk_audio, true, stop, |event| {
         match event {
             Event::Stereo(pcm) => {

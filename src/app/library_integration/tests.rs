@@ -9,6 +9,7 @@ mod export_layout;
 #[cfg(macinrender_output)]
 mod head_hold;
 mod library_scan;
+mod listener_view;
 mod screens;
 #[cfg(macinrender_output)]
 mod settings;
@@ -3049,14 +3050,14 @@ fn a_nameplate_follows_its_cube_into_the_room_and_the_lfe_has_none_there() {
         ..SceneObject::default()
     };
     assert_eq!(
-        crate::app::nameplate_anchor(&object, Some(InRoom::settled(&room))),
+        crate::app::nameplate_anchor(&object, Some(InRoom::settled(&room)), 0.0),
         Some((
             room.place(object.position, object.head_locked, object.screen_reference),
             params::OBJECT_EDGE
         ))
     );
     assert_eq!(
-        crate::app::nameplate_anchor(&object, None),
+        crate::app::nameplate_anchor(&object, None, 0.0),
         Some((
             crate::scene3d::scene::object_world_position(object.position),
             params::OBJECT_EDGE
@@ -3075,9 +3076,10 @@ fn a_nameplate_follows_its_cube_into_the_room_and_the_lfe_has_none_there() {
                     view: &room,
                     progress,
                 }),
+                0.0,
             )
         };
-        assert_eq!(anchor(0.0), crate::app::nameplate_anchor(&lfe, None));
+        assert_eq!(anchor(0.0), crate::app::nameplate_anchor(&lfe, None, 0.0));
         let ([x, y, _], height) = anchor(0.2).expect("half-size cabinet still has a plate");
         assert!((x - expected_x).abs() < 1e-6);
         assert!((height - params::LFE_SLAB_HEIGHT / 2.0).abs() < 1e-6);
@@ -4720,10 +4722,18 @@ fn lyric_header_keeps_controls_in_one_row_and_reclaims_only_the_active_metric_st
             for name in [menu, "..."] {
                 assert!(find(name).is_some(), "{w}: {name} {labels:?}");
             }
-            if w >= 795. {
-                for name in ["Scene relative", "Head locked", "Silent"] {
-                    assert!(find(name).is_some(), "{w}: {name}");
-                }
+            // The views outlast the counters, which are spelled out, then one
+            // word each, then without the silent one, then only in the menu.
+            let counters = [["Scene relative", "Head locked"], ["Scene", "Head"]];
+            let counted = counters.map(|names| names.map(find).iter().all(Option::is_some));
+            let views = ["ISO", "POV"].map(find).iter().all(Option::is_some);
+            assert!(find("Silent").is_none() || counted.contains(&true), "{w}");
+            assert!(find("Silent").is_some() || !counted[0], "{w}");
+            if mode == Mode::Page {
+                assert!(!views && (counted[0] || w < 795.), "{w}: {labels:?}");
+            } else {
+                assert!(views || w < 795., "{w}: {labels:?}");
+                assert!(counted[0] || w < 1080., "{w}: {labels:?}");
             }
             let mut controls = labels
                 .iter()

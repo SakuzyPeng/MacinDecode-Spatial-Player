@@ -34,6 +34,7 @@ mod head_puck;
 mod leveling;
 pub(crate) mod library_grid;
 mod library_integration;
+pub(crate) mod listener_view;
 mod lyric_ui;
 pub(crate) mod meter_paint;
 mod mount;
@@ -186,6 +187,7 @@ pub struct PlayerApp {
     /// What the settings page's search field holds.
     settings_query: String,
     head_camera: ui_kit::HeadCamera,
+    listener_view: listener_view::ListenerView,
     sofa_filter: String,
     hptf_filter: String,
     skin_picker: Option<Pin<Box<dyn Future<Output = Option<rfd::FileHandle>>>>>,
@@ -1003,6 +1005,7 @@ impl PlayerApp {
             settings_section: settings_window::SettingsSection::Output,
             settings_query: String::new(),
             head_camera: ui_kit::HeadCamera::Iso,
+            listener_view: listener_view::ListenerView::default(),
             sofa_filter: String::new(),
             hptf_filter: String::new(),
             skin_picker: None,
@@ -2886,7 +2889,7 @@ impl PlayerApp {
         let compact = width < 795.;
         let camera_available =
             self.scene_renderer_ready && self.display_mode() != crate::lyrics::Mode::Page;
-        let overflow = width < 600. || (camera_available && compact);
+        let mut overflow = width < 600. || (camera_available && compact);
         ui.horizontal(|ui| {
             let gap = if width < 430. {
                 3.
@@ -2907,13 +2910,13 @@ impl PlayerApp {
                 } else {
                     tr::scene_sit_down()
                 };
-                if ui.button(action).clicked() {
+                // From inside there is nobody to see sitting. The button stays,
+                // so that the ones beside it do not move.
+                let seen = !self.camera.is_listener();
+                if ui.add_enabled(seen, egui::Button::new(action)).clicked() {
                     self.listener_seated = !self.listener_seated;
                     ui.ctx().request_repaint();
                 }
-            }
-            if !overflow {
-                tracking_counts(ui, tracking, silent, compact);
             }
             // Measure translated actions before placing the camera group.
             let options = scene_button_space(ui, "...");
@@ -2935,22 +2938,43 @@ impl PlayerApp {
             let left = centre - ui.next_widget_position().x;
             let free = ui.max_rect().right() - centre;
             // Keep the group centred. If the projection pair does not fit,
-            // keep the four views and offer the rest in the View menu.
-            let camera = (camera_available && width >= 580.)
-                .then(|| {
-                    [true, false].into_iter().find_map(|full| {
-                        let tools = Self::camera_tools_width(ui, full);
-                        let wing = tools / 2. + gap;
-                        if left >= wing && free >= wing + actions + lyric_width {
-                            Some((tools, full, false))
-                        } else if left >= wing + lyric_width && free >= wing + actions {
-                            Some((tools, full, true))
-                        } else {
-                            None
-                        }
-                    })
+            // keep the views and offer the rest in the View menu.
+            let groups = [true, false].map(|full| (Self::camera_tools_width(ui, full), full));
+            let place = |left: f32| {
+                groups.into_iter().find_map(|(tools, full)| {
+                    let wing = tools / 2. + gap;
+                    if left >= wing && free >= wing + actions + lyric_width {
+                        Some((tools, full, false))
+                    } else if left >= wing + lyric_width && free >= wing + actions {
+                        Some((tools, full, true))
+                    } else {
+                        None
+                    }
                 })
-                .flatten();
+            };
+            let camera_fits = camera_available && width >= 580.;
+            // The counters make room for the views: spelled out, then in one
+            // word each, then without the silent one, then only in the menu.
+            let mut counters = (silent, compact);
+            if !overflow && camera_fits {
+                let steps = [counters, (silent, true), (None, true)];
+                let fitting = steps.into_iter().find(|(silent, short)| {
+                    let counters = tracking_counts_width(ui, silent.is_some(), *short);
+                    place(left - counters).is_some()
+                });
+                if let Some(fitting) = fitting {
+                    counters = fitting;
+                } else {
+                    overflow = place(left).is_some();
+                }
+            }
+            if !overflow {
+                tracking_counts(ui, tracking, counters.0, counters.1);
+            }
+            // The menu has whatever the row does not.
+            overflow |= counters.0 != silent;
+            let left = centre - ui.next_widget_position().x;
+            let camera = camera_fits.then(|| place(left)).flatten();
             let lyric_left = camera.is_some_and(|(_, _, before)| before);
             if lyric_left {
                 self.lyric_menu(ui);
@@ -3090,8 +3114,58 @@ impl PlayerApp {
         mirror_frame: Option<&crate::scene_view::SceneViewFrame>,
         target_room: Option<scene3d::room::RoomView>,
     ) {
+        let outer = ui.available_rect_before_wrap();
+        self.lyric_drop_zone(ui, outer);
+        if outer.width() <= 40. || outer.height() <= 40. {
+            return;
+        }
+        ui.advance_cursor_after_rect(outer);
+        // The camera and the subtitle band have separate regions and hit
+        // areas. Their contents share a single GPU pass.
+        let inset = 19.;
+        let base = outer.shrink(inset);
+        let mut lyrics = self.playback_lyrics(ui.ctx(), base.aspect_ratio());
+        let (canvas, caption_card) = lyrics.as_mut().map_or((base, None), |layer| {
+            layer.fit_player(outer, inset, self.lyrics.page)
+        });
+        let rect = lyrics.as_ref().map_or(canvas, |f| f.scene_rect(canvas));
+        let page = lyrics.as_ref().is_some_and(|f| f.pose.page >= 1.);
+        let mut surround = outer;
+        surround.max.y = rect.bottom() + inset;
+        ui.painter().rect(
+            surround,
+            0.,
+            theme::STAGE,
+            Stroke::new(1., theme::BORDER),
+            egui::StrokeKind::Inside,
+        );
+        // The subtitle band: flush under the scene, split from it by one rule.
+        if let Some(card) = caption_card {
+            ui.painter().rect_filled(
+                egui::Rect::from_min_max(egui::pos2(card.left(), card.top() - 1.), card.max),
+                0.,
+                theme::SURFACE,
+            );
+            ui.painter().line_segment(
+                [
+                    egui::pos2(card.left(), card.top() - 0.5),
+                    egui::pos2(card.right(), card.top() - 0.5),
+                ],
+                Stroke::new(1., theme::RULE),
+            );
+        }
+        let camera_response = ui.interact(
+            rect,
+            ui.id().with("object-camera"),
+            egui::Sense::click_and_drag(),
+        );
+        if !page {
+            self.drive_camera(ui, &camera_response);
+        }
+        // Only now: a drag in the listener's view has just turned the head, and
+        // whatever is locked to it turns in the same frame.
         let now = Instant::now();
-        let pose = self.output.head_snapshot().pose;
+        let pose = self.stage_pose();
         let room_view = self.room_switch.follow(target_room, pose, now);
         if self.room_switch.moving(now) {
             ui.ctx().request_repaint();
@@ -3112,12 +3186,6 @@ impl PlayerApp {
             None
         };
         let mirror_frame = rotated.as_ref().or(mirror_frame);
-        let outer = ui.available_rect_before_wrap();
-        self.lyric_drop_zone(ui, outer);
-        if outer.width() <= 40. || outer.height() <= 40. {
-            return;
-        }
-        ui.advance_cursor_after_rect(outer);
         // The mirror is gated on the decoder's current playback key, so a frame
         // written before a seek, a source change or a device recovery is
         // rejected rather than drawn and the stage falls back to an empty room.
@@ -3161,48 +3229,6 @@ impl PlayerApp {
         }
         let nameplates = &objects[..nameplate_count];
         let objects = &objects[..object_count];
-        // The camera and the subtitle band have separate regions and hit
-        // areas. Their contents share a single GPU pass.
-        let inset = 19.;
-        let base = outer.shrink(inset);
-        let mut lyrics = self.playback_lyrics(ui.ctx(), base.aspect_ratio());
-        let (canvas, caption_card) = lyrics.as_mut().map_or((base, None), |layer| {
-            layer.fit_player(outer, inset, self.lyrics.page)
-        });
-        let rect = lyrics.as_ref().map_or(canvas, |f| f.scene_rect(canvas));
-        let page = lyrics.as_ref().is_some_and(|f| f.pose.page >= 1.);
-        let mut surround = outer;
-        surround.max.y = rect.bottom() + inset;
-        ui.painter().rect(
-            surround,
-            0.,
-            theme::STAGE,
-            Stroke::new(1., theme::BORDER),
-            egui::StrokeKind::Inside,
-        );
-        // The subtitle band: flush under the scene, split from it by one rule.
-        if let Some(card) = caption_card {
-            ui.painter().rect_filled(
-                egui::Rect::from_min_max(egui::pos2(card.left(), card.top() - 1.), card.max),
-                0.,
-                theme::SURFACE,
-            );
-            ui.painter().line_segment(
-                [
-                    egui::pos2(card.left(), card.top() - 0.5),
-                    egui::pos2(card.right(), card.top() - 0.5),
-                ],
-                Stroke::new(1., theme::RULE),
-            );
-        }
-        let camera_response = ui.interact(
-            rect,
-            ui.id().with("object-camera"),
-            egui::Sense::click_and_drag(),
-        );
-        if !page {
-            self.drive_camera(ui, &camera_response);
-        }
         let (mut camera, mut board) =
             scene3d::screen::place(self.camera, room, lyrics.as_mut(), self.lyrics.page);
         // Only the projected glass claims the wheel. A zoom elsewhere changes
@@ -3232,6 +3258,13 @@ impl PlayerApp {
                 }
             }
         }
+        let on_display = lyrics
+            .as_ref()
+            .zip(camera_response.interact_pointer_pos())
+            .is_some_and(|(f, at)| f.hit(at, canvas).is_some());
+        if !page && self.camera.is_listener() && camera_response.double_clicked() && !on_display {
+            self.face_front(ui.ctx());
+        }
         if self.scene_renderer_ready && rect.width() > 0.0 && rect.height() > 0.0 {
             if page {
                 self.scene_mesh.clear();
@@ -3239,7 +3272,7 @@ impl PlayerApp {
                 scene3d::scene::build(
                     &mut self.scene_mesh,
                     &camera,
-                    rect.height(),
+                    rect.size(),
                     scene3d::scene::SceneInput {
                         board,
                         hide_objects,
@@ -3280,7 +3313,7 @@ impl PlayerApp {
             }
         }
 
-        self.lyric_return_button(ui, canvas);
+        self.lyric_return_button(ui, listener_view::beside_plan(canvas, rect, &self.camera));
         self.lyrics.draw_notice(ui, canvas);
         if page {
             return;
@@ -3296,6 +3329,9 @@ impl PlayerApp {
                 1.0,
                 protected,
             );
+        }
+        if !hide_objects && let Some(side) = listener_view::plan_side(rect) {
+            listener_view::plan(ui.painter(), rect, side, &camera, rect, objects, room, 1.0);
         }
         let view = egui::Rect::from_min_max(canvas.min, rect.max);
         self.scene_aspect = view.width() / view.height().max(f32::EPSILON);
@@ -3372,7 +3408,7 @@ impl PlayerApp {
         scene3d::scene::build(
             &mut self.thumbnail_mesh,
             &camera,
-            rect.height(),
+            rect.size(),
             scene3d::thumbnail::input(&objects[..count], lfe_levels, pose),
         );
         let callback = scene3d::gpu::SceneCallback::new(
@@ -3391,11 +3427,13 @@ impl PlayerApp {
     /// stops carrying depth — so it is worth showing rather than discovering.
     fn draw_camera_readout(&self, ui: &mut egui::Ui, stage: egui::Rect, hidden_objects: usize) {
         let faces = scene3d::mesh::visible_face_count(self.camera.direction());
+        let under = ui.painter().add(egui::Shape::Noop);
+        let mut corner = egui::Rect::from_min_max(stage.left_bottom(), stage.left_bottom());
         if hidden_objects > 0 {
             // The object array is fixed so the audio thread never allocates, so
             // a scene past the budget is genuinely incomplete on screen and has
             // to admit it rather than quietly showing the first twenty.
-            ui.painter().text(
+            corner |= ui.painter().text(
                 egui::pos2(stage.left(), stage.bottom() - 18.0),
                 Align2::LEFT_BOTTOM,
                 tr::stage_more_not_shown(hidden_objects),
@@ -3403,31 +3441,51 @@ impl PlayerApp {
                 theme::WARNING,
             );
         }
-        let text = format!(
-            "{}   az {:.0}°   el {:.0}°   zoom {:.2}   faces/box {faces}",
-            self.camera.projection_mode().label(),
-            self.camera.azimuth_degrees(),
-            self.camera.elevation_degrees(),
-            self.camera.ortho_height(),
-        );
-        ui.painter().text(
+        let listener = self.camera.is_listener();
+        let text = if listener {
+            listener_view::readout(&self.camera)
+        } else {
+            format!(
+                "{}   az {:.0}°   el {:.0}°   zoom {:.2}   faces/box {faces}",
+                self.camera.projection_mode().label(),
+                self.camera.azimuth_degrees(),
+                self.camera.elevation_degrees(),
+                self.camera.ortho_height(),
+            )
+        };
+        corner |= ui.painter().text(
             egui::pos2(stage.left(), stage.bottom() - 4.0),
             Align2::LEFT_BOTTOM,
             text,
             egui::FontId::monospace(10.0),
-            if faces < 3 {
+            if faces < 3 && !listener {
                 theme::WARNING
             } else {
                 theme::MUTED
             },
         );
+        // From inside, the floor runs right under this corner, footprints and
+        // all. The picture gives way to what is written there.
+        let entered = self.camera.entered();
+        if entered > 0.0 {
+            corner.min.y -= 4.0;
+            corner.max.x += 8.0;
+            let ground = theme::STAGE.gamma_multiply(entered);
+            ui.painter()
+                .set(under, egui::Shape::rect_filled(corner, 0.0, ground));
+        }
     }
 
     /// Orbit and pan. Every angle stays reachable — this is an inspection
     /// tool, and a single fixed viewpoint leaves object positions ambiguous.
     fn drive_camera(&mut self, ui: &egui::Ui, response: &egui::Response) {
         let viewport_height = response.rect.height();
-        if response.dragged() {
+        if self.camera.is_listener() {
+            self.drive_listener(ui, response);
+        } else {
+            self.listener_view = listener_view::ListenerView::default();
+        }
+        if response.dragged() && !self.camera.is_listener() {
             self.camera.cancel_animation();
             let delta = response.drag_delta();
             if ui.input(|input| input.modifiers.shift) {
@@ -3467,13 +3525,14 @@ impl PlayerApp {
 
     /// The named viewpoints and the projection as two tool groups in the
     /// scene toolbar (design A), not floating over the scene.
-    fn camera_tools() -> ([String; 5], [String; 2]) {
+    fn camera_tools() -> ([String; 6], [String; 2]) {
         (
             [
                 tr::camera_iso(),
                 tr::camera_top(),
                 tr::camera_back(),
                 tr::camera_side(),
+                tr::camera_listener(),
                 tr::camera_reset(),
             ],
             [
@@ -3492,7 +3551,7 @@ impl PlayerApp {
         presets
             .iter()
             .chain(&projections)
-            .take(if full { 7 } else { 4 })
+            .take(if full { 8 } else { 5 })
             .map(|label| pages::button_width(ui, label) - 24.0 + CAMERA_TOOL_PADDING)
             .sum::<f32>()
             + if full { 6.0 } else { 0. }
@@ -3503,31 +3562,49 @@ impl PlayerApp {
         let (presets, projections) = Self::camera_tools();
         let width = Self::camera_tools_width(ui, full);
         let (area, _) = ui.allocate_exact_size(egui::vec2(width, 30.0), egui::Sense::hover());
+        let views = Preset::ALL.len();
+        let listener = self.camera.is_listener();
         let (group, clicked) = pages::tool_group_padded(
             ui,
             area.left_top(),
-            if full { &presets } else { &presets[..4] },
-            usize::MAX,
+            if full { &presets } else { &presets[..views] },
+            // The others are angles to go to. This one is a view to be in.
+            if listener { views - 1 } else { usize::MAX },
             CAMERA_TOOL_PADDING,
         );
+        let right = pages::tool_group_width(ui, &presets[..views], CAMERA_TOOL_PADDING);
+        let cell = egui::Rect::from_min_max(
+            egui::pos2(
+                group.left()
+                    + pages::tool_group_width(ui, &presets[..views - 1], CAMERA_TOOL_PADDING),
+                group.top(),
+            ),
+            egui::pos2(group.left() + right, group.bottom()),
+        );
+        ui.interact(cell, ui.id().with("listener-view"), egui::Sense::hover())
+            .on_hover_text(self.listener_hint());
         if let Some(index) = clicked {
-            self.apply_camera_choice(
-                [Preset::Iso, Preset::Top, Preset::Back, Preset::Side]
-                    .get(index)
-                    .copied(),
-            );
+            self.apply_camera_choice(Preset::ALL.get(index).copied(), ui.ctx());
         }
         if !full {
             return;
         }
         let mode = self.camera.projection_mode();
-        let (projection, clicked) = pages::tool_group_padded(
-            ui,
-            egui::pos2(group.right() + 6.0, area.top()),
-            &projections,
-            usize::from(mode == ProjectionMode::Perspective),
-            CAMERA_TOOL_PADDING,
-        );
+        // The listener sees in perspective, whatever the view outside is set to.
+        let (projection, clicked) = ui
+            .add_enabled_ui(!listener, |ui| {
+                pages::tool_group_padded(
+                    ui,
+                    egui::pos2(group.right() + 6.0, area.top()),
+                    &projections,
+                    usize::from(listener || mode == ProjectionMode::Perspective),
+                    CAMERA_TOOL_PADDING,
+                )
+            })
+            .inner;
+        if listener {
+            return;
+        }
         ui.interact(projection, ui.id().with("projection"), egui::Sense::hover())
             .on_hover_text(match mode {
                 ProjectionMode::Orthographic => tr::camera_to_perspective(),
@@ -3543,20 +3620,24 @@ impl PlayerApp {
         use scene3d::camera::{Preset, ProjectionMode};
         let (presets, _) = Self::camera_tools();
         menu::sub(ui, &tr::camera_view(), |ui| {
+            let listener = self.camera.is_listener();
             for (index, label) in presets.iter().enumerate() {
-                if menu::item(ui, label).clicked() {
-                    self.apply_camera_choice(
-                        [Preset::Iso, Preset::Top, Preset::Back, Preset::Side]
-                            .get(index)
-                            .copied(),
-                    );
+                let preset = Preset::ALL.get(index).copied();
+                let response = if preset == Some(Preset::Listener) {
+                    menu::choice(ui, label, listener).on_hover_text(self.listener_hint())
+                } else {
+                    menu::item(ui, label)
+                };
+                if response.clicked() {
+                    self.apply_camera_choice(preset, ui.ctx());
                     ui.close();
                 }
             }
             menu::rule(ui);
             let mode = self.camera.projection_mode();
             for wanted in [ProjectionMode::Orthographic, ProjectionMode::Perspective] {
-                if menu::choice(ui, wanted.label(), mode == wanted).clicked() {
+                let chosen = !listener && mode == wanted;
+                if menu::choice_enabled(ui, wanted.label(), chosen, !listener).clicked() {
                     if mode != wanted {
                         self.camera.toggle_projection();
                     }
@@ -3567,11 +3648,31 @@ impl PlayerApp {
     }
 
     /// A preset fitted to the scene as last drawn, or `None` to reset.
-    fn apply_camera_choice(&mut self, preset: Option<scene3d::camera::Preset>) {
+    fn apply_camera_choice(
+        &mut self,
+        preset: Option<scene3d::camera::Preset>,
+        context: &egui::Context,
+    ) {
+        let inside = self.camera.is_listener();
         if let Some(preset) = preset {
             self.camera.apply_preset(preset, self.scene_aspect);
         } else {
             self.camera.reset_view();
+        }
+        if inside && self.camera.is_listener() {
+            // Like any preset, one more press goes back to where it starts.
+            self.face_front(context);
+        } else if inside != self.camera.is_listener() && lyric_ui::reduced(context) {
+            // The eye flies in and out. Not for someone who asked for less.
+            self.camera.advance(1.0);
+        }
+    }
+
+    fn listener_hint(&self) -> String {
+        if self.listener_heading().1 {
+            tr::camera_listener_hint_turns()
+        } else {
+            tr::camera_listener_hint_glance()
         }
     }
 
@@ -4866,12 +4967,13 @@ fn catalog_file(
 fn nameplate_anchor(
     object: &scene3d::scene::SceneObject<'_>,
     room: Option<scene3d::switch::InRoom<'_>>,
+    entered: f32,
 ) -> Option<([f32; 3], f32)> {
     match object.lfe_slot {
         Some((index, count)) => scene3d::scene::LfeCabinet::for_slot(index, count, room)
             .map(|cabinet| (cabinet.centre, cabinet.size[1])),
         None => Some((
-            scene3d::scene::object_position(object, object.position, room),
+            scene3d::scene::object_position(object, object.position, room, entered),
             scene3d::params::OBJECT_EDGE,
         )),
     }
@@ -5533,6 +5635,9 @@ fn scene_button_space(ui: &egui::Ui, label: &str) -> f32 {
         + ui.spacing().item_spacing.x
 }
 
+/// The side of a counter's badge.
+const TRACKING_BADGE: f32 = 28.0;
+
 /// Keep each label and its badge together in the scene title row. On
 /// narrow stages the same counts are available in the options menu.
 fn tracking_counts(
@@ -5579,6 +5684,24 @@ fn tracking_counts(
             tr::count_silent_hint(),
         );
     }
+}
+
+/// How wide [`tracking_counts`] is, with the gap after it.
+fn tracking_counts_width(ui: &egui::Ui, silent: bool, compact: bool) -> f32 {
+    let names = if compact {
+        [tr::count_scene_short(), tr::count_head_short()]
+    } else {
+        [tr::count_scene(), tr::count_head()]
+    };
+    names
+        .into_iter()
+        .chain(silent.then(tr::count_silent))
+        .map(|name| {
+            let font = egui::FontId::proportional(11.);
+            let label = ui.painter().layout_no_wrap(name, font, theme::MUTED);
+            label.size().x + TRACKING_BADGE + 2. * ui.spacing().item_spacing.x
+        })
+        .sum()
 }
 
 /// The same counts as the band above a menu's rows: one cell each, the badge
@@ -5673,7 +5796,8 @@ fn draw_tracking_count_badge(
     colour: Color32,
 ) -> egui::Response {
     let text = count.map_or_else(|| "—".to_owned(), |value| value.to_string());
-    let (rect, response) = ui.allocate_exact_size(egui::Vec2::splat(28.0), egui::Sense::hover());
+    let (rect, response) =
+        ui.allocate_exact_size(egui::Vec2::splat(TRACKING_BADGE), egui::Sense::hover());
     response
         .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, ui.is_enabled(), &text));
     ui.painter().rect_filled(rect, 0.0, fill);

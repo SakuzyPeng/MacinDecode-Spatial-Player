@@ -1357,7 +1357,7 @@ fn stage_camera_group_centres_on_the_scene_between_translated_controls() {
                     .into_iter()
                     .find(|(name, ..)| name == "PERSP")
                     .map_or_else(
-                        || visible_label(&frame, &tr::camera_side()),
+                        || visible_label(&frame, &tr::camera_listener()),
                         |(_, rect, _)| rect,
                     );
                 let group = crate::ui_kit::tests::painted_frame_at(&frame, first.center()).union(

@@ -398,7 +398,7 @@ fn selected_headphone_compensation_changes_offline_samples() {
         offline::walk(
             &PlaybackSource::Demo,
             time,
-            Some(settings),
+            Some(settings.into()),
             false,
             &false.into(),
             |event| {

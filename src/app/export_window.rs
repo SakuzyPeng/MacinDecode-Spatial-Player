@@ -186,7 +186,9 @@ impl PlayerApp {
         let stage = Stage {
             assets,
             title,
-            camera: cfg.base_camera.map_or(self.camera, Camera::from_state),
+            camera: cfg
+                .base_camera
+                .map_or_else(|| self.camera.settled(), Camera::from_state),
             figure: crate::scene3d::figure::Figure::default(),
             seated: self.listener_seated,
             fade_silent: self.fade_silent_objects,
@@ -258,7 +260,7 @@ impl PlayerApp {
                     &mut self.preferences.video_export,
                     &gpu,
                     &render.hdr,
-                    self.camera,
+                    self.camera.settled(),
                 );
                 !w.closing || w.job.is_some()
             },
@@ -439,7 +441,14 @@ fn preview_camera_input(ui: &egui::Ui, rect: Rect, camera: &mut Camera) {
     let response = ui.interact(rect, ui.id().with("camera-drag"), egui::Sense::drag());
     if response.dragged() {
         let d = response.drag_motion();
-        camera.orbit([d.x, d.y]);
+        if let Some(pose) = camera.listener_pose() {
+            camera.look(super::head_puck::turn(
+                pose,
+                camera.listener_turn(d, rect.size()),
+            ));
+        } else {
+            camera.orbit([d.x, d.y]);
+        }
     }
     if response.hovered() {
         let scroll = ui.input(|i| i.smooth_scroll_delta.y);

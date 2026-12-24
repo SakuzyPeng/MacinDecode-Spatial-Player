@@ -56,7 +56,8 @@ impl Plane {
             return None;
         }
         let hit = pos2((p.x * v.y - p.y * v.x) / det, (p.y * u.x - p.x * u.y) / det);
-        rect(0., 0., 1., 1.).contains(hit).then_some(hit)
+        // A plane running past the eye also meets the line of sight behind it.
+        (rect(0., 0., 1., 1.).contains(hit) && self.map(hit)[3] > 0.).then_some(hit)
     }
 }
 
@@ -449,10 +450,12 @@ impl Frame {
             area.right_bottom(),
             area.left_bottom(),
         ];
-        Some(corners.map(|point| {
-            let [x, y, _, w] = self.cover_plane().map(point);
-            stage.min + vec2(1. + x / w, 1. - y / w) * stage.size() * 0.5
-        }))
+        let seen = corners.map(|point| self.cover_plane().map(point));
+        // A corner beside or behind the eye has no place on the stage.
+        if seen.iter().any(|[.., w]| *w < 1e-3) {
+            return None;
+        }
+        Some(seen.map(|[x, y, _, w]| stage.min + vec2(1. + x / w, 1. - y / w) * stage.size() * 0.5))
     }
     pub(super) fn compact_album(&self) -> bool {
         // The style already names the destination. Keep the compact cover

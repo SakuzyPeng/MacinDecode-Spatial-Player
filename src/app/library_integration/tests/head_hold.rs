@@ -141,7 +141,8 @@ fn check_scene_recenter(mode: SpatialBackendKind) {
     let frame = ui_frame(&mut app, &context, 0.1, vec![]);
     let button =
         center(&frame, "Recenter").unwrap_or_else(|| panic!("missing Recenter in {mode:?}"));
-    assert!(button.x > center(&frame, "Head locked").unwrap().x);
+    let counter = ["Head locked", "Head"].map(|name| center(&frame, name));
+    assert!(button.x > counter.into_iter().flatten().next().unwrap().x);
     assert!(button.y < shell::TOP_BAND);
     click_widget(&mut app, &context, button, 0.2);
     until(&mut app, &context, |a| {

@@ -7,9 +7,12 @@
 //! rebuilt every frame anyway (objects move), so it costs nothing, and it keeps
 //! every visual parameter in Rust where a test can reach it.
 
-use eframe::egui::Color32;
+use eframe::egui::{Color32, Vec2};
 
+use super::camera::Camera;
+use super::listener::Eye;
 use super::params;
+use super::switch::mix;
 
 /// Linear-ish RGB used for the colour maths. Kept separate from
 /// [`Color32`] so lerps do not repeatedly round through 8 bits.
@@ -79,11 +82,48 @@ pub struct ViewContext {
     pub direction: [f32; 3],
     /// `1.0` when the view is exactly axis-aligned, `0.0` at a general angle.
     pub degeneracy: f32,
-    /// World units spanned by one egui point at the current zoom.
+    /// World units spanned by one egui point at the current zoom. With an
+    /// [`Self::eye`] that holds only at a distance of one ahead of it.
     pub world_units_per_point: f32,
+    /// The eye, once it is so near that each point has a direction and a scale
+    /// of its own. Seen from outside, the two values above do for all of them.
+    pub eye: Option<Eye>,
     /// Palette anchors, pulled from the theme by the caller.
     pub ink: Rgb,
     pub stage: Rgb,
+}
+
+impl ViewContext {
+    /// The camera's view in a picture of this size, in egui points.
+    pub fn new(camera: &Camera, viewport: Vec2, ink: Color32, stage: Color32) -> Self {
+        let eye = camera.eye(viewport.x / viewport.y.max(f32::EPSILON));
+        Self {
+            direction: camera.direction(),
+            degeneracy: camera.degeneracy(),
+            world_units_per_point: eye.map_or_else(
+                || camera.world_units_per_point(viewport.y),
+                |eye| 2.0 * eye.slope / viewport.y.max(1.0),
+            ),
+            eye,
+            ink: Rgb::from_color32(ink),
+            stage: Rgb::from_color32(stage),
+        }
+    }
+
+    /// Unit vector from `point` toward the eye.
+    pub fn toward_eye(&self, point: [f32; 3]) -> [f32; 3] {
+        self.eye.map_or(self.direction, |eye| {
+            let from = eye.from(point);
+            scale(from, 1.0 / norm(from).max(f32::EPSILON))
+        })
+    }
+
+    /// World units one egui point spans where `point` is.
+    pub fn units_per_point_at(&self, point: [f32; 3]) -> f32 {
+        self.eye.map_or(self.world_units_per_point, |eye| {
+            self.world_units_per_point * eye.depth(point).max(params::LISTENER_NEAR)
+        })
+    }
 }
 
 /// The vertex streams, one per pipeline. They are separate because the
@@ -157,19 +197,27 @@ impl MeshBuilder {
         self.faded.clear();
     }
 
+    pub(super) fn room_surface(&mut self, opacity: f32, draw: impl FnOnce(&mut Self)) {
+        if self.passing(opacity, draw) {
+            self.faded_room_len = self.faded.len();
+        }
+    }
+
+    /// Draw something at `opacity`, as one thing: what is behind its nearest
+    /// surface does not show twice. Whether there was anything of it to draw.
     #[allow(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
         reason = "unit opacity rounded to an 8-bit alpha"
     )]
-    pub(super) fn room_surface(&mut self, opacity: f32, draw: impl FnOnce(&mut Self)) {
+    pub(super) fn passing(&mut self, opacity: f32, draw: impl FnOnce(&mut Self)) -> bool {
         let alpha = (opacity.clamp(0., 1.) * 255.).round() as u8;
         if alpha > 0 {
             self.fade = 255 - alpha;
             draw(self);
             self.fade = 0;
-            self.faded_room_len = self.faded.len();
         }
+        alpha > 0
     }
 
     fn stream(&mut self, layer: Layer) -> &mut Vec<Vertex> {
@@ -340,12 +388,17 @@ impl MeshBuilder {
             .into_iter()
             .take(if double_sided { 2 } else { 1 })
         {
-            let vertices = indices.map(|index| Vertex {
+            let mut vertices = indices.map(|index| Vertex {
                 position: corners[index],
                 emission: 0.0,
                 colour,
             });
-            if rgba[3] == 255 {
+            if self.fade > 0 {
+                for vertex in &mut vertices {
+                    vertex.colour[3] = vertex.colour[3].min(255 - self.fade);
+                }
+                self.faded.extend_from_slice(&vertices);
+            } else if rgba[3] == 255 {
                 self.solid.extend_from_slice(&vertices);
             } else {
                 self.transparent.push(vertices);
@@ -379,6 +432,10 @@ impl MeshBuilder {
         width_points: f32,
         view: &ViewContext,
     ) {
+        if let Some(eye) = view.eye {
+            self.add_line_past(layer, [from, to], colour, width_points, &eye, view);
+            return;
+        }
         let along = sub(to, from);
         let across = cross(along, view.direction);
         let length = norm(across);
@@ -397,6 +454,53 @@ impl MeshBuilder {
             add(from, offset),
             add(to, offset),
             sub(to, offset),
+            bytes,
+        );
+    }
+
+    /// The same hairline for an eye among the lines. Its two ends are at
+    /// different distances and so of different widths in the world, and one of
+    /// them can be behind the eye, where a width means nothing.
+    fn add_line_past(
+        &mut self,
+        layer: Layer,
+        [mut from, mut to]: [[f32; 3]; 2],
+        colour: Rgb,
+        width_points: f32,
+        eye: &Eye,
+        view: &ViewContext,
+    ) {
+        let near = eye.planes()[0];
+        let (first, last) = (eye.depth(from), eye.depth(to));
+        if first <= near && last <= near {
+            return;
+        }
+        let along = sub(to, from);
+        if first < near {
+            from = add(from, scale(along, (near - first) / (last - first)));
+        } else if last < near {
+            to = sub(to, scale(along, (near - last) / (first - last)));
+        }
+        // Across the plane through the line and the eye, which is one plane for
+        // the whole line. Leaning out of the picture it looks narrower than it
+        // is, by its share along the picture.
+        let across = cross(along, eye.from(from));
+        let length = norm(across);
+        if length < 1e-9 {
+            return;
+        }
+        let across = scale(across, 1.0 / length);
+        let lean = dot(across, eye.axes[2]);
+        let half =
+            width_points * view.world_units_per_point / 2.0 * (1.0 - lean * lean).max(0.0).sqrt();
+        let [start, end] = [from, to].map(|point| scale(across, half * eye.depth(point)));
+        let bytes = faded(colour, scale(add(from, to), 0.5), view).to_bytes();
+        self.quad(
+            layer,
+            sub(from, start),
+            add(from, start),
+            add(to, end),
+            sub(to, end),
             bytes,
         );
     }
@@ -422,7 +526,7 @@ impl MeshBuilder {
             return;
         }
         let along = scale(direction, 1.0 / span);
-        let across = cross(along, view.direction);
+        let across = cross(along, view.toward_eye(from));
         let across_length = norm(across);
         if across_length < 1e-9 {
             // Pointing straight at the camera: the arrow has no screen extent,
@@ -431,7 +535,7 @@ impl MeshBuilder {
         }
         let across = scale(across, 1.0 / across_length);
 
-        let unit = view.world_units_per_point;
+        let unit = view.units_per_point_at(from);
         // Never overshoot what it annotates: on a short span the arrow shrinks
         // rather than sticking out past its own target.
         let shaft = (spec.shaft_points * unit).min(span * 0.9);
@@ -567,7 +671,15 @@ fn faded(colour: Rgb, point: [f32; 3], view: &ViewContext) -> Rgb {
     }
     let depth = dot(point, view.direction);
     let amount = (0.5 - depth / params::AIR_PERSPECTIVE_SPAN).clamp(0.0, 1.0);
-    colour.lerp(view.stage, strength * amount)
+    let air = view.eye.map_or(strength * amount, |eye| {
+        let away = (eye.away(point) - params::LISTENER_AIR_START) / params::LISTENER_AIR_SPAN;
+        mix(
+            strength * amount,
+            params::LISTENER_AIR * away.clamp(0.0, 1.0),
+            eye.entered,
+        )
+    });
+    colour.lerp(view.stage, air)
 }
 
 /// How many faces of an axis-aligned box face the viewer along `direction`.
@@ -626,6 +738,7 @@ mod tests {
             direction,
             degeneracy: 0.0,
             world_units_per_point,
+            eye: None,
             ink: Rgb::from_color32(Color32::from_rgb(51, 42, 31)),
             stage: Rgb::from_color32(Color32::from_rgb(248, 243, 234)),
         }

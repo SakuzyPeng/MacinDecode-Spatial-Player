@@ -324,7 +324,7 @@ fn apac_and_fractional_rate_eac3_stay_sample_aligned_in_offline_export() {
         offline::walk(
             &PlaybackSource::Media(MediaSource::new(&path)),
             t,
-            Some(&settings),
+            Some((&settings).into()),
             true,
             &false.into(),
             |event| {

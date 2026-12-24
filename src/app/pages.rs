@@ -526,6 +526,14 @@ pub(super) fn tool_group(
     tool_group_padded(ui, origin, labels, chosen, 20.0)
 }
 
+/// How wide [`tool_group_padded`] draws these labels.
+pub(super) fn tool_group_width(ui: &egui::Ui, labels: &[String], padding: f32) -> f32 {
+    labels
+        .iter()
+        .map(|label| button_width(ui, label) - 24.0 + padding)
+        .sum()
+}
+
 /// [`tool_group`] with `padding` around each label, for narrow columns.
 pub(super) fn tool_group_padded(
     ui: &mut egui::Ui,

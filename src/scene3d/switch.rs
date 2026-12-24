@@ -150,8 +150,9 @@ impl RoomSwitch {
     /// way out. Another room replacing the one shown is a cut, not a switch:
     /// the listener is already seated.
     ///
-    /// `pose` keeps a room being left turned with the head, because its
-    /// head-locked objects are drawn through it until they are back in the box.
+    /// `pose` is the head this frame is drawn by, whichever room that is: one
+    /// being left has its head-locked objects drawn through it until they are
+    /// back in the box.
     pub fn follow(
         &mut self,
         target: Option<RoomView>,
@@ -168,13 +169,11 @@ impl RoomSwitch {
             self.since = Some(now);
             self.entering = entering;
         }
-        match target {
-            Some(room) => self.room = Some(room),
-            None => {
-                if let Some(room) = &mut self.room {
-                    room.turn_with(pose);
-                }
-            }
+        if entering {
+            self.room = target;
+        }
+        if let Some(room) = &mut self.room {
+            room.turn_with(pose);
         }
         let progress = self.progress(now);
         if !self.entering && progress <= 0.0 {

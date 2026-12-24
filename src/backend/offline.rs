@@ -78,6 +78,25 @@ pub fn check_cancel(stop: &AtomicBool) -> Result<(), String> {
     }
 }
 
+/// What a [`walk`] renders to stereo.
+#[cfg(video_export)]
+#[derive(Clone, Copy)]
+pub struct Binaural<'a> {
+    pub settings: &'a OutputSettings,
+    /// Where the listener faces at a sample of the source: yaw, pitch and roll.
+    /// Without it they face the front throughout.
+    pub facing: Option<&'a dyn Fn(u64) -> [f32; 3]>,
+}
+#[cfg(video_export)]
+impl<'a> From<&'a OutputSettings> for Binaural<'a> {
+    fn from(settings: &'a OutputSettings) -> Self {
+        Self {
+            settings,
+            facing: None,
+        }
+    }
+}
+
 struct AudioStream<'a> {
     settings: &'a OutputSettings,
     session: OfflineSession,
@@ -89,6 +108,8 @@ struct AudioStream<'a> {
     input: i64,
     signature: Option<SceneSignature>,
     buffer: Vec<f32>,
+    #[cfg(video_export)]
+    pose: [f32; 3],
 }
 impl<'a> AudioStream<'a> {
     fn new(
@@ -127,7 +148,28 @@ impl<'a> AudioStream<'a> {
             input: 0,
             signature: None,
             buffer: vec![0.0; 4096 * channels],
+            #[cfg(video_export)]
+            pose: [0.; 3],
         })
+    }
+
+    /// Face the listener this way for the input submitted from here on. A
+    /// listener who does not turn costs nothing: the renderer keeps its queue.
+    #[cfg(video_export)]
+    fn face(
+        &mut self,
+        pose: [f32; 3],
+        stop: &AtomicBool,
+        sink: &mut impl FnMut(&[f32]) -> Result<(), String>,
+    ) -> Result<(), String> {
+        if pose.map(f32::to_bits) == self.pose.map(f32::to_bits) {
+            return Ok(());
+        }
+        while !self.session.face(pose)? {
+            self.wait(stop, sink)?;
+        }
+        self.pose = pose;
+        Ok(())
     }
 
     fn pull(
@@ -249,7 +291,7 @@ impl<'a> AudioStream<'a> {
 pub fn walk(
     source: &PlaybackSource,
     t: Timeline,
-    settings: Option<&OutputSettings>,
+    audio: Option<Binaural<'_>>,
     pictures: bool,
     stop: &AtomicBool,
     mut sink: impl FnMut(Event) -> Result<(), String>,
@@ -266,7 +308,9 @@ pub fn walk(
     let origin = std::time::Instant::now();
     let mut view: Option<ScenePreview> = None;
     // Video export always requests a stereo headphone render.
-    let settings = settings.cloned().map(|mut settings| {
+    let facing = audio.and_then(|audio| audio.facing);
+    let settings = audio.map(|audio| {
+        let mut settings = audio.settings.clone();
         settings.mode = SpatialBackendKind::SafBinaural;
         settings
     });
@@ -318,10 +362,14 @@ pub fn walk(
                     t,
                 )?);
             }
-            audio
-                .as_mut()
-                .unwrap()
-                .submit(&block, &sig, end, stop, &mut |pcm| sink(Event::Stereo(pcm)))?;
+            let audio = audio.as_mut().unwrap();
+            let mut stereo = |pcm: &[f32]| sink(Event::Stereo(pcm));
+            if let Some(facing) = facing {
+                // One heading for the block, from its middle. That is a few
+                // hundredths of a second, and the filters fade between them.
+                audio.face(facing(position.midpoint(limit)), stop, &mut stereo)?;
+            }
+            audio.submit(&block, &sig, end, stop, &mut stereo)?;
         }
         if pictures {
             if view.as_ref().is_some_and(|v| !v.matches_signature(&sig)) {
@@ -600,7 +648,7 @@ mod tests {
             walk(
                 &source,
                 t,
-                Some(&settings),
+                Some((&settings).into()),
                 false,
                 &AtomicBool::default(),
                 |event| {
@@ -639,7 +687,7 @@ mod tests {
         walk(
             &PlaybackSource::Demo,
             t,
-            Some(&settings),
+            Some((&settings).into()),
             true,
             &AtomicBool::new(false),
             |event| {
@@ -664,5 +712,59 @@ mod tests {
         assert!(measured);
         let fractional = Timeline { rate: 44_100, ..t };
         assert_eq!(fractional.sample(120) - t.start, 44_100);
+    }
+
+    /// A stretch of the demo for a listener who faces this way.
+    fn heard(facing: Option<&dyn Fn(u64) -> [f32; 3]>) -> Vec<f32> {
+        let settings = OutputSettings {
+            sofa: super::super::TEST_SOFA.into(),
+            binaural_renderer: super::super::BinauralRenderer::SafHrtf,
+            ..Default::default()
+        };
+        let mut samples = Vec::new();
+        walk(
+            &PlaybackSource::Demo,
+            Timeline {
+                start: 4_800,
+                end: 28_800,
+                rate: 48_000,
+                fps: 30,
+            },
+            Some(Binaural {
+                settings: &settings,
+                facing,
+            }),
+            false,
+            &AtomicBool::new(false),
+            |event| {
+                if let Event::Stereo(pcm) = event {
+                    samples.extend_from_slice(pcm);
+                }
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(samples.len(), 2 * 24_000);
+        samples
+    }
+
+    #[test]
+    fn the_listener_turns_in_the_block_the_picture_turns_in_every_time() {
+        // For a while after a heading the renderer works in shorter pieces,
+        // which only rounds differently, some 150 dB down.
+        const ALIKE: f32 = 1e-6;
+        let apart = |a: &[f32], b: &[f32]| a.iter().zip(b).position(|(a, b)| (a - b).abs() > ALIKE);
+        let front = heard(None);
+        assert_eq!(apart(&heard(Some(&|_| [0.; 3])), &front), None);
+        let left = heard(Some(&|_| [90., 0., 0.]));
+        assert!(apart(&left, &front).is_some());
+
+        // Everything before the turn is through before the heading changes, so
+        // it does not depend on how far ahead of the renderer the walk is.
+        let turning = |sample: u64| [if sample < 16_800 { 90. } else { 0. }, 0., 0.];
+        let turned = heard(Some(&turning));
+        assert_eq!(apart(&heard(Some(&turning)), &turned), None);
+        let frame = apart(&turned, &left).expect("the turn is heard") / 2;
+        assert!((12_000 - 2_048..12_000 + 2_048).contains(&frame), "{frame}");
     }
 }

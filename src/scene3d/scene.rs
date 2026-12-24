@@ -10,9 +10,11 @@ mod channel_font;
 
 use crate::room_package::Surface;
 use crate::theme;
+use eframe::egui::Vec2;
 
 use super::camera::Camera;
 use super::figure::{Figure, PartTone, Stance};
+use super::listener::heard_position;
 use super::mesh::{ArrowSpec, Layer, MeshBuilder, Rgb, ViewContext, shade_face};
 use super::params;
 use super::room::{GridWeight, RoomView};
@@ -120,18 +122,30 @@ pub struct SceneInput<'a> {
 /// Partway through the switch between the two, the object is on its way from
 /// one to the other. A head-locked object is turned with the head in both, so
 /// it travels straight rather than swinging round.
+///
+/// `entered` is [`Camera::entered`]: on the way into the listener's head the
+/// box gives up its low ceiling, so that an object is seen where it is heard.
+/// The modelled room has been showing exactly that all along.
 #[must_use]
 pub fn object_position(
     object: &SceneObject<'_>,
     position: [f32; 3],
     room: Option<InRoom<'_>>,
+    entered: f32,
 ) -> [f32; 3] {
+    let in_box = |position| {
+        mix3(
+            object_world_position(position),
+            heard_position(position),
+            entered,
+        )
+    };
     let Some(InRoom {
         view: room,
         progress,
     }) = room
     else {
-        return object_world_position(position);
+        return in_box(position);
     };
     let placed = room.place_element(
         object.element_id,
@@ -143,7 +157,7 @@ pub fn object_position(
     if morph >= 1.0 {
         return placed;
     }
-    let boxed = object_world_position(if object.head_locked {
+    let boxed = in_box(if object.head_locked {
         room.turned_with_head(position)
     } else {
         position
@@ -165,40 +179,40 @@ pub(super) const PANNER_BOX: ([f32; 3], [f32; 3]) = (
     [ROOM_HALF_WIDTH, CEILING_Y, ROOM_HALF_DEPTH],
 );
 
-/// Build one frame of geometry into `mesh`, which is cleared first.
-pub fn build(
-    mesh: &mut MeshBuilder,
-    camera: &Camera,
-    viewport_height_points: f32,
-    input: SceneInput<'_>,
-) {
+/// The box as this view draws it. The ceiling's height is only the diagram's,
+/// so it goes up to where it is heard as the eye comes in.
+fn panner_box(view: &ViewContext) -> ([f32; 3], [f32; 3]) {
+    let (low, mut high) = PANNER_BOX;
+    high[1] = mix(high[1], 1.0, view.eye.map_or(0.0, |eye| eye.entered));
+    (low, high)
+}
+
+/// Build one frame of geometry into `mesh`, which is cleared first. `viewport`
+/// is the picture's size in egui points.
+pub fn build(mesh: &mut MeshBuilder, camera: &Camera, viewport: Vec2, input: SceneInput<'_>) {
     mesh.clear();
     mesh.hide_floor_marks = input.hide_floor_marks;
-    let view = ViewContext {
-        direction: camera.direction(),
-        degeneracy: camera.degeneracy(),
-        world_units_per_point: camera.world_units_per_point(viewport_height_points),
-        ink: Rgb::from_color32(theme::INK),
-        stage: Rgb::from_color32(theme::STAGE),
-    };
+    let view = ViewContext::new(camera, viewport, theme::INK, theme::STAGE);
 
     let stages =
         Stages::at(input.room.map_or(0.0, |room| room.progress)).with_seating(input.seating);
     let stance = if let Some(inside) = input.room {
         add_switching_room(mesh, inside, stages, &view, input.board.and_then(|b| b.cut))
     } else {
-        add_panner_box(mesh, PANNER_BOX, &view);
+        add_panner_box(mesh, panner_box(&view), &view);
         add_floor_grid(mesh, |point| point, 0.0, &view);
         add_listener_seat(mesh, Stance::standing(FLOOR_Y), FLOOR_Y, stages, &view)
     };
     if let Some(board) = input.board {
         mesh.room_surface(board.opacity, |mesh| board.shell(mesh, &view));
     }
-    if let Some(skin) = input.skin {
-        skin.draw(mesh, input.figure, stance, &view);
-    } else {
-        add_figure(mesh, input.figure, stance, &view);
-    }
+    mesh.passing(figure_opacity(&view), |mesh| {
+        if let Some(skin) = input.skin {
+            skin.draw(mesh, input.figure, stance, &view);
+        } else {
+            add_figure(mesh, input.figure, stance, &view);
+        }
+    });
     if input.hide_objects {
         mesh.sort_transparent(view.direction);
         return;
@@ -248,6 +262,15 @@ pub fn build(
     }
     mesh.emission = 0.0;
     mesh.sort_transparent(view.direction);
+}
+
+/// How much of the listener is left to see. The eye comes in through the back
+/// of their head, and nobody sees their own.
+fn figure_opacity(view: &ViewContext) -> f32 {
+    view.eye.map_or(1.0, |eye| {
+        let away = eye.away([0.0; 3]) - params::LISTENER_FIGURE_GONE;
+        (away / params::LISTENER_FIGURE_SPAN).clamp(0.0, 1.0)
+    })
 }
 
 /// The listener.
@@ -393,7 +416,7 @@ fn add_switching_room(
         // The ruler goes with the floor onto the room's, fading as it goes, so
         // the room's own can take over.
         let (room_low, room_high) = room.bounds();
-        let (low, high) = PANNER_BOX;
+        let (low, high) = panner_box(view);
         let onto = |[x, _, z]: [f32; 3]| {
             let across = |value: f32, axis: usize| {
                 let share = (value - low[axis]) / (high[axis] - low[axis]);
@@ -427,10 +450,12 @@ fn add_listener_seat(
         return standing;
     }
     let seated = Stance::seated(standing.unit);
-    for part in seated.seat(floor) {
-        let (centre, size) = grown(part.centre, part.size, stages.seat, floor);
-        mesh.add_oriented_box(centre, size, part.axes, seat_tone_colour(part.tone), view);
-    }
+    mesh.passing(figure_opacity(view), |mesh| {
+        for part in seated.seat(floor) {
+            let (centre, size) = grown(part.centre, part.size, stages.seat, floor);
+            mesh.add_oriented_box(centre, size, part.axes, seat_tone_colour(part.tone), view);
+        }
+    });
     Stance::sitting(standing, seated, stages.sit, floor)
 }
 
@@ -547,7 +572,7 @@ fn add_room_view(
         view,
     );
     for surface in Surface::ALL {
-        let opacity = RoomView::surface_opacity(surface, view.direction);
+        let opacity = room.opacity(surface, view.direction, view.eye.as_ref());
         mesh.room_surface(opacity, |mesh| {
             let inward = RoomView::inward(surface);
             if surface == Surface::Floor {
@@ -653,7 +678,7 @@ fn add_room_lines(
 /// in the depth buffer even when an edge is painted the background colour.
 fn add_switching_box(mesh: &mut MeshBuilder, room: &RoomView, stages: Stages, view: &ViewContext) {
     let (unit_low, unit_high) = room.unit_bounds();
-    let (low, high) = PANNER_BOX;
+    let (low, high) = panner_box(view);
     if stages.rise <= 0.0 {
         add_panner_box(
             mesh,
@@ -811,7 +836,8 @@ fn add_object(
     screen: Option<(&super::screen::Board, &Camera)>,
     view: &ViewContext,
 ) {
-    let [x, y, z] = object_position(object, object.position, room);
+    let entered = view.eye.map_or(0.0, |eye| eye.entered);
+    let [x, y, z] = object_position(object, object.position, room, entered);
     let floor = floor_of(room);
     let edge = params::OBJECT_EDGE;
     let level = highlight(object.loudness);
@@ -819,7 +845,9 @@ fn add_object(
     if matches!(levels, LevelDisplay::Colour { .. }) {
         base = level_tint(base, level, view);
     }
-    mesh.fade = screen.map_or(0, |(board, camera)| board.object_fade(camera, [x, y, z]));
+    mesh.fade = screen
+        .map_or(0, |(board, camera)| board.object_fade(camera, [x, y, z]))
+        .max(clearance(view, [x, y, z]));
     // The digits and every channel lamp share the cube's HDR level. Unlit
     // cells approach the face colour as their projected size falls below a
     // point, so drawing them at stage brightness would flash when they vanish.
@@ -882,6 +910,18 @@ fn add_object(
     } else {
         mesh.add_floor_mark(x, z, gain_edge, floor, mark, view);
     }
+}
+
+/// The alpha a cube gives up as it passes the listener's face.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a share of an 8-bit alpha"
+)]
+fn clearance(view: &ViewContext, centre: [f32; 3]) -> u8 {
+    view.eye.map_or(0, |eye| {
+        (params::LISTENER_CLEAR_FADE * eye.crowding(centre)).round() as u8
+    })
 }
 
 /// Seven deliberately separated display segments: top, upper-left,
@@ -1161,6 +1201,7 @@ fn add_trail(
     // object's trail was invisible. Age is the only thing a trail encodes.
     let colour = Rgb::from_color32(theme::ACCENT);
     let edge = params::OBJECT_EDGE * params::TRAIL_MARK_SCALE;
+    let entered = view.eye.map_or(0.0, |eye| eye.entered);
 
     for (index, point) in object.trail.iter().enumerate() {
         mesh.emission =
@@ -1179,7 +1220,8 @@ fn add_trail(
         } else {
             edge
         };
-        let [x, y, z] = object_position(object, *point, room);
+        let [x, y, z] = object_position(object, *point, room, entered);
+        let mark = mark * trail_scale(view, [x, y, z]);
         let arrival = trail_jump_at(object, index);
         let departure = trail_jump_at(object, index.saturating_add(1));
         if arrival || departure {
@@ -1203,12 +1245,20 @@ fn add_trail(
         if arrival && let Some(previous) = index.checked_sub(1) {
             jump_arrow(
                 mesh,
-                object_position(object, object.trail[previous], room),
+                object_position(object, object.trail[previous], room, entered),
                 [x, y, z],
                 view,
             );
         }
     }
+}
+
+/// How much of its usual size a breadcrumb keeps in this view.
+fn trail_scale(view: &ViewContext, point: [f32; 3]) -> f32 {
+    view.eye.map_or(1.0, |eye| {
+        let reach = (eye.away(point) / params::LISTENER_TRAIL_REACH).min(1.0);
+        mix(1.0, params::LISTENER_TRAIL_SCALE * reach, eye.entered)
+    })
 }
 
 /// Edge of a jump's endpoint marker, in world units.
@@ -1219,7 +1269,7 @@ const JUMP_MARK_EDGE: f32 =
 fn jump_mark(mesh: &mut MeshBuilder, centre: [f32; 3], view: &ViewContext) {
     mesh.add_wire_box(
         centre,
-        [JUMP_MARK_EDGE; 3],
+        [JUMP_MARK_EDGE * trail_scale(view, centre); 3],
         Rgb::from_color32(theme::ACCENT),
         params::HAIRLINE_POINTS,
         view,
@@ -1311,6 +1361,8 @@ pub fn object_world_position([x, y, z]: [f32; 3]) -> [f32; 3] {
 mod tests {
     use super::super::mesh::Vertex;
     use super::*;
+
+    const VIEWPORT: Vec2 = Vec2::new(800.0, 600.0);
 
     /// An object the renderer is spatializing at full gain — the ordinary case
     /// the geometry tests care about.
@@ -1573,6 +1625,7 @@ mod tests {
                 direction: camera.direction(),
                 degeneracy: camera.degeneracy(),
                 world_units_per_point: camera.world_units_per_point(600.0),
+                eye: None,
                 ink: Rgb::from_color32(theme::INK),
                 stage: Rgb::from_color32(theme::STAGE),
             };
@@ -1654,7 +1707,9 @@ mod tests {
         let object = sounding([0.5, -1.0, 0.5]);
         let expected = room.place(object.position, object.head_locked, object.screen_reference);
         assert!(expected[1] > room.floor_y());
-        assert!((expected[1] - object_position(&object, object.position, None)[1]).abs() > 0.05);
+        assert!(
+            (expected[1] - object_position(&object, object.position, None, 0.0)[1]).abs() > 0.05
+        );
         let empty = in_room(&room, &[]);
         let one = in_room(&room, &[object]);
         let cube = &one.solid[empty.solid.len()..];
@@ -1786,6 +1841,7 @@ mod tests {
                         view: &room,
                         progress,
                     }),
+                    0.0,
                 )
             };
             assert_eq!(at(0.0).map(f32::to_bits), boxed.map(f32::to_bits));
@@ -1884,7 +1940,7 @@ mod tests {
             build(
                 &mut mesh,
                 &camera,
-                600.,
+                VIEWPORT,
                 SceneInput {
                     room: Some(InRoom::settled(&room)),
                     ..Default::default()
@@ -1958,7 +2014,7 @@ mod tests {
 
     fn with_input(input: SceneInput<'_>) -> MeshBuilder {
         let mut mesh = MeshBuilder::default();
-        build(&mut mesh, &Camera::default(), 600.0, input);
+        build(&mut mesh, &Camera::default(), VIEWPORT, input);
         mesh
     }
 
@@ -2143,6 +2199,7 @@ mod tests {
             direction: [0.4, 0.3, 0.866],
             degeneracy: 0.0,
             world_units_per_point: 0.001,
+            eye: None,
             ink: Rgb::from_color32(theme::INK),
             stage: Rgb::from_color32(theme::STAGE),
         };
@@ -2212,6 +2269,7 @@ mod tests {
             direction: Camera::default().direction(),
             degeneracy: 0.,
             world_units_per_point: 0.001,
+            eye: None,
             ink: Rgb::from_color32(theme::INK),
             stage: Rgb::from_color32(theme::STAGE),
         };
@@ -2296,6 +2354,7 @@ mod tests {
             direction: Camera::default().direction(),
             degeneracy: 0.0,
             world_units_per_point: 0.0001,
+            eye: None,
             ink,
             stage: Rgb::from_color32(theme::STAGE),
         };
@@ -2351,6 +2410,7 @@ mod tests {
                 direction: Camera::default().direction(),
                 degeneracy: 0.0,
                 world_units_per_point: units_per_point,
+                eye: None,
                 ink,
                 stage: Rgb::from_color32(theme::STAGE),
             };

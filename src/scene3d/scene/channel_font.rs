@@ -104,8 +104,9 @@ pub(super) fn draw(
     let top = (rows_available - text_rows) / 2;
     face.scale = step / PITCH;
 
-    let projected = step * dot(face.normal, view.direction).abs()
-        / view.world_units_per_point.max(f32::EPSILON);
+    let middle = face_label_point(centre, face, [0.0; 2]);
+    let projected = step * dot(face.normal, view.toward_eye(middle)).abs()
+        / view.units_per_point_at(middle).max(f32::EPSILON);
     let detail = ((projected - 1.0) / 2.0).clamp(0.0, 1.0);
     let half = PITCH * (0.48 - 0.08 * detail);
     let unlit = surface.lerp(ink, 0.07 * detail);
