@@ -976,6 +976,10 @@ pub struct Session {
     inner: Arc<Shared>,
     #[cfg(native_macinrender)]
     room_input: Option<Box<room_input::RoomInput>>,
+    /// The heading requested for the next source frame of a resampled
+    /// offline room. Live tracking goes straight to the native control.
+    #[cfg(native_macinrender)]
+    room_pose: Option<[f32; 3]>,
     speaker_renderer: SpeakerRenderer,
     label_only: Vec<u64>,
     silent_bed: Vec<u64>,
@@ -1029,6 +1033,8 @@ impl Session {
             inner: Arc::new(owned),
             #[cfg(native_macinrender)]
             room_input: None,
+            #[cfg(native_macinrender)]
+            room_pose: None,
             speaker_renderer: if settings.binaural {
                 SpeakerRenderer::SafVbap
             } else {
@@ -1075,6 +1081,7 @@ impl Session {
         #[cfg(native_macinrender)]
         {
             self.room_input = None;
+            self.room_pose = None;
         }
         Ok(())
     }
@@ -1236,7 +1243,9 @@ impl Session {
     pub fn submit(&mut self, frame: &Frame<'_>) -> Result<bool, String> {
         #[cfg(native_macinrender)]
         if let Some(mut input) = self.room_input.take() {
-            let accepted = input.submit(frame, |converted| self.submit_native(converted));
+            let accepted = input.submit(frame, self.room_pose, |converted, turn| {
+                self.submit_converted(converted, turn)
+            });
             self.room_input = Some(input);
             return accepted;
         }
@@ -1248,13 +1257,23 @@ impl Session {
     pub fn flush_input(&mut self) -> Result<bool, String> {
         #[cfg(native_macinrender)]
         if let Some(mut input) = self.room_input.take() {
-            let drained = input.finish(|converted| self.submit_native(converted));
+            let drained = input.finish(|converted, turn| self.submit_converted(converted, turn));
             if !matches!(drained, Ok(true)) {
                 self.room_input = Some(input);
             }
             return drained;
         }
         Ok(true)
+    }
+
+    #[cfg(native_macinrender)]
+    fn submit_converted(&self, frame: &Frame<'_>, turn: Option<[f32; 3]>) -> Result<bool, String> {
+        if let Some(pose) = turn
+            && !self.face_native(pose)?
+        {
+            return Ok(false);
+        }
+        self.submit_native(frame)
     }
 
     fn submit_native(&self, frame: &Frame<'_>) -> Result<bool, String> {

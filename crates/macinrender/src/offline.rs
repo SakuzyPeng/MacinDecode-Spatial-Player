@@ -81,28 +81,19 @@ impl OfflineSession {
     /// Face the listener this way, as [`super::Control::orientation`] takes it,
     /// from the next frame submitted on.
     ///
-    /// The renderer takes a heading together with the input it works on next, so
-    /// whatever was submitted for another one has to be through first. As for
+    /// For rate conversion, queue the heading with the source frame. The sinc
+    /// filter still needs more input to deliver the preceding frame, so the
+    /// native barrier runs when the converted frame is ready. As for
     /// [`Session::submit`], false means the consumer must make room and retry.
     pub fn face(&mut self, pose: [f32; 3]) -> Result<bool, String> {
-        let s = &self.producer.inner;
-        let mut status = raw::StreamStatus {
-            size: u32::try_from(size_of::<raw::StreamStatus>()).expect("fixed C ABI header"),
-            ..Default::default()
-        };
-        // SAFETY: the stream is live and status provides the complete writable ABI record.
-        s.error(
-            unsafe { (s.api.adm_scene_stream_get_status)(s.stream, &raw mut status) },
-            1,
-        )?;
-        if status.failed != 0 {
-            return Err("Offline Scene stream failed while turning the listener".into());
+        if self.producer.inner.room_clock.is_some() {
+            if !pose.into_iter().all(f32::is_finite) {
+                return Err("Invalid offline listener orientation".into());
+            }
+            self.producer.room_pose = Some(pose);
+            return Ok(true);
         }
-        if status.queued_samples > 0 {
-            return Ok(false);
-        }
-        self.producer.control().orientation(pose)?;
-        Ok(true)
+        self.producer.face_native(pose)
     }
 
     pub fn set_headphones(
@@ -216,6 +207,31 @@ fn meter_channels(settings: &RendererSettings) -> Result<Vec<MeterChannel>, Stri
             }
         })
         .collect())
+}
+
+impl Session {
+    /// The renderer takes a heading together with its next input. Wait for all
+    /// native input for the old heading to be rendered before changing it.
+    pub(super) fn face_native(&self, pose: [f32; 3]) -> Result<bool, String> {
+        let s = &self.inner;
+        let mut status = raw::StreamStatus {
+            size: u32::try_from(size_of::<raw::StreamStatus>()).expect("fixed C ABI header"),
+            ..Default::default()
+        };
+        // SAFETY: the stream is live and status provides the complete writable ABI record.
+        s.error(
+            unsafe { (s.api.adm_scene_stream_get_status)(s.stream, &raw mut status) },
+            1,
+        )?;
+        if status.failed != 0 {
+            return Err("Offline Scene stream failed while turning the listener".into());
+        }
+        if status.queued_samples > 0 {
+            return Ok(false);
+        }
+        self.control().orientation(pose)?;
+        Ok(true)
+    }
 }
 
 #[cfg(test)]

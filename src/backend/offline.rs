@@ -643,28 +643,51 @@ mod tests {
                 rate: 44_100,
                 fps: 30,
             };
-            let mut samples = 0;
-            let mut peak = 0_f32;
-            walk(
-                &source,
-                t,
-                Some((&settings).into()),
-                false,
-                &AtomicBool::default(),
-                |event| {
-                    if let Event::Stereo(pcm) = event {
-                        samples += pcm.len() as u64 / 2;
-                        for s in pcm {
-                            assert!(s.is_finite());
-                            peak = peak.max(s.abs());
+            let render = |facing: Option<&dyn Fn(u64) -> [f32; 3]>| {
+                let mut samples = Vec::new();
+                walk(
+                    &source,
+                    t,
+                    Some(Binaural {
+                        settings: &settings,
+                        facing,
+                    }),
+                    false,
+                    &AtomicBool::default(),
+                    |event| {
+                        if let Event::Stereo(pcm) = event {
+                            samples.extend_from_slice(pcm);
                         }
-                    }
-                    Ok(())
-                },
-            )
-            .unwrap();
-            assert_eq!(samples, t.at_rate(t.end, rate) - t.at_rate(t.start, rate));
-            assert!(peak > 1e-5);
+                        Ok(())
+                    },
+                )
+                .unwrap();
+                assert_eq!(
+                    samples.len() as u64 / 2,
+                    t.at_rate(t.end, rate) - t.at_rate(t.start, rate)
+                );
+                assert!(samples.iter().all(|s| s.is_finite()));
+                assert!(samples.iter().any(|s| s.abs() > 1e-5));
+                samples
+            };
+            let front = render(None);
+            // The filter still holds the previous block when the turn arrives.
+            // It must keep the old heading until the new block's first sample.
+            let change = 4 * 1536;
+            let turned = render(Some(&|at| {
+                if at < change { [0.; 3] } else { [90., 0., 0.] }
+            }));
+            let first = front
+                .iter()
+                .zip(&turned)
+                .position(|(a, b)| (a - b).abs() > 1e-6)
+                .expect("the listener turned") as u64
+                / 2;
+            let boundary = t.at_rate(change, rate) - t.at_rate(t.start, rate);
+            assert!(
+                first >= boundary,
+                "{rate} Hz: changed at {first} before {boundary}"
+            );
         }
     }
 
