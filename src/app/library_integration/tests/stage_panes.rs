@@ -130,8 +130,10 @@ fn check_table_rules(
             .map(|p| p.y)
             .collect::<Vec<_>>();
         left.sort_by(f32::total_cmp);
-        assert_eq!(left.len(), 4);
-        for y in left.into_iter().take(if channels == 16 { 4 } else { 1 }) {
+        // The first one closes the cover's board.
+        assert_eq!(left.len(), 5);
+        let table = left.into_iter().skip(1);
+        for y in table.take(if channels == 16 { 4 } else { 1 }) {
             assert!(
                 rules
                     .iter()
@@ -189,6 +191,187 @@ fn art(frame: &egui::FullOutput) -> egui::Rect {
         .expect("sidebar artwork")
 }
 
+/// The board under the column's top band, down to its rule.
+fn board(frame: &egui::FullOutput) -> egui::Rect {
+    let sheet = frame
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Rect(r) if r.brush.is_some() => Some(r.rect),
+            _ => None,
+        })
+        .expect("board");
+    let board = sheet.with_max_y(sheet.bottom() + 1.);
+    assert!((board.top() - shell::TOP_BAND).abs() < 0.01 && board.left().abs() < 0.01);
+    assert!((board.right() - shell::CONTROL_WIDTH + 1.).abs() < 0.01);
+    let ruled = frame.shapes.iter().any(|s| match &s.shape {
+        egui::Shape::LineSegment { points: [a, b], .. } => {
+            [a.y, b.y]
+                .iter()
+                .all(|y| (y + 0.5 - board.bottom()).abs() < 0.01)
+                && a.x <= board.left()
+                && b.x >= board.right()
+        }
+        _ => false,
+    });
+    assert!(ruled, "no rule under {board:?}");
+    board
+}
+
+/// The line around the window and the opening it surrounds.
+fn window(frame: &egui::FullOutput) -> (egui::Rect, egui::Rect) {
+    let line = frame.shapes.iter().find_map(|s| match &s.shape {
+        egui::Shape::Rect(r) if r.stroke.color == crate::theme::MUTED => Some(r.rect),
+        _ => None,
+    });
+    let cut = frame.shapes.iter().find_map(|s| match &s.shape {
+        egui::Shape::Mesh(m) if m.vertices[0].color == crate::theme::BOARD_CUT[0] => {
+            // Each face lists two corners outside, then two of the opening.
+            Some(egui::Rect::from_points(
+                &[2, 3, 10, 11].map(|i| m.vertices[i].pos),
+            ))
+        }
+        _ => None,
+    });
+    (line.expect("line"), cut.expect("cut"))
+}
+
+#[test]
+fn covers_are_mounted_in_line_with_the_buttons_and_portraits_grow_with_the_window() {
+    let shapes = [[24, 24], [36, 24], [22, 36]];
+    let mut boards = Vec::new();
+    for shape in shapes {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, ctx) = load_track(dir.path(), false, shape);
+        for (height, scale) in [
+            (760., 1.),
+            (872., 2.),
+            (872., 1.25),
+            (1200., 1.5),
+            (620., 1.),
+        ] {
+            let mut raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1180., height),
+                )),
+                ..Default::default()
+            };
+            raw.viewports
+                .get_mut(&egui::ViewportId::ROOT)
+                .unwrap()
+                .native_pixels_per_point = Some(scale);
+            let mut frame = ctx.run_ui(raw, |ui| app.draw_stage_column(ui, None));
+            frame.textures_delta.clear();
+            let (board, picture, (line, opening)) = (board(&frame), art(&frame), window(&frame));
+            let pixel = 1. / scale;
+            assert!(picture.expand(0.01).contains_rect(opening));
+            assert!(opening.expand(0.01).contains_rect(picture));
+            // The picture keeps its ratio, centred on what shows of the sheet.
+            let ratio = f32::from(u8::try_from(shape[0]).unwrap())
+                / f32::from(u8::try_from(shape[1]).unwrap());
+            assert!((picture.width() - picture.height() * ratio).abs() < 2.5 * pixel);
+            let sheet = board.with_max_y(board.bottom() - 1.);
+            let off = picture.center() - sheet.center();
+            assert!(off.x.abs() < pixel && off.y.abs() < pixel, "{off:?}");
+            // The line lies halfway between the picture and the nearest edge.
+            for (side, gap) in [
+                (line.left() - sheet.left(), picture.left() - line.left()),
+                (sheet.right() - line.right(), line.right() - picture.right()),
+                (line.top() - sheet.top(), picture.top() - line.top()),
+                (
+                    sheet.bottom() - line.bottom(),
+                    line.bottom() - picture.bottom(),
+                ),
+            ] {
+                assert!(
+                    (gap - 8.).abs() < pixel && side > 8. - pixel,
+                    "{side} {gap}"
+                );
+            }
+            let nearest = (line.left() - sheet.left()).min(line.top() - sheet.top());
+            assert!((nearest - 8.).abs() < 1. || height > 700., "{nearest}");
+            // As wide as the row of buttons in the band above.
+            let buttons = frame
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Rect(r) if r.rect.bottom() < shell::TOP_BAND => Some(r.rect),
+                    _ => None,
+                })
+                .filter(|r| (r.width() - 30.).abs() < 0.1)
+                .fold(egui::Rect::NOTHING, egui::Rect::union);
+            if height > 700. && shape[0] >= shape[1] {
+                assert!((picture.left() - buttons.left()).abs() < pixel);
+                assert!((picture.right() - buttons.right()).abs() < pixel);
+            }
+            boards.push((shape, height, board.bottom(), picture));
+        }
+    }
+    let [square, wide, tall] = [0, 5, 10].map(|i| &boards[i..i + 5]);
+    for ((a, b), c) in square.iter().zip(wide).zip(tall) {
+        // The rule below stays where it is unless the cover is a portrait.
+        assert!((a.2 - b.2).abs() < 0.01 && c.2 >= a.2);
+    }
+    // A taller window shows more of a portrait, a square has all its width.
+    let height = |i: usize| tall[i].3.height();
+    assert!(height(1) > height(0) + 100. && height(3) > height(1));
+    assert!((height(3) * 22. / 36. - 297.).abs() < 2.);
+    assert!(square[..4].iter().all(|s| (s.3.width() - 297.).abs() < 1.));
+    assert!(square[4].3.width() > 210.);
+}
+
+#[test]
+fn a_track_without_a_cover_leaves_the_window_empty() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = load_display_track(dir.path(), true);
+    let _ = ui_frame(&mut app, &ctx, 0., vec![]);
+    let frame = ui_frame(&mut app, &ctx, 0.1, vec![]);
+    let (_, opening) = window(&frame);
+    assert!((opening.width() - opening.height()).abs() < 0.01 && opening.width() > 240.);
+    assert!(board(&frame).contains_rect(opening));
+    let filled = frame.shapes.iter().any(|s| {
+        matches!(&s.shape, egui::Shape::Rect(r)
+            if r.fill == crate::theme::STAGE && r.rect == opening)
+    });
+    assert!(filled, "an empty window shows plain paper");
+    // Without the cover the whole head belongs to the credits.
+    app.preferences.lyrics.style.cover = false;
+    let frame = ui_frame(&mut app, &ctx, 0.2, vec![]);
+    assert!(
+        !frame
+            .shapes
+            .iter()
+            .any(|s| { matches!(&s.shape, egui::Shape::Rect(r) if r.brush.is_some()) })
+    );
+}
+
+#[test]
+fn the_cover_beside_a_panel_title_keeps_its_ratio_inside_a_line() {
+    for shape in [[24, 24], [36, 24], [22, 36]] {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, ctx) = load_track(dir.path(), false, shape);
+        app.shell.stage_pane = Pane::Queue;
+        let _ = ui_frame(&mut app, &ctx, 0., vec![]);
+        let frame = ui_frame(&mut app, &ctx, 0.1, vec![]);
+        let picture = art(&frame);
+        let ratio =
+            f32::from(u8::try_from(shape[0]).unwrap()) / f32::from(u8::try_from(shape[1]).unwrap());
+        assert!((picture.width() - picture.height() * ratio).abs() < 2.);
+        assert!((picture.width().max(picture.height()) - 38.).abs() < 0.01);
+        assert!(frame.shapes.iter().any(|s| {
+            matches!(&s.shape, egui::Shape::Rect(r)
+                if r.rect == picture && r.stroke.color == crate::theme::RULE)
+        }));
+        assert!(
+            !frame
+                .shapes
+                .iter()
+                .any(|s| { matches!(&s.shape, egui::Shape::Rect(r) if r.brush.is_some()) })
+        );
+    }
+}
+
 fn credit<'a>(frame: &'a egui::FullOutput, text: &str) -> &'a egui::epaint::TextShape {
     frame
         .shapes
@@ -239,19 +422,7 @@ fn stage_credits_wrap_and_centre_between_artwork_and_table() {
         let mut frame = ctx.run_ui(raw, |ui| app.draw_stage_column(ui, None));
         frame.textures_delta.clear();
         let top = if cover {
-            let image = art(&frame);
-            frame
-                .shapes
-                .iter()
-                .find_map(|s| match &s.shape {
-                    egui::Shape::Rect(r)
-                        if r.fill == crate::theme::STAGE && r.rect.contains_rect(image) =>
-                    {
-                        Some(r.rect.bottom())
-                    }
-                    _ => None,
-                })
-                .unwrap()
+            board(&frame).bottom()
         } else {
             shell::TOP_BAND
         };

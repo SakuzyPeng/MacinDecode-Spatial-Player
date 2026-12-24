@@ -78,6 +78,14 @@ impl Pose {
     pub fn subtitle(self) -> f32 {
         (self.shown - self.physical - self.page).clamp(0., 1.)
     }
+    /// How far a cover's mount reaches beyond the picture, in parts of its
+    /// longer side: the cut, the strip outside it, the line around both. A
+    /// page shows the cover as large as the player's column (`app::mount`),
+    /// the displays in the scene much smaller and so with stronger lines.
+    fn mount(self) -> [f32; 3] {
+        let (scene, page) = ([0.016, 0.050, 0.0565], [0.010, 0.0235, 0.027]);
+        std::array::from_fn(|i| mix(scene[i], page[i], self.page))
+    }
     // A front-wall album still follows the subtitle transition even when
     // there is no lyric document and hence no card below the scene.
     fn card_amount(self, assets: &Assets) -> f32 {
@@ -144,9 +152,16 @@ pub enum Target {
 }
 
 pub fn contain(size: [u32; 2], area: Rect, aspect: f32) -> Rect {
-    let ratio = size[0] as f32 / size[1].max(1) as f32 / aspect;
-    let w = area.width().min(area.height() * ratio);
-    Rect::from_center_size(area.center(), vec2(w, w / ratio))
+    mounted(size, area, aspect, 0.)
+}
+
+/// The largest picture whose mount, `reach` of its longer side all around,
+/// stays within `area`.
+fn mounted(size: [u32; 2], area: Rect, aspect: f32, reach: f32) -> Rect {
+    let size = vec2(size[0].max(1) as f32, size[1].max(1) as f32);
+    let whole = size + Vec2::splat(2. * reach * size.max_elem());
+    let unit = (area.width() * aspect / whole.x).min(area.height() / whole.y);
+    Rect::from_center_size(area.center(), size * unit * vec2(1. / aspect, 1.))
 }
 
 /// Coordinates relative to the glass. Layout and painting must agree on the
@@ -371,6 +386,14 @@ impl Frame {
     pub fn cover_plane(&self) -> Plane {
         self.album_plane.unwrap_or(self.plane)
     }
+    /// The mount around a picture on its plane, from the outside in: where the
+    /// line, the strip and the cut end.
+    pub(super) fn mount(&self, picture: Rect) -> [Rect; 3] {
+        let aspect = self.cover_plane().aspect;
+        let side = picture.height().max(picture.width() * aspect);
+        let [cut, strip, line] = self.pose.mount();
+        [line, strip, cut].map(|reach| picture.expand2(vec2(1. / aspect, 1.) * side * reach))
+    }
     pub fn display_alpha(&self) -> f32 {
         // The caption under an album wall and floating screens stay legible.
         self.pose.shown * mix(1., self.wall_opacity, self.pose.inset())
@@ -385,23 +408,21 @@ impl Frame {
     pub fn mount_album(&mut self, plane: Plane) {
         if let Some(art) = &self.assets.art {
             self.album_plane = Some(plane);
-            self.cover = Some(contain(
+            self.cover = Some(mounted(
                 art.size,
                 rect(0.16, 0.06, 0.68, 0.56),
                 plane.aspect,
+                self.pose.mount()[2],
             ));
         }
     }
     fn active_area(&self) -> Option<Rect> {
+        let cover = self.cover.map(|r| self.mount(r)[0]);
         if self.assets.lyrics.is_none() {
-            return self
-                .cover
-                .map(|r| r.union(rect(0.08, r.bottom(), 0.84, 0.96 - r.bottom())));
+            return cover.map(|r| r.union(rect(0.08, r.bottom(), 0.84, 0.96 - r.bottom())));
         }
         if self.album_plane.is_some() {
-            return self
-                .cover
-                .map(|r| r.union(rect(0.18, r.bottom(), 0.64, 0.25)));
+            return cover.map(|r| r.union(rect(0.18, r.bottom(), 0.64, 0.25)));
         }
         self.rows
             .iter()
@@ -480,18 +501,22 @@ impl Frame {
         if !compact && full <= 0. {
             return (0., 0.);
         }
+        let reach = self.pose.mount()[2];
+        let fit = |area| mounted(art.size, area, aspect, reach);
         if self.assets.lyrics.is_none() {
-            self.cover = Some(contain(art.size, rect(0.08, 0.06, 0.84, 0.56), aspect));
+            self.cover = Some(fit(rect(0.08, 0.06, 0.84, 0.56)));
             return (0., 0.);
         }
-        let mut cover = contain(art.size, rect(0.036, 0.12, 0.267, 0.59), aspect);
+        let mut cover = fit(rect(0.036, 0.12, 0.267, 0.59));
         let mut margin = 0.338 * full;
         if compact {
             let side = self.compact_side();
-            let stacked = contain(art.size, rect(0.02, 0.065, 0.26, 0.50), aspect);
+            let stacked = fit(rect(0.02, 0.065, 0.26, 0.50));
             let slot = rect(0.022, 0.10, 0.185, 0.80);
-            let fitted = contain(art.size, slot, aspect);
-            let beside = Rect::from_min_size(pos2(slot.left(), fitted.top()), fitted.size());
+            let fitted = fit(slot);
+            // Its mount stands against the left end of the slot.
+            let left = self.mount(fitted)[0].left();
+            let beside = fitted.translate(vec2(slot.left() - left, 0.));
             cover = stacked
                 .lerp_towards(&beside, side)
                 .lerp_towards(&cover, full);
@@ -499,7 +524,7 @@ impl Frame {
         }
         let above = self.cover_above();
         if above > 0. {
-            let header = contain(art.size, rect(0.18, 0.025, 0.64, 0.185), aspect);
+            let header = fit(rect(0.18, 0.025, 0.64, 0.185));
             cover = cover.lerp_towards(&header, above);
         }
         self.cover = Some(cover);
@@ -901,6 +926,71 @@ mod tests {
                 assert!(f.rows[0].outgoing);
                 assert_eq!(f.rows[0].text(&f), old);
                 assert_eq!(f.rows[1].text(&f), new);
+            }
+        }
+    }
+
+    #[test]
+    fn a_cover_and_its_mount_keep_to_their_slot_on_every_display() {
+        use crate::lyrics::{Mode, TrackArtwork};
+        let glass = rect(0., 0., 1., 1.);
+        for size in [[300, 300], [300, 500], [500, 300]] {
+            for lyrics in [false, true] {
+                let data = Arc::new(Assets {
+                    art: Some(Arc::new(TrackArtwork {
+                        size,
+                        rgba: Vec::new(),
+                    })),
+                    lyrics: lyrics
+                        .then(|| LyricsDocument::parse(b"[00:00]song"))
+                        .flatten(),
+                    ..Default::default()
+                });
+                let check = |frame: &Frame, slot: Rect| {
+                    let aspect = frame.cover_plane().aspect;
+                    let cover = frame.cover.unwrap();
+                    let [line, strip, cut] = frame.mount(cover);
+                    let ratio = cover.aspect_ratio() * aspect * size[1] as f32 / size[0] as f32;
+                    assert!((ratio - 1.).abs() < 0.001, "{ratio}");
+                    assert!(slot.expand(0.0001).contains_rect(line), "{line:?} {slot:?}");
+                    for (outer, inner) in [(line, strip), (strip, cut), (cut, cover)] {
+                        // As wide at the sides as above and below, in the
+                        // display's own proportions.
+                        let sides = (outer.width() - inner.width()) * aspect;
+                        let ends = outer.height() - inner.height();
+                        assert!(ends > 0. && (sides - ends).abs() < 0.0001);
+                    }
+                    assert!(frame.rows.iter().all(|r| !r.area.intersects(line)));
+                };
+                for (mode, aspect) in [Mode::Screen, Mode::Wall, Mode::Page]
+                    .into_iter()
+                    .flat_map(|m| [0.5625, 1., 1.6, 2.4].map(|a| (m, a)))
+                {
+                    for outside in [false, true] {
+                        let style = Style {
+                            mode,
+                            outside,
+                            screen_cover: true,
+                            ..Style::default()
+                        };
+                        let pose = Pose::of(style);
+                        check(
+                            &Frame::new(data.clone(), style, pose, 900, 0, aspect),
+                            glass,
+                        );
+                    }
+                }
+                let style = Style {
+                    mode: Mode::Subtitles,
+                    wall_cover: true,
+                    ..Style::default()
+                };
+                let mut frame = Frame::new(data, style, Pose::of(style), 900, 0, 1.6);
+                frame.rows.clear();
+                for aspect in [1.1, 2.1, 3.] {
+                    frame.mount_album(Plane::flat(glass, aspect));
+                    check(&frame, rect(0.16, 0.06, 0.68, 0.56));
+                }
             }
         }
     }

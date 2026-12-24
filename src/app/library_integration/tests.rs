@@ -4533,6 +4533,14 @@ fn lyrics_follow_playback_across_browsing_seek_reload_and_demo() {
 }
 
 fn load_display_track(directory: &Path, lyrics: bool) -> (PlayerApp, egui::Context) {
+    load_track(directory, lyrics, [12, 8])
+}
+
+fn load_track(
+    directory: &Path,
+    lyrics: bool,
+    [width, height]: [u32; 2],
+) -> (PlayerApp, egui::Context) {
     let (mut app, ctx) = open(directory);
     crate::theme::install(&ctx);
     settle(&mut app, &ctx);
@@ -4541,7 +4549,7 @@ fn load_display_track(directory: &Path, lyrics: bool) -> (PlayerApp, egui::Conte
     if lyrics {
         std::fs::write(path.with_extension("lrc"), "[00:00]line").unwrap();
     } else {
-        image::DynamicImage::new_rgb8(12, 8)
+        image::DynamicImage::new_rgb8(width, height)
             .save(directory.join("cover.png"))
             .unwrap();
     }

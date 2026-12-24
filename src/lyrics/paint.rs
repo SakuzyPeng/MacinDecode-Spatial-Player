@@ -33,6 +33,16 @@ const SUB: [f32; 3] = [0.831, 0.788, 0.729];
 const DARK: [f32; 3] = [0.13, 0.105, 0.08];
 const SECONDARY: [f32; 3] = [0.38, 0.32, 0.26];
 const SLATE: [f32; 3] = [0.227, 0.204, 0.180];
+// A cover's window cut into slate: the line around it, the strip inside the
+// line, and the four faces of the cut from the top clockwise, lit from above.
+const MOUNT_LINE: [f32; 3] = [0.518, 0.467, 0.404];
+const MOUNT_STRIP: [f32; 3] = [0.282, 0.251, 0.220];
+const MOUNT_CUT: [[f32; 3]; 4] = [
+    [0.439, 0.396, 0.345],
+    [0.839, 0.796, 0.729],
+    [0.933, 0.902, 0.847],
+    [0.620, 0.569, 0.502],
+];
 
 fn srgb(colour: Color32) -> [f32; 3] {
     let [r, g, b, _] = colour.to_normalized_gamma_f32();
@@ -183,14 +193,30 @@ impl Batch<'_> {
             });
         }
     }
-    fn cover_frame(&mut self, r: Rect, dark: bool) {
-        let pad = vec2(1.0 / self.units.x.max(1.), 1.0 / self.units.y.max(1.));
-        let edge = if dark {
-            [0.33, 0.30, 0.27]
+    /// The window a cover is set into, cut out of the display's own surface,
+    /// and the line around it. The player's column does the same on paper
+    /// (`app::mount`).
+    fn mount(&mut self, frame: &Frame, picture: Rect, dark: bool) {
+        let (ink, plain, faces) = if dark {
+            (MOUNT_LINE, MOUNT_STRIP, MOUNT_CUT)
         } else {
-            [0.82, 0.77, 0.70]
+            (
+                srgb(theme::MUTED),
+                srgb(theme::PANEL),
+                theme::BOARD_CUT.map(srgb),
+            )
         };
-        self.solid(r.expand2(pad), edge);
+        let [line, strip, cut] = frame.mount(picture).map(corners);
+        for (outer, inner, tones) in [
+            (line, strip, [ink; 4]),
+            (strip, cut, [plain; 4]),
+            (cut, corners(picture), faces),
+        ] {
+            for (i, tone) in tones.into_iter().enumerate() {
+                let next = (i + 1) % 4;
+                self.poly([outer[i], outer[next], inner[next], inner[i]], tone, 1.);
+            }
+        }
     }
     fn cover(&mut self, r: Rect) {
         self.quad(r, rect(0., 0., 1., 1.), [1.; 3], 3., 1.);
@@ -214,7 +240,7 @@ impl Batch<'_> {
             dark,
             1.0,
         );
-        wall.cover_frame(cover, dark);
+        wall.mount(frame, cover, dark);
         wall.light = frame.lights[1];
         wall.cover(cover);
         let (primary, secondary) = if dark {
@@ -227,6 +253,7 @@ impl Batch<'_> {
     fn credits(&mut self, frame: &Frame, cover: Rect, base: [f32; 3], sub: [f32; 3]) {
         // Moving the text along a straight line would drag it over the art.
         // Crossfade in the two separate slots and shape only visible blocks.
+        let cover = frame.mount(cover)[0];
         let alpha = self.alpha;
         let side = frame.side_credit_amount();
         for (beside, weight) in [(false, 1. - side), (true, side)] {
@@ -725,7 +752,7 @@ pub fn paint(frame: &Frame, viewport: [f32; 2], fonts: &mut Fonts, vertices: &mu
         {
             batch.light = frame.lights[0];
             batch.alpha = frame.cover_amount() * frame.display_alpha();
-            batch.cover_frame(r, dark);
+            batch.mount(frame, r, dark);
             batch.album_divider(frame, dark);
             batch.light = frame.lights[1];
             batch.cover(r);
@@ -1004,7 +1031,7 @@ mod tests {
                 ..Style::default()
             };
             let frame = Frame::new(data.clone(), style, Pose::of(style), 1400, 0, aspect);
-            let art = frame.cover.unwrap();
+            let art = frame.mount(frame.cover.unwrap())[0];
             paint(&frame, [1000. * aspect, 1000.], &mut atlas, &mut output);
             let ink = output
                 .iter()
@@ -1080,7 +1107,7 @@ mod tests {
                 };
                 let mut frame = Frame::new(data.clone(), style, pose, 1000, 0, 16. / 9.);
                 let (canvas, _) = frame.fit_player(rect(0., 0., 1318., 758.), 19., 0);
-                let cover = frame.cover.unwrap();
+                let cover = frame.mount(frame.cover.unwrap())[0];
                 assert!(frame.cover_amount() >= 1.);
                 paint(&frame, canvas.size().into(), &mut atlas, &mut vertices);
                 for ink in [WHITE, SUB] {

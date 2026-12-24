@@ -304,7 +304,7 @@ impl PlayerApp {
         }
     }
 
-    /// Where the cover sits outside the stage: lyrics that show the cover
+    /// Where the picture sits outside the stage: lyrics that show the cover
     /// on the stage fly it from here.
     pub(super) fn set_cover_dock(&mut self, rect: Option<egui::Rect>) {
         self.lyrics.dock = rect;
@@ -357,7 +357,8 @@ static REDUCED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 fn reduced(ctx: &egui::Context) -> bool {
     ctx.global_style().animation_time <= 0. || REDUCED.get().copied().unwrap_or(false)
 }
-fn corners(r: egui::Rect) -> [egui::Pos2; 4] {
+/// Clockwise from the top left.
+pub(super) fn corners(r: egui::Rect) -> [egui::Pos2; 4] {
     [
         r.left_top(),
         r.right_top(),
@@ -415,14 +416,11 @@ impl PlayerApp {
             && let Some(r) = self.lyrics.dock
             && let Some(tex) = self.cover_texture(ctx)
         {
-            let size = tex.size_vec2();
-            let from =
-                egui::Rect::from_center_size(r.center(), size * (r.width() / size.max_elem()));
             let painter = ctx.layer_painter(egui::LayerId::new(
                 egui::Order::Middle,
                 egui::Id::new("moving-art"),
             ));
-            cover_quad(&painter, tex.id(), corners(from), to, amount);
+            cover_quad(&painter, tex.id(), corners(r), to, amount);
             frame.cover = None;
         }
     }
