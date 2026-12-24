@@ -335,6 +335,9 @@ impl Config {
         reason = "camera control angles are bounded f32 values evaluated on an f64 time axis"
     )]
     pub fn camera(&self, base: Camera, seconds: f64, duration: f64) -> Camera {
+        // The last picture remains on screen through the end of its audio.
+        // For a single-frame clip that picture is also the start of the pan.
+        let seconds = seconds.min(duration);
         let az = base.azimuth_degrees();
         let el = base.elevation_degrees();
         let tau = std::f64::consts::TAU;
@@ -414,6 +417,39 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_binaural_heading_holds_the_last_picture_even_for_a_single_frame() {
+        use crate::backend::offline::Timeline;
+        use crate::scene3d::camera::Preset;
+        let mut base = Camera::default();
+        base.apply_preset(Preset::Listener, 1.);
+        base.advance(1.);
+        for end in [640, 1440] {
+            let time = Timeline {
+                start: 0,
+                end,
+                rate: 48_000,
+                fps: 60,
+            };
+            let duration = time.motion_duration();
+            for motion in [Motion::Pan, Motion::Orbit, Motion::Sway] {
+                let settings = Config {
+                    motion,
+                    ..Default::default()
+                };
+                let last = settings.camera(base, duration, duration);
+                assert_eq!(
+                    settings.camera(base, duration + 320. / 48_000., duration),
+                    last
+                );
+                if motion == Motion::Pan {
+                    let [az, el] = settings.pan[usize::from(end > 800)];
+                    assert_eq!(last, base.with_angles(az, el));
+                }
+            }
+        }
+    }
 
     #[test]
     fn migrate_legacy_audio_and_remember_track_order_separately_from_default() {
