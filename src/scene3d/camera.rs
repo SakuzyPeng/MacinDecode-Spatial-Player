@@ -352,10 +352,16 @@ impl Camera {
         if entered >= 1.0 {
             return listener::axes(azimuth, elevation, self.listener.roll_degrees);
         }
+        // Near either pole the outside view takes its up from -Z. Resolve
+        // that vector in the orbit's tangent plane so the first step keeps
+        // the same horizon, even when the eye is directly over the back wall.
+        let [right, up, back] = listener::axes(self.azimuth_degrees, self.elevation_degrees, 0.);
+        let reference = outside_up(back);
+        let roll = dot(reference, right).atan2(dot(reference, up)).to_degrees();
         listener::axes(
             self.azimuth_degrees + angle_delta(self.azimuth_degrees, azimuth) * entered,
             self.elevation_degrees + (elevation - self.elevation_degrees) * entered,
-            self.listener.roll_degrees * entered,
+            roll + angle_delta(roll, self.listener.roll_degrees) * entered,
         )
     }
 
@@ -416,14 +422,7 @@ impl Camera {
             self.target[1] + direction[1] * params::CAMERA_DISTANCE,
             self.target[2] + direction[2] * params::CAMERA_DISTANCE,
         ];
-        // Straight down would make the conventional up vector parallel to the
-        // view direction. The elevation clamp keeps us off that pole, but pick a
-        // safe fallback anyway rather than depending on the clamp.
-        let up = if direction[1].abs() > 0.999 {
-            [0.0, 0.0, -1.0]
-        } else {
-            [0.0, 1.0, 0.0]
-        };
+        let up = outside_up(direction);
 
         let aspect = aspect.max(f32::EPSILON);
         let near = params::CAMERA_DISTANCE - params::DEPTH_HALF_RANGE;
@@ -782,6 +781,15 @@ fn perspective(target_plane_height: f32, aspect: f32, near: f32, far: f32) -> Ma
     matrix[11] = -1.0;
     matrix[14] = far * near / (near - far);
     matrix
+}
+
+/// Keep the reference for up independent of the eye's direction near a pole.
+fn outside_up(direction: [f32; 3]) -> [f32; 3] {
+    if direction[1].abs() > 0.999 {
+        [0.0, 0.0, -1.0]
+    } else {
+        [0.0, 1.0, 0.0]
+    }
 }
 
 fn look_at(eye: [f32; 3], centre: [f32; 3], up: [f32; 3]) -> Matrix4 {
@@ -1311,6 +1319,27 @@ mod tests {
             );
         }
         assert!(Camera::default().faces([0.0, 0.0, 5.0], aspect));
+    }
+
+    #[test]
+    fn entering_from_either_pole_preserves_the_horizon() {
+        let point = [0.7, 0., 0.];
+        for azimuth in [0., 90., 180., 270.] {
+            for elevation in [-89., 89.] {
+                for mode in [ProjectionMode::Orthographic, ProjectionMode::Perspective] {
+                    let mut camera = Camera::default().with_angles(azimuth, elevation);
+                    camera.projection_mode = mode;
+                    let before = camera.project(point, VIEWPORT);
+                    camera.apply_preset(Preset::Listener, VIEWPORT.aspect_ratio());
+                    camera.advance(1. / 120.);
+                    let after = camera.project(point, VIEWPORT);
+                    assert!(
+                        before.distance(after) < 1.,
+                        "{azimuth} {elevation} {mode:?}: {before:?} to {after:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
