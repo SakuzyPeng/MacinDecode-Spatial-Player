@@ -205,9 +205,16 @@ pub(crate) fn plan(
             Stroke::new(scale, theme::ACCENT.gamma_multiply(0.5)),
         );
     }
+    // A long, narrow room can be thinner than one ordinary marker. Fit the
+    // markers to the short side and allow their centres to share one axis.
+    let marker_scale = scale.min(frame.size().min_elem() / 8.0);
+    let inside = Rect::from_center_size(
+        frame.center(),
+        (frame.size() - egui::Vec2::splat(8.0 * marker_scale)).max(egui::Vec2::ZERO),
+    );
     let mark = |centre, points: f32, colour| {
         painter.rect_filled(
-            Rect::from_center_size(centre, egui::Vec2::splat(points * scale)),
+            Rect::from_center_size(centre, egui::Vec2::splat(points * marker_scale)),
             0.0,
             colour,
         );
@@ -226,7 +233,6 @@ pub(crate) fn plan(
             && stage.contains(camera.project(place, stage));
         let colour = if seen { theme::ACCENT } else { theme::MUTED };
         // Whole on the wall it stands at, not cut in half by the frame.
-        let inside = frame.shrink(4.0 * scale);
         let centre = at(place).clamp(inside.min, inside.max);
         mark(centre, 6.0, colour.gamma_multiply(alpha));
     }
@@ -266,6 +272,53 @@ pub(super) fn beside_plan(canvas: Rect, stage: Rect, camera: &Camera) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_narrow_room_keeps_the_object_inside_the_plan() {
+        use crate::room_package::{BUILTIN_MANIFEST, RoomGeometry};
+        let mut geometry = RoomGeometry::parse(BUILTIN_MANIFEST).unwrap();
+        let ctx = egui::Context::default();
+        let stage = Rect::from_min_size(egui::Pos2::ZERO, vec2(800., 600.));
+        let mut camera = Camera::default();
+        camera.apply_preset(scene3d::camera::Preset::Listener, stage.aspect_ratio());
+        camera.advance(1.);
+        let object = SceneObject {
+            active: true,
+            loudness: 1.,
+            presence: 1.,
+            position: [0., 0., -0.8],
+            ..Default::default()
+        };
+        for (length, width) in [(32., 2.), (2., 32.)] {
+            geometry.dimensions = [length, width, 3.];
+            geometry.listener = [length / 2., width / 2., 1.2];
+            let room = scene3d::room::RoomView::new(&geometry, None);
+            for scale in [1., 2.5] {
+                let side = PLAN_SIDE * scale;
+                let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    plan(
+                        ui.painter(),
+                        stage,
+                        side,
+                        &camera,
+                        stage,
+                        &[object],
+                        Some(InRoom::settled(&room)),
+                        scale,
+                    );
+                });
+                output.textures_delta.clear();
+                let footprint = if width < length {
+                    vec2(side / 16., side)
+                } else {
+                    vec2(side, side / 16.)
+                };
+                let bounds = Rect::from_min_max(stage.max - footprint, stage.max);
+                assert!(output.shapes.iter().any(|s| matches!(&s.shape,
+                    Shape::Rect(r) if r.fill == theme::ACCENT && bounds.contains_rect(r.rect))));
+            }
+        }
+    }
 
     #[test]
     fn turning_moves_nothing_in_the_readout_but_the_digits() {
