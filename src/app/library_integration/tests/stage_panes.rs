@@ -813,76 +813,143 @@ fn stage_buttons_switch_in_place_and_details_open_in_a_window() {
     assert!(app.bitstream_details_open);
 }
 
-#[test]
 #[cfg(feature = "decode")]
-fn seeking_holds_the_queue_and_metric_grid_without_replaying_an_old_frame() {
+fn apac_queue(dir: &Path) -> (PlayerApp, egui::Context) {
     use crate::apac::test_media::{caf, fixtures, hex};
-    use crate::app::transport::TransportAction;
-    use crate::scene_view::ObjectView;
-    use crate::ui_kit::tests::window;
-
-    let dir = tempfile::tempdir().unwrap();
-    let (mut app, ctx) = open(dir.path());
+    let (mut app, ctx) = open(dir);
     crate::theme::install(&ctx);
     settle(&mut app, &ctx);
-    let apac = fixtures()
-        .into_iter()
-        .find(|f| f["channels"] == 16)
-        .unwrap();
-    let cookie = hex(apac["cookie"].as_str().unwrap());
-    let packet = hex(apac["first"].as_str().unwrap());
-    let file = dir.path().join("surround.caf");
-    std::fs::write(&file, caf(&cookie, &packet, 640)).unwrap();
+    let streams = fixtures();
+    let files = [("surround", 16), ("wide", 16), ("small", 12)].map(|(name, channels)| {
+        let apac = streams.iter().find(|f| f["channels"] == channels).unwrap();
+        let cookie = hex(apac["cookie"].as_str().unwrap());
+        let packet = hex(apac["first"].as_str().unwrap());
+        let file = dir.join(format!("{name}.caf"));
+        std::fs::write(&file, caf(&cookie, &packet, 640)).unwrap();
+        file
+    });
     let playlist = app.library.desired_browse.unwrap();
-    app.library
-        .mutate(Mutation::Add(playlist, vec![file.clone()]));
+    app.library.mutate(Mutation::Add(playlist, files.to_vec()));
     settle(&mut app, &ctx);
     app.library.playing.clone_from(&app.library.browse);
-    app.decoder.ensure_open(&file);
+    app.decoder.ensure_open(&files[0]);
+    app.shell.enter_stage();
+    app.shell.stage_pane = Pane::Queue;
+    app.meter_bank_open = true;
+    app.preferences.lyrics.style.mode = crate::lyrics::Mode::Off;
+    (app, ctx)
+}
+
+#[cfg(feature = "decode")]
+fn wait_for_layout(app: &mut PlayerApp) -> u64 {
     let deadline = Instant::now() + Duration::from_secs(10);
     while !app.transport_state().seekable {
         app.decoder.poll();
         assert!(Instant::now() < deadline, "{:?}", app.decoder.snapshot());
         std::thread::sleep(Duration::from_millis(2));
     }
-    app.shell.enter_stage();
-    app.shell.stage_pane = Pane::Queue;
-    app.meter_bank_open = true;
-    app.preferences.lyrics.style.mode = crate::lyrics::Mode::Off;
-    // Publish the selected layout explicitly so the test controls exactly
-    // when the first frame after a seek arrives.
-    let channels = app.decoder.snapshot().metrics().unwrap().object_count();
+    app.decoder.snapshot().metrics().unwrap().object_count() as u64
+}
+
+// Publish explicitly so the test controls when the first frame arrives.
+#[cfg(feature = "decode")]
+fn publish_layout(app: &PlayerApp, count: u64) {
+    app.output.scene_view().write(
+        app.decoder.playback_key(),
+        (1..=count).map(|element_id| crate::scene_view::ObjectView {
+            element_id,
+            ..Default::default()
+        }),
+        0,
+        48_000,
+    );
+}
+
+#[cfg(feature = "decode")]
+fn queue_layout(
+    app: &mut PlayerApp,
+    ctx: &egui::Context,
+    has_frame: bool,
+) -> (Vec<f32>, Option<f32>, egui::Rect) {
+    let frame = app.read_stage();
+    assert_eq!(frame.is_some(), has_frame);
+    let mut pair = None;
+    let raw = crate::ui_kit::tests::window(egui::vec2(1512., 871.), 2.);
+    let mut output = ctx.run_ui(raw, |ui| {
+        app.draw_stage_column(ui, frame.as_ref());
+        pair = app.draw_meter_bank(ui, frame.as_ref());
+    });
+    output.textures_delta.clear();
+    (
+        column_rules(&output),
+        pair,
+        visible_label(&output, "surround"),
+    )
+}
+
+#[test]
+#[cfg(feature = "decode")]
+fn changing_tracks_keeps_the_grid_until_the_next_layout_is_presented() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = apac_queue(dir.path());
+    // A room can briefly select the speaker mirror while it waits to learn
+    // that the next track, too, has its own discrete channels.
+    #[cfg(macinrender_output)]
+    {
+        use crate::backend::{BinauralRenderer, ObjectInput, SpatialBackendKind};
+        let mut settings = app.output.settings().clone();
+        settings.mode = SpatialBackendKind::SafBinaural;
+        settings.binaural_renderer = BinauralRenderer::Room;
+        settings.room_objects = ObjectInput::Speakers;
+        settings.null_output = true;
+        app.output.install_settings(settings);
+    }
+    let list = app.library.playing.clone().unwrap();
+    let channels = wait_for_layout(&mut app);
     assert_eq!(channels, 15);
-    let publish = |app: &PlayerApp, count: u64| {
-        app.output.scene_view().write(
-            app.decoder.playback_key(),
-            (1..=count).map(|element_id| ObjectView {
-                element_id,
-                ..Default::default()
-            }),
-            0,
-            48_000,
+    let empty = queue_layout(&mut app, &ctx, false);
+    publish_layout(&app, channels);
+    let wide = queue_layout(&mut app, &ctx, true);
+    assert_ne!(wide, empty);
+
+    for (index, automatic, count) in [(1, false, 15), (2, true, 11)] {
+        app.activate_entry(
+            list.summary.id,
+            list.entries[index].clone(),
+            true,
+            automatic,
         );
-    };
-    let draw = |app: &mut PlayerApp, has_frame| {
-        let frame = app.read_stage();
-        assert_eq!(frame.is_some(), has_frame);
-        let mut pair = None;
-        let raw = window(egui::vec2(1512., 871.), 2.);
-        let mut output = ctx.run_ui(raw, |ui| {
-            app.draw_stage_column(ui, frame.as_ref());
-            pair = app.draw_meter_bank(ui, frame.as_ref());
-        });
-        output.textures_delta.clear();
-        (
-            column_rules(&output),
-            pair,
-            visible_label(&output, "surround"),
-        )
-    };
-    let empty = draw(&mut app, false);
-    publish(&app, channels as u64);
-    let before = draw(&mut app, true);
+        // The decoder closes between entries. Its next signature may arrive
+        // several passes before that entry's first presented frame.
+        assert_eq!(queue_layout(&mut app, &ctx, false), wide);
+        app.sync_decoder(&ctx);
+        assert_eq!(queue_layout(&mut app, &ctx, false), wide);
+        assert_eq!(wait_for_layout(&mut app), count);
+        assert_eq!(queue_layout(&mut app, &ctx, false), wide);
+        publish_layout(&app, count);
+        let next = queue_layout(&mut app, &ctx, true);
+        if count == channels {
+            assert_eq!(next, wide);
+        } else {
+            assert_ne!(next.0, wide.0);
+            assert_ne!(next.1, wide.1);
+            assert_ne!(next, empty);
+        }
+        assert_eq!(queue_layout(&mut app, &ctx, true), next);
+    }
+}
+
+#[test]
+#[cfg(feature = "decode")]
+fn seeking_holds_the_queue_and_metric_grid_without_replaying_an_old_frame() {
+    use crate::app::transport::TransportAction;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = apac_queue(dir.path());
+    let channels = wait_for_layout(&mut app);
+    assert_eq!(channels, 15);
+    let empty = queue_layout(&mut app, &ctx, false);
+    publish_layout(&app, channels);
+    let before = queue_layout(&mut app, &ctx, true);
     assert_ne!(before.0, empty.0);
     assert!(before.1.is_some());
     for action in [
@@ -893,17 +960,17 @@ fn seeking_holds_the_queue_and_metric_grid_without_replaying_an_old_frame() {
         let epoch = app.decoder.playback_epoch();
         app.run_transport(action);
         assert_ne!(app.decoder.playback_epoch(), epoch);
-        assert_eq!(draw(&mut app, false), before);
+        assert_eq!(queue_layout(&mut app, &ctx, false), before);
     }
     app.meter_bank_open = false;
-    assert_eq!(draw(&mut app, false), empty);
+    assert_eq!(queue_layout(&mut app, &ctx, false), empty);
     app.meter_bank_open = true;
-    publish(&app, channels as u64);
-    assert_eq!(draw(&mut app, true), before);
-    publish(&app, 11);
-    assert_ne!(draw(&mut app, true), before);
+    publish_layout(&app, channels);
+    assert_eq!(queue_layout(&mut app, &ctx, true), before);
+    publish_layout(&app, 11);
+    assert_ne!(queue_layout(&mut app, &ctx, true), before);
     app.decoder.close();
-    assert_eq!(draw(&mut app, false), empty);
+    assert_eq!(queue_layout(&mut app, &ctx, false), empty);
 }
 
 #[test]

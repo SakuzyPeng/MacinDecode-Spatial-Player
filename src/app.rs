@@ -249,8 +249,8 @@ fn object_display_number(slot: usize) -> u64 {
     u64::try_from(slot.saturating_add(1)).unwrap_or(u64::MAX)
 }
 
-/// A seek changes the playback epoch, but the grid belongs to the source and
-/// the selected view. Only the row count survives a missing scene frame.
+/// Keep the last presented row count across seeks and changes of track.
+/// Meter readings still reset whenever the source or selected view changes.
 #[derive(Default)]
 struct MeterGrid {
     request: u64,
@@ -1718,14 +1718,20 @@ impl PlayerApp {
         let speakers = self
             .speakers_on_stage()
             .then_some(self.output.settings().room_speakers);
-        // A slot is another thing then, and so is what its meter remembers.
+        // A new source or view owns different readings. Its row count is
+        // unknown until the first frame, even if the decoder has opened it.
         if self.meter_grid.request != request || self.meter_grid.speakers != speakers {
-            self.meter_grid = MeterGrid {
-                request,
-                speakers,
-                count: 0,
-            };
+            self.meter_grid.request = request;
+            self.meter_grid.speakers = speakers;
             self.object_meters.forget();
+        }
+        // activate_entry closes the decoder before opening the next track.
+        // Only abandon the grid when there is no longer a selection to play.
+        if self.decoder.snapshot().phase() == DecodePhase::Idle
+            && self.cursor.is_none()
+            && !self.demo
+        {
+            self.meter_grid.count = 0;
         }
         let frame = match self.output.speaker_view().filter(|_| speakers.is_some()) {
             Some(view) => view.read(key),
