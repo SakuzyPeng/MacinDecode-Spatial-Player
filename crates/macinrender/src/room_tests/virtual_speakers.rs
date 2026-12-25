@@ -381,6 +381,28 @@ fn an_object_in_a_speaker_sounds_as_that_channel_of_a_programme_does() {
     assert!(bits(&calm).iter().eq(bits(&hurried).iter()));
 }
 
+#[test]
+fn oversized_frames_fail_before_mixing_even_with_an_empty_queue() {
+    for (name, frames) in [
+        ("synthetic", INPUT_QUEUE + 1),
+        ("synthetic-96k", INPUT_QUEUE / 2 + 1),
+    ] {
+        let mut renderer = room(None);
+        renderer.room.as_mut().unwrap().manifest = fixture(name);
+        let mut stream = OfflineSession::new(&renderer, 48_000).unwrap();
+        let session = stream.producer();
+        session
+            .configure_on_speakers(1, 1, ARRAYS[0], &[7], &[])
+            .unwrap();
+        let states = [(7, on(Some([0., 1., 0.])))];
+        let oversized = frame(frames as usize, &[], &states, &[]);
+        let error = session.submit(&oversized).unwrap_err();
+        assert!(error.contains("queue budget"), "{error}");
+        assert!(session.mixed().all(|plane| plane.samples.is_empty()));
+        assert!(session.submit(&frame(64, &[], &states, &[])).unwrap());
+    }
+}
+
 /// The mix has the rate of the programme and the room has its own, so the
 /// frames wait in the converter between them.
 #[test]

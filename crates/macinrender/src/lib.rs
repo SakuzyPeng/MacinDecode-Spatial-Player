@@ -1345,6 +1345,11 @@ impl Session {
     /// Whether a frame of this length would be taken now.
     #[cfg(native_macinrender)]
     fn has_room(&mut self, frames: u32) -> Result<bool, String> {
+        if let Some(input) = &self.room_input {
+            input.check_duration(frames)?;
+        } else if frames > INPUT_QUEUE {
+            return Err("Scene frame exceeds the room input queue budget".into());
+        }
         if let Some(mut input) = self.room_input.take() {
             // It takes the next one as soon as it is rid of what it converted.
             let ready = input.drain(&mut |converted, turn| self.submit_converted(converted, turn));
