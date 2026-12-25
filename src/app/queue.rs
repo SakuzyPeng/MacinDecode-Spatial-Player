@@ -355,9 +355,15 @@ impl PlayerApp {
                         jump = Some(entry.clone());
                         ui.close();
                     }
-                    let next = current.and_then(|id| list.positions.get(&id));
-                    let far = !playing && next.is_none_or(|current| current + 1 != index);
-                    if menu::item_enabled(ui, &tr::queue_play_next(), far).clicked() {
+                    // Even the adjacent song needs a manual place to take
+                    // priority over shuffle and survive a change of list.
+                    let already_next = current
+                        .and_then(|id| list.positions.get(&id))
+                        .is_some_and(|at| at + 1 == index)
+                        && self.checkpoint.queued.contains(&entry.media);
+                    if menu::item_enabled(ui, &tr::queue_play_next(), !playing && !already_next)
+                        .clicked()
+                    {
                         actions.push(playlist_ui::Action::Queue {
                             media: vec![entry.media],
                             next: true,

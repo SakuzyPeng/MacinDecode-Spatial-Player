@@ -695,3 +695,22 @@ fn the_panel_keeps_to_the_lines_of_the_page_in_every_width_and_language() {
         });
     }
 }
+
+#[test]
+fn shuffle_queue_can_prioritize_adjacent_song() {
+    let mut w = window();
+    let id = w.app.library.playing.as_ref().unwrap().summary.id;
+    w.app
+        .library
+        .mutate(Mutation::Mode(id, PlaybackMode::Shuffle));
+    settle(&mut w.app, &w.ctx);
+    assert_eq!(w.app.effective_playback_mode(), PlaybackMode::Shuffle);
+    let output = w.draw(vec![]);
+    let at = row(&output, "three").center();
+    let output = secondary(&mut w, at);
+    w.click_at(visible_label(&output, &tr::queue_play_next()).center());
+    settle(&mut w.app, &w.ctx);
+    let next = &w.app.library.playing.as_ref().unwrap().entries[2];
+    assert_eq!(w.app.checkpoint.queued, [next.media]);
+    assert_eq!(w.app.shuffle_choice().unwrap().0, next.id);
+}
