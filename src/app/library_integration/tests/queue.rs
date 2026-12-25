@@ -714,3 +714,19 @@ fn shuffle_queue_can_prioritize_adjacent_song() {
     assert_eq!(w.app.checkpoint.queued, [next.media]);
     assert_eq!(w.app.shuffle_choice().unwrap().0, next.id);
 }
+
+#[test]
+fn esc_in_queue_save_keeps_playlist_manager_open() {
+    let mut w = window();
+    w.app.shell.open(shell::Page::Playlists);
+    w.draw(vec![]);
+    w.click(&tr::playlist_manage());
+    assert!(w.app.playlist_ui.managing());
+    w.click(&tr::queue_save());
+    assert!(w.app.shell.pages.dialog.is_some());
+    w.press(egui::Key::Escape, Modifiers::NONE);
+    assert!(w.app.shell.pages.dialog.is_none());
+    assert!(w.app.playlist_ui.managing());
+    w.press(egui::Key::Escape, Modifiers::NONE);
+    assert!(!w.app.playlist_ui.managing());
+}
