@@ -942,6 +942,7 @@ mod tests {
 mod bridge_tests {
     use super::*;
     use crate::posebridge::Sample;
+    #[track_caller]
     fn until(mut condition: impl FnMut() -> bool) {
         let end = Instant::now() + Duration::from_secs(2);
         while !condition() {
@@ -949,8 +950,10 @@ mod bridge_tests {
             thread::sleep(Duration::from_millis(2));
         }
     }
-    fn publish(tracker: &HeadTracker, sequence: u64, angles: [f32; 3], fresh: bool) {
-        *tracker.bridge.sample.lock().unwrap() = Some(Sample {
+    fn publish(tracker: &HeadTracker, angles: [f32; 3], fresh: bool) {
+        let mut sample = tracker.bridge.sample.lock().unwrap();
+        let sequence = sample.as_ref().map_or(1, |last| last.sequence + 1);
+        *sample = Some(Sample {
             instance: 1,
             session: 1,
             reference: 1,
@@ -960,7 +963,20 @@ mod bridge_tests {
             age: Duration::ZERO,
             queried_at: Instant::now(),
         });
+        drop(sample);
         tracker.join.as_ref().unwrap().thread().unpark();
+    }
+
+    // Simulate a stationary sensor until its pose is presented. A single
+    // sample can expire before either thread runs again on a busy host.
+    #[track_caller]
+    fn track(tracker: &HeadTracker, angles: [f32; 3]) {
+        until(|| {
+            publish(tracker, angles, true);
+            let head = tracker.snapshot();
+            head.status == HeadStatus::BridgeActive
+                && (head.pose.euler()[0] - angles[0]).abs() < 0.01
+        });
     }
     #[test]
     fn twenty_hz_worker_supports_live_toggle_hold_and_stop_without_reconnection() {
@@ -1010,18 +1026,14 @@ mod bridge_tests {
             ..Default::default()
         });
         tracker.configure(HeadSource::PoseBridge, true, false, OscSettings::default());
-        publish(&tracker, 1, [0.; 3], true);
-        until(|| tracker.snapshot().status == HeadStatus::BridgeActive);
-        publish(&tracker, 2, [60., 20., 10.], true);
-        until(|| (tracker.snapshot().pose.euler()[0] - 60.).abs() < 0.01);
+        track(&tracker, [0.; 3]);
+        track(&tracker, [60., 20., 10.]);
         let presented = tracker.snapshot().pose;
-        publish(&tracker, 3, [-90., 0., 0.], false);
+        publish(&tracker, [-90., 0., 0.], false);
         until(|| tracker.snapshot().status == HeadStatus::BridgeFrozen);
         thread::sleep(Duration::from_millis(25));
         assert_eq!(tracker.snapshot().pose, presented);
-        publish(&tracker, 4, [70., 20., 10.], true);
-        until(|| tracker.snapshot().status == HeadStatus::BridgeActive);
-        until(|| (tracker.snapshot().pose.euler()[0] - 70.).abs() < 0.01);
+        track(&tracker, [70., 20., 10.]);
     }
 
     #[test]
@@ -1033,14 +1045,12 @@ mod bridge_tests {
             ..Default::default()
         });
         tracker.configure(HeadSource::PoseBridge, true, false, OscSettings::default());
-        publish(&tracker, 1, [0.0; 3], true);
-        until(|| tracker.snapshot().status == HeadStatus::BridgeActive);
-        publish(&tracker, 2, [40.0, 20.0, 10.0], true);
-        until(|| (tracker.snapshot().pose.euler()[0] - 40.0).abs() < 0.01);
+        track(&tracker, [0.; 3]);
+        track(&tracker, [40., 20., 10.]);
         tracker.toggle_hold();
         until(|| tracker.snapshot().status == HeadStatus::Held);
         let held = tracker.snapshot().pose;
-        publish(&tracker, 3, [70.0, 20.0, 10.0], true);
+        publish(&tracker, [70.0, 20.0, 10.0], true);
         thread::sleep(Duration::from_millis(25));
         assert_eq!(tracker.snapshot().pose, held);
         tracker.toggle_hold();
