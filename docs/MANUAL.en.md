@@ -869,7 +869,7 @@ the **Room Renderer** page to reach the geometry and screen controls.
   In a package without a calibration for the layout they stand at its nominal angles.
   - 7.1.4 and 9.1.6 have no lower layer, so an object below the ears plays from ear height. 22.2 has one, and plays programmes at 48 kHz only.
   - Head-locked objects play from the speakers too, and stay in the room when the head turns.
-  - The LFE goes straight to the subwoofer. 7.1.4 and 9.1.6 have one, which takes both LFEs of a programme together. 22.2 has two, which share a single LFE.
+  - LFE bypasses the object mix. 7.1.4 and 9.1.6 combine two LFEs into one. In 22.2, a room with independent subwoofers splits a single LFE equally by power between them. A room with a shared bass channel receives that signal once at its original level.
 - **Stage shows** — stands in for the scene unit while virtual speakers are in use. **Speakers** shows what each speaker plays after the mix:
   cubes with channel names and a meter bank in channel order, as for a programme in discrete channels. **Objects** shows
   the objects' own places and levels in the Scene. Changing the view does not change the sound.

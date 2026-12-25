@@ -611,6 +611,69 @@ mod tests {
         }
     }
 
+    fn render_blocks(settings: &OutputSettings, blocks: &[DecodedSceneBlock]) -> Vec<f32> {
+        let last = blocks.last().unwrap();
+        let t = Timeline {
+            start: 0,
+            end: u64::try_from(last.start_frame()).unwrap() + u64::from(last.duration_frames()),
+            rate: last.sample_rate(),
+            fps: 30,
+        };
+        let first = SceneSignature::from_block(&blocks[0]);
+        let mut stream =
+            AudioStream::new(settings, settings.renderer_for(Some(&first)), t).unwrap();
+        let frames = stream.end;
+        let mut pcm = Vec::new();
+        let mut sink = |samples: &[f32]| {
+            pcm.extend_from_slice(samples);
+            Ok(())
+        };
+        let stop = AtomicBool::new(false);
+        for block in blocks {
+            let sig = SceneSignature::from_block(block);
+            stream
+                .submit(block, &sig, i64::MAX, &stop, &mut sink)
+                .unwrap();
+        }
+        stream.finish(&stop, &mut sink).unwrap();
+        assert_eq!(pcm.len() as u64, frames * 2);
+        pcm
+    }
+
+    #[test]
+    fn a_shared_subwoofer_receives_a_single_lfe_once_in_every_virtual_layout() {
+        use crate::decoder::{SceneLfePcm, SpatialObjectState};
+        let mut impulse = vec![0.; 1024];
+        impulse[3] = 0.1;
+        let state = SpatialObjectState::new(true, None, Some(1.), true);
+        let lfe = SceneLfePcm::new(9, Some(state), impulse);
+        let blocks = [DecodedSceneBlock::new(
+            48_000,
+            0,
+            1024,
+            1,
+            0,
+            None,
+            true,
+            vec![],
+            Some(lfe),
+            vec![],
+        )];
+        let render = |room_speakers| {
+            let settings = OutputSettings {
+                room: crate::backend::TEST_ROOM.into(),
+                room_speakers,
+                ..on_speakers()
+            };
+            render_blocks(&settings, &blocks)
+        };
+        let [reference, wide, dual] = crate::backend::SpeakerLayout::ROOM.map(render);
+        assert!(reference.iter().any(|x| x.abs() > 1e-3));
+        for pcm in [wide, dual] {
+            assert!(reference.iter().zip(pcm).all(|(a, b)| (a - b).abs() < 1e-6));
+        }
+    }
+
     #[test]
     fn pictures_can_show_the_virtual_speakers_that_play_the_objects() {
         // Three objects of the demo, all in front of the listener.

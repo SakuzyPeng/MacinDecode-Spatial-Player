@@ -198,7 +198,7 @@ AC-4 Scene 的 `screen_factor` 按 Core 的 ADM 导出规则转换成 `screenRef
 - **元数据。** `TripleBalanceMetadata` 在这里总是启用修正，不看系统输出的 Metadata compatibility 开关：坐标夹到声像器的范围内
   （7.1.4 和 9.1.6 的 z 不小于 0），渐变越界处补上拐点，去掉头部锁定。屏幕映射原本由房间完成，声像器没有屏幕，
   因此屏幕参考对象在混音前用 `ScreenMapping::scene_position` 移到重放屏幕上，之后不再带屏幕标记。
-- **LFE** 不经过混音。只有一路的布局把两路 LFE 等功率合成一路，22.2 收到单路 LFE 时等功率复制到两路。
+- **LFE** 绕过对象混音。只有一路的布局把两路 LFE 等功率合成一路。22.2 保留两个输入槽位，房间有独立低音箱时将单路 LFE 等功率复制到两路。共用低频通道时单路只送一次，双路按离散 22.2 的规则归一化。
 - **按声道电平** 经 `room_channels` 绑定到虚拟扬声器的声源编号。换曲时 `same_room_channels` 比较两首节目得到的
   `source_levels_json`，相同就沿用会话：对象节目和同布局的离散节目可以在一个会话里交替播放。
 - **画面。** `Session::mixed` 返回最近一块里每只扬声器播放的 PCM，在进入房间之前。`mixed_block` 把它变成一个离散声道的 Scene block：

@@ -182,8 +182,9 @@ fn adaptive_lfe_copy(renderer: &native::RendererSettings) -> bool {
         && renderer.speaker_renderer == native::SpeakerRenderer::SafVbap
 }
 
-/// Whether a lone LFE goes to both destinations, each at half the power.
-fn copies_lfe(renderer: &native::RendererSettings, signature: &SceneSignature) -> bool {
+/// Reserve both slots even when a room switch changes how many subwoofers
+/// they drive. The generation stays the same through the crossfade.
+fn paired_lfes(renderer: &native::RendererSettings, signature: &SceneSignature) -> bool {
     adaptive_lfe_copy(renderer)
         || virtual_speakers(renderer, signature).is_some_and(|array| array.lfes() == 2)
 }
@@ -249,7 +250,7 @@ fn renderer_lfes(
         return Ok(lfes[..1].to_vec());
     }
     let mut ids = lfes.to_vec();
-    if copies_lfe(renderer, signature) && lfes.len() == 1 {
+    if paired_lfes(renderer, signature) && lfes.len() == 1 {
         let mut id = u64::MAX;
         while signature.object_element_ids().contains(&id) || lfes.contains(&id) {
             id = id.checked_sub(1).ok_or("No free Scene ID for second LFE")?;
@@ -1193,8 +1194,14 @@ fn with_scene_frame<T>(
         .unzip();
     let signature = SceneSignature::from_block(block);
     let lfes = renderer_lfes(&signature, renderer)?;
-    let routed = if copies_lfe(renderer, &signature) && !lfes.is_empty() {
+    let paired = paired_lfes(renderer, &signature);
+    let routed = if paired && !lfes.is_empty() && (!renderer.binaural || room_spatial_lfe) {
         Some(Vec::from(super::lfe::copy_or_direct(block, offset)))
+    } else if paired && block.lfes().len() == 1 {
+        // A shared bass bus sums the two inputs. Send a lone source once at
+        // unity and leave the second slot silent. Two sources use the same
+        // normalization as discrete 22.2 below.
+        Some(vec![super::lfe::fold(block, offset), Vec::new()])
     } else if folds_lfes(renderer, &signature) {
         Some(vec![super::lfe::fold(block, offset)])
     } else {
@@ -2540,14 +2547,22 @@ mod tests {
         let beyond = SpatialPosition::new(1.5, 0.5, -0.5);
         let object = SpatialObjectState::new(true, Some(beyond), Some(1.0), true)
             .with_tracking(ContentHeadTracking::HeadRelative);
-        let cases: [(_, &[f32], &[u64], &[f32]); 5] = [
-            (SevenOneFour, &[], &[], &[]),
-            (SevenOneFour, &[0.5], &[8], &[0.5]),
-            (SevenOneFour, &[0.5, 0.5], &[8], &[2.0 * HALF]),
-            (TwentyTwoTwo, &[0.5], &[8, u64::MAX], &[HALF, HALF]),
-            (TwentyTwoTwo, &[0.5, 0.25], &[8, 9], &[0.5, 0.25]),
+        let cases: [(_, bool, &[f32], &[u64], &[f32]); 7] = [
+            (SevenOneFour, false, &[], &[], &[]),
+            (SevenOneFour, false, &[0.5], &[8], &[0.5]),
+            (SevenOneFour, false, &[0.5, 0.5], &[8], &[2.0 * HALF]),
+            (TwentyTwoTwo, true, &[0.5], &[8, u64::MAX], &[HALF, HALF]),
+            (TwentyTwoTwo, true, &[0.5, 0.25], &[8, 9], &[0.5, 0.25]),
+            (TwentyTwoTwo, false, &[0.5], &[8, u64::MAX], &[0.5, 0.]),
+            (
+                TwentyTwoTwo,
+                false,
+                &[0.5, 0.25],
+                &[8, 9],
+                &[HALF, HALF / 2.],
+            ),
         ];
-        for (layout, levels, ids, expected) in cases {
+        for (layout, spatial_lfe, levels, ids, expected) in cases {
             let lfes = (8..).zip(levels);
             let frame = DecodedSceneBlock::new(
                 48_000,
@@ -2570,7 +2585,7 @@ mod tests {
             let renderer = settings.renderer_for(Some(&signature));
             let policy = TripleBalanceMetadata::for_output(&settings, &renderer);
             assert_eq!(renderer_lfes(&signature, &renderer).unwrap(), ids);
-            with_scene_frame(1, &frame, 0, &renderer, false, policy, |submitted| {
+            with_scene_frame(1, &frame, 0, &renderer, spatial_lfe, policy, |submitted| {
                 let (_, adapted) = submitted.initial[0];
                 let floor = if layout == TwentyTwoTwo { -0.5 } else { 0.0 };
                 assert_eq!(adapted.position, Some([1.0, 0.5, floor]));
@@ -2579,6 +2594,7 @@ mod tests {
                 assert_eq!(lfes.len(), ids.len());
                 for ((plane, id), level) in lfes.iter().zip(ids).zip(expected) {
                     assert_eq!(plane.element, *id);
+                    assert!(!plane.samples.is_empty() || *level == 0.);
                     assert!(plane.samples.iter().all(|s| (s - level).abs() < 1e-6));
                 }
                 Ok(())
