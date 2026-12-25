@@ -1451,10 +1451,12 @@ impl<'a> StageMix<'a> {
         block: DecodedSceneBlock,
         signature: &SceneSignature,
     ) -> Result<DecodedSceneBlock, String> {
-        let renderer = self.settings.renderer_for(Some(signature));
-        let Some(array) = virtual_speakers(&renderer, signature) else {
+        let Some(layout) = self.settings.speakers_for(Some(signature)) else {
+            self.mix = None;
             return Ok(block);
         };
+        let array = layout.room_array();
+        let renderer = self.settings.renderer_for(Some(signature));
         if self
             .mix
             .as_ref()
@@ -2617,6 +2619,29 @@ mod tests {
                 .map(|(id, (_, label))| (id, label.to_str().unwrap()));
             let speakers = layout.room_array().speakers();
             assert!(speakers.map(|s| (s.id, s.label)).eq(full_range));
+        }
+    }
+
+    #[cfg(video_export)]
+    #[test]
+    fn export_stage_follows_discrete_and_object_sections_in_both_directions() {
+        let settings = on_speakers(super::super::SpeakerLayout::SevenOneFour);
+        let mut mix = StageMix::new(&settings);
+        let bed = crate::apac::Layout::from_core(
+            &apac_core::model::ChannelLayout::discrete(2).unwrap(),
+            2,
+        )
+        .unwrap();
+        for (start, channels) in [(0, 2), (32, 11), (64, 2), (96, 11)] {
+            let block = if channels == 2 {
+                bed.scene_block(48_000, start, &[0.; 64]).unwrap()
+            } else {
+                block(i64::try_from(start).unwrap(), 32)
+            };
+            let signature = SceneSignature::from_block(&block);
+            let picture = mix.channels(block, &signature).unwrap();
+            assert_eq!(picture.objects().len(), channels);
+            assert!(picture.objects().iter().all(|o| o.channel_label.is_some()));
         }
     }
 

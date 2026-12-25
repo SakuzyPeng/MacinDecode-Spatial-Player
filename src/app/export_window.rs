@@ -170,15 +170,14 @@ impl PlayerApp {
         ));
         let mut audio = self.output.settings().clone();
         audio.mode = SpatialBackendKind::SafBinaural;
-        // A video is always binaural, so speakers can play here that the
-        // player's own output does not use.
-        let speakers = self.preferences.speakers_on_stage
-            && audio.speakers_for(metrics.scene_signature()).is_some();
+        // Remember the choice for object sections. StageMix decides for each
+        // block whether it already consists of discrete channels.
+        let speakers = self.preferences.speakers_on_stage && audio.virtual_speakers().is_some();
         let room = super::room_settings::room_view_of(
             &audio,
             true,
             &mut self.room_geometry,
-            metrics.scene_signature(),
+            metrics.scene_signature().and_then(|s| s.apac_array),
         )
         .map(|room| {
             room.with_placement(

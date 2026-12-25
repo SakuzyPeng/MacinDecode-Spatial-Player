@@ -562,14 +562,12 @@ impl PlayerApp {
     /// view is switched on.
     pub(super) fn room_view(&mut self) -> Option<RoomView> {
         let settings = self.output.settings();
+        let array = self.scene_signature().and_then(|s| s.apac_array);
         let room = room_view_of(
             settings,
             self.room_view_enabled,
             &mut self.room_geometry,
-            self.decoder
-                .snapshot()
-                .metrics()
-                .and_then(crate::decoder::DecodeMetrics::scene_signature),
+            array,
         )?;
         let initial_room = self.output.initial_room();
         Some(room.with_placement(
@@ -641,7 +639,7 @@ pub(super) fn room_view_of(
     settings: &OutputSettings,
     enabled: bool,
     slot: &mut RoomGeometrySlot,
-    scene: Option<&crate::decoder::SceneSignature>,
+    array: Option<crate::apac::FixedLayout>,
 ) -> Option<RoomView> {
     if !enabled || !settings.room_selected() {
         return None;
@@ -649,10 +647,14 @@ pub(super) fn room_view_of(
     let geometry = room_geometry(slot, &settings.room).as_ref().ok()?;
     let view = RoomView::new(geometry, settings.room_fixed_scale());
     #[cfg(macinrender_output)]
-    if let Some(array) = scene.and_then(|scene| scene.apac_array) {
+    if let Some(array) = array {
         return Some(view.with_apac_speakers(geometry, array));
     }
-    Some(if settings.speakers_for(scene).is_some() {
+    #[cfg(not(macinrender_output))]
+    let _ = array;
+    // Only objects can be head-locked. Their treatment must also hold for
+    // an export that begins with a discrete section and later plays objects.
+    Some(if settings.virtual_speakers().is_some() {
         view.played_by_speakers()
     } else {
         view
