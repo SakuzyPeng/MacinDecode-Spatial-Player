@@ -143,7 +143,7 @@ Windows 更新时直接运行新的 MSI 即可，无需先卸载；相同版本�
 | **Automatic**（默认） | 全部 | Windows 用对象直通，macOS 用系统空间音频 |
 | **Windows object passthrough** | Windows | 把对象或离散声道交给 Windows 空间声音。动态对象额度不足时，离散声道自动使用设备提供的静态扬声器位置 |
 | **System spatial audio** | macOS / Windows | 离散声道按输入布局交给系统空间化。对象节目按设置渲染成扬声器床。默认 7.1.4、SAF VBAP，可改用 Triple Balance |
-| **Software binaural** | macOS / Windows | SAF HRTF 默认使用 SADIE II D1，也可选择个人 SOFA。Room 使用内置平衡参考监听室 v1，也可导入自选房间包。输入采样率与房间不同时会自动重采样。 |
+| **Software binaural** | macOS / Windows | SAF HRTF 默认使用 SADIE II D1，也可选择个人 SOFA。Room 使用内置平衡参考监听室 v1，也可导入自选房间包。对象可以直接在房间里发声，也可以先混到 7.1.4、9.1.6 或 22.2 虚拟扬声器。输入采样率与房间不同时会自动重采样。 |
 
 **不确定选哪个？** 想先确认文件本身能播，切到 **Software binaural**——它只需要一副普通耳机，不依赖系统设置，
 也不依赖设备能提供多少对象槽位。Windows 对象直通对设备有硬性要求，见[下一节](#windows-空间音频的前提)。

@@ -301,7 +301,7 @@ fn normalized_export_recovers_from_audio_cache_failures() {
 
 #[test]
 fn preview_seek_and_export_read_the_same_scene_and_meters() {
-    use crate::backend::offline::{self, Event};
+    use crate::backend::offline::{self, Event, Pictures};
     use std::{thread, time::Duration};
     let t = Timeline {
         rate: 48_000,
@@ -309,13 +309,13 @@ fn preview_seek_and_export_read_the_same_scene_and_meters() {
         start: 14400,
         end: 26400,
     };
-    let preview = super::preview::Preview::new(PlaybackSource::Demo, t).unwrap();
+    let preview = super::preview::Preview::new(PlaybackSource::Demo, t, None).unwrap();
     let mut expected = Vec::new();
     offline::walk(
         &PlaybackSource::Demo,
         t,
         None,
-        true,
+        Pictures::Scene,
         &false.into(),
         |event| {
             if let Event::Picture(_, p) = event {
@@ -373,7 +373,7 @@ fn two_point_camera_crosses_the_seam_on_the_short_arc() {
 
 #[test]
 fn selected_headphone_compensation_changes_offline_samples() {
-    use crate::backend::offline::{self, Event};
+    use crate::backend::offline::{self, Event, Pictures};
     let folder = tempfile::tempdir().unwrap();
     let file = folder.path().join("export-headphones.txt");
     std::fs::write(
@@ -399,7 +399,7 @@ fn selected_headphone_compensation_changes_offline_samples() {
             &PlaybackSource::Demo,
             time,
             Some(settings.into()),
-            false,
+            Pictures::Off,
             &false.into(),
             |event| {
                 if let Event::Stereo(pcm) = event {

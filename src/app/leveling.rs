@@ -139,8 +139,13 @@ impl Profile {
                     render.room.clone_from(&settings.room);
                     render.room_hrir.clone_from(&settings.room_hrir);
                     render.room_quality = settings.room_quality;
-                    render.room_scale = settings.room_scale;
-                    render.room_metres_per_unit = settings.room_metres_per_unit;
+                    if let Some(layout) = settings.virtual_speakers() {
+                        render.room_objects = settings.room_objects;
+                        render.room_speakers = layout;
+                    } else {
+                        render.room_scale = settings.room_scale;
+                        render.room_metres_per_unit = settings.room_metres_per_unit;
+                    }
                     render.room_screen.clone_from(&settings.room_screen);
                     render.room_levels.clone_from(&settings.room_levels);
                 } else {

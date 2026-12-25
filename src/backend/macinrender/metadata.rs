@@ -1,24 +1,37 @@
 //! Validate or adapt the object metadata actually submitted to live Triple Balance.
-use crate::backend::{OutputSettings, SpeakerLayout};
+use crate::backend::{OutputSettings, ScreenMapping, SpeakerLayout};
 use macindecode_macinrender as native;
 
 const POSITION: u64 = 4;
 const HEAD_LOCK: u64 = 256;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq)]
 pub(super) struct TripleBalanceMetadata {
     layout: SpeakerLayout,
     correct: bool,
+    /// Where the room has the screen that objects refer to. The panner has
+    /// none, so they move with it on the way there.
+    screen: Option<ScreenMapping>,
 }
 
 impl TripleBalanceMetadata {
     pub(super) fn for_output(
         settings: &OutputSettings,
-        renderer: native::SpeakerRenderer,
+        renderer: &native::RendererSettings,
     ) -> Option<Self> {
-        (renderer == native::SpeakerRenderer::TripleBalance).then_some(Self {
+        if let Some(layout) = settings.virtual_speakers() {
+            // Speakers stand in the room. They have nothing beyond themselves
+            // to play from, and no head to follow.
+            return Some(Self {
+                layout,
+                correct: true,
+                screen: settings.room_screen.mapping(),
+            });
+        }
+        (renderer.speaker_renderer == native::SpeakerRenderer::TripleBalance).then_some(Self {
             layout: settings.layout,
             correct: settings.triple_balance_metadata_compatibility,
+            screen: None,
         })
     }
 
@@ -109,6 +122,69 @@ impl TripleBalanceMetadata {
         }
         updates.retain(|u| u.changed != 0);
         Ok(())
+    }
+}
+
+impl TripleBalanceMetadata {
+    /// Polar projection is nonlinear. Use the decoder's original ramp clock
+    /// for every object that refers to the screen in this block, even when a
+    /// seek starts after it let go of the screen. A new interpolation from a
+    /// trimmed position can land on the other side of a panner grid line.
+    pub(super) fn project_screens(
+        self,
+        block: &crate::decoder::DecodedSceneBlock,
+        offset: u32,
+        initial: &mut [(u64, native::ObjectState)],
+        updates: &mut Vec<native::Update>,
+    ) {
+        let Some(screen) = self.screen else { return };
+        for u in &mut *updates {
+            u.changed &= !native::FIELD_SCREEN_REFERENCE;
+            u.state.screen_reference = None;
+        }
+        let original = updates.len();
+        for ((id, state), object) in initial.iter_mut().zip(block.objects()) {
+            state.screen_reference = None;
+            let referenced = object
+                .initial_state()
+                .is_some_and(crate::decoder::SpatialObjectState::screen_reference)
+                || block.metadata_updates().iter().any(|u| {
+                    u.element_id() == *id
+                        && u.changed_fields() & crate::decoder::FIELD_SCREEN_FACTOR != 0
+                        && u.state().screen_reference()
+                });
+            if !referenced {
+                continue;
+            }
+            // Keep simultaneous gain and activation changes on their own clocks.
+            for u in &mut updates[..original] {
+                if u.element == *id {
+                    u.changed &= !POSITION;
+                }
+            }
+            crate::decoder::metadata::visit_positions(block, object, offset, |at, p, on| {
+                let position = [p.x(), p.y(), p.z()];
+                let position = Some(if on {
+                    screen.scene_position(position)
+                } else {
+                    position
+                });
+                if at == offset {
+                    state.position = position;
+                } else {
+                    updates.push(native::Update {
+                        element: *id,
+                        offset: at - offset,
+                        ramp: 0,
+                        changed: POSITION,
+                        state: native::ObjectState {
+                            position,
+                            ..Default::default()
+                        },
+                    });
+                }
+            });
+        }
     }
 }
 
@@ -232,6 +308,7 @@ pub(in crate::backend) fn demo_incompatibility(layout: SpeakerLayout) -> Option<
             let strict = TripleBalanceMetadata {
                 layout,
                 correct: false,
+                screen: None,
             };
             let issue = score.placements.iter().find_map(|note| {
                 let position = match note.motion {
@@ -268,10 +345,71 @@ mod tests {
     use super::*;
 
     #[test]
+    fn objects_on_the_screen_go_where_the_room_has_it() {
+        use crate::backend::{BinauralRenderer, ObjectInput, SpatialBackendKind};
+        use crate::decoder::{
+            ContentHeadTracking, DecodedSceneBlock, FIELD_SCREEN_FACTOR, SceneMetadataUpdate,
+            SceneObjectPcm, SpatialObjectState, SpatialPosition,
+        };
+        let mut settings = OutputSettings {
+            mode: SpatialBackendKind::SafBinaural,
+            binaural_renderer: BinauralRenderer::Room,
+            room_objects: ObjectInput::Speakers,
+            ..Default::default()
+        };
+        settings.room_screen.reproduction_enabled = true;
+        settings.room_screen.reproduction.width = 90.0;
+        let renderer = settings.renderer();
+        let policy = TripleBalanceMetadata::for_output(&settings, &renderer).unwrap();
+        let state = |referenced| {
+            SpatialObjectState::new(
+                true,
+                Some(SpatialPosition::new(0.25, 0.9, 0.1)),
+                Some(1.),
+                true,
+            )
+            .with_screen_reference(referenced)
+            .with_tracking(ContentHeadTracking::HeadRelative)
+        };
+        let objects = vec![
+            SceneObjectPcm::new(1, Some(state(true)), vec![0.; 100]),
+            SceneObjectPcm::new(2, Some(state(false)), vec![0.; 100]),
+        ];
+        let updates = vec![SceneMetadataUpdate::new(
+            2,
+            10,
+            0,
+            FIELD_SCREEN_FACTOR,
+            state(true),
+        )];
+        let block =
+            DecodedSceneBlock::new(48_000, 0, 100, 1, 0, None, true, objects, None, updates);
+        let (objects, updates) =
+            super::super::with_scene_frame(1, &block, 0, &renderer, false, Some(policy), |frame| {
+                Ok(([frame.initial[0], frame.initial[1]], frame.updates.to_vec()))
+            })
+            .unwrap();
+        let [(_, on), (_, off)] = objects;
+        let (wide, narrow) = (on.position.unwrap(), off.position.unwrap());
+        assert!(wide[0] > narrow[0] + 0.05, "{wide:?} and {narrow:?}");
+        let near = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-6);
+        assert!(near(narrow, [0.25, 0.9, 0.1]));
+        assert_eq!(updates.len(), 1);
+        assert_eq!(updates[0].changed, POSITION);
+        assert!(near(updates[0].state.position.unwrap(), wide));
+        // The panner takes neither the reference nor a head to follow.
+        assert!(!on.head_locked && !off.head_locked);
+        for state in [on, off, updates[0].state] {
+            assert!(state.screen_reference.is_none());
+        }
+    }
+
+    #[test]
     fn strict_reports_the_offending_object_field_value_and_sample() {
         let strict = TripleBalanceMetadata {
             layout: SpeakerLayout::NineOneSix,
             correct: false,
+            screen: None,
         };
         let mut state = native::ObjectState {
             position: Some([0., 0.5, -0.35]),
@@ -304,6 +442,7 @@ mod tests {
         let policy = TripleBalanceMetadata {
             layout: SpeakerLayout::SevenOneFour,
             correct: true,
+            screen: None,
         };
         let authored = |frame: u32| {
             let t = f32::from(u16::try_from(frame).unwrap()) / 10.;
@@ -401,6 +540,7 @@ mod tests {
         TripleBalanceMetadata {
             layout: SpeakerLayout::NineOneSix,
             correct: true,
+            screen: None,
         }
         .prepare(0, 100, &mut objects, &mut updates, &[])
         .unwrap();
@@ -418,6 +558,7 @@ mod tests {
         let strict = TripleBalanceMetadata {
             layout: SpeakerLayout::EightOneFourFour,
             correct: false,
+            screen: None,
         };
         let mut state = native::ObjectState {
             position: Some([0., -1., -1.]),
@@ -440,6 +581,7 @@ mod tests {
             let policy = TripleBalanceMetadata {
                 layout,
                 correct: true,
+                screen: None,
             };
             let state = native::ObjectState {
                 position: Some([1.5, -2., -0.5]),

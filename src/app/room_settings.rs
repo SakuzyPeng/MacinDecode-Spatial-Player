@@ -20,9 +20,9 @@ use super::settings_form::{self as form, Button, Cell, Level, Setting};
 use super::settings_rows as rows;
 use super::{Arc, Context, DialogWake, PlayerApp, Poll, Waker, egui, theme};
 use crate::backend::{
-    BinauralRenderer, OutputSettings, ROOM_METRES_PER_UNIT_DEFAULT, ROOM_METRES_PER_UNIT_RANGE,
-    RoomChannelOverride, RoomFieldLevel, RoomLevels, RoomQuality, RoomScale, ScreenCoordinates,
-    ScreenGeometry,
+    BinauralRenderer, ObjectInput, OutputSettings, ROOM_METRES_PER_UNIT_DEFAULT,
+    ROOM_METRES_PER_UNIT_RANGE, RoomChannelOverride, RoomFieldLevel, RoomLevels, RoomQuality,
+    RoomScale, ScreenCoordinates, ScreenGeometry, SpeakerLayout,
 };
 use crate::i18n::tr;
 use crate::room_package::{
@@ -259,7 +259,9 @@ impl PlayerApp {
         settings: &mut OutputSettings,
         context: &egui::Context,
     ) {
-        let [package, hrir, quality, unit] = form::cells(ui);
+        let [objects, array, package, hrir, quality, last] = form::cells(ui);
+        self.object_input(ui, objects, settings);
+        self.virtual_speakers(ui, array, settings);
         self.room_package(ui, package, settings, context);
         self.room_hrir(ui, hrir, settings, context);
         let note = match settings.room_quality {
@@ -278,7 +280,25 @@ impl PlayerApp {
                 ],
                 true,
             );
-        scene_unit(ui, unit, settings);
+        // Speakers stand where the room is calibrated for them, so the scale of
+        // the Scene gives way to what the stage is to show of them.
+        if settings.room_objects == ObjectInput::Speakers {
+            let shown = &mut self.preferences.speakers_on_stage;
+            Setting::new(&tr::room_stage(), &tr::room_stage_note())
+                .hint(&tr::room_stage_hint())
+                .choice(
+                    ui,
+                    last,
+                    shown,
+                    &[
+                        (false, tr::room_stage_objects()),
+                        (true, tr::room_stage_speakers()),
+                    ],
+                    true,
+                );
+        } else {
+            scene_unit(ui, last, settings);
+        }
         form::end_group(ui);
         self.room_levels(ui, settings);
         form::end_group(ui);
@@ -287,6 +307,60 @@ impl PlayerApp {
             form::remark(ui, &notice, theme::LABEL);
         }
         form::end_group(ui);
+    }
+
+    fn object_input(&self, ui: &mut egui::Ui, cell: Cell, settings: &mut OutputSettings) {
+        let note = if let Some(layout) = self
+            .scene_signature()
+            .and_then(crate::backend::SystemBed::source_label)
+        {
+            tr::room_objects_discrete(&layout)
+        } else if settings.room_objects == ObjectInput::Direct {
+            tr::room_objects_direct_note()
+        } else {
+            tr::room_objects_speakers_note()
+        };
+        Setting::new(&tr::room_objects(), &note)
+            .hint(&tr::room_objects_hint())
+            .choice(
+                ui,
+                cell,
+                &mut settings.room_objects,
+                &[
+                    (ObjectInput::Direct, tr::room_objects_direct()),
+                    (ObjectInput::Speakers, tr::room_objects_speakers()),
+                ],
+                true,
+            );
+    }
+
+    /// The layout that objects are mixed to, or what it would be.
+    fn virtual_speakers(&self, ui: &mut egui::Ui, cell: Cell, settings: &mut OutputSettings) {
+        let name = tr::room_array();
+        if settings.room_objects == ObjectInput::Direct {
+            Setting::new(&name, &tr::room_array_unused())
+                .hint(&tr::room_array_hint())
+                .value(ui, cell, settings.room_speakers.label(), theme::LABEL);
+            return;
+        }
+        let layouts = SpeakerLayout::ROOM.map(|layout| (layout, layout.label().to_owned()));
+        // Triple Balance has its 22.2 at this rate alone.
+        let refused = settings.room_speakers == SpeakerLayout::TwentyTwoTwo
+            && self.discrete_bed().is_none()
+            && self
+                .decoder
+                .snapshot()
+                .metrics()
+                .is_some_and(|metrics| metrics.sample_rate() != 48_000);
+        let (note, ink) = if refused {
+            (tr::room_array_rate(), theme::WARNING)
+        } else {
+            (tr::room_array_note(), theme::LABEL)
+        };
+        Setting::new(&name, &note)
+            .ink(ink)
+            .hint(&tr::room_array_hint())
+            .choice(ui, cell, &mut settings.room_speakers, &layouts, true);
     }
 
     fn room_levels(&mut self, ui: &mut egui::Ui, settings: &mut OutputSettings) {
@@ -491,12 +565,7 @@ impl PlayerApp {
     /// view is switched on.
     pub(super) fn room_view(&mut self) -> Option<RoomView> {
         let settings = self.output.settings();
-        let array = self
-            .decoder
-            .snapshot()
-            .metrics()
-            .and_then(crate::decoder::DecodeMetrics::scene_signature)
-            .and_then(|signature| signature.apac_array);
+        let array = self.scene_signature().and_then(|s| s.apac_array);
         let room = room_view_of(
             settings,
             self.room_view_enabled,
@@ -586,7 +655,13 @@ pub(super) fn room_view_of(
     }
     #[cfg(not(macinrender_output))]
     let _ = array;
-    Some(view)
+    // Only objects can be head-locked. Their treatment must also hold for
+    // an export that begins with a discrete section and later plays objects.
+    Some(if settings.virtual_speakers().is_some() {
+        view.played_by_speakers()
+    } else {
+        view
+    })
 }
 
 /// A setting that opens more below its row, for as long as the player runs.

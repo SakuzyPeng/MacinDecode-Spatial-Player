@@ -307,6 +307,48 @@ impl Layout {
         block.apac_array = self.fixed_array();
         Ok(block)
     }
+
+    /// A block of objects as virtual speakers in this layout play it: channels,
+    /// for whatever measures or draws those. Each speaker comes with its index
+    /// in the layout, its place and its samples. The LFEs stay the source's.
+    #[cfg(macinrender_output)]
+    pub(crate) fn mixed_block(
+        self,
+        source: &DecodedSceneBlock,
+        speakers: impl Iterator<Item = (usize, [f32; 3], Vec<f32>)>,
+    ) -> DecodedSceneBlock {
+        let lfe = |id: u64| source.lfes().iter().any(|lfe| lfe.element_id() == id);
+        let state = |place: [f32; 3]| {
+            let [x, y, z] = place;
+            SpatialObjectState::new(true, Some(SpatialPosition::new(x, y, z)), Some(1.0), true)
+        };
+        let labels = self.speaker_labels();
+        let objects = (1..)
+            .filter(|&id| !lfe(id))
+            .zip(speakers)
+            .map(|(id, (index, place, samples))| {
+                SceneObjectPcm::new(id, Some(state(place)), samples).with_bed_label(
+                    labels[index].to_str().expect("ASCII speaker label"),
+                    None,
+                    self.channels[index].name,
+                )
+            })
+            .collect();
+        let updates = source.metadata_updates().iter().copied();
+        DecodedSceneBlock::new(
+            source.sample_rate(),
+            source.start_frame(),
+            source.duration_frames(),
+            source.configuration_generation(),
+            source.presentation_index(),
+            source.presentation_id(),
+            source.state_complete(),
+            objects,
+            None,
+            updates.filter(|update| lfe(update.element_id())).collect(),
+        )
+        .with_lfes(source.lfes().to_vec())
+    }
 }
 
 #[cfg(test)]

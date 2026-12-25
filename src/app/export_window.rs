@@ -170,6 +170,9 @@ impl PlayerApp {
         ));
         let mut audio = self.output.settings().clone();
         audio.mode = SpatialBackendKind::SafBinaural;
+        // Remember the choice for object sections. StageMix decides for each
+        // block whether it already consists of discrete channels.
+        let speakers = self.preferences.speakers_on_stage && audio.virtual_speakers().is_some();
         let room = super::room_settings::room_view_of(
             &audio,
             true,
@@ -192,6 +195,7 @@ impl PlayerApp {
             figure: crate::scene3d::figure::Figure::default(),
             seated: self.listener_seated,
             fade_silent: self.fade_silent_objects,
+            speakers,
             room,
             skin: self.skins.active.clone().map(Arc::new),
         };
@@ -876,6 +880,11 @@ fn progress_controls(
 }
 
 impl Window {
+    #[cfg(test)]
+    pub(super) fn shows_speakers(&self) -> bool {
+        self.stage.speakers
+    }
+
     fn request_close(&mut self) {
         self.closing = true;
         if let Some(job) = &self.job {
@@ -1085,7 +1094,8 @@ impl Window {
         if !trimming && !self.preview_matches(t) {
             self.preview = None;
             self.carry = 0.;
-            match Preview::new(self.source.clone(), t) {
+            let speakers = self.stage.speakers.then(|| self.audio.clone());
+            match Preview::new(self.source.clone(), t, speakers) {
                 Ok(p) => self.preview = Some(p),
                 Err(e) => {
                     self.message = Notice::Error(e);

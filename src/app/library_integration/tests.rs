@@ -15,6 +15,8 @@ mod screens;
 mod settings;
 mod shortcuts;
 mod stage_panes;
+#[cfg(macinrender_output)]
+mod virtual_speakers;
 
 fn open(path: &Path) -> (PlayerApp, egui::Context) {
     let context = egui::Context::default();
@@ -2437,6 +2439,7 @@ fn screen_edits_reach_the_settings_only_when_applied_and_valid() {
 #[test]
 fn room_controls_share_their_edges_down_the_page() {
     use crate::app::settings_form as form;
+    use crate::backend::ObjectInput;
     use crate::ui_kit::tests::{boxes, cut_labels, window};
     let directory = tempfile::tempdir().unwrap();
     let (mut app, context) = open(directory.path());
@@ -2446,7 +2449,12 @@ fn room_controls_share_their_edges_down_the_page() {
         room_hrir: "ears.sofa".into(),
         ..Default::default()
     };
-    for language in crate::i18n::Language::ALL {
+    let inputs = [ObjectInput::Direct, ObjectInput::Speakers];
+    for (language, input) in crate::i18n::Language::ALL
+        .into_iter()
+        .flat_map(|language| inputs.map(|input| (language, input)))
+    {
+        settings.room_objects = input;
         crate::i18n::with_language(language, || {
             for width in [560., 636., 850., 896., 1228.] {
                 let size = egui::vec2(width, 1600.);
@@ -2463,15 +2471,31 @@ fn room_controls_share_their_edges_down_the_page() {
                 } else {
                     vec![pane]
                 };
-                // The package and its HRIR, the quality and the scene unit,
-                // then both fields: three rows of two, or six of one.
-                let rows = 6 / halves.len();
+                // The object input and its speakers, the package and its HRIR,
+                // the quality and the scene unit or what the stage shows, then
+                // both fields: four rows of two, or eight of one.
+                let rows = 8 / halves.len();
                 let mut edges: Vec<(f32, f32)> = Vec::new();
+                let mut waiting = 0;
                 for half in &halves {
                     for row in 0u8..u8::try_from(rows).unwrap() {
                         let top = f32::from(row) * shell::CELL;
                         let row = half.with_min_y(top).with_max_y(top + shell::CELL);
                         let found = boxes(&output, row, 30.);
+                        // The speakers wait: their layout is only named, in
+                        // line with the right edge of the boxes.
+                        if found.is_empty() {
+                            assert_eq!(input, ObjectInput::Direct);
+                            waiting += 1;
+                            let name = settings.room_speakers.label();
+                            let named = painted_text(&output).into_iter().any(|(text, rect, _)| {
+                                text == name
+                                    && row.contains_rect(rect)
+                                    && (rect.right() - row.right() + form::GAP).abs() < 1.
+                            });
+                            assert!(named, "{language:?} {width}");
+                            continue;
+                        }
                         let (first, last) = (found[0], found[found.len() - 1]);
                         assert!((last.right() - half.right() + form::GAP).abs() < 0.1);
                         assert!((row.center().y - first.center().y).abs() < 0.1);
@@ -2482,7 +2506,8 @@ fn room_controls_share_their_edges_down_the_page() {
                         }
                     }
                 }
-                assert!(edges.len() >= 4, "{edges:?}");
+                assert_eq!(waiting, u8::from(input == ObjectInput::Direct));
+                assert!(edges.len() >= 5, "{edges:?}");
                 let (left, right) = edges[0];
                 assert!(
                     edges

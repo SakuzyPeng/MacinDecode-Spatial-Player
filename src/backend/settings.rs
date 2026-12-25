@@ -73,6 +73,20 @@ impl RoomQuality {
     }
 }
 
+/// How the objects of a programme enter the room.
+///
+/// One that comes in channels has speakers already and plays from those.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ObjectInput {
+    /// Every object is a source of its own, wherever the Scene puts it.
+    #[default]
+    Direct,
+    /// Triple Balance mixes them to a loudspeaker layout, and the room plays
+    /// its speakers from where the package is calibrated for them.
+    Speakers,
+}
+
 /// Whole dB relative to the selected package. Muting remembers the slider setting.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -167,13 +181,6 @@ impl RoomLevels {
         });
     }
 
-    #[cfg(macinrender_output)]
-    pub(super) fn same_mapping(&self, previous: &[BedSpeaker], next: &[BedSpeaker]) -> bool {
-        self.channels.is_empty()
-            || previous == next
-            || self.source_levels_json(previous) == self.source_levels_json(next)
-    }
-
     /// Build the C ABI v1.53 `source_levels_json` array for the active speaker layout.
     #[cfg(macinrender_output)]
     #[must_use]
@@ -254,7 +261,9 @@ impl SpeakerLayout {
         Self::TwentyTwoTwo,
     ];
     #[cfg(not(target_os = "windows"))]
-    pub const ALL: [Self; 3] = [Self::SevenOneFour, Self::NineOneSix, Self::TwentyTwoTwo];
+    pub const ALL: [Self; 3] = Self::ROOM;
+    /// The layouts a room package can be calibrated for.
+    pub const ROOM: [Self; 3] = [Self::SevenOneFour, Self::NineOneSix, Self::TwentyTwoTwo];
     pub const fn label(self) -> &'static str {
         match self {
             Self::SevenOneFour => "7.1.4",
@@ -272,6 +281,16 @@ impl SpeakerLayout {
             Self::TwentyTwoTwo => "9+10+3",
         }
     }
+    /// The room's virtual speakers in this layout.
+    #[cfg(macinrender_output)]
+    pub const fn room_array(self) -> macindecode_macinrender::SpeakerArray {
+        use macindecode_macinrender::SpeakerArray;
+        match self {
+            Self::SevenOneFour | Self::EightOneFourFour => SpeakerArray::SevenOneFour,
+            Self::NineOneSix => SpeakerArray::NineOneSix,
+            Self::TwentyTwoTwo => SpeakerArray::TwentyTwoTwo,
+        }
+    }
     pub const fn dynamic_budget(self) -> u32 {
         match self {
             Self::SevenOneFour | Self::EightOneFourFour => 0,
@@ -279,6 +298,12 @@ impl SpeakerLayout {
             Self::TwentyTwoTwo => 11,
         }
     }
+}
+
+/// A setting at its default stays out of the file. The loudness cache is keyed
+/// by the settings as they are written, so a new one must not change the rest.
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -309,6 +334,12 @@ pub struct OutputSettings {
     /// prepares a SOFA itself when the session is created.
     pub room_hrir: String,
     pub room_quality: RoomQuality,
+    #[serde(skip_serializing_if = "is_default")]
+    pub room_objects: ObjectInput,
+    /// The layout of the room's virtual speakers. The one of the system
+    /// output is `layout`, and neither follows the other.
+    #[serde(skip_serializing_if = "is_default")]
+    pub room_speakers: SpeakerLayout,
     pub room_levels: RoomLevels,
     pub room_scale: RoomScale,
     /// The fixed scale, kept while the scale is automatic so that choosing
@@ -339,6 +370,8 @@ impl Default for OutputSettings {
             room: String::new(),
             room_hrir: String::new(),
             room_quality: RoomQuality::default(),
+            room_objects: ObjectInput::default(),
+            room_speakers: SpeakerLayout::default(),
             room_levels: RoomLevels::default(),
             room_scale: RoomScale::default(),
             room_metres_per_unit: ROOM_METRES_PER_UNIT_DEFAULT,
@@ -415,17 +448,69 @@ impl OutputSettings {
         self.mode.resolved() == SpatialBackendKind::SafBinaural
             && self.binaural_renderer == BinauralRenderer::Room
     }
+    /// The layout that objects are mixed to on their way into the room.
+    pub fn virtual_speakers(&self) -> Option<SpeakerLayout> {
+        (self.room_selected() && self.room_objects == ObjectInput::Speakers)
+            .then_some(self.room_speakers)
+    }
+    /// The virtual speakers that play this programme. One in channels has its
+    /// own speakers and keeps those.
+    pub fn speakers_for(&self, scene: Option<&SceneSignature>) -> Option<SpeakerLayout> {
+        self.virtual_speakers()
+            .filter(|_| scene.and_then(SystemBed::from_scene).is_none())
+    }
     /// Metres per Scene unit as the renderer takes it: `None` is automatic.
+    /// Speakers are calibrated where the automatic scale puts them.
     pub fn room_fixed_scale(&self) -> Option<f64> {
         match self.room_scale {
-            RoomScale::Automatic => None,
-            RoomScale::Fixed => Some(self.room_metres_per_unit),
+            RoomScale::Fixed if self.room_objects == ObjectInput::Direct => {
+                Some(self.room_metres_per_unit)
+            }
+            RoomScale::Fixed | RoomScale::Automatic => None,
         }
+    }
+    /// The speakers in the room that take a level of their own: those of a
+    /// programme in channels, or the virtual ones that play its objects.
+    #[cfg(macinrender_output)]
+    pub(super) fn room_channels<'a>(
+        &self,
+        scene: Option<&'a SceneSignature>,
+    ) -> std::borrow::Cow<'a, [BedSpeaker]> {
+        if let Some(layout) = self.speakers_for(scene) {
+            let speakers = layout.room_array().speakers();
+            return speakers
+                .map(|speaker| BedSpeaker {
+                    id: speaker.id,
+                    label: speaker.label,
+                    alternate: None,
+                })
+                .collect();
+        }
+        scene.map_or(&[][..], |scene| &scene.bed_speakers).into()
+    }
+    /// Whether a running room session has the same levels for both programmes.
+    /// They are bound to its sources, and only a new session can move them.
+    #[cfg(macinrender_output)]
+    pub(super) fn same_room_channels(
+        &self,
+        previous: &SceneSignature,
+        next: &SceneSignature,
+    ) -> bool {
+        if self.room_levels.channels.is_empty() {
+            return true;
+        }
+        let [previous, next] = [previous, next].map(|scene| self.room_channels(Some(scene)));
+        previous == next
+            || self.room_levels.source_levels_json(&previous)
+                == self.room_levels.source_levels_json(&next)
     }
     pub fn validated(mut self) -> Self {
         // A settings file copied from Windows remains usable on Apple SpatialMixer.
         if !cfg!(target_os = "windows") && self.layout == SpeakerLayout::EightOneFourFour {
             self.layout = SpeakerLayout::SevenOneFour;
+        }
+        if !SpeakerLayout::ROOM.contains(&self.room_speakers) {
+            self.room_speakers = SpeakerLayout::default();
         }
         self.room_levels.normalize();
         self.osc.validate();
@@ -517,11 +602,13 @@ impl OutputSettings {
                     || (self.uses_triple_balance() && self.triple_balance_metadata_compatibility != other.triple_balance_metadata_compatibility)
                     || (self.offers_lfe_routing()
                         && self.split_lfe != other.split_lfe)))
-            // Quality, HRIR, scale, and screens are fixed at room session creation.
+            // Quality, HRIR, scale, screens and the speakers that objects are
+            // mixed to are fixed at room session creation.
             || (self.mode.resolved() == SpatialBackendKind::SafBinaural
                 && (self.binaural_renderer != other.binaural_renderer
                     || (self.binaural_renderer == BinauralRenderer::Room
                         && (self.room_quality != other.room_quality
+                            || self.virtual_speakers() != other.virtual_speakers()
                             || self.room_hrir != other.room_hrir
                             || (self.room_hrir.is_empty() && self.room.is_empty() != other.room.is_empty())
                             || self.room_screen != other.room_screen
@@ -540,7 +627,6 @@ impl OutputSettings {
         &self,
         scene: Option<&SceneSignature>,
     ) -> macindecode_macinrender::RendererSettings {
-        let speakers = scene.map_or(&[][..], |s| s.bed_speakers.as_slice());
         let direct = (self.mode.resolved() == SpatialBackendKind::SystemSpatial)
             .then(|| scene.and_then(SystemBed::from_scene))
             .flatten();
@@ -569,7 +655,9 @@ impl OutputSettings {
                     hrir: self.room_hrir.clone(),
                     early_db: self.room_levels.early.effective_db(),
                     late_db: self.room_levels.late.effective_db(),
-                    source_levels_json: self.room_levels.source_levels_json(speakers),
+                    source_levels_json: self
+                        .room_levels
+                        .source_levels_json(&self.room_channels(scene)),
                     quality: match self.room_quality {
                         RoomQuality::Realtime => macindecode_macinrender::RoomQuality::Realtime,
                         RoomQuality::Light => macindecode_macinrender::RoomQuality::Light,
@@ -579,6 +667,7 @@ impl OutputSettings {
                         .room_screen
                         .maps()
                         .then(|| self.room_screen.config_json()),
+                    speakers: self.virtual_speakers().map(SpeakerLayout::room_array),
                 }),
         }
     }
@@ -810,6 +899,119 @@ mod tests {
             settings.mode = SpatialBackendKind::SystemSpatial;
             assert_eq!(settings.renderer().room, None);
         }
+    }
+
+    #[test]
+    fn virtual_speakers_belong_to_the_room_and_leave_other_settings_as_written() {
+        let usual = OutputSettings {
+            mode: SpatialBackendKind::SafBinaural,
+            binaural_renderer: BinauralRenderer::Room,
+            room_scale: RoomScale::Fixed,
+            ..Default::default()
+        };
+        // The loudness cache is keyed by this text.
+        let text = serde_json::to_string(&usual).unwrap();
+        assert!(!text.contains("room_objects") && !text.contains("room_speakers"));
+        let mixed = OutputSettings {
+            room_objects: ObjectInput::Speakers,
+            room_speakers: SpeakerLayout::NineOneSix,
+            ..usual.clone()
+        };
+        let text = serde_json::to_string(&mixed).unwrap();
+        assert_eq!(
+            serde_json::from_str::<OutputSettings>(&text).unwrap(),
+            mixed
+        );
+        assert_eq!(usual.virtual_speakers(), None);
+        assert_eq!(mixed.virtual_speakers(), Some(SpeakerLayout::NineOneSix));
+        assert_eq!(mixed.speakers_for(None), mixed.virtual_speakers());
+        // They stand where the automatic scale puts them.
+        assert!(usual.room_fixed_scale().is_some() && mixed.room_fixed_scale().is_none());
+        assert!(usual.needs_rebuild(&mixed) && mixed.needs_rebuild(&usual));
+        let wider = OutputSettings {
+            room_speakers: SpeakerLayout::TwentyTwoTwo,
+            ..mixed.clone()
+        };
+        assert!(mixed.needs_rebuild(&wider));
+        // A layout that waits for its turn, and the one of the system output.
+        let waiting = OutputSettings {
+            room_speakers: SpeakerLayout::TwentyTwoTwo,
+            ..usual.clone()
+        };
+        assert!(!usual.needs_rebuild(&waiting));
+        let system = OutputSettings {
+            layout: SpeakerLayout::TwentyTwoTwo,
+            ..mixed.clone()
+        };
+        assert!(!mixed.needs_rebuild(&system));
+        for elsewhere in [
+            OutputSettings {
+                binaural_renderer: BinauralRenderer::SafHrtf,
+                ..mixed.clone()
+            },
+            OutputSettings {
+                mode: SpatialBackendKind::SystemSpatial,
+                ..mixed.clone()
+            },
+        ] {
+            assert_eq!(elsewhere.virtual_speakers(), None);
+            assert!(!elsewhere.needs_rebuild(&OutputSettings {
+                room_objects: ObjectInput::Direct,
+                ..elsewhere.clone()
+            }));
+        }
+        let stored = r#"{"room_objects":"speakers","room_speakers":"8.1.4.4"}"#;
+        let stored: OutputSettings = serde_json::from_str(stored).unwrap();
+        assert_eq!(
+            stored.validated().room_speakers,
+            SpeakerLayout::SevenOneFour
+        );
+    }
+
+    #[cfg(macinrender_output)]
+    #[test]
+    fn levels_of_single_channels_reach_the_virtual_speakers() {
+        use macindecode_macinrender::SpeakerArray;
+        let mut settings = OutputSettings {
+            mode: SpatialBackendKind::SafBinaural,
+            binaural_renderer: BinauralRenderer::Room,
+            room_objects: ObjectInput::Speakers,
+            ..Default::default()
+        };
+        let mut side = RoomChannelOverride::default();
+        side.late.muted = true;
+        settings.room_levels.set_channel("M-090", side);
+        let objects = SceneSignature::new(1, 0, None, vec![40, 41], Some(7));
+        let room = settings.renderer_for(Some(&objects)).room.unwrap();
+        assert_eq!(room.speakers, Some(SpeakerArray::SevenOneFour));
+        let json = room.source_levels_json.unwrap();
+        let levels: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let side = SpeakerArray::SevenOneFour
+            .speakers()
+            .find(|speaker| speaker.label == "M-090")
+            .unwrap();
+        assert_eq!(
+            levels,
+            serde_json::json!([{"id": side.id, "early_gain": 1.0, "late_send_gain": 0.0}])
+        );
+        // Whatever the objects are called, the speakers stay the same ones.
+        let others = SceneSignature::new(2, 0, None, vec![1, 2, 3], None);
+        assert!(settings.same_room_channels(&objects, &others));
+        // A programme in channels has its own. This stereo one has no sides.
+        let mut stereo = SceneSignature::new(1, 0, None, vec![1, 2], None);
+        stereo.bed_speakers = [(1, "M+030"), (2, "M-030")]
+            .map(|(id, label)| BedSpeaker {
+                id,
+                label,
+                alternate: None,
+            })
+            .to_vec();
+        assert!(!settings.same_room_channels(&objects, &stereo));
+        let room = settings.renderer_for(Some(&stereo)).room.unwrap();
+        assert_eq!(room.source_levels_json, None);
+        settings.room_objects = ObjectInput::Direct;
+        let room = settings.renderer_for(Some(&objects)).room.unwrap();
+        assert_eq!((room.speakers, room.source_levels_json), (None, None));
     }
 
     #[test]

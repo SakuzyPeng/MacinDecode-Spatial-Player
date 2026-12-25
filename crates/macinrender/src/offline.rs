@@ -19,6 +19,14 @@ pub struct Pull {
 
 impl OfflineSession {
     pub fn new(settings: &RendererSettings, input_rate: u32) -> Result<Self, String> {
+        Self::starting_at(settings, input_rate, 0)
+    }
+
+    fn starting_at(
+        settings: &RendererSettings,
+        input_rate: u32,
+        target: i64,
+    ) -> Result<Self, String> {
         let shared = Shared::create_stream(settings, input_rate)?;
         let mut format = raw::OutputFormat {
             size: u32::try_from(size_of::<raw::OutputFormat>()).expect("fixed C ABI header"),
@@ -42,7 +50,7 @@ impl OfflineSession {
         }
         // SAFETY: this fresh stream is owned exclusively until the epoch is established.
         shared.error(
-            unsafe { (shared.api.adm_scene_stream_begin_epoch)(shared.stream, 1, 0) },
+            unsafe { (shared.api.adm_scene_stream_begin_epoch)(shared.stream, 1, target) },
             1,
         )?;
         Ok(Self {
@@ -51,6 +59,27 @@ impl OfflineSession {
             rate: format.sample_rate,
             channels,
         })
+    }
+
+    /// Rebind a room's per-source levels after pulling the preceding section
+    /// through `boundary` on the room clock. Keep the stereo headphone filter.
+    pub fn rebind_room(
+        &mut self,
+        settings: &RendererSettings,
+        boundary: u64,
+    ) -> Result<(), String> {
+        let old = &self.producer.inner;
+        if old.initial_room_manifest.is_none() || settings.room().is_none() {
+            return Err("Only room sessions can rebind speaker levels".into());
+        }
+        let rate = old.room_clock.map_or(self.rate, |clock| clock.source);
+        let target = i64::try_from(boundary).map_err(|_| "Room boundary overflow")?;
+        let next = Self::starting_at(settings, rate, target)?;
+        if next.rate != self.rate || next.channels() != self.channels() {
+            return Err("Room format changed while rebinding speaker levels".into());
+        }
+        self.producer = next.producer;
+        Ok(())
     }
 
     #[must_use]
@@ -213,20 +242,7 @@ impl Session {
     /// The renderer takes a heading together with its next input. Wait for all
     /// native input for the old heading to be rendered before changing it.
     pub(super) fn face_native(&self, pose: [f32; 3]) -> Result<bool, String> {
-        let s = &self.inner;
-        let mut status = raw::StreamStatus {
-            size: u32::try_from(size_of::<raw::StreamStatus>()).expect("fixed C ABI header"),
-            ..Default::default()
-        };
-        // SAFETY: the stream is live and status provides the complete writable ABI record.
-        s.error(
-            unsafe { (s.api.adm_scene_stream_get_status)(s.stream, &raw mut status) },
-            1,
-        )?;
-        if status.failed != 0 {
-            return Err("Offline Scene stream failed while turning the listener".into());
-        }
-        if status.queued_samples > 0 {
+        if self.queued()? > 0 {
             return Ok(false);
         }
         self.control().orientation(pose)?;

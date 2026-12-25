@@ -35,6 +35,12 @@ impl Ramp {
         }
     }
 
+    fn unscale(self, samples: &mut [f32]) {
+        for (s, offset) in samples.iter_mut().zip(1..) {
+            *s /= self.at(offset);
+        }
+    }
+
     fn advanced(mut self, frames: u32) -> Self {
         self.elapsed = self.elapsed.saturating_add(frames).min(self.rate);
         self
@@ -44,6 +50,8 @@ impl Ramp {
 pub(super) struct TrackGain {
     rate: u32,
     previous: Option<Ramp>,
+    /// What the last accepted block was scaled with.
+    applied: Option<Ramp>,
     scratch: Vec<f32>,
 }
 
@@ -52,6 +60,7 @@ impl TrackGain {
         Self {
             rate,
             previous: None,
+            applied: None,
             scratch: Vec::new(),
         }
     }
@@ -112,8 +121,17 @@ impl TrackGain {
         // only once the renderer actually accepts it.
         if accepted {
             self.previous = Some(ramp.advanced(frame.duration));
+            self.applied = Some(ramp);
         }
         Ok(accepted)
+    }
+
+    /// Take the gain back off what became of the last accepted block. Meters
+    /// read the level of the content.
+    pub(super) fn remove(&self, samples: &mut [f32]) {
+        if let Some(ramp) = self.applied {
+            ramp.unscale(samples);
+        }
     }
 
     #[cfg(windows_spatial_output)]
@@ -234,11 +252,23 @@ mod tests {
                 })
                 .unwrap();
             assert_eq!(accepted, accept);
+            // What became of the block can be read without the gain, and a
+            // block that is still to come does not count.
+            let mut mixed = if accept {
+                [-0.875, -0.75, -0.625, -0.5]
+            } else {
+                [-1.; 4]
+            };
+            gain.remove(&mut mixed);
+            assert_eq!(mixed.map(f32::to_bits), lfe.map(f32::to_bits));
         }
         gain.submit(&frame, 1., |out| {
             assert!(std::ptr::eq(out.planes, frame.planes));
             Ok(true)
         })
         .unwrap();
+        let mut mixed = lfe;
+        gain.remove(&mut mixed);
+        assert_eq!(mixed.map(f32::to_bits), lfe.map(f32::to_bits));
     }
 }

@@ -149,7 +149,7 @@ SAF HRTF 和内置房间共用约克大学 SADIE II D1（Neumann KU100）48 kHz 
 AC-4 Scene 的 `screen_factor` 按 Core 的 ADM 导出规则转换成 `screenRef`。房间流保留初始标记及其变化，
 包括 seek 裁剪后的首帧。
 
-切换渲染器、HRIR、比例或屏幕需要新会话。播放中只换房间时，运行中的会话通过
+切换渲染器、对象输入、虚拟扬声器的布局、HRIR、比例或屏幕需要新会话。播放中只换房间时，运行中的会话通过
 `adm_scene_stream_switch_room` 后台准备并交叉淡化。
 
 ### 播放
@@ -171,12 +171,47 @@ AC-4 Scene 的 `screen_factor` 按 Core 的 ADM 导出规则转换成 `screenRef
   已验证的包，向当前播放 epoch 提交请求。播放器在 `applied_revision` 确认后保存新路径并更新房间视图，
   暂停时仍可显示准备失败。跳转或节目结束取消尚未生效的请求时，界面报告取消并保留已应用的设置。
   Core 在跳转时保留已经开始交叉淡化的房间，播放器也会接受该应用版本。换房沿用会话创建时的档位、HRIR、比例和屏幕。
-- **会话复用。** `replace_source` 换曲时比较会话固定的 HRIR 绑定、档位、比例和屏幕。房间包和早晚场电平通过 `switch` 更新。
+- **会话复用。** `replace_source` 换曲时比较会话固定的 HRIR 绑定、档位、比例、屏幕和虚拟扬声器的布局。房间包和早晚场电平通过 `switch` 更新。
 - **尾声。** 房间的混响在节目结束后继续播放，`presented` 会超过节目长度（合成房间约 4441 帧），播放头仍封顶在
   节目末尾。`probe_player_renderer` 对房间会话允许 `presented` 超过换算后的节目长度。
 - **测试。** crate 的 `room_tests` 与 `backend::controller` 的房间用例用上游 checkout 里的合成房间
   `tests/fixtures/room/synthetic`（构建脚本经 `MACINRENDER_CORE_SOURCE` 交给测试），在定时 null 输出上
   覆盖创建、对象与 LFE、自动与固定比例、播放中与暂停时换房、缺失的包、44.1 kHz 输入、96 kHz 房间和重采样队列重试。
+
+### 虚拟扬声器
+
+`room_objects`（`direct` / `speakers`，缺省 `direct`）决定对象直接作为房间里的声源，还是先混到一组固定扬声器；`room_speakers`
+是那组扬声器的布局（7.1.4、9.1.6、22.2，缺省 7.1.4），与系统输出的 `layout` 无关。两个字段取缺省值时不写入设置，
+因为响度缓存以序列化后的设置为键，已有的测量结果要继续有效。`OutputSettings::virtual_speakers` 给出选中的布局，
+`speakers_for(scene)` 再排除离散声道节目：它们自带扬声器，仍走原来的 DirectSpeakers 路径。
+
+- **混音在绑定层。** `RoomSettings::speakers` 选布局，对象场景用 `Session::configure_on_speakers` 建立 generation，
+  `speaker_array.rs` 的 `SpeakerMix` 用 Core 的 `mradm_render::live_triple_balance` 混音（与系统输出同一个声像器，不做尺寸扩散，也不加平滑）。
+  布局的声道顺序取自 Core 的标准布局，与 APAC 固定布局的声道顺序和标签一致，有测试固定这一点。
+- **房间收到完整的阵列。** 全频声道是带标签和标称位置的 DirectSpeakers，再加 LFE，恰好 12、16 或 24 路。Core 只在这种 generation
+  里、并且使用自动比例时才套用房间包的逐箱校准，所以缺少的 LFE 也要占一路静音，`room_fixed_scale` 在这个模式下总是 `None`。
+  站在扬声器位置上的对象，与离散声道节目里那一路的输出相差不超过 1e-6。
+- **先混音，后重采样。** 混音用节目的采样率，之后才进入换算到房间采样率的转换器。Core 的 Triple Balance 只在 48 kHz 提供 22.2，
+  所以 22.2 只能播放 48 kHz 的节目，与房间的采样率无关。`validate_source` 在准备新输出之前就拒绝不合适的组合，原来的输出继续播放。
+- **背压。** 声像器每混一块就向前走一步，被拒绝的块不能再混一次。`Session::submit` 先确认流或转换器装得下这一块（流的输入队列为
+  `INPUT_QUEUE` = 32768 帧），装不下就在混音之前返回 `false`。测试比较了队列始终很空和始终很满两种提交方式，输出逐位相同。
+- **元数据。** `TripleBalanceMetadata` 在这里总是启用修正，不看系统输出的 Metadata compatibility 开关：坐标夹到声像器的范围内
+  （7.1.4 和 9.1.6 的 z 不小于 0），渐变越界处补上拐点，去掉头部锁定。屏幕映射原本由房间完成，声像器没有屏幕，
+  因此混音前按解码器的原始时间轴取出运动中的位置，再逐样本用 `ScreenMapping::scene_position` 映射到重放屏幕。
+  静止段只提交变化点，切换屏幕参考保留原有的位置和增益渐变。映射后不再带屏幕标记。
+- **LFE** 绕过对象混音。只有一路的布局把两路 LFE 等功率合成一路。22.2 保留两个输入槽位，房间有独立低音箱时将单路 LFE 等功率复制到两路。共用低频通道时单路只送一次，双路按离散 22.2 的规则归一化。
+- **按声道电平** 经 `room_channels` 绑定到虚拟扬声器的声源编号。换曲时 `same_room_channels` 比较两首节目得到的
+  `source_levels_json`，相同就沿用会话：对象节目和同布局的离散节目可以在一个会话里交替播放。
+- **文件内切换布局** 时，导出和响度分析也逐段比较声源编号与电平的对应关系。映射变化时先拉取到按房间采样率换算的绝对边界，
+  在该处重新绑定房间，保留耳机补偿的滤波状态。下一段从同一时刻开始，旧房间的混响尾声不占用下一段的时间。
+  预览和导出画面逐块识别离散声道，后续的对象段沿用打开导出窗口时选择的显示方式。
+- **画面。** `Session::mixed` 返回最近一块里每只扬声器播放的 PCM，在进入房间之前。`mixed_block` 把它变成一个离散声道的 Scene block：
+  声道名来自 `FixedLayout`，LFE 沿用音源的编号和元数据，去掉曲目响度增益，低于 −160 dBFS 的样本归零
+  （声像器的舍入残差约为 1e-16，不归零表头就永远停不下来）。它与对象共用 `MetadataFrame` 历史，在同一个呈现时刻写入第二面镜像
+  （`Views::speakers`）。偏好 `speakers_on_stage`（默认开）决定舞台读哪一面，切换时表头重新计量。
+  导出的画面可能没有音频会话，所以 `offline::Pictures::Speakers` 用 `StageMix` 单独混一遍。
+- **看原始对象时** `RoomView::played_by_speakers` 让头部锁定的对象留在房间里，方盒视图和导出画面同样不再随头旋转它们。
+- **计算量。** 用内置房间离线渲染 16 个对象的 Demo（Light 档），7.1.4 的耗时略低于直接渲染，9.1.6 相当，22.2 多两到三成。混音约占 7.1.4 总耗时的五分之一。
 
 房间视图仍在播放器里按上游规则重算放置，因为画面要对齐设备的呈现位置：`Control::room_source` 包装的
 `adm_scene_stream_room_source_json` 是渲染线程每渲染完一块后取的快照，时刻是那一块的末尾，比正在听到的
@@ -184,6 +219,7 @@ AC-4 Scene 的 `screen_factor` 按 Core 的 ADM 导出规则转换成 `screenRef
 `backend::macinrender::tests::the_room_view_places_every_source_where_the_room_renderer_does` 在合成房间里
 放 7 个声源（正前、越过墙角、地板以下、头顶、左上、耳朵处、头部锁定），在自动、1.5 m、4.0 m 三种比例下
 渲染到结束，要求 `RoomView::place` 与渲染器给出的位置相差不超过 1e-5 世界单位（比例偏 1% 即失败）。
+`calibrated_room_view_places_each_speaker_at_its_rendered_position` 在内置房间里对三种布局的离散声道和虚拟扬声器做同样的核对。
 上游若在快照里带上它对应的采样位置，就可以按呈现位置直接读取。
 
 ## 耳机补偿（HpTF）
@@ -554,7 +590,7 @@ Core 的一致性 CI 把锁定提交的 PCM 用例（离线矩阵，Scene 双耳
 ThinLTO 和 `codegen-units = 1` 不改变 Rust 的浮点语义，不在此列。这些检查不等于让播放器的安装包跑一遍
 一致性矩阵；它们只保证链进来的是 Core 验收过的那份代码路径。
 
-**升级 Core 改同一个提交的两处**：`crates/macinrender/Cargo.toml` 的 `mradm-capi` 与 `mradm-islands-sys`，
+**升级 Core 改同一个提交的两处**：`crates/macinrender/Cargo.toml` 的 `mradm-*` 各项（`mradm-capi`、`mradm-dsp`、`mradm-scene`、`mradm-render`、`mradm-islands-sys`），
 以及根 `Cargo.toml` `[patch.crates-io]` 的六项。`scripts/prepare_inputs.py` 从 `mradm-capi` 读出该提交，
 检出到 `.ci-inputs/macinrender` 供安装包取许可证原文；打包时要求它与 Cargo 实际链接的检出是同一提交。
 

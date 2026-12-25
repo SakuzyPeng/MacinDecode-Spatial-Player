@@ -119,6 +119,20 @@ impl RoomInput {
         })
     }
 
+    /// Both sides of the converter must fit before a stateful mix can begin.
+    pub fn check_duration(&self, frames: u32) -> Result<(), String> {
+        if frames > super::INPUT_QUEUE
+            || self
+                .filter
+                .output_length(frames as usize)
+                .map_err(|e| e.to_string())?
+                > super::INPUT_QUEUE as usize
+        {
+            return Err("Scene frame exceeds the room input queue budget".into());
+        }
+        Ok(())
+    }
+
     /// On backpressure the previous *converted* block is retried. Never feed
     /// the filter twice or ask the caller to retain a block we already took.
     pub fn submit(
@@ -127,18 +141,9 @@ impl RoomInput {
         pose: Option<[f32; 3]>,
         mut send: impl FnMut(&Frame<'_>, Option<[f32; 3]>) -> Result<bool, String>,
     ) -> Result<bool, String> {
+        self.check_duration(frame.duration)?;
         if !self.drain(&mut send)? {
             return Ok(false);
-        }
-        // Keep allocations within the Scene stream's default input budget.
-        if frame.duration > 32_768
-            || self
-                .filter
-                .output_length(frame.duration as usize)
-                .map_err(|e| e.to_string())?
-                > 32_768
-        {
-            return Err("Scene frame exceeds the room input queue budget".into());
         }
         if frame.duration == 0 || self.next.is_some_and(|n| n != frame.start) {
             return Err("Room input has a gap, overlap or empty frame".into());
@@ -192,7 +197,8 @@ impl RoomInput {
         Ok(true)
     }
 
-    fn drain(
+    /// Hand on what is converted. Returns false while the consumer has no room.
+    pub fn drain(
         &mut self,
         send: &mut impl FnMut(&Frame<'_>, Option<[f32; 3]>) -> Result<bool, String>,
     ) -> Result<bool, String> {

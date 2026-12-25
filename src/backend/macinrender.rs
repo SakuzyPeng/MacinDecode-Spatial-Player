@@ -164,11 +164,36 @@ fn native_config(
     }
 }
 
+/// The room's virtual speakers that play this programme. One in channels has
+/// speakers already and keeps those.
+fn virtual_speakers(
+    renderer: &native::RendererSettings,
+    signature: &SceneSignature,
+) -> Option<native::SpeakerArray> {
+    let room = renderer.room.as_ref().filter(|_| renderer.binaural)?;
+    room.speakers
+        .filter(|_| super::SystemBed::from_scene(signature).is_none())
+}
+
 fn adaptive_lfe_copy(renderer: &native::RendererSettings) -> bool {
     !renderer.binaural
         && renderer.layout == "9+10+3"
         && renderer.split_lfe
         && renderer.speaker_renderer == native::SpeakerRenderer::SafVbap
+}
+
+/// Reserve both slots even when a room switch changes how many subwoofers
+/// they drive. The generation stays the same through the crossfade.
+fn paired_lfes(renderer: &native::RendererSettings, signature: &SceneSignature) -> bool {
+    adaptive_lfe_copy(renderer)
+        || virtual_speakers(renderer, signature).is_some_and(|array| array.lfes() == 2)
+}
+
+/// Whether two LFEs have one destination between them.
+fn folds_lfes(renderer: &native::RendererSettings, signature: &SceneSignature) -> bool {
+    signature.lfe_element_ids().len() > 1
+        && (renderer.speaker_renderer == native::SpeakerRenderer::TripleBalance
+            || virtual_speakers(renderer, signature).is_some_and(|array| array.lfes() == 1))
 }
 
 fn independent_lfe_destinations(
@@ -220,12 +245,12 @@ fn renderer_lfes(
     renderer: &native::RendererSettings,
 ) -> Result<Vec<u64>, String> {
     let lfes = signature.lfe_element_ids();
-    if renderer.speaker_renderer == native::SpeakerRenderer::TripleBalance && lfes.len() > 1 {
+    if folds_lfes(renderer, signature) {
         // The folded PCM carries the first ID. Source meters keep both IDs.
         return Ok(lfes[..1].to_vec());
     }
     let mut ids = lfes.to_vec();
-    if adaptive_lfe_copy(renderer) && lfes.len() == 1 {
+    if paired_lfes(renderer, signature) && lfes.len() == 1 {
         let mut id = u64::MAX;
         while signature.object_element_ids().contains(&id) || lfes.contains(&id) {
             id = id.checked_sub(1).ok_or("No free Scene ID for second LFE")?;
@@ -243,6 +268,10 @@ pub(super) fn configure_generation(
 ) -> Result<(), String> {
     let generation = u64::from(signature.configuration_generation());
     let lfes = renderer_lfes(signature, renderer)?;
+    if let Some(array) = virtual_speakers(renderer, signature) {
+        let objects = signature.object_element_ids();
+        return session.configure_on_speakers(epoch, generation, array, objects, &lfes);
+    }
     if !renderer.binaural
         && let Some(layout) = super::SystemBed::from_scene(signature)
     {
@@ -304,6 +333,15 @@ pub(super) fn validate_source(
     {
         return Err(
             "Triple Balance's LFE bed requires 48 kHz input; use SAF VBAP for this sample rate"
+                .into(),
+        );
+    }
+    if virtual_speakers(&renderer, &config.scene_signature)
+        == Some(native::SpeakerArray::TwentyTwoTwo)
+        && config.sample_rate != 48_000
+    {
+        return Err(
+            "22.2 virtual speakers require 48 kHz input; use 7.1.4 or 9.1.6 for this sample rate"
                 .into(),
         );
     }
@@ -462,6 +500,13 @@ struct Shared {
     hptf_status: Mutex<native::HptfStatus>,
     control: NativeTarget,
 }
+/// Where the picture of what is heard goes: the programme's own elements and,
+/// when its objects are mixed to virtual speakers, those as well.
+#[derive(Clone)]
+pub(super) struct Views {
+    pub scene: Arc<SceneViewMirror>,
+    pub speakers: Arc<SceneViewMirror>,
+}
 pub(super) struct Runtime {
     metadata_policy: Option<TripleBalanceMetadata>,
     format: native::Config,
@@ -479,13 +524,17 @@ impl Runtime {
         playing: bool,
         gain: f32,
     ) -> Result<Self, String> {
-        Self::spawn_prepared(config, settings, reader, mirror, playing, gain, None)
+        let views = Views {
+            scene: mirror,
+            speakers: Arc::default(),
+        };
+        Self::spawn_prepared(config, settings, reader, views, playing, gain, None)
     }
     pub fn spawn_prepared(
         config: OutputStreamConfig,
         settings: &OutputSettings,
         reader: SceneQueueReader,
-        mirror: Arc<SceneViewMirror>,
+        views: Views,
         playing: bool,
         gain: f32,
         prepared: Option<PreparedSession>,
@@ -531,8 +580,7 @@ impl Runtime {
             Some(&signature),
         );
         let worker_format = format.clone();
-        let metadata_policy =
-            TripleBalanceMetadata::for_output(settings, format.renderer.speaker_renderer);
+        let metadata_policy = TripleBalanceMetadata::for_output(settings, &format.renderer);
         let worker = Arc::clone(&shared);
         let join = thread::Builder::new()
             .name("macinrender-scene-producer".into())
@@ -542,7 +590,7 @@ impl Runtime {
                     &config,
                     &worker_format,
                     &reader,
-                    &mirror,
+                    &views,
                     prepared,
                     metadata_policy,
                 ) {
@@ -591,7 +639,6 @@ impl Runtime {
         settings: &OutputSettings,
         reader: SceneQueueReader,
     ) -> bool {
-        let speakers = &config.scene_signature.bed_speakers;
         let format = native_config(
             settings,
             config.sample_rate,
@@ -599,16 +646,13 @@ impl Runtime {
             Some(&config.scene_signature),
         );
         if format.renderer.room.is_some()
-            && !settings
-                .room_levels
-                .same_mapping(&self.signature.bed_speakers, speakers)
+            && !settings.same_room_channels(&self.signature, &config.scene_signature)
         {
             return false;
         }
         // The room package itself follows the settings through `switch`, the
         // way the SOFA does; what the room session fixed has to match.
-        if self.metadata_policy
-            != TripleBalanceMetadata::for_output(settings, format.renderer.speaker_renderer)
+        if self.metadata_policy != TripleBalanceMetadata::for_output(settings, &format.renderer)
             || room_session(&self.format.renderer) != room_session(&format.renderer)
             || self.format.input_rate != format.input_rate
             || self.format.output != format.output
@@ -833,7 +877,23 @@ struct MetadataFrame {
     /// Object-major; a final channel of K-weighted bins follows for the LFE.
     energy: Vec<LoudnessBin>,
     bins: usize,
+    /// The same block as the virtual speakers play it.
+    mixed: Option<Box<MetadataFrame>>,
 }
+
+/// The instant a picture is of, and the measurements that are new in it.
+struct Moment {
+    key: crate::decoder::PlaybackKey,
+    time: i64,
+    sample_rate: u32,
+    /// From the start of the frame, and that of the picture before.
+    offset: u32,
+    previous: u32,
+    bins: Option<(usize, usize)>,
+    render_state: fn(Option<SpatialObjectState>) -> (bool, [f32; 3], f32),
+    screen_mapping: bool,
+}
+
 impl MetadataFrame {
     fn new(
         block: &DecodedSceneBlock,
@@ -923,6 +983,7 @@ impl MetadataFrame {
             updates: block.metadata_updates().to_vec(),
             energy,
             bins,
+            mixed: None,
         }
     }
 
@@ -971,6 +1032,57 @@ impl MetadataFrame {
             + self.lfes.len() * size_of::<(u64, Option<SpatialObjectState>)>()
             + self.updates.len() * size_of::<SceneMetadataUpdate>()
             + self.energy.len() * size_of::<LoudnessBin>()
+            + self.mixed.as_ref().map_or(0, |mixed| mixed.bytes())
+    }
+    /// Show the frame as it is at this moment.
+    fn show(&self, mirror: &SceneViewMirror, at: &Moment) {
+        let energy = |slot| {
+            at.bins.map_or_else(ObjectEnergy::default, |(first, last)| {
+                self.energy_over(slot, first, last)
+            })
+        };
+        let lfes = self
+            .lfes
+            .iter()
+            .copied()
+            .enumerate()
+            .map(|(index, (id, initial))| {
+                let (active, gain) =
+                    lfe_render_state(state_at_updates(&self.updates, id, initial, at.offset));
+                LfeView {
+                    element_id: id,
+                    active: active && self.complete,
+                    gain,
+                    energy: energy(self.objects.len() + index),
+                }
+            });
+        let objects = self
+            .objects
+            .iter()
+            .enumerate()
+            .map(|(slot, (id, initial, label))| {
+                let state = state_at_updates(&self.updates, *id, *initial, at.offset);
+                let (active, position, gain) = (at.render_state)(state);
+                ObjectView {
+                    channel_label: *label,
+                    element_id: *id,
+                    active: active && self.complete,
+                    position,
+                    gain,
+                    tracking: state.map_or_default(SpatialObjectState::tracking),
+                    screen_reference: at.screen_mapping
+                        && state.is_some_and(SpatialObjectState::screen_reference),
+                    jumped: self.updates.iter().any(|u| {
+                        u.element_id() == *id
+                            && u.changed_fields() & crate::decoder::FIELD_POSITION != 0
+                            && u.ramp_frames() == 0
+                            && u.offset_frames() >= at.previous
+                            && u.offset_frames() <= at.offset
+                    }),
+                    energy: energy(slot),
+                }
+            });
+        mirror.write_with_lfes(at.key, objects, lfes, at.time, at.sample_rate);
     }
     /// Energy in bins `first..=last` for the object in `slot`.
     fn energy_over(&self, slot: usize, first: usize, last: usize) -> ObjectEnergy {
@@ -1048,9 +1160,31 @@ pub(super) fn submit_offline(
     spatial_lfe: bool,
     settings: &OutputSettings,
 ) -> Result<bool, String> {
-    let policy = TripleBalanceMetadata::for_output(settings, renderer.speaker_renderer);
+    let policy = TripleBalanceMetadata::for_output(settings, renderer);
     submit_block(session, 1, block, offset, renderer, spatial_lfe, policy)
 }
+
+/// Resolve controls into PCM only when copying or folding the source.
+fn routed_lfes(
+    block: &DecodedSceneBlock,
+    offset: u32,
+    renderer: &native::RendererSettings,
+    signature: &SceneSignature,
+    room_spatial_lfe: bool,
+) -> Option<Vec<Vec<f32>>> {
+    if paired_lfes(renderer, signature) && !block.lfes().is_empty() {
+        if !renderer.binaural || room_spatial_lfe {
+            return Some(Vec::from(super::lfe::copy_or_direct(block, offset)));
+        }
+        // A shared bus sums both slots. Leave one silent for a lone source.
+        // A pair gets the same normalization as discrete 22.2.
+        if block.lfes().len() == 1 {
+            return Some(vec![super::lfe::fold(block, offset), Vec::new()]);
+        }
+    }
+    folds_lfes(renderer, signature).then(|| vec![super::lfe::fold(block, offset)])
+}
+
 fn with_scene_frame<T>(
     epoch: u64,
     block: &DecodedSceneBlock,
@@ -1082,15 +1216,7 @@ fn with_scene_frame<T>(
         .unzip();
     let signature = SceneSignature::from_block(block);
     let lfes = renderer_lfes(&signature, renderer)?;
-    let routed = if adaptive_lfe_copy(renderer) && !lfes.is_empty() {
-        Some(Vec::from(super::lfe::copy_or_direct(block, offset)))
-    } else if renderer.speaker_renderer == native::SpeakerRenderer::TripleBalance
-        && block.lfes().len() > 1
-    {
-        Some(vec![super::lfe::fold(block, offset)])
-    } else {
-        None
-    };
+    let routed = routed_lfes(block, offset, renderer, &signature, room_spatial_lfe);
     let gain = if routed.is_none()
         && !independent_lfe_destinations(renderer, signature.apac_array, room_spatial_lfe)
     {
@@ -1145,9 +1271,12 @@ fn with_scene_frame<T>(
     let start = block.start_frame().saturating_add(i64::from(offset));
     let duration = block.duration_frames() - offset;
     let mut updates = frame_updates(block, offset, &initial, routed.is_some(), screen_mapping);
-    if let Some(policy) = metadata_policy {
+    // In a room it is for the panner, and channels do not go through that.
+    let panned = !renderer.binaural || virtual_speakers(renderer, &signature).is_some();
+    if let Some(policy) = metadata_policy.filter(|_| panned) {
         let objects = &mut initial[..block.objects().len()];
         let source_lfes = signature.lfe_element_ids();
+        policy.project_screens(block, offset, objects, &mut updates);
         policy.prepare(start, duration, objects, &mut updates, source_lfes)?;
     }
     submit(&native::Frame {
@@ -1261,6 +1390,106 @@ fn filter_updates(
     updates.retain(|update| update.changed != 0 && update.offset < duration);
 }
 
+/// What the room's virtual speakers play of the block that was just taken from
+/// this offset on. None when it did not go through any. `restore` undoes what
+/// was done to the samples on their way to the session.
+pub(super) fn mixed_block(
+    session: &native::Session,
+    renderer: &native::RendererSettings,
+    block: &DecodedSceneBlock,
+    offset: u32,
+    restore: impl Fn(&mut [f32]),
+) -> Option<DecodedSceneBlock> {
+    let array = virtual_speakers(renderer, &SceneSignature::from_block(block))?;
+    let speakers = session.mixed();
+    Some(channels_of(array, speakers, block, offset, restore))
+}
+
+/// Speakers that an object is not panned to still play rounding errors of it,
+/// 16 orders of magnitude down. A meter would never come to rest on those.
+/// This is -160 dBFS, which no converter reaches.
+const FAINTEST_SAMPLE: f32 = 1e-8;
+
+/// The speakers' samples from this offset on as a block of channels.
+fn channels_of<'a>(
+    array: native::SpeakerArray,
+    speakers: impl Iterator<Item = native::Plane<'a>>,
+    block: &DecodedSceneBlock,
+    offset: u32,
+    restore: impl Fn(&mut [f32]),
+) -> DecodedSceneBlock {
+    use crate::apac::FixedLayout;
+    let layout = match array {
+        native::SpeakerArray::SevenOneFour => FixedLayout::SevenOneFour,
+        native::SpeakerArray::NineOneSix => FixedLayout::NineOneSix,
+        native::SpeakerArray::TwentyTwoTwo => FixedLayout::TwentyTwoTwo,
+    };
+    let speakers = array.speakers().zip(speakers).map(|(speaker, plane)| {
+        let mut samples = vec![0.0; offset as usize];
+        samples.extend_from_slice(plane.samples);
+        restore(&mut samples[offset as usize..]);
+        for sample in samples.iter_mut().filter(|s| s.abs() < FAINTEST_SAMPLE) {
+            *sample = 0.0;
+        }
+        // The layouts have their channels in the same order on both sides.
+        let index = usize::try_from(speaker.id - 1).expect("a channel of the array");
+        (index, speaker.direction(), samples)
+    });
+    layout.layout().mixed_block(block, speakers)
+}
+
+/// Mixes objects to the virtual speakers for the pictures of an export. Those
+/// have no room around them, and often no sound.
+#[cfg(video_export)]
+pub(super) struct StageMix<'a> {
+    settings: &'a OutputSettings,
+    mix: Option<(SceneSignature, native::SpeakerMix)>,
+}
+#[cfg(video_export)]
+impl<'a> StageMix<'a> {
+    pub fn new(settings: &'a OutputSettings) -> Self {
+        Self {
+            settings,
+            mix: None,
+        }
+    }
+
+    /// What the virtual speakers play of a block, or the block itself when it
+    /// is not theirs.
+    pub fn channels(
+        &mut self,
+        block: DecodedSceneBlock,
+        signature: &SceneSignature,
+    ) -> Result<DecodedSceneBlock, String> {
+        let Some(layout) = self.settings.speakers_for(Some(signature)) else {
+            self.mix = None;
+            return Ok(block);
+        };
+        let array = layout.room_array();
+        let renderer = self.settings.renderer_for(Some(signature));
+        if self
+            .mix
+            .as_ref()
+            .is_none_or(|(mixed, _)| mixed != signature)
+        {
+            let mix = native::SpeakerMix::new(
+                array,
+                block.sample_rate(),
+                u64::from(signature.configuration_generation()),
+                signature.object_element_ids(),
+                &renderer_lfes(signature, &renderer)?,
+            )?;
+            self.mix = Some((signature.clone(), mix));
+        }
+        let (_, mix) = self.mix.as_mut().expect("made above");
+        let policy = TripleBalanceMetadata::for_output(self.settings, &renderer);
+        with_scene_frame(1, &block, 0, &renderer, false, policy, |frame| {
+            mix.render(frame, |_| Ok(()))
+        })?;
+        Ok(channels_of(array, mix.speakers(), &block, 0, |_| {}))
+    }
+}
+
 pub(super) fn submit_gap(
     session: &mut native::Session,
     epoch: u64,
@@ -1336,7 +1565,7 @@ fn run(
     config: &OutputStreamConfig,
     native_config: &native::Config,
     reader: &SceneQueueReader,
-    mirror: &SceneViewMirror,
+    views: &Views,
     prepared: Option<PreparedSession>,
     metadata_policy: Option<TripleBalanceMetadata>,
 ) -> Result<(), String> {
@@ -1389,6 +1618,7 @@ fn run(
     let mut history = VecDeque::<MetadataFrame>::new();
     let mut history_bytes = 0;
     let mut loudness = [KWeighting::new(config.sample_rate); METER_SLOTS];
+    let mut mixed_loudness = loudness;
     let bin_frames = loudness_bin_frames(config.sample_rate);
     // Absolute frame through which energy has already been handed to the
     // mirror. This path publishes far more often than the bin grid, so without
@@ -1448,6 +1678,7 @@ fn run(
                     return Err(error);
                 }
                 loudness = [KWeighting::new(config.sample_rate); METER_SLOTS];
+                mixed_loudness = loudness;
                 emitted_through = i64::MIN;
                 next_sample = target;
                 first = true;
@@ -1612,61 +1843,20 @@ fn run(
                             i64::try_from(last_bin.saturating_add(1)).unwrap_or(i64::MAX),
                         ));
             }
-            let lfes = frame
-                .lfes
-                .iter()
-                .copied()
-                .enumerate()
-                .map(|(index, (id, initial))| {
-                    let (active, gain) =
-                        lfe_render_state(state_at_updates(&frame.updates, id, initial, offset));
-                    LfeView {
-                        element_id: id,
-                        active: active && frame.complete,
-                        gain,
-                        energy: if emitting {
-                            frame.energy_over(frame.objects.len() + index, first_bin, last_bin)
-                        } else {
-                            ObjectEnergy::default()
-                        },
-                    }
-                });
-            mirror.write_with_lfes(
-                reader.playback_key(),
-                frame
-                    .objects
-                    .iter()
-                    .enumerate()
-                    .map(|(slot, (id, initial, label))| {
-                        let state = state_at_updates(&frame.updates, *id, *initial, offset);
-                        let (active, position, gain) = render_state(state);
-                        ObjectView {
-                            channel_label: *label,
-                            element_id: *id,
-                            active: active && frame.complete,
-                            position,
-                            gain,
-                            tracking: state.map_or_default(SpatialObjectState::tracking),
-                            screen_reference: screen_mapping
-                                && state.is_some_and(SpatialObjectState::screen_reference),
-                            jumped: frame.updates.iter().any(|u| {
-                                u.element_id() == *id
-                                    && u.changed_fields() & crate::decoder::FIELD_POSITION != 0
-                                    && u.ramp_frames() == 0
-                                    && u.offset_frames() >= previous
-                                    && u.offset_frames() <= offset
-                            }),
-                            energy: if emitting {
-                                frame.energy_over(slot, first_bin, last_bin)
-                            } else {
-                                ObjectEnergy::default()
-                            },
-                        }
-                    }),
-                lfes,
-                view_time,
-                config.sample_rate,
-            );
+            let moment = Moment {
+                key: reader.playback_key(),
+                time: view_time,
+                sample_rate: config.sample_rate,
+                offset,
+                previous,
+                bins: emitting.then_some((first_bin, last_bin)),
+                render_state,
+                screen_mapping,
+            };
+            frame.show(&views.scene, &moment);
+            if let Some(mixed) = &frame.mixed {
+                mixed.show(&views.speakers, &moment);
+            }
             last_view_time = view_time;
         }
         {
@@ -1776,6 +1966,7 @@ fn run(
                     // audio it has been fed. Start them clean, as the mirror
                     // does with the bins on the same event.
                     loudness = [KWeighting::new(config.sample_rate); METER_SLOTS];
+                    mixed_loudness = loudness;
                     emitted_through = i64::MIN;
                     signature = actual;
                 }
@@ -1831,7 +2022,19 @@ fn run(
                             })
                         },
                     )? {
-                        let metadata = MetadataFrame::new(block, offset, &mut loudness, bin_frames);
+                        let mut metadata =
+                            MetadataFrame::new(block, offset, &mut loudness, bin_frames);
+                        let mixed = mixed_block(
+                            &session,
+                            &native_config.renderer,
+                            block,
+                            offset,
+                            |samples| track_gain.remove(samples),
+                        );
+                        metadata.mixed = mixed.map(|mixed| {
+                            let loudness = &mut mixed_loudness;
+                            Box::new(MetadataFrame::new(&mixed, offset, loudness, bin_frames))
+                        });
                         history_bytes += metadata.bytes();
                         history.push_back(metadata);
                         next_sample = block
@@ -2181,18 +2384,19 @@ mod tests {
 
     #[test]
     fn room_input_may_differ_from_the_package_rate() {
-        let frame = block(0, 32);
-        let config = |rate| {
+        use super::super::SpeakerLayout::{NineOneSix, SevenOneFour, TwentyTwoTwo};
+        let config_of = |frame: &DecodedSceneBlock, rate| {
             OutputStreamConfig::new(
                 1,
                 1,
                 0,
                 rate,
-                SceneSignature::from_block(&frame),
+                SceneSignature::from_block(frame),
                 OutputDeviceSelection::SystemDefault,
             )
             .unwrap()
         };
+        let config = |rate| config_of(&block(0, 32), rate);
         let mut settings = OutputSettings {
             mode: SpatialBackendKind::SafBinaural,
             binaural_renderer: super::super::BinauralRenderer::Room,
@@ -2207,6 +2411,20 @@ mod tests {
         // SAF HRTF resamples, as before.
         settings.binaural_renderer = super::super::BinauralRenderer::SafHrtf;
         assert!(validate_source(&settings, &config(44_100)).is_ok());
+        // Mixing objects to 22.2 asks for one rate. Its channels do not.
+        for (layout, any_rate) in [
+            (SevenOneFour, true),
+            (NineOneSix, true),
+            (TwentyTwoTwo, false),
+        ] {
+            let settings = on_speakers(layout);
+            validate_source(&settings, &config(48_000)).unwrap();
+            let refused = validate_source(&settings, &config(44_100)).is_err();
+            assert_eq!(refused, !any_rate, "{layout:?}");
+        }
+        let bed = crate::apac::FixedLayout::TwentyTwoTwo.layout();
+        let bed = bed.scene_block(44_100, 0, &[0.0; 24 * 32]).unwrap();
+        validate_source(&on_speakers(TwentyTwoTwo), &config_of(&bed, 44_100)).unwrap();
     }
 
     /// The room view draws an object where `RoomView::place` puts it, which
@@ -2320,6 +2538,203 @@ mod tests {
         }
     }
 
+    /// The small test room, with objects mixed to its speakers.
+    fn on_speakers(layout: super::super::SpeakerLayout) -> OutputSettings {
+        OutputSettings {
+            null_output: true,
+            mode: SpatialBackendKind::SafBinaural,
+            binaural_renderer: super::super::BinauralRenderer::Room,
+            room: crate::backend::TEST_ROOM.into(),
+            room_objects: super::super::ObjectInput::Speakers,
+            room_speakers: layout,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn virtual_speakers_get_the_lfes_of_the_source_and_objects_within_their_reach() {
+        use super::super::SpeakerLayout::{SevenOneFour, TwentyTwoTwo};
+        use crate::decoder::{ContentHeadTracking, SceneLfePcm};
+        const HALF: f32 = 0.5 * std::f32::consts::FRAC_1_SQRT_2;
+        let state = Some(SpatialObjectState::new(true, None, Some(1.), true));
+        let beyond = SpatialPosition::new(1.5, 0.5, -0.5);
+        let object = SpatialObjectState::new(true, Some(beyond), Some(1.0), true)
+            .with_tracking(ContentHeadTracking::HeadRelative);
+        let check = |layout, spatial_lfe, levels: &[f32], ids: &[u64], expected: &[f32]| {
+            let lfes = (8..).zip(levels);
+            let frame = DecodedSceneBlock::new(
+                48_000,
+                0,
+                32,
+                1,
+                0,
+                None,
+                true,
+                vec![SceneObjectPcm::new(7, Some(object), vec![0.1; 32])],
+                None,
+                Vec::new(),
+            )
+            .with_lfes(
+                lfes.map(|(id, &level)| SceneLfePcm::new(id, state, vec![level; 32]))
+                    .collect(),
+            );
+            let signature = SceneSignature::from_block(&frame);
+            let settings = on_speakers(layout);
+            let renderer = settings.renderer_for(Some(&signature));
+            let policy = TripleBalanceMetadata::for_output(&settings, &renderer);
+            assert_eq!(renderer_lfes(&signature, &renderer).unwrap(), ids);
+            with_scene_frame(1, &frame, 0, &renderer, spatial_lfe, policy, |submitted| {
+                let (_, adapted) = submitted.initial[0];
+                let floor = if layout == TwentyTwoTwo { -0.5 } else { 0.0 };
+                assert_eq!(adapted.position, Some([1.0, 0.5, floor]));
+                assert!(!adapted.head_locked);
+                let lfes = &submitted.planes[1..];
+                assert_eq!(lfes.len(), ids.len());
+                assert_eq!(lfes.len(), expected.len());
+                for ((plane, id), level) in lfes.iter().zip(ids).zip(expected) {
+                    assert_eq!(plane.element, *id);
+                    assert!(!plane.samples.is_empty() || *level == 0.);
+                    assert!(plane.samples.iter().all(|s| (s - level).abs() < 1e-6));
+                }
+                Ok(())
+            })
+            .unwrap();
+        };
+        check(SevenOneFour, false, &[], &[], &[]);
+        check(SevenOneFour, false, &[0.5], &[8], &[0.5]);
+        check(SevenOneFour, false, &[0.5, 0.5], &[8], &[2.0 * HALF]);
+        check(TwentyTwoTwo, true, &[0.5], &[8, u64::MAX], &[HALF, HALF]);
+        check(TwentyTwoTwo, true, &[0.5, 0.25], &[8, 9], &[0.5, 0.25]);
+        check(TwentyTwoTwo, false, &[0.5], &[8, u64::MAX], &[0.5, 0.]);
+        check(
+            TwentyTwoTwo,
+            false,
+            &[0.5, 0.25],
+            &[8, 9],
+            &[HALF, HALF / 2.],
+        );
+    }
+
+    #[test]
+    fn virtual_speakers_are_the_channels_of_a_programme_with_their_layout() {
+        use super::super::SpeakerLayout;
+        use crate::apac::FixedLayout::{NineOneSix, SevenOneFour, TwentyTwoTwo};
+        let fixed = [SevenOneFour, NineOneSix, TwentyTwoTwo];
+        for (layout, fixed) in SpeakerLayout::ROOM.into_iter().zip(fixed) {
+            let channels = fixed.layout().channels.iter().zip(fixed.labels());
+            let full_range = (1..)
+                .zip(channels)
+                .filter(|(_, (channel, _))| channel.destination.position().is_some())
+                .map(|(id, (_, label))| (id, label.to_str().unwrap()));
+            let speakers = layout.room_array().speakers();
+            assert!(speakers.map(|s| (s.id, s.label)).eq(full_range));
+        }
+    }
+
+    #[cfg(video_export)]
+    #[test]
+    fn export_stage_follows_discrete_and_object_sections_in_both_directions() {
+        let settings = on_speakers(super::super::SpeakerLayout::SevenOneFour);
+        let mut mix = StageMix::new(&settings);
+        let bed = crate::apac::Layout::from_core(
+            &apac_core::model::ChannelLayout::discrete(2).unwrap(),
+            2,
+        )
+        .unwrap();
+        for (start, channels) in [(0, 2), (32, 11), (64, 2), (96, 11)] {
+            let block = if channels == 2 {
+                bed.scene_block(48_000, start, &[0.; 64]).unwrap()
+            } else {
+                block(i64::try_from(start).unwrap(), 32)
+            };
+            let signature = SceneSignature::from_block(&block);
+            let picture = mix.channels(block, &signature).unwrap();
+            assert_eq!(picture.objects().len(), channels);
+            assert!(picture.objects().iter().all(|o| o.channel_label.is_some()));
+        }
+    }
+
+    #[test]
+    fn one_room_session_plays_objects_on_its_speakers_and_channels_in_turn() {
+        use super::super::{ObjectInput, RoomChannelOverride, SpeakerLayout};
+        let mut settings = on_speakers(SpeakerLayout::SevenOneFour);
+        // A level of its own is bound to a speaker's source, and that is the
+        // same one for objects and for a programme with this layout.
+        let mut side = RoomChannelOverride::default();
+        side.late.muted = true;
+        settings.room_levels.set_channel("M+090", side);
+        let source = |request, frame: DecodedSceneBlock| {
+            let key = PlaybackKey::new(request, 1);
+            let (queue, reader) = scene_queue_pair(key);
+            let config = OutputStreamConfig::new(
+                request,
+                1,
+                0,
+                48_000,
+                SceneSignature::from_block(&frame),
+                OutputDeviceSelection::SystemDefault,
+            )
+            .unwrap();
+            queue.try_push(key, frame).unwrap();
+            queue.mark_end_of_stream(key);
+            (config, reader)
+        };
+        let views = Views {
+            scene: Arc::default(),
+            speakers: Arc::default(),
+        };
+        // The object is straight ahead, so the centre speaker has it alone, at
+        // the level it has in the programme whatever the track's gain is.
+        let centre_alone = |request| {
+            let key = PlaybackKey::new(request, 1);
+            let object = views.scene.read(key).unwrap();
+            let speakers = views.speakers.read(key).unwrap();
+            assert_eq!(speakers.objects().len(), 11);
+            let energy = object.window_energy(0, 1024);
+            assert!(energy.frames >= 1024 && energy.sum_squares > 0.0);
+            for (slot, speaker) in speakers.objects().iter().enumerate() {
+                let own = speakers.window_energy(slot, 1024);
+                assert_eq!(own.frames, energy.frames);
+                let expected = if speaker.channel_label == Some("C") {
+                    energy.sum_squares
+                } else {
+                    0.0
+                };
+                assert!(
+                    (own.sum_squares - expected).abs() <= 1e-5 * energy.sum_squares,
+                    "{:?}: {own:?} for {energy:?}",
+                    speaker.channel_label
+                );
+                assert_eq!(own.peak == 0.0, expected == 0.0);
+            }
+        };
+        let (config, reader) = source(1, block(0, 1024));
+        let mut runtime =
+            Runtime::spawn_prepared(config, &settings, reader, views.clone(), true, 1.0, None)
+                .unwrap();
+        await_end(&runtime, 1024);
+        centre_alone(1);
+        let layout = crate::apac::FixedLayout::SevenOneFour.layout();
+        let channels = layout.scene_block(48_000, 0, &vec![0.; 1024 * 12]).unwrap();
+        for (request, frame) in [(2, channels), (3, block(0, 2048))] {
+            let end = u64::from(frame.duration_frames());
+            let (config, mut reader) = source(request, frame);
+            reader.track_gain = Some(Arc::new(0.25_f32.to_bits().into()));
+            assert!(runtime.replace_source(&config, &settings, reader));
+            await_end(&runtime, end);
+            if request == 2 {
+                // Channels have no speakers but their own.
+                let key = PlaybackKey::new(request, 1);
+                assert!(views.scene.read(key).is_some());
+                assert!(views.speakers.read(key).is_none());
+            }
+        }
+        centre_alone(3);
+        let (config, reader) = source(4, block(0, 1024));
+        settings.room_objects = ObjectInput::Direct;
+        assert!(!runtime.replace_source(&config, &settings, reader));
+    }
+
     #[test]
     fn prepared_room_and_source_replacement_use_the_apac_bed_labels() {
         use crate::apac::FixedLayout::{NineOneSix, SevenOneFour};
@@ -2379,7 +2794,10 @@ mod tests {
             config,
             &settings,
             reader,
-            Arc::new(SceneViewMirror::new()),
+            Views {
+                scene: Arc::default(),
+                speakers: Arc::default(),
+            },
             true,
             1.0,
             Some(prepared),
@@ -2400,8 +2818,9 @@ mod tests {
     }
 
     #[test]
-    fn calibrated_room_view_places_each_apac_speaker_at_its_rendered_position() {
+    fn calibrated_room_view_places_each_speaker_at_its_rendered_position() {
         use crate::apac::FixedLayout;
+        use crate::backend::SpeakerLayout;
         use crate::scene3d::{
             room::RoomView,
             scene::{SceneObject, object_position},
@@ -2416,7 +2835,6 @@ mod tests {
             null_output: true,
             ..Default::default()
         };
-        let renderer = settings.renderer();
         let mut session = create_session(&native_config(
             &settings,
             48_000,
@@ -2425,35 +2843,15 @@ mod tests {
         ))
         .unwrap();
         let control = session.control();
-        for (epoch, array) in [
-            (1, FixedLayout::SevenOneFour),
-            (2, FixedLayout::NineOneSix),
-            (3, FixedLayout::TwentyTwoTwo),
-        ] {
-            let layout = array.layout();
-            let pcm = vec![0.001; layout.channels.len() * 1024];
-            let block = layout.scene_block(48_000, 0, &pcm).unwrap();
+        let mut play = |epoch, block: &DecodedSceneBlock, settings: &OutputSettings| {
+            let renderer = settings.renderer();
+            let policy = TripleBalanceMetadata::for_output(settings, &renderer);
+            let signature = SceneSignature::from_block(block);
             session.reset(epoch, 0).unwrap();
-            configure_generation(
-                &mut session,
-                epoch,
-                &SceneSignature::from_block(&block),
-                &renderer,
-            )
-            .unwrap();
+            configure_generation(&mut session, epoch, &signature, &renderer).unwrap();
             control.play(true).unwrap();
-            assert!(
-                submit_block(
-                    &mut session,
-                    epoch,
-                    &block,
-                    0,
-                    &renderer,
-                    geometry.spatial_lfe,
-                    None,
-                )
-                .unwrap()
-            );
+            let lfe = geometry.spatial_lfe;
+            assert!(submit_block(&mut session, epoch, block, 0, &renderer, lfe, policy).unwrap());
             session.end(epoch, 1024).unwrap();
             let deadline = Instant::now() + Duration::from_secs(20);
             loop {
@@ -2462,27 +2860,54 @@ mod tests {
                     break;
                 }
                 assert_ne!(phase, native::Phase::Failed);
-                assert!(
-                    Instant::now() < deadline,
-                    "{array:?} did not finish rendering"
-                );
+                assert!(Instant::now() < deadline, "epoch {epoch} did not finish");
                 thread::sleep(Duration::from_millis(5));
             }
-            let view = RoomView::new(&geometry, None).with_apac_speakers(&geometry, array);
-            for speaker in block.objects() {
-                let (_, position, _) = unclamped_listener_render_state(speaker.initial_state());
-                let id = speaker.element_id();
-                let object = SceneObject {
-                    element_id: id,
-                    position,
-                    ..Default::default()
-                };
-                let drawn = object_position(&object, position, Some(InRoom::settled(&view)), 0.0);
-                let heard = view.world(control.room_source(id).unwrap().unwrap().position);
-                assert!(
-                    drawn.iter().zip(heard).all(|(a, b)| (a - b).abs() < 1e-5),
-                    "{array:?} speaker {id}: {drawn:?} vs {heard:?}"
-                );
+            mixed_block(&session, &renderer, block, 0, |_| {})
+        };
+        // The picture of an element, and the source in the room that plays it.
+        let same_place = |view: &RoomView, element: &SceneObjectPcm, source| {
+            let (_, position, _) = unclamped_listener_render_state(element.initial_state());
+            let object = SceneObject {
+                element_id: element.element_id(),
+                position,
+                ..Default::default()
+            };
+            let drawn = object_position(&object, position, Some(InRoom::settled(view)), 0.0);
+            let heard = view.world(control.room_source(source).unwrap().unwrap().position);
+            assert!(
+                drawn.iter().zip(heard).all(|(a, b)| (a - b).abs() < 1e-5),
+                "{:?} at {source}: {drawn:?} vs {heard:?}",
+                element.channel_label
+            );
+        };
+        let arrays = [
+            (FixedLayout::SevenOneFour, SpeakerLayout::SevenOneFour),
+            (FixedLayout::NineOneSix, SpeakerLayout::NineOneSix),
+            (FixedLayout::TwentyTwoTwo, SpeakerLayout::TwentyTwoTwo),
+        ];
+        for (epoch, (array, virtual_array)) in (1..).step_by(2).zip(arrays) {
+            let layout = array.layout();
+            let pcm = vec![0.001; layout.channels.len() * 1024];
+            let channels = layout.scene_block(48_000, 0, &pcm).unwrap();
+            assert!(play(epoch, &channels, &settings).is_none());
+            let view = RoomView::new(&geometry, None);
+            let bed = view.clone().with_apac_speakers(&geometry, array);
+            for speaker in channels.objects() {
+                same_place(&bed, speaker, speaker.element_id());
+            }
+            // Objects mixed to the same layout come from the same places.
+            let on_speakers = OutputSettings {
+                room_objects: super::super::ObjectInput::Speakers,
+                room_speakers: virtual_array,
+                ..settings.clone()
+            };
+            let mixed = play(epoch + 1, &block(0, 1024), &on_speakers).unwrap();
+            let sources = virtual_array.room_array().speakers();
+            assert_eq!(mixed.objects().len(), channels.objects().len());
+            let view = view.played_by_speakers();
+            for (speaker, source) in mixed.objects().iter().zip(sources) {
+                same_place(&view, speaker, source.id);
             }
         }
     }
@@ -2784,6 +3209,87 @@ mod tests {
         let (mut incompatible, reader, _) = ended_source(121, 1, 0, 7);
         incompatible.sample_rate = 44_100;
         assert!(!runtime.replace_source(&incompatible, &settings, reader));
+    }
+
+    #[test]
+    fn virtual_speaker_screen_motion_survives_seeks_and_reference_changes() {
+        use super::super::SpeakerLayout::SevenOneFour;
+        use crate::decoder::{FIELD_GAIN, FIELD_POSITION, FIELD_SCREEN_FACTOR};
+
+        let mut settings = on_speakers(SevenOneFour);
+        settings.room_screen.reproduction_enabled = true;
+        settings.room_screen.reproduction.width = 90.;
+        let renderer = settings.renderer();
+        let policy = TripleBalanceMetadata::for_output(&settings, &renderer);
+        let state = |x, gain, screen| {
+            SpatialObjectState::new(
+                true,
+                Some(SpatialPosition::new(x, 0.85, 0.)),
+                Some(gain),
+                true,
+            )
+            .with_screen_reference(screen)
+        };
+        for referenced in [true, false] {
+            let mut events = vec![SceneMetadataUpdate::new(
+                7,
+                0,
+                100,
+                FIELD_POSITION | FIELD_GAIN,
+                state(0.6, 0.5, referenced),
+            )];
+            if !referenced {
+                // The unchanged position in these snapshots is the destination
+                // of the running ramp, not its position at the event.
+                for (at, on) in [(40, true), (65, false)] {
+                    events.push(SceneMetadataUpdate::new(
+                        7,
+                        at,
+                        0,
+                        FIELD_SCREEN_FACTOR,
+                        state(0.6, 0.5, on),
+                    ));
+                }
+            }
+            let object = SceneObjectPcm::new(7, Some(state(-0.6, 1., referenced)), vec![1.; 112]);
+            let block = DecodedSceneBlock::new(
+                48_000,
+                0,
+                112,
+                1,
+                0,
+                None,
+                true,
+                vec![object],
+                None,
+                events,
+            );
+            let mix_from = |offset| {
+                let mut mix =
+                    native::SpeakerMix::new(SevenOneFour.room_array(), 48_000, 1, &[7], &[])
+                        .unwrap();
+                with_scene_frame(1, &block, offset, &renderer, false, policy, |frame| {
+                    mix.render(frame, |_| Ok(()))
+                })
+                .unwrap();
+                mix.speakers()
+                    .map(|s| s.samples.to_vec())
+                    .collect::<Vec<_>>()
+            };
+            let all = mix_from(0);
+            for offset in [20, 40, 50, 65, 84, 100] {
+                for (slot, (full, tail)) in all.iter().zip(mix_from(offset)).enumerate() {
+                    assert_eq!(full.len(), offset as usize + tail.len());
+                    for (frame, actual) in (offset as usize..).zip(tail) {
+                        let expected = full[frame];
+                        assert!(
+                            (actual - expected).abs() < 1e-5,
+                            "screen {referenced} trim {offset} frame {frame} slot {slot}: {actual} vs {expected}"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]

@@ -40,6 +40,8 @@ pub struct Stage {
     pub fade_silent: bool,
     pub skin: Option<Arc<Skin>>,
     pub room: Option<RoomView>,
+    /// Show the virtual speakers that play the objects, as the player does.
+    pub speakers: bool,
 }
 impl Stage {
     pub fn has_lyrics(&self) -> bool {
@@ -152,8 +154,11 @@ impl Composition<'_> {
     /// The scene with whatever is locked to the head where the head has it. A
     /// room does that itself, and from outside the head never turns.
     fn scene(&self, room: bool) -> SceneViewFrame {
+        // On speakers no object follows the head.
+        let locks = |view: &RoomView| view.follows_head(true);
+        let turns = !room && self.stage.room.as_ref().is_none_or(locks);
         match self.head() {
-            Some(pose) if !room => self.frame.scene.in_world_space(pose),
+            Some(pose) if turns => self.frame.scene.in_world_space(pose),
             _ => self.frame.scene,
         }
     }
@@ -713,6 +718,24 @@ mod listener_tests {
         };
         assert!(near(place(&looking_left, 0), [0., 0., -0.9]));
         assert!(near(place(&looking_left, 1), [-0.9, 0., 0.]));
+        // Virtual speakers in the room play it from where it is.
+        let manifest = crate::room_package::BUILTIN_MANIFEST;
+        let room = crate::room_package::RoomGeometry::parse(manifest).unwrap();
+        for (view, turned) in [
+            (RoomView::new(&room, None), true),
+            (RoomView::new(&room, None).played_by_speakers(), false),
+        ] {
+            let on_speakers = Stage {
+                room: Some(view),
+                ..looking_left.clone()
+            };
+            let expected = if turned {
+                [-0.9, 0., 0.]
+            } else {
+                [0., 0., -0.9]
+            };
+            assert!(near(place(&on_speakers, 1), expected));
+        }
         // An orbit round the scene moves nobody's head.
         let outside = Stage {
             camera: Camera::default().with_angles(90., 0.),

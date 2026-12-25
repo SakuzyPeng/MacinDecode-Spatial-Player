@@ -629,7 +629,7 @@ impl SceneObjectPcm {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct SceneLfePcm {
     channel_label: Option<&'static str>,
     element_id: u64,

@@ -282,7 +282,7 @@ fn seek_uses_partial_checkpoints_and_returns_exact_pcm_before_index_completion()
 fn apac_and_fractional_rate_eac3_stay_sample_aligned_in_offline_export() {
     use crate::backend::{
         BinauralRenderer, OutputSettings,
-        offline::{self, Event, Timeline},
+        offline::{self, Event, Pictures, Timeline},
     };
     use crate::decoder::PlaybackSource;
     use std::path::PathBuf;
@@ -325,7 +325,7 @@ fn apac_and_fractional_rate_eac3_stay_sample_aligned_in_offline_export() {
             &PlaybackSource::Media(MediaSource::new(&path)),
             t,
             Some((&settings).into()),
-            true,
+            Pictures::Scene,
             &false.into(),
             |event| {
                 match event {
@@ -346,4 +346,65 @@ fn apac_and_fractional_rate_eac3_stay_sample_aligned_in_offline_export() {
         );
         assert_eq!(frames, t.frame_count());
     }
+}
+
+#[cfg(macinrender_output)]
+#[test]
+fn a_mix_to_speakers_names_its_channels_and_keeps_the_subwoofers() {
+    use crate::decoder::SceneMetadataUpdate;
+    let state = SpatialObjectState::new(true, None, Some(1.0), true);
+    let update = |id| SceneMetadataUpdate::new(id, 4, 0, 2, state);
+    let subwoofer = SceneLfePcm::new(2, Some(state), vec![0.5; 8]).with_channel_label("LFE");
+    let source = DecodedSceneBlock::new(
+        48_000,
+        100,
+        8,
+        3,
+        0,
+        None,
+        true,
+        vec![SceneObjectPcm::new(1, Some(state), vec![0.25; 8])],
+        None,
+        vec![update(1), update(2)],
+    )
+    .with_lfes(vec![subwoofer]);
+    // Left, centre and the left side, with the LFE's place left out.
+    let speakers = [(0, 0.1), (2, 0.2), (4, 0.3)];
+    let speakers = speakers.map(|(index, level)| (index, [level, 1.0, 0.0], vec![level; 8]));
+    let layout = crate::apac::FixedLayout::SevenOneFour.layout();
+    let mixed = layout.mixed_block(&source, speakers.clone().into_iter());
+    assert_eq!(
+        (mixed.start_frame(), mixed.duration_frames()),
+        (source.start_frame(), source.duration_frames())
+    );
+    // Numbers that the subwoofer does not have, in the order of the layout.
+    let channels = mixed.objects().iter();
+    assert!(
+        channels
+            .clone()
+            .map(SceneObjectPcm::element_id)
+            .eq([1, 3, 4])
+    );
+    assert!(
+        channels
+            .clone()
+            .filter_map(|c| c.channel_label)
+            .eq(["L", "C", "Ls"])
+    );
+    for (channel, (_, place, samples)) in channels.zip(speakers) {
+        let position = channel.initial_state().unwrap().position().unwrap();
+        assert!(
+            [position.x(), position.y(), position.z()]
+                .iter()
+                .zip(place)
+                .all(|(a, b)| a.to_bits() == b.to_bits())
+        );
+        assert_eq!(channel.samples(), samples);
+    }
+    let [lfe] = mixed.lfes() else {
+        panic!("one LFE")
+    };
+    assert_eq!((lfe.element_id(), lfe.channel_label), (2, Some("LFE")));
+    assert_eq!(lfe.samples(), source.lfes()[0].samples());
+    assert_eq!(mixed.metadata_updates(), [update(2)]);
 }

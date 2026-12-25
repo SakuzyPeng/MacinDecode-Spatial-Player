@@ -2583,6 +2583,7 @@ dependencies = [
  "mradm-capi",
  "mradm-dsp",
  "mradm-islands-sys",
+ "mradm-render",
  "mradm-scene",
  "serde_json",
  "sha2",

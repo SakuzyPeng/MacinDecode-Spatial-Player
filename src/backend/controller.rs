@@ -58,6 +58,9 @@ pub struct SpatialOutputController {
     preparation: Option<Preparation>,
     #[cfg(macinrender_output)]
     prepared_session: Option<super::macinrender::PreparedSession>,
+    /// The picture of the virtual speakers, beside that of the objects.
+    #[cfg(macinrender_output)]
+    speaker_view: Arc<SceneViewMirror>,
     /// Separate the last accepted profile from the request still being prepared.
     /// Both belong to the current native output and reset with it.
     #[cfg(macinrender_output)]
@@ -108,6 +111,8 @@ impl SpatialOutputController {
             preparation: None,
             #[cfg(macinrender_output)]
             prepared_session: None,
+            #[cfg(macinrender_output)]
+            speaker_view: Arc::default(),
             #[cfg(macinrender_output)]
             hptf_accepted: None,
             #[cfg(macinrender_output)]
@@ -547,10 +552,7 @@ impl SpatialOutputController {
                 && let Some(runtime) = &mut self.runtime
                 && self.pending_hot.as_ref().is_none_or(|pending| {
                     !pending.room_selected()
-                        || pending.room_levels.same_mapping(
-                            &runtime.signature.bed_speakers,
-                            &config.scene_signature.bed_speakers,
-                        )
+                        || pending.same_room_channels(&runtime.signature, &config.scene_signature)
                 })
                 && runtime.replace_source(config, &self.settings, reader.clone())
             {
@@ -572,7 +574,10 @@ impl SpatialOutputController {
                 config.clone(),
                 &self.settings,
                 reader,
-                Arc::clone(&self.legacy.scene_view),
+                super::macinrender::Views {
+                    scene: Arc::clone(&self.legacy.scene_view),
+                    speakers: Arc::clone(&self.speaker_view),
+                },
                 self.playing,
                 self.gain,
                 self.prepared_session.take(),
@@ -821,6 +826,16 @@ impl SpatialOutputController {
     }
     pub fn scene_view(&self) -> &SceneViewMirror {
         self.legacy.scene_view()
+    }
+    /// The virtual speakers of the room as channels, while they are what plays
+    /// the objects of the programme.
+    #[cfg_attr(not(macinrender_output), allow(clippy::unused_self))]
+    pub fn speaker_view(&self) -> Option<&SceneViewMirror> {
+        #[cfg(macinrender_output)]
+        if self.settings.virtual_speakers().is_some() {
+            return Some(&self.speaker_view);
+        }
+        None
     }
     #[cfg_attr(
         not(macinrender_output),

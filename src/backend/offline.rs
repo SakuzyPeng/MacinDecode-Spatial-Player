@@ -97,8 +97,21 @@ impl<'a> From<&'a OutputSettings> for Binaural<'a> {
     }
 }
 
+/// What the pictures of a [`walk`] show.
+#[cfg(video_export)]
+#[derive(Clone, Copy)]
+pub enum Pictures<'a> {
+    Off,
+    /// The elements of the programme.
+    Scene,
+    /// The room's virtual speakers under these settings. A programme in
+    /// channels has none and is shown as it is.
+    Speakers(&'a OutputSettings),
+}
+
 struct AudioStream<'a> {
     settings: &'a OutputSettings,
+    clock: Timeline,
     session: OfflineSession,
     renderer: RendererSettings,
     spatial_lfe: bool,
@@ -141,6 +154,7 @@ impl<'a> AudioStream<'a> {
             .is_some_and(|s| s.spatial_lfe);
         Ok(Self {
             settings,
+            clock: t,
             session,
             renderer,
             spatial_lfe,
@@ -184,12 +198,22 @@ impl<'a> AudioStream<'a> {
         &mut self,
         sink: &mut impl FnMut(&[f32]) -> Result<(), String>,
     ) -> Result<(usize, bool), String> {
-        let p = self.session.pull(&mut self.buffer)?;
+        self.pull_until(u64::MAX, sink)
+    }
+
+    fn pull_until(
+        &mut self,
+        boundary: u64,
+        sink: &mut impl FnMut(&[f32]) -> Result<(), String>,
+    ) -> Result<(usize, bool), String> {
+        let channels = self.session.channels();
+        let remaining = usize::try_from(boundary - self.position).unwrap_or(usize::MAX);
+        let frames = remaining.min(self.buffer.len() / channels);
+        let p = self.session.pull(&mut self.buffer[..frames * channels])?;
         let next = self.position + p.frames as u64;
         let a = self.start.max(self.position);
         let b = self.end.min(next);
         if b > a {
-            let channels = self.session.channels();
             sink(
                 &self.buffer[channels
                     * usize::try_from(a - self.position).expect("within pull buffer")
@@ -210,6 +234,41 @@ impl<'a> AudioStream<'a> {
         }
         Ok(())
     }
+
+    /// A room binds field levels to element IDs at creation. A change of bed
+    /// can reassign those IDs. Stop at the absolute converted boundary so the
+    /// old room's tail never enters the next section or the headphone filter.
+    fn rebind_room(
+        &mut self,
+        sig: &SceneSignature,
+        stop: &AtomicBool,
+        sink: &mut impl FnMut(&[f32]) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let boundary = self
+            .clock
+            .at_rate(self.input.cast_unsigned(), self.session.output_rate());
+        self.session.producer().end(1, self.input)?;
+        while self.position < boundary {
+            check_cancel(stop)?;
+            let (n, done) = self.pull_until(boundary, sink)?;
+            if done && self.position < boundary {
+                return Err("Room ended before the layout change".into());
+            }
+            if n == 0 {
+                thread::sleep(Duration::from_millis(1));
+            }
+        }
+        check_cancel(stop)?;
+        self.renderer = self.settings.renderer_for(Some(sig));
+        self.session.rebind_room(&self.renderer, boundary)?;
+        #[cfg(video_export)]
+        {
+            // A fresh room faces front until the first heading is submitted.
+            self.pose = [0.; 3];
+        }
+        Ok(())
+    }
+
     fn submit(
         &mut self,
         block: &DecodedSceneBlock,
@@ -221,6 +280,12 @@ impl<'a> AudioStream<'a> {
         if self.signature.as_ref() != Some(sig) {
             while !self.session.producer().flush_input()? {
                 self.wait(stop, sink)?;
+            }
+            if self.renderer.room.is_some()
+                && let Some(previous) = &self.signature
+                && !self.settings.same_room_channels(previous, sig)
+            {
+                self.rebind_room(sig, stop, sink)?;
             }
             configure_generation(self.session.producer(), 1, sig, &self.renderer)?;
             self.signature = Some(sig.clone());
@@ -304,7 +369,7 @@ pub fn walk(
     source: &PlaybackSource,
     t: Timeline,
     audio: Option<Binaural<'_>>,
-    pictures: bool,
+    pictures: Pictures<'_>,
     stop: &AtomicBool,
     mut sink: impl FnMut(Event) -> Result<(), String>,
 ) -> Result<(), String> {
@@ -327,6 +392,10 @@ pub fn walk(
         settings
     });
     let mut audio = None;
+    let mut speakers = match pictures {
+        Pictures::Speakers(settings) => Some(macinrender::StageMix::new(settings)),
+        Pictures::Off | Pictures::Scene => None,
+    };
     let mut position = 0;
     let mut index = 0;
     while position < t.end {
@@ -376,7 +445,17 @@ pub fn walk(
             let mut stereo = |pcm: &[f32]| sink(Event::Stereo(pcm));
             audio.submit(&block, &sig, end, stop, &mut stereo)?;
         }
-        if pictures {
+        if matches!(pictures, Pictures::Off) {
+            position = limit;
+        } else {
+            let lfe_channel_labels = sig.lfe_channel_labels;
+            let (block, sig) = if let Some(speakers) = &mut speakers {
+                let block = speakers.channels(block, &sig)?;
+                let sig = SceneSignature::from_block(&block);
+                (block, sig)
+            } else {
+                (block, sig)
+            };
             if view.as_ref().is_some_and(|v| !v.matches_signature(&sig)) {
                 // New element IDs may reuse old meter/trajectory slots.
                 view = None;
@@ -392,7 +471,6 @@ pub fn walk(
                     position,
                 )
             });
-            let lfe_channel_labels = sig.lfe_channel_labels;
             view.use_block(block, sig)?;
             while position < limit {
                 check_cancel(stop)?;
@@ -426,8 +504,6 @@ pub fn walk(
                     index += 1;
                 }
             }
-        } else {
-            position = limit;
         }
         sink(Event::Position(position))?;
     }
@@ -538,7 +614,8 @@ pub(crate) fn measure_many(
             let Ok((audio, meter)) = output else { continue };
             if let Err(e) = check_cancel(target.stop) {
                 *output = Err(e);
-            } else if audio.signature.as_ref() != Some(&sig)
+            } else if audio.renderer.room.is_none()
+                && audio.signature.as_ref() != Some(&sig)
                 && audio.renderer != target.device.renderer_for(target.settings, Some(&sig))
             {
                 *output = Err("Output layout changed during loudness analysis".into());
@@ -579,6 +656,211 @@ pub(crate) fn measure_many(
 mod tests {
     use super::*;
 
+    fn on_speakers() -> OutputSettings {
+        OutputSettings {
+            mode: SpatialBackendKind::SafBinaural,
+            binaural_renderer: crate::backend::BinauralRenderer::Room,
+            room_objects: crate::backend::ObjectInput::Speakers,
+            ..Default::default()
+        }
+    }
+
+    fn render_blocks(settings: &OutputSettings, blocks: &[DecodedSceneBlock]) -> Vec<f32> {
+        let last = blocks.last().unwrap();
+        let t = Timeline {
+            start: 0,
+            end: u64::try_from(last.start_frame()).unwrap() + u64::from(last.duration_frames()),
+            rate: last.sample_rate(),
+            fps: 30,
+        };
+        let first = SceneSignature::from_block(&blocks[0]);
+        let mut stream =
+            AudioStream::new(settings, settings.renderer_for(Some(&first)), t).unwrap();
+        let frames = stream.end;
+        let mut pcm = Vec::new();
+        let mut sink = |samples: &[f32]| {
+            pcm.extend_from_slice(samples);
+            Ok(())
+        };
+        let stop = AtomicBool::new(false);
+        for block in blocks {
+            let sig = SceneSignature::from_block(block);
+            stream
+                .submit(block, &sig, i64::MAX, &stop, &mut sink)
+                .unwrap();
+        }
+        stream.finish(&stop, &mut sink).unwrap();
+        assert_eq!(pcm.len() as u64, frames * 2);
+        pcm
+    }
+
+    #[test]
+    fn a_shared_subwoofer_receives_a_single_lfe_once_in_every_virtual_layout() {
+        use crate::decoder::{SceneLfePcm, SpatialObjectState};
+        let mut impulse = vec![0.; 1024];
+        impulse[3] = 0.1;
+        let state = SpatialObjectState::new(true, None, Some(1.), true);
+        let lfe = SceneLfePcm::new(9, Some(state), impulse);
+        let blocks = [DecodedSceneBlock::new(
+            48_000,
+            0,
+            1024,
+            1,
+            0,
+            None,
+            true,
+            vec![],
+            Some(lfe),
+            vec![],
+        )];
+        let render = |room_speakers| {
+            let settings = OutputSettings {
+                room: crate::backend::TEST_ROOM.into(),
+                room_speakers,
+                ..on_speakers()
+            };
+            render_blocks(&settings, &blocks)
+        };
+        let [reference, wide, dual] = crate::backend::SpeakerLayout::ROOM.map(render);
+        assert!(reference.iter().any(|x| x.abs() > 1e-3));
+        for pcm in [wide, dual] {
+            assert!(reference.iter().zip(pcm).all(|(a, b)| (a - b).abs() < 1e-6));
+        }
+    }
+
+    #[test]
+    fn room_levels_follow_speakers_after_a_stereo_section_on_both_clocks() {
+        use crate::backend::RoomChannelOverride;
+        use crate::decoder::{SceneObjectPcm, SpatialObjectState, SpatialPosition};
+        let stereo = crate::apac::Layout::from_core(
+            &apac_core::model::ChannelLayout::discrete(2).unwrap(),
+            2,
+        )
+        .unwrap();
+        let original = OutputSettings {
+            room: crate::backend::TEST_ROOM.into(),
+            ..on_speakers()
+        };
+        let mut dry = original.clone();
+        let mut centre = RoomChannelOverride::default();
+        centre.early.muted = true;
+        centre.late.muted = true;
+        dry.room_levels.set_channel("M+000", centre);
+
+        for rate in [48_000, 44_100] {
+            let object = |start| {
+                let state = SpatialObjectState::new(
+                    true,
+                    Some(SpatialPosition::new(0., 1., 0.)),
+                    Some(1.),
+                    true,
+                );
+                let mut pcm = vec![0.; 4096];
+                pcm[16] = 0.3;
+                DecodedSceneBlock::new(
+                    rate,
+                    start,
+                    4096,
+                    1,
+                    0,
+                    None,
+                    true,
+                    vec![SceneObjectPcm::new(70, Some(state), pcm)],
+                    None,
+                    vec![],
+                )
+            };
+            // A fractional boundary on the 44.1 kHz clock. After switching,
+            // the centre must sound exactly like the isolated dry section.
+            let bed = stereo.scene_block(rate, 0, &vec![0.; 2 * 1025]).unwrap();
+            let joined = render_blocks(&dry, &[bed, object(1025)]);
+            let reference = render_blocks(&dry, &[object(0)]);
+            let wet = render_blocks(&original, &[object(0)]);
+            assert!(
+                wet.iter()
+                    .zip(&reference)
+                    .any(|(a, b)| (a - b).abs() > 1e-4)
+            );
+            let boundary = (1025 * 48_000usize).div_ceil(rate as usize) * 2;
+            assert!(joined[..boundary].iter().all(|s| s.abs() < 1e-7));
+            let tail = &joined[boundary..];
+            assert!(tail.iter().any(|s| s.abs() > 1e-3));
+            assert!(
+                tail.iter()
+                    .zip(&reference)
+                    .all(|(a, b)| (a - b).abs() < 1e-6),
+                "{rate}"
+            );
+        }
+    }
+
+    #[test]
+    fn pictures_can_show_the_virtual_speakers_that_play_the_objects() {
+        // Three objects of the demo, all in front of the listener.
+        let timeline = Timeline {
+            start: 19_200,
+            end: 28_800,
+            rate: 48_000,
+            fps: 30,
+        };
+        let settings = on_speakers();
+        let taken = |pictures| {
+            let mut taken = Vec::new();
+            let stop = AtomicBool::new(false);
+            walk(
+                &PlaybackSource::Demo,
+                timeline,
+                None,
+                pictures,
+                &stop,
+                |event| {
+                    if let Event::Picture(_, picture) = event {
+                        taken.push(picture.clone());
+                    }
+                    Ok(())
+                },
+            )
+            .unwrap();
+            taken
+        };
+        let objects = taken(Pictures::Scene);
+        let speakers = taken(Pictures::Speakers(&settings));
+        assert_eq!((objects.len(), speakers.len()), (6, 6));
+        let power = |picture: &Picture| -> f64 {
+            let slots = 0..picture.scene.objects().len();
+            slots
+                .map(|slot| picture.scene.window_energy(slot, 4_800).sum_squares)
+                .sum()
+        };
+        for (objects, speakers) in objects.iter().zip(&speakers) {
+            let names = |picture: &Picture| -> Vec<_> {
+                let elements = picture.scene.objects().iter();
+                elements.map(|element| element.channel_label).collect()
+            };
+            assert!(names(objects).iter().all(Option::is_none));
+            let layout = [
+                "L", "R", "C", "Ls", "Rs", "Rls", "Rrs", "Vhl", "Vhr", "Ltr", "Rtr",
+            ];
+            assert_eq!(names(speakers), layout.map(Some));
+            // The mix keeps the power of an object. Where two of them meet in one
+            // speaker, that is not exactly the sum of theirs.
+            let share = power(speakers) / power(objects);
+            assert!((0.8..1.25).contains(&share), "{share}");
+            // What nobody is panned to is silent, not almost silent.
+            assert!((5..11).all(|slot| speakers.scene.sample_peak(slot) == 0.0));
+            // The subwoofer is the programme's.
+            let lfe = |picture: &Picture| {
+                let slot = crate::scene_view::LFE_METER_SLOT;
+                let lfes = picture.scene.lfes().map(|lfe| lfe.element_id);
+                (
+                    lfes.collect::<Vec<_>>(),
+                    picture.scene.sample_peak(slot).to_bits(),
+                )
+            };
+            assert_eq!(lfe(objects), lfe(speakers));
+        }
+    }
+
     #[cfg(feature = "openjoc")]
     #[test]
     fn channel_names_reach_export_frames_in_scene_order() {
@@ -592,31 +874,36 @@ mod tests {
             rate: 48_000,
             fps: 30,
         };
-        let mut count = 0;
-        walk(
-            &PlaybackSource::Media(media),
-            timeline,
-            None,
-            true,
-            &AtomicBool::new(false),
-            |event| {
-                if let Event::Picture(_, picture) = event {
-                    assert_eq!(picture.lfe_channel_labels, [Some("LFE"), None]);
-                    assert!(
-                        picture
-                            .scene
-                            .objects()
-                            .iter()
-                            .filter_map(|o| o.channel_label)
-                            .eq(["L", "R", "C", "Ls", "Rs"])
-                    );
-                    count += 1;
-                }
-                Ok(())
-            },
-        )
-        .unwrap();
-        assert_eq!(count, timeline.frame_count());
+        let source = PlaybackSource::Media(media);
+        // A programme in channels has its own speakers in either view.
+        let settings = on_speakers();
+        for pictures in [Pictures::Scene, Pictures::Speakers(&settings)] {
+            let mut count = 0;
+            walk(
+                &source,
+                timeline,
+                None,
+                pictures,
+                &AtomicBool::new(false),
+                |event| {
+                    if let Event::Picture(_, picture) = event {
+                        assert_eq!(picture.lfe_channel_labels, [Some("LFE"), None]);
+                        assert!(
+                            picture
+                                .scene
+                                .objects()
+                                .iter()
+                                .filter_map(|o| o.channel_label)
+                                .eq(["L", "R", "C", "Ls", "Rs"])
+                        );
+                        count += 1;
+                    }
+                    Ok(())
+                },
+            )
+            .unwrap();
+            assert_eq!(count, timeline.frame_count());
+        }
     }
 
     #[cfg(feature = "openjoc")]
@@ -660,7 +947,7 @@ mod tests {
                     settings: &settings,
                     facing: Some(&facing),
                 }),
-                false,
+                Pictures::Off,
                 &AtomicBool::default(),
                 |_| Ok(()),
             )
@@ -707,7 +994,7 @@ mod tests {
                         settings: &settings,
                         facing,
                     }),
-                    false,
+                    Pictures::Off,
                     &AtomicBool::default(),
                     |event| {
                         if let Event::Stereo(pcm) = event {
@@ -766,7 +1053,7 @@ mod tests {
             &PlaybackSource::Demo,
             t,
             Some((&settings).into()),
-            true,
+            Pictures::Scene,
             &AtomicBool::new(false),
             |event| {
                 match event {
@@ -812,7 +1099,7 @@ mod tests {
                 settings: &settings,
                 facing,
             }),
-            false,
+            Pictures::Off,
             &AtomicBool::new(false),
             |event| {
                 if let Event::Stereo(pcm) = event {

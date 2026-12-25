@@ -33,7 +33,8 @@ What a platform adds is *playback*, and there are two independent output paths:
   system spatializer ("system spatial audio"), or binaural to any stereo device. Objects reach the bed
   through SAF VBAP (default) or Triple Balance (`SpeakerRenderer`); a channel programme picks its bed
   from the decoder's speaker identities instead (`backend::system_bed`). Binaural is SAF HRTF (default)
-  or the Room renderer (`BinauralRenderer`). Available on **macOS *and* Windows**; the crate is an
+  or the Room renderer (`BinauralRenderer`). Objects enter the room directly or on virtual speakers (`ObjectInput`,
+  mixed in the binding crate by `speaker_array.rs`, `docs/MACINRENDER.md`). Available on **macOS *and* Windows**; the crate is an
   optional dependency target-gated to those two, so a Linux build with the feature on simply doesn't
   compile it.
 
@@ -574,7 +575,9 @@ quantity that merely resembled the standard's. Silence detection uses the post-g
 its own, because `app::the_nameplate_strip_and_the_footprint_share_one_decibel_floor` exists to stop
 two readings of one object from contradicting each other.
 
-`ui()` reads the mirror **once per pass** and advances `ObjectMeters` there, before any panel draws.
+`ui()` reads the mirror **once per pass** (`PlayerApp::read_stage`) and advances `ObjectMeters` there, before any
+panel draws. While a room plays the objects on virtual speakers there are two mirrors, one of the objects and one of
+the speakers as channels (`SpatialOutputController::speaker_view`), and `read_stage` picks by `speakers_on_stage`.
 The bank and the stage then share that frame: a second read could catch a different publication, and
 a second `advance` would charge the same wall time to the ballistics twice.
 
@@ -741,7 +744,8 @@ side of the trade.
 - MacinRender-ADM-Core is pinned in **two** places that must name the same commit:
   `crates/macinrender/Cargo.toml` (`mradm-capi`, the Rust crate implementing the C ABI, linked as an
   rlib so ThinLTO sees one std, `mradm-dsp` and `mradm-scene` for room packages and the room's nominal
-  speakers, and `mradm-islands-sys`, named only for its link manifest) and the root `[patch.crates-io]`,
+  speakers, `mradm-render` for the Triple Balance mix to a room's virtual speakers, and `mradm-islands-sys`,
+  named only for its link manifest) and the root `[patch.crates-io]`,
   which repeats all six of Core's own patches (`sofar` / `rubato` / `rustfft` / `realfft` / `ebur128` /
   `rayon-core`) because Cargo applies patches only from the root workspace. `docs/MACINRENDER.md`
   records the pinned commit and C ABI version.

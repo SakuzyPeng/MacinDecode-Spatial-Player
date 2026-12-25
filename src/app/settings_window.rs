@@ -8,7 +8,10 @@
 use eframe::egui::{self, Stroke};
 
 use super::{PlayerApp, draw_head_page, pages, theme};
-use crate::backend::{BinauralRenderer, OutputSettings, SpatialBackendKind};
+use crate::backend::{
+    BinauralRenderer, ObjectInput, OutputSettings, SpatialBackendKind, SystemBed,
+};
+use crate::decoder::SceneSignature;
 use crate::i18n::{self, Language, LanguagePreference, tr};
 use crate::ui_kit;
 
@@ -65,15 +68,21 @@ impl ActiveEngine {
         }
     }
 
-    fn detail(self, settings: &OutputSettings, speaker_layout: &str) -> String {
+    fn detail(self, settings: &OutputSettings, scene: Option<&SceneSignature>) -> String {
         match self {
             ActiveEngine::SafHrtf if settings.sofa.is_empty() => "SADIE II D1".to_owned(),
             ActiveEngine::SafHrtf => super::profile_name(&settings.sofa),
+            ActiveEngine::Room if settings.room_objects == ObjectInput::Speakers => {
+                scene.and_then(SystemBed::source_label).map_or_else(
+                    || tr::room_array_detail(settings.room_speakers.label()),
+                    |layout| tr::speakers_discrete(&layout),
+                )
+            }
             ActiveEngine::Room if settings.room.is_empty() => tr::room_builtin_name(),
             ActiveEngine::Room => super::room_settings::package_label(&settings.room)
                 .trim_end_matches("/room.json")
                 .to_owned(),
-            ActiveEngine::Speakers => speaker_layout.to_owned(),
+            ActiveEngine::Speakers => settings.system_layout(scene).label().to_owned(),
             ActiveEngine::WindowsPassthrough => tr::engine_windows_passthrough_format(),
         }
     }
@@ -329,12 +338,12 @@ fn available_engines() -> &'static [ActiveEngine] {
 }
 
 /// Navigation details outside the audio settings.
-struct NavExtras {
+struct NavExtras<'a> {
     library_folders: usize,
     projection: &'static str,
     /// How many of them are not the usual ones.
     changed_shortcuts: usize,
-    speaker_layout: &'static str,
+    scene: Option<&'a SceneSignature>,
 }
 
 #[allow(
@@ -348,7 +357,7 @@ fn draw_sidebar(
     active_engine: Option<ActiveEngine>,
     fixed_bed: bool,
     engines: &[ActiveEngine],
-    extras: &NavExtras,
+    extras: &NavExtras<'_>,
 ) -> Option<SettingsSection> {
     use super::shell::{CELL, TOP_BAND};
     egui::Panel::left("settings-sidebar")
@@ -505,7 +514,7 @@ fn draw_navigation(
     active_engine: Option<ActiveEngine>,
     fixed_bed: bool,
     engines: &[ActiveEngine],
-    extras: &NavExtras,
+    extras: &NavExtras<'_>,
 ) -> Option<SettingsSection> {
     let (head_tag, head_hint) = if fixed_bed {
         (
@@ -550,7 +559,7 @@ fn draw_navigation(
             ActiveEngine::WindowsPassthrough => tr::settings_nav_windows_passthrough(),
             _ => engine.label(),
         };
-        let detail = engine.detail(settings, extras.speaker_layout);
+        let detail = engine.detail(settings, extras.scene);
         row(
             ui,
             engine.section(),
@@ -691,9 +700,7 @@ impl PlayerApp {
             library_folders: self.library.roots.len(),
             projection: self.camera.projection_mode().label(),
             changed_shortcuts: self.preferences.shortcuts.changed(),
-            speaker_layout: self
-                .discrete_bed()
-                .map_or_else(|| settings.layout.label(), |bed| bed.label()),
+            scene: self.scene_signature(),
         };
         if let Some(section) = draw_sidebar(
             root,
