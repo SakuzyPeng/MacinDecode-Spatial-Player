@@ -769,21 +769,35 @@ mod listener_tests {
                 ..Default::default()
             }
         };
-        let rect = area(0., 0., 1080., 1920.);
-        let solids = |pitch| {
-            let stage = looking(pitch, None);
-            let mut mesh = MeshBuilder::default();
-            picture(&settings, &stage, &frame).geometry(rect, &mut mesh);
-            mesh.solid.len()
-        };
-        assert_eq!(solids(-60.) - solids(0.), BODY_PART_COUNT * 36);
+        let portrait = area(0., 0., 1080., 1920.);
+        for rect in [portrait, area(0., 0., 1920., 1080.)] {
+            for pitch in [0., -65.] {
+                let stage = looking(pitch, None);
+                let mut mesh = MeshBuilder::default();
+                let picture = picture(&settings, &stage, &frame);
+                picture.geometry(rect, &mut mesh);
+                let viewport = picture.stage_rect(rect);
+                let (camera, ..) = picture.layers(viewport);
+                let visible = mesh.solid.iter().any(|v| {
+                    camera.faces(v.position, viewport.aspect_ratio())
+                        && viewport.contains(camera.project(v.position, viewport))
+                });
+                assert_eq!(visible, pitch < 0., "{viewport:?}, pitch {pitch}");
+                assert_eq!(
+                    mesh.solid.len(),
+                    if visible { BODY_PART_COUNT * 36 } else { 0 }
+                );
+            }
+        }
 
         let manifest = crate::room_package::BUILTIN_MANIFEST;
         let mut room = crate::room_package::RoomGeometry::parse(manifest).unwrap();
         room.dimensions = [50., 40., 12.];
         room.listener = [25., 20., 1.2];
         let stage = looking(-60., Some(RoomView::new(&room, None)));
-        let (camera, ..) = picture(&settings, &stage, &frame).layers(rect);
+        let picture = picture(&settings, &stage, &frame);
+        let rect = picture.stage_rect(portrait);
+        let (camera, ..) = picture.layers(rect);
         let near = camera.eye(rect.aspect_ratio()).unwrap().near;
         assert!(near < params::LISTENER_NEAR / 2., "{near}");
     }

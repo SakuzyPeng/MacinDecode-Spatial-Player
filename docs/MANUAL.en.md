@@ -530,11 +530,13 @@ Where the orientation is not the player's to set, a drag is only a glance. Let g
 - **System spatial audio,** and builds that only preview the scene. There the system decides, or there is
   nothing to hear.
 
-**Look down and you see yourself.** Your body, arms and legs wear the [skin](#listener-skins) you chose, and when
-you are seated the chair is there too. A level view has nothing of you in it: you come into it as you look down
-past 10°. Your body always faces the front. Turn your head and then look down, and you see your own shoulder, which
-tells you how far you have turned. Past about 110° the body fades, so that it does not hide what is behind you. Your
-head, the headrest and the back of the chair are left out.
+**Look down to see yourself.** Your body, arms and legs wear the [skin](#listener-skins) you chose. When you sit,
+you can see the chair too. Your body stays hidden when you look straight ahead and fades in between 10° and 25°
+down. When it enters the picture depends on your posture, field of view and aspect ratio. In a 16:9 picture at
+the default field of view, look straight forward and down about 60° to see your feet at the bottom of the frame
+when standing. When seated, your knees come into view sooner.
+Your body always faces forward, so turning your head and looking down reveals your shoulder. Between 100° and
+120° of turn, your body fades out to reveal objects behind you. Your head, the headrest and the chair back stay hidden.
 
 Scroll to widen or narrow the view. There is no panning in here, and the projection switch and **Sit down**
 have nothing to do. An object close to your head fades, so that one cube cannot fill the picture, and trails
