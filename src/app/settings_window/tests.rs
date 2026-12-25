@@ -42,7 +42,7 @@ fn click_language_row(engines: &[ActiveEngine], height: f32) {
                         library_folders: 0,
                         projection: "PERSP",
                         changed_shortcuts: 0,
-                        bed: None,
+                        scene: None,
                     },
                 ) {
                     section = clicked;
@@ -105,6 +105,7 @@ fn navigation_shows_the_configuration_and_only_one_hptf_label() {
             let settings = OutputSettings {
                 sofa: "/audio/Listener.sofa".into(),
                 room: "/audio/Studio/room.json".into(),
+                layout: crate::backend::SpeakerLayout::NineOneSix,
                 mode: SpatialBackendKind::SafBinaural,
                 binaural_renderer: BinauralRenderer::Room,
                 ..Default::default()
@@ -121,9 +122,7 @@ fn navigation_shows_the_configuration_and_only_one_hptf_label() {
                         library_folders: 2,
                         projection: "ORTHO",
                         changed_shortcuts: 2,
-                        bed: Some(SystemBed::Immersive(
-                            crate::backend::SpeakerLayout::NineOneSix,
-                        )),
+                        scene: None,
                     },
                 );
             });
@@ -233,11 +232,21 @@ fn room_detail_follows_the_bed_while_virtual_speakers_are_bypassed() {
         room_speakers: crate::backend::SpeakerLayout::TwentyTwoTwo,
         ..Default::default()
     };
-    let detail = |bed| ActiveEngine::Room.detail(&settings, bed);
+    let mut stereo = SceneSignature::new(0, 0, None, vec![1, 2], None);
+    stereo.bed_speakers = [(1, "M+030"), (2, "M-030")]
+        .into_iter()
+        .map(|(id, label)| crate::decoder::BedSpeaker {
+            id,
+            label,
+            alternate: None,
+        })
+        .collect();
+    let detail = |scene| ActiveEngine::Room.detail(&settings, scene);
     assert_eq!(detail(None), tr::room_array_detail("22.2"));
+    assert_eq!(detail(Some(&stereo)), tr::speakers_discrete("2.0"));
     assert_eq!(
-        detail(Some(SystemBed::FiveOne)),
-        tr::speakers_discrete("5.1")
+        ActiveEngine::Speakers.detail(&settings, Some(&stereo)),
+        "5.1"
     );
 }
 

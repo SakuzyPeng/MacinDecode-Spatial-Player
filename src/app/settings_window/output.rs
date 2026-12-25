@@ -66,7 +66,7 @@ impl PlayerApp {
             return;
         };
         let bed = self.discrete_bed();
-        let note = engine.detail(settings, bed);
+        let note = engine.detail(settings, self.scene_signature());
         let (summary, format) = engine.overview();
         let hint = format!("{summary}\n{format}");
         let configure = tr::engine_configure();

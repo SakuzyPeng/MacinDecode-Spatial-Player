@@ -310,8 +310,11 @@ impl PlayerApp {
     }
 
     fn object_input(&self, ui: &mut egui::Ui, cell: Cell, settings: &mut OutputSettings) {
-        let note = if let Some(bed) = self.discrete_bed() {
-            tr::room_objects_discrete(bed.label())
+        let note = if let Some(layout) = self
+            .scene_signature()
+            .and_then(crate::backend::SystemBed::source_label)
+        {
+            tr::room_objects_discrete(&layout)
         } else if settings.room_objects == ObjectInput::Direct {
             tr::room_objects_direct_note()
         } else {

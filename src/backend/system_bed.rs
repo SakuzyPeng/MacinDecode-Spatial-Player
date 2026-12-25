@@ -13,6 +13,27 @@ pub(crate) enum SystemBed {
 }
 
 impl SystemBed {
+    /// Room plays the programme's exact channels. The system bed can have
+    /// extra silent buses, e.g. stereo on 5.1 or Windows 7.1 on 7.1.4.
+    pub(crate) fn source_label(scene: &SceneSignature) -> Option<String> {
+        let bed = Self::from_scene(scene)?;
+        if scene.apac_array.is_some() {
+            return Some(bed.label().to_owned());
+        }
+        let upper = scene
+            .bed_speakers
+            .iter()
+            .filter(|s| s.label.starts_with(['U', 'T']))
+            .count();
+        let middle = scene.bed_speakers.len() - upper;
+        let subs = scene.lfe_element_ids().len();
+        Some(if upper == 0 {
+            format!("{middle}.{subs}")
+        } else {
+            format!("{middle}.{subs}.{upper}")
+        })
+    }
+
     pub(crate) fn from_scene(scene: &SceneSignature) -> Option<Self> {
         if scene.bed_speakers.is_empty()
             || scene.bed_speakers.len() != scene.object_element_ids().len()
