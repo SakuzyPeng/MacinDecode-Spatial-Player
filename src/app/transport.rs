@@ -1,5 +1,6 @@
 //! The stage, playback bar and keyboard all control the same source clock.
 use super::shell::Page;
+use super::shortcuts_page::KeyUse;
 use super::{
     DecodeMetrics, DecodePhase, Mutation, OutputPhase, PlaybackMode, PlayerApp, PlaylistStep,
     StatusLine, TimelineInteraction, egui, format_timestamp, tr,
@@ -211,49 +212,41 @@ impl PlayerApp {
     /// The keys for playback, for the volume, for the view of the stage and
     /// for the pages.
     pub(super) fn transport_shortcuts(&mut self, ctx: &egui::Context) {
-        if self.timeline_dragging {
-            return;
-        }
         // Playlist rows keep focus after a double-click. Only text entry needs
         // the keyboard to itself here, and no more of it than it has a use
         // for. read_keys handles menus and modals.
         let typing = ctx.text_edit_focused();
         let keys = self.preferences.shortcuts;
         let view = self.shell.page == Page::Stage && self.camera_available();
-        let change = &mut self.key_change;
-        let actions = ctx.input_mut(|input| {
-            let mut actions = Vec::new();
-            input.events.retain(|event| {
-                let egui::Event::Key {
-                    key,
-                    physical_key,
-                    pressed: true,
-                    repeat,
-                    modifiers,
-                } = event
-                else {
-                    return true;
-                };
-                let chord = Chord::from_event(*key, *physical_key, *modifiers);
-                if typing && chord.belongs_to_text() {
-                    return true;
-                }
-                let asked = keys.asked(*key, *physical_key, *modifiers);
-                let Some((action, _)) = asked.filter(|(action, _)| answers(*action, view)) else {
-                    return true;
-                };
-                if Page::of(action).is_some() {
-                    // The page may begin with a field, which is not to get
-                    // the rest of this press.
-                    change.spend(*key, *physical_key);
-                }
-                // A key held down repeats, and only the volume goes on.
-                if !repeat || matches!(action, Action::VolumeDown | Action::VolumeUp) {
-                    actions.push(action);
-                }
-                false
-            });
-            actions
+        let mut actions = Vec::new();
+        self.key_change.filter(ctx, |event| {
+            let egui::Event::Key {
+                key,
+                physical_key,
+                pressed: true,
+                repeat,
+                modifiers,
+            } = event
+            else {
+                return KeyUse::Keep;
+            };
+            let chord = Chord::from_event(*key, *physical_key, *modifiers);
+            if typing && chord.belongs_to_text() {
+                return KeyUse::Keep;
+            }
+            let asked = keys.asked(*key, *physical_key, *modifiers);
+            let Some((action, _)) = asked.filter(|(action, _)| answers(*action, view)) else {
+                return KeyUse::Keep;
+            };
+            // A key held down repeats, and only the volume goes on.
+            if !repeat || matches!(action, Action::VolumeDown | Action::VolumeUp) {
+                actions.push(action);
+            }
+            if Page::of(action).is_some() {
+                KeyUse::Capture
+            } else {
+                KeyUse::Consume
+            }
         });
         for action in actions {
             self.run_shortcut(action, ctx);

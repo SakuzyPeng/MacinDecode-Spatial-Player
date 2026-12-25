@@ -29,16 +29,17 @@ pub(super) struct KeyChange {
     captured: HashSet<Key>,
 }
 
+pub(super) enum KeyUse {
+    Keep,
+    Consume,
+    Capture,
+}
+
 impl KeyChange {
     fn at(&self, action: Action) -> Option<&Waiting> {
         self.waiting
             .as_ref()
             .filter(|waiting| waiting.action == action)
-    }
-
-    /// Nothing more comes of this press, however long the key stays down.
-    pub(super) fn spend(&mut self, key: Key, physical: Option<Key>) {
-        self.captured.insert(physical.unwrap_or(key));
     }
 
     fn stop(&mut self, ctx: &egui::Context) {
@@ -53,51 +54,69 @@ impl KeyChange {
         }
     }
 
-    /// While waiting, take all keys. Afterwards take only the rest of the
-    /// presses we already handled. A release and a new press can share a pass.
-    fn take(&mut self, ctx: &egui::Context, keys: &mut Shortcuts) -> bool {
-        let recording = self.waiting.is_some();
-        if !recording && self.captured.is_empty() {
-            return false;
-        }
-        let mut pressed = Vec::new();
-        // What a key types comes right after its press.
+    /// Filter in event order. A single pass can contain a press, its text,
+    /// its release and another press of the same key.
+    pub(super) fn filter(&mut self, ctx: &egui::Context, mut handle: impl FnMut(&Event) -> KeyUse) {
         let mut spent = false;
         ctx.input_mut(|input| {
             input.events.retain(|event| {
                 let typed = std::mem::take(&mut spent);
-                pressed.push(match event {
+                match event {
                     Event::Key {
                         key,
                         physical_key,
                         pressed: down,
-                        repeat,
-                        modifiers,
+                        ..
                     } => {
                         let place = physical_key.unwrap_or(*key);
                         if !down {
-                            return !self.captured.remove(&place) && !recording;
+                            return !self.captured.remove(&place) && self.waiting.is_none();
                         }
-                        if !recording {
-                            spent = self.captured.contains(&place);
-                            return !spent;
-                        }
-                        if !self.captured.insert(place) || *repeat {
+                        if self.captured.contains(&place) {
+                            spent = true;
                             return false;
                         }
-                        (*key, *physical_key, *modifiers)
+                        match handle(event) {
+                            KeyUse::Keep => true,
+                            KeyUse::Consume => false,
+                            KeyUse::Capture => {
+                                self.captured.insert(place);
+                                spent = true;
+                                false
+                            }
+                        }
                     }
-                    Event::Text(_) if typed => return false,
-                    _ if !recording => return true,
-                    // The clipboard's keys arrive as what they do.
-                    Event::Copy => (Key::C, None, egui::Modifiers::COMMAND),
-                    Event::Cut => (Key::X, None, egui::Modifiers::COMMAND),
-                    Event::Paste(_) => (Key::V, None, egui::Modifiers::COMMAND),
-                    Event::Text(_) => return false,
-                    _ => return true,
-                });
-                false
+                    Event::Text(_) if typed => false,
+                    _ => matches!(handle(event), KeyUse::Keep),
+                }
             });
+        });
+    }
+
+    fn record(&mut self, ctx: &egui::Context, keys: &mut Shortcuts) {
+        let mut pressed = Vec::new();
+        self.filter(ctx, |event| {
+            pressed.push(match event {
+                Event::Key {
+                    key,
+                    physical_key,
+                    repeat,
+                    modifiers,
+                    ..
+                } => {
+                    if *repeat {
+                        return KeyUse::Capture;
+                    }
+                    (*key, *physical_key, *modifiers)
+                }
+                // The clipboard's keys arrive as what they do.
+                Event::Copy => (Key::C, None, egui::Modifiers::COMMAND),
+                Event::Cut => (Key::X, None, egui::Modifiers::COMMAND),
+                Event::Paste(_) => (Key::V, None, egui::Modifiers::COMMAND),
+                Event::Text(_) => return KeyUse::Consume,
+                _ => return KeyUse::Keep,
+            });
+            KeyUse::Capture
         });
         for (key, physical, held) in pressed {
             let Some(waiting) = &mut self.waiting else {
@@ -121,7 +140,6 @@ impl KeyChange {
                 }
             }
         }
-        recording
     }
 }
 
@@ -144,11 +162,20 @@ impl PlayerApp {
         {
             self.key_change.stop(ctx);
         }
-        if self.key_change.take(ctx, &mut self.preferences.shortcuts) || overlay {
+        if self.key_change.waiting.is_some() {
+            self.key_change.record(ctx, &mut self.preferences.shortcuts);
             return;
         }
-        self.transport_shortcuts(ctx);
-        self.head_shortcuts(ctx);
+        if overlay || self.timeline_dragging {
+            if !self.key_change.captured.is_empty() {
+                self.key_change.filter(ctx, |_| KeyUse::Keep);
+            }
+        } else {
+            self.transport_shortcuts(ctx);
+        }
+        if !overlay {
+            self.head_shortcuts(ctx);
+        }
     }
 
     pub(super) fn draw_shortcuts_page(&mut self, ui: &mut Ui) {

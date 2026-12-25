@@ -243,3 +243,22 @@ fn the_rail_and_the_way_back_name_their_keys() {
     assert_eq!(key_of(&output, &back), Some(key.clone()));
     assert!(tip(&mut window, &back, &format!("{back} ({key})")).is_some());
 }
+
+#[test]
+fn stage_key_released_in_the_same_pass_can_be_pressed_again() {
+    let mut w = Window::new();
+    give(&mut w, Action::OpenStage, Key::S, Modifiers::NONE);
+    let both = || {
+        vec![
+            key_event(Key::S, true),
+            Event::Text("s".into()),
+            key_event(Key::S, false),
+        ]
+    };
+    w.draw(both());
+    w.draw(vec![]);
+    assert_eq!(w.app.shell.page, shell::Page::Stage);
+    w.draw(both());
+    w.draw(vec![]);
+    assert_eq!(w.app.shell.page, shell::Page::Settings);
+}
