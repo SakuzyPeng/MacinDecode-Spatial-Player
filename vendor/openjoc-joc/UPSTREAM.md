@@ -1,5 +1,5 @@
 This crate contains the reconstruction sources, tests and Apache-2.0 license from
-[OpenJOC at 9b4ec62](https://github.com/SakuzyPeng/OpenJOC/tree/9b4ec626256e2f797bb4f167c2157e1b5b27c34f/crates/openjoc-joc).
+[OpenJOC 0.23.0 at ae8edb7](https://github.com/SakuzyPeng/OpenJOC/tree/ae8edb718308513eb520af114bfccf0ee23f2597/crates/openjoc-joc).
 Cargo applies this copy to the player and to the upstream scene decoder.
 
 The player enables `object-pcm` to retain the full floating-point range of

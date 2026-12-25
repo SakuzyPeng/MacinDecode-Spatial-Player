@@ -29,6 +29,8 @@ use crate::playlist::{EntryId, PlaylistSnapshot};
 use scheduler::{Priority, Scheduler};
 
 const FAST_AC4: &str = "ac4-fast-v1/";
+// 0.23 changes reconstruction tail gain and cross-frame metadata timing.
+const OPENJOC_KEY: &str = "openjoc-0.23/";
 const TARGET: f64 = -18.0;
 const CEILING: f64 = -1.0;
 const MAX_BOOST: f64 = 12.0;
@@ -237,12 +239,12 @@ impl Profile {
             }
         }
         let prefix = match source {
-            PlaybackSource::Media(media)
-                if matches!(media.open()?.codec(), Ok(crate::media::MediaCodec::Ac4)) =>
-            {
-                FAST_AC4
-            }
-            _ => "",
+            PlaybackSource::Media(media) => match media.open()?.codec() {
+                Ok(crate::media::MediaCodec::Ac4) => FAST_AC4,
+                Ok(crate::media::MediaCodec::Eac3) => OPENJOC_KEY,
+                Ok(crate::media::MediaCodec::Apac) | Err(_) => "",
+            },
+            PlaybackSource::Demo => "",
         };
         Ok(format!("{prefix}{:x}", hash.finalize()))
     }

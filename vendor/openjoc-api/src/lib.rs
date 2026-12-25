@@ -1,5 +1,5 @@
 //! The player's subset of the Apache-2.0 OpenJOC API. The binding classifier is
-//! copied from the [pinned upstream source](https://github.com/SakuzyPeng/OpenJOC/blob/9b4ec626256e2f797bb4f167c2157e1b5b27c34f/crates/openjoc-api/src/lib.rs).
+//! copied from the [pinned upstream source](https://github.com/SakuzyPeng/OpenJOC/blob/ae8edb718308513eb520af114bfccf0ee23f2597/crates/openjoc-api/src/lib.rs).
 //! Keep it in sync when updating the OpenJOC decoder.
 
 use openjoc_eac3::JocMetadataFrame;

@@ -1036,7 +1036,7 @@ Windows 对象直通优先为 22 个主声道各申请一个动态对象。如�
 
 ## E-AC-3（实验性第三方）
 
-添加或拖入含 E-AC-3 的 MP4/M4A，或裸 `.ec3`、`.eac3` 文件即可。E-AC-3 由第三方解码器 [OpenJOC 分支](https://github.com/SakuzyPeng/OpenJOC/tree/9b4ec626256e2f797bb4f167c2157e1b5b27c34f)
+添加或拖入含 E-AC-3 的 MP4/M4A，或裸 `.ec3`、`.eac3` 文件即可。E-AC-3 由第三方解码器 [OpenJOC 分支](https://github.com/SakuzyPeng/OpenJOC/tree/ae8edb718308513eb520af114bfccf0ee23f2597)
 解码，不是本项目自己的 Core，所以整条链路标为**实验性**：凡是显示解码器的地方都写
 `OpenJOC · Experimental third-party`。同一个 MP4 里有 AC-4 轨道时优先播放 AC-4，有 APAC 轨道时按 APAC 处理；加密轨道不支持。
 

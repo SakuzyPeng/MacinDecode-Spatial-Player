@@ -281,6 +281,22 @@ fn reading_the_upcoming_measurement_never_applies_its_gain() {
 
 #[cfg(feature = "openjoc")]
 #[test]
+fn openjoc_measurements_ignore_the_old_unversioned_decoder_result() {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = library(dir.path());
+    let cache = owner.loudness_cache();
+    let source = control(&dir.path().join("input.ec3"));
+    let key = profile(&OutputSettings::default()).key(&source).unwrap();
+    let old = key.strip_prefix(OPENJOC_KEY).unwrap();
+    cache
+        .store(old, r#"{"lufs":-19.5,"peak":0.5}"#.into())
+        .unwrap();
+    assert!(Measurement::lookup(&cache, old).unwrap().is_some());
+    assert!(Measurement::lookup(&cache, &key).unwrap().is_none());
+}
+
+#[cfg(feature = "openjoc")]
+#[test]
 fn measured_profiles_survive_restart_and_replacing_media_misses_the_cache() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("tones.ec3");

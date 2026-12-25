@@ -510,7 +510,8 @@ E-AC-3 / JOC 由 OpenJOC 解码，这是一个**实验性第三方**解码器，
 
 三种模式都将 OpenJOC 的动态范围控制设为 `DynamicRangeControl::Disabled`，也不应用对白归一化（`dialnorm`）。
 对象模式保留 OAMD 中的对象增益。QMF 输出比元数据晚到，`objects.rs` 保留每个逻辑 AU 的对象控制，
-直到上游时间线放出对应样本才绑定。
+直到上游时间线放出对应样本才绑定。OpenJOC 0.23 的 `push_reconstruction_frame` 只缓存重建对象和独立 LFE，
+解码用过的 Base 全频声道无需再随时间线保留。
 
 两份 vendored 代码与 git 依赖固定在同一个 OpenJOC 提交：`vendor/openjoc-api` 复制了上游的绑定分类器，
 播放器在其中为两类已知码流放宽绑定检查（含不透明 `warp=3` 修剪元素的 OAMD，以及带 1,312 样本 OAMD
