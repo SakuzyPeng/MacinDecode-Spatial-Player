@@ -222,6 +222,7 @@ pub fn build(mesh: &mut MeshBuilder, camera: &Camera, viewport: Vec2, input: Sce
     let stages =
         Stages::at(input.room.map_or(0.0, |room| room.progress)).with_seating(input.seating);
     let stance = stance_of(input.room, stages);
+    own_body::add(mesh, input, stance, stages, &view);
     if let Some(inside) = input.room {
         add_switching_room(mesh, inside, stages, &view, input.board.and_then(|b| b.cut));
     } else {
@@ -244,9 +245,6 @@ pub fn build(mesh: &mut MeshBuilder, camera: &Camera, viewport: Vec2, input: Sce
         } else {
             add_figure(mesh, input.figure, stance, &view);
         }
-    });
-    mesh.passing(own_body::opacity(stance, &view), |mesh| {
-        own_body::draw(mesh, input, stance, stages, &view);
     });
     if input.hide_objects {
         mesh.sort_transparent(view.direction);

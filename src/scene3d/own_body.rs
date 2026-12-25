@@ -8,7 +8,7 @@
 //! [`Stance::seen_from_within`].
 use super::{
     figure::{Figure, Stance},
-    mesh::{MeshBuilder, ViewContext},
+    mesh::{BodyFade, MeshBuilder, ViewContext, dot},
     params,
     scene::{SceneInput, add_figure_part, add_seat, floor_of},
     switch::Stages,
@@ -36,8 +36,40 @@ pub(super) fn opacity(stance: Stance, view: &ViewContext) -> f32 {
         .max(0.0)
 }
 
+/// Keep the skin's normal depth and clothing alpha. Fading individual faces
+/// would let a nearly invisible sleeve win the depth test over the arm and
+/// over any fading sound source behind it.
+pub(super) fn add(
+    mesh: &mut MeshBuilder,
+    input: SceneInput<'_>,
+    stance: Stance,
+    stages: Stages,
+    view: &ViewContext,
+) {
+    let opacity = opacity(stance, view);
+    if opacity <= 0.0 {
+        return;
+    }
+    debug_assert!(mesh.solid.is_empty() && mesh.transparent.is_empty());
+    draw(mesh, input, stance, stages, view);
+    // A shallow nod often leaves the entire body below the picture.
+    // One separating plane suffices to skip the upload and any extra render.
+    let eye = view.eye.expect("a body is visible only from inside");
+    let mut vertices = mesh.solid.iter().chain(mesh.transparent.iter().flatten());
+    if vertices.all(|v| dot(eye.from(v.position), eye.axes[1]) > eye.slope * eye.depth(v.position))
+    {
+        mesh.solid.clear();
+        mesh.transparent.clear();
+    } else if opacity < 1.0 {
+        mesh.body_fade = Some(BodyFade {
+            solid_vertices: mesh.solid.len(),
+            opacity,
+        });
+    }
+}
+
 /// The body, and what its owner can see of the chair.
-pub(super) fn draw(
+fn draw(
     mesh: &mut MeshBuilder,
     input: SceneInput<'_>,
     stance: Stance,
@@ -157,6 +189,39 @@ mod tests {
         ] {
             let [less, more] = [from, to].map(|[yaw, pitch]| seen(standing(), [yaw, pitch, 0.0]));
             assert!(0.0 < less && less < more && more < 1.0, "{less} {more}");
+        }
+    }
+
+    #[test]
+    fn only_a_partial_fade_in_the_picture_needs_two_views() {
+        let mut mesh = MeshBuilder::default();
+        let aspect = 16. / 9.;
+        let size = vec2(1920., 1080.);
+        let image = image::RgbaImage::from_pixel(64, 64, image::Rgba([20, 240, 20, 16]));
+        let skin = Skin::decode(&png(&image)).unwrap();
+        let input = SceneInput {
+            skin: Some(&skin),
+            hide_objects: true,
+            ..SceneInput::default()
+        };
+        for (yaw, pitch, visible, fading) in [
+            (110., -60., true, true),
+            (0., -60., true, false),
+            (0., -15., false, false),
+            (0., -55., false, false),
+            (120.1, -60., false, false),
+        ] {
+            let camera = inside([yaw, pitch, 0.], 0., aspect);
+            super::super::scene::build(&mut mesh, &camera, size, input);
+            assert_eq!(!mesh.solid.is_empty(), visible);
+            assert_eq!(!mesh.transparent.is_empty(), visible);
+            assert_eq!(mesh.body_fade.is_some(), fading);
+            assert!(mesh.faded.is_empty());
+            if let Some(fade) = mesh.body_fade {
+                assert_eq!(fade.solid_vertices, mesh.solid.len());
+                assert!((fade.opacity - 0.5).abs() < 1e-5);
+                assert!(mesh.transparent.iter().flatten().all(|v| v.colour[3] == 16));
+            }
         }
     }
 

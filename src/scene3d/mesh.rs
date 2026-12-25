@@ -126,11 +126,20 @@ impl ViewContext {
     }
 }
 
+/// The first-person body occupies the start of the solid stream and owns
+/// the skin stream. During a fade the renderer also draws the view without it.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct BodyFade {
+    pub solid_vertices: usize,
+    pub opacity: f32,
+}
+
 /// The vertex streams, one per pipeline. They are separate because the
 /// pipelines differ in face culling and depth bias, not because the geometry
 /// differs in kind.
 #[derive(Debug, Default)]
 pub struct MeshBuilder {
+    pub(super) body_fade: Option<BodyFade>,
     pub(super) emission: f32,
     pub(super) fade: u8,
     pub(super) hide_floor_marks: bool,
@@ -187,6 +196,7 @@ const EDGES: [(usize, usize); 12] = [
 
 impl MeshBuilder {
     pub fn clear(&mut self) {
+        self.body_fade = None;
         self.emission = 0.0;
         self.fade = 0;
         self.faded_room_len = 0;
