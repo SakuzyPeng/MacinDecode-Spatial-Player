@@ -111,6 +111,7 @@ pub enum Pictures<'a> {
 
 struct AudioStream<'a> {
     settings: &'a OutputSettings,
+    clock: Timeline,
     session: OfflineSession,
     renderer: RendererSettings,
     spatial_lfe: bool,
@@ -153,6 +154,7 @@ impl<'a> AudioStream<'a> {
             .is_some_and(|s| s.spatial_lfe);
         Ok(Self {
             settings,
+            clock: t,
             session,
             renderer,
             spatial_lfe,
@@ -196,12 +198,22 @@ impl<'a> AudioStream<'a> {
         &mut self,
         sink: &mut impl FnMut(&[f32]) -> Result<(), String>,
     ) -> Result<(usize, bool), String> {
-        let p = self.session.pull(&mut self.buffer)?;
+        self.pull_until(u64::MAX, sink)
+    }
+
+    fn pull_until(
+        &mut self,
+        boundary: u64,
+        sink: &mut impl FnMut(&[f32]) -> Result<(), String>,
+    ) -> Result<(usize, bool), String> {
+        let channels = self.session.channels();
+        let remaining = usize::try_from(boundary - self.position).unwrap_or(usize::MAX);
+        let frames = remaining.min(self.buffer.len() / channels);
+        let p = self.session.pull(&mut self.buffer[..frames * channels])?;
         let next = self.position + p.frames as u64;
         let a = self.start.max(self.position);
         let b = self.end.min(next);
         if b > a {
-            let channels = self.session.channels();
             sink(
                 &self.buffer[channels
                     * usize::try_from(a - self.position).expect("within pull buffer")
@@ -222,6 +234,41 @@ impl<'a> AudioStream<'a> {
         }
         Ok(())
     }
+
+    /// A room binds field levels to element IDs at creation. A change of bed
+    /// can reassign those IDs. Stop at the absolute converted boundary so the
+    /// old room's tail never enters the next section or the headphone filter.
+    fn rebind_room(
+        &mut self,
+        sig: &SceneSignature,
+        stop: &AtomicBool,
+        sink: &mut impl FnMut(&[f32]) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let boundary = self
+            .clock
+            .at_rate(self.input.cast_unsigned(), self.session.output_rate());
+        self.session.producer().end(1, self.input)?;
+        while self.position < boundary {
+            check_cancel(stop)?;
+            let (n, done) = self.pull_until(boundary, sink)?;
+            if done && self.position < boundary {
+                return Err("Room ended before the layout change".into());
+            }
+            if n == 0 {
+                thread::sleep(Duration::from_millis(1));
+            }
+        }
+        check_cancel(stop)?;
+        self.renderer = self.settings.renderer_for(Some(sig));
+        self.session.rebind_room(&self.renderer, boundary)?;
+        #[cfg(video_export)]
+        {
+            // A fresh room faces front until the first heading is submitted.
+            self.pose = [0.; 3];
+        }
+        Ok(())
+    }
+
     fn submit(
         &mut self,
         block: &DecodedSceneBlock,
@@ -233,6 +280,12 @@ impl<'a> AudioStream<'a> {
         if self.signature.as_ref() != Some(sig) {
             while !self.session.producer().flush_input()? {
                 self.wait(stop, sink)?;
+            }
+            if self.renderer.room.is_some()
+                && let Some(previous) = &self.signature
+                && !self.settings.same_room_channels(previous, sig)
+            {
+                self.rebind_room(sig, stop, sink)?;
             }
             configure_generation(self.session.producer(), 1, sig, &self.renderer)?;
             self.signature = Some(sig.clone());
@@ -561,7 +614,8 @@ pub(crate) fn measure_many(
             let Ok((audio, meter)) = output else { continue };
             if let Err(e) = check_cancel(target.stop) {
                 *output = Err(e);
-            } else if audio.signature.as_ref() != Some(&sig)
+            } else if audio.renderer.room.is_none()
+                && audio.signature.as_ref() != Some(&sig)
                 && audio.renderer != target.device.renderer_for(target.settings, Some(&sig))
             {
                 *output = Err("Output layout changed during loudness analysis".into());
@@ -671,6 +725,72 @@ mod tests {
         assert!(reference.iter().any(|x| x.abs() > 1e-3));
         for pcm in [wide, dual] {
             assert!(reference.iter().zip(pcm).all(|(a, b)| (a - b).abs() < 1e-6));
+        }
+    }
+
+    #[test]
+    fn room_levels_follow_speakers_after_a_stereo_section_on_both_clocks() {
+        use crate::backend::RoomChannelOverride;
+        use crate::decoder::{SceneObjectPcm, SpatialObjectState, SpatialPosition};
+        let stereo = crate::apac::Layout::from_core(
+            &apac_core::model::ChannelLayout::discrete(2).unwrap(),
+            2,
+        )
+        .unwrap();
+        let original = OutputSettings {
+            room: crate::backend::TEST_ROOM.into(),
+            ..on_speakers()
+        };
+        let mut dry = original.clone();
+        let mut centre = RoomChannelOverride::default();
+        centre.early.muted = true;
+        centre.late.muted = true;
+        dry.room_levels.set_channel("M+000", centre);
+
+        for rate in [48_000, 44_100] {
+            let object = |start| {
+                let state = SpatialObjectState::new(
+                    true,
+                    Some(SpatialPosition::new(0., 1., 0.)),
+                    Some(1.),
+                    true,
+                );
+                let mut pcm = vec![0.; 4096];
+                pcm[16] = 0.3;
+                DecodedSceneBlock::new(
+                    rate,
+                    start,
+                    4096,
+                    1,
+                    0,
+                    None,
+                    true,
+                    vec![SceneObjectPcm::new(70, Some(state), pcm)],
+                    None,
+                    vec![],
+                )
+            };
+            // A fractional boundary on the 44.1 kHz clock. After switching,
+            // the centre must sound exactly like the isolated dry section.
+            let bed = stereo.scene_block(rate, 0, &vec![0.; 2 * 1025]).unwrap();
+            let joined = render_blocks(&dry, &[bed, object(1025)]);
+            let reference = render_blocks(&dry, &[object(0)]);
+            let wet = render_blocks(&original, &[object(0)]);
+            assert!(
+                wet.iter()
+                    .zip(&reference)
+                    .any(|(a, b)| (a - b).abs() > 1e-4)
+            );
+            let boundary = (1025 * 48_000usize).div_ceil(rate as usize) * 2;
+            assert!(joined[..boundary].iter().all(|s| s.abs() < 1e-7));
+            let tail = &joined[boundary..];
+            assert!(tail.iter().any(|s| s.abs() > 1e-3));
+            assert!(
+                tail.iter()
+                    .zip(&reference)
+                    .all(|(a, b)| (a - b).abs() < 1e-6),
+                "{rate}"
+            );
         }
     }
 
