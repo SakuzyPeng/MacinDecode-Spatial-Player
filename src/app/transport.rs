@@ -195,7 +195,13 @@ impl PlayerApp {
         } else if state.retry_failed_decode {
             self.retry_current_source();
         } else if state.output_phase == OutputPhase::Ended {
-            self.replay_current_source();
+            if state.can_next && !self.checkpoint.queued.is_empty() {
+                // Queued when the last song was over.
+                self.playback_intent = true;
+                self.select_neighbor(PlaylistStep::Next);
+            } else {
+                self.replay_current_source();
+            }
         } else {
             self.playback_intent = true;
             self.output.play();

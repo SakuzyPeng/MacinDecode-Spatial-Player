@@ -10,7 +10,7 @@ use crate::library::{MediaInfo, Origin};
 use crate::playlist_ui::codec_label;
 use crate::shortcuts::{Action, Shortcuts};
 pub(super) use crate::ui_kit::NAV_CELL_HEIGHT as CELL;
-use crate::ui_kit::{menu, table};
+use crate::ui_kit::menu;
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 
 pub(super) const RAIL_WIDTH: f32 = 84.0;
@@ -267,6 +267,8 @@ pub(super) enum Icon {
     Muted,
     /// The volume in percent, for a moment in the place of the speaker.
     Level(u8),
+    /// Something has just been done, for a moment in the place of the icon.
+    Done,
     Back,
     Add,
     OpenWindow,
@@ -414,6 +416,7 @@ pub(super) fn paint_icon(painter: &egui::Painter, center: Pos2, icon: Icon, colo
                 color,
             );
         }
+        Icon::Done => line(&[p(-7.0, 0.0), p(-2.5, 5.0), p(7.0, -5.5)]),
         Icon::Back => line(&[p(2.0, -6.0), p(-4.0, 0.0), p(2.0, 6.0)]),
         Icon::Close => {
             line(&[p(-5.0, -5.0), p(5.0, 5.0)]);
@@ -522,14 +525,14 @@ fn announce_key(control: &egui::Response, keys: &Shortcuts, action: Action) {
     }
 }
 
-fn hline(painter: &egui::Painter, left: f32, right: f32, y: f32, colour: Color32) {
+pub(super) fn hline(painter: &egui::Painter, left: f32, right: f32, y: f32, colour: Color32) {
     painter.line_segment(
         [pos2(left, y - 0.5), pos2(right, y - 0.5)],
         Stroke::new(1.0, colour),
     );
 }
 
-fn vline(painter: &egui::Painter, x: f32, top: f32, bottom: f32, colour: Color32) {
+pub(super) fn vline(painter: &egui::Painter, x: f32, top: f32, bottom: f32, colour: Color32) {
     painter.line_segment(
         [pos2(x - 0.5, top), pos2(x - 0.5, bottom)],
         Stroke::new(1.0, colour),
@@ -968,10 +971,11 @@ impl PlayerApp {
         } else {
             self.shell.queue_open
         };
+        let queue = self.queue_icon(ui.ctx());
         if icon_button(
             ui,
             at(0.0),
-            Icon::Queue,
+            queue,
             true,
             queue_visible,
             false,
@@ -1279,302 +1283,6 @@ impl PlayerApp {
             .unwrap_or_default();
         Some((cursor.entry.source.path().to_owned(), info))
     }
-
-    /// The queue panel: the list playback follows, the playing row lit, a
-    /// double-click to jump to another, and the way to the whole list.
-    #[allow(
-        clippy::too_many_lines,
-        reason = "the panel's band, rows and foot are laid out in one place"
-    )]
-    pub(super) fn draw_queue(&mut self, root: &mut egui::Ui) {
-        if !self.shell.queue_open || self.shell.page == Page::Stage {
-            return;
-        }
-        let mut open_list = false;
-        // Keep at least as much page width as the smallest supported window.
-        // When a side column won't fit, put three rows above the transport.
-        let spare = root.available_width() - (crate::MIN_WINDOW_WIDTH - RAIL_WIDTH);
-        let below = spare < 240.0;
-        let panel = if below {
-            egui::Panel::bottom("queue-bottom").exact_size(table::HEADER + table::top(3))
-        } else {
-            egui::Panel::right("queue").exact_size(spare.min(300.0))
-        };
-        panel
-            .resizable(false)
-            .show_separator_line(false)
-            .frame(egui::Frame::NONE.fill(theme::SIDE))
-            .show(root, |ui| {
-                let area = ui.max_rect();
-                let painter = ui.painter_at(area);
-                if below {
-                    hline(
-                        &painter,
-                        area.left(),
-                        area.right(),
-                        area.top() + 1.0,
-                        theme::RULE,
-                    );
-                } else {
-                    vline(
-                        &painter,
-                        area.left() + 1.0,
-                        area.top(),
-                        area.bottom(),
-                        theme::RULE,
-                    );
-                }
-                let band = Rect::from_min_size(
-                    area.min,
-                    vec2(area.width(), if below { table::HEADER } else { TOP_BAND }),
-                );
-                hline(
-                    &painter,
-                    area.left(),
-                    area.right(),
-                    band.bottom(),
-                    theme::RULE,
-                );
-                let list = self.library.playing.clone();
-                let name = list
-                    .as_ref()
-                    .map_or_else(tr::shell_queue_title, |l| l.summary.display_name());
-                let (open, bottom) = if below {
-                    let open = Rect::from_min_size(
-                        pos2(band.right() - 244.0, band.center().y - 15.0),
-                        vec2(190.0, 30.0),
-                    );
-                    (open, area.bottom())
-                } else {
-                    let foot = area.with_min_y(area.bottom() - CELL);
-                    hline(
-                        &painter,
-                        area.left(),
-                        area.right(),
-                        foot.top() + 1.0,
-                        theme::RULE,
-                    );
-                    (
-                        Rect::from_center_size(foot.center(), vec2(foot.width() - 40.0, 30.0)),
-                        foot.top(),
-                    )
-                };
-                text(
-                    &painter,
-                    pos2(band.left() + 20.0, band.center().y),
-                    if below {
-                        open.left() - band.left() - 32.0
-                    } else {
-                        band.width() - 70.0
-                    },
-                    &name,
-                    FontId::proportional(14.0),
-                    theme::TEXT,
-                );
-                let close = Rect::from_min_size(
-                    pos2(band.right() - 44.0, band.center().y - 15.0),
-                    vec2(ICON_BUTTON, ICON_BUTTON),
-                );
-                if icon_button(
-                    ui,
-                    close,
-                    Icon::Close,
-                    true,
-                    false,
-                    false,
-                    &tr::shell_queue_close(),
-                )
-                .clicked()
-                {
-                    self.shell.queue_open = false;
-                }
-                let Some(list) = list else {
-                    painter.text(
-                        area.center(),
-                        Align2::CENTER_CENTER,
-                        tr::shell_nothing_playing(),
-                        FontId::proportional(12.0),
-                        theme::LABEL,
-                    );
-                    return;
-                };
-                open_list =
-                    super::pages::button(ui, open, &tr::shell_queue_open_list(), false, true)
-                        .clicked();
-                let rows = Rect::from_min_max(
-                    pos2(area.left() + 1.0, band.bottom()),
-                    pos2(area.right(), bottom),
-                );
-                self.draw_queue_rows(ui, rows, &list);
-            });
-        if open_list {
-            self.show_queue();
-        }
-    }
-
-    /// Virtualized rows shared by the library queue and stage sidebar.
-    pub(super) fn draw_queue_rows(
-        &mut self,
-        ui: &mut egui::Ui,
-        rows: Rect,
-        list: &crate::playlist::PlaylistSnapshot,
-    ) {
-        let mut jump = None;
-        let current = self
-            .cursor
-            .as_ref()
-            .filter(|c| c.attached)
-            .map(|c| c.entry.id);
-        let mut child = ui.new_child(egui::UiBuilder::new().id_salt("queue-body").max_rect(rows));
-        child.set_clip_rect(rows.intersect(ui.clip_rect()));
-        child.spacing_mut().item_spacing = egui::Vec2::ZERO;
-        let scroll = queue_scroll(&child, list, current, rows.height());
-        scroll.show_viewport(&mut child, |ui, viewport| {
-            for index in table::visible(ui, viewport, list.entries.len()) {
-                let entry = &list.entries[index];
-                let (rect, response) = ui
-                    .allocate_exact_size(vec2(rows.width(), table::height(index)), Sense::click());
-                let playing = current == Some(entry.id);
-                let painter = ui.painter();
-                let fill = if playing {
-                    theme::PRESSED
-                } else if response.hovered() {
-                    theme::HOVER
-                } else {
-                    theme::SIDE
-                };
-                painter.rect_filled(rect, 0.0, fill);
-                hline(
-                    painter,
-                    rect.left(),
-                    rect.right(),
-                    rect.bottom(),
-                    theme::RULE_SOFT,
-                );
-                let info = self
-                    .library
-                    .media_info
-                    .get(&entry.media)
-                    .or(entry.info.as_ref())
-                    .cloned()
-                    .unwrap_or_default();
-                let catalog = &self.library.catalog;
-                let song = catalog.track(entry.media);
-                painter.text(
-                    pos2(rect.left() + 36.0, rect.center().y),
-                    Align2::RIGHT_CENTER,
-                    (index + 1).to_string(),
-                    FontId::monospace(11.0),
-                    theme::LABEL,
-                );
-                let duration = info
-                    .format
-                    .as_ref()
-                    .and_then(|f| f.duration_ms)
-                    .map(crate::playlist_ui::clock)
-                    .unwrap_or_default();
-                painter.text(
-                    pos2(rect.right() - 14.0, rect.center().y),
-                    Align2::RIGHT_CENTER,
-                    &duration,
-                    FontId::monospace(11.0),
-                    theme::LABEL,
-                );
-                text(
-                    painter,
-                    pos2(rect.left() + 48.0, rect.center().y),
-                    rect.width() - 48.0 - 70.0,
-                    &track_title(song, &info, entry.source.path()),
-                    FontId::proportional(12.5),
-                    if playing {
-                        theme::ACCENT_TEXT
-                    } else {
-                        theme::TEXT
-                    },
-                );
-                if queue_double_click(&response, list.summary.id, entry.id) {
-                    jump = Some((list.summary.id, entry.clone()));
-                }
-            }
-        });
-        if let Some((list, entry)) = jump {
-            self.activate_entry(list, entry, true, false);
-        }
-    }
-
-    /// The queue is the list playback follows: open it on the playlists page.
-    pub(super) fn show_queue(&mut self) {
-        // The demo parks the cursor, but the queue still shows the watched
-        // list. Fall back to the cursor while a new snapshot is in flight.
-        if let Some(list) = self
-            .library
-            .playing
-            .as_ref()
-            .map(|list| list.summary.id)
-            .or_else(|| self.cursor.as_ref().and_then(|c| c.playlist))
-        {
-            self.switch_playlist(list);
-        }
-        self.shell.queue_open = false;
-        self.shell.open(Page::Playlists);
-    }
-}
-
-fn queue_scroll(
-    ui: &egui::Ui,
-    list: &crate::playlist::PlaylistSnapshot,
-    current: Option<super::EntryId>,
-    height: f32,
-) -> egui::ScrollArea {
-    let mut scroll = egui::ScrollArea::vertical()
-        .id_salt(("queue-rows", list.summary.id))
-        .auto_shrink([false, false]);
-    // Follow track changes, but leave manual scrolling alone between them.
-    let index = current.and_then(|id| list.positions.get(&id).copied());
-    let anchor = ui.make_persistent_id("queue-anchor");
-    let shown = egui::Id::new((list.summary.id, current, index));
-    let changed = ui.data_mut(|d| {
-        let previous = d.get_temp::<egui::Id>(anchor);
-        d.insert_temp(anchor, shown);
-        previous != Some(shown)
-    });
-    if changed && let Some(index) = index {
-        let center = table::top(index) + table::height(index) * 0.5;
-        scroll = scroll.vertical_scroll_offset((center - height / 2.).max(0.));
-    }
-    scroll
-}
-
-/// egui can count the queue button and the two immediately following row
-/// clicks as a triple click. Require the last pair to hit the same entry,
-/// and consume the pair so a third click cannot restart playback.
-fn queue_double_click(
-    response: &egui::Response,
-    list: super::PlaylistId,
-    entry: super::EntryId,
-) -> bool {
-    if !response.clicked() {
-        return false;
-    }
-    let now = response.ctx.input(|i| i.time);
-    let delay = response
-        .ctx
-        .options(|o| o.input_options.max_double_click_delay);
-    let key = egui::Id::new("queue-last-click");
-    let row = egui::Id::new((list, entry));
-    let multiple = response.double_clicked() || response.triple_clicked();
-    response.ctx.data_mut(|d| {
-        if multiple
-            && d.get_temp::<(egui::Id, f64)>(key)
-                .is_some_and(|(id, at)| id == row && now - at < delay)
-        {
-            d.remove::<(egui::Id, f64)>(key);
-            true
-        } else {
-            d.insert_temp(key, (row, now));
-            false
-        }
-    })
 }
 
 /// Time, a flat 4 px track with its filled part, and the duration. The

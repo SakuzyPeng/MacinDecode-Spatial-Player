@@ -45,6 +45,7 @@ pub(crate) mod dialog;
 mod edit_dialog;
 pub(crate) mod pages;
 pub(crate) mod panel;
+mod queue;
 pub(crate) use pages::{files, layout_text};
 pub(crate) use stage_page::{PANE_INSET, pane_band, pane_copy};
 mod settings_window;
@@ -141,6 +142,8 @@ pub struct PlayerApp {
     muted: bool,
     /// Until when the volume button shows the number a key has set.
     volume_shown: Option<f64>,
+    /// Until when the queue's button says that a menu has added songs.
+    queue_added: Option<queue::Added>,
     #[cfg(macinrender_output)]
     leveling: leveling::Leveling,
     bitstream_details_open: bool,
@@ -1007,6 +1010,7 @@ impl PlayerApp {
             volume: 0.8,
             muted: false,
             volume_shown: None,
+            queue_added: None,
             #[cfg(macinrender_output)]
             leveling: leveling::Leveling::default(),
             bitstream_details_open: false,
@@ -4080,6 +4084,7 @@ impl eframe::App for PlayerApp {
             self.draw_stage_column(root, mirror_frame.as_ref());
             let meter_pair = self.draw_meter_bank(root, mirror_frame.as_ref());
             self.draw_scene(root, mirror_frame.as_ref(), meter_pair);
+            self.file_dialog(&context);
         } else {
             self.draw_rail(root);
             self.draw_playback_bar(root, mirror_frame.as_ref());

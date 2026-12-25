@@ -16,6 +16,7 @@ headphone compensation appears in only one of them, see [playback modes](#playba
 - [The window](#the-window)
   - [Keyboard shortcuts](#keyboard-shortcuts)
   - [System media controls](#system-media-controls)
+  - [The queue](#the-queue)
 - [Interface language](#interface-language)
 - [Loudness normalization](#loudness-normalization)
 - [The built-in demo](#the-built-in-demo)
@@ -58,10 +59,7 @@ Apart from the stage page, the window has three parts:
   Click the thumbnail to open the stage. When there is room, use the bookmark at the right to add or remove the current song. Below the timeline are queue, shuffle,
   previous, back 5 seconds, play/pause, forward 5 seconds, next, repeat and volume. Repeat steps through repeat all, repeat one and off. On the
   right, select an output device and a normalization mode. When there is room the bar also shows the gain calculated for the track. When the library or playback fails, the line under the
-  title turns into the error, in red. The **Queue** shows the list playback follows, with the current row
-  highlighted. It opens on the right in wide windows. In narrow windows it shows three rows above the
-  playback bar and scrolls to the rest. Double-click a row to jump to it. **Open the whole list** closes
-  the queue and takes you to that playlist. On the stage, the queue opens in the left column.
+  title turns into the error, in red. The queue button opens [the queue](#the-queue), which holds whatever plays next.
 
 ### Keyboard shortcuts
 
@@ -117,6 +115,47 @@ The player shares the title, artist, album, cover and position with the system p
 On macOS, previous and next take priority. When neither is available, the player offers five-second jumps. The system decides which controls to show.
 Headset controls go to the system’s current media app. If another app takes over, click Play in this player. Restoring a paused session leaves other apps in control.
 
+### The queue
+
+The queue holds the songs that play next. You change it while you listen, without making a playlist first. Open it
+with the queue button on the playback bar: it appears to the right of the page in wide windows, and above the
+playback bar, two rows at a time, in narrow ones. The **Queue** tab on the stage shows the same queue.
+
+Right-click a song or a selection in Songs, an album, an artist, Search, Favourites or a playlist:
+
+- **Play next** puts it right after the current song.
+- **Add to queue** puts it behind the songs you queued earlier, but still ahead of what was going to play anyway.
+
+The **Add to playlist** menu of an album begins with the same two items. They take the whole album, or the codec you
+have filtered it by. The queue button shows a check mark for a moment, and the current song plays on.
+If nothing has played yet, the first song is loaded and waits for you to press play.
+
+To compare two mixes or encodings of a song, play one of them, choose **Play next** for the other, and go back and forth
+with the previous and next buttons. Every row of the queue names the file, the codec and the duration, so versions
+with the same title can be told apart.
+
+In the queue you can:
+
+- Double-click a row to jump to it.
+- Drag a row to another place. The queue scrolls by itself when you reach its upper or lower edge.
+- Point at a row and click the **×** that replaces its number to take it out. If it is playing, it plays to the end.
+- Right-click a row to play it next, remove it, add it to a playlist, open its folder or copy its path.
+- Choose **Clear** to keep only the current song.
+- Choose **Save as list…** to save the whole queue as a new playlist.
+
+Songs you queued that have yet to play have their numbers in the accent colour, and the header says how many there are,
+such as “2 queued”. Shuffle plays them first, in order, before it draws anything at random. They also stay when you
+play another album or playlist, right after the song you chose. Songs you skip by jumping ahead in the queue no longer
+count as queued.
+
+While a saved playlist plays, the queue shows that playlist and says “Following” with its name. As soon as you add,
+move, remove or clear anything, the player copies it into the queue and changes the copy. The playlist stays as it
+was. A file is in the queue only once, so adding it again moves it.
+
+The queue is saved automatically and is still there when you open the player again. It stays at the top of
+the **Playlists** page and cannot be renamed or deleted. While another playlist plays, you find the previous queue
+there. Double-click a song in it to go on with it.
+
 ### Albums, songs, artists, search and favourites
 
 - **Albums** is a poster wall: square covers, each over a band with the album, its codec badge ("+1" when it
@@ -135,7 +174,7 @@ Library tables show **one file per row**, including identical copies. The file n
 
 **Click** a file to see its path, codec, bit rate and size in the information bar. Cmd/Ctrl-click toggles a file, Shift-click selects a range and Cmd/Ctrl+A selects all. With multiple files selected, the bar shows the count, total size, duration and any unavailable files. Press Esc or click the empty part of the table to clear the selection and hide the bar.
 
-**Double-click** to queue the visible files in order in **Now Playing**, starting with the clicked file and skipping unavailable files. Right-click to play only the selection or to add it to an existing or new playlist. **Now Playing** stays at the top and cannot be renamed or deleted.
+**Double-click** to fill [the queue](#the-queue) with the visible files in order, starting with the clicked file and skipping unavailable files. Right-click to play only the selection, to play it next or add it to the queue, or to add it to an existing or new playlist.
 
 Right-click a file to reveal it, copy its path or edit its information. You can also favourite or remove several files together. Check the paths in the confirmation dialog before removing files. Any file that could not be removed is listed afterwards with its path and the reason.
 
@@ -172,7 +211,7 @@ The selected list has playback mode, bitstream details and playback controls at 
 After a v1 upgrade, **v1 backup** at the bottom of **Manage playlists** names
 the copy made for this upgrade. Click **Open containing folder** to locate it before returning to an earlier
 version. The [FAQ](../README.en.md#faq) covers the restore steps.
-Rows show track number, cover, title and file name, artist, album, codec and bit rate, layout or status, and duration. Artist and album columns collapse as space runs out. Right-click and choose **Play another version** to audition it in **Now Playing** with the playlist’s track order. The saved list retains its original files. **Remove from this playlist** and Delete affect only the playlist. **Move to Trash** also moves the source file and removes its entries in every playlist. After a rescan, a missing file stays in
+Rows show track number, cover, title and file name, artist, album, codec and bit rate, layout or status, and duration. Artist and album columns collapse as space runs out. Right-click and choose **Play another version** to audition it in the queue with the playlist’s track order. The saved list retains its original files. **Remove from this playlist** and Delete affect only the playlist. **Move to Trash** also moves the source file and removes its entries in every playlist. After a rescan, a missing file stays in
 place with **File not found** in its status cell. Click **Locate file…** to point it at a new location or
 rescan after restoring it to its original location. Decode errors appear separately and do not contribute to
 the missing file count. An item without a title tag shows
@@ -206,8 +245,8 @@ The **Queue**, **Stream** and **Status** tabs replace the large cover with a pan
 A small cover and the current title stay at the top. The panel follows track changes. Press the same button
 again, click **×** or press `Esc` to return to the large cover.
 
-- **Queue** highlights the current track. Double-click another row to play it while staying on the stage.
-  The list icon at the top right opens the full playlist.
+- **Queue** is the same one as in the library, and works the same way: see [The queue](#the-queue). Double-click
+  another row to play it while staying on the stage.
 - **Bitstream details** groups the current file's fields. Click a heading to expand or collapse it. Filter by
   field name or value, including fields in closed groups. Click a row to copy its value or **Copy report** for the full report.
   The diagonal arrow opens the details in a separate window.

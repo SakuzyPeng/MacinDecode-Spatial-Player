@@ -13,7 +13,7 @@ pub use cover::{SIZES as COVER_SIZES, key as cover_key, path as cover_path};
 pub use probe::{MediaInfo, Origin};
 #[cfg(test)]
 pub(crate) use schema::tests::v1_fixture;
-pub use store::{CONTAINS_ROOTS, RelinkPrompt, Root};
+pub use store::{CONTAINS_ROOTS, QueueChange, RelinkPrompt, Root};
 
 use std::path::PathBuf;
 use std::sync::{
@@ -24,8 +24,8 @@ use std::thread::{self, JoinHandle};
 
 use crate::i18n::{Text, tr};
 use crate::playlist::{
-    EntryId, MediaId, PlaybackMode, PlaylistId, PlaylistSnapshot, PlaylistSummary, SavedBrowse,
-    SessionState,
+    EntryId, MediaId, PlaybackMode, PlaylistId, PlaylistSnapshot, PlaylistSummary, QueueEdit,
+    SavedBrowse, SessionState,
 };
 use crate::preferences::{AppPreferences, DataDirectory, PreferencesStore};
 
@@ -78,11 +78,13 @@ pub enum Mutation {
         prompt: Box<RelinkPrompt>,
         from: Option<MediaId>,
     },
-    /// Fill the Now Playing list with these rows and play the one at `start`.
+    /// Fill the queue with these rows and play the one at `start`.
     PlayNow {
         media: Vec<MediaId>,
         start: usize,
     },
+    /// Change the queue without a break in what plays.
+    Queue(QueueEdit),
     /// Apply one edit to each of these songs, by content ID. An album edit
     /// names all its songs.
     EditMetadata {
@@ -205,6 +207,7 @@ enum Event {
     FileIndex(crate::file_catalog::Kind, Vec<crate::file_catalog::Entry>),
     Catalog(Arc<catalog::Catalog>),
     Play(u64, PlaylistId, crate::playlist::Entry),
+    Queue(u64, QueueChange),
     Done,
 }
 pub enum Notice {
@@ -215,6 +218,11 @@ pub enum Notice {
     PlayingChanged {
         old: Option<Arc<PlaylistSnapshot>>,
         new: Option<Arc<PlaylistSnapshot>>,
+    },
+    /// The queue was edited, and playback goes on in it.
+    Queue {
+        old: Option<Arc<PlaylistSnapshot>>,
+        change: QueueChange,
     },
 }
 
@@ -444,7 +452,6 @@ impl LibraryController {
         if self.desired_browse == browse && self.desired_playing == playing {
             return;
         }
-        self.serial = self.serial.wrapping_add(1);
         self.desired_browse = browse;
         self.desired_playing = playing;
         if self.browse.as_ref().map(|p| p.summary.id) != browse {
@@ -461,11 +468,30 @@ impl LibraryController {
                 .filter(|p| Some(p.summary.id) == playing)
                 .cloned();
         }
+        self.watch_desired();
+    }
+    fn watch_desired(&mut self) {
+        self.serial = self.serial.wrapping_add(1);
         self.send(Command::Watch {
             serial: self.serial,
-            browse,
-            playing,
+            browse: self.desired_browse,
+            playing: self.desired_playing,
         });
+    }
+    /// Playback goes on in the queue, unless something else has been chosen to
+    /// play since it was edited.
+    fn queue_changed(&mut self, serial: u64, change: QueueChange) -> Option<Notice> {
+        if self.desired_playing != change.from {
+            return None;
+        }
+        self.desired_playing = Some(change.list.summary.id);
+        let old = self.playing.replace(Arc::clone(&change.list));
+        // The worker has since been told to watch the list the queue was
+        // copied from.
+        if serial != self.serial {
+            self.watch_desired();
+        }
+        Some(Notice::Queue { old, change })
     }
     pub fn poll(&mut self) -> Vec<Notice> {
         let mut notices = Vec::new();
@@ -557,6 +583,7 @@ impl LibraryController {
                         play = Some(Notice::Play(list, entry));
                     }
                 }
+                Event::Queue(serial, change) => notices.extend(self.queue_changed(serial, change)),
                 Event::Recovered => {
                     self.error = None;
                     self.set_message(tr::library_recovered);
@@ -1089,6 +1116,10 @@ fn run(
                             }
                             if let Some((list, entry)) = change.play {
                                 emit(Event::Play(play_serial, list, store.entry(list, entry)?));
+                            }
+                            if let Some(queue) = change.queue {
+                                watch.playing = Some(queue.list.summary.id);
+                                emit(Event::Queue(watch.serial, queue));
                             }
                             if let Some((media, path, error)) = change.media_error {
                                 prober.check(media, path);

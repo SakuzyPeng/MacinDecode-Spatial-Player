@@ -79,6 +79,11 @@ impl Window {
         output
     }
 
+    pub fn wait(&mut self, seconds: f64) -> egui::FullOutput {
+        self.time += seconds;
+        self.draw(vec![])
+    }
+
     /// A key pressed and let go, and the pass that shows what came of it.
     pub fn press(&mut self, key: Key, held: Modifiers) -> egui::FullOutput {
         for pressed in [true, false] {

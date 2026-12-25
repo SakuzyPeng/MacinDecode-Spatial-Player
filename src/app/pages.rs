@@ -1514,6 +1514,9 @@ impl PlayerApp {
         );
         let add_button = button(ui, add_rect, &add, false, !songs.is_empty());
         menu::show(&add_button, |ui| {
+            let queued = files::queue_items(ui, playable(catalog, &songs));
+            requests.extend(queued.map(Request::Playlist));
+            menu::rule(ui);
             if let Some(action) =
                 files::destinations(ui, &self.library.summaries, None, false, || {
                     songs.iter().map(|&s| catalog.songs[s].file.media).collect()
@@ -2714,7 +2717,7 @@ impl PlayerApp {
 }
 
 /// A small level mark for the playing row, in place of its number.
-fn paint_level(painter: &egui::Painter, cell: Rect) {
+pub(super) fn paint_level(painter: &egui::Painter, cell: Rect) {
     let base = pos2(cell.right() - 22.0, cell.center().y + 6.0);
     for (i, h) in [6.0, 11.0, 8.0].iter().enumerate() {
         let x = base.x + i as f32 * 4.0;

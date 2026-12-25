@@ -1,7 +1,7 @@
 //! File selection, playlist destinations and path-specific confirmations.
 use super::{
-    Catalog, EditDialog, MediaId, Mutation, PlayerApp, Request, Song, Tracks, clock, codec_label,
-    egui, text, theme, tr,
+    Catalog, EditDialog, MediaId, Mutation, Page, PlayerApp, Request, Song, Tracks, clock,
+    codec_label, egui, text, theme, tr,
 };
 use crate::app::dialog::{self, Answer, End, File, Over, Tone};
 use crate::library::{Destination, Removal, catalog::VersionFile};
@@ -132,6 +132,19 @@ impl Dialog {
     }
 }
 
+/// Play next, and add to the queue: the first of what can be done with songs
+/// besides playing them.
+pub(crate) fn queue_items(ui: &mut egui::Ui, media: Vec<MediaId>) -> Option<Action> {
+    let mut chosen = None;
+    for (label, next) in [(tr::queue_play_next(), true), (tr::queue_add(), false)] {
+        if menu::item_enabled(ui, &label, !media.is_empty()).clicked() {
+            chosen = Some(next);
+            ui.close();
+        }
+    }
+    chosen.map(|next| Action::Queue { media, next })
+}
+
 /// Shared by the album toolbar, library and playlist context menus.
 pub(crate) fn destinations(
     ui: &mut egui::Ui,
@@ -202,18 +215,16 @@ pub(super) fn menu(
     } else {
         tr::library_play_selection()
     };
-    let playable = selected.iter().any(|s| !s.file.unavailable);
-    if menu::item_enabled(ui, &play, playable).clicked() {
-        requests.push(Request::Play(
-            selected
-                .iter()
-                .filter(|s| !s.file.unavailable)
-                .map(|s| s.file.media)
-                .collect(),
-            0,
-        ));
+    let playable: Vec<_> = selected
+        .iter()
+        .filter(|s| !s.file.unavailable)
+        .map(|s| s.file.media)
+        .collect();
+    if menu::item_enabled(ui, &play, !playable.is_empty()).clicked() {
+        requests.push(Request::Play(playable.clone(), 0));
         ui.close();
     }
+    requests.extend(queue_items(ui, playable).map(Request::Playlist));
     menu::sub(ui, &tr::library_add_to_playlist(), |ui| {
         if let Some(action) = destinations(ui, lists, None, false, || {
             selected.iter().map(|s| s.file.media).collect()
@@ -406,7 +417,12 @@ impl PlayerApp {
         }
     }
 
-    pub(super) fn file_dialog(&mut self, ctx: &egui::Context) {
+    pub(in crate::app) fn file_dialog(&mut self, ctx: &egui::Context) {
+        let over = if self.shell.page == Page::Stage {
+            Over::Stage
+        } else {
+            Over::Library
+        };
         if let Some((done, failed, failures)) = &self.library.removal_failures {
             let files: Vec<_> = failures
                 .iter()
@@ -419,8 +435,8 @@ impl PlayerApp {
                     },
                 })
                 .collect();
-            let rows = dialog::list_cells(ctx, Over::Library, &files, 2);
-            let shown = dialog::show(ctx, Over::Library, "file-errors", rows + 2, |sheet| {
+            let rows = dialog::list_cells(ctx, over, &files, 2);
+            let shown = dialog::show(ctx, over, "file-errors", rows + 2, |sheet| {
                 let counts = tr::library_removal_failed(*done, *failed);
                 sheet.title(
                     &tr::library_removal_title(),
@@ -440,7 +456,7 @@ impl PlayerApp {
         let mut entered = false;
         let modal = match &mut open {
             Dialog::Create { name, media, .. } => {
-                dialog::show(ctx, Over::Library, "file-operation", 3, |sheet| {
+                dialog::show(ctx, over, "file-operation", 3, |sheet| {
                     let count = tr::playlist_selected_count(media.len());
                     sheet.title(&tr::playlist_new(), Some((&count, theme::LABEL)));
                     let response = sheet.input(&tr::playlist_name(), super::CELL, name);
@@ -469,8 +485,8 @@ impl PlayerApp {
                         self.dialog_file(file, |codec| End::Facts(codec.to_owned(), size))
                     })
                     .collect();
-                let rows = dialog::list_cells(ctx, Over::Library, &listed, 3);
-                dialog::show(ctx, Over::Library, "file-operation", rows + 3, |sheet| {
+                let rows = dialog::list_cells(ctx, over, &listed, 3);
+                dialog::show(ctx, over, "file-operation", rows + 3, |sheet| {
                     let label = removal_text(*mode);
                     let (question, ink) = match mode {
                         Removal::LibraryOnly => (

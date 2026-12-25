@@ -17,7 +17,7 @@ shell-objects = { $count ->
     [one] { $count } object
    *[other] { $count } objects
 }
-shell-queue = Show the list playback follows
+shell-queue = Show the queue
 shell-output = Output
 stage-row-codec = Codec
 stage-row-render = Render

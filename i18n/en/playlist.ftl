@@ -1,7 +1,7 @@
 ## The playlist sidebar and the inline playlist manager (src/playlist_ui.rs).
 
 playlist-new = New playlist
-playlist-now-playing = Now Playing
+playlist-now-playing = Queue
 playlist-system = System
 playlist-manage = Manage playlists
 playlist-v1-backup = v1 backup — { $file }
@@ -62,4 +62,4 @@ playlist-layout-status = Layout / status
 playlist-import-audio = Add audio files
 playlist-selected-count = { $count } selected
 
-playlist-version-hint = Play another version in Now Playing. The saved playlist keeps its original files.
+playlist-version-hint = Play another version in the queue. The saved playlist keeps its original files.

@@ -870,11 +870,11 @@ fn queue_leaves_playlist_status_album_versions_and_song_columns_visible() {
             );
             output.textures_delta.clear();
             let labels = painted_text(&output);
-            let (_, open, clip) = labels
+            let (_, save, clip) = labels
                 .iter()
-                .find(|(s, ..)| s == &tr::shell_queue_open_list())
+                .find(|(s, ..)| s == &tr::queue_save())
                 .unwrap();
-            assert!(clip.contains_rect(*open));
+            assert!(clip.contains_rect(*save));
             assert_eq!(clip.top() > 0., width < 1160.);
             for label in required {
                 // Check the actual glyphs on the page, not the copy of the
