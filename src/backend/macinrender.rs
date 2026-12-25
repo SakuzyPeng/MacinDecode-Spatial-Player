@@ -1163,6 +1163,28 @@ pub(super) fn submit_offline(
     let policy = TripleBalanceMetadata::for_output(settings, renderer);
     submit_block(session, 1, block, offset, renderer, spatial_lfe, policy)
 }
+
+/// Resolve controls into PCM only when copying or folding the source.
+fn routed_lfes(
+    block: &DecodedSceneBlock,
+    offset: u32,
+    renderer: &native::RendererSettings,
+    signature: &SceneSignature,
+    room_spatial_lfe: bool,
+) -> Option<Vec<Vec<f32>>> {
+    if paired_lfes(renderer, signature) && !block.lfes().is_empty() {
+        if !renderer.binaural || room_spatial_lfe {
+            return Some(Vec::from(super::lfe::copy_or_direct(block, offset)));
+        }
+        // A shared bus sums both slots. Leave one silent for a lone source.
+        // A pair gets the same normalization as discrete 22.2.
+        if block.lfes().len() == 1 {
+            return Some(vec![super::lfe::fold(block, offset), Vec::new()]);
+        }
+    }
+    folds_lfes(renderer, signature).then(|| vec![super::lfe::fold(block, offset)])
+}
+
 fn with_scene_frame<T>(
     epoch: u64,
     block: &DecodedSceneBlock,
@@ -1194,19 +1216,7 @@ fn with_scene_frame<T>(
         .unzip();
     let signature = SceneSignature::from_block(block);
     let lfes = renderer_lfes(&signature, renderer)?;
-    let paired = paired_lfes(renderer, &signature);
-    let routed = if paired && !lfes.is_empty() && (!renderer.binaural || room_spatial_lfe) {
-        Some(Vec::from(super::lfe::copy_or_direct(block, offset)))
-    } else if paired && block.lfes().len() == 1 {
-        // A shared bass bus sums the two inputs. Send a lone source once at
-        // unity and leave the second slot silent. Two sources use the same
-        // normalization as discrete 22.2 below.
-        Some(vec![super::lfe::fold(block, offset), Vec::new()])
-    } else if folds_lfes(renderer, &signature) {
-        Some(vec![super::lfe::fold(block, offset)])
-    } else {
-        None
-    };
+    let routed = routed_lfes(block, offset, renderer, &signature, room_spatial_lfe);
     let gain = if routed.is_none()
         && !independent_lfe_destinations(renderer, signature.apac_array, room_spatial_lfe)
     {
@@ -2550,22 +2560,7 @@ mod tests {
         let beyond = SpatialPosition::new(1.5, 0.5, -0.5);
         let object = SpatialObjectState::new(true, Some(beyond), Some(1.0), true)
             .with_tracking(ContentHeadTracking::HeadRelative);
-        let cases: [(_, bool, &[f32], &[u64], &[f32]); 7] = [
-            (SevenOneFour, false, &[], &[], &[]),
-            (SevenOneFour, false, &[0.5], &[8], &[0.5]),
-            (SevenOneFour, false, &[0.5, 0.5], &[8], &[2.0 * HALF]),
-            (TwentyTwoTwo, true, &[0.5], &[8, u64::MAX], &[HALF, HALF]),
-            (TwentyTwoTwo, true, &[0.5, 0.25], &[8, 9], &[0.5, 0.25]),
-            (TwentyTwoTwo, false, &[0.5], &[8, u64::MAX], &[0.5, 0.]),
-            (
-                TwentyTwoTwo,
-                false,
-                &[0.5, 0.25],
-                &[8, 9],
-                &[HALF, HALF / 2.],
-            ),
-        ];
-        for (layout, spatial_lfe, levels, ids, expected) in cases {
+        let check = |layout, spatial_lfe, levels: &[f32], ids: &[u64], expected: &[f32]| {
             let lfes = (8..).zip(levels);
             let frame = DecodedSceneBlock::new(
                 48_000,
@@ -2595,6 +2590,7 @@ mod tests {
                 assert!(!adapted.head_locked);
                 let lfes = &submitted.planes[1..];
                 assert_eq!(lfes.len(), ids.len());
+                assert_eq!(lfes.len(), expected.len());
                 for ((plane, id), level) in lfes.iter().zip(ids).zip(expected) {
                     assert_eq!(plane.element, *id);
                     assert!(!plane.samples.is_empty() || *level == 0.);
@@ -2603,7 +2599,20 @@ mod tests {
                 Ok(())
             })
             .unwrap();
-        }
+        };
+        check(SevenOneFour, false, &[], &[], &[]);
+        check(SevenOneFour, false, &[0.5], &[8], &[0.5]);
+        check(SevenOneFour, false, &[0.5, 0.5], &[8], &[2.0 * HALF]);
+        check(TwentyTwoTwo, true, &[0.5], &[8, u64::MAX], &[HALF, HALF]);
+        check(TwentyTwoTwo, true, &[0.5, 0.25], &[8, 9], &[0.5, 0.25]);
+        check(TwentyTwoTwo, false, &[0.5], &[8, u64::MAX], &[0.5, 0.]);
+        check(
+            TwentyTwoTwo,
+            false,
+            &[0.5, 0.25],
+            &[8, 9],
+            &[HALF, HALF / 2.],
+        );
     }
 
     #[test]

@@ -145,7 +145,9 @@ impl TripleBalanceMetadata {
         let original = updates.len();
         for ((id, state), object) in initial.iter_mut().zip(block.objects()) {
             state.screen_reference = None;
-            let referenced = object.initial_state().is_some_and(|s| s.screen_reference())
+            let referenced = object
+                .initial_state()
+                .is_some_and(crate::decoder::SpatialObjectState::screen_reference)
                 || block.metadata_updates().iter().any(|u| {
                     u.element_id() == *id
                         && u.changed_fields() & crate::decoder::FIELD_SCREEN_FACTOR != 0
