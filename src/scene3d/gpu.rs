@@ -11,7 +11,7 @@ use eframe::egui_wgpu::{
 };
 
 use super::camera::Matrix4;
-use super::mesh::{MeshBuilder, Vertex};
+use super::mesh::{BodyFade, MeshBuilder, Vertex};
 
 const MSAA_SAMPLES: u32 = 4;
 pub(super) const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth24Plus;
@@ -32,6 +32,7 @@ pub struct SceneRenderer {
     vertices: wgpu::Buffer,
     vertex_capacity: u64,
     composite: wgpu::RenderPipeline,
+    mix_body: wgpu::RenderPipeline,
     composite_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     target_format: wgpu::TextureFormat,
@@ -51,7 +52,12 @@ struct SceneTarget {
     size: [u32; 2],
     multisampled: wgpu::TextureView,
     depth: wgpu::TextureView,
-    resolved: wgpu::TextureView,
+    scene: Resolved,
+    with_body: Option<Resolved>,
+}
+
+struct Resolved {
+    view: wgpu::TextureView,
     composite: wgpu::BindGroup,
 }
 
@@ -131,7 +137,8 @@ impl SceneRenderer {
         };
 
         let composite_layout = composite_bind_group_layout(device);
-        let composite = composite_pipeline(device, &composite_layout, target_format);
+        let composite = composite_pipeline(device, &composite_layout, target_format, None);
+        let mix_body = composite_pipeline(device, &composite_layout, target_format, Some(samples));
         Self {
             lyrics: None,
             solid: build("scene3d_solid", ScenePass::Solid),
@@ -150,6 +157,7 @@ impl SceneRenderer {
             }),
             vertex_capacity: INITIAL_VERTEX_CAPACITY,
             composite,
+            mix_body,
             composite_layout,
             sampler: device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some("scene3d_composite_sampler"),
@@ -186,11 +194,14 @@ impl SceneRenderer {
         self.vertex_capacity = capacity;
     }
 
-    fn resize_target(&mut self, device: &wgpu::Device, size: [u32; 2], slot: TargetSlot) {
+    fn resize_target(
+        &mut self,
+        device: &wgpu::Device,
+        size: [u32; 2],
+        slot: TargetSlot,
+        fading: bool,
+    ) {
         let target = &mut self.targets[slot as usize];
-        if target.as_ref().is_some_and(|target| target.size == size) {
-            return;
-        }
         let texture = |label, format, sample_count, usage| {
             device
                 .create_texture(&wgpu::TextureDescriptor {
@@ -209,26 +220,37 @@ impl SceneRenderer {
                 })
                 .create_view(&wgpu::TextureViewDescriptor::default())
         };
-        let resolved = texture(
-            "scene3d_resolved",
-            self.target_format,
-            1,
-            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-        );
-        let composite = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("scene3d_composite"),
-            layout: &self.composite_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&resolved),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&self.sampler),
-                },
-            ],
-        });
+        let resolved = || {
+            let view = texture(
+                "scene3d_resolved",
+                self.target_format,
+                1,
+                wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            );
+            let composite = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("scene3d_composite"),
+                layout: &self.composite_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&self.sampler),
+                    },
+                ],
+            });
+            Resolved { view, composite }
+        };
+        if let Some(target) = target.as_mut().filter(|t| t.size == size) {
+            if fading {
+                target.with_body.get_or_insert_with(resolved);
+            } else {
+                target.with_body = None;
+            }
+            return;
+        }
         *target = Some(SceneTarget {
             size,
             multisampled: texture(
@@ -243,8 +265,8 @@ impl SceneRenderer {
                 self.samples,
                 wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TRANSIENT_ATTACHMENT,
             ),
-            resolved,
-            composite,
+            scene: resolved(),
+            with_body: fading.then(resolved),
         });
     }
 }
@@ -277,6 +299,7 @@ fn composite_pipeline(
     device: &wgpu::Device,
     bind_group_layout: &wgpu::BindGroupLayout,
     target_format: wgpu::TextureFormat,
+    mix_samples: Option<u32>,
 ) -> wgpu::RenderPipeline {
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("scene3d_composite_shader"),
@@ -287,6 +310,21 @@ fn composite_pipeline(
         bind_group_layouts: &[Some(bind_group_layout)],
         immediate_size: 0,
     });
+    // The final egui composite is source-over. Between the two POV views
+    // interpolate premultiplied RGB and alpha by exactly the same amount.
+    let blend = if mix_samples.is_some() {
+        let mix = wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::Constant,
+            dst_factor: wgpu::BlendFactor::OneMinusConstant,
+            operation: wgpu::BlendOperation::Add,
+        };
+        wgpu::BlendState {
+            color: mix,
+            alpha: mix,
+        }
+    } else {
+        wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING
+    };
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("scene3d_composite_pipeline"),
         layout: Some(&layout),
@@ -297,14 +335,23 @@ fn composite_pipeline(
             compilation_options: wgpu::PipelineCompilationOptions::default(),
         },
         primitive: wgpu::PrimitiveState::default(),
-        depth_stencil: None,
-        multisample: wgpu::MultisampleState::default(),
+        depth_stencil: mix_samples.map(|_| wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(false),
+            depth_compare: Some(wgpu::CompareFunction::Always),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }),
+        multisample: wgpu::MultisampleState {
+            count: mix_samples.unwrap_or(1),
+            ..Default::default()
+        },
         fragment: Some(wgpu::FragmentState {
             module: &module,
             entry_point: Some("fragment_main"),
             targets: &[Some(wgpu::ColorTargetState {
                 format: target_format,
-                blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                blend: Some(blend),
                 write_mask: wgpu::ColorWrites::ALL,
             })],
             compilation_options: wgpu::PipelineCompilationOptions::default(),
@@ -417,6 +464,7 @@ fn build_pipeline(
 /// One frame's geometry, handed to egui as a paint callback.
 pub struct SceneCallback {
     slot: TargetSlot,
+    body_fade: Option<BodyFade>,
     lyrics: Option<crate::lyrics::layout::Frame>,
     rect: eframe::egui::Rect,
     view_projection: Matrix4,
@@ -479,6 +527,7 @@ impl SceneCallback {
 
         Self {
             slot: TargetSlot::Scene,
+            body_fade: mesh.body_fade,
             lyrics: None,
             rect: eframe::egui::Rect::NOTHING,
             view_projection,
@@ -551,7 +600,7 @@ impl SceneCallback {
         highlights: Highlights,
     ) -> wgpu::TextureView {
         renderer.reserve(device, self.vertices.len() as u64);
-        renderer.resize_target(device, size, self.slot);
+        renderer.resize_target(device, size, self.slot, self.body_fade.is_some());
         if let Some(frame) = &self.lyrics {
             renderer
                 .lyrics
@@ -576,27 +625,41 @@ impl SceneCallback {
         let target = renderer.targets[self.slot as usize]
             .as_ref()
             .expect("scene target was prepared");
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("scene3d_offscreen_pass"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &target.multisampled,
-                depth_slice: None,
-                resolve_target: Some(&target.resolved),
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(clear),
-                    store: wgpu::StoreOp::Discard,
-                },
-            })],
-            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: &target.depth,
-                depth_ops: Some(wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(1.0),
-                    store: wgpu::StoreOp::Discard,
-                }),
-                stencil_ops: None,
-            }),
-            ..Default::default()
-        });
+        // Only during a partial fade, resolve the view with the listener
+        // present. Reuse the MSAA and depth attachments for the unobstructed
+        // view, so a fading cube can be in front of or behind the body.
+        if let Some(body) = &target.with_body {
+            let mut pass = target.begin(encoder, &body.view, clear);
+            self.draw_scene(renderer, &mut pass, viewport, None);
+        }
+        let mut pass = target.begin(encoder, &target.scene.view, clear);
+        self.draw_scene(renderer, &mut pass, viewport, self.body_fade);
+        if let (Some(fade), Some(body)) = (self.body_fade, &target.with_body) {
+            let weight = f64::from(fade.opacity);
+            // The resolved view includes the area reserved for meters.
+            #[allow(clippy::cast_precision_loss, reason = "texture sizes fit in f32")]
+            let [width, height] = size.map(|pixels| pixels as f32);
+            pass.set_viewport(0., 0., width, height, 0., 1.);
+            pass.set_pipeline(&renderer.mix_body);
+            pass.set_bind_group(0, &body.composite, &[]);
+            pass.set_blend_constant(wgpu::Color {
+                r: weight,
+                g: weight,
+                b: weight,
+                a: weight,
+            });
+            pass.draw(0..3, 0..1);
+        }
+        target.scene.view.clone()
+    }
+
+    fn draw_scene(
+        &self,
+        renderer: &SceneRenderer,
+        pass: &mut wgpu::RenderPass<'_>,
+        viewport: [f32; 2],
+        omit_body: Option<BodyFade>,
+    ) {
         let (top, height) = self.lyrics.as_ref().map_or((0., viewport[1]), |frame| {
             let top = frame.scene_uv.top() * viewport[1];
             (top, (frame.scene_uv.bottom() * viewport[1] - top).max(0.))
@@ -604,11 +667,15 @@ impl SceneCallback {
         let scene_viewport = |pass: &mut wgpu::RenderPass<'_>| {
             pass.set_viewport(0., top, viewport[0], height, 0., 1.);
         };
-        scene_viewport(&mut pass);
+        scene_viewport(pass);
         pass.set_bind_group(0, &renderer.bind_group, &[]);
         pass.set_vertex_buffer(0, renderer.vertices.slice(..));
+        let mut solid = self.solid.clone();
+        if let Some(body) = omit_body {
+            solid.start = u32::try_from(body.solid_vertices).expect("bounded listener mesh");
+        }
         for (pipeline, range) in [
-            (&renderer.solid, &self.solid),
+            (&renderer.solid, &solid),
             (&renderer.line, &self.line),
             (&renderer.decal, &self.decal),
         ] {
@@ -619,22 +686,23 @@ impl SceneCallback {
         }
         // The wall and its panels fade as one surface behind the embedded
         // display. Its foreground objects need their own depth selection.
-        renderer.draw_faded(&mut pass, &self.faded_room);
+        renderer.draw_faded(pass, &self.faded_room);
         let physical = self
             .lyrics
             .as_ref()
             .is_some_and(|f| f.pose.inset() > 0.99 || f.album_plane.is_some());
         if physical && let Some(layer) = &renderer.lyrics {
             pass.set_viewport(0., 0., viewport[0], viewport[1], 0., 1.);
-            layer.paint(&mut pass);
-            scene_viewport(&mut pass);
+            layer.paint(pass);
+            scene_viewport(pass);
         }
-        if !self.faded_objects.is_empty() || !self.transparent.is_empty() {
+        let clothing = omit_body.is_none() && !self.transparent.is_empty();
+        if !self.faded_objects.is_empty() || clothing {
             pass.set_bind_group(0, &renderer.bind_group, &[]);
             pass.set_vertex_buffer(0, renderer.vertices.slice(..));
         }
-        renderer.draw_faded(&mut pass, &self.faded_objects);
-        if !self.transparent.is_empty() {
+        renderer.draw_faded(pass, &self.faded_objects);
+        if clothing {
             pass.set_pipeline(&renderer.transparent);
             pass.draw(self.transparent.clone(), 0..1);
         }
@@ -643,10 +711,39 @@ impl SceneCallback {
             && let Some(layer) = &renderer.lyrics
         {
             pass.set_viewport(0., 0., viewport[0], viewport[1], 0., 1.);
-            layer.paint(&mut pass);
+            layer.paint(pass);
         }
-        drop(pass);
-        target.resolved.clone()
+    }
+}
+
+impl SceneTarget {
+    fn begin<'a>(
+        &self,
+        encoder: &'a mut wgpu::CommandEncoder,
+        resolve: &wgpu::TextureView,
+        clear: wgpu::Color,
+    ) -> wgpu::RenderPass<'a> {
+        encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("scene3d_offscreen_pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &self.multisampled,
+                depth_slice: None,
+                resolve_target: Some(resolve),
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(clear),
+                    store: wgpu::StoreOp::Discard,
+                },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &self.depth,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(1.0),
+                    store: wgpu::StoreOp::Discard,
+                }),
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        })
     }
 }
 
@@ -694,7 +791,7 @@ impl CallbackTrait for SceneCallback {
         };
         if let Some(target) = &renderer.targets[self.slot as usize] {
             render_pass.set_pipeline(&renderer.composite);
-            render_pass.set_bind_group(0, &target.composite, &[]);
+            render_pass.set_bind_group(0, &target.scene.composite, &[]);
             render_pass.draw(0..3, 0..1);
         }
     }

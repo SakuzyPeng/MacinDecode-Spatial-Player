@@ -16,6 +16,7 @@ use super::camera::Camera;
 use super::figure::{Figure, PartTone, Stance};
 use super::listener::heard_position;
 use super::mesh::{ArrowSpec, Layer, MeshBuilder, Rgb, ViewContext, shade_face};
+use super::own_body;
 use super::params;
 use super::room::{GridWeight, RoomView};
 use super::switch::{InRoom, Stages, mix, mix3};
@@ -167,10 +168,34 @@ pub fn object_position(
 
 /// The floor objects drop their lines and footprints onto, and the listener
 /// stands on.
-fn floor_of(room: Option<InRoom<'_>>) -> f32 {
+pub(super) fn floor_of(room: Option<InRoom<'_>>) -> f32 {
     room.map_or(FLOOR_Y, |room| {
         mix(FLOOR_Y, room.view.floor_y(), room.stages().morph)
     })
+}
+
+/// Camera clipping and the figure must use the same scale throughout a switch.
+pub(super) fn standing_in(room: Option<InRoom<'_>>) -> Stance {
+    let standing = Stance::standing(FLOOR_Y);
+    room.map_or(standing, |inside| {
+        let unit = mix(
+            standing.unit,
+            inside.view.stance().unit,
+            inside.stages().morph,
+        );
+        Stance::standing_at(floor_of(room), unit)
+    })
+}
+
+/// How the listener stands or sits there, and how large they are.
+pub(super) fn stance_of(room: Option<InRoom<'_>>, stages: Stages) -> Stance {
+    let standing = standing_in(room);
+    Stance::sitting(
+        standing,
+        Stance::seated(standing.unit),
+        stages.sit,
+        floor_of(room),
+    )
 }
 
 /// The ordinary scene's room: the panner's box.
@@ -196,13 +221,21 @@ pub fn build(mesh: &mut MeshBuilder, camera: &Camera, viewport: Vec2, input: Sce
 
     let stages =
         Stages::at(input.room.map_or(0.0, |room| room.progress)).with_seating(input.seating);
-    let stance = if let Some(inside) = input.room {
-        add_switching_room(mesh, inside, stages, &view, input.board.and_then(|b| b.cut))
+    let stance = stance_of(input.room, stages);
+    own_body::add(mesh, input, stance, stages, &view);
+    if let Some(inside) = input.room {
+        add_switching_room(mesh, inside, stages, &view, input.board.and_then(|b| b.cut));
     } else {
         add_panner_box(mesh, panner_box(&view), &view);
         add_floor_grid(mesh, |point| point, 0.0, &view);
-        add_listener_seat(mesh, Stance::standing(FLOOR_Y), FLOOR_Y, stages, &view)
-    };
+    }
+    if stages.seat > 0.0 {
+        mesh.passing(figure_opacity(&view), |mesh| {
+            let floor = floor_of(input.room);
+            let seat = Stance::seated(stance.unit).seat(floor);
+            add_seat(mesh, seat, stages.seat, floor, &view);
+        });
+    }
     if let Some(board) = input.board {
         mesh.room_surface(board.opacity, |mesh| board.shell(mesh, &view));
     }
@@ -265,8 +298,9 @@ pub fn build(mesh: &mut MeshBuilder, camera: &Camera, viewport: Vec2, input: Sce
 }
 
 /// How much of the listener is left to see. The eye comes in through the back
-/// of their head, and nobody sees their own.
-fn figure_opacity(view: &ViewContext) -> f32 {
+/// of their head, and nobody sees their own. What they do see of themselves is
+/// [`own_body`].
+pub(super) fn figure_opacity(view: &ViewContext) -> f32 {
     view.eye.map_or(1.0, |eye| {
         let away = eye.away([0.0; 3]) - params::LISTENER_FIGURE_GONE;
         (away / params::LISTENER_FIGURE_SPAN).clamp(0.0, 1.0)
@@ -401,15 +435,15 @@ fn faded(colour: Rgb, fade: f32, view: &ViewContext) -> Rgb {
     }
 }
 
-/// The room view, as far into it as the switch has gone, and the listener's
-/// stance there. Settled, it is the room view and nothing else.
+/// The room view, as far into it as the switch has gone. Settled, it is the
+/// room view and nothing else.
 fn add_switching_room(
     mesh: &mut MeshBuilder,
     inside: InRoom<'_>,
     stages: Stages,
     view: &ViewContext,
     cut: Option<super::screen::Cutout>,
-) -> Stance {
+) {
     let room = inside.view;
     let floor = floor_of(Some(inside));
     if stages.morph < 1.0 {
@@ -434,29 +468,20 @@ fn add_switching_room(
         add_room_view(mesh, room, floor, stages.rise, view, cut);
     }
     add_switching_box(mesh, room, stages, view);
-    let standing = Stance::standing(FLOOR_Y);
-    let standing = Stance::standing_at(floor, mix(standing.unit, room.stance().unit, stages.morph));
-    add_listener_seat(mesh, standing, floor, stages, view)
 }
 
-fn add_listener_seat(
+/// A chair `amount` of its size.
+pub(super) fn add_seat(
     mesh: &mut MeshBuilder,
-    standing: Stance,
+    parts: impl IntoIterator<Item = super::figure::Part>,
+    amount: f32,
     floor: f32,
-    stages: Stages,
     view: &ViewContext,
-) -> Stance {
-    if stages.seat <= 0.0 {
-        return standing;
+) {
+    for part in parts {
+        let (centre, size) = grown(part.centre, part.size, amount, floor);
+        mesh.add_oriented_box(centre, size, part.axes, seat_tone_colour(part.tone), view);
     }
-    let seated = Stance::seated(standing.unit);
-    mesh.passing(figure_opacity(view), |mesh| {
-        for part in seated.seat(floor) {
-            let (centre, size) = grown(part.centre, part.size, stages.seat, floor);
-            mesh.add_oriented_box(centre, size, part.axes, seat_tone_colour(part.tone), view);
-        }
-    });
-    Stance::sitting(standing, seated, stages.sit, floor)
 }
 
 /// A box `amount` of its size, grown up from the floor beneath the listener.

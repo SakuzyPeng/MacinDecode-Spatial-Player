@@ -568,6 +568,84 @@ fn square_lamp_letters_remain_distinct_at_two_viewing_scales() {
 }
 
 #[test]
+#[ignore = "requires a GPU to read back the listener's fade over a near source"]
+fn fading_the_body_preserves_clothing_and_reveals_the_source_behind_it() {
+    use crate::scene3d::camera::Preset;
+
+    let (device, queue) = device_and_queue();
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let mut resources = CallbackResources::default();
+    resources.insert(SceneRenderer::new(&device, format));
+    let output = texture(&device, format, 1);
+    let rect = Rect::from_min_max(pos2(4., 10.), pos2(164., 100.));
+    let mut camera = Camera::default();
+    camera.apply_preset(Preset::Listener, rect.aspect_ratio());
+    camera.advance(1.);
+    // The base layer is opaque, with a nearly transparent sleeve over it.
+    let image = image::RgbaImage::from_pixel(64, 64, image::Rgba([20, 240, 20, 16]));
+    let skin = Skin::decode(&png(&image)).unwrap();
+    let cube = SceneObject {
+        position: [-0.145, -0.345, 0.125],
+        active: true,
+        gain: 1.,
+        loudness: 1.,
+        presence: 1.,
+        ..Default::default()
+    };
+    for skin in [None, Some(&skin)] {
+        for yaw in [100.1, 110., 119.9] {
+            camera.look([yaw, -60., 0.]);
+            let mut mesh = MeshBuilder::default();
+            scene::build(
+                &mut mesh,
+                &camera,
+                rect.size(),
+                SceneInput {
+                    skin,
+                    objects: &[cube],
+                    hide_floor_marks: true,
+                    ..Default::default()
+                },
+            );
+            let mut capture = |mesh: &MeshBuilder| {
+                let cb = scene_callback(rect, &camera, mesh);
+                draw(&device, &queue, &mut resources, &output, &cb, false);
+                readback(&device, &queue, &output)
+            };
+            assert!(!mesh.faded.is_empty());
+            assert_eq!(!mesh.transparent.is_empty(), skin.is_some());
+            let mixed = capture(&mesh);
+            let fade = mesh.body_fade.take().unwrap();
+            let full = capture(&mesh);
+            mesh.solid.drain(..fade.solid_vertices);
+            mesh.transparent.clear();
+            let bare = capture(&mesh);
+            // The near cube is itself translucent. At the end of the turn
+            // the arm covers it, so the two views genuinely differ there.
+            if yaw > 119. {
+                mesh.faded.clear();
+                let empty = capture(&mesh);
+                let covered = bare
+                    .iter()
+                    .zip(empty)
+                    .zip(&full)
+                    .filter(|((b, e), f)| b.abs_diff(*e) > 40 && b.abs_diff(**f) > 40)
+                    .count();
+                assert!(covered > 100, "only {covered} covered colour channels");
+            }
+            assert!(bare.iter().zip(&full).any(|(a, b)| a.abs_diff(*b) > 80));
+            for ((a, b), c) in bare.into_iter().zip(full).zip(mixed) {
+                let expected = (1. - fade.opacity) * f32::from(a) + fade.opacity * f32::from(b);
+                assert!(
+                    (expected - f32::from(c)).abs() <= 3.,
+                    "yaw {yaw}: {a} -> {b}, got {c}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 #[ignore = "requires a GPU for the depth-tested embedded display"]
 fn rotating_past_the_embedded_caption_edge_does_not_pop_a_cube() {
     use crate::lyrics::{
@@ -849,7 +927,8 @@ fn playback_bar_thumbnail_shows_levels_without_replacing_the_preview_target() {
             let target = resources.get::<SceneRenderer>().unwrap().targets[frame.slot as usize]
                 .as_ref()
                 .unwrap()
-                .resolved
+                .scene
+                .view
                 .clone();
             (target, readback(&device, &queue, &output))
         };

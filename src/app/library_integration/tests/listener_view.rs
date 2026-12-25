@@ -187,6 +187,42 @@ fn near(a: [f32; 2], b: [f32; 2], within: f32) -> bool {
     a.iter().zip(b).all(|(a, b)| (a - b).abs() < within)
 }
 
+/// Whoever looks down sees themselves, in the skin they chose. Level, there is
+/// nothing of them in the picture.
+#[test]
+fn looking_down_shows_the_listeners_own_body() {
+    use crate::scene3d::{figure, skin};
+
+    let mut stage = Stage::new(SpatialBackendKind::SafBinaural, HeadSource::Automatic);
+    stage.enter();
+    let level = stage.app.scene_mesh.solid.len();
+    // The scene follows the pointer: carried up, it shows the floor.
+    stage.drag(vec2(0., -390.));
+    assert!(stage.look()[1] < -60., "{:?}", stage.look());
+    let body = stage.app.scene_mesh.solid.len() - level;
+    assert_eq!(body, figure::BODY_PART_COUNT * 36);
+    let in_view = |stage: &Stage| {
+        let camera = stage.app.camera;
+        let aspect = stage.app.scene_aspect;
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(aspect, 1.));
+        stage.app.scene_mesh.solid.iter().any(|v| {
+            camera.faces(v.position, aspect) && rect.contains(camera.project(v.position, rect))
+        })
+    };
+    assert!(in_view(&stage));
+
+    let image = image::RgbaImage::from_pixel(64, 64, image::Rgba([40, 90, 160, 255]));
+    let image = skin::tests::png(&image);
+    stage.app.skins.active = Some(skin::Skin::decode(&image).unwrap());
+    stage.draw(vec![]);
+    assert!(stage.app.scene_mesh.solid.len() - level > 2 * body);
+    assert!(in_view(&stage));
+    stage.app.skins.active = None;
+    // Back up to the level view, it is as it was.
+    stage.draw(vec![Event::PointerMoved(STAGE)]);
+    assert_eq!(stage.app.scene_mesh.solid.len(), level);
+}
+
 #[test]
 #[cfg(macinrender_output)]
 fn dragging_the_picture_turns_the_listener_and_the_sound_with_them() {

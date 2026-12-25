@@ -121,9 +121,17 @@ impl ViewContext {
     /// World units one egui point spans where `point` is.
     pub fn units_per_point_at(&self, point: [f32; 3]) -> f32 {
         self.eye.map_or(self.world_units_per_point, |eye| {
-            self.world_units_per_point * eye.depth(point).max(params::LISTENER_NEAR)
+            self.world_units_per_point * eye.depth(point).max(eye.near)
         })
     }
+}
+
+/// The first-person body occupies the start of the solid stream and owns
+/// the skin stream. During a fade the renderer also draws the view without it.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct BodyFade {
+    pub solid_vertices: usize,
+    pub opacity: f32,
 }
 
 /// The vertex streams, one per pipeline. They are separate because the
@@ -131,6 +139,7 @@ impl ViewContext {
 /// differs in kind.
 #[derive(Debug, Default)]
 pub struct MeshBuilder {
+    pub(super) body_fade: Option<BodyFade>,
     pub(super) emission: f32,
     pub(super) fade: u8,
     pub(super) hide_floor_marks: bool,
@@ -187,6 +196,7 @@ const EDGES: [(usize, usize); 12] = [
 
 impl MeshBuilder {
     pub fn clear(&mut self) {
+        self.body_fade = None;
         self.emission = 0.0;
         self.fade = 0;
         self.faded_room_len = 0;
