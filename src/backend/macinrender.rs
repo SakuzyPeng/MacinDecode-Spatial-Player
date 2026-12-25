@@ -1266,6 +1266,7 @@ fn with_scene_frame<T>(
     if let Some(policy) = metadata_policy.filter(|_| panned) {
         let objects = &mut initial[..block.objects().len()];
         let source_lfes = signature.lfe_element_ids();
+        policy.project_screens(block, offset, objects, &mut updates);
         policy.prepare(start, duration, objects, &mut updates, source_lfes)?;
     }
     submit(&native::Frame {
@@ -3174,6 +3175,87 @@ mod tests {
         let (mut incompatible, reader, _) = ended_source(121, 1, 0, 7);
         incompatible.sample_rate = 44_100;
         assert!(!runtime.replace_source(&incompatible, &settings, reader));
+    }
+
+    #[test]
+    fn virtual_speaker_screen_motion_survives_seeks_and_reference_changes() {
+        use super::super::SpeakerLayout::SevenOneFour;
+        use crate::decoder::{FIELD_GAIN, FIELD_POSITION, FIELD_SCREEN_FACTOR};
+
+        let mut settings = on_speakers(SevenOneFour);
+        settings.room_screen.reproduction_enabled = true;
+        settings.room_screen.reproduction.width = 90.;
+        let renderer = settings.renderer();
+        let policy = TripleBalanceMetadata::for_output(&settings, &renderer);
+        let state = |x, gain, screen| {
+            SpatialObjectState::new(
+                true,
+                Some(SpatialPosition::new(x, 0.85, 0.)),
+                Some(gain),
+                true,
+            )
+            .with_screen_reference(screen)
+        };
+        for referenced in [true, false] {
+            let mut events = vec![SceneMetadataUpdate::new(
+                7,
+                0,
+                100,
+                FIELD_POSITION | FIELD_GAIN,
+                state(0.6, 0.5, referenced),
+            )];
+            if !referenced {
+                // The unchanged position in these snapshots is the destination
+                // of the running ramp, not its position at the event.
+                for (at, on) in [(40, true), (65, false)] {
+                    events.push(SceneMetadataUpdate::new(
+                        7,
+                        at,
+                        0,
+                        FIELD_SCREEN_FACTOR,
+                        state(0.6, 0.5, on),
+                    ));
+                }
+            }
+            let object = SceneObjectPcm::new(7, Some(state(-0.6, 1., referenced)), vec![1.; 112]);
+            let block = DecodedSceneBlock::new(
+                48_000,
+                0,
+                112,
+                1,
+                0,
+                None,
+                true,
+                vec![object],
+                None,
+                events,
+            );
+            let mix_from = |offset| {
+                let mut mix =
+                    native::SpeakerMix::new(SevenOneFour.room_array(), 48_000, 1, &[7], &[])
+                        .unwrap();
+                with_scene_frame(1, &block, offset, &renderer, false, policy, |frame| {
+                    mix.render(frame, |_| Ok(()))
+                })
+                .unwrap();
+                mix.speakers()
+                    .map(|s| s.samples.to_vec())
+                    .collect::<Vec<_>>()
+            };
+            let all = mix_from(0);
+            for offset in [20, 40, 50, 65, 84, 100] {
+                for (slot, (full, tail)) in all.iter().zip(mix_from(offset)).enumerate() {
+                    assert_eq!(full.len(), offset as usize + tail.len());
+                    for (frame, actual) in (offset as usize..).zip(tail) {
+                        let expected = full[frame];
+                        assert!(
+                            (actual - expected).abs() < 1e-5,
+                            "screen {referenced} trim {offset} frame {frame} slot {slot}: {actual} vs {expected}"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]

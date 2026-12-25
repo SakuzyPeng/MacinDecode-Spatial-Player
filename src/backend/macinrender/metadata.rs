@@ -97,7 +97,6 @@ impl TripleBalanceMetadata {
         updates: &mut Vec<native::Update>,
         lfes: &[u64],
     ) -> Result<(), String> {
-        self.settle_screens(initial, updates);
         if self.correct
             && updates
                 .iter()
@@ -127,28 +126,62 @@ impl TripleBalanceMetadata {
 }
 
 impl TripleBalanceMetadata {
-    /// Move objects that refer to the screen to where the room has it.
-    fn settle_screens(
+    /// Polar projection is nonlinear. Use the decoder's original ramp clock
+    /// for every object that refers to the screen in this block, even when a
+    /// seek starts after it let go of the screen. A new interpolation from a
+    /// trimmed position can land on the other side of a panner grid line.
+    pub(super) fn project_screens(
         self,
+        block: &crate::decoder::DecodedSceneBlock,
+        offset: u32,
         initial: &mut [(u64, native::ObjectState)],
-        updates: &mut [native::Update],
+        updates: &mut Vec<native::Update>,
     ) {
-        for update in &mut *updates {
-            // Taking the reference up or giving it up moves the object as well.
-            if update.changed & native::FIELD_SCREEN_REFERENCE != 0 {
-                update.changed &= !native::FIELD_SCREEN_REFERENCE;
-                if update.state.position.is_some() {
-                    update.changed |= POSITION;
+        let Some(screen) = self.screen else { return };
+        for u in &mut *updates {
+            u.changed &= !native::FIELD_SCREEN_REFERENCE;
+            u.state.screen_reference = None;
+        }
+        let original = updates.len();
+        for ((id, state), object) in initial.iter_mut().zip(block.objects()) {
+            state.screen_reference = None;
+            let referenced = object.initial_state().is_some_and(|s| s.screen_reference())
+                || block.metadata_updates().iter().any(|u| {
+                    u.element_id() == *id
+                        && u.changed_fields() & crate::decoder::FIELD_SCREEN_FACTOR != 0
+                        && u.state().screen_reference()
+                });
+            if !referenced {
+                continue;
+            }
+            // Keep simultaneous gain and activation changes on their own clocks.
+            for u in &mut updates[..original] {
+                if u.element == *id {
+                    u.changed &= !POSITION;
                 }
             }
-        }
-        let states = initial.iter_mut().map(|(_, state)| state);
-        for state in states.chain(updates.iter_mut().map(|update| &mut update.state)) {
-            if state.screen_reference.take() == Some(true)
-                && let (Some(screen), Some(position)) = (&self.screen, &mut state.position)
-            {
-                *position = screen.scene_position(*position);
-            }
+            crate::decoder::metadata::visit_positions(block, object, offset, |at, p, on| {
+                let position = [p.x(), p.y(), p.z()];
+                let position = Some(if on {
+                    screen.scene_position(position)
+                } else {
+                    position
+                });
+                if at == offset {
+                    state.position = position;
+                } else {
+                    updates.push(native::Update {
+                        element: *id,
+                        offset: at - offset,
+                        ramp: 0,
+                        changed: POSITION,
+                        state: native::ObjectState {
+                            position,
+                            ..Default::default()
+                        },
+                    });
+                }
+            });
         }
     }
 }
@@ -312,6 +345,10 @@ mod tests {
     #[test]
     fn objects_on_the_screen_go_where_the_room_has_it() {
         use crate::backend::{BinauralRenderer, ObjectInput, SpatialBackendKind};
+        use crate::decoder::{
+            ContentHeadTracking, DecodedSceneBlock, FIELD_SCREEN_FACTOR, SceneMetadataUpdate,
+            SceneObjectPcm, SpatialObjectState, SpatialPosition,
+        };
         let mut settings = OutputSettings {
             mode: SpatialBackendKind::SafBinaural,
             binaural_renderer: BinauralRenderer::Room,
@@ -322,24 +359,33 @@ mod tests {
         settings.room_screen.reproduction.width = 90.0;
         let renderer = settings.renderer();
         let policy = TripleBalanceMetadata::for_output(&settings, &renderer).unwrap();
-        let state = |referenced| native::ObjectState {
-            active: true,
-            gain: 1.0,
-            position: Some([0.25, 0.9, 0.1]),
-            head_locked: true,
-            screen_reference: Some(referenced),
+        let state = |referenced| {
+            SpatialObjectState::new(
+                true,
+                Some(SpatialPosition::new(0.25, 0.9, 0.1)),
+                Some(1.),
+                true,
+            )
+            .with_screen_reference(referenced)
+            .with_tracking(ContentHeadTracking::HeadRelative)
         };
-        let mut objects = [(1, state(true)), (2, state(false))];
-        // The second object takes the reference up without being moved.
-        let mut updates = vec![native::Update {
-            element: 2,
-            offset: 10,
-            ramp: 0,
-            changed: native::FIELD_SCREEN_REFERENCE,
-            state: state(true),
-        }];
-        policy
-            .prepare(0, 100, &mut objects, &mut updates, &[])
+        let objects = vec![
+            SceneObjectPcm::new(1, Some(state(true)), vec![0.; 100]),
+            SceneObjectPcm::new(2, Some(state(false)), vec![0.; 100]),
+        ];
+        let updates = vec![SceneMetadataUpdate::new(
+            2,
+            10,
+            0,
+            FIELD_SCREEN_FACTOR,
+            state(true),
+        )];
+        let block =
+            DecodedSceneBlock::new(48_000, 0, 100, 1, 0, None, true, objects, None, updates);
+        let (objects, updates) =
+            super::super::with_scene_frame(1, &block, 0, &renderer, false, Some(policy), |frame| {
+                Ok(([frame.initial[0], frame.initial[1]], frame.updates.to_vec()))
+            })
             .unwrap();
         let [(_, on), (_, off)] = objects;
         let (wide, narrow) = (on.position.unwrap(), off.position.unwrap());
