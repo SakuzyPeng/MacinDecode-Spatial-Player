@@ -238,19 +238,7 @@ impl PlayerApp {
             pos2(band.left() + INSET, band.center().y - 15.),
             vec2(30., 30.),
         );
-        if icon_button(
-            ui,
-            back,
-            Icon::Back,
-            true,
-            false,
-            false,
-            &tr::shell_back_to_library(),
-        )
-        .clicked()
-        {
-            self.shell.leave_stage();
-        }
+        self.stage_back_button(ui, back);
         let stream = if self.demo {
             tr::stage_stop_demo()
         } else {
@@ -345,19 +333,7 @@ impl PlayerApp {
                     pos2(area.left() + 14.0, area.center().y - 15.0),
                     vec2(30.0, 30.0),
                 );
-                if icon_button(
-                    ui,
-                    back,
-                    Icon::Back,
-                    true,
-                    false,
-                    false,
-                    &tr::shell_back_to_library(),
-                )
-                .clicked()
-                {
-                    self.shell.leave_stage();
-                }
+                self.stage_back_button(ui, back);
                 let controls = Rect::from_center_size(
                     pos2(
                         area.center()

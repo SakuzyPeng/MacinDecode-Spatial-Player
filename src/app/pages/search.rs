@@ -1,9 +1,9 @@
 //! Search each file in the immutable catalog and queue exactly the matches.
 use super::{
     Align2, Arc, CELL, Catalog, CodecFilter, Color32, FontId, Icon, MediaCodec, Page, PlayerApp,
-    Rect, Request, Sense, Song, SongOrder, Tracks, band_summary, button, clock, codec_label,
-    codec_name, egui, hline, inset, layout_text, paint_icon, play_tools, pos2, text, theme,
-    top_band, tr, vec2, vline,
+    Rect, Request, SearchFocus, Sense, Song, SongOrder, Tracks, band_summary, button, clock,
+    codec_label, codec_name, egui, hline, inset, layout_text, paint_icon, play_tools, pos2, text,
+    theme, top_band, tr, vec2, vline,
 };
 use crate::app::settings_rows as rows;
 use crate::ui_kit::menu;
@@ -197,8 +197,20 @@ impl PlayerApp {
                 .hint_text(tr::library_search_hint())
                 .vertical_align(egui::Align::Center),
         );
-        if std::mem::take(&mut state.focus_search) || ui.ctx().memory(|m| m.focused().is_none()) {
+        // Escape leaves the field, unless there is a menu for it to close.
+        let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
+        if escape && response.lost_focus() && !menu::has_keys(ui.ctx()) {
+            state.search_focus = SearchFocus::Left;
+        }
+        if match state.search_focus {
+            SearchFocus::Wanted => true,
+            SearchFocus::Held => !escape && ui.memory(|m| m.focused().is_none()),
+            SearchFocus::Left => false,
+        } {
             response.request_focus();
+        }
+        if response.has_focus() {
+            state.search_focus = SearchFocus::Held;
         }
         if !state.query.is_empty() {
             let clear = ui.interact(
@@ -325,7 +337,7 @@ impl PlayerApp {
                     let r = Rect::from_min_size(pos2(x, body.center().y + 7.), vec2(width, 30.));
                     if button(ui, r, &name, false, true).clicked() {
                         state.query = name;
-                        state.focus_search = true;
+                        state.search_focus = SearchFocus::Wanted;
                     }
                     x += width + 8.;
                 }
@@ -334,7 +346,7 @@ impl PlayerApp {
                 if button(ui, r, &tr::library_clear_search(), false, true).clicked() {
                     state.query.clear();
                     state.search_codec = CodecFilter::All;
-                    state.focus_search = true;
+                    state.search_focus = SearchFocus::Wanted;
                 }
             }
             return;

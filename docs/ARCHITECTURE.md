@@ -91,9 +91,11 @@ MacinRender 系统空间音频／软件双耳输出。MacinRender 还在不打�
 
 `app::transport` 统一处理主窗口快捷键、播放条按钮和系统命令。前后跳 5 秒按源采样率计算，输出尚未接上当前解码轮次时以最近一次定位目标为准。
 主窗口在每一页都响应的按键只有一张表，`shortcuts::Shortcuts`：动作、按键、冲突和保留键都由它回答，存在 `preferences.shortcuts`。
-`PlayerApp::read_keys` 在画面板之前读键，`transport`（播放、音量、舞台视角）和 `head_puck`（听者）只向表里查按下的键是哪个动作。界面上写到键名的地方用
+`PlayerApp::read_keys` 在画面板之前读键，`transport`（播放、音量、舞台视角、转到页面）和 `head_puck`（听者）只向表里查按下的键是哪个动作。界面上写到键名的地方用
 `Shortcuts::label` 或 `hint`，不把键名写进翻译。同一个 `Chord` 归一了各系统的修饰键：Windows 的 Ctrl 同时报告为 `ctrl` 和 `command`，
 macOS 的 Control 是另一个键。**设置 → 快捷键** 录制时（`app::shortcuts_page`），这一轮的按键全部由它取走，不执行任何动作。
+文字框有焦点时，`transport` 只处理文字框用不上的键（`Chord::belongs_to_text` 为假）。转到页面的那次按键到松开为止都由 `KeyChange` 拦下，
+它的重复和输入的字不会落进新页面的搜索框。
 页面画到一半才判断菜单是否开着时用 `ui_kit::menu::has_keys`：同一轮里先画的菜单，这时已经因为同一次按键关上了。
 `crates/media-controls` 封装 macOS 的 `MPRemoteCommandCenter` 与 `MPNowPlayingInfoCenter`，以及 Windows 主窗口的 SMTC。
 原生回调只投递命令并唤醒主窗口。`app::system_media` 在 eframe 的 `logic` 中取出命令，正常同步解码器和输出后再发布曲目、封面和源时间。

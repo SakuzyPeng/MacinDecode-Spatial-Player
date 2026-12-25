@@ -1,9 +1,10 @@
 //! The stage, playback bar and keyboard all control the same source clock.
+use super::shell::Page;
 use super::{
     DecodeMetrics, DecodePhase, Mutation, OutputPhase, PlaybackMode, PlayerApp, PlaylistStep,
     StatusLine, TimelineInteraction, egui, format_timestamp, tr,
 };
-use crate::shortcuts::Action;
+use crate::shortcuts::{Action, Chord};
 
 impl PlayerApp {
     pub(super) fn transport_state(&self) -> TransportState {
@@ -201,15 +202,19 @@ impl PlayerApp {
         }
     }
 
-    /// The keys for playback, for the volume and for the view of the stage.
+    /// The keys for playback, for the volume, for the view of the stage and
+    /// for the pages.
     pub(super) fn transport_shortcuts(&mut self, ctx: &egui::Context) {
-        // Playlist rows keep focus after a double-click. Only text entry needs
-        // keyboard focus to itself here. read_keys handles menus and modals.
-        if self.timeline_dragging || ctx.text_edit_focused() {
+        if self.timeline_dragging {
             return;
         }
+        // Playlist rows keep focus after a double-click. Only text entry needs
+        // the keyboard to itself here, and no more of it than it has a use
+        // for. read_keys handles menus and modals.
+        let typing = ctx.text_edit_focused();
         let keys = self.preferences.shortcuts;
-        let view = self.shell.page == super::shell::Page::Stage && self.camera_available();
+        let view = self.shell.page == Page::Stage && self.camera_available();
+        let change = &mut self.key_change;
         let actions = ctx.input_mut(|input| {
             let mut actions = Vec::new();
             input.events.retain(|event| {
@@ -223,10 +228,19 @@ impl PlayerApp {
                 else {
                     return true;
                 };
+                let chord = Chord::from_event(*key, *physical_key, *modifiers);
+                if typing && chord.belongs_to_text() {
+                    return true;
+                }
                 let asked = keys.asked(*key, *physical_key, *modifiers);
                 let Some((action, _)) = asked.filter(|(action, _)| answers(*action, view)) else {
                     return true;
                 };
+                if Page::of(action).is_some() {
+                    // The page may begin with a field, which is not to get
+                    // the rest of this press.
+                    change.spend(*key, *physical_key);
+                }
                 // A key held down repeats, and only the volume goes on.
                 if !repeat || matches!(action, Action::VolumeDown | Action::VolumeUp) {
                     actions.push(action);
@@ -256,6 +270,8 @@ impl PlayerApp {
             action => {
                 if let Some(command) = command(action) {
                     self.run_transport(command);
+                } else if let Some(page) = Page::of(action) {
+                    self.shell.follow_key(page);
                 }
             }
         }
@@ -267,11 +283,11 @@ const VOLUME_SHOWN: f64 = 1.2;
 
 /// Whether a key is read here and not with the listener's. The one for the
 /// view is left alone where there is none to change.
-const fn answers(action: Action, view: bool) -> bool {
+fn answers(action: Action, view: bool) -> bool {
     match action {
         Action::VolumeDown | Action::VolumeUp | Action::Mute => true,
         Action::NextView => view,
-        action => command(action).is_some(),
+        action => command(action).is_some() || Page::of(action).is_some(),
     }
 }
 
@@ -283,16 +299,7 @@ pub(super) const fn command(action: Action) -> Option<TransportAction> {
         Action::Forward => Some(TransportAction::Forward),
         Action::Previous => Some(TransportAction::Previous),
         Action::Next => Some(TransportAction::Next),
-        Action::VolumeDown
-        | Action::VolumeUp
-        | Action::Mute
-        | Action::NextView
-        | Action::TurnLeft
-        | Action::TurnRight
-        | Action::LookUp
-        | Action::LookDown
-        | Action::Recenter
-        | Action::Hold => None,
+        _ => None,
     }
 }
 

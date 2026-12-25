@@ -190,15 +190,7 @@ fn shortcuts(
                     }
                     return false;
                 }
-                Action::PlayPause
-                | Action::Backward
-                | Action::Forward
-                | Action::Previous
-                | Action::Next
-                | Action::VolumeDown
-                | Action::VolumeUp
-                | Action::Mute
-                | Action::NextView => return true,
+                _ => return true,
             };
             if source.sensor_controlled() {
                 return true;

@@ -18,6 +18,7 @@ shortcuts-taken = { $key } 已用于「{ $action }」
 shortcuts-taken-pair = { $key } → { $base } · 加 Shift → { $shifted }
 shortcuts-take = 改用到这里
 shortcuts-listener-hint = 软件双耳和 Windows 对象直通时有效。系统空间音频的朝向由系统决定。
+shortcuts-pages-hint = 带 { $command } 的组合和功能键（F1、F2 等）在输入文字时也有效。
 
 ## 动作。
 
@@ -48,6 +49,16 @@ shortcut-recenter = 回中
 shortcut-recenter-note = 面向正前方，也重设传感器的参考
 shortcut-hold = 保持朝向
 shortcut-hold-note = 暂停跟随，再按一次恢复
+# { $page } 是页面在左侧导航栏里的名字。
+shortcut-go-to = 转到{ $page }
+shortcut-albums-note = 曲库里的全部专辑
+shortcut-songs-note = 曲库里的全部歌曲
+shortcut-artists-note = 曲库里的全部艺人
+shortcut-playlists-note = 上次查看的那张列表
+shortcut-search-note = 直接输入要找的内容
+shortcut-favourites-note = 收藏的歌曲、专辑和艺人
+shortcut-stage-note = 再按一次回到原来的页面
+shortcut-settings-note = 上次查看的那个分区
 
 ## 不能修改的按键。
 

@@ -8,7 +8,7 @@ use super::{PlaybackMode, PlayerApp, TimelineInteraction, egui, theme, tr};
 use crate::library::catalog::{Catalog, Song};
 use crate::library::{MediaInfo, Origin};
 use crate::playlist_ui::codec_label;
-use crate::shortcuts::Action;
+use crate::shortcuts::{Action, Shortcuts};
 pub(super) use crate::ui_kit::NAV_CELL_HEIGHT as CELL;
 use crate::ui_kit::{menu, table};
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
@@ -59,20 +59,60 @@ pub(super) enum Page {
     Settings,
 }
 
-/// The rail cell a page belongs to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Destination {
-    Albums,
-    Songs,
-    Artists,
-    Playlists,
-    Favourites,
-    Search,
-    Stage,
-    Settings,
-}
+/// A cell of the rail: the page it opens, its icon and name, and the key that
+/// opens the same page.
+type RailCell = (Page, Icon, fn() -> String, Action);
+
+/// From top to bottom. The last one stands at the foot.
+static RAIL: [RailCell; 8] = [
+    (
+        Page::Albums,
+        Icon::Albums,
+        tr::nav_albums,
+        Action::OpenAlbums,
+    ),
+    (Page::Songs, Icon::Songs, tr::nav_songs, Action::OpenSongs),
+    (
+        Page::Artists,
+        Icon::Artists,
+        tr::nav_artists,
+        Action::OpenArtists,
+    ),
+    (
+        Page::Playlists,
+        Icon::Playlists,
+        tr::nav_playlists,
+        Action::OpenPlaylists,
+    ),
+    (
+        Page::Search,
+        Icon::Search,
+        tr::nav_search,
+        Action::OpenSearch,
+    ),
+    (
+        Page::Favourites,
+        Icon::Favourite,
+        tr::nav_favourites,
+        Action::OpenFavourites,
+    ),
+    (Page::Stage, Icon::Stage, tr::nav_stage, Action::OpenStage),
+    (
+        Page::Settings,
+        Icon::Settings,
+        tr::nav_settings,
+        Action::OpenSettings,
+    ),
+];
 
 impl Page {
+    /// The page that a key opens, if it opens one.
+    pub fn of(action: Action) -> Option<Self> {
+        RAIL.iter()
+            .find(|(.., key)| *key == action)
+            .map(|(page, ..)| page.clone())
+    }
+
     /// Renaming an album or setting its artist can change its session key.
     /// Follow the member tracks, including copies, while their IDs still match.
     fn follow_album(&mut self, old: &Catalog, new: &Catalog) {
@@ -101,16 +141,12 @@ impl Page {
         };
     }
 
-    fn destination(&self) -> Destination {
+    /// Whether this page belongs to the rail's cell for `page`.
+    fn under(&self, page: &Self) -> bool {
         match self {
-            Self::Albums | Self::Album(_) => Destination::Albums,
-            Self::Songs => Destination::Songs,
-            Self::Artists | Self::Artist(_) => Destination::Artists,
-            Self::Playlists => Destination::Playlists,
-            Self::Favourites => Destination::Favourites,
-            Self::Search => Destination::Search,
-            Self::Stage => Destination::Stage,
-            Self::Settings => Destination::Settings,
+            Self::Album(_) => *page == Self::Albums,
+            Self::Artist(_) => *page == Self::Artists,
+            own => own == page,
         }
     }
 }
@@ -167,6 +203,15 @@ impl Shell {
         self.pages.leave_page();
         self.back.clear();
         self.page = page;
+    }
+    /// Go to a page by its key. The rail is not on the stage, so there the
+    /// stage's own key is the way back.
+    pub fn follow_key(&mut self, page: Page) {
+        if page == Page::Stage && self.page == Page::Stage {
+            self.leave_stage();
+        } else {
+            self.open(page);
+        }
     }
     /// Open a detail page that can return to this one.
     pub fn push(&mut self, page: Page) {
@@ -468,6 +513,15 @@ fn bare_icon_button(
     response
 }
 
+/// Tell screen readers the key that does the same as a control.
+fn announce_key(control: &egui::Response, keys: &Shortcuts, action: Action) {
+    if let Some(key) = keys.label(action) {
+        control.ctx.accesskit_node_builder(control.id, |node| {
+            node.set_keyboard_shortcut(key);
+        });
+    }
+}
+
 fn hline(painter: &egui::Painter, left: f32, right: f32, y: f32, colour: Color32) {
     painter.line_segment(
         [pos2(left, y - 0.5), pos2(right, y - 0.5)],
@@ -562,7 +616,7 @@ impl PlayerApp {
     /// 58 px list cells and, at the bottom, the playback bar.
     pub(super) fn draw_rail(&mut self, root: &mut egui::Ui) {
         let playing = self.demo || self.cursor.is_some();
-        let current = self.shell.page.destination();
+        let keys = self.preferences.shortcuts;
         let mut chosen = None;
         egui::Panel::left("rail")
             .exact_size(RAIL_WIDTH)
@@ -584,28 +638,7 @@ impl PlayerApp {
                 crate::app_icon::paint(&painter, header.center(), 16.);
                 let mut top = area.top() + TOP_BAND;
                 hline(&painter, area.left(), area.right() - 1.0, top, theme::RULE);
-                let cells = [
-                    (Destination::Albums, Icon::Albums, tr::nav_albums()),
-                    (Destination::Songs, Icon::Songs, tr::nav_songs()),
-                    (Destination::Artists, Icon::Artists, tr::nav_artists()),
-                    (Destination::Playlists, Icon::Playlists, tr::nav_playlists()),
-                    (Destination::Search, Icon::Search, tr::nav_search()),
-                    (
-                        Destination::Favourites,
-                        Icon::Favourite,
-                        tr::nav_favourites(),
-                    ),
-                    (Destination::Stage, Icon::Stage, tr::nav_stage()),
-                ];
-                for (destination, icon, label) in cells {
-                    let rect = Rect::from_min_size(pos2(area.left(), top), vec2(width, CELL));
-                    let dot = destination == Destination::Stage && playing;
-                    if rail_cell(ui, rect, icon, &label, current == destination, dot).clicked() {
-                        chosen = Some(destination);
-                    }
-                    top += CELL;
-                }
-                let settings = Rect::from_min_max(
+                let foot = Rect::from_min_max(
                     pos2(area.left(), area.bottom() - BOTTOM_BAND + 1.0),
                     pos2(area.left() + width, area.bottom()),
                 );
@@ -613,33 +646,47 @@ impl PlayerApp {
                     &painter,
                     area.left(),
                     area.right() - 1.0,
-                    settings.top(),
+                    foot.top(),
                     theme::RULE,
                 );
-                if rail_cell(
-                    ui,
-                    settings,
-                    Icon::Settings,
-                    &tr::nav_settings(),
-                    current == Destination::Settings,
-                    false,
-                )
-                .clicked()
-                {
-                    chosen = Some(Destination::Settings);
+                for (page, icon, name, key) in &RAIL {
+                    let rect = if *page == Page::Settings {
+                        foot
+                    } else {
+                        Rect::from_min_size(pos2(area.left(), top), vec2(width, CELL))
+                    };
+                    top += CELL;
+                    let name = name();
+                    let selected = self.shell.page.under(page);
+                    let dot = *page == Page::Stage && playing;
+                    let cell = rail_cell(ui, rect, *icon, &name, selected, dot);
+                    announce_key(&cell, &keys, *key);
+                    // The name is there to read, and only a key adds to it.
+                    if keys.label(*key).is_some() {
+                        // Beside the rail, not over the next cell.
+                        let mut tip = egui::Tooltip::for_enabled(&cell);
+                        tip.popup = tip.popup.align(egui::RectAlign::RIGHT);
+                        tip.show(|ui| ui.label(keys.hint(&name, [*key])));
+                    }
+                    if cell.clicked() {
+                        chosen = Some(page);
+                    }
                 }
             });
-        if let Some(destination) = chosen {
-            self.shell.open(match destination {
-                Destination::Albums => Page::Albums,
-                Destination::Songs => Page::Songs,
-                Destination::Artists => Page::Artists,
-                Destination::Playlists => Page::Playlists,
-                Destination::Favourites => Page::Favourites,
-                Destination::Search => Page::Search,
-                Destination::Stage => Page::Stage,
-                Destination::Settings => Page::Settings,
-            });
+        if let Some(page) = chosen {
+            self.shell.open(page.clone());
+        }
+    }
+
+    /// The way back from the stage, for which its own key does as well.
+    pub(super) fn stage_back_button(&mut self, ui: &mut egui::Ui, place: Rect) {
+        let name = tr::shell_back_to_library();
+        let keys = self.preferences.shortcuts;
+        let button = bare_icon_button(ui, place, Icon::Back, true, false, false, &name);
+        announce_key(&button, &keys, Action::OpenStage);
+        let hint = keys.hint(&name, [Action::OpenStage]);
+        if button.on_hover_text(hint).clicked() {
+            self.shell.leave_stage();
         }
     }
 
@@ -740,7 +787,11 @@ impl PlayerApp {
         );
         if ui
             .interact(thumb, ui.id().with("open-stage"), Sense::click())
-            .on_hover_text(tr::shell_open_stage())
+            .on_hover_text(
+                self.preferences
+                    .shortcuts
+                    .hint(&tr::shell_open_stage(), [Action::OpenStage]),
+            )
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .clicked()
         {
@@ -985,11 +1036,7 @@ impl PlayerApp {
         ] {
             let primary = shortcut == Action::PlayPause;
             let button = bare_icon_button(ui, at(slot), icon, enabled, false, primary, &name);
-            if let Some(key) = keys.label(shortcut) {
-                ui.ctx().accesskit_node_builder(button.id, |node| {
-                    node.set_keyboard_shortcut(key);
-                });
-            }
+            announce_key(&button, &keys, shortcut);
             if button.on_hover_text(keys.hint(&name, [shortcut])).clicked() {
                 action = super::transport::command(shortcut);
             }
@@ -1628,6 +1675,9 @@ fn rail_cell(
     let response = ui
         .interact(rect, ui.id().with(("rail", label)), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand);
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::Button, true, selected, label)
+    });
     let painter = ui.painter();
     let fill = if selected {
         theme::SURFACE

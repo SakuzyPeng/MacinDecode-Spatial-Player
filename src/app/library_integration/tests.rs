@@ -10,6 +10,7 @@ mod export_layout;
 mod head_hold;
 mod library_scan;
 mod listener_view;
+mod page_keys;
 mod screens;
 #[cfg(macinrender_output)]
 mod settings;

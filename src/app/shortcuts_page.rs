@@ -23,8 +23,9 @@ struct Waiting {
 #[derive(Default)]
 pub(super) struct KeyChange {
     waiting: Option<Waiting>,
-    /// A press belongs to the recorder through its release, even when the
-    /// first event finished recording and the new binding allows repeats.
+    /// Keys that are still down and have done what they were pressed for. A
+    /// press belongs to the recorder, or to the jump to a page, through its
+    /// release: what the key repeats and types meanwhile goes nowhere.
     captured: HashSet<Key>,
 }
 
@@ -33,6 +34,11 @@ impl KeyChange {
         self.waiting
             .as_ref()
             .filter(|waiting| waiting.action == action)
+    }
+
+    /// Nothing more comes of this press, however long the key stays down.
+    pub(super) fn spend(&mut self, key: Key, physical: Option<Key>) {
+        self.captured.insert(physical.unwrap_or(key));
     }
 
     fn stop(&mut self, ctx: &egui::Context) {
@@ -55,8 +61,11 @@ impl KeyChange {
             return false;
         }
         let mut pressed = Vec::new();
+        // What a key types comes right after its press.
+        let mut spent = false;
         ctx.input_mut(|input| {
             input.events.retain(|event| {
+                let typed = std::mem::take(&mut spent);
                 pressed.push(match event {
                     Event::Key {
                         key,
@@ -70,13 +79,15 @@ impl KeyChange {
                             return !self.captured.remove(&place) && !recording;
                         }
                         if !recording {
-                            return !self.captured.contains(&place);
+                            spent = self.captured.contains(&place);
+                            return !spent;
                         }
                         if !self.captured.insert(place) || *repeat {
                             return false;
                         }
                         (*key, *physical_key, *modifiers)
                     }
+                    Event::Text(_) if typed => return false,
                     _ if !recording => return true,
                     // The clipboard's keys arrive as what they do.
                     Event::Copy => (Key::C, None, egui::Modifiers::COMMAND),
@@ -163,6 +174,7 @@ impl PlayerApp {
         }
         form::end_group(ui);
         let listener = tr::shortcuts_listener_hint();
+        let pages = tr::shortcuts_pages_hint(shortcuts::held_label(egui::Modifiers::COMMAND));
         for (hint, group) in [
             (
                 "",
@@ -182,6 +194,19 @@ impl PlayerApp {
                     Action::LookDown,
                     Action::Recenter,
                     Action::Hold,
+                ],
+            ),
+            (
+                &pages,
+                &[
+                    Action::OpenAlbums,
+                    Action::OpenSongs,
+                    Action::OpenArtists,
+                    Action::OpenPlaylists,
+                    Action::OpenSearch,
+                    Action::OpenFavourites,
+                    Action::OpenStage,
+                    Action::OpenSettings,
                 ],
             ),
         ] {

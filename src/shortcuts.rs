@@ -1,6 +1,7 @@
-//! The keys the main window answers to, in one table. Playback and the
-//! listener look theirs up here, the settings change it, and whatever names a
-//! key on screen asks it, so a key has one meaning and no text an old one.
+//! The keys the main window answers to, in one table. Playback, the listener
+//! and the pages look theirs up here, the settings change it, and whatever
+//! names a key on screen asks it, so a key has one meaning and no text an old
+//! one.
 //!
 //! Keys that belong to a list, a dialog or a field are not in it. They stay
 //! with what they act on, and [`Chord::reserved`] keeps them free.
@@ -31,11 +32,20 @@ pub enum Action {
     LookDown,
     Recenter,
     Hold,
+    /// The pages, as the rail lists them. They come without a key.
+    OpenAlbums,
+    OpenSongs,
+    OpenArtists,
+    OpenPlaylists,
+    OpenSearch,
+    OpenFavourites,
+    OpenStage,
+    OpenSettings,
 }
 
 impl Action {
     /// In the order the settings list them.
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 23] = [
         Self::PlayPause,
         Self::Backward,
         Self::Forward,
@@ -51,6 +61,14 @@ impl Action {
         Self::LookDown,
         Self::Recenter,
         Self::Hold,
+        Self::OpenAlbums,
+        Self::OpenSongs,
+        Self::OpenArtists,
+        Self::OpenPlaylists,
+        Self::OpenSearch,
+        Self::OpenFavourites,
+        Self::OpenStage,
+        Self::OpenSettings,
     ];
 
     /// What it is saved under.
@@ -71,6 +89,14 @@ impl Action {
             Self::LookDown => "look-down",
             Self::Recenter => "recenter",
             Self::Hold => "hold",
+            Self::OpenAlbums => "open-albums",
+            Self::OpenSongs => "open-songs",
+            Self::OpenArtists => "open-artists",
+            Self::OpenPlaylists => "open-playlists",
+            Self::OpenSearch => "open-search",
+            Self::OpenFavourites => "open-favourites",
+            Self::OpenStage => "open-stage",
+            Self::OpenSettings => "open-settings",
         }
     }
 
@@ -110,6 +136,14 @@ impl Action {
             Self::LookDown => Chord::bare(Key::ArrowDown),
             Self::Recenter => Chord::bare(Key::R),
             Self::Hold => Chord::bare(Key::H),
+            Self::OpenAlbums
+            | Self::OpenSongs
+            | Self::OpenArtists
+            | Self::OpenPlaylists
+            | Self::OpenSearch
+            | Self::OpenFavourites
+            | Self::OpenStage
+            | Self::OpenSettings => return [None; SLOTS],
         };
         [Some(first), None]
     }
@@ -142,6 +176,14 @@ impl Action {
             Self::LookDown => tr::shortcut_look_down(),
             Self::Recenter => tr::shortcut_recenter(),
             Self::Hold => tr::shortcut_hold(),
+            Self::OpenAlbums => tr::shortcut_go_to(tr::nav_albums()),
+            Self::OpenSongs => tr::shortcut_go_to(tr::nav_songs()),
+            Self::OpenArtists => tr::shortcut_go_to(tr::nav_artists()),
+            Self::OpenPlaylists => tr::shortcut_go_to(tr::nav_playlists()),
+            Self::OpenSearch => tr::shortcut_go_to(tr::nav_search()),
+            Self::OpenFavourites => tr::shortcut_go_to(tr::nav_favourites()),
+            Self::OpenStage => tr::shortcut_go_to(tr::nav_stage()),
+            Self::OpenSettings => tr::shortcut_go_to(tr::nav_settings()),
         }
     }
 
@@ -159,6 +201,14 @@ impl Action {
             Self::LookUp | Self::LookDown => tr::shortcut_look_note(),
             Self::Recenter => tr::shortcut_recenter_note(),
             Self::Hold => tr::shortcut_hold_note(),
+            Self::OpenAlbums => tr::shortcut_albums_note(),
+            Self::OpenSongs => tr::shortcut_songs_note(),
+            Self::OpenArtists => tr::shortcut_artists_note(),
+            Self::OpenPlaylists => tr::shortcut_playlists_note(),
+            Self::OpenSearch => tr::shortcut_search_note(),
+            Self::OpenFavourites => tr::shortcut_favourites_note(),
+            Self::OpenStage => tr::shortcut_stage_note(),
+            Self::OpenSettings => tr::shortcut_settings_note(),
         }
     }
 }
@@ -233,6 +283,22 @@ impl Chord {
                 ..self.held
             },
         })
+    }
+
+    /// Whether a text field has a use for it while someone types. What is
+    /// held with Command writes nothing, but it moves the cursor and undoes.
+    pub fn belongs_to_text(self) -> bool {
+        match self.key {
+            Key::ArrowLeft
+            | Key::ArrowRight
+            | Key::ArrowUp
+            | Key::ArrowDown
+            | Key::Home
+            | Key::End
+            | Key::Y
+            | Key::Z => true,
+            key => !self.held.command && !(Key::F1..=Key::F35).contains(&key),
+        }
     }
 
     /// Lists, dialogs and fields go by these keys, and egui itself by the
@@ -607,9 +673,13 @@ mod tests {
                 1
             );
             for (slot, chord) in keys.keys(action).iter().enumerate() {
-                let chord = chord.expect("a usual key in every place");
-                assert_eq!(keys.refusal(action, slot, chord), None, "{action:?}");
-                assert_eq!(keys.find(chord), Some((action, false)));
+                // Only the pages come without a key.
+                let page = index >= Action::OpenAlbums as usize;
+                assert_eq!(chord.is_none(), page, "{action:?}");
+                if let Some(chord) = *chord {
+                    assert_eq!(keys.refusal(action, slot, chord), None, "{action:?}");
+                    assert_eq!(keys.find(chord), Some((action, false)));
+                }
             }
         }
         assert_eq!(keys.changed(), 0);
@@ -686,6 +756,31 @@ mod tests {
         );
         // By their place alone, keys mean nothing.
         assert_eq!(shift(Key::Q, Key::Slash), None);
+    }
+
+    /// What a text field does not write, move or undo with goes on working
+    /// while someone types.
+    #[test]
+    fn a_text_field_has_a_use_for_most_keys_but_not_for_all() {
+        for (chord, text) in [
+            (key(Key::S, &[]), true),
+            (key(Key::S, &["shift"]), true),
+            // On a Mac these write signs and move the cursor.
+            (key(Key::S, &["alt"]), true),
+            (key(Key::F, &["ctrl"]), true),
+            (key(Key::Space, &[]), true),
+            (key(Key::ArrowLeft, &["command"]), true),
+            (key(Key::End, &["command", "shift"]), true),
+            (key(Key::Z, &["command"]), true),
+            (key(Key::Num1, &["command"]), false),
+            (key(Key::F, &["command", "shift"]), false),
+            (key(Key::Comma, &["command", "alt"]), false),
+            (key(Key::F1, &[]), false),
+            (key(Key::F12, &["shift"]), false),
+            (key(Key::F35, &[]), false),
+        ] {
+            assert_eq!(chord.belongs_to_text(), text, "{chord:?}");
+        }
     }
 
     #[test]
@@ -790,6 +885,13 @@ mod tests {
         ] {
             assert_eq!(read(text), usual, "{text}");
         }
+        // A page has a key only as long as it is given one.
+        let mut keys = usual;
+        keys.assign(Action::OpenSearch, 0, key(Key::F, &["command"]));
+        assert_eq!(write(&keys), r#"{"open-search":["Command+F"]}"#);
+        assert_eq!(read(&write(&keys)), keys);
+        keys.reset(Action::OpenSearch);
+        assert_eq!((keys.keys(Action::OpenSearch), keys), (&[None][..], usual));
         // A key of the listener's choice comes before a usual one.
         let keys = read(r#"{"next":["J"]}"#);
         assert_eq!(keys.find(key(Key::J, &[])), Some((Action::Next, false)));

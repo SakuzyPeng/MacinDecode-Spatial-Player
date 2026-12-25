@@ -85,6 +85,20 @@ impl SongOrder {
     }
 }
 
+/// Who has the keyboard on the search page.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum SearchFocus {
+    /// The field takes it as soon as it is drawn: whoever comes to this page
+    /// wants to type.
+    #[default]
+    Wanted,
+    /// The field has it whenever nothing else does.
+    Held,
+    /// Escape has given it up, so that single letters are keys of the window
+    /// again.
+    Left,
+}
+
 /// What the pages remember between frames. Nothing here is stored.
 #[derive(Default)]
 pub(super) struct State {
@@ -96,7 +110,7 @@ pub(super) struct State {
     saved_artists: artists::Selection,
     artist_order: Cache,
     query: String,
-    focus_search: bool,
+    search_focus: SearchFocus,
     /// Leave the clicked row on screen until a second click can no longer
     /// turn the navigation into playback.
     pending_open: Option<(Page, f64)>,
@@ -229,6 +243,7 @@ impl State {
         self.pending_open = None;
         self.selection.clear();
         self.dialog = None;
+        self.search_focus = SearchFocus::default();
     }
 
     #[cfg(test)]

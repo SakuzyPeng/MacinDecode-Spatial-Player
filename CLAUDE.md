@@ -250,16 +250,18 @@ each frame.
 
 The keys the main window answers to on every page are one table, `shortcuts::Shortcuts`, edited under Settings →
 Shortcuts (`app::shortcuts_page`) and stored in `preferences.shortcuts`. `PlayerApp::read_keys` reads them in `ui()`
-before the panels, for playback, the volume and the stage's view (`transport_shortcuts` in `app/transport.rs`) and for
-the listener (`app/head_puck.rs`). All give way to menus, modals and other windows. Playback keys also give way to
-text entry and timeline drags, and still work with a focused table row. Listener keys require
-`egui_wants_keyboard_input()` to be false. A new global key is a new `Action` with its usual key, never an
-`egui::Key` compared on the spot, and text that names a key asks `Shortcuts::label` or `hint` instead of spelling it in
-the catalog. Other keys belong to one place — selection keys in the song and playlist tables, Escape on the stage
-column and in Manage playlists, Space and Escape in the export window (`export_window/timeline.rs`) — and check for an
-open popup or modal where they could act underneath one, inside a page with `ui_kit::menu::has_keys`, since a menu
-drawn earlier in the pass has closed on the same press by then. `Chord::reserved` keeps those of the main window, and
-egui's own for zooming and quitting, out of the table; add to it when a list or a dialog gets another key.
+before the panels, for playback, the volume, the stage's view and the pages (`transport_shortcuts` in
+`app/transport.rs`) and for the listener (`app/head_puck.rs`). All give way to menus, modals and other windows. The
+former also give way to timeline drags and, for every chord a text field has a use for (`Chord::belongs_to_text`), to
+text entry, and still work with a focused table row. Listener keys require `egui_wants_keyboard_input()` to be false. A
+new global key is a new `Action` with its usual key, never an `egui::Key` compared on the spot, and text that names a
+key asks `Shortcuts::label` or `hint` instead of spelling it in the catalog. The pages' actions have no usual key; each
+stands beside its page in `shell::RAIL`, the one table of the navigation rail, so a new page gets both there. Other keys
+belong to one place — selection keys in the song and playlist tables, Escape on the stage column, in the search field
+and in Manage playlists, Space and Escape in the export window (`export_window/timeline.rs`) — and check for an open
+popup or modal where they could act underneath one, inside a page with `ui_kit::menu::has_keys`, since a menu drawn
+earlier in the pass has closed on the same press by then. `Chord::reserved` keeps those of the main window, and egui's
+own for zooming and quitting, out of the table; add to it when a list or a dialog gets another key.
 
 Every transport control goes through `app::transport` (`run_transport`): the playback bar, the keys and the
 system's media controls. `app::system_media` holds one system session for the main window. Its native callbacks

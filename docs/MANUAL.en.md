@@ -78,14 +78,22 @@ These are the default keys. Change any of them under **Settings → Shortcuts**.
 | Turn left / right | `←` / `→` | `←` / `→` |
 | Look up / down | `↑` / `↓` | `↑` / `↓` |
 | Recenter / hold orientation | `R` / `H` | `R` / `H` |
+| Go to Albums, Songs, Artists, Playlists, Search, Favourites, Stage or Settings | Not set | Not set |
 
-They work on every page of the main window. Text and number fields, open menus and modal dialogs keep their keyboard input.
+They work on every page of the main window. Open menus and modal dialogs keep their keyboard input, and so do text and
+number fields. While you type, the shortcuts for playback, the volume and the pages still work if they include `⌘`
+(`Ctrl` on Windows and Linux) or are function keys such as `F1`. Combinations that move the cursor or undo belong to
+the text.
 Turning, recentering and holding need the player to be in charge of the orientation: see
 [Head tracking and listener orientation](#head-tracking-and-listener-orientation).
 The volume moves by 5%, and keeps going while the key is held down. Its button shows the percentage for a moment.
 Turning the volume up ends a mute, turning it down does not.
 **Next view** works on the stage. It goes through the toolbar's presets in order: `ISO`, `TOP`, `BACK`, `SIDE` and
 `POV`. From an angle you dragged to, it starts at `ISO`.
+Going to a page does what a click in the navigation rail does. Set a key for the pages you want. Hovering over the
+page in the rail then shows it. On the stage, press the stage's key again to go back to where you came from.
+After going to **Search** you can type right away. The cursor stays in the search field until you press Esc, and then
+single letters and digits are shortcuts again. Press the key for Search or click the field to type on.
 When the timeline is seekable, **−5** and **+5** beside Play make the same jumps. Repeated presses add up to the earliest seekable position or the end of the track. Seeking while paused leaves playback paused.
 
 **To change a key,** click its box and press the new key or combination. It works at once, and tooltips name the new one.
@@ -97,7 +105,8 @@ two keys, every other action has one.
 - Esc, Enter, Tab, Delete and Backspace are kept for lists, dialogs and the window, and so are the combinations for
   selecting all, the clipboard, the interface's size and quitting. The bottom of the page lists the usual ones.
 - With `Shift`, a turn takes a step of 1°, so its key cannot include `Shift`.
-- **Reset** appears beside an action whose key you changed. **Reset all** brings back every default.
+- **Reset** appears beside an action whose key you changed. **Reset all** brings back every default and clears the keys
+  for the pages.
 
 ### System media controls
 
