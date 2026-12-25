@@ -1846,8 +1846,7 @@ impl PlayerApp {
             body = body.with_max_y(bar.top());
         }
         let mut focused = false;
-        let keyboard =
-            !egui::Popup::is_any_open(ui.ctx()) && ui.memory(|m| m.top_modal_layer().is_none());
+        let keyboard = !menu::has_keys(ui.ctx()) && ui.memory(|m| m.top_modal_layer().is_none());
         let ctx = ui.ctx().clone();
         let events = table(
             ui,

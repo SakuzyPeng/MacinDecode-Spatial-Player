@@ -131,7 +131,7 @@ pub fn contents(
     // rows, and retain keyboard focus independently of pointer hover.
     let enter_pressed = ui.input(|input| input.key_pressed(egui::Key::Enter));
     let keyboard_allowed =
-        !egui::Popup::is_any_open(ui.ctx()) && ui.memory(|m| m.top_modal_layer().is_none());
+        !menu::has_keys(ui.ctx()) && ui.memory(|m| m.top_modal_layer().is_none());
     ui.scope_builder(
         egui::UiBuilder::new()
             .max_rect(rect)

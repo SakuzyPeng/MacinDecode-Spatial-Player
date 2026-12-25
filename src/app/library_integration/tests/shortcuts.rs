@@ -698,6 +698,46 @@ fn the_view_key_goes_round_the_presets_on_the_stage_and_nowhere_else() {
     assert_eq!(window.answers(Key::V, Modifiers::NONE), !page);
 }
 
+/// The playback bar is drawn before the page, so its menus have closed by the
+/// time the page looks at the key.
+#[test]
+fn escape_closes_a_menu_of_the_playback_bar_and_nothing_else() {
+    let mut window = Window::new();
+    let close_menu = |window: &mut Window| {
+        let output = window.draw(vec![]);
+        window.click_at(middle(&output, &tr::transport_volume("80")));
+        assert!(egui::Popup::is_any_open(&window.ctx));
+        let output = window.press(Key::Escape, Modifiers::NONE);
+        assert!(!egui::Popup::is_any_open(&window.ctx));
+        output
+    };
+    window.app.library.catalog = Arc::new(screens::sample_catalog());
+    window.app.shell.open(shell::Page::Songs);
+    window.draw(vec![]);
+    let output = window.draw(vec![]);
+    window.click_at(visible_label(&output, "Ambient Works 0").center());
+    let path = "/m/Artist Ambient Works/Ambient Works/0.m4a";
+    assert!(says(&close_menu(&mut window), path));
+    assert!(!says(&window.press(Key::Escape, Modifiers::NONE), path));
+
+    window.app.shell.open(shell::Page::Playlists);
+    let list = window.app.library.desired_browse.unwrap();
+    let file = window.dir.path().join("first.ac4");
+    window.app.library.mutate(Mutation::Add(list, vec![file]));
+    settle(&mut window.app, &window.ctx);
+    let entry = window.app.library.browse.as_ref().unwrap().entries[0].id;
+    window.app.browse.selected.insert(entry);
+    close_menu(&mut window);
+    assert!(window.app.browse.selected.contains(&entry));
+    window.press(Key::Escape, Modifiers::NONE);
+    assert!(window.app.browse.selected.is_empty());
+
+    window.click(&tr::playlist_manage());
+    let managing = |output: &egui::FullOutput| says(output, &tr::playlist_done());
+    assert!(managing(&close_menu(&mut window)));
+    assert!(!managing(&window.press(Key::Escape, Modifiers::NONE)));
+}
+
 /// The names, notes and keys of every state, in the widths the page has.
 #[test]
 fn every_state_of_the_page_fits() {

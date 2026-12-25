@@ -257,8 +257,9 @@ text entry and timeline drags, and still work with a focused table row. Listener
 `egui::Key` compared on the spot, and text that names a key asks `Shortcuts::label` or `hint` instead of spelling it in
 the catalog. Other keys belong to one place — selection keys in the song and playlist tables, Escape on the stage
 column and in Manage playlists, Space and Escape in the export window (`export_window/timeline.rs`) — and check for an
-open popup or modal where they could act underneath one. `Chord::reserved` keeps those of the main window, and egui's
-own for zooming and quitting, out of the table; add to it when a list or a dialog gets another key.
+open popup or modal where they could act underneath one, inside a page with `ui_kit::menu::has_keys`, since a menu
+drawn earlier in the pass has closed on the same press by then. `Chord::reserved` keeps those of the main window, and
+egui's own for zooming and quitting, out of the table; add to it when a list or a dialog gets another key.
 
 Every transport control goes through `app::transport` (`run_transport`): the playback bar, the keys and the
 system's media controls. `app::system_media` holds one system session for the main window. Its native callbacks

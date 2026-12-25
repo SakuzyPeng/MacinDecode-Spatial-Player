@@ -53,6 +53,12 @@ fn inset(ui: &Ui) -> f32 {
     ui.spacing().button_padding.x
 }
 
+/// Whether the keys of this pass are for a menu: one that is open, or one
+/// that was drawn earlier in the pass and has closed on them.
+pub fn has_keys(ctx: &egui::Context) -> bool {
+    Popup::is_any_open(ctx) || ctx.any_popup_open()
+}
+
 /// The menu of a boxed trigger, at least as wide as the trigger.
 pub fn show<R>(trigger: &Response, contents: impl FnOnce(&mut Ui) -> R) -> Option<R> {
     aligned(trigger, trigger.rect, RectAlign::BOTTOM_START, contents)

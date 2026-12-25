@@ -19,7 +19,7 @@ use crate::playlist::MediaId;
 use std::collections::HashMap;
 
 /// A small library: an album with versions, a compilation, loose files.
-fn sample_catalog() -> catalog::Catalog {
+pub(super) fn sample_catalog() -> catalog::Catalog {
     let mut rows = Vec::new();
     let mut next = 1;
     let mut row = |path: &str,
