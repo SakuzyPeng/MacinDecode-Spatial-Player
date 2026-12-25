@@ -298,8 +298,9 @@ and the menus change it through `Mutation::Queue(QueueEdit)` (`PlayerApp::enqueu
 list, `store::edit_queue` copies that one, mode included, into the queue first and leaves it alone.
 Entry IDs differ in the copy, so `PlaybackCursor::follow` and `PlayerApp::follow_queue` carry the cursor, its anchors and
 the shuffle history over by media ID, without reopening the decoder or the output. The receipt (`Notice::Queue`) counts
-only while playback still follows the list the edit was made from, and no periodic checkpoint is saved before it is here:
-an older one would move the cursor in the database back to the saved list, and the next edit would copy that again.
+only while playback still follows the list the edit was made from. The first edit while idle sets the paused cursor in
+the transaction. Only an explicit selection replaces the session. A periodic or final checkpoint updates the browsed
+list and the playhead of the same file, leaving the committed queue and cursor intact even before the receipt arrives.
 `SessionState.queued` holds what was queued by hand and has yet to play. Shuffle takes those songs first, and they stay
 when other music is played (`docs/PLAYLISTS.md`, 播放队列).
 

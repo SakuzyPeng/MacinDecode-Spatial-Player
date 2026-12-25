@@ -354,7 +354,7 @@ impl PlayerApp {
             if self.demo {
                 *cursor = Some(PlaybackCursor::new(list.summary.id, entry));
             } else {
-                self.activate_entry(list.summary.id, entry, false, false);
+                self.open_entry(list.summary.id, entry, false, false, Vec::new());
             }
         }
         let current = self.playback_cursor().map(|cursor| cursor.entry.media);
@@ -615,6 +615,23 @@ impl PlayerApp {
     ) {
         let queued = self.queued_after(list, &entry);
         self.save_checkpoint();
+        if !automatic {
+            self.library.cancel_pending_play();
+        }
+        self.open_entry(list, entry, playing, automatic, queued);
+        self.library.select(self.checkpoint.clone());
+    }
+
+    /// Opening the file for a library receipt must not send the selection
+    /// back to the worker. It may already have applied another queue edit.
+    fn open_entry(
+        &mut self,
+        list: PlaylistId,
+        entry: Entry,
+        playing: bool,
+        automatic: bool,
+        queued: Vec<MediaId>,
+    ) {
         self.demo = false;
         self.output.pause();
         if let Some(previous) = self.pending_output_change.take() {
@@ -637,7 +654,6 @@ impl PlayerApp {
         self.marked_failure_key = None;
         self.automatic_candidate = automatic;
         if !automatic {
-            self.library.cancel_pending_play();
             self.failed_candidates.clear();
             self.shuffle_history.clear();
         }
@@ -659,7 +675,8 @@ impl PlayerApp {
         {
             self.inspection.retry_source(source);
         }
-        self.save_checkpoint();
+        self.last_session_save = Instant::now();
+        self.last_saved_intent = self.playback_intent;
     }
     pub(super) fn effective_playback_mode(&self) -> PlaybackMode {
         if self.demo {
@@ -956,7 +973,7 @@ impl PlayerApp {
                 .as_ref()
                 .and_then(MediaSource::cached_stamp);
         }
-        self.library.save_session(self.checkpoint.clone());
+        self.library.checkpoint(&self.checkpoint);
         self.last_session_save = Instant::now();
         self.last_saved_intent = self.playback_intent;
     }
@@ -992,11 +1009,9 @@ impl PlayerApp {
         {
             self.save_browse_now();
         }
-        // An edit of the queue moves the cursor in the database first. Until
-        // the receipt is here, a checkpoint would move it back.
         let due = self.last_saved_intent != self.playback_intent
             || now.duration_since(self.last_session_save) >= Duration::from_secs(5);
-        if force || due && !self.library.busy() {
+        if force || due {
             self.save_checkpoint();
         }
         if self.preferences_dirty_at.is_some() || self.browse_dirty_at.is_some() {

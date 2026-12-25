@@ -10,11 +10,11 @@ use super::probe::{self, Identified, Job, Known, MediaInfo, Probed};
 use super::{Destination, Mutation, schema};
 use crate::media::FileStamp;
 use crate::model::SelectedSource;
-use crate::playlist::RootId;
 use crate::playlist::{
     Entry, EntryId, MediaId, PlaybackMode, PlaylistId, PlaylistSnapshot, PlaylistSummary,
     QueueEdit, QueueOrder, SavedBrowse, SessionState, decode_path, encode_path,
 };
+use crate::playlist::{PlaybackCursor, RootId};
 
 pub(super) type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 pub(super) struct Store {
@@ -1573,17 +1573,27 @@ fn edit_queue(
     }
     let new = read_list(tx, list)?.ok_or("The queue no longer exists")?;
     let added = added.and_then(|id| new.entries.iter().find(|e| e.media == id));
-    let added = added.map(|entry| entry.id);
+    let added_id = added.map(|entry| entry.id);
     if let Some(cursor) = &mut session.cursor {
-        cursor.follow(old.as_deref(), &new, added);
+        cursor.follow(old.as_deref(), &new, added_id);
+    } else if let Some(entry) = added {
+        // The player will load this song paused. Further edits can arrive
+        // before the UI has seen the first receipt, including on shutdown.
+        session.cursor = Some(PlaybackCursor::new(list, entry.clone()));
+        session.frame = 0;
+        session.sample_rate = 0;
+        session.stamp = None;
     }
     session.queued = order.queued;
+    if let Some(cursor) = &session.cursor {
+        session.queued.retain(|&id| id != cursor.entry.media);
+    }
     session.sync_queued(Some(&new));
     Ok(QueueChange {
         from,
         list: new,
         queued: session.queued.clone(),
-        added,
+        added: added_id,
     })
 }
 
@@ -2731,13 +2741,18 @@ mod tests {
         let change = edit(&mut store, add(&[id[0]], false));
         assert_eq!((change.from, songs(&change.list)), (None, vec![id[0]]));
         assert_eq!(change.added, Some(change.list.entries[0].id));
-        assert!(store.session().unwrap().cursor.is_none());
-        edit(&mut store, add(&[id[1]], false));
+        let ready = store.session().unwrap();
+        assert_eq!(ready.cursor.unwrap().entry.media, id[0]);
+        assert!(ready.queued.is_empty());
+        let second = edit(&mut store, add(&[id[1]], false));
+        assert_eq!(second.from, Some(change.list.summary.id));
+        assert_eq!(second.queued, [id[1]]);
         let change = edit(&mut store, add(&[id[2]], true));
-        assert_eq!(songs(&change.list), [id[2], id[0], id[1]]);
+        assert_eq!(songs(&change.list), [id[0], id[2], id[1]]);
+        assert_eq!(change.queued, [id[2], id[1]]);
         // Nothing to add is no reason to change anything.
         let change = edit(&mut store, add(&[MediaId(999)], true));
-        assert_eq!(songs(&change.list), [id[2], id[0], id[1]]);
+        assert_eq!(songs(&change.list), [id[0], id[2], id[1]]);
         assert_eq!(change.added, None);
     }
 

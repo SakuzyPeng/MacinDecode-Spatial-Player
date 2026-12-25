@@ -819,3 +819,38 @@ fn play_next_order_survives_change_of_playlist() {
     lib.settle();
     assert_eq!(lib.order(), ["five", "a", "b"]);
 }
+
+#[test]
+fn immediate_exit_after_queue_edit() {
+    let mut lib = Library::new();
+    lib.app.play_browsed_entry(lib.songs[0].id);
+    lib.settle();
+    let media = lib.others[0].media;
+    lib.app.add_to_queue(vec![media], true);
+    lib.app.flush_persistence();
+    lib.app.library.shutdown();
+    let Library { app, _dir: dir, .. } = lib;
+    drop(app);
+    let (mut app, ctx) = open(dir.path());
+    settle(&mut app, &ctx);
+    let list = app.library.playing.as_ref().unwrap();
+    assert!(list.summary.now_playing);
+    assert_eq!(app.checkpoint.queued, [media]);
+}
+
+#[test]
+fn idle_rapid_add() {
+    let mut lib = Library::new();
+    let others = lib.others.clone();
+    assert!(lib.app.cursor.is_none());
+    lib.app.add_to_queue(vec![others[0].media], false);
+    lib.app.add_to_queue(vec![others[1].media], false);
+    lib.settle();
+    assert_eq!(lib.order(), ["a", "b"]);
+    lib.queue(&others[2], false);
+    assert_eq!(lib.order(), ["a", "b", "c"]);
+    assert_eq!(
+        lib.app.checkpoint.queued,
+        [others[1].media, others[2].media]
+    );
+}

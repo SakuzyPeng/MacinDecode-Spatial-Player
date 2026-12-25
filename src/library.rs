@@ -129,7 +129,8 @@ enum Command {
     RemoveFiles(Vec<catalog::VersionFile>, Removal),
     OpenContainingFolder(PathBuf),
     Browse(PlaylistId, SavedBrowse),
-    Session(SessionState),
+    Select(SessionState),
+    Checkpoint(Checkpoint),
     Preferences(Box<AppPreferences>),
     FileIndex(crate::file_catalog::Kind, Vec<crate::file_catalog::Entry>),
     /// A batch from the `library-scan` thread, not from the interface.
@@ -139,6 +140,41 @@ enum Command {
     Retry,
     Shutdown,
 }
+
+/// A periodic or final save only owns the playhead and the browsed list.
+/// A queue transaction may already have changed the cursor and pending songs
+/// while its receipt is still on the way to the UI.
+struct Checkpoint {
+    browse: Option<PlaylistId>,
+    media: Option<MediaId>,
+    frame: u64,
+    sample_rate: u32,
+    stamp: Option<crate::media::FileStamp>,
+}
+
+impl Checkpoint {
+    fn apply(self, session: &mut SessionState) {
+        session.browse = self.browse;
+        if self.media == session.cursor.as_ref().map(|c| c.entry.media) {
+            session.frame = self.frame;
+            session.sample_rate = self.sample_rate;
+            session.stamp = self.stamp;
+        }
+    }
+}
+
+/// Retry only a failed write. Replaying an older successful selection would
+/// undo the cursor repair in a subsequent playlist transaction.
+fn save_session(
+    store: &store::Store,
+    unsaved: &mut Option<SessionState>,
+    state: SessionState,
+) -> store::Result<()> {
+    let saved = store.save_session(&state);
+    *unsaved = saved.is_err().then_some(state);
+    saved
+}
+
 /// A measurement thread can wait for the database owner without involving a
 /// UI tick or changing the playlist's pending-edits counter.
 #[cfg(macinrender_output)]
@@ -421,8 +457,17 @@ impl LibraryController {
     pub fn save_browse(&mut self, id: PlaylistId, state: SavedBrowse) {
         self.send(Command::Browse(id, state));
     }
-    pub fn save_session(&mut self, state: SessionState) {
-        self.send(Command::Session(state));
+    pub fn select(&mut self, state: SessionState) {
+        self.send(Command::Select(state));
+    }
+    pub fn checkpoint(&mut self, state: &SessionState) {
+        self.send(Command::Checkpoint(Checkpoint {
+            browse: state.browse,
+            media: state.cursor.as_ref().map(|c| c.entry.media),
+            frame: state.frame,
+            sample_rate: state.sample_rate,
+            stamp: state.stamp.clone(),
+        }));
     }
     pub fn save_preferences(&mut self, prefs: AppPreferences) {
         self.send(Command::Preferences(Box::new(prefs)));
@@ -735,7 +780,7 @@ fn run(
         playing: session.cursor.as_ref().and_then(|c| c.playlist),
     };
     let mut requested_preferences = prefs.clone();
-    let mut requested_session = session.clone();
+    let mut unsaved_session = None;
     emit(Event::Boot(
         Box::new(prefs),
         session,
@@ -982,15 +1027,18 @@ fn run(
                     }
                     preferences.save(&requested_preferences)?;
                     if let Some(store) = &store {
-                        store.save_session(&requested_session)?;
+                        if let Some(state) = &unsaved_session {
+                            store.save_session(state)?;
+                            unsaved_session = None;
+                        }
                     } else {
                         let reopened = store::Store::open(&path)?;
-                        requested_session = reopened.session()?;
-                        watch.browse = requested_session.browse;
-                        watch.playing = requested_session.cursor.as_ref().and_then(|c| c.playlist);
+                        let session = reopened.session()?;
+                        watch.browse = session.browse;
+                        watch.playing = session.cursor.as_ref().and_then(|c| c.playlist);
                         emit(Event::Boot(
                             Box::new(requested_preferences.clone()),
-                            requested_session.clone(),
+                            session,
                             reopened.v1_backup.clone(),
                         ));
                         scan_all(&reopened, &watch);
@@ -1118,6 +1166,7 @@ fn run(
                                 emit(Event::Play(play_serial, list, store.entry(list, entry)?));
                             }
                             if let Some(queue) = change.queue {
+                                unsaved_session = None;
                                 watch.playing = Some(queue.list.summary.id);
                                 emit(Event::Queue(watch.serial, queue));
                             }
@@ -1138,9 +1187,17 @@ fn run(
                             store.save_browse(id, &state)?;
                             Ok(false)
                         }
-                        Command::Session(state) => {
-                            requested_session = state;
-                            store.save_session(&requested_session)?;
+                        Command::Select(state) => {
+                            save_session(store, &mut unsaved_session, state)?;
+                            Ok(false)
+                        }
+                        Command::Checkpoint(position) => {
+                            let mut state = match unsaved_session.take() {
+                                Some(pending) => pending,
+                                None => store.session()?,
+                            };
+                            position.apply(&mut state);
+                            save_session(store, &mut unsaved_session, state)?;
                             Ok(false)
                         }
                         Command::Rescan => {
