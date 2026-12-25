@@ -389,8 +389,10 @@ pub const FLAT_DISTANCE: f32 = 400.0;
 /// The nearest thing the listener's view draws, in world units. Looking down it
 /// is less in a room so large that the listener's own shoulders are nearer.
 pub const LISTENER_NEAR: f32 = 0.03;
-/// How far below the eye there is nothing of the listener yet, in model units.
+/// Minimum drop from the head centre to the clothing, in model units.
 pub const LISTENER_SHOULDERS: f32 = 4.5;
+/// Fade the body out before a moving eye gets this far below the head.
+pub const LISTENER_HEAD_LEEWAY: f32 = 1.25;
 /// Closer than this an object fades, and over this span it is almost gone. Its
 /// cube would otherwise fill the picture as it passes the head.
 pub const LISTENER_CLEAR: f32 = 0.50;

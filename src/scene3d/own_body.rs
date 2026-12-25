@@ -20,9 +20,11 @@ pub(super) fn opacity(stance: Stance, view: &ViewContext) -> f32 {
         return 0.0;
     };
     let arrived = 1.0 - eye.away([0.0; 3]) / params::LISTENER_BODY_REACH;
-    // On the way between the box and a room the listener stands up, and for a
-    // moment their head is not where the eye is.
-    let below = 1.25 - stance.head_away();
+    // While switching rooms the head can move. Flying in from a panned
+    // view can also take the eye through the torso even with the head still
+    // at the origin. Reserve the same clearance used by Listener::near.
+    let drop = (-eye.position[1] / stance.unit).max(0.0);
+    let below = params::LISTENER_HEAD_LEEWAY - stance.head_away() - drop;
     let [x, y, z] = eye.axes[2];
     let share = |angle: f32, [from, to]: [f32; 2]| (angle.to_degrees() - from) / (to - from);
     let down = share(y.asin(), params::LISTENER_BODY_PITCH_DEGREES);
@@ -182,6 +184,36 @@ mod tests {
                 assert!(last >= 1.0, "{preset:?}: {last}");
             }
         }
+    }
+
+    #[test]
+    fn arriving_from_a_panned_view_keeps_the_body_hidden_until_the_eye_clears_it() {
+        let size = vec2(840., 600.);
+        let aspect = size.x / size.y;
+        let stance = standing();
+        let torso = Figure::body_in(stance.seen_from_within())[4];
+        let mut camera = Camera::default();
+        camera.apply_preset(Preset::Back, aspect);
+        camera.advance(1.);
+        camera.pan([0., -1.2 * size.y / camera.ortho_height()], size.y);
+        camera.zoom((0.7 / camera.ortho_height()).ln() / 0.0012);
+        camera.apply_preset(Preset::Listener, aspect);
+        camera.look([0., -45., 0.]);
+        let mut crossed = false;
+        for _ in 0..36 {
+            camera.advance(1. / 60.);
+            let view = view(&camera, size);
+            let eye = view.eye.unwrap().position;
+            if (0..3).all(|i| (eye[i] - torso.centre[i]).abs() < torso.size[i] / 2.) {
+                crossed = true;
+                assert!(opacity(stance, &view) <= 0., "inside torso at {eye:?}");
+            }
+            if opacity(stance, &view) > 0. {
+                assert!(eye[1] > torso.centre[1] + torso.size[1] / 2.);
+            }
+        }
+        assert!(crossed);
+        assert!(opacity(stance, &view(&camera, size)) >= 1.);
     }
 
     /// The eye is where the head is. Between the two views it is not for a

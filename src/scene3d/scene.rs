@@ -174,15 +174,28 @@ pub(super) fn floor_of(room: Option<InRoom<'_>>) -> f32 {
     })
 }
 
+/// Camera clipping and the figure must use the same scale throughout a switch.
+pub(super) fn standing_in(room: Option<InRoom<'_>>) -> Stance {
+    let standing = Stance::standing(FLOOR_Y);
+    room.map_or(standing, |inside| {
+        let unit = mix(
+            standing.unit,
+            inside.view.stance().unit,
+            inside.stages().morph,
+        );
+        Stance::standing_at(floor_of(room), unit)
+    })
+}
+
 /// How the listener stands or sits there, and how large they are.
 pub(super) fn stance_of(room: Option<InRoom<'_>>, stages: Stages) -> Stance {
-    let floor = floor_of(room);
-    let standing = Stance::standing(FLOOR_Y);
-    let standing = room.map_or(standing, |room| {
-        let unit = room.view.stance().unit;
-        Stance::standing_at(floor, mix(standing.unit, unit, stages.morph))
-    });
-    Stance::sitting(standing, Stance::seated(standing.unit), stages.sit, floor)
+    let standing = standing_in(room);
+    Stance::sitting(
+        standing,
+        Stance::seated(standing.unit),
+        stages.sit,
+        floor_of(room),
+    )
 }
 
 /// The ordinary scene's room: the panner's box.

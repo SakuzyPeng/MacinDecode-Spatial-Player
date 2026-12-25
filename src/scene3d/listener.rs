@@ -138,7 +138,10 @@ impl Listener {
     /// them small, has them nearer than anything else is drawn.
     pub fn near(&self, [right, up, back]: Axes, slope: f32, aspect: f32) -> f32 {
         let down = back[1] + slope * (aspect * right[1].abs() + up[1].abs());
-        params::LISTENER_NEAR.min(params::LISTENER_SHOULDERS * self.unit / down.max(1e-3))
+        // During the flight the eye may still be below the head as the
+        // body fades in. Keep the entire near plane above the shoulders.
+        let clearance = params::LISTENER_SHOULDERS - params::LISTENER_HEAD_LEEWAY;
+        params::LISTENER_NEAR.min(clearance * self.unit / down.max(1e-3))
     }
 }
 
