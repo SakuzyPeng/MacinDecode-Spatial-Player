@@ -42,7 +42,7 @@ fn click_language_row(engines: &[ActiveEngine], height: f32) {
                         library_folders: 0,
                         projection: "PERSP",
                         changed_shortcuts: 0,
-                        speaker_layout: "7.1.4",
+                        bed: None,
                     },
                 ) {
                     section = clicked;
@@ -121,7 +121,9 @@ fn navigation_shows_the_configuration_and_only_one_hptf_label() {
                         library_folders: 2,
                         projection: "ORTHO",
                         changed_shortcuts: 2,
-                        speaker_layout: "9.1.6",
+                        bed: Some(SystemBed::Immersive(
+                            crate::backend::SpeakerLayout::NineOneSix,
+                        )),
                     },
                 );
             });
@@ -220,6 +222,23 @@ fn output_status_does_not_move_the_scrolling_page() {
         // The status sits in the band above the page, never over it.
         assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.job.text == message && t.visual_bounding_rect().bottom() <= bounds.top())));
     }
+}
+
+#[test]
+fn room_detail_follows_the_bed_while_virtual_speakers_are_bypassed() {
+    let settings = OutputSettings {
+        mode: SpatialBackendKind::SafBinaural,
+        binaural_renderer: BinauralRenderer::Room,
+        room_objects: ObjectInput::Speakers,
+        room_speakers: crate::backend::SpeakerLayout::TwentyTwoTwo,
+        ..Default::default()
+    };
+    let detail = |bed| ActiveEngine::Room.detail(&settings, bed);
+    assert_eq!(detail(None), tr::room_array_detail("22.2"));
+    assert_eq!(
+        detail(Some(SystemBed::FiveOne)),
+        tr::speakers_discrete("5.1")
+    );
 }
 
 #[test]

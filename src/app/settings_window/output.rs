@@ -66,8 +66,7 @@ impl PlayerApp {
             return;
         };
         let bed = self.discrete_bed();
-        let layout = bed.map_or_else(|| settings.layout.label(), |bed| bed.label());
-        let note = engine.detail(settings, layout);
+        let note = engine.detail(settings, bed);
         let (summary, format) = engine.overview();
         let hint = format!("{summary}\n{format}");
         let configure = tr::engine_configure();

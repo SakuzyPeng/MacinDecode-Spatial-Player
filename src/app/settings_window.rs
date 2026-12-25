@@ -8,7 +8,9 @@
 use eframe::egui::{self, Stroke};
 
 use super::{PlayerApp, draw_head_page, pages, theme};
-use crate::backend::{BinauralRenderer, ObjectInput, OutputSettings, SpatialBackendKind};
+use crate::backend::{
+    BinauralRenderer, ObjectInput, OutputSettings, SpatialBackendKind, SystemBed,
+};
 use crate::i18n::{self, Language, LanguagePreference, tr};
 use crate::ui_kit;
 
@@ -65,18 +67,22 @@ impl ActiveEngine {
         }
     }
 
-    fn detail(self, settings: &OutputSettings, speaker_layout: &str) -> String {
+    fn detail(self, settings: &OutputSettings, bed: Option<SystemBed>) -> String {
         match self {
             ActiveEngine::SafHrtf if settings.sofa.is_empty() => "SADIE II D1".to_owned(),
             ActiveEngine::SafHrtf => super::profile_name(&settings.sofa),
-            ActiveEngine::Room if settings.room_objects == ObjectInput::Speakers => {
-                tr::room_array_detail(settings.room_speakers.label())
-            }
+            ActiveEngine::Room if settings.room_objects == ObjectInput::Speakers => bed
+                .map_or_else(
+                    || tr::room_array_detail(settings.room_speakers.label()),
+                    |bed| tr::speakers_discrete(bed.label()),
+                ),
             ActiveEngine::Room if settings.room.is_empty() => tr::room_builtin_name(),
             ActiveEngine::Room => super::room_settings::package_label(&settings.room)
                 .trim_end_matches("/room.json")
                 .to_owned(),
-            ActiveEngine::Speakers => speaker_layout.to_owned(),
+            ActiveEngine::Speakers => bed
+                .map_or_else(|| settings.layout.label(), SystemBed::label)
+                .to_owned(),
             ActiveEngine::WindowsPassthrough => tr::engine_windows_passthrough_format(),
         }
     }
@@ -337,7 +343,7 @@ struct NavExtras {
     projection: &'static str,
     /// How many of them are not the usual ones.
     changed_shortcuts: usize,
-    speaker_layout: &'static str,
+    bed: Option<SystemBed>,
 }
 
 #[allow(
@@ -553,7 +559,7 @@ fn draw_navigation(
             ActiveEngine::WindowsPassthrough => tr::settings_nav_windows_passthrough(),
             _ => engine.label(),
         };
-        let detail = engine.detail(settings, extras.speaker_layout);
+        let detail = engine.detail(settings, extras.bed);
         row(
             ui,
             engine.section(),
@@ -694,9 +700,7 @@ impl PlayerApp {
             library_folders: self.library.roots.len(),
             projection: self.camera.projection_mode().label(),
             changed_shortcuts: self.preferences.shortcuts.changed(),
-            speaker_layout: self
-                .discrete_bed()
-                .map_or_else(|| settings.layout.label(), |bed| bed.label()),
+            bed: self.discrete_bed(),
         };
         if let Some(section) = draw_sidebar(
             root,
