@@ -32,11 +32,7 @@ pub enum Action {
     CancelMeasurement(PlaylistId),
     Add,
     Play(EntryId),
-    /// Put files in the queue: next, or behind those queued before.
-    Queue {
-        media: Vec<MediaId>,
-        next: bool,
-    },
+    PlayNext(Vec<MediaId>),
     FileDialog(files::Dialog),
     Remove,
     Retry(EntryId),
@@ -336,7 +332,7 @@ pub fn contents(
                             }
                             ui.close();
                         }
-                        actions.extend(files::queue_items(ui, playable));
+                        actions.extend(files::play_next_item(ui, playable));
                         if !multi
                             && let Some(track) = song
                             && track.siblings.len() > 1

@@ -1,6 +1,5 @@
-# The queue (src/app/queue.rs) and the menu items that fill it.
+# The queue (src/app/queue.rs) and the Play next menu item.
 queue-play-next = Play next
-queue-add = Add to queue
 queue-remove = Remove from the queue
 queue-save = Save as list…
 queue-clear = Clear
@@ -10,4 +9,4 @@ queue-waiting = { $count } queued
 # Playback follows a saved playlist.
 queue-following = Following { $list }
 queue-empty = The queue is empty
-queue-empty-hint = Right-click a song and choose Play next or Add to queue
+queue-empty-hint = Right-click a song and choose Play next

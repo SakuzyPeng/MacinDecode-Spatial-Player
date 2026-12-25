@@ -1514,7 +1514,7 @@ impl PlayerApp {
         );
         let add_button = button(ui, add_rect, &add, false, !songs.is_empty());
         menu::show(&add_button, |ui| {
-            let queued = files::queue_items(ui, playable(catalog, &songs));
+            let queued = files::play_next_item(ui, playable(catalog, &songs));
             requests.extend(queued.map(Request::Playlist));
             menu::rule(ui);
             if let Some(action) =

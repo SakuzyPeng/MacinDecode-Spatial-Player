@@ -34,11 +34,10 @@ pub(super) struct Added(Option<f64>);
 struct Dragged(MediaId);
 
 impl PlayerApp {
-    /// Put songs in the queue from a menu, and show on its button that they
-    /// are there: next or, if not, behind those that were put there before.
-    pub(super) fn add_to_queue(&mut self, media: Vec<MediaId>, next: bool) {
+    /// Confirm a Play next request on the queue button.
+    pub(super) fn play_next(&mut self, media: Vec<MediaId>) {
         self.queue_added = Some(Added(None));
-        self.enqueue(media, next);
+        self.enqueue(media);
     }
 
     /// Its lines or, right after songs were added, a check mark.
@@ -364,10 +363,7 @@ impl PlayerApp {
                     if menu::item_enabled(ui, &tr::queue_play_next(), !playing && !already_next)
                         .clicked()
                     {
-                        actions.push(playlist_ui::Action::Queue {
-                            media: vec![entry.media],
-                            next: true,
-                        });
+                        actions.push(playlist_ui::Action::PlayNext(vec![entry.media]));
                         ui.close();
                     }
                     if menu::item(ui, &tr::queue_remove()).clicked() {

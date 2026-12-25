@@ -1108,6 +1108,11 @@ fn file_selection_confirms_only_visible_paths_and_keeps_removed_files_off_rescan
     right_click(&mut app, &ctx, b, 1.1);
     let menu = ui_frame(&mut app, &ctx, 1.3, vec![]);
     text_at(&menu, &tr::library_play_selection());
+    let next = text_at(&menu, &tr::queue_play_next());
+    let playlists = text_at(&menu, &tr::library_add_to_playlist());
+    // The playlist submenu follows Play next directly.
+    let spacing = playlists.center().y - next.center().y;
+    assert!((spacing - crate::ui_kit::menu::ROW).abs() < 1.);
     click_widget(
         &mut app,
         &ctx,
@@ -1237,6 +1242,7 @@ fn add_album_files_to_new_playlist_in_displayed_order() {
         0.2,
     );
     let popup = ui_frame(&mut app, &ctx, 0.4, vec![]);
+    text_at(&popup, &tr::queue_play_next());
     click_widget(
         &mut app,
         &ctx,

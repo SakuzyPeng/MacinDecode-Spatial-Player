@@ -1536,13 +1536,12 @@ fn edit_queue(
         (None, Some(cursor)) => {
             place(cursor.next_anchor).or_else(|| Some(place(cursor.previous_anchor)? + 1))
         }
-        (None, None) if matches!(edit, QueueEdit::Add { next: false, .. }) => Some(entries.len()),
         (None, None) => None,
     };
     let current = playing.map(|cursor| cursor.entry.media);
     let mut edit = edit;
     let mut added = None;
-    if let QueueEdit::Add { media, .. } = &mut edit {
+    if let QueueEdit::PlayNext(media) = &mut edit {
         *media = known_media(tx, std::mem::take(media))?;
         added = media.iter().copied().find(|&id| Some(id) != current);
     }
@@ -1636,14 +1635,7 @@ fn play_now(
     };
     if !session.queued.is_empty() {
         let waiting = known_media(tx, std::mem::take(&mut session.queued))?;
-        order.apply(
-            QueueEdit::Add {
-                media: waiting,
-                next: true,
-            },
-            Some(current),
-            index + 1,
-        );
+        order.apply(QueueEdit::PlayNext(waiting), Some(current), index + 1);
     }
 
     let list = queue_list(tx)?;
@@ -2564,7 +2556,10 @@ mod tests {
         play(&store, b, &store.list(b).unwrap().unwrap().entries[25_000]);
         for (song, kind) in [(0, "copied"), (49_999, "edited")] {
             let start = std::time::Instant::now();
-            let change = edit(&mut store, add(&[list.entries[song].media], true));
+            let change = edit(
+                &mut store,
+                QueueEdit::PlayNext(vec![list.entries[song].media]),
+            );
             let elapsed = start.elapsed();
             assert_eq!(change.list.entries.len(), 50_000);
             eprintln!("capacity: queue of 50k {kind} in {elapsed:?}");
@@ -2653,13 +2648,6 @@ mod tests {
         store.mutate(Mutation::Queue(edit)).unwrap().queue.unwrap()
     }
 
-    fn add(media: &[MediaId], next: bool) -> QueueEdit {
-        QueueEdit::Add {
-            media: media.to_vec(),
-            next,
-        }
-    }
-
     fn songs(list: &PlaylistSnapshot) -> Vec<MediaId> {
         list.entries.iter().map(|e| e.media).collect()
     }
@@ -2685,7 +2673,7 @@ mod tests {
             .unwrap();
         play(&store, user, &entries[1]);
 
-        let change = edit(&mut store, add(&[id[4]], true));
+        let change = edit(&mut store, QueueEdit::PlayNext(vec![id[4]]));
         assert_eq!(change.from, Some(user));
         assert_eq!(songs(&change.list), [id[0], id[1], id[4], id[2], id[3]]);
         assert_eq!(change.queued, [id[4]]);
@@ -2705,10 +2693,10 @@ mod tests {
 
         // From now on it is the same queue, whose entries keep their names.
         let before = change.list;
-        let change = edit(&mut store, add(&[id[3], MediaId(999)], false));
+        let change = edit(&mut store, QueueEdit::PlayNext(vec![id[3], MediaId(999)]));
         assert_eq!(change.from, Some(before.summary.id));
-        assert_eq!(songs(&change.list), [id[0], id[1], id[4], id[3], id[2]]);
-        assert_eq!(change.queued, [id[4], id[3]]);
+        assert_eq!(songs(&change.list), [id[0], id[1], id[3], id[4], id[2]]);
+        assert_eq!(change.queued, [id[3], id[4]]);
         for entry in &change.list.entries {
             assert_eq!(before.entry(entry.id).unwrap().media, entry.media);
         }
@@ -2719,7 +2707,7 @@ mod tests {
                 before: Some(id[0]),
             },
         );
-        assert_eq!(songs(&change.list), [id[2], id[0], id[1], id[4], id[3]]);
+        assert_eq!(songs(&change.list), [id[2], id[0], id[1], id[3], id[4]]);
         let change = edit(&mut store, QueueEdit::Remove(id[4]));
         assert_eq!(songs(&change.list), [id[2], id[0], id[1], id[3]]);
         assert_eq!(change.queued, [id[3]]);
@@ -2751,18 +2739,18 @@ mod tests {
         let change = edit(&mut store, QueueEdit::Remove(id[1]));
         assert_eq!(songs(&change.list), [id[0], id[2], id[3]]);
         assert_eq!(next(&store, &change), id[2]);
-        let change = edit(&mut store, add(&[id[3]], true));
+        let change = edit(&mut store, QueueEdit::PlayNext(vec![id[3]]));
         assert_eq!(songs(&change.list), [id[0], id[3], id[2]]);
         assert_eq!(next(&store, &change), id[3]);
-        let change = edit(&mut store, add(&[id[0]], false));
-        assert_eq!(songs(&change.list), [id[3], id[0], id[2]]);
-        assert_eq!(next(&store, &change), id[3]);
+        let change = edit(&mut store, QueueEdit::PlayNext(vec![id[0]]));
+        assert_eq!(songs(&change.list), [id[0], id[3], id[2]]);
+        assert_eq!(next(&store, &change), id[0]);
 
         // The list it plays from is deleted.
         store.mutate(Mutation::Create("Other".into())).unwrap();
         play(&store, user, &entries[2]);
         store.mutate(Mutation::Delete(user)).unwrap();
-        let change = edit(&mut store, add(&[id[1]], false));
+        let change = edit(&mut store, QueueEdit::PlayNext(vec![id[1]]));
         assert_eq!(change.from, None);
         assert_eq!(songs(&change.list), [id[1]]);
         assert_eq!(next(&store, &change), id[1]);
@@ -2773,20 +2761,20 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (mut store, _, entries) = numbered(dir.path(), 3);
         let id: Vec<_> = entries.iter().map(|e| e.media).collect();
-        let change = edit(&mut store, add(&[id[0]], false));
+        let change = edit(&mut store, QueueEdit::PlayNext(vec![id[0]]));
         assert_eq!((change.from, songs(&change.list)), (None, vec![id[0]]));
         assert_eq!(change.added, Some(change.list.entries[0].id));
         let ready = store.session().unwrap();
         assert_eq!(ready.cursor.unwrap().entry.media, id[0]);
         assert!(ready.queued.is_empty());
-        let second = edit(&mut store, add(&[id[1]], false));
+        let second = edit(&mut store, QueueEdit::PlayNext(vec![id[1]]));
         assert_eq!(second.from, Some(change.list.summary.id));
         assert_eq!(second.queued, [id[1]]);
-        let change = edit(&mut store, add(&[id[2]], true));
+        let change = edit(&mut store, QueueEdit::PlayNext(vec![id[2]]));
         assert_eq!(songs(&change.list), [id[0], id[2], id[1]]);
         assert_eq!(change.queued, [id[2], id[1]]);
         // Nothing to add is no reason to change anything.
-        let change = edit(&mut store, add(&[MediaId(999)], true));
+        let change = edit(&mut store, QueueEdit::PlayNext(vec![MediaId(999)]));
         assert_eq!(songs(&change.list), [id[0], id[2], id[1]]);
         assert_eq!(change.added, None);
     }

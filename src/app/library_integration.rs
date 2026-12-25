@@ -362,12 +362,11 @@ impl PlayerApp {
         self.save_checkpoint();
     }
 
-    /// Put songs in the queue: next or, if not, behind those that were put
-    /// there before.
-    pub(super) fn enqueue(&mut self, media: Vec<MediaId>, next: bool) {
+    /// Keep the selection in order immediately after the current song.
+    pub(super) fn enqueue(&mut self, media: Vec<MediaId>) {
         if !media.is_empty() {
             self.library
-                .mutate(Mutation::Queue(QueueEdit::Add { media, next }));
+                .mutate(Mutation::Queue(QueueEdit::PlayNext(media)));
         }
     }
 
@@ -471,7 +470,7 @@ impl PlayerApp {
             }
             Action::Rescan => self.library.rescan(),
             Action::Play(id) => self.play_browsed_entry(id),
-            Action::Queue { media, next } => self.add_to_queue(media, next),
+            Action::PlayNext(media) => self.play_next(media),
             Action::FileDialog(dialog) => self.shell.pages.dialog = Some(dialog),
             Action::Retry(id) => self.retry_entry(id),
             Action::OpenContainingFolder(path) => self.library.open_containing_folder(path),
@@ -586,7 +585,7 @@ impl PlayerApp {
         let mut queued = std::mem::take(&mut self.checkpoint.queued);
         queued.retain(|&media| media != entry.media);
         self.activate_entry(list, entry, true, false);
-        self.enqueue(queued, true);
+        self.enqueue(queued);
     }
     /// What is still queued once this entry plays: not the entry itself and,
     /// unless the order is random, nothing that was passed over for it.

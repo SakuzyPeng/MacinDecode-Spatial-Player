@@ -121,13 +121,11 @@ The queue holds the songs that play next. You change it while you listen, withou
 with the queue button on the playback bar: it appears to the right of the page in wide windows, and above the
 playback bar, two rows at a time, in narrow ones. The **Queue** tab on the stage shows the same queue.
 
-Right-click a song or a selection in Songs, an album, an artist, Search, Favourites or a playlist:
+Right-click a song or a selection in Songs, an album, an artist, Search, Favourites or a playlist and choose **Play next**.
+Your selection plays in table order after the current song. If you choose **Play next** again, the latest selection plays first.
 
-- **Play next** puts it right after the current song.
-- **Add to queue** puts it behind the songs you queued earlier, but still ahead of what was going to play anyway.
-
-The **Add to playlist** menu of an album begins with the same two items. They take the whole album, or the codec you
-have filtered it by. The queue button shows a check mark for a moment, and the current song plays on.
+On an album page, choose **Play next** at the top of the **Add to playlist** menu to play the whole album or the songs
+that match your codec filter. The queue button briefly shows a check mark and the current song plays on.
 If nothing has played yet, the first song is loaded and waits for you to press play.
 
 To compare two mixes or encodings of a song, play one of them, choose **Play next** for the other, and go back and forth
@@ -174,7 +172,7 @@ Library tables show **one file per row**, including identical copies. The file n
 
 **Click** a file to see its path, codec, bit rate and size in the information bar. Cmd/Ctrl-click toggles a file, Shift-click selects a range and Cmd/Ctrl+A selects all. With multiple files selected, the bar shows the count, total size, duration and any unavailable files. Press Esc or click the empty part of the table to clear the selection and hide the bar.
 
-**Double-click** to fill [the queue](#the-queue) with the visible files in order, starting with the clicked file and skipping unavailable files. Right-click to play only the selection, to play it next or add it to the queue, or to add it to an existing or new playlist.
+**Double-click** to fill [the queue](#the-queue) with the visible files in order, starting with the clicked file and skipping unavailable files. Right-click to play only the selection, play it next, or add it to an existing or new playlist.
 
 Right-click a file to reveal it, copy its path or edit its information. You can also favourite or remove several files together. Check the paths in the confirmation dialog before removing files. Any file that could not be removed is listed afterwards with its path and the reason.
 

@@ -132,17 +132,13 @@ impl Dialog {
     }
 }
 
-/// Play next, and add to the queue: the first of what can be done with songs
-/// besides playing them.
-pub(crate) fn queue_items(ui: &mut egui::Ui, media: Vec<MediaId>) -> Option<Action> {
-    let mut chosen = None;
-    for (label, next) in [(tr::queue_play_next(), true), (tr::queue_add(), false)] {
-        if menu::item_enabled(ui, &label, !media.is_empty()).clicked() {
-            chosen = Some(next);
-            ui.close();
-        }
+pub(crate) fn play_next_item(ui: &mut egui::Ui, media: Vec<MediaId>) -> Option<Action> {
+    if menu::item_enabled(ui, &tr::queue_play_next(), !media.is_empty()).clicked() {
+        ui.close();
+        Some(Action::PlayNext(media))
+    } else {
+        None
     }
-    chosen.map(|next| Action::Queue { media, next })
 }
 
 /// Shared by the album toolbar, library and playlist context menus.
@@ -224,7 +220,7 @@ pub(super) fn menu(
         requests.push(Request::Play(playable.clone(), 0));
         ui.close();
     }
-    requests.extend(queue_items(ui, playable).map(Request::Playlist));
+    requests.extend(play_next_item(ui, playable).map(Request::Playlist));
     menu::sub(ui, &tr::library_add_to_playlist(), |ui| {
         if let Some(action) = destinations(ui, lists, None, false, || {
             selected.iter().map(|s| s.file.media).collect()

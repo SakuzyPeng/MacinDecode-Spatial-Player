@@ -46,8 +46,8 @@ impl Library {
         settle(&mut self.app, &self.ctx);
     }
 
-    fn queue(&mut self, song: &Entry, next: bool) {
-        self.app.add_to_queue(vec![song.media], next);
+    fn queue(&mut self, song: &Entry) {
+        self.app.play_next(vec![song.media]);
         self.settle();
     }
 
@@ -90,9 +90,9 @@ fn a_song_plays_next_without_a_break_and_the_followed_list_stays_as_it_is() {
     let request = lib.app.decoder.request_id();
     let browsed = lib.app.library.desired_browse;
 
-    lib.queue(&others[0], true);
-    lib.queue(&others[1], false);
-    lib.queue(&others[2], true);
+    lib.app.play_next(vec![others[0].media, others[1].media]);
+    lib.settle();
+    lib.queue(&others[2]);
     let order = ["one", "two", "c", "a", "b", "three", "four", "five"];
     assert_eq!(lib.order(), order);
     // The file that is open goes on, in its place in the queue.
@@ -125,7 +125,7 @@ fn a_song_plays_next_without_a_break_and_the_followed_list_stays_as_it_is() {
     assert_eq!(lib.order(), order);
 
     // It is all there after a restart.
-    lib.queue(&others[3], true);
+    lib.queue(&others[3]);
     lib.app.flush_persistence();
     let Library { app, _dir: dir, .. } = lib;
     drop(app);
@@ -149,8 +149,8 @@ fn queued_songs_come_before_any_drawn_at_random() {
     lib.settle();
     let first = lib.current().to_owned();
     assert_eq!(lib.app.shuffle_history.len(), 1);
-    lib.queue(&others[0], false);
-    lib.queue(&others[1], false);
+    lib.app.play_next(vec![others[0].media, others[1].media]);
+    lib.settle();
     // The queue is played the way the list was, back to where it came from.
     assert_eq!(lib.app.effective_playback_mode(), PlaybackMode::Shuffle);
     let id = lib.app.shuffle_choice().unwrap().0;
@@ -171,8 +171,8 @@ fn what_was_queued_outlives_the_music_it_was_queued_behind() {
     let media = |songs: &[Entry]| -> Vec<MediaId> { songs.iter().map(|e| e.media).collect() };
     lib.app.play_browsed_entry(songs[0].id);
     lib.settle();
-    lib.queue(&others[0], false);
-    lib.queue(&others[1], false);
+    lib.app.play_next(vec![others[0].media, others[1].media]);
+    lib.settle();
     assert_eq!(lib.step(PlaylistStep::Next), "a");
 
     // Playing from the library fills the queue anew.
@@ -191,7 +191,7 @@ fn what_was_queued_outlives_the_music_it_was_queued_behind() {
     let queue = lib.playing().summary.id;
     lib.app.library.mutate(Mutation::Remove(queue, vec![b]));
     lib.settle();
-    lib.queue(&others[2], true);
+    lib.queue(&others[2]);
     let four = lib.playing().entries[4].clone();
     assert_eq!(name(&four.source), "four");
     lib.app.activate_entry(queue, four, true, false);
@@ -207,8 +207,7 @@ fn a_song_queued_after_the_last_one_or_before_the_first_is_ready_to_play() {
     let mut lib = Library::new();
     let others = lib.others.clone();
     assert!(lib.app.cursor.is_none());
-    lib.app
-        .add_to_queue(vec![others[0].media, others[1].media], false);
+    lib.app.play_next(vec![others[0].media, others[1].media]);
     lib.settle();
     assert_eq!(lib.current(), "a");
     assert!(!lib.app.playback_intent, "it waits to be played");
@@ -217,15 +216,15 @@ fn a_song_queued_after_the_last_one_or_before_the_first_is_ready_to_play() {
     assert!(lib.app.can_select_neighbor(PlaylistStep::Next));
 
     // The song that plays was taken out of its list, and one comes after it.
-    lib.queue(&others[2], false);
+    lib.queue(&others[2]);
     let current = lib.app.cursor.as_ref().unwrap().entry.media;
     let edit = crate::playlist::QueueEdit::Remove(current);
     lib.app.library.mutate(Mutation::Queue(edit));
     lib.settle();
     assert_eq!(lib.current(), "a");
     assert!(!lib.app.cursor.as_ref().unwrap().attached);
-    lib.queue(&others[3], true);
-    assert_eq!(lib.order(), ["d", "b", "c"]);
+    lib.queue(&others[3]);
+    assert_eq!(lib.order(), ["d", "c", "b"]);
     assert_eq!(lib.step(PlaylistStep::Next), "d");
 }
 
@@ -259,14 +258,14 @@ fn a_queued_song_follows_the_one_that_is_over() {
     app.play_now(vec![songs[0]], 0);
     until(&mut app, &ctx, |app| at(app, 0));
     app.run_transport(TransportAction::Pause);
-    app.add_to_queue(vec![songs[1]], false);
+    app.play_next(vec![songs[1]]);
     settle(&mut app, &ctx);
     assert!(at(&app, 0));
     app.run_transport(TransportAction::Play);
     until(&mut app, &ctx, |app| at(app, 1));
     until(&mut app, &ctx, over);
 
-    app.add_to_queue(vec![songs[0]], false);
+    app.play_next(vec![songs[0]]);
     settle(&mut app, &ctx);
     assert!(at(&app, 1) && over(&app));
     app.run_transport(TransportAction::Play);
@@ -287,7 +286,7 @@ fn songs_queued_in_quick_succession_all_arrive() {
     lib.app.play_browsed_entry(songs[1].id);
     lib.settle();
     for other in &others {
-        lib.app.add_to_queue(vec![other.media], false);
+        lib.app.play_next(vec![other.media]);
         lib.app.last_session_save -= Duration::from_secs(10);
         lib.app.persist_state(&lib.ctx, false);
     }
@@ -295,7 +294,7 @@ fn songs_queued_in_quick_succession_all_arrive() {
     lib.app.switch_playlist(PlaylistId(1));
     lib.settle();
     let order = [
-        "one", "two", "a", "b", "c", "d", "e", "three", "four", "five",
+        "one", "two", "e", "d", "c", "b", "a", "three", "four", "five",
     ];
     assert_eq!(lib.order(), order);
     assert!(lib.playing().summary.now_playing);
@@ -574,7 +573,7 @@ fn the_playing_file_is_marked_in_the_list_its_queue_was_copied_from() {
     };
     assert_eq!(marked(&mut window, list), [true, false, false]);
     assert_eq!(marked(&mut window, other), [false; 3]);
-    window.app.add_to_queue(vec![songs[2].media], true);
+    window.app.play_next(vec![songs[2].media]);
     settle(&mut window.app, &window.ctx);
     let playing = window.app.library.playing.clone().unwrap();
     assert!(playing.summary.now_playing);
@@ -776,7 +775,7 @@ fn edit_during_session_restore_keeps_the_seek() {
         assert_eq!(app.resume.as_ref().unwrap().frame, frame);
         assert!(app.restore_session_seek(&ctx));
         if edit {
-            app.add_to_queue(vec![songs[1].media], true);
+            app.play_next(vec![songs[1].media]);
             drain(&mut app);
             assert!(app.library.playing.as_ref().unwrap().summary.now_playing);
         }
@@ -798,8 +797,8 @@ fn play_next_order_survives_change_of_playlist() {
     let (songs, others) = (lib.songs.clone(), lib.others.clone());
     lib.app.play_browsed_entry(songs[0].id);
     lib.settle();
-    lib.queue(&others[0], false);
-    lib.queue(&others[1], true);
+    lib.queue(&others[0]);
+    lib.queue(&others[1]);
     assert_eq!(
         lib.order(),
         ["one", "b", "a", "two", "three", "four", "five"]
@@ -826,7 +825,7 @@ fn immediate_exit_after_queue_edit() {
     lib.app.play_browsed_entry(lib.songs[0].id);
     lib.settle();
     let media = lib.others[0].media;
-    lib.app.add_to_queue(vec![media], true);
+    lib.app.play_next(vec![media]);
     lib.app.flush_persistence();
     lib.app.library.shutdown();
     let Library { app, _dir: dir, .. } = lib;
@@ -839,19 +838,20 @@ fn immediate_exit_after_queue_edit() {
 }
 
 #[test]
-fn idle_rapid_add() {
+fn rapid_play_next_requests_keep_the_first_song_loaded_while_idle() {
     let mut lib = Library::new();
     let others = lib.others.clone();
     assert!(lib.app.cursor.is_none());
-    lib.app.add_to_queue(vec![others[0].media], false);
-    lib.app.add_to_queue(vec![others[1].media], false);
+    lib.app.play_next(vec![others[0].media]);
+    lib.app.play_next(vec![others[1].media]);
     lib.settle();
     assert_eq!(lib.order(), ["a", "b"]);
-    lib.queue(&others[2], false);
-    assert_eq!(lib.order(), ["a", "b", "c"]);
+    assert_eq!(lib.app.checkpoint.queued, [others[1].media]);
+    lib.queue(&others[2]);
+    assert_eq!(lib.order(), ["a", "c", "b"]);
     assert_eq!(
         lib.app.checkpoint.queued,
-        [others[1].media, others[2].media]
+        [others[2].media, others[1].media]
     );
 }
 
@@ -862,7 +862,7 @@ fn queue_edit_while_play_now_pending() {
     lib.settle();
     let others = lib.others.clone();
     lib.app.play_now(vec![others[0].media, others[1].media], 0);
-    lib.app.add_to_queue(vec![others[2].media], true);
+    lib.app.play_next(vec![others[2].media]);
     lib.settle();
     assert_eq!(lib.order(), ["a", "c", "b"]);
     assert_eq!(lib.current(), "a");
@@ -875,10 +875,10 @@ fn replacement_and_edits_survive_exit_before_any_receipts() {
     lib.app.play_browsed_entry(lib.songs[0].id);
     lib.settle();
     let [a, b, c, d, _] = std::array::from_fn(|i| lib.others[i].media);
-    lib.app.add_to_queue(vec![b], false);
+    lib.app.play_next(vec![b]);
     // Choose the second occurrence of A. The already queued B moves after it.
     lib.app.play_now(vec![b, a, a, d], 2);
-    lib.app.add_to_queue(vec![c], true);
+    lib.app.play_next(vec![c]);
     lib.app.flush_persistence();
     lib.app.library.shutdown();
     let Library { app, _dir: dir, .. } = lib;
@@ -918,7 +918,7 @@ fn an_earlier_queue_copy_cannot_override_a_new_choice_in_the_same_playlist() {
     let mut lib = Library::new();
     lib.app.play_browsed_entry(lib.songs[0].id);
     lib.settle();
-    lib.app.add_to_queue(vec![lib.others[0].media], true);
+    lib.app.play_next(vec![lib.others[0].media]);
     lib.app.play_browsed_entry(lib.songs[2].id);
     lib.settle();
     assert_eq!(lib.playing().summary.id, lib.list);

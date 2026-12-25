@@ -271,20 +271,14 @@ impl PlaybackCursor {
             (previous.map(|i| i + 1), index(self.next_anchor))
         };
         let still = |e: &Entry| place.get(&e.media).copied();
-        self.next_anchor = old
-            .zip(next)
-            .and_then(|(p, i)| p.entries[i..].iter().find_map(still));
+        self.next_anchor = added.or_else(|| {
+            old.zip(next)
+                .and_then(|(p, i)| p.entries[i..].iter().find_map(still))
+        });
         self.previous_anchor = old
             .zip(previous)
             .and_then(|(p, i)| p.entries[..i].iter().rev().find_map(still));
         self.attached = false;
-        // What was put in front of the next song is the next one now.
-        let at = |id: Option<EntryId>| queue.positions.get(&id?).copied();
-        if let Some(added) = at(added)
-            && at(self.next_anchor).is_none_or(|next| added < next)
-        {
-            self.next_anchor = Some(queue.entries[added].id);
-        }
     }
     pub fn neighbor(&self, list: &PlaylistSnapshot, next: bool, wrap: bool) -> Option<EntryId> {
         if self.playlist != Some(list.summary.id) {
@@ -326,12 +320,8 @@ impl PlaybackCursor {
 /// starts as a copy of that one, so the songs go by their files.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum QueueEdit {
-    /// Right after the current song or, if not `next`, behind what was queued
-    /// there before.
-    Add {
-        media: Vec<MediaId>,
-        next: bool,
-    },
+    /// Insert the selection immediately after the current song.
+    PlayNext(Vec<MediaId>),
     Remove(MediaId),
     /// In front of another song, or to the end.
     Move {
@@ -355,18 +345,11 @@ impl QueueOrder {
     /// many songs come before the next one.
     pub fn apply(&mut self, edit: QueueEdit, current: Option<MediaId>, gap: usize) {
         match edit {
-            QueueEdit::Add { media, next } => {
+            QueueEdit::PlayNext(mut media) => {
                 let mut seen = HashSet::new();
-                let mut media = media;
                 media.retain(|&m| Some(m) != current && seen.insert(m));
-                let waiting: HashSet<_> = self.queued.iter().collect();
-                let last = self.songs.iter().rposition(|m| waiting.contains(m));
-                let gap = match last {
-                    Some(last) if !next => gap.max(last + 1),
-                    _ => gap,
-                };
                 self.queued.retain(|m| !seen.contains(m));
-                self.queued.extend(&media);
+                self.queued.splice(..0, media.iter().copied());
                 self.insert(media, gap);
             }
             QueueEdit::Remove(media) => {
@@ -567,40 +550,21 @@ mod tests {
         copy
     }
     #[test]
-    fn songs_go_next_or_behind_those_queued_before() {
+    fn play_next_preserves_each_selection_and_prioritizes_the_latest_request() {
         let current = Some(MediaId(2));
         let mut queue = QueueOrder {
             songs: media(&[1, 2, 3, 4]),
             queued: Vec::new(),
         };
-        for (songs, next, order) in [
-            (&[8][..], true, &[1, 2, 8, 3, 4][..]),
-            (&[9], false, &[1, 2, 8, 9, 3, 4]),
-            (&[7], true, &[1, 2, 7, 8, 9, 3, 4]),
-            (&[5, 6], false, &[1, 2, 7, 8, 9, 5, 6, 3, 4]),
-        ] {
-            let songs = media(songs);
-            queue.apply(QueueEdit::Add { media: songs, next }, current, 2);
-            assert_eq!(queue.songs, media(order));
-        }
-        // Songs that are there already move, once. The current one stays.
-        let again = QueueEdit::Add {
-            media: media(&[4, 2, 1, 4]),
-            next: true,
-        };
-        queue.apply(again, current, 2);
-        assert_eq!(queue.songs, media(&[2, 4, 1, 7, 8, 9, 5, 6, 3]));
-        let mut queued = queue.queued.clone();
-        queued.sort_unstable_by_key(|id| id.0);
-        assert_eq!(queued, media(&[1, 4, 5, 6, 7, 8, 9]));
-        // Those that have played do not count as queued, wherever they are.
-        queue.queued = media(&[2]);
-        let last = QueueEdit::Add {
-            media: media(&[10]),
-            next: false,
-        };
-        queue.apply(last, Some(MediaId(7)), 4);
-        assert_eq!(queue.songs, media(&[2, 4, 1, 7, 10, 8, 9, 5, 6, 3]));
+        queue.apply(QueueEdit::PlayNext(media(&[8, 9])), current, 2);
+        assert_eq!(queue.songs, media(&[1, 2, 8, 9, 3, 4]));
+        queue.apply(QueueEdit::PlayNext(media(&[5, 6])), current, 2);
+        assert_eq!(queue.songs, media(&[1, 2, 5, 6, 8, 9, 3, 4]));
+        // Reuse existing rows on either side of the cursor and skip the
+        // current song, even when it appears in a multi-song selection.
+        queue.apply(QueueEdit::PlayNext(media(&[4, 2, 1, 4, 9])), current, 2);
+        assert_eq!(queue.songs, media(&[2, 4, 1, 9, 5, 6, 8, 3]));
+        assert_eq!(queue.queued, media(&[4, 1, 9, 5, 6, 8]));
     }
     #[test]
     fn a_queue_is_put_in_order_and_cleared_around_the_current_song() {
@@ -652,11 +616,11 @@ mod tests {
         cursor.follow(Some(&before), &queue, Some(EntryId(108)));
         assert_eq!(cursor.neighbor(&queue, true, false), Some(EntryId(108)));
         assert_eq!(cursor.neighbor(&queue, false, false), Some(EntryId(101)));
-        // Behind another it waits, and the song itself can come back.
-        let more = copy(&[1, 8, 7, 3, 4]);
+        // A second request takes the same gap. The song itself can come back.
+        let more = copy(&[1, 7, 8, 3, 4]);
         cursor.follow(Some(&queue), &more, Some(EntryId(107)));
-        assert_eq!(cursor.neighbor(&more, true, false), Some(EntryId(108)));
-        cursor.follow(Some(&more), &copy(&[1, 8, 7, 2]), Some(EntryId(102)));
+        assert_eq!(cursor.neighbor(&more, true, false), Some(EntryId(107)));
+        cursor.follow(Some(&more), &copy(&[1, 2, 7, 8]), Some(EntryId(102)));
         assert_eq!((cursor.entry.id, cursor.attached), (EntryId(102), true));
 
         // The last song, or one whose list is gone, goes on with what is new.
