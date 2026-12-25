@@ -386,8 +386,11 @@ pub const LISTENER_TRANSITION_SECONDS: f32 = 0.55;
 /// The distance an orthographic view starts from on its way in. Far enough that
 /// nothing jumps when the parallel projection becomes a perspective one.
 pub const FLAT_DISTANCE: f32 = 400.0;
-/// The nearest thing the listener's view draws, in world units.
+/// The nearest thing the listener's view draws, in world units. Looking down it
+/// is less in a room so large that the listener's own shoulders are nearer.
 pub const LISTENER_NEAR: f32 = 0.03;
+/// How far below the eye there is nothing of the listener yet, in model units.
+pub const LISTENER_SHOULDERS: f32 = 4.5;
 /// Closer than this an object fades, and over this span it is almost gone. Its
 /// cube would otherwise fill the picture as it passes the head.
 pub const LISTENER_CLEAR: f32 = 0.50;
@@ -407,6 +410,15 @@ pub const LISTENER_AIR_SPAN: f32 = 1.2;
 /// The listener's figure is gone before the eye is inside it.
 pub const LISTENER_FIGURE_GONE: f32 = 0.7;
 pub const LISTENER_FIGURE_SPAN: f32 = 1.1;
+/// Their body comes back once the eye is this near its place, for them to see
+/// when they look down.
+pub const LISTENER_BODY_REACH: f32 = 0.35;
+/// It takes looking down by so many degrees, from none of it to all. A level
+/// view stays clear whichever way it goes, also over a shoulder.
+pub const LISTENER_BODY_PITCH_DEGREES: [f32; 2] = [10.0, 25.0];
+/// And it gives way again to turning round by so many degrees from the front.
+/// Nobody can look down their own back, and it would hide what sounds behind.
+pub const LISTENER_BODY_TURN_DEGREES: [f32; 2] = [100.0, 120.0];
 /// A wall between the eye and the room is cut away. It comes back over this
 /// distance once the eye has passed through it.
 pub const LISTENER_WALL_SPAN: f32 = 0.35;

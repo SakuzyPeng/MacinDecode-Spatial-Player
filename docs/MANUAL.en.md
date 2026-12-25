@@ -530,6 +530,12 @@ Where the orientation is not the player's to set, a drag is only a glance. Let g
 - **System spatial audio,** and builds that only preview the scene. There the system decides, or there is
   nothing to hear.
 
+**Look down and you see yourself.** Your body, arms and legs wear the [skin](#listener-skins) you chose, and when
+you are seated the chair is there too. A level view has nothing of you in it: you come into it as you look down
+past 10°. Your body always faces the front. Turn your head and then look down, and you see your own shoulder, which
+tells you how far you have turned. Past about 110° the body fades, so that it does not hide what is behind you. Your
+head, the headrest and the back of the chair are left out.
+
 Scroll to widen or narrow the view. There is no panning in here, and the projection switch and **Sit down**
 have nothing to do. An object close to your head fades, so that one cube cannot fill the picture, and trails
 are drawn finer.
@@ -753,7 +759,8 @@ place.
 
 ### Listener skins
 
-**Settings → Visual & Stage → Listener Avatar** sets the figure used in the scene and head orientation previews.
+**Settings → Visual & Stage → Listener Avatar** sets the figure used in the scene and head orientation previews. It is also what you see
+of yourself when you look down in [the listener's view](#the-listeners-view).
 
 Use **Import PNG…** to import a standard 64×64 Minecraft skin. Transparent arm margins identify
 Steve (4 px arms) or Alex (3 px arms) automatically. Use **Body model** to override the detection for

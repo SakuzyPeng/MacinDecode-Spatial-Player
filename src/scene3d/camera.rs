@@ -395,7 +395,14 @@ impl Camera {
             slope,
             distance,
             entered,
+            near: self.listener.near(axes, slope, aspect),
         })
+    }
+
+    /// The same view for a listener drawn at `unit` world units to a model unit.
+    pub(super) fn of_listener(mut self, unit: f32) -> Self {
+        self.listener.unit = unit;
+        self
     }
 
     /// Whether a point is in front of the eye. From outside all of them are.

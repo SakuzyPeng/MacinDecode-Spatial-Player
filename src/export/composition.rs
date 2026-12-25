@@ -78,7 +78,8 @@ impl Composition<'_> {
     /// The source clock includes the trim start. The camera deliberately
     /// uses the separate clip-relative clock.
     fn layers(&self, stage: Rect) -> (Camera, Option<Board>, Option<Frame>) {
-        let camera = self.camera();
+        let room = self.room();
+        let (camera, _) = screen::place(self.camera(), room.as_ref().map(inside), None, 0);
         let Some(assets) = self.stage.assets.as_ref() else {
             return (camera, None, None);
         };
@@ -104,7 +105,6 @@ impl Composition<'_> {
             c.lyric_page,
             stage.aspect_ratio(),
         );
-        let room = self.room();
         let (camera, board) = screen::place(
             camera,
             room.as_ref().map(inside),
@@ -747,6 +747,45 @@ mod listener_tests {
                 [0., 0., -0.9_f32].map(f32::to_bits)
             );
         }
+    }
+
+    /// A picture that looks down shows the listener their own body, as the
+    /// stage does, and a large room does not cut into it.
+    #[test]
+    fn looking_down_shows_the_listeners_own_body_in_the_picture_as_well() {
+        use crate::scene3d::{figure::BODY_PART_COUNT, params};
+
+        let settings = Config {
+            motion: Motion::Static,
+            ..Default::default()
+        };
+        let frame = Picture::default();
+        let looking = |pitch, room| {
+            let mut camera = inside();
+            camera.look([0., pitch, 0.]);
+            Stage {
+                camera,
+                room,
+                ..Default::default()
+            }
+        };
+        let rect = area(0., 0., 1080., 1920.);
+        let solids = |pitch| {
+            let stage = looking(pitch, None);
+            let mut mesh = MeshBuilder::default();
+            picture(&settings, &stage, &frame).geometry(rect, &mut mesh);
+            mesh.solid.len()
+        };
+        assert_eq!(solids(-60.) - solids(0.), BODY_PART_COUNT * 36);
+
+        let manifest = crate::room_package::BUILTIN_MANIFEST;
+        let mut room = crate::room_package::RoomGeometry::parse(manifest).unwrap();
+        room.dimensions = [50., 40., 12.];
+        room.listener = [25., 20., 1.2];
+        let stage = looking(-60., Some(RoomView::new(&room, None)));
+        let (camera, ..) = picture(&settings, &stage, &frame).layers(rect);
+        let near = camera.eye(rect.aspect_ratio()).unwrap().near;
+        assert!(near < params::LISTENER_NEAR / 2., "{near}");
     }
 
     #[test]

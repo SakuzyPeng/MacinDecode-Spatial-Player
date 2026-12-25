@@ -23,6 +23,7 @@ pub mod head_preview;
 pub mod listener;
 mod lyrics_gpu;
 pub mod mesh;
+mod own_body;
 pub mod params;
 pub mod room;
 pub mod scene;

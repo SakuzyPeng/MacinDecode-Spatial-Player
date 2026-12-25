@@ -63,6 +63,7 @@ pub fn place(
     layer: Option<&mut Frame>,
     page: usize,
 ) -> (Camera, Option<Board>) {
+    let camera = room.map_or(camera, |room| camera.of_listener(room.view.stance().unit));
     let Some(layer) = layer else {
         return (camera, None);
     };

@@ -121,7 +121,7 @@ impl ViewContext {
     /// World units one egui point spans where `point` is.
     pub fn units_per_point_at(&self, point: [f32; 3]) -> f32 {
         self.eye.map_or(self.world_units_per_point, |eye| {
-            self.world_units_per_point * eye.depth(point).max(params::LISTENER_NEAR)
+            self.world_units_per_point * eye.depth(point).max(eye.near)
         })
     }
 }

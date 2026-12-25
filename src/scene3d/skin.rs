@@ -185,9 +185,26 @@ impl Skin {
     /// same joints as the plain figure's boxes, so a skin sits the way the
     /// figure sits.
     pub fn draw(&self, mesh: &mut MeshBuilder, figure: Figure, stance: Stance, view: &ViewContext) {
-        let head = figure.head_axes();
+        self.draw_on(mesh, Some(figure.head_axes()), stance, view);
+    }
+
+    /// All below the neck, for an eye that looks out of the head.
+    pub fn draw_body(&self, mesh: &mut MeshBuilder, stance: Stance, view: &ViewContext) {
+        self.draw_on(mesh, None, stance, view);
+    }
+
+    fn draw_on(
+        &self,
+        mesh: &mut MeshBuilder,
+        head: Option<[[f32; 3]; 3]>,
+        stance: Stance,
+        view: &ViewContext,
+    ) {
         for patch in &self.patches {
             let (corners, normal) = if patch.limb == Limb::Head {
+                let Some(head) = head else {
+                    continue;
+                };
                 (
                     patch
                         .corners

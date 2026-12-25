@@ -26,6 +26,8 @@ use super::params;
 /// Boxes produced per figure: 9 model parts (with split thighs and shins)
 /// plus 2 eye insets and the facing wedge. Fixed so the caller never allocates.
 pub const PART_COUNT: usize = 12;
+/// How many of them are below the neck. They come first.
+pub const BODY_PART_COUNT: usize = 7;
 
 /// Which palette entry a part takes. The mapping lives in `scene.rs`, which owns
 /// the theme; this module stays pure geometry.
@@ -79,6 +81,13 @@ impl Part {
             axes,
             tone,
         }
+    }
+
+    /// How far the box reaches above and below its centre.
+    fn half_height(&self) -> f32 {
+        (0..3)
+            .map(|axis| self.axes[axis][1].abs() * self.size[axis] / 2.0)
+            .sum()
     }
 }
 
@@ -264,7 +273,25 @@ pub struct Stance {
     /// World height of the neck: the head's pivot, and the origin of every
     /// model-unit coordinate.
     pub neck: f32,
+    /// Whether this is the body as its owner sees it, looking out of the head.
+    ///
+    /// The view has its eye where the ears are, in the middle of the head, so
+    /// that a thing is seen where it is heard. A person's own eyes are half a
+    /// head further forward. The eye cannot go there without showing everything
+    /// else out of place, so the body goes back by as much instead, and the
+    /// chair with it: looking down shows a chest and a lap rather than the
+    /// stump of a neck. The model has no neck at all, and shoulders right under
+    /// its ears would tower beside the eye, so they begin lower.
+    pub within: bool,
 }
+
+/// How far the body is moved back for its owner, and how much lower its
+/// shoulders begin, in model units.
+const WITHIN_BACK: f32 = 4.0;
+const WITHIN_NECK: f32 = 3.0;
+
+/// Where the armrests' cushions begin and end, in model units from the neck.
+const ARMREST: [f32; 2] = [-8.8, -8.4];
 
 /// Boxes in the lounge armchair, split headrest, and matching ottoman.
 pub const SEAT_PART_COUNT: usize = 23;
@@ -278,6 +305,7 @@ impl Stance {
             pose: Pose::Standing,
             unit,
             neck: floor_y + 24.0 * unit,
+            within: false,
         }
     }
 
@@ -287,7 +315,43 @@ impl Stance {
             pose: Pose::Seated,
             unit,
             neck: -4.0 * unit,
+            within: false,
         }
+    }
+
+    /// The same body, for its owner: see [`Self::within`].
+    #[must_use]
+    pub fn seen_from_within(self) -> Self {
+        Self {
+            within: true,
+            ..self
+        }
+    }
+
+    /// How far along `Z` that puts it, in world units.
+    fn back(self) -> f32 {
+        if self.within {
+            WITHIN_BACK * self.unit
+        } else {
+            0.0
+        }
+    }
+
+    /// Where a height on `limb` is, in model units. The torso and the arms give
+    /// up their upper end for a neck, and keep their lower one.
+    fn height_on(self, limb: Limb, y: f32) -> f32 {
+        match limb {
+            Limb::Body | Limb::LeftArm | Limb::RightArm if self.within => {
+                y.mul_add((12.0 - WITHIN_NECK) / 12.0, -WITHIN_NECK)
+            }
+            _ => y,
+        }
+    }
+
+    /// How far the head's centre is from the acoustic origin, in model units.
+    /// Only on the way between two views is it anywhere else.
+    pub(super) fn head_away(self) -> f32 {
+        (self.neck / self.unit + 4.0).abs()
     }
 
     /// Standing on `floor_y` at a model unit of `unit`: the listener on the
@@ -297,6 +361,7 @@ impl Stance {
             pose: Pose::Standing,
             unit,
             neck: floor_y + 24.0 * unit,
+            within: false,
         }
     }
 
@@ -321,29 +386,26 @@ impl Stance {
             pose: Pose::Sitting(amount),
             unit: mix(standing.unit, seated.unit),
             neck: mix(standing.neck, seated.neck),
+            within: false,
         };
         let lowest = Figure::default()
             .parts_in(stance)
             .iter()
-            .map(|part| {
-                let reach: f32 = (0..3)
-                    .map(|axis| part.axes[axis][1].abs() * part.size[axis] / 2.0)
-                    .sum();
-                part.centre[1] - reach
-            })
+            .map(|part| part.centre[1] - part.half_height())
             .fold(f32::INFINITY, f32::min);
         stance.neck += (floor_y - lowest).max(0.0);
         stance
     }
 
     /// A point in model units from the neck, on `limb`, in world space.
-    pub(super) fn place(self, limb: Limb, local: [f32; 3]) -> [f32; 3] {
-        Figure::about_neck(
-            self.pose.posed(limb, local),
+    pub(super) fn place(self, limb: Limb, [x, y, z]: [f32; 3]) -> [f32; 3] {
+        let [x, y, z] = Figure::about_neck(
+            self.pose.posed(limb, [x, self.height_on(limb, y), z]),
             self.unit,
             self.neck,
             IDENTITY_AXES,
-        )
+        );
+        [x, y, z + self.back()]
     }
 
     fn seat_box(self, x: [f32; 2], y: [f32; 2], z: [f32; 2], tone: PartTone) -> Part {
@@ -352,7 +414,7 @@ impl Stance {
             [
                 f32::midpoint(x[0], x[1]) * u,
                 f32::midpoint(y[0], y[1]),
-                f32::midpoint(z[0], z[1]) * u,
+                f32::midpoint(z[0], z[1]) * u + self.back(),
             ],
             [(x[1] - x[0]) * u, (y[1] - y[0]).max(0.0), (z[1] - z[0]) * u],
             tone,
@@ -365,7 +427,7 @@ impl Stance {
             [
                 centre_mu[0] * u,
                 self.neck + centre_mu[1] * u,
-                centre_mu[2] * u,
+                centre_mu[2] * u + self.back(),
             ],
             size_mu.map(|v| v * u),
             limb_axes(SEATED_TORSO_RECLINE_DEGREES, 0.0),
@@ -380,6 +442,15 @@ impl Stance {
         self.neck + (shin[1] - reach) * self.unit
     }
 
+    /// The chair as its owner sees it: nothing that rises above the armrests.
+    /// The back and the headrest are behind the shoulders and the head, where
+    /// they would only hide what sounds there.
+    pub fn seat_from_within(self, floor_y: f32) -> impl Iterator<Item = Part> {
+        let top = self.neck + (ARMREST[1] + 0.01) * self.unit;
+        let parts = self.seen_from_within().seat(floor_y).into_iter();
+        parts.filter(move |part| part.centre[1] + part.half_height() <= top)
+    }
+
     /// The single-seat lounge armchair with an Eames-style split headrest and
     /// matching ottoman under a seated figure, grounded to `floor_y`.
     pub fn seat(self, floor_y: f32) -> [Part; SEAT_PART_COUNT] {
@@ -387,7 +458,7 @@ impl Stance {
         let wy = |y: f32| self.neck + y * u;
         let hip_y = -12.0 * SEATED_TORSO_RECLINE_DEGREES.to_radians().cos();
         let top_mu = hip_y - 2.0 * SEATED_THIGH_PITCH_DEGREES.to_radians().sin();
-        let (top, back_top, arm_top, front) = (wy(top_mu), wy(-2.6), wy(-8.8), -4.0);
+        let (top, back_top, arm_top, front) = (wy(top_mu), wy(-2.6), wy(ARMREST[0]), -4.0);
         let cushion_bot = top - 2.6 * u;
         let base_bot = (cushion_bot - 1.6 * u).max(floor_y + 0.4 * u);
         let ot_top = self.seated_sole_y();
@@ -523,17 +594,49 @@ impl Figure {
         }
     }
 
+    /// All below the neck, which no head pose moves.
+    #[must_use]
+    pub fn body_in(stance: Stance) -> [Part; BODY_PART_COUNT] {
+        use PartTone::{Cloth, Skin};
+        [
+            (Limb::LeftThigh, [-2.0, -15.0, 0.0], [4.0, 6.0, 4.0], Cloth),
+            (Limb::RightThigh, [2.0, -15.0, 0.0], [4.0, 6.0, 4.0], Cloth),
+            (Limb::LeftShin, [-2.0, -21.0, 0.0], [4.0, 6.0, 4.0], Cloth),
+            (Limb::RightShin, [2.0, -21.0, 0.0], [4.0, 6.0, 4.0], Cloth),
+            (Limb::Body, [0.0, -6.0, 0.0], [8.0, 12.0, 4.0], Cloth),
+            (Limb::LeftArm, [-6.0, -6.0, 0.0], [4.0, 12.0, 4.0], Skin),
+            (Limb::RightArm, [6.0, -6.0, 0.0], [4.0, 12.0, 4.0], Skin),
+        ]
+        .map(|(limb, centre, size, tone): (_, _, [f32; 3], _)| {
+            let end = |side: f32| stance.height_on(limb, centre[1] + side * size[1] / 2.0);
+            let height = if stance.within {
+                end(1.0) - end(-1.0)
+            } else {
+                size[1]
+            };
+            Part {
+                centre: stance.place(limb, centre),
+                size: [size[0], height, size[2]].map(|edge| edge * stance.unit),
+                axes: stance.pose.axes(limb),
+                tone,
+            }
+        })
+    }
+
     /// Resolve the figure into world-space boxes in `stance`.
     #[must_use]
     pub fn parts_in(self, stance: Stance) -> [Part; PART_COUNT] {
         let u = stance.unit;
         let neck = stance.neck;
-        let limb = |limb: Limb, centre: [f32; 3], size: [f32; 3], tone: PartTone| Part {
-            centre: stance.place(limb, centre),
-            size: size.map(|edge| edge * u),
-            axes: stance.pose.axes(limb),
-            tone,
-        };
+        let [
+            left_thigh,
+            right_thigh,
+            left_shin,
+            right_shin,
+            torso,
+            left_arm,
+            right_arm,
+        ] = Self::body_in(stance);
 
         // The complete head assembly shares one rigid transform. Rotating only
         // the cue centres is not enough: an axis-aligned eye can disappear
@@ -552,48 +655,13 @@ impl Figure {
         let wedge = Self::about_neck([0.0, 2.4, cue_depth(WEDGE_EDGE)], u, neck, head_axes);
 
         [
-            limb(
-                Limb::LeftThigh,
-                [-2.0, -15.0, 0.0],
-                [4.0, 6.0, 4.0],
-                PartTone::Cloth,
-            ),
-            limb(
-                Limb::RightThigh,
-                [2.0, -15.0, 0.0],
-                [4.0, 6.0, 4.0],
-                PartTone::Cloth,
-            ),
-            limb(
-                Limb::LeftShin,
-                [-2.0, -21.0, 0.0],
-                [4.0, 6.0, 4.0],
-                PartTone::Cloth,
-            ),
-            limb(
-                Limb::RightShin,
-                [2.0, -21.0, 0.0],
-                [4.0, 6.0, 4.0],
-                PartTone::Cloth,
-            ),
-            limb(
-                Limb::Body,
-                [0.0, -6.0, 0.0],
-                [8.0, 12.0, 4.0],
-                PartTone::Cloth,
-            ),
-            limb(
-                Limb::LeftArm,
-                [-6.0, -6.0, 0.0],
-                [4.0, 12.0, 4.0],
-                PartTone::Skin,
-            ),
-            limb(
-                Limb::RightArm,
-                [6.0, -6.0, 0.0],
-                [4.0, 12.0, 4.0],
-                PartTone::Skin,
-            ),
+            left_thigh,
+            right_thigh,
+            left_shin,
+            right_shin,
+            torso,
+            left_arm,
+            right_arm,
             Part::oriented(head_centre, [8.0 * u; 3], head_axes, PartTone::Skin),
             // The hat layer: the head shell inflated by half a unit a side. It
             // is where a headphone band would eventually hang.
@@ -1059,6 +1127,45 @@ mod tests {
             part.tone,
             PartTone::Seat | PartTone::SeatFrame | PartTone::SeatWood
         )));
+    }
+
+    /// Seen out of the head, hands and feet are where they were but for half a
+    /// head, and the shoulders leave room for a neck.
+    #[test]
+    fn its_owner_sees_the_same_body_further_back_and_with_a_neck() {
+        for stance in [Stance::standing(FLOOR), Stance::seated(0.01)] {
+            let unit = stance.unit;
+            let back = |point: [f32; 3]| [point[0], point[1], point[2] + WITHIN_BACK * unit];
+            let outside = Figure::body_in(stance);
+            assert_eq!(outside[..], Figure::default().parts_in(stance)[..7]);
+            let within = Figure::body_in(stance.seen_from_within());
+            for (index, (outside, within)) in outside.iter().zip(&within).enumerate() {
+                assert_eq!(outside.axes, within.axes);
+                assert!(same_point(back(hanging_end(outside)), hanging_end(within)));
+                // The torso and the arms are the ones that reach the neck.
+                let lower = if index >= 4 { WITHIN_NECK * unit } else { 0.0 };
+                let joint = back(joint_end(outside));
+                let end: [f32; 3] =
+                    std::array::from_fn(|axis| joint[axis] - outside.axes[1][axis] * lower);
+                assert!(same_point(end, joint_end(within)), "part {index}");
+            }
+        }
+    }
+
+    #[test]
+    fn its_owner_sees_nothing_of_the_chair_beside_their_head() {
+        let stance = Stance::seated(0.01);
+        let chair = stance.seat(-0.4);
+        let within: Vec<_> = stance.seat_from_within(-0.4).collect();
+        // All but the two of the back and the five of the headrest.
+        assert_eq!(within.len(), SEAT_PART_COUNT - 7);
+        for part in within {
+            let back = WITHIN_BACK * stance.unit;
+            let place = [part.centre[0], part.centre[1], part.centre[2] - back];
+            assert!(chair.iter().any(|part| same_point(part.centre, place)));
+            let top = part.centre[1] + part.half_height();
+            assert!(top <= stance.neck + ARMREST[1] * stance.unit + 1e-6);
+        }
     }
 
     #[test]

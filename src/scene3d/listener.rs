@@ -32,6 +32,8 @@ pub(super) struct Listener {
     pub roll_degrees: f32,
     /// How wide a square picture sees; see [`Self::slope`].
     pub field_degrees: f32,
+    /// World units to a model unit of the listener, as the scene draws them.
+    pub unit: f32,
 }
 
 impl Default for Listener {
@@ -43,6 +45,7 @@ impl Default for Listener {
             elevation_degrees: 0.0,
             roll_degrees: 0.0,
             field_degrees: params::LISTENER_FIELD_DEGREES,
+            unit: params::FIGURE_SHOULDER_WIDTH / 16.0,
         }
     }
 }
@@ -127,6 +130,16 @@ impl Listener {
     pub fn slope(&self, aspect: f32) -> f32 {
         (self.field_degrees.to_radians() / 2.0).tan() / aspect.max(1e-3).sqrt()
     }
+
+    /// The nearest thing worth drawing for an eye that looks along these axes.
+    ///
+    /// The listener's own shoulders are a level plane under it, and nearest
+    /// where the picture looks down the most. Only a large room, which draws
+    /// them small, has them nearer than anything else is drawn.
+    pub fn near(&self, [right, up, back]: Axes, slope: f32, aspect: f32) -> f32 {
+        let down = back[1] + slope * (aspect * right[1].abs() + up[1].abs());
+        params::LISTENER_NEAR.min(params::LISTENER_SHOULDERS * self.unit / down.max(1e-3))
+    }
 }
 
 /// An angle in `-180.0..=180.0`.
@@ -177,6 +190,8 @@ pub struct Eye {
     pub distance: f32,
     /// `0.0` far outside, `1.0` in the listener's head.
     pub entered: f32,
+    /// The nearest thing it sees, once it is there.
+    pub near: f32,
 }
 
 impl Eye {
@@ -204,7 +219,7 @@ impl Eye {
     #[must_use]
     pub fn planes(&self) -> [f32; 2] {
         [
-            (self.distance - params::DEPTH_HALF_RANGE).max(params::LISTENER_NEAR),
+            (self.distance - params::DEPTH_HALF_RANGE).max(self.near),
             self.distance + params::DEPTH_HALF_RANGE,
         ]
     }
