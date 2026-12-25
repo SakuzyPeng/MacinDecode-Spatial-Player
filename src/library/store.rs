@@ -871,6 +871,9 @@ impl Store {
                 // A merge moves an entry onto another media row.
                 cursor.entry.media = entry.media;
             }
+            if play.is_none() {
+                session.sync_queued(new_playing.as_deref());
+            }
         }
         if let Some(browse) = session.browse
             && tx
@@ -1575,6 +1578,7 @@ fn edit_queue(
         cursor.follow(old.as_deref(), &new, added);
     }
     session.queued = order.queued;
+    session.sync_queued(Some(&new));
     Ok(QueueChange {
         from,
         list: new,

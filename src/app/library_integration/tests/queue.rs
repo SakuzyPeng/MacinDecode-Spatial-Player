@@ -791,3 +791,31 @@ fn edit_during_session_restore_keeps_the_seek() {
         );
     }
 }
+
+#[test]
+fn play_next_order_survives_change_of_playlist() {
+    let mut lib = Library::new();
+    let (songs, others) = (lib.songs.clone(), lib.others.clone());
+    lib.app.play_browsed_entry(songs[0].id);
+    lib.settle();
+    lib.queue(&others[0], false);
+    lib.queue(&others[1], true);
+    assert_eq!(
+        lib.order(),
+        ["one", "b", "a", "two", "three", "four", "five"]
+    );
+    lib.app.play_browsed_entry(songs[1].id);
+    lib.settle();
+    assert_eq!(
+        lib.order(),
+        ["one", "two", "b", "a", "three", "four", "five"]
+    );
+    lib.app.library.mutate(Mutation::Queue(QueueEdit::Move {
+        media: others[0].media,
+        before: Some(others[1].media),
+    }));
+    lib.settle();
+    lib.app.play_now(vec![songs[4].media], 0);
+    lib.settle();
+    assert_eq!(lib.order(), ["five", "a", "b"]);
+}

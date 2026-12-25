@@ -269,10 +269,8 @@ impl PlayerApp {
                         .retain(|id| new.as_ref().is_some_and(|p| p.positions.contains_key(id)));
                     // What was taken out of the queue is no longer waiting in
                     // it. If it was filled anew, `play_other` puts it back.
-                    if !refilled && !self.checkpoint.queued.is_empty() {
-                        let entries = new.as_ref().map_or(&[][..], |list| &list.entries);
-                        let left: HashSet<_> = entries.iter().map(|e| e.media).collect();
-                        self.checkpoint.queued.retain(|media| left.contains(media));
+                    if !refilled {
+                        self.checkpoint.sync_queued(new.as_deref());
                     }
                 }
             }

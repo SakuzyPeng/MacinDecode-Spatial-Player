@@ -405,12 +405,31 @@ impl QueueOrder {
 pub struct SessionState {
     pub browse: Option<PlaylistId>,
     pub cursor: Option<PlaybackCursor>,
-    /// Songs put in the queue by hand that have not played yet.
+    /// Songs put in the queue by hand that have not played yet, in queue order.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub queued: Vec<MediaId>,
     pub frame: u64,
     pub sample_rate: u32,
     pub stamp: Option<FileStamp>,
+}
+
+impl SessionState {
+    /// Both dragging a row and choosing Play next can put an older request
+    /// behind a newer one. Carry that visible order over to the next list.
+    pub fn sync_queued(&mut self, list: Option<&PlaylistSnapshot>) {
+        if self.queued.is_empty() {
+            return;
+        }
+        let waiting: HashSet<_> = self.queued.drain(..).collect();
+        if let Some(list) = list {
+            self.queued.extend(
+                list.entries
+                    .iter()
+                    .map(|entry| entry.media)
+                    .filter(|id| waiting.contains(id)),
+            );
+        }
+    }
 }
 
 /// A drop position refers to a gap in the original order. Removing selected
