@@ -102,6 +102,8 @@ pub struct AppPreferences {
     pub meter_bank: bool,
     /// Draw the room renderer's room when it forms the headphone feed.
     pub room_view: bool,
+    /// Show the room's virtual speakers instead of the objects mixed to them.
+    pub speakers_on_stage: bool,
     pub(crate) room_matrix: RoomMatrixUiState,
     pub meter_readout: MeterReadout,
     pub skins: crate::skin_library::Preferences,
@@ -131,6 +133,7 @@ impl Default for AppPreferences {
             // that takes width away from the scene.
             meter_bank: false,
             room_view: true,
+            speakers_on_stage: true,
             room_matrix: RoomMatrixUiState::default(),
             meter_readout: MeterReadout::Fast,
             skins: crate::skin_library::Preferences::default(),

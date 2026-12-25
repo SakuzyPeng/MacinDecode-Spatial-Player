@@ -81,6 +81,14 @@ impl Request {
             .unwrap_or_default()
     }
 
+    fn pictures(&self) -> offline::Pictures<'_> {
+        if self.stage.speakers {
+            offline::Pictures::Speakers(&self.audio)
+        } else {
+            offline::Pictures::Scene
+        }
+    }
+
     fn binaural<'a>(
         &self,
         settings: &'a OutputSettings,
@@ -382,7 +390,7 @@ fn run_with_cache(
     let facing = |sample| job.facing(sample);
     let walk_audio = (job.settings.audio_mode.binaural() && cached_audio.is_none())
         .then(|| job.binaural(&audio, &facing));
-    offline::walk(&job.source, t, walk_audio, true, stop, |event| {
+    offline::walk(&job.source, t, walk_audio, job.pictures(), stop, |event| {
         match event {
             Event::Stereo(pcm) => {
                 writer.audio(pcm)?;

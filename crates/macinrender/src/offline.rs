@@ -213,20 +213,7 @@ impl Session {
     /// The renderer takes a heading together with its next input. Wait for all
     /// native input for the old heading to be rendered before changing it.
     pub(super) fn face_native(&self, pose: [f32; 3]) -> Result<bool, String> {
-        let s = &self.inner;
-        let mut status = raw::StreamStatus {
-            size: u32::try_from(size_of::<raw::StreamStatus>()).expect("fixed C ABI header"),
-            ..Default::default()
-        };
-        // SAFETY: the stream is live and status provides the complete writable ABI record.
-        s.error(
-            unsafe { (s.api.adm_scene_stream_get_status)(s.stream, &raw mut status) },
-            1,
-        )?;
-        if status.failed != 0 {
-            return Err("Offline Scene stream failed while turning the listener".into());
-        }
-        if status.queued_samples > 0 {
+        if self.queued()? > 0 {
             return Ok(false);
         }
         self.control().orientation(pose)?;

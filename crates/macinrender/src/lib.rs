@@ -34,6 +34,10 @@ mod room_input;
 mod room_levels;
 #[cfg(all(test, native_macinrender))]
 mod room_tests;
+mod speaker_array;
+#[cfg(native_macinrender)]
+pub use speaker_array::SpeakerMix;
+pub use speaker_array::{ArraySpeaker, SpeakerArray};
 
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::ptr::NonNull;
@@ -119,6 +123,9 @@ pub struct RoomSettings {
     pub metres_per_unit: Option<f64>,
     /// `mradm.screen-config` v1; `None` leaves every position unchanged.
     pub screens: Option<String>,
+    /// The speakers objects are mixed to, with [`Session::configure_on_speakers`].
+    /// `None` makes every object a source of its own in the room.
+    pub speakers: Option<SpeakerArray>,
 }
 
 impl PartialEq for RoomSettings {
@@ -131,6 +138,7 @@ impl PartialEq for RoomSettings {
             && self.source_levels_json == other.source_levels_json
             && self.metres_per_unit.map(f64::to_bits) == other.metres_per_unit.map(f64::to_bits)
             && self.screens == other.screens
+            && self.speakers == other.speakers
     }
 }
 impl Eq for RoomSettings {}
@@ -727,6 +735,9 @@ impl Status {
     }
 }
 
+/// Frames a stream takes in ahead of its renderer.
+const INPUT_QUEUE: u32 = 32_768;
+
 struct Shared {
     builtin: Arc<BuiltinSofa>,
     api: Api,
@@ -788,6 +799,7 @@ impl Shared {
                 rendering: *rendering,
                 input_rate: sample_rate,
                 output_rate: owned.output_rate,
+                input_samples: INPUT_QUEUE,
                 ..Default::default()
             };
             match settings.room() {
@@ -891,7 +903,10 @@ pub fn probe_player_renderer(settings: &RendererSettings, sample_rate: u32) -> R
         input_rate: sample_rate,
     })?;
     session.reset(1, 0)?;
-    session.configure_lfes(1, 1, &[0], &[1])?;
+    match settings.room().and_then(|room| room.speakers) {
+        Some(array) => session.configure_on_speakers(1, 1, array, &[0], &[1])?,
+        None => session.configure_lfes(1, 1, &[0], &[1])?,
+    }
     let state = ObjectState {
         active: true,
         gain: 1.0,
@@ -980,6 +995,9 @@ pub struct Session {
     /// offline room. Live tracking goes straight to the native control.
     #[cfg(native_macinrender)]
     room_pose: Option<[f32; 3]>,
+    /// Where this generation's objects are mixed to virtual speakers.
+    #[cfg(native_macinrender)]
+    mix: Option<Box<SpeakerMix>>,
     speaker_renderer: SpeakerRenderer,
     label_only: Vec<u64>,
     silent_bed: Vec<u64>,
@@ -1035,6 +1053,8 @@ impl Session {
             room_input: None,
             #[cfg(native_macinrender)]
             room_pose: None,
+            #[cfg(native_macinrender)]
+            mix: None,
             speaker_renderer: if settings.binaural {
                 SpeakerRenderer::SafVbap
             } else {
@@ -1082,6 +1102,7 @@ impl Session {
         {
             self.room_input = None;
             self.room_pose = None;
+            self.mix = None;
         }
         Ok(())
     }
@@ -1177,6 +1198,58 @@ impl Session {
                 });
             }
         }
+        self.start_generation(epoch, generation, &elements)?;
+        #[cfg(native_macinrender)]
+        {
+            self.mix = None;
+        }
+        self.label_only = speakers
+            .iter()
+            .filter(|s| s.position.is_none())
+            .map(|s| s.id)
+            .collect();
+        if pad_bed {
+            // A-JOC may carry positions on the LFE. Triple Balance pins it to
+            // the bed label, so strip positions from initial states and updates.
+            self.label_only.extend_from_slice(lfes);
+        }
+        self.silent_bed = silent_bed;
+        Ok(())
+    }
+
+    /// Mix this generation's objects to an array of virtual speakers and render
+    /// those in their place. The room hears a complete array, whatever comes in,
+    /// and so applies its calibration. LFE IDs are in destination order.
+    #[cfg_attr(not(native_macinrender), allow(unused_variables, clippy::unused_self))]
+    pub fn configure_on_speakers(
+        &mut self,
+        epoch: u64,
+        generation: u64,
+        array: SpeakerArray,
+        objects: &[u64],
+        lfes: &[u64],
+    ) -> Result<(), String> {
+        #[cfg(native_macinrender)]
+        {
+            let output = self.inner.output_rate;
+            let rate = self.inner.room_clock.map_or(output, |clock| clock.source);
+            let mix = SpeakerMix::new(array, rate, generation, objects, lfes)?;
+            self.start_generation(epoch, generation, &mix.elements())?;
+            self.mix = Some(Box::new(mix));
+            self.label_only.clear();
+            self.silent_bed.clear();
+            Ok(())
+        }
+        #[cfg(not(native_macinrender))]
+        Err("Virtual speakers need the native renderer".into())
+    }
+
+    fn start_generation(
+        &mut self,
+        epoch: u64,
+        generation: u64,
+        elements: &[raw::Element],
+    ) -> Result<(), String> {
         #[cfg(native_macinrender)]
         if let Some(clock) = self.inner.room_clock {
             if !self.flush_input()? {
@@ -1200,19 +1273,7 @@ impl Session {
                 )
             },
             1,
-        )?;
-        self.label_only = speakers
-            .iter()
-            .filter(|s| s.position.is_none())
-            .map(|s| s.id)
-            .collect();
-        if pad_bed {
-            // A-JOC may carry positions on the LFE. Triple Balance pins it to
-            // the bed label, so strip positions from initial states and updates.
-            self.label_only.extend_from_slice(lfes);
-        }
-        self.silent_bed = silent_bed;
-        Ok(())
+        )
     }
     fn frame_state(&self, id: u64, mut state: ObjectState) -> ObjectState {
         // A valid position overrides DirectSpeakers label routing in the live renderer.
@@ -1240,7 +1301,36 @@ impl Session {
     }
 
     /// Returns false for backpressure. The caller retains and retries that frame.
+    ///
+    /// Objects may have to be mixed to virtual speakers first. The mix moves on
+    /// with the frame, so it waits until that is sure to be taken.
     pub fn submit(&mut self, frame: &Frame<'_>) -> Result<bool, String> {
+        #[cfg(native_macinrender)]
+        if let Some(mut mix) = self.mix.take() {
+            let sent = match self.has_room(frame.duration) {
+                Ok(true) => mix.render(frame, |speakers| {
+                    if self.submit_scene(speakers)? {
+                        Ok(true)
+                    } else {
+                        Err("MacinRender refused a frame that it had room for".into())
+                    }
+                }),
+                other => other,
+            };
+            self.mix = Some(mix);
+            return sent;
+        }
+        self.submit_scene(frame)
+    }
+
+    /// What the virtual speakers play of the last frame that was taken, before
+    /// it enters the room. None without any.
+    #[cfg(native_macinrender)]
+    pub fn mixed(&self) -> impl Iterator<Item = Plane<'_>> {
+        self.mix.iter().flat_map(|mix| mix.speakers())
+    }
+
+    fn submit_scene(&mut self, frame: &Frame<'_>) -> Result<bool, String> {
         #[cfg(native_macinrender)]
         if let Some(mut input) = self.room_input.take() {
             let accepted = input.submit(frame, self.room_pose, |converted, turn| {
@@ -1250,6 +1340,38 @@ impl Session {
             return accepted;
         }
         self.submit_native(frame)
+    }
+
+    /// Whether a frame of this length would be taken now.
+    #[cfg(native_macinrender)]
+    fn has_room(&mut self, frames: u32) -> Result<bool, String> {
+        if let Some(mut input) = self.room_input.take() {
+            // It takes the next one as soon as it is rid of what it converted.
+            let ready = input.drain(&mut |converted, turn| self.submit_converted(converted, turn));
+            self.room_input = Some(input);
+            return ready;
+        }
+        Ok(self.queued()? + u64::from(frames) <= u64::from(INPUT_QUEUE))
+    }
+
+    /// Frames the stream has taken in and not rendered yet.
+    #[cfg(native_macinrender)]
+    fn queued(&self) -> Result<u64, String> {
+        let s = &self.inner;
+        let mut status = raw::StreamStatus {
+            size: size::<raw::StreamStatus>(),
+            ..Default::default()
+        };
+        let _guard = s.gate.lock().unwrap();
+        // SAFETY: the stream is live and status provides the complete writable ABI record.
+        s.error(
+            unsafe { (s.api.adm_scene_stream_get_status)(s.stream, &raw mut status) },
+            1,
+        )?;
+        if status.failed != 0 {
+            return Err("The Scene stream failed".into());
+        }
+        Ok(status.queued_samples)
     }
 
     /// Drain the sinc tail before changing generation or signalling EOS.

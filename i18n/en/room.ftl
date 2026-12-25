@@ -25,6 +25,30 @@ room-choose-hrir = Choose…
 room-use-default = Room default
 room-hrir-accepts = Accepts SOFA, prepared HRIR, or multi-distance index.
 
+## Object input: objects enter the room as they are, or are mixed to virtual
+## speakers first.
+
+room-objects = Object input
+    .hint = Direct uses each object's own position and distance in the room. Virtual speakers mixes the objects to fixed speakers with Triple Balance, and the room plays those. Head-locked objects then come from the speakers too. Programmes in discrete channels always keep their own layout. Changing this prepares a new output.
+room-objects-direct = Direct
+    .note = Each object from its own place
+room-objects-speakers = Virtual speakers
+    .note = Mixed to fixed speakers first
+room-objects-discrete = Channels keep the source's { $layout }
+room-array = Virtual speakers
+    .note = Triple Balance, room only
+    .hint = The speakers stand where the room package is calibrated for them. This layout is saved apart from the one in Speakers / System.
+room-array-unused = Not used for direct objects
+room-array-rate = 22.2 needs a 48 kHz programme
+room-array-detail = Virtual speakers · { $layout }
+room-array-step = Virtual speakers { $layout }
+room-stage = Stage shows
+    .note = Does not change the sound
+    .hint = Speakers: what each virtual speaker plays after the mix, shown like a programme in discrete channels. Objects: their places and levels in the Scene.
+room-stage-speakers = Speakers
+room-stage-objects = Objects
+room-stage-menu = Show virtual speakers
+
 ## Quality and scale.
 
 room-quality = Room quality
@@ -58,7 +82,7 @@ room-levels-applied-note = Changes wait here until they are applied
 room-per-channel = Per-channel levels
 room-link-lr = Link left and right
     .hint = The other side of the pair follows
-room-bed-note = Bed speakers by BS.2051 label · dynamic objects follow global
+room-bed-note = Channels and virtual speakers by BS.2051 label · direct objects follow global
 room-layout-tab = { $layout } ({ $channels } ch)
 room-layer-all = All
 room-layer-mid = Mid

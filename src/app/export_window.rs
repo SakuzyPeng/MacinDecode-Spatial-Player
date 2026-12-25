@@ -170,11 +170,15 @@ impl PlayerApp {
         ));
         let mut audio = self.output.settings().clone();
         audio.mode = SpatialBackendKind::SafBinaural;
+        // A video is always binaural, so speakers can play here that the
+        // player's own output does not use.
+        let speakers = self.preferences.speakers_on_stage
+            && audio.speakers_for(metrics.scene_signature()).is_some();
         let room = super::room_settings::room_view_of(
             &audio,
             true,
             &mut self.room_geometry,
-            metrics.scene_signature().and_then(|s| s.apac_array),
+            metrics.scene_signature(),
         )
         .map(|room| {
             room.with_placement(
@@ -192,6 +196,7 @@ impl PlayerApp {
             figure: crate::scene3d::figure::Figure::default(),
             seated: self.listener_seated,
             fade_silent: self.fade_silent_objects,
+            speakers,
             room,
             skin: self.skins.active.clone().map(Arc::new),
         };
@@ -876,6 +881,11 @@ fn progress_controls(
 }
 
 impl Window {
+    #[cfg(test)]
+    pub(super) fn shows_speakers(&self) -> bool {
+        self.stage.speakers
+    }
+
     fn request_close(&mut self) {
         self.closing = true;
         if let Some(job) = &self.job {
@@ -1085,7 +1095,8 @@ impl Window {
         if !trimming && !self.preview_matches(t) {
             self.preview = None;
             self.carry = 0.;
-            match Preview::new(self.source.clone(), t) {
+            let speakers = self.stage.speakers.then(|| self.audio.clone());
+            match Preview::new(self.source.clone(), t, speakers) {
                 Ok(p) => self.preview = Some(p),
                 Err(e) => {
                     self.message = Notice::Error(e);

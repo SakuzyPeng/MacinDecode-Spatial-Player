@@ -161,6 +161,11 @@ pub(crate) fn caption(ui: &Ui, area: Rect, text: &str, ink: Color32) -> bool {
     line(ui, area.left_center(), area.width(), text, size, ink).1
 }
 
+/// What a [`caption`] takes at its full size.
+pub(crate) fn caption_width(ui: &Ui, text: &str) -> f32 {
+    text_width(ui, text, CONTROL_SIZE)
+}
+
 /// A sentence in the lower left corner of a picture, laid out ahead of it for
 /// the picture to leave it room.
 pub(crate) struct Caption(Arc<Galley>);

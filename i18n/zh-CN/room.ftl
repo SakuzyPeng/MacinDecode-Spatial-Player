@@ -24,6 +24,29 @@ room-choose-hrir = 选择…
 room-use-default = 用房间默认
 room-hrir-accepts = 接受 SOFA、预处理的 HRIR 或多距离索引。
 
+## 对象输入：对象直接进房间，还是先混到虚拟扬声器。
+
+room-objects = 对象输入
+    .hint = 直接渲染按每个对象的位置和距离计算房间声学。虚拟扬声器先用 Triple Balance 把对象混到固定扬声器，再由房间渲染成双耳声，头部锁定的对象也从扬声器发声。离散声道节目始终沿用音源自带的布局。切换会准备新的输出。
+room-objects-direct = 直接渲染
+    .note = 每个对象从自己的位置发声
+room-objects-speakers = 虚拟扬声器
+    .note = 对象先混到固定扬声器
+room-objects-discrete = 离散声道沿用音源的 { $layout }
+room-array = 虚拟扬声器
+    .note = Triple Balance，只用于房间
+    .hint = 扬声器站在房间包校准过的位置。这里的布局和「扬声器 / 系统」分开保存。
+room-array-unused = 直接渲染时不使用
+room-array-rate = 22.2 只能播放 48 kHz 的节目
+room-array-detail = 虚拟扬声器 · { $layout }
+room-array-step = 虚拟扬声器 { $layout }
+room-stage = 舞台显示
+    .note = 切换视图不改变声音
+    .hint = 扬声器：混音后每只扬声器实际播放的声音，显示方式和离散声道节目相同。原始对象：对象在场景里的位置和电平。
+room-stage-speakers = 扬声器
+room-stage-objects = 原始对象
+room-stage-menu = 显示虚拟扬声器
+
 ## 质量与比例。
 
 room-quality = 房间质量
@@ -57,7 +80,7 @@ room-levels-applied-note = 改动会先留在这里，应用后才生效
 room-per-channel = 按声道设置
 room-link-lr = 左右联动
     .hint = 调整一侧，对称的另一侧自动跟随
-room-bed-note = 床层扬声器按 BS.2051 标签 · 动态对象跟随全局
+room-bed-note = 离散声道和虚拟扬声器按 BS.2051 标签 · 直接渲染的对象跟随全局
 # 半角括号让 7.1.4 和 9.1.6 的标签也能放进 104 点宽的按钮。
 room-layout-tab = { $layout } ({ $channels } 声道)
 room-layer-all = 全部

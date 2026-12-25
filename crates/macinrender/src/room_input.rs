@@ -192,7 +192,8 @@ impl RoomInput {
         Ok(true)
     }
 
-    fn drain(
+    /// Hand on what is converted. Returns false while the consumer has no room.
+    pub fn drain(
         &mut self,
         send: &mut impl FnMut(&Frame<'_>, Option<[f32; 3]>) -> Result<bool, String>,
     ) -> Result<bool, String> {

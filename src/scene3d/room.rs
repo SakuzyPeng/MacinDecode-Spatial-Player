@@ -189,6 +189,8 @@ pub struct RoomView {
     /// Metres per Scene unit. Automatic scale maps each axis to its walls.
     metres_per_unit: Option<f64>,
     speakers: &'static [Option<SpeakerDirection>],
+    /// Whether objects the content locks to the head turn with it here.
+    head_locks: bool,
     /// World units per metre.
     scale: f64,
 }
@@ -204,6 +206,7 @@ impl RoomView {
             coverage: Surface::ALL.map(|surface| room.mean_absorption(surface)),
             metres_per_unit,
             speakers: &[],
+            head_locks: true,
             scale: f64::from(params::ROOM_WIDTH) / front.max(side),
         }
     }
@@ -223,6 +226,18 @@ impl RoomView {
             self.speakers = speaker_directions(array);
         }
         self
+    }
+
+    /// Objects are mixed to speakers, which stand in the room. None of them has
+    /// a head to follow.
+    pub fn played_by_speakers(mut self) -> Self {
+        self.head_locks = false;
+        self
+    }
+
+    /// Whether an object turns with the head in this room.
+    pub fn follows_head(&self, locked: bool) -> bool {
+        locked && self.head_locks
     }
 
     /// Fixed APAC elements are numbered in file order starting at one. Only
@@ -303,6 +318,7 @@ impl RoomView {
     /// the session's initial room for head-locked sources, and maps them in
     /// head space before any rotation for display.
     pub fn place(&self, position: [f32; 3], head_locked: bool, screen_reference: bool) -> [f32; 3] {
+        let head_locked = self.follows_head(head_locked);
         let bounds = if head_locked {
             self.head_bounds
         } else {
@@ -1000,6 +1016,13 @@ mod tests {
         assert!(close(
             scene.place(front, false, false),
             [0.0, 0.0, -1.85 * k()]
+        ));
+        // Speakers stay where they are, and what they play stays with them.
+        let played = scene.played_by_speakers();
+        assert!(!played.follows_head(true));
+        assert!(close(
+            played.place(front, true, false),
+            played.place(front, false, false)
         ));
     }
 

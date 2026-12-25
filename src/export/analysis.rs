@@ -133,7 +133,11 @@ pub(super) fn measure(
         &job.source,
         t,
         normalize.then(|| job.binaural(audio, &facing)),
-        hdr,
+        if hdr {
+            job.pictures()
+        } else {
+            offline::Pictures::Off
+        },
         stop,
         |event| {
             match event {

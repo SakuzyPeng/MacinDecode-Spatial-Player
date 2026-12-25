@@ -97,6 +97,18 @@ impl<'a> From<&'a OutputSettings> for Binaural<'a> {
     }
 }
 
+/// What the pictures of a [`walk`] show.
+#[cfg(video_export)]
+#[derive(Clone, Copy)]
+pub enum Pictures<'a> {
+    Off,
+    /// The elements of the programme.
+    Scene,
+    /// The room's virtual speakers under these settings. A programme in
+    /// channels has none and is shown as it is.
+    Speakers(&'a OutputSettings),
+}
+
 struct AudioStream<'a> {
     settings: &'a OutputSettings,
     session: OfflineSession,
@@ -304,7 +316,7 @@ pub fn walk(
     source: &PlaybackSource,
     t: Timeline,
     audio: Option<Binaural<'_>>,
-    pictures: bool,
+    pictures: Pictures<'_>,
     stop: &AtomicBool,
     mut sink: impl FnMut(Event) -> Result<(), String>,
 ) -> Result<(), String> {
@@ -327,6 +339,10 @@ pub fn walk(
         settings
     });
     let mut audio = None;
+    let mut speakers = match pictures {
+        Pictures::Speakers(settings) => Some(macinrender::StageMix::new(settings)),
+        Pictures::Off | Pictures::Scene => None,
+    };
     let mut position = 0;
     let mut index = 0;
     while position < t.end {
@@ -376,7 +392,17 @@ pub fn walk(
             let mut stereo = |pcm: &[f32]| sink(Event::Stereo(pcm));
             audio.submit(&block, &sig, end, stop, &mut stereo)?;
         }
-        if pictures {
+        if matches!(pictures, Pictures::Off) {
+            position = limit;
+        } else {
+            let lfe_channel_labels = sig.lfe_channel_labels;
+            let (block, sig) = if let Some(speakers) = &mut speakers {
+                let block = speakers.channels(block, &sig)?;
+                let sig = SceneSignature::from_block(&block);
+                (block, sig)
+            } else {
+                (block, sig)
+            };
             if view.as_ref().is_some_and(|v| !v.matches_signature(&sig)) {
                 // New element IDs may reuse old meter/trajectory slots.
                 view = None;
@@ -392,7 +418,6 @@ pub fn walk(
                     position,
                 )
             });
-            let lfe_channel_labels = sig.lfe_channel_labels;
             view.use_block(block, sig)?;
             while position < limit {
                 check_cancel(stop)?;
@@ -426,8 +451,6 @@ pub fn walk(
                     index += 1;
                 }
             }
-        } else {
-            position = limit;
         }
         sink(Event::Position(position))?;
     }
@@ -579,6 +602,82 @@ pub(crate) fn measure_many(
 mod tests {
     use super::*;
 
+    fn on_speakers() -> OutputSettings {
+        OutputSettings {
+            mode: SpatialBackendKind::SafBinaural,
+            binaural_renderer: crate::backend::BinauralRenderer::Room,
+            room_objects: crate::backend::ObjectInput::Speakers,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn pictures_can_show_the_virtual_speakers_that_play_the_objects() {
+        // Three objects of the demo, all in front of the listener.
+        let timeline = Timeline {
+            start: 19_200,
+            end: 28_800,
+            rate: 48_000,
+            fps: 30,
+        };
+        let settings = on_speakers();
+        let taken = |pictures| {
+            let mut taken = Vec::new();
+            let stop = AtomicBool::new(false);
+            walk(
+                &PlaybackSource::Demo,
+                timeline,
+                None,
+                pictures,
+                &stop,
+                |event| {
+                    if let Event::Picture(_, picture) = event {
+                        taken.push(picture.clone());
+                    }
+                    Ok(())
+                },
+            )
+            .unwrap();
+            taken
+        };
+        let objects = taken(Pictures::Scene);
+        let speakers = taken(Pictures::Speakers(&settings));
+        assert_eq!((objects.len(), speakers.len()), (6, 6));
+        let power = |picture: &Picture| -> f64 {
+            let slots = 0..picture.scene.objects().len();
+            slots
+                .map(|slot| picture.scene.window_energy(slot, 4_800).sum_squares)
+                .sum()
+        };
+        for (objects, speakers) in objects.iter().zip(&speakers) {
+            let names = |picture: &Picture| -> Vec<_> {
+                let elements = picture.scene.objects().iter();
+                elements.map(|element| element.channel_label).collect()
+            };
+            assert!(names(objects).iter().all(Option::is_none));
+            let layout = [
+                "L", "R", "C", "Ls", "Rs", "Rls", "Rrs", "Vhl", "Vhr", "Ltr", "Rtr",
+            ];
+            assert_eq!(names(speakers), layout.map(Some));
+            // The mix keeps the power of an object. Where two of them meet in one
+            // speaker, that is not exactly the sum of theirs.
+            let share = power(speakers) / power(objects);
+            assert!((0.8..1.25).contains(&share), "{share}");
+            // What nobody is panned to is silent, not almost silent.
+            assert!((5..11).all(|slot| speakers.scene.sample_peak(slot) == 0.0));
+            // The subwoofer is the programme's.
+            let lfe = |picture: &Picture| {
+                let slot = crate::scene_view::LFE_METER_SLOT;
+                let lfes = picture.scene.lfes().map(|lfe| lfe.element_id);
+                (
+                    lfes.collect::<Vec<_>>(),
+                    picture.scene.sample_peak(slot).to_bits(),
+                )
+            };
+            assert_eq!(lfe(objects), lfe(speakers));
+        }
+    }
+
     #[cfg(feature = "openjoc")]
     #[test]
     fn channel_names_reach_export_frames_in_scene_order() {
@@ -592,31 +691,36 @@ mod tests {
             rate: 48_000,
             fps: 30,
         };
-        let mut count = 0;
-        walk(
-            &PlaybackSource::Media(media),
-            timeline,
-            None,
-            true,
-            &AtomicBool::new(false),
-            |event| {
-                if let Event::Picture(_, picture) = event {
-                    assert_eq!(picture.lfe_channel_labels, [Some("LFE"), None]);
-                    assert!(
-                        picture
-                            .scene
-                            .objects()
-                            .iter()
-                            .filter_map(|o| o.channel_label)
-                            .eq(["L", "R", "C", "Ls", "Rs"])
-                    );
-                    count += 1;
-                }
-                Ok(())
-            },
-        )
-        .unwrap();
-        assert_eq!(count, timeline.frame_count());
+        let source = PlaybackSource::Media(media);
+        // A programme in channels has its own speakers in either view.
+        let settings = on_speakers();
+        for pictures in [Pictures::Scene, Pictures::Speakers(&settings)] {
+            let mut count = 0;
+            walk(
+                &source,
+                timeline,
+                None,
+                pictures,
+                &AtomicBool::new(false),
+                |event| {
+                    if let Event::Picture(_, picture) = event {
+                        assert_eq!(picture.lfe_channel_labels, [Some("LFE"), None]);
+                        assert!(
+                            picture
+                                .scene
+                                .objects()
+                                .iter()
+                                .filter_map(|o| o.channel_label)
+                                .eq(["L", "R", "C", "Ls", "Rs"])
+                        );
+                        count += 1;
+                    }
+                    Ok(())
+                },
+            )
+            .unwrap();
+            assert_eq!(count, timeline.frame_count());
+        }
     }
 
     #[cfg(feature = "openjoc")]
@@ -660,7 +764,7 @@ mod tests {
                     settings: &settings,
                     facing: Some(&facing),
                 }),
-                false,
+                Pictures::Off,
                 &AtomicBool::default(),
                 |_| Ok(()),
             )
@@ -707,7 +811,7 @@ mod tests {
                         settings: &settings,
                         facing,
                     }),
-                    false,
+                    Pictures::Off,
                     &AtomicBool::default(),
                     |event| {
                         if let Event::Stereo(pcm) = event {
@@ -766,7 +870,7 @@ mod tests {
             &PlaybackSource::Demo,
             t,
             Some((&settings).into()),
-            true,
+            Pictures::Scene,
             &AtomicBool::new(false),
             |event| {
                 match event {
@@ -812,7 +916,7 @@ mod tests {
                 settings: &settings,
                 facing,
             }),
-            false,
+            Pictures::Off,
             &AtomicBool::new(false),
             |event| {
                 if let Event::Stereo(pcm) = event {

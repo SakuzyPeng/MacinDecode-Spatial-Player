@@ -210,60 +210,122 @@ fn playback_mode(
         .choice(ui, cell, &mut settings.mode, &modes, editable);
 }
 
+/// A stage the sound goes through, and the page with its settings.
+struct Step {
+    name: String,
+    page: Option<SettingsSection>,
+}
+
 fn signal_flow(
     settings: &OutputSettings,
     discrete: bool,
     fixed: bool,
     compensation_active: bool,
-) -> Vec<String> {
-    let mut steps = vec![tr::flow_decoder()];
-    match ActiveEngine::of(settings) {
-        None => return vec![tr::settings_no_backend()],
-        Some(engine @ (ActiveEngine::SafHrtf | ActiveEngine::Room)) => {
-            steps.push(engine.label());
-            if compensation_active {
-                steps.push(tr::settings_nav_headphones());
+) -> Vec<Step> {
+    let passing = |name| Step { name, page: None };
+    let Some(engine) = ActiveEngine::of(settings) else {
+        return vec![passing(tr::settings_no_backend())];
+    };
+    let rendering = |name| Step {
+        name,
+        page: Some(engine.section()),
+    };
+    let mut steps = vec![passing(tr::flow_decoder())];
+    match engine {
+        ActiveEngine::SafHrtf | ActiveEngine::Room => {
+            if let Some(layout) = settings.virtual_speakers().filter(|_| !discrete) {
+                steps.push(rendering(tr::room_array_step(layout.label())));
             }
-            steps.push(tr::flow_stereo_out());
+            steps.push(rendering(engine.label()));
+            if compensation_active {
+                steps.push(Step {
+                    name: tr::settings_nav_headphones(),
+                    page: Some(SettingsSection::Headphones),
+                });
+            }
+            steps.push(passing(tr::flow_stereo_out()));
         }
-        Some(ActiveEngine::Speakers) => {
-            steps.push(if discrete {
+        ActiveEngine::Speakers => {
+            steps.push(rendering(if discrete {
                 tr::flow_discrete()
             } else {
                 settings.speaker_renderer.label().to_owned()
-            });
-            steps.push(tr::flow_system_spatialiser());
+            }));
+            steps.push(passing(tr::flow_system_spatialiser()));
         }
-        Some(ActiveEngine::WindowsPassthrough) if fixed => {
-            steps.extend([tr::flow_discrete(), tr::flow_windows()]);
+        ActiveEngine::WindowsPassthrough if fixed => {
+            steps.push(rendering(tr::flow_discrete()));
+            steps.push(passing(tr::flow_windows()));
         }
-        Some(ActiveEngine::WindowsPassthrough) => {
-            steps.extend([tr::flow_windows_objects(), tr::flow_wasapi()]);
+        ActiveEngine::WindowsPassthrough => {
+            steps.push(rendering(tr::flow_windows_objects()));
+            steps.push(passing(tr::flow_wasapi()));
         }
     }
     steps
+}
+
+/// Clear of the join before a step, or of the edge before the first one.
+const fn flow_inset(index: usize) -> f32 {
+    if index == 0 {
+        form::GAP
+    } else {
+        form::GAP + 6.
+    }
+}
+/// Between a name and the end of its step.
+const FLOW_END: f32 = 6.;
+
+/// Where the steps stand: in equal parts, as long as every name fits in one.
+/// Otherwise each takes what its name needs, and they share what is left.
+fn flow_parts(ui: &Ui, area: Rect, steps: &[Step]) -> Vec<Rect> {
+    let count = steps.len();
+    let equal: Vec<_> = (0..count)
+        .map(|index| super::rows::part(area, index, count))
+        .collect();
+    let needs: Vec<_> = steps
+        .iter()
+        .enumerate()
+        .map(|(index, step)| flow_inset(index) + form::caption_width(ui, &step.name) + FLOW_END)
+        .collect();
+    let mut fits = equal.iter().zip(&needs);
+    if fits.all(|(part, need)| *need <= part.width()) {
+        return equal;
+    }
+    let steps = f32::from(u16::try_from(count).expect("a few steps"));
+    let spare = (area.width() - needs.iter().sum::<f32>()) / steps;
+    let mut left = area.left();
+    let mut parts: Vec<_> = needs
+        .iter()
+        .map(|need| {
+            let part = area.with_min_x(left.round());
+            left += need + spare;
+            part.with_max_x(left.round())
+        })
+        .collect();
+    if let Some(last) = parts.last_mut() {
+        last.max.x = area.right();
+    }
+    parts
 }
 
 /// The acute joins mark direction. Only a stage with a settings page is a link.
 fn draw_flow(
     ui: &mut Ui,
     area: Rect,
-    steps: &[String],
+    steps: &[Step],
     active: Option<ActiveEngine>,
 ) -> Option<SettingsSection> {
     let mut navigate = None;
-    let path = steps.join(" → ");
+    let names: Vec<_> = steps.iter().map(|step| step.name.as_str()).collect();
+    let path = names.join(" → ");
     let edge = egui::Stroke::new(1., theme::RULE);
     let painter = ui.painter_at(area);
     painter.rect_filled(area, 0., theme::STAGE);
     let mut lit = None;
-    for (index, step) in steps.iter().enumerate() {
-        let target = match (index, active) {
-            (1, Some(engine)) => Some(engine.section()),
-            (2, _) if steps.len() == 4 => Some(SettingsSection::Headphones),
-            _ => None,
-        };
-        let part = super::rows::part(area, index, steps.len());
+    let parts = flow_parts(ui, area, steps);
+    for (index, (step, part)) in steps.iter().zip(parts).enumerate() {
+        let target = step.page;
         let sense = if target.is_some() {
             egui::Sense::click()
         } else {
@@ -291,21 +353,19 @@ fn draw_flow(
             painter.add(egui::Shape::line(join, edge));
         }
         lit = lit.or(hovered.then_some(index));
-        let ink = if index == 1 {
+        let ink = if target.is_some() && target == active.map(ActiveEngine::section) {
             theme::ACCENT_TEXT
         } else {
             theme::TEXT_SECONDARY
         };
-        let inset = if index == 0 {
-            form::GAP
-        } else {
-            form::GAP + 6.
-        };
-        let words = part.with_min_x(part.left() + inset);
-        let cut = form::caption(ui, words.with_max_x(words.right() - 6.), step, ink);
+        let words = part
+            .with_min_x(part.left() + flow_inset(index))
+            .with_max_x(part.right() - FLOW_END);
+        let cut = form::caption(ui, words, &step.name, ink);
         if let Some(section) = target {
-            response
-                .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, step));
+            response.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &step.name)
+            });
             if response.clicked() {
                 navigate = Some(section);
             }
@@ -318,4 +378,50 @@ fn draw_flow(
     }
     painter.rect_stroke(area, 0., edge, egui::StrokeKind::Inside);
     navigate
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backend::{BinauralRenderer, ObjectInput, SpatialBackendKind, SpeakerLayout};
+    use crate::ui_kit::tests::{cut_labels, window};
+
+    /// The longest path there is, in the narrowest window and in the usual one.
+    #[test]
+    fn every_step_of_the_signal_path_has_room_for_its_name() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let mut settings = OutputSettings {
+            mode: SpatialBackendKind::SafBinaural,
+            binaural_renderer: BinauralRenderer::Room,
+            room_objects: ObjectInput::Speakers,
+            ..Default::default()
+        };
+        for language in crate::i18n::Language::ALL {
+            crate::i18n::with_language(language, || {
+                for (width, layout, compensated) in [496., 630.]
+                    .into_iter()
+                    .flat_map(|width| SpeakerLayout::ROOM.map(|layout| (width, layout)))
+                    .flat_map(|(width, layout)| [false, true].map(|on| (width, layout, on)))
+                {
+                    settings.room_speakers = layout;
+                    let steps = signal_flow(&settings, false, false, compensated);
+                    let area = Rect::from_min_size(pos2(10., 14.), egui::vec2(width, 30.));
+                    let mut parts = Vec::new();
+                    let mut output = ctx.run_ui(window(egui::vec2(900., 60.), 1.), |ui| {
+                        parts = flow_parts(ui, area, &steps);
+                        draw_flow(ui, area, &steps, ActiveEngine::of(&settings));
+                    });
+                    output.textures_delta.clear();
+                    assert_eq!(steps.len(), 4 + usize::from(compensated));
+                    assert!(cut_labels(&output).is_empty(), "{language:?} {width}");
+                    // They cover the row from end to end.
+                    let near = |a: f32, b: f32| (a - b).abs() < 0.01;
+                    assert!(near(parts[0].left(), area.left()));
+                    assert!(near(parts[parts.len() - 1].right(), area.right()));
+                    assert!(parts.windows(2).all(|p| near(p[0].right(), p[1].left())));
+                }
+            });
+        }
+    }
 }

@@ -8,7 +8,7 @@
 use eframe::egui::{self, Stroke};
 
 use super::{PlayerApp, draw_head_page, pages, theme};
-use crate::backend::{BinauralRenderer, OutputSettings, SpatialBackendKind};
+use crate::backend::{BinauralRenderer, ObjectInput, OutputSettings, SpatialBackendKind};
 use crate::i18n::{self, Language, LanguagePreference, tr};
 use crate::ui_kit;
 
@@ -69,6 +69,9 @@ impl ActiveEngine {
         match self {
             ActiveEngine::SafHrtf if settings.sofa.is_empty() => "SADIE II D1".to_owned(),
             ActiveEngine::SafHrtf => super::profile_name(&settings.sofa),
+            ActiveEngine::Room if settings.room_objects == ObjectInput::Speakers => {
+                tr::room_array_detail(settings.room_speakers.label())
+            }
             ActiveEngine::Room if settings.room.is_empty() => tr::room_builtin_name(),
             ActiveEngine::Room => super::room_settings::package_label(&settings.room)
                 .trim_end_matches("/room.json")

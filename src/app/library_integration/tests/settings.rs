@@ -651,9 +651,9 @@ fn expanded_speaker_table_rules_meet_the_sidebar_and_what_follows() {
                     egui::pos2(width, 1200.),
                 );
                 let paired = form::paired(pane);
-                // Five rows of two settings stand over the table, or ten of
+                // Six rows of two settings stand over the table, or twelve of
                 // one. It has a header, then a row for a pair or a speaker.
-                let above: u8 = if paired { 5 } else { 10 };
+                let above: u8 = if paired { 6 } else { 12 };
                 let rows: u8 = if paired { 6 } else { 8 };
                 let top = pane.top() + f32::from(above) * shell::CELL;
                 for step in 0..=rows + 1 {

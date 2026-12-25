@@ -150,6 +150,11 @@ fn head_terms() -> Vec<String> {
 
 fn room_terms() -> Vec<String> {
     vec![
+        tr::room_objects(),
+        tr::room_objects_direct(),
+        tr::room_objects_speakers(),
+        tr::room_array(),
+        tr::room_stage(),
         tr::room_package_section(),
         tr::room_import(),
         tr::room_open_folder(),

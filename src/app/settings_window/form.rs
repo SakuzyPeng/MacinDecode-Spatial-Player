@@ -27,7 +27,7 @@ pub(crate) use setting::{Level, Setting};
 #[cfg(posebridge_input)]
 pub(crate) use text::below;
 pub(crate) use text::{
-    Caption, caption, centred, line, remark, sentence, state, text_width, title,
+    Caption, caption, caption_width, centred, line, remark, sentence, state, text_width, title,
 };
 
 /// One navigation cell, so that every rule meets the sidebar's.

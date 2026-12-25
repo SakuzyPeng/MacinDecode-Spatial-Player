@@ -157,7 +157,7 @@ pub fn object_position(
     if morph >= 1.0 {
         return placed;
     }
-    let boxed = in_box(if object.head_locked {
+    let boxed = in_box(if room.follows_head(object.head_locked) {
         room.turned_with_head(position)
     } else {
         position

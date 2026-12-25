@@ -211,6 +211,8 @@ pub struct PlayerApp {
     /// Meter ballistics, the one part of the loudness picture that depends on
     /// time rather than on the current frame.
     object_meters: ObjectMeters,
+    /// Whether they read the virtual speakers rather than the objects.
+    meters_read_speakers: bool,
     /// The listener's chosen posture in the ordinary object scene.
     listener_seated: bool,
     /// The scene viewport's aspect ratio as last drawn, which the view
@@ -377,6 +379,11 @@ impl PeakHold {
 }
 
 impl ObjectMeters {
+    /// Start over with the next frame, which shows other things.
+    pub(crate) fn forget(&mut self) {
+        self.key = None;
+    }
+
     /// Chase each slot's recent mean square, then hand back the levels.
     pub(crate) fn advance(
         &mut self,
@@ -1023,6 +1030,7 @@ impl PlayerApp {
             meter_bank_open: false,
             meter_readout: MeterReadout::default(),
             object_meters: ObjectMeters::default(),
+            meters_read_speakers: false,
             listener_seated: false,
             scene_aspect: 16. / 9.,
             scene_mesh: scene3d::mesh::MeshBuilder::default(),
@@ -1671,6 +1679,42 @@ impl PlayerApp {
     fn discrete_bed(&self) -> Option<crate::backend::SystemBed> {
         self.scene_signature()
             .and_then(crate::backend::SystemBed::from_scene)
+    }
+
+    /// The room's virtual speakers, while they are what plays the objects.
+    fn virtual_speakers_playing(&self) -> Option<SpeakerLayout> {
+        self.output.settings().speakers_for(self.scene_signature())
+    }
+
+    /// Whether the stage shows those speakers in place of the objects.
+    fn speakers_on_stage(&self) -> bool {
+        self.preferences.speakers_on_stage && self.virtual_speakers_playing().is_some()
+    }
+
+    /// Read what the stage shows, once for the whole pass. The bank, the counts
+    /// and the geometry then describe the same presentation-clock instant
+    /// instead of racing the audio side for three separate snapshots — and the
+    /// ballistics advance once, which they must, because a second call would
+    /// charge the same wall time to the meters twice.
+    fn read_stage(&mut self) -> Option<crate::scene_view::SceneViewFrame> {
+        let key = self.decoder.playback_key();
+        let speakers = self.speakers_on_stage();
+        // A slot is another thing then, and so is what its meter remembers.
+        if std::mem::replace(&mut self.meters_read_speakers, speakers) != speakers {
+            self.object_meters.forget();
+        }
+        let frame = match self.output.speaker_view().filter(|_| speakers) {
+            Some(view) => view.read(key),
+            None => self.output.scene_view().read(key),
+        }?;
+        let sample_rate = self
+            .decoder
+            .snapshot()
+            .metrics()
+            .map_or(48_000, DecodeMetrics::sample_rate);
+        self.object_meters
+            .advance(&frame, key, sample_rate, Instant::now());
+        Some(frame)
     }
 
     fn room_change_needs_preparation(
@@ -3074,6 +3118,13 @@ impl PlayerApp {
                         self.meter_bank_open = !self.meter_bank_open;
                         ui.close();
                     }
+                    if self.virtual_speakers_playing().is_some() {
+                        let shown = &mut self.preferences.speakers_on_stage;
+                        if menu::choice(ui, &tr::room_stage_menu(), *shown).clicked() {
+                            *shown = !*shown;
+                            ui.close();
+                        }
+                    }
                     if menu::item(ui, &tr::stage_visual_settings()).clicked() {
                         self.select_settings_section(settings_window::SettingsSection::Visual);
                         self.shell.open(shell::Page::Settings);
@@ -3187,8 +3238,9 @@ impl PlayerApp {
                 progress: *progress,
             });
         // The room view turns head-locked objects itself, and so does the
-        // switch on the way into it.
-        let rotated = if room.is_none() {
+        // switch on the way into it. Speakers play them where they stand.
+        let turns = room.is_none() && self.virtual_speakers_playing().is_none();
+        let rotated = if turns {
             mirror_frame
                 .copied()
                 .map(|frame| frame.in_world_space(pose))
@@ -4001,25 +4053,7 @@ impl eframe::App for PlayerApp {
         // pointer. Focus is resolved at the end of a pass, so the guard inside
         // reads the focus this key was typed against.
         self.read_keys(&context);
-        // Read once for the whole pass. The bank, the counts and the geometry
-        // then describe the same presentation-clock instant instead of racing
-        // the audio side for three separate snapshots — and the ballistics
-        // advance once, which they must, because a second call would charge the
-        // same wall time to the meters twice.
-        let mirror_frame = self.output.scene_view().read(self.decoder.playback_key());
-        if let Some(mirrored) = mirror_frame.as_ref() {
-            let sample_rate = self
-                .decoder
-                .snapshot()
-                .metrics()
-                .map_or(48_000, DecodeMetrics::sample_rate);
-            self.object_meters.advance(
-                mirrored,
-                self.decoder.playback_key(),
-                sample_rate,
-                Instant::now(),
-            );
-        }
+        let mirror_frame = self.read_stage();
         if self.shell.page == shell::Page::Stage {
             self.draw_stage_column(root, mirror_frame.as_ref());
             let meter_pair = self.draw_meter_bank(root, mirror_frame.as_ref());

@@ -1,7 +1,10 @@
 //! On-demand, sample-accurate preview with a single displayed snapshot. The UI
 //! can scrub at any speed; stale seek requests never accumulate in a work queue.
 use super::super::{
-    backend::offline::{self, Event, Picture, Timeline},
+    backend::{
+        OutputSettings,
+        offline::{self, Event, Picture, Pictures, Timeline},
+    },
     decoder::PlaybackSource,
 };
 use std::{
@@ -23,7 +26,13 @@ pub struct Preview {
     pub timeline: Timeline,
 }
 impl Preview {
-    pub fn new(source: PlaybackSource, timeline: Timeline) -> Result<Self, String> {
+    /// With `speakers`, show the virtual ones that play the objects under these
+    /// settings.
+    pub fn new(
+        source: PlaybackSource,
+        timeline: Timeline,
+        speakers: Option<OutputSettings>,
+    ) -> Result<Self, String> {
         let shared = Arc::new(Shared {
             seek: Mutex::new((0, 0)),
             changed: Condvar::new(),
@@ -38,25 +47,29 @@ impl Preview {
             .spawn(move || {
                 while !s.stop.load(Ordering::Relaxed) {
                     let generation = s.seek.lock().unwrap().1;
-                    let result = offline::walk(&source, timeline, None, true, &s.stop, |event| {
-                        let mut seek = s.seek.lock().unwrap();
-                        if let Event::Picture(i, p) = event {
-                            while seek.1 == generation
-                                && i > seek.0
-                                && !s.stop.load(Ordering::Relaxed)
-                            {
-                                seek = s.changed.wait(seek).unwrap();
+                    let pictures = speakers
+                        .as_ref()
+                        .map_or(Pictures::Scene, Pictures::Speakers);
+                    let result =
+                        offline::walk(&source, timeline, None, pictures, &s.stop, |event| {
+                            let mut seek = s.seek.lock().unwrap();
+                            if let Event::Picture(i, p) = event {
+                                while seek.1 == generation
+                                    && i > seek.0
+                                    && !s.stop.load(Ordering::Relaxed)
+                                {
+                                    seek = s.changed.wait(seek).unwrap();
+                                }
+                                if seek.1 == generation && i == seek.0 {
+                                    *s.picture.lock().unwrap() = Some((i, Arc::new(p.clone())));
+                                }
                             }
-                            if seek.1 == generation && i == seek.0 {
-                                *s.picture.lock().unwrap() = Some((i, Arc::new(p.clone())));
+                            if seek.1 != generation || s.stop.load(Ordering::Relaxed) {
+                                Err("Seek superseded".into())
+                            } else {
+                                Ok(())
                             }
-                        }
-                        if seek.1 != generation || s.stop.load(Ordering::Relaxed) {
-                            Err("Seek superseded".into())
-                        } else {
-                            Ok(())
-                        }
-                    });
+                        });
                     let mut seek = s.seek.lock().unwrap();
                     if seek.1 != generation {
                         continue;
