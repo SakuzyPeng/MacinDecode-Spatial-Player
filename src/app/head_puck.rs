@@ -147,16 +147,16 @@ const fn tone(confidence: Confidence) -> egui::Color32 {
 /// covers both a text field being typed into and a slider reached by `Tab`.
 /// A press that was answered is taken out of the input, so it cannot also
 /// reach a widget drawn later in the same pass.
-pub fn shortcut(
+fn shortcuts(
     context: &egui::Context,
     keys: &Shortcuts,
     mut angles: [f32; 3],
     source: HeadSource,
-) -> Option<Command> {
+) -> Vec<Command> {
+    let mut commands = Vec::new();
     if context.egui_wants_keyboard_input() {
-        return None;
+        return commands;
     }
-    let mut command = None;
     context.input_mut(|input| {
         input.events.retain(|event| {
             let egui::Event::Key {
@@ -181,11 +181,12 @@ pub fn shortcut(
                 Action::Recenter | Action::Hold => {
                     // A key held down repeats. Once is meant.
                     if !repeat {
-                        command = Some(if action == Action::Hold {
-                            Command::Hold
+                        if action == Action::Hold {
+                            commands.push(Command::Hold);
                         } else {
-                            Command::Recenter
-                        });
+                            angles = [0.; 3];
+                            commands.push(Command::Recenter);
+                        }
                     }
                     return false;
                 }
@@ -203,11 +204,16 @@ pub fn shortcut(
                 return true;
             }
             angles = turn(angles, by);
-            command = Some(Command::Turn(angles));
+            // Combine adjacent steps, preserving the order of holds and resets.
+            if let Some(Command::Turn(previous)) = commands.last_mut() {
+                *previous = angles;
+            } else {
+                commands.push(Command::Turn(angles));
+            }
             false
         });
     });
-    command
+    commands
 }
 
 /// What the tracker is doing, with the key that ends a hold.
@@ -399,13 +405,15 @@ impl PlayerApp {
     }
 
     /// Read the window-wide keys, where the pose is ours to set.
-    pub(super) fn head_shortcut(&mut self, context: &egui::Context) -> Option<Command> {
+    pub(super) fn head_shortcuts(&mut self, context: &egui::Context) {
         if !self.owns_head_orientation() {
-            return None;
+            return;
         }
         let angles = self.output.head_snapshot().pose.euler();
         let source = self.output.settings().head_source;
-        shortcut(context, &self.preferences.shortcuts, angles, source)
+        for command in shortcuts(context, &self.preferences.shortcuts, angles, source) {
+            self.apply_head_command(command, context);
+        }
     }
 
     /// Apply one command from either the puck or a key.
@@ -618,29 +626,29 @@ mod tests {
         context: &egui::Context,
         mut events: Vec<egui::Event>,
         source: HeadSource,
-    ) -> (Option<Command>, bool) {
+    ) -> (Vec<Command>, bool) {
         events.extend(events.iter().map(let_go).collect::<Vec<_>>());
-        let mut command = None;
+        let mut commands = Vec::new();
         let mut left = false;
         let mut output = context.run_ui(input(events), |root| {
-            command = shortcut(root.ctx(), &Shortcuts::default(), [0.0; 3], source);
+            commands = shortcuts(root.ctx(), &Shortcuts::default(), [0.0; 3], source);
             left = root.ctx().input(|input| {
                 input.key_pressed(egui::Key::R) || input.key_pressed(egui::Key::ArrowLeft)
             });
         });
         output.textures_delta.clear();
-        (command, left)
+        (commands, left)
     }
 
     #[test]
     fn the_listener_keys_are_read_and_consumed() {
         let context = egui::Context::default();
-        let (command, left) = pressed(
+        let (commands, left) = pressed(
             &context,
             vec![key(egui::Key::R, egui::Modifiers::NONE)],
             HeadSource::Manual,
         );
-        assert_eq!(command, Some(Command::Recenter));
+        assert_eq!(commands, [Command::Recenter]);
         assert!(!left, "a handled key must not also reach a widget");
         assert_eq!(
             pressed(
@@ -649,7 +657,7 @@ mod tests {
                 HeadSource::Manual
             )
             .0,
-            Some(Command::Hold)
+            [Command::Hold]
         );
         // Ctrl and Cmd are somebody else's; extra Shift is the fine step.
         assert_eq!(
@@ -659,7 +667,7 @@ mod tests {
                 HeadSource::Manual
             )
             .0,
-            None
+            []
         );
     }
 
@@ -679,10 +687,8 @@ mod tests {
                     HeadSource::Manual
                 )
                 .0,
-                Some(Command::Turn(coarse))
+                [Command::Turn(coarse)]
             );
-            // `consume_key` matches a pattern with extra Shift, so the fine
-            // step has to be offered first or Shift would answer as 5°.
             let fine = coarse.map(|v| v / STEP * FINE_STEP);
             assert_eq!(
                 pressed(
@@ -691,7 +697,7 @@ mod tests {
                     HeadSource::Manual
                 )
                 .0,
-                Some(Command::Turn(fine))
+                [Command::Turn(fine)]
             );
         }
     }
@@ -702,22 +708,22 @@ mod tests {
     fn a_key_held_down_goes_on_turning_and_holds_only_once() {
         let context = egui::Context::default();
         let press = |held, by| {
-            let mut command = None;
+            let mut commands = Vec::new();
             context
                 .run_ui(input(vec![key(held, egui::Modifiers::NONE)]), |root| {
                     let keys = Shortcuts::default();
-                    command = shortcut(root.ctx(), &keys, [by, 0., 0.], HeadSource::Manual);
+                    commands = shortcuts(root.ctx(), &keys, [by, 0., 0.], HeadSource::Manual);
                 })
                 .textures_delta
                 .clear();
-            command
+            commands
         };
         for by in [0., STEP, 2. * STEP] {
             let turned = Command::Turn([by + STEP, 0., 0.]);
-            assert_eq!(press(egui::Key::ArrowLeft, by), Some(turned));
+            assert_eq!(press(egui::Key::ArrowLeft, by), [turned]);
         }
-        assert_eq!(press(egui::Key::H, 0.), Some(Command::Hold));
-        assert_eq!(press(egui::Key::H, 0.), None);
+        assert_eq!(press(egui::Key::H, 0.), [Command::Hold]);
+        assert_eq!(press(egui::Key::H, 0.), []);
         // Two keys in one pass both count.
         let both = vec![
             key(egui::Key::ArrowRight, egui::Modifiers::NONE),
@@ -725,7 +731,26 @@ mod tests {
         ];
         assert_eq!(
             pressed(&egui::Context::default(), both, HeadSource::Manual).0,
-            Some(Command::Turn([-STEP, FINE_STEP, 0.0]))
+            [Command::Turn([-STEP, FINE_STEP, 0.0])]
+        );
+    }
+
+    #[test]
+    fn holds_and_recenters_keep_their_place_between_turns() {
+        use egui::Key::{ArrowLeft, ArrowRight, H, R};
+        let keys = [ArrowLeft, H, R, ArrowRight];
+        let events = keys.map(|k| key(k, egui::Modifiers::NONE));
+        let (commands, left) =
+            pressed(&egui::Context::default(), events.into(), HeadSource::Manual);
+        assert!(!left);
+        assert_eq!(
+            commands,
+            [
+                Command::Turn([STEP, 0., 0.]),
+                Command::Hold,
+                Command::Recenter,
+                Command::Turn([-STEP, 0., 0.]),
+            ]
         );
     }
 
@@ -743,7 +768,7 @@ mod tests {
                     sensor
                 )
                 .0,
-                None
+                []
             );
             assert_eq!(
                 pressed(
@@ -752,7 +777,7 @@ mod tests {
                     sensor
                 )
                 .0,
-                Some(Command::Recenter)
+                [Command::Recenter]
             );
         }
     }
@@ -769,19 +794,19 @@ mod tests {
             })
             .textures_delta
             .clear();
-        let mut command = Some(Command::Hold);
+        let mut commands = vec![Command::Hold];
         context
             .run_ui(
                 input(vec![key(egui::Key::R, egui::Modifiers::NONE)]),
                 |root| {
                     root.text_edit_singleline(&mut text);
                     let keys = Shortcuts::default();
-                    command = shortcut(root.ctx(), &keys, [0.0; 3], HeadSource::Manual);
+                    commands = shortcuts(root.ctx(), &keys, [0.0; 3], HeadSource::Manual);
                 },
             )
             .textures_delta
             .clear();
-        assert_eq!(command, None);
+        assert_eq!(commands, []);
         let released = let_go(&key(egui::Key::R, egui::Modifiers::NONE));
         context
             .run_ui(input(vec![released]), |root| {
@@ -790,18 +815,18 @@ mod tests {
             })
             .textures_delta
             .clear();
-        let mut command = None;
+        let mut commands = Vec::new();
         context
             .run_ui(
                 input(vec![key(egui::Key::R, egui::Modifiers::NONE)]),
                 |root| {
                     let keys = Shortcuts::default();
-                    command = shortcut(root.ctx(), &keys, [0.0; 3], HeadSource::Manual);
+                    commands = shortcuts(root.ctx(), &keys, [0.0; 3], HeadSource::Manual);
                 },
             )
             .textures_delta
             .clear();
-        assert_eq!(command, Some(Command::Recenter), "focus was surrendered");
+        assert_eq!(commands, [Command::Recenter], "focus was surrendered");
     }
 
     /// Dragging the puck turns the listener at the rate the old drag box used,

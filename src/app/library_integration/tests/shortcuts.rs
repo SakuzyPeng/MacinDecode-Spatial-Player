@@ -259,6 +259,23 @@ fn recording_owns_a_held_key_until_release() {
 
 #[test]
 #[cfg(macinrender_output)]
+fn recenter_and_turn_in_one_pass_reach_the_tracker_in_order() {
+    let mut window = Window::new();
+    window.press(Key::ArrowRight, Modifiers::NONE);
+    window.turned(-5.);
+    for (first, second, yaw) in [(Key::R, Key::ArrowLeft, 5.), (Key::ArrowLeft, Key::R, 0.)] {
+        window.draw(vec![
+            key_event(first, true),
+            key_event(first, false),
+            key_event(second, true),
+            key_event(second, false),
+        ]);
+        window.turned(yaw);
+    }
+}
+
+#[test]
+#[cfg(macinrender_output)]
 fn an_open_volume_menu_keeps_the_listener_and_transport_keys() {
     let mut window = Window::new();
     window.click("Turn left: ←");

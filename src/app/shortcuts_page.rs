@@ -137,9 +137,7 @@ impl PlayerApp {
             return;
         }
         self.transport_shortcuts(ctx);
-        if let Some(command) = self.head_shortcut(ctx) {
-            self.apply_head_command(command, ctx);
-        }
+        self.head_shortcuts(ctx);
     }
 
     pub(super) fn draw_shortcuts_page(&mut self, ui: &mut Ui) {

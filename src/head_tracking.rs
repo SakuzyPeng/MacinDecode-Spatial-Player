@@ -546,7 +546,9 @@ impl HeadTracker {
                     }
                     if recenter != desired.recenter {
                         recenter = desired.recenter;
-                        if !desired.source.sensor_controlled() {
+                        // Manual resets share the revision of manual turns.
+                        // A later turn may already have superseded this reset.
+                        if !desired.source.sensor_controlled() && desired.source != HeadSource::Manual {
                             goal = Quaternion::default();
                             fallback = goal;
                         }
@@ -682,6 +684,10 @@ impl HeadTracker {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         desired.held_pose = None;
+        if !desired.source.sensor_controlled() {
+            desired.manual = Quaternion::default();
+            desired.revision += 1;
+        }
         desired.recenter += 1;
     }
     /// Freeze the presented pose without changing the source or disconnecting
