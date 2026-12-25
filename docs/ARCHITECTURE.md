@@ -157,6 +157,10 @@ callback。`scene_view::SceneViewMirror` 是这条单向通道，`Arc<Mutex<Scen
 `scene_view()` 暴露给 `app`。镜像挂在控制器而不是每条 stream 上——设备恢复和兼容 seek 都会新建
 render source，共用同一个镜像才不会让视图空一拍。
 
+房间把对象混到虚拟扬声器时，控制器另有一面镜像 `speaker_view()`，由 MacinRender 的生产者在同一个呈现时刻写入，内容是
+那些扬声器作为离散声道的画面。`PlayerApp::read_stage` 每帧只读其中一面，之后的标题栏、表带、场景和缩略图都用这一份，
+见 [MACINRENDER.md](MACINRENDER.md#虚拟扬声器)。
+
 **写入点**：`SceneRenderSource::render_quantum` 的尾部，直接抄这一帧**已经算好**的
 `RenderQuantum` 对象表，不重新解析一遍 OAMD。理由是平行推导会在 ramp 上和音频漂开；而且
 `backend::state::listener_render_state` 产出的坐标（Core/ADM `[x, y, z]` 映射为 `[x, z, -y]`）本来
@@ -606,7 +610,8 @@ Room 最多 2 首，播放时降到 2 首和 1 首，再按处理器数量和播
    综合响度和真峰值。综合响度为有限值时，`normalization_gain` 计算达到 −14 LUFS 所需的增益，并以编码前
    0 dBTP 为真峰值上限。若综合响度非有限（如片段不足 400 ms 或整段低于门限），直接返回单位增益，跳过真峰值限制。
    测量时将立体声写入目标目录的临时缓存，缓存创建或写入失败时在导出阶段重新渲染。
-2. 导出阶段的 `offline::walk` 生成画面，仅在需要音轨且没有可用缓存时渲染音频。画面复用
+2. 导出阶段的 `offline::walk` 生成画面，仅在需要音轨且没有可用缓存时渲染音频。画面按 `offline::Pictures` 显示节目自己的元素，
+   或显示播放它们的虚拟扬声器，与打开窗口时的舞台一致。它复用
    `backend::preview::ScenePreview`，与 `ObjectMeters` 一起按样本时钟推进。片段开始前的预卷按 10 ms 网格推进，
    让 400 ms 表头和轨迹历史覆盖片段开头。双耳渲染沿用 SAF HRTF 或 Room，Room 使用房间原生采样率。HpTF 默认关闭。
    听者视角下双耳的朝向跟随镜头：`offline::Binaural::facing` 给出每个样本的朝向，`Request::facing` 从同一个

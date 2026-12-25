@@ -669,7 +669,7 @@ it is rather than restarting its hold.
 The only one of the four that is off by default, because it is the only one that takes width from
 the scene. It opens a strip to the right of the 3D view with one row per object.
 
-Channel audio uses source names such as **L**, **Rs** and **Ltf**. The bottom two rows are reserved for LFE, with “—” for an absent channel. APAC 22.2 labels them **LFE2** and **LFE3**. Dynamic objects keep their numbers. An unnamed LFE appears as **0**, or **L1** and **L2** for two inputs. Each row shows level, metadata gain, peak hold and clipping.
+Channel audio uses source names such as **L**, **Rs** and **Ltf**. The bottom two rows are reserved for LFE, with “—” for an absent channel. APAC 22.2 labels them **LFE2** and **LFE3**. Dynamic objects keep their numbers. An unnamed LFE appears as **0**, or **L1** and **L2** for two inputs. While the stage shows a room's virtual speakers, each row is a speaker. Each row shows level, metadata gain, peak hold and clipping.
 It follows the selected unit just like every other row. All bars and readout columns stay aligned,
 and LFE does not consume any of the 22 object slots.
 
@@ -740,6 +740,8 @@ When the [Room binaural renderer](#room-binaural) is selected, **Settings → Vi
   along its own direction, and the scene draws it there; its nameplate, drop
   line, footprint and trail follow. A head-locked source keeps its head-relative distance when
   the listener turns.
+- **With virtual speakers** the room shows the speakers unless **Stage shows** is set to **Objects** (see [Room binaural](#room-binaural)).
+  Head-locked objects then stay put when the head turns, because they play from the speakers.
 - With automatic mapping, a calibrated room shows fixed APAC speakers at the positions used by the
   renderer. The room view omits LFE cabinets and nameplates, including the two independently
   rendered subwoofers in a calibrated 22.2 room.
@@ -858,6 +860,20 @@ compatible with the chosen room. A calibrated room with automatic mapping sends 
 programme ends. Choosing Room for the first time uses the built-in 48 kHz Balanced reference listening room v1 (7 × 6 × 3.2 m) and SADIE II D1. You can scroll
 the **Room Renderer** page to reach the geometry and screen controls.
 
+- **Object input** — how objects enter the room. A programme in discrete channels always keeps its own layout, whatever is chosen here.
+  - **Direct** (the default) plays each object from its own place, with its direction and distance part of the room's acoustics.
+  - **Virtual speakers** mixes the objects to fixed speakers with Triple Balance, and the room renders those speakers, as if
+    the programme played over loudspeakers in this listening room. The work depends mostly on the number of speakers, and hardly grows with the number of objects.
+- **Virtual speakers** — the layout they are mixed to: 7.1.4 (the default), 9.1.6 or 22.2. It is for the room only and is saved
+  apart from the one in **Speakers / System**. The speakers stand where the room package is calibrated for them, with its delays, levels and bass calibration applied.
+  In a package without a calibration for the layout they stand at its nominal angles.
+  - 7.1.4 and 9.1.6 have no lower layer, so an object below the ears plays from ear height. 22.2 has one, and plays programmes at 48 kHz only.
+  - Head-locked objects play from the speakers too, and stay in the room when the head turns.
+  - The LFE goes straight to the subwoofer. 7.1.4 and 9.1.6 have one, which takes both LFEs of a programme together. 22.2 has two, which share a single LFE.
+- **Stage shows** — stands in for the scene unit while virtual speakers are in use. **Speakers** shows what each speaker plays after the mix:
+  cubes with channel names and a meter bank in channel order, as for a programme in discrete channels. **Objects** shows
+  the objects' own places and levels in the Scene. Changing the view does not change the sound.
+  **Show virtual speakers** in the stage's **…** menu is the same choice, and an exported video follows it.
 - **Room** — open **Room Renderer** in the sidebar to manage packages.
   Choose **Import…** and select the room's `room.json`. The manifest, its components and
   any bundled default HRIR are copied together into a subfolder of `rooms/`. Use **Open folder**
@@ -876,7 +892,8 @@ the **Room Renderer** page to reach the geometry and screen controls.
 - Open **Per-channel levels**, choose the layout and layer, then switch each field on or off. A left speaker and its
   right one share a row, or have one each in a narrow window. Use the − and + buttons for 1 dB steps, drag the value
   or type it. An orange mark indicates a speaker with levels of its own, and its **Reset** returns them to 0 dB.
-  **Link left and right** mirrors changes and resets to the other side of the pair.
+  **Link left and right** mirrors changes and resets to the other side of the pair. Discrete channels and virtual speakers
+  take these levels by channel label. Direct objects follow the overall levels above.
 - These edits stay in a draft. **Apply levels**, under the table, crossfades to them during playback. **Revert** drops
   them, and **Reset levels** restores every level to 0 dB and clears the mutes. The player remembers the applied levels
   across rooms and restarts.
@@ -884,7 +901,7 @@ the **Room Renderer** page to reach the geometry and screen controls.
   renderer's own) maps each axis on its own from the listener: ±1 reaches the wall in that direction,
   kept the room's boundary clearance away from it, so sources stay inside and unit distance differs
   by direction. **Fixed** uses one scale in every direction, 0.01–100 m, 1.5 m by default; the value
-  is kept while Automatic is chosen, so choosing Fixed again returns to it.
+  is kept while Automatic is chosen, so choosing Fixed again returns to it. Virtual speakers stand at fixed places and do not use it.
 - **Room geometry** — the room's data and five geometry checks, read from the
   dimensions, listening position and distances in its `room.json`.
   - Under the room's name, whether this is a preset MacinRender publishes, recognised by
@@ -925,7 +942,7 @@ the **Room Renderer** page to reach the geometry and screen controls.
 A room change prepares in the background and crossfades during playback. Playback and preferences
 keep the previous room until the renderer applies the change. A change requested while paused can
 take effect on resume. A seek or the end of the programme can cancel a pending change before the
-crossfade starts. Changing the HRIR, scene unit or screens prepares a new output.
+crossfade starts. Changing the object input, the layout of the virtual speakers, the HRIR, scene unit or screens prepares a new output.
 
 ### Headphone compensation (HpTF)
 
