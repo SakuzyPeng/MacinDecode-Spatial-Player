@@ -730,3 +730,64 @@ fn esc_in_queue_save_keeps_playlist_manager_open() {
     w.press(egui::Key::Escape, Modifiers::NONE);
     assert!(!w.app.playlist_ui.managing());
 }
+
+#[cfg(all(feature = "openjoc", macinrender_output))]
+#[test]
+fn edit_during_session_restore_keeps_the_seek() {
+    use crate::backend::{OutputPhase, SpatialBackendKind};
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/openjoc");
+    let frame = 6144;
+    for edit in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, ctx) = open(dir.path());
+        settle(&mut app, &ctx);
+        let list = app.library.desired_browse.unwrap();
+        app.library.mutate(Mutation::Add(
+            list,
+            vec![fixture.join("48000-6ch.ec3"), fixture.join("48000-2ch.ec3")],
+        ));
+        settle(&mut app, &ctx);
+        let songs = app.library.browse.as_ref().unwrap().entries.clone();
+        app.activate_entry(list, songs[0].clone(), false, false);
+        app.checkpoint.frame = frame;
+        app.checkpoint.sample_rate = 48_000;
+        app.flush_persistence();
+        app.library.shutdown();
+        drop(app);
+
+        let (mut app, ctx) = open(dir.path());
+        // Let the library worker finish while the decoder is still unavailable.
+        let drain = |app: &mut PlayerApp| {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while app.library.busy() {
+                assert!(Instant::now() < deadline);
+                app.poll_library(&ctx);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert!(app.library.error.is_none());
+        };
+        drain(&mut app);
+        let mut settings = app.output.settings().clone();
+        settings.null_output = true;
+        settings.mode = SpatialBackendKind::SafBinaural;
+        settings.head_source = crate::head_tracking::HeadSource::Off;
+        crate::backend::TEST_SOFA.clone_into(&mut settings.sofa);
+        app.output.install_settings(settings);
+        assert_eq!(app.resume.as_ref().unwrap().frame, frame);
+        assert!(app.restore_session_seek(&ctx));
+        if edit {
+            app.add_to_queue(vec![songs[1].media], true);
+            drain(&mut app);
+            assert!(app.library.playing.as_ref().unwrap().summary.now_playing);
+        }
+        assert_eq!(app.cursor.as_ref().unwrap().entry.media, songs[0].media);
+        until(&mut app, &ctx, |app| {
+            app.resume.is_none() && app.output.snapshot().phase() == OutputPhase::Paused
+        });
+        assert_eq!(
+            app.output.snapshot().playhead_frames(),
+            frame,
+            "edit = {edit}"
+        );
+    }
+}

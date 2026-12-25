@@ -339,7 +339,18 @@ impl PlayerApp {
             &mut self.cursor
         };
         if let Some(cursor) = cursor {
+            // A copy changes the entry ID even while the decoder is still
+            // building the index for the saved seek. Keep that seek bound to
+            // this file, without reviving a restore for a different entry.
+            let pending = self
+                .resume
+                .as_mut()
+                .and_then(|session| session.cursor.as_mut())
+                .filter(|saved| saved.entry.id == cursor.entry.id);
             cursor.follow(old, &list, added);
+            if let Some(saved) = pending {
+                saved.clone_from(cursor);
+            }
         } else if let Some(entry) = added.and_then(|id| list.entry(id)).cloned() {
             // The first songs of all: the player has one ready and waits.
             if self.demo {
