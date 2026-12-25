@@ -42,8 +42,15 @@ pub(super) struct Change {
     /// A library folder to walk now.
     pub scan: Option<RootId>,
     /// Start playing this entry of this list.
-    pub play: Option<(PlaylistId, EntryId)>,
+    pub play: Option<QueueStart>,
     pub queue: Option<QueueChange>,
+}
+
+/// Playback selected by a committed replacement of the queue.
+pub struct QueueStart {
+    pub list: PlaylistId,
+    pub entry: Entry,
+    pub queued: Vec<MediaId>,
 }
 
 /// The queue after an edit, for playback to go on in.
@@ -443,16 +450,6 @@ impl Store {
         Ok(change)
     }
 
-    /// Fetch only the chosen entry while the UI decides whether this play
-    /// request is still current. Accepted requests subscribe to the list.
-    pub fn entry(&self, list: PlaylistId, entry: EntryId) -> Result<Entry> {
-        let mut query = self
-            .connection
-            .prepare_cached(&format!("{ENTRY_QUERY} WHERE e.playlist_id=?1 AND e.id=?2"))?;
-        let mut rows = query.query([list.0, entry.0])?;
-        read_entry(rows.next()?.ok_or("The requested entry no longer exists")?)
-    }
-
     pub fn summaries(&self) -> Result<Vec<PlaylistSummary>> {
         let mut query = self.connection.prepare("SELECT p.id,p.name,p.mode,(SELECT count(*) FROM entries e WHERE e.playlist_id=p.id),p.kind FROM playlists p ORDER BY p.kind<>'now-playing',p.position,p.id")?;
         let rows = query.query_map([], |r| {
@@ -843,8 +840,7 @@ impl Store {
             }
             Mutation::ResolveRelink { prompt, from } => relink::resolve(&tx, &prompt, from)?,
             Mutation::PlayNow { media, start } => {
-                let (list, entry) = play_now(&tx, &media, start)?;
-                play = Some((list, entry));
+                play = Some(play_now(&tx, &mut session, media, start)?);
                 String::new()
             }
             Mutation::Queue(edit) => {
@@ -857,7 +853,10 @@ impl Store {
             | Mutation::FavouriteAlbum { .. }
             | Mutation::FavouriteArtist { .. } => unreachable!("handled by edit_library"),
         };
-        if let Some(cursor) = session.cursor.as_mut().filter(|_| queue.is_none()) {
+        if queue.is_none()
+            && play.is_none()
+            && let Some(cursor) = &mut session.cursor
+        {
             let new_playing = cursor
                 .playlist
                 .map(|id| read_list(&tx, id))
@@ -871,9 +870,7 @@ impl Store {
                 // A merge moves an entry onto another media row.
                 cursor.entry.media = entry.media;
             }
-            if play.is_none() {
-                session.sync_queued(new_playing.as_deref());
-            }
+            session.sync_queued(new_playing.as_deref());
         }
         if let Some(browse) = session.browse
             && tx
@@ -1546,14 +1543,7 @@ fn edit_queue(
     let mut edit = edit;
     let mut added = None;
     if let QueueEdit::Add { media, .. } = &mut edit {
-        let mut known = tx.prepare("SELECT 1 FROM media WHERE id=?1")?;
-        let mut found = Vec::with_capacity(media.len());
-        for id in media.drain(..) {
-            if known.exists([id.0])? {
-                found.push(id);
-            }
-        }
-        *media = found;
+        *media = known_media(tx, std::mem::take(media))?;
         added = media.iter().copied().find(|&id| Some(id) != current);
     }
     order.apply(edit, current, gap.unwrap_or(0));
@@ -1609,33 +1599,76 @@ fn refuse_now_playing(connection: &Connection, id: PlaylistId, verb: &str) -> Re
     Ok(())
 }
 
-/// Fill the queue with `media` alone and name the entry to start from. Rows
-/// that no longer exist are skipped; a row listed twice is kept once, as in
-/// every list.
-fn play_now(tx: &Connection, media: &[MediaId], start: usize) -> Result<(PlaylistId, EntryId)> {
-    let PlaylistId(list) = queue_list(tx)?;
-    tx.execute("DELETE FROM entries WHERE playlist_id=?1", [list])?;
-    let mut insert = tx.prepare(
-        "INSERT OR IGNORE INTO entries(playlist_id,media_id,position)
-         SELECT ?1,id,?3 FROM media WHERE id=?2",
-    )?;
-    let mut entry_of = tx.prepare("SELECT id FROM entries WHERE playlist_id=?1 AND media_id=?2")?;
-    let mut first = None;
-    let mut chosen = None;
-    for (position, id) in media.iter().enumerate() {
-        insert.execute(params![list, id.0, i64::try_from(position)?])?;
-        let entry: Option<i64> = entry_of
-            .query_row(params![list, id.0], |r| r.get(0))
-            .optional()?;
-        first = first.or(entry);
-        if position == start {
-            chosen = entry;
+/// Ignore files which have gone since the menu opened and keep the first
+/// occurrence of each file, including when the clicked row was a duplicate.
+fn known_media(tx: &Connection, media: Vec<MediaId>) -> Result<Vec<MediaId>> {
+    let mut known = tx.prepare("SELECT 1 FROM media WHERE id=?1")?;
+    let mut seen = HashSet::new();
+    let mut found = Vec::with_capacity(media.len());
+    for id in media {
+        if seen.insert(id) && known.exists([id.0])? {
+            found.push(id);
         }
     }
-    let entry = chosen
-        .or(first)
+    Ok(found)
+}
+
+/// Select the song, carry over the pending requests and commit the cursor
+/// together. The next edit can now follow this song before the UI opens it.
+fn play_now(
+    tx: &Connection,
+    session: &mut SessionState,
+    media: Vec<MediaId>,
+    start: usize,
+) -> Result<QueueStart> {
+    let requested = media.get(start).copied();
+    let songs = known_media(tx, media)?;
+    let index = songs
+        .iter()
+        .position(|&id| Some(id) == requested)
+        .unwrap_or(0);
+    let current = *songs
+        .get(index)
         .ok_or("None of these files are in the library any more")?;
-    Ok((PlaylistId(list), EntryId(entry)))
+    let mut order = QueueOrder {
+        songs,
+        queued: Vec::new(),
+    };
+    if !session.queued.is_empty() {
+        let waiting = known_media(tx, std::mem::take(&mut session.queued))?;
+        order.apply(
+            QueueEdit::Add {
+                media: waiting,
+                next: true,
+            },
+            Some(current),
+            index + 1,
+        );
+    }
+
+    let list = queue_list(tx)?;
+    tx.execute("DELETE FROM entries WHERE playlist_id=?1", [list.0])?;
+    let mut insert =
+        tx.prepare("INSERT INTO entries(playlist_id,media_id,position) VALUES(?1,?2,?3)")?;
+    for (position, id) in order.songs.iter().enumerate() {
+        insert.execute(params![list.0, id.0, i64::try_from(position)?])?;
+    }
+    let mut query = tx.prepare_cached(&format!(
+        "{ENTRY_QUERY} WHERE e.playlist_id=?1 AND e.media_id=?2"
+    ))?;
+    let mut rows = query.query([list.0, current.0])?;
+    let entry = read_entry(rows.next()?.ok_or("The requested entry no longer exists")?)?;
+    *session = SessionState {
+        browse: session.browse,
+        cursor: Some(PlaybackCursor::new(list, entry.clone())),
+        queued: order.queued.clone(),
+        ..SessionState::default()
+    };
+    Ok(QueueStart {
+        list,
+        entry,
+        queued: order.queued,
+    })
 }
 
 fn verified_path(tx: &Connection, file: &VersionFile) -> Result<Vec<u8>> {
@@ -2562,7 +2595,7 @@ mod tests {
         };
         store.save_session(&session).unwrap();
 
-        let (list, entry) = store
+        let QueueStart { list, entry, .. } = store
             .mutate(Mutation::PlayNow {
                 media: vec![media[2], media[0], media[1]],
                 start: 1,
@@ -2576,12 +2609,14 @@ mod tests {
         let now = store.list(list).unwrap().unwrap();
         let order: Vec<_> = now.entries.iter().map(|e| e.media).collect();
         assert_eq!(order, [media[2], media[0], media[1]]);
-        assert_eq!(now.entry(entry).unwrap().media, media[0]);
+        assert_eq!(now.entry(entry.id).unwrap().media, media[0]);
         assert_eq!(store.list(user).unwrap().unwrap().entries.len(), 3);
         assert_eq!(store.session().unwrap().browse, Some(user));
 
         // Played again, the same list is refilled, not a second one made.
-        let (again, entry) = store
+        let QueueStart {
+            list: again, entry, ..
+        } = store
             .mutate(Mutation::PlayNow {
                 media: vec![media[1]],
                 start: 0,
@@ -2592,7 +2627,7 @@ mod tests {
         assert_eq!(again, list);
         let now = store.list(list).unwrap().unwrap();
         assert_eq!(now.entries.len(), 1);
-        assert_eq!(now.entries[0].id, entry);
+        assert_eq!(now.entries[0].id, entry.id);
         assert_eq!(store.summaries().unwrap().len(), 2);
     }
 
@@ -2765,7 +2800,7 @@ mod tests {
             .mutate(Mutation::Add(user, vec![dir.path().join("a.ac4")]))
             .unwrap();
         let media = store.list(user).unwrap().unwrap().entries[0].media;
-        let (now, _) = store
+        let QueueStart { list: now, .. } = store
             .mutate(Mutation::PlayNow {
                 media: vec![media],
                 start: 0,

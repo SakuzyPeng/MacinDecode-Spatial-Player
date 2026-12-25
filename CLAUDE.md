@@ -281,7 +281,7 @@ other page sits between the 84 px navigation rail and the 93 px playback bar (`a
 `app::pages` draws the albums wall, an album, songs, artists, an artist, search, favourites and
 playlists from the immutable `library::catalog::Catalog`, which `player-library` rebuilds when it goes
 quiet (and at least every 2 s during a scan). Playing from the library goes through `Mutation::PlayNow`,
-which fills the queue in one transaction; playback starts on `Notice::Play` after it
+which commits the queue, pending songs and selected cursor together. Playback starts on `Notice::Play` after it
 commits. Edit info (`app::edit_dialog`) and the favourite bookmarks send `Mutation::EditMetadata` /
 `RevertMetadata` / `Favourite*`. The library worker stores edits and track or album favourites by
 content ID and artist favourites by lowercased name. The worker marks the catalog for rebuild and leaves

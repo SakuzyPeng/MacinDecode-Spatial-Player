@@ -126,10 +126,14 @@ impl PlayerApp {
     /// Start or stop the built-in demo, with the same source-change hygiene an
     /// ordinary track change gets.
     pub(super) fn activate_demo(&mut self, on: bool) {
-        self.library.cancel_pending_play();
         // Before parking the cursor, so the position being left is the one
         // that gets stored rather than the demo's absence of one.
         self.save_checkpoint();
+        if self.library.play_pending() {
+            // The worker may have already selected the cancelled song.
+            // Park the source the user was actually listening to.
+            self.library.select(self.checkpoint.clone());
+        }
         self.output.pause();
         if let Some(previous) = self.pending_output_change.take() {
             self.output.reset();
@@ -237,13 +241,12 @@ impl PlayerApp {
         let refreshed = notices
             .iter()
             .any(|notice| matches!(notice, Notice::PlayingChanged { .. }));
-        let refilled = notices
-            .iter()
-            .any(|notice| matches!(notice, Notice::Play(..)));
         for notice in notices {
             match notice {
                 Notice::CoversWritten(keys) => self.covers.written(&keys),
-                Notice::Play(list, entry) => self.play_other(list, entry),
+                Notice::Play(start) => {
+                    self.open_entry(start.list, start.entry, true, false, start.queued);
+                }
                 Notice::Queue { old, change } => self.follow_queue(old.as_deref(), change),
                 Notice::Boot(prefs, session) => {
                     self.restore_preferences(*prefs, context);
@@ -267,11 +270,7 @@ impl PlayerApp {
                     }
                     self.shuffle_history
                         .retain(|id| new.as_ref().is_some_and(|p| p.positions.contains_key(id)));
-                    // What was taken out of the queue is no longer waiting in
-                    // it. If it was filled anew, `play_other` puts it back.
-                    if !refilled {
-                        self.checkpoint.sync_queued(new.as_deref());
-                    }
+                    self.checkpoint.sync_queued(new.as_deref());
                 }
             }
         }
@@ -581,8 +580,8 @@ impl PlayerApp {
     fn followed_list(&self) -> Option<PlaylistId> {
         self.playback_cursor().and_then(|cursor| cursor.playlist)
     }
-    /// Play from another list, or from the queue once it is filled anew. What
-    /// was queued by hand and has not played yet comes right after.
+    /// Play from another saved list. What was queued by hand and has not
+    /// played yet comes right after.
     fn play_other(&mut self, list: PlaylistId, entry: Entry) {
         let mut queued = std::mem::take(&mut self.checkpoint.queued);
         queued.retain(|&media| media != entry.media);
@@ -615,9 +614,6 @@ impl PlayerApp {
     ) {
         let queued = self.queued_after(list, &entry);
         self.save_checkpoint();
-        if !automatic {
-            self.library.cancel_pending_play();
-        }
         self.open_entry(list, entry, playing, automatic, queued);
         self.library.select(self.checkpoint.clone());
     }
@@ -778,6 +774,9 @@ impl PlayerApp {
         ) {
             return false;
         }
+        if self.library.play_pending() {
+            return true;
+        }
         let repeat = if self.demo {
             should_replay_current_on_completion(self.demo_playback_mode, 1)
         } else {
@@ -829,6 +828,9 @@ impl PlayerApp {
             self.automatic_candidate = false;
         }
         if self.automatic_candidate && self.playback_intent {
+            if self.library.play_pending() {
+                return true;
+            }
             if let Some((list, entry)) = self.neighbor_entry(PlaylistStep::Next)
                 && !self.failed_candidates.contains(&entry.id)
             {
