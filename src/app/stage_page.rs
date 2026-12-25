@@ -12,6 +12,7 @@ use super::shell::{
 use super::{DecodeMetrics, NOTICE_DELAY, PlayerApp, StatusKind, egui, mount, theme, tr};
 use crate::decoder::TrackingSummary;
 use crate::playlist_ui::codec_label;
+use crate::scene_view::SceneViewFrame;
 use crate::ui_kit::{self, menu};
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2, pos2, vec2};
 
@@ -27,6 +28,17 @@ pub(super) fn meter_pitch(height: f32, count: usize) -> f32 {
     (height / count.max(1) as f32).max(24.)
 }
 
+/// Match the meter scroll area's pixel snapping even between publications.
+fn meter_line(body: Rect, pitch: f32, row: f32, scale: f32) -> f32 {
+    use egui::emath::GuiRounding as _;
+    body.top().round_to_pixels(scale).round_ui() + row * pitch.round_ui()
+}
+
+pub(super) fn meter_pair(body: Rect, count: usize, scale: f32) -> Option<f32> {
+    (count >= 2)
+        .then(|| meter_line(body, meter_pitch(body.height(), count), 2., scale) - body.top())
+}
+
 /// The left column uses the stationary meter grid. Never move playback
 /// controls when the meter list scrolls or the stream has very few objects.
 #[derive(Clone, Copy)]
@@ -38,7 +50,6 @@ struct Rhythm {
 impl Rhythm {
     #[allow(clippy::cast_precision_loss, reason = "only visible meter slots")]
     fn new(body: Rect, count: usize, scale: f32) -> Self {
-        use egui::emath::GuiRounding as _;
         let mut result = Self {
             table_top: body.bottom() - 124.,
             mini: CELL,
@@ -47,8 +58,7 @@ impl Rhythm {
             return result;
         }
         let pitch = meter_pitch(body.height(), count);
-        let origin = body.top().round_to_pixels(scale).round_ui();
-        let line = |n: f32| origin + n * pitch.round_ui();
+        let line = |n: f32| meter_line(body, pitch, n, scale);
         let header = if pitch >= 46. { line(1.) } else { line(2.) } - body.top();
         if (47.5..=96.5).contains(&header) {
             result.mini = header;
@@ -142,15 +152,17 @@ impl PlayerApp {
     pub(super) fn draw_stage_column(
         &mut self,
         root: &mut egui::Ui,
-        frame: Option<&crate::scene_view::SceneViewFrame>,
+        frame: Option<&SceneViewFrame>,
     ) {
         let bank_visible = self.meter_bank_open
             && !self.lyrics_need_space(
                 root.ctx().content_rect().width() - CONTROL_WIDTH - super::STAGE_BANK_WIDTH,
             );
-        let count = frame.filter(|_| bank_visible).map_or(0, |f| {
-            f.objects().len() + usize::from(f.hidden_objects() > 0)
-        });
+        let count = if bank_visible {
+            self.meter_grid.rows(frame)
+        } else {
+            0
+        };
         let tracking = frame.map(crate::scene_view::SceneViewFrame::tracking);
         if self.lyrics_need_space(root.available_width() - CONTROL_WIDTH) {
             self.set_cover_dock(None);

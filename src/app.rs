@@ -206,13 +206,12 @@ pub struct PlayerApp {
     fade_silent_objects: bool,
     /// Whether the meter bank occupies a strip to the right of the scene.
     meter_bank_open: bool,
+    meter_grid: MeterGrid,
     /// Which quantity that strip reads out.
     meter_readout: MeterReadout,
     /// Meter ballistics, the one part of the loudness picture that depends on
     /// time rather than on the current frame.
     object_meters: ObjectMeters,
-    /// Whether they read the virtual speakers rather than the objects.
-    meters_read_speakers: bool,
     /// The listener's chosen posture in the ordinary object scene.
     listener_seated: bool,
     /// The scene viewport's aspect ratio as last drawn, which the view
@@ -248,6 +247,23 @@ impl Wake for DialogWake {
 /// remains 1..=20 whether or not the presentation carries LFE.
 fn object_display_number(slot: usize) -> u64 {
     u64::try_from(slot.saturating_add(1)).unwrap_or(u64::MAX)
+}
+
+/// A seek changes the playback epoch, but the grid belongs to the source and
+/// the selected view. Only the row count survives a missing scene frame.
+#[derive(Default)]
+struct MeterGrid {
+    request: u64,
+    speakers: Option<SpeakerLayout>,
+    count: usize,
+}
+
+impl MeterGrid {
+    fn rows(&self, frame: Option<&crate::scene_view::SceneViewFrame>) -> usize {
+        frame.map_or(self.count, |f| {
+            f.objects().len() + usize::from(f.hidden_objects() > 0)
+        })
+    }
 }
 
 /// Per-slot meter ballistics over the mirror's energy bins.
@@ -1028,9 +1044,9 @@ impl PlayerApp {
             object_loudness_visible: true,
             fade_silent_objects: true,
             meter_bank_open: false,
+            meter_grid: MeterGrid::default(),
             meter_readout: MeterReadout::default(),
             object_meters: ObjectMeters::default(),
-            meters_read_speakers: false,
             listener_seated: false,
             scene_aspect: 16. / 9.,
             scene_mesh: scene3d::mesh::MeshBuilder::default(),
@@ -1698,15 +1714,24 @@ impl PlayerApp {
     /// charge the same wall time to the meters twice.
     fn read_stage(&mut self) -> Option<crate::scene_view::SceneViewFrame> {
         let key = self.decoder.playback_key();
-        let speakers = self.speakers_on_stage();
+        let request = self.decoder.request_id();
+        let speakers = self
+            .speakers_on_stage()
+            .then_some(self.output.settings().room_speakers);
         // A slot is another thing then, and so is what its meter remembers.
-        if std::mem::replace(&mut self.meters_read_speakers, speakers) != speakers {
+        if self.meter_grid.request != request || self.meter_grid.speakers != speakers {
+            self.meter_grid = MeterGrid {
+                request,
+                speakers,
+                count: 0,
+            };
             self.object_meters.forget();
         }
-        let frame = match self.output.speaker_view().filter(|_| speakers) {
+        let frame = match self.output.speaker_view().filter(|_| speakers.is_some()) {
             Some(view) => view.read(key),
             None => self.output.scene_view().read(key),
         }?;
+        self.meter_grid.count = self.meter_grid.rows(Some(&frame));
         let sample_rate = self
             .decoder
             .snapshot()
@@ -2583,7 +2608,9 @@ impl PlayerApp {
                 );
                 let hidden =
                     mirror_frame.map_or(0, crate::scene_view::SceneViewFrame::hidden_objects);
-                self.draw_meter_rows(ui, rows_area, lfe_block, objects, &lfes, hidden)
+                self.draw_meter_rows(ui, rows_area, lfe_block, objects, &lfes, hidden);
+                let count = self.meter_grid.rows(mirror_frame);
+                stage_page::meter_pair(rows_area, count, ui.pixels_per_point())
             })
             .inner
     }
@@ -2650,7 +2677,7 @@ impl PlayerApp {
         objects: &[crate::scene_view::ObjectView],
         lfes: &[crate::scene_view::LfeView],
         hidden: usize,
-    ) -> Option<f32> {
+    ) {
         let readout = self.meter_readout;
         let signature = self
             .decoder
@@ -2752,12 +2779,11 @@ impl PlayerApp {
                     theme::MUTED,
                 );
             }
-            return None;
+            return;
         }
         let notes = usize::from(hidden > 0);
         let count = object_rows.len() + notes;
         let height = stage_page::meter_pitch(rows_area.height(), count);
-        let mut pair_height = None;
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rows_area));
         child.set_clip_rect(rows_area.intersect(ui.clip_rect()));
         child.spacing_mut().item_spacing = egui::Vec2::ZERO;
@@ -2771,15 +2797,6 @@ impl PlayerApp {
                         egui::vec2(rows_area.width(), height),
                         egui::Sense::hover(),
                     );
-                    if index == 1 {
-                        // Match ScrollArea's pixel snapping at rest. Derive the
-                        // row span in content coordinates so scrolling cannot
-                        // move the scene.
-                        use egui::emath::GuiRounding as _;
-                        let top = rows_area.top();
-                        let snapped = top.round_to_pixels(ui.pixels_per_point()).round_ui();
-                        pair_height = Some(cell.bottom() - ui.max_rect().top() + snapped - top);
-                    }
                     paint_row(ui, cell, *slot, label, object);
                     // The last row ends on the LFE block's own rule when the
                     // rows fill the column.
@@ -2808,7 +2825,6 @@ impl PlayerApp {
                     );
                 }
             });
-        pair_height
     }
 
     fn draw_scene(

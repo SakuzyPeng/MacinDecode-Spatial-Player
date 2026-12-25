@@ -814,6 +814,99 @@ fn stage_buttons_switch_in_place_and_details_open_in_a_window() {
 }
 
 #[test]
+#[cfg(feature = "decode")]
+fn seeking_holds_the_queue_and_metric_grid_without_replaying_an_old_frame() {
+    use crate::apac::test_media::{caf, fixtures, hex};
+    use crate::app::transport::TransportAction;
+    use crate::scene_view::ObjectView;
+    use crate::ui_kit::tests::window;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    crate::theme::install(&ctx);
+    settle(&mut app, &ctx);
+    let apac = fixtures()
+        .into_iter()
+        .find(|f| f["channels"] == 16)
+        .unwrap();
+    let cookie = hex(apac["cookie"].as_str().unwrap());
+    let packet = hex(apac["first"].as_str().unwrap());
+    let file = dir.path().join("surround.caf");
+    std::fs::write(&file, caf(&cookie, &packet, 640)).unwrap();
+    let playlist = app.library.desired_browse.unwrap();
+    app.library
+        .mutate(Mutation::Add(playlist, vec![file.clone()]));
+    settle(&mut app, &ctx);
+    app.library.playing.clone_from(&app.library.browse);
+    app.decoder.ensure_open(&file);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !app.transport_state().seekable {
+        app.decoder.poll();
+        assert!(Instant::now() < deadline, "{:?}", app.decoder.snapshot());
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    app.shell.enter_stage();
+    app.shell.stage_pane = Pane::Queue;
+    app.meter_bank_open = true;
+    app.preferences.lyrics.style.mode = crate::lyrics::Mode::Off;
+    // Publish the selected layout explicitly so the test controls exactly
+    // when the first frame after a seek arrives.
+    let channels = app.decoder.snapshot().metrics().unwrap().object_count();
+    assert_eq!(channels, 15);
+    let publish = |app: &PlayerApp, count: u64| {
+        app.output.scene_view().write(
+            app.decoder.playback_key(),
+            (1..=count).map(|element_id| ObjectView {
+                element_id,
+                ..Default::default()
+            }),
+            0,
+            48_000,
+        );
+    };
+    let draw = |app: &mut PlayerApp, has_frame| {
+        let frame = app.read_stage();
+        assert_eq!(frame.is_some(), has_frame);
+        let mut pair = None;
+        let raw = window(egui::vec2(1512., 871.), 2.);
+        let mut output = ctx.run_ui(raw, |ui| {
+            app.draw_stage_column(ui, frame.as_ref());
+            pair = app.draw_meter_bank(ui, frame.as_ref());
+        });
+        output.textures_delta.clear();
+        (
+            column_rules(&output),
+            pair,
+            visible_label(&output, "surround"),
+        )
+    };
+    let empty = draw(&mut app, false);
+    publish(&app, channels as u64);
+    let before = draw(&mut app, true);
+    assert_ne!(before.0, empty.0);
+    assert!(before.1.is_some());
+    for action in [
+        TransportAction::Forward,
+        TransportAction::Forward,
+        TransportAction::Backward,
+    ] {
+        let epoch = app.decoder.playback_epoch();
+        app.run_transport(action);
+        assert_ne!(app.decoder.playback_epoch(), epoch);
+        assert_eq!(draw(&mut app, false), before);
+    }
+    app.meter_bank_open = false;
+    assert_eq!(draw(&mut app, false), empty);
+    app.meter_bank_open = true;
+    publish(&app, channels as u64);
+    assert_eq!(draw(&mut app, true), before);
+    publish(&app, 11);
+    assert_ne!(draw(&mut app, true), before);
+    app.decoder.close();
+    assert_eq!(draw(&mut app, false), empty);
+}
+
+#[test]
 fn stage_queue_follows_the_current_row_and_double_click_keeps_the_stage() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, ctx) = open(dir.path());
