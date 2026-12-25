@@ -15,6 +15,7 @@ shortcuts-recording = Esc cancels, { $clear } clears
 shortcuts-reserved = { $key } is reserved
 shortcuts-fine = Shift is kept for the fine steps
 shortcuts-taken = { $key } is used by { $action }
+shortcuts-taken-pair = { $key } → { $base } · with Shift → { $shifted }
 shortcuts-take = Use it here
 shortcuts-listener-hint = For software binaural and Windows object passthrough. With system spatial audio, the system decides the orientation.
 

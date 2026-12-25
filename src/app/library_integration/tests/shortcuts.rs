@@ -403,6 +403,23 @@ fn a_new_key_works_at_once_and_is_there_the_next_time() {
 }
 
 #[test]
+fn both_conflicts_fit_with_a_long_key_and_the_shifted_action_listed_first() {
+    let mut window = Window::new();
+    window.size.x = 1134.;
+    let held = Modifiers::COMMAND | Modifiers::ALT;
+    window.click("Back 5 seconds: J");
+    window.press(Key::PageDown, held | Modifiers::SHIFT);
+    window.click("Forward 5 seconds: L");
+    window.press(Key::PageDown, held);
+    window.click("Turn left: ←");
+    let output = window.press(Key::PageDown, held);
+    let key = window.label(Action::Forward).unwrap();
+    let warning = tr::shortcuts_taken_pair("Forward 5 seconds", key, "Back 5 seconds");
+    assert!(says(&output, &warning));
+    check(&output, &window, "two long conflicts");
+}
+
+#[test]
 fn moving_a_turn_key_names_both_bindings_before_removing_them() {
     let mut window = Window::new();
     window.size.x = 1134.;
@@ -412,13 +429,10 @@ fn moving_a_turn_key_names_both_bindings_before_removing_them() {
     window.click("Turn left: ←");
     let output = window.press(Key::M, Modifiers::NONE);
     assert_eq!(window.keys(), before);
-    let plain = tr::shortcuts_taken("Mute", "M");
-    let fine = tr::shortcuts_taken("Next view", "Shift M");
-    assert!(
-        painted_text(&output)
-            .iter()
-            .any(|(text, ..)| text.contains(&plain) && text.contains(&fine))
-    );
+    assert!(says(
+        &output,
+        &tr::shortcuts_taken_pair("Mute", "M", "Next view")
+    ));
     check(&output, &window, "two conflicts");
     window.press(Key::Escape, Modifiers::NONE);
     assert_eq!(window.keys(), before);

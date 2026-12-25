@@ -15,6 +15,7 @@ shortcuts-recording = Esc 取消，{ $clear }清除
 shortcuts-reserved = { $key } 留给列表、对话框和窗口
 shortcuts-fine = Shift 留给转头的微调
 shortcuts-taken = { $key } 已用于「{ $action }」
+shortcuts-taken-pair = { $key } → { $base } · 加 Shift → { $shifted }
 shortcuts-take = 改用到这里
 shortcuts-listener-hint = 软件双耳和 Windows 对象直通时有效。系统空间音频的朝向由系统决定。
 

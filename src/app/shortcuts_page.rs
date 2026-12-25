@@ -305,11 +305,23 @@ fn note(waiting: Option<&Waiting>, action: Action) -> (String, Option<Color32>) 
     let text = match why {
         Refusal::Reserved => tr::shortcuts_reserved(chord.label()),
         Refusal::Fine => tr::shortcuts_fine(),
-        Refusal::Taken(bindings) => bindings
-            .iter()
-            .map(|(other, key)| tr::shortcuts_taken(other.name(), key.label()))
-            .collect::<Vec<_>>()
-            .join(" · "),
+        Refusal::Taken(bindings) => match bindings.as_slice() {
+            // A turn can displace both the bare and shifted bindings. Name
+            // the common key once so both actions fit beside the link.
+            [(first, key), (second, _)] => {
+                let (base, shifted) = if key == chord {
+                    (first, second)
+                } else {
+                    (second, first)
+                };
+                tr::shortcuts_taken_pair(base.name(), chord.label(), shifted.name())
+            }
+            _ => bindings
+                .iter()
+                .map(|(other, key)| tr::shortcuts_taken(other.name(), key.label()))
+                .collect::<Vec<_>>()
+                .join(" · "),
+        },
     };
     (text, Some(theme::WARNING))
 }
