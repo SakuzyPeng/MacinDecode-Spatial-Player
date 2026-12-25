@@ -85,6 +85,20 @@ impl SongOrder {
     }
 }
 
+/// Who has the keyboard on the search page.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum SearchFocus {
+    /// The field takes it as soon as it is drawn: whoever comes to this page
+    /// wants to type.
+    #[default]
+    Wanted,
+    /// The field has it whenever nothing else does.
+    Held,
+    /// Escape has given it up, so that single letters are keys of the window
+    /// again.
+    Left,
+}
+
 /// What the pages remember between frames. Nothing here is stored.
 #[derive(Default)]
 pub(super) struct State {
@@ -96,7 +110,7 @@ pub(super) struct State {
     saved_artists: artists::Selection,
     artist_order: Cache,
     query: String,
-    focus_search: bool,
+    search_focus: SearchFocus,
     /// Leave the clicked row on screen until a second click can no longer
     /// turn the navigation into playback.
     pending_open: Option<(Page, f64)>,
@@ -229,6 +243,7 @@ impl State {
         self.pending_open = None;
         self.selection.clear();
         self.dialog = None;
+        self.search_focus = SearchFocus::default();
     }
 
     #[cfg(test)]
@@ -1499,6 +1514,9 @@ impl PlayerApp {
         );
         let add_button = button(ui, add_rect, &add, false, !songs.is_empty());
         menu::show(&add_button, |ui| {
+            let queued = files::queue_items(ui, playable(catalog, &songs));
+            requests.extend(queued.map(Request::Playlist));
+            menu::rule(ui);
             if let Some(action) =
                 files::destinations(ui, &self.library.summaries, None, false, || {
                     songs.iter().map(|&s| catalog.songs[s].file.media).collect()
@@ -1846,8 +1864,7 @@ impl PlayerApp {
             body = body.with_max_y(bar.top());
         }
         let mut focused = false;
-        let keyboard =
-            !egui::Popup::is_any_open(ui.ctx()) && ui.memory(|m| m.top_modal_layer().is_none());
+        let keyboard = !menu::has_keys(ui.ctx()) && ui.memory(|m| m.top_modal_layer().is_none());
         let ctx = ui.ctx().clone();
         let events = table(
             ui,
@@ -2700,7 +2717,7 @@ impl PlayerApp {
 }
 
 /// A small level mark for the playing row, in place of its number.
-fn paint_level(painter: &egui::Painter, cell: Rect) {
+pub(super) fn paint_level(painter: &egui::Painter, cell: Rect) {
     let base = pos2(cell.right() - 22.0, cell.center().y + 6.0);
     for (i, h) in [6.0, 11.0, 8.0].iter().enumerate() {
         let x = base.x + i as f32 * 4.0;

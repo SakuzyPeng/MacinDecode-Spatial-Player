@@ -36,7 +36,9 @@ pub(crate) fn management(
         theme::TEXT,
     );
     if rows::action(ui, done, &tr::playlist_done(), Style::Primary, true).clicked()
-        || ui.input(|i| i.key_pressed(egui::Key::Escape)) && !egui::Popup::is_any_open(ui.ctx())
+        || (ui.input(|i| i.key_pressed(egui::Key::Escape))
+            && !menu::has_keys(ui.ctx())
+            && ui.memory(|m| m.top_modal_layer().is_none()))
     {
         state.close_management();
     }

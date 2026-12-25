@@ -10,6 +10,8 @@ mod export_layout;
 mod head_hold;
 mod library_scan;
 mod listener_view;
+mod page_keys;
+mod queue;
 mod screens;
 #[cfg(macinrender_output)]
 mod settings;
@@ -39,6 +41,7 @@ fn draw_window(app: &mut PlayerApp, ui: &mut egui::Ui) {
         if app.scene_renderer_ready {
             app.draw_scene(ui, None, None);
         }
+        app.file_dialog(ui.ctx());
     } else {
         app.draw_rail(ui);
         app.draw_playback_bar(ui, None);
@@ -5279,6 +5282,7 @@ fn opening_the_queue_during_the_demo_uses_the_list_shown() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, ctx) = open(dir.path());
     crate::theme::install(&ctx);
+    ctx.enable_accesskit();
     settle(&mut app, &ctx);
     let id = app.library.desired_browse.unwrap();
     app.library
@@ -5295,14 +5299,10 @@ fn opening_the_queue_during_the_demo_uses_the_list_shown() {
     app.shell.open(shell::Page::Albums);
     app.shell.queue_open = true;
     let _ = ui_frame(&mut app, &ctx, 0., vec![]);
-    let text = painted_text(&ui_frame(&mut app, &ctx, 0.1, vec![]));
+    let output = ui_frame(&mut app, &ctx, 0.1, vec![]);
+    let text = painted_text(&output);
     assert!(text.iter().any(|(label, ..)| label == "parked"));
-    let open = text
-        .iter()
-        .find(|(label, ..)| *label == tr::shell_queue_open_list())
-        .unwrap()
-        .1
-        .center();
+    let open = named(&output, &tr::shell_queue_open_list());
     let _ = click_widget(&mut app, &ctx, open, 1.);
     assert_eq!(app.shell.page, shell::Page::Playlists);
     assert_eq!(app.library.desired_browse, Some(id));

@@ -12,6 +12,7 @@
 //! - Over the settings: the place of the first setting in a row, from the
 //!   sidebar's edge to the line between the halves, or across a pane that has
 //!   one setting to a row. The buttons stand where those of the rows do.
+//! - Over the stage: the library's columns, from the edge of the stage's own.
 //!
 //! Down: whole navigation cells, on the lines of the rail and of the rows.
 use super::library_grid::{self, Tracks};
@@ -19,7 +20,7 @@ pub(crate) use super::pages::Tone;
 use super::settings_form as form;
 use super::settings_rows as rows;
 use super::settings_window::SIDEBAR_WIDTH;
-use super::shell::{self, BOTTOM_BAND, CELL, RAIL_WIDTH, TOP_BAND};
+use super::shell::{self, BOTTOM_BAND, CELL, CONTROL_WIDTH, RAIL_WIDTH, TOP_BAND};
 use super::{egui, pages, theme};
 use egui::{Align2, Color32, FontId, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
@@ -36,6 +37,7 @@ pub(crate) enum Over {
         allow(dead_code, reason = "only the sensor asks over the settings page")
     )]
     Settings,
+    Stage,
 }
 
 impl Over {
@@ -53,6 +55,11 @@ impl Over {
                     tracks.version,
                     tracks.layout,
                 ]
+            }
+            Self::Stage => {
+                let lines = Self::Library.lines(window);
+                let edge = window.left() + CONTROL_WIDTH - self.offset();
+                lines.map(|x| x + edge - lines[0])
             }
             Self::Settings => {
                 let rows = page.with_min_x(page.left() + SIDEBAR_WIDTH);
@@ -72,7 +79,7 @@ impl Over {
     /// Where going back and going ahead stand in a row of the dialog.
     fn buttons(self, window: Rect, row: Rect) -> [Rect; 2] {
         match self {
-            Self::Library => {
+            Self::Library | Self::Stage => {
                 let [.., centre, version, layout] = self.lines(window);
                 [(centre, version), (version, layout)]
                     .map(|(left, right)| pages::inset(row.with_min_x(left).with_max_x(right)))
@@ -85,11 +92,11 @@ impl Over {
         }
     }
 
-    /// The library centres a column line on its coordinate; the settings end
-    /// it there.
+    /// The library and the stage centre a column line on its coordinate; the
+    /// settings end it there.
     fn offset(self) -> f32 {
         match self {
-            Self::Library => 0.5,
+            Self::Library | Self::Stage => 0.5,
             Self::Settings => 0.,
         }
     }

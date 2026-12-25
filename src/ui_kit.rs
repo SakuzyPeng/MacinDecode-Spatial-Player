@@ -45,6 +45,27 @@ pub mod table {
         top - top.round_to_pixels(ui.pixels_per_point()).round_ui()
     }
 
+    /// egui keeps the wheel from a list while one of its rows is dragged. It
+    /// moves on by itself as long as the pointer is near its upper or lower
+    /// edge, faster the nearer that is. To be called inside the scroll area.
+    pub fn scroll_at_edges(ui: &Ui) {
+        const EDGE: f32 = 40.;
+        const POINTS_PER_SECOND: f32 = 600.;
+        let list = ui.clip_rect();
+        let (pointer, passed) =
+            ui.input(|input| (input.pointer.latest_pos(), input.stable_dt.min(0.1)));
+        let Some(pointer) = pointer.filter(|at| list.x_range().contains(at.x)) else {
+            return;
+        };
+        let near = |distance: f32| (1. - distance / EDGE).clamp(0., 1.);
+        let pull = near(pointer.y - list.top()) - near(list.bottom() - pointer.y);
+        if pull.abs() > 0. {
+            let step = egui::vec2(0., pull * POINTS_PER_SECOND * passed);
+            ui.scroll_with_delta_animation(step, egui::style::ScrollAnimation::none());
+            ui.ctx().request_repaint();
+        }
+    }
+
     pub const fn height(index: usize) -> f32 {
         if index.is_multiple_of(3) {
             FIRST

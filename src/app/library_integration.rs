@@ -7,9 +7,10 @@ use super::{
     should_handle_completed_item, should_replay_current_on_completion, shuffled_source_index,
 };
 use crate::i18n::tr;
-use crate::library::Notice;
-use crate::playlist::{Entry, reordered};
+use crate::library::{Notice, QueueChange};
+use crate::playlist::{Entry, MediaId, PlaylistSnapshot, QueueEdit, reordered};
 use crate::playlist_ui::Action;
+use std::collections::{HashMap, HashSet};
 #[cfg(test)]
 mod tests;
 
@@ -19,7 +20,7 @@ pub(super) struct FilePick {
 }
 enum PickTarget {
     Add(PlaylistId),
-    Relocate(crate::playlist::MediaId),
+    Relocate(MediaId),
     Folder,
 }
 
@@ -125,10 +126,14 @@ impl PlayerApp {
     /// Start or stop the built-in demo, with the same source-change hygiene an
     /// ordinary track change gets.
     pub(super) fn activate_demo(&mut self, on: bool) {
-        self.library.cancel_pending_play();
         // Before parking the cursor, so the position being left is the one
         // that gets stored rather than the demo's absence of one.
         self.save_checkpoint();
+        if self.library.play_pending() {
+            // The worker may have already selected the cancelled song.
+            // Park the source the user was actually listening to.
+            self.library.select(self.checkpoint.clone());
+        }
         self.output.pause();
         if let Some(previous) = self.pending_output_change.take() {
             self.output.reset();
@@ -239,7 +244,10 @@ impl PlayerApp {
         for notice in notices {
             match notice {
                 Notice::CoversWritten(keys) => self.covers.written(&keys),
-                Notice::Play(list, entry) => self.activate_entry(list, entry, true, false),
+                Notice::Play(start) => {
+                    self.open_entry(start.list, start.entry, true, false, start.queued);
+                }
+                Notice::Queue { old, change } => self.follow_queue(old.as_deref(), change),
                 Notice::Boot(prefs, session) => {
                     self.restore_preferences(*prefs, context);
                     self.cursor.clone_from(&session.cursor);
@@ -262,6 +270,7 @@ impl PlayerApp {
                     }
                     self.shuffle_history
                         .retain(|id| new.as_ref().is_some_and(|p| p.positions.contains_key(id)));
+                    self.checkpoint.sync_queued(new.as_deref());
                 }
             }
         }
@@ -307,6 +316,61 @@ impl PlayerApp {
             context.request_repaint_after(Duration::from_millis(50));
         }
     }
+    /// The queue was edited or, if playback followed another list, has just
+    /// been copied from that one. The song that plays goes on, in its place
+    /// there.
+    fn follow_queue(&mut self, old: Option<&PlaylistSnapshot>, change: QueueChange) {
+        let QueueChange {
+            list,
+            mut queued,
+            added,
+            ..
+        } = change;
+        let copies: HashMap<_, _> = list.entries.iter().map(|e| (e.media, e.id)).collect();
+        let copy = |id: &EntryId| copies.get(&old?.entry(*id)?.media).copied();
+        self.shuffle_history = self.shuffle_history.iter().filter_map(copy).collect();
+        self.failed_candidates = self.failed_candidates.iter().filter_map(copy).collect();
+        let cursor = if self.demo {
+            &mut self.checkpoint.cursor
+        } else {
+            &mut self.cursor
+        };
+        if let Some(cursor) = cursor {
+            // A copy changes the entry ID even while the decoder is still
+            // building the index for the saved seek. Keep that seek bound to
+            // this file, without reviving a restore for a different entry.
+            let pending = self
+                .resume
+                .as_mut()
+                .and_then(|session| session.cursor.as_mut())
+                .filter(|saved| saved.entry.id == cursor.entry.id);
+            cursor.follow(old, &list, added);
+            if let Some(saved) = pending {
+                saved.clone_from(cursor);
+            }
+        } else if let Some(entry) = added.and_then(|id| list.entry(id)).cloned() {
+            // The first songs of all: the player has one ready and waits.
+            if self.demo {
+                *cursor = Some(PlaybackCursor::new(list.summary.id, entry));
+            } else {
+                self.open_entry(list.summary.id, entry, false, false, Vec::new());
+            }
+        }
+        let current = self.playback_cursor().map(|cursor| cursor.entry.media);
+        queued.retain(|&media| Some(media) != current);
+        self.checkpoint.queued = queued;
+        self.save_checkpoint();
+    }
+
+    /// Put songs in the queue: next or, if not, behind those that were put
+    /// there before.
+    pub(super) fn enqueue(&mut self, media: Vec<MediaId>, next: bool) {
+        if !media.is_empty() {
+            self.library
+                .mutate(Mutation::Queue(QueueEdit::Add { media, next }));
+        }
+    }
+
     fn save_browse_now(&mut self) {
         if let Some(id) = self.browse.playlist {
             self.library.save_browse(id, self.browse.saved.clone());
@@ -317,13 +381,8 @@ impl PlayerApp {
     pub(super) fn switch_playlist(&mut self, id: PlaylistId) {
         self.playlist_ui.close_management();
         self.save_browse_now();
-        let cursor = if self.demo {
-            &self.checkpoint.cursor
-        } else {
-            &self.cursor
-        };
-        self.library
-            .watch(Some(id), cursor.as_ref().and_then(|c| c.playlist));
+        let followed = self.followed_list();
+        self.library.watch(Some(id), followed);
     }
     pub(super) fn choose_sources(&mut self) {
         let Some(id) = self.library.desired_browse else {
@@ -412,6 +471,7 @@ impl PlayerApp {
             }
             Action::Rescan => self.library.rescan(),
             Action::Play(id) => self.play_browsed_entry(id),
+            Action::Queue { media, next } => self.add_to_queue(media, next),
             Action::FileDialog(dialog) => self.shell.pages.dialog = Some(dialog),
             Action::Retry(id) => self.retry_entry(id),
             Action::OpenContainingFolder(path) => self.library.open_containing_folder(path),
@@ -489,9 +549,9 @@ impl PlayerApp {
             }
         }
     }
-    /// Play from the library: the Now Playing list is replaced with `media`
-    /// and playback starts at `start` once the transaction has committed.
-    pub(super) fn play_now(&mut self, media: Vec<crate::playlist::MediaId>, start: usize) {
+    /// Play from the library: the queue is filled with `media` and playback
+    /// starts at `start` once the transaction has committed.
+    pub(super) fn play_now(&mut self, media: Vec<MediaId>, start: usize) {
         if !media.is_empty() {
             self.library.mutate(Mutation::PlayNow { media, start });
         }
@@ -500,8 +560,50 @@ impl PlayerApp {
         if let Some(list) = self.library.browse.clone()
             && let Some(entry) = list.entry(id).cloned()
         {
-            self.activate_entry(list.summary.id, entry, true, false);
+            let list = list.summary.id;
+            if self.followed_list() == Some(list) {
+                self.activate_entry(list, entry, true, false);
+            } else {
+                self.play_other(list, entry);
+            }
         }
+    }
+    /// Where playback is or, while the demo plays, where it goes on after it.
+    fn playback_cursor(&self) -> Option<&PlaybackCursor> {
+        let cursor = if self.demo {
+            &self.checkpoint.cursor
+        } else {
+            &self.cursor
+        };
+        cursor.as_ref()
+    }
+    fn followed_list(&self) -> Option<PlaylistId> {
+        self.playback_cursor().and_then(|cursor| cursor.playlist)
+    }
+    /// Play from another saved list. What was queued by hand and has not
+    /// played yet comes right after.
+    fn play_other(&mut self, list: PlaylistId, entry: Entry) {
+        let mut queued = std::mem::take(&mut self.checkpoint.queued);
+        queued.retain(|&media| media != entry.media);
+        self.activate_entry(list, entry, true, false);
+        self.enqueue(queued, true);
+    }
+    /// What is still queued once this entry plays: not the entry itself and,
+    /// unless the order is random, nothing that was passed over for it.
+    fn queued_after(&self, list: PlaylistId, entry: &Entry) -> Vec<MediaId> {
+        let mut queued = self.checkpoint.queued.clone();
+        if queued.is_empty() || self.followed_list() != Some(list) {
+            return Vec::new();
+        }
+        queued.retain(|&media| media != entry.media);
+        if self.effective_playback_mode() != PlaybackMode::Shuffle
+            && let Some(list) = &self.library.playing
+            && let Some(&index) = list.positions.get(&entry.id)
+        {
+            let passed: HashSet<_> = list.entries[..index].iter().map(|e| e.media).collect();
+            queued.retain(|media| !passed.contains(media));
+        }
+        queued
     }
     pub(super) fn activate_entry(
         &mut self,
@@ -510,7 +612,22 @@ impl PlayerApp {
         playing: bool,
         automatic: bool,
     ) {
+        let queued = self.queued_after(list, &entry);
         self.save_checkpoint();
+        self.open_entry(list, entry, playing, automatic, queued);
+        self.library.select(self.checkpoint.clone());
+    }
+
+    /// Opening the file for a library receipt must not send the selection
+    /// back to the worker. It may already have applied another queue edit.
+    fn open_entry(
+        &mut self,
+        list: PlaylistId,
+        entry: Entry,
+        playing: bool,
+        automatic: bool,
+        queued: Vec<MediaId>,
+    ) {
         self.demo = false;
         self.output.pause();
         if let Some(previous) = self.pending_output_change.take() {
@@ -533,7 +650,6 @@ impl PlayerApp {
         self.marked_failure_key = None;
         self.automatic_candidate = automatic;
         if !automatic {
-            self.library.cancel_pending_play();
             self.failed_candidates.clear();
             self.shuffle_history.clear();
         }
@@ -543,6 +659,7 @@ impl PlayerApp {
         self.checkpoint = SessionState {
             browse: self.library.desired_browse,
             cursor: self.cursor.clone(),
+            queued,
             ..Default::default()
         };
         self.library.watch(self.library.desired_browse, Some(list));
@@ -554,7 +671,8 @@ impl PlayerApp {
         {
             self.inspection.retry_source(source);
         }
-        self.save_checkpoint();
+        self.last_session_save = Instant::now();
+        self.last_saved_intent = self.playback_intent;
     }
     pub(super) fn effective_playback_mode(&self) -> PlaybackMode {
         if self.demo {
@@ -591,13 +709,24 @@ impl PlayerApp {
         }
     }
     /// Preview and navigation share a pure draw. Only navigation commits
-    /// the updated RNG and history.
+    /// the updated RNG and history. What was queued by hand comes before
+    /// anything drawn, in the order it has in the queue.
     pub(super) fn shuffle_choice(&self) -> Option<(EntryId, u64)> {
         let list = self.library.playing.as_ref()?;
         let cursor = self.cursor.as_ref()?;
-        let mut candidates = list.entries.iter().filter(|e| {
+        let playable = |e: &&Entry| {
             (!cursor.attached || e.id != cursor.entry.id) && !self.failed_candidates.contains(&e.id)
-        });
+        };
+        let queued = &self.checkpoint.queued;
+        if !queued.is_empty() {
+            let index = list.positions.get(&cursor.entry.id);
+            let (before, after) = list.entries.split_at(index.map_or(0, |i| i + 1));
+            let mut entries = after.iter().chain(before).filter(playable);
+            if let Some(entry) = entries.find(|e| queued.contains(&e.media)) {
+                return Some((entry.id, self.shuffle_state));
+            }
+        }
+        let mut candidates = list.entries.iter().filter(playable);
         let mut state = self.shuffle_state;
         let choice =
             shuffled_source_index(Some(0), candidates.clone().count() + 1, &mut state)? - 1;
@@ -644,6 +773,9 @@ impl PlayerApp {
             matches,
         ) {
             return false;
+        }
+        if self.library.play_pending() {
+            return true;
         }
         let repeat = if self.demo {
             should_replay_current_on_completion(self.demo_playback_mode, 1)
@@ -696,6 +828,9 @@ impl PlayerApp {
             self.automatic_candidate = false;
         }
         if self.automatic_candidate && self.playback_intent {
+            if self.library.play_pending() {
+                return true;
+            }
             if let Some((list, entry)) = self.neighbor_entry(PlaylistStep::Next)
                 && !self.failed_candidates.contains(&entry.id)
             {
@@ -840,7 +975,7 @@ impl PlayerApp {
                 .as_ref()
                 .and_then(MediaSource::cached_stamp);
         }
-        self.library.save_session(self.checkpoint.clone());
+        self.library.checkpoint(&self.checkpoint);
         self.last_session_save = Instant::now();
         self.last_saved_intent = self.playback_intent;
     }
@@ -876,10 +1011,9 @@ impl PlayerApp {
         {
             self.save_browse_now();
         }
-        if force
-            || self.last_saved_intent != self.playback_intent
-            || now.duration_since(self.last_session_save) >= Duration::from_secs(5)
-        {
+        let due = self.last_saved_intent != self.playback_intent
+            || now.duration_since(self.last_session_save) >= Duration::from_secs(5);
+        if force || due {
             self.save_checkpoint();
         }
         if self.preferences_dirty_at.is_some() || self.browse_dirty_at.is_some() {

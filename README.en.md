@@ -140,7 +140,8 @@ the checksum and build information attachments do not need to be installed. You 
 2. Click **Add folder…** on the Albums page to scan a folder into the library, or **Add files** on the
    Playlists page, or drag files onto the window.
 3. The navigation rail on the left switches between albums, songs, artists, playlists and search. In a song
-   table, **single-click** selects and **double-click** plays from that song. **New playlist** and
+   table, **single-click** selects and **double-click** plays from that song. Right-click and choose **Play next** or
+   **Add to queue** to change [the queue](docs/MANUAL.en.md#the-queue) while you listen. **New playlist** and
    **Manage playlists** on the Playlists page create, rename, order and delete lists.
 4. Choose a playback mode on the **Settings** page, and an output device in the playback bar's device cell.
 5. Press Space to play or pause. Jump back or forward 5 seconds with `J` or `L`, or click **−5** or **+5** in the playback bar.

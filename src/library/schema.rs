@@ -306,6 +306,7 @@ pub(super) mod tests {
             info: None,
         };
         let session = SessionState {
+            queued: Vec::new(),
             browse: Some(PlaylistId(2)),
             cursor: Some(PlaybackCursor::new(PlaylistId(2), entry)),
             frame: 96_000,

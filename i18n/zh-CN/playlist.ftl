@@ -1,7 +1,7 @@
 ## 播放列表侧栏和内嵌的“管理播放列表”（src/playlist_ui.rs）。
 
 playlist-new = 新建播放列表
-playlist-now-playing = 正在播放
+playlist-now-playing = 播放队列
 playlist-system = 系统
 playlist-manage = 管理播放列表
 playlist-v1-backup = v1 备份 — { $file }
@@ -58,4 +58,4 @@ playlist-layout-status = 布局 / 状态
 playlist-import-audio = 添加音频文件
 playlist-selected-count = 已选中 { $count } 项
 
-playlist-version-hint = 切换版本将在“正在播放”中播放，原播放列表保持不变。
+playlist-version-hint = 切换版本将在播放队列中播放，原播放列表保持不变。

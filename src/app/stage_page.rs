@@ -238,19 +238,7 @@ impl PlayerApp {
             pos2(band.left() + INSET, band.center().y - 15.),
             vec2(30., 30.),
         );
-        if icon_button(
-            ui,
-            back,
-            Icon::Back,
-            true,
-            false,
-            false,
-            &tr::shell_back_to_library(),
-        )
-        .clicked()
-        {
-            self.shell.leave_stage();
-        }
+        self.stage_back_button(ui, back);
         let stream = if self.demo {
             tr::stage_stop_demo()
         } else {
@@ -345,19 +333,7 @@ impl PlayerApp {
                     pos2(area.left() + 14.0, area.center().y - 15.0),
                     vec2(30.0, 30.0),
                 );
-                if icon_button(
-                    ui,
-                    back,
-                    Icon::Back,
-                    true,
-                    false,
-                    false,
-                    &tr::shell_back_to_library(),
-                )
-                .clicked()
-                {
-                    self.shell.leave_stage();
-                }
+                self.stage_back_button(ui, back);
                 let controls = Rect::from_center_size(
                     pos2(
                         area.center()
@@ -594,16 +570,14 @@ impl PlayerApp {
         let width = end.left() - left - 8.;
         let label = match pane {
             Pane::Queue => {
-                self.library
-                    .playing
-                    .as_ref()
-                    .map_or_else(tr::shell_queue_title, |list| {
-                        format!(
-                            "{} · {}",
-                            tr::shell_queue_title(),
-                            list.summary.display_name()
-                        )
-                    })
+                let title = tr::shell_queue_title();
+                match &self.library.playing {
+                    Some(list) if !list.summary.now_playing => {
+                        let source = tr::queue_following(list.summary.display_name());
+                        format!("{title} · {source}")
+                    }
+                    _ => title,
+                }
             }
             Pane::Bitstream => tr::stage_bitstream_details(),
             Pane::Diagnostics => tr::diag_title(),
@@ -671,18 +645,7 @@ impl PlayerApp {
         child.set_clip_rect(ui.clip_rect().intersect(body));
         child.painter().rect_filled(body, 0., theme::BACKGROUND);
         match pane {
-            Pane::Queue => {
-                if let Some(list) = self
-                    .library
-                    .playing
-                    .clone()
-                    .filter(|list| !list.entries.is_empty())
-                {
-                    self.draw_queue_rows(&mut child, body, &list);
-                } else {
-                    child.centered_and_justified(|ui| ui.label(tr::playlist_empty()));
-                }
-            }
+            Pane::Queue => self.queue_pane(&mut child, body),
             Pane::Bitstream => {
                 if let Some(source) = self.inspected_source() {
                     let state = self.inspection.state(source.path());

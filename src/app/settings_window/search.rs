@@ -428,6 +428,7 @@ mod tests {
                     ("HpTF".to_owned(), Headphones),
                     (tr::playlist_scan_again(), Library),
                     (tr::shortcut_hold(), Shortcuts),
+                    (Action::OpenStage.name(), Shortcuts),
                     (tr::shortcuts_reset_all(), Shortcuts),
                 ] {
                     let hits = find(&label);

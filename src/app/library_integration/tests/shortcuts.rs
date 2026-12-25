@@ -6,11 +6,11 @@ use crate::app::settings_window::SIDEBAR_WIDTH;
 use crate::shortcuts::{Action, Shortcuts};
 use egui::{Event, Key, Modifiers, PointerButton, vec2};
 
-struct Window {
-    app: PlayerApp,
-    ctx: egui::Context,
+pub(super) struct Window {
+    pub app: PlayerApp,
+    pub ctx: egui::Context,
     time: f64,
-    size: egui::Vec2,
+    pub size: egui::Vec2,
     focused: bool,
     /// Whether the window answered to the last key before it drew anything.
     answered: bool,
@@ -35,7 +35,7 @@ impl Window {
         }
     }
 
-    fn new() -> Self {
+    pub fn new() -> Self {
         let mut window = Self::before_boot(tempfile::tempdir().unwrap());
         settle(&mut window.app, &window.ctx);
         // The listener's keys answer where this program turns the sound.
@@ -49,7 +49,7 @@ impl Window {
         window
     }
 
-    fn draw(&mut self, mut events: Vec<Event>) -> egui::FullOutput {
+    pub fn draw(&mut self, mut events: Vec<Event>) -> egui::FullOutput {
         self.time += 0.05;
         let held = events.iter().rev().find_map(|event| match event {
             Event::Key { modifiers, .. } => Some(*modifiers),
@@ -79,8 +79,13 @@ impl Window {
         output
     }
 
+    pub fn wait(&mut self, seconds: f64) -> egui::FullOutput {
+        self.time += seconds;
+        self.draw(vec![])
+    }
+
     /// A key pressed and let go, and the pass that shows what came of it.
-    fn press(&mut self, key: Key, held: Modifiers) -> egui::FullOutput {
+    pub fn press(&mut self, key: Key, held: Modifiers) -> egui::FullOutput {
         for pressed in [true, false] {
             self.draw(vec![Event::Key {
                 key,
@@ -94,12 +99,12 @@ impl Window {
     }
 
     /// Whether this key does anything on every page.
-    fn answers(&mut self, key: Key, held: Modifiers) -> bool {
+    pub fn answers(&mut self, key: Key, held: Modifiers) -> bool {
         self.press(key, held);
         self.answered
     }
 
-    fn click_at(&mut self, pos: egui::Pos2) -> egui::FullOutput {
+    pub fn click_at(&mut self, pos: egui::Pos2) -> egui::FullOutput {
         for pressed in [true, false] {
             self.draw(vec![
                 Event::PointerMoved(pos),
@@ -117,7 +122,7 @@ impl Window {
     }
 
     /// A press on whatever has this accessible name.
-    fn click(&mut self, label: &str) -> egui::FullOutput {
+    pub fn click(&mut self, label: &str) -> egui::FullOutput {
         let output = self.draw(vec![]);
         self.click_at(named(&output, label))
     }
@@ -126,7 +131,7 @@ impl Window {
         self.app.preferences.shortcuts
     }
 
-    fn label(&self, action: Action) -> Option<String> {
+    pub fn label(&self, action: Action) -> Option<String> {
         self.keys().label(action)
     }
 
@@ -148,7 +153,7 @@ impl Window {
 
 /// The middle of a button of the playback bar, whether it can be used or not.
 #[allow(clippy::cast_possible_truncation, reason = "screen coordinates")]
-fn middle(output: &egui::FullOutput, label: &str) -> egui::Pos2 {
+pub(super) fn middle(output: &egui::FullOutput, label: &str) -> egui::Pos2 {
     let update = output.platform_output.accesskit_update.as_ref();
     let nodes = &update.expect("accesskit enabled").nodes;
     let found = nodes.iter().filter(|(_, node)| node.label() == Some(label));
@@ -162,7 +167,7 @@ fn middle(output: &egui::FullOutput, label: &str) -> egui::Pos2 {
     )
 }
 
-fn says(output: &egui::FullOutput, text: &str) -> bool {
+pub(super) fn says(output: &egui::FullOutput, text: &str) -> bool {
     painted_text(output).iter().any(|(said, ..)| said == text)
 }
 
@@ -174,7 +179,7 @@ fn has(output: &egui::FullOutput, label: &str) -> bool {
 }
 
 /// The key that a screen reader names for a button.
-fn key_of(output: &egui::FullOutput, button: &str) -> Option<String> {
+pub(super) fn key_of(output: &egui::FullOutput, button: &str) -> Option<String> {
     let update = output.platform_output.accesskit_update.as_ref();
     let nodes = &update.expect("accesskit enabled").nodes;
     let named = |node: &&egui::accesskit::Node| node.label() == Some(button);
@@ -191,7 +196,7 @@ fn held_by(output: &egui::FullOutput) -> Option<String> {
     node.label().map(str::to_owned)
 }
 
-fn key_event(key: Key, pressed: bool) -> Event {
+pub(super) fn key_event(key: Key, pressed: bool) -> Event {
     Event::Key {
         key,
         physical_key: Some(key),
@@ -698,6 +703,46 @@ fn the_view_key_goes_round_the_presets_on_the_stage_and_nowhere_else() {
     assert_eq!(window.answers(Key::V, Modifiers::NONE), !page);
 }
 
+/// The playback bar is drawn before the page, so its menus have closed by the
+/// time the page looks at the key.
+#[test]
+fn escape_closes_a_menu_of_the_playback_bar_and_nothing_else() {
+    let mut window = Window::new();
+    let close_menu = |window: &mut Window| {
+        let output = window.draw(vec![]);
+        window.click_at(middle(&output, &tr::transport_volume("80")));
+        assert!(egui::Popup::is_any_open(&window.ctx));
+        let output = window.press(Key::Escape, Modifiers::NONE);
+        assert!(!egui::Popup::is_any_open(&window.ctx));
+        output
+    };
+    window.app.library.catalog = Arc::new(screens::sample_catalog());
+    window.app.shell.open(shell::Page::Songs);
+    window.draw(vec![]);
+    let output = window.draw(vec![]);
+    window.click_at(visible_label(&output, "Ambient Works 0").center());
+    let path = "/m/Artist Ambient Works/Ambient Works/0.m4a";
+    assert!(says(&close_menu(&mut window), path));
+    assert!(!says(&window.press(Key::Escape, Modifiers::NONE), path));
+
+    window.app.shell.open(shell::Page::Playlists);
+    let list = window.app.library.desired_browse.unwrap();
+    let file = window.dir.path().join("first.ac4");
+    window.app.library.mutate(Mutation::Add(list, vec![file]));
+    settle(&mut window.app, &window.ctx);
+    let entry = window.app.library.browse.as_ref().unwrap().entries[0].id;
+    window.app.browse.selected.insert(entry);
+    close_menu(&mut window);
+    assert!(window.app.browse.selected.contains(&entry));
+    window.press(Key::Escape, Modifiers::NONE);
+    assert!(window.app.browse.selected.is_empty());
+
+    window.click(&tr::playlist_manage());
+    let managing = |output: &egui::FullOutput| says(output, &tr::playlist_done());
+    assert!(managing(&close_menu(&mut window)));
+    assert!(!managing(&window.press(Key::Escape, Modifiers::NONE)));
+}
+
 /// The names, notes and keys of every state, in the widths the page has.
 #[test]
 fn every_state_of_the_page_fits() {
@@ -707,20 +752,21 @@ fn every_state_of_the_page_fits() {
         crate::i18n::with_language(lang, || {
             for width in [920., 1134., 1512.] {
                 // As high as the whole page, so that no row is scrolled away.
-                window.size = vec2(width, 1200.);
+                window.size = vec2(width, 1800.);
                 window.app.preferences.shortcuts = Shortcuts::default();
                 let none = tr::shortcuts_none();
                 check(&window.draw(vec![]), &window, "usual");
                 for (action, name) in Action::ALL.map(|action| (action, action.name())) {
-                    let usual = window.label(action).unwrap();
+                    let usual = window.label(action).unwrap_or_else(|| none.clone());
                     let output = window.click(&format!("{name}: {usual}"));
                     check(&output, &window, "waiting");
                     for (key, held) in [
                         (Key::Enter, long),
-                        (Key::PageDown, Modifiers::SHIFT),
                         // Whichever of the two is not its own is taken.
                         (Key::J, Modifiers::NONE),
                         (Key::H, Modifiers::NONE),
+                        // Refused only where Shift is the fine step.
+                        (Key::PageDown, Modifiers::SHIFT),
                     ] {
                         if window.app.preferences.shortcuts != Shortcuts::default() {
                             break;

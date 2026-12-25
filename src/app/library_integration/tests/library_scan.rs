@@ -284,7 +284,7 @@ fn scanned_album() -> (tempfile::TempDir, PlayerApp, egui::Context) {
 
 /// These tests start playback. A missing E-AC-3 decoder would replace the
 /// artist with a warning and cancel the play request before the assertions.
-fn playback_album() -> (tempfile::TempDir, PlayerApp, egui::Context) {
+pub(super) fn playback_album() -> (tempfile::TempDir, PlayerApp, egui::Context) {
     #[cfg(any(not(feature = "decode"), feature = "openjoc"))]
     {
         scanned_album()
@@ -323,10 +323,10 @@ fn scan_album_with(populate: impl FnOnce(&Path)) -> (tempfile::TempDir, PlayerAp
 }
 
 /// Files found in a library folder become songs on the library pages, and
-/// playing one fills the Now Playing list and starts there, leaving the
-/// browsed list alone.
+/// playing one fills the queue and starts there, leaving the browsed list
+/// alone.
 #[test]
-fn playing_from_the_library_goes_through_the_now_playing_list() {
+fn playing_from_the_library_goes_through_the_queue() {
     let (_dir, mut app, context) = playback_album();
     let browsed = app.library.desired_browse.unwrap();
     let catalog = Arc::clone(&app.library.catalog);

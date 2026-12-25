@@ -13,7 +13,7 @@ pub use cover::{SIZES as COVER_SIZES, key as cover_key, path as cover_path};
 pub use probe::{MediaInfo, Origin};
 #[cfg(test)]
 pub(crate) use schema::tests::v1_fixture;
-pub use store::{CONTAINS_ROOTS, RelinkPrompt, Root};
+pub use store::{CONTAINS_ROOTS, QueueChange, QueueStart, RelinkPrompt, Root};
 
 use std::path::PathBuf;
 use std::sync::{
@@ -24,8 +24,8 @@ use std::thread::{self, JoinHandle};
 
 use crate::i18n::{Text, tr};
 use crate::playlist::{
-    EntryId, MediaId, PlaybackMode, PlaylistId, PlaylistSnapshot, PlaylistSummary, SavedBrowse,
-    SessionState,
+    EntryId, MediaId, PlaybackMode, PlaylistId, PlaylistSnapshot, PlaylistSummary, QueueEdit,
+    SavedBrowse, SessionState,
 };
 use crate::preferences::{AppPreferences, DataDirectory, PreferencesStore};
 
@@ -78,11 +78,13 @@ pub enum Mutation {
         prompt: Box<RelinkPrompt>,
         from: Option<MediaId>,
     },
-    /// Fill the Now Playing list with these rows and play the one at `start`.
+    /// Fill the queue with these rows and play the one at `start`.
     PlayNow {
         media: Vec<MediaId>,
         start: usize,
     },
+    /// Change the queue without a break in what plays.
+    Queue(QueueEdit),
     /// Apply one edit to each of these songs, by content ID. An album edit
     /// names all its songs.
     EditMetadata {
@@ -127,7 +129,8 @@ enum Command {
     RemoveFiles(Vec<catalog::VersionFile>, Removal),
     OpenContainingFolder(PathBuf),
     Browse(PlaylistId, SavedBrowse),
-    Session(SessionState),
+    Select(SessionState),
+    Checkpoint(Checkpoint),
     Preferences(Box<AppPreferences>),
     FileIndex(crate::file_catalog::Kind, Vec<crate::file_catalog::Entry>),
     /// A batch from the `library-scan` thread, not from the interface.
@@ -137,6 +140,41 @@ enum Command {
     Retry,
     Shutdown,
 }
+
+/// A periodic or final save only owns the playhead and the browsed list.
+/// A queue transaction may already have changed the cursor and pending songs
+/// while its receipt is still on the way to the UI.
+struct Checkpoint {
+    browse: Option<PlaylistId>,
+    media: Option<MediaId>,
+    frame: u64,
+    sample_rate: u32,
+    stamp: Option<crate::media::FileStamp>,
+}
+
+impl Checkpoint {
+    fn apply(self, session: &mut SessionState) {
+        session.browse = self.browse;
+        if self.media == session.cursor.as_ref().map(|c| c.entry.media) {
+            session.frame = self.frame;
+            session.sample_rate = self.sample_rate;
+            session.stamp = self.stamp;
+        }
+    }
+}
+
+/// Retry only a failed write. Replaying an older successful selection would
+/// undo the cursor repair in a subsequent playlist transaction.
+fn save_session(
+    store: &store::Store,
+    unsaved: &mut Option<SessionState>,
+    state: SessionState,
+) -> store::Result<()> {
+    let saved = store.save_session(&state);
+    *unsaved = saved.is_err().then_some(state);
+    saved
+}
+
 /// A measurement thread can wait for the database owner without involving a
 /// UI tick or changing the playlist's pending-edits counter.
 #[cfg(macinrender_output)]
@@ -204,17 +242,27 @@ enum Event {
     PendingRelinks(Vec<store::RelinkPrompt>),
     FileIndex(crate::file_catalog::Kind, Vec<crate::file_catalog::Entry>),
     Catalog(Arc<catalog::Catalog>),
-    Play(u64, PlaylistId, crate::playlist::Entry),
+    Play(u64, QueueStart),
+    Queue {
+        watch_serial: u64,
+        play_serial: u64,
+        change: QueueChange,
+    },
     Done,
 }
 pub enum Notice {
     Boot(Box<AppPreferences>, SessionState),
     /// A `PlayNow` list was written: play this entry of it.
-    Play(PlaylistId, crate::playlist::Entry),
+    Play(QueueStart),
     CoversWritten(Vec<String>),
     PlayingChanged {
         old: Option<Arc<PlaylistSnapshot>>,
         new: Option<Arc<PlaylistSnapshot>>,
+    },
+    /// The queue was edited, and playback goes on in it.
+    Queue {
+        old: Option<Arc<PlaylistSnapshot>>,
+        change: QueueChange,
     },
 }
 
@@ -226,6 +274,7 @@ pub struct LibraryController {
     /// A later explicit source choice supersedes a pending `PlayNow` even if
     /// the user hasn't switched which playlists are being watched.
     play_serial: u64,
+    play_pending: bool,
     revision: u64,
     pending: usize,
     pub summaries: Vec<PlaylistSummary>,
@@ -308,6 +357,7 @@ impl LibraryController {
             worker,
             serial: 0,
             play_serial: 0,
+            play_pending: false,
             revision: 0,
             pending: 0,
             summaries: Vec::new(),
@@ -350,11 +400,11 @@ impl LibraryController {
         self.last_underruns = Some((request, underruns));
     }
     fn send(&mut self, command: Command) {
-        match self.sender.send(command) {
-            Ok(()) => self.pending += 1,
-            Err(_) => {
-                self.error = Some("Library worker is unavailable; changes were not saved".into());
-            }
+        if self.sender.send(command).is_ok() {
+            self.pending += 1;
+        } else {
+            self.play_pending = false;
+            self.error = Some("Library worker is unavailable; changes were not saved".into());
         }
     }
     pub fn busy(&self) -> bool {
@@ -400,12 +450,13 @@ impl LibraryController {
     }
     pub fn mutate(&mut self, mutation: Mutation) {
         if matches!(mutation, Mutation::PlayNow { .. }) {
-            self.cancel_pending_play();
+            self.play_serial = self.play_serial.wrapping_add(1);
+            self.play_pending = true;
         }
         self.send(Command::Mutate(mutation, self.play_serial));
     }
-    pub fn cancel_pending_play(&mut self) {
-        self.play_serial = self.play_serial.wrapping_add(1);
+    pub fn play_pending(&self) -> bool {
+        self.play_pending
     }
     pub fn open_containing_folder(&mut self, path: PathBuf) {
         self.send(Command::OpenContainingFolder(path));
@@ -413,8 +464,25 @@ impl LibraryController {
     pub fn save_browse(&mut self, id: PlaylistId, state: SavedBrowse) {
         self.send(Command::Browse(id, state));
     }
-    pub fn save_session(&mut self, state: SessionState) {
-        self.send(Command::Session(state));
+    pub fn select(&mut self, state: SessionState) {
+        // Even a new choice in the same saved list supersedes an older
+        // request to follow a copy of it.
+        self.play_serial = self.play_serial.wrapping_add(1);
+        self.play_pending = false;
+        self.send(Command::Select(state));
+    }
+    pub fn checkpoint(&mut self, state: &SessionState) {
+        // Even if the new choice names this same file, it starts at zero.
+        if self.play_pending {
+            return;
+        }
+        self.send(Command::Checkpoint(Checkpoint {
+            browse: state.browse,
+            media: state.cursor.as_ref().map(|c| c.entry.media),
+            frame: state.frame,
+            sample_rate: state.sample_rate,
+            stamp: state.stamp.clone(),
+        }));
     }
     pub fn save_preferences(&mut self, prefs: AppPreferences) {
         self.send(Command::Preferences(Box::new(prefs)));
@@ -444,7 +512,6 @@ impl LibraryController {
         if self.desired_browse == browse && self.desired_playing == playing {
             return;
         }
-        self.serial = self.serial.wrapping_add(1);
         self.desired_browse = browse;
         self.desired_playing = playing;
         if self.browse.as_ref().map(|p| p.summary.id) != browse {
@@ -461,15 +528,66 @@ impl LibraryController {
                 .filter(|p| Some(p.summary.id) == playing)
                 .cloned();
         }
+        self.watch_desired();
+    }
+    fn watch_desired(&mut self) {
+        self.serial = self.serial.wrapping_add(1);
         self.send(Command::Watch {
             serial: self.serial,
-            browse,
-            playing,
+            browse: self.desired_browse,
+            playing: self.desired_playing,
         });
+    }
+    /// Playback goes on in the queue, unless something else has been chosen to
+    /// play since it was edited.
+    fn queue_changed(
+        &mut self,
+        serial: u64,
+        play_serial: u64,
+        change: QueueChange,
+    ) -> Option<Notice> {
+        if self.desired_playing != change.from || self.play_serial != play_serial {
+            // The worker followed the queue before emitting this receipt.
+            // Reject its snapshot too if no newer watch is in flight.
+            if serial == self.serial && self.desired_playing != Some(change.list.summary.id) {
+                self.watch_desired();
+            }
+            return None;
+        }
+        let switched = self.desired_playing != Some(change.list.summary.id);
+        self.desired_playing = Some(change.list.summary.id);
+        let old = self.playing.replace(Arc::clone(&change.list));
+        // The worker has since been told to watch the list the queue was
+        // copied from.
+        if switched && serial != self.serial {
+            self.watch_desired();
+        }
+        Some(Notice::Queue { old, change })
+    }
+    fn install_snapshot(&mut self, snapshot: Snapshot) -> Option<Notice> {
+        if snapshot.revision < self.revision {
+            return None;
+        }
+        self.revision = snapshot.revision;
+        self.summaries = snapshot.summaries;
+        if snapshot.serial != self.serial {
+            return None;
+        }
+        self.media_errors.clear();
+        self.media_info.clear();
+        let old = self.playing.take();
+        self.playing = snapshot.playing;
+        self.browse = snapshot.browse;
+        self.desired_browse = self.browse.as_ref().map(|p| p.summary.id);
+        self.desired_playing = self.playing.as_ref().map(|p| p.summary.id);
+        self.ready = true;
+        Some(Notice::PlayingChanged {
+            old,
+            new: self.playing.clone(),
+        })
     }
     pub fn poll(&mut self) -> Vec<Notice> {
         let mut notices = Vec::new();
-        let mut play = None;
         while let Ok(event) = self.receiver.try_recv() {
             match event {
                 Event::Boot(prefs, session, v1_backup) => {
@@ -478,28 +596,7 @@ impl LibraryController {
                     self.desired_playing = session.cursor.as_ref().and_then(|c| c.playlist);
                     notices.push(Notice::Boot(prefs, session));
                 }
-                Event::Snapshot(snapshot) => {
-                    if snapshot.revision < self.revision {
-                        continue;
-                    }
-                    self.revision = snapshot.revision;
-                    self.summaries = snapshot.summaries;
-                    if snapshot.serial != self.serial {
-                        continue;
-                    }
-                    self.media_errors.clear();
-                    self.media_info.clear();
-                    let old = self.playing.take();
-                    self.playing = snapshot.playing;
-                    self.browse = snapshot.browse;
-                    self.desired_browse = self.browse.as_ref().map(|p| p.summary.id);
-                    self.desired_playing = self.playing.as_ref().map(|p| p.summary.id);
-                    self.ready = true;
-                    notices.push(Notice::PlayingChanged {
-                        old,
-                        new: self.playing.clone(),
-                    });
-                }
+                Event::Snapshot(snapshot) => notices.extend(self.install_snapshot(snapshot)),
                 Event::RemovalFailed(count, failed, errors) => {
                     self.removal_failures = Some((count, failed, errors));
                 }
@@ -552,21 +649,35 @@ impl LibraryController {
                     }
                 }
                 Event::Catalog(catalog) => self.catalog = catalog,
-                Event::Play(serial, list, entry) => {
+                Event::Play(serial, start) => {
                     if serial == self.play_serial {
-                        play = Some(Notice::Play(list, entry));
+                        self.play_pending = false;
+                        // Subscribe before reading the next event. Old-list
+                        // snapshots are stale now, edits of the queue are not.
+                        self.watch(self.desired_browse, Some(start.list));
+                        notices.push(Notice::Play(start));
                     }
+                }
+                Event::Queue {
+                    watch_serial,
+                    play_serial,
+                    change,
+                } => {
+                    notices.extend(self.queue_changed(watch_serial, play_serial, change));
                 }
                 Event::Recovered => {
                     self.error = None;
                     self.set_message(tr::library_recovered);
                 }
-                Event::Done => self.pending = self.pending.saturating_sub(1),
+                Event::Done => {
+                    self.pending = self.pending.saturating_sub(1);
+                    if self.pending == 0 {
+                        // A failed replacement has no Play receipt.
+                        self.play_pending = false;
+                    }
+                }
             }
         }
-        // Reconcile the old cursor with its snapshots before activating the
-        // new one. Only the accepted play action can change the watched list.
-        notices.extend(play);
         notices
     }
     pub fn shutdown(&mut self) {
@@ -708,7 +819,7 @@ fn run(
         playing: session.cursor.as_ref().and_then(|c| c.playlist),
     };
     let mut requested_preferences = prefs.clone();
-    let mut requested_session = session.clone();
+    let mut unsaved_session = None;
     emit(Event::Boot(
         Box::new(prefs),
         session,
@@ -955,15 +1066,18 @@ fn run(
                     }
                     preferences.save(&requested_preferences)?;
                     if let Some(store) = &store {
-                        store.save_session(&requested_session)?;
+                        if let Some(state) = &unsaved_session {
+                            store.save_session(state)?;
+                            unsaved_session = None;
+                        }
                     } else {
                         let reopened = store::Store::open(&path)?;
-                        requested_session = reopened.session()?;
-                        watch.browse = requested_session.browse;
-                        watch.playing = requested_session.cursor.as_ref().and_then(|c| c.playlist);
+                        let session = reopened.session()?;
+                        watch.browse = session.browse;
+                        watch.playing = session.cursor.as_ref().and_then(|c| c.playlist);
                         emit(Event::Boot(
                             Box::new(requested_preferences.clone()),
-                            requested_session.clone(),
+                            session,
                             reopened.v1_backup.clone(),
                         ));
                         scan_all(&reopened, &watch);
@@ -1087,8 +1201,18 @@ fn run(
                             if let Some(view) = change.view {
                                 watch.browse = Some(view);
                             }
-                            if let Some((list, entry)) = change.play {
-                                emit(Event::Play(play_serial, list, store.entry(list, entry)?));
+                            if let Some(start) = change.play {
+                                unsaved_session = None;
+                                emit(Event::Play(play_serial, start));
+                            }
+                            if let Some(queue) = change.queue {
+                                unsaved_session = None;
+                                watch.playing = Some(queue.list.summary.id);
+                                emit(Event::Queue {
+                                    watch_serial: watch.serial,
+                                    play_serial,
+                                    change: queue,
+                                });
                             }
                             if let Some((media, path, error)) = change.media_error {
                                 prober.check(media, path);
@@ -1107,9 +1231,17 @@ fn run(
                             store.save_browse(id, &state)?;
                             Ok(false)
                         }
-                        Command::Session(state) => {
-                            requested_session = state;
-                            store.save_session(&requested_session)?;
+                        Command::Select(state) => {
+                            save_session(store, &mut unsaved_session, state)?;
+                            Ok(false)
+                        }
+                        Command::Checkpoint(position) => {
+                            let mut state = match unsaved_session.take() {
+                                Some(pending) => pending,
+                                None => store.session()?,
+                            };
+                            position.apply(&mut state);
+                            save_session(store, &mut unsaved_session, state)?;
                             Ok(false)
                         }
                         Command::Rescan => {

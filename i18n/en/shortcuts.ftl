@@ -18,6 +18,7 @@ shortcuts-taken = { $key } is used by { $action }
 shortcuts-taken-pair = { $key } → { $base } · with Shift → { $shifted }
 shortcuts-take = Use it here
 shortcuts-listener-hint = For software binaural and Windows object passthrough. With system spatial audio, the system decides the orientation.
+shortcuts-pages-hint = Combinations with { $command } and function keys such as F1 also work while you type.
 
 ## The actions.
 
@@ -48,6 +49,16 @@ shortcut-recenter = Recenter
 shortcut-recenter-note = Faces front, and sets the sensor's front
 shortcut-hold = Hold orientation
 shortcut-hold-note = Pauses tracking until pressed again
+# { $page } is a page by its name in the navigation rail.
+shortcut-go-to = Go to { $page }
+shortcut-albums-note = Every album in the library
+shortcut-songs-note = Every song in the library
+shortcut-artists-note = Every artist in the library
+shortcut-playlists-note = The list you looked at last
+shortcut-search-note = Type right away
+shortcut-favourites-note = Your favourite songs, albums and artists
+shortcut-stage-note = Press again to go back
+shortcut-settings-note = The section you looked at last
 
 ## Keys that cannot be changed.
 

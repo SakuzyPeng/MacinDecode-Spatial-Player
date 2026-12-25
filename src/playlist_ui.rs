@@ -32,6 +32,11 @@ pub enum Action {
     CancelMeasurement(PlaylistId),
     Add,
     Play(EntryId),
+    /// Put files in the queue: next, or behind those queued before.
+    Queue {
+        media: Vec<MediaId>,
+        next: bool,
+    },
     FileDialog(files::Dialog),
     Remove,
     Retry(EntryId),
@@ -131,7 +136,7 @@ pub fn contents(
     // rows, and retain keyboard focus independently of pointer hover.
     let enter_pressed = ui.input(|input| input.key_pressed(egui::Key::Enter));
     let keyboard_allowed =
-        !egui::Popup::is_any_open(ui.ctx()) && ui.memory(|m| m.top_modal_layer().is_none());
+        !menu::has_keys(ui.ctx()) && ui.memory(|m| m.top_modal_layer().is_none());
     ui.scope_builder(
         egui::UiBuilder::new()
             .max_rect(rect)
@@ -203,10 +208,23 @@ pub fn contents(
                 browse.restore_scroll = false;
             }
             let mut row_focused = false;
+            // The queue can be a copy of this list. Then the file that plays
+            // is marked here as well.
+            let follows = |id| {
+                let playing = library.playing.as_ref();
+                id == list.summary.id
+                    || playing.is_some_and(|p| p.summary.now_playing && p.summary.id == id)
+            };
+            let current = cursor
+                .filter(|cursor| cursor.attached && cursor.playlist.is_some_and(follows))
+                .map(|cursor| cursor.entry.media);
             let adjust =
                 table::scroll_origin_adjustment(ui, rect.top() + library_grid::FILE_HEIGHT);
             let output = scroll.show_viewport(ui, |ui, viewport| {
                 ui.add_space(adjust);
+                if egui::DragAndDrop::has_payload_of_type::<DragEntries>(ui.ctx()) {
+                    table::scroll_at_edges(ui);
+                }
                 for index in library_grid::visible_files(ui, viewport, list.entries.len()) {
                     let entry = &list.entries[index];
                     let missing = library.file_missing(entry);
@@ -214,9 +232,7 @@ pub fn contents(
                         .media_errors
                         .get(&entry.media)
                         .map_or(entry.error.as_ref(), Option::as_ref);
-                    let playing = cursor.is_some_and(|c| {
-                        c.attached && c.playlist == Some(list.summary.id) && c.entry.id == entry.id
-                    });
+                    let playing = current == Some(entry.media);
                     let info = library
                         .media_info
                         .get(&entry.media)
@@ -306,20 +322,21 @@ pub fn contents(
                         } else {
                             tr::playlist_play()
                         };
-                        let playable = selected.iter().any(|e| !library.file_missing(e));
-                        if menu::item_enabled(ui, &play, playable).clicked() {
+                        let playable: Vec<_> = selected
+                            .iter()
+                            .filter(|e| !library.file_missing(e))
+                            .map(|e| e.media)
+                            .collect();
+                        if menu::item_enabled(ui, &play, !playable.is_empty()).clicked() {
                             if multi {
-                                let media = selected
-                                    .iter()
-                                    .filter(|e| !library.file_missing(e))
-                                    .map(|e| e.media)
-                                    .collect();
+                                let media = playable.clone();
                                 actions.push(Action::Mutate(Mutation::PlayNow { media, start: 0 }));
                             } else {
                                 actions.push(Action::Play(entry.id));
                             }
                             ui.close();
                         }
+                        actions.extend(files::queue_items(ui, playable));
                         if !multi
                             && let Some(track) = song
                             && track.siblings.len() > 1

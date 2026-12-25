@@ -250,14 +250,17 @@ each frame.
 
 The keys the main window answers to on every page are one table, `shortcuts::Shortcuts`, edited under Settings →
 Shortcuts (`app::shortcuts_page`) and stored in `preferences.shortcuts`. `PlayerApp::read_keys` reads them in `ui()`
-before the panels, for playback, the volume and the stage's view (`transport_shortcuts` in `app/transport.rs`) and for
-the listener (`app/head_puck.rs`). All give way to menus, modals and other windows. Playback keys also give way to
-text entry and timeline drags, and still work with a focused table row. Listener keys require
-`egui_wants_keyboard_input()` to be false. A new global key is a new `Action` with its usual key, never an
-`egui::Key` compared on the spot, and text that names a key asks `Shortcuts::label` or `hint` instead of spelling it in
-the catalog. Other keys belong to one place — selection keys in the song and playlist tables, Escape on the stage
-column and in Manage playlists, Space and Escape in the export window (`export_window/timeline.rs`) — and check for an
-open popup or modal where they could act underneath one. `Chord::reserved` keeps those of the main window, and egui's
+before the panels, for playback, the volume, the stage's view and the pages (`transport_shortcuts` in
+`app/transport.rs`) and for the listener (`app/head_puck.rs`). All give way to menus, modals and other windows. The
+former also give way to timeline drags and, for every chord a text field has a use for (`Chord::belongs_to_text`), to
+text entry, and still work with a focused table row. Listener keys require `egui_wants_keyboard_input()` to be false. A
+new global key is a new `Action` with its usual key, never an `egui::Key` compared on the spot, and text that names a
+key asks `Shortcuts::label` or `hint` instead of spelling it in the catalog. The pages' actions have no usual key; each
+stands beside its page in `shell::RAIL`, the one table of the navigation rail, so a new page gets both there. Other keys
+belong to one place — selection keys in the song and playlist tables, Escape on the stage column, in the search field
+and in Manage playlists, Space and Escape in the export window (`export_window/timeline.rs`) — and check for an open
+popup or modal where they could act underneath one, inside a page with `ui_kit::menu::has_keys`, since a menu drawn
+earlier in the pass has closed on the same press by then. `Chord::reserved` keeps those of the main window, and egui's
 own for zooming and quitting, out of the table; add to it when a list or a dialog gets another key.
 
 Every transport control goes through `app::transport` (`run_transport`): the playback bar, the keys and the
@@ -270,15 +273,15 @@ for a restored paused track, the scene preview or the export preview.
 
 `ui()` draws one page at a time (`app::shell::Page`). The stage page (`app::stage_page` for its left
 column, plus `draw_meter_bank` and `draw_scene`) takes the whole window. The column's `Pane` switches
-between artwork, the playback queue, bitstream fields and live diagnostics. The library and stage share
-queue rows. The bitstream pane and its window share inspection results, with independent visibility. The
+between artwork, the playback queue, bitstream fields and live diagnostics. The bitstream pane and its
+window share inspection results, with independent visibility. The
 diagnostics are a pane only; `app::diagnostics::Report` is one list, drawn and copied from. Placing
 artwork on the wall keeps the sidebar cover available for zoom. Every
 other page sits between the 84 px navigation rail and the 93 px playback bar (`app::shell`).
 `app::pages` draws the albums wall, an album, songs, artists, an artist, search, favourites and
 playlists from the immutable `library::catalog::Catalog`, which `player-library` rebuilds when it goes
 quiet (and at least every 2 s during a scan). Playing from the library goes through `Mutation::PlayNow`,
-which fills the system "Now Playing" list in one transaction; playback starts on `Notice::Play` after it
+which commits the queue, pending songs and selected cursor together. Playback starts on `Notice::Play` after it
 commits. Edit info (`app::edit_dialog`) and the favourite bookmarks send `Mutation::EditMetadata` /
 `RevertMetadata` / `Favourite*`. The library worker stores edits and track or album favourites by
 content ID and artist favourites by lowercased name. The worker marks the catalog for rebuild and leaves
@@ -288,6 +291,18 @@ output is playing. `PlayerApp::draw_stage_thumbnail` uses the frame `ui()` alrea
 including LFE-only frames, without touching the FIFO. `scene3d::thumbnail` sets the fixed camera and
 uses colour to show measured levels. The thumbnail shares the stage's `SceneRenderer` and has a separate
 offscreen target so it can alternate with the SDR export preview without reallocating either target.
+
+The queue is a system list (`playlists.kind = 'now-playing'`), drawn by `app::queue` as a panel beside the library pages
+and as the stage's pane, with the same rows. Only the playlists page edits it like an ordinary list. The panel, the pane
+and the menus change it through `Mutation::Queue(QueueEdit)` (`PlayerApp::enqueue` to add): if playback follows a saved
+list, `store::edit_queue` copies that one, mode included, into the queue first and leaves it alone.
+Entry IDs differ in the copy, so `PlaybackCursor::follow` and `PlayerApp::follow_queue` carry the cursor, its anchors and
+the shuffle history over by media ID, without reopening the decoder or the output. The receipt (`Notice::Queue`) counts
+only while playback still follows the list the edit was made from. The first edit while idle sets the paused cursor in
+the transaction. Only an explicit selection replaces the session. A periodic or final checkpoint updates the browsed
+list and the playhead of the same file, leaving the committed queue and cursor intact even before the receipt arrives.
+`SessionState.queued` holds what was queued by hand and has yet to play. Shuffle takes those songs first, and they stay
+when other music is played (`docs/PLAYLISTS.md`, 播放队列).
 
 `Preset::Listener` puts the eye in the listener's head (`scene3d::listener`); every other view stands far outside,
 where one direction and one scale hold for the whole scene. Code under `scene3d` must therefore ask `ViewContext`
@@ -318,7 +333,7 @@ page, the PoseBridge tools (`posebridge/ui.rs`) sit in its Head section, Manage 
 (`playlist_ui/manager.rs`) replaces the right-hand playlist pane, and the queue and lyrics are side
 panels. Dialogs (`edit_dialog`, `pages/files.rs`, the sensor's operation confirmation and quit guard) go
 through `app::dialog`, an `egui::Modal` laid out on the column and row lines of the page it covers
-(`Over::Library`, `Over::Settings`); only the cover zoom is a modal of its own. Menus go through
+(`Over::Library`, `Over::Stage`, `Over::Settings`); only the cover zoom is a modal of its own. Menus go through
 `ui_kit::menu`, whose border lies on the lines around the trigger (`menu::ruled`, `menu::columns`,
 `settings_rows::dropdown`) — don't open an `egui::Popup::menu` or `context_menu` directly. An on/off
 setting is a sliding switch at the end of its row or cell, turned by a press anywhere in it: `Setting::switch`
