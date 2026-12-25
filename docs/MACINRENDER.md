@@ -392,16 +392,17 @@ Player 调用 `semantic_complete(SemanticScope::Spatial)` 保留非耳机语义�
 Degraded 红。Tracking 期间 `sync_output` 额外请求 33 ms 重绘——传感器在不播放时照样转，否则听者小人
 和朝向盘都落在 2 秒心跳上。
 
-全局按键（`R` 回正、`H` 暂停跟随、方向键转头，`Shift` 为细步长）在面板之前读取，且仅当
-`egui_wants_keyboard_input()` 为假，即无任何控件持有键盘焦点时；`consume_key` 取走该次按下，
-使同一帧后绘的控件收不到。`consume_key` 对多出的 `Shift`/`Alt` 也匹配，因此细步长必须先判。
-方向键与拖动都走 `manual_head`，可切换到 Manual 并从 AirPods 接管朝向。选中 PoseBridge 或 OSC
+全局按键（默认 `R` 回正、`H` 暂停跟随、方向键转头，`Shift` 为细步长）从 `shortcuts::Shortcuts` 里查，用户可以改。
+它们在面板之前读取。窗口失焦、菜单或模态对话框打开时，主窗口让出按键。听者按键还要求 `egui_wants_keyboard_input()` 为假，即无任何控件持有键盘焦点。应答过的按下从输入里取走，
+使同一帧后绘的控件收不到。修饰键必须完全一致，只有转头的键多一个 `Shift` 时算细步长。按住不放时转头连续进行，回正和暂停只算一次。
+同一帧中的按键按输入顺序生效，只合并相邻的转头步进。手动回中和转头共用姿态修订号，头追线程在下一次采样时采用最后请求的角度。
+转头的按键与拖动都走 `manual_head`，可切换到 Manual 并从 AirPods 接管朝向。选中 PoseBridge 或 OSC
 时禁用手动转动，回正只重建传感器参考。roll 不在任何按键或拖动轴上。
 
-`H` 只在头追线程的 `Desired::held_pose` 中保存当前呈现姿态，不改 `HeadSource` 或持久设置。
+暂停键（默认 `H`）只在头追线程的 `Desired::held_pose` 中保存当前呈现姿态，不改 `HeadSource` 或持久设置。
 暂停期间 AirPods、PoseBridge 和 OSC 继续采样并保持参考，线程向场景及音频输出发布同一个冻结姿态，状态为
 `HeadStatus::Held`。再次按下后恢复当前采样；手动调整、回正、改变来源或停用播放器头控会清除暂停。
-固定朝向来源下 `H` 不改变任何状态。
+固定朝向来源下它不改变任何状态。
 
 几何与角度算术在 `src/app/head_puck.rs`，不受输出门控，测试随 `cargo test` 在所有平台运行。
 

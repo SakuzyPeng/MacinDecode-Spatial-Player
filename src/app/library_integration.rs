@@ -189,6 +189,43 @@ impl PlayerApp {
         }
         self.inspection_media.clone()
     }
+
+    fn restore_preferences(&mut self, prefs: AppPreferences, context: &egui::Context) {
+        // Before the first snapshot persist_state leaves the initial
+        // preference baseline untouched. Keep any intervening edit.
+        let edited_language = (self.preferences.language != self.preferences_observed.language)
+            .then_some(self.preferences.language);
+        let initial_keys = self.preferences_observed.shortcuts;
+        let edited_keys = self.preferences.shortcuts;
+        self.preferences = prefs;
+        self.output.manual_head(self.preferences.manual_head);
+        self.output
+            .install_settings(self.preferences.output.clone());
+        self.volume = self.preferences.volume;
+        self.muted = self.preferences.muted;
+        self.camera = scene3d::camera::Camera::from_state(self.preferences.camera);
+        self.object_numbers_visible = self.preferences.object_numbers;
+        self.object_loudness_visible = self.preferences.object_loudness;
+        self.fade_silent_objects = self.preferences.fade_silent_objects;
+        self.meter_bank_open = self.preferences.meter_bank;
+        self.room_view_enabled = self.preferences.room_view;
+        // The restored settings may put the stage in a room: it
+        // opens there rather than walking in.
+        self.room_switch = scene3d::switch::RoomSwitch::default();
+        self.meter_readout = self.preferences.meter_readout;
+        self.restore_skin(context);
+        self.preferences_observed = self.preferences.clone();
+        // Record the restored settings before replaying edits so the
+        // regular preference writer will save those changes.
+        if let Some(language) = edited_language {
+            self.preferences.language = language;
+        }
+        self.preferences
+            .shortcuts
+            .apply_edits(&initial_keys, &edited_keys);
+        crate::i18n::set_language(self.preferences.language.resolve());
+    }
+
     pub(super) fn poll_library(&mut self, context: &egui::Context) {
         let old_catalog = Arc::clone(&self.library.catalog);
         let notices = self.library.poll();
@@ -204,35 +241,7 @@ impl PlayerApp {
                 Notice::CoversWritten(keys) => self.covers.written(&keys),
                 Notice::Play(list, entry) => self.activate_entry(list, entry, true, false),
                 Notice::Boot(prefs, session) => {
-                    // Before the first snapshot persist_state leaves the initial
-                    // preference baseline untouched. Keep any intervening edit.
-                    let edited_language = (self.preferences.language
-                        != self.preferences_observed.language)
-                        .then_some(self.preferences.language);
-                    self.preferences = *prefs;
-                    self.output.manual_head(self.preferences.manual_head);
-                    self.output
-                        .install_settings(self.preferences.output.clone());
-                    self.volume = self.preferences.volume;
-                    self.muted = self.preferences.muted;
-                    self.camera = scene3d::camera::Camera::from_state(self.preferences.camera);
-                    self.object_numbers_visible = self.preferences.object_numbers;
-                    self.object_loudness_visible = self.preferences.object_loudness;
-                    self.fade_silent_objects = self.preferences.fade_silent_objects;
-                    self.meter_bank_open = self.preferences.meter_bank;
-                    self.room_view_enabled = self.preferences.room_view;
-                    // The restored settings may put the stage in a room: it
-                    // opens there rather than walking in.
-                    self.room_switch = scene3d::switch::RoomSwitch::default();
-                    self.meter_readout = self.preferences.meter_readout;
-                    self.restore_skin(context);
-                    self.preferences_observed = self.preferences.clone();
-                    // Apply the edit after recording what came from disk so the
-                    // regular preference writer will also save it.
-                    if let Some(language) = edited_language {
-                        self.preferences.language = language;
-                    }
-                    crate::i18n::set_language(self.preferences.language.resolve());
+                    self.restore_preferences(*prefs, context);
                     self.cursor.clone_from(&session.cursor);
                     self.checkpoint = session.clone();
                     self.resume = self.cursor.as_ref().map(|_| session);

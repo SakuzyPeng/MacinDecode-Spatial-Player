@@ -4,10 +4,11 @@
 //! The stage page takes the whole window and draws neither.
 use super::library_grid::Tracks;
 use super::stage_page::Pane;
-use super::{PlaybackMode, PlayerApp, TimelineInteraction, TransportAction, egui, theme, tr};
+use super::{PlaybackMode, PlayerApp, TimelineInteraction, egui, theme, tr};
 use crate::library::catalog::{Catalog, Song};
 use crate::library::{MediaInfo, Origin};
 use crate::playlist_ui::codec_label;
+use crate::shortcuts::Action;
 pub(super) use crate::ui_kit::NAV_CELL_HEIGHT as CELL;
 use crate::ui_kit::{menu, table};
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
@@ -219,6 +220,8 @@ pub(super) enum Icon {
     RepeatOne,
     Volume,
     Muted,
+    /// The volume in percent, for a moment in the place of the speaker.
+    Level(u8),
     Back,
     Add,
     OpenWindow,
@@ -356,6 +359,16 @@ pub(super) fn paint_icon(painter: &egui::Painter, center: Pos2, icon: Icon, colo
                 line(&[p(5.5, -6.0), p(8.5, 0.0), p(5.5, 6.0)]);
             }
         }
+        Icon::Level(percent) => {
+            let size = if percent < 100 { 13. } else { 11. };
+            painter.text(
+                center,
+                Align2::CENTER_CENTER,
+                percent,
+                FontId::monospace(size),
+                color,
+            );
+        }
         Icon::Back => line(&[p(2.0, -6.0), p(-4.0, 0.0), p(2.0, 6.0)]),
         Icon::Close => {
             line(&[p(-5.0, -5.0), p(5.0, 5.0)]);
@@ -402,6 +415,19 @@ pub(super) fn icon_button(
     primary: bool,
     label: &str,
 ) -> egui::Response {
+    bare_icon_button(ui, rect, icon, enabled, pressed, primary, label).on_hover_text(label)
+}
+
+/// The same without its tooltip, for one that has more to say.
+fn bare_icon_button(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    icon: Icon,
+    enabled: bool,
+    pressed: bool,
+    primary: bool,
+    label: &str,
+) -> egui::Response {
     let response = ui.interact(
         rect,
         ui.id()
@@ -435,11 +461,11 @@ pub(super) fn icon_button(
         StrokeKind::Inside,
     );
     paint_icon(painter, rect.center(), icon, ink);
-    // The name screen readers (and tests) find it by; also its tooltip.
+    // The name screen readers (and tests) find it by.
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::WidgetType::Button, enabled, pressed, label)
     });
-    response.on_hover_text(label)
+    response
 }
 
 fn hline(painter: &egui::Painter, left: f32, right: f32, y: f32, colour: Color32) {
@@ -913,6 +939,7 @@ impl PlayerApp {
             }
         }
         let shuffle = selected_mode == PlaybackMode::Shuffle;
+        let keys = self.preferences.shortcuts;
         if icon_button(
             ui,
             at(1.0),
@@ -930,78 +957,42 @@ impl PlayerApp {
                 PlaybackMode::Shuffle
             };
         }
-        if icon_button(
-            ui,
-            at(2.0),
-            Icon::Previous,
-            state.can_previous,
-            false,
-            false,
-            &tr::transport_previous(),
-        )
-        .clicked()
-        {
-            action = Some(TransportAction::Previous);
-        }
-        if icon_button(
-            ui,
-            at(3.0),
-            Icon::Backward,
-            state.seekable,
-            false,
-            false,
-            &tr::transport_backward(),
-        )
-        .clicked()
-        {
-            action = Some(TransportAction::Backward);
-        }
-        if icon_button(
-            ui,
-            at(4.0),
-            if state.playing {
-                Icon::Pause
-            } else {
-                Icon::Play
-            },
-            state.can_toggle,
-            false,
-            true,
-            &if state.playing {
-                tr::transport_pause()
-            } else {
-                tr::transport_play()
-            },
-        )
-        .clicked()
-        {
-            action = Some(TransportAction::Toggle);
-        }
-        if icon_button(
-            ui,
-            at(5.0),
-            Icon::Forward,
-            state.seekable,
-            false,
-            false,
-            &tr::transport_forward(),
-        )
-        .clicked()
-        {
-            action = Some(TransportAction::Forward);
-        }
-        if icon_button(
-            ui,
-            at(6.0),
-            Icon::Next,
-            state.can_next,
-            false,
-            false,
-            &tr::transport_next(),
-        )
-        .clicked()
-        {
-            action = Some(TransportAction::Next);
+        let (toggle, toggle_name) = if state.playing {
+            (Icon::Pause, tr::transport_pause())
+        } else {
+            (Icon::Play, tr::transport_play())
+        };
+        let (back, forth) = (tr::transport_backward(), tr::transport_forward());
+        let (previous, next) = (tr::transport_previous(), tr::transport_next());
+        for (slot, shortcut, icon, name, enabled) in [
+            (
+                2.0,
+                Action::Previous,
+                Icon::Previous,
+                previous,
+                state.can_previous,
+            ),
+            (3.0, Action::Backward, Icon::Backward, back, state.seekable),
+            (
+                4.0,
+                Action::PlayPause,
+                toggle,
+                toggle_name,
+                state.can_toggle,
+            ),
+            (5.0, Action::Forward, Icon::Forward, forth, state.seekable),
+            (6.0, Action::Next, Icon::Next, next, state.can_next),
+        ] {
+            let primary = shortcut == Action::PlayPause;
+            let button = bare_icon_button(ui, at(slot), icon, enabled, false, primary, &name);
+            if let Some(key) = keys.label(shortcut) {
+                ui.ctx().accesskit_node_builder(button.id, |node| {
+                    node.set_keyboard_shortcut(key);
+                });
+            }
+            if button.on_hover_text(keys.hint(&name, [shortcut])).clicked() {
+                action = super::transport::command(shortcut);
+            }
         }
         let (repeat_icon, repeating) = match selected_mode {
             PlaybackMode::RepeatOne => (Icon::RepeatOne, true),
@@ -1021,29 +1012,39 @@ impl PlayerApp {
         {
             selected_mode = next_repeat(selected_mode, self.demo);
         }
-        let volume_icon = if self.muted || self.volume <= f32::EPSILON {
-            Icon::Muted
-        } else {
-            Icon::Volume
-        };
-        let volume = icon_button(
-            ui,
-            at(8.0),
-            volume_icon,
-            true,
-            false,
-            false,
-            &tr::transport_volume(format!("{:.0}", self.volume * 100.0)),
-        );
+        let level = tr::transport_volume(format!("{:.0}", self.volume * 100.0));
+        let icon = self.volume_icon(ui.ctx());
+        let volume = bare_icon_button(ui, at(8.0), icon, true, false, false, &level)
+            .on_hover_text(super::volume_hint(self.volume, &keys));
         // As high as the timeline's half of the bar, so that the upper border
         // lies on the bar's own line and the lower one on the button's.
         let size = vec2(200., volume.rect.top() - zone.top());
         menu::panel(&volume, size.x, |ui| {
             let (row, _) = ui.allocate_exact_size(size, Sense::hover());
             let rect = Rect::from_center_size(row.center(), vec2(180., 28.));
-            super::volume_control(ui, rect, &mut self.volume, &mut self.muted);
+            super::volume_control(ui, rect, &mut self.volume, &mut self.muted, &keys);
         });
         self.apply_transport(action, &timeline, selected_mode);
+    }
+
+    /// A speaker or, right after a key has changed the volume, its number.
+    /// There is nothing else to see it by while the slider is closed.
+    fn volume_icon(&mut self, ctx: &egui::Context) -> Icon {
+        if self.muted || self.volume <= f32::EPSILON {
+            return Icon::Muted;
+        }
+        let left = self.volume_shown.map(|end| end - ctx.input(|i| i.time));
+        let Some(left) = left.filter(|left| *left > 0.) else {
+            self.volume_shown = None;
+            return Icon::Volume;
+        };
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64(left));
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "from nothing to a hundred percent"
+        )]
+        Icon::Level((self.volume * 100.).round() as u8)
     }
 
     /// Both rows share the version column. The tail has room for long device names.

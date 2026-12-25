@@ -109,7 +109,7 @@ impl PlayerApp {
     fn tracking(&mut self, ui: &mut Ui, cell: Cell, settings: &mut OutputSettings, editable: bool) {
         let name = tr::settings_nav_head();
         let head = self.output.head_snapshot();
-        let status = head.status.name();
+        let status = head_puck::status_text(head.status, &self.preferences.shortcuts);
         let configure = tr::engine_configure();
         let mut open = false;
         let setting = Setting::new(&name, &status).link(&configure, &mut open);

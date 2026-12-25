@@ -20,13 +20,15 @@ pub(crate) use controls::marks;
 #[cfg(any(macinrender_output, posebridge_input))]
 pub(crate) use controls::readings;
 pub(crate) use controls::{
-    Button, Item, bare_number, dropdown_in, filter, link, number_in, search, segments, step,
-    switch_in,
+    Button, Item, KeyBox, bare_number, dropdown_in, filter, link, number_in, search, segments,
+    step, switch_in,
 };
 pub(crate) use setting::{Level, Setting};
 #[cfg(posebridge_input)]
 pub(crate) use text::below;
-pub(crate) use text::{Caption, caption, line, remark, sentence, state, text_width, title};
+pub(crate) use text::{
+    Caption, caption, centred, line, remark, sentence, state, text_width, title,
+};
 
 /// One navigation cell, so that every rule meets the sidebar's.
 pub(crate) const ROW: f32 = ui_kit::NAV_CELL_HEIGHT;

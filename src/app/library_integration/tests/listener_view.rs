@@ -63,10 +63,7 @@ impl Stage {
                 ..Default::default()
             },
             |ui| {
-                if let Some(command) = app.head_shortcut(ui.ctx()) {
-                    let context = ui.ctx().clone();
-                    app.apply_head_command(command, &context);
-                }
+                app.read_keys(ui.ctx());
                 app.draw_stage_column(ui, frame.as_ref());
                 app.draw_scene(ui, frame.as_ref(), None);
             },

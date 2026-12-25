@@ -46,7 +46,8 @@ head-status-osc-frozen = OSC 数据超时 · 朝向已冻结
 head-status-osc-busy = UDP 端口已占用 · 请更换端口
 head-status-osc-error = OSC 接收失败 · 正在重试
 head-status-fixed = 固定朝向
-head-status-held = 朝向已保持 · 按 H 恢复
+head-status-held = 朝向已保持
+head-status-held-key = 朝向已保持 · 按 { $key } 恢复
 head-status-system = 朝向由系统控制
 head-status-manual = 手动朝向
 head-status-airpods = AirPods 追踪中
@@ -79,12 +80,12 @@ head-bridge-failed = 设备操作失败
 ## 圆盘。角度已四舍五入到整度。
 
 head-angles = 偏航 { $yaw }° · 俯仰 { $pitch }° · 翻滚 { $roll }°
-head-puck-hint-turnable =
-    拖动转向 · 双击回中 · 右键选择来源
-    R 回中 · H 保持 · 方向键转向，按住 Shift 每次 1°
-head-puck-hint-sensor =
-    双击让传感器回中 · 右键选择来源
-    R 回中 · H 保持
+head-puck-hint-turnable = 拖动转向 · 双击回中 · 右键选择来源
+head-puck-hint-sensor = 双击让传感器回中 · 右键选择来源
+head-puck-key-recenter = { $key } 回中
+head-puck-key-hold = { $key } 保持
+head-puck-key-turn = { $keys } 转向，按住 Shift 每次 1°
+head-puck-key-arrows = 方向键转向，按住 Shift 每次 1°
 
 head-view = 预览视角
 head-status = 追踪状态

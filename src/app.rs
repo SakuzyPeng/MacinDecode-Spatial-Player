@@ -50,15 +50,16 @@ pub(crate) use stage_page::{PANE_INSET, pane_band, pane_copy};
 mod settings_window;
 pub(crate) use settings_window::{form as settings_form, rows as settings_rows};
 mod shell;
+mod shortcuts_page;
 mod stage_page;
 #[cfg(spatial_output)]
 mod system_media;
 mod transport;
 #[cfg(macinrender_output)]
 pub(crate) use settings_window::ActiveEngine;
-use transport::TransportAction;
 mod visual_settings;
 use crate::scene3d;
+use crate::shortcuts::{Action, Shortcuts};
 use crate::theme;
 use crate::ui_kit;
 use crate::ui_kit::menu;
@@ -138,6 +139,8 @@ pub struct PlayerApp {
     waiting_for_device: Option<DeviceWait>,
     volume: f32,
     muted: bool,
+    /// Until when the volume button shows the number a key has set.
+    volume_shown: Option<f64>,
     #[cfg(macinrender_output)]
     leveling: leveling::Leveling,
     bitstream_details_open: bool,
@@ -186,6 +189,8 @@ pub struct PlayerApp {
     settings_section: settings_window::SettingsSection,
     /// What the settings page's search field holds.
     settings_query: String,
+    /// The shortcut that waits for its new key.
+    key_change: shortcuts_page::KeyChange,
     head_camera: ui_kit::HeadCamera,
     listener_view: listener_view::ListenerView,
     sofa_filter: String,
@@ -913,15 +918,15 @@ impl PlayerApp {
         let rooms = room_settings::RoomFolder::new(
             directory.path.join(crate::room_package::storage::DIRECTORY),
         );
-        // Match the first labels and radio selection to the saved choice while
-        // the library loads. Keep its recovery defaults independent of this read.
-        let language = crate::preferences::saved_language(&directory.path);
+        // Keep the library's recovery defaults independent of this early read.
+        let (language, shortcuts) = crate::preferences::startup_controls(&directory.path);
         let covers = crate::cover_textures::CoverTextures::new(
             directory.path.join("covers"),
             context.clone(),
         );
         let library = LibraryController::new(directory, preferences.clone(), context.clone());
         preferences.language = language;
+        preferences.shortcuts = shortcuts;
         crate::i18n::set_language(language.resolve());
         Self {
             #[cfg(spatial_output)]
@@ -978,6 +983,7 @@ impl PlayerApp {
             waiting_for_device: None,
             volume: 0.8,
             muted: false,
+            volume_shown: None,
             #[cfg(macinrender_output)]
             leveling: leveling::Leveling::default(),
             bitstream_details_open: false,
@@ -1004,6 +1010,7 @@ impl PlayerApp {
             hptf_shown: None,
             settings_section: settings_window::SettingsSection::Output,
             settings_query: String::new(),
+            key_change: shortcuts_page::KeyChange::default(),
             head_camera: ui_kit::HeadCamera::Iso,
             listener_view: listener_view::ListenerView::default(),
             sofa_filter: String::new(),
@@ -2887,8 +2894,7 @@ impl PlayerApp {
         });
         let width = ui.available_width();
         let compact = width < 795.;
-        let camera_available =
-            self.scene_renderer_ready && self.display_mode() != crate::lyrics::Mode::Page;
+        let camera_available = self.camera_available();
         let mut overflow = width < 600. || (camera_available && compact);
         ui.horizontal(|ui| {
             let gap = if width < 430. {
@@ -3085,7 +3091,11 @@ impl PlayerApp {
                 if inline_recenter
                     && ui
                         .button(tr::scene_recenter())
-                        .on_hover_text(tr::scene_recenter_hint())
+                        .on_hover_text(
+                            self.preferences
+                                .shortcuts
+                                .hint(&tr::scene_recenter_hint(), [Action::Recenter]),
+                        )
                         .clicked()
                 {
                     self.recenter_listener();
@@ -3523,6 +3533,11 @@ impl PlayerApp {
         true
     }
 
+    /// Whether there is a scene on the stage to look at from somewhere else.
+    fn camera_available(&self) -> bool {
+        self.scene_renderer_ready && self.display_mode() != crate::lyrics::Mode::Page
+    }
+
     /// The named viewpoints and the projection as two tool groups in the
     /// scene toolbar (design A), not floating over the scene.
     fn camera_tools() -> ([String; 6], [String; 2]) {
@@ -3583,6 +3598,11 @@ impl PlayerApp {
         );
         ui.interact(cell, ui.id().with("listener-view"), egui::Sense::hover())
             .on_hover_text(self.listener_hint());
+        if let Some(key) = self.preferences.shortcuts.label(Action::NextView) {
+            let others = egui::Rect::from_min_max(group.min, cell.left_bottom());
+            ui.interact(others, ui.id().with("next-view"), egui::Sense::hover())
+                .on_hover_text(tr::camera_next_hint(key));
+        }
         if let Some(index) = clicked {
             self.apply_camera_choice(Preset::ALL.get(index).copied(), ui.ctx());
         }
@@ -3769,21 +3789,43 @@ fn transport_slider(ui: &mut egui::Ui, value: &mut f32, width: f32) -> egui::Res
     ))
 }
 
-fn volume_control(ui: &mut egui::Ui, rect: egui::Rect, volume: &mut f32, muted: &mut bool) {
+/// Coming back from nothing at all, there has to be something to hear.
+fn toggle_mute(volume: &mut f32, muted: &mut bool) {
+    if *muted && *volume <= f32::EPSILON {
+        *volume = 0.5;
+    }
+    *muted = !*muted;
+}
+
+/// One press of a volume key: to the next twentieth, so that as many presses
+/// back lead to the same place. More of it is meant to be heard and ends a
+/// mute, less of it is not.
+fn step_volume(volume: &mut f32, muted: &mut bool, up: bool) {
+    const STEPS: f32 = 20.0;
+    let at = *volume * STEPS;
+    let to = if up {
+        (at + 0.01).floor() + 1.0
+    } else {
+        (at - 0.01).ceil() - 1.0
+    };
+    *volume = to.clamp(0.0, STEPS) / STEPS;
+    *muted = *volume <= f32::EPSILON || *muted && !up;
+}
+
+fn volume_control(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    volume: &mut f32,
+    muted: &mut bool,
+    keys: &Shortcuts,
+) {
     ui.scope_builder(
         egui::UiBuilder::new()
             .max_rect(rect)
             .layout(Layout::left_to_right(Align::Center)),
         |ui| {
-            if speaker_button(ui, *muted, *volume).clicked() {
-                if *muted {
-                    if *volume <= f32::EPSILON {
-                        *volume = 0.5;
-                    }
-                    *muted = false;
-                } else {
-                    *muted = true;
-                }
+            if speaker_button(ui, *muted, *volume, keys).clicked() {
+                toggle_mute(volume, muted);
             }
 
             let slider_width = (rect.width() - 28.0 - ui.spacing().item_spacing.x).max(56.0);
@@ -3791,18 +3833,25 @@ fn volume_control(ui: &mut egui::Ui, rect: egui::Rect, volume: &mut f32, muted: 
             if response.changed() {
                 *muted = *volume <= f32::EPSILON;
             }
-            response.on_hover_text(tr::transport_volume(format!("{:.0}", *volume * 100.0)));
+            response.on_hover_text(volume_hint(*volume, keys));
         },
     );
 }
 
-fn speaker_button(ui: &mut egui::Ui, muted: bool, volume: f32) -> egui::Response {
+/// The volume, and the keys that change it.
+fn volume_hint(volume: f32, keys: &Shortcuts) -> String {
+    let level = tr::transport_volume(format!("{:.0}", volume * 100.0));
+    keys.hint(&level, [Action::VolumeDown, Action::VolumeUp])
+}
+
+fn speaker_button(ui: &mut egui::Ui, muted: bool, volume: f32, keys: &Shortcuts) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(28.0, 28.0), egui::Sense::click());
-    let response = response.on_hover_text(if muted {
+    let does = if muted {
         tr::transport_unmute()
     } else {
         tr::transport_mute()
-    });
+    };
+    let response = response.on_hover_text(keys.hint(&does, [Action::Mute]));
     let fill = if response.hovered() {
         theme::HOVER
     } else {
@@ -3951,10 +4000,7 @@ impl eframe::App for PlayerApp {
         // rather than left for whichever widget happens to be drawn under the
         // pointer. Focus is resolved at the end of a pass, so the guard inside
         // reads the focus this key was typed against.
-        self.transport_shortcuts(&context);
-        if let Some(command) = self.head_shortcut(&context) {
-            self.apply_head_command(command, &context);
-        }
+        self.read_keys(&context);
         // Read once for the whole pass. The bank, the counts and the geometry
         // then describe the same presentation-clock instant instead of racing
         // the audio side for three separate snapshots — and the ballistics
@@ -4517,6 +4563,7 @@ fn draw_head_page(
     head: &crate::head_tracking::HeadSnapshot,
     camera: &mut ui_kit::HeadCamera,
     skin: Option<&scene3d::skin::Skin>,
+    keys: &Shortcuts,
 ) -> (Option<[f32; 3]>, bool, Option<HeadConsole>) {
     use crate::head_tracking::HeadSource;
     use settings_form::{self as form, Beside, Button, Setting};
@@ -4563,7 +4610,8 @@ fn draw_head_page(
     let can_recenter =
         can_recenter || matches!(head.status, crate::head_tracking::HeadStatus::BridgeActive);
     let label = tr::head_recenter();
-    let [reset] = Setting::new(&tr::head_status(), &head.status.name()).buttons(
+    let tracking = head_puck::status_text(head.status, keys);
+    let [reset] = Setting::new(&tr::head_status(), &tracking).buttons(
         ui,
         status,
         [Button::new(&label).enabled(can_recenter)],
@@ -5955,6 +6003,46 @@ mod tests {
     /// A profile's check is cached with its drawing, once per file, so it has
     /// to be worded when drawn or it would keep the language it was read in.
     #[test]
+    fn volume_keys_go_by_twentieths_and_only_more_ends_a_mute() {
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-4;
+        let (mut volume, mut muted) = (0.8, false);
+        for (up, expected) in [(true, 0.85), (true, 0.9), (false, 0.85), (false, 0.8)] {
+            step_volume(&mut volume, &mut muted, up);
+            assert!(near(volume, expected) && !muted, "{volume}");
+        }
+        // From a level set by hand, to the next whole one on that side.
+        for (from, up, expected) in [
+            (0.83, true, 0.85),
+            (0.83, false, 0.8),
+            (0.99, true, 1.),
+            (1., true, 1.),
+            (0.02, true, 0.05),
+        ] {
+            let mut volume = from;
+            step_volume(&mut volume, &mut muted, up);
+            assert!(near(volume, expected) && !muted, "{from} to {volume}");
+        }
+        // Nothing left to hear is as good as muted, as with the slider.
+        let (mut volume, mut muted) = (0.05, false);
+        step_volume(&mut volume, &mut muted, false);
+        assert!(near(volume, 0.) && muted);
+        step_volume(&mut volume, &mut muted, true);
+        assert!(near(volume, 0.05) && !muted);
+
+        let (mut volume, mut muted) = (0.8, false);
+        toggle_mute(&mut volume, &mut muted);
+        assert!(near(volume, 0.8) && muted);
+        step_volume(&mut volume, &mut muted, false);
+        assert!(near(volume, 0.75) && muted, "less is no reason to be heard");
+        step_volume(&mut volume, &mut muted, true);
+        assert!(near(volume, 0.8) && !muted);
+        // Coming back from nothing, there is something to hear.
+        let (mut volume, mut muted) = (0., true);
+        toggle_mute(&mut volume, &mut muted);
+        assert!(near(volume, 0.5) && !muted);
+    }
+
+    #[test]
     fn a_cached_profile_check_follows_the_interface_language() {
         let check = ProfileCheck::Differs(crate::hptf_profile::Disagreement::Value {
             band: 2,
@@ -6007,6 +6095,7 @@ mod tests {
                         egui::Rect::from_min_size(egui::pos2(750., 40.), egui::vec2(150., 28.)),
                         &mut volume,
                         &mut muted,
+                        &Shortcuts::default(),
                     );
                 },
             );
@@ -6135,6 +6224,7 @@ mod tests {
                     &head,
                     &mut camera,
                     None,
+                    &Shortcuts::default(),
                 );
             });
             output.textures_delta.clear();
@@ -6185,6 +6275,7 @@ mod tests {
                                 &head,
                                 &mut ui_kit::HeadCamera::Iso,
                                 None,
+                                &Shortcuts::default(),
                             );
                         });
                         output.textures_delta.clear();

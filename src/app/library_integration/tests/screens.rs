@@ -305,6 +305,7 @@ fn screens() {
         ("settings-headphones", shell::Page::Settings),
         ("settings-head", shell::Page::Settings),
         ("settings-visual", shell::Page::Settings),
+        ("settings-shortcuts", shell::Page::Settings),
         ("settings-library", shell::Page::Settings),
         ("settings-search", shell::Page::Settings),
         ("queue", shell::Page::Albums),
@@ -331,6 +332,7 @@ fn screens() {
             "settings-headphones" => settings_window::SettingsSection::Headphones,
             "settings-head" => settings_window::SettingsSection::Head,
             "settings-visual" => settings_window::SettingsSection::Visual,
+            "settings-shortcuts" => settings_window::SettingsSection::Shortcuts,
             "settings-library" => settings_window::SettingsSection::Library,
             _ => settings_window::SettingsSection::Output,
         };

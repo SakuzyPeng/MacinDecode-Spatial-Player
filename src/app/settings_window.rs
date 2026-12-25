@@ -28,6 +28,7 @@ pub(super) enum SettingsSection {
     Headphones,
     Head,
     Visual,
+    Shortcuts,
     Language,
     /// Library folders and moved files waiting for a decision.
     Library,
@@ -331,6 +332,8 @@ fn available_engines() -> &'static [ActiveEngine] {
 struct NavExtras {
     library_folders: usize,
     projection: &'static str,
+    /// How many of them are not the usual ones.
+    changed_shortcuts: usize,
     speaker_layout: &'static str,
 }
 
@@ -596,11 +599,15 @@ fn draw_navigation(
         (extras.projection, theme::LABEL),
         None,
     );
+    let shortcuts = match extras.changed_shortcuts {
+        0 => (tr::shortcuts_usual(), theme::LABEL),
+        changed => (tr::shortcuts_changed(changed), theme::ACCENT_TEXT),
+    };
     row(
         ui,
-        SettingsSection::Language,
-        &tr::language_nav(),
-        (i18n::language().native_name(), theme::LABEL),
+        SettingsSection::Shortcuts,
+        &tr::shortcuts_nav(),
+        (&shortcuts.0, shortcuts.1),
         None,
     );
     row(
@@ -611,6 +618,15 @@ fn draw_navigation(
             &tr::settings_nav_folders(extras.library_folders),
             theme::LABEL,
         ),
+        None,
+    );
+    // Chosen once, if at all: the one that may be below the fold in a window
+    // of the default height.
+    row(
+        ui,
+        SettingsSection::Language,
+        &tr::language_nav(),
+        (i18n::language().native_name(), theme::LABEL),
         None,
     );
     clicked
@@ -624,7 +640,7 @@ impl PlayerApp {
     }
 
     /// The settings page: output, renderers, headphones, head tracking,
-    /// visuals and language, in the main window.
+    /// visuals, shortcuts and language, in the main window.
     pub(super) fn draw_settings_page(&mut self, ui: &mut egui::Ui) {
         let mut settings = self.output.settings().clone();
         let head = self.output.head_snapshot();
@@ -674,6 +690,7 @@ impl PlayerApp {
         let extras = NavExtras {
             library_folders: self.library.roots.len(),
             projection: self.camera.projection_mode().label(),
+            changed_shortcuts: self.preferences.shortcuts.changed(),
             speaker_layout: self
                 .discrete_bed()
                 .map_or_else(|| settings.layout.label(), |bed| bed.label()),
@@ -791,6 +808,7 @@ impl PlayerApp {
                                         head,
                                         &mut self.head_camera,
                                         self.skins.active.as_ref(),
+                                        &self.preferences.shortcuts,
                                     );
                                     *manual = m;
                                     *recenter |= r;
@@ -819,6 +837,7 @@ impl PlayerApp {
                         SettingsSection::Visual => {
                             self.draw_visual_settings_contents(ui, context);
                         }
+                        SettingsSection::Shortcuts => self.draw_shortcuts_page(ui),
                         SettingsSection::Language => {
                             self.draw_language_page(ui, context);
                         }

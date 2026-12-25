@@ -919,7 +919,7 @@ fn transport_shortcuts_and_buttons_step_five_seconds_on_the_source_clock() {
                 ..Default::default()
             },
             |ui| {
-                app.transport_shortcuts(ui.ctx());
+                app.read_keys(ui.ctx());
             },
         );
         output.textures_delta.clear();

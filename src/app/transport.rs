@@ -3,6 +3,7 @@ use super::{
     DecodeMetrics, DecodePhase, Mutation, OutputPhase, PlaybackMode, PlayerApp, PlaylistStep,
     StatusLine, TimelineInteraction, egui, format_timestamp, tr,
 };
+use crate::shortcuts::Action;
 
 impl PlayerApp {
     pub(super) fn transport_state(&self) -> TransportState {
@@ -200,61 +201,98 @@ impl PlayerApp {
         }
     }
 
+    /// The keys for playback, for the volume and for the view of the stage.
     pub(super) fn transport_shortcuts(&mut self, ctx: &egui::Context) {
-        // Playlist rows keep focus after a double-click. Only text entry, a
-        // modal or an open menu takes precedence over playback shortcuts.
-        if self.timeline_dragging
-            || ctx.text_edit_focused()
-            || egui::Popup::is_any_open(ctx)
-            || ctx.memory(|m| m.top_modal_layer().is_some())
-        {
+        // Playlist rows keep focus after a double-click. Only text entry needs
+        // keyboard focus to itself here. read_keys handles menus and modals.
+        if self.timeline_dragging || ctx.text_edit_focused() {
             return;
         }
+        let keys = self.preferences.shortcuts;
+        let view = self.shell.page == super::shell::Page::Stage && self.camera_available();
         let actions = ctx.input_mut(|input| {
             let mut actions = Vec::new();
-            if input.focused {
-                input.events.retain(|event| {
-                    let egui::Event::Key {
-                        key,
-                        pressed: true,
-                        repeat,
-                        modifiers,
-                        ..
-                    } = event
-                    else {
-                        return true;
-                    };
-                    let Some(action) = shortcut(*key, *modifiers) else {
-                        return true;
-                    };
-                    if !repeat {
-                        actions.push(action);
-                    }
-                    false
-                });
-            }
+            input.events.retain(|event| {
+                let egui::Event::Key {
+                    key,
+                    physical_key,
+                    pressed: true,
+                    repeat,
+                    modifiers,
+                } = event
+                else {
+                    return true;
+                };
+                let asked = keys.asked(*key, *physical_key, *modifiers);
+                let Some((action, _)) = asked.filter(|(action, _)| answers(*action, view)) else {
+                    return true;
+                };
+                // A key held down repeats, and only the volume goes on.
+                if !repeat || matches!(action, Action::VolumeDown | Action::VolumeUp) {
+                    actions.push(action);
+                }
+                false
+            });
             actions
         });
         for action in actions {
-            self.run_transport(action);
+            self.run_shortcut(action, ctx);
             ctx.request_repaint();
+        }
+    }
+
+    fn run_shortcut(&mut self, action: Action, ctx: &egui::Context) {
+        match action {
+            Action::VolumeDown | Action::VolumeUp => {
+                let up = action == Action::VolumeUp;
+                super::step_volume(&mut self.volume, &mut self.muted, up);
+                self.volume_shown = Some(ctx.input(|input| input.time) + VOLUME_SHOWN);
+            }
+            Action::Mute => super::toggle_mute(&mut self.volume, &mut self.muted),
+            Action::NextView => {
+                let next = self.camera.next_preset();
+                self.apply_camera_choice(Some(next), ctx);
+            }
+            action => {
+                if let Some(command) = command(action) {
+                    self.run_transport(command);
+                }
+            }
         }
     }
 }
 
-fn shortcut(key: egui::Key, modifiers: egui::Modifiers) -> Option<TransportAction> {
-    use egui::Key;
-    match key {
-        Key::Space | Key::K if modifiers.is_none() => Some(TransportAction::Toggle),
-        Key::J if modifiers.is_none() => Some(TransportAction::Backward),
-        Key::L if modifiers.is_none() => Some(TransportAction::Forward),
-        Key::ArrowLeft if modifiers.matches_exact(egui::Modifiers::COMMAND) => {
-            Some(TransportAction::Previous)
-        }
-        Key::ArrowRight if modifiers.matches_exact(egui::Modifiers::COMMAND) => {
-            Some(TransportAction::Next)
-        }
-        _ => None,
+/// How long the volume button shows the number that a key has set, in seconds.
+const VOLUME_SHOWN: f64 = 1.2;
+
+/// Whether a key is read here and not with the listener's. The one for the
+/// view is left alone where there is none to change.
+const fn answers(action: Action, view: bool) -> bool {
+    match action {
+        Action::VolumeDown | Action::VolumeUp | Action::Mute => true,
+        Action::NextView => view,
+        action => command(action).is_some(),
+    }
+}
+
+/// What an action asks of the transport, if it is one of its own.
+pub(super) const fn command(action: Action) -> Option<TransportAction> {
+    match action {
+        Action::PlayPause => Some(TransportAction::Toggle),
+        Action::Backward => Some(TransportAction::Backward),
+        Action::Forward => Some(TransportAction::Forward),
+        Action::Previous => Some(TransportAction::Previous),
+        Action::Next => Some(TransportAction::Next),
+        Action::VolumeDown
+        | Action::VolumeUp
+        | Action::Mute
+        | Action::NextView
+        | Action::TurnLeft
+        | Action::TurnRight
+        | Action::LookUp
+        | Action::LookDown
+        | Action::Recenter
+        | Action::Hold => None,
     }
 }
 
@@ -282,10 +320,15 @@ pub(super) use macindecode_media_controls::Command as TransportAction;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shortcuts::Shortcuts;
     use egui::{Key, Modifiers};
 
     #[test]
     fn modified_keys_preserve_head_controls_and_text_shortcuts() {
+        let shortcut = |key, modifiers| {
+            let asked = Shortcuts::default().asked(key, None, modifiers);
+            asked.and_then(|(action, _)| command(action))
+        };
         for modifiers in [Modifiers::NONE, Modifiers::SHIFT] {
             assert_eq!(shortcut(Key::ArrowRight, modifiers), None);
             assert_eq!(shortcut(Key::ArrowLeft, modifiers), None);

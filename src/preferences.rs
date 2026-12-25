@@ -106,6 +106,7 @@ pub struct AppPreferences {
     pub meter_readout: MeterReadout,
     pub skins: crate::skin_library::Preferences,
     pub manual_head: [f32; 3],
+    pub shortcuts: crate::shortcuts::Shortcuts,
     #[serde(with = "crate::playlist::native_path")]
     pub last_directory: PathBuf,
 }
@@ -134,6 +135,7 @@ impl Default for AppPreferences {
             meter_readout: MeterReadout::Fast,
             skins: crate::skin_library::Preferences::default(),
             manual_head: [0.0; 3],
+            shortcuts: crate::shortcuts::Shortcuts::default(),
             last_directory: PathBuf::new(),
         }
     }
@@ -270,20 +272,20 @@ impl PreferencesStore {
     }
 }
 
-/// The interface language saved in `directory`, read ahead of the full load
-/// so the window opens in it. Anything unreadable follows the system; the
-/// full load reports the problem.
-pub fn saved_language(directory: &Path) -> crate::i18n::LanguagePreference {
-    fs::read(directory.join("settings.json"))
+/// The first frame already displays labels and accepts keys. Read these
+/// fields independently and leave error reporting and recovery to the worker.
+pub fn startup_controls(
+    directory: &Path,
+) -> (crate::i18n::LanguagePreference, crate::shortcuts::Shortcuts) {
+    let document = fs::read(directory.join("settings.json"))
         .ok()
         .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-        .and_then(|mut value| {
-            value
-                .pointer_mut("/preferences/language")
-                .map(serde_json::Value::take)
-        })
-        .and_then(|language| serde_json::from_value(language).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    let prefs = &document["preferences"];
+    (
+        crate::i18n::LanguagePreference::deserialize(&prefs["language"]).unwrap_or_default(),
+        crate::shortcuts::Shortcuts::deserialize(&prefs["shortcuts"]).unwrap_or_default(),
+    )
 }
 
 pub(crate) fn read_document(path: &Path) -> Result<AppPreferences, String> {
@@ -362,13 +364,13 @@ mod tests {
     fn the_language_is_saved_and_read_ahead_of_the_full_load() {
         use crate::i18n::{Language, LanguagePreference};
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(saved_language(dir.path()), LanguagePreference::System);
+        assert_eq!(startup_controls(dir.path()).0, LanguagePreference::System);
         let (mut store, mut prefs, _) =
             PreferencesStore::load(dir.path(), AppPreferences::default());
         assert_eq!(prefs.language, LanguagePreference::System);
         prefs.language = LanguagePreference::Fixed(Language::SimplifiedChinese);
         store.save(&prefs).unwrap();
-        assert_eq!(saved_language(dir.path()), prefs.language);
+        assert_eq!(startup_controls(dir.path()).0, prefs.language);
         assert_eq!(
             read_document(&dir.path().join("settings.json"))
                 .unwrap()
@@ -383,10 +385,10 @@ mod tests {
             r#"{"version":3,"preferences":{"language":"tlh","muted":true}}"#,
         )
         .unwrap();
-        assert_eq!(saved_language(dir.path()), LanguagePreference::System);
+        assert_eq!(startup_controls(dir.path()).0, LanguagePreference::System);
         assert!(read_document(&file).unwrap().muted);
         fs::write(&file, b"{").unwrap();
-        assert_eq!(saved_language(dir.path()), LanguagePreference::System);
+        assert_eq!(startup_controls(dir.path()).0, LanguagePreference::System);
     }
 
     #[test]

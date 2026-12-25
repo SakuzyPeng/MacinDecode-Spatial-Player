@@ -33,6 +33,7 @@ mod preferences;
 mod room_package;
 mod scene3d;
 mod scene_view;
+mod shortcuts;
 mod skin_library;
 mod theme;
 mod ui_kit;

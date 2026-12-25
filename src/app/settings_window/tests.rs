@@ -6,7 +6,7 @@ fn language_navigation_scrolls_into_view_and_accepts_clicks() {
         i18n::with_language(language, || {
             // Include the Windows row and the wrapped Windows signal chain on every host.
             for count in [3, 4] {
-                for height in [500., 580., 640.] {
+                for height in [500., 580., 667., 780.] {
                     click_language_row(&ENGINES[..count], height);
                 }
             }
@@ -41,6 +41,7 @@ fn click_language_row(engines: &[ActiveEngine], height: f32) {
                     &NavExtras {
                         library_folders: 0,
                         projection: "PERSP",
+                        changed_shortcuts: 0,
                         speaker_layout: "7.1.4",
                     },
                 ) {
@@ -52,8 +53,8 @@ fn click_language_row(engines: &[ActiveEngine], height: f32) {
         output
     };
     let _ = frame(0., vec![]);
-    // At the default height the entire navigation should fit without scrolling.
-    if height < 640. {
+    // The last of the list. A window of the default height ends before it.
+    if height < 780. {
         let _ = frame(
             0.1,
             vec![
@@ -119,6 +120,7 @@ fn navigation_shows_the_configuration_and_only_one_hptf_label() {
                     &NavExtras {
                         library_folders: 2,
                         projection: "ORTHO",
+                        changed_shortcuts: 2,
                         speaker_layout: "9.1.6",
                     },
                 );

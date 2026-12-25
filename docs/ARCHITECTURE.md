@@ -90,6 +90,10 @@ MacinRender 系统空间音频／软件双耳输出。MacinRender 还在不打�
   选择与持久化相机视角、断开回退/恢复、拓扑自动重建、音量/静音和真实输出诊断。
 
 `app::transport` 统一处理主窗口快捷键、播放条按钮和系统命令。前后跳 5 秒按源采样率计算，输出尚未接上当前解码轮次时以最近一次定位目标为准。
+主窗口在每一页都响应的按键只有一张表，`shortcuts::Shortcuts`：动作、按键、冲突和保留键都由它回答，存在 `preferences.shortcuts`。
+`PlayerApp::read_keys` 在画面板之前读键，`transport`（播放、音量、舞台视角）和 `head_puck`（听者）只向表里查按下的键是哪个动作。界面上写到键名的地方用
+`Shortcuts::label` 或 `hint`，不把键名写进翻译。同一个 `Chord` 归一了各系统的修饰键：Windows 的 Ctrl 同时报告为 `ctrl` 和 `command`，
+macOS 的 Control 是另一个键。**设置 → 快捷键** 录制时（`app::shortcuts_page`），这一轮的按键全部由它取走，不执行任何动作。
 `crates/media-controls` 封装 macOS 的 `MPRemoteCommandCenter` 与 `MPNowPlayingInfoCenter`，以及 Windows 主窗口的 SMTC。
 原生回调只投递命令并唤醒主窗口。`app::system_media` 在 eframe 的 `logic` 中取出命令，正常同步解码器和输出后再发布曲目、封面和源时间。
 仅在实际播放后取得系统控制，暂停时保留会话，曲目结束且队列不再推进时清除。导出预览和静音场景预览不参与。
@@ -128,8 +132,9 @@ MSAA 与深度附件每次清空、pass 结束后丢弃，标为 `TRANSIENT_ATTA
 
 - **两种视图共用一套几何。** `ViewContext::eye` 为空时走原来的公式，输出与没有这个视角时逐位相同；有值时
   `toward_eye` 和 `units_per_point_at` 按点求值。直线先在近平面裁切，再按两端各自的深度给出宽度，屏幕上仍是等宽细线。
-- **看到的方向就是听到的方向。** 渲染器直接用归一化坐标求方位，方盒的低天花板只是图示。`heard_position` 在这里取消压缩，
-  低于地面的对象沿自身方向移到地面上。房间视图画的本来就是发声位置，不再换算。所有询问位置的地方仍走 `scene::object_position`，
+- **看到的方向就是听到的方向。** 渲染器直接用归一化坐标求方位，方盒的低天花板只是图示。`heard_position` 在这里取消压缩。
+  低于地面的对象，以及转头后越过墙面或天花板的头部锁定对象，都沿自身方向移到最先碰到的面上。三个轴按同一比例缩放，
+  逐轴截断会改变方向。房间视图画的本来就是发声位置，不再换算。所有询问位置的地方仍走 `scene::object_position`，
   它多带一个 `entered`。
 - **进出是同一条连续的路。** `Listener::entered` 从 0 到 1，朝向、视角宽度、天花板高度、空气透视和墙面透明度都是它的函数。
   正交视角从 400 个单位外出发，切换投影时没有跳变。挡在眼睛和房间之间的墙保持剖开，眼睛穿过以后才立起来，听者人偶在眼睛进入之前淡出。
@@ -606,7 +611,8 @@ Room 最多 2 首，播放时降到 2 首和 1 首，再按处理器数量和播
    让 400 ms 表头和轨迹历史覆盖片段开头。双耳渲染沿用 SAF HRTF 或 Room，Room 使用房间原生采样率。HpTF 默认关闭。
    听者视角下双耳的朝向跟随镜头：`offline::Binaural::facing` 给出每个样本的朝向，`Request::facing` 从同一个
    `Config::camera` 取值，响度测量和正式导出因此转得一样。朝向按输入 block 取一次，见 [MACINRENDER.md](MACINRENDER.md#听者视角的朝向)。
-   从外部看时没有朝向可跟，渲染路径与原来相同。
+   从外部看时没有朝向可跟，渲染路径与原来相同。整页歌词或专辑页取代场景时也一样：画面里没有这个镜头，听者始终朝前，
+   视角和运镜的设置保留。判断在 `composition::Stage::listener_visible`。
 3. 编码在 `video-export-encode` 线程上进行（4 个像素缓冲、16 条消息深度），写入目标目录的
    `.spatial-export-*` 临时文件，完成后才落到目标路径；未确认替换时不覆盖已有文件，也拒绝与源文件同路径。
 

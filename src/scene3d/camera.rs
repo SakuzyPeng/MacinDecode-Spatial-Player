@@ -489,6 +489,27 @@ impl Camera {
         self.animate_to((azimuth, elevation, ortho_height, [0.0; 3]));
     }
 
+    /// The preset after the one this view is at or on its way to. From an angle
+    /// that is none of them, the first.
+    #[must_use]
+    pub fn next_preset(&self) -> Preset {
+        let CameraState {
+            azimuth_degrees,
+            elevation_degrees,
+            ..
+        } = self.state();
+        let inside = self.listener.active;
+        let here = Preset::ALL.iter().position(|preset| match preset.angles() {
+            Some((azimuth, elevation)) => {
+                !inside
+                    && angle_delta(azimuth, azimuth_degrees).abs() < 0.5
+                    && (elevation - elevation_degrees).abs() < 0.5
+            }
+            None => inside,
+        });
+        Preset::ALL[here.map_or(0, |index| (index + 1) % Preset::ALL.len())]
+    }
+
     /// Restore the canonical Angle composition, including zoom and pan, while
     /// leaving the chosen projection mode intact.
     pub fn reset_view(&mut self) {
@@ -1191,6 +1212,30 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_next_preset_goes_round_and_starts_over_from_any_other_angle() {
+        use Preset::{Back, Iso, Listener, Side, Top};
+        let mut camera = Camera::default();
+        let mut seen = Vec::new();
+        for _ in 0..6 {
+            let next = camera.next_preset();
+            camera.apply_preset(next, VIEWPORT.aspect_ratio());
+            // Halfway there it already counts, for a second press in a hurry.
+            camera.advance(0.02);
+            seen.push(next);
+        }
+        assert_eq!(seen, [Top, Back, Side, Listener, Iso, Top]);
+
+        camera.advance(5.0);
+        camera.orbit([40.0, 10.0]);
+        assert_eq!(camera.next_preset(), Iso);
+        // Where the listener looks is not an angle to look in from.
+        camera.apply_preset(Listener, VIEWPORT.aspect_ratio());
+        camera.advance(5.0);
+        camera.look([90.0, 0.0, 0.0]);
+        assert_eq!(camera.next_preset(), Iso);
     }
 
     #[test]

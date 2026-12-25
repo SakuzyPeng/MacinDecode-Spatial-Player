@@ -247,14 +247,17 @@ each frame.
   socket and binds it only while OSC is selected and the output carries an orientation. It listens on
   loopback; accepting the network is never saved (`docs/MACINRENDER.md`).
 
-The main window answers two sets of keys on every page, both read in `ui()` before the panels: playback
-(`PlayerApp::transport_shortcuts` in `app/transport.rs`: Space or K, J and L, Command/Ctrl with the left and
-right arrows) and the listener (`app/head_puck.rs`). Playback keys give way to text entry, an open menu, a modal
-and a timeline drag, but not to a focused table row; listener keys are read only while
-`egui_wants_keyboard_input()` is false. A bare letter therefore never reaches a shortcut and a text field at once,
-and a new global key must not collide with either set. Other keys belong to one place — selection keys in the song
-and playlist tables, Escape on the stage column and in Manage playlists, Space and Escape in the export window
-(`export_window/timeline.rs`) — and check for an open popup or modal where they could act underneath one.
+The keys the main window answers to on every page are one table, `shortcuts::Shortcuts`, edited under Settings →
+Shortcuts (`app::shortcuts_page`) and stored in `preferences.shortcuts`. `PlayerApp::read_keys` reads them in `ui()`
+before the panels, for playback, the volume and the stage's view (`transport_shortcuts` in `app/transport.rs`) and for
+the listener (`app/head_puck.rs`). All give way to menus, modals and other windows. Playback keys also give way to
+text entry and timeline drags, and still work with a focused table row. Listener keys require
+`egui_wants_keyboard_input()` to be false. A new global key is a new `Action` with its usual key, never an
+`egui::Key` compared on the spot, and text that names a key asks `Shortcuts::label` or `hint` instead of spelling it in
+the catalog. Other keys belong to one place — selection keys in the song and playlist tables, Escape on the stage
+column and in Manage playlists, Space and Escape in the export window (`export_window/timeline.rs`) — and check for an
+open popup or modal where they could act underneath one. `Chord::reserved` keeps those of the main window, and egui's
+own for zooming and quitting, out of the table; add to it when a list or a dialog gets another key.
 
 Every transport control goes through `app::transport` (`run_transport`): the playback bar, the keys and the
 system's media controls. `app::system_media` holds one system session for the main window. Its native callbacks
@@ -293,7 +296,8 @@ there was such a view. The picture shows a thing where it is heard: `scene::obje
 ceiling by `Camera::entered`, and `app::listener_view` decides which way it looks. A drag turns the listener, and the
 sound with them, only where this program holds the head; under a sensor or the system spatializer the picture faces
 front and a drag is a glance that ends with it. An exported binaural track turns with this camera too
-(`offline::Binaural::facing`), block by block.
+(`offline::Binaural::facing`), block by block, except under a full lyrics or album page: that replaces the scene, and
+the listener faces front (`composition::Stage::listener_visible`).
 
 The stage column's large cover is mounted by `app::mount`: a sheet of board under the top band and the picture
 at its own ratio in a window cut out of it. `lyrics::paint` cuts the same window into every display, so

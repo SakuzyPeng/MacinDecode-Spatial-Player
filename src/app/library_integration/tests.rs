@@ -13,6 +13,7 @@ mod listener_view;
 mod screens;
 #[cfg(macinrender_output)]
 mod settings;
+mod shortcuts;
 mod stage_panes;
 
 fn open(path: &Path) -> (PlayerApp, egui::Context) {
@@ -434,6 +435,7 @@ fn head_preview_only_offers_gestures_when_interactive() {
                         &HeadSnapshot::default(),
                         &mut crate::ui_kit::HeadCamera::default(),
                         None,
+                        &crate::shortcuts::Shortcuts::default(),
                     );
                 });
                 output.textures_delta.clear();
@@ -5695,7 +5697,7 @@ fn transport_does_not_take_keys_from_editors_or_handle_key_repeats() {
             ..Default::default()
         },
         |ui| {
-            app.transport_shortcuts(ui.ctx());
+            app.read_keys(ui.ctx());
             assert!(ui.input(|i| i.key_pressed(egui::Key::Space)));
             ui.text_edit_singleline(&mut text).surrender_focus();
         },
@@ -5709,7 +5711,7 @@ fn transport_does_not_take_keys_from_editors_or_handle_key_repeats() {
             ..Default::default()
         },
         |ui| {
-            app.transport_shortcuts(ui.ctx());
+            app.read_keys(ui.ctx());
         },
     );
     output.textures_delta.clear();

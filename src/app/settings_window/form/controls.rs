@@ -113,6 +113,52 @@ impl<'a> Button<'a> {
     }
 }
 
+/// The key of an action in a box, as large as a button beside another. A press
+/// on it is how the key is changed.
+#[derive(Clone, Copy)]
+pub(crate) enum KeyBox<'a> {
+    Key(&'a str),
+    /// The action has none, and this says so.
+    Missing(&'a str),
+    /// Whatever is pressed next goes in here.
+    Waiting(&'a str),
+}
+
+impl KeyBox<'_> {
+    /// `name` is the action's, for whoever hears the page rather than sees it.
+    pub(super) fn show(self, ui: &Ui, area: Rect, id: Id, name: &str) -> Response {
+        let response = ui.interact(area, id, Sense::click());
+        let enabled = ui.is_enabled();
+        let (Self::Key(label) | Self::Missing(label) | Self::Waiting(label)) = self;
+        response.widget_info(|| {
+            let words = format!("{name}: {label}");
+            let waiting = matches!(self, Self::Waiting(_));
+            WidgetInfo::selected(WidgetType::Button, enabled, waiting, words)
+        });
+        let fill = if response.hovered() || response.has_focus() {
+            theme::HOVER
+        } else {
+            theme::SURFACE
+        };
+        let (fill, ink, edge) = match self {
+            Self::Key(_) => (fill, theme::TEXT, theme::RULE),
+            Self::Missing(_) => (fill, theme::MUTED, theme::RULE),
+            Self::Waiting(_) => (theme::ACCENT_SOFT, theme::ACCENT_TEXT, theme::ACCENT),
+        };
+        frame(ui, area, fill, edge);
+        let size = if text_width(ui, label, NAME_SIZE) > area.width() - 8. {
+            10.5
+        } else {
+            NAME_SIZE
+        };
+        let cut = centred(ui, area, label, size, ink);
+        explain(
+            response.on_hover_cursor(egui::CursorIcon::PointingHand),
+            if cut { label } else { "" },
+        )
+    }
+}
+
 /// Equal parts of one frame, the current value lit. Where a name would not fit
 /// its part, the values are in a menu instead.
 pub(crate) fn segments<T: Copy + PartialEq>(

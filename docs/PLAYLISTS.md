@@ -40,7 +40,7 @@
 - Linux：`${XDG_DATA_HOME:-~/.local/share}/com.macinrender.macindecode-spatial-player/`
 
 `library.sqlite3` 保存媒体、列表、条目、每张列表的焦点/滚动锚点/播放模式，以及当前来源与断点。
-`settings.json` 保存已成功应用的输出设置、音量、静音、相机、编号显示、手动头部朝向和上次目录。
+`settings.json` 保存已成功应用的输出设置、音量、静音、相机、编号显示、手动头部朝向、改过的快捷键和上次目录。
 传感器实时姿态、解码缓冲与多选集合不落盘。`app.ron` 继续由 eframe 管理窗口状态。
 测试可使用 `MACINDECODE_PLAYER_DATA_DIR` 指定独立数据目录；它同时隔离业务数据和 eframe 存档。
 数据目录由操作系统文件锁保护，同一目录只允许一个实例写入。
