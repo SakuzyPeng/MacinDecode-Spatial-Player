@@ -584,7 +584,9 @@ title. Long text wraps first, then ends with an ellipsis if it still doesn't fit
 When artwork is missing or hidden, each line and its translation are centered across the page.
 
 Choose where to show artwork on stage in the layout menu or **Panel**. The sidebar keeps its copy.
-Click either cover to enlarge it. Turning off **Album cover** hides both copies.
+Click either cover to enlarge it. **Page** remembers its own **Album cover** setting.
+It controls only the copy on the lyrics page. The sidebar cover stays visible.
+In other layouts, turning off **Album cover** hides both copies.
 
 - **Subtitles → Cover on wall** places the cover, title and artist on the front wall. Captions
   remain visible below the scene even when you turn the camera behind the wall.

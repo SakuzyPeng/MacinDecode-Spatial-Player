@@ -487,7 +487,7 @@ impl PlayerApp {
         let padding = 10.;
 
         // Give wrapped credits their measured height before sizing the board.
-        if self.preferences.lyrics.style.cover {
+        if self.preferences.lyrics.style.sidebar_cover() {
             // Short credits keep a slot of 56 pt.
             let slot = (ink.height() + 2. * padding).max(56.);
             area.min.y = self.stage_cover(ui, zone, slot);
@@ -540,7 +540,7 @@ impl PlayerApp {
         let painter = ui.painter_at(bar);
         hline(&painter, bar.left(), bar.right(), bar.bottom(), theme::RULE);
         let center = bar.center().y;
-        let left = if self.preferences.lyrics.style.cover {
+        let left = if self.preferences.lyrics.style.sidebar_cover() {
             let slot = pos2(bar.left() + PANE_INSET + 20., center);
             let slot = Rect::from_center_size(slot, vec2(40., 40.));
             self.small_cover(ui, slot);

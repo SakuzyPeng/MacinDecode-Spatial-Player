@@ -491,7 +491,7 @@ fn presets(ui: &mut egui::Ui, style: &mut Style) -> Option<fn() -> String> {
             Style {
                 mode: Mode::Page,
                 pixel: false,
-                cover: true,
+                page_cover: Some(true),
                 translation: Translation::All,
                 karaoke: true,
                 lift: Lift::Wave,

@@ -69,6 +69,8 @@ pub struct Style {
     pub hide_objects: bool,
     pub dark_screen: bool,
     pub cover: bool,
+    /// Until changed on Page, inherit the cover choice from older preferences.
+    pub page_cover: Option<bool>,
     pub wall_cover: bool,
     pub screen_cover: bool,
     pub pixel: bool,
@@ -92,6 +94,7 @@ impl Default for Style {
             hide_objects: false,
             dark_screen: true,
             cover: true,
+            page_cover: None,
             wall_cover: false,
             screen_cover: false,
             pixel: true,
@@ -113,7 +116,10 @@ impl Style {
 
     /// Resolve the saved choices for this track without overwriting them.
     pub fn for_assets(mut self, assets: Option<&super::Assets>) -> Self {
-        self.cover &= assets.is_some_and(|a| a.art.is_some());
+        if assets.is_none_or(|a| a.art.is_none()) {
+            self.cover = false;
+            self.page_cover = None;
+        }
         if !self.cover_on_stage() && assets.is_none_or(|a| a.lyrics.is_none()) {
             self.mode = Mode::Off;
         }
@@ -128,8 +134,21 @@ impl Style {
         self.mode == Mode::Screen && self.cover && self.screen_cover
     }
 
+    pub(super) fn display_cover(self) -> bool {
+        if self.mode == Mode::Page {
+            self.page_cover.unwrap_or(self.cover)
+        } else {
+            self.cover
+        }
+    }
+
+    /// The Page switch only controls the copy inside the lyrics.
+    pub fn sidebar_cover(self) -> bool {
+        self.mode == Mode::Page || self.cover
+    }
+
     pub fn cover_on_stage(self) -> bool {
-        (self.cover && self.mode.full()) || self.album_wall() || self.screen_album()
+        (self.display_cover() && self.mode.full()) || self.album_wall() || self.screen_album()
     }
 
     pub fn embedded(self) -> bool {
@@ -240,6 +259,9 @@ impl Style {
         }
         if album {
             self.cover = true;
+            if self.mode == Mode::Page {
+                self.page_cover = Some(true);
+            }
             self.wall_cover = self.mode == Mode::Subtitles;
             self.screen_cover = self.mode == Mode::Screen;
         }
@@ -312,6 +334,13 @@ impl Style {
     /// scene. Placing it shows it.
     fn cover_controls(&mut self, ui: &mut egui::Ui, offered: bool) {
         let cover = tr::lyrics_album_cover();
+        if self.mode == Mode::Page {
+            let mut visible = self.display_cover();
+            if panel::toggle(ui, &cover, &mut visible).changed() {
+                self.page_cover = Some(visible);
+            }
+            return;
+        }
         let placement = match self.mode {
             Mode::Subtitles => Some((&mut self.wall_cover, tr::lyrics_cover_on_wall())),
             Mode::Screen => Some((&mut self.screen_cover, tr::lyrics_cover_on_screen())),

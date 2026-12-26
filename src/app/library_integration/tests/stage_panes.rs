@@ -569,6 +569,36 @@ fn a_rescan_cannot_lend_a_replaced_picture_to_the_old_album() {
 }
 
 #[test]
+fn the_page_cover_switch_leaves_the_track_cover_in_place_and_clickable() {
+    use crate::lyrics::Mode;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = load_display_track(dir.path(), false);
+    app.preferences.lyrics.style.mode = Mode::Page;
+    app.preferences.lyrics.switch_ms = 0;
+    app.scene_renderer_ready = true;
+    app.lyrics.open = true;
+    let _ = ui_frame(&mut app, &ctx, 0., vec![]);
+    let before = ui_frame(&mut app, &ctx, 0.1, vec![]);
+    let left = art(&before);
+    let switch = visible_label(&before, &tr::lyrics_album_cover()).center();
+    assert_eq!(app.display_mode(), Mode::Page);
+    click_widget(&mut app, &ctx, switch, 0.2);
+    let after = ui_frame(&mut app, &ctx, 0.3, vec![]);
+    assert_eq!(art(&after), left);
+    assert_eq!(board(&after), board(&before));
+    // With artwork alone the scene returns when the page copy is hidden.
+    assert_eq!(app.display_mode(), Mode::Off);
+    assert!(app.preferences.lyrics.style.cover);
+    app.preferences.lyrics.style.mode = Mode::Wall;
+    assert_eq!(app.display_mode(), Mode::Wall);
+    app.preferences.lyrics.style.mode = Mode::Page;
+    assert_eq!(app.display_mode(), Mode::Off);
+    click_widget(&mut app, &ctx, left.center(), 0.4);
+    let _ = ui_frame(&mut app, &ctx, 0.5, vec![]);
+    assert!(ctx.memory(|m| m.top_modal_layer().is_some()));
+}
+
+#[test]
 fn a_track_without_a_cover_leaves_the_window_empty() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, ctx) = load_display_track(dir.path(), true);

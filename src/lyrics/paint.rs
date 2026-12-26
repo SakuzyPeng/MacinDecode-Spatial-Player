@@ -532,7 +532,7 @@ impl Batch<'_> {
             ideal
         };
         let unit = vec2(scale / units.x, scale / units.y);
-        let centred = if style.cover && frame.assets.art.is_some() {
+        let centred = if style.display_cover() && frame.assets.art.is_some() {
             1. - frame.pose.full * (1. - frame.cover_above())
         } else {
             1.
@@ -1428,7 +1428,8 @@ mod tests {
                 });
                 let style = Style {
                     mode: crate::lyrics::Mode::Page,
-                    cover: show,
+                    cover: !show,
+                    page_cover: Some(show),
                     arrow: false,
                     ..Default::default()
                 };

@@ -561,7 +561,7 @@ impl Frame {
         // Wall and Page, while full accounts for just Wall and Page.
         self.style.screen_album()
             || (self.style.mode.full()
-                && self.style.cover
+                && self.style.display_cover()
                 && self.style.screen_cover
                 && self.pose.physical + self.pose.page > self.pose.full)
     }
@@ -596,7 +596,12 @@ impl Frame {
         let full = self.pose.full;
         let aspect = self.plane.aspect;
         let compact = self.compact_album();
-        let Some(art) = self.assets.art.as_ref().filter(|_| self.style.cover) else {
+        let Some(art) = self
+            .assets
+            .art
+            .as_ref()
+            .filter(|_| self.style.display_cover())
+        else {
             return (0., 0.);
         };
         if !compact && full <= 0. {

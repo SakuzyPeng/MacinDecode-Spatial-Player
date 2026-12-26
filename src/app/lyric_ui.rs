@@ -376,7 +376,7 @@ impl PlayerApp {
         ctx: &egui::Context,
         size: egui::Vec2,
     ) -> Option<egui::TextureHandle> {
-        if !self.preferences.lyrics.style.cover {
+        if !self.preferences.lyrics.style.sidebar_cover() {
             return None;
         }
         self.cover_or_thumbnail(ctx, size)
@@ -402,7 +402,7 @@ impl PlayerApp {
         self.lyrics.dock = rect;
     }
     pub(super) fn cover_dialog(&mut self, ctx: &egui::Context) {
-        if !self.preferences.lyrics.style.cover {
+        if !self.preferences.lyrics.style.sidebar_cover() {
             self.lyrics.zoom = false;
             return;
         }
