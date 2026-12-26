@@ -588,7 +588,8 @@ lyrics nor artwork keep the object view.
 | Page | Light lyrics-only page | Left in wide views, above in narrow views |
 
 The subtitle band spans the scene column and vertically centers the original and translation
-together, or a single line on its own. The lyric highlights and pixel arrow use the same orange as the scene counters.
+together, or a single line on its own. Each row keeps its place from the moment it appears until it leaves, even while
+the translation comes and goes a little later. The lyric highlights and pixel arrow use the same orange as the scene counters.
 The title and artist normally sit centered beneath the cover in the selected lyric typeface,
 with up to two lines each. In **Screen** mode with lyrics, wide displays center them to the
 right of the cover and allow up to three lines for the title. The artist's size follows the
@@ -668,7 +669,8 @@ in time with the singing. **Word lift** offers Off, Single or Wave and defaults 
 of lift on the active character.
 
 The **Line transition** choices are Cut, Typewriter, Scan line, Glitch, Dissolve
-and Slide. The default is Slide with a 180 ms translation delay. Full pages offer
+and Slide. The default is Slide with a 180 ms translation delay. If the next line has no translation, the last
+one leaves together with its line. Full pages offer
 a pixel arrow, distance dimming and pixel-step scrolling. **View transition** defaults to
 620 ms. Set it to zero to disable layout animation. You can reverse a move without interrupting
 playback. The player reads the system reduced-motion preference at startup.

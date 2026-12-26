@@ -500,21 +500,24 @@ mod tests {
     #[test]
     fn the_screen_stays_clear_until_the_delayed_translation_leaves() {
         use crate::lyrics::Translation;
-        let data = std::sync::Arc::new(Assets {
-            // A short untranslated cue finishes before the translation of "one".
-            lyrics: LyricsDocument::parse(
-                b"[00:01]one\n[00:01]eins\n[00:03]two[00:03.100]\n[00:08]three",
-            ),
-            ..Default::default()
-        });
+        let song = |lyrics: &str| {
+            std::sync::Arc::new(Assets {
+                lyrics: LyricsDocument::parse(lyrics.as_bytes()),
+                ..Default::default()
+            })
+        };
+        let last = song("[00:01]one[00:03.100]\n[00:01]eins\n[00:08]three");
+        // A line without a translation sends the last one away.
+        let cut = song("[00:01]one\n[00:01]eins\n[00:03]two[00:03.100]\n[00:08]three");
         let camera = Camera::default().with_angles(0., 0.);
-        for (mode, translation, delay, end) in [
-            (Mode::Screen, Translation::All, 180, 3_180),
-            (Mode::Screen, Translation::Current, 600, 3_600),
-            (Mode::Screen, Translation::All, 600, 3_600),
-            (Mode::Screen, Translation::None, 600, 3_100),
-            (Mode::Screen, Translation::Only, 600, 3_100),
-            (Mode::Wall, Translation::All, 600, 3_100),
+        for (data, mode, translation, delay, end) in [
+            (&last, Mode::Screen, Translation::All, 180, 3_280),
+            (&last, Mode::Screen, Translation::Current, 600, 3_700),
+            (&last, Mode::Screen, Translation::All, 600, 3_700),
+            (&last, Mode::Screen, Translation::None, 600, 3_100),
+            (&last, Mode::Screen, Translation::Only, 600, 3_100),
+            (&last, Mode::Wall, Translation::All, 600, 3_100),
+            (&cut, Mode::Screen, Translation::All, 600, 3_100),
         ] {
             let style = Style {
                 mode,

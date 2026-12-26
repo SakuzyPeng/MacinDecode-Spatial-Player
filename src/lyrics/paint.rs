@@ -238,7 +238,6 @@ struct Batch<'a> {
     light: f32,
     clip_bottom: f32,
     pattern_offset: Vec2,
-    resting_ink: Rect,
 }
 impl Batch<'_> {
     fn quad(&mut self, area: Rect, uv: Rect, colour: [f32; 3], kind: f32, mask: f32) {
@@ -341,7 +340,6 @@ impl Batch<'_> {
             clip_bottom: frame.scene_uv.bottom() * height,
             light: frame.lights[0],
             pattern_offset: Vec2::ZERO,
-            resting_ink: Rect::NOTHING,
         };
         wall.panel(
             rect(0., 0., 1., 1.),
@@ -464,20 +462,29 @@ impl Batch<'_> {
             srgb(theme::SURFACE),
         );
     }
-    fn center_captions(&mut self, frame: &Frame, start: usize) {
-        if frame.pose.subtitle() <= 0. || !self.resting_ink.is_positive() {
+    /// Subtitles are centred by their ink, a line and its translation as one
+    /// block. A row keeps the place it has in its own block for as long as it
+    /// is there, whether or not the other has come yet or is gone: the
+    /// translation changes later than the original.
+    fn centre_caption(&mut self, frame: &Frame, line: usize, start: usize) {
+        let amount = frame.pose.subtitle() / frame.pose.shown.max(0.00001);
+        if amount <= 0. || start == self.vertices.len() {
             return;
         }
-        // Keep both slots in place while the translated line is delayed.
-        // Do not recenter on a partial reveal, a rolling line or a raised word.
-        let mut lines = frame.rows.iter().filter(|r| !r.outgoing);
-        if let Some(row) = lines.next()
-            && lines.next().is_none()
-            && (row.area.center().y - 0.5).abs() > 0.1
-        {
+        let mut ink = Rect::NOTHING;
+        for (text, area) in frame.caption(line).into_iter().flatten() {
+            let (galley, size) = self.line(text, frame.style.pixel);
+            if galley.mesh_bounds.is_positive() {
+                let (origin, unit) = self.fit_text(frame, area, &galley, size);
+                let place = |corner: Pos2| origin + corner.to_vec2() * unit;
+                let bounds = galley.mesh_bounds;
+                ink |= Rect::from_min_max(place(bounds.min), place(bounds.max));
+            }
+        }
+        if !ink.is_positive() {
             return;
         }
-        let mut offset = (0.5 - self.resting_ink.center().y) * frame.pose.subtitle();
+        let mut offset = (0.5 - ink.center().y) * amount;
         if frame.style.pixel {
             offset = (offset * self.units.y).round() / self.units.y;
         }
@@ -563,6 +570,15 @@ impl Batch<'_> {
         }
     }
 
+    /// A line of lyrics in its own face, and the size of that.
+    fn line(&mut self, text: &str, pixel: bool) -> (Arc<Galley>, f32) {
+        let face = fonts::face(pixel, fonts::japanese(text));
+        let size = face.size;
+        let mut view = self.fonts.with_pixels_per_point(1.);
+        let galley = view.layout_no_wrap(text.into(), face, Color32::WHITE);
+        (galley, size)
+    }
+
     /// Fit the painted glyphs as well as their advances. Side bearings and
     /// snapping can otherwise lose the first or last column of a long line.
     fn fit_text(&self, frame: &Frame, area: Rect, galley: &Galley, font_size: f32) -> (Pos2, Vec2) {
@@ -621,24 +637,12 @@ impl Batch<'_> {
         }
         let style = frame.style;
         let pixel = style.pixel;
-        let family = fonts::face(pixel, fonts::japanese(text));
-        let font_size = family.size;
-        let galley = self.fonts.with_pixels_per_point(1.).layout_no_wrap(
-            text.into(),
-            family,
-            Color32::WHITE,
-        );
+        let (galley, font_size) = self.line(text, pixel);
         let Some(first) = galley.rows.first() else {
             return;
         };
         let glyphs = &first.row.glyphs;
         let (origin, unit) = self.fit_text(frame, row.area, &galley, font_size);
-        if !row.outgoing && galley.mesh_bounds.is_positive() {
-            self.resting_ink = self.resting_ink.union(Rect::from_min_max(
-                origin + galley.mesh_bounds.min.to_vec2() * unit,
-                origin + galley.mesh_bounds.max.to_vec2() * unit,
-            ));
-        }
         let highlight = srgb(theme::ACCENT);
         let line = frame
             .assets
@@ -819,7 +823,6 @@ pub fn paint(frame: &Frame, viewport: [f32; 2], fonts: &mut Fonts, vertices: &mu
         clip_bottom: 0.,
         light: frame.lights[0],
         pattern_offset: Vec2::ZERO,
-        resting_ink: Rect::NOTHING,
     };
     if let Some(card) = frame.video_card {
         batch.video_card(card, viewport);
@@ -867,11 +870,11 @@ pub fn paint(frame: &Frame, viewport: [f32; 2], fonts: &mut Fonts, vertices: &mu
                 srgb(theme::ACCENT),
             );
         }
-        let start = batch.vertices.len();
         for &row in &frame.rows {
+            let start = batch.vertices.len();
             batch.text(frame, row, base, sub);
+            batch.centre_caption(frame, frame.caption_of(&row), start);
         }
-        batch.center_captions(frame, start);
     }
     if let Some(r) = frame.badge
         && let Some(art) = &frame.assets.art
@@ -887,6 +890,7 @@ pub fn paint(frame: &Frame, viewport: [f32; 2], fonts: &mut Fonts, vertices: &mu
 mod tests {
     use super::*;
     use crate::lyrics::{Assets, LyricsDocument, Style, layout::Pose};
+    use std::fmt::Write as _;
     use std::sync::Arc;
     #[test]
     fn dense_pages_stop_at_a_complete_quad_before_the_gpu_upload() {
@@ -998,6 +1002,118 @@ mod tests {
             }
         }
     }
+    /// Lines of different heights with their translations, when they begin and
+    /// when they end. Two have a rest after them, and one has no translation.
+    const LINES: [(&str, &str, i64, i64); 6] = [
+        ("If you believe in father", "如果你相信", 1_000, 3_000),
+        ("あなたを愛してる", "我爱着你", 4_500, 6_500),
+        ("yes, gypsy", "是的……", 6_500, 8_500),
+        ("solo", "", 8_500, 10_500),
+        ("ACE", "一二三", 10_500, 12_500),
+        ("mum", "鬱蒼", 14_000, 16_000),
+    ];
+
+    fn song_of_lines() -> Arc<Assets> {
+        let stamp = |ms: i64| format!("[00:{:02}.{:03}]", ms / 1000, ms % 1000);
+        let mut text = String::new();
+        for (line, translation, start, end) in LINES {
+            writeln!(text, "{}{line}{}", stamp(start), stamp(end)).unwrap();
+            if !translation.is_empty() {
+                writeln!(text, "{}{translation}", stamp(start)).unwrap();
+            }
+        }
+        Arc::new(Assets {
+            lyrics: LyricsDocument::parse(text.as_bytes()),
+            ..Assets::default()
+        })
+    }
+
+    /// The place in pixels of every letter that a stage of this size shows.
+    fn letters(mut frame: Frame, stage: Vec2, density: f32, atlas: &mut Fonts) -> Vec<Rect> {
+        let (canvas, _) = frame.fit_player(Rect::from_min_size(Pos2::ZERO, stage), 19., 0);
+        let size = canvas.size() * density;
+        let mut vertices = Vec::new();
+        paint(&frame, size.into(), atlas, &mut vertices);
+        let place = |v: &Vertex| pos2(1. + v.clip[0], 1. - v.clip[1]) * 0.5;
+        let quads = vertices.chunks(6).map(|quad| {
+            let corners: Vec<Pos2> = quad.iter().map(place).collect();
+            let area = Rect::from_points(&corners);
+            Rect::from_min_max(
+                (area.min.to_vec2() * size).to_pos2(),
+                (area.max.to_vec2() * size).to_pos2(),
+            )
+        });
+        quads.collect()
+    }
+
+    fn holds(all: &[Rect], part: &[Rect]) -> bool {
+        let same = |a: &Rect, b: &Rect| {
+            (a.min - b.min).abs().max_elem() < 0.02 && (a.max - b.max).abs().max_elem() < 0.02
+        };
+        part.iter()
+            .all(|one| all.iter().any(|other| same(one, other)))
+    }
+
+    #[test]
+    fn a_row_of_subtitles_stays_where_it_is_from_its_first_moment_to_its_last() {
+        let song = song_of_lines();
+        let mut atlas = fonts::atlas();
+        for (pixel, effect, arrival, delay) in [
+            (true, Effect::Slide, 360, 180),
+            (false, Effect::Slide, 360, 600),
+            (true, Effect::Cut, 0, 600),
+            (false, Effect::Dissolve, 450, 180),
+        ] {
+            let style = Style {
+                pixel,
+                effect,
+                delay,
+                ..Style::default()
+            };
+            let delay = i64::from(delay);
+            for (stage, density) in [
+                (vec2(850., 640.), 2.),
+                (vec2(342., 302.), 1.),
+                (vec2(1100., 445.), 1.5),
+            ] {
+                let mut at = |ms: i64| {
+                    let aspect = stage.x / stage.y;
+                    let frame = Frame::new(song.clone(), style, Pose::of(style), ms, 0, aspect);
+                    letters(frame, stage, density, &mut atlas)
+                };
+                for (i, (_, translation, start, end)) in LINES.into_iter().enumerate() {
+                    // Both rows at rest, the upper and the lower.
+                    let whole = at(end - 10);
+                    let all = whole.iter().copied().reduce(Rect::union).unwrap();
+                    let (upper, lower): (Vec<_>, Vec<_>) = whole.into_iter().partition(|letter| {
+                        translation.is_empty() || letter.center().y < all.center().y
+                    });
+                    assert!(!upper.is_empty() && lower.is_empty() == translation.is_empty());
+                    let next = LINES.get(i + 1).filter(|next| next.2 == end);
+                    // It still is there when the next one begins to push it out.
+                    let pushed = i64::from(next.is_some() && effect == Effect::Slide);
+                    for ms in ((start + arrival)..end + pushed).step_by(10) {
+                        assert!(holds(&at(ms), &upper), "{style:?} {stage}: {i} at {ms}");
+                    }
+                    let last = match next {
+                        Some(next) if next.1.is_empty() => end,
+                        Some(_) => end + delay + pushed,
+                        None => end + delay,
+                    };
+                    for ms in ((start + delay + arrival)..last).step_by(10) {
+                        assert!(
+                            holds(&at(ms), &lower),
+                            "{style:?} {stage}: under {i} at {ms}"
+                        );
+                    }
+                    if next.is_none() && !translation.is_empty() {
+                        assert!(at(end + delay).is_empty());
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_line_that_is_over_cools_down_in_ink_light_and_arrow() {
         use crate::lyrics::Mode;
