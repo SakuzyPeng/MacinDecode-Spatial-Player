@@ -227,6 +227,7 @@ The stage sidebar starts with Back, **Track**, **Queue**, **Stream**, **Status**
 Click the arrow on the sidebar’s right edge to collapse it. Back and the playback controls move to the bottom.
 Click the arrow at the left edge of the stage to restore the same tab. Opening the queue or diagnostics also brings the sidebar back.
 Queue, Stream and Status scroll by whole rows. Visible rows share the spare height so the last row meets the table or message below.
+A queue of a few songs, or a stream report with a few rows left, keeps the same row height and leaves the rest empty.
 You can still scroll through a warning taller than the pane.
 The four rows above playback show codec, output, head tracking and loudness.
 The output row pairs the device with the renderer. Hover over the renderer for its current state.
