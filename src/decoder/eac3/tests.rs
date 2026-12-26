@@ -438,6 +438,36 @@ fn flat7_object_pcm_ignores_dialnorm_and_keeps_headroom_through_tail_flush() {
 }
 
 #[test]
+fn warp3_refusal_distinguishes_an_explicit_zero_alternate_id_from_an_absent_id() {
+    let path = fixture("warp3-alternate-id.ec3");
+    let report = inspect(MediaSource::new(&path).open().unwrap()).unwrap();
+    assert_eq!(report.summary[2], "JOC compatibility 5.1");
+    let fields: std::collections::HashMap<_, _> = report.fields.into_iter().collect();
+    assert_eq!(
+        fields["Binding refused because"],
+        "Opaque warp=3 trim must omit alternate_data_id"
+    );
+    assert_eq!(
+        fields["OAMD elements"],
+        "1: objects, alternate_data_id=0; 2: opaque trim, warp=3, alternate_data_id=0"
+    );
+}
+
+#[test]
+fn a_later_row_binding_failure_does_not_report_a_carrier_refusal() {
+    let path = fixture("warp3-no-oamd-lfe.ec3");
+    let report = inspect(MediaSource::new(&path).open().unwrap()).unwrap();
+    assert_eq!(report.summary[2], "JOC compatibility 5.1");
+    let fields: std::collections::HashMap<_, _> = report.fields.into_iter().collect();
+    assert_eq!(
+        fields["I0 compatibility playback"],
+        "OpenJOC could not bind the reconstructed rows to OAMD objects"
+    );
+    assert!(!fields.contains_key("Binding refused because"));
+    assert!(!fields.contains_key("OAMD elements"));
+}
+
+#[test]
 fn unbound_bed_plays_the_full_i0_presentation() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/audio/atmos-assist-source.m4a");
     let source = MediaSource::new(&path).open().unwrap();
@@ -449,6 +479,26 @@ fn unbound_bed_plays_the_full_i0_presentation() {
     assert!(report.fields.iter().any(|(field, reason)| {
         field == "I0 compatibility playback"
             && reason == "OpenJOC does not admit object binding for this carrier profile"
+    }));
+    // The report says what the carrier looked like, enough to describe it upstream.
+    for (name, expected) in [
+        (
+            "Binding refused because",
+            "OAMD elements are not exactly one object element and one opaque warp=3 trim element",
+        ),
+        ("OAMD elements", "1: objects; 2: trim, warp None"),
+        ("OAMD objects", "12 bed or ISF, 0 dynamic"),
+        (
+            "OAMD strict parse",
+            "OAMD object count mismatch: declared 12, described 0",
+        ),
+        ("OAMD sample offset", "None"),
+    ] {
+        let value = report.fields.iter().find(|(field, _)| field == name);
+        assert_eq!(value.map(|(_, value)| value.as_str()), Some(expected));
+    }
+    assert!(report.fields.iter().any(|(field, value)| {
+        field == "JOC carrier deviations" && value.contains("JOC codecdatae=0 (ETSI 1)")
     }));
     let mut player = DecoderController::new();
     player.ensure_open(&path);
