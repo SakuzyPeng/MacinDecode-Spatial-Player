@@ -3,15 +3,33 @@
 mod camera;
 mod input;
 mod model;
+mod scene;
 mod settings;
 mod timeline;
 mod validate;
 pub(crate) struct Program {
     camera: camera::CameraPath,
+    scene: scene::ScenePath,
     controls: timeline::Controls,
 }
 
 impl Program {
+    pub(super) fn room(&self, sample: u64) -> f32 {
+        self.scene.room(sample)
+    }
+    pub(super) fn stages(&self, sample: u64) -> crate::scene3d::switch::Stages {
+        self.scene.stages(sample)
+    }
+    pub(super) fn display(
+        &self,
+        sample: u64,
+    ) -> (
+        crate::lyrics::Style,
+        crate::lyrics::layout::Pose,
+        crate::lyrics::layout::ArtMix,
+    ) {
+        self.scene.display(sample)
+    }
     pub(super) fn camera(&self, sample: u64) -> Camera {
         self.camera.value(sample)
     }

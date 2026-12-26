@@ -276,12 +276,16 @@ pub(super) fn layout(v: Layout) -> lyrics::Mode {
         Layout::Page => lyrics::Mode::Page,
     }
 }
-pub(super) fn cover(c: &mut Config, value: Cover) {
-    c.cover_badge = value == Cover::Badge;
-    c.lyrics.cover = !matches!(value, Cover::Off | Cover::Badge);
-    c.lyrics.page_cover = Some(c.lyrics.cover);
-    c.lyrics.wall_cover = value == Cover::Wall;
-    c.lyrics.screen_cover = value == Cover::Screen;
+pub(super) fn placement(style: &mut lyrics::Style, value: Cover) {
+    style.cover = !matches!(value, Cover::Off | Cover::Badge);
+    style.page_cover = Some(style.cover);
+    style.wall_cover = matches!(value, Cover::Wall | Cover::Layout);
+    style.screen_cover = matches!(value, Cover::Screen | Cover::Layout);
+    match value {
+        Cover::Wall => style.mode = lyrics::Mode::Subtitles,
+        Cover::Screen => style.mode = lyrics::Mode::Screen,
+        _ => {}
+    }
 }
 
 pub(super) fn scene(c: &mut Config, base: &mut Camera, v: &Scene) {
@@ -301,11 +305,12 @@ pub(super) fn scene(c: &mut Config, base: &mut Camera, v: &Scene) {
             Readout::Momentary => MeterReadout::Momentary,
         };
     }
+    if let Some(value) = v.cover {
+        c.cover_badge = value == Cover::Badge;
+        placement(&mut c.lyrics, value);
+    }
     if let Some(m) = v.lyrics {
         c.lyrics.mode = layout(m);
-    }
-    if let Some(value) = v.cover {
-        cover(c, value);
     }
     if let Some(t) = v.translation {
         c.lyrics.translation = match t {

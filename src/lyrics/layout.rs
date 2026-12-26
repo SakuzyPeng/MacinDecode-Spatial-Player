@@ -189,7 +189,20 @@ pub struct Row {
     pub lit: f32,
 }
 
+/// Weights of the three artwork placements in a sampled export. A zero
+/// sum hides the cover; intermediate sums fade it independently of text.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ArtMix {
+    pub wall: f32,
+    pub layout: f32,
+    pub badge: f32,
+}
+
+#[derive(Clone)]
 pub struct Frame {
+    pub art_mix: Option<ArtMix>,
+    /// Album niche still visible behind a lyric layout during a transfer.
+    pub fading_wall: Option<Plane>,
     pub assets: Arc<Assets>,
     pub ms: i64,
     /// Where this run of playback or this clip began. A line that was over by
@@ -385,6 +398,8 @@ impl Frame {
             rect(dx, 0., 1. - 2. * dx, 1.)
         });
         let mut frame = Self {
+            art_mix: None,
+            fading_wall: None,
             assets,
             style,
             pose,
@@ -649,7 +664,11 @@ impl Frame {
             cover = cover.lerp_towards(&header, above);
         }
         self.cover = Some(cover);
-        (margin * (1. - above), ALBUM_HEADER * full * above)
+        let space = self.art_mix.map_or(1., |a| a.layout);
+        (
+            margin * (1. - above) * space,
+            ALBUM_HEADER * full * above * space,
+        )
     }
     /// What is left at `now` of a step the list began at some time. It sets
     /// off quickly and settles.

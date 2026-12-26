@@ -302,3 +302,61 @@ fn a_reversed_pov_transition_starts_where_the_previous_flight_reached() {
         assert!((a - b).abs() < 0.001);
     }
 }
+
+#[test]
+fn explicit_posture_can_override_and_return_to_the_moving_room() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut doc = example(tmp.path());
+    doc["scene"] = json!({"room":false});
+    doc["timeline"] = json!([
+        {"at":"00:01","scene":{"room":true,"duration":2}},
+        {"at":"00:04","scene":{"posture":"standing","duration":1}},
+        {"at":"00:06","scene":{"posture":"auto","duration":1}},
+        {"at":"00:08","scene":{"posture":"seated","room":false,"duration":2}}
+    ]);
+    let job = read(tmp.path(), &doc).unwrap();
+    let scene = scene::ScenePath::compile(&job, 48000, &crate::lyrics::Assets::default());
+    let at = |ms: u64| scene.stages(48 * ms);
+    assert!(at(0).sit < 0.001);
+    assert!(at(2000).rise > 0. && at(2000).rise < 1.);
+    assert!(at(3000).sit > 0.999);
+    assert!(at(4500).sit > 0. && at(4500).sit < 1.);
+    assert!(at(5000).sit < 0.001 && at(5000).seat < 0.001 && at(5000).rise > 0.999);
+    assert!(at(7000).sit > 0.999);
+    assert!(at(10000).sit > 0.999 && at(10000).rise < 0.001);
+}
+
+#[test]
+fn display_changes_preserve_independent_cue_progress_and_resume_midway() {
+    use crate::lyrics::{Assets, LyricsDocument, TrackArtwork};
+    use std::sync::Arc;
+    let tmp = tempfile::tempdir().unwrap();
+    let mut doc = example(tmp.path());
+    doc["scene"] = json!({"lyrics":"subtitles","cover":"wall"});
+    doc["timeline"] = json!([
+        {"at":"00:01","scene":{"cover":"badge","duration":2,"easing":"linear"}},
+        {"at":"00:02","scene":{"labels":false}},
+        {"at":"00:03","scene":{"lyrics":"page","cover":"layout","duration":4,"easing":"linear"}},
+        {"at":"00:05","scene":{"lyrics":"wall","duration":1,"easing":"linear"}},
+        {"at":"00:07","scene":{"lyrics":"off","cover":"off","duration":0}}
+    ]);
+    let job = read(tmp.path(), &doc).unwrap();
+    let assets = Assets {
+        lyrics: LyricsDocument::parse(b"[00:00.00]one\n[00:03.00]two"),
+        art: Some(Arc::new(TrackArtwork::new([1, 1], vec![255; 4]))),
+        ..Default::default()
+    };
+    let path = scene::ScenePath::compile(&job, 48000, &assets);
+    let (_, p, cover) = path.display(2 * 48000);
+    assert!((cover.wall - 0.5).abs() < 1e-6 && (cover.badge - 0.5).abs() < 1e-6);
+    assert!(p.subtitle() > 0.999);
+    let (_, p, cover) = path.display(5 * 48000);
+    assert!((p.page - 0.5).abs() < 1e-5 && (p.full - 0.5).abs() < 1e-5);
+    assert!((cover.layout - 0.5).abs() < 1e-5);
+    let (_, p, cover) = path.display(6 * 48000);
+    assert!(p.physical > 0.999 && p.page < 0.001);
+    assert!((cover.layout - 0.75).abs() < 1e-6);
+    let (_, p, art) = path.display(7 * 48000);
+    assert!(p.shown < 0.001 && art.badge + art.wall + art.layout < 0.001);
+    assert!((path.display(5 * 48000).1.page - 0.5).abs() < 1e-5);
+}

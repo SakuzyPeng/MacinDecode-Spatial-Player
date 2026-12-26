@@ -337,7 +337,10 @@ impl Batch<'_> {
             vertices: self.vertices,
             fonts: self.fonts,
             units: vec2(1440., 1440. / plane.aspect),
-            alpha: frame.pose.subtitle() * frame.wall_opacity,
+            alpha: frame
+                .art_mix
+                .map_or_else(|| frame.pose.subtitle(), |a| a.wall)
+                * frame.wall_opacity,
             clip_bottom: frame.scene_uv.bottom() * height,
             light: frame.lights[0],
             pattern_offset: Vec2::ZERO,
@@ -582,7 +585,9 @@ impl Batch<'_> {
         };
         let unit = vec2(scale / units.x, scale / units.y);
         let centred = if style.display_cover() && frame.assets.art.is_some() {
-            1. - frame.pose.full * (1. - frame.cover_above())
+            1. - frame.pose.full
+                * (1. - frame.cover_above())
+                * frame.art_mix.map_or(1., |a| a.layout)
         } else {
             1.
         };
@@ -824,6 +829,13 @@ pub fn paint(frame: &Frame, viewport: [f32; 2], fonts: &mut Fonts, vertices: &mu
     if let Some(card) = frame.video_card {
         batch.video_card(card, viewport);
     }
+    if let Some(plane) = frame.fading_wall {
+        let mut wall = frame.clone();
+        wall.mount_album(plane);
+        if let Some(cover) = wall.cover {
+            batch.wall_album(&wall, plane, cover, viewport_height);
+        }
+    }
     if let (Some(wall), Some(cover)) = (frame.album_plane, frame.cover) {
         batch.wall_album(frame, wall, cover, viewport_height);
     }
@@ -848,7 +860,10 @@ pub fn paint(frame: &Frame, viewport: [f32; 2], fonts: &mut Fonts, vertices: &mu
         if let Some(r) = frame.cover
             && frame.album_plane.is_none()
         {
-            batch.alpha = frame.cover_amount() * frame.display_alpha();
+            batch.alpha = frame
+                .art_mix
+                .map_or_else(|| frame.cover_amount(), |a| a.layout)
+                * frame.display_alpha();
             batch.album(frame, r, dark, base, sub);
         }
         if let Some(index) = frame.hovered
@@ -878,8 +893,53 @@ pub fn paint(frame: &Frame, viewport: [f32; 2], fonts: &mut Fonts, vertices: &mu
     {
         batch.plane = Plane::flat(rect(0., 0., 1., 1.), frame.aspect);
         batch.light = frame.lights[1];
-        batch.alpha = 1.;
+        batch.alpha = frame.art_mix.map_or(1., |a| a.badge);
         batch.cover(contain(art.size, r, frame.aspect));
+    }
+    if frame.art_mix.is_some_and(|a| {
+        [a.layout, a.wall, a.badge]
+            .into_iter()
+            .filter(|v| *v > 0.)
+            .count()
+            > 1
+    }) {
+        move_artwork(vertices);
+    }
+}
+
+/// A cover may be moving between a projected wall, a lyric page and a
+/// flat badge. Blend the actual laid-out corners (including credit shifts)
+/// instead of painting multiple translucent copies of the same artwork.
+/// Normalize each homogeneous quad by one W, preserving its perspective.
+fn move_artwork(vertices: &mut [Vertex]) {
+    let (quads, _) = vertices.as_chunks_mut::<6>();
+    let mut total = 0.;
+    let mut destination = None;
+    let mut position = [[0.; 4]; 6];
+    for (i, q) in quads.iter_mut().enumerate() {
+        if q[0].material[0].to_bits() != 3f32.to_bits() || q[0].tint[3] <= 0. {
+            continue;
+        }
+        let w = f32::midpoint(q[0].clip[3], q[2].clip[3]);
+        if w <= 0.001 {
+            continue;
+        }
+        let weight = q[0].tint[3];
+        for (out, vertex) in position.iter_mut().zip(q.iter_mut()) {
+            for (x, y) in out.iter_mut().zip(vertex.clip) {
+                *x += y * (weight / w);
+            }
+            vertex.tint[3] = 0.;
+        }
+        total += weight;
+        destination = Some(i);
+    }
+    if let Some(i) = destination {
+        for (v, clip) in quads[i].iter_mut().zip(position) {
+            v.clip = clip.map(|n| n / total);
+            v.tint[3] = total.min(1.);
+            v.material[3] = 0.;
+        }
     }
 }
 
@@ -888,6 +948,25 @@ mod tests {
     use super::*;
     use crate::lyrics::{Assets, LyricsDocument, Style, layout::Pose};
     use std::sync::Arc;
+    #[test]
+    fn moving_cover_uses_one_quad_and_normalizes_perspective_depth() {
+        let make = |x: f32, w: f32, a: f32| Vertex {
+            clip: [x * w, 0., 0., w],
+            tint: [1., 1., 1., a],
+            material: [3., 1., 0., 0.],
+            uv: [0.; 2],
+            pattern: [0.; 2],
+        };
+        let mut data = vec![make(-0.5, 7., 0.75); 6];
+        data.extend([make(0.5, 1., 0.25); 6]);
+        move_artwork(&mut data);
+        assert!(data[..6].iter().all(|v| v.tint[3] <= 0.));
+        for v in &data[6..] {
+            assert!((v.clip[0] / v.clip[3] + 0.25).abs() < 1e-6);
+            assert!((v.tint[3] - 1.).abs() < 1e-6);
+        }
+    }
+
     #[test]
     fn dense_pages_stop_at_a_complete_quad_before_the_gpu_upload() {
         let text = format!("{}\n", "X".repeat(crate::lyrics::MAX_LINE_BYTES)).repeat(6);

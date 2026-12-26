@@ -218,16 +218,31 @@ fn panner_box(view: &ViewContext) -> ([f32; 3], [f32; 3]) {
 /// Build one frame of geometry into `mesh`, which is cleared first. `viewport`
 /// is the picture's size in egui points.
 pub fn build(mesh: &mut MeshBuilder, camera: &Camera, viewport: Vec2, input: SceneInput<'_>) {
+    let stages =
+        Stages::at(input.room.map_or(0.0, |room| room.progress)).with_seating(input.seating);
+    build_with_stages(mesh, camera, viewport, input, stages);
+}
+
+pub(crate) fn build_with_stages(
+    mesh: &mut MeshBuilder,
+    camera: &Camera,
+    viewport: Vec2,
+    input: SceneInput<'_>,
+    stages: Stages,
+) {
     mesh.clear();
     mesh.hide_floor_marks = input.hide_floor_marks;
     let view = ViewContext::new(camera, viewport, theme::INK, theme::STAGE);
 
-    let stages =
-        Stages::at(input.room.map_or(0.0, |room| room.progress)).with_seating(input.seating);
     let stance = if matches!(input.levels, LevelDisplay::Compact(_)) {
-        // Compact master exports keep the ear at the origin while scaling
-        // the seated listener and the chair together.
-        Stance::seated(standing_in(input.room).unit * 0.85)
+        let floor = floor_of(input.room);
+        let unit = standing_in(input.room).unit * 0.85;
+        Stance::sitting(
+            Stance::standing_at(floor, unit),
+            Stance::seated(unit),
+            stages.sit,
+            floor,
+        )
     } else {
         stance_of(input.room, stages)
     };

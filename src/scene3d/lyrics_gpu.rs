@@ -168,11 +168,9 @@ impl Renderer {
                 bytemuck::cast_slice(img.pixels.as_slice()),
             );
         }
-        let art = frame
-            .assets
-            .art
-            .as_ref()
-            .filter(|_| frame.cover.is_some() || frame.badge.is_some());
+        let art = frame.assets.art.as_ref().filter(|_| {
+            frame.cover.is_some() || frame.badge.is_some() || frame.fading_wall.is_some()
+        });
         if let Some(pic) = art
             && self.art.as_ref().is_none_or(|a| !Arc::ptr_eq(a, pic))
         {

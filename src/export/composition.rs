@@ -7,7 +7,7 @@
 use super::config::Config;
 use crate::lyrics::{
     Assets, Mode, Style,
-    layout::{Frame, Pose, rect as area},
+    layout::{ArtMix, Frame, Pose, rect as area},
     milliseconds,
 };
 use crate::scene3d::screen::{self, Board};
@@ -24,7 +24,7 @@ use crate::{
         room::RoomView,
         scene::{self, SceneInput, SceneObject},
         skin::Skin,
-        switch::InRoom,
+        switch::{InRoom, Stages},
     },
     theme,
 };
@@ -66,13 +66,6 @@ impl Stage {
     }
 }
 
-fn inside(view: &RoomView) -> InRoom<'_> {
-    InRoom {
-        view,
-        progress: 1.0,
-    }
-}
-
 pub struct Composition<'a> {
     pub settings: &'a Config,
     pub stage: &'a Stage,
@@ -89,23 +82,65 @@ impl Composition<'_> {
         self.timeline.sample(self.index) as f64 / f64::from(self.timeline.rate)
     }
 
+    fn display(&self) -> (Style, Pose, Option<ArtMix>) {
+        #[cfg(feature = "master-export")]
+        if let Some((p, at)) = self.program() {
+            let (style, pose, art) = p.display(at);
+            return (style, pose, Some(art));
+        }
+        let style = self.stage.lyric_style(self.settings);
+        (style, Pose::of(style), None)
+    }
+
     fn page(&self) -> bool {
-        self.stage.lyric_style(self.settings).mode == Mode::Page
+        self.display().1.page >= 1.
+    }
+
+    fn room_progress(&self) -> f32 {
+        #[cfg(feature = "master-export")]
+        if let Some((p, at)) = self.program() {
+            return p.room(at);
+        }
+        f32::from(self.settings.room)
+    }
+    fn inside<'a>(&self, view: &'a RoomView) -> InRoom<'a> {
+        InRoom {
+            view,
+            progress: self.room_progress(),
+        }
+    }
+    fn stages(&self, room: Option<InRoom<'_>>) -> Stages {
+        #[cfg(feature = "master-export")]
+        if let Some((p, at)) = self.program() {
+            return p.stages(at);
+        }
+        Stages::at(room.map_or(0., |r| r.progress)).with_seating(f32::from(self.stage.seated))
     }
     /// Project animations and lyrics share the source clock. The GUI and
     /// legacy master commands keep their original clip-relative motion.
     fn layers(&self, stage: Rect) -> (Camera, Option<Board>, Option<Frame>) {
         let room = self.room();
-        let (camera, _) = screen::place(self.camera(), room.as_ref().map(inside), None, 0);
+        let (camera, _) = screen::place(
+            self.camera(),
+            room.as_ref().map(|r| self.inside(r)),
+            None,
+            0,
+        );
         let Some(assets) = self.stage.assets.as_ref() else {
             return (camera, None, None);
         };
         let c = self.settings;
-        let style = self.stage.lyric_style(c);
-        let show = style.mode != Mode::Off;
-        let badge =
-            c.cover_badge && !style.mode.full() && !style.cover_on_stage() && assets.art.is_some();
-        if !show && !badge {
+        let (style, pose, art) = self.display();
+        let badge = art.map_or_else(
+            || {
+                c.cover_badge
+                    && !style.mode.full()
+                    && !style.cover_on_stage()
+                    && assets.art.is_some()
+            },
+            |mix| mix.badge > 0.,
+        );
+        if pose.shown <= 0. && !badge {
             return (camera, None, None);
         }
         // Video frames can fall between samples. Use the actual trim sample
@@ -119,15 +154,21 @@ impl Composition<'_> {
         let mut layer = Frame::sample(
             assets.clone(),
             style,
-            Pose::of(style),
+            pose,
             clock,
             c.lyric_page,
             stage.aspect_ratio(),
             None,
         );
+        if let Some(mix) = art {
+            layer.art_mix = Some(mix);
+            if mix.layout > 0. && mix.layout < 1. {
+                layer.arrange(c.lyric_page);
+            }
+        }
         let (camera, board) = screen::place(
             camera,
-            room.as_ref().map(inside),
+            room.as_ref().map(|r| self.inside(r)),
             Some(&mut layer),
             c.lyric_page,
         );
@@ -196,7 +237,11 @@ impl Composition<'_> {
         )
     }
     fn room(&self) -> Option<RoomView> {
-        let mut room = self.stage.room.clone().filter(|_| self.settings.room)?;
+        let mut room = self
+            .stage
+            .room
+            .clone()
+            .filter(|_| self.room_progress() > 0.)?;
         if let Some(pose) = self.head() {
             room.turn_with(pose);
         }
@@ -284,7 +329,8 @@ impl Composition<'_> {
             })
             .collect::<Vec<_>>();
         let lfes = self.frame.scene.lfes().count();
-        scene::build(
+        let inside = room.as_ref().map(|r| self.inside(r));
+        scene::build_with_stages(
             mesh,
             &camera,
             scene_rect.size() / Self::scale(rect),
@@ -309,8 +355,9 @@ impl Composition<'_> {
                 figure: self.figure(),
                 seating: f32::from(self.stage.seated),
                 skin: self.stage.skin.as_deref(),
-                room: room.as_ref().map(inside),
+                room: inside,
             },
+            self.stages(inside),
         );
         SceneCallback::new(mesh, camera.view_projection(scene_rect.aspect_ratio()))
             .with_lyrics(layer)
@@ -387,7 +434,7 @@ impl Composition<'_> {
             return;
         }
         let room = self.room();
-        let room = room.as_ref().map(inside);
+        let room = room.as_ref().map(|r| self.inside(r));
         let frame = self.scene(room.is_some());
         let presence = |slot| {
             self.frame

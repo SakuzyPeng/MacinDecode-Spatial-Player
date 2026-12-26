@@ -87,8 +87,22 @@ pub fn place(
     }
     // The outside display has its own camera-facing region. It is never
     // culled, projected through the listener, or affected by orbit and zoom.
-    let album = layer.style.album_wall() && p.subtitle() > 0.;
-    let strength = if album { p.subtitle() } else { p.inset() };
+    let wall = layer.art_mix.map_or_else(
+        || {
+            if layer.style.album_wall() {
+                p.subtitle()
+            } else {
+                0.
+            }
+        },
+        |a| a.wall,
+    );
+    let album = wall > 0. && (layer.art_mix.is_none() || (p.physical <= 0. && p.page <= 0.));
+    let strength = if album {
+        wall
+    } else {
+        (p.inset() + wall).min(1.)
+    };
     if strength <= 0. {
         return (camera, None);
     }
@@ -99,7 +113,7 @@ pub fn place(
     });
     let depth = hi[2] - lo[2];
     let thickness = depth * layer.style.depths[0].clamp(0.5, 6.) / 100.;
-    let (centre, width, bottom, top) = niche_bounds(lo, hi, album, p.full);
+    let (centre, width, bottom, top) = niche_bounds(lo, hi, album, (p.full + wall).min(1.));
     let z = lo[2];
     let aspect = layer.aspect * layer.scene_uv.aspect_ratio();
     let camera = camera.frame_display(aspect, [hi[0] - lo[0], hi[1] - lo[1], depth], strength);
@@ -113,7 +127,7 @@ pub fn place(
         layer.wall_opacity = mix(1., opacity, room.stages().rise);
     }
     if facing < -0.0001 {
-        layer.visible = album || strength < 1.;
+        layer.visible = album || p.inset() < 1.;
         layer.fade_strength = 0.;
         return (camera, None);
     }
@@ -139,14 +153,17 @@ pub fn place(
         ],
         aspect: 2. * x / (top - bottom - 2. * rim),
     };
-    let plane = project_display(layer, glass, if album { 1. } else { strength });
+    let plane = project_display(layer, glass, if album { 1. } else { p.inset() });
+    if !album && wall > 0. && facing > 0.0001 {
+        layer.fading_wall = Some(project_display(layer, glass, 1.));
+    }
     if album {
         if facing > 0.0001 {
             layer.mount_album(plane);
         }
     } else {
         layer.plane = plane;
-        layer.visible = facing > 0.0001 || strength < 1.;
+        layer.visible = facing > 0.0001 || p.inset() < 1.;
         layer.arrange(page);
     }
     let canvas = rect(0., 0., layer.aspect, 1.);

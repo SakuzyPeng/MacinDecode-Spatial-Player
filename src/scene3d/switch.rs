@@ -90,6 +90,24 @@ impl Stages {
         }
     }
 
+    /// The authored posture replaces the automatic last part of the
+    /// room transition without disturbing its floor or wall geometry.
+    #[cfg(all(video_export, feature = "master-export"))]
+    pub(crate) fn for_project(room: f32, automatic: f32, seated: f32) -> Self {
+        let base = Self::at(room);
+        if automatic >= 1. {
+            return base;
+        }
+        let natural = ((room - Self::SEAT_START) / (1. - Self::SEAT_START)).clamp(0., 1.);
+        let amount = natural.mul_add(automatic, seated).clamp(0., 1.);
+        let pose = Self::at(mix(Self::SEAT_START, 1., amount));
+        Self {
+            seat: pose.seat,
+            sit: pose.sit,
+            ..base
+        }
+    }
+
     /// Play just the chair and listener stages from the scene's posture button.
     /// An entering room can carry the same movement on from the chosen pose.
     #[must_use]
