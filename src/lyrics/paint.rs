@@ -7,8 +7,8 @@
 use super::{
     Effect, Lift, Translation, fonts,
     layout::{
-        ALBUM_HEADER, BESIDE_END, BESIDE_GAP, FloatingShell, Frame, Plane, Row, contain, ease, mix,
-        rect,
+        ALBUM_HEADER, BESIDE_END, BESIDE_GAP, FloatingShell, Frame, Plane, Row, TRANSLATION_SCALE,
+        contain, ease, mix, rect,
     },
 };
 use crate::theme;
@@ -373,6 +373,11 @@ impl CreditBlock {
     }
 }
 
+struct FittedLine {
+    galley: Arc<Galley>,
+    scale: f32,
+}
+
 struct Batch<'a> {
     vertices: &'a mut Vec<Vertex>,
     fonts: &'a mut Fonts,
@@ -625,14 +630,16 @@ impl Batch<'_> {
             return 0.;
         }
         let mut ink = Rect::NOTHING;
+        let mut original = None;
         for (text, area) in frame.caption(line).into_iter().flatten() {
-            let (galley, size) = self.line(text, frame.style.pixel);
-            if galley.mesh_bounds.is_positive() {
-                let (origin, unit) = self.fit_text(frame, area, &galley, size);
+            let fitted = self.fit_line(text, frame.style.pixel, area.size(), original.as_ref());
+            let bounds = fitted.galley.mesh_bounds;
+            if bounds.is_positive() {
+                let (origin, unit) = self.place_line(frame, area, &fitted);
                 let place = |corner: Pos2| origin + corner.to_vec2() * unit;
-                let bounds = galley.mesh_bounds;
                 ink |= Rect::from_min_max(place(bounds.min), place(bounds.max));
             }
+            original = Some(fitted);
         }
         if !ink.is_positive() {
             return 0.;
@@ -750,33 +757,52 @@ impl Batch<'_> {
         if pixel && !whole { 2. } else { 0. }
     }
 
-    /// A line of lyrics in its own face, and the size of that.
-    fn line(&mut self, text: &str, pixel: bool) -> (Arc<Galley>, f32) {
+    /// Both rows use the same base font size. A long original can run out of
+    /// width well before it fills its slot, so cap its translation after the
+    /// original has been fitted and snapped to the pixel grid.
+    fn fit_line(
+        &mut self,
+        text: &str,
+        pixel: bool,
+        slot: Vec2,
+        original: Option<&FittedLine>,
+    ) -> FittedLine {
         let face = fonts::face(pixel, fonts::japanese(text));
-        let size = face.size;
+        let font_size = face.size;
         let mut view = self.fonts.with_pixels_per_point(1.);
         let galley = view.layout_no_wrap(text.into(), face, Color32::WHITE);
-        (galley, size)
+        let ink = galley.mesh_bounds;
+        let room = slot * self.units;
+        let mut ideal = (room.x / galley.size().x.max(ink.width()).max(1.))
+            .min(room.y / (font_size * 1.25).max(ink.height()));
+        if let Some(main) = original {
+            let limit = main.scale * TRANSLATION_SCALE;
+            ideal = ideal.min(limit);
+            // CJK letters often fill more of the em than Latin lower case.
+            let source = main.galley.mesh_bounds;
+            if source.is_positive() && ink.is_positive() {
+                ideal = ideal.min(limit * source.height() / ink.height());
+            }
+        }
+        let scale = if pixel && ideal >= 1. {
+            (ideal + 0.001).floor().min(ideal)
+        } else {
+            ideal
+        };
+        FittedLine { galley, scale }
     }
 
-    /// Fit the painted glyphs as well as their advances. Side bearings and
-    /// snapping can otherwise lose the first or last column of a long line.
-    fn fit_text(&self, frame: &Frame, area: Rect, galley: &Galley, font_size: f32) -> (Pos2, Vec2) {
+    /// Keep the first and last columns of ink inside the slot after snapping.
+    fn place_line(&self, frame: &Frame, area: Rect, line: &FittedLine) -> (Pos2, Vec2) {
         let style = frame.style;
+        let galley = &line.galley;
         let ink = if galley.mesh_bounds.is_positive() {
             galley.mesh_bounds
         } else {
             galley.rect
         };
         let units = self.units;
-        let ideal = (area.width() * units.x / galley.size().x.max(ink.width()).max(1.))
-            .min(area.height() * units.y / (font_size * 1.25).max(ink.height()));
-        let scale = if style.pixel && ideal >= 1. {
-            (ideal + 0.001).floor().min(ideal)
-        } else {
-            ideal
-        };
-        let unit = vec2(scale / units.x, scale / units.y);
+        let unit = Vec2::splat(line.scale) / units;
         let centred = if style.display_cover() && frame.assets.art.is_some() {
             1. - frame.pose.full * (1. - frame.cover_above())
         } else {
@@ -824,26 +850,23 @@ impl Batch<'_> {
         }
         let style = frame.style;
         let pixel = style.pixel;
-        let (galley, font_size) = self.line(text, pixel);
-        let Some(first) = galley.rows.first() else {
+        let line = row.line(frame);
+        let original = row
+            .original_size
+            .map(|slot| self.fit_line(&line.text, pixel, slot, None));
+        let fitted = self.fit_line(text, pixel, row.area.size(), original.as_ref());
+        let Some(first) = fitted.galley.rows.first() else {
             return;
         };
         let glyphs = &first.row.glyphs;
-        let (origin, unit) = self.fit_text(frame, row.area, &galley, font_size);
-        let rim = self.rim(pixel, unit.x * self.units.x);
+        let (origin, unit) = self.place_line(frame, row.area, &fitted);
+        let rim = self.rim(pixel, fitted.scale);
         let highlight = srgb(theme::ACCENT);
-        let line = frame
-            .assets
-            .lyrics
-            .as_ref()
-            .and_then(|d| d.lines.get(row.index));
         // A translation can be the main line, but the word boundaries
         // always index the original text.
         let primary = !row.translated || style.translation == Translation::Only;
         let karaoke = row.active && !row.translated && style.karaoke;
-        let spans = line
-            .filter(|_| karaoke)
-            .map_or(&[][..], |l| l.spans.as_slice());
+        let spans = if karaoke { line.spans.as_slice() } else { &[] };
         let active_index = spans.partition_point(|s| s.end <= frame.ms);
         let progress = spans.get(active_index).map_or(0., |s| {
             ((frame.ms - s.start) as f32 / (s.end - s.start).max(1) as f32).clamp(0., 1.)
@@ -1139,6 +1162,147 @@ mod tests {
         };
         let [left, top, right, bottom] = a.letter;
         [[at(0, left), at(1, top)], [at(0, right), at(1, bottom)]]
+    }
+
+    /// Bounds of the actual letters in display pixels, excluding the clear
+    /// rim of the wall glyphs and the background of the display.
+    fn lyric_ink(vertices: &[Vertex], size: Vec2, colour: [f32; 3]) -> Rect {
+        let mut ink = Rect::NOTHING;
+        for quad in vertices
+            .chunks(6)
+            .filter(|q| (0.5..2.5).contains(&q[0].material[0]) && q[0].tint[..3] == colour)
+        {
+            for [x, y] in letter_corners(quad) {
+                ink.extend_with((vec2(1. + x, 1. - y) * size * 0.5).to_pos2());
+            }
+        }
+        ink
+    }
+
+    #[test]
+    fn a_short_translation_stays_smaller_than_its_width_limited_original() {
+        use crate::lyrics::Mode;
+        let song = Arc::new(Assets {
+            lyrics: LyricsDocument::parse(
+                "[00:00]If you believe in father christmas\n[00:00]如果你相信圣诞老人会出现"
+                    .as_bytes(),
+            ),
+            ..Default::default()
+        });
+        let mut atlas = fonts::atlas();
+        let mut vertices = Vec::new();
+        for pixel in [true, false] {
+            for translation in [Translation::All, Translation::Current] {
+                let style = Style {
+                    mode: Mode::Screen,
+                    pixel,
+                    translation,
+                    ..Style::default()
+                };
+                let mut frame = Frame::new(song.clone(), style, Pose::of(style), 1500, 0, 3.);
+                // A front-facing 3:1 screen leaves more room vertically than
+                // the longer original can use without running off the sides.
+                frame.plane = Plane::flat(rect(0., 0., 1., 1.), 3.);
+                let size = vec2(WALL, WALL / 3.);
+                paint(&frame, size.into(), &mut atlas, &mut vertices);
+                let main = lyric_ink(&vertices, size, srgb(theme::ACCENT));
+                let sub = lyric_ink(&vertices, size, SUB);
+                assert!(main.is_positive() && sub.is_positive());
+                assert!(
+                    sub.height() <= 0.75 * main.height() + 0.01,
+                    "{pixel}: {main:?} {sub:?}"
+                );
+                if pixel {
+                    // Eleven dots of ink, with the original at 7x and the
+                    // translation at 5x. The original keeps all of its width.
+                    assert!((main.height() - 77.).abs() < 0.01, "{main:?}");
+                    assert!((sub.height() - 55.).abs() < 0.01, "{sub:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_delayed_translation_keeps_its_own_size_after_the_original_has_gone() {
+        use crate::lyrics::Mode;
+        let text = format!(
+            "[00:00]{}\n[00:00]译文\n[00:02]原文\n[00:02]新的一句",
+            "a long original ".repeat(16)
+        );
+        let song = Arc::new(Assets {
+            lyrics: LyricsDocument::parse(text.as_bytes()),
+            ..Default::default()
+        });
+        let mut atlas = fonts::atlas();
+        let mut vertices = Vec::new();
+        for mode in [Mode::Subtitles, Mode::Screen] {
+            for pixel in [true, false] {
+                let style = Style {
+                    mode,
+                    pixel,
+                    effect: Effect::Cut,
+                    delay: 600,
+                    ..Style::default()
+                };
+                let mut at = |ms| {
+                    let mut frame = Frame::new(song.clone(), style, Pose::of(style), ms, 0, 1.5);
+                    let (canvas, _) = frame.fit_player(rect(0., 0., 960., 640.), 19., 0);
+                    let size = canvas.size() * 2.;
+                    paint(&frame, size.into(), &mut atlas, &mut vertices);
+                    let colour = if mode == Mode::Screen { SUB } else { SECONDARY };
+                    lyric_ink(&vertices, size, colour)
+                };
+                let before = at(1999);
+                assert!(before.is_positive());
+                assert_eq!(before, at(2000));
+                assert_eq!(before, at(2599));
+                let next = at(2600);
+                assert!(
+                    next.height() > before.height(),
+                    "{mode:?} {pixel}: {before:?} {next:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_translation_uses_the_full_row_when_shown_alone() {
+        use crate::lyrics::Mode;
+        let text = format!("[00:00]{}\n[00:00]翻译", "lowercase ".repeat(13));
+        let song = Arc::new(Assets {
+            lyrics: LyricsDocument::parse(text.as_bytes()),
+            ..Default::default()
+        });
+        let mut atlas = fonts::atlas();
+        let mut vertices = Vec::new();
+        let size = vec2(960., 600.);
+        for mode in [Mode::Subtitles, Mode::Screen, Mode::Wall, Mode::Page] {
+            for pixel in [true, false] {
+                let mut sample = |translation| {
+                    let style = Style {
+                        mode,
+                        pixel,
+                        translation,
+                        ..Style::default()
+                    };
+                    let frame = Frame::new(song.clone(), style, Pose::of(style), 1500, 0, 1.6);
+                    paint(&frame, size.into(), &mut atlas, &mut vertices);
+                    let secondary = if mode.physical() { SUB } else { SECONDARY };
+                    (
+                        lyric_ink(&vertices, size, srgb(theme::ACCENT)),
+                        lyric_ink(&vertices, size, secondary),
+                    )
+                };
+                let (main, sub) = sample(Translation::All);
+                assert!(main.is_positive() && sub.is_positive());
+                assert!(
+                    sub.height() <= 0.75 * main.height() + 0.01,
+                    "{mode:?} {pixel}: {main:?} {sub:?}"
+                );
+                let (only, extra) = sample(Translation::Only);
+                assert!(only.height() > sub.height() && !extra.is_positive());
+            }
+        }
     }
 
     #[test]

@@ -121,6 +121,8 @@ const ARRIVE: f32 = 320.;
 const EDGE: f32 = 0.006;
 const FADE_TOP: f32 = 0.060;
 const FADE_BOTTOM: f32 = 0.042;
+/// The translation's share of the original's row height and fitted type size.
+pub(super) const TRANSLATION_SCALE: f32 = 0.75;
 /// The slot of the cover on a screen that also has the lyrics, the space on
 /// either side of the names beside it, and where their column ends.
 const BESIDE: Rect = Rect {
@@ -169,7 +171,7 @@ impl Setting {
     /// current one. `room` is how far the original has moved up for the other.
     fn row(self, sub: bool, room: f32, away: f32) -> Rect {
         let (double_y, double_height, offset, scale) = if sub {
-            (0.735, 0.39, 0.059, 0.75)
+            (0.735, 0.39, 0.059, TRANSLATION_SCALE)
         } else {
             (mix(0.5, 0.315, room), mix(0.55, 0.39, room), 0., 1.)
         };
@@ -196,6 +198,9 @@ impl Setting {
 pub struct Row {
     pub index: usize,
     pub area: Rect,
+    /// The original's slot when this is a secondary row. Its cue may have
+    /// ended by the time the translation is drawn.
+    pub(super) original_size: Option<Vec2>,
     pub active: bool,
     pub translated: bool,
     pub alpha: f32,
@@ -904,6 +909,7 @@ impl Frame {
                 rows.push(Row {
                     index,
                     area,
+                    original_size: sub.then(|| main.size()),
                     active,
                     translated: sub
                         || self.style.translation == Translation::Only
@@ -994,6 +1000,7 @@ impl Frame {
             let row = Row {
                 index: i,
                 area: slot(sub, i),
+                original_size: sub.then(|| slot(false, i).size()),
                 active: current.is_some(),
                 translated,
                 alpha: if current.is_some() { 1. } else { 0.65 },
@@ -1012,6 +1019,7 @@ impl Frame {
                 self.rows.push(Row {
                     index: previous,
                     area: slot(sub, previous),
+                    original_size: sub.then(|| slot(false, previous).size()),
                     translated: use_translation(previous),
                     active: false,
                     outgoing: true,
@@ -1050,8 +1058,17 @@ impl Frame {
 }
 
 impl Row {
+    pub(super) fn line<'a>(&self, frame: &'a Frame) -> &'a LyricLine {
+        &frame
+            .assets
+            .lyrics
+            .as_ref()
+            .expect("a row belongs to a lyric document")
+            .lines[self.index]
+    }
+
     pub fn text<'a>(&self, frame: &'a Frame) -> &'a str {
-        let line = &frame.assets.lyrics.as_ref().unwrap().lines[self.index];
+        let line = self.line(frame);
         if self.translated {
             &line.translation
         } else {

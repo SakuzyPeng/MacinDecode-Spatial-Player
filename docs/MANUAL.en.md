@@ -588,6 +588,8 @@ lyrics nor artwork keep the object view.
 The subtitle band spans the scene column and vertically centers the original and translation
 together, or a single line on its own. Each row keeps its place from the moment it appears until it leaves, even while
 the translation comes and goes a little later. The lyric highlights and pixel arrow use the same orange as the scene counters.
+In every layout, a translation uses at most 75% of the fitted size of its original line. Longer translations shrink further to fit.
+When shown alone, the translation uses the main line’s size.
 The title and artist normally sit centered beneath the cover in the selected lyric typeface,
 with up to two lines each. In **Screen** mode with lyrics, wide displays center them to the
 right of the cover, in letters as large as that column allows. A long title takes more lines before
