@@ -296,6 +296,8 @@ pub(super) fn scene(c: &mut Config, base: &mut Camera, v: &Scene) {
     c.meters = v.meters.unwrap_or(c.meters);
     c.hud = v.hud.unwrap_or(c.hud);
     c.plan = v.plan.unwrap_or(c.plan);
+    c.lyrics.fade = v.fade_for_lyrics.unwrap_or(c.lyrics.fade);
+    c.lyrics.hide_objects = v.hide_objects.unwrap_or(c.lyrics.hide_objects);
     c.lyrics.karaoke = v.karaoke.unwrap_or(c.lyrics.karaoke);
     c.lyrics.pixel = v.pixel.unwrap_or(c.lyrics.pixel);
     c.lyrics.dark_screen = v.dark_screen.unwrap_or(c.lyrics.dark_screen);

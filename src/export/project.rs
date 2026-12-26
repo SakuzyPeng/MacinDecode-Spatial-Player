@@ -154,8 +154,8 @@ fn resolve(file: &Path) -> Result<Resolved, String> {
     } = parse_file(file)?;
     let root = file.parent().unwrap_or(Path::new("."));
     validate::timeline(&timeline)?;
-    let prefs = if let Some(path) = inherit {
-        preferences::read_document(&settings::input(root, &path, "inherit")?)
+    let prefs = if let Some(path) = &inherit {
+        preferences::read_document(&settings::input(root, path, "inherit")?)
             .map_err(|e| format!("inherit: {e}"))?
     } else {
         preferences::AppPreferences::default()
@@ -181,11 +181,13 @@ fn resolve(file: &Path) -> Result<Resolved, String> {
                     .into(),
             );
         }
-        // The player meter panel holds one group, while a master can have many.
-        config.meters = false;
-        config.db = false;
-        config.plan = false;
-        config.lyrics.fade = false;
+        // Defaults for dense scenes must not overwrite a settings document.
+        if inherit.is_none() {
+            config.meters = false;
+            config.db = false;
+            config.plan = false;
+            config.lyrics.fade = false;
+        }
     } else {
         if source.companion.is_some() {
             return Err("source.companion: only ADM uses a separate original track".into());

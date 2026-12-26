@@ -302,6 +302,42 @@ impl Composition<'_> {
             lfe_slot: None,
         }
     }
+    /// The scene, the listener plan and the dB labels must agree on the
+    /// coordinates, track numbers and silent bed channels of every group.
+    fn additional(&self, room: bool) -> Vec<(SceneViewFrame, &crate::app::ObjectMeters)> {
+        self.frame
+            .additional
+            .iter()
+            .map(|(group, meters)| (self.scene_in_world(group, room), meters))
+            .collect()
+    }
+    fn objects<'a>(
+        &self,
+        frame: &'a SceneViewFrame,
+        extra: &'a [(SceneViewFrame, &crate::app::ObjectMeters)],
+        annotations: bool,
+    ) -> Vec<SceneObject<'a>> {
+        let palette = self
+            .stage
+            .master
+            .as_ref()
+            .and_then(|m| m.compact_palette.as_ref());
+        std::iter::once((frame, &self.frame.meters))
+            .chain(extra.iter().map(|(scene, meters)| (scene, *meters)))
+            .flat_map(|(scene, meters)| {
+                let levels = meters.levels(self.settings.readout);
+                (0..scene.objects().len()).map(move |i| {
+                    let mut object = self.object(scene, levels, i);
+                    if annotations {
+                        object.presence =
+                            meters.drawn_presence(i, self.stage.fade_silent, self.settings.readout);
+                    }
+                    object
+                })
+            })
+            .filter(|o| palette.is_none_or(|p| p.contains_key(&o.element_id)))
+            .collect()
+    }
     pub fn geometry(&self, rect: Rect, mesh: &mut MeshBuilder) -> SceneCallback {
         let stage = self.stage_rect(rect);
         let (camera, board, layer) = self.layers(stage);
@@ -313,21 +349,8 @@ impl Composition<'_> {
         }
         let room = self.room();
         let frame = self.scene(room.is_some());
-        // Additional master groups need the same head transform as group
-        // zero, including their trails when there is no visible room.
-        let extra: Vec<_> = self
-            .frame
-            .additional
-            .iter()
-            .map(|(group, meters)| (self.scene_in_world(group, room.is_some()), meters))
-            .collect();
-        let objects = std::iter::once((&frame, &self.frame.meters))
-            .chain(extra.iter().map(|(scene, meters)| (scene, *meters)))
-            .flat_map(|(scene, meters)| {
-                let levels = meters.levels(self.settings.readout);
-                (0..scene.objects().len()).map(move |i| self.object(scene, levels, i))
-            })
-            .collect::<Vec<_>>();
+        let extra = self.additional(room.is_some());
+        let objects = self.objects(&frame, &extra, false);
         let lfes = self.frame.scene.lfes().count();
         let inside = room.as_ref().map(|r| self.inside(r));
         scene::build_with_stages(
@@ -441,12 +464,8 @@ impl Composition<'_> {
                 .meters
                 .drawn_presence(slot, self.stage.fade_silent, self.settings.readout)
         };
-        let mut objects: Vec<_> = (0..frame.objects().len())
-            .map(|i| SceneObject {
-                presence: presence(i),
-                ..self.object(&frame, self.levels(), i)
-            })
-            .collect();
+        let extra = self.additional(room.is_some());
+        let mut objects = self.objects(&frame, &extra, true);
         let points = Rect::from_min_size(egui::Pos2::ZERO, scene.size() / scale);
         if planned && let Some(side) = listener_view::plan_side(points) {
             let corner = scene.shrink(12. * scale);
@@ -883,6 +902,51 @@ mod listener_tests {
                 fps: settings.fps,
             },
             index: 0,
+        }
+    }
+
+    #[test]
+    fn master_overlays_and_mesh_include_the_same_last_group_and_skip_silent_beds() {
+        let mirror = SceneViewMirror::new();
+        let key = crate::decoder::PlaybackKey::new(1, 1);
+        mirror.write(
+            key,
+            [ObjectView {
+                element_id: 44,
+                active: true,
+                gain: 1.,
+                position: [0., 0., -0.9],
+                tracking: crate::decoder::ContentHeadTracking::HeadRelative,
+                ..Default::default()
+            }],
+            0,
+            48_000,
+        );
+        let mut data = frame();
+        data.additional.push((
+            mirror.read(key).unwrap(),
+            crate::app::ObjectMeters::default(),
+        ));
+        let stage = Stage {
+            camera: inside().with_angles(90., 0.),
+            master: Some(MasterView {
+                compact_palette: Some([(2, Color32::WHITE), (44, Color32::WHITE)].into()),
+            }),
+            ..Default::default()
+        };
+        let settings = Config {
+            motion: Motion::Static,
+            ..Default::default()
+        };
+        let view = picture(&settings, &stage, &data);
+        let first = view.scene(false);
+        let extra = view.additional(false);
+        for annotations in [false, true] {
+            let objects = view.objects(&first, &extra, annotations);
+            assert_eq!(objects.len(), 2);
+            assert_eq!(objects[0].display_number, 2);
+            assert_eq!(objects[1].display_number, 44);
+            assert!((objects[1].position[0] + 0.9).abs() < 1e-5);
         }
     }
 

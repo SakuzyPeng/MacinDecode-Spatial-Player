@@ -997,6 +997,20 @@
             }
           ]
         },
+        "fade_for_lyrics": {
+          "description": "Fade objects where they overlap a physical lyric panel or album.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "hide_objects": {
+          "description": "Hide the objects while a panel is embedded in the room.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "hud": {
           "type": [
             "boolean",

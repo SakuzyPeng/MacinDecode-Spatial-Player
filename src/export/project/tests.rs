@@ -62,6 +62,31 @@ fn explicit_inheritance_is_read_only_and_project_values_win() {
 }
 
 #[test]
+fn dense_adm_defaults_do_not_mask_inherited_or_explicit_scene_options() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let mut doc = example(root);
+    let video = read(root, &doc).unwrap().video;
+    assert!(!video.meters && !video.db && !video.plan && !video.lyrics.fade);
+    fs::write(
+        root.join("snapshot.json"),
+        br#"{"version":3,"preferences":{"video_export":{
+         "meters":true,"db":true,"plan":true,"lyrics":{"fade":true,"hide_objects":true}
+    }}}"#,
+    )
+    .unwrap();
+    doc["inherit"] = json!("snapshot.json");
+    let video = read(root, &doc).unwrap().video;
+    assert!(
+        video.meters && video.plan && video.db && video.lyrics.fade && video.lyrics.hide_objects
+    );
+    doc["scene"] = json!({"fade_for_lyrics":false,"hide_objects":false,"meters":false});
+    let video = read(root, &doc).unwrap().video;
+    assert!(video.plan && video.db);
+    assert!(!video.meters && !video.lyrics.fade && !video.lyrics.hide_objects);
+}
+
+#[test]
 fn refuse_invalid_settings_or_ambiguous_events_before_rendering() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();

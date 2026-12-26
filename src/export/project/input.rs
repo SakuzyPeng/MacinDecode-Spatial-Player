@@ -107,10 +107,12 @@ fn open(job: &Resolved) -> Result<Input, String> {
             let rate = stream.rate();
             let frames = stream.frames();
             eprintln!("ADM BWF: {} objects + 7.1.2 bed", stream.objects());
-            if stream.objects() + 9 > crate::scene_view::MAX_VIEW_OBJECTS
-                && (job.video.meters || job.video.db || job.video.plan)
-            {
-                return Err("scene: meters, db and plan require a single preview group; turn them off for this master".into());
+            let channels = stream.objects() + 9;
+            let capacity = crate::scene_view::MAX_VIEW_OBJECTS;
+            if job.video.meters && channels > capacity {
+                return Err(format!(
+                    "scene.meters: the panel holds {capacity} full-range channels, this ADM has {channels} including the bed. Set scene.meters to false"
+                ));
             }
             let companion = job.source.companion.as_deref().map(MediaSource::new);
             if let Some(media) = &companion

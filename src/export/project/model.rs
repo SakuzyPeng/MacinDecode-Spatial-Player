@@ -175,6 +175,10 @@ pub(super) struct Scene {
     pub hud: Option<bool>,
     pub plan: Option<bool>,
     pub readout: Option<Readout>,
+    /// Fade objects where they overlap a physical lyric panel or album.
+    pub fade_for_lyrics: Option<bool>,
+    /// Hide the objects while a panel is embedded in the room.
+    pub hide_objects: Option<bool>,
     pub pixel: Option<bool>,
     pub dark_screen: Option<bool>,
     pub karaoke: Option<bool>,
