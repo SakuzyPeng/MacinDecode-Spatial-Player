@@ -565,6 +565,34 @@ fn a_scene_without_the_sidebar_can_hold_its_own_cover_until_the_file_arrives() {
     assert_eq!(app.cover_size(), egui::Vec2::splat(1.));
 }
 
+#[cfg(feature = "decode")]
+#[test]
+fn a_seek_tells_the_lyric_page_what_has_not_been_heard() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = load_display_track(dir.path(), true);
+    app.preferences.lyrics.style.mode = crate::lyrics::Mode::Page;
+    app.preferences.lyrics.switch_ms = 0;
+    // The built-in demo lends the track a clock and a way to seek.
+    app.decoder
+        .ensure_open_source(&crate::decoder::PlaybackSource::Demo);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let seekable = |app: &PlayerApp| {
+        let metrics = app.decoder.snapshot().metrics();
+        metrics.is_some_and(|metrics| metrics.can_seek_to(240_000))
+    };
+    while !seekable(&app) {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+        app.decoder.poll();
+    }
+    app.lyrics.load.request = Some(app.decoder.request_id());
+    let first = app.playback_lyrics(&ctx, 1.6).unwrap();
+    assert_eq!((first.ms, first.since), (0, 0));
+    app.decoder.seek(240_000).unwrap();
+    let after = app.playback_lyrics(&ctx, 1.6).unwrap();
+    assert_eq!((after.ms, after.since), (5_000, 5_000));
+}
+
 #[test]
 fn a_rescan_cannot_lend_a_replaced_picture_to_the_old_album() {
     let dir = tempfile::tempdir().unwrap();

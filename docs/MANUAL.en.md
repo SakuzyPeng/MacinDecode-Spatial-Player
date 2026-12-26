@@ -658,6 +658,11 @@ a pixel arrow, distance dimming and pixel-step scrolling. **View transition** de
 620 ms. Set it to zero to disable layout animation. You can reverse a move without interrupting
 playback. The player reads the system reduced-motion preference at startup.
 
+On **Wall** and **Page** a new line lights up at once. The line before it gives up its highlight and arrow
+while the list scrolls, and lines fade as they reach the top or bottom edge. When **Translation** shows the
+current line only, the translation dims but stays through a rest. It fades out as the next line starts, and the
+new translation then fades in. Exported video does the same.
+
 ## Visual settings
 
 **Settings → Visual & Stage → Stage projection** shares the perspective and orthographic options with the stage toolbar. Switching retains the current view direction.

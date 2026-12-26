@@ -586,7 +586,7 @@ impl Batch<'_> {
         let mut clip = row
             .area
             .expand2(vec2(0., 0.35 * row.area.height()))
-            .intersect(rect(0., 0., 1., 1.));
+            .intersect(rect(0., frame.list_top, 1., 1. - frame.list_top));
         if fx == Effect::Slide && row.phase < 1. {
             clip = row.area;
         }
@@ -603,18 +603,22 @@ impl Batch<'_> {
             Effect::Dissolve | Effect::Glitch => row.phase,
             _ => 1.,
         };
-        let whole_line = row.active && primary && spans.is_empty();
-        let active_ink = if whole_line {
-            highlight
-        } else if primary {
-            base
+        // Without words to light one by one the whole line has the highlight.
+        // So does a line that is over, and it cools down from there.
+        let warmth = if primary && spans.is_empty() {
+            row.lit
         } else {
-            sub
+            0.
         };
+        let cool = if primary { base } else { sub };
+        let plain = (
+            std::array::from_fn(|i| cool[i] * (1. - warmth) + highlight[i] * warmth),
+            frame.lights[0] * (1. - warmth) + frame.lights[2] * warmth,
+        );
         self.alpha = row.alpha * frame.display_alpha();
-        if row.active && primary && style.arrow && full > 0. {
+        if row.lit > 0. && primary && style.arrow && full > 0. {
             self.light = frame.lights[2];
-            self.alpha *= full;
+            self.alpha *= full * row.lit;
             let mut marker = row.area;
             marker.min.x = origin.x;
             self.marker(marker, highlight);
@@ -679,22 +683,20 @@ impl Batch<'_> {
                 let cut = glyph.advance_width * sung;
                 origin.x + (glyph.pos.x + if pixel { cut.floor() } else { cut }) * unit.x
             };
-            for (r, ink, hot) in [
+            for (r, (ink, light)) in [
                 (
                     Rect::from_min_max(crop.min, pos2(split.min(crop.right()), crop.bottom())),
-                    highlight,
-                    true,
+                    (highlight, frame.lights[2]),
                 ),
                 (
                     Rect::from_min_max(pos2(split.max(crop.left()), crop.top()), crop.max),
-                    active_ink,
-                    whole_line,
+                    plain,
                 ),
             ] {
                 if !r.is_positive() {
                     continue;
                 }
-                self.light = frame.lights[if hot { 2 } else { 0 }];
+                self.light = light;
                 let texels =
                     Rect::from_min_size(start + (r.min - bounds.min) / unit, r.size() / unit);
                 self.quad(r, texels, ink, if pixel { 1. } else { 2. }, mask);
@@ -902,6 +904,104 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn a_line_that_is_over_cools_down_in_ink_light_and_arrow() {
+        use crate::lyrics::Mode;
+        let mut atlas = fonts::atlas();
+        let mut vertices = Vec::new();
+        for (karaoke, line) in [
+            (true, "[00:00]o[00:00.500]o[00:01]"),
+            (false, "[00:00]oo[00:01]"),
+        ] {
+            let song = Arc::new(Assets {
+                lyrics: LyricsDocument::parse(format!("{line}\n[00:09]next").as_bytes()),
+                ..Default::default()
+            });
+            let style = Style {
+                mode: Mode::Page,
+                karaoke,
+                ..Default::default()
+            };
+            // The last glyph's ink with its opacity and light, and the arrow's
+            // opacity if there is one.
+            let mut look = |ms| {
+                let mut frame = Frame::new(song.clone(), style, Pose::of(style), ms, 0, 1.6);
+                frame.lights[2] = 2.;
+                frame.rows.retain(|r| r.index == 0);
+                paint(&frame, [960., 600.], &mut atlas, &mut vertices);
+                let last = |kind: f32| {
+                    let is = |v: &&Vertex| (v.material[0] - kind).abs() < 0.1;
+                    vertices.iter().rfind(is)
+                };
+                let ink = last(1.).unwrap();
+                let [r, g, b, a] = ink.tint;
+                [
+                    r,
+                    g,
+                    b,
+                    a,
+                    ink.material[1],
+                    last(0.).map_or(0., |arrow| arrow.tint[3]),
+                ]
+            };
+            let accent = srgb(theme::ACCENT);
+            let half = std::array::from_fn(|i| f32::midpoint(DARK[i], accent[i]));
+            for (ms, [r, g, b], a, light, arrow) in [
+                (999, accent, 1., 2., 1.),
+                (1_000, accent, 1., 2., 1.),
+                (1_225, half, 0.88, 1.5, 0.44),
+                (1_450, DARK, 0.76, 1., 0.),
+            ] {
+                let (seen, expected) = (look(ms), [r, g, b, a, light, arrow]);
+                let near = seen
+                    .iter()
+                    .zip(expected)
+                    .all(|(a, b)| (a - b).abs() < 0.001);
+                assert!(near, "{ms} {karaoke}: {seen:?} {expected:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn lines_leaving_a_narrow_page_never_run_into_the_cover_above_them() {
+        use crate::lyrics::{Mode, TrackArtwork};
+        let lyrics = (0..9)
+            .map(|i| format!("[00:{:02}]line {i}\n[00:{:02}]Zeile {i}\n", 2 * i, 2 * i))
+            .collect::<Vec<_>>()
+            .concat();
+        let song = Arc::new(Assets {
+            title: "A long title for the narrow page".into(),
+            artist: "Artist".into(),
+            lyrics: LyricsDocument::parse(lyrics.as_bytes()),
+            art: Some(Arc::new(TrackArtwork {
+                size: [300, 300],
+                rgba: Vec::new(),
+            })),
+            ..Default::default()
+        });
+        let style = Style {
+            mode: Mode::Page,
+            ..Default::default()
+        };
+        let mut atlas = fonts::atlas();
+        let (mut whole, mut bare) = (Vec::new(), Vec::new());
+        for ms in (8_000..8_500).step_by(10) {
+            let mut frame = Frame::new(song.clone(), style, Pose::of(style), ms, 0, 0.6);
+            paint(&frame, [600., 1000.], &mut atlas, &mut whole);
+            let below = frame.list_top;
+            frame.rows.clear();
+            paint(&frame, [600., 1000.], &mut atlas, &mut bare);
+            assert!((0.3..0.4).contains(&below) && whole.len() > bare.len());
+            for v in &whole[bare.len()..] {
+                assert!(
+                    (1. - v.clip[1]) * 0.5 >= below - 0.0001,
+                    "{ms}: {:?}",
+                    v.clip
+                );
+            }
+        }
+    }
+
     #[test]
     fn badge_accent_is_shared_by_timed_ink_whole_lines_and_cues() {
         use crate::lyrics::Mode;

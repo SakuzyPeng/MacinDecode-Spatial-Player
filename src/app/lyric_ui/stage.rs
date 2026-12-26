@@ -1,6 +1,7 @@
 //! Interactions in the player only. Previewing nearby lyrics never seeks the
 //! decoder or writes a temporary position into the exported song.
 use super::{Frame, PlayerApp, PlayerLyrics, egui, inspector};
+use crate::decoder::PlaybackKey;
 use crate::i18n::tr;
 use crate::lyrics::{LyricsDocument, Mode, layout::Target};
 use crate::ui_kit::{self, BadgeTone, menu};
@@ -19,6 +20,13 @@ impl PlayerLyrics {
     pub(in crate::app) fn follow_playback(&mut self) {
         self.browse = None;
         self.scroll = 0.;
+    }
+
+    /// The media time at which the present run of playback began. A seek
+    /// starts another one: what lies before its target has not been heard.
+    pub(super) fn began(&mut self, key: PlaybackKey, now: i64) -> i64 {
+        let run = self.run.filter(|(seen, _)| *seen == key);
+        self.run.insert(run.unwrap_or((key, now))).1
     }
 
     pub(super) fn expire_browse(&mut self, ctx: &egui::Context, mode: Mode) {
@@ -265,6 +273,17 @@ mod tests {
             0,
             1.6,
         )
+    }
+
+    #[test]
+    fn a_run_of_playback_begins_where_a_seek_lands() {
+        let mut lyrics = PlayerLyrics::default();
+        let epoch = |epoch| PlaybackKey::new(1, epoch);
+        assert_eq!(lyrics.began(epoch(0), 40), 40);
+        assert_eq!(lyrics.began(epoch(0), 9_000), 40);
+        assert_eq!(lyrics.began(epoch(1), 5_000), 5_000);
+        assert_eq!(lyrics.began(epoch(1), 5_016), 5_000);
+        assert_eq!(lyrics.began(PlaybackKey::new(2, 0), 0), 0);
     }
 
     #[test]

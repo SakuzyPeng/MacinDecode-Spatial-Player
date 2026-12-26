@@ -91,12 +91,14 @@ impl Composition<'_> {
         if !show && !badge {
             return (camera, None, None);
         }
-        let ms = assets.lyrics.as_ref().map_or(0, |doc| {
-            doc.clock(
-                (self.source_seconds * 1000. + 1e-6).floor() as i64,
-                c.lyric_offset,
-            )
-        });
+        let clock = |media: f64| {
+            let ms = media.floor() as i64;
+            let doc = assets.lyrics.as_ref();
+            doc.map_or(0, |doc| doc.clock(ms, c.lyric_offset))
+        };
+        let ms = clock(self.source_seconds * 1000. + 1e-6);
+        // Up to a sample is lost between the two clocks.
+        let began = clock((self.source_seconds - self.seconds) * 1000. + 0.05);
         let mut layer = Frame::new(
             assets.clone(),
             style,
@@ -105,6 +107,8 @@ impl Composition<'_> {
             c.lyric_page,
             stage.aspect_ratio(),
         );
+        layer.since = began;
+        layer.arrange(c.lyric_page);
         let (camera, board) = screen::place(
             camera,
             room.as_ref().map(inside),
@@ -637,6 +641,51 @@ mod lyric_tests {
                 );
                 assert_eq!(board.is_some(), mode.physical());
                 assert_eq!(rect == output, mode == Mode::Page);
+            }
+        }
+    }
+
+    #[test]
+    fn a_clip_does_not_open_on_the_highlight_of_the_line_before_it() {
+        let stage = Stage {
+            assets: Some(Arc::new(Assets {
+                lyrics: LyricsDocument::parse(b"[00:00]old\n[00:07]new\n[00:11]next"),
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        let raw = Picture::default();
+        for (rate, mode) in [44_100, 48_000]
+            .into_iter()
+            .flat_map(|rate| [Mode::Wall, Mode::Page].map(|mode| (rate, mode)))
+        {
+            let mut settings = Config::default();
+            settings.lyrics.mode = mode;
+            // The same moments of a clip that starts with "new" at 7 s and of
+            // one that has been going on for a second by then.
+            let old = |start: u64, frame: u64| {
+                let t = Timeline {
+                    start: start * u64::from(rate),
+                    end: 11 * u64::from(rate),
+                    rate,
+                    fps: 120,
+                };
+                let index = (7 - start) * 120 + frame;
+                let picture = Composition {
+                    stage: &stage,
+                    settings: &settings,
+                    frame: &raw,
+                    seconds: index as f64 / 120.,
+                    source_seconds: t.sample(index) as f64 / f64::from(rate),
+                    duration: 4.,
+                };
+                let (_, _, layer) = picture.layers(area(0., 0., 1920., 1080.));
+                let layer = layer.unwrap();
+                layer.rows.iter().find(|r| r.index == 0).unwrap().lit
+            };
+            for frame in 0..54 {
+                assert!(old(7, frame) <= 0., "{mode:?} {frame}");
+                assert!(old(6, frame) > 0., "{mode:?} {frame}");
             }
         }
     }
