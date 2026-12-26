@@ -125,19 +125,41 @@ fn passed(began: i64, now: i64, span: f32) -> f32 {
     (now.saturating_sub(began) as f32 / span).clamp(0., 1.)
 }
 
-/// A row's area, from one of the two places on the double display to its
-/// centre and height in the list of a wall or a page. `room` is how far an
-/// original has moved up for its translation.
-fn row_area(full: f32, margin: f32, sub: bool, room: f32, y: f32, height: f32) -> Rect {
-    let (double_y, double_height, scale) = if sub {
-        (0.735, 0.39, 0.75)
-    } else {
-        (mix(0.5, 0.315, room), mix(0.55, 0.39, room), 1.)
-    };
-    let h = mix(double_height, height, full) * scale;
-    let padding = mix(0.035, 0.054, full);
-    let x = padding + margin;
-    rect(x, mix(double_y, y, full) - h * 0.5, 1. - x - padding, h)
+/// How the lines of a wall or a page are set. Until `full` is 1 the display is
+/// still opening, from the one or two fixed rows of the double display.
+#[derive(Clone, Copy)]
+struct Setting {
+    full: f32,
+    /// What an album beside the lines takes from them.
+    margin: f32,
+    /// What an album above them leaves of the height.
+    share: f32,
+    /// From one line to the next.
+    pitch: f32,
+    /// The place of the current line.
+    anchor: f32,
+}
+
+impl Setting {
+    /// The original or the translation of a line, `away` places from the
+    /// current one. `room` is how far the original has moved up for the other.
+    fn row(self, sub: bool, room: f32, away: f32) -> Rect {
+        let (double_y, double_height, offset, scale) = if sub {
+            (0.735, 0.39, 0.063, 0.75)
+        } else {
+            (mix(0.5, 0.315, room), mix(0.55, 0.39, room), 0., 1.)
+        };
+        let y = self.anchor + away * self.pitch + (offset - 0.024 * room) * self.share;
+        let h = mix(double_height, 0.066 * self.share, self.full) * scale;
+        let padding = mix(0.035, 0.054, self.full);
+        let x = padding + self.margin;
+        rect(
+            x,
+            mix(double_y, y, self.full) - h * 0.5,
+            1. - x - padding,
+            h,
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -675,10 +697,19 @@ impl Frame {
             self.style.translation,
             Translation::All | Translation::Current
         ) && doc.lines.iter().any(|l| !l.translation.is_empty());
+        let share = 1. - top;
+        let embedded = self.pose.physical * (1. - self.pose.outside);
+        let setting = Setting {
+            full: self.pose.full,
+            margin,
+            share,
+            pitch: share * if paired { 0.164 } else { 0.111 },
+            anchor: top + share * mix(0.43, 0.30, embedded),
+        };
         if self.pose.full > 0. {
-            self.rows = self.list(doc, cursor, active, paired, margin);
+            self.rows = self.list(doc, cursor, active, paired, setting);
         } else {
-            self.double_lines(active, paired, margin);
+            self.double_lines(active, paired, setting);
         }
     }
 
@@ -691,14 +722,8 @@ impl Frame {
         cursor: usize,
         active: Option<usize>,
         paired: bool,
-        margin: f32,
+        setting: Setting,
     ) -> Vec<Row> {
-        let (full, top) = (self.pose.full, self.list_top);
-        let (pitch, dots) = if paired { (0.164, 37.) } else { (0.111, 25.) };
-        let pitch = pitch * (1. - top);
-        let height = 0.066 * (1. - top);
-        let anchor =
-            top + (1. - top) * mix(0.43, 0.30, self.pose.physical * (1. - self.pose.outside));
         let on_dots = |value: f32, dots: f32| {
             if self.style.pixel {
                 (value * dots).round() / dots
@@ -706,7 +731,7 @@ impl Frame {
                 value
             }
         };
-        let scroll = on_dots(self.scroll(doc, cursor), dots);
+        let scroll = on_dots(self.scroll(doc, cursor), if paired { 37. } else { 25. });
         let opacity = |distance: f32| {
             if self.style.dim {
                 (0.85 - distance * 0.18).clamp(0.24, 0.76)
@@ -716,9 +741,9 @@ impl Frame {
         };
         // The places at both ends, counted from the cursor. At the lower one
         // the edge may leave room for the original but not for a translation.
-        let place = |y: f32| (y - anchor) / pitch;
-        let first = place(top + 0.035).ceil();
-        let last = [0.97, 0.963 - 0.3 * height].map(|y| place(y).floor());
+        let place = |y: f32| (y - setting.anchor) / setting.pitch;
+        let first = place(self.list_top + 0.035).ceil();
+        let last = [0.97, 1.002 - 0.0588 * setting.share].map(|y| place(y).floor());
         let mut rows = Vec::new();
         for index in cursor.saturating_sub(10)..(cursor + 11).min(doc.lines.len()) {
             let line = &doc.lines[index];
@@ -735,7 +760,7 @@ impl Frame {
                     .end
                     .filter(|end| *end > self.since && *end <= self.ms)
                     .map_or(0., |end| 1. - ease(passed(end, self.ms, STEP)));
-                let arrived = ease((full - 0.67 - distance.min(5.) * 0.025) / 0.20);
+                let arrived = ease((setting.full - 0.67 - distance.min(5.) * 0.025) / 0.20);
                 (lit, arrived * (opacity(distance) * (1. - lit) + lit))
             };
             let pair = paired && !line.translation.is_empty();
@@ -745,7 +770,7 @@ impl Frame {
                 [0.; 2]
             };
             // Making room is a step of five dots, much like those of the scroll.
-            let y = anchor + away * pitch - 0.024 * on_dots(room, 5.);
+            let room = on_dots(room, 5.);
             for sub in [false, true] {
                 // A translation has its place as soon as its line is sung, so
                 // that an object in front of both makes way for them at once.
@@ -754,10 +779,10 @@ impl Frame {
                 if !there || beyond >= FADE {
                     continue;
                 }
-                let (y, part) = if sub { (y + 0.063, part) } else { (y, 1.) };
+                let part = if sub { part } else { 1. };
                 rows.push(Row {
                     index,
-                    area: row_area(full, margin, sub, room, y, height),
+                    area: setting.row(sub, room, away),
                     active,
                     translated: sub
                         || self.style.translation == Translation::Only
@@ -772,7 +797,7 @@ impl Frame {
         rows
     }
 
-    fn double_lines(&mut self, active: Option<usize>, paired: bool, margin: f32) {
+    fn double_lines(&mut self, active: Option<usize>, paired: bool, setting: Setting) {
         let Some(doc) = &self.assets.lyrics else {
             return;
         };
@@ -840,7 +865,7 @@ impl Frame {
             }
             let row = Row {
                 index: i,
-                area: row_area(0., margin, sub, f32::from(pair), 0., 0.),
+                area: setting.row(sub, f32::from(pair), 0.),
                 active: current.is_some(),
                 translated,
                 alpha: if current.is_some() { 1. } else { 0.65 },
@@ -1150,15 +1175,19 @@ mod tests {
                 .concat();
             Arc::new(Assets {
                 lyrics: LyricsDocument::parse(text.as_bytes()),
+                art: changing_song().art.clone(),
                 ..Default::default()
             })
         };
         let near = |a: f32, b: f32| (a - b).abs() < 0.0001;
-        for (mode, translated, places, anchor, pitch) in [
-            (Mode::Page, true, -2_isize..=3, 0.43_f32, 0.164_f32),
-            (Mode::Page, false, -3..=4, 0.43, 0.111),
-            (Mode::Wall, true, -1..=4, 0.30, 0.164),
-            (Mode::Wall, false, -2..=6, 0.30, 0.111),
+        // The last page is so narrow that the cover stands above the lines.
+        for (mode, aspect, translated, places, anchor, pitch) in [
+            (Mode::Page, 1.6, true, -2_isize..=3, 0.43_f32, 0.164_f32),
+            (Mode::Page, 1.6, false, -3..=4, 0.43, 0.111),
+            (Mode::Wall, 1.6, true, -1..=4, 0.30, 0.164),
+            (Mode::Wall, 1.6, false, -2..=6, 0.30, 0.111),
+            (Mode::Page, 0.6, true, -2..=3, 0.43, 0.164),
+            (Mode::Page, 0.6, false, -3..=4, 0.43, 0.111),
         ] {
             for translation in [Translation::All, Translation::Current] {
                 let style = Style {
@@ -1166,7 +1195,9 @@ mod tests {
                     translation,
                     ..Default::default()
                 };
-                let shown = frame(&song(translated), style, 13_000, 1.6);
+                let shown = frame(&song(translated), style, 13_000, aspect);
+                let top = if aspect < 1. { 0.345 } else { 0. };
+                assert!(near(shown.list_top, top));
                 let mut rows = shown.rows.iter();
                 for place in places.clone() {
                     let pair = translated && (translation == Translation::All || place == 0);
@@ -1191,15 +1222,53 @@ mod tests {
                             (6_usize.checked_add_signed(place), sub),
                             (Some(row.index), row.translated)
                         );
+                        let y = top + (1. - top) * y;
                         assert!(near(row.area.center().y, y), "{mode:?} {place} {row:?}");
                         assert!(near(row.alpha, alpha), "{mode:?} {place} {row:?}");
                         assert!(near(row.lit, f32::from(place == 0)));
                         let text = row.area.scale_from_center2(vec2(1., 0.8));
-                        assert!(text.top() > 0. && text.bottom() < 1.);
+                        assert!(text.top() > top && text.bottom() < 1.);
                     }
                 }
                 assert!(rows.next().is_none());
             }
+        }
+    }
+
+    #[test]
+    fn a_translation_stands_much_closer_to_its_own_line_than_to_the_next() {
+        let song = changing_song();
+        for (mode, outside, aspect, above) in [
+            (Mode::Page, false, 1.6, false),
+            (Mode::Page, false, 0.6, true),
+            (Mode::Wall, false, 1.6, false),
+            (Mode::Wall, true, 1.6, false),
+        ] {
+            let style = Style {
+                mode,
+                outside,
+                ..Default::default()
+            };
+            let shown = frame(&song, style, 4_900, aspect);
+            assert_eq!(shown.list_top > 0.3, above);
+            let text = |row: &Row| row.area.scale_from_center2(vec2(1., 0.8));
+            let mut pairs = 0;
+            for three in shown.rows.windows(3) {
+                let [own, translation, next] = three else {
+                    unreachable!()
+                };
+                if !translation.translated || own.translated || next.translated {
+                    continue;
+                }
+                let near = text(translation).top() - text(own).bottom();
+                let far = text(next).top() - text(translation).bottom();
+                assert!(
+                    near > 0. && far > 3. * near,
+                    "{mode:?} {aspect}: {near} {far}"
+                );
+                pairs += 1;
+            }
+            assert!(pairs > 1, "{mode:?} {aspect}");
         }
     }
 
