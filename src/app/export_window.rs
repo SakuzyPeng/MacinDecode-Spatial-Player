@@ -153,21 +153,7 @@ impl PlayerApp {
             |s| s.to_string_lossy().into_owned(),
         );
         let cfg = &self.preferences.video_export;
-        let home =
-            std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from);
-        let movies = home
-            .as_ref()
-            .map(|p| p.join(if cfg!(windows) { "Videos" } else { "Movies" }));
-        let dir = Some(cfg.directory.as_path())
-            .filter(|p| p.is_dir())
-            .or_else(|| movies.as_deref().filter(|p| p.is_dir()))
-            .or_else(|| home.as_deref().filter(|p| p.is_dir()))
-            .or_else(|| source.path().and_then(Path::parent))
-            .unwrap_or_else(|| Path::new("."));
-        let path = dir.join(format!(
-            "{title} - object view.{}",
-            if cfg.prores { "mov" } else { "mp4" }
-        ));
+        let path = default_output_path(cfg, &source, &title);
         let mut audio = self.output.settings().clone();
         audio.mode = SpatialBackendKind::SafBinaural;
         // Remember the choice for object sections. StageMix decides for each
@@ -278,6 +264,24 @@ impl PlayerApp {
             self.export_window = None;
         }
     }
+}
+
+fn default_output_path(cfg: &Config, source: &PlaybackSource, title: &str) -> PathBuf {
+    let home =
+        std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from);
+    let movies = home
+        .as_ref()
+        .map(|p| p.join(if cfg!(windows) { "Videos" } else { "Movies" }));
+    let dir = Some(cfg.directory.as_path())
+        .filter(|p| p.is_dir())
+        .or_else(|| movies.as_deref().filter(|p| p.is_dir()))
+        .or_else(|| home.as_deref().filter(|p| p.is_dir()))
+        .or_else(|| source.path().and_then(Path::parent))
+        .unwrap_or_else(|| Path::new("."));
+    dir.join(format!(
+        "{title} - object view.{}",
+        if cfg.prores { "mov" } else { "mp4" }
+    ))
 }
 
 fn motion_slider(

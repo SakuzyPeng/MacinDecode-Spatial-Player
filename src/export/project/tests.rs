@@ -371,7 +371,7 @@ fn demo_program(events: Value) -> Program {
         ..Default::default()
     };
     Program {
-        camera: camera::CameraPath::compile(&job, 48000, 144000, None).unwrap(),
+        camera: camera::CameraPath::compile(&job, 48000, 144_000, None).unwrap(),
         controls: timeline::Controls::compile(&job.video, 48000, &job.cues),
         scene: scene::ScenePath::compile(&job, 48000, &assets),
     }

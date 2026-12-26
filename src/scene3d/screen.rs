@@ -67,24 +67,10 @@ fn display_visibility(eye: Option<&Eye>, facing: f32, centre: f32, width: f32, z
     ease(facing / 0.12) * ahead
 }
 
-/// Derive a framing camera without changing the user's camera. One matrix
-/// drives objects, label positions, texture corners and pointer hit testing.
-pub fn place(
-    camera: Camera,
-    room: Option<InRoom<'_>>,
-    layer: Option<&mut Frame>,
-    page: usize,
-) -> (Camera, Option<Board>) {
-    let camera = camera.of_listener(standing_in(room).unit);
-    let Some(layer) = layer else {
-        return (camera, None);
-    };
+/// Wall artwork and embedded lyrics share a niche. While changing displays
+/// the sum of their weights keeps the walls and camera from retracting.
+fn niche_strength(layer: &Frame) -> (f32, bool, f32) {
     let p = layer.pose;
-    layer.wall_opacity = 1.;
-    layer.fade_strength = 1.;
-    if layer.album_plane.take().is_some() {
-        layer.cover = None;
-    }
     // The outside display has its own camera-facing region. It is never
     // culled, projected through the listener, or affected by orbit and zoom.
     let wall = layer.art_mix.map_or_else(
@@ -103,6 +89,28 @@ pub fn place(
     } else {
         (p.inset() + wall).min(1.)
     };
+    (wall, album, strength)
+}
+
+/// Derive a framing camera without changing the user's camera. One matrix
+/// drives objects, label positions, texture corners and pointer hit testing.
+pub fn place(
+    camera: Camera,
+    room: Option<InRoom<'_>>,
+    layer: Option<&mut Frame>,
+    page: usize,
+) -> (Camera, Option<Board>) {
+    let camera = camera.of_listener(standing_in(room).unit);
+    let Some(layer) = layer else {
+        return (camera, None);
+    };
+    let p = layer.pose;
+    layer.wall_opacity = 1.;
+    layer.fade_strength = 1.;
+    if layer.album_plane.take().is_some() {
+        layer.cover = None;
+    }
+    let (wall, album, strength) = niche_strength(layer);
     if strength <= 0. {
         return (camera, None);
     }
