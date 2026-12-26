@@ -405,7 +405,7 @@ Every one of these is named; keep new ones named too.
 | `library-scan` | `library/probe.rs` (tags, format and cover thumbnails first; then content IDs, which read whole tracks and pause after playback underruns; library-folder walks in `library/walk.rs`) |
 | `cover-textures` | `cover_textures.rs` (reads thumbnails for the rows on screen) |
 | `track-artwork-and-lyrics` | `lyrics/source.rs` |
-| `motion-preference` | `app/lyric_ui.rs` (one query of the OS reduced-motion setting) |
+| `motion-preference` | `app.rs` (one query of the OS reduced-motion setting at native player startup, local to that player) |
 | `sofa-catalog`, `hptf-catalog` | `file_catalog.rs` |
 | `room-import` | `app/room_settings.rs` |
 | `skin-import` | `skin_library.rs` |

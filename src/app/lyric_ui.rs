@@ -93,13 +93,6 @@ impl PlayerLyrics {
 
 impl PlayerApp {
     pub(super) fn sync_lyrics(&mut self, ctx: &egui::Context) {
-        MOTION_QUERY.call_once(|| {
-            let _ = std::thread::Builder::new()
-                .name("motion-preference".into())
-                .spawn(|| {
-                    let _ = REDUCED.set(crate::lyrics::motion::system_reduced());
-                });
-        });
         if self.lyrics.load.get().is_none() {
             self.release_cover();
             // A click on a thumbnail can open the dialog during this load.
@@ -227,7 +220,7 @@ impl PlayerApp {
         let mut style = self.preferences.lyrics.style.for_assets(Some(&assets));
         self.lyrics.expire_browse(ctx, style.mode);
         let duration = self.motion_duration(ctx);
-        if reduced(ctx) {
+        if self.reduced_motion(ctx) {
             style.effect = crate::lyrics::Effect::Cut;
             style.lift = crate::lyrics::Lift::Off;
             style.scroll = false;
@@ -443,11 +436,6 @@ impl PlayerApp {
     }
 }
 
-static MOTION_QUERY: std::sync::Once = std::sync::Once::new();
-static REDUCED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-pub(super) fn reduced(ctx: &egui::Context) -> bool {
-    ctx.global_style().animation_time <= 0. || REDUCED.get().copied().unwrap_or(false)
-}
 /// Clockwise from the top left.
 pub(super) fn corners(r: egui::Rect) -> [egui::Pos2; 4] {
     [
@@ -483,7 +471,7 @@ fn cover_quad(
 }
 impl PlayerApp {
     fn motion_duration(&self, ctx: &egui::Context) -> u16 {
-        if reduced(ctx) {
+        if self.reduced_motion(ctx) {
             0
         } else {
             self.preferences.lyrics.switch_ms.min(2480)

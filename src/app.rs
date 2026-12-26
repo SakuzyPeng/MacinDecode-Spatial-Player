@@ -1,7 +1,7 @@
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll, Wake, Waker};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -80,6 +80,7 @@ pub struct PlayerApp {
     #[cfg(spatial_output)]
     system_media: Option<system_media::SystemMedia>,
     lyrics: lyric_ui::PlayerLyrics,
+    system_reduced_motion: Arc<OnceLock<bool>>,
     #[cfg(posebridge_input)]
     bridge_ui: crate::posebridge::ui::Panel,
     #[cfg(video_export)]
@@ -888,12 +889,26 @@ impl PlayerApp {
             .wgpu_render_state
             .as_ref()
             .is_some_and(scene3d::gpu::SceneRenderer::install);
-        Self::from_storage(
+        let player = Self::from_storage(
             &creation_context.egui_ctx,
             creation_context.storage,
             scene_renderer_ready,
             directory,
-        )
+        );
+        // Only a native player inherits the desktop's preference. Headless
+        // windows can exercise either setting independently in the same process.
+        let preference = Arc::clone(&player.system_reduced_motion);
+        let _ = std::thread::Builder::new()
+            .name("motion-preference".into())
+            .spawn(move || {
+                let _ = preference.set(crate::lyrics::motion::system_reduced());
+            });
+        player
+    }
+
+    fn reduced_motion(&self, ctx: &egui::Context) -> bool {
+        ctx.global_style().animation_time <= 0.
+            || self.system_reduced_motion.get().copied().unwrap_or(false)
     }
 
     #[allow(
@@ -997,6 +1012,7 @@ impl PlayerApp {
             notice_since: None,
             timeline_preview: 0.0,
             lyrics: lyric_ui::PlayerLyrics::default(),
+            system_reduced_motion: Arc::default(),
             timeline_dragging: false,
             playback_restore_pending: false,
             playback_intent: false,
@@ -3751,7 +3767,7 @@ impl PlayerApp {
         if inside && self.camera.is_listener() {
             // Like any preset, one more press goes back to where it starts.
             self.reset_listener_view(context);
-        } else if inside != self.camera.is_listener() && lyric_ui::reduced(context) {
+        } else if inside != self.camera.is_listener() && self.reduced_motion(context) {
             // The eye flies in and out. Not for someone who asked for less.
             self.camera.advance(1.0);
         }

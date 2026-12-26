@@ -391,6 +391,25 @@ fn a_passage_answers_at_once_and_turns_round_where_it_is() {
 }
 
 #[test]
+fn a_system_motion_preference_applies_only_to_its_own_player() {
+    let mut regular = Window::library();
+    let mut reduced = Window::library();
+    reduced.app.system_reduced_motion.set(true).unwrap();
+    regular.app.system_reduced_motion.set(false).unwrap();
+
+    for (window, animate) in [(&mut reduced, false), (&mut regular, true)] {
+        window.app.shell.open(Page::Albums);
+        window.rest();
+        let Page::Album(key) = window.ninth() else {
+            unreachable!();
+        };
+        assert_eq!(window.app.cover_flies(&window.ctx, &key), animate);
+        window.ask(Page::Stage);
+        assert_eq!(window.app.passage.running(), animate);
+    }
+}
+
+#[test]
 fn the_rail_a_resize_and_reduced_motion_all_go_without_a_passage() {
     let mut window = Window::library();
     window.app.output.pretend_to_play();

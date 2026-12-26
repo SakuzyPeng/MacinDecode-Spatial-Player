@@ -14,7 +14,7 @@
 use std::ops::Range;
 
 use super::shell::{BOTTOM_BAND, Page, RAIL_WIDTH, Step, TOP_BAND};
-use super::{PlayerApp, egui, lyric_ui, theme};
+use super::{PlayerApp, egui, theme};
 use crate::lyrics::layout::{ease, mix};
 use crate::scene_view::SceneViewFrame;
 use crate::scene3d::{camera::Camera, thumbnail};
@@ -232,7 +232,7 @@ impl PlayerApp {
 
     /// Whether going to and from an album's page is a passage now.
     pub(super) fn cover_flies(&self, ctx: &egui::Context, key: &str) -> bool {
-        !lyric_ui::reduced(ctx) && self.passage.parts.shows(key)
+        !self.reduced_motion(ctx) && self.passage.parts.shows(key)
     }
 
     fn turn_page(&mut self, ctx: &egui::Context, drawn: &Page, frame: Option<&SceneViewFrame>) {
@@ -276,12 +276,14 @@ impl PlayerApp {
                 .as_ref()
                 .filter(|passage| way == Some(passage.way.back()))
                 .map_or(0., |passage| moment(1. - travelled(passage.time)));
-            running = way.filter(|_| !lyric_ui::reduced(ctx)).map(|way| Running {
-                way,
-                time,
-                left: live,
-                window,
-            });
+            running = way
+                .filter(|_| !self.reduced_motion(ctx))
+                .map(|way| Running {
+                    way,
+                    time,
+                    left: live,
+                    window,
+                });
         }
         self.passage.running = running;
     }
