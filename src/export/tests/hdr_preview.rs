@@ -1,5 +1,5 @@
 //! Render the actual preview callback and surrounding UI without a native window.
-use super::{Composition, Config, Gpu, Stage, full_meter_bank, gpu};
+use super::{Composition, Config, Gpu, STILL, Stage, full_meter_bank, gpu};
 use crate::export::monitor::{PreviewRenderer, preview_samples};
 use eframe::{
     egui::{self, Color32, Rect, pos2, vec2},
@@ -134,9 +134,8 @@ fn hdr_preview_scales_ui_and_limits_highlights_across_resizes_and_sdr_switch() {
             settings: &settings,
             stage: &stage,
             frame: &frame,
-            seconds: 0.,
-            source_seconds: 0.,
-            duration: 1.,
+            timeline: STILL,
+            index: 0,
         };
         let target = HdrTarget {
             format: HDR_FORMAT,
@@ -278,9 +277,8 @@ fn rotating_hdr_labels_follow_the_cube_across_the_lamp_detail_threshold() {
             settings: &settings,
             stage: &stage,
             frame,
-            seconds: 0.,
-            source_seconds: 0.,
-            duration: 1.,
+            timeline: STILL,
+            index: 0,
         };
         let out = ctx.run_ui(
             egui::RawInput {
@@ -340,9 +338,8 @@ fn right_tip_stops_at_the_clip_marker() {
         frame: &full_scale_object(),
         stage: &Stage::default(),
         settings: &settings,
-        seconds: 0.,
-        source_seconds: 0.,
-        duration: 1.,
+        timeline: STILL,
+        index: 0,
     };
     let ctx = egui::Context::default();
     let rect = Rect::from_min_size(egui::Pos2::ZERO, vec2(960., 540.));
@@ -392,9 +389,8 @@ fn highlight_red(gpu: &Gpu, settings: &Config, headroom: f32) -> (f32, f32) {
         settings,
         stage: &stage,
         frame: &full_scale_object(),
-        seconds: 0.,
-        source_seconds: 0.,
-        duration: 1.,
+        timeline: STILL,
+        index: 0,
     };
     let object = stage.camera.project(
         crate::scene3d::scene::object_world_position(POSITION),
@@ -527,9 +523,12 @@ fn hdr_lyrics_and_album_use_independent_white_and_peak() {
             settings: &c,
             stage: &stage,
             frame: &crate::backend::offline::Picture::default(),
-            seconds: 0.,
-            source_seconds: 1.,
-            duration: 2.,
+            timeline: super::Timeline {
+                start: 48_000,
+                end: 3 * 48_000,
+                ..STILL
+            },
+            index: 0,
         };
         let out = ctx.run_ui(
             egui::RawInput {

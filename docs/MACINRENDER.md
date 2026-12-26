@@ -149,7 +149,7 @@ SAF HRTF 和内置房间共用约克大学 SADIE II D1（Neumann KU100）48 kHz 
 AC-4 Scene 的 `screen_factor` 按 Core 的 ADM 导出规则转换成 `screenRef`。房间流保留初始标记及其变化，
 包括 seek 裁剪后的首帧。
 
-切换渲染器、HRIR、比例或屏幕需要新会话。播放中只换房间时，运行中的会话通过
+切换渲染器、对象输入、虚拟扬声器的布局、HRIR、比例或屏幕需要新会话。播放中只换房间时，运行中的会话通过
 `adm_scene_stream_switch_room` 后台准备并交叉淡化。
 
 ### 播放
@@ -160,7 +160,7 @@ AC-4 Scene 的 `screen_factor` 按 Core 的 ADM 导出规则转换成 `screenRef
 `adm_room_config_t.hrir_manifest` 传入；会话经 `adm_create_scene_stream_with_room_quality` 创建，房间包用
 `adm_room_load` 载入、调用返回即释放（上游的流与切换请求各自持有所需的包）。Light 档需要 C ABI 1.51。
 
-- **Room quality** 支持 Light acoustics (lower load)（默认，`light`）和 Full acoustics (higher load)（`realtime`）。
+- **Room quality** 支持 Light（默认，`light`）和 Full（`realtime`）。
   Light 使用较短的滤波器、二阶早反射和单晚场以减少计算量。Realtime 保留完整滤波器和多锚点晚场。
   切换档位会准备新的播放会话。
 - **早反射与晚场电平**是可热切换的房间参数。晚场增益通过 C ABI 1.52 的 `late_level_db` 传入，完全静音时将播放用清单的 `late_energy` 置零。早反射按各频带剩余反射能量乘以 `10^(dB/10)`，每次反射最多保留全部入射能量。空间包的 `early_scatter` FIR 按振幅增益缩放，早场静音时写为零。后台从原始包准备临时清单，校验原资产并保留原 HRIR 绑定，两项 0 dB 时直接使用原始清单。
@@ -171,12 +171,47 @@ AC-4 Scene 的 `screen_factor` 按 Core 的 ADM 导出规则转换成 `screenRef
   已验证的包，向当前播放 epoch 提交请求。播放器在 `applied_revision` 确认后保存新路径并更新房间视图，
   暂停时仍可显示准备失败。跳转或节目结束取消尚未生效的请求时，界面报告取消并保留已应用的设置。
   Core 在跳转时保留已经开始交叉淡化的房间，播放器也会接受该应用版本。换房沿用会话创建时的档位、HRIR、比例和屏幕。
-- **会话复用。** `replace_source` 换曲时比较会话固定的 HRIR 绑定、档位、比例和屏幕。房间包和早晚场电平通过 `switch` 更新。
+- **会话复用。** `replace_source` 换曲时比较会话固定的 HRIR 绑定、档位、比例、屏幕和虚拟扬声器的布局。房间包和早晚场电平通过 `switch` 更新。
 - **尾声。** 房间的混响在节目结束后继续播放，`presented` 会超过节目长度（合成房间约 4441 帧），播放头仍封顶在
   节目末尾。`probe_player_renderer` 对房间会话允许 `presented` 超过换算后的节目长度。
 - **测试。** crate 的 `room_tests` 与 `backend::controller` 的房间用例用上游 checkout 里的合成房间
   `tests/fixtures/room/synthetic`（构建脚本经 `MACINRENDER_CORE_SOURCE` 交给测试），在定时 null 输出上
   覆盖创建、对象与 LFE、自动与固定比例、播放中与暂停时换房、缺失的包、44.1 kHz 输入、96 kHz 房间和重采样队列重试。
+
+### 虚拟扬声器
+
+`room_objects`（`direct` / `speakers`，缺省 `direct`）决定对象直接作为房间里的声源，还是先混到一组固定扬声器；`room_speakers`
+是那组扬声器的布局（7.1.4、9.1.6、22.2，缺省 7.1.4），与系统输出的 `layout` 无关。两个字段取缺省值时不写入设置，
+因为响度缓存以序列化后的设置为键，已有的测量结果要继续有效。`OutputSettings::virtual_speakers` 给出选中的布局，
+`speakers_for(scene)` 再排除离散声道节目：它们自带扬声器，仍走原来的 DirectSpeakers 路径。
+
+- **混音在绑定层。** `RoomSettings::speakers` 选布局，对象场景用 `Session::configure_on_speakers` 建立 generation，
+  `speaker_array.rs` 的 `SpeakerMix` 用 Core 的 `mradm_render::live_triple_balance` 混音（与系统输出同一个声像器，不做尺寸扩散，也不加平滑）。
+  布局的声道顺序取自 Core 的标准布局，与 APAC 固定布局的声道顺序和标签一致，有测试固定这一点。
+- **房间收到完整的阵列。** 全频声道是带标签和标称位置的 DirectSpeakers，再加 LFE，恰好 12、16 或 24 路。Core 只在这种 generation
+  里、并且使用自动比例时才套用房间包的逐箱校准，所以缺少的 LFE 也要占一路静音，`room_fixed_scale` 在这个模式下总是 `None`。
+  站在扬声器位置上的对象，与离散声道节目里那一路的输出相差不超过 1e-6。
+- **先混音，后重采样。** 混音用节目的采样率，之后才进入换算到房间采样率的转换器。Core 的 Triple Balance 只在 48 kHz 提供 22.2，
+  所以 22.2 只能播放 48 kHz 的节目，与房间的采样率无关。`validate_source` 在准备新输出之前就拒绝不合适的组合，原来的输出继续播放。
+- **背压。** 声像器每混一块就向前走一步，被拒绝的块不能再混一次。`Session::submit` 先确认流或转换器装得下这一块（流的输入队列为
+  `INPUT_QUEUE` = 32768 帧），装不下就在混音之前返回 `false`。测试比较了队列始终很空和始终很满两种提交方式，输出逐位相同。
+- **元数据。** `TripleBalanceMetadata` 在这里总是启用修正，不看系统输出的 Metadata compatibility 开关：坐标夹到声像器的范围内
+  （7.1.4 和 9.1.6 的 z 不小于 0），渐变越界处补上拐点，去掉头部锁定。屏幕映射原本由房间完成，声像器没有屏幕，
+  因此混音前按解码器的原始时间轴取出运动中的位置，再逐样本用 `ScreenMapping::scene_position` 映射到重放屏幕。
+  静止段只提交变化点，切换屏幕参考保留原有的位置和增益渐变。映射后不再带屏幕标记。
+- **LFE** 绕过对象混音。只有一路的布局把两路 LFE 等功率合成一路。22.2 保留两个输入槽位，房间有独立低音箱时将单路 LFE 等功率复制到两路。共用低频通道时单路只送一次，双路按离散 22.2 的规则归一化。
+- **按声道电平** 经 `room_channels` 绑定到虚拟扬声器的声源编号。换曲时 `same_room_channels` 比较两首节目得到的
+  `source_levels_json`，相同就沿用会话：对象节目和同布局的离散节目可以在一个会话里交替播放。
+- **文件内切换布局** 时，导出和响度分析也逐段比较声源编号与电平的对应关系。映射变化时先拉取到按房间采样率换算的绝对边界，
+  在该处重新绑定房间，保留耳机补偿的滤波状态。下一段从同一时刻开始，旧房间的混响尾声不占用下一段的时间。
+  预览和导出画面逐块识别离散声道，后续的对象段沿用打开导出窗口时选择的显示方式。
+- **画面。** `Session::mixed` 返回最近一块里每只扬声器播放的 PCM，在进入房间之前。`mixed_block` 把它变成一个离散声道的 Scene block：
+  声道名来自 `FixedLayout`，LFE 沿用音源的编号和元数据，去掉曲目响度增益，低于 −160 dBFS 的样本归零
+  （声像器的舍入残差约为 1e-16，不归零表头就永远停不下来）。它与对象共用 `MetadataFrame` 历史，在同一个呈现时刻写入第二面镜像
+  （`Views::speakers`）。偏好 `speakers_on_stage`（默认开）决定舞台读哪一面，切换时表头重新计量。
+  导出的画面可能没有音频会话，所以 `offline::Pictures::Speakers` 用 `StageMix` 单独混一遍。
+- **看原始对象时** `RoomView::played_by_speakers` 让头部锁定的对象留在房间里，方盒视图和导出画面同样不再随头旋转它们。
+- **计算量。** 用内置房间离线渲染 16 个对象的 Demo（Light 档），7.1.4 的耗时略低于直接渲染，9.1.6 相当，22.2 多两到三成。混音约占 7.1.4 总耗时的五分之一。
 
 房间视图仍在播放器里按上游规则重算放置，因为画面要对齐设备的呈现位置：`Control::room_source` 包装的
 `adm_scene_stream_room_source_json` 是渲染线程每渲染完一块后取的快照，时刻是那一块的末尾，比正在听到的
@@ -184,6 +219,7 @@ AC-4 Scene 的 `screen_factor` 按 Core 的 ADM 导出规则转换成 `screenRef
 `backend::macinrender::tests::the_room_view_places_every_source_where_the_room_renderer_does` 在合成房间里
 放 7 个声源（正前、越过墙角、地板以下、头顶、左上、耳朵处、头部锁定），在自动、1.5 m、4.0 m 三种比例下
 渲染到结束，要求 `RoomView::place` 与渲染器给出的位置相差不超过 1e-5 世界单位（比例偏 1% 即失败）。
+`calibrated_room_view_places_each_speaker_at_its_rendered_position` 在内置房间里对三种布局的离散声道和虚拟扬声器做同样的核对。
 上游若在快照里带上它对应的采样位置，就可以按呈现位置直接读取。
 
 ## 耳机补偿（HpTF）
@@ -294,13 +330,13 @@ C ABI 1.50 的 `adm_scene_output_set_hptf_stereo_ex`（左右各一个文件）�
 准备失败时，控制器恢复上次被接受的完整 HpTF 设置，包括旁路状态和两个方案，避免把一侧的文件写入另一套配置。新输出尚无已接受的配置时保持旁路，文件选择保留供修正。
 `active_hptf` 对照运行中的修订号返回正在生效的左右路径。共享模式下两者相同。
 
-「Save as profile…」在分耳时每耳各写一份（来源相同则只写一份、两耳共用），文件导入改为
+「Save as…」在分耳时每耳各写一份（来源相同则只写一份、两耳共用），文件导入改为
 `Catalog::refresh(Vec<PathBuf>)` 按序导入多份，`hptf_targets` 记下每份对应哪只耳朵；选中与旋钮归零仍是同一次 settings 变更。
 每份文件单独暂存，导入器负责处理目标目录重名。批次失败时会回滚本次创建的文件。
 
 ### 存成 profile
 
-「Save as profile…」把 profile 加调整写成一份普通的 ParametricEQ 文件，经**现有的导入路径**进 `hptf/`，
+「Save as…」把 profile 加调整写成一份普通的 ParametricEQ 文件，经**现有的导入路径**进 `hptf/`，
 选中它，旋钮归零。调好的设置于是变成一份正常的、有哈希有索引、可以拷给别人的 profile，而不是
 `settings.json` 里两个别人看不见的数。
 
@@ -392,18 +428,43 @@ Player 调用 `semantic_complete(SemanticScope::Spatial)` 保留非耳机语义�
 Degraded 红。Tracking 期间 `sync_output` 额外请求 33 ms 重绘——传感器在不播放时照样转，否则听者小人
 和朝向盘都落在 2 秒心跳上。
 
-全局按键（`R` 回正、`H` 暂停跟随、方向键转头，`Shift` 为细步长）在面板之前读取，且仅当
-`egui_wants_keyboard_input()` 为假，即无任何控件持有键盘焦点时；`consume_key` 取走该次按下，
-使同一帧后绘的控件收不到。`consume_key` 对多出的 `Shift`/`Alt` 也匹配，因此细步长必须先判。
-方向键与拖动都走 `manual_head`，其本身即切换到 Manual——这正是从 AirPods 接管的方式；选中 PoseBridge
-时拒绝转动（下一采样即覆盖），但接受回正，那是重建传感器参考。roll 不在任何按键或拖动轴上。
+全局按键（默认 `R` 回正、`H` 暂停跟随、方向键转头，`Shift` 为细步长）从 `shortcuts::Shortcuts` 里查，用户可以改。
+它们在面板之前读取。窗口失焦、菜单或模态对话框打开时，主窗口让出按键。听者按键还要求 `egui_wants_keyboard_input()` 为假，即无任何控件持有键盘焦点。应答过的按下从输入里取走，
+使同一帧后绘的控件收不到。修饰键必须完全一致，只有转头的键多一个 `Shift` 时算细步长。按住不放时转头连续进行，回正和暂停只算一次。
+同一帧中的按键按输入顺序生效，只合并相邻的转头步进。手动回中和转头共用姿态修订号，头追线程在下一次采样时采用最后请求的角度。
+转头的按键与拖动都走 `manual_head`，可切换到 Manual 并从 AirPods 接管朝向。选中 PoseBridge 或 OSC
+时禁用手动转动，回正只重建传感器参考。roll 不在任何按键或拖动轴上。
 
-`H` 只在头追线程的 `Desired::held_pose` 中保存当前呈现姿态，不改 `HeadSource` 或持久设置。
-暂停期间 AirPods/PoseBridge 继续采样并保持参考，线程向场景及音频输出发布同一个冻结姿态，状态为
+暂停键（默认 `H`）只在头追线程的 `Desired::held_pose` 中保存当前呈现姿态，不改 `HeadSource` 或持久设置。
+暂停期间 AirPods、PoseBridge 和 OSC 继续采样并保持参考，线程向场景及音频输出发布同一个冻结姿态，状态为
 `HeadStatus::Held`。再次按下后恢复当前采样；手动调整、回正、改变来源或停用播放器头控会清除暂停。
-固定朝向来源下 `H` 不改变任何状态。
+固定朝向来源下它不改变任何状态。
 
 几何与角度算术在 `src/app/head_puck.rs`，不受输出门控，测试随 `cargo test` 在所有平台运行。
+
+### 听者视角的朝向
+
+舞台的听者视角（`src/app/listener_view.rs`）根据朝向来源处理拖动。
+
+- **手动、固定或未接入传感器的 Automatic**。拖动走 `Command::Turn`，与朝向盘共用手动控制。
+  镜头松手后和下一次方向键操作都从最后请求的角度继续。这样头追线程约 24 ms 的平滑过程不会把画面拉回旧位置。
+- **AirPods、PoseBridge、OSC 或已开始追踪的 Automatic**。每帧取一次头追线程发布的姿态，平滑后用它放置头部锁定对象并驱动镜头。
+  拖动只给镜头加偏航和俯仰偏移，翻滚仍取传感器的读数。传感器继续采样，音频参考方向不变。
+  `H` 暂停和恢复时保留偏移。双击场景空白处或再点 POV 可以清除偏移，`R` 和回中按钮还会重建传感器参考。
+  离开 POV 或切换来源时清除偏移。持续更新的头姿和临时偏移不写入偏好，避免其他设置一直等不到 500 ms 的保存间隔。
+- **系统空间音频或纯预览**。拖动只改变镜头朝向，松手后保留角度，双击或再点 POV 回正。
+
+POV 追踪期间每次绘制都请求下一帧。`DeliveryCadence` 只在 PoseBridge 或 OSC 收到新数据时估算交付间隔，
+AirPods 采用运动接口的轮询间隔。画面在最近一个间隔内按各帧的实际时长对四元数做球面插值和加权平均，
+窗口限制在 16–64 ms。匀速转动的额外视觉延迟约为半个窗口。暂停跟随、数据过期、回中或离开视角时清空历史。
+鼠标偏移在平滑后叠加。音频输出、头追诊断和离线导出均不经过这一步。
+
+离线会话没有头追线程，朝向由 `OfflineSession::face` 设置。渲染器在取下一个输入块时才取走新朝向，
+所以要先确认已经送入原生队列的样本全部渲染完（`adm_scene_stream_get_status` 的 `queued_input_samples` 为零），再设置朝向并提交下一块。
+Room 需要重采样时，sinc 滤波器还会暂存前一块。朝向变化随对应的 `Span` 一起排队，在转换后的 PCM 即将进入原生队列时
+才执行上述检查。重试和排空尾部时也沿用该块自己的朝向。
+转头的位置因此与渲染快慢无关。朝向不变时不等待，静止视角和外部视角不付这个代价。设置朝向后的一段时间内渲染器改用较短的内部分块，
+同一次导出重跑时末位舍入可能不同，差值在 −150 dB 以下。
 
 ## macOS 控制中心 Atmos 标识辅助
 
@@ -483,7 +544,7 @@ FFT 工作区、卷积尾部及对象状态仍由每个渲染器独立持有。
 频域 HRTF、预计算幅度与压缩插值表；离线 SAF spreader 仍保留其需要的时域数据。以 48 kHz、777 方向、
 双耳各 1024 taps 的数据集计算，每份实时缓存可释放约 6.1 MiB 原始数据，释放操作不改变已准备好的滤波器或采样精度。
 头追改变预渲染上限时，生产端与消费端使用同一个有效起播门槛；已有缓冲达到新上限也会立即发布就绪，
-避免循环重启时停在零帧并等待头追更新超时。输出尚在缓冲时，状态栏会明确显示缓冲状态。
+避免循环重启时停在零帧并等待头追更新超时。输出缓冲超过一秒时，舞台会显示缓冲消息。
 原生采集在自己的 NSOperationQueue 接收传感器回调，Rust 只轮询快照；停止时先排空回调。
 
 独立头部控制线程使用 canonical X-right/Y-front/Z-up 四元数，yaw 绕 Z、pitch 绕 X、roll 绕 Y，
@@ -534,7 +595,7 @@ Core 的一致性 CI 把锁定提交的 PCM 用例（离线矩阵，Scene 双耳
 ThinLTO 和 `codegen-units = 1` 不改变 Rust 的浮点语义，不在此列。这些检查不等于让播放器的安装包跑一遍
 一致性矩阵；它们只保证链进来的是 Core 验收过的那份代码路径。
 
-**升级 Core 改同一个提交的两处**：`crates/macinrender/Cargo.toml` 的 `mradm-capi` 与 `mradm-islands-sys`，
+**升级 Core 改同一个提交的两处**：`crates/macinrender/Cargo.toml` 的 `mradm-*` 各项（`mradm-capi`、`mradm-dsp`、`mradm-scene`、`mradm-render`、`mradm-islands-sys`），
 以及根 `Cargo.toml` `[patch.crates-io]` 的六项。`scripts/prepare_inputs.py` 从 `mradm-capi` 读出该提交，
 检出到 `.ci-inputs/macinrender` 供安装包取许可证原文；打包时要求它与 Cargo 实际链接的检出是同一提交。
 
@@ -559,10 +620,28 @@ MSVC 构建会自动查找 `rc.exe`。
 首次检测到支持设备时可能出现系统运动权限提示。实际三轴方向还应通过 AirPods 真机听验确认。
 
 
+## OSC 外部头追
+
+`HeadSource::Osc` 与内置设备库相互独立。只在输出允许播放器控制朝向且用户选择 OSC 时绑定 UDP，
+默认监听 `127.0.0.1:8000`。允许网络接收时改为 `0.0.0.0`，此开关不写入偏好。
+朝向线程以非阻塞方式读取，每轮最多处理 64 个数据报，采用最后一条有效姿态。端口冲突或接收错误会显示状态，
+每秒重试一次。更换端口、监听范围、来源或停用头控都会关闭原套接字并清除回中参考。
+
+每包只接受一条 28 字节的 [OSC 1.0 消息](https://opensoundcontrol.stanford.edu/spec-1_0.html)，
+地址 `/ypr`，类型 `,fff`，三个有限的 float32 大端度数。地址和旋转语义按
+[PoseBridge 的 Dolby Atmos Renderer 输出](https://github.com/SakuzyPeng/PoseBridge/blob/bfac1ecaa2a41ae8229b06253d0afde31d0b3f4a/docs/dolby.md)。
+后／右／上基底中的世界到头部旋转 `Rz(-yaw) Ry(-pitch) Rx(roll)`，换基并取逆得到右／前／上基底中的
+`Ry(roll) Rx(pitch) Rz(yaw)`。在四元数上做相对回中和平滑，保留俯仰极点，最后按播放器的 ZXY 顺序输出。
+
+首包沿用发送端参考。仅在追踪有效时用 `R` 设本地参考，`H` 保持期间继续收包。消息没有采样时钟或序号，
+以本机读到有效报文的时间计算超时。平滑默认 10 ms（0–50 ms），超时默认 100 ms（50–500 ms）。
+相同角度的新报文也刷新渲染保活。超时后冻结已经呈现的姿态并停止保活，收到有效报文才恢复。
+Windows 仅在有效追踪期间请求 1 ms 定时精度。使用方法见[操作手册](MANUAL.md#osc-头追)。
+
 ## PoseBridge 内置设备头追
 
-默认 `posebridge` feature 在 macOS/Windows 直接静态编入公开仓库的 `posebridge-core` 0.4，
-锁定 Git 提交；不运行 CLI、不加载 PoseBridge DLL，也不开放 OSC 端口。
+默认 `posebridge` feature 在 macOS/Windows 直接静态编入公开仓库的 `posebridge-core` 0.7，
+锁定 Git 提交。选择内置 PoseBridge 来源时不运行 CLI、不加载 PoseBridge DLL，也不开放 OSC 端口。
 `posebridge-device` 工作线程串行管理 Controller、只读检查和显式控制，GUI 只发命令。
 扫描/寄存器操作/取消不会进入音频回调；最新姿态经头追线程复用 Scene setter 与 Windows 对象输出。
 

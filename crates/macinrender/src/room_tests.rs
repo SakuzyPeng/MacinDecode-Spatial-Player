@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 mod field_levels;
+mod virtual_speakers;
 
 fn fixture(name: &str) -> String {
     let path: PathBuf = [
@@ -37,6 +38,7 @@ fn room(metres_per_unit: Option<f64>) -> RendererSettings {
             quality: RoomQuality::Light,
             metres_per_unit,
             screens: None,
+            speakers: None,
         }),
     }
 }

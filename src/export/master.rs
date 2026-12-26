@@ -254,7 +254,7 @@ fn request(
         assets.lyrics.is_some()
     );
     let compact_palette = style.map(|style| palette(stream, style)).transpose()?;
-    let base = Camera::from_state(settings.base_camera.unwrap_or(prefs.camera));
+    let base = Camera::from_state(settings.base_camera.unwrap_or(prefs.camera)).exterior();
     let base = if compact {
         base.with_angles(base.azimuth_degrees(), 26.)
     } else {
@@ -273,8 +273,7 @@ fn request(
         camera.ortho_height()
     );
     let stage = Stage {
-        track_numbers: true,
-        compact_palette,
+        master: Some(super::composition::MasterView { compact_palette }),
         title: assets.title.clone(),
         assets: Some(Arc::new(assets)),
         camera,
@@ -302,6 +301,21 @@ fn request(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn master_orbit_restores_the_exterior_angles_from_a_saved_listener_view() {
+        let mut camera = Camera::default().with_angles(37., 26.);
+        camera.apply_preset(crate::scene3d::camera::Preset::Listener, 16. / 9.);
+        camera.advance(9.);
+        camera.look([90., -30., 0.]);
+        let saved = camera.state();
+        let restored = Camera::from_state(saved);
+        assert!(restored.is_listener());
+        let orbit = restored.exterior();
+        assert!(orbit.listener_pose().is_none());
+        assert!((orbit.azimuth_degrees() - 37.).abs() < 1e-4);
+        assert!((orbit.elevation_degrees() - 26.).abs() < 1e-4);
+    }
 
     #[test]
     fn amber_palette_separates_leads_from_their_returns() {

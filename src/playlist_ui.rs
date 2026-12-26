@@ -1,6 +1,8 @@
 //! Playlist widgets emit commands; they never open media or write storage.
-use crate::app::library_grid::Tracks;
+use crate::app::files;
+use crate::app::library_grid::{self, Tracks};
 use crate::cover_textures::CoverTextures;
+use crate::library::{Removal, catalog::Catalog};
 mod manager;
 use crate::i18n::tr;
 use crate::library::Mutation;
@@ -12,7 +14,7 @@ use crate::playlist::{
     PlaylistSummary,
 };
 use crate::theme;
-use crate::ui_kit::table;
+use crate::ui_kit::{menu, table};
 use eframe::egui;
 pub(crate) use manager::management;
 use std::collections::HashSet;
@@ -30,7 +32,8 @@ pub enum Action {
     CancelMeasurement(PlaylistId),
     Add,
     Play(EntryId),
-    ManageVersions(MediaId),
+    PlayNext(Vec<MediaId>),
+    FileDialog(files::Dialog),
     Remove,
     Retry(EntryId),
     Relocate(MediaId),
@@ -128,7 +131,8 @@ pub fn contents(
     // Buttons consume Enter during interaction. Capture it before drawing the
     // rows, and retain keyboard focus independently of pointer hover.
     let enter_pressed = ui.input(|input| input.key_pressed(egui::Key::Enter));
-    let keyboard_allowed = !egui::Popup::is_any_open(ui.ctx());
+    let keyboard_allowed =
+        !menu::has_keys(ui.ctx()) && ui.memory(|m| m.top_modal_layer().is_none());
     ui.scope_builder(
         egui::UiBuilder::new()
             .max_rect(rect)
@@ -174,13 +178,13 @@ pub fn contents(
             let columns = Columns::of(rect, tracks);
             paint_header(ui, rect, &columns);
             ui.allocate_exact_size(
-                egui::vec2(rect.width(), table::HEADER),
+                egui::vec2(rect.width(), library_grid::FILE_HEIGHT),
                 egui::Sense::hover(),
             );
 
             let mut scroll = egui::ScrollArea::vertical()
                 .id_salt(("playlist-rows", list.summary.id.0))
-                .max_height((rect.height() - table::HEADER).max(0.0))
+                .max_height((rect.height() - library_grid::FILE_HEIGHT).max(0.0))
                 .auto_shrink([false, false]);
             if browse.restore_scroll {
                 let index = browse
@@ -191,45 +195,50 @@ pub fn contents(
                     .unwrap_or(0);
                 scroll = scroll.vertical_scroll_offset(
                     // A saved offset can refer to the old, taller rows.
-                    table::top(index)
+                    library_grid::file_top(index)
                         + browse
                             .saved
                             .scroll_offset
-                            .clamp(0.0, table::height(index) - 1.0),
+                            .clamp(0.0, library_grid::FILE_HEIGHT - 1.0),
                 );
                 browse.restore_scroll = false;
             }
             let mut row_focused = false;
-            let adjust = table::scroll_origin_adjustment(ui, rect.top() + table::HEADER);
+            // The queue can be a copy of this list. Then the file that plays
+            // is marked here as well.
+            let follows = |id| {
+                let playing = library.playing.as_ref();
+                id == list.summary.id
+                    || playing.is_some_and(|p| p.summary.now_playing && p.summary.id == id)
+            };
+            let current = cursor
+                .filter(|cursor| cursor.attached && cursor.playlist.is_some_and(follows))
+                .map(|cursor| cursor.entry.media);
+            let adjust =
+                table::scroll_origin_adjustment(ui, rect.top() + library_grid::FILE_HEIGHT);
             let output = scroll.show_viewport(ui, |ui, viewport| {
                 ui.add_space(adjust);
-                for index in table::visible(ui, viewport, list.entries.len()) {
+                if egui::DragAndDrop::has_payload_of_type::<DragEntries>(ui.ctx()) {
+                    table::scroll_at_edges(ui);
+                }
+                for index in library_grid::visible_files(ui, viewport, list.entries.len()) {
                     let entry = &list.entries[index];
                     let missing = library.file_missing(entry);
                     let error = library
                         .media_errors
                         .get(&entry.media)
                         .map_or(entry.error.as_ref(), Option::as_ref);
-                    let playing = cursor.is_some_and(|c| {
-                        c.attached && c.playlist == Some(list.summary.id) && c.entry.id == entry.id
-                    });
+                    let playing = current == Some(entry.media);
                     let info = library
                         .media_info
                         .get(&entry.media)
                         .or(entry.info.as_ref())
                         .map(std::sync::Arc::as_ref);
-                    let editions =
-                        library
-                            .catalog
-                            .version_for(entry.media)
-                            .and_then(|(index, version)| {
-                                let song = &library.catalog.songs[index];
-                                song.multiple_files().then_some((song, version))
-                            });
+                    let song = library.catalog.track(entry.media);
                     let response = ui
                         .push_id(entry.id.0, |ui| {
                             let (rect, response) = ui.allocate_exact_size(
-                                egui::vec2(ui.available_width(), table::height(index)),
+                                egui::vec2(ui.available_width(), library_grid::FILE_HEIGHT),
                                 egui::Sense::click_and_drag(),
                             );
                             let selected = browse.selected.contains(&entry.id);
@@ -252,7 +261,8 @@ pub fn contents(
                                     &Row {
                                         number: index + 1,
                                         path: entry.source.path(),
-                                        editions,
+                                        catalog: &library.catalog,
+                                        media: entry.media,
                                         info,
                                         selected,
                                         playing,
@@ -262,25 +272,6 @@ pub fn contents(
                                     },
                                     covers,
                                 );
-                                if editions.is_some() {
-                                    let trigger = ui
-                                        .interact(
-                                            cell(columns.version, rect),
-                                            response.id.with("versions"),
-                                            egui::Sense::click(),
-                                        )
-                                        .on_hover_cursor(egui::CursorIcon::PointingHand);
-                                    trigger.widget_info(|| {
-                                        egui::WidgetInfo::labeled(
-                                            egui::WidgetType::ComboBox,
-                                            true,
-                                            tr::library_versions(),
-                                        )
-                                    });
-                                    if trigger.clicked() {
-                                        actions.push(Action::ManageVersions(entry.media));
-                                    }
-                                }
                             }
                             response
                         })
@@ -290,7 +281,12 @@ pub fn contents(
                         response.request_focus();
                         if !enter_pressed {
                             let modifiers = ui.input(|i| i.modifiers);
-                            browse.select(list, entry.id, modifiers.command, modifiers.shift);
+                            browse.select(
+                                list,
+                                entry.id,
+                                modifiers.command || modifiers.ctrl,
+                                modifiers.shift,
+                            );
                         }
                     }
                     // A second click on Locate must never start playback.
@@ -307,42 +303,126 @@ pub fn contents(
                     if response.secondary_clicked() && !browse.selected.contains(&entry.id) {
                         browse.select(list, entry.id, false, false);
                     }
-                    response.context_menu(|ui| {
-                        if ui.button(tr::playlist_play()).clicked() {
-                            actions.push(Action::Play(entry.id));
+                    menu::context(&response, |ui| {
+                        let selected = list
+                            .entries
+                            .iter()
+                            .filter(|e| browse.selected.contains(&e.id))
+                            .collect::<Vec<_>>();
+                        let multi = selected.len() > 1;
+                        if multi {
+                            menu::heading(ui, &tr::playlist_selected_count(selected.len()));
+                        }
+                        let play = if multi {
+                            tr::library_play_selection()
+                        } else {
+                            tr::playlist_play()
+                        };
+                        let playable: Vec<_> = selected
+                            .iter()
+                            .filter(|e| !library.file_missing(e))
+                            .map(|e| e.media)
+                            .collect();
+                        if menu::item_enabled(ui, &play, !playable.is_empty()).clicked() {
+                            if multi {
+                                let media = playable.clone();
+                                actions.push(Action::Mutate(Mutation::PlayNow { media, start: 0 }));
+                            } else {
+                                actions.push(Action::Play(entry.id));
+                            }
                             ui.close();
                         }
-                        if ui.button(tr::playlist_retry_media()).clicked() {
-                            actions.push(Action::Retry(entry.id));
-                            ui.close();
-                        }
-                        if library.catalog.version_for(entry.media).is_some()
-                            && ui.button(tr::library_manage_versions()).clicked()
+                        actions.extend(files::play_next_item(ui, playable));
+                        if !multi
+                            && let Some(track) = song
+                            && track.siblings.len() > 1
                         {
-                            actions.push(Action::ManageVersions(entry.media));
-                            ui.close();
+                            menu::sub(ui, &tr::library_audition(), |ui| {
+                                let versions = &library.catalog.songs[track.siblings.clone()];
+                                if let Some(chosen) = audition_choice(ui, versions, entry.media) {
+                                    let mut media: Vec<_> =
+                                        list.entries.iter().map(|e| e.media).collect();
+                                    media[index] = chosen;
+                                    actions.push(Action::Mutate(Mutation::PlayNow {
+                                        media,
+                                        start: index,
+                                    }));
+                                    ui.close();
+                                }
+                            });
                         }
-                        if ui.button(tr::playlist_open_folder()).clicked() {
+                        for (label, remove) in [
+                            (tr::playlist_copy_to(), false),
+                            (tr::playlist_move_to(), true),
+                        ] {
+                            if remove && list.summary.now_playing {
+                                continue;
+                            }
+                            menu::sub(ui, &label, |ui| {
+                                if let Some(action) = files::destinations(
+                                    ui,
+                                    &library.summaries,
+                                    Some(list.summary.id),
+                                    remove,
+                                    || selected.iter().map(|e| e.media).collect(),
+                                ) {
+                                    actions.push(action);
+                                }
+                            });
+                        }
+                        menu::rule(ui);
+                        if menu::item(ui, &tr::playlist_open_folder()).clicked() {
                             actions
                                 .push(Action::OpenContainingFolder(entry.source.path().to_owned()));
                             ui.close();
                         }
-                        if ui.button(tr::playlist_locate()).clicked() {
-                            actions.push(Action::Relocate(entry.media));
-                            ui.close();
+                        if !multi {
+                            if menu::item(ui, &tr::library_copy_path()).clicked() {
+                                ui.ctx()
+                                    .copy_text(entry.source.path().to_string_lossy().into_owned());
+                                ui.close();
+                            }
+                            if menu::item(ui, &tr::playlist_retry_media()).clicked() {
+                                actions.push(Action::Retry(entry.id));
+                                ui.close();
+                            }
+                            if menu::item(ui, &tr::playlist_locate()).clicked() {
+                                actions.push(Action::Relocate(entry.media));
+                                ui.close();
+                            }
                         }
-                        ui.separator();
+                        menu::rule(ui);
                         for (label, up) in [
                             (tr::playlist_move_up(), true),
                             (tr::playlist_move_down(), false),
                         ] {
-                            if ui.button(label).clicked() {
+                            if menu::item(ui, &label).clicked() {
                                 actions.push(Action::MoveSelection(up));
                                 ui.close();
                             }
                         }
-                        if ui.button(tr::playlist_remove_selected()).clicked() {
+                        menu::rule(ui);
+                        if menu::item(ui, &tr::library_remove_from_list()).clicked() {
                             actions.push(Action::Remove);
+                            ui.close();
+                        }
+                        let targets = selected
+                            .iter()
+                            .filter_map(|e| {
+                                library.catalog.track(e.media).filter(|s| {
+                                    s.file.path == e.source.path()
+                                        && files::can_trash(s)
+                                        && !library.file_missing(e)
+                                })
+                            })
+                            .collect::<Vec<_>>();
+                        let trash = files::removal_text(Removal::Trash);
+                        if menu::danger(ui, &trash, !targets.is_empty()).clicked() {
+                            actions.push(Action::FileDialog(files::Dialog::Remove {
+                                files: targets.iter().map(|s| s.file.clone()).collect(),
+                                mode: Removal::Trash,
+                                skipped: selected.len() - targets.len(),
+                            }));
                             ui.close();
                         }
                     });
@@ -381,9 +461,10 @@ pub fn contents(
                 }
             });
             paint_column_lines(ui, rect, &columns);
-            let top = table::index_at(output.state.offset.y);
+            let top = library_grid::file_index(output.state.offset.y);
             browse.saved.scroll_entry = list.entries.get(top).map(|e| e.id);
-            browse.saved.scroll_offset = (output.state.offset.y - table::top(top)).max(0.0);
+            browse.saved.scroll_offset =
+                (output.state.offset.y - library_grid::file_top(top)).max(0.0);
             // Only the empty space after the last row appends. The header
             // and the scrollbar must never accept a drop.
             let body = output.inner_rect;
@@ -404,11 +485,22 @@ pub fn contents(
                 });
             }
             if keyboard_allowed
+                && (ui.input(|i| i.key_pressed(egui::Key::Escape))
+                    || (end < body.bottom()
+                        && ui.rect_contains_pointer(body.with_min_y(end))
+                        && ui.input(|i| i.pointer.primary_clicked())))
+            {
+                browse.selected.clear();
+                browse.range_anchor = None;
+            }
+            if keyboard_allowed
                 && (row_focused
                     || (ui.rect_contains_pointer(rect) && !ui.ctx().egui_wants_keyboard_input()))
             {
                 ui.input(|input| {
-                    if input.modifiers.command && input.key_pressed(egui::Key::A) {
+                    if (input.modifiers.command || input.modifiers.ctrl)
+                        && input.key_pressed(egui::Key::A)
+                    {
                         browse.selected = list.entries.iter().map(|e| e.id).collect();
                     }
                     if enter_pressed && let Some(id) = browse.saved.focus {
@@ -426,148 +518,152 @@ pub fn contents(
     actions
 }
 
+/// Keep the explanation pinned while scrolling versions with wrapped paths.
+fn audition_choice(
+    ui: &mut egui::Ui,
+    versions: &[crate::library::catalog::Song],
+    current: MediaId,
+) -> Option<MediaId> {
+    menu::heading(ui, &tr::playlist_version_hint());
+    menu::scroll(ui, 14. * menu::ROW, |ui| {
+        let mut chosen = None;
+        for version in versions {
+            let file = &version.file;
+            if file.media == current {
+                continue;
+            }
+            let title = format!(
+                "{}   {}",
+                codec_label(&version.format),
+                crate::app::layout_text(&version.format),
+            );
+            if menu::file(
+                ui,
+                &title,
+                &file.path.display().to_string(),
+                !file.unavailable,
+            )
+            .clicked()
+            {
+                chosen = Some(file.media);
+            }
+        }
+        chosen
+    })
+}
+
 /// Folder management in Settings.
 pub fn folder_section(ui: &mut egui::Ui, folders: &Folders<'_>, actions: &mut Vec<Action>) {
-    use crate::app::settings_rows::{self as rows, Style};
-    let mut grid = rows::Rows::default();
-    let management = grid.row(ui, &tr::playlist_folder_actions());
-    let columns = rows::Columns::new(ui.max_rect());
-    let [buttons, count] = rows::at(ui, management, columns.control_end);
-    let [add, scan] = rows::at(ui, buttons, columns.control_mid);
-    if rows::action(ui, add, &tr::playlist_add_folder(), Style::Plain, true).clicked() {
+    use crate::app::settings_form::{self as form, Button, Setting};
+    let row = form::row(ui);
+    let labels = [tr::playlist_add_folder(), tr::playlist_scan_again()];
+    let [add, scan] = Setting::new(
+        &tr::playlist_folder_actions(),
+        &tr::playlist_folder_actions_note(),
+    )
+    .hint(&tr::playlist_library_folders_note())
+    .buttons(
+        ui,
+        row,
+        [
+            Button::new(&labels[0]),
+            Button::new(&labels[1]).enabled(!folders.roots.is_empty()),
+        ],
+    );
+    if add.clicked() {
         actions.push(Action::AddFolder);
     }
-    if rows::action(
-        ui,
-        scan,
-        &tr::playlist_scan_again(),
-        Style::Plain,
-        !folders.roots.is_empty(),
-    )
-    .clicked()
-    {
+    if scan.clicked() {
         actions.push(Action::Rescan);
     }
-    rows::text(
-        ui,
-        count,
-        &tr::settings_nav_folders(folders.roots.len()),
-        theme::LABEL,
-    )
-    .on_hover_text(tr::playlist_library_folders_note());
+    form::end_group(ui);
     if folders.roots.is_empty() {
-        let empty = grid.full(ui);
-        rows::text(ui, empty, &tr::playlist_no_folders(), theme::MUTED);
+        form::remark(ui, &tr::playlist_no_folders(), theme::LABEL);
     }
+    let remove = tr::playlist_remove_folder();
+    let mut cells = form::many(ui, folders.roots.len());
     for root in folders.roots {
         let name = root
             .path
             .file_name()
             .unwrap_or_else(|| root.path.as_os_str())
             .to_string_lossy();
-        let row = grid.row(ui, &name);
-        let [path, count, remove] = columns.actions(ui, row);
-        rows::text(ui, path, &root.path.display().to_string(), theme::TEXT);
-        rows::text(
-            ui,
-            count,
-            &tr::library_song_count(folders.counts.get(&root.id).copied().unwrap_or(0)),
-            theme::LABEL,
-        );
+        let path = root.path.display().to_string();
+        let count = folders.counts.get(&root.id).copied().unwrap_or(0);
+        let note = format!("{} · {path}", tr::library_song_count(count));
         ui.push_id(("library-root", root.id.0), |ui| {
-            if rows::action(
+            let [remove] = Setting::new(&name, &note).hint(&path).buttons(
                 ui,
-                remove,
-                &tr::playlist_remove_folder(),
-                Style::Danger,
-                true,
-            )
-            .on_hover_text(root.path.display().to_string())
-            .clicked()
-            {
+                cells.next(),
+                [Button::danger(&remove)],
+            );
+            if remove.clicked() {
                 actions.push(Action::Mutate(Mutation::RemoveRoot(root.id)));
             }
         });
     }
+    form::end_group(ui);
     if let Some(path) = folders.conflict {
-        let row = grid.full(ui);
-        let [note, merge] = rows::at(ui, row, columns.actions_start);
-        rows::text(ui, note, &path.display().to_string(), theme::WARNING);
-        if rows::action(
-            ui,
-            merge,
-            &tr::playlist_merge_folders(),
-            Style::Primary,
-            true,
+        let row = form::row(ui);
+        let merge = tr::playlist_merge_folders();
+        let [merge] = Setting::new(
+            &tr::playlist_contained_folders(),
+            &path.display().to_string(),
         )
-        .clicked()
-        {
+        .ink(theme::WARNING)
+        .buttons(ui, row, [Button::primary(&merge)]);
+        if merge.clicked() {
             actions.push(Action::MergeFolders(path.to_owned()));
         }
     }
-    draw_relink_rows(ui, &mut grid, folders.prompts, actions);
+    draw_relink_rows(ui, folders.prompts, actions);
 }
 
+/// Files that turned up with the audio of entries whose own file is gone.
 fn draw_relink_rows(
     ui: &mut egui::Ui,
-    grid: &mut crate::app::settings_rows::Rows,
     prompts: &[crate::library::RelinkPrompt],
     actions: &mut Vec<Action>,
 ) {
-    use crate::app::settings_rows::{self as rows, Style};
+    use crate::app::settings_form::{self as form, Button, Setting};
+    let labels = [tr::playlist_moved_dismiss(), tr::playlist_moved_merge()];
     for prompt in prompts {
         let (found, found_path) = &prompt.found;
-        let header = grid.full(ui);
-        ui.painter().rect_filled(
-            header.with_max_y(header.bottom() - 1.),
-            0.,
-            crate::ui_kit::WARNING_SOFT,
-        );
-        let title = rows::label(ui, header, &tr::playlist_moved_files());
-        rows::text(
-            ui,
-            title,
-            &tr::playlist_moved_found(found_path.display().to_string()),
-            theme::WARNING,
-        );
-        let note = grid.full(ui);
-        rows::text(ui, note, &tr::playlist_moved_note(), theme::LABEL);
+        let mut resolve = |from| {
+            actions.push(Action::Mutate(Mutation::ResolveRelink {
+                prompt: Box::new(prompt.clone()),
+                from,
+            }));
+        };
+        let row = form::row(ui);
+        let place = tr::playlist_moved_found(found_path.display().to_string());
+        ui.push_id(("relink", found.0), |ui| {
+            let [dismiss] = Setting::new(&tr::playlist_moved_files(), &place)
+                .ink(theme::WARNING)
+                .buttons(ui, row, [Button::new(&labels[0])]);
+            if dismiss.clicked() {
+                resolve(None);
+            }
+        });
+        form::remark(ui, &tr::playlist_moved_note(), theme::LABEL);
+        let mut cells = form::many(ui, prompt.missing.len());
         for (missing, path) in &prompt.missing {
-            let row = grid.full(ui);
-            let [path_cell, merge] = rows::at(ui, row, rows::Columns::new(row).actions_start);
-            rows::text(ui, path_cell, &path.display().to_string(), theme::TEXT);
+            let name = path.file_name().unwrap_or(path.as_os_str());
+            let place = path.display().to_string();
             ui.push_id(("relink", found.0, missing.0), |ui| {
-                if rows::action(ui, merge, &tr::playlist_moved_merge(), Style::Plain, true)
-                    .clicked()
-                {
-                    actions.push(Action::Mutate(Mutation::ResolveRelink {
-                        prompt: Box::new(prompt.clone()),
-                        from: Some(*missing),
-                    }));
+                let [merge] = Setting::new(&name.to_string_lossy(), &place).buttons(
+                    ui,
+                    cells.next(),
+                    [Button::new(&labels[1])],
+                );
+                if merge.clicked() {
+                    resolve(Some(*missing));
                 }
             });
         }
-        let dismiss = grid.full(ui);
-        if rows::action(
-            ui,
-            dismiss,
-            &tr::playlist_moved_dismiss(),
-            Style::Plain,
-            true,
-        )
-        .clicked()
-        {
-            actions.push(Action::Mutate(Mutation::ResolveRelink {
-                prompt: Box::new(prompt.clone()),
-                from: None,
-            }));
-        }
+        form::end_group(ui);
     }
 }
-
-/// The playlist as a ruled table (design A's A5): number, title with its
-/// cover, artist, album, version, layout/status and duration, under a header row.
-const COVER_SIDE: f32 = 28.0;
 
 #[allow(
     clippy::struct_excessive_bools,
@@ -576,10 +672,8 @@ const COVER_SIDE: f32 = 28.0;
 struct Row<'a> {
     number: usize,
     path: &'a Path,
-    editions: Option<(
-        &'a crate::library::catalog::Song,
-        &'a crate::library::catalog::Version,
-    )>,
+    catalog: &'a Catalog,
+    media: MediaId,
     info: Option<&'a MediaInfo>,
     selected: bool,
     playing: bool,
@@ -608,7 +702,7 @@ impl Columns {
         let album = tracks
             .show_album(body)
             .then(|| egui::Rangef::new(tracks.centre, tracks.version));
-        let number = egui::Rangef::new(body.left(), body.left() + 56.);
+        let number = egui::Rangef::new(body.left(), body.left() + library_grid::NUMBER_WIDTH);
         let title = egui::Rangef::new(
             number.max,
             artist.or(album).map_or(tracks.version, |r| r.min),
@@ -680,7 +774,10 @@ fn cell_text(
 /// even below its last row.
 fn paint_header(ui: &egui::Ui, table: egui::Rect, columns: &Columns) {
     let painter = ui.painter_at(table);
-    let header = egui::Rect::from_min_size(table.min, egui::vec2(table.width(), table::HEADER));
+    let header = egui::Rect::from_min_size(
+        table.min,
+        egui::vec2(table.width(), library_grid::FILE_HEIGHT),
+    );
     painter.rect_filled(header, egui::CornerRadius::ZERO, theme::SIDE);
     painter.hline(
         header.x_range(),
@@ -700,14 +797,25 @@ fn paint_header(ui: &egui::Ui, table: egui::Rect, columns: &Columns) {
         );
     };
     label(columns.number, "#".into(), true);
-    label(columns.title, tr::library_column_title(), false);
+    let title = cell(columns.title, header);
+    library_grid::heading(
+        &painter,
+        title.with_min_x(library_grid::cover(title).right()),
+        &tr::library_column_title(),
+        &tr::library_column_filename(),
+    );
     if let Some(range) = columns.artist {
         label(range, tr::library_column_artist(), false);
     }
     if let Some(range) = columns.album {
         label(range, tr::library_column_album(), false);
     }
-    label(columns.version, tr::library_column_version(), false);
+    library_grid::heading(
+        &painter,
+        cell(columns.version, header),
+        &tr::library_column_codec(),
+        &tr::library_column_bitrate(),
+    );
     label(columns.duration, tr::library_column_duration(), true);
     label(columns.status, tr::playlist_layout_status(), false);
 }
@@ -778,12 +886,25 @@ fn paint_row(
     let info = row.info.unwrap_or(&empty);
     // The title, beside a small cover.
     let title_cell = cell(columns.title, rect);
-    let cover = egui::Rect::from_min_size(
-        egui::pos2(title_cell.left() + 8.0, rect.center().y - COVER_SIDE / 2.0),
-        egui::vec2(COVER_SIDE, COVER_SIDE),
-    );
+    let cover = library_grid::cover(title_cell);
     paint_cover(ui, &painter, cover, row.info, covers);
-    let (title, title_from) = info.title(row.path);
+    let song = row
+        .catalog
+        .track(row.media)
+        .filter(|s| s.file.path == row.path);
+    let (title, title_from) = song.map_or_else(
+        || info.title(row.path),
+        |s| (std::borrow::Cow::Borrowed(s.title.as_str()), s.title_from),
+    );
+    let [heading, filename] = library_grid::lines(title_cell.with_min_x(cover.right()));
+    let filename_hovered = library_grid::filename(
+        &painter,
+        row.response,
+        filename,
+        row.path,
+        row.catalog,
+        song,
+    );
     let title_color = if row.missing || row.error.is_some() {
         theme::WARNING
     } else if row.playing {
@@ -796,14 +917,17 @@ fn paint_row(
     let mut tooltip = cell_text(
         Some(row.response),
         &painter,
-        title_cell.with_min_x(cover.right()),
+        heading,
         &title,
         egui::FontId::proportional(12.5),
         title_color,
         false,
     );
+    tooltip |= filename_hovered;
     if let Some(range) = columns.artist
-        && let Some(artist) = info.tags.performer()
+        && let Some(artist) = song
+            .and_then(|s| s.artist.named())
+            .or_else(|| info.tags.performer())
     {
         tooltip |= cell_text(
             Some(row.response),
@@ -816,7 +940,14 @@ fn paint_row(
         );
     }
     if let Some(range) = columns.album
-        && let Some((album, from)) = info.album(row.path)
+        && let Some((album, from)) = song
+            .and_then(|s| {
+                let a = &row.catalog.albums[s.album];
+                a.title
+                    .named()
+                    .map(|name| (std::borrow::Cow::Borrowed(name), a.title_from))
+            })
+            .or_else(|| info.album(row.path))
     {
         tooltip |= cell_text(
             Some(row.response),
@@ -832,34 +963,31 @@ fn paint_row(
             false,
         );
     }
-    if let Some(format) = row
-        .editions
-        .map(|(_, v)| &v.format)
-        .or(info.format.as_ref())
-    {
-        let badge = cell(columns.version, rect);
-        if let Some((song, version)) = row.editions {
-            cell_text(
-                None,
+    let format = song.map(|s| &s.format).or(info.format.as_ref());
+    if let Some(format) = format {
+        let mut badge = cell(columns.version, rect);
+        if let Some(rate) = format.data_rate_kbps {
+            let [first, second] = library_grid::lines(badge);
+            badge = first;
+            tooltip |= cell_text(
+                Some(row.response),
                 &painter,
-                badge.with_max_x(badge.right() - 12.),
-                &crate::app::version_text(song, version),
-                egui::FontId::proportional(12.),
-                theme::ACCENT_TEXT,
-                false,
-            );
-            crate::app::chevron(&painter, badge);
-        } else {
-            cell_text(
-                None,
-                &painter,
-                badge,
-                &codec_label(format),
-                egui::FontId::proportional(12.),
-                theme::TEXT_SECONDARY,
+                second,
+                &format!("{rate} kb/s"),
+                egui::FontId::proportional(11.),
+                theme::LABEL,
                 false,
             );
         }
+        tooltip |= cell_text(
+            Some(row.response),
+            &painter,
+            badge,
+            &codec_label(format),
+            egui::FontId::proportional(12.),
+            theme::TEXT_SECONDARY,
+            false,
+        );
         if let Some(duration) = format.duration_ms {
             cell_text(
                 None,
@@ -903,7 +1031,7 @@ fn paint_row(
             theme::WARNING,
             false,
         );
-    } else if let Some(format) = &info.format {
+    } else if let Some(format) = format {
         tooltip |= cell_text(
             Some(row.response),
             &painter,

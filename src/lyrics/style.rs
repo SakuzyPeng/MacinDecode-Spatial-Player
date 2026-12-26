@@ -1,3 +1,7 @@
+use crate::app::{
+    panel::{self, Switch},
+    settings_rows as rows,
+};
 use crate::i18n::tr;
 use crate::ui_kit;
 use eframe::egui::{self, Rect, Stroke, pos2, vec2};
@@ -65,6 +69,8 @@ pub struct Style {
     pub hide_objects: bool,
     pub dark_screen: bool,
     pub cover: bool,
+    /// Until changed on Page, inherit the cover choice from older preferences.
+    pub page_cover: Option<bool>,
     pub wall_cover: bool,
     pub screen_cover: bool,
     pub pixel: bool,
@@ -88,6 +94,7 @@ impl Default for Style {
             hide_objects: false,
             dark_screen: true,
             cover: true,
+            page_cover: None,
             wall_cover: false,
             screen_cover: false,
             pixel: true,
@@ -109,7 +116,10 @@ impl Style {
 
     /// Resolve the saved choices for this track without overwriting them.
     pub fn for_assets(mut self, assets: Option<&super::Assets>) -> Self {
-        self.cover &= assets.is_some_and(|a| a.art.is_some());
+        if assets.is_none_or(|a| a.art.is_none()) {
+            self.cover = false;
+            self.page_cover = None;
+        }
         if !self.cover_on_stage() && assets.is_none_or(|a| a.lyrics.is_none()) {
             self.mode = Mode::Off;
         }
@@ -124,8 +134,21 @@ impl Style {
         self.mode == Mode::Screen && self.cover && self.screen_cover
     }
 
+    pub(super) fn display_cover(self) -> bool {
+        if self.mode == Mode::Page {
+            self.page_cover.unwrap_or(self.cover)
+        } else {
+            self.cover
+        }
+    }
+
+    /// The Page switch only controls the copy inside the lyrics.
+    pub fn sidebar_cover(self) -> bool {
+        self.mode == Mode::Page || self.cover
+    }
+
     pub fn cover_on_stage(self) -> bool {
-        (self.cover && self.mode.full()) || self.album_wall() || self.screen_album()
+        (self.display_cover() && self.mode.full()) || self.album_wall() || self.screen_album()
     }
 
     pub fn embedded(self) -> bool {
@@ -226,17 +249,23 @@ impl Style {
         if album {
             ui.label(tr::lyrics_album_display());
         }
-        self.mode_buttons(ui, album);
+        // The quick panel sets these into a row of its own.
+        if !quick {
+            self.mode_buttons(ui, album);
+        }
+        ui.spacing_mut().item_spacing.y = 0.;
         if self.mode == Mode::Off {
             return;
         }
         if album {
             self.cover = true;
+            if self.mode == Mode::Page {
+                self.page_cover = Some(true);
+            }
             self.wall_cover = self.mode == Mode::Subtitles;
             self.screen_cover = self.mode == Mode::Screen;
         }
         if self.mode.physical() {
-            ui_kit::hairline(ui);
             segments(
                 ui,
                 &tr::lyrics_mount(),
@@ -248,24 +277,9 @@ impl Style {
             );
         }
         if !album && export.is_none_or(|a| a.art.is_some()) {
-            if export.is_none() || self.mode.full() {
-                ui_kit::toggle_row(ui, &tr::lyrics_album_cover(), None, &mut self.cover);
-            }
-            let placement = match self.mode {
-                Mode::Subtitles => Some((&mut self.wall_cover, tr::lyrics_cover_on_wall())),
-                Mode::Screen => Some((&mut self.screen_cover, tr::lyrics_cover_on_screen())),
-                _ => None,
-            };
-            if let Some((place, label)) = placement {
-                let mut enabled = self.cover && *place;
-                if ui_kit::toggle_row(ui, &label, None, &mut enabled).changed() {
-                    *place = enabled;
-                    self.cover |= enabled;
-                }
-            }
+            self.cover_controls(ui, export.is_none() || self.mode.full());
         }
         if self.mode.physical() || self.album_wall() {
-            ui_kit::hairline(ui);
             segments(
                 ui,
                 &tr::lyrics_surface(),
@@ -277,7 +291,7 @@ impl Style {
             );
             let inset = self.embedded();
             if !quick {
-                slider(
+                panel::slider(
                     ui,
                     &if inset {
                         tr::lyrics_niche_depth()
@@ -292,17 +306,63 @@ impl Style {
                 .on_hover_text(tr::lyrics_depth_hint());
             }
             if inset {
-                ui_kit::toggle_row(ui, &tr::lyrics_hide_objects(), None, &mut self.hide_objects)
-                    .on_hover_text(tr::lyrics_hide_objects_hint());
-                if !quick && !self.hide_objects {
-                    let label = if album {
+                let label = tr::lyrics_hide_objects();
+                let hide = if quick {
+                    panel::toggle(ui, &label, &mut self.hide_objects)
+                } else {
+                    let fade = if album {
                         tr::lyrics_fade_over_album()
                     } else {
                         tr::lyrics_fade_over_lyrics()
                     };
-                    ui_kit::toggle_row(ui, &label, None, &mut self.fade);
-                }
+                    // Hidden objects have nothing to fade.
+                    let fade = Switch {
+                        name: &fade,
+                        on: &mut self.fade,
+                        enabled: !self.hide_objects,
+                    };
+                    let hide = Switch::new(&label, &mut self.hide_objects);
+                    let [hide, _] = panel::toggles(ui, [hide, fade]);
+                    hide
+                };
+                hide.on_hover_text(tr::lyrics_hide_objects_hint());
             }
+        }
+    }
+
+    /// The artwork, where it is `offered` as a choice, and its place in the
+    /// scene. Placing it shows it.
+    fn cover_controls(&mut self, ui: &mut egui::Ui, offered: bool) {
+        let cover = tr::lyrics_album_cover();
+        if self.mode == Mode::Page {
+            let mut visible = self.display_cover();
+            if panel::toggle(ui, &cover, &mut visible).changed() {
+                self.page_cover = Some(visible);
+            }
+            return;
+        }
+        let placement = match self.mode {
+            Mode::Subtitles => Some((&mut self.wall_cover, tr::lyrics_cover_on_wall())),
+            Mode::Screen => Some((&mut self.screen_cover, tr::lyrics_cover_on_screen())),
+            _ => None,
+        };
+        let Some((place, label)) = placement else {
+            if offered {
+                panel::toggle(ui, &cover, &mut self.cover);
+            }
+            return;
+        };
+        let mut placed = self.cover && *place;
+        let response = if offered {
+            let cover = Switch::new(&cover, &mut self.cover);
+            let [_, response] = panel::toggles(ui, [cover, Switch::new(&label, &mut placed)]);
+            response
+        } else {
+            panel::toggle(ui, &label, &mut placed)
+        };
+        if response.changed() {
+            *place = placed;
+            self.cover |= placed;
         }
     }
 
@@ -312,7 +372,6 @@ impl Style {
             ui_kit::compact_controls(ui);
             self.display_controls(ui, export, false);
             if self.mode != Mode::Off {
-                ui_kit::hairline(ui);
                 egui::CollapsingHeader::new(tr::lyrics_typography())
                     .id_salt("export-lyrics-motion")
                     .show_unindented(ui, |ui| {
@@ -332,11 +391,15 @@ impl Style {
         if album {
             return;
         }
-        ui.label(tr::lyrics_translation());
         let translations = Translation::ALL.map(|t| (t, translation_name(t)));
-        ui_kit::segmented(ui, &mut self.translation, &borrowed(&translations));
-        ui_kit::hairline(ui);
-        ui_kit::toggle_row(ui, &tr::lyrics_highlight_words(), None, &mut self.karaoke);
+        panel::choices(
+            ui,
+            &tr::lyrics_translation(),
+            &mut self.translation,
+            &translations,
+        );
+
+        panel::toggle(ui, &tr::lyrics_highlight_words(), &mut self.karaoke);
         if self.karaoke {
             segments(
                 ui,
@@ -353,13 +416,14 @@ impl Style {
                 );
             }
         }
-        ui_kit::hairline(ui);
+
         if self.mode.full() {
-            ui_kit::toggle_row(ui, &tr::lyrics_pixel_arrow(), None, &mut self.arrow);
-            ui_kit::toggle_row(ui, &tr::lyrics_dim_distant(), None, &mut self.dim);
-            ui_kit::toggle_row(ui, &tr::lyrics_pixel_scroll(), None, &mut self.scroll);
+            let (arrow, dim) = (tr::lyrics_pixel_arrow(), tr::lyrics_dim_distant());
+            let arrow = Switch::new(&arrow, &mut self.arrow);
+            panel::toggles(ui, [arrow, Switch::new(&dim, &mut self.dim)]);
+            panel::toggle(ui, &tr::lyrics_pixel_scroll(), &mut self.scroll);
         } else {
-            ui.label(tr::lyrics_line_transition());
+            panel::section(ui, &tr::lyrics_line_transition());
             let effects = [
                 (Effect::Cut, tr::lyrics_effect_cut()),
                 (Effect::Type, tr::lyrics_effect_typewriter()),
@@ -368,13 +432,23 @@ impl Style {
                 (Effect::Dissolve, tr::lyrics_effect_dissolve()),
                 (Effect::Slide, tr::lyrics_effect_slide()),
             ];
-            ui_kit::segmented_sized(
-                ui,
-                &mut self.effect,
-                &borrowed(&effects),
-                vec2((ui.available_width() - 12.) / 3., ui_kit::SEGMENT_HEIGHT),
-            );
-            slider(
+            for group in effects.chunks(3) {
+                let row = panel::line(ui);
+                for (i, (effect, label)) in group.iter().enumerate() {
+                    if rows::action(
+                        ui,
+                        rows::part(row, i, 3),
+                        label,
+                        rows::Style::Choice(self.effect == *effect),
+                        true,
+                    )
+                    .clicked()
+                    {
+                        self.effect = *effect;
+                    }
+                }
+            }
+            panel::slider(
                 ui,
                 &tr::lyrics_translation_delay(),
                 egui::Slider::new(&mut self.delay, 0..=600)
@@ -391,21 +465,10 @@ fn segments<T: Copy + PartialEq>(
     value: &mut T,
     choices: &[(T, String)],
 ) {
-    ui_kit::horizontal_controls(ui, |ui| {
-        ui.label(title);
-        ui_kit::segmented(ui, value, &borrowed(choices));
-    });
+    panel::choices(ui, title, value, choices);
 }
 
-/// `ui_kit`'s segmented controls take borrowed labels; translated ones are owned.
-pub(crate) fn borrowed<T: Copy>(items: &[(T, String)]) -> Vec<(T, &str)> {
-    items
-        .iter()
-        .map(|(value, label)| (*value, label.as_str()))
-        .collect()
-}
-
-pub(crate) fn translation_name(translation: Translation) -> String {
+fn translation_name(translation: Translation) -> String {
     match translation {
         Translation::All => tr::lyrics_translation_all(),
         Translation::Current => tr::lyrics_translation_current(),
@@ -414,21 +477,12 @@ pub(crate) fn translation_name(translation: Translation) -> String {
     }
 }
 
-pub(crate) fn lift_name(lift: Lift) -> String {
+fn lift_name(lift: Lift) -> String {
     match lift {
         Lift::Off => tr::lyrics_off(),
         Lift::Single => tr::lyrics_lift_single(),
         Lift::Wave => tr::lyrics_lift_wave(),
     }
-}
-
-fn slider(ui: &mut egui::Ui, title: &str, slider: egui::Slider<'_>) -> egui::Response {
-    ui.horizontal(|ui| {
-        let label = ui.label(title);
-        ui.spacing_mut().slider_width = (ui.available_width() - 72.).max(60.);
-        ui.add(ui_kit::slider(slider)).labelled_by(label.id)
-    })
-    .inner
 }
 
 #[cfg(test)]
@@ -449,12 +503,10 @@ mod tests {
             let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
                 ui.set_width(346.);
                 ui_kit::compact_controls(ui);
-                ui_kit::card(ui, |ui| {
-                    style.display_controls(ui, None, false);
-                    style.motion_controls(ui, false);
-                    assert_eq!(ui.visuals().widgets.inactive.bg_fill, theme::SURFACE);
-                    assert_eq!(ui.visuals().selection.bg_fill, theme::ACCENT_SOFT);
-                });
+                style.display_controls(ui, None, false);
+                style.motion_controls(ui, false);
+                assert_eq!(ui.visuals().widgets.inactive.bg_fill, theme::SURFACE);
+                assert_eq!(ui.visuals().selection.bg_fill, theme::ACCENT_SOFT);
             });
             output.textures_delta.clear();
             let tracks = |colour| {

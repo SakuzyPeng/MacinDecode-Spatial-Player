@@ -73,6 +73,7 @@ pub fn paint(
         direction,
         degeneracy: 0.,
         world_units_per_point: 1. / scale,
+        eye: None,
         ink: Rgb::from_color32(theme::INK),
         stage: Rgb::from_color32(theme::STAGE),
     };

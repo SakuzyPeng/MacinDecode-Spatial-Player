@@ -9,6 +9,7 @@ use crate::backend::{SpatialBackendKind, SpeakerLayout, SpeakerRenderer};
 use crate::head_tracking::HeadSource;
 use crate::i18n::{Language, tr};
 use crate::scene3d::skin::BodyType;
+use crate::shortcuts::Action;
 use eframe::egui::{self, cache};
 use std::sync::Arc;
 
@@ -23,6 +24,7 @@ pub(super) fn section_label(section: SettingsSection) -> String {
         SettingsSection::Headphones => tr::settings_nav_headphones(),
         SettingsSection::Head => tr::settings_nav_head(),
         SettingsSection::Visual => tr::settings_nav_visual(),
+        SettingsSection::Shortcuts => tr::shortcuts_nav(),
         SettingsSection::Language => tr::language_nav(),
         SettingsSection::Library => tr::playlist_library_folders(),
         SettingsSection::About => tr::header_about(),
@@ -37,8 +39,9 @@ fn sections() -> Vec<SettingsSection> {
         SettingsSection::Headphones,
         SettingsSection::Head,
         SettingsSection::Visual,
-        SettingsSection::Language,
+        SettingsSection::Shortcuts,
         SettingsSection::Library,
+        SettingsSection::Language,
         SettingsSection::About,
     ]);
     sections
@@ -114,6 +117,17 @@ fn head_terms() -> Vec<String> {
             .filter(|source| source.available())
             .map(HeadSource::name),
     );
+    if HeadSource::Osc.available() {
+        labels.extend([
+            tr::head_osc_note(),
+            tr::head_osc_port(),
+            tr::head_osc_address(),
+            tr::head_osc_network(),
+        ]);
+    }
+    if HeadSource::Osc.available() || HeadSource::PoseBridge.available() {
+        labels.extend([tr::pb_smoothing_short(), tr::pb_expiry_short()]);
+    }
     #[cfg(posebridge_input)]
     labels.extend([
         tr::pb_tools(),
@@ -123,9 +137,7 @@ fn head_terms() -> Vec<String> {
         tr::pb_tab_magnetic(),
         tr::pb_tab_diagnostics(),
         tr::pb_mounting(),
-        tr::pb_smoothing(),
-        tr::pb_enhancement(),
-        tr::pb_freeze_after(),
+        tr::pb_enhance_short(),
         tr::pb_sample_rate(),
         tr::pb_fusion(),
         tr::pb_sensor(),
@@ -138,6 +150,11 @@ fn head_terms() -> Vec<String> {
 
 fn room_terms() -> Vec<String> {
     vec![
+        tr::room_objects(),
+        tr::room_objects_direct(),
+        tr::room_objects_speakers(),
+        tr::room_array(),
+        tr::room_stage(),
         tr::room_package_section(),
         tr::room_import(),
         tr::room_open_folder(),
@@ -148,10 +165,6 @@ fn room_terms() -> Vec<String> {
         tr::room_quality(),
         tr::room_quality_short_light(),
         tr::room_quality_short_full(),
-        tr::room_quality_light(),
-        tr::room_quality_realtime(),
-        tr::room_levels_section(),
-        tr::room_global_fields(),
         tr::room_early(),
         tr::room_late(),
         tr::room_per_channel(),
@@ -159,11 +172,9 @@ fn room_terms() -> Vec<String> {
         tr::room_matrix_layout(),
         tr::room_matrix_layer(),
         tr::room_criteria(),
-        tr::room_speaker_table(),
         tr::room_apply_levels(),
         tr::room_revert(),
         tr::room_reset_levels(),
-        tr::room_scene_section(),
         tr::room_scene_unit(),
         tr::room_scale_automatic(),
         tr::room_scale_fixed(),
@@ -183,14 +194,12 @@ fn room_terms() -> Vec<String> {
         tr::room_distance(),
         tr::room_width(),
         tr::room_apply(),
-        tr::room_reset(),
         tr::room_copy_json(),
     ]
 }
 
 fn speaker_terms() -> Vec<String> {
     let mut labels = vec![
-        tr::settings_speakers_title(),
         tr::speakers_renderer(),
         SpeakerRenderer::SafVbap.label().to_owned(),
         SpeakerRenderer::TripleBalance.label().to_owned(),
@@ -209,6 +218,20 @@ fn speaker_terms() -> Vec<String> {
     labels
 }
 
+fn shortcut_terms() -> Vec<String> {
+    let mut labels = vec![tr::shortcuts_all(), tr::shortcuts_reset_all()];
+    labels.extend(Action::ALL.map(Action::name));
+    labels.extend([
+        tr::shortcut_select_all(),
+        tr::shortcut_play_selected(),
+        tr::shortcut_remove_selected(),
+        tr::shortcut_dismiss(),
+        tr::shortcut_zoom(),
+        tr::shortcut_quit(),
+    ]);
+    labels
+}
+
 /// Index the controls this build can show, including those behind a choice
 /// or a disclosure in the section.
 fn terms(section: SettingsSection) -> Vec<String> {
@@ -216,10 +239,10 @@ fn terms(section: SettingsSection) -> Vec<String> {
         SettingsSection::Output => output_terms(),
         SettingsSection::SafHrtf => vec![
             tr::catalog_current_hrir(),
-            tr::catalog_management(),
-            tr::catalog_filter(),
             tr::hrtf_builtin(),
             tr::hrtf_custom(),
+            tr::catalog_import(),
+            tr::catalog_refresh(),
             tr::hrtf_choose(),
             tr::hrtf_use_sadie(),
             tr::hrtf_refresh(),
@@ -235,36 +258,33 @@ fn terms(section: SettingsSection) -> Vec<String> {
         ],
         SettingsSection::Headphones => vec![
             "HpTF".to_owned(),
-            #[cfg(macinrender_output)]
-            tr::settings_headphones_bypass_ab(),
             tr::hptf_comparison(),
+            tr::hptf_apply(),
+            tr::settings_headphones_bypass(),
             tr::hptf_strategy(),
             tr::hptf_auto_label(),
             tr::hptf_edit_left(),
             tr::hptf_edit_right(),
-            tr::hptf_import_short(),
-            tr::hptf_refresh_short(),
+            tr::catalog_import(),
+            tr::catalog_refresh(),
             tr::hptf_choose(),
             tr::hptf_refresh(),
             tr::hptf_folder(),
-            tr::hptf_search(),
             tr::hptf_shared(),
             tr::hptf_separate(),
             tr::hptf_auto_trim(),
             tr::hptf_bass(),
             tr::hptf_tilt(),
-            tr::hptf_reset(),
             tr::hptf_save(),
             tr::hptf_response(),
         ],
         SettingsSection::Head => head_terms(),
         SettingsSection::Visual => vec![
             tr::visual_listener_avatar(),
-            tr::visual_scene_overlays(),
-            tr::visual_workspace(),
             tr::visual_element_labels(),
-            tr::visual_object_loudness(),
             tr::visual_fade_silent(),
+            tr::visual_dynamic_footprints(),
+            tr::visual_level_nameplates(),
             tr::visual_meter_bank(),
             tr::visual_room(),
             tr::visual_projection(),
@@ -278,19 +298,19 @@ fn terms(section: SettingsSection) -> Vec<String> {
             BodyType::Steve.name().to_owned(),
             BodyType::Alex.name().to_owned(),
         ],
+        SettingsSection::Shortcuts => shortcut_terms(),
         SettingsSection::Language => {
-            let mut labels = vec![tr::language_system_current(
-                Language::system().native_name(),
-            )];
+            let mut labels = vec![
+                tr::language_title(),
+                tr::language_system_current(Language::system().native_name()),
+            ];
             labels.extend(Language::ALL.map(|lang| lang.native_name().to_owned()));
             labels
         }
         SettingsSection::About => vec![
             tr::about_overview(),
-            tr::about_capabilities(),
             tr::about_copy_environment(),
             tr::about_search(),
-            tr::about_acknowledgements(),
             tr::about_licenses(),
             tr::about_sadie(),
             tr::about_demo_score(),
@@ -394,18 +414,25 @@ mod tests {
 
     #[test]
     fn finds_control_labels_in_every_interface_language() {
-        use SettingsSection::{Head, Headphones, Library, Room, Visual};
+        use SettingsSection::{Head, Headphones, Library, Room, SafHrtf, Shortcuts, Visual};
         for language in Language::ALL {
             with_language(language, || {
                 for (label, section) in [
                     (tr::head_pitch(), Head),
                     (tr::head_source_automatic(), Head),
                     (tr::visual_body_model(), Visual),
+                    (tr::visual_dynamic_footprints(), Visual),
+                    (tr::visual_level_nameplates(), Visual),
                     (tr::room_screen_mapping(), Room),
                     (tr::room_link_lr(), Room),
+                    (tr::catalog_import(), SafHrtf),
+                    (tr::catalog_refresh(), SafHrtf),
                     (tr::hptf_auto_trim(), Headphones),
                     ("HpTF".to_owned(), Headphones),
                     (tr::playlist_scan_again(), Library),
+                    (tr::shortcut_hold(), Shortcuts),
+                    (Action::OpenStage.name(), Shortcuts),
+                    (tr::shortcuts_reset_all(), Shortcuts),
                 ] {
                     let hits = find(&label);
                     assert!(
@@ -435,6 +462,7 @@ mod tests {
                     (tr::speakers_atmos_label(), Speakers, mac),
                     (tr::speakers_lfe_routing(), Speakers, mac),
                     (tr::pb_tools(), Head, cfg!(posebridge_input)),
+                    (tr::head_osc_port(), Head, cfg!(spatial_output)),
                 ] {
                     let hits: Vec<_> = find(&label).into_iter().map(|h| h.section).collect();
                     assert_eq!(hits, present.then_some(section).as_slice(), "{label}");

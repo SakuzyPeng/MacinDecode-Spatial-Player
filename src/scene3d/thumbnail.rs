@@ -67,7 +67,7 @@ mod tests {
             scene::build(
                 &mut mesh,
                 &camera(),
-                SIDE,
+                eframe::egui::Vec2::splat(SIDE),
                 input(&[source], &lfe, Quaternion::default()),
             );
             mesh.solid.iter().map(|v| v.colour).collect::<Vec<_>>()

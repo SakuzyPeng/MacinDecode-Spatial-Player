@@ -452,10 +452,9 @@ fn release(path: &str, title: &str, codec: MediaCodec, duration_ms: u64) -> Row 
     })
 }
 
-/// One song's AC-4, E-AC-3 and APAC releases are one song with three
-/// versions, listed in codec order; none of them is dropped.
+/// Each release has its own file identity, duration and title.
 #[test]
-fn releases_in_different_codecs_are_versions_of_one_song() {
+fn releases_are_distinct_files_in_codec_order() {
     let rows = vec![
         release("/m/甲/Album/song.caf", "Song", MediaCodec::Apac, 200_000),
         release(
@@ -467,20 +466,20 @@ fn releases_in_different_codecs_are_versions_of_one_song() {
         release("/m/甲/Album/song.m4a", "Song", MediaCodec::Ac4, 199_800),
     ];
     let catalog = build_all(&rows);
-    assert_eq!(catalog.songs.len(), 1);
-    let song = &catalog.songs[0];
-    assert_eq!(song.title, "Song", "the plainest title names the song");
-    let codecs: Vec<_> = song.versions.iter().map(|v| v.format.codec).collect();
+    assert_eq!(catalog.songs.len(), 3);
+    assert_eq!(catalog.songs[0].title, "Song");
+    let codecs: Vec<_> = catalog.songs.iter().map(|s| s.format.codec).collect();
     assert_eq!(
         codecs,
         [MediaCodec::Ac4, MediaCodec::Eac3, MediaCodec::Apac]
     );
-    assert_eq!(song.versions[1].title, "Song (Dolby Atmos)");
+    assert_eq!(catalog.songs[1].title, "Song (Dolby Atmos)");
     assert_eq!(
         catalog.albums[0].codecs,
         [MediaCodec::Ac4, MediaCodec::Eac3, MediaCodec::Apac]
     );
-    assert_eq!(catalog.albums[0].versioned(&catalog), 1);
+    assert_eq!(catalog.albums[0].duration_ms, 600_200);
+    assert!(catalog.songs.iter().all(|s| s.siblings == (0..3)));
 }
 
 /// Same title but clearly different recordings stay apart.
@@ -532,10 +531,9 @@ fn versions_do_not_cross_albums() {
     assert_eq!(catalog.songs.len(), 2);
 }
 
-/// Copies of one stream are one version, the one in a library folder first;
-/// a different stream with the same tags is a second version.
+/// Even identical audio in different folders is listed by its own path.
 #[test]
-fn only_identical_content_is_folded() {
+fn identical_content_preserves_each_path() {
     let id = |row: Row, id: &str, root: Option<i64>| Row {
         content_id: Some(id.into()),
         root: root.map(RootId),
@@ -559,18 +557,11 @@ fn only_identical_content_is_folded() {
         ),
     ];
     let catalog = build_all(&rows);
-    assert_eq!(catalog.copies, 1);
-    assert_eq!(catalog.songs.len(), 1);
-    let versions = &catalog.songs[0].versions;
-    assert_eq!(versions.len(), 2);
-    let kept = versions.iter().find(|v| v.copies.len() == 1).unwrap();
-    assert_eq!(kept.file.path, Path::new("/m/甲/Album/song.m4a"));
-    assert_eq!(kept.copies[0].media, rows[0].media);
-    assert_eq!(kept.copies[0].path, rows[0].path);
+    assert_eq!(catalog.songs.len(), 3);
     for row in &rows {
-        let (index, version) = catalog.version_for(row.media).unwrap();
-        assert_eq!(index, 0);
-        assert_eq!(version.content_id, row.content_id);
+        let track = catalog.track(row.media).unwrap();
+        assert_eq!(track.file.path, row.path);
+        assert_eq!(track.content_id, row.content_id);
     }
 }
 
@@ -662,8 +653,8 @@ fn capacity_one_hundred_thousand_rows() {
     let catalog = build_all(&rows);
     let elapsed = started.elapsed();
     assert_eq!(catalog.albums.len(), 1_000);
-    assert_eq!(catalog.songs.len(), 50_000);
-    assert!(catalog.songs.iter().all(|s| s.versions.len() == 2));
+    assert_eq!(catalog.songs.len(), 100_000);
+    assert!(catalog.songs.iter().all(|s| s.siblings.len() == 2));
     eprintln!(
         "capacity: built {} albums, {} songs, {} artists from {} rows in {elapsed:?}",
         catalog.albums.len(),
@@ -708,7 +699,7 @@ fn album_votes_per_song() {
         }),
         at("/m/A/02.m4a", "Two", "B", "Test", None),
     ]);
-    assert_eq!(c.songs.len(), 2);
+    assert_eq!(c.songs.len(), 3);
     assert_eq!(c.albums[0].artist, AlbumArtist::Various);
 }
 

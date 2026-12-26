@@ -65,6 +65,15 @@ pub(crate) struct ScreenMapping {
 }
 
 impl ScreenMapping {
+    /// The same in Scene coordinates: +X right, +Y front, +Z up.
+    #[cfg(macinrender_output)]
+    pub(crate) fn scene_position(&self, position: [f32; 3]) -> [f32; 3] {
+        let [x, y, z] = position.map(f64::from);
+        let [right, up, back] = self.position([x, z, -y]);
+        #[allow(clippy::cast_possible_truncation, reason = "Scene coordinates")]
+        [right as f32, -back as f32, up as f32]
+    }
+
     pub(crate) fn position(&self, [x, y, z]: [f64; 3]) -> [f64; 3] {
         let radius = norm([x, y, z]);
         if radius <= 1e-15 {

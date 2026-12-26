@@ -20,7 +20,7 @@ impl Clock {
             .map_err(|_| "Room sample position overflow".into())
     }
 
-    fn span(self, frame: &Frame<'_>) -> Result<Option<Span>, String> {
+    fn span(self, frame: &Frame<'_>, turn: Option<[f32; 3]>) -> Result<Option<Span>, String> {
         let at = |offset: u32| {
             self.sample(
                 frame
@@ -66,6 +66,7 @@ impl Clock {
             start,
             duration,
             complete: frame.complete,
+            turn,
             initial: frame.initial.to_vec(),
             updates,
         }))
@@ -78,6 +79,8 @@ struct Span {
     start: i64,
     duration: u32,
     complete: bool,
+    /// Apply this change immediately before sending the converted PCM.
+    turn: Option<[f32; 3]>,
     initial: Vec<(u64, ObjectState)>,
     updates: Vec<Update>,
 }
@@ -87,6 +90,7 @@ pub(super) struct RoomInput {
     ids: Vec<u64>,
     filter: Resampler,
     next: Option<i64>,
+    last_pose: Option<[f32; 3]>,
     spans: VecDeque<Span>,
     pcm: VecDeque<f32>,
     input: Vec<f32>,
@@ -106,6 +110,7 @@ impl RoomInput {
             filter: Resampler::new(channels, clock.source, clock.room)
                 .map_err(|e| e.to_string())?,
             next: None,
+            last_pose: None,
             spans: VecDeque::new(),
             pcm: VecDeque::new(),
             input: Vec::new(),
@@ -114,25 +119,31 @@ impl RoomInput {
         })
     }
 
+    /// Both sides of the converter must fit before a stateful mix can begin.
+    pub fn check_duration(&self, frames: u32) -> Result<(), String> {
+        if frames > super::INPUT_QUEUE
+            || self
+                .filter
+                .output_length(frames as usize)
+                .map_err(|e| e.to_string())?
+                > super::INPUT_QUEUE as usize
+        {
+            return Err("Scene frame exceeds the room input queue budget".into());
+        }
+        Ok(())
+    }
+
     /// On backpressure the previous *converted* block is retried. Never feed
     /// the filter twice or ask the caller to retain a block we already took.
     pub fn submit(
         &mut self,
         frame: &Frame<'_>,
-        mut send: impl FnMut(&Frame<'_>) -> Result<bool, String>,
+        pose: Option<[f32; 3]>,
+        mut send: impl FnMut(&Frame<'_>, Option<[f32; 3]>) -> Result<bool, String>,
     ) -> Result<bool, String> {
+        self.check_duration(frame.duration)?;
         if !self.drain(&mut send)? {
             return Ok(false);
-        }
-        // Keep allocations within the Scene stream's default input budget.
-        if frame.duration > 32_768
-            || self
-                .filter
-                .output_length(frame.duration as usize)
-                .map_err(|e| e.to_string())?
-                > 32_768
-        {
-            return Err("Scene frame exceeds the room input queue budget".into());
         }
         if frame.duration == 0 || self.next.is_some_and(|n| n != frame.start) {
             return Err("Room input has a gap, overlap or empty frame".into());
@@ -162,8 +173,12 @@ impl RoomInput {
                 *sample = *value;
             }
         }
-        if let Some(span) = self.clock.span(frame)? {
+        // A source frame can round to zero samples. Carry its heading to the
+        // next nonempty span, without introducing a barrier for a static view.
+        let turn = pose.filter(|p| Some(*p) != self.last_pose);
+        if let Some(span) = self.clock.span(frame, turn)? {
             self.spans.push_back(span);
+            self.last_pose = pose;
         }
         let mut input = self.input.as_slice();
         while !input.is_empty() {
@@ -182,9 +197,10 @@ impl RoomInput {
         Ok(true)
     }
 
-    fn drain(
+    /// Hand on what is converted. Returns false while the consumer has no room.
+    pub fn drain(
         &mut self,
-        send: &mut impl FnMut(&Frame<'_>) -> Result<bool, String>,
+        send: &mut impl FnMut(&Frame<'_>, Option<[f32; 3]>) -> Result<bool, String>,
     ) -> Result<bool, String> {
         let channels = self.ids.len();
         while let Some(span) = self.spans.front() {
@@ -203,16 +219,19 @@ impl RoomInput {
                 .zip(self.planar.chunks_exact(n))
                 .map(|(&element, samples)| Plane { element, samples })
                 .collect();
-            if !send(&Frame {
-                epoch: span.epoch,
-                generation: span.generation,
-                start: span.start,
-                duration: span.duration,
-                complete: span.complete,
-                initial: &span.initial,
-                updates: &span.updates,
-                planes: &planes,
-            })? {
+            if !send(
+                &Frame {
+                    epoch: span.epoch,
+                    generation: span.generation,
+                    start: span.start,
+                    duration: span.duration,
+                    complete: span.complete,
+                    initial: &span.initial,
+                    updates: &span.updates,
+                    planes: &planes,
+                },
+                span.turn,
+            )? {
                 return Ok(false);
             }
             self.pcm.drain(..samples);
@@ -223,7 +242,7 @@ impl RoomInput {
 
     pub fn finish(
         &mut self,
-        mut send: impl FnMut(&Frame<'_>) -> Result<bool, String>,
+        mut send: impl FnMut(&Frame<'_>, Option<[f32; 3]>) -> Result<bool, String>,
     ) -> Result<bool, String> {
         loop {
             if !self.drain(&mut send)? {
@@ -274,7 +293,7 @@ mod tests {
             planes: &[],
             updates: &[update],
         };
-        let span = clock.span(&frame).unwrap().unwrap();
+        let span = clock.span(&frame, None).unwrap().unwrap();
         assert_eq!(span.start, -157);
         assert_eq!(span.start + i64::from(span.updates[0].offset), 2);
         assert_eq!(span.updates[0].ramp, 160);
@@ -285,8 +304,55 @@ mod tests {
             source: 96_000,
             room: 48_000,
         };
-        assert!(down.span(&frame).unwrap().is_none());
+        assert!(down.span(&frame, None).unwrap().is_none());
         assert!(clock.sample(i64::MAX).is_err());
+    }
+
+    #[test]
+    fn offline_turns_travel_with_their_pcm_through_retries_and_the_tail() {
+        for source in [44_100, 96_000] {
+            let clock = Clock {
+                source,
+                room: 48_000,
+            };
+            let mut input = RoomInput::new(clock, vec![7]).unwrap();
+            let mut received = Vec::new();
+            let mut retry = false;
+            let mut send = |frame: &Frame<'_>, turn: Option<[f32; 3]>| {
+                retry = !retry;
+                if retry {
+                    return Ok(false);
+                }
+                received.push((frame.start, turn));
+                Ok(true)
+            };
+            let left = Some([90., 0., 0.]);
+            let front = Some([0.; 3]);
+            let starts = [0, 1024, 2048, 3072];
+            for (start, pose) in starts.into_iter().zip([None, left, left, front]) {
+                let frame = Frame {
+                    epoch: 1,
+                    generation: 1,
+                    start,
+                    duration: 1024,
+                    complete: true,
+                    planes: &[Plane {
+                        element: 7,
+                        samples: &[],
+                    }],
+                    initial: &[],
+                    updates: &[],
+                };
+                while !input.submit(&frame, pose, &mut send).unwrap() {}
+            }
+            while !input.finish(&mut send).unwrap() {}
+            let expected: Vec<_> = starts
+                .into_iter()
+                .map(|s| clock.sample(s).unwrap())
+                .zip([None, left, None, front])
+                .collect();
+            assert_eq!(received, expected);
+        }
     }
 
     #[test]
@@ -298,7 +364,8 @@ mod tests {
             let mut next = clock.sample(position).unwrap();
             let mut output = Vec::new();
             let mut attempts = 0;
-            let mut send = |frame: &Frame<'_>| {
+            let mut send = |frame: &Frame<'_>, turn: Option<[f32; 3]>| {
+                assert!(turn.is_none());
                 assert_eq!(frame.start, next);
                 attempts += 1;
                 if attempts % 2 == 1 {
@@ -342,7 +409,7 @@ mod tests {
                     initial: &[],
                     updates: &[],
                 };
-                while !input.submit(&frame, &mut send).unwrap() {}
+                while !input.submit(&frame, None, &mut send).unwrap() {}
                 position += i64::from(frame.duration);
                 total += 1;
             }

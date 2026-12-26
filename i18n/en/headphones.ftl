@@ -3,12 +3,14 @@
 ## arrive already formatted, signed where the page signs them. The saved
 ## profile's file name and comment stay English: they are written to disk.
 
-hptf-shared = Shared profile
+hptf-shared = Shared
+hptf-shared-note = Both ears use one profile
 hptf-separate = Separate ears
+hptf-separate-note = Each ear has its own profile
+hptf-choosing = Choose from the list
 hptf-ear-left = Left
 hptf-ear-right = Right
 hptf-none = none
-hptf-ear-profile = { $ear }: { $profile }
 hptf-profile = Profile: { $profile }
 hptf-choose-left = Choose the left ear's profile from the list below.
 hptf-choose-right = Choose the right ear's profile from the list below.
@@ -16,7 +18,6 @@ hptf-provenance = An AutoEq ParametricEQ profile, applied to the headphone feed 
 hptf-choose = Choose AutoEq profile…
 hptf-refresh = Refresh profile folder
 hptf-folder = Folder
-hptf-search = Search AutoEq profiles…
 
 ## The adjustment knobs.
 
@@ -26,16 +27,16 @@ hptf-bass = Bass
     .hint = A low shelf at 105 Hz, Q 0.70 — the shape behind AutoEq's own --bass-boost, so +6 dB on a bass-free profile gives the published preset rather than something like it.
 hptf-tilt = Tilt
 hptf-tilt-hint = A straight slope turning about { $pivot } Hz, held within a quarter of a decibel of straight across 20 Hz–20 kHz. A diffuse-field target sits roughly -1 dB/oct from a Harman one.
-hptf-reset = Reset
-hptf-save = Save as profile…
+hptf-save = Save as…
     .hint = Saves the adjusted profile in hptf/, selects it and resets Bass and Tilt to zero. If both ears use the same file, the player saves one profile for both. If they use different files, it saves one per ear.
+hptf-save-title = New profile
+hptf-save-note = Writes Bass and Tilt into a new file
 
 ## The response.
 
 hptf-response = Profile response
 hptf-no-response = No profile response
-hptf-dashed = Dashed: profile alone
-    .hint = The dashed curve excludes the Bass and Tilt adjustments.
+hptf-dashed = Profile alone
 hptf-ear-line = { $ear } · { $profile }
 hptf-full-comparison = Full comparison: { $low } to { $high } dB
 hptf-versus = vs
@@ -43,12 +44,12 @@ hptf-as-written = { $profile } · as written
 # One ear's note, or a profile's error, named.
 hptf-named = { $name }: { $text }
 hptf-cannot-read = Cannot read this profile: { $error }
-hptf-status-both = Choose a profile for each ear.
-hptf-status-bypassed = Compensation bypassed.
-hptf-status-preview = Preview · estimated automatic trim.
-hptf-status-selected-trim = Selected · response before automatic trim.
-hptf-status-selected = Selected; not yet running.
-hptf-status-choose = Choose an AutoEq profile from the list.
+hptf-status-both = Each ear needs a profile
+hptf-status-bypassed = Compensation bypassed
+hptf-status-preview = Preview · estimated automatic trim
+hptf-status-selected-trim = Selected · response before automatic trim
+hptf-status-selected = Selected, not yet running
+hptf-status-choose = Choose an AutoEq profile from the list
 
 ## What the renderer reports.
 
@@ -78,12 +79,9 @@ hptf-apply = Apply HpTF
 hptf-strategy = Ear profiles
 hptf-filter-short = Filter…
 hptf-auto-label = Automatic trim
-hptf-folder-label = Profiles
 
 hptf-preamp = Preamp { $db } dB
 hptf-peak-alert = Peak { $db } dBFS
 
 hptf-edit-left = Left ear
 hptf-edit-right = Right ear
-hptf-import-short = Import…
-hptf-refresh-short = Refresh

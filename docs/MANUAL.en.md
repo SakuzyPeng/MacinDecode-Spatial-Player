@@ -14,10 +14,14 @@ headphone compensation appears in only one of them, see [playback modes](#playba
 ## Contents
 
 - [The window](#the-window)
+  - [Keyboard shortcuts](#keyboard-shortcuts)
+  - [System media controls](#system-media-controls)
+  - [The queue](#the-queue)
 - [Interface language](#interface-language)
 - [Loudness normalization](#loudness-normalization)
 - [The built-in demo](#the-built-in-demo)
 - [The 3D scene](#the-3d-scene)
+  - [The listener's view](#the-listeners-view)
 - [Lyrics and covers](#lyrics-and-covers)
 - [Visual settings](#visual-settings)
   - [Element labels (IDs)](#element-labels-ids)
@@ -34,6 +38,7 @@ headphone compensation appears in only one of them, see [playback modes](#playba
   - [Software binaural and HRTFs](#software-binaural-and-hrtfs)
   - [Headphone compensation (HpTF)](#headphone-compensation-hptf)
   - [Head tracking and listener orientation](#head-tracking-and-listener-orientation)
+  - [OSC head tracking](#osc-head-tracking)
 - [APAC multichannel playback](#apac-multichannel-playback)
 - [E-AC-3 playback (experimental, third-party)](#e-ac-3-playback-experimental-third-party)
 - [Exporting the object view](#exporting-the-object-view)
@@ -51,13 +56,103 @@ Apart from the stage page, the window has three parts:
   During playback the thumbnail shows a fixed angled view of the live scene. The listener follows your head
   orientation, and each cube and LFE cabinet deepens in colour as its level rises. When playback pauses or ends,
   or when no scene is available, the thumbnail shows the cover or, if missing, the stage icon.
-  Click the thumbnail to open the stage. When there is room, use the bookmark at the right to add or remove the current song. In the middle, the timeline over seven buttons: queue, shuffle,
-  previous, play/pause, next, repeat and volume. Repeat steps through repeat all, repeat one and off. On the
+  Click the thumbnail to open the stage. When there is room, use the bookmark at the right to add or remove the current song. Below the timeline are queue, shuffle,
+  previous, back 5 seconds, play/pause, forward 5 seconds, next, repeat and volume. Repeat steps through repeat all, repeat one and off. On the
   right, select an output device and a normalization mode. When there is room the bar also shows the gain calculated for the track. When the library or playback fails, the line under the
-  title turns into the error, in red. The **Queue** shows the list playback follows, with the current row
-  highlighted. It opens on the right in wide windows. In narrow windows it shows three rows above the
-  playback bar and scrolls to the rest. Double-click a row to jump to it. **Open the whole list** closes
-  the queue and takes you to that playlist. On the stage, the queue opens in the left column.
+  title turns into the error, in red. The queue button opens [the queue](#the-queue), which holds whatever plays next.
+
+### Keyboard shortcuts
+
+These are the default keys. Change any of them under **Settings → Shortcuts**.
+
+| Action | macOS | Windows and Linux |
+| --- | --- | --- |
+| Play or pause | Space or `K` | Space or `K` |
+| Back / forward 5 seconds | `J` / `L` | `J` / `L` |
+| Previous / next track | `⌘ ←` / `⌘ →` | `Ctrl ←` / `Ctrl →` |
+| Volume down / up | `⌘ ↓` / `⌘ ↑` | `Ctrl ↓` / `Ctrl ↑` |
+| Mute | `M` | `M` |
+| Next view | `V` | `V` |
+| Turn left / right | `←` / `→` | `←` / `→` |
+| Look up / down | `↑` / `↓` | `↑` / `↓` |
+| Recenter / hold orientation | `R` / `H` | `R` / `H` |
+| Go to Albums, Songs, Artists, Playlists, Search, Favourites, Stage or Settings | Not set | Not set |
+
+They work on every page of the main window. Open menus and modal dialogs keep their keyboard input, and so do text and
+number fields. While you type, the shortcuts for playback, the volume and the pages still work if they include `⌘`
+(`Ctrl` on Windows and Linux) or are function keys such as `F1`. Combinations that move the cursor or undo belong to
+the text.
+Turning, recentering and holding need the player to be in charge of the orientation: see
+[Head tracking and listener orientation](#head-tracking-and-listener-orientation).
+The volume moves by 5%, and keeps going while the key is held down. Its button shows the percentage for a moment.
+Turning the volume up ends a mute, turning it down does not.
+**Next view** works on the stage. It goes through the toolbar's presets in order: `ISO`, `TOP`, `BACK`, `SIDE` and
+`POV`. From an angle you dragged to, it starts at `ISO`.
+Going to a page does what a click in the navigation rail does. Set a key for the pages you want. Hovering over the
+page in the rail then shows it. On the stage, press the stage's key again to go back to where you came from.
+After going to **Search** you can type right away. The cursor stays in the search field until you press Esc, and then
+single letters and digits are shortcuts again. Press the key for Search or click the field to type on.
+When the timeline is seekable, **−5** and **+5** beside Play make the same jumps. Repeated presses add up to the earliest seekable position or the end of the track. Seeking while paused leaves playback paused.
+
+**To change a key,** click its box and press the new key or combination. It works at once, and tooltips name the new one.
+Esc or a click elsewhere gives up. Backspace takes the key away and leaves the action without one. Play or pause can have
+two keys, every other action has one.
+
+- The line under the name lists any bindings that would be removed. A turn also takes the combination with Shift.
+  Click **Use it here** to remove all listed bindings and move the key, or press Esc to keep the current settings.
+- Esc, Enter, Tab, Delete and Backspace are kept for lists, dialogs and the window, and so are the combinations for
+  selecting all, the clipboard, the interface's size and quitting. The bottom of the page lists the usual ones.
+- With `Shift`, a turn takes a step of 1°, so its key cannot include `Shift`.
+- **Reset** appears beside an action whose key you changed. **Reset all** brings back every default and clears the keys
+  for the pages.
+
+### System media controls
+
+On macOS and Windows, start playback to use the keyboard media keys, headset controls and system media panel. They also work when the window is minimized.
+On AirPods with press controls, press once to play or pause, twice for the next track and three times for the previous track. Track availability follows the queue and playback order.
+
+The player shares the title, artist, album, cover and position with the system panel. Drag the system timeline when it is available and the track supports seeking.
+On macOS, previous and next take priority. When neither is available, the player offers five-second jumps. The system decides which controls to show.
+Headset controls go to the system’s current media app. If another app takes over, click Play in this player. Restoring a paused session leaves other apps in control.
+
+### The queue
+
+The queue holds the songs that play next. You change it while you listen, without making a playlist first. Open it
+with the queue button on the playback bar: it appears to the right of the page in wide windows, and above the
+playback bar, two rows at a time, in narrow ones. The **Queue** tab on the stage shows the same queue.
+
+Right-click a song or a selection in Songs, an album, an artist, Search, Favourites or a playlist and choose **Play next**.
+Your selection plays in table order after the current song. If you choose **Play next** again, the latest selection plays first.
+
+On an album page, choose **Play next** at the top of the **Add to playlist** menu to play the whole album or the songs
+that match your codec filter. The queue button briefly shows a check mark and the current song plays on.
+If nothing has played yet, the first song is loaded and waits for you to press play.
+
+To compare two mixes or encodings of a song, play one of them, choose **Play next** for the other, and go back and forth
+with the previous and next buttons. Every row of the queue names the file, the codec and the duration, so versions
+with the same title can be told apart.
+
+In the queue you can:
+
+- Double-click a row to jump to it.
+- Drag a row to another place. The queue scrolls by itself when you reach its upper or lower edge.
+- Point at a row and click the **×** that replaces its number to take it out. If it is playing, it plays to the end.
+- Right-click a row to play it next, remove it, add it to a playlist, open its folder or copy its path.
+- Choose **Clear** to keep only the current song.
+- Choose **Save as list…** to save the whole queue as a new playlist.
+
+Songs you queued that have yet to play have their numbers in the accent colour, and the header says how many there are,
+such as “2 queued”. Shuffle plays them first, in order, before it draws anything at random. They also stay when you
+play another album or playlist, right after the song you chose. Songs you skip by jumping ahead in the queue no longer
+count as queued.
+
+While a saved playlist plays, the queue shows that playlist and says “Following” with its name. As soon as you add,
+move, remove or clear anything, the player copies it into the queue and changes the copy. The playlist stays as it
+was. A file is in the queue only once, so adding it again moves it.
+
+The queue is saved automatically and is still there when you open the player again. It stays at the top of
+the **Playlists** page and cannot be renamed or deleted. While another playlist plays, you find the previous queue
+there. Double-click a song in it to go on with it.
 
 ### Albums, songs, artists, search and favourites
 
@@ -67,31 +162,24 @@ Apart from the stage page, the window has three parts:
   **Live synthesis** so it is never read as a decode. Along the top: a codec filter (All / AC-4 / E-AC-3 /
   APAC / Demo), posters or a list, and **Add folder…**. Click an album to open it; double-click to play it.
   An empty library lists the first steps instead: add a folder, add files, or play the demo.
-- **An album** shows its artist, year, genre, song count and duration, **Play**, **Shuffle play** and a
-  bookmark, and notes such as how many titles are file names. **Edit info…** at the top edits the whole album's
-  title, album artist, genre and year; see [Edit info](#edit-info) below. Its songs are ordered by disc and track number; a missing
-  track number shows as "—", never as the row's position. When the album has more than one codec, the actions
-  row adds a version group (**First version** / AC-4 / E-AC-3 / APAC): choose a codec and every song with a version
-  in it plays that one, the others their first. The choice holds on the songs, artist and search pages too, until
-  the app restarts.
-- **Songs** lets you filter by codec, play the results in order or shuffle them. Click Title, Artist or Album to sort. Click again to reverse the order. When a column is hidden, use the number header to choose the sort key. The codec filter takes priority over the preferred version.
+- **An album** lists files by disc and track number. A missing number appears as “—”. Choose a codec to filter the files. The file count, duration, **Play**, **Shuffle play** and **Add to playlist** follow this filter. Other pages keep their own filters. **Edit info…** and the bookmark still apply to the whole album.
+- **Songs** lets you filter by codec, play the results in order or shuffle them. Click Title, Artist or Album to sort. Click again to reverse the order. When a column is hidden, use the number header to choose the sort key. The codec filter keeps only matching files.
 - **Artists** lists artists by name or track count on the left. Pick one, then click a release to filter the songs. Click it again or choose **All releases** to clear the filter. Double-click a cover for album details. A guest singer on a compilation has a list of their own performances.
 - **Search** matches song, artist, album, version title, file path, codec, channel layout and declared E-AC-3 bit rate. Try a suggested term or type your own, then filter by format. Click a related artist or album and return to the same search. **Play results** queues the matched versions in the displayed order. **Shuffle play** shuffles that set.
 - **Favourites** shows counts for songs, albums and artists. Sort or shuffle songs, switch saved albums between posters and a list, or browse an artist’s releases. Clicking an album opens it in the artist browser when the album has an artist. Compilations open in album details.
 
-In a song table, **single-click** selects and **double-click** plays the listed songs from that one. Playing
-from the library puts the listed songs into the system list **Now Playing** and starts at the chosen one:
-the cursor, playback mode and resume point follow the playlist rules, and the bottom controls keep following
-it while you browse another list. **Now Playing** stays at the top of the lists and cannot be renamed or
-deleted. When a song has several versions, such as AC-4 and E-AC-3 JOC encodings, the Version column shows
-the current one and the number of alternatives. Click a Version cell with an arrow or right-click a track and choose **Manage versions and files**. Both work in playlists too.
-Each file has its own name, full path, size and controls to play it, reveal it or copy its path. JOC shows the channel layout alongside the object count. E-AC-3 shows the declared bit rate when available. Identical audio copies count as one version, with separate controls for each file.
+Library tables show **one file per row**, including identical copies. The file name appears under the title. If space is tight, the player shortens shared prefixes first. Matching names include directory information. Hover over a file name to see its full path. JOC shows both channel layout and object count. E-AC-3 shows the declared bit rate when available.
+
+**Click** a file to see its path, codec, bit rate and size in the information bar. Cmd/Ctrl-click toggles a file, Shift-click selects a range and Cmd/Ctrl+A selects all. With multiple files selected, the bar shows the count, total size, duration and any unavailable files. Press Esc or click the empty part of the table to clear the selection and hide the bar.
+
+**Double-click** to fill [the queue](#the-queue) with the visible files in order, starting with the clicked file and skipping unavailable files. Right-click to play only the selection, play it next, or add it to an existing or new playlist.
+
+Right-click a file to reveal it, copy its path or edit its information. You can also favourite or remove several files together. Check the paths in the confirmation dialog before removing files. Any file that could not be removed is listed afterwards with its path and the reason.
 
 - **Remove from library** hides only that path and keeps the file and playlists. This works even if the drive is offline. Scans skip the path until you use **Add files** in a playlist to restore it.
 - **Move to Trash** moves the selected source file to the system Trash and removes its entries from the library and all playlists. Check the path before confirming. If the system cannot trash the file, the player will never try permanent deletion.
 
-How albums are grouped is in [PLAYLISTS.md](PLAYLISTS.md#曲库与归组).
-**Right-click** a song to **Edit info…** or to **Add to favourites** / **Remove from favourites**.
+In the library, Delete or Backspace opens the Trash confirmation. Unavailable or unverified files are skipped. See [album grouping](PLAYLISTS.md#曲库与归组).
 
 #### Edit info
 
@@ -108,7 +196,7 @@ To join two folders of the same album, enter the same album artist on both. If t
 suggestion, type it in to confirm it. The detail page follows a renamed album. If reverting edits splits the
 album and the original group disappears, the page returns to the album list.
 
-Every version of a song must finish scanning before you can edit or favourite it. The album editor tells you
+After a file finishes scanning you can edit or favourite it. Copies with the same audio share edits and favourites. Different streams keep their own settings. The album editor tells you
 how many unfinished songs it will skip. The album bookmark becomes available when all versions have been
 scanned. Removing an album from favourites clears its entire saved group and leaves individual song favourites
 intact. See [PLAYLISTS.md](PLAYLISTS.md#编辑信息与收藏).
@@ -121,7 +209,7 @@ The selected list has playback mode, bitstream details and playback controls at 
 After a v1 upgrade, **v1 backup** at the bottom of **Manage playlists** names
 the copy made for this upgrade. Click **Open containing folder** to locate it before returning to an earlier
 version. The [FAQ](../README.en.md#faq) covers the restore steps.
-Rows show track number, thumbnail and title, artist, album, version, layout or status, and duration. Artist and album columns collapse as space runs out. Choosing another version starts it in **Now Playing** with the playlist’s track order. The saved list retains its original files. After a rescan, a missing file stays in
+Rows show track number, cover, title and file name, artist, album, codec and bit rate, layout or status, and duration. Artist and album columns collapse as space runs out. Right-click and choose **Play another version** to audition it in the queue with the playlist’s track order. The saved list retains its original files. **Remove from this playlist** and Delete affect only the playlist. **Move to Trash** also moves the source file and removes its entries in every playlist. After a rescan, a missing file stays in
 place with **File not found** in its status cell. Click **Locate file…** to point it at a new location or
 rescan after restoring it to its original location. Decode errors appear separately and do not contribute to
 the missing file count. An item without a title tag shows
@@ -135,35 +223,46 @@ file manager. The line under the list is the library's status, with **Retry** wh
 
 ### The stage
 
-The stage page takes the whole window. Its left column holds **Back to library**, the cover and title of what
-is playing, a five-row table (codec, render, output, head, loudness),
-**Bitstream details** and **Diagnostics**, the status line, and at the bottom the same controls as the
-playback bar. The title, artist, album and year wrap into centred lines. The whole block sits midway between
-the cover and the table. If the text exceeds the available height, scroll over it to read the rest.
+The stage sidebar starts with Back, **Track**, **Queue**, **Stream**, **Status** and the bookmark for the current track.
+Click the arrow on the sidebar’s right edge to collapse it. Back and the playback controls move to the bottom.
+Click the arrow at the left edge of the stage to restore the same tab. Opening the queue or diagnostics also brings the sidebar back.
+Queue, Stream and Status scroll by whole rows. Visible rows share the spare height so the last row meets the table or message below.
+You can still scroll through a warning taller than the pane.
+The four rows above playback show codec, output, head tracking and loudness.
+The output row pairs the device with the renderer. Hover over the renderer for its current state.
+The cover keeps its own proportions, set into a window cut out of a sheet of board. A square cover is as wide
+as the buttons above it, a portrait one grows with the window, and without a cover the window stays empty.
+Black bars that belong to the picture itself are shown as they are.
+The title, artist, album and year wrap into centred lines. The whole block sits midway between
+the board and the table. If the text exceeds the available height, scroll over it to read the rest.
+There is no status text while a track simply plays. A message takes one more row above the table when something
+takes longer than a second, when seeking is not possible yet, or when something went wrong. It leaves when that is
+over. A red one is a warning: click it to read all of it under **Status**.
+On builds with silent scene preview, the stage indicates that there is no audio output even while paused or indexing.
 Click the current value in the table to change the device, head tracking source or normalization mode.
 System spatial audio controls the default device and head orientation. The head source is also read-only
 while Windows uses static speakers for discrete channels.
 
-The queue button, **Bitstream details** and **Diagnostics** each replace the large cover with a panel.
+The **Queue**, **Stream** and **Status** tabs replace the large cover with a panel.
 A small cover and the current title stay at the top. The panel follows track changes. Press the same button
 again, click **×** or press `Esc` to return to the large cover.
 
-- **Queue** highlights the current track. Double-click another row to play it while staying on the stage.
-  The list icon at the top right opens the full playlist.
+- **Queue** is the same one as in the library, and works the same way: see [The queue](#the-queue). Double-click
+  another row to play it while staying on the stage.
 - **Bitstream details** groups the current file's fields. Click a heading to expand or collapse it. Filter by
   field name or value, including fields in closed groups. Click a row to copy its value or **Copy report** for the full report.
-- **Diagnostics** shows live buffering, decoder and output status. The diagonal arrow in either details or diagnostics
-  opens a separate window.
+  The diagonal arrow opens the details in a separate window.
+- **Diagnostics** shows live readings of the decoder, the buffers and the output, such as the playhead, the output
+  queue and the underruns. A warning stands above them in full. **Copy report** copies every reading together with the
+  version, the system and the compiled features, ready to paste into a bug report.
 
 The middle column starts with a 57 px scene toolbar showing the listener's heading (a square indicator
 and the yaw), sit down / stand up, the reference-frame counts, the lyrics menu and panel, video export, and the
 `...` menu (diagnostics, the meter bank switch, **Visual settings…**). The 3D scene fills the rest, where every
-object's position is drawn live. When space is tight, **Panel** or **Recenter** moves into the `...` menu.
+object's position is drawn live. The camera group stays centred. When space runs out, Reset and projection move into the View menu first; the counts shorten to **Scene** and **Head** and then move into the menu; the views themselves go last. Use **Meters** when visible or toggle the meter bank in `...`. **Panel** and **Recenter** can also move into the menu.
 Opening the **meter bank** adds a 196 px column on the right: the title and both
 units on top, one row per object sharing the height (scrolling when there are many), and a fixed 93 px block
 for two LFE channels at the bottom, "—" where a channel is absent. See [the meter bank](#the-meter-bank).
-With lyrics off, the four metrics below the toolbar follow the height of the first two meter rows, with a
-height limit to leave room for the scene on tracks with few channels. Hover over a metric for the full reading.
 In a narrow window with the
 lyrics panel open, the column gives way to the scene and the way back and the controls move to a band along
 the bottom. Pressing the queue button then closes the lyrics panel and restores the sidebar.
@@ -176,17 +275,21 @@ The top line on the right shows the section name and the current output or error
 **Search settings**. Click a result or a section in the sidebar to end the search and open that section.
 Opening **Visual settings** from the stage also clears the search.
 
-In **Output & Mode**, choose a **Playback mode**, then a **Renderer**. For example, choose **Software binaural**
-and then **SAF HRTF** or **Room Renderer**. Click **Configure →** or a linked step in **Active Signal Flow** to open its settings.
-Browsing other sections preserves the current playback mode. Click the **Output device** or **Head Tracking**
-value to change it. These controls are read-only when managed by the system. **Active Signal Flow** shows
-headphone compensation only while it is applied. **Loudness normalization** shares its mode with the stage
-and playback bar. Hover over the mode description for details. When enabled, loudness, true peak and gain
-appear side by side under **Current track**.
+Every setting has its name and a short note on the left and its control on the right, two to a row where the window
+is wide enough. Some explain more when you hover over the name or the note. A switch can be turned anywhere in its cell.
+**Reset** appears beside the name of a level or a tone control that has left its usual value.
 
-In **About → Overview**, click **Copy environment info** for an English build summary. **View notice**
-opens the corresponding license. In **Third-party Licenses**, filter by license or dependency, select an
-entry on the left and read or copy its original text on the right.
+In **Output & Mode**, choose a **Playback mode**, then a **Renderer**. For example, choose **Binaural**
+and then **SAF HRTF** or **Room Renderer**. Click **Configure →**, or the renderer or headphone compensation in
+**Signal flow**, to open its settings. Browsing other sections preserves the current playback mode; **Switch to**
+in the top line activates the renderer you are looking at. The **Output device** and **Head Tracking** menus are
+read-only when managed by the system. **Signal flow** shows headphone compensation only while it is applied.
+**Loudness normalization** shares its mode with the stage and playback bar. Hover over the mode description
+for details. When enabled, loudness, true peak and gain appear side by side under **Current track**.
+
+**About → Overview** lists what this build was compiled with. Click **Copy environment info** for an English build
+summary. **View notice** opens the corresponding license. Under **Licenses**, filter by license or dependency, select
+an entry on the left and read or copy its original text on the right.
 
 **Library folders** adds, removes and rescans folders. Each folder counts available songs once, including songs with several encodings or identical copies. The player reads their files in the background and
 fingerprints each one by its audio, pausing for ten seconds whenever playback stutters. When a file moves into
@@ -199,9 +302,9 @@ item's playlist entries, choose **Dismiss**, or leave the decision for the next 
 
 Choose the interface language under **Settings → Language**:
 
-- **Follow the system** (the default) — goes down the system's list of preferred languages and takes
+- **System** (the default) — goes down the system's list of preferred languages and takes
   the first one it knows, or English if it knows none. Every Chinese locale, Traditional Chinese ones
-  included, shows Simplified Chinese. The parentheses name the language it has picked.
+  included, shows Simplified Chinese. Hover over the note to see which language it has picked.
 - **English** or **简体中文** — always that language, whatever the system says.
 
 Each language is listed in its own script, so you can find yours without reading the current one. The
@@ -274,13 +377,13 @@ playing controls for **Play once** to stop after one run. Pause, resume, seeking
 the ordinary transport controls. The demo's mode does not change any playlist's mode.
 
 **It is not decoded.** The sound is synthesised by the application in real time and never passes
-through the decoder, which is why the container field in the status line reads `built-in demo`
+through the decoder, which is why the container under **Status** reads `built-in demo`
 rather than `raw AC-4` or `ISO BMFF`. It can show you that the output path, the renderer, the scene
 view and the meters are working; it can say nothing about the decoder. That cuts the other way too,
 and usefully: when something misbehaves, playing the demo separates a decoding problem from an output
 problem in one step.
 
-The demo keeps your place in the playlist. On the stage, **Stop demo** replaces **Bitstream details**.
+The demo keeps your place in the playlist. On the stage, **Stop demo** replaces **Stream**.
 Press it to restore the previous file at its saved position, paused. Returning to the library keeps
 the demo playing. Double-click a playlist file to end the demo and play that file.
 
@@ -328,7 +431,7 @@ watch how much more, or less, of that height contour you can actually hear.
 
 Drag to **orbit the scene**. Both azimuth and elevation stay where you release the pointer.
 Use `Shift` + drag to pan and scroll to zoom. Select `ISO` / `TOP` / `BACK` / `SIDE` in the scene
-toolbar for a preset view. `RESET` restores the default angles, zoom and pan. The `ORTHO` / `PERSP`
+toolbar for a preset view, or `POV` for [the listener's view](#the-listeners-view). `RESET` restores the default angles, zoom and pan. The `ORTHO` / `PERSP`
 group next to them switches between orthographic and perspective projection. When the toolbar has no
 room for them (a narrow window, or the lyrics panel open), both groups move into **View** in the **...** menu.
 While **Page** displays lyrics or cover art in place of the 3D scene, both groups are hidden.
@@ -365,12 +468,11 @@ follows your head.
 
 The one that moves on screen is the one that does not move in your ears.
 
-**Trails:** every object drags a string of small marks behind it, the places it has been. One is
-taken every **40 ms** and the most recent **40** are kept, so a trail is **1.6 seconds** of history;
-each mark is 0.30 of the object's own edge — floating up and down with what that mark measured, when
-the loudness readout is on — and older ones are paler. A trail **encodes age and nothing else** —
-not gain — which is what gives it a direction without needing an arrowhead: the bright end is the
-new one. Each mark also drops a fainter copy of itself onto the floor. That
+**Trails** mark where each object has been. The player takes a position every **40 ms** and keeps
+the most recent **40** marks, or **1.6 seconds** of history. Each mark starts at 0.30 of the cube's
+edge length. With **Dynamic footprints and trails (LVL)** on, it scales with the level measured at
+that point in time. Older marks are paler, so the bright end is the newest.
+Each mark also drops a fainter copy of itself onto the floor. That
 projection is not decoration: at a grazing or axis-aligned view the airborne marks carry no depth at
 all, and the projection is what still places the path on the grid.
 
@@ -404,16 +506,59 @@ Trails clear in two places: when the playback key changes (a seek, a new source)
 The scene answers where a sounding object is. How much it is sounding is what the switches below
 decide.
 
+### The listener's view
+
+Click **POV** in the toolbar and the camera flies into the listener's head, to look out from where they are.
+Any other view flies back out, with the projection and zoom as you left them.
+
+**With the camera aligned to your head, you see each object where you hear it.** What sounds on the left is on the left of the picture, and what sounds
+high up is high up: the ordinary box draws heights at half their size, but in here objects stand at the
+directions the renderer really uses. [The room view](#the-room-view) places them where they sound to begin
+with. Inside it all six surfaces are there, with the lyrics and the cover on the front wall straight ahead.
+
+**Drag to adjust the view.** The adjustment stays when you let go. Double-click an empty part of the scene
+or click **POV** again to reset the camera.
+
+- **PoseBridge, OSC, AirPods or Automatic with tracking active.** The view follows you as you turn, look down
+  or tilt your head. Dragging adjusts the camera's yaw and pitch. The next head movement starts from that
+  angle, while the sound keeps following the sensor. Reset the camera to align it with your head without
+  changing the sound. Holding and resuming with `H` preserves the offset. Press `R` or **Recenter** to set the
+  sensor's forward direction and clear the offset. Leaving POV or changing sources also clears the offset.
+- **Manual, fixed or Automatic without tracking.** When the player controls your orientation, dragging selects
+  Manual and turns the view and sound together. Both stay where you release them and reset together.
+- **System spatial audio or preview only.** Dragging moves just the camera. Reset it to face forward.
+
+**Smoother head turns.** When tracking updates arrive less often than the screen refreshes, the player
+spreads each turn over several frames. At 20 updates per second this adds about 25 ms of visual delay
+during a steady turn. Audio and mouse movement bypass this step.
+
+**Look down to see yourself.** Your body, arms and legs wear the [skin](#listener-skins) you chose. When you sit,
+you can see the chair too. Your body stays hidden when you look straight ahead and fades in between 10° and 25°
+down. When it enters the picture depends on your posture, field of view and aspect ratio. In a 16:9 picture at
+the default field of view, look straight forward and down about 60° to see your feet at the bottom of the frame
+when standing. When seated, your knees come into view sooner.
+Your body always faces forward, so turning your head and looking down reveals your shoulder. Between 100° and
+120° of turn, your body fades out to reveal objects behind you. Your head, the headrest and the chair back stay hidden.
+
+Scroll to widen or narrow the view. There is no panning in here, and the projection switch and **Sit down**
+have nothing to do. An object close to your head fades, so that one cube cannot fill the picture, and trails
+are drawn finer.
+
+The **plan** at the bottom right shows your surroundings from above. The black square is you, the wedge is what the
+picture covers, orange objects are in the picture, and grey ones are beside you, behind you, or above or below it.
+The bottom left gives the direction and the field of view: `az` is positive to the left and `el` upwards, as for an
+object's azimuth and elevation. With the system set to reduce motion, the view changes at once instead of flying.
+
 ## Lyrics and covers
 
 The scene title row groups the counters, lyrics menu, export and recenter controls. At narrow
-widths the counters move into **…**. Showing lyrics or album details on stage hides the
-**OBJECTS**, **LFE**, **POSITION** and **BUFFER** strip. The first track with lyrics opens
+widths the counters move into **…**. The first track with lyrics opens
 in **Subtitles**. Browsing the library leaves the playing track's lyrics and artwork in place.
 
 Click the current layout name for quick display and timing controls. Choose **Panel** or
 **Full panel →** to adjust settings beside the live stage. Narrow windows temporarily hide
-the meter bank first, then the playlist. Closing the inspector restores them.
+the meter bank first, then the left sidebar. Closing the inspector restores them.
+Use **Look** for layout and cover options, **Type** for typography and motion, and **Source** for linked files and the lyrics folder. The fixed dock shows current and next timed cues and the offset. Plain text gets line controls. When lyrics are absent, use the dock to link a file or reload.
 **Quick presets** offers minimal subtitles, a slate niche and an immersive page.
 **Reset** restores display and motion defaults and clears this track’s manual offset.
 It keeps your file links and lyrics folder.
@@ -441,9 +586,13 @@ with up to two lines each. In **Screen** mode with lyrics, wide displays center 
 right of the cover and allow up to three lines for the title. The artist's size follows the
 title. Long text wraps first, then ends with an ellipsis if it still doesn't fit.
 When artwork is missing or hidden, each line and its translation are centered across the page.
+**Page** centers the cover, title and artist together vertically. They fill the middle of the page when there are no lyrics.
+With lyrics, the group is centered in the left column or, on a narrow page, in the space above the lyrics.
 
 Choose where to show artwork on stage in the layout menu or **Panel**. The sidebar keeps its copy.
-Click either cover to enlarge it. Turning off **Album cover** hides both copies.
+Click either cover to enlarge it. **Page** remembers its own **Album cover** setting.
+It controls only the copy on the lyrics page. The sidebar cover stays visible.
+In other layouts, turning off **Album cover** hides both copies.
 
 - **Subtitles → Cover on wall** places the cover, title and artist on the front wall. Captions
   remain visible below the scene even when you turn the camera behind the wall.
@@ -459,8 +608,11 @@ For **Screen** and **Wall**, choose **In front wall** or **Floating**. Each moun
 remembers its own **Niche depth** or **Slab thickness** from 0.5% to 6% of room depth. The defaults are 3% and 1.5%
 respectively. Moving the camera keeps the layout fixed. The embedded screen cuts away with
 the front wall. Choose **BACK** to look over the listener's shoulder. **Fade objects over lyrics**
-gradually fades cubes, numbers and channel lettering as they cover the current line or album
-details. They return to full opacity as they move clear or the display turns edge-on.
+gradually fades cubes, numbers, channel lettering and level nameplates as they cover the place of the
+current line or the album details. They stay faded from line to line and through a pause of less than three
+seconds. On **Screen** the pause begins once both the original and any delayed translation have ended.
+In a longer pause they come back, and they make way again just before the next line. They also return as
+they move clear or the display turns edge-on. The switch is unavailable while **Hide objects** is on.
 The floating display faces the viewer above the objects
 through pans, zooms and orbits. It holds the previous line at lower brightness during rests
 and shows the first line before singing starts. Screen geometry only affects the picture.
@@ -473,12 +625,13 @@ current line, fine-tune timing or change the screen settings available in this l
 
 Click artwork to enlarge it and click again
 or press Esc to return. **Album cover** toggles artwork. The player keeps its aspect ratio
-and square corners. It uses embedded JPEG or PNG artwork first, then looks for cover, folder,
-front or album images beside the track.
+and square corners. On the front wall and every display the cover sits in the same kind of window with a fine
+line around it, and so it does in exported video. The player uses embedded JPEG or PNG artwork first, then
+looks for cover, folder, front or album images beside the track.
 
 ### Source and timing
 
-Open **Panel → Source & sync**. The player uses the first available source in this order.
+Open **Panel → Source**. The player uses the first available source in this order.
 
 1. A local file chosen with **Link lyrics…** for this track. **Unlink** restores automatic lookup.
 2. Embedded MP4 lyrics.
@@ -491,7 +644,7 @@ the active file, or the media file for embedded lyrics. Click **Reload** after e
 
 Change **Offset** in steps of 100 or 500 ms or enter an exact value. Positive values show the
 words earlier. Negative values delay them. **0** clears the manual adjustment. **File** shows
-the offset in the lyrics file and **Effective** shows the sum. Click **Align next line to now**
+the offset in the lyrics file and **Effective** shows the sum. Click **Align next**
 as you hear the line shown under **Next** begin.
 The reader accepts UTF-8, Unicode with a BOM and GBK. It supports line timing, inline square
 or angle brackets for words, same-time translations and LyricsX translation rows.
@@ -501,7 +654,7 @@ Plain text stays on the selected line.
 
 ### Type and motion
 
-Expand **Typography & motion** and choose Fusion Pixel or Noto Sans under **Typeface**. **Translation** shows all translations,
+Select **Type** and choose Fusion Pixel or Noto Sans under **Typeface**. **Translation** shows all translations,
 the current one, none or translations only. **Highlight timed words** fills the original
 in time with the singing. **Word lift** offers Off, Single or Wave and defaults to two dots
 of lift on the active character.
@@ -512,23 +665,35 @@ a pixel arrow, distance dimming and pixel-step scrolling. **View transition** de
 620 ms. Set it to zero to disable layout animation. You can reverse a move without interrupting
 playback. The player reads the system reduced-motion preference at startup.
 
+On **Wall** and **Page** a new line lights up at once. The line before it gives up its highlight and arrow
+while the list scrolls. A line and its translation fade together before reaching either edge. When **Translation** shows the
+current line only, the translation dims but stays through a rest. It fades out as the next line starts, and the
+new translation then fades in. An empty timestamp marks a rest without taking up a row.
+If you seek into a rest or start an export there, the previous line has no highlight or current-line translation.
+
 ## Visual settings
 
 **Settings → Visual & Stage → Stage projection** shares the perspective and orthographic options with the stage toolbar. Switching retains the current view direction.
 
-Under **Settings → Visual & Stage**. Four switches. The first three are on by default, the fourth is off. Each is independent of the
-others, and all are remembered across restarts.
+Element labels, dynamic footprints and trails, and silent-object fading start on. Level nameplates and
+the meter bank start off. Each switch is independent, and the player remembers your choices across restarts.
 
 ### Element labels (IDs)
 
 Channel-based audio shows the source channel name on all six cube faces, for example `L`, `Rs` or `Ltf`. LFE cabinets also carry their source channel names. Dynamic objects keep their one-based scene numbers. Each cube face has a 17×17 grid of square dots. One-, two- and three-character labels use the same centred 5×7 lettering. Longer names can wrap, and digits retain their seven-segment shapes. Exported videos use the same labels.
 
-Labels follow the cube through occlusion and fading. Scene-relative objects use black lettering and head-locked objects use white. The `LVL` switch controls the loudness readout separately.
+Labels follow the cube through occlusion and fading. Scene-relative objects use black lettering and head-locked objects use white. Hiding level nameplates leaves these labels in place.
 
 ### Object loudness (LVL)
 
-With this on, the floor footprint carries two readings instead of one, and a nameplate floats above
-each cube.
+**Dynamic footprints and trails (LVL)** shows a gain ring and a measured core on the floor. Each
+trail dot scales with its recorded level. Turn this off to see a solid gain mark and trail dots
+whose size is independent of level.
+
+**Level nameplates** shows numeric readings above objects and LFE cabinets. Leave it off to keep
+the view clear while the footprints respond to the music. On upgrade, the previous **Object loudness
+(LVL)** setting carries over to dynamic footprints and trails. Nameplates start off. The export
+window keeps its own settings.
 
 ![The object footprint's two readings: a hairline ring at the gain the metadata asks for and a filled core at the level actually measured, with three cases — sounding, gained but empty, and silent.](../assets/readme/object-footprint.svg)
 
@@ -556,9 +721,8 @@ not a programme loudness sum. The LFE nameplate is anchored above its fixed fron
 
 ### Fading persistently silent objects
 
-The one switch that is not about a reading at all, only about whether something is drawn. It is
-independent of `LVL`: turning `LVL` off does not affect fading, and turning fading off does not
-affect the readouts.
+Silent-object fading works independently of dynamic footprints and level nameplates. The player
+keeps detecting silence even with both displays off.
 
 ![Three stages of a persistently silent object: sounding, then the readout turns to minus infinity and the plate dims, then after about two seconds the cube fades to a ghost while the gain ring stays on the floor.](../assets/readme/silent-objects.svg)
 
@@ -576,10 +740,10 @@ it is rather than restarting its hold.
 
 ### The meter bank
 
-The only one of the four that is off by default, because it is the only one that takes width from
-the scene. It opens a strip to the right of the 3D view with one row per object.
+**Meter bank (side panel)** opens a strip to the right of the 3D view with one row per object.
+You can read levels there even with nameplates hidden.
 
-Channel audio uses source names such as **L**, **Rs** and **Ltf**. The bottom two rows are reserved for LFE, with “—” for an absent channel. APAC 22.2 labels them **LFE2** and **LFE3**. Dynamic objects keep their numbers. An unnamed LFE appears as **0**, or **L1** and **L2** for two inputs. Each row shows level, metadata gain, peak hold and clipping.
+Channel audio uses source names such as **L**, **Rs** and **Ltf**. The bottom two rows are reserved for LFE, with “—” for an absent channel. APAC 22.2 labels them **LFE2** and **LFE3**. Dynamic objects keep their numbers. An unnamed LFE appears as **0**, or **L1** and **L2** for two inputs. While the stage shows a room's virtual speakers, each row is a speaker. Each row shows level, metadata gain, peak hold and clipping.
 It follows the selected unit just like every other row. All bars and readout columns stay aligned,
 and LFE does not consume any of the 22 object slots.
 
@@ -615,7 +779,8 @@ place.
 
 ### Listener skins
 
-**Settings → Visual & Stage → Listener Avatar** sets the figure used in the scene and head orientation previews.
+**Settings → Visual & Stage → Listener Avatar** sets the figure used in the scene and head orientation previews. It is also what you see
+of yourself when you look down in [the listener's view](#the-listeners-view).
 
 Use **Import PNG…** to import a standard 64×64 Minecraft skin. Transparent arm margins identify
 Steve (4 px arms) or Alex (3 px arms) automatically. Use **Body model** to override the detection for
@@ -650,6 +815,8 @@ When the [Room binaural renderer](#room-binaural) is selected, **Settings → Vi
   along its own direction, and the scene draws it there; its nameplate, drop
   line, footprint and trail follow. A head-locked source keeps its head-relative distance when
   the listener turns.
+- **With virtual speakers** the room shows the speakers unless **Stage shows** is set to **Objects** (see [Room binaural](#room-binaural)).
+  Head-locked objects then stay put when the head turns, because they play from the speakers.
 - With automatic mapping, a calibrated room shows fixed APAC speakers at the positions used by the
   renderer. The room view omits LFE cabinets and nameplates, including the two independently
   rendered subwoofers in a calibrated 22.2 room.
@@ -733,7 +900,7 @@ playback with the former 30-second loop. **The audio itself is rendered exactly 
 
 For object audio in system spatial mode, **Speakers → Speaker renderer** selects SAF VBAP or Triple Balance. SAF VBAP is the default. On macOS it uses Apple geometry and Triple Balance uses standard geometry. On Windows both use a preset for the active endpoint format. Spatial sound off, Windows Sonic, Dolby Atmos for Headphones and DTS Headphone:X have presets. Home theater and unknown formats use standard geometry. The player leaves the system format unchanged. The default is 7.1.4. Other choices are 9.1.6 and 22.2. On Windows, a compatible endpoint also offers 8.1.4.4 with back center, four height and four bottom speakers, and one LFE. It uses no dynamic objects. If a selected 8.1.4.4 bed becomes unavailable, the player holds the current position and layout. Reconnect a compatible default endpoint or select another layout to resume with the previous transport state. Discrete programs continue to use their source bed. This preference does not change software binaural rendering or Windows object passthrough.
 
-Triple Balance becomes available after the background playback probe succeeds. Its LFE is carried by a complete 7.1.2 bed with nine silent lanes; ordinary objects remain separate. LFE-bearing input and 22.2 output require 48 kHz. Triple Balance uses one LFE bus in all these layouts. After applying gain and mute, a lone audible input passes at its original level. Blocks with two audible inputs use `(LFE1 + LFE2) / √2`. In 22.2 the combined signal goes to the first LFE output. The routing selector is hidden. Source Z must be nonnegative for 7.1.4/9.1.6; 8.1.4.4 and 22.2 support lower channels. With **Metadata compatibility** off (the default), an unsupported position or head lock stops playback and the status line identifies the object and frame. Changing algorithms prepares a new output and resumes at the current position on success; a preparation failure keeps the previous settings.
+Triple Balance becomes available after the background playback probe succeeds. Its LFE is carried by a complete 7.1.2 bed with nine silent lanes; ordinary objects remain separate. LFE-bearing input and 22.2 output require 48 kHz. Triple Balance uses one LFE bus in all these layouts. After applying gain and mute, a lone audible input passes at its original level. Blocks with two audible inputs use `(LFE1 + LFE2) / √2`. In 22.2 the combined signal goes to the first LFE output. The routing selector is hidden. Source Z must be nonnegative for 7.1.4/9.1.6; 8.1.4.4 and 22.2 support lower channels. With **Metadata compatibility** off (the default), an unsupported position or head lock stops playback and the warning on the stage identifies the object and frame. Changing algorithms prepares a new output and resumes at the current position on success; a preparation failure keeps the previous settings.
 
 **Settings → Speakers / System → Metadata compatibility** keeps Triple Balance selected. It clamps finite object coordinates to the layout bounds and treats head-locked objects as scene-relative, so they no longer follow the listener’s head. The source file and scene inspector retain the authored metadata. Sample rate and LFE requirements still apply. The built-in demo checks its below-plane bass and head-locked violin before starting; enable compatibility to play it with Triple Balance. Other tracks are checked as their objects and updates arrive.
 
@@ -754,13 +921,13 @@ is compatible, preserving all measurement directions and the interpolation resol
 
 #### Room binaural
 
-In **Settings → Output & Mode**, choose **Software binaural** and **Room Renderer**. Click **Configure →** to manage room packages.
+In **Settings → Output & Mode**, choose **Binaural** and **Room Renderer**. Click **Configure →** to manage room packages.
 
 Room is MacinRender's native room renderer: a fixed listening position inside a modelled
 room, rendered to two channels through personal HRIRs with 3DoF head rotation at the room's native sample rate.
 **Room quality** defaults to **Light**, which uses shorter filters and fewer early reflections. **Full** retains the full filters.
 The built-in room uses 48 kHz. Imported rooms support 48 or 96 kHz. Playback, loudness scans
-and video export automatically resample channels and objects to the room’s rate when needed.
+and video export automatically resample channels and objects to the room's rate when needed.
 For example, a 44.1 kHz APAC track can play in the built-in room. Seeking and progress follow
 the original track, and the file stays unchanged. Switching to a room at a different rate prepares
 a new output and resumes from the current position. Personal HRIR packages still need to be
@@ -768,36 +935,56 @@ compatible with the chosen room. A calibrated room with automatic mapping sends 
 programme ends. Choosing Room for the first time uses the built-in 48 kHz Balanced reference listening room v1 (7 × 6 × 3.2 m) and SADIE II D1. You can scroll
 the **Room Renderer** page to reach the geometry and screen controls.
 
+- **Object input** — how objects enter the room. A programme in discrete channels always keeps its own layout, whatever is chosen here.
+  - **Direct** (the default) plays each object from its own place, with its direction and distance part of the room's acoustics.
+  - **Virtual speakers** mixes the objects to fixed speakers with Triple Balance, and the room renders those speakers, as if
+    the programme played over loudspeakers in this listening room. The work depends mostly on the number of speakers, and hardly grows with the number of objects.
+- **Virtual speakers** — the layout they are mixed to: 7.1.4 (the default), 9.1.6 or 22.2. It is for the room only and is saved
+  apart from the one in **Speakers / System**. The speakers stand where the room package is calibrated for them, with its delays, levels and bass calibration applied.
+  In a package without a calibration for the layout they stand at its nominal angles.
+  - 7.1.4 and 9.1.6 have no lower layer, so an object below the ears plays from ear height. 22.2 has one, and plays programmes at 48 kHz only.
+  - Head-locked objects play from the speakers too, and stay in the room when the head turns.
+  - LFE bypasses the object mix. 7.1.4 and 9.1.6 combine two LFEs into one. In 22.2, a room with independent subwoofers splits a single LFE equally by power between them. A room with a shared bass channel receives that signal once at its original level.
+- **Stage shows** — stands in for the scene unit while virtual speakers are in use. **Speakers** shows what each speaker plays after the mix:
+  cubes with channel names and a meter bank in channel order, as for a programme in discrete channels. **Objects** shows
+  the objects' own places and levels in the Scene. Changing the view does not change the sound.
+  **Show virtual speakers** in the stage's **…** menu is the same choice, and an exported video follows it.
 - **Room** — open **Room Renderer** in the sidebar to manage packages.
-  Choose **Import room package…** and select the room's `room.json`. The manifest, its components and
-  any bundled default HRIR are copied together into a subfolder of `rooms/`. Use **Open rooms folder**
+  Choose **Import…** and select the room's `room.json`. The manifest, its components and
+  any bundled default HRIR are copied together into a subfolder of `rooms/`. Use **Open folder**
   to find it. You can move the original files after import. Importing the same package reuses its copy.
   Older selections still use their original paths until you import them. Select a managed `room.json`
-  to switch rooms or use **Use built-in room** to return to the built-in room.
-- In **Choose HRIR…**, select the collection's `distance_index.json` to import multi-distance SOFA. The player copies the
+  to switch rooms or use **Use built-in**, after the room's name, to return to the built-in room.
+- Click **Choose…** under **Room HRIR** and select the collection's `distance_index.json` to import multi-distance SOFA. The player copies the
   index and its distance layers into a subfolder of `rooms/` in the background and uses the managed copy. Selecting the
   same collection again reuses its copy. Reselect an existing external index to import it. Single SOFA files and prepared
-  `hrir.json` packages are read from the selected path. **Use room default** restores the room's HRIR.
+  `hrir.json` packages are read from the selected path. **Room default** restores the room's HRIR.
   While SAF HRTF is playing, you can also change or clear the Room HRIR in **Room Renderer** before switching renderers.
-- **Early reflections (per bounce)** and **Late field** each cover −30 to +6 dB relative to the room package.
-  Early gain applies at each wall bounce (up to full reflection) and once to the spatial room’s early scatter.
-  Late gain adjusts the reverberant tail. **Mute early** and **Mute late** silence each field independently.
-  Muting both leaves the spatialized direct sound. **Apply levels** crossfades to the new settings during playback.
-  **Reset levels** restores both to 0 dB and clears both mutes. The player remembers the applied levels across rooms and restarts.
-- Open **Per-channel Early / Late**, choose the layout and layer, then switch each field on or off. Use the − and + buttons for 1 dB steps, drag the value or type it. Orange marks indicate overrides. Linking a pair also mirrors resets. Choose **Apply levels** to use the edits.
+- **Early field** (the early reflections) and **Late field** each cover −30 to +6 dB relative to the room package.
+  Early gain applies at each wall bounce (up to full reflection) and once to the spatial room's early scatter.
+  Late gain adjusts the reverberant tail. The switch before each slider silences that field.
+  With both off, the spatialized direct sound remains.
+- Open **Per-channel levels**, choose the layout and layer, then switch each field on or off. A left speaker and its
+  right one share a row, or have one each in a narrow window. Use the − and + buttons for 1 dB steps, drag the value
+  or type it. An orange mark indicates a speaker with levels of its own, and its **Reset** returns them to 0 dB.
+  **Link left and right** mirrors changes and resets to the other side of the pair. Discrete channels and virtual speakers
+  take these levels by channel label. Direct objects follow the overall levels above.
+- These edits stay in a draft. **Apply levels**, under the table, crossfades to them during playback. **Revert** drops
+  them, and **Reset levels** restores every level to 0 dB and clears the mutes. The player remembers the applied levels
+  across rooms and restarts.
 - **Scene unit** — how Scene distance becomes metres in the room. **Automatic** (the default, and the
   renderer's own) maps each axis on its own from the listener: ±1 reaches the wall in that direction,
   kept the room's boundary clearance away from it, so sources stay inside and unit distance differs
   by direction. **Fixed** uses one scale in every direction, 0.01–100 m, 1.5 m by default; the value
-  is kept while Automatic is chosen, so choosing Fixed again returns to it.
-- **Room geometry** — six rows of data and five geometry checks read from the
+  is kept while Automatic is chosen, so choosing Fixed again returns to it. Virtual speakers stand at fixed places and do not use it.
+- **Room geometry** — the room's data and five geometry checks, read from the
   dimensions, listening position and distances in its `room.json`.
-  - **Package** and **SHA-256** — whether this is a preset MacinRender publishes, recognised by
+  - Under the room's name, whether this is a preset MacinRender publishes, recognised by
     the SHA-256 of `room.json`'s exact bytes. The manifest pins the hash of every component and the
-    renderer checks them on load, so this one hash stands for the whole package. Copy it to compare
-    with upstream's `SHA256SUMS`.
-  - The room's name, size (front–back × left–right × height), listening position, floor area and
-    volume, and the nominal reverberation time Tm = 0.25·(V/100 m³)^⅓ with its ±0.05 s window from
+    renderer checks them on load, so this one hash stands for the whole package. **Copy SHA-256** copies it
+    for comparison with upstream's `SHA256SUMS`.
+  - The size (front–back × left–right × height), floor area and volume, listening position,
+    and the nominal reverberation time Tm = 0.25·(V/100 m³)^⅓ with its ±0.05 s window from
     200 Hz to 4 kHz — a target, not a measurement of the package.
   - **Absorption** — the share of early-reflection energy each of the six surfaces absorbs,
     averaged over its eight bands, or one number when they are all the same. A parameter of the
@@ -820,7 +1007,7 @@ the **Room Renderer** page to reach the geometry and screen controls.
 - **Screen mapping** (collapsed) — objects carrying an AC-4 screen factor move from the
   **reference screen** they were mixed against onto the **reproduction screen** using the polar
   edge transform from BS.2127-1 §7.3.3. The room view applies the same transform. Mapping needs **Reproduction
-  screen** ticked; **Reference screen** is the standard one (straight ahead, 58° wide, 1.78:1)
+  screen** switched on; **Reference screen** is the standard one (straight ahead, 58° wide, 1.78:1)
   unless set to Custom. Each screen takes polar coordinates (azimuth positive to the left,
   elevation, distance, angular width) or Cartesian ones (x right, y front, z up, width along X);
   switching converts to the same screen, and the four edges are shown live, or what the renderer
@@ -830,7 +1017,7 @@ the **Room Renderer** page to reach the geometry and screen controls.
 A room change prepares in the background and crossfades during playback. Playback and preferences
 keep the previous room until the renderer applies the change. A change requested while paused can
 take effect on resume. A seek or the end of the programme can cancel a pending change before the
-crossfade starts. Changing the HRIR, scene unit or screens prepares a new output.
+crossfade starts. Changing the object input, the layout of the virtual speakers, the HRIR, scene unit or screens prepares a new output.
 
 ### Headphone compensation (HpTF)
 
@@ -850,11 +1037,11 @@ format. The file you pick is copied into the `hptf/` folder in the data director
 same **available** / **in use** states as a SOFA.
 In either list, click **Forget** beside a missing file to remove its entry, or **Clear missing** to clear all missing entries in that list.
 
-The profile list shows three rows at a time and supports scrolling and filtering. The graph below plots the profile's response with the preamp and any applied automatic trim
+The profile list shows three rows at a time, with two profiles to a row in a wide window, and supports scrolling and filtering. The graph below plots the profile's response with the preamp and any applied automatic trim
 folded in, so full scale is the top rule and you can see what it lifts and how much headroom is left.
 During live edits with automatic trim enabled, the plot previews the common trim from the selected response peaks until the renderer confirms its value. When a curve still peaks above 0 dBFS, you can have the player trim further.
 
-The legend on the left shows profile names and compensation status. Each ear’s name matches its curve colour. During playback, hover over a preamp or peak reading for the band count, preamp and automatic trim.
+The top of the graph names the profiles, with the compensation status at its right end. Each ear's name matches its curve colour. During playback, hover over a preamp or peak reading for the band count, preamp and automatic trim.
 
 Hover over another profile to **overlay its original response on the current curve**. The main plot keeps its scale. A tooltip names the files and shows the full comparison if the preview exceeds that scale. When no profile is selected, the tooltip shows the preview curve. Playback continues with the current settings.
 
@@ -862,7 +1049,7 @@ Hover over another profile to **overlay its original response on the current cur
 
 In **Software binaural** mode, choose **Bypass HpTF** in **Settings → Headphones** to bypass compensation for both ears. Choose **Apply HpTF** to hear the selected setup, including its Bass, Tilt and automatic trim, while playback continues.
 
-**Shared profile** uses one file for both ears. In **Separate ears**, select **Left ear** or **Right ear** and choose a file for each ear. The centre of the row shows the file for the ear being edited. Compensation starts for both ears once the pair is complete. Each setup remembers its own files, Bass, Tilt and automatic trim. Within the separate setup, both ears share its adjustments and trim amount.
+**Shared** uses one file for both ears. **Separate ears** adds a cell for **Left ear** and one for **Right ear**, each with its current file. Select one, then choose its file from the list below. Compensation starts for both ears once the pair is complete. Each setup remembers its own files, Bass, Tilt and automatic trim. Within the separate setup, both ears share its adjustments and trim amount.
 
 When upgrading from a saved separate-ear setup, the player restores its left and right files. Choose a shared file independently. If loading fails, the player restores the last accepted setup. You can edit the files while bypassed and switch compensation back on to listen.
 
@@ -886,7 +1073,7 @@ the file exactly as written.
 
 #### Saving the result
 
-**Save as profile…** writes the two together into `hptf/` as an ordinary profile, selects it and
+**Save as…** writes the two together into `hptf/` as an ordinary profile, selects it and
 returns the knobs to rest. A setting worth keeping becomes a file you can copy and share rather than
 two numbers in the settings. With separate ears it writes one profile per ear and selects each on its
 own ear (one file for both if both ears use the same profile).
@@ -915,8 +1102,8 @@ One arc breathes and one is rigid — **the one that breathes is the change your
 
 | Mode | Orientation from |
 | --- | --- |
-| Software binaural | AirPods head tracking (macOS, in a proper `.app` carrying the motion usage description) or PoseBridge BLE/USB, or manual |
-| Windows object passthrough | PoseBridge BLE/USB or manual |
+| Software binaural | AirPods head tracking (macOS, in a proper `.app` carrying the motion usage description), OSC, PoseBridge BLE/USB or manual |
+| Windows object passthrough | OSC, PoseBridge BLE/USB or manual |
 | System spatial audio | The operating system |
 
 The **square orientation indicator** appears in the stage toolbar when the player controls the
@@ -929,11 +1116,11 @@ double-click to recentre, right-click to change the source. In software binaural
 modes, you can also click **Recenter** in the toolbar or its `...` menu to reset the listening direction.
 The **Head Tracking** settings page shows a 3D head preview. Drag it to adjust yaw and pitch,
 hold `Shift` while dragging to adjust roll, or double-click to recenter. You can also enter angles
-beside the preview. With PoseBridge selected, the preview and angles are read-only. The **Recenter**
-button remains available.
+beside the preview. With OSC or PoseBridge selected, the preview and angles are read-only.
+Use **Recenter** while tracking.
 
 **Keys**, window-wide whenever nothing holds keyboard focus, and again only where the orientation is
-this program's:
+this program's. These are the defaults, which you can [change](#keyboard-shortcuts) under **Settings → Shortcuts**:
 
 | Key | Does |
 | --- | --- |
@@ -942,9 +1129,10 @@ this program's:
 | `←` `→` | Turn 5°, or 1° with `Shift` |
 | `↑` `↓` | Look up or down 5°, or 1° with `Shift`, bounded at ±85° |
 
-Arrow keys and dragging both select Manual, which is how you take the orientation back from AirPods.
-With PoseBridge selected, arrow keys and dragging have no effect. Press `R` or double-click the indicator
+Arrow keys and dragging the indicator both select Manual, which is how you take the orientation back from AirPods.
+With OSC or PoseBridge selected, these controls have no effect. Press `R` or double-click the indicator
 in the stage toolbar to reset the sensor's reference orientation. There is no key for roll.
+During tracking, dragging the scene in [the listener's view](#the-listeners-view) adjusts only the camera and keeps the selected source.
 
 Hold lasts only for the current session and does not change the saved orientation source. The status
 reads `Orientation held · H to resume`; the sensor keeps sampling, and resuming uses the same recenter
@@ -956,16 +1144,34 @@ sound cards, virtual mixers and wireless headphones all add buffering. Compare a
 headset plugged straight into the sound card, then add the other devices back one at a time — that
 separates chain latency from head-tracking response.
 
+### OSC head tracking
+
+1. Choose **Software binaural** or **Windows object passthrough**. Under **Settings → Head Tracking → Head orientation**, choose **OSC head tracker (/ypr)**.
+2. Send a continuous UDP stream to `127.0.0.1:8000`. In the standalone PoseBridge client, enable **Dolby Atmos Renderer** under **Output**. If the port is busy, choose the same free port at both ends.
+3. When the status reads **OSC tracking**, face forward and press `R` to set a local forward direction. Press `H` to hold the current orientation and again to resume.
+
+For a phone or a second computer on a trusted network, turn on **Allow network input** and send to the player computer’s local IPv4 address.
+The listening address `0.0.0.0` means all IPv4 interfaces. This option lasts until you quit. Use one sender per port.
+
+Each UDP datagram carries one OSC message at `/ypr` with type tag `,fff` and yaw, pitch and roll in degrees.
+The player uses the Dolby Atmos Renderer rotation convention and honours the sender’s forward direction from the first packet.
+The displayed angles can differ for combined rotations. OSC bundles, other addresses and the separate PoseBridge protocol are ignored.
+
+Smoothing defaults to 10 ms. After 100 ms without a valid packet, the orientation freezes until the next valid sample.
+Both intervals are adjustable. Changing the source, address or port, or switching to system spatial audio releases the old socket
+and clears the local forward direction. The player remembers the source, port and timing settings.
+
 ### PoseBridge sensors
 
 Choose **Head → Head orientation → PoseBridge sensor**. The player embeds the device library;
 no separate bridge application is needed. BWT901BLECL5.0 BLE and USB inputs are supported on macOS and Windows.
 
-**Head Tracking** now shows one read-only 3D listener beside the sensor selector, live angles, enhancement, smoothing and expiry controls.
+**Head Tracking** then shows a read-only 3D listener with the live angles under it, beside the device, enhancement,
+smoothing and expiry controls. The **Sensor** cell scans, connects and says what the sensor is doing.
 The **PoseBridge tools** tabs below it cover mounting checks, device setup, maintenance, magnetic calibration and diagnostics.
 Opening these tabs does not scan or connect to a device.
 
-1. In **Device setup**, select Bluetooth LE or USB serial. Choose **Scan** beside the listener, then choose your sensor from the menu.
+1. In **Device setup**, select Bluetooth LE or USB serial. Choose **Scan** in the **Sensor** cell, then choose your sensor from the **Device** menu.
    On macOS, BLE needs the packaged `.app` with its Bluetooth usage description; allow access on the first scan or
    connection.
 2. Choose the sensor axes pointing toward head Right, Forward and Up. They must form a right-handed basis; check all three directions while wearing it.
@@ -1019,7 +1225,7 @@ Device clocks are unsynchronized; age excludes sensor, USB/BLE and audio delay. 
 
 #### Sensor-side enhancement
 
-**Enhanced**, beside the listener preview, is off by default. On, it uses the sensor's own timestamps and
+**Enhanced tracking**, beside the listener preview, is off by default. On, it uses the sensor's own timestamps and
 the angular velocity measured in the same frame to carry each newly measured pose a little further along the turn it
 is making, which takes back part of the delay on the way. Off is ordinary tracking.
 
@@ -1039,16 +1245,18 @@ ordinary, warming up, enhanced, or why it fell back to ordinary tracking.
 While enhanced, **Freeze after** judges a sample by the larger of two ages: how long ago the host received it, and how
 old the device clock says it is. The second catches the samples that sat waiting when BLE delivers a batch at once. On
 expiry the presented orientation freezes immediately, prediction and smoothing included. Recenter and the mounting
-check always read unpredicted measurements, and audio and the scene use the same final orientation.
+check always read unpredicted measurements. Audio uses the orientation published by the tracker. POV applies
+additional smoothing to the picture.
 
 #### Changing device settings
 
 Changes to rate, output format and fusion in **Device setup** start as a draft.
 
 1. Press **Read settings** at the bottom to read what the device has now.
-2. Choose new values. In the rate and format menus, **green ✓** marks the device's readback value and **orange •**
-   the value you picked, and the bottom row counts what is pending. This works while tracking too.
-3. Stop tracking with **Disconnect** in the top bar.
+2. Choose new values. Under each name, a green **✓ Device value** says that the value matches the device's readback and
+   an orange **• Pending change** that it is still to be written. The menus mark the device's own value with ✓, and the
+   bottom row counts what is pending. This works while tracking too.
+3. Stop tracking with **Disconnect** in the **Sensor** cell.
 4. Press **Apply changes** at the bottom. The player reads the device again, writes only what you changed, checks each
    write, then verifies the whole configuration.
 5. **Connect** again by hand.
@@ -1092,27 +1300,28 @@ device operation.
 
 #### Calibration, zeroing and saving
 
-These live on the `Maintenance` page, in two columns. Each opens a confirmation dialog saying what it will do, and none
+These live on the `Maintenance` page. Each opens a confirmation dialog saying what it will do, and none
 of them joins **Apply changes**.
 
-- **Calibration and reference** — nothing here saves to Flash. **Zero device yaw** needs six-axis mode, which the player
-  will not switch to for you; **Calibrate accelerometer** wants the sensor level and still; **Magnetic calibration…**
-  leads to the Magnetic page below, since magnetic calibration does not start here.
-- **Saved device settings** — these write what the device keeps, and their buttons are in the warning colour:
-  **Save current device settings**, **Set device angle reference and save**, **Restore device defaults and save**.
+- **Calibration and reference** — nothing here saves to Flash. **Zero yaw** needs six-axis mode, which the player
+  will not switch to for you; **Accelerometer** calibrates with the sensor level and still.
+- **Saved device settings** and **Angle reference** — these write what the device keeps, and their buttons are in the
+  warning colour: **Save settings**, **Restore defaults** and **Set and save**.
+- **Magnetic calibration…** leads to the Magnetic page below, since magnetic calibration does not start here.
 
 **Connect** again by hand afterwards. Results are reported as sent, read back, completion observed and persistence.
 Those say the command arrived and the register changed — not that a calibration is accurate, nor that it survives a
 power cycle.
 
 Magnetic calibration has to be ended explicitly. Quitting before that is held back, even with the window minimized or
-covered, and the window comes back to show why.
+covered, and the window comes back to show why. There **End and quit** ends the calibration, and Escape returns to
+the player.
 
 #### Magnetic calibration
 
-Open **Head Tracking → PoseBridge tools → Magnetic calibration** to preview the empty grid. **Open magnetic session** starts reading,
+Open **Head Tracking → PoseBridge tools → Magnetic** to preview the empty grid. **Open magnetic session** starts reading,
 and the session holds the sensor exclusively, so head tracking stops for as long as it lasts and the listening
-direction holds where it was (playback carries on). The top bar's button reads **Close session** meanwhile. The session
+direction holds where it was (playback carries on). The button in the **Sensor** cell reads **Close session** meanwhile. The session
 reads the field the sensor reports five times a second, writes nothing by itself, and draws where the readings have
 come from on a grid of 48 cells: 12 columns of heading, forward in the middle and behind at both edges, by 4 rows of
 elevation, with the horizon across the middle. Every cell holds the same share of the sphere, so a full grid means
@@ -1141,7 +1350,7 @@ The indicator follows the sensor through three sweeps of the same grid.
    the device applies the calibration to its own output; only then do the spreads compare.
 
 **Chase the outlined cell.** One cell is outlined, the nearest direction not read yet, and a small square marks where
-the latest reading falls. The instruction on the left of the grid names the motion that brings the reading there: tip the front
+the latest reading falls. **Next motion**, beside the grid, names the motion that brings the reading there: tip the front
 up or down, turn it left or right, roll it left or right. The square is the field as the headset sees it, and the
 field holds still, so the square moves *against* the headset — follow the words, not the square. An instruction stays
 a moment before another replaces it, so two nearly equal motions do not flicker. When the readings lie close to one
@@ -1152,9 +1361,9 @@ on real headsets.
 ![Following an instruction: the field is an arrow fixed in the room, 50° right of where the headset first faces. After turning the headset 30° to its left, as Turn it to its left asks, the field has not moved and its bearing from the headset is 80°; in the grid row below, the square has moved one column right, into the outlined cell.](../assets/readme/magnetic-turn.svg)
 
 **Nothing is saved on its own.** After an end the page says whether it was verified by readback.
-**Save current device settings…** is a separate confirmation, and a sent SAVE is not proof that it survives a power
+**Save settings…** is a separate confirmation, and a sent SAVE is not proof that it survives a power
 cycle. **Close session** ends the session at any stage; a calibration the session started is ended on the way out,
-but the top bar's warning stays until an **End calibration** is verified by readback. If the sensor reports a
+but the warning in the **Sensor** cell stays until an **End calibration** is verified by readback. If the sensor reports a
 calibration the session did not start, every sweep so far is discarded. Disabled buttons say why beneath them.
 Afterwards, connect and check that the listening direction holds: the spread says only that the readings agree with
 one another.
@@ -1177,7 +1386,7 @@ You can drag the timeline as soon as the duration appears. The player builds che
 ## E-AC-3 playback (experimental, third-party)
 
 Add or drop an MP4/M4A with E-AC-3, or a raw `.ec3` or `.eac3` file. E-AC-3 is decoded by a third-party
-decoder, [a fork of OpenJOC](https://github.com/SakuzyPeng/OpenJOC/tree/9b4ec626256e2f797bb4f167c2157e1b5b27c34f), not by this project's own Core, so the whole path is marked
+decoder, [a fork of OpenJOC](https://github.com/SakuzyPeng/OpenJOC/tree/ae8edb718308513eb520af114bfccf0ee23f2597), not by this project's own Core, so the whole path is marked
 **experimental**: wherever the decoder is named it reads `OpenJOC · Experimental third-party`. When an MP4
 also carries AC-4, the AC-4 track plays; an APAC track keeps the APAC route. Encrypted tracks are not supported.
 
@@ -1215,6 +1424,9 @@ playback and needs no audio device.
 **Keep the export window open until the export finishes.** Closing the window or clicking **Export Video…**
 again in the scene toolbar cancels the running export.
 
+The preview header shows the title, output format and available HDR headroom. Below the picture are transport controls, the trim rail and the range readouts. Narrow windows place the camera graph and some trim controls on a separate row.
+The footer keeps the output path in view. Use **Choose…** to change it. The second row shows frame count, duration, estimated size and **Export Video**. During export it shows progress, speed and **Stop**.
+
 The three tabs on the right each remember their scroll position. **Scene** groups the camera,
 overlays, lyrics and artwork. **Color & HDR** hides HDR levels in SDR mode and preserves their
 values. **Output** contains format and audio controls. Expand **Advanced encoder** for MSAA
@@ -1230,7 +1442,9 @@ track order, default track, camera motion and trim range.
 Opening the window copies the active lyric settings. Edits under **Lyrics & cover** apply
 to this export window. Choose one layout per video. Use **Subtitles** or **Floating**
 for lyrics that stay visible throughout an orbit. **Page** hides the 3D scene,
-camera controls, object labels and meters. For plain text select a **Static line**. For timed lyrics, adjust **Export timing offset** in 100 or 500 ms steps or enter an exact value.
+camera controls, object labels and meters. On a full page, the binaural listener faces forward throughout
+the export. Your POV and motion settings are preserved for the scene.
+For plain text select a **Static line**. For timed lyrics, adjust **Export timing offset** in 100 or 500 ms steps or enter an exact value.
 
 For tracks with artwork and no lyrics, choose **Front**, **Screen**, **Wall**
 or **Page** under **Lyrics & cover → Album display**. Select **Off** to use the corner
@@ -1264,6 +1478,10 @@ trails and objects match normal playback. Progress reads **Preparing clip histor
 
 - **Ortho / Persp** switches projection; **Sync from player** copies the main window's current view; **Iso**,
   **Back**, **Side** and **Top** are presets.
+- **POV** looks out of the listener's head, like [the listener's view](#the-listeners-view) on the stage. The
+  listener in the binaural track turns their head with the camera, so through a sway, an orbit or a two-point pan you
+  keep hearing a thing where you see it. Seen from outside they always face front. The original track is turned by
+  whatever plays it, not by the camera.
 - Pick one motion: **Static** holds the view you dragged to; **Sway** swings left–right (**Yaw ±°**)
   and up–down (**Pitch ±°**) with a period and a **Sine / Ease² / Linear** curve; **360° orbit** circles the
   scene with a period, a pitch wave and **Clockwise**; **2-point pan** moves between two views.
@@ -1278,7 +1496,8 @@ trails and objects match normal playback. Progress reads **Preparing clip histor
 **Object IDs** puts channel names or object numbers on the cubes, and **+ dB** adds the level.
 **Trails** draws trails and floor marks. **Meters** places the meter bank at the **Bottom**
 or **Right**, in **LUFS-M** or **Fast**, as in the main window's [meter bank](#the-meter-bank); **Title and
-timecode** adds both; with a room loaded, **Physical room** draws it.
+timecode** adds both; with a room loaded, **Physical room** draws it. The listener's view adds **Plan of the
+surroundings**, which decides whether the objects around it are drawn in the bottom right corner.
 
 ### Audio track
 
@@ -1371,8 +1590,8 @@ shows the result. Except for the clip range, export settings are kept across res
   sample rate — rather than AC-4's fields. E-AC-3 files show the decoder, container, encoded layout,
   actual playback mode and sample rate, plus **I0 compatibility playback** and **Object binding** when
   they apply (see [E-AC-3](#e-ac-3-playback-experimental-third-party)).
-- The **`...`** menu next to the scene heading — output compatibility notices, the software-binaural
-  shortcut, and **Playback diagnostics** for buffering, decode and output state. The menu button
+- The stage's **Status** tab — buffering, decode and output state. The **`...`** menu next to the scene
+  heading opens it too, beside output compatibility notices and the software-binaural shortcut. The menu button
   changes color when a notice is available, without taking a separate row above the scene.
   Diagnostics help distinguish a file problem from a device problem.
 

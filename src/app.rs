@@ -34,23 +34,36 @@ mod head_puck;
 mod leveling;
 pub(crate) mod library_grid;
 mod library_integration;
+pub(crate) mod listener_view;
 mod lyric_ui;
 pub(crate) mod meter_paint;
+mod mount;
 mod room_settings;
 pub(crate) use room_settings::RoomMatrixUiState;
+mod diagnostics;
+pub(crate) mod dialog;
 mod edit_dialog;
-mod pages;
-pub(crate) use pages::{chevron, layout_text, version_text};
+pub(crate) mod pages;
+pub(crate) mod panel;
+mod queue;
+pub(crate) use pages::{files, layout_text};
+pub(crate) use stage_page::{PANE_INSET, PaneRows, pane_band, pane_copy};
 mod settings_window;
-pub(crate) use settings_window::rows as settings_rows;
+pub(crate) use settings_window::{form as settings_form, rows as settings_rows};
 mod shell;
+mod shortcuts_page;
 mod stage_page;
+#[cfg(spatial_output)]
+mod system_media;
+mod transport;
 #[cfg(macinrender_output)]
 pub(crate) use settings_window::ActiveEngine;
 mod visual_settings;
 use crate::scene3d;
+use crate::shortcuts::{Action, Shortcuts};
 use crate::theme;
 use crate::ui_kit;
+use crate::ui_kit::menu;
 
 /// The meter bank on the stage page (design A's right column). The exported
 /// video composes its own bank at `meter_paint::BANK_WIDTH`.
@@ -63,6 +76,8 @@ const CAMERA_TOOL_PADDING: f32 = 12.0;
     reason = "independent UI toggles and pointer interaction flags are not one state machine"
 )]
 pub struct PlayerApp {
+    #[cfg(spatial_output)]
+    system_media: Option<system_media::SystemMedia>,
     lyrics: lyric_ui::PlayerLyrics,
     #[cfg(posebridge_input)]
     bridge_ui: crate::posebridge::ui::Panel,
@@ -79,6 +94,7 @@ pub struct PlayerApp {
     playlist_ui: playlist_ui::State,
     shell: shell::Shell,
     covers: crate::cover_textures::CoverTextures,
+    board: mount::Board,
     file_picker: Option<library_integration::FilePick>,
     /// The last library folder asked for, for the merge offer.
     folder_request: Option<PathBuf>,
@@ -103,6 +119,8 @@ pub struct PlayerApp {
     output_revision: u64,
     backend: SpatialBackendKind,
     status: StatusLine,
+    /// Since when the status has been a notice.
+    notice_since: Option<Instant>,
     timeline_preview: f32,
     timeline_dragging: bool,
     playback_restore_pending: bool,
@@ -122,10 +140,13 @@ pub struct PlayerApp {
     waiting_for_device: Option<DeviceWait>,
     volume: f32,
     muted: bool,
+    /// Until when the volume button shows the number a key has set.
+    volume_shown: Option<f64>,
+    /// Until when the queue's button says that a menu has added songs.
+    queue_added: Option<queue::Added>,
     #[cfg(macinrender_output)]
     leveling: leveling::Leveling,
     bitstream_details_open: bool,
-    diagnostics_open: bool,
     pending_output_change: Option<OutputSettings>,
     audio_settings_error: Option<String>,
     sofa_picker: Option<Pin<Box<dyn Future<Output = Option<rfd::FileHandle>>>>>,
@@ -171,20 +192,21 @@ pub struct PlayerApp {
     settings_section: settings_window::SettingsSection,
     /// What the settings page's search field holds.
     settings_query: String,
+    /// The shortcut that waits for its new key.
+    key_change: shortcuts_page::KeyChange,
     head_camera: ui_kit::HeadCamera,
+    listener_view: listener_view::ListenerView,
     sofa_filter: String,
     hptf_filter: String,
     skin_picker: Option<Pin<Box<dyn Future<Output = Option<rfd::FileHandle>>>>>,
     camera: scene3d::camera::Camera,
     /// Whether source channel names and dynamic-object numbers appear on each face.
     object_numbers_visible: bool,
-    /// Whether the measured loudness channels are drawn. Measurement always
-    /// runs on the audio side; this decides only what the picture carries.
-    object_loudness_visible: bool,
     /// Whether sustained silence dims objects, independently of loudness display.
     fade_silent_objects: bool,
     /// Whether the meter bank occupies a strip to the right of the scene.
     meter_bank_open: bool,
+    meter_grid: MeterGrid,
     /// Which quantity that strip reads out.
     meter_readout: MeterReadout,
     /// Meter ballistics, the one part of the loudness picture that depends on
@@ -225,6 +247,23 @@ impl Wake for DialogWake {
 /// remains 1..=20 whether or not the presentation carries LFE.
 fn object_display_number(slot: usize) -> u64 {
     u64::try_from(slot.saturating_add(1)).unwrap_or(u64::MAX)
+}
+
+/// Keep the last presented row count across seeks and changes of track.
+/// Meter readings still reset whenever the source or selected view changes.
+#[derive(Default)]
+struct MeterGrid {
+    request: u64,
+    speakers: Option<SpeakerLayout>,
+    count: usize,
+}
+
+impl MeterGrid {
+    fn rows(&self, frame: Option<&crate::scene_view::SceneViewFrame>) -> usize {
+        frame.map_or(self.count, |f| {
+            f.objects().len() + usize::from(f.hidden_objects() > 0)
+        })
+    }
 }
 
 /// Per-slot meter ballistics over the mirror's energy bins.
@@ -356,6 +395,11 @@ impl PeakHold {
 }
 
 impl ObjectMeters {
+    /// Start over with the next frame, which shows other things.
+    pub(crate) fn forget(&mut self) {
+        self.key = None;
+    }
+
     /// Chase each slot's recent mean square, then hand back the levels.
     pub(crate) fn advance(
         &mut self,
@@ -897,17 +941,19 @@ impl PlayerApp {
         let rooms = room_settings::RoomFolder::new(
             directory.path.join(crate::room_package::storage::DIRECTORY),
         );
-        // Match the first labels and radio selection to the saved choice while
-        // the library loads. Keep its recovery defaults independent of this read.
-        let language = crate::preferences::saved_language(&directory.path);
+        // Keep the library's recovery defaults independent of this early read.
+        let (language, shortcuts) = crate::preferences::startup_controls(&directory.path);
         let covers = crate::cover_textures::CoverTextures::new(
             directory.path.join("covers"),
             context.clone(),
         );
         let library = LibraryController::new(directory, preferences.clone(), context.clone());
         preferences.language = language;
+        preferences.shortcuts = shortcuts;
         crate::i18n::set_language(language.resolve());
         Self {
+            #[cfg(spatial_output)]
+            system_media: None,
             library,
             #[cfg(video_export)]
             export_window: None,
@@ -921,6 +967,7 @@ impl PlayerApp {
             playlist_ui: playlist_ui::State::default(),
             shell: shell::Shell::default(),
             covers,
+            board: mount::Board::default(),
             file_picker: None,
             folder_request: None,
             inspection_media: None,
@@ -943,7 +990,8 @@ impl PlayerApp {
             output,
             output_revision: 0,
             backend: SpatialBackendKind::Automatic,
-            status: StatusLine::idle(tr::status_add_or_drop),
+            status: StatusLine::quiet(),
+            notice_since: None,
             timeline_preview: 0.0,
             lyrics: lyric_ui::PlayerLyrics::default(),
             timeline_dragging: false,
@@ -958,10 +1006,11 @@ impl PlayerApp {
             waiting_for_device: None,
             volume: 0.8,
             muted: false,
+            volume_shown: None,
+            queue_added: None,
             #[cfg(macinrender_output)]
             leveling: leveling::Leveling::default(),
             bitstream_details_open: false,
-            diagnostics_open: false,
             pending_output_change: None,
             audio_settings_error: None,
             sofa_picker: None,
@@ -985,15 +1034,17 @@ impl PlayerApp {
             hptf_shown: None,
             settings_section: settings_window::SettingsSection::Output,
             settings_query: String::new(),
+            key_change: shortcuts_page::KeyChange::default(),
             head_camera: ui_kit::HeadCamera::Iso,
+            listener_view: listener_view::ListenerView::default(),
             sofa_filter: String::new(),
             hptf_filter: String::new(),
             skin_picker: None,
             camera,
             object_numbers_visible: true,
-            object_loudness_visible: true,
             fade_silent_objects: true,
             meter_bank_open: false,
+            meter_grid: MeterGrid::default(),
             meter_readout: MeterReadout::default(),
             object_meters: ObjectMeters::default(),
             listener_seated: false,
@@ -1016,7 +1067,7 @@ impl PlayerApp {
             Ok(()) => {
                 self.timeline_preview = 0.0;
                 self.playback_restore_pending = true;
-                self.status = StatusLine::idle(tr::status_replaying);
+                self.status = StatusLine::notice(tr::status_replaying);
             }
             Err(error) => {
                 self.playback_intent = false;
@@ -1155,6 +1206,12 @@ impl PlayerApp {
         // the head lags the person wearing the sensor by whole seconds.
         if head.status.confidence() == crate::head_tracking::Confidence::Tracking {
             context.request_repaint_after(Duration::from_millis(33));
+        } else if showing
+            && self.output.settings().head_source == crate::head_tracking::HeadSource::Osc
+            && head.status.confidence() == crate::head_tracking::Confidence::Degraded
+        {
+            // Pick up the first datagram or recovery promptly while paused.
+            context.request_repaint_after(Duration::from_millis(100));
         }
         if self.output.room_switch_pending() {
             context.request_repaint_after(Duration::from_millis(100));
@@ -1162,7 +1219,7 @@ impl PlayerApp {
         if let Some(result) = self.output.take_settings_result() {
             self.audio_settings_error = result.as_ref().err().cloned();
             self.status = match result {
-                Ok(()) => StatusLine::idle(tr::status_settings_applied),
+                Ok(()) => StatusLine::quiet(),
                 Err(error) => {
                     StatusLine::warning(move || tr::status_settings_unchanged(error.as_str()))
                 }
@@ -1251,7 +1308,7 @@ impl PlayerApp {
                     Ok(()) => {
                         self.waiting_for_device = None;
                         self.playback_restore_pending = true;
-                        self.status = StatusLine::idle(tr::status_endpoint_restored);
+                        self.status = StatusLine::notice(tr::status_endpoint_restored);
                         context.request_repaint_after(Duration::from_millis(20));
                     }
                     Err(error) => {
@@ -1295,7 +1352,7 @@ impl PlayerApp {
                 match self.decoder.seek(target) {
                     Ok(()) => {
                         self.playback_restore_pending = true;
-                        self.status = StatusLine::idle(tr::status_adapting_topology);
+                        self.status = StatusLine::notice(tr::status_adapting_topology);
                         context.request_repaint_after(Duration::from_millis(20));
                         return;
                     }
@@ -1318,7 +1375,7 @@ impl PlayerApp {
                 .min(metrics.duration_frames().unwrap_or(u64::MAX));
             match self.seek_for_endpoint_switch(target) {
                 Ok(()) => {
-                    self.status = StatusLine::idle(tr::status_switching_endpoint);
+                    self.status = StatusLine::notice(tr::status_switching_endpoint);
                     context.request_repaint_after(Duration::from_millis(20));
                     return;
                 }
@@ -1466,27 +1523,34 @@ impl PlayerApp {
         }
     }
 
-    fn draw_device_cell(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
-        if let Some(selected) = self.device_choice(ui, rect, true, false) {
+    /// `lines` are those around the cell, which the menu's border shares.
+    fn draw_device_cell(&mut self, ui: &mut egui::Ui, rect: egui::Rect, lines: egui::Rect) {
+        let (label, hint) = self.device_label();
+        let enabled = self.device_selectable();
+        let response = shell::choice_cell(ui, rect, "output-device", &label, enabled);
+        let response = response.on_hover_text(hint);
+        if !enabled {
+            return;
+        }
+        let chosen = menu::show_in(&response, lines, |ui| self.device_menu(ui));
+        if let Some(Some(selected)) = chosen {
             let mut settings = self.output.settings().clone();
             settings.select_device(selected);
             self.change_output_settings(settings, ui.ctx());
         }
     }
 
-    /// The settings page collects edits in one draft. Stage and the playback
-    /// bar apply a returned choice immediately.
-    fn device_choice(
-        &self,
-        ui: &mut egui::Ui,
-        rect: egui::Rect,
-        editable: bool,
-        in_table: bool,
-    ) -> Option<OutputDeviceSelection> {
+    /// The system spatializer takes the system's own device.
+    fn device_selectable(&self) -> bool {
+        self.output.settings().mode.resolved() != SpatialBackendKind::SystemSpatial
+    }
+
+    /// The preferred device as its trigger names it, and what it adds on
+    /// hovering.
+    fn device_label(&self) -> (String, String) {
         let output = self.output.snapshot();
-        let devices = self.output.devices();
         let preferred = self.output.preferred_device();
-        let preferred_label = match preferred {
+        let label = match preferred {
             OutputDeviceSelection::SystemDefault if output.is_preview() => {
                 output.device_label().to_owned()
             }
@@ -1498,18 +1562,12 @@ impl PlayerApp {
             OutputDeviceSelection::WindowsSystemDefault { .. } => tr::device_system_default(),
             OutputDeviceSelection::EndpointId(id)
             | OutputDeviceSelection::WindowsDiscrete { id, .. } => {
+                let devices = self.output.devices();
                 devices.iter().find(|device| device.id() == id).map_or_else(
                     || tr::device_preferred_unavailable(output.device_label()),
                     |device| device.label().to_owned(),
                 )
             }
-        };
-        let enabled =
-            editable && self.output.settings().mode.resolved() != SpatialBackendKind::SystemSpatial;
-        let response = if in_table {
-            settings_rows::menu(ui, rect, "output-device", &preferred_label, enabled)
-        } else {
-            shell::choice_cell(ui, rect, "output-device", &preferred_label, enabled)
         };
         let hint = if matches!(preferred, OutputDeviceSelection::SystemDefault)
             && !output.is_preview()
@@ -1517,23 +1575,19 @@ impl PlayerApp {
         {
             tr::device_system_default_with(output.device_label())
         } else {
-            preferred_label
+            label.clone()
         };
-        let response = response.on_hover_text(hint);
-        if !enabled {
-            return None;
-        }
+        (label, hint)
+    }
+
+    /// The devices to choose from. The settings page collects edits in one
+    /// draft; the stage and the playback bar apply a choice at once.
+    fn device_menu(&self, ui: &mut egui::Ui) -> Option<OutputDeviceSelection> {
+        let preferred = self.output.preferred_device();
         let mut selected = preferred.clone();
-        egui::Popup::menu(&response)
-            .width(rect.width().clamp(230., 380.))
-            .show(|ui| {
-                ui.set_max_width(380.);
-                egui::ScrollArea::vertical()
-                    .max_height(260.)
-                    .show(ui, |ui| {
-                        self.device_choices(ui, &mut selected);
-                    });
-            });
+        menu::scroll(ui, 9. * menu::ROW, |ui| {
+            self.device_choices(ui, &mut selected);
+        });
         (&selected != preferred).then_some(selected)
     }
 
@@ -1572,15 +1626,16 @@ impl PlayerApp {
                 .or_else(|| self.output.device_catalog_error())
                 .map_or_else(tr::device_select_scene, str::to_owned)
         };
-        let default_response = ui
-            .add_enabled_ui(default_eligible, |ui| {
-                ui.selectable_value(
-                    selected,
-                    OutputDeviceSelection::SystemDefault,
-                    tr::device_system_default(),
-                )
-            })
-            .inner;
+        let default = OutputDeviceSelection::SystemDefault;
+        let default_response = menu::choice_enabled(
+            ui,
+            &tr::device_system_default(),
+            *selected == default,
+            default_eligible,
+        );
+        if default_response.clicked() {
+            *selected = default;
+        }
         if !default_eligible {
             let reason = default_device
                 .and_then(|device| device.spatial_error())
@@ -1588,9 +1643,9 @@ impl PlayerApp {
                     || tr::device_default_too_small(required_objects.unwrap_or(0)),
                     str::to_owned,
                 );
-            default_response.on_hover_text(reason);
+            default_response.on_disabled_hover_text(reason);
         }
-        ui.separator();
+        menu::rule(ui);
         for device in devices {
             let required_objects = self.output.required_dynamic_objects(
                 source_objects,
@@ -1605,25 +1660,20 @@ impl PlayerApp {
             } else {
                 device.label().to_owned()
             };
-            let response = ui
-                .add_enabled_ui(eligible, |ui| {
-                    ui.selectable_value(
-                        selected,
-                        OutputDeviceSelection::EndpointId(device.id().to_owned()),
-                        label,
-                    )
-                })
-                .inner;
+            let endpoint = OutputDeviceSelection::EndpointId(device.id().to_owned());
+            let response = menu::choice_enabled(ui, &label, *selected == endpoint, eligible);
+            if response.clicked() {
+                *selected = endpoint;
+            }
             if !eligible {
                 let reason = device.spatial_error().map_or_else(
                     || tr::device_too_small(capacity.unwrap_or(0), required_objects.unwrap_or(0)),
                     str::to_owned,
                 );
-                response.on_hover_text(reason);
+                response.on_disabled_hover_text(reason);
             }
         }
-        ui.separator();
-        ui.add_enabled(false, egui::Label::new(device_detail));
+        menu::note(ui, &device_detail);
     }
 
     fn scene_signature(&self) -> Option<&crate::decoder::SceneSignature> {
@@ -1645,6 +1695,57 @@ impl PlayerApp {
     fn discrete_bed(&self) -> Option<crate::backend::SystemBed> {
         self.scene_signature()
             .and_then(crate::backend::SystemBed::from_scene)
+    }
+
+    /// The room's virtual speakers, while they are what plays the objects.
+    fn virtual_speakers_playing(&self) -> Option<SpeakerLayout> {
+        self.output.settings().speakers_for(self.scene_signature())
+    }
+
+    /// Whether the stage shows those speakers in place of the objects.
+    fn speakers_on_stage(&self) -> bool {
+        self.preferences.speakers_on_stage && self.virtual_speakers_playing().is_some()
+    }
+
+    /// Read what the stage shows, once for the whole pass. The bank, the counts
+    /// and the geometry then describe the same presentation-clock instant
+    /// instead of racing the audio side for three separate snapshots — and the
+    /// ballistics advance once, which they must, because a second call would
+    /// charge the same wall time to the meters twice.
+    fn read_stage(&mut self) -> Option<crate::scene_view::SceneViewFrame> {
+        let key = self.decoder.playback_key();
+        let request = self.decoder.request_id();
+        let speakers = self
+            .speakers_on_stage()
+            .then_some(self.output.settings().room_speakers);
+        // A new source or view owns different readings. Its row count is
+        // unknown until the first frame, even if the decoder has opened it.
+        if self.meter_grid.request != request || self.meter_grid.speakers != speakers {
+            self.meter_grid.request = request;
+            self.meter_grid.speakers = speakers;
+            self.object_meters.forget();
+        }
+        // activate_entry closes the decoder before opening the next track.
+        // Only abandon the grid when there is no longer a selection to play.
+        if self.decoder.snapshot().phase() == DecodePhase::Idle
+            && self.cursor.is_none()
+            && !self.demo
+        {
+            self.meter_grid.count = 0;
+        }
+        let frame = match self.output.speaker_view().filter(|_| speakers.is_some()) {
+            Some(view) => view.read(key),
+            None => self.output.scene_view().read(key),
+        }?;
+        self.meter_grid.count = self.meter_grid.rows(Some(&frame));
+        let sample_rate = self
+            .decoder
+            .snapshot()
+            .metrics()
+            .map_or(48_000, DecodeMetrics::sample_rate);
+        self.object_meters
+            .advance(&frame, key, sample_rate, Instant::now());
+        Some(frame)
     }
 
     fn room_change_needs_preparation(
@@ -1742,7 +1843,7 @@ impl PlayerApp {
                 });
                 match result {
                     Ok(()) => {
-                        self.status = StatusLine::idle(tr::status_preparing_settings);
+                        self.status = StatusLine::notice(tr::status_preparing_settings);
                     }
                     Err(error) => {
                         self.audio_settings_error = Some(error.clone());
@@ -1761,7 +1862,7 @@ impl PlayerApp {
                     self.output.reset();
                     self.output.install_settings(settings);
                     self.playback_restore_pending = true;
-                    self.status = StatusLine::idle(tr::status_reconfiguring);
+                    self.status = StatusLine::notice(tr::status_reconfiguring);
                 }
                 Err(error) => {
                     self.audio_settings_error = Some(error.clone());
@@ -1905,7 +2006,7 @@ impl PlayerApp {
         });
         match result {
             Ok(()) => {
-                self.status = StatusLine::idle(tr::status_applying_prepared);
+                self.status = StatusLine::notice(tr::status_applying_prepared);
                 context.request_repaint_after(Duration::from_millis(20));
                 true
             }
@@ -1919,26 +2020,24 @@ impl PlayerApp {
     }
 
     fn draw_speaker_settings(&self, ui: &mut egui::Ui, settings: &mut OutputSettings) {
+        use settings_form::{self as form, Setting};
         if let Some(layout) = self.discrete_bed() {
-            let mut table = settings_rows::Rows::default();
-            let value = table.row(ui, &tr::speakers_layout());
-            settings_rows::text(
+            let atmos = cfg!(all(target_os = "macos", macinrender_output))
+                && layout == crate::backend::SystemBed::Immersive(SpeakerLayout::SevenOneFour);
+            let mut cells = form::many(ui, 1 + usize::from(atmos));
+            let value = tr::speakers_discrete(layout.label());
+            Setting::new(&tr::speakers_layout(), &tr::speakers_discrete_note()).value(
                 ui,
-                value,
-                &tr::speakers_discrete(layout.label()),
-                theme::TEXT,
+                cells.next(),
+                &value,
+                theme::TEXT_SECONDARY,
             );
-            let note = table.full(ui);
-            settings_rows::text(ui, note, &tr::speakers_discrete_note(), theme::LABEL);
-            #[cfg(all(target_os = "macos", macinrender_output))]
-            if layout == crate::backend::SystemBed::Immersive(SpeakerLayout::SevenOneFour) {
-                table.toggle(
-                    ui,
-                    &tr::speakers_atmos_label(),
-                    &mut settings.atmos_label_assist,
-                    &tr::speakers_atmos_label_hint(),
-                );
+            if atmos {
+                Setting::new(&tr::speakers_atmos_label(), &tr::speakers_atmos_note())
+                    .hint(&tr::speakers_atmos_label_hint())
+                    .switch(ui, cells.next(), &mut settings.atmos_label_assist);
             }
+            form::end_group(ui);
             return;
         }
         let support = self.output.triple_balance_support(settings.layout);
@@ -1959,12 +2058,12 @@ impl PlayerApp {
     /// Recentre the listener, from wherever it was asked for.
     ///
     /// A manual recentre *is* a manual pose of zero, so the stored pose follows
-    /// it. A bridge recentre re-references the sensor and leaves the manual
-    /// pose alone: zeroing it here would quietly discard the angles someone
-    /// typed before a sensor was ever connected.
+    /// it. For OSC and `PoseBridge`, change the sensor reference and keep the
+    /// manual angles the listener entered before connecting.
     fn recenter_listener(&mut self) {
+        self.listener_view.align();
         self.output.recenter_head();
-        if self.output.settings().head_source != crate::head_tracking::HeadSource::PoseBridge {
+        if !self.output.settings().head_source.sensor_controlled() {
             self.preferences.manual_head = [0.0; 3];
         }
     }
@@ -1976,87 +2075,57 @@ impl PlayerApp {
         settings: &mut OutputSettings,
         context: &egui::Context,
     ) {
-        use settings_rows::{self as rows, Style};
-        let mut table = rows::Rows::default();
-        let current = table.row(ui, &tr::catalog_current_hrir());
-        let columns = rows::Columns::new(ui.max_rect());
-        let [file, tag] = rows::at(ui, current, columns.actions_mid);
+        use settings_form::{self as form, Button, Setting};
         let builtin = settings.sofa.is_empty();
-        let name = if builtin {
-            "SADIE II D1".to_owned()
+        let current = if builtin {
+            format!("SADIE II D1 · {}", tr::hrtf_builtin())
         } else {
-            profile_name(&settings.sofa)
+            format!("{} · {}", profile_name(&settings.sofa), tr::hrtf_custom())
         };
-        rows::text(ui, file, &name, theme::TEXT);
-        rows::text(
+        let row = form::row(ui);
+        let sadie = tr::hrtf_use_sadie();
+        let [reset] = Setting::new(&tr::catalog_current_hrir(), &current).buttons(
             ui,
-            tag,
-            &if builtin {
-                tr::hrtf_builtin()
-            } else {
-                tr::hrtf_custom()
-            },
-            theme::LABEL,
+            row,
+            [Button::new(&sadie).enabled(!builtin)],
         );
-        let actions = table.row(ui, &tr::catalog_management());
-        for (index, title) in [
-            tr::hrtf_choose(),
-            tr::hrtf_use_sadie(),
-            tr::hrtf_refresh(),
-            tr::hrtf_folder(),
-        ]
-        .iter()
-        .enumerate()
-        {
-            let button = rows::part(actions, index, 4);
-            if index > 0 {
-                pages::vline(
-                    ui.painter(),
-                    button.left(),
-                    button.top(),
-                    button.bottom(),
-                    theme::RULE_SOFT,
-                );
-            }
-            let response = rows::action(ui, button, title, Style::Plain, true);
-            if response.clicked() {
-                match index {
-                    0 => {
-                        self.sofa_picker = Some(Box::pin(
-                            rfd::AsyncFileDialog::new()
-                                .set_directory(&self.sofa.root)
-                                .add_filter("SOFA HRIR", &["sofa"])
-                                .pick_file(),
-                        ));
-                        context.request_repaint();
-                    }
-                    1 => settings.sofa.clear(),
-                    2 => self.sofa.refresh(Vec::new(), context),
-                    _ => {
-                        if let Err(error) = opener::open(&self.sofa.root) {
-                            self.audio_settings_error =
-                                Some(format!("Cannot open the SOFA folder: {error}"));
-                        }
-                    }
-                }
-            }
-            if index == 3 {
-                response.on_hover_text(self.sofa.root.display().to_string());
-            }
+        if reset.clicked() {
+            settings.sofa.clear();
         }
-        let filter = table.row(ui, &tr::catalog_filter());
-        let [query, count] = rows::at(ui, filter, columns.actions_mid);
-        rows::filter(ui, query, &mut self.sofa_filter, &tr::hrtf_filter());
+        form::end_group(ui);
         let term = self.sofa_filter.trim().to_lowercase();
-        let matches = self
-            .sofa
-            .files
-            .iter()
-            .filter(|f| {
-                term.is_empty() || f.path.display().to_string().to_lowercase().contains(&term)
-            })
-            .count();
-        rows::reading(ui, count, &format!("{matches} / {}", self.sofa.files.len()));
+        let count = catalog_count(&self.sofa, &term);
+        let labels = [
+            tr::catalog_import(),
+            tr::catalog_refresh(),
+            tr::hrtf_folder(),
+        ];
+        let [import, refresh, folder] = form::filter(
+            ui,
+            &mut self.sofa_filter,
+            &tr::hrtf_filter(),
+            &count,
+            [0, 1, 2].map(|i| Button::new(&labels[i])),
+        );
+        if import.on_hover_text(tr::hrtf_choose()).clicked() {
+            self.sofa_picker = Some(Box::pin(
+                rfd::AsyncFileDialog::new()
+                    .set_directory(&self.sofa.root)
+                    .add_filter("SOFA HRIR", &["sofa"])
+                    .pick_file(),
+            ));
+            context.request_repaint();
+        }
+        if refresh.on_hover_text(tr::hrtf_refresh()).clicked() {
+            self.sofa.refresh(Vec::new(), context);
+        }
+        if folder
+            .on_hover_text(self.sofa.root.display().to_string())
+            .clicked()
+            && let Err(error) = opener::open(&self.sofa.root)
+        {
+            self.audio_settings_error = Some(format!("Cannot open the SOFA folder: {error}"));
+        }
         let (action, _) = draw_catalog_files(
             ui,
             &self.sofa,
@@ -2108,135 +2177,69 @@ impl PlayerApp {
         }
     }
 
-    /// The comparison, ear selector and file controls always occupy three rows.
-    #[allow(clippy::too_many_lines)]
+    /// The comparison and which ears share a profile, then the profile folder.
     fn draw_hptf_chooser(
         &mut self,
         ui: &mut egui::Ui,
         settings: &mut OutputSettings,
         context: &egui::Context,
     ) -> Option<HoveredCatalogFile> {
-        use settings_rows::{self as rows, Style};
-        let mut table = rows::Rows::default();
-        let comparison = table.row(ui, &tr::hptf_comparison());
-        let columns = rows::Columns::new(ui.max_rect());
-        let [control, note] = rows::at(ui, comparison, columns.control_end);
-        let applicable = settings.hptf_applicable();
-        let can_bypass = applicable
+        use settings_form::{self as form, Setting};
+        let [comparison, strategy] = form::cells(ui);
+        let can_bypass = settings.hptf_applicable()
             && self.pending_output_change.is_none()
             && !self.output.renderer_change_pending();
-        let mut apply = !settings.headphones.bypassed;
-        rows::switch(
+        let state = self.hptf_state(settings);
+        Setting::new(&tr::hptf_comparison(), &state).choice(
             ui,
-            control,
-            &mut apply,
-            [
-                (true, tr::hptf_apply()),
-                (false, tr::settings_headphones_bypass()),
+            comparison,
+            &mut settings.headphones.bypassed,
+            &[
+                (false, tr::hptf_apply()),
+                (true, tr::settings_headphones_bypass()),
             ],
             can_bypass,
         );
-        settings.headphones.bypassed = !apply;
-        let status = if !applicable {
-            tr::output_not_applicable()
-        } else if settings.headphones.bypassed {
-            tr::settings_nav_headphones_bypassed()
-        } else if self.output.hptf_is_applied(settings) {
-            tr::common_active()
-        } else if !settings.headphones.ready() {
-            tr::output_no_profile()
+        let separate = &mut settings.headphones.separate_ears;
+        let note = if *separate {
+            tr::hptf_separate_note()
         } else {
-            tr::hptf_status_selected()
+            tr::hptf_shared_note()
         };
-        rows::text(ui, note, &status, theme::LABEL);
-        let strategy = table.row(ui, &tr::hptf_strategy());
-        let [options, ears] = rows::at(ui, strategy, columns.control_end);
-        rows::choices(
-            ui,
-            options,
-            "headphone-mode",
-            &mut settings.headphones.separate_ears,
-            &[(false, tr::hptf_shared()), (true, tr::hptf_separate())],
-            true,
-        );
+        Setting::new(&tr::hptf_strategy(), &note)
+            .hint(&tr::hptf_provenance())
+            .choice(
+                ui,
+                strategy,
+                separate,
+                &[(false, tr::hptf_shared()), (true, tr::hptf_separate())],
+                true,
+            );
         if settings.headphones.separate_ears {
-            let [file, left, right] = columns.actions(ui, ears);
-            let name = profile_or_none(self.hptf_edited(settings).profile(settings));
-            if file.width() >= 50. {
-                rows::text(ui, file, &name, theme::TEXT).on_hover_text(tr::hptf_provenance());
-            }
-            for (ear, cell) in Ear::BOTH.into_iter().zip([left, right]) {
-                let label = match ear {
+            // The list below chooses for the lit one.
+            for (ear, cell) in Ear::BOTH.into_iter().zip(form::cells::<2>(ui)) {
+                let name = match ear {
                     Ear::Left => tr::hptf_edit_left(),
                     Ear::Right => tr::hptf_edit_right(),
                 };
-                let detail =
-                    tr::hptf_ear_profile(ear.label(), profile_or_none(ear.profile(settings)));
-                if rows::action(ui, cell, &label, Style::Choice(self.hptf_ear == ear), true)
-                    .on_hover_text(format!("{detail}\n{}", ear.choose_hint()))
+                let profile = profile_or_none(ear.profile(settings));
+                let edited = self.hptf_ear == ear;
+                let tag = if edited {
+                    tr::hptf_choosing()
+                } else {
+                    String::new()
+                };
+                if Setting::new(&name, &profile)
+                    .hint(&ear.choose_hint())
+                    .pick(ui, cell, edited, &tag)
                     .clicked()
                 {
                     self.hptf_ear = ear;
                 }
             }
-        } else {
-            let name = tr::hptf_profile(profile_or_none(&settings.headphones.shared.profile));
-            rows::text(ui, ears, &name, theme::TEXT).on_hover_text(tr::hptf_provenance());
         }
-        let line = table.full(ui);
-        let line = if line.width() >= 610. {
-            rows::label(ui, line, &tr::hptf_folder_label())
-        } else {
-            line
-        };
-        let start = if line.right() - columns.actions_start < 140. {
-            columns.control_mid
-        } else {
-            columns.actions_start
-        };
-        let [query, actions] = rows::at(ui, line, start);
-        rows::filter(ui, query, &mut self.hptf_filter, &tr::hptf_filter_short());
-        let [choose, refresh, folder] = rows::thirds(ui, actions);
-        if rows::action(
-            ui,
-            choose,
-            &tr::hptf_import_short(),
-            Style::Plain,
-            !self.hptf.busy(),
-        )
-        .on_hover_text(tr::hptf_choose())
-        .clicked()
-        {
-            self.hptf_picker = Some(Box::pin(
-                rfd::AsyncFileDialog::new()
-                    .set_directory(&self.hptf.root)
-                    .add_filter("AutoEq ParametricEQ", &["txt"])
-                    .pick_file(),
-            ));
-            context.request_repaint();
-        }
-        if rows::action(
-            ui,
-            refresh,
-            &tr::hptf_refresh_short(),
-            Style::Plain,
-            !self.hptf.busy(),
-        )
-        .on_hover_text(tr::hptf_refresh())
-        .clicked()
-        {
-            self.hptf_drawing = None;
-            self.hptf_drawing_right = None;
-            self.hptf_ghost = None;
-            self.hptf.refresh(Vec::new(), context);
-        }
-        if rows::action(ui, folder, &tr::hptf_folder(), Style::Plain, true)
-            .on_hover_text(self.hptf.root.display().to_string())
-            .clicked()
-            && let Err(error) = opener::open(&self.hptf.root)
-        {
-            self.audio_settings_error = Some(format!("Cannot open the HpTF folder: {error}"));
-        }
+        form::end_group(ui);
+        self.draw_hptf_folder(ui, context);
         let edited = self.hptf_edited(settings);
         let active = self.output.active_hptf();
         let (action, hovered) = draw_catalog_files(
@@ -2247,6 +2250,7 @@ impl PlayerApp {
             &mut self.hptf_shown,
             &self.hptf_filter,
         );
+        form::end_group(ui);
         if let Some(full_path) =
             action.and_then(|action| action.apply(&mut self.hptf, &mut self.library))
         {
@@ -2258,6 +2262,52 @@ impl PlayerApp {
             }
         }
         hovered
+    }
+
+    /// The filter over the profile list and what can be done with its folder.
+    fn draw_hptf_folder(&mut self, ui: &mut egui::Ui, context: &egui::Context) {
+        use settings_form::{self as form, Button};
+        let term = self.hptf_filter.trim().to_lowercase();
+        let count = catalog_count(&self.hptf, &term);
+        let idle = !self.hptf.busy();
+        let labels = [
+            tr::catalog_import(),
+            tr::catalog_refresh(),
+            tr::hptf_folder(),
+        ];
+        let [import, refresh, folder] = form::filter(
+            ui,
+            &mut self.hptf_filter,
+            &tr::hptf_filter_short(),
+            &count,
+            [
+                Button::new(&labels[0]).enabled(idle),
+                Button::new(&labels[1]).enabled(idle),
+                Button::new(&labels[2]),
+            ],
+        );
+        if import.on_hover_text(tr::hptf_choose()).clicked() {
+            self.hptf_picker = Some(Box::pin(
+                rfd::AsyncFileDialog::new()
+                    .set_directory(&self.hptf.root)
+                    .add_filter("AutoEq ParametricEQ", &["txt"])
+                    .pick_file(),
+            ));
+            context.request_repaint();
+        }
+        if refresh.on_hover_text(tr::hptf_refresh()).clicked() {
+            self.hptf_drawing = None;
+            self.hptf_drawing_right = None;
+            self.hptf_ghost = None;
+            self.hptf.refresh(Vec::new(), context);
+        }
+        if folder
+            .on_hover_text(self.hptf.root.display().to_string())
+            .clicked()
+            && let Err(error) = opener::open(&self.hptf.root)
+        {
+            self.audio_settings_error = Some(format!("Cannot open the HpTF folder: {error}"));
+        }
     }
 
     /// Everything that follows from the profiles and the knobs: the curves,
@@ -2361,17 +2411,7 @@ impl PlayerApp {
         let ghost_curve = ghost.and_then(|drawing| drawing.curve.as_ref().ok());
         let any_curve = traces.iter().any(|trace| trace.curve.is_some());
         let any_reference = traces.iter().any(|trace| trace.reference.is_some());
-        let strip = settings_rows::band(ui, 3. * ui_kit::NAV_CELL_HEIGHT);
-        let [legend, plot] =
-            settings_rows::cut(ui, strip, settings_rows::name_divider(strip) - strip.left());
-        let [header, profiles, status] = [0., 1., 2.].map(|i| {
-            let top = legend.top() + i * ui_kit::NAV_CELL_HEIGHT;
-            legend
-                .with_min_y(top)
-                .with_max_y(top + ui_kit::NAV_CELL_HEIGHT)
-        });
-        draw_hptf_legend(ui, header, profiles, settings, any_reference, ghost_path);
-
+        let plot = settings_rows::ruled_band(ui, 3. * ui_kit::NAV_CELL_HEIGHT, theme::RULE_SOFT);
         let main_axis = traces
             .iter()
             .flat_map(|trace| [trace.curve.as_ref(), trace.reference])
@@ -2380,12 +2420,13 @@ impl PlayerApp {
         draw_hptf_curve(
             &mut settings_rows::child(ui, plot),
             plot.height(),
+            hptf_key_height(plot, separate),
             &traces,
             ghost_curve.filter(|_| any_curve || any_reference),
             main_axis,
         );
-        if running {
-            draw_hptf_readouts(ui, status, &readouts, adjustment, separate);
+        let states = if running {
+            hptf_readouts(&readouts, adjustment, separate)
         } else {
             let message = if !settings.headphones.ready() && separate {
                 tr::hptf_status_both()
@@ -2400,8 +2441,13 @@ impl PlayerApp {
             } else {
                 tr::hptf_status_choose()
             };
-            settings_rows::text(ui, status, &message, theme::TEXT_SECONDARY);
-        }
+            vec![HptfState {
+                text: message,
+                ink: theme::TEXT_SECONDARY,
+                detail: String::new(),
+            }]
+        };
+        draw_hptf_key(ui, plot, settings, any_reference, &states);
         if let (Some(path), Some(file)) = (ghost_path, hovered) {
             let edited_drawn = traces
                 .get(if separate { edited as usize } else { 0 })
@@ -2425,7 +2471,7 @@ impl PlayerApp {
                                 format!("{:+.0}", full_axis.1),
                             ));
                         }
-                        draw_hptf_curve(ui, 104., &traces, ghost_curve, full_axis);
+                        draw_hptf_curve(ui, 104., 0., &traces, ghost_curve, full_axis);
                     }
                 }
                 if let Some(check) = ghost.and_then(|drawing| drawing.disagreement.as_ref()) {
@@ -2442,23 +2488,23 @@ impl PlayerApp {
             }
         };
         for (&(ear, drawing), trace) in drawings.iter().zip(&traces) {
+            let mut warn = |text: String| {
+                settings_form::remark(ui, &named(ear, text), theme::WARNING);
+            };
             if let Some(Err(error)) = drawing.map(HptfDrawing::running) {
-                ui.colored_label(
-                    theme::WARNING,
-                    named(ear, tr::hptf_cannot_read(error.as_str())),
-                );
+                warn(tr::hptf_cannot_read(error.as_str()));
             }
             // The parse comparison wins over the running one: it
             // names the band, it does not wait for playback, and
             // when the two parses differ the running comparison
             // would only report the same fault as a moved peak.
             if let Some(check) = drawing.and_then(|drawing| drawing.disagreement.as_ref()) {
-                ui.colored_label(theme::WARNING, named(ear, profile_check_text(check)));
+                warn(profile_check_text(check));
             } else if running
                 && let Some(curve) = &trace.curve
                 && let Some(note) = hptf_disagreement(curve, &readouts[ear as usize])
             {
-                ui.colored_label(theme::WARNING, named(ear, note));
+                warn(note);
             }
         }
         if save_requested {
@@ -2516,18 +2562,13 @@ impl PlayerApp {
     }
 
     /// The 196 pt bank shares its top and LFE bands with the other columns.
-    /// Return the height of two object rows for the scene's metric strip.
     fn draw_meter_bank(
         &mut self,
         root: &mut egui::Ui,
         mirror_frame: Option<&crate::scene_view::SceneViewFrame>,
-    ) -> Option<f32> {
-        if !self.meter_bank_open
-            || self.lyrics_need_space(
-                root.ctx().content_rect().width() - shell::CONTROL_WIDTH - STAGE_BANK_WIDTH,
-            )
-        {
-            return None;
+    ) {
+        if !self.meter_bank_open || !self.stage_bank_fits(root.ctx()) {
+            return;
         }
         let lfes: Vec<_> = mirror_frame
             .into_iter()
@@ -2569,9 +2610,8 @@ impl PlayerApp {
                 );
                 let hidden =
                     mirror_frame.map_or(0, crate::scene_view::SceneViewFrame::hidden_objects);
-                self.draw_meter_rows(ui, rows_area, lfe_block, objects, &lfes, hidden)
-            })
-            .inner
+                self.draw_meter_rows(ui, rows_area, lfe_block, objects, &lfes, hidden);
+            });
     }
 
     /// The bank's title, with the legend on hover, and the unit as a tool
@@ -2636,9 +2676,7 @@ impl PlayerApp {
         objects: &[crate::scene_view::ObjectView],
         lfes: &[crate::scene_view::LfeView],
         hidden: usize,
-    ) -> Option<f32> {
-        /// The shortest a shared row gets before the rows scroll.
-        const MIN_ROW: f32 = 24.0;
+    ) {
         let readout = self.meter_readout;
         let signature = self
             .decoder
@@ -2740,12 +2778,11 @@ impl PlayerApp {
                     theme::MUTED,
                 );
             }
-            return None;
+            return;
         }
         let notes = usize::from(hidden > 0);
         let count = object_rows.len() + notes;
-        let height = (rows_area.height() / count as f32).max(MIN_ROW);
-        let mut pair_height = None;
+        let height = stage_page::meter_pitch(rows_area.height(), count);
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rows_area));
         child.set_clip_rect(rows_area.intersect(ui.clip_rect()));
         child.spacing_mut().item_spacing = egui::Vec2::ZERO;
@@ -2759,15 +2796,6 @@ impl PlayerApp {
                         egui::vec2(rows_area.width(), height),
                         egui::Sense::hover(),
                     );
-                    if index == 1 {
-                        // Match ScrollArea's pixel snapping at rest. Derive the
-                        // row span in content coordinates so scrolling cannot
-                        // move the scene.
-                        use egui::emath::GuiRounding as _;
-                        let top = rows_area.top();
-                        let snapped = top.round_to_pixels(ui.pixels_per_point()).round_ui();
-                        pair_height = Some(cell.bottom() - ui.max_rect().top() + snapped - top);
-                    }
                     paint_row(ui, cell, *slot, label, object);
                     // The last row ends on the LFE block's own rule when the
                     // rows fill the column.
@@ -2796,17 +2824,19 @@ impl PlayerApp {
                     );
                 }
             });
-        pair_height
     }
 
     fn draw_scene(
         &mut self,
         root: &mut egui::Ui,
         mirror_frame: Option<&crate::scene_view::SceneViewFrame>,
-        meter_pair: Option<f32>,
     ) {
         self.lyrics.drop_zone = None;
+        let collapsed = self.stage_column_hidden(root.ctx());
         self.lyrics_panel(root);
+        if collapsed {
+            self.draw_stage_band(root);
+        }
         let decoder = self.decoder.snapshot().clone();
         let context = root.ctx().clone();
         let target_room = self.room_view();
@@ -2832,38 +2862,16 @@ impl PlayerApp {
                 );
                 ui_kit::control_row(&mut toolbar);
                 head_command = self.scene_header(&mut toolbar, mirror_frame, target_room.is_none());
-                // The scene fills the rest, flush against the rules; the
-                // metric strip, when shown, takes a ruled band above it.
-                let mut top = band.bottom();
-                if self.display_mode() == crate::lyrics::Mode::Off {
-                    // Stereo and other sparse layouts have very tall rows.
-                    // Bound the strip so the scene keeps the rest of the window.
-                    let height = meter_pair
-                        .unwrap_or(shell::BOTTOM_BAND - 1.)
-                        .min(2. * shell::CELL);
-                    let strip = egui::Rect::from_min_size(
-                        egui::pos2(area.left(), top),
-                        egui::vec2(area.width(), height),
-                    );
-                    metric_strip(ui, strip, &decoder);
-                    top = strip.bottom();
-                    ui.painter().line_segment(
-                        [
-                            egui::pos2(area.left(), top - 0.5),
-                            egui::pos2(area.right(), top - 0.5),
-                        ],
-                        Stroke::new(1.0, theme::RULE),
-                    );
-                }
                 let mut stage = ui.new_child(
                     egui::UiBuilder::new()
                         .max_rect(egui::Rect::from_min_max(
-                            egui::pos2(area.left(), top),
+                            egui::pos2(area.left(), band.bottom()),
                             area.max,
                         ))
                         .layout(Layout::top_down(Align::Min)),
                 );
                 self.draw_stage(&mut stage, &decoder, mirror_frame, target_room);
+                self.stage_column_handle(ui, area, collapsed);
             });
         if let Some(command) = head_command {
             self.apply_head_command(command, &context);
@@ -2880,28 +2888,14 @@ impl PlayerApp {
         };
         let tracking = frame.tracking();
         if tracking.unsupported > 0 {
-            ui.add(
-                egui::Label::new(
-                    RichText::new(tr::scene_fallback_objects(tracking.unsupported))
-                        .color(theme::WARNING),
-                )
-                .wrap(),
-            );
+            menu::warning(ui, &tr::scene_fallback_objects(tracking.unsupported));
         }
         if tracking.head_relative > 0
             && self.output.settings().mode.resolved() == SpatialBackendKind::SystemSpatial
         {
-            ui.add(
-                egui::Label::new(RichText::new(tr::scene_head_unsupported()).color(theme::WARNING))
-                    .wrap(),
-            );
-            if ui
-                .add_enabled(
-                    !self.output.settings_pending() && self.pending_output_change.is_none(),
-                    egui::Button::new(tr::scene_use_binaural()),
-                )
-                .clicked()
-            {
+            menu::warning(ui, &tr::scene_head_unsupported());
+            let ready = !self.output.settings_pending() && self.pending_output_change.is_none();
+            if menu::item_enabled(ui, &tr::scene_use_binaural(), ready).clicked() {
                 ui.close();
                 let mut settings = self.output.settings().clone();
                 settings.mode = SpatialBackendKind::SafBinaural;
@@ -2934,7 +2928,8 @@ impl PlayerApp {
         });
         let width = ui.available_width();
         let compact = width < 795.;
-        let overflow = width < 600.;
+        let camera_available = self.camera_available();
+        let mut overflow = width < 600. || (camera_available && compact);
         ui.horizontal(|ui| {
             let gap = if width < 430. {
                 3.
@@ -2945,7 +2940,7 @@ impl PlayerApp {
             };
             ui.spacing_mut().item_spacing.x = gap;
             ui.spacing_mut().button_padding.x = gap + 1.;
-            if width >= 855. {
+            if width >= 1330. || (width >= 855. && !camera_available) {
                 ui.heading(RichText::new(tr::scene_title()).color(theme::TEXT));
             }
             let command = self.draw_head_puck(ui);
@@ -2955,18 +2950,15 @@ impl PlayerApp {
                 } else {
                     tr::scene_sit_down()
                 };
-                if ui.button(action).clicked() {
+                // From inside there is nobody to see sitting. The button stays,
+                // so that the ones beside it do not move.
+                let seen = !self.camera.is_listener();
+                if ui.add_enabled(seen, egui::Button::new(action)).clicked() {
                     self.listener_seated = !self.listener_seated;
                     ui.ctx().request_repaint();
                 }
             }
-            if !overflow {
-                tracking_counts(ui, tracking, silent, compact);
-            }
-            self.lyric_menu(ui);
-            // Budget the right-aligned controls against the space left by
-            // the actual pose, counts and localized lyrics button. Always
-            // leave room for the short export label on supported builds.
+            // Measure translated actions before placing the camera group.
             let options = scene_button_space(ui, "...");
             let recenter = self.owns_head_orientation();
             let right = options
@@ -2979,19 +2971,63 @@ impl PlayerApp {
             let export = scene_button_space(ui, &tr::scene_export_short());
             #[cfg(not(video_export))]
             let export = 0.0;
-            // The page replaces the camera and pauses its animation. Use the
-            // resolved mode so a track without display assets keeps its tools.
-            let camera_available =
-                self.scene_renderer_ready && self.display_mode() != crate::lyrics::Mode::Page;
             let panel = scene_button_space(ui, &tr::scene_panel());
-            let inline_panel = ui.available_width() >= right + export + panel;
-            let inline_camera = camera_available
-                && inline_panel
-                && ui.available_width()
-                    >= right + export + panel + Self::camera_tools_width(ui) + 2.0 * gap;
-            if inline_camera {
-                self.draw_camera_tools(ui);
+            let actions = right + export + panel + gap;
+            let lyric_width = scene_button_space(ui, &self.lyric_menu_name());
+            let centre = ui.max_rect().center().x;
+            let left = centre - ui.next_widget_position().x;
+            let free = ui.max_rect().right() - centre;
+            // Keep the group centred. If the projection pair does not fit,
+            // keep the views and offer the rest in the View menu.
+            let groups = [true, false].map(|full| (Self::camera_tools_width(ui, full), full));
+            let place = |left: f32| {
+                groups.into_iter().find_map(|(tools, full)| {
+                    let wing = tools / 2. + gap;
+                    if left >= wing && free >= wing + actions + lyric_width {
+                        Some((tools, full, false))
+                    } else if left >= wing + lyric_width && free >= wing + actions {
+                        Some((tools, full, true))
+                    } else {
+                        None
+                    }
+                })
+            };
+            let camera_fits = camera_available && width >= 580.;
+            // The counters make room for the views: spelled out, then in one
+            // word each, then without the silent one, then only in the menu.
+            let mut counters = (silent, compact);
+            if !overflow && camera_fits {
+                let steps = [counters, (silent, true), (None, true)];
+                let fitting = steps.into_iter().find(|(silent, short)| {
+                    let counters = tracking_counts_width(ui, silent.is_some(), *short);
+                    place(left - counters).is_some()
+                });
+                if let Some(fitting) = fitting {
+                    counters = fitting;
+                } else {
+                    overflow = place(left).is_some();
+                }
             }
+            if !overflow {
+                tracking_counts(ui, tracking, counters.0, counters.1);
+            }
+            // The menu has whatever the row does not.
+            overflow |= counters.0 != silent;
+            let left = centre - ui.next_widget_position().x;
+            let camera = camera_fits.then(|| place(left)).flatten();
+            let lyric_left = camera.is_some_and(|(_, _, before)| before);
+            if lyric_left {
+                self.lyric_menu(ui);
+            }
+            if let Some((tools, full, _)) = camera {
+                ui.add_space((centre - tools / 2. - ui.next_widget_position().x).max(0.));
+                self.draw_camera_tools(ui, full);
+            }
+            if !lyric_left {
+                self.lyric_menu(ui);
+            }
+            let inline_panel = ui.available_width() >= right + export + panel;
+            let inline_camera = camera.is_some_and(|(_, full, _)| full);
             if inline_panel
                 && ui
                     .add(egui::Button::new(tr::scene_panel()).selected(self.lyrics.open))
@@ -2999,6 +3035,17 @@ impl PlayerApp {
                     .clicked()
             {
                 self.lyrics.open = !self.lyrics.open;
+                ui.ctx().request_repaint();
+            }
+            let meters = tr::stage_meter_toggle();
+            if ui.available_width() >= right + export + scene_button_space(ui, &meters) + gap
+                && self.stage_bank_fits(ui.ctx())
+                && ui
+                    .add(egui::Button::new(meters).selected(self.meter_bank_open))
+                    .on_hover_text(tr::bank_title())
+                    .clicked()
+            {
+                self.meter_bank_open = !self.meter_bank_open;
                 ui.ctx().request_repaint();
             }
             #[cfg(video_export)]
@@ -3023,55 +3070,59 @@ impl PlayerApp {
             }
             let inline_recenter = recenter && ui.available_width() >= right;
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.menu_button(
-                    RichText::new("...").color(if warning { theme::WARNING } else { theme::TEXT }),
-                    |ui| {
-                        ui.set_max_width(320.);
-                        if overflow {
-                            ui.horizontal(|ui| tracking_counts(ui, tracking, silent, false));
-                        }
-                        if !inline_panel
-                            && ui
-                                .toggle_value(&mut self.lyrics.open, tr::scene_panel())
-                                .clicked()
-                        {
+                let options = ui.add(egui::Button::new(RichText::new("...").color(if warning {
+                    theme::WARNING
+                } else {
+                    theme::TEXT
+                })));
+                menu::show_end(&options, |ui| {
+                    ui.set_min_width(180.);
+                    if overflow {
+                        tracking_band(ui, tracking, silent);
+                    }
+                    let recenter = recenter && !inline_recenter;
+                    let camera = camera_available && !inline_camera;
+                    if !inline_panel
+                        && menu::choice(ui, &tr::scene_panel(), self.lyrics.open).clicked()
+                    {
+                        self.lyrics.open = !self.lyrics.open;
+                        ui.close();
+                    }
+                    if recenter && menu::item(ui, &tr::scene_recenter()).clicked() {
+                        self.recenter_listener();
+                        ui.close();
+                    }
+                    if camera {
+                        self.camera_menu(ui);
+                    }
+                    if !inline_panel || recenter || camera {
+                        menu::rule(ui);
+                    }
+                    if menu::item(ui, &tr::scene_diagnostics()).clicked() {
+                        self.show_diagnostics(ui.ctx());
+                        ui.close();
+                    }
+                    if menu::choice(ui, &tr::bank_title(), self.meter_bank_open).clicked() {
+                        self.meter_bank_open = !self.meter_bank_open;
+                        ui.close();
+                    }
+                    if self.virtual_speakers_playing().is_some() {
+                        let shown = &mut self.preferences.speakers_on_stage;
+                        if menu::choice(ui, &tr::room_stage_menu(), *shown).clicked() {
+                            *shown = !*shown;
                             ui.close();
                         }
-                        if recenter && !inline_recenter && ui.button(tr::scene_recenter()).clicked()
-                        {
-                            self.recenter_listener();
-                            ui.close();
-                        }
-                        if camera_available && !inline_camera {
-                            self.camera_menu(ui);
-                        }
-                        if ui.button(tr::scene_diagnostics()).clicked() {
-                            self.diagnostics_open = true;
-                            ui.close();
-                        }
-                        if ui
-                            .add(egui::Button::selectable(
-                                self.meter_bank_open,
-                                tr::bank_title(),
-                            ))
-                            .clicked()
-                        {
-                            self.meter_bank_open = !self.meter_bank_open;
-                            ui.close();
-                        }
-                        if ui.button(tr::stage_visual_settings()).clicked() {
-                            self.select_settings_section(settings_window::SettingsSection::Visual);
-                            self.shell.open(shell::Page::Settings);
-                            ui.close();
-                        }
-                        if warning {
-                            ui.separator();
-                            self.draw_tracking_status(ui, frame);
-                        }
-                    },
-                )
-                .response
-                .on_hover_text(if warning {
+                    }
+                    if menu::item(ui, &tr::stage_visual_settings()).clicked() {
+                        self.select_settings_section(settings_window::SettingsSection::Visual);
+                        self.shell.open(shell::Page::Settings);
+                        ui.close();
+                    }
+                    if warning {
+                        self.draw_tracking_status(ui, frame);
+                    }
+                });
+                options.on_hover_text(if warning {
                     tr::scene_options_warning()
                 } else {
                     tr::scene_options()
@@ -3079,7 +3130,11 @@ impl PlayerApp {
                 if inline_recenter
                     && ui
                         .button(tr::scene_recenter())
-                        .on_hover_text(tr::scene_recenter_hint())
+                        .on_hover_text(
+                            self.preferences
+                                .shortcuts
+                                .hint(&tr::scene_recenter_hint(), [Action::Recenter]),
+                        )
                         .clicked()
                 {
                     self.recenter_listener();
@@ -3108,8 +3163,58 @@ impl PlayerApp {
         mirror_frame: Option<&crate::scene_view::SceneViewFrame>,
         target_room: Option<scene3d::room::RoomView>,
     ) {
+        let outer = ui.available_rect_before_wrap();
+        self.lyric_drop_zone(ui, outer);
+        if outer.width() <= 40. || outer.height() <= 40. {
+            return;
+        }
+        ui.advance_cursor_after_rect(outer);
+        // The camera and the subtitle band have separate regions and hit
+        // areas. Their contents share a single GPU pass.
+        let inset = 19.;
+        let base = outer.shrink(inset);
+        let mut lyrics = self.playback_lyrics(ui.ctx(), base.aspect_ratio());
+        let (canvas, caption_card) = lyrics.as_mut().map_or((base, None), |layer| {
+            layer.fit_player(outer, inset, self.lyrics.page)
+        });
+        let rect = lyrics.as_ref().map_or(canvas, |f| f.scene_rect(canvas));
+        let page = lyrics.as_ref().is_some_and(|f| f.pose.page >= 1.);
+        let mut surround = outer;
+        surround.max.y = rect.bottom() + inset;
+        ui.painter().rect(
+            surround,
+            0.,
+            theme::STAGE,
+            Stroke::new(1., theme::BORDER),
+            egui::StrokeKind::Inside,
+        );
+        // The subtitle band: flush under the scene, split from it by one rule.
+        if let Some(card) = caption_card {
+            ui.painter().rect_filled(
+                egui::Rect::from_min_max(egui::pos2(card.left(), card.top() - 1.), card.max),
+                0.,
+                theme::SURFACE,
+            );
+            ui.painter().line_segment(
+                [
+                    egui::pos2(card.left(), card.top() - 0.5),
+                    egui::pos2(card.right(), card.top() - 0.5),
+                ],
+                Stroke::new(1., theme::RULE),
+            );
+        }
+        let camera_response = ui.interact(
+            rect,
+            ui.id().with("object-camera"),
+            egui::Sense::click_and_drag(),
+        );
+        // Use the same sample for the camera, figure and head-locked objects.
+        let pose = if page {
+            self.output.head_snapshot().pose
+        } else {
+            self.drive_camera(ui, &camera_response)
+        };
         let now = Instant::now();
-        let pose = self.output.head_snapshot().pose;
         let room_view = self.room_switch.follow(target_room, pose, now);
         if self.room_switch.moving(now) {
             ui.ctx().request_repaint();
@@ -3121,8 +3226,9 @@ impl PlayerApp {
                 progress: *progress,
             });
         // The room view turns head-locked objects itself, and so does the
-        // switch on the way into it.
-        let rotated = if room.is_none() {
+        // switch on the way into it. Speakers play them where they stand.
+        let turns = room.is_none() && self.virtual_speakers_playing().is_none();
+        let rotated = if turns {
             mirror_frame
                 .copied()
                 .map(|frame| frame.in_world_space(pose))
@@ -3130,12 +3236,6 @@ impl PlayerApp {
             None
         };
         let mirror_frame = rotated.as_ref().or(mirror_frame);
-        let outer = ui.available_rect_before_wrap();
-        self.lyric_drop_zone(ui, outer);
-        if outer.width() <= 40. || outer.height() <= 40. {
-            return;
-        }
-        ui.advance_cursor_after_rect(outer);
         // The mirror is gated on the decoder's current playback key, so a frame
         // written before a seek, a source change or a device recovery is
         // rejected rather than drawn and the stage falls back to an empty room.
@@ -3179,48 +3279,6 @@ impl PlayerApp {
         }
         let nameplates = &objects[..nameplate_count];
         let objects = &objects[..object_count];
-        // The camera and the subtitle band have separate regions and hit
-        // areas. Their contents share a single GPU pass.
-        let inset = 19.;
-        let base = outer.shrink(inset);
-        let mut lyrics = self.playback_lyrics(ui.ctx(), base.aspect_ratio());
-        let (canvas, caption_card) = lyrics.as_mut().map_or((base, None), |layer| {
-            layer.fit_player(outer, inset, self.lyrics.page)
-        });
-        let rect = lyrics.as_ref().map_or(canvas, |f| f.scene_rect(canvas));
-        let page = lyrics.as_ref().is_some_and(|f| f.pose.page >= 1.);
-        let mut surround = outer;
-        surround.max.y = rect.bottom() + inset;
-        ui.painter().rect(
-            surround,
-            0.,
-            theme::STAGE,
-            Stroke::new(1., theme::BORDER),
-            egui::StrokeKind::Inside,
-        );
-        // The subtitle band: flush under the scene, split from it by one rule.
-        if let Some(card) = caption_card {
-            ui.painter().rect_filled(
-                egui::Rect::from_min_max(egui::pos2(card.left(), card.top() - 1.), card.max),
-                0.,
-                theme::SURFACE,
-            );
-            ui.painter().line_segment(
-                [
-                    egui::pos2(card.left(), card.top() - 0.5),
-                    egui::pos2(card.right(), card.top() - 0.5),
-                ],
-                Stroke::new(1., theme::RULE),
-            );
-        }
-        let camera_response = ui.interact(
-            rect,
-            ui.id().with("object-camera"),
-            egui::Sense::click_and_drag(),
-        );
-        if !page {
-            self.drive_camera(ui, &camera_response);
-        }
         let (mut camera, mut board) =
             scene3d::screen::place(self.camera, room, lyrics.as_mut(), self.lyrics.page);
         // Only the projected glass claims the wheel. A zoom elsewhere changes
@@ -3250,6 +3308,13 @@ impl PlayerApp {
                 }
             }
         }
+        let on_display = lyrics
+            .as_ref()
+            .zip(camera_response.interact_pointer_pos())
+            .is_some_and(|(f, at)| f.hit(at, canvas).is_some());
+        if !page && self.camera.is_listener() && camera_response.double_clicked() && !on_display {
+            self.reset_listener_view(ui.ctx());
+        }
         if self.scene_renderer_ready && rect.width() > 0.0 && rect.height() > 0.0 {
             if page {
                 self.scene_mesh.clear();
@@ -3257,14 +3322,14 @@ impl PlayerApp {
                 scene3d::scene::build(
                     &mut self.scene_mesh,
                     &camera,
-                    rect.height(),
+                    rect.size(),
                     scene3d::scene::SceneInput {
                         board,
                         hide_objects,
                         objects,
                         show_element_numbers: self.object_numbers_visible,
                         hide_floor_marks: false,
-                        levels: if self.object_loudness_visible {
+                        levels: if self.preferences.dynamic_footprints {
                             scene3d::scene::LevelDisplay::Footprints
                         } else {
                             scene3d::scene::LevelDisplay::Off
@@ -3298,12 +3363,12 @@ impl PlayerApp {
             }
         }
 
-        self.lyric_return_button(ui, canvas);
+        self.lyric_return_button(ui, listener_view::beside_plan(canvas, rect, &self.camera));
         self.lyrics.draw_notice(ui, canvas);
         if page {
             return;
         }
-        if self.object_loudness_visible && !hide_objects {
+        if self.preferences.level_nameplates && !hide_objects {
             meter_paint::nameplates(
                 ui.painter(),
                 &camera,
@@ -3314,6 +3379,9 @@ impl PlayerApp {
                 1.0,
                 protected,
             );
+        }
+        if !hide_objects && let Some(side) = listener_view::plan_side(rect) {
+            listener_view::plan(ui.painter(), rect, side, &camera, rect, objects, room, 1.0);
         }
         let view = egui::Rect::from_min_max(canvas.min, rect.max);
         self.scene_aspect = view.width() / view.height().max(f32::EPSILON);
@@ -3390,7 +3458,7 @@ impl PlayerApp {
         scene3d::scene::build(
             &mut self.thumbnail_mesh,
             &camera,
-            rect.height(),
+            rect.size(),
             scene3d::thumbnail::input(&objects[..count], lfe_levels, pose),
         );
         let callback = scene3d::gpu::SceneCallback::new(
@@ -3409,11 +3477,13 @@ impl PlayerApp {
     /// stops carrying depth — so it is worth showing rather than discovering.
     fn draw_camera_readout(&self, ui: &mut egui::Ui, stage: egui::Rect, hidden_objects: usize) {
         let faces = scene3d::mesh::visible_face_count(self.camera.direction());
+        let under = ui.painter().add(egui::Shape::Noop);
+        let mut corner = egui::Rect::from_min_max(stage.left_bottom(), stage.left_bottom());
         if hidden_objects > 0 {
             // The object array is fixed so the audio thread never allocates, so
             // a scene past the budget is genuinely incomplete on screen and has
             // to admit it rather than quietly showing the first twenty.
-            ui.painter().text(
+            corner |= ui.painter().text(
                 egui::pos2(stage.left(), stage.bottom() - 18.0),
                 Align2::LEFT_BOTTOM,
                 tr::stage_more_not_shown(hidden_objects),
@@ -3421,31 +3491,56 @@ impl PlayerApp {
                 theme::WARNING,
             );
         }
-        let text = format!(
-            "{}   az {:.0}°   el {:.0}°   zoom {:.2}   faces/box {faces}",
-            self.camera.projection_mode().label(),
-            self.camera.azimuth_degrees(),
-            self.camera.elevation_degrees(),
-            self.camera.ortho_height(),
-        );
-        ui.painter().text(
+        let listener = self.camera.is_listener();
+        let text = if listener {
+            listener_view::readout(&self.camera)
+        } else {
+            format!(
+                "{}   az {:.0}°   el {:.0}°   zoom {:.2}   faces/box {faces}",
+                self.camera.projection_mode().label(),
+                self.camera.azimuth_degrees(),
+                self.camera.elevation_degrees(),
+                self.camera.ortho_height(),
+            )
+        };
+        corner |= ui.painter().text(
             egui::pos2(stage.left(), stage.bottom() - 4.0),
             Align2::LEFT_BOTTOM,
             text,
             egui::FontId::monospace(10.0),
-            if faces < 3 {
+            if faces < 3 && !listener {
                 theme::WARNING
             } else {
                 theme::MUTED
             },
         );
+        // From inside, the floor runs right under this corner, footprints and
+        // all. The picture gives way to what is written there.
+        let entered = self.camera.entered();
+        if entered > 0.0 {
+            corner.min.y -= 4.0;
+            corner.max.x += 8.0;
+            let ground = theme::STAGE.gamma_multiply(entered);
+            ui.painter()
+                .set(under, egui::Shape::rect_filled(corner, 0.0, ground));
+        }
     }
 
     /// Orbit and pan. Every angle stays reachable — this is an inspection
     /// tool, and a single fixed viewpoint leaves object positions ambiguous.
-    fn drive_camera(&mut self, ui: &egui::Ui, response: &egui::Response) {
+    fn drive_camera(
+        &mut self,
+        ui: &egui::Ui,
+        response: &egui::Response,
+    ) -> crate::head_tracking::Quaternion {
         let viewport_height = response.rect.height();
-        if response.dragged() {
+        let pose = if self.camera.is_listener() {
+            self.drive_listener(ui, response)
+        } else {
+            self.listener_view = listener_view::ListenerView::default();
+            self.output.head_snapshot().pose
+        };
+        if response.dragged() && !self.camera.is_listener() {
             self.camera.cancel_animation();
             let delta = response.drag_delta();
             if ui.input(|input| input.modifiers.shift) {
@@ -3458,6 +3553,7 @@ impl PlayerApp {
         if self.camera.advance(delta_seconds) {
             ui.ctx().request_repaint();
         }
+        pose
     }
 
     fn zoom_camera(
@@ -3483,15 +3579,21 @@ impl PlayerApp {
         true
     }
 
+    /// Whether there is a scene on the stage to look at from somewhere else.
+    fn camera_available(&self) -> bool {
+        self.scene_renderer_ready && self.display_mode() != crate::lyrics::Mode::Page
+    }
+
     /// The named viewpoints and the projection as two tool groups in the
     /// scene toolbar (design A), not floating over the scene.
-    fn camera_tools() -> ([String; 5], [String; 2]) {
+    fn camera_tools() -> ([String; 6], [String; 2]) {
         (
             [
                 tr::camera_iso(),
                 tr::camera_top(),
                 tr::camera_back(),
                 tr::camera_side(),
+                tr::camera_listener(),
                 tr::camera_reset(),
             ],
             [
@@ -3505,43 +3607,70 @@ impl PlayerApp {
         )
     }
 
-    fn camera_tools_width(ui: &egui::Ui) -> f32 {
+    fn camera_tools_width(ui: &egui::Ui, full: bool) -> f32 {
         let (presets, projections) = Self::camera_tools();
         presets
             .iter()
             .chain(&projections)
+            .take(if full { 8 } else { 5 })
             .map(|label| pages::button_width(ui, label) - 24.0 + CAMERA_TOOL_PADDING)
             .sum::<f32>()
-            + 6.0
+            + if full { 6.0 } else { 0. }
     }
 
-    fn draw_camera_tools(&mut self, ui: &mut egui::Ui) {
+    fn draw_camera_tools(&mut self, ui: &mut egui::Ui, full: bool) {
         use scene3d::camera::{Preset, ProjectionMode};
         let (presets, projections) = Self::camera_tools();
-        let width = Self::camera_tools_width(ui);
+        let width = Self::camera_tools_width(ui, full);
         let (area, _) = ui.allocate_exact_size(egui::vec2(width, 30.0), egui::Sense::hover());
+        let views = Preset::ALL.len();
+        let listener = self.camera.is_listener();
         let (group, clicked) = pages::tool_group_padded(
             ui,
             area.left_top(),
-            &presets,
-            usize::MAX,
+            if full { &presets } else { &presets[..views] },
+            // The others are angles to go to. This one is a view to be in.
+            if listener { views - 1 } else { usize::MAX },
             CAMERA_TOOL_PADDING,
         );
+        let right = pages::tool_group_width(ui, &presets[..views], CAMERA_TOOL_PADDING);
+        let cell = egui::Rect::from_min_max(
+            egui::pos2(
+                group.left()
+                    + pages::tool_group_width(ui, &presets[..views - 1], CAMERA_TOOL_PADDING),
+                group.top(),
+            ),
+            egui::pos2(group.left() + right, group.bottom()),
+        );
+        ui.interact(cell, ui.id().with("listener-view"), egui::Sense::hover())
+            .on_hover_text(self.listener_hint());
+        if let Some(key) = self.preferences.shortcuts.label(Action::NextView) {
+            let others = egui::Rect::from_min_max(group.min, cell.left_bottom());
+            ui.interact(others, ui.id().with("next-view"), egui::Sense::hover())
+                .on_hover_text(tr::camera_next_hint(key));
+        }
         if let Some(index) = clicked {
-            self.apply_camera_choice(
-                [Preset::Iso, Preset::Top, Preset::Back, Preset::Side]
-                    .get(index)
-                    .copied(),
-            );
+            self.apply_camera_choice(Preset::ALL.get(index).copied(), ui.ctx());
+        }
+        if !full {
+            return;
         }
         let mode = self.camera.projection_mode();
-        let (projection, clicked) = pages::tool_group_padded(
-            ui,
-            egui::pos2(group.right() + 6.0, area.top()),
-            &projections,
-            usize::from(mode == ProjectionMode::Perspective),
-            CAMERA_TOOL_PADDING,
-        );
+        // The listener sees in perspective, whatever the view outside is set to.
+        let (projection, clicked) = ui
+            .add_enabled_ui(!listener, |ui| {
+                pages::tool_group_padded(
+                    ui,
+                    egui::pos2(group.right() + 6.0, area.top()),
+                    &projections,
+                    usize::from(listener || mode == ProjectionMode::Perspective),
+                    CAMERA_TOOL_PADDING,
+                )
+            })
+            .inner;
+        if listener {
+            return;
+        }
         ui.interact(projection, ui.id().with("projection"), egui::Sense::hover())
             .on_hover_text(match mode {
                 ProjectionMode::Orthographic => tr::camera_to_perspective(),
@@ -3556,27 +3685,25 @@ impl PlayerApp {
     fn camera_menu(&mut self, ui: &mut egui::Ui) {
         use scene3d::camera::{Preset, ProjectionMode};
         let (presets, _) = Self::camera_tools();
-        ui.menu_button(tr::camera_view(), |ui| {
+        menu::sub(ui, &tr::camera_view(), |ui| {
+            let listener = self.camera.is_listener();
             for (index, label) in presets.iter().enumerate() {
-                if ui.button(label).clicked() {
-                    self.apply_camera_choice(
-                        [Preset::Iso, Preset::Top, Preset::Back, Preset::Side]
-                            .get(index)
-                            .copied(),
-                    );
+                let preset = Preset::ALL.get(index).copied();
+                let response = if preset == Some(Preset::Listener) {
+                    menu::choice(ui, label, listener).on_hover_text(self.listener_hint())
+                } else {
+                    menu::item(ui, label)
+                };
+                if response.clicked() {
+                    self.apply_camera_choice(preset, ui.ctx());
                     ui.close();
                 }
             }
-            ui.separator();
+            menu::rule(ui);
             let mode = self.camera.projection_mode();
-            for (wanted, label) in [ProjectionMode::Orthographic, ProjectionMode::Perspective]
-                .into_iter()
-                .map(|m| (m, m.label()))
-            {
-                if ui
-                    .add(egui::Button::selectable(mode == wanted, label))
-                    .clicked()
-                {
+            for wanted in [ProjectionMode::Orthographic, ProjectionMode::Perspective] {
+                let chosen = !listener && mode == wanted;
+                if menu::choice_enabled(ui, wanted.label(), chosen, !listener).clicked() {
                     if mode != wanted {
                         self.camera.toggle_projection();
                     }
@@ -3587,39 +3714,24 @@ impl PlayerApp {
     }
 
     /// A preset fitted to the scene as last drawn, or `None` to reset.
-    fn apply_camera_choice(&mut self, preset: Option<scene3d::camera::Preset>) {
+    fn apply_camera_choice(
+        &mut self,
+        preset: Option<scene3d::camera::Preset>,
+        context: &egui::Context,
+    ) {
+        let inside = self.camera.is_listener();
         if let Some(preset) = preset {
             self.camera.apply_preset(preset, self.scene_aspect);
         } else {
             self.camera.reset_view();
         }
-    }
-
-    fn draw_diagnostics_window(
-        &mut self,
-        context: &egui::Context,
-        tracking: Option<crate::decoder::TrackingSummary>,
-    ) {
-        if !self.diagnostics_open {
-            return;
+        if inside && self.camera.is_listener() {
+            // Like any preset, one more press goes back to where it starts.
+            self.reset_listener_view(context);
+        } else if inside != self.camera.is_listener() && lyric_ui::reduced(context) {
+            // The eye flies in and out. Not for someone who asked for less.
+            self.camera.advance(1.0);
         }
-
-        let decoder = self.decoder.snapshot().clone();
-        let output = self.output.snapshot().clone();
-        let remains_open = context.show_viewport_immediate(
-            egui::ViewportId::from_hash_of("playback-diagnostics"),
-            egui::ViewportBuilder::default()
-                .with_title(tr::diag_window_title())
-                .with_icon(crate::app_icon::load())
-                .with_inner_size([460.0, 390.0])
-                .with_min_inner_size([400.0, 300.0]),
-            |root, _class| {
-                let close_requested = root.ctx().input(|input| input.viewport().close_requested());
-                draw_diagnostics_content(root, self.backend, &decoder, &output, tracking);
-                !close_requested
-            },
-        );
-        self.diagnostics_open = remains_open;
     }
 
     fn draw_bitstream_details_window(&mut self, context: &egui::Context) {
@@ -3638,7 +3750,7 @@ impl PlayerApp {
                 .with_title(tr::bitstream_window_title())
                 .with_icon(crate::app_icon::load())
                 .with_inner_size([760.0, 680.0])
-                .with_min_inner_size([560.0, 420.0]),
+                .with_min_inner_size([576.0, 420.0]),
             |root, _class| {
                 let close_requested = root.ctx().input(|input| input.viewport().close_requested());
                 requested_action = bitstream_ui::draw_details(root, source, state);
@@ -3648,161 +3760,6 @@ impl PlayerApp {
         self.bitstream_details_open = remains_open;
         self.handle_bitstream_action(requested_action);
     }
-
-    #[allow(
-        clippy::too_many_lines,
-        reason = "transport layout and its immediate seek actions are intentionally colocated"
-    )]
-    pub(super) fn transport_state(&self) -> TransportState {
-        let output_phase = self.output.snapshot().phase();
-        let has_source = self.demo || self.cursor.is_some();
-        let retry_failed_decode =
-            self.decoder.snapshot().phase() == DecodePhase::Failed && has_source;
-        #[cfg(macinrender_output)]
-        let measuring = self.leveling.waiting;
-        #[cfg(not(macinrender_output))]
-        let measuring = false;
-        let can_toggle = (!has_source && self.selected_source().is_some())
-            || measuring
-            || self.resume.is_some()
-            || self.output.snapshot().can_play()
-            || (output_phase == OutputPhase::Ended && has_source)
-            || retry_failed_decode;
-        let playing = if measuring {
-            self.playback_intent
-        } else {
-            self.output.snapshot().is_playing()
-        };
-        let can_previous = self.can_select_neighbor(PlaylistStep::Previous);
-        let can_next = self.can_select_neighbor(PlaylistStep::Next);
-        let (duration_frames, sample_rate, seekable) =
-            self.decoder
-                .snapshot()
-                .metrics()
-                .map_or((None, 0, false), |metrics| {
-                    (
-                        metrics.duration_frames(),
-                        metrics.sample_rate(),
-                        metrics
-                            .seekable_from_frame()
-                            .is_some_and(|first| metrics.can_seek_to(first)),
-                    )
-                });
-        TransportState {
-            output_phase,
-            has_source,
-            retry_failed_decode,
-            measuring,
-            can_toggle,
-            playing,
-            can_previous,
-            can_next,
-            duration_frames,
-            sample_rate,
-            seekable,
-        }
-    }
-
-    /// Carry out what a transport control asked for: a button, a seek or a
-    /// playback mode.
-    pub(super) fn apply_transport(
-        &mut self,
-        action: Option<TransportAction>,
-        timeline: &TimelineInteraction,
-        selected_mode: PlaybackMode,
-    ) {
-        let TransportState {
-            output_phase,
-            has_source,
-            retry_failed_decode,
-            measuring,
-            playing,
-            sample_rate,
-            ..
-        } = self.transport_state();
-        if self.effective_playback_mode() != selected_mode {
-            if self.demo {
-                self.demo_playback_mode = selected_mode;
-            } else if let Some(id) = self
-                .cursor
-                .as_ref()
-                .and_then(|c| c.playlist)
-                .or(self.browse.playlist)
-            {
-                self.library.mutate(Mutation::Mode(id, selected_mode));
-            }
-            if !self.demo {
-                self.shuffle_history.clear();
-            }
-            let demo = self.demo;
-            self.status = StatusLine::idle(move || {
-                tr::status_playback_mode(playback_mode_label(selected_mode, demo))
-            });
-        }
-
-        self.timeline_dragging = timeline.dragging;
-        if let Some(target_frame) = timeline.seek_target {
-            self.seek_to_frame(target_frame, sample_rate);
-        }
-
-        match action {
-            Some(TransportAction::Previous) => {
-                self.select_neighbor(PlaylistStep::Previous);
-            }
-            Some(TransportAction::Toggle) if !has_source => {
-                if let Some(id) = self.browse.saved.focus {
-                    self.play_browsed_entry(id);
-                }
-            }
-            Some(TransportAction::Toggle) if self.resume.is_some() || measuring => {
-                self.playback_intent = !self.playback_intent;
-            }
-            Some(TransportAction::Toggle) if retry_failed_decode => {
-                self.retry_current_source();
-            }
-            Some(TransportAction::Toggle) if output_phase == OutputPhase::Ended => {
-                self.replay_current_source();
-            }
-            Some(TransportAction::Toggle) if playing => {
-                self.playback_intent = false;
-                self.output.pause();
-            }
-            Some(TransportAction::Toggle) => {
-                self.playback_intent = true;
-                self.output.play();
-            }
-            Some(TransportAction::Next) => {
-                self.select_neighbor(PlaylistStep::Next);
-            }
-            None => {}
-        }
-    }
-}
-
-/// What the transport controls can do right now.
-#[allow(
-    clippy::struct_excessive_bools,
-    reason = "independent facts about the playback state, read together"
-)]
-pub(super) struct TransportState {
-    output_phase: OutputPhase,
-    has_source: bool,
-    retry_failed_decode: bool,
-    measuring: bool,
-    pub can_toggle: bool,
-    pub playing: bool,
-    pub can_previous: bool,
-    pub can_next: bool,
-    pub duration_frames: Option<u64>,
-    pub sample_rate: u32,
-    pub seekable: bool,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum TransportAction {
-    Previous,
-    Toggle,
-    Next,
 }
 
 /// The interface's name for a playback mode. `PlaybackMode::label` stays
@@ -3870,21 +3827,43 @@ fn transport_slider(ui: &mut egui::Ui, value: &mut f32, width: f32) -> egui::Res
     ))
 }
 
-fn volume_control(ui: &mut egui::Ui, rect: egui::Rect, volume: &mut f32, muted: &mut bool) {
+/// Coming back from nothing at all, there has to be something to hear.
+fn toggle_mute(volume: &mut f32, muted: &mut bool) {
+    if *muted && *volume <= f32::EPSILON {
+        *volume = 0.5;
+    }
+    *muted = !*muted;
+}
+
+/// One press of a volume key: to the next twentieth, so that as many presses
+/// back lead to the same place. More of it is meant to be heard and ends a
+/// mute, less of it is not.
+fn step_volume(volume: &mut f32, muted: &mut bool, up: bool) {
+    const STEPS: f32 = 20.0;
+    let at = *volume * STEPS;
+    let to = if up {
+        (at + 0.01).floor() + 1.0
+    } else {
+        (at - 0.01).ceil() - 1.0
+    };
+    *volume = to.clamp(0.0, STEPS) / STEPS;
+    *muted = *volume <= f32::EPSILON || *muted && !up;
+}
+
+fn volume_control(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    volume: &mut f32,
+    muted: &mut bool,
+    keys: &Shortcuts,
+) {
     ui.scope_builder(
         egui::UiBuilder::new()
             .max_rect(rect)
             .layout(Layout::left_to_right(Align::Center)),
         |ui| {
-            if speaker_button(ui, *muted, *volume).clicked() {
-                if *muted {
-                    if *volume <= f32::EPSILON {
-                        *volume = 0.5;
-                    }
-                    *muted = false;
-                } else {
-                    *muted = true;
-                }
+            if speaker_button(ui, *muted, *volume, keys).clicked() {
+                toggle_mute(volume, muted);
             }
 
             let slider_width = (rect.width() - 28.0 - ui.spacing().item_spacing.x).max(56.0);
@@ -3892,18 +3871,25 @@ fn volume_control(ui: &mut egui::Ui, rect: egui::Rect, volume: &mut f32, muted: 
             if response.changed() {
                 *muted = *volume <= f32::EPSILON;
             }
-            response.on_hover_text(tr::transport_volume(format!("{:.0}", *volume * 100.0)));
+            response.on_hover_text(volume_hint(*volume, keys));
         },
     );
 }
 
-fn speaker_button(ui: &mut egui::Ui, muted: bool, volume: f32) -> egui::Response {
+/// The volume, and the keys that change it.
+fn volume_hint(volume: f32, keys: &Shortcuts) -> String {
+    let level = tr::transport_volume(format!("{:.0}", volume * 100.0));
+    keys.hint(&level, [Action::VolumeDown, Action::VolumeUp])
+}
+
+fn speaker_button(ui: &mut egui::Ui, muted: bool, volume: f32, keys: &Shortcuts) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(28.0, 28.0), egui::Sense::click());
-    let response = response.on_hover_text(if muted {
+    let does = if muted {
         tr::transport_unmute()
     } else {
         tr::transport_mute()
-    });
+    };
+    let response = response.on_hover_text(keys.hint(&does, [Action::Mute]));
     let fill = if response.hovered() {
         theme::HOVER
     } else {
@@ -4026,6 +4012,9 @@ impl eframe::App for PlayerApp {
         // decides whether a pass runs is eframe's own, and copying it here would
         // leave two versions to drift apart.
         let showing = std::mem::take(&mut self.stage_drawn);
+        #[cfg(spatial_output)]
+        self.tick_with_media(context, showing);
+        #[cfg(not(spatial_output))]
         self.tick(context, showing);
         self.poll_file_catalogs(context);
     }
@@ -4049,35 +4038,13 @@ impl eframe::App for PlayerApp {
         // rather than left for whichever widget happens to be drawn under the
         // pointer. Focus is resolved at the end of a pass, so the guard inside
         // reads the focus this key was typed against.
-        if let Some(command) = self.head_shortcut(&context) {
-            self.apply_head_command(command, &context);
-        }
-        // Read once for the whole pass. The bank, the counts and the geometry
-        // then describe the same presentation-clock instant instead of racing
-        // the audio side for three separate snapshots — and the ballistics
-        // advance once, which they must, because a second call would charge the
-        // same wall time to the meters twice.
-        let mirror_frame = self.output.scene_view().read(self.decoder.playback_key());
-        if let Some(mirrored) = mirror_frame.as_ref() {
-            let sample_rate = self
-                .decoder
-                .snapshot()
-                .metrics()
-                .map_or(48_000, DecodeMetrics::sample_rate);
-            self.object_meters.advance(
-                mirrored,
-                self.decoder.playback_key(),
-                sample_rate,
-                Instant::now(),
-            );
-        }
-        let tracking = mirror_frame
-            .as_ref()
-            .map(crate::scene_view::SceneViewFrame::tracking);
+        self.read_keys(&context);
+        let mirror_frame = self.read_stage();
         if self.shell.page == shell::Page::Stage {
-            self.draw_stage_column(root, tracking);
-            let meter_pair = self.draw_meter_bank(root, mirror_frame.as_ref());
-            self.draw_scene(root, mirror_frame.as_ref(), meter_pair);
+            self.draw_stage_column(root, mirror_frame.as_ref());
+            self.draw_meter_bank(root, mirror_frame.as_ref());
+            self.draw_scene(root, mirror_frame.as_ref());
+            self.file_dialog(&context);
         } else {
             self.draw_rail(root);
             self.draw_playback_bar(root, mirror_frame.as_ref());
@@ -4086,14 +4053,20 @@ impl eframe::App for PlayerApp {
         }
         self.cover_dialog(&context);
         self.draw_bitstream_details_window(&context);
-        self.draw_diagnostics_window(&context, tracking);
         #[cfg(video_export)]
         if let Some(state) = frame.wgpu_render_state() {
             self.draw_export(&context, state);
         }
         #[cfg(posebridge_input)]
-        self.bridge_ui
-            .draw_close_prompt(&context, self.output.posebridge());
+        {
+            let over = if self.shell.page == shell::Page::Settings {
+                dialog::Over::Settings
+            } else {
+                dialog::Over::Library
+            };
+            self.bridge_ui
+                .draw_close_prompt(&context, self.output.posebridge(), over);
+        }
         if let Some(smoke) = &mut self.smoke {
             smoke.frame(
                 &context,
@@ -4134,24 +4107,26 @@ impl eframe::App for PlayerApp {
     }
 }
 
-/// The line under the transport. Its text is formatted when drawn, so the
-/// line an event left follows a change of language (see [`i18n::Text`]).
+/// What the player has to say beyond what is on the page anyway. A track that
+/// simply plays says nothing; its readings are in the diagnostics. The text is
+/// formatted when drawn, so the line an event left follows a change of
+/// language (see [`i18n::Text`]).
 struct StatusLine {
     kind: StatusKind,
     text: i18n::Text,
 }
 
 impl StatusLine {
-    fn idle(text: impl Into<i18n::Text>) -> Self {
+    fn quiet() -> Self {
         Self {
-            kind: StatusKind::Idle,
-            text: text.into(),
+            kind: StatusKind::Quiet,
+            text: String::new().into(),
         }
     }
 
-    fn ready(text: impl Into<i18n::Text>) -> Self {
+    fn notice(text: impl Into<i18n::Text>) -> Self {
         Self {
-            kind: StatusKind::Ready,
+            kind: StatusKind::Notice,
             text: text.into(),
         }
     }
@@ -4162,21 +4137,20 @@ impl StatusLine {
             text: text.into(),
         }
     }
-
-    const fn color(&self) -> Color32 {
-        match self.kind {
-            StatusKind::Idle => theme::MUTED,
-            StatusKind::Ready => theme::SUCCESS,
-            StatusKind::Warning => theme::WARNING,
-        }
-    }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum StatusKind {
-    Idle,
-    Ready,
+    Quiet,
+    /// Work the listener waits for, or something this track cannot do. Shown
+    /// once it has stood for [`NOTICE_DELAY`].
+    Notice,
     Warning,
 }
+
+/// Opening a file or seeking is over sooner than this, and a line that came
+/// and went with every jump would only flicker.
+const NOTICE_DELAY: Duration = Duration::from_secs(1);
 
 /// The two knobs that sit on top of a profile, and the trim under them.
 ///
@@ -4185,119 +4159,153 @@ enum StatusKind {
 /// controls do not. Reports whether the listener asked for what they add to
 /// be written out as a profile of its own.
 fn draw_hptf_knobs(ui: &mut egui::Ui, settings: &mut OutputSettings, can_save: bool) -> bool {
-    use settings_rows::{self as rows, Style};
+    use settings_form::{self as form, Button, Level, Setting};
     let ready = settings.headphones.ready();
     let tuning = settings.headphones.tuning_mut();
-    let mut table = rows::Rows::default();
-    table
-        .toggle(
+    let [trim, save, bass, tilt] = form::cells(ui);
+    Setting::new(&tr::hptf_auto_label(), &tr::hptf_auto_trim())
+        .hint(&tr::hptf_auto_trim_hint())
+        .switch(ui, trim, &mut tuning.auto_trim);
+    let level = |limit: f32, suffix, decimals| Level {
+        range: -limit..=limit,
+        suffix,
+        speed: if decimals == 1 { 0.1 } else { 0.01 },
+        decimals,
+        neutral: Some(0.),
+        enabled: ready,
+    };
+    Setting::new(&tr::hptf_bass(), "")
+        .hint(&tr::hptf_bass_hint())
+        .level(
             ui,
-            &tr::hptf_auto_label(),
-            &mut tuning.auto_trim,
-            &tr::hptf_auto_trim(),
-        )
-        .on_hover_text(tr::hptf_auto_trim_hint());
-    let bass = table.row(ui, &tr::hptf_bass());
-    let tilt = table.row(ui, &tr::hptf_tilt());
-    let columns = rows::Columns::new(ui.max_rect());
-    let [slider, number, reset] = columns.actions(ui, bass);
-    rows::adjust(
-        ui,
-        [slider, number],
-        &mut tuning.bass_db,
-        crate::hptf_profile::BASS_LIMIT_DB,
-        " dB",
-        1,
-        ready,
-    );
-    ui.interact(slider, ui.id().with("bass-hint"), egui::Sense::hover())
-        .on_hover_text(tr::hptf_bass_hint());
-    let [slider, number, save] = columns.actions(ui, tilt);
-    rows::adjust(
-        ui,
-        [slider, number],
-        &mut tuning.tilt_db,
-        crate::hptf_profile::TILT_LIMIT_DB,
-        " dB/oct",
-        2,
-        ready,
-    );
-    ui.interact(slider, ui.id().with("tilt-hint"), egui::Sense::hover())
-        .on_hover_text(tr::hptf_tilt_hint(format!(
-            "{:.0}",
-            crate::hptf_profile::TILT_PIVOT_HZ
-        )));
+            bass,
+            &mut tuning.bass_db,
+            None,
+            &level(crate::hptf_profile::BASS_LIMIT_DB, " dB", 1),
+        );
+    let pivot = format!("{:.0}", crate::hptf_profile::TILT_PIVOT_HZ);
+    Setting::new(&tr::hptf_tilt(), "")
+        .hint(&tr::hptf_tilt_hint(pivot))
+        .level(
+            ui,
+            tilt,
+            &mut tuning.tilt_db,
+            None,
+            &level(crate::hptf_profile::TILT_LIMIT_DB, " dB/oct", 2),
+        );
     let moved = tuning.bass_db != 0. || tuning.tilt_db != 0.;
-    if rows::action(ui, reset, &tr::hptf_reset(), Style::Plain, ready && moved).clicked() {
-        tuning.bass_db = 0.;
-        tuning.tilt_db = 0.;
-    }
-    rows::action(
-        ui,
-        save,
-        &tr::hptf_save(),
-        Style::Plain,
-        ready && moved && can_save,
-    )
-    .on_hover_text(tr::hptf_save_hint())
-    .clicked()
+    let label = tr::hptf_save();
+    let [response] = Setting::new(&tr::hptf_save_title(), &tr::hptf_save_note())
+        .hint(&tr::hptf_save_hint())
+        .buttons(
+            ui,
+            save,
+            [Button::new(&label).enabled(ready && moved && can_save)],
+        );
+    form::end_group(ui);
+    response.on_hover_text(tr::hptf_save_hint()).clicked()
 }
 
-/// The three navigation cells beside the graph hold the key, profiles
-/// and status. Hovering and live filter updates never resize the graph.
-fn draw_hptf_legend(
+/// One of the renderer's figures at the end of the key, or why there is none.
+struct HptfState {
+    text: String,
+    ink: Color32,
+    /// The full report, on hovering.
+    detail: String,
+}
+
+/// How much of the plot its key takes. It goes by the page alone: neither
+/// pointing at a file nor an update of the filter moves the curves.
+fn hptf_key_height(plot: egui::Rect, separate: bool) -> f32 {
+    if settings_form::paired(plot) && !separate {
+        36.
+    } else {
+        56.
+    }
+}
+
+/// What the lines are, along the top of their plot, and at its right end what
+/// the renderer reports of them.
+fn draw_hptf_key(
     ui: &mut egui::Ui,
-    header: egui::Rect,
-    profiles: egui::Rect,
+    plot: egui::Rect,
     settings: &OutputSettings,
     reference: bool,
-    ghost: Option<&str>,
+    states: &[HptfState],
 ) {
-    use settings_rows as rows;
-    let title = header.with_max_y(header.top() + 24.);
-    rows::text(ui, title, &tr::hptf_response(), theme::TEXT);
-    let frequency = header.with_min_y(title.bottom());
-    let frequency = if reference {
-        let y = frequency.center().y;
-        rows::text(
+    use settings_form::{GAP, INSET, line, text_width};
+    let separate = settings.headphones.separate_ears;
+    let y = plot.top() + 18.;
+    let mut end = plot.right() - GAP;
+    for (index, state) in states.iter().enumerate().rev() {
+        let width = text_width(ui, &state.text, 11.);
+        let left = (end - width).max(plot.center().x);
+        line(
             ui,
-            frequency.with_min_y(y),
-            &tr::hptf_dashed(),
-            theme::LABEL,
-        )
-        .on_hover_text(tr::hptf_dashed_hint());
-        frequency.with_max_y(y)
-    } else {
-        frequency
-    };
-    rows::reading(ui, frequency, "20 Hz – 20 kHz");
-
-    let third = profiles.height() / 3.;
-    let files = profiles.with_max_y(profiles.bottom() - third);
-    if settings.headphones.separate_ears {
-        let cells = [
-            files.with_max_y(files.center().y),
-            files.with_min_y(files.center().y),
-        ];
-        for (ear, cell) in Ear::BOTH.into_iter().zip(cells) {
-            let label = tr::hptf_ear_line(ear.label(), profile_or_none(ear.profile(settings)));
-            rows::text(ui, cell, &label, ear.text_colour());
+            egui::pos2(left, y),
+            end - left,
+            &state.text,
+            11.,
+            state.ink,
+        );
+        let area = egui::Rect::from_x_y_ranges(left..=end, y - 9.0..=y + 9.);
+        let id = ui.id().with(("hptf-state", index));
+        let response = ui.interact(area, id, egui::Sense::hover());
+        if !state.detail.is_empty() {
+            response.on_hover_text(&state.detail);
         }
-    } else if settings.headphones.ready() {
-        rows::text(
-            ui,
-            files,
-            &profile_name(&settings.headphones.shared.profile),
-            Ear::Left.text_colour(),
-        );
+        end = left - 16.;
     }
-    if let Some(path) = ghost {
-        rows::text(
-            ui,
-            profiles.with_min_y(files.bottom()),
-            &profile_name(path),
-            theme::LABEL,
-        );
+    let title = tr::hptf_response();
+    let left = plot.left() + INSET;
+    let (title_end, _) = line(
+        ui,
+        egui::pos2(left, y),
+        end - left,
+        &title,
+        12.,
+        theme::TEXT,
+    );
+    let (mut x, y, end) = if hptf_key_height(plot, separate) < 40. {
+        (title_end + 24., y, end)
+    } else {
+        (left, y + 20., plot.right() - GAP)
+    };
+    let mut entry = |ui: &egui::Ui, label: &str, ink: Color32, stroke: Stroke, dashed: bool| {
+        let sample = [egui::pos2(x, y), egui::pos2(x + 18., y)];
+        if dashed {
+            let line = egui::Shape::dashed_line(&sample, stroke, 4., 3.);
+            ui.painter().extend(line);
+        } else {
+            ui.painter().line_segment(sample, stroke);
+        }
+        let room = (end - x - 26.).min(240.);
+        let (label_end, _) = line(ui, egui::pos2(x + 26., y), room, label, 11., ink);
+        x = label_end + 24.;
+    };
+    let headphones = &settings.headphones;
+    for ear in Ear::BOTH {
+        let profile = ear.profile(settings);
+        if profile.is_empty() || (ear == Ear::Right && !separate) {
+            continue;
+        }
+        let name = profile_title(profile);
+        let label = if separate {
+            tr::hptf_ear_line(ear.label(), name)
+        } else {
+            name
+        };
+        let colour = if headphones.separate_ears {
+            ear.colour()
+        } else {
+            theme::ACCENT
+        };
+        let stroke = Stroke::new(1.5, colour);
+        entry(ui, &label, ear.text_colour(), stroke, false);
+    }
+    if reference {
+        let stroke = Stroke::new(1.4, theme::TEXT.gamma_multiply(0.6));
+        entry(ui, &tr::hptf_dashed(), theme::LABEL, stroke, true);
     }
 }
 
@@ -4335,35 +4343,18 @@ fn draw_ghost_legend(
 
 /// Both ears share one automatic trim. Keep the full per-ear report,
 /// including the number of adjustment bands, on the corresponding value.
-fn draw_hptf_readouts(
-    ui: &mut egui::Ui,
-    cell: egui::Rect,
+fn hptf_readouts(
     readouts: &[crate::backend::HptfReadout; 2],
     adjustment: crate::hptf_profile::Adjustment,
     separate: bool,
-) {
-    let trim = readouts[0].auto_trim_db;
-    let values = if trim == 0. {
-        cell
-    } else {
-        let y = cell.bottom() - cell.height() / 3.;
-        settings_rows::text(
-            ui,
-            cell.with_min_y(y),
-            &tr::hptf_trimmed(format!("{trim:+.1}")),
-            theme::LABEL,
-        );
-        cell.with_max_y(y)
-    };
+) -> Vec<HptfState> {
+    let mut states = Vec::new();
     for ear in Ear::BOTH {
-        let rect = match (ear, separate) {
-            (Ear::Left, true) => values.with_max_y(values.center().y),
-            (Ear::Right, true) => values.with_min_y(values.center().y),
-            (Ear::Left, false) => values,
-            (Ear::Right, false) => break,
-        };
+        if ear == Ear::Right && !separate {
+            break;
+        }
         let readout = &readouts[ear as usize];
-        let (label, colour) = if readout.max_response_db > 0. {
+        let (label, ink) = if readout.max_response_db > 0. {
             (
                 tr::hptf_peak_alert(format!("{:+.1}", readout.max_response_db)),
                 theme::WARNING,
@@ -4374,14 +4365,25 @@ fn draw_hptf_readouts(
                 ear.text_colour(),
             )
         };
-        let label = if separate {
-            tr::hptf_ear_line(ear.label(), label)
-        } else {
-            label
-        };
-        let detail = hptf_readout_text(readout, adjustment, separate.then_some(ear));
-        settings_rows::text(ui, rect, &label, colour).on_hover_text(detail);
+        states.push(HptfState {
+            text: if separate {
+                tr::hptf_ear_line(ear.label(), label)
+            } else {
+                label
+            },
+            ink,
+            detail: hptf_readout_text(readout, adjustment, separate.then_some(ear)),
+        });
     }
+    let trim = readouts[0].auto_trim_db;
+    if trim != 0. {
+        states.push(HptfState {
+            text: tr::hptf_trimmed(format!("{trim:+.1}")),
+            ink: theme::LABEL,
+            detail: String::new(),
+        });
+    }
+    states
 }
 
 fn hptf_readout_text(
@@ -4456,33 +4458,32 @@ fn speaker_renderer_choices(
     settings: &mut OutputSettings,
     triple_balance: Option<Result<(), &str>>,
 ) {
-    ui.selectable_value(
-        &mut settings.speaker_renderer,
-        SpeakerRenderer::SafVbap,
-        SpeakerRenderer::SafVbap.label(),
-    );
-    let response = ui
-        .add_enabled_ui(triple_balance.is_some_and(|result| result.is_ok()), |ui| {
-            ui.selectable_value(
-                &mut settings.speaker_renderer,
-                SpeakerRenderer::TripleBalance,
-                SpeakerRenderer::TripleBalance.label(),
-            )
-        })
-        .inner;
-    match triple_balance {
-        Some(Err(error)) => {
-            response.on_hover_text(tr::speakers_triple_unavailable(error));
+    let refusal = match triple_balance {
+        Some(Ok(())) => None,
+        Some(Err(error)) => Some(tr::speakers_triple_unavailable(error)),
+        None => Some(tr::speakers_checking()),
+    };
+    let current = &mut settings.speaker_renderer;
+    for renderer in [SpeakerRenderer::SafVbap, SpeakerRenderer::TripleBalance] {
+        let refusal = refusal
+            .as_deref()
+            .filter(|_| renderer == SpeakerRenderer::TripleBalance);
+        let response = menu::choice_enabled(
+            ui,
+            renderer.label(),
+            *current == renderer,
+            refusal.is_none(),
+        );
+        if response.clicked() {
+            *current = renderer;
         }
-        None => {
-            response.on_hover_text(tr::speakers_checking());
+        if let Some(refusal) = refusal {
+            response.on_disabled_hover_text(refusal);
         }
-        Some(Ok(())) => {}
     }
 }
 
 /// The speakers page: the bed the system spatializer is handed.
-#[allow(clippy::too_many_lines)]
 fn draw_speakers_page(
     ui: &mut egui::Ui,
     settings: &mut OutputSettings,
@@ -4491,178 +4492,91 @@ fn draw_speakers_page(
     geometry: &str,
     offers_8144: bool,
 ) {
-    use settings_rows as rows;
-    let mut table = rows::Rows::default();
-    let renderer = table.row(ui, &tr::speakers_renderer());
-    let [menu, description] = rows::split(ui, renderer);
-    let trigger = rows::menu(
-        ui,
-        menu,
-        "speaker-renderer",
-        settings.speaker_renderer.label(),
-        true,
-    );
-    egui::Popup::menu(&trigger).show(|ui| speaker_renderer_choices(ui, settings, triple_balance));
-    rows::text(ui, description, &tr::speakers_objects_note(), theme::LABEL)
-        .on_hover_text(tr::engine_speakers_summary());
+    use settings_form::{self as form, Setting};
+    let mac = cfg!(target_os = "macos");
+    let atmos = cfg!(all(target_os = "macos", macinrender_output));
+    let mut cells = form::many(ui, 4 + usize::from(mac) + usize::from(atmos));
+    let current = settings.speaker_renderer.label();
+    Setting::new(&tr::speakers_renderer(), &tr::speakers_objects_note())
+        .hint(&tr::engine_speakers_summary())
+        .dropdown(ui, cells.next(), current, true, |ui| {
+            speaker_renderer_choices(ui, settings, triple_balance);
+        });
     let layouts = SpeakerLayout::ALL
         .into_iter()
         .filter(|layout| *layout != SpeakerLayout::EightOneFourFour || offers_8144)
         .map(|layout| (layout, layout.label().to_owned()))
         .collect::<Vec<_>>();
-    let layout = table.row(ui, &tr::speakers_layout());
-    let [layout, note] = rows::split(ui, layout);
-    rows::choices(
+    Setting::new(&tr::speakers_layout(), &tr::speakers_layout_note())
+        .hint(&tr::speakers_discrete_note())
+        .choice(ui, cells.next(), &mut settings.layout, &layouts, true);
+    Setting::new(
+        &tr::speakers_metadata_compatibility(),
+        &tr::speakers_compatibility_note(),
+    )
+    .hint(&tr::speakers_metadata_compatibility_hint())
+    .enabled(settings.speaker_renderer == SpeakerRenderer::TripleBalance)
+    .switch(
         ui,
-        layout,
-        "speaker-layout",
-        &mut settings.layout,
-        &layouts,
-        true,
-    );
-    rows::text(ui, note, &tr::speakers_layout_note(), theme::LABEL)
-        .on_hover_text(tr::speakers_discrete_note());
-    if settings.layout == SpeakerLayout::EightOneFourFour && !offers_8144 {
-        let note = rows::band(ui, ui_kit::NAV_CELL_HEIGHT);
-        rows::text(ui, note, &tr::speakers_8144_unconfirmed(), theme::WARNING);
-    }
-    ui.add_enabled_ui(
-        settings.speaker_renderer == SpeakerRenderer::TripleBalance,
-        |ui| {
-            table
-                .toggle(
-                    ui,
-                    &tr::speakers_metadata_compatibility(),
-                    &mut settings.triple_balance_metadata_compatibility,
-                    &tr::speakers_compatibility_note(),
-                )
-                .on_hover_text(tr::speakers_metadata_compatibility_hint());
-        },
+        cells.next(),
+        &mut settings.triple_balance_metadata_compatibility,
     );
     #[cfg(all(target_os = "macos", macinrender_output))]
-    {
-        let app = settings.atmos_label_applicable(None);
-        ui.add_enabled_ui(app, |ui| {
-            table
-                .toggle(
-                    ui,
-                    &tr::speakers_atmos_label(),
-                    &mut settings.atmos_label_assist,
-                    &tr::speakers_atmos_note(),
-                )
-                .on_hover_text(tr::speakers_atmos_label_hint());
-        });
-    }
-    if cfg!(target_os = "macos") {
-        let routing = table.row(ui, &tr::speakers_lfe_routing());
-        let [control, note] = rows::split(ui, routing);
+    Setting::new(&tr::speakers_atmos_label(), &tr::speakers_atmos_note())
+        .hint(&tr::speakers_atmos_label_hint())
+        .enabled(settings.atmos_label_applicable(None))
+        .switch(ui, cells.next(), &mut settings.atmos_label_assist);
+    if mac {
         let enabled = settings.offers_lfe_routing();
-        rows::choices(
-            ui,
-            control,
-            "lfe-routing",
-            &mut settings.split_lfe,
-            &[
-                (true, tr::speakers_lfe_copy()),
-                (false, tr::speakers_lfe_direct()),
-            ],
-            enabled,
-        );
-        let info = if enabled {
-            tr::speakers_lfe_note()
+        let note = if enabled {
+            tr::speakers_lfe_short()
         } else {
             tr::output_not_applicable()
         };
-        rows::text(
-            ui,
-            note,
-            &info,
-            if lfe_count > 1 && enabled {
-                theme::TEXT
-            } else {
-                theme::LABEL
-            },
-        );
+        let ink = if lfe_count > 1 && enabled {
+            theme::TEXT
+        } else {
+            theme::LABEL
+        };
+        Setting::new(&tr::speakers_lfe_routing(), &note)
+            .ink(ink)
+            .hint(&tr::speakers_lfe_note())
+            .choice(
+                ui,
+                cells.next(),
+                &mut settings.split_lfe,
+                &[
+                    (true, tr::speakers_lfe_copy()),
+                    (false, tr::speakers_lfe_direct()),
+                ],
+                enabled,
+            );
     }
-    let cell = table.row(ui, &tr::speakers_geometry_title());
-    rows::text(ui, cell, &tr::speakers_geometry(geometry), theme::TEXT);
+    let geometry = tr::speakers_geometry(geometry);
+    Setting::reading(&tr::speakers_geometry_title(), &geometry).plain(ui, cells.next());
+    if settings.layout == SpeakerLayout::EightOneFourFour && !offers_8144 {
+        form::remark(ui, &tr::speakers_8144_unconfirmed(), theme::WARNING);
+    }
+    form::end_group(ui);
 }
 
-/// The five sources have quite different label lengths. Share the excess
-/// width, and fall back to the stage menu if any label would be clipped.
-fn head_source_controls(
-    ui: &mut egui::Ui,
-    cell: egui::Rect,
-    current: &mut crate::head_tracking::HeadSource,
-) {
-    use crate::head_tracking::HeadSource;
-    use settings_rows as rows;
-    let [choices, detail] = rows::split(ui, cell);
-    let items = HeadSource::ALL.map(|source| {
-        let label = source.tag();
-        let width = ui
-            .painter()
-            .layout_no_wrap(label.clone(), egui::FontId::proportional(11.5), theme::TEXT)
-            .size()
-            .x
-            .ceil()
-            + 10.;
-        (source, label, width)
-    });
-    let required = items.iter().map(|(_, _, width)| width).sum::<f32>();
-    if choices.width() >= required {
-        let spare = choices.with_max_x(choices.right() - required);
-        let mut rest = choices;
-        for (i, (source, label, width)) in items.into_iter().enumerate() {
-            let item = if i + 1 == HeadSource::ALL.len() {
-                rest
-            } else {
-                let [item, next] = rows::cut(
-                    ui,
-                    rest,
-                    width + rows::part(spare, i, HeadSource::ALL.len()).width(),
-                );
-                rest = next;
-                item
-            };
-            if rows::action(
-                ui,
-                item,
-                &label,
-                rows::Style::Choice(*current == source),
-                source.available(),
-            )
-            .on_hover_text(source.name())
-            .clicked()
-            {
-                *current = source;
-            }
-        }
-    } else {
-        let trigger = rows::menu(ui, choices, "orientation-source", &current.tag(), true);
-        egui::Popup::menu(&trigger).show(|ui| {
-            if let Some(source) = head_puck::source_choices(ui, *current) {
-                *current = source;
-            }
-        });
-    }
-    let note = match current {
-        HeadSource::Off => tr::head_fixed_note(),
-        HeadSource::Manual => tr::head_manual_note(),
-        HeadSource::AirPods => tr::head_airpods_note(),
-        HeadSource::PoseBridge | HeadSource::Automatic => current.name(),
-    };
-    rows::text(ui, detail, &note, theme::LABEL);
+/// Where the sensor's own controls go on the head page: beside the tracking
+/// status, and beside the preview.
+#[cfg_attr(
+    not(posebridge_input),
+    allow(dead_code, reason = "only the sensor fills the places left to it")
+)]
+pub(crate) struct HeadConsole {
+    pub(crate) sensor: settings_form::Cell,
+    pub(crate) rows: settings_form::Cells,
+    /// The preview, which stays in view while the tools below it change.
+    pub(crate) preview: egui::Rect,
 }
 
 /// The head page: where the listener is facing, and who decides that.
 ///
 /// Reports the orientation to apply and whether the listener asked to be
-/// recentred, plus the control area beside a sensor-driven preview.
-#[allow(
-    clippy::too_many_lines,
-    reason = "the preview and its linked controls edit the same pose"
-)]
+/// recentred, plus the places a sensor-driven preview leaves to the sensor.
 fn draw_head_page(
     ui: &mut egui::Ui,
     settings: &mut OutputSettings,
@@ -4670,132 +4584,212 @@ fn draw_head_page(
     head: &crate::head_tracking::HeadSnapshot,
     camera: &mut ui_kit::HeadCamera,
     skin: Option<&scene3d::skin::Skin>,
-) -> (Option<[f32; 3]>, bool, Option<egui::Rect>) {
+    keys: &Shortcuts,
+) -> (Option<[f32; 3]>, bool, Option<HeadConsole>) {
     use crate::head_tracking::HeadSource;
-    use settings_rows::{self as rows, Style};
+    use settings_form::{self as form, Beside, Button, Setting};
     if !mode.carries_head_orientation() {
-        let cell = rows::band(ui, ui_kit::NAV_CELL_HEIGHT);
-        rows::text(ui, cell, &tr::head_system(), theme::LABEL);
+        form::remark(ui, &tr::head_system(), theme::LABEL);
         return (None, false, None);
     }
-    let mut table = rows::Rows::default();
-    let sources = table.row(ui, &tr::head_orientation());
-    head_source_controls(ui, sources, &mut settings.head_source);
-    let view = table.row(ui, &tr::head_view());
-    let [view, note] = rows::split(ui, view);
-    rows::text(ui, note, &tr::head_preview_note(), theme::LABEL);
-    rows::choices(
+    let [source, view, status, side] = form::cells(ui);
+    form::end_group(ui);
+    let current = settings.head_source;
+    let note = match current {
+        HeadSource::Off => tr::head_fixed_note(),
+        HeadSource::Manual => tr::head_manual_note(),
+        HeadSource::AirPods => tr::head_airpods_note(),
+        HeadSource::Osc => tr::head_osc_note(),
+        HeadSource::PoseBridge | HeadSource::Automatic => current.name(),
+    };
+    let (_, chosen) = Setting::new(&tr::head_orientation(), &note).dropdown(
+        ui,
+        source,
+        &current.tag(),
+        true,
+        |ui| head_puck::source_choices(ui, current),
+    );
+    if let Some(Some(chosen)) = chosen {
+        settings.head_source = chosen;
+    }
+    Setting::new(&tr::head_view(), &tr::head_preview_note()).choice(
         ui,
         view,
-        "head-camera",
         camera,
         &ui_kit::HeadCamera::ALL.map(|(view, _)| (view, head_camera_name(view))),
         true,
     );
-    let columns = rows::Columns::new(ui.max_rect());
-    let status = table.row(ui, &tr::head_status());
-    let [status, reset] = rows::at(ui, status, columns.actions_mid);
-    rows::text(ui, status, &head.status.name(), theme::TEXT);
-    let mut angles = head.pose.euler();
-    let interactive = settings.head_source != HeadSource::PoseBridge;
-    let can_recenter = interactive;
+    // A tenth of a degree is as fine as it is shown. Anything less would read
+    // as minus zero.
+    let mut angles = head
+        .pose
+        .euler()
+        .map(|angle| if angle.abs() < 0.05 { 0. } else { angle });
+    let interactive = !settings.head_source.sensor_controlled();
+    let can_recenter = interactive || head.status == crate::head_tracking::HeadStatus::OscActive;
     #[cfg(posebridge_input)]
     let can_recenter =
         can_recenter || matches!(head.status, crate::head_tracking::HeadStatus::BridgeActive);
-    let reset_requested =
-        rows::action(ui, reset, &tr::head_recenter(), Style::Plain, can_recenter).clicked();
-    let size = 4. * ui_kit::NAV_CELL_HEIGHT;
-    let panel = rows::band(ui, size);
-    // 232 + 78 aligns the sliders with the centre of the main controls.
-    // In a compact pane keep room for the axis labels and the sliders.
-    let preview_width = size
-        .min(columns.control_mid - panel.left() - 50.)
-        .min(panel.width() * 0.46)
-        .max(1.);
-    let [preview, controls] = rows::cut(ui, panel, preview_width);
-    let mut canvas = rows::child(ui, preview);
+    let label = tr::head_recenter();
+    let tracking = head_puck::status_text(head.status, keys);
+    let [reset] = Setting::new(&tr::head_status(), &tracking).buttons(
+        ui,
+        status,
+        [Button::new(&label).enabled(can_recenter)],
+    );
+    let (preview, mut rows) = form::beside(ui, 4, Beside::Left(4. * form::ROW));
+    let canvas = egui::Rect::from_min_max(preview.min, preview.max - egui::vec2(1., 1.));
+    let [yaw, pitch, roll] = angles.map(|angle| format!("{:.0}", angle.round() + 0.));
+    let pose = tr::head_angles(pitch, roll, yaw);
+    let caption = if interactive {
+        tr::head_drag_hint()
+    } else {
+        pose.clone()
+    };
+    let caption = form::Caption::new(ui, canvas, &caption);
     let head_out = ui_kit::draw_head_3d(
-        &mut canvas,
-        preview.size(),
+        &mut settings_rows::child(ui, canvas),
+        canvas.size(),
+        caption.height(),
         &mut angles,
         interactive,
         *camera,
         skin,
     );
-    let mut changed = head_out.changed;
-    let recenter = head_out.recenter || reset_requested;
+    caption.paint(ui, canvas);
+    let recenter = head_out.recenter || reset.clicked();
+    form::end_group(ui);
+    if settings.head_source == HeadSource::Osc {
+        draw_osc_input(ui, side, &mut rows, &mut settings.osc);
+        return (None, recenter, None);
+    }
     if !interactive {
-        // The sensor console fills this exact half of the shared preview band.
-        return (None, recenter, Some(controls));
+        let console = HeadConsole {
+            sensor: side,
+            rows,
+            preview,
+        };
+        return (None, recenter, Some(console));
     }
-    let mut inner = rows::child(ui, controls);
-    let ui = &mut inner;
-    for (index, name) in [tr::head_yaw(), tr::head_pitch(), tr::head_roll()]
-        .into_iter()
-        .enumerate()
-    {
-        let line = table.full(ui);
-        let [title, adjust] = rows::at(ui, line, columns.control_mid);
-        rows::text(ui, title, &name, theme::LABEL);
-        let limit = if index == 1 { 85. } else { 180. };
-        let cells = rows::at(ui, adjust, columns.actions_mid);
-        changed |= rows::adjust(ui, cells, &mut angles[index], limit, "°", 1, interactive);
-    }
-    let presets = table.full(ui);
-    let [title, actions] = rows::at(ui, presets, columns.control_mid);
-    rows::text(ui, title, &tr::head_presets(), theme::LABEL);
-    for (index, (name, value)) in [
-        (tr::head_preset_left(), [45., 0., 0.]),
-        (tr::head_preset_right(), [-45., 0., 0.]),
-        (tr::head_preset_up(), [0., 30., 0.]),
-        (tr::head_preset_tilt(), [15., -10., 22.]),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let r = rows::part(actions, index, 4);
-        if index > 0 {
-            pages::vline(
-                ui.painter(),
-                r.left(),
-                r.top(),
-                r.bottom(),
-                theme::RULE_SOFT,
-            );
-        }
-        if rows::action(ui, r, &name, Style::Plain, interactive).clicked() {
-            angles = value;
-            changed = true;
-        }
-    }
-    let orientation = table.full(ui);
-    let [label, angles_cell] = rows::at(ui, orientation, columns.control_mid);
-    rows::text(ui, label, &tr::head_pose(), theme::LABEL).on_hover_text(tr::head_euler());
-    rows::text(
-        ui,
-        angles_cell,
-        &tr::head_angles(
-            format!("{:.0}", angles[1]),
-            format!("{:.0}", angles[2]),
-            format!("{:.0}", angles[0]),
-        ),
-        theme::TEXT_SECONDARY,
-    );
-    let hint = table.full(ui);
-    #[cfg(posebridge_input)]
-    let hint = {
-        let [note, switch] = rows::at(ui, hint, columns.actions_start);
-        if rows::action(ui, switch, &tr::pb_switch_source(), Style::Plain, true).clicked() {
-            settings.head_source = HeadSource::PoseBridge;
-        }
-        note
-    };
-    rows::text(ui, hint, &tr::head_drag_hint(), theme::LABEL);
-    let manual = (changed && interactive).then_some(angles);
+    draw_head_pose(ui, side, settings, &pose);
+    let turned = draw_head_angles(ui, &mut rows, &mut angles);
+    let manual = (head_out.changed || turned).then_some(angles);
     if manual.is_some() {
         settings.head_source = HeadSource::Manual;
     }
     (manual, recenter, None)
+}
+
+fn draw_osc_input(
+    ui: &mut egui::Ui,
+    port: settings_form::Cell,
+    rows: &mut settings_form::Cells,
+    osc: &mut crate::head_tracking::OscSettings,
+) {
+    use settings_form::{Level, Setting};
+    Setting::new(&tr::head_osc_port(), &tr::head_osc_format()).number(
+        ui,
+        port,
+        egui::DragValue::new(&mut osc.port)
+            .range(1..=u16::MAX)
+            .update_while_editing(false),
+    );
+    Setting::reading(&tr::head_osc_address(), &osc.endpoint().to_string()).plain(ui, rows.next());
+    Setting::new(&tr::head_osc_network(), &tr::head_osc_network_note())
+        .hint(&tr::head_osc_network_hint())
+        .switch(ui, rows.next(), &mut osc.network);
+    let milliseconds = |range| Level {
+        range,
+        suffix: " ms",
+        speed: 1.0,
+        decimals: 0,
+        neutral: None,
+        enabled: true,
+    };
+    Setting::new(&tr::pb_smoothing_short(), "").level(
+        ui,
+        rows.next(),
+        &mut osc.smoothing_ms,
+        None,
+        &milliseconds(0..=50),
+    );
+    Setting::new(&tr::pb_expiry_short(), "")
+        .hint(&tr::head_osc_expiry())
+        .level(
+            ui,
+            rows.next(),
+            &mut osc.max_age_ms,
+            None,
+            &milliseconds(50..=500),
+        );
+}
+
+/// Where the listener faces and, in a build that reads sensors, the way to
+/// let one decide it.
+fn draw_head_pose(
+    ui: &mut egui::Ui,
+    cell: settings_form::Cell,
+    settings: &mut OutputSettings,
+    pose: &str,
+) {
+    use settings_form::Setting;
+    let name = tr::head_pose();
+    let hint = tr::head_euler();
+    let setting = Setting::reading(&name, pose).hint(&hint);
+    #[cfg(posebridge_input)]
+    {
+        let label = tr::pb_switch_source();
+        let [switch] = setting.buttons(ui, cell, [settings_form::Button::new(&label)]);
+        if switch.clicked() {
+            settings.head_source = crate::head_tracking::HeadSource::PoseBridge;
+        }
+    }
+    #[cfg(not(posebridge_input))]
+    {
+        let _ = settings;
+        setting.plain(ui, cell);
+    }
+}
+
+/// The three angles and the poses that set all of them at once.
+fn draw_head_angles(
+    ui: &mut egui::Ui,
+    rows: &mut settings_form::Cells,
+    angles: &mut [f32; 3],
+) -> bool {
+    use settings_form::{Level, Setting};
+    let mut changed = false;
+    for (index, (name, limit)) in [
+        (tr::head_yaw(), 180.),
+        (tr::head_pitch(), 85.),
+        (tr::head_roll(), 180.),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let level = Level {
+            range: -limit..=limit,
+            suffix: "°",
+            speed: 0.5,
+            decimals: 1,
+            neutral: None,
+            enabled: true,
+        };
+        changed |= Setting::new(&name, "").level(ui, rows.next(), &mut angles[index], None, &level);
+    }
+    let mut preset = None;
+    let presets = [
+        (Some([45., 0., 0.]), tr::head_preset_left()),
+        (Some([-45., 0., 0.]), tr::head_preset_right()),
+        (Some([0., 30., 0.]), tr::head_preset_up()),
+        (Some([15., -10., 22.]), tr::head_preset_tilt()),
+    ];
+    Setting::new(&tr::head_presets(), "").choice(ui, rows.next(), &mut preset, &presets, true);
+    if let Some(preset) = preset {
+        *angles = preset;
+        changed = true;
+    }
+    changed
 }
 
 fn head_camera_name(view: ui_kit::HeadCamera) -> String {
@@ -4871,68 +4865,47 @@ fn catalog_file_status(status: crate::file_catalog::FileStatus<'_>) -> String {
     }
 }
 
+/// How many of the folder's files the filter leaves.
+fn catalog_count(catalog: &crate::file_catalog::Catalog, term: &str) -> String {
+    let total = catalog.files.len();
+    if term.is_empty() {
+        return total.to_string();
+    }
+    let matches = catalog.files.iter().filter(|file| file.matches(term));
+    format!("{} / {total}", matches.count())
+}
+
+/// A scan in progress or what it found wrong, over the files.
 fn catalog_warnings(
     ui: &mut egui::Ui,
     catalog: &crate::file_catalog::Catalog,
 ) -> Option<CatalogAction> {
     use crate::file_catalog::Notice;
-    use settings_rows::{self as rows, Style};
-    let mut action = None;
+    use settings_form::{self as form, Button, Setting};
     let missing = catalog
         .files
         .iter()
         .filter(|entry| entry.is_missing())
         .count();
-    ui.spacing_mut().item_spacing.y = 0.;
-    if matches!(catalog.notice, Notice::Scanning | Notice::Error(_)) || missing > 0 {
-        let line = rows::band(ui, ui_kit::table::HEADER);
-        let note = if missing > 0 {
-            let [note, clear] = rows::at(ui, line, rows::Columns::new(line).actions_start);
-            if rows::action(
-                ui,
-                clear,
-                &tr::catalog_clear_missing(missing),
-                Style::Danger,
-                !catalog.busy(),
-            )
-            .on_hover_text(tr::catalog_clear_missing_hint())
-            .clicked()
-            {
-                action = Some(CatalogAction::ForgetMissing(None));
-            }
-            note
-        } else {
-            line
-        };
-        rows::text(ui, note, &catalog_notice(catalog), theme::LABEL);
+    let failed = matches!(catalog.notice, Notice::Error(_));
+    if missing == 0 && !failed && !matches!(catalog.notice, Notice::Scanning) {
+        return None;
     }
-    action
-}
-
-fn catalog_file_cells(
-    ui: &mut egui::Ui,
-    row: egui::Rect,
-    columns: settings_rows::Columns,
-    short_tag: bool,
-    selected: bool,
-    n: usize,
-) -> [egui::Rect; 2] {
-    use settings_rows as rows;
-    let [index, body] = rows::at(ui, row, columns.name_end);
-    if selected {
-        rows::text(ui, index, &tr::catalog_selected(), theme::ACCENT_TEXT);
-    } else {
-        rows::reading(ui, index, &format!("{n:02}"));
+    let notice = catalog_notice(catalog);
+    let ink = if failed { theme::WARNING } else { theme::LABEL };
+    if missing == 0 {
+        form::remark(ui, &notice, ink);
+        return None;
     }
-    rows::at(
-        ui,
-        body,
-        if short_tag {
-            columns.actions_mid
-        } else {
-            columns.actions_start
-        },
-    )
+    let row = form::row(ui);
+    let label = tr::catalog_clear_missing(missing);
+    let [clear] = Setting::new(&tr::catalog_missing_title(missing), &notice)
+        .ink(ink)
+        .buttons(ui, row, [Button::danger(&label).enabled(!catalog.busy())]);
+    clear
+        .on_hover_text(tr::catalog_clear_missing_hint())
+        .clicked()
+        .then_some(CatalogAction::ForgetMissing(None))
 }
 
 fn draw_catalog_files(
@@ -4944,8 +4917,8 @@ fn draw_catalog_files(
     filter: &str,
 ) -> (Option<CatalogAction>, Option<HoveredCatalogFile>) {
     use crate::file_catalog::HPTF;
-    use settings_rows::{self as rows, Style};
-    let filter_lower = filter.trim().to_lowercase();
+    use settings_form as form;
+    let term = filter.trim().to_lowercase();
     let bring_into_view = shown.as_deref() != Some(selected);
     let (mut action, mut hovered, mut present) = (catalog_warnings(ui, catalog), None, false);
     let hptf = catalog.kind == HPTF;
@@ -4958,59 +4931,33 @@ fn draw_catalog_files(
         .id_salt(("catalog-files", catalog.kind.slug))
         .max_height(height)
         .auto_shrink([false, true]);
-    rows::scroll(ui, scroll, |ui| {
+    settings_rows::scroll(ui, scroll, |ui| {
         if hptf {
             ui.set_min_height(CATALOG_HEIGHT);
         }
-        let mut table = rows::Rows::default();
-        let mut n = 0;
-        for file in &catalog.files {
-            let display_name = file.path.display().to_string();
-            if !filter_lower.is_empty() && !display_name.to_lowercase().contains(&filter_lower) {
-                continue;
-            }
-            n += 1;
+        let files: Vec<_> = catalog
+            .files
+            .iter()
+            .filter(|file| file.matches(&term))
+            .collect();
+        if files.is_empty() {
+            let note = if catalog.files.is_empty() {
+                tr::catalog_none()
+            } else {
+                tr::catalog_empty()
+            };
+            form::remark(ui, &note, theme::LABEL);
+        }
+        let mut cells = form::list(ui, files.len());
+        for file in files {
             let full_path = catalog.root.join(&file.path);
-            let is_selected = selected == full_path;
+            let chosen = selected == full_path;
             let active = in_use.iter().any(|path| Path::new(path) == full_path);
-            let line = table.full(ui);
-            let status = catalog_file_status(file.display_status(active));
-            let columns = rows::Columns::new(line);
-            let row = if file.is_missing() {
-                let [body, forget] = rows::at(ui, line, columns.actions_mid);
-                if rows::action(
-                    ui,
-                    forget,
-                    &tr::catalog_forget(),
-                    Style::Danger,
-                    !catalog.busy(),
-                )
-                .on_hover_text(tr::catalog_forget_hint(&display_name))
-                .clicked()
-                {
-                    action = Some(CatalogAction::ForgetMissing(Some(file.path.clone())));
-                }
-                body
-            } else {
-                line
-            };
-            let response = rows::list_item(ui, row, &display_name, is_selected, file.selectable());
-            let [name, tag] =
-                catalog_file_cells(ui, row, columns, hptf && !file.is_missing(), is_selected, n);
-            let colour = if !file.selectable() {
-                theme::MUTED
-            } else if is_selected {
-                theme::ACCENT_TEXT
-            } else {
-                theme::TEXT
-            };
-            rows::text(ui, name, &display_name, colour);
-            rows::text(
-                ui,
-                tag,
-                &status,
-                if active { theme::SUCCESS } else { theme::LABEL },
-            );
+            let cell = cells.next();
+            let (response, forget) = catalog_file(ui, cell, catalog, file, chosen, active);
+            if forget {
+                action = Some(CatalogAction::ForgetMissing(Some(file.path.clone())));
+            }
             // Only a row that can be chosen can be asked about; one still
             // importing has no settled file to read.
             if file.selectable() && response.hovered() {
@@ -5019,25 +4966,69 @@ fn draw_catalog_files(
                     response: response.clone(),
                 });
             }
-            if is_selected {
+            if chosen {
                 present = true;
                 if bring_into_view {
                     // Minimal scrolling: a row already on screen stays
-                    // where it is rather than being jerked to the middle.
-                    response.scroll_to_me(None);
+                    // where it is rather than being jerked to the middle. With
+                    // its rule, for the list to start on a whole row.
+                    ui.scroll_to_rect(cell.rect, None);
                 }
             }
             if response.clicked() {
                 action = Some(CatalogAction::Select(full_path));
             }
         }
-        if n == 0 && !filter_lower.is_empty() {
-            let empty = table.full(ui);
-            rows::text(ui, empty, &tr::catalog_empty(), theme::LABEL);
-        }
     });
     *shown = present.then(|| selected.to_path_buf());
     (action, hovered)
+}
+
+/// One file of a managed folder and its state. A missing one can be taken off
+/// the list; reports whether that was asked for.
+fn catalog_file(
+    ui: &mut egui::Ui,
+    cell: settings_form::Cell,
+    catalog: &crate::file_catalog::Catalog,
+    file: &crate::file_catalog::Entry,
+    selected: bool,
+    active: bool,
+) -> (egui::Response, bool) {
+    use settings_form::{Button, Item};
+    let name = file.path.display().to_string();
+    let mut end = cell.rect.right();
+    let mut forget = false;
+    if file.is_missing() {
+        let label = tr::catalog_forget();
+        let width = pages::button_width(ui, &label);
+        let area = cell.boxed(end - settings_form::GAP - width, end - settings_form::GAP);
+        let id = ui.id().with(("forget", &name));
+        forget = Button::danger(&label)
+            .enabled(!catalog.busy())
+            .show(ui, area, id)
+            .on_hover_text(tr::catalog_forget_hint(&name))
+            .clicked();
+        end = area.left() - settings_form::GAP;
+    }
+    let (tag, tag_ink) = if active {
+        (tr::catalog_in_use(), ui_kit::SUCCESS_TEXT)
+    } else if selected && file.selectable() {
+        (tr::catalog_selected(), theme::ACCENT_TEXT)
+    } else {
+        (
+            catalog_file_status(file.display_status(active)),
+            theme::LABEL,
+        )
+    };
+    let response = Item {
+        name: &name,
+        tag: &tag,
+        tag_ink,
+        selected,
+        enabled: file.selectable(),
+    }
+    .show(ui, cell, end);
+    (response, forget)
 }
 
 /// Centre and height of the geometry under a nameplate. An LFE cabinet has
@@ -5045,12 +5036,13 @@ fn draw_catalog_files(
 fn nameplate_anchor(
     object: &scene3d::scene::SceneObject<'_>,
     room: Option<scene3d::switch::InRoom<'_>>,
+    entered: f32,
 ) -> Option<([f32; 3], f32)> {
     match object.lfe_slot {
         Some((index, count)) => scene3d::scene::LfeCabinet::for_slot(index, count, room)
             .map(|cabinet| (cabinet.centre, cabinet.size[1])),
         None => Some((
-            scene3d::scene::object_position(object, object.position, room),
+            scene3d::scene::object_position(object, object.position, room, entered),
             scene3d::params::OBJECT_EDGE,
         )),
     }
@@ -5133,6 +5125,15 @@ fn profile_name(path: &str) -> String {
         .unwrap_or_default()
         .to_string_lossy()
         .into_owned()
+}
+
+/// A headphone profile without what every `AutoEq` file name repeats.
+fn profile_title(path: &str) -> String {
+    let name = profile_name(path);
+    let stem = name.strip_suffix(".txt").unwrap_or(&name);
+    stem.strip_suffix(" ParametricEQ")
+        .unwrap_or(stem)
+        .to_owned()
 }
 
 /// A profile read once for drawing, with what the renderer's own parser made of
@@ -5346,11 +5347,12 @@ fn extend_hptf_axis((top, bottom): (f32, f32), curve: &crate::hptf_profile::Curv
 fn draw_hptf_curve(
     ui: &mut egui::Ui,
     height: f32,
+    key: f32,
     traces: &[HptfTrace<'_>],
     ghost: Option<&crate::hptf_profile::Curve>,
     (top, bottom): (f32, f32),
 ) {
-    const LABELS: f32 = 13.0;
+    const LABELS: f32 = 16.0;
     const COLUMNS: usize = 512;
     let (rect, _) = ui.allocate_exact_size(
         egui::vec2(ui.available_width(), height),
@@ -5374,41 +5376,44 @@ fn draw_hptf_curve(
         return;
     }
 
-    let plot = egui::Rect::from_min_max(rect.min, egui::pos2(rect.max.x, rect.max.y - LABELS));
+    let plot = egui::Rect::from_min_max(
+        egui::pos2(rect.left(), rect.top() + key),
+        egui::pos2(rect.right(), rect.bottom() - LABELS),
+    );
     let y = |db: f32| plot.top() + (top - db) / (top - bottom) * plot.height();
     let x = |hz: f64| plot.left() + crate::hptf_profile::Curve::position(hz) * plot.width();
-
+    let font = egui::FontId::monospace(9.0);
+    let base = rect.bottom() - 4.;
     for (hz, label) in [(100.0, "100"), (1000.0, "1k"), (10_000.0, "10k")] {
         painter.line_segment(
             [
                 egui::pos2(x(hz), plot.top()),
-                egui::pos2(x(hz), plot.bottom()),
+                egui::pos2(x(hz), rect.bottom() - 1.),
             ],
-            Stroke::new(1.0, theme::BORDER),
+            Stroke::new(1.0, theme::RULE_SOFT),
         );
-        painter.text(
-            egui::pos2(x(hz), rect.max.y - 1.0),
-            Align2::CENTER_BOTTOM,
-            label,
-            egui::FontId::monospace(8.0),
-            theme::MUTED,
-        );
+        let at = egui::pos2(x(hz) + 4., base);
+        painter.text(at, Align2::LEFT_BOTTOM, label, font.clone(), theme::LABEL);
     }
-    for (hz, align, label) in [
-        (crate::hptf_profile::MIN_HZ, Align2::LEFT_BOTTOM, "20 Hz"),
-        (crate::hptf_profile::MAX_HZ, Align2::RIGHT_BOTTOM, "20k"),
+    let edge = settings_form::GAP;
+    for (at, align, label) in [
+        (plot.left() + edge, Align2::LEFT_BOTTOM, "20 Hz"),
+        (plot.right() - edge, Align2::RIGHT_BOTTOM, "20k"),
     ] {
-        painter.text(
-            egui::pos2(x(hz), rect.max.y - 1.0),
-            align,
-            label,
-            egui::FontId::monospace(8.0),
-            theme::MUTED,
-        );
+        let at = egui::pos2(at, base);
+        painter.text(at, align, label, font.clone(), theme::LABEL);
     }
-    for (db, colour, label) in [
-        (-6.0_f32, theme::BORDER, "-6"),
-        (0.0, theme::MUTED, "0 dBFS"),
+    // The two labels keep out of the space between their lines, which is where
+    // most profiles run.
+    for (db, colour, align, gap, label) in [
+        (
+            -6.0_f32,
+            theme::RULE_SOFT,
+            Align2::RIGHT_TOP,
+            3.,
+            "\u{2212}6",
+        ),
+        (0.0, theme::MUTED, Align2::RIGHT_BOTTOM, -2., "0 dBFS"),
     ] {
         painter.line_segment(
             [
@@ -5417,13 +5422,8 @@ fn draw_hptf_curve(
             ],
             Stroke::new(1.0, colour),
         );
-        painter.text(
-            egui::pos2(plot.left() + 3.0, y(db) - 1.0),
-            Align2::LEFT_BOTTOM,
-            label,
-            egui::FontId::monospace(8.0),
-            theme::MUTED,
-        );
+        let at = egui::pos2(plot.right() - edge, y(db) + gap);
+        painter.text(at, align, label, font.clone(), theme::LABEL);
     }
 
     // The stored curve is far denser than any panel is wide, and the extra
@@ -5553,43 +5553,27 @@ fn decoder_status_line(decoder: &DecoderSnapshot) -> StatusLine {
     let source = move || source.clone().unwrap_or_else(tr::decoder_source);
     let detail = decoder.detail().map(str::to_owned);
     match decoder.phase() {
-        DecodePhase::Unavailable => StatusLine::idle(move || {
+        DecodePhase::Unavailable => StatusLine::notice(move || {
             detail
                 .clone()
                 .unwrap_or_else(tr::decoder_worker_unavailable)
         }),
-        DecodePhase::Idle => StatusLine::idle(tr::decoder_idle),
-        DecodePhase::Opening => StatusLine::idle(move || tr::decoder_opening(source())),
+        DecodePhase::Idle => StatusLine::quiet(),
+        DecodePhase::Opening => StatusLine::notice(move || tr::decoder_opening(source())),
         DecodePhase::Seeking => {
-            let target = decoder.metrics().map_or(0, DecodeMetrics::target_frame);
-            StatusLine::idle(move || tr::decoder_seeking(target, source()))
+            let (target, rate) = decoder.metrics().map_or((0, 0), |metrics| {
+                (metrics.target_frame(), metrics.sample_rate())
+            });
+            let time = format_timestamp(target, rate);
+            StatusLine::notice(move || tr::status_seeking_to(time.as_str()))
         }
         DecodePhase::Buffering => {
             let buffered = decoder
                 .metrics()
                 .map_or(0, DecodeMetrics::buffered_milliseconds);
-            StatusLine::idle(move || tr::decoder_buffering(buffered, PREBUFFER_MILLISECONDS))
+            StatusLine::notice(move || tr::decoder_buffering(buffered, PREBUFFER_MILLISECONDS))
         }
-        DecodePhase::Ready => {
-            let metrics = decoder.metrics().expect("ready decode state has metrics");
-            let (objects, lfe, buffered) = (
-                metrics.object_count(),
-                metrics.lfe_count(),
-                metrics.buffered_milliseconds(),
-            );
-            let suffix = seek_index_suffix(decoder);
-            StatusLine::ready(move || tr::decoder_ready(buffered, lfe, objects) + &suffix.get())
-        }
-        DecodePhase::EndOfStream => {
-            let metrics = decoder
-                .metrics()
-                .expect("end-of-stream decode state has metrics");
-            let (units, milliseconds) = (
-                metrics.decoded_access_units(),
-                metrics.decoded_milliseconds(),
-            );
-            StatusLine::ready(move || tr::decoder_ended(milliseconds, source(), units))
-        }
+        DecodePhase::Ready | DecodePhase::EndOfStream => seek_status_line(decoder),
         DecodePhase::Failed => StatusLine::warning(move || {
             tr::decoder_failed(
                 detail.clone().unwrap_or_else(tr::decoder_unknown_error),
@@ -5600,91 +5584,44 @@ fn decoder_status_line(decoder: &DecoderSnapshot) -> StatusLine {
 }
 
 fn output_status_line(output: &OutputSnapshot, decoder: &DecoderSnapshot) -> StatusLine {
-    if output.is_preview() {
-        return preview_status_line(output, decoder);
-    }
-    let frame = output.playhead_frames();
-    let suffix = seek_index_suffix(decoder);
-    let error = output.error().map(str::to_owned);
     match output.phase() {
         OutputPhase::Unavailable | OutputPhase::Idle => decoder_status_line(decoder),
         OutputPhase::Initializing => {
             let device = output.device_label().to_owned();
-            StatusLine::idle(move || tr::output_opening(device.as_str()))
+            StatusLine::notice(move || tr::output_opening(device.as_str()))
         }
-        OutputPhase::Ready => {
-            let (reserved, available) = (
-                output.reserved_dynamic_objects(),
-                output.max_dynamic_objects(),
-            );
-            StatusLine::ready(move || tr::output_ready(available, reserved) + &suffix.get())
+        OutputPhase::Playing if output.is_buffering() => StatusLine::notice(tr::output_buffering),
+        OutputPhase::Ready | OutputPhase::Playing | OutputPhase::Paused | OutputPhase::Ended => {
+            seek_status_line(decoder)
         }
-        OutputPhase::Playing if output.is_buffering() => {
-            StatusLine::idle(move || tr::output_buffering(frame) + &suffix.get())
-        }
-        OutputPhase::Playing if output.queued_output_frames().is_some() => {
-            let queued = output.queued_output_frames().unwrap_or(0);
-            let underruns = output.underruns();
-            StatusLine::ready(move || {
-                tr::output_playing_queued(frame, queued, underruns) + &suffix.get()
-            })
-        }
-        OutputPhase::Playing => {
-            let (buffers, underruns) = (output.object_buffer_submissions(), output.underruns());
-            StatusLine::ready(move || tr::output_playing(buffers, frame, underruns) + &suffix.get())
-        }
-        OutputPhase::Paused => StatusLine::idle(move || tr::output_paused(frame)),
-        OutputPhase::Ended => StatusLine::ready(move || tr::output_ended(frame)),
-        OutputPhase::Failed => StatusLine::warning(move || {
-            tr::output_failed(error.clone().unwrap_or_else(tr::output_unknown_error))
-        }),
-    }
-}
-
-/// The same states, worded so nobody reads the stage as audible.
-///
-/// The preview walks the decoded scene without an audio device behind it, so
-/// every line here says so rather than borrowing playback's vocabulary.
-fn preview_status_line(output: &OutputSnapshot, decoder: &DecoderSnapshot) -> StatusLine {
-    let frame = output.playhead_frames();
-    let suffix = seek_index_suffix(decoder);
-    match output.phase() {
-        OutputPhase::Playing => {
-            StatusLine::ready(move || tr::preview_playing(frame) + &suffix.get())
-        }
-        OutputPhase::Paused => StatusLine::idle(move || tr::preview_paused(frame)),
-        OutputPhase::Ended => StatusLine::ready(move || tr::preview_ended(frame)),
         OutputPhase::Failed => {
+            let preview = output.is_preview();
             let error = output.error().map(str::to_owned);
             StatusLine::warning(move || {
-                tr::preview_failed(error.clone().unwrap_or_else(tr::preview_unknown_error))
+                let error = error.clone();
+                if preview {
+                    tr::preview_failed(error.unwrap_or_else(tr::preview_unknown_error))
+                } else {
+                    tr::output_failed(error.unwrap_or_else(tr::output_unknown_error))
+                }
             })
-        }
-        _ => {
-            let objects = output.reserved_dynamic_objects();
-            StatusLine::ready(move || tr::preview_ready(objects) + &suffix.get())
         }
     }
 }
 
-/// How far seeking has come, appended to a status line. Empty when seeking
-/// needs no mention.
-fn seek_index_suffix(decoder: &DecoderSnapshot) -> i18n::Text {
+/// Why the timeline of a track that plays cannot be moved, if it cannot.
+fn seek_status_line(decoder: &DecoderSnapshot) -> StatusLine {
     let Some(metrics) = decoder.metrics() else {
-        return String::new().into();
+        return StatusLine::quiet();
     };
     if metrics.waiting_for_seek_index() {
-        tr::seek_indexing.into()
-    } else if metrics.is_indexing() {
-        tr::seek_checkpoints.into()
+        StatusLine::notice(tr::seek_indexing)
+    } else if let Some(error) = metrics.index_error().map(str::to_owned) {
+        StatusLine::notice(move || tr::seek_unavailable(error.as_str()))
+    } else if !metrics.has_seek_target() {
+        StatusLine::notice(tr::seek_no_point)
     } else {
-        let error = metrics.index_error().map(str::to_owned);
-        (move || {
-            error
-                .as_deref()
-                .map_or_else(String::new, tr::seek_unavailable)
-        })
-        .into()
+        StatusLine::quiet()
     }
 }
 
@@ -5767,6 +5704,9 @@ fn scene_button_space(ui: &egui::Ui, label: &str) -> f32 {
         + ui.spacing().item_spacing.x
 }
 
+/// The side of a counter's badge.
+const TRACKING_BADGE: f32 = 28.0;
+
 /// Keep each label and its badge together in the scene title row. On
 /// narrow stages the same counts are available in the options menu.
 fn tracking_counts(
@@ -5815,6 +5755,104 @@ fn tracking_counts(
     }
 }
 
+/// How wide [`tracking_counts`] is, with the gap after it.
+fn tracking_counts_width(ui: &egui::Ui, silent: bool, compact: bool) -> f32 {
+    let names = if compact {
+        [tr::count_scene_short(), tr::count_head_short()]
+    } else {
+        [tr::count_scene(), tr::count_head()]
+    };
+    names
+        .into_iter()
+        .chain(silent.then(tr::count_silent))
+        .map(|name| {
+            let font = egui::FontId::proportional(11.);
+            let label = ui.painter().layout_no_wrap(name, font, theme::MUTED);
+            label.size().x + TRACKING_BADGE + 2. * ui.spacing().item_spacing.x
+        })
+        .sum()
+}
+
+/// The same counts as the band above a menu's rows: one cell each, the badge
+/// filling the end of its cell.
+fn tracking_band(
+    ui: &mut egui::Ui,
+    tracking: Option<crate::decoder::TrackingSummary>,
+    silent: Option<usize>,
+) {
+    let scene = tracking.map(|t| t.scene_relative + t.unspecified + t.unsupported);
+    let locked = tracking.map(|t| t.head_relative);
+    let mut cells = vec![
+        (
+            tr::count_scene(),
+            tr::count_scene_hint(),
+            scene,
+            theme::ACCENT,
+            Color32::BLACK,
+        ),
+        (
+            tr::count_head(),
+            tr::count_head_hint(),
+            locked,
+            theme::ACCENT,
+            Color32::WHITE,
+        ),
+    ];
+    if let Some(count) = silent {
+        cells.push((
+            tr::count_silent(),
+            tr::count_silent_hint(),
+            Some(count),
+            theme::MUTED,
+            theme::BACKGROUND,
+        ));
+    }
+    let font = egui::FontId::proportional(11.);
+    let widest = cells
+        .iter()
+        .map(|c| {
+            ui.painter()
+                .layout_no_wrap(c.0.clone(), font.clone(), theme::LABEL)
+                .size()
+                .x
+        })
+        .fold(0., f32::max);
+    #[allow(clippy::cast_precision_loss, reason = "two or three cells")]
+    let count = cells.len() as f32;
+    let (_, band) = ui.allocate_space(egui::vec2(count * (widest + 20. + menu::ROW), menu::ROW));
+    ui.painter().rect_filled(band, 0., theme::SIDE);
+    for (i, (label, hint, value, fill, ink)) in cells.into_iter().enumerate() {
+        let cell = settings_rows::part(band, i, if silent.is_some() { 3 } else { 2 });
+        let badge = cell
+            .with_min_x(cell.right() - menu::ROW)
+            .with_max_y(cell.bottom() - 1.);
+        shell::text(
+            ui.painter(),
+            egui::pos2(cell.left() + 9., cell.center().y),
+            cell.width() - menu::ROW - 13.,
+            &label,
+            font.clone(),
+            theme::LABEL,
+        );
+        ui.painter().rect_filled(badge, 0., fill);
+        ui.painter().text(
+            badge.center(),
+            egui::Align2::CENTER_CENTER,
+            value.map_or_else(|| "—".to_owned(), |v| v.to_string()),
+            egui::FontId::proportional(12.),
+            ink,
+        );
+        ui.interact(
+            cell,
+            ui.id().with(("tracking-cell", i)),
+            egui::Sense::hover(),
+        )
+        .on_hover_text(hint);
+    }
+    ui.painter()
+        .rect_filled(band.with_min_y(band.bottom() - 1.), 0., theme::RULE_SOFT);
+}
+
 /// The count strip above the stage.
 ///
 /// `silent` is `None` when there is nothing to report — the badge is then left
@@ -5827,7 +5865,8 @@ fn draw_tracking_count_badge(
     colour: Color32,
 ) -> egui::Response {
     let text = count.map_or_else(|| "—".to_owned(), |value| value.to_string());
-    let (rect, response) = ui.allocate_exact_size(egui::Vec2::splat(28.0), egui::Sense::hover());
+    let (rect, response) =
+        ui.allocate_exact_size(egui::Vec2::splat(TRACKING_BADGE), egui::Sense::hover());
     response
         .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, ui.is_enabled(), &text));
     ui.painter().rect_filled(rect, 0.0, fill);
@@ -5849,367 +5888,6 @@ fn draw_tracking_count_badge(
     let origin = rect.center() - galley.mesh_bounds.center().to_vec2();
     ui.painter().galley(origin, galley, colour);
     response
-}
-
-fn section_title(ui: &mut egui::Ui, title: &str) {
-    ui.label(RichText::new(title).size(11.0).strong().color(theme::MUTED));
-    ui.add_space(4.0);
-}
-
-fn key_value(ui: &mut egui::Ui, key: &str, value: &str) {
-    if ui.available_width() < shell::CONTROL_WIDTH {
-        ui.columns(2, |cells| {
-            cells[0]
-                .add(egui::Label::new(RichText::new(key).size(11.5).color(theme::LABEL)).wrap());
-            cells[1]
-                .add(egui::Label::new(RichText::new(value).size(11.5).color(theme::TEXT)).wrap());
-        });
-        return;
-    }
-    ui.horizontal(|ui| {
-        ui.label(RichText::new(key).size(12.0).color(theme::MUTED));
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.label(RichText::new(value).size(12.0).color(theme::TEXT));
-        });
-    });
-}
-
-fn decode_metric_values(decoder: &DecoderSnapshot) -> [(String, String, String); 4] {
-    let metrics = decoder.metrics();
-    let phase = decode_phase_label(decoder.phase());
-    [
-        (
-            tr::metric_objects(),
-            metrics.map_or_else(|| "—".to_owned(), |value| value.object_count().to_string()),
-            metrics.map_or(phase, |value| {
-                tr::metric_presentation(value.presentation_index())
-            }),
-        ),
-        (
-            tr::metric_lfe(),
-            metrics.map_or_else(|| "—".to_owned(), |value| value.lfe_count().to_string()),
-            tr::metric_lfe_channel(),
-        ),
-        (
-            tr::metric_position(),
-            metrics.map_or_else(
-                || "—".to_owned(),
-                |value| {
-                    if value.state_complete() {
-                        tr::metric_position_ready()
-                    } else {
-                        tr::metric_position_wait()
-                    }
-                },
-            ),
-            metrics.map_or_else(tr::metric_oamd_pending, |value| {
-                tr::metric_updates(value.metadata_updates())
-            }),
-        ),
-        (
-            tr::metric_buffer(),
-            metrics.map_or_else(
-                || "—".to_owned(),
-                |value| format!("{} ms", value.buffered_milliseconds()),
-            ),
-            metrics.map_or_else(tr::metric_buffer_offline, |value| {
-                tr::metric_buffer_frames(value.buffered_frames(), value.buffer_capacity_frames())
-            }),
-        ),
-    ]
-}
-
-/// Four equal cells, flush with the toolbar and the adjacent meter bank.
-fn metric_strip(ui: &egui::Ui, strip: egui::Rect, decoder: &DecoderSnapshot) {
-    let painter = ui.painter_at(strip);
-    let width = strip.width() / 4.;
-    let inset = (width * 0.08).clamp(6., 16.);
-    let label_width = (width - 2. * inset).max(1.);
-    let value_size = (strip.height() * 0.28)
-        .clamp(14., 21.)
-        .min((label_width / 5.8).max(12.));
-    let offset = (strip.height() * 0.32).min(29.);
-    let mut left = strip.left();
-    for (index, (title, value, detail)) in decode_metric_values(decoder).into_iter().enumerate() {
-        let cell = egui::Rect::from_min_size(
-            egui::pos2(left, strip.top()),
-            egui::vec2(width, strip.height()),
-        );
-        painter.rect_filled(
-            cell,
-            0.,
-            if index == 0 {
-                theme::STAGE
-            } else {
-                theme::SURFACE
-            },
-        );
-        if index > 0 {
-            painter.vline(
-                left + 0.5,
-                cell.y_range(),
-                Stroke::new(1., theme::RULE_SOFT),
-            );
-        }
-        let centre = cell.center().y;
-        for (line, y, size, ink) in [
-            (&title.to_uppercase(), centre - offset, 10., theme::LABEL),
-            (&value, centre, value_size, theme::TEXT),
-            (&detail, centre + offset, 10., theme::LABEL),
-        ] {
-            shell::text(
-                &painter,
-                egui::pos2(left + inset, y),
-                label_width,
-                line,
-                egui::FontId::proportional(size),
-                ink,
-            );
-        }
-        ui.interact(
-            cell,
-            ui.id().with(("stage-metric", index)),
-            egui::Sense::hover(),
-        )
-        .on_hover_text(format!("{title}  {value}\n{detail}"));
-        left = cell.right();
-    }
-}
-
-fn draw_diagnostics_content(
-    root: &mut egui::Ui,
-    backend: SpatialBackendKind,
-    decoder: &DecoderSnapshot,
-    output: &OutputSnapshot,
-    tracking: Option<crate::decoder::TrackingSummary>,
-) {
-    egui::CentralPanel::default()
-        .frame(
-            egui::Frame::NONE
-                .fill(theme::BACKGROUND)
-                .inner_margin(egui::Margin::same(22)),
-        )
-        .show(root, |ui| {
-            egui::ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    ui.heading(RichText::new(tr::diag_title()).color(theme::TEXT));
-                    ui.label(
-                        RichText::new(tr::diag_subtitle())
-                            .size(11.0)
-                            .color(theme::MUTED),
-                    );
-                    ui.add_space(16.0);
-                    diagnostics_rows(ui, backend, decoder, output, tracking);
-                });
-        });
-}
-
-fn draw_diagnostics_sidebar(
-    ui: &mut egui::Ui,
-    backend: SpatialBackendKind,
-    decoder: &DecoderSnapshot,
-    output: &OutputSnapshot,
-    tracking: Option<crate::decoder::TrackingSummary>,
-) {
-    egui::ScrollArea::vertical()
-        .id_salt("stage-diagnostics")
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            egui::Frame::NONE
-                .inner_margin(egui::Margin::symmetric(14, 10))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.spacing_mut().item_spacing.y = 4.;
-                    ui_kit::ruled(|| diagnostics_rows(ui, backend, decoder, output, tracking));
-                });
-        });
-}
-
-#[allow(
-    clippy::too_many_lines,
-    reason = "both diagnostic views share the same ordered readings"
-)]
-fn diagnostics_rows(
-    ui: &mut egui::Ui,
-    backend: SpatialBackendKind,
-    decoder: &DecoderSnapshot,
-    output: &OutputSnapshot,
-    tracking: Option<crate::decoder::TrackingSummary>,
-) {
-    if let Some(tracking) = tracking {
-        section_title(ui, &tr::diag_content_tracking().to_uppercase());
-        ui_kit::card(ui, |ui| {
-            key_value(
-                ui,
-                &tr::diag_scene_head(),
-                &format!("{} / {}", tracking.scene_relative, tracking.head_relative),
-            );
-            key_value(
-                ui,
-                &tr::diag_unspecified(),
-                &tracking.unspecified.to_string(),
-            );
-            key_value(
-                ui,
-                &tr::diag_unsupported(),
-                &tracking.unsupported.to_string(),
-            );
-            if let Some((element, issue)) = tracking.first_issue {
-                ui.colored_label(
-                    theme::WARNING,
-                    tr::diag_issue(element, tracking_issue_text(issue)),
-                );
-            }
-        });
-        ui.add_space(16.0);
-    }
-    section_title(ui, &tr::diag_session().to_uppercase());
-    ui_kit::card(ui, |ui| {
-        let metrics = decoder.metrics();
-        key_value(
-            ui,
-            &tr::diag_container(),
-            &metrics.map_or_else(tr::diag_not_connected, |value| {
-                container_label(value.container())
-            }),
-        );
-        ui.separator();
-        key_value(
-            ui,
-            &tr::diag_decoder_session(),
-            &decode_phase_label(decoder.phase()),
-        );
-        ui.separator();
-        key_value(
-            ui,
-            &tr::diag_scene_elements(),
-            &metrics.map_or_else(
-                || "—".to_owned(),
-                |value| tr::diag_scene_elements_value(value.lfe_count(), value.object_count()),
-            ),
-        );
-        ui.separator();
-        key_value(
-            ui,
-            &tr::diag_decoded(),
-            &metrics.map_or_else(
-                || "0 / 0".to_owned(),
-                |value| {
-                    format!(
-                        "{} / {}",
-                        value.decoded_access_units(),
-                        value.decoded_scene_frames()
-                    )
-                },
-            ),
-        );
-        ui.separator();
-        key_value(
-            ui,
-            &tr::diag_scene_buffer(),
-            &metrics.map_or_else(
-                || "0 ms".to_owned(),
-                |value| format!("{} ms", value.buffered_milliseconds()),
-            ),
-        );
-        ui.separator();
-        key_value(ui, &tr::diag_backend_policy(), &backend_mode_name(backend));
-        ui.separator();
-        key_value(
-            ui,
-            &tr::diag_available_modes(),
-            &SpatialBackendKind::ALL
-                .into_iter()
-                .filter(|mode| *mode != SpatialBackendKind::Automatic && mode.supported())
-                .count()
-                .to_string(),
-        );
-        ui.separator();
-        key_value(
-            ui,
-            &tr::diag_spatial_stream(),
-            &output_phase_label(output.phase()),
-        );
-        ui.separator();
-        key_value(ui, &tr::diag_endpoint(), output.device_label());
-        ui.separator();
-        key_value(
-            ui,
-            &if backend.resolved() == SpatialBackendKind::WindowsSpatialAudio {
-                tr::diag_dynamic_objects()
-            } else {
-                tr::diag_scene_objects()
-            },
-            &if backend.resolved() == SpatialBackendKind::WindowsSpatialAudio {
-                tr::diag_dynamic_objects_value(
-                    output.active_dynamic_objects(),
-                    output.max_dynamic_objects(),
-                    output.reserved_dynamic_objects(),
-                )
-            } else {
-                tr::diag_scene_objects_value(
-                    output.active_dynamic_objects(),
-                    output.reserved_dynamic_objects(),
-                )
-            },
-        );
-        ui.separator();
-        key_value(ui, &tr::diag_clock(), &output_clock_label(output.clock()));
-        ui.separator();
-        key_value(
-            ui,
-            &tr::diag_queued(),
-            &output
-                .queued_output_frames()
-                .map_or_else(tr::diag_not_reported, |n| n.to_string()),
-        );
-        ui.separator();
-        key_value(
-            ui,
-            &tr::diag_render_updates(),
-            &format!(
-                "{} / {}",
-                output.render_updates(),
-                output.submitted_frames()
-            ),
-        );
-        ui.separator();
-        key_value(
-            ui,
-            &tr::diag_object_buffers(),
-            &format!(
-                "{} / {}",
-                output.object_buffer_submissions(),
-                output.position_updates()
-            ),
-        );
-        ui.separator();
-        key_value(ui, &tr::diag_underruns(), &output.underruns().to_string());
-        #[cfg(all(target_os = "macos", macinrender_output))]
-        if let Some(status) = output.atmos_assist_status() {
-            ui.separator();
-            ui.label(
-                RichText::new(tr::diag_atmos_helper())
-                    .size(11.0)
-                    .color(theme::MUTED),
-            );
-            ui.add(egui::Label::new(RichText::new(status).size(11.0).color(theme::TEXT)).wrap());
-        }
-    });
-    ui.add_space(12.0);
-    ui.label(
-        RichText::new(format!(
-            "{} {}{}",
-            backend_availability(backend),
-            tr::diag_independent(),
-            output
-                .error()
-                .map_or_else(String::new, |error| format!(" {}", tr::diag_error(error)))
-        ))
-        .size(10.0)
-        .color(theme::MUTED),
-    );
 }
 
 fn draw_drop_overlay(context: &egui::Context, rect: egui::Rect, message: &str) {
@@ -6243,6 +5921,46 @@ mod tests {
 
     /// A profile's check is cached with its drawing, once per file, so it has
     /// to be worded when drawn or it would keep the language it was read in.
+    #[test]
+    fn volume_keys_go_by_twentieths_and_only_more_ends_a_mute() {
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-4;
+        let (mut volume, mut muted) = (0.8, false);
+        for (up, expected) in [(true, 0.85), (true, 0.9), (false, 0.85), (false, 0.8)] {
+            step_volume(&mut volume, &mut muted, up);
+            assert!(near(volume, expected) && !muted, "{volume}");
+        }
+        // From a level set by hand, to the next whole one on that side.
+        for (from, up, expected) in [
+            (0.83, true, 0.85),
+            (0.83, false, 0.8),
+            (0.99, true, 1.),
+            (1., true, 1.),
+            (0.02, true, 0.05),
+        ] {
+            let mut volume = from;
+            step_volume(&mut volume, &mut muted, up);
+            assert!(near(volume, expected) && !muted, "{from} to {volume}");
+        }
+        // Nothing left to hear is as good as muted, as with the slider.
+        let (mut volume, mut muted) = (0.05, false);
+        step_volume(&mut volume, &mut muted, false);
+        assert!(near(volume, 0.) && muted);
+        step_volume(&mut volume, &mut muted, true);
+        assert!(near(volume, 0.05) && !muted);
+
+        let (mut volume, mut muted) = (0.8, false);
+        toggle_mute(&mut volume, &mut muted);
+        assert!(near(volume, 0.8) && muted);
+        step_volume(&mut volume, &mut muted, false);
+        assert!(near(volume, 0.75) && muted, "less is no reason to be heard");
+        step_volume(&mut volume, &mut muted, true);
+        assert!(near(volume, 0.8) && !muted);
+        // Coming back from nothing, there is something to hear.
+        let (mut volume, mut muted) = (0., true);
+        toggle_mute(&mut volume, &mut muted);
+        assert!(near(volume, 0.5) && !muted);
+    }
+
     #[test]
     fn a_cached_profile_check_follows_the_interface_language() {
         let check = ProfileCheck::Differs(crate::hptf_profile::Disagreement::Value {
@@ -6296,6 +6014,7 @@ mod tests {
                         egui::Rect::from_min_size(egui::pos2(750., 40.), egui::vec2(150., 28.)),
                         &mut volume,
                         &mut muted,
+                        &Shortcuts::default(),
                     );
                 },
             );
@@ -6364,7 +6083,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
-                    ui_kit::card(ui, |ui| draw_hptf_knobs(ui, &mut settings, true));
+                    draw_hptf_knobs(ui, &mut settings, true);
                 },
             );
             output.textures_delta.clear();
@@ -6424,6 +6143,7 @@ mod tests {
                     &head,
                     &mut camera,
                     None,
+                    &Shortcuts::default(),
                 );
             });
             output.textures_delta.clear();
@@ -6438,15 +6158,65 @@ mod tests {
                 .collect();
             assert_eq!(bounds.len(), 3);
             for rect in &bounds {
-                assert!(
-                    (rect.width() - 84.).abs() < 0.01 && (rect.height() - 32.).abs() < 0.01,
-                    "{rect:?}"
-                );
+                // Inside the number's frame.
+                let width = f64::from(settings_form::NUMBER) - 2.;
+                assert!((rect.width() - width).abs() < 0.01, "{rect:?}");
             }
             if let Some(previous) = previous {
                 assert_eq!(bounds, previous);
             }
             previous = Some(bounds);
+        }
+    }
+
+    /// However the listener is turned, the figure stays in its picture and
+    /// clear of the caption, which takes two lines in a narrow pane.
+    #[test]
+    fn the_listener_never_covers_its_caption() {
+        use crate::head_tracking::{HeadSnapshot, Quaternion};
+        let context = egui::Context::default();
+        theme::install(&context);
+        let mut settings = OutputSettings::default();
+        for lang in i18n::Language::ALL {
+            i18n::with_language(lang, || {
+                for width in [636., 896., 1228.] {
+                    for angles in [[0.; 3], [45., 35., 45.], [-130., -60., 90.]] {
+                        let head = HeadSnapshot {
+                            pose: Quaternion::from_euler(angles),
+                            ..Default::default()
+                        };
+                        let input = ui_kit::tests::window(egui::vec2(width, 600.), 1.);
+                        let mut output = context.run_ui(input, |ui| {
+                            draw_head_page(
+                                ui,
+                                &mut settings,
+                                SpatialBackendKind::SafBinaural,
+                                &head,
+                                &mut ui_kit::HeadCamera::Iso,
+                                None,
+                                &Shortcuts::default(),
+                            );
+                        });
+                        output.textures_delta.clear();
+                        let caption = ui_kit::tests::label_box(&output, &tr::head_drag_hint());
+                        let figure = output.shapes.iter().find_map(|clipped| {
+                            let egui::Shape::Mesh(mesh) = &clipped.shape else {
+                                return None;
+                            };
+                            Some((mesh.calc_bounds(), clipped.clip_rect))
+                        });
+                        let (figure, picture) = figure.expect("the listener");
+                        assert!(
+                            picture.contains_rect(figure) && picture.contains_rect(caption),
+                            "{width} {angles:?}: {figure:?} {caption:?} in {picture:?}"
+                        );
+                        assert!(
+                            figure.bottom() <= caption.top(),
+                            "{width} {angles:?}: {figure:?} over {caption:?}"
+                        );
+                    }
+                }
+            });
         }
     }
 

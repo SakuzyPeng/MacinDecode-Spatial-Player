@@ -4,8 +4,8 @@ use super::{
     SelectedSource, collect_details, draw_cell_label, draw_details_error, draw_section_row, egui,
     theme, tr, ui_kit, value_colour,
 };
+use crate::app::{PANE_INSET, PaneRows, pane_band, pane_copy, settings_rows};
 use egui::{Align2, FontId, RichText, Sense, Stroke, pos2, vec2};
-use std::time::Duration;
 
 const ROW: f32 = 38.;
 
@@ -42,35 +42,13 @@ fn report(ui: &mut egui::Ui, source: &SelectedSource, snapshot: &InspectionSnaps
         .unwrap_or_default();
     let report_id = ui.make_persistent_id(source.path());
     ui.spacing_mut().item_spacing.y = 0.;
-    let changed = egui::Frame::NONE
-        .inner_margin(egui::Margin::symmetric(12, 7))
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                let width = ui.available_width() - 102. - ui.spacing().item_spacing.x;
-                let search = ui.add_sized(
-                    [width, 28.],
-                    egui::TextEdit::singleline(&mut filter.query)
-                        .hint_text(tr::stage_filter_fields())
-                        .id(filter_id.with("text")),
-                );
-                let button = report_id.with("copy-report");
-                let label = if copied(ui, button) {
-                    tr::stage_copied()
-                } else {
-                    tr::bitstream_copy_report()
-                };
-                if ui
-                    .add_sized([102., 28.], egui::Button::new(label))
-                    .clicked()
-                {
-                    copy(ui, button, &snapshot.full_text);
-                }
-                search.changed()
-            })
-            .inner
-        })
-        .inner;
-    ui_kit::hairline(ui);
+    let (field, button) = pane_band(ui);
+    let before = filter.query.clone();
+    let hint = tr::stage_filter_fields();
+    settings_rows::filter_box(ui, field, &mut filter.query, &hint, None);
+    let changed = filter.query != before;
+    let id = report_id.with("copy-report");
+    pane_copy(ui, button, id, || snapshot.full_text.clone());
     let rows = collect_details(ui.ctx(), &snapshot.report, &filter, None, Some(ui.id()));
     if changed {
         ui.data_mut(|d| d.insert_temp(filter_id, filter));
@@ -89,8 +67,10 @@ fn report(ui: &mut egui::Ui, source: &SelectedSource, snapshot: &InspectionSnaps
     // The whole row toggles its section or copies its value, including clicks
     // directly on its text.
     ui.style_mut().interaction.selectable_labels = false;
-    scroll.show_rows(ui, ROW, rows.len(), |ui, range| {
-        for i in range {
+    let grid = PaneRows::new(ui.available_rect_before_wrap(), ROW, rows.len());
+    scroll.show_viewport(ui, |ui, viewport| {
+        for (slot, i) in grid.visible(ui, viewport).enumerate() {
+            let height = grid.height(ui, slot);
             match &rows[i] {
                 DetailTableRow::Section {
                     title,
@@ -99,7 +79,7 @@ fn report(ui: &mut egui::Ui, source: &SelectedSource, snapshot: &InspectionSnaps
                     open,
                     depth,
                 } => {
-                    draw_section_row(ui, title, *state_id, *default_open, *open, *depth, ROW);
+                    draw_section_row(ui, title, *state_id, *default_open, *open, *depth, height);
                 }
                 DetailTableRow::Field {
                     label,
@@ -109,7 +89,7 @@ fn report(ui: &mut egui::Ui, source: &SelectedSource, snapshot: &InspectionSnaps
                     ..
                 } => {
                     let id = report_id.with((i, label, value));
-                    draw_field(ui, id, label, value, *depth, *tone);
+                    draw_field(ui, id, label, value, *depth, *tone, height);
                 }
             }
         }
@@ -123,12 +103,14 @@ fn draw_field(
     value: &str,
     depth: u8,
     tone: super::ValueTone,
+    height: f32,
 ) {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
     if response.clicked() {
-        copy(ui, id, value);
+        ui_kit::copy(ui, id, value.to_owned());
     }
-    let done = copied(ui, id);
+    let done = ui_kit::copied(ui, id);
     let show_copy = response.hovered() || done;
     response.widget_info(|| {
         egui::WidgetInfo::labeled(
@@ -143,7 +125,7 @@ fn draw_field(
     if show_copy {
         ui.painter().rect_filled(rect, 0., theme::HOVER);
         ui.painter().text(
-            pos2(rect.right() - 12., rect.center().y),
+            pos2(rect.right() - PANE_INSET, rect.center().y),
             Align2::RIGHT_CENTER,
             if done {
                 tr::stage_copied()
@@ -154,9 +136,9 @@ fn draw_field(
             theme::ACCENT_TEXT,
         );
     }
-    let cell = rect
-        .with_min_x(rect.left() + 12. + 6. * f32::from(depth))
-        .with_max_x(rect.right() - if show_copy { 62. } else { 14. });
+    let cell = egui::Rect::from_center_size(rect.center(), vec2(rect.width(), ROW))
+        .with_min_x(rect.left() + PANE_INSET + 6. * f32::from(depth))
+        .with_max_x(rect.right() - if show_copy { 62. } else { PANE_INSET });
     draw_cell_label(
         ui,
         cell.with_max_y(rect.center().y),
@@ -171,27 +153,10 @@ fn draw_field(
             .color(value_colour(tone)),
     );
     ui.painter().line_segment(
-        [rect.left_bottom(), rect.right_bottom()],
+        [
+            rect.left_bottom() - vec2(0., 0.5),
+            rect.right_bottom() - vec2(0., 0.5),
+        ],
         Stroke::new(1., theme::RULE_SOFT),
     );
-}
-
-fn copy(ui: &mut egui::Ui, id: egui::Id, text: &str) {
-    ui.ctx().copy_text(text.to_owned());
-    let until = ui.input(|i| i.time) + 1.5;
-    ui.data_mut(|d| d.insert_temp(ui.id().with("copied"), (id, until)));
-    ui.ctx().request_repaint();
-}
-
-fn copied(ui: &egui::Ui, id: egui::Id) -> bool {
-    let feedback = ui.data(|d| d.get_temp::<(egui::Id, f64)>(ui.id().with("copied")));
-    if let Some((last, until)) = feedback
-        && last == id
-        && let remaining = until - ui.input(|i| i.time)
-        && remaining > 0.
-    {
-        ui.request_repaint_after(Duration::from_secs_f64(remaining));
-        return true;
-    }
-    false
 }

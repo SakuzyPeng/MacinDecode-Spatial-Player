@@ -157,7 +157,7 @@ fn outer_layer_holes_and_partial_alpha_survive_head_tracking() {
     scene::build(
         &mut mesh,
         &Camera::default(),
-        600.0,
+        eframe::egui::vec2(800.0, 600.0),
         SceneInput {
             figure,
             skin: Some(&skin),
@@ -224,6 +224,38 @@ fn a_skin_sits_on_the_figure_s_own_limbs() {
         checked += 1;
     }
     assert!(checked > 100);
+}
+
+/// The body its owner sees wears the same skin, down to every texel, and has
+/// no head.
+#[test]
+fn the_owner_of_a_skin_sees_all_of_it_below_the_neck() {
+    use crate::{scene3d::figure::Stance, theme};
+    use eframe::egui::vec2;
+
+    let skin = Skin::decode(&png(&sample_image(BodyType::Alex, false))).unwrap();
+    let view = ViewContext::new(
+        &Camera::default(),
+        vec2(800., 600.),
+        theme::INK,
+        theme::STAGE,
+    );
+    for stance in [Stance::standing(params::ROOM_FLOOR_Y), Stance::seated(0.01)] {
+        let stance = stance.seen_from_within();
+        let mut mesh = MeshBuilder::default();
+        skin.draw_body(&mut mesh, stance, &view);
+        let body = skin.patches.iter().filter(|patch| patch.limb != Limb::Head);
+        let expected: Vec<_> = body
+            .flat_map(|patch| patch.corners.map(|corner| stance.place(patch.limb, corner)))
+            .collect();
+        assert!(expected.len() > 1000);
+        assert_eq!(mesh.solid.len(), expected.len() / 4 * 6);
+        assert!(
+            mesh.solid
+                .iter()
+                .all(|vertex| expected.contains(&vertex.position))
+        );
+    }
 }
 
 #[test]

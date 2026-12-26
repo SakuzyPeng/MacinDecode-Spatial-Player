@@ -21,6 +21,8 @@ sha2 = "0.10"
 mradm-capi = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "cbcbbc268c17f789a97f434f38d17e158b68185d" }
 # Authenticate the original room and its arrays when preparing a playback variant.
 mradm-dsp = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "cbcbbc268c17f789a97f434f38d17e158b68185d", default-features = false }
+# Its live Triple Balance stage, which mixes objects to a room's virtual speakers.
+mradm-render = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "cbcbbc268c17f789a97f434f38d17e158b68185d" }
 # The room renderer's own nominal input-speaker catalogue, used by its scene view.
 mradm-scene = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "cbcbbc268c17f789a97f434f38d17e158b68185d" }
 # Named directly only for its `links` metadata: the islands' link manifest.

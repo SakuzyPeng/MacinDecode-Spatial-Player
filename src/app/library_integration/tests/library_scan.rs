@@ -207,7 +207,7 @@ fn unanswered_relink_survives_restart_and_the_next_checkpoint_tracks_the_merge()
 }
 
 #[test]
-fn a_long_relink_offer_scrolls_to_its_last_candidate_and_dismiss_button() {
+fn a_long_relink_offer_can_be_dismissed_at_once_and_scrolls_to_its_last_candidate() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, ctx) = open(dir.path());
     crate::theme::install(&ctx);
@@ -242,39 +242,71 @@ fn a_long_relink_offer_scrolls_to_its_last_candidate_and_dismiss_button() {
         .unwrap()
         .1
         .center();
-    for i in 0..12 {
-        let _ = ui_frame(
-            &mut app,
-            &ctx,
-            1. + f64::from(i) / 10.,
-            scroll_at(pos, -180.),
-        );
-    }
-    let painted = painted_text(&ui_frame(&mut app, &ctx, 2.5, vec![]));
-    assert!(
-        painted
-            .iter()
-            .any(|(s, rect, clip)| s.ends_with("old-39.ec3") && clip.contains_rect(*rect))
-    );
+    // Declining does not take a way past every candidate.
     let dismiss = painted
         .iter()
         .find(|(s, rect, clip)| s == &tr::playlist_moved_dismiss() && clip.contains_rect(*rect))
         .unwrap()
         .1
         .center();
-    click_widget(&mut app, &ctx, dismiss, 2.7);
+    let mut time = 1.;
+    let bounds = loop {
+        let _ = ui_frame(&mut app, &ctx, time, scroll_at(pos, -180.));
+        time += 0.1;
+        let painted = painted_text(&ui_frame(&mut app, &ctx, time, vec![]));
+        let found = painted
+            .iter()
+            .find(|(s, rect, clip)| s == "old-39.ec3" && clip.contains_rect(*rect));
+        if let Some((_, rect, _)) = found {
+            break *rect;
+        }
+        time += 0.1;
+        assert!(time < 12.);
+    };
+    assert!(bounds.left() > crate::app::settings_window::SIDEBAR_WIDTH);
+    for _ in 0..60 {
+        let _ = ui_frame(&mut app, &ctx, time, scroll_at(pos, 180.));
+        time += 0.1;
+    }
+    click_widget(&mut app, &ctx, dismiss, time + 0.2);
     settle(&mut app, &ctx);
     assert!(app.library.relink_prompts.is_empty());
 }
 
 fn scanned_album() -> (tempfile::TempDir, PlayerApp, egui::Context) {
+    scan_album_with(|music| {
+        // Two different streams: identical copies would be one song.
+        for (source, name) in [("48000-6ch.ec3", "01 a.ec3"), ("48000-2ch.ec3", "02 b.ec3")] {
+            fs::copy(fixture(source), music.join(name)).unwrap();
+        }
+    })
+}
+
+/// These tests start playback. A missing E-AC-3 decoder would replace the
+/// artist with a warning and cancel the play request before the assertions.
+pub(super) fn playback_album() -> (tempfile::TempDir, PlayerApp, egui::Context) {
+    #[cfg(any(not(feature = "decode"), feature = "openjoc"))]
+    {
+        scanned_album()
+    }
+    #[cfg(all(feature = "decode", not(feature = "openjoc")))]
+    {
+        use crate::apac::test_media::{caf, fixtures, hex};
+        scan_album_with(|music| {
+            for (name, stream) in ["01 a.caf", "02 b.caf"].into_iter().zip(fixtures()) {
+                let cookie = hex(stream["cookie"].as_str().unwrap());
+                let packet = hex(stream["first"].as_str().unwrap());
+                fs::write(music.join(name), caf(&cookie, &packet, 64)).unwrap();
+            }
+        })
+    }
+}
+
+fn scan_album_with(populate: impl FnOnce(&Path)) -> (tempfile::TempDir, PlayerApp, egui::Context) {
     let dir = tempfile::tempdir().unwrap();
     let music = dir.path().join("Music").join("Album");
     fs::create_dir_all(&music).unwrap();
-    // Two different streams: identical copies would be one song.
-    for (source, name) in [("48000-6ch.ec3", "01 a.ec3"), ("48000-2ch.ec3", "02 b.ec3")] {
-        fs::copy(fixture(source), music.join(name)).unwrap();
-    }
+    populate(&music);
     let (mut app, context) = open(dir.path());
     settle(&mut app, &context);
     let mut settings = app.output.settings().clone();
@@ -291,18 +323,18 @@ fn scanned_album() -> (tempfile::TempDir, PlayerApp, egui::Context) {
 }
 
 /// Files found in a library folder become songs on the library pages, and
-/// playing one fills the Now Playing list and starts there, leaving the
-/// browsed list alone.
+/// playing one fills the queue and starts there, leaving the browsed list
+/// alone.
 #[test]
-fn playing_from_the_library_goes_through_the_now_playing_list() {
-    let (_dir, mut app, context) = scanned_album();
+fn playing_from_the_library_goes_through_the_queue() {
+    let (_dir, mut app, context) = playback_album();
     let browsed = app.library.desired_browse.unwrap();
     let catalog = Arc::clone(&app.library.catalog);
     assert_eq!(catalog.albums.len(), 1);
     let media: Vec<_> = catalog.albums[0]
         .songs
         .iter()
-        .map(|&s| catalog.songs[s].versions[0].file.media)
+        .map(|&s| catalog.songs[s].file.media)
         .collect();
 
     app.play_now(media.clone(), 1);
@@ -324,7 +356,7 @@ fn playing_from_the_library_goes_through_the_now_playing_list() {
 #[test]
 fn older_request_must_not_override_later_demo() {
     let (_dir, mut app, ctx) = scanned_album();
-    let media = app.library.catalog.songs[0].versions[0].file.media;
+    let media = app.library.catalog.songs[0].file.media;
     app.play_now(vec![media], 0);
     app.activate_demo(true);
     assert!(app.demo);
@@ -346,7 +378,7 @@ fn late_queue_replacement_keeps_a_newer_explicit_playlist_choice() {
     let entry = app.library.browse.as_ref().unwrap().entries[0].id;
     app.play_browsed_entry(entry);
     settle(&mut app, &context);
-    let other = app.library.catalog.songs[1].versions[0].file.media;
+    let other = app.library.catalog.songs[1].file.media;
     app.play_now(vec![other], 0);
     app.play_browsed_entry(entry);
     settle(&mut app, &context);
@@ -366,7 +398,7 @@ fn successive_library_plays_use_the_last_queue_and_preserve_browsing() {
         .catalog
         .songs
         .iter()
-        .map(|s| s.versions[0].file.media)
+        .map(|s| s.file.media)
         .collect();
     let user = app.library.desired_browse;
     app.play_now(media.clone(), 0);
@@ -388,7 +420,7 @@ fn successive_library_plays_use_the_last_queue_and_preserve_browsing() {
 #[test]
 fn stage_inspects_playing_media_even_with_an_empty_browsed_list() {
     let (_dir, mut app, ctx) = scanned_album();
-    let media = app.library.catalog.songs[0].versions[0].file.media;
+    let media = app.library.catalog.songs[0].file.media;
     app.play_now(vec![media], 0);
     settle(&mut app, &ctx);
     assert!(app.selected_source().is_none());
@@ -425,21 +457,30 @@ fn keep_a_playable_copy_when_one_of_two_files_is_removed() {
             path: music.clone(),
             merge: false,
         });
-        until(&mut app, &ctx, |a| a.library.catalog.copies == 1);
+        until(&mut app, &ctx, |a| {
+            a.library.catalog.songs.len() == 2
+                && a.library
+                    .catalog
+                    .songs
+                    .iter()
+                    .all(crate::library::catalog::Song::identified)
+        });
         app.library.shutdown();
     }
     let parked = dir.path().join("offline.ec3");
     fs::rename(music.join("a.ec3"), &parked).unwrap();
     let (mut app, ctx) = open(dir.path());
     settle(&mut app, &ctx);
-    let preferred = |app: &PlayerApp, suffix: &str| {
-        app.library.catalog.copies == 1
-            && app.library.catalog.songs[0].versions[0]
-                .file
-                .path
-                .ends_with(suffix)
+    let present = |app: &PlayerApp, name: &str| {
+        app.library
+            .catalog
+            .songs
+            .iter()
+            .any(|s| s.file.path.ends_with(name) && !s.file.unavailable)
     };
-    until(&mut app, &ctx, |app| preferred(app, "b.ec3"));
+    until(&mut app, &ctx, |app| {
+        app.library.catalog.songs.len() == 2 && present(app, "b.ec3") && !present(app, "a.ec3")
+    });
     // A dismissed relink is independent of which copy is available.
     let prompt = app.library.relink_prompts[0].clone();
     app.library.mutate(Mutation::ResolveRelink {
@@ -450,10 +491,12 @@ fn keep_a_playable_copy_when_one_of_two_files_is_removed() {
     assert!(app.library.relink_prompts.is_empty());
     fs::rename(&parked, music.join("a.ec3")).unwrap();
     app.library.rescan();
-    until(&mut app, &ctx, |app| preferred(app, "a.ec3"));
+    until(&mut app, &ctx, |app| present(app, "a.ec3"));
     fs::rename(music.join("a.ec3"), &parked).unwrap();
     app.library.rescan();
-    until(&mut app, &ctx, |app| preferred(app, "b.ec3"));
+    until(&mut app, &ctx, |app| {
+        !present(app, "a.ec3") && present(app, "b.ec3")
+    });
     assert!(app.library.relink_prompts.is_empty());
 }
 
@@ -637,7 +680,7 @@ fn edit_info_and_favourites_go_through_the_library_and_leave_files_alone() {
     let song = catalog
         .songs
         .iter()
-        .position(|s| s.versions[0].file.path == file)
+        .position(|s| s.file.path == file)
         .unwrap();
     app.shell.page = shell::Page::Album(catalog.albums[catalog.songs[song].album].key.clone());
     let _ = ui_frame(&mut app, &ctx, 0.0, vec![]);
@@ -775,7 +818,14 @@ fn playing_copy_still_has_bookmark() {
     let copy = dir.path().join("copy.ec3");
     fs::copy(original, &copy).unwrap();
     app.library.mutate(Mutation::Add(user, vec![copy]));
-    until(&mut app, &ctx, |a| a.library.catalog.copies == 1);
+    until(&mut app, &ctx, |a| {
+        a.library.catalog.songs.len() == 3
+            && a.library
+                .catalog
+                .songs
+                .iter()
+                .all(crate::library::catalog::Song::identified)
+    });
     let entry = app.library.browse.as_ref().unwrap().entries[0].id;
     app.play_browsed_entry(entry);
     settle(&mut app, &ctx);
@@ -788,9 +838,9 @@ fn playing_copy_still_has_bookmark() {
 
 #[test]
 fn the_playback_bar_prefers_edited_titles_and_artists() {
-    let (_dir, mut app, ctx) = scanned_album();
+    let (_dir, mut app, ctx) = playback_album();
     let song = &app.library.catalog.songs[0];
-    let media = song.versions[0].file.media;
+    let media = song.file.media;
     let ids = song.content_ids().map(str::to_owned).collect();
     app.library.mutate(Mutation::EditMetadata {
         content_ids: ids,
@@ -927,7 +977,7 @@ fn playing_sorted_search_results_enqueues_the_displayed_order() {
         .catalog
         .songs
         .iter()
-        .map(|song| (song.title.to_lowercase(), song.versions[0].file.media))
+        .map(|song| (song.title.to_lowercase(), song.file.media))
         .collect::<Vec<_>>();
     expected.sort_by(|a, b| b.0.cmp(&a.0));
     app.shell.open(shell::Page::Search);
@@ -949,23 +999,21 @@ fn playing_sorted_search_results_enqueues_the_displayed_order() {
 }
 
 fn matching_editions() -> (tempfile::TempDir, PlayerApp, egui::Context) {
+    editions_with_extra_copies(0)
+}
+
+fn editions_with_extra_copies(copies: i64) -> (tempfile::TempDir, PlayerApp, egui::Context) {
     use crate::library::catalog::{self, Row};
     use crate::media::MediaCodec;
     use crate::media::format::{Container, Format};
     let (dir, mut app, ctx) = scanned_album();
     crate::theme::install(&ctx);
     let list = app.library.desired_browse.unwrap();
-    let versions = app
-        .library
-        .catalog
-        .songs
-        .iter()
-        .map(|s| s.versions[0].clone())
-        .collect::<Vec<_>>();
+    let versions = app.library.catalog.songs.clone();
     app.library
         .mutate(Mutation::Add(list, vec![versions[0].file.path.clone()]));
     settle(&mut app, &ctx);
-    let rows = versions
+    let mut rows = versions
         .iter()
         .zip([("5.1", 1024), ("7.1", 1664)])
         .map(|(v, (layout, rate))| {
@@ -996,89 +1044,298 @@ fn matching_editions() -> (tempfile::TempDir, PlayerApp, egui::Context) {
             }
         })
         .collect::<Vec<_>>();
+    for i in 0..copies {
+        let mut copy = rows[1].clone();
+        copy.media = crate::playlist::MediaId(100 + i);
+        copy.path.set_file_name(format!(
+            "02 b - Alternate edition with a long file name {i:02}.ec3"
+        ));
+        rows.push(copy);
+    }
     app.library.catalog = Arc::new(catalog::build(&rows, &[]));
     (dir, app, ctx)
 }
 
 #[test]
-fn alternate_playlist_edition_plays_in_now_playing_without_editing_the_source() {
+fn matching_editions_have_independent_rows_details_and_playback() {
     let (_dir, mut app, ctx) = matching_editions();
-    let list = app.library.desired_browse.unwrap();
     let catalog = Arc::clone(&app.library.catalog);
-    let versions = &catalog.songs[0].versions;
-    let alternate = crate::app::pages::version_choice(&versions[1]);
-    let _ = ui_frame(&mut app, &ctx, 0., vec![]);
-    let frame = ui_frame(&mut app, &ctx, 0.1, vec![]);
-    let cell = text_at(&frame, "E-AC-3 JOC +1").center();
-    click_widget(&mut app, &ctx, cell, 0.2);
-    let popup = ui_frame(&mut app, &ctx, 0.4, vec![]);
-    for (version, layout, rate) in [
-        (&versions[0], "5.1", "1024 kb/s"),
-        (&versions[1], "7.1", "1664 kb/s"),
-    ] {
-        let label = crate::app::pages::version_choice(version);
-        assert!(
-            label.contains(layout)
-                && label.contains("16 objects")
-                && label.contains(rate)
-                && label.contains("5:25.888")
-        );
-        text_at(&popup, &label);
-        text_at(&popup, &version.file.path.to_string_lossy());
-    }
-    click_widget(&mut app, &ctx, text_at(&popup, &alternate).center(), 0.5);
+    let first = &catalog.songs[0].file;
+    let second = &catalog.songs[1].file;
+    app.shell.open(shell::Page::Songs);
+    ui_frame(&mut app, &ctx, 0., vec![]);
+    let page = ui_frame(&mut app, &ctx, 0.1, vec![]);
+    let a = text_at(&page, "01 a.ec3");
+    let b = text_at(&page, "02 b.ec3");
+    assert!((b.center().y - a.center().y - 58.).abs() < 1.);
+    assert!((a.left() - b.left()).abs() < 1.);
+    assert!((text_at(&page, "1024 kb/s").center().y - a.center().y).abs() < 2.);
+    assert!((text_at(&page, "1664 kb/s").center().y - b.center().y).abs() < 2.);
+    text_at(&page, "5.1 · 16 objects");
+    text_at(&page, "7.1 · 16 objects");
+    assert!(!painted_text(&page).iter().any(|(s, ..)| s.contains(" +1")));
+    click_widget(&mut app, &ctx, b.center(), 0.3);
+    let selected = ui_frame(&mut app, &ctx, 0.38, vec![]);
+    text_at(&selected, &second.path.to_string_lossy());
+    click_widget(&mut app, &ctx, b.center(), 0.43);
     settle(&mut app, &ctx);
+    assert_eq!(app.cursor.as_ref().unwrap().entry.media, second.media);
+    let list = app.library.playing.as_ref().unwrap();
     assert_eq!(
-        app.cursor.as_ref().unwrap().entry.media,
-        versions[1].file.media
+        list.entries.iter().map(|e| e.media).collect::<Vec<_>>(),
+        [first.media, second.media]
     );
-    assert!(app.library.playing.as_ref().unwrap().summary.now_playing);
-    let original = app.library.browse.as_ref().unwrap();
-    assert_eq!(original.summary.id, list);
-    assert_eq!(original.entries[0].media, versions[0].file.media);
+    assert_eq!(
+        app.library.browse.as_ref().unwrap().entries[0].media,
+        first.media
+    );
 }
 
 #[test]
-fn version_manager_confirms_the_exact_file_and_keeps_library_only_removals_off_rescans() {
+fn file_selection_confirms_only_visible_paths_and_keeps_removed_files_off_rescans() {
     let (_dir, mut app, ctx) = matching_editions();
-    let files = app.library.catalog.songs[0]
-        .versions
-        .iter()
-        .map(|v| v.file.clone())
-        .collect::<Vec<_>>();
+    let catalog = Arc::clone(&app.library.catalog);
+    let files = [&catalog.songs[0].file, &catalog.songs[1].file];
     app.shell.open(shell::Page::Songs);
-    let _ = ui_frame(&mut app, &ctx, 0., vec![]);
-    let mut time = 0.1;
-    let mut click = |app: &mut PlayerApp, label: &str| {
-        let _ = ui_frame(app, &ctx, time, vec![]);
-        let frame = ui_frame(app, &ctx, time + 0.1, vec![]);
-        let pos = text_at(&frame, label).center();
-        click_widget(app, &ctx, pos, time + 0.2);
-        time += 0.5;
-        frame
-    };
-    click(&mut app, "E-AC-3 JOC +1");
-    click(&mut app, &tr::library_trash_file());
-    let confirm = click(&mut app, &tr::playlist_cancel());
-    text_at(&confirm, &tr::library_trash_confirm());
+    ui_frame(&mut app, &ctx, 0., vec![]);
+    let page = ui_frame(&mut app, &ctx, 0.1, vec![]);
+    let a = text_at(&page, "01 a.ec3").center();
+    let b = text_at(&page, "02 b.ec3").center();
+    click_widget(&mut app, &ctx, a, 0.2);
+    click_with_modifiers(&mut app, &ctx, b, 0.7, egui::Modifiers::SHIFT);
+    let selected = ui_frame(&mut app, &ctx, 0.9, vec![]);
+    text_at(&selected, &tr::playlist_selected_count(2));
+    right_click(&mut app, &ctx, b, 1.1);
+    let menu = ui_frame(&mut app, &ctx, 1.3, vec![]);
+    text_at(&menu, &tr::library_play_selection());
+    let next = text_at(&menu, &tr::queue_play_next());
+    let playlists = text_at(&menu, &tr::library_add_to_playlist());
+    // The playlist submenu follows Play next directly.
+    let spacing = playlists.center().y - next.center().y;
+    assert!((spacing - crate::ui_kit::menu::ROW).abs() < 1.);
+    click_widget(
+        &mut app,
+        &ctx,
+        text_at(&menu, &tr::library_trash_file()).center(),
+        1.5,
+    );
+    ui_frame(&mut app, &ctx, 1.7, vec![]);
+    let confirm = ui_frame(&mut app, &ctx, 1.8, vec![]);
+    text_at(&confirm, &tr::library_trash_confirm(2));
+    for file in files {
+        text_at(&confirm, &file.path.to_string_lossy());
+    }
+    click_widget(
+        &mut app,
+        &ctx,
+        text_at(&confirm, &tr::playlist_cancel()).center(),
+        2.,
+    );
+    ui_frame(&mut app, &ctx, 2.2, vec![]);
+    click_widget(&mut app, &ctx, b, 2.5);
+    right_click(&mut app, &ctx, b, 3.);
+    let menu = ui_frame(&mut app, &ctx, 3.2, vec![]);
+    click_widget(
+        &mut app,
+        &ctx,
+        text_at(&menu, &tr::library_remove_file()).center(),
+        3.4,
+    );
+    ui_frame(&mut app, &ctx, 3.6, vec![]);
+    let confirm = ui_frame(&mut app, &ctx, 3.7, vec![]);
+    text_at(&confirm, &tr::library_remove_confirm(1));
     text_at(&confirm, &files[1].path.to_string_lossy());
-    assert!(!app.library.busy());
-    let reopened = click(&mut app, &tr::library_remove_file());
-    text_at(&reopened, &files[1].path.to_string_lossy());
-    let confirm = click(&mut app, &tr::library_remove_file());
-    text_at(&confirm, &tr::library_remove_confirm());
-    text_at(&confirm, &files[1].path.to_string_lossy());
+    click_widget(
+        &mut app,
+        &ctx,
+        text_at(&confirm, &tr::playlist_remove()).center(),
+        4.,
+    );
     app.library.rescan();
     until(&mut app, &ctx, |app| {
-        !app.library.busy() && app.library.catalog.version_for(files[1].media).is_none()
+        !app.library.busy() && app.library.catalog.song_for(files[1].media).is_none()
     });
-    assert!(app.library.catalog.version_for(files[0].media).is_some());
+    assert!(app.library.catalog.song_for(files[0].media).is_some());
     assert!(files.iter().all(|file| file.path.is_file()));
     assert!(app.cursor.is_none());
     let id = app.library.desired_browse.unwrap();
     app.library
         .mutate(Mutation::Add(id, vec![files[1].path.clone()]));
     until(&mut app, &ctx, |app| {
-        app.library.catalog.version_for(files[1].media).is_some()
+        app.library.catalog.song_for(files[1].media).is_some()
     });
+}
+
+fn open_audition_menu(app: &mut PlayerApp, ctx: &egui::Context) -> egui::FullOutput {
+    ui_frame(app, ctx, 0., vec![]);
+    let frame = ui_frame(app, ctx, 0.1, vec![]);
+    right_click(app, ctx, text_at(&frame, "01 a.ec3").center(), 0.2);
+    let menu = ui_frame(app, ctx, 0.4, vec![]);
+    let pos = text_at(&menu, &tr::library_audition()).center();
+    ui_frame(app, ctx, 0.5, vec![egui::Event::PointerMoved(pos)]);
+    ui_frame(app, ctx, 0.8, vec![]);
+    ui_frame(app, ctx, 1., vec![])
+}
+
+#[test]
+fn playlist_audition_scrolls_to_the_last_version() {
+    let (_dir, mut app, ctx) = editions_with_extra_copies(16);
+    let catalog = Arc::clone(&app.library.catalog);
+    let versions = &catalog.songs[catalog.songs[0].siblings.clone()];
+    assert_eq!(versions.len(), 18);
+    let first = versions[1].file.path.to_string_lossy();
+    let last = versions.last().unwrap().file.path.to_string_lossy();
+    let menu = open_audition_menu(&mut app, &ctx);
+    let pos = visible_label(&menu, &first).center();
+    let visible = |frame: &egui::FullOutput| {
+        painted_text(frame).iter().any(|(label, rect, clip)| {
+            label == &last && clip.contains_rect(*rect) && ctx.content_rect().contains_rect(*rect)
+        })
+    };
+    assert!(!visible(&menu));
+    for step in 1..=16 {
+        let time = 1. + f64::from(step) * 0.2;
+        ui_frame(&mut app, &ctx, time, scroll_at(pos, -240.));
+        if visible(&ui_frame(&mut app, &ctx, time + 0.1, vec![])) {
+            return;
+        }
+    }
+    panic!("last version is unreachable: {last}");
+}
+
+#[test]
+fn playlist_audition_targets_the_other_path_without_replacing_the_saved_file() {
+    let (_dir, mut app, ctx) = matching_editions();
+    let catalog = Arc::clone(&app.library.catalog);
+    let first = &catalog.songs[0].file;
+    let second = &catalog.songs[1].file;
+    let submenu = open_audition_menu(&mut app, &ctx);
+    // What it is, over where it is.
+    let format = painted_text(&submenu)
+        .into_iter()
+        .rfind(|(text, ..)| text.contains("7.1"))
+        .expect("the other version");
+    let path = text_at(&submenu, &second.path.to_string_lossy());
+    assert!(format.1.bottom() <= path.top() && path.top() - format.1.bottom() < 12.);
+    click_widget(&mut app, &ctx, path.center(), 1.2);
+    settle(&mut app, &ctx);
+    assert_eq!(app.cursor.as_ref().unwrap().entry.media, second.media);
+    assert!(app.library.playing.as_ref().unwrap().summary.now_playing);
+    assert_eq!(
+        app.library.browse.as_ref().unwrap().entries[0].media,
+        first.media
+    );
+}
+
+#[test]
+fn add_album_files_to_new_playlist_in_displayed_order() {
+    let (_dir, mut app, ctx) = matching_editions();
+    let catalog = Arc::clone(&app.library.catalog);
+    app.shell
+        .open(shell::Page::Album(catalog.albums[0].key.clone()));
+    ui_frame(&mut app, &ctx, 0., vec![]);
+    let page = ui_frame(&mut app, &ctx, 0.1, vec![]);
+    click_widget(
+        &mut app,
+        &ctx,
+        text_at(&page, &tr::library_add_to_playlist()).center(),
+        0.2,
+    );
+    let popup = ui_frame(&mut app, &ctx, 0.4, vec![]);
+    text_at(&popup, &tr::queue_play_next());
+    click_widget(
+        &mut app,
+        &ctx,
+        text_at(&popup, &tr::library_create_add()).center(),
+        0.6,
+    );
+    ui_frame(&mut app, &ctx, 0.8, vec![]);
+    let dialog = ui_frame(
+        &mut app,
+        &ctx,
+        1.,
+        vec![egui::Event::Text("Test files".into())],
+    );
+    text_at(&dialog, &tr::playlist_selected_count(2));
+    click_widget(
+        &mut app,
+        &ctx,
+        text_at(&dialog, &tr::playlist_create()).center(),
+        1.2,
+    );
+    settle(&mut app, &ctx);
+    let target = app
+        .library
+        .summaries
+        .iter()
+        .find(|s| s.name == "Test files")
+        .expect("new playlist");
+    assert_eq!(target.count, 2);
+    app.switch_playlist(target.id);
+    settle(&mut app, &ctx);
+    let list = app.library.browse.as_ref().unwrap();
+    assert_eq!(
+        list.entries.iter().map(|e| e.media).collect::<Vec<_>>(),
+        catalog
+            .songs
+            .iter()
+            .map(|s| s.file.media)
+            .collect::<Vec<_>>()
+    );
+}
+
+/// A dialog stands on the lines of the page it covers: its dividers run on
+/// from the song table and the playback bar, its frame from the rows.
+#[test]
+fn dialogs_continue_the_lines_of_the_song_table_and_the_playback_bar() {
+    use crate::ui_kit::tests::{painted_frame_at, rules_at, window};
+    let (_dir, mut app, ctx) = scanned_album();
+    until(&mut app, &ctx, |a| a.library.catalog.songs.len() == 2);
+    app.shell.page = shell::Page::Songs;
+    let catalog = app.library.catalog.clone();
+    let songs: Vec<_> = catalog.songs.iter().collect();
+    let mut time = 10.;
+    for (width, height, density) in [(920., 620., 1.), (1180., 760., 2.), (1512., 866., 1.25)] {
+        let mut draw = |app: &mut PlayerApp| {
+            let mut last = None;
+            for _ in 0..4 {
+                time += 0.5;
+                let input = egui::RawInput {
+                    time: Some(time),
+                    ..window(egui::vec2(width, height), density)
+                };
+                let mut output = ctx.run_ui(input, |ui| draw_window(app, ui));
+                output.textures_delta.clear();
+                last = Some(output);
+            }
+            last.unwrap()
+        };
+        let page = draw(&mut app);
+        // The table's header, and the playback bar at the bottom.
+        let table = rules_at(&page, 86.);
+        let bar = rules_at(&page, height - 40.);
+        let dialog =
+            crate::app::files::Dialog::removal(&songs, crate::library::Removal::LibraryOnly);
+        app.handle_playlist_action(crate::playlist_ui::Action::FileDialog(dialog));
+        let output = draw(&mut app);
+        app.shell.pages.dialog = None;
+        // The temporary directory can make either path wrap. Locate the
+        // frame by its question and check both edges against the grid.
+        let question = text_at(&output, &tr::library_remove_confirm(songs.len()));
+        let frame = painted_frame_at(&output, question.center());
+        let cells = (frame.height() - 1.) / 58.;
+        assert!(
+            cells >= 5. && (cells - cells.round()).abs() < 0.001,
+            "{width}: {frame:?}"
+        );
+        assert!(frame.bottom() <= height - shell::BOTTOM_BAND);
+        let rows = (frame.top() + 1. - 57.) / 58.;
+        assert!((rows - rows.round()).abs() < 0.001, "{width}: {frame:?}");
+        let on = |lines: &[f32], x: f32| lines.iter().any(|line| (line - x).abs() < 0.01);
+        assert!(on(&table, frame.right()) && on(&bar, frame.right()));
+        // A divider beside its line would be one the page does not have.
+        for x in rules_at(&output, frame.top() + 1. + 2.5 * 58.) {
+            assert!(on(&table, x) || on(&bar, x), "{width}: {x} is not a line");
+        }
+    }
 }

@@ -35,7 +35,8 @@ telling you and what each setting does, see the [user manual](docs/MANUAL.en.md)
 - [Documentation](#documentation)
 - [License](#license)
 
-Default builds include embedded PoseBridge BLE/USB head tracking and device controls; see the [manual](docs/MANUAL.en.md#posebridge-sensors).
+Default builds include [PoseBridge BLE/USB head tracking and device controls](docs/MANUAL.en.md#posebridge-sensors)
+and can receive [OSC `/ypr` from external trackers](docs/MANUAL.en.md#osc-head-tracking).
 
 ## What you can do with it
 
@@ -46,14 +47,14 @@ Default builds include embedded PoseBridge BLE/USB head tracking and device cont
 - **Keep several playlists.** Create, rename, reorder, drag, copy or move items between lists. Close
   the app and it comes back to the same track and position, paused.
 - **Browse the library by album, song and artist.** Tags and covers come from the files; compilations,
-  discs and same-named albums are grouped by rule. One song's AC-4 and E-AC-3 releases are listed as its
-  versions, and identical copies appear once.
+  discs and same-named albums are grouped by rule. Each file has its own row. Compare versions,
+  manage copies and add a selection to a playlist.
 - **Fix tags and keep favourites.** Correct a wrong or missing tag in the player; the edit lives in the
   library and the audio file is never written. Songs, albums and artists can be favourites. Both survive
   renaming and moving the files. See the [manual](docs/MANUAL.en.md#edit-info).
 - **Watch the scene in 3D.** Every audio object moves in space as playback advances, from any angle
   you like. One dBFS / LUFS-M button controls the scene and meter readings for all objects and LFE channel 0.
-- **Diagnose problems.** A diagnostics window shows buffering, decode and output state, so you can
+- **Diagnose problems.** The stage's **Status** tab shows buffering, decode and output state and copies it in one click, so you can
   tell a file problem from a device problem.
 - **Play the built-in demo.** Click the **Built-in demo** tile on the Albums page and something is playing without a file of
   any kind — immersive AC-4 material is hard to come by. It loops by default, supports pause and
@@ -68,7 +69,7 @@ APAC supports mono, stereo, 5.1, 7.1, 7.1.4, 9.1.6 and 22.2 with frame-exact see
 System spatial audio follows the discrete input layout. A 22.2 track uses 22.2 automatically, with both LFE channels kept separate on macOS.
 See [APAC multichannel playback](docs/MANUAL.en.md#apac-multichannel-playback).
 
-**Experimental third-party E-AC-3 playback** uses [a fork of OpenJOC](https://github.com/SakuzyPeng/OpenJOC/tree/9b4ec626256e2f797bb4f167c2157e1b5b27c34f). Playback status and track details show the selected mode. Supported 48 kHz JOC tracks play as reconstructed objects with separate LFE. The player relaxes object binding checks for two known cases. One requires an opaque `warp=3` trim element and a proper subset of the deviations in OpenJOC's compatibility profile. The other is a legacy Flat 7.1 presentation with a 1,312-sample OAMD offset. The decoder uses that offset to schedule object updates in the current or following access unit. The **Object binding** field in Details marks the binding as player-relaxed and reports that OpenJOC has not validated the mapping from reconstructed PCM rows to OAMD dynamic objects. Ordinary E-AC-3 plays as channels. If the first access unit cannot bind JOC objects, the entire track plays its independent I0 presentation (usually 5.1), with the reason shown in Details. A later decoder failure reports the access unit and time. Channel and I0 seeks warm the filters with the preceding access unit. JOC object playback can also start near the target when consecutive packets fully update the objects. For inherited mixing coefficients or ramps spanning frames, the player restores an in-memory checkpoint. A first seek beyond the indexed region can take longer. The [user manual](docs/MANUAL.en.md#e-ac-3-playback-experimental-third-party) explains the three playback modes.
+**Experimental third-party E-AC-3 playback** uses [a fork of OpenJOC](https://github.com/SakuzyPeng/OpenJOC/tree/ae8edb718308513eb520af114bfccf0ee23f2597). Playback status and track details show the selected mode. Supported 48 kHz JOC tracks play as reconstructed objects with separate LFE. The player relaxes object binding checks for two known cases. One requires an opaque `warp=3` trim element and a proper subset of the deviations in OpenJOC's compatibility profile. The other is a legacy Flat 7.1 presentation with a 1,312-sample OAMD offset. The decoder uses that offset to schedule object updates in the current or following access unit. The **Object binding** field in Details marks the binding as player-relaxed and reports that OpenJOC has not validated the mapping from reconstructed PCM rows to OAMD dynamic objects. Ordinary E-AC-3 plays as channels. If the first access unit cannot bind JOC objects, the entire track plays its independent I0 presentation (usually 5.1), with the reason shown in Details. A later decoder failure reports the access unit and time. Channel and I0 seeks warm the filters with the preceding access unit. JOC object playback can also start near the target when consecutive packets fully update the objects. For inherited mixing coefficients or ramps spanning frames, the player restores an in-memory checkpoint. A first seek beyond the indexed region can take longer. The [user manual](docs/MANUAL.en.md#e-ac-3-playback-experimental-third-party) explains the three playback modes.
 
 For object audio, choose SAF VBAP or Triple Balance under **Speakers → Speaker renderer** in system spatial mode. With either renderer, use **Speaker layout** to select 7.1.4, 9.1.6 or 22.2. Windows also offers 8.1.4.4 when the default endpoint has all 17 static speakers. The default layout remains 7.1.4. See the [input and LFE limits](docs/MANUAL.en.md#speaker-renderer).
 
@@ -139,11 +140,14 @@ the checksum and build information attachments do not need to be installed. You 
 2. Click **Add folder…** on the Albums page to scan a folder into the library, or **Add files** on the
    Playlists page, or drag files onto the window.
 3. The navigation rail on the left switches between albums, songs, artists, playlists and search. In a song
-   table, **single-click** selects and **double-click** plays from that song. **New playlist** and
-   **Manage playlists** on the Playlists page create, rename, order and delete lists.
+   table, **single-click** selects and **double-click** plays from that song. Right-click and choose **Play next**
+   to place the selection after the current song. Drag songs in [the queue](docs/MANUAL.en.md#the-queue) to
+   reorder them. **New playlist** and **Manage playlists** on the Playlists page create, rename, order and delete lists.
 4. Choose a playback mode on the **Settings** page, and an output device in the playback bar's device cell.
-5. The playback bar at the bottom has the queue, shuffle, previous, play/pause, next, repeat and volume.
+5. Press Space to play or pause. Jump back or forward 5 seconds with `J` or `L`, or click **−5** or **+5** in the playback bar.
+   [Change the keys](docs/MANUAL.en.md#keyboard-shortcuts) under **Settings → Shortcuts**.
    Click the thumbnail on its left to open the **stage** and its 3D scene.
+   macOS and Windows also support [headset and system media controls](docs/MANUAL.en.md#system-media-controls).
 
 In the **Loudness** row of the playback bar, choose **Wait** to measure before playback
 or **Fast** to listen immediately and fade in the gain when ready. Both target −18 LUFS and
@@ -153,19 +157,20 @@ use **Manage playlists → Measure loudness**. [How the first scan and playback 
 Drag in the 3D scene on the **stage** to orbit. The view stays where you release it.
 Use `Shift` + drag to pan and scroll to zoom. Select `ISO` / `TOP` / `BACK` / `SIDE` in the scene toolbar
 for a preset view or `RESET` to restore the default view; `ORTHO` / `PERSP` switches the projection. Where the
-toolbar has no room, they are in the **...** menu.
+toolbar has no room, they are in the **...** menu. In `POV`, the camera follows your head during tracking.
+Drag to adjust just the view. In Manual, dragging turns the view and sound together. Both stay where you let go.
+[The listener's view](docs/MANUAL.en.md#the-listeners-view)
 The scene draws at most 22 objects at once and says at the bottom left how many it left out.
 
-**Settings → Visual & Stage** decides how the scene is drawn: element numbers
-(IDs), object loudness (LVL), fading persistently silent objects, and the meter bank strip to the
-right of the scene. The first three are on by default and the bank is off; all four are independent
-and remembered across restarts. What each one reads — the two rings on the floor, the nameplate above
-a cube, the four marks on a meter row — is in the
+Under **Settings → Visual & Stage**, **Dynamic footprints and trails (LVL)** and **Level nameplates**
+have separate switches. By default, footprint cores and trail dots respond to the measured level
+and the numbers above the cubes stay hidden. Element labels and silent-object fading start on,
+and the meter bank starts off. The player remembers each choice. Learn how to read the displays in the
 [manual](docs/MANUAL.en.md#visual-settings).
 
 On the stage, choose **Queue**, **Bitstream details** or **Diagnostics** to switch tracks or inspect playback
-in the sidebar. Press the same button again or press `Esc` to return to the large cover. Details and diagnostics
-can also open in separate windows. On the playlists page, **Bitstream details** opens a window for the selected file.
+in the sidebar. Press the same button again or press `Esc` to return to the large cover. Bitstream details
+can also open in a separate window. On the playlists page, **Bitstream details** opens a window for the selected file.
 
 ## Choosing a playback mode
 
@@ -179,7 +184,7 @@ live and do not interrupt decoding of the current track.
 | **Automatic** (default) | all | Object passthrough on Windows, system spatial audio on macOS |
 | **Windows object passthrough** | Windows | Sends objects or discrete channels to Windows Spatial Audio. When dynamic slots run short, discrete channels use matching static speakers |
 | **System spatial audio** | macOS / Windows | Discrete channels follow the input layout. Object audio uses the selected speaker bed. 7.1.4 and SAF VBAP by default. Triple Balance is the alternative |
-| **Software binaural** | macOS / Windows | SAF HRTF uses SADIE II D1 by default and accepts a personal SOFA. Room uses the built-in Balanced reference listening room v1 or an imported package. It automatically resamples audio to the room’s rate when needed. |
+| **Software binaural** | macOS / Windows | SAF HRTF uses SADIE II D1 by default and accepts a personal SOFA. Room uses the built-in Balanced reference listening room v1 or an imported package. Objects can sound directly in the room or be mixed to 7.1.4, 9.1.6 or 22.2 virtual speakers first. It automatically resamples audio to the room’s rate when needed. |
 
 **Not sure which to pick?** To check that a file plays at all, switch to **Software binaural**: it only
 needs ordinary headphones, and depends on neither a system setting nor how many object slots a device
@@ -199,7 +204,7 @@ tracking and listener orientation are all in the
 | Decode | ✅ | ✅ | ✅ |
 | Playback | passthrough / system spatial / binaural | system spatial / binaural | ❌ |
 | 3D scene | ✅ | ✅ | ✅ (silent preview on the real timeline) |
-| Head tracking | PoseBridge BLE/USB or manual | PoseBridge BLE/USB, AirPods (in a proper `.app`) or manual | — |
+| Head tracking | OSC, PoseBridge BLE/USB or manual | OSC, PoseBridge BLE/USB, AirPods (in a proper `.app`) or manual | — |
 
 Keep Windows 11 up to date for fuller spatial audio support. Windows 10's spatial audio limits are
 described in the next section.
@@ -234,7 +239,7 @@ is short of.
 ## FAQ
 
 **Why is there no sound?**
-Check the status line and the diagnostics window first. A decode failure means this file's AC-4
+Check the warning on the stage and its **Status** tab first. A decode failure means this file's AC-4
 flavor or APAC layout (HOA, for instance) is not supported yet; an unavailable output usually means the playback mode does not match
 the device. Windows object passthrough needs a device with enough dynamic-object slots (see above).
 To check the file itself first, switch to **Software binaural** — it only needs ordinary headphones.

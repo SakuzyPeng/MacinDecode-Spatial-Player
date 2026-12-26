@@ -269,6 +269,57 @@ fn timeline_at(
     timeline
 }
 
+/// Visit a source's position at the trim point, at each change and throughout
+/// any motion. A screen-reference change takes effect at its own sample and
+/// does not interrupt a running position ramp. Skip the gaps between events
+/// when stationary.
+#[cfg(macinrender_output)]
+pub(crate) fn visit_positions(
+    block: &DecodedSceneBlock,
+    object: &SceneObjectPcm,
+    offset: u32,
+    mut visit: impl FnMut(u32, SpatialPosition, bool),
+) {
+    let mut timeline = StateTimeline {
+        state: object.initial_state(),
+        position: None,
+        gain: None,
+    };
+    let mut events = block
+        .metadata_updates()
+        .iter()
+        .copied()
+        .filter(|u| {
+            u.element_id() == object.element_id()
+                && u.changed_fields() & (FIELD_POSITION | FIELD_SCREEN_FACTOR) != 0
+        })
+        .peekable();
+    let mut at = offset;
+    let mut previous = None;
+    while at < block.duration_frames() {
+        while let Some(event) = events.next_if(|u| u.offset_frames() <= at) {
+            timeline.apply(event);
+        }
+        if let Some(state) = timeline.at(at)
+            && let Some(p) = state.position()
+            && previous != Some((p, state.screen_reference()))
+        {
+            visit(at, p, state.screen_reference());
+            previous = Some((p, state.screen_reference()));
+        }
+        if timeline.position.is_some_and(|r| {
+            at < r.start_frame.saturating_add(r.duration_frames)
+                && r.from.position() != r.to.position()
+        }) {
+            at += 1;
+        } else if let Some(event) = events.peek() {
+            at = event.offset_frames();
+        } else {
+            break;
+        }
+    }
+}
+
 /// Resume each running field after a clipped prefix. A later tracking-only
 /// event must not hide an earlier position/gain target.
 #[cfg(any(macinrender_output, feature = "openjoc"))]

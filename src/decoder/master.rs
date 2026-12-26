@@ -132,8 +132,8 @@ impl Stream {
                 return Err("Incomplete PCM during ADM bed scan".into());
             }
             for frame in self.pcm.chunks_exact(width) {
-                for (hit, sample) in found.iter_mut().zip(frame.chunks_exact(3)) {
-                    *hit |= sample != [0, 0, 0];
+                for (hit, sample) in found.iter_mut().zip(frame.as_chunks::<3>().0) {
+                    *hit |= *sample != [0, 0, 0];
                 }
             }
             remaining -= n as u64;
@@ -379,7 +379,7 @@ mod tests {
             Input::Master(&file),
             t,
             None,
-            true,
+            offline::Pictures::Scene,
             &std::sync::atomic::AtomicBool::new(false),
             |event| {
                 if let Event::Picture(index, picture) = event {

@@ -33,6 +33,7 @@ mod preferences;
 mod room_package;
 mod scene3d;
 mod scene_view;
+mod shortcuts;
 mod skin_library;
 mod theme;
 mod ui_kit;
@@ -124,6 +125,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let mut app = app::PlayerApp::new(creation_context, directory.clone());
             if options.smoke {
                 app.smoke = Some(install_check::WindowSmoke::new(directory.path.clone()));
+            } else {
+                #[cfg(spatial_output)]
+                app.attach_media_controls(creation_context);
             }
             Ok(Box::new(app))
         }),

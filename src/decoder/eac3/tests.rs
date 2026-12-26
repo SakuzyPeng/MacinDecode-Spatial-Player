@@ -444,7 +444,12 @@ fn unbound_bed_plays_the_full_i0_presentation() {
     assert_eq!(source.codec().unwrap(), MediaCodec::Eac3);
     let report = inspect(source).unwrap();
     assert!(report.render_text().contains("JOC compatibility 5.1"));
-    assert!(report.render_text().contains("declared 12"));
+    // 0.23 recognizes the legacy bed syntax. The carrier still has no
+    // admitted object binding, so it must take the independent I0 path.
+    assert!(report.fields.iter().any(|(field, reason)| {
+        field == "I0 compatibility playback"
+            && reason == "OpenJOC does not admit object binding for this carrier profile"
+    }));
     let mut player = DecoderController::new();
     player.ensure_open(&path);
     let mut end = 0;

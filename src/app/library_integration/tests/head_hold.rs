@@ -22,6 +22,7 @@ fn stage_device_head_and_loudness_menus_align_and_apply_the_selected_values() {
     use crate::preferences::LevelingMode;
     let dir = tempfile::tempdir().unwrap();
     let (mut app, ctx) = open(dir.path());
+    ctx.enable_accesskit();
     crate::theme::install(&ctx);
     settle(&mut app, &ctx);
     app.shell.enter_stage();
@@ -55,7 +56,9 @@ fn stage_device_head_and_loudness_menus_align_and_apply_the_selected_values() {
     let head = visible_label(&frame, &HeadSource::Manual.tag()).center();
     click_widget(&mut app, &ctx, head, 0.3);
     let menu = ui_frame(&mut app, &ctx, 0.4, vec![]);
-    let fixed = visible_label(&menu, &HeadSource::Off.name()).center();
+    // Until the tracker publishes its first manual pose the status cell can
+    // also say "Fixed orientation". Click the menu control by its accessible name.
+    let fixed = named(&menu, &HeadSource::Off.name());
     click_widget(&mut app, &ctx, fixed, 0.5);
     assert_eq!(app.output.settings().head_source, HeadSource::Off);
     assert_eq!(app.preferences.volume_leveling, LevelingMode::Wait);
@@ -71,7 +74,7 @@ fn stage_device_head_and_loudness_menus_align_and_apply_the_selected_values() {
         0.8,
     );
     let menu = ui_frame(&mut app, &ctx, 0.9, vec![]);
-    let default = visible_label(&menu, &tr::device_system_default()).center();
+    let default = named(&menu, &tr::device_system_default());
     click_widget(&mut app, &ctx, default, 1.1);
     assert_eq!(
         app.output.settings().stereo_device,
@@ -138,7 +141,8 @@ fn check_scene_recenter(mode: SpatialBackendKind) {
     let frame = ui_frame(&mut app, &context, 0.1, vec![]);
     let button =
         center(&frame, "Recenter").unwrap_or_else(|| panic!("missing Recenter in {mode:?}"));
-    assert!(button.x > center(&frame, "Head locked").unwrap().x);
+    let counter = ["Head locked", "Head"].map(|name| center(&frame, name));
+    assert!(button.x > counter.into_iter().flatten().next().unwrap().x);
     assert!(button.y < shell::TOP_BAND);
     click_widget(&mut app, &context, button, 0.2);
     until(&mut app, &context, |a| {
@@ -191,6 +195,67 @@ fn a_temporary_hold_preserves_the_saved_source_and_manual_pose() {
         let head = app.output.head_snapshot();
         head.status == HeadStatus::Manual && (head.pose.euler()[0] - angles[0]).abs() < 0.01
     });
+}
+
+#[test]
+fn osc_reopens_the_saved_port_without_reusing_the_reference_or_losing_manual_angles() {
+    use std::net::{Ipv4Addr, UdpSocket};
+
+    let directory = tempfile::tempdir().unwrap();
+    let (mut app, context) = open(directory.path());
+    settle(&mut app, &context);
+    configure(
+        &mut app,
+        &context,
+        SpatialBackendKind::SafBinaural,
+        HeadSource::Manual,
+    );
+    app.apply_head_command(Command::Turn([15., 0., 0.]), &context);
+    let sender = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let target = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let mut settings = app.output.settings().clone();
+    settings.head_source = HeadSource::Osc;
+    settings.osc.port = target.port();
+    settings.osc.smoothing_ms = 0;
+    settings.osc.max_age_ms = 500;
+    assert!(!app.output.settings().needs_rebuild(&settings));
+    app.change_output_settings(settings, &context);
+    let send = |app: &mut PlayerApp, context: &egui::Context| {
+        until(app, context, |app| {
+            app.output.head_snapshot().status == HeadStatus::OscWaiting
+        });
+        let mut packet = [0u8; 28];
+        packet[..16].copy_from_slice(b"/ypr\0\0\0\0,fff\0\0\0\0");
+        packet[16..20].copy_from_slice(&30.0_f32.to_be_bytes());
+        sender.send_to(&packet, target).unwrap();
+        until(app, context, |app| {
+            let head = app.output.head_snapshot();
+            head.status == HeadStatus::OscActive && (head.pose.euler()[0] - 30.).abs() < 0.001
+        });
+    };
+    send(&mut app, &context);
+    app.apply_head_command(Command::Recenter, &context);
+    until(&mut app, &context, |app| {
+        app.output.head_snapshot().pose.euler()[0].abs() < 0.001
+    });
+    app.flush_persistence();
+    app.library.shutdown();
+    drop(app);
+
+    let (mut app, context) = open(directory.path());
+    settle(&mut app, &context);
+    assert_eq!(app.output.settings().head_source, HeadSource::Osc);
+    assert_eq!(app.output.settings().osc.port, target.port());
+    assert!((app.preferences.manual_head[0] - 15.).abs() < 0.001);
+    send(&mut app, &context);
+    app.apply_head_command(Command::Source(HeadSource::Manual), &context);
+    until(&mut app, &context, |app| {
+        app.output.head_snapshot().status == HeadStatus::Manual
+    });
+    UdpSocket::bind(target).unwrap();
 }
 
 #[cfg(posebridge_input)]

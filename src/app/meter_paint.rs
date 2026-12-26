@@ -4,6 +4,7 @@ use super::{
     plate_alpha, readout_decibels,
 };
 use crate::{
+    lyrics::layout::ease,
     scene_view::{LFE_METER_SLOT, LfeView, ObjectView},
     scene3d, theme,
 };
@@ -273,6 +274,21 @@ fn draw_meter_track(
     fill
 }
 
+/// Nearer ahead of the eye than this, a plate would swing across the picture
+/// with the least turn of the head.
+const NAMEPLATE_NEAR: f32 = 0.12;
+
+/// How much of a plate has to go so as not to cover what is read behind it:
+/// all of it once half of it is over that area.
+fn coverage(area: egui::Rect, plate: egui::Rect) -> f32 {
+    let over = area.intersect(plate);
+    if over.is_positive() {
+        ease(2.0 * over.area() / plate.area())
+    } else {
+        0.0
+    }
+}
+
 #[allow(
     clippy::too_many_arguments,
     reason = "optional protected area shares the scene projection"
@@ -285,7 +301,7 @@ pub(crate) fn nameplates(
     room: Option<scene3d::switch::InRoom<'_>>,
     readout: MeterReadout,
     scale: f32,
-    protected: Option<egui::Rect>,
+    protected: Option<(egui::Rect, f32)>,
 ) {
     let style = MeterPainter::new(painter, scale);
     let pad = scene3d::params::NAMEPLATE_PAD_POINTS * scale;
@@ -296,36 +312,42 @@ pub(crate) fn nameplates(
     // Without a depth buffer this is the only ordering available, and it is
     // at least the ordering the objects themselves have.
     let direction = camera.direction();
+    let eye = camera.eye(stage.aspect_ratio());
     let mut plates: Vec<_> = objects
         .iter()
         .filter(|object| object.active)
         .filter_map(|object| {
-            let ([x, y, z], height) = nameplate_anchor(object, room)?;
+            let ([x, y, z], height) = nameplate_anchor(object, room, camera.entered())?;
             let depth = x * direction[0] + y * direction[1] + z * direction[2];
             let point = [x, y + height / 2.0 + scene3d::params::NAMEPLATE_OFFSET, z];
-            Some((depth, point, object))
+            // From among the objects each is at a distance of its own, and the
+            // ones behind have no place in the picture to be named at.
+            let (depth, clear) = match eye {
+                Some(eye) if eye.depth(point) <= NAMEPLATE_NEAR => return None,
+                Some(eye) => (-eye.away(point), 1.0 - eye.crowding([x, y, z])),
+                None => (depth, 1.0),
+            };
+            Some((depth, point, object, clear))
         })
         .collect();
     plates.sort_by(|(left, ..), (right, ..)| left.total_cmp(right));
 
     let painter = painter.with_clip_rect(stage);
-    for (_, point, object) in plates {
+    for (_, point, object, clear) in plates {
         let anchor = camera.project(point, stage);
+        let plate = egui::Rect::from_min_size(
+            egui::pos2(anchor.x - plate_width / 2.0, anchor.y - plate_height),
+            egui::vec2(plate_width, plate_height),
+        );
+        let covering = protected.map_or(0.0, |(area, amount)| amount * coverage(area, plate));
         // A plate that says nothing but -∞ forever is what crowds the
         // view, so it steps back as soon as it has nothing to report and,
         // once the fade has carried it all the way out, is not laid out at
         // all. The count above the stage is where that object is accounted
         // for from then on.
         let silent = object.loudness == 0.0;
-        let alpha = plate_alpha(silent, object.presence);
+        let alpha = plate_alpha(silent, object.presence) * clear * (1.0 - covering);
         if alpha <= 0.0 {
-            continue;
-        }
-        let plate = egui::Rect::from_min_size(
-            egui::pos2(anchor.x - plate_width / 2.0, anchor.y - plate_height),
-            egui::vec2(plate_width, plate_height),
-        );
-        if protected.is_some_and(|r| r.intersects(plate)) {
             continue;
         }
         painter.rect_filled(plate, (2.5 * scale).round(), fade(theme::INK, 0.70 * alpha));
@@ -362,5 +384,57 @@ pub(crate) fn nameplates(
             0.0,
             fade(theme::ACCENT, alpha),
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scene3d::{camera::Camera, scene::SceneObject};
+    use egui::{Rect, pos2, vec2};
+
+    #[test]
+    fn a_plate_gives_way_to_what_is_read_behind_it_by_degrees() {
+        let ctx = egui::Context::default();
+        let object = SceneObject {
+            active: true,
+            gain: 1.,
+            loudness: 0.5,
+            presence: 1.,
+            ..Default::default()
+        };
+        let stage = Rect::from_min_size(egui::Pos2::ZERO, vec2(800., 600.));
+        // The opacity and the area of the plate itself.
+        let plate = |protected| {
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                nameplates(
+                    ui.painter(),
+                    &Camera::default(),
+                    stage,
+                    std::slice::from_ref(&object),
+                    None,
+                    MeterReadout::Fast,
+                    1.,
+                    protected,
+                );
+            });
+            output.textures_delta.clear();
+            output.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Rect(r) => Some((r.fill.a(), r.rect)),
+                _ => None,
+            })
+        };
+        let (whole, area) = plate(None).unwrap();
+        let below = |depth: f32| {
+            let top = area.bottom() - depth * area.height();
+            Rect::from_min_max(pos2(0., top), stage.max)
+        };
+        let shown = |depth, amount| plate(Some((below(depth), amount))).map_or(0, |(a, _)| a);
+        assert_eq!((shown(-0.1, 1.), shown(1., 0.)), (whole, whole));
+        let partly = [0.1, 0.2, 0.3, 0.4].map(|depth| shown(depth, 1.));
+        assert!(partly[0] < whole && partly[3] > 0 && partly.is_sorted_by(|a, b| a > b));
+        assert_eq!((shown(0.5, 1.), shown(1., 1.)), (0, 0));
+        // Over the line altogether it follows the rest, as its cube does.
+        assert!(shown(1., 0.5).abs_diff(whole / 2) < 2);
     }
 }

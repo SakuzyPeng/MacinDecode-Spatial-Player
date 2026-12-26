@@ -25,6 +25,10 @@ mode-automatic = Automatic
 mode-windows-passthrough = Windows object passthrough
 mode-system-spatial = System spatial audio
 mode-software-binaural = Software binaural
+mode-automatic-short = Auto
+mode-windows-passthrough-short = Objects
+mode-system-spatial-short = System
+mode-software-binaural-short = Binaural
 
 ## The source sidebar.
 
@@ -46,7 +50,7 @@ scene-diagnostics = Playback diagnostics
 scene-options-warning = Scene options · output compatibility warning
 scene-options = Scene options and diagnostics
 scene-recenter = Recenter
-scene-recenter-hint = Recenter listening direction (R)
+scene-recenter-hint = Recenter listening direction
 scene-fallback-objects = { $count } object(s) use fixed-scene fallback · see diagnostics
 scene-head-unsupported = This output cannot keep individual sounds attached to your head.
 scene-use-binaural = Use software binaural
@@ -69,25 +73,18 @@ camera-iso = ISO
 camera-top = TOP
 camera-back = BACK
 camera-side = SIDE
+camera-listener = POV
+camera-listener-hint-turns = Drag to turn the view and the sound together. Release to keep that direction. Double-click to face front
+camera-listener-hint-tracking = The camera follows your head. Drag to adjust the view while sound keeps following the sensor. Double-click to realign
+camera-listener-hint-view = Drag to look around. Release to keep that direction. Double-click to face front
 camera-reset = RESET
+camera-next-hint = { $key } goes to the next view
 camera-view = View
 camera-to-perspective = Switch to perspective projection
 camera-to-orthographic = Switch to orthographic projection
 
-## The metric strip above the stage.
+## Decoder status.
 
-metric-objects = Objects
-metric-presentation = presentation { $index }
-metric-lfe = LFE
-metric-lfe-channel = Channel 0
-metric-position = Position
-metric-position-ready = READY
-metric-position-wait = WAIT
-metric-oamd-pending = OAMD pending
-metric-updates = { $count } in-frame updates
-metric-buffer = Buffer
-metric-buffer-offline = Scene FIFO offline
-metric-buffer-frames = { $buffered } / { $capacity } frames
 phase-unavailable = Unavailable
 phase-idle = Idle
 phase-opening = Opening
@@ -118,6 +115,8 @@ bank-row-clipped = clipped: a sample reached full scale
 
 transport-previous = Previous playlist item
 transport-next = Next playlist item
+transport-backward = Back 5 seconds
+transport-forward = Forward 5 seconds
 transport-play = Play
 transport-pause = Pause
 transport-mute = Mute

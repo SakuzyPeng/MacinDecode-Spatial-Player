@@ -223,18 +223,13 @@ fn several_arguments_land_in_their_own_places() {
         tr::device_too_small(4, 9),
         "Needs 9 dynamic objects; endpoint provides 4"
     );
-    assert_eq!(tr::metric_buffer_frames(3, 8), "3 / 8 frames");
     assert_eq!(
-        tr::decoder_ready(300, 1, 12),
-        "Decoder ready: 12 objects + 1 LFE, 300 ms buffered"
+        tr::decoder_buffering(120, 300),
+        "Decoder buffered 120 / 300 ms"
     );
     assert_eq!(
-        tr::decoder_ended(2000, "a.m4a", 60),
-        "Decoded a.m4a to end: 60 AUs, 2000 ms of scene PCM"
-    );
-    assert_eq!(
-        tr::output_playing(16, 480, 2),
-        "Spatial playback at frame 480: 16 object buffers, 2 underruns"
+        tr::decoder_failed("no sync", "a.m4a"),
+        "Decode failed for a.m4a: no sync. Press Play to retry from the beginning."
     );
     assert_eq!(tr::diag_scene_elements_value(1, 12), "12 objects + 1 LFE");
     assert_eq!(
@@ -244,8 +239,8 @@ fn several_arguments_land_in_their_own_places() {
     assert_eq!(tr::diag_scene_objects_value(3, 16), "3 active / 16 total");
     assert_eq!(tr::room_layout_tab(11, "7.1.4"), "7.1.4 (11 ch)");
     assert_eq!(
-        tr::room_lfe_note(22, "22.2", "LFE1/LFE2"),
-        "22.2 · 22 full-range + LFE1/LFE2"
+        tr::room_lfe_note(22, "LFE1/LFE2"),
+        "22 full-range + LFE1/LFE2"
     );
     assert_eq!(
         tr::room_unit_pulled("ear level, overhead", "1.80"),
@@ -284,10 +279,6 @@ fn several_arguments_land_in_their_own_places() {
     assert_eq!(
         tr::hptf_reading_value(2, "Q", "0.7", "0.71"),
         "Reading filter 2's Q as 0.7, but the renderer reads 0.71."
-    );
-    assert_eq!(
-        tr::output_playing_queued(480, 1024, 2),
-        "Spatial playback at frame 480: 1024 queued output frames, 2 underruns"
     );
 }
 

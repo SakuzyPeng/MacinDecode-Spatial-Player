@@ -1,6 +1,6 @@
 //! The trim points are absolute source samples. Only the preview cursor
 //! uses clip-relative video frames, just like the offline compositor.
-use super::{Config, Timeline, Window, theme, timecode, ui_kit};
+use super::{Config, Timeline, Window, panel, rows, theme, timecode, ui_kit};
 use crate::i18n::tr;
 use eframe::egui::{self, Align, Layout, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
 
@@ -39,6 +39,15 @@ fn parse_position(text: &str) -> Option<f64> {
         text.parse::<f64>().ok()?
     };
     (value.is_finite() && value >= 0.).then_some(value)
+}
+
+const TRANSPORT: f32 = 42.;
+const SCRUBBER: f32 = 36.;
+const READOUT: f32 = 40.;
+const MOTION: f32 = 36.;
+
+pub(super) fn height(width: f32) -> f32 {
+    TRANSPORT + SCRUBBER + READOUT + if width < 690. { MOTION } else { 0. }
 }
 
 impl Window {
@@ -121,12 +130,15 @@ impl Window {
     }
 
     pub(super) fn transport(&mut self, ui: &mut Ui, c: &Config, page: bool) -> bool {
-        let narrow = ui.available_width() < 552.;
+        let narrow = ui.available_width() < 580.;
+        let separate_motion = ui.available_width() < 690.;
         let mut trimming = false;
         ui.add_enabled_ui(self.job.is_none(), |ui| {
-            ui.spacing_mut().item_spacing = vec2(4., 4.);
-            ui.spacing_mut().button_padding.x = 5.;
-            ui_kit::horizontal_controls(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.;
+            let controls = rows::ruled_band(ui, TRANSPORT, theme::RULE_SOFT);
+            panel::inline(ui, controls.shrink2(vec2(10., 0.)), |ui| {
+                ui.spacing_mut().item_spacing.x = 4.;
+                ui.spacing_mut().button_padding.x = 4.;
                 let t = self.timeline(c);
                 if ui_kit::secondary_button(ui, "−1f")
                     .on_hover_text(tr::export_previous_frame())
@@ -185,22 +197,20 @@ impl Window {
                     }
                 });
             });
-            trimming = self.trim_timeline(ui, c);
-            ui_kit::horizontal_controls(ui, |ui| {
-                trimming |= self.trim_field(ui, c, Target::In);
-                trimming |= self.trim_field(ui, c, Target::Out);
-                let t = self.timeline(c);
-                ui_kit::badge(
-                    ui,
-                    &tr::export_duration(elapsed((t.end - t.start) as f64 / f64::from(t.rate))),
-                    ui_kit::BadgeTone::Neutral,
-                );
-                if self.clip && ui_kit::secondary_button(ui, &tr::export_reset_clip()).clicked() {
-                    self.bounds = [0, self.total];
-                    self.retime(t, c);
-                }
-            });
-            ui.horizontal(|ui| {
+            let scrub = rows::ruled_band(ui, SCRUBBER, theme::RULE_SOFT);
+            let mut timeline = rows::child(ui, scrub.shrink2(vec2(10., 4.)));
+            trimming = self.trim_timeline(&mut timeline, c);
+            let summary = rows::ruled_band(ui, READOUT, theme::RULE_SOFT);
+            let (fields, motion) = if separate_motion {
+                (summary, rows::ruled_band(ui, MOTION, theme::RULE_SOFT))
+            } else {
+                let [fields, motion] = rows::cut(ui, summary, 430.);
+                (fields, motion)
+            };
+            trimming |= self.readouts(ui, fields, c);
+            panel::inline(ui, motion.shrink2(vec2(9., 0.)), |ui| {
+                ui.spacing_mut().item_spacing.x = 4.;
+                ui.spacing_mut().button_padding.x = 4.;
                 if !page {
                     self.motion_readout(ui, c, self.timeline(c));
                 }
@@ -211,6 +221,43 @@ impl Window {
                 }
             });
         });
+        trimming
+    }
+
+    /// Slot sizes do not change while an endpoint is being edited.
+    fn readouts(&mut self, ui: &mut Ui, area: Rect, c: &Config) -> bool {
+        let [first, rest] = rows::cut(ui, area, 112.);
+        let [second, rest] = rows::cut(ui, rest, 112.);
+        let mut trimming = false;
+        for (cell, target) in [(first, Target::In), (second, Target::Out)] {
+            trimming |= panel::inline(ui, cell.shrink2(vec2(6., 0.)), |ui| {
+                ui.spacing_mut().item_spacing.x = 3.;
+                ui.spacing_mut().button_padding.x = 2.;
+                ui.spacing_mut().interact_size.x = 0.;
+                self.trim_field(ui, c, target)
+            });
+        }
+        let t = self.timeline(c);
+        let duration = tr::export_duration(elapsed((t.end - t.start) as f64 / f64::from(t.rate)));
+        let value = if self.clip {
+            let [value, clear] = rows::tail(ui, rest, 86.);
+            if rows::action(
+                ui,
+                clear,
+                &tr::export_reset_clip(),
+                rows::Style::Plain,
+                true,
+            )
+            .clicked()
+            {
+                self.bounds = [0, self.total];
+                self.retime(t, c);
+            }
+            value
+        } else {
+            rest
+        };
+        rows::text(ui, value, &duration, theme::LABEL);
         trimming
     }
 
@@ -375,14 +422,7 @@ impl Window {
         let seconds = self.frame as f64 / f64::from(c.fps);
         let current = camera(seconds);
         let (wave, _) = ui.allocate_exact_size(
-            vec2(
-                if ui.available_width() < 500. {
-                    100.
-                } else {
-                    144.
-                },
-                22.,
-            ),
+            vec2((ui.available_width() - 156.).clamp(62., 120.), 22.),
             Sense::hover(),
         );
         let painter = ui.painter();
@@ -701,8 +741,8 @@ mod tests {
             let area = Rect::from_min_size(
                 Pos2::ZERO,
                 vec2(
-                    width - (width * 0.4_f32).min(430.) - 24.,
-                    height - 102. - 24.,
+                    width - (width * 0.4_f32).min(430.),
+                    height - crate::app::shell::BOTTOM_BAND,
                 ),
             );
             let mut raw = egui::RawInput {

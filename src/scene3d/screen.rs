@@ -2,10 +2,10 @@
 //! its aim is the renderer's acoustic screen reference.
 use super::{
     camera::Camera,
+    listener::Eye,
     mesh::{MeshBuilder, Rgb, ViewContext},
     params,
-    room::RoomView,
-    scene::PANNER_BOX,
+    scene::{PANNER_BOX, standing_in},
     switch::{InRoom, mix, mix3},
 };
 use crate::lyrics::layout::{Frame, Plane, ease, rect};
@@ -32,9 +32,10 @@ pub struct Board {
     rim: f32,
     dark: bool,
     pub cut: Option<Cutout>,
-    reading: Option<[Pos2; 4]>,
+    /// Where the lyrics or the album are read, and how far objects in front of
+    /// that have to fade.
+    reading: Option<([Pos2; 4], f32)>,
     viewport: Rect,
-    fade_strength: f32,
     pub(super) opacity: f32,
     strength: f32,
 }
@@ -56,6 +57,16 @@ fn niche_bounds(lo: [f32; 3], hi: [f32; 3], album: bool, full: f32) -> (f32, f32
     (f32::midpoint(lo[0], hi[0]), width, bottom, top)
 }
 
+/// Restore both the cube and its plate at grazing angles. The listener
+/// can also turn until the nearest edge is level with the eye.
+fn display_visibility(eye: Option<&Eye>, facing: f32, centre: f32, width: f32, z: f32) -> f32 {
+    let ahead = eye.map_or(1., |eye| {
+        let nearest = [-1., 1.].map(|side| eye.depth([centre + side * width * 0.5, 0., z]));
+        ease(nearest[0].min(nearest[1]) / 0.25)
+    });
+    ease(facing / 0.12) * ahead
+}
+
 /// Derive a framing camera without changing the user's camera. One matrix
 /// drives objects, label positions, texture corners and pointer hit testing.
 pub fn place(
@@ -64,11 +75,13 @@ pub fn place(
     layer: Option<&mut Frame>,
     page: usize,
 ) -> (Camera, Option<Board>) {
+    let camera = camera.of_listener(standing_in(room).unit);
     let Some(layer) = layer else {
         return (camera, None);
     };
     let p = layer.pose;
     layer.wall_opacity = 1.;
+    layer.fade_strength = 1.;
     if layer.album_plane.take().is_some() {
         layer.cover = None;
     }
@@ -91,13 +104,17 @@ pub fn place(
     let aspect = layer.aspect * layer.scene_uv.aspect_ratio();
     let camera = camera.frame_display(aspect, [hi[0] - lo[0], hi[1] - lo[1], depth], strength);
     let direction = camera.direction();
-    let facing = direction[2];
+    let eye = camera.eye(aspect);
+    // From far away the wall faces whoever looks from its side of the room; an
+    // eye near it, whichever side of it that is on.
+    let facing = eye.map_or(direction[2], |eye| eye.position[2] - z);
     if let Some(room) = room {
-        let opacity = RoomView::surface_opacity(Surface::Front, direction);
+        let opacity = room.view.opacity(Surface::Front, direction, eye.as_ref());
         layer.wall_opacity = mix(1., opacity, room.stages().rise);
     }
     if facing < -0.0001 {
         layer.visible = album || strength < 1.;
+        layer.fade_strength = 0.;
         return (camera, None);
     }
     let rim = (thickness * 0.35)
@@ -133,10 +150,10 @@ pub fn place(
         layer.arrange(page);
     }
     let canvas = rect(0., 0., layer.aspect, 1.);
-    let reading = if album && layer.album_plane.is_none() {
-        None
+    layer.fade_strength = if album && layer.album_plane.is_none() {
+        0.
     } else {
-        layer.protected_quad(canvas)
+        strength * layer.wall_opacity * display_visibility(eye.as_ref(), facing, centre, width, z)
     };
     let board = Board {
         centre,
@@ -153,11 +170,8 @@ pub fn place(
             bottom,
             top,
         }),
-        reading,
+        reading: layer.protected_quad(canvas),
         viewport: layer.scene_rect(canvas),
-        // Restore opacity before the front wall is cut away, including in
-        // perspective where the glass can still project to a visible sliver.
-        fade_strength: strength * ease(facing / 0.12) * layer.wall_opacity,
         opacity: layer.wall_opacity,
         strength,
     };
@@ -268,8 +282,8 @@ impl Board {
             );
         }
     }
-    /// Approximate the fraction of a projected cube covering the current
-    /// line. Work in screen space so a grazing view cannot turn a small
+    /// Approximate the fraction of a projected cube covering the place of the
+    /// current line. Work in screen space so a grazing view cannot turn a small
     /// camera movement into a jump across the display's local coordinates.
     #[allow(
         clippy::cast_possible_truncation,
@@ -277,11 +291,19 @@ impl Board {
         reason = "the fade removes at most 207 of 255 alpha levels"
     )]
     pub(super) fn object_fade(&self, camera: &Camera, position: [f32; 3]) -> u8 {
-        let Some(corners) = self.reading else {
+        let Some((corners, amount)) = self.reading else {
             return 0;
         };
+        let shape = self.viewport.aspect_ratio();
+        if !camera.faces(position, shape) {
+            return 0;
+        }
         let centre = camera.project(position, self.viewport);
-        let edge = params::OBJECT_EDGE * self.viewport.height() / camera.ortho_height();
+        // How large the cube is drawn, wherever it is seen from.
+        let height = camera.eye(shape).map_or(camera.ortho_height(), |eye| {
+            2. * eye.slope * eye.depth(position)
+        });
+        let edge = params::OBJECT_EDGE * self.viewport.height() / height;
         let inside = |i: usize| {
             let inward = (corners[i] - corners[(i + 1) % 4]).rot90().normalized();
             ease(0.5 + (centre - corners[i]).dot(inward) / edge)
@@ -289,7 +311,7 @@ impl Board {
         // Opposing edges converge as the display turns edge-on.
         let vertical = (inside(0) + inside(2) - 1.).max(0.);
         let horizontal = (inside(1) + inside(3) - 1.).max(0.);
-        (207. * self.fade_strength * vertical * horizontal).round() as u8
+        (207. * amount * vertical * horizontal).round() as u8
     }
 }
 
@@ -297,6 +319,7 @@ impl Board {
 mod tests {
     use super::*;
     use crate::lyrics::{Assets, LyricsDocument, Mode, Style, layout::Pose};
+    use crate::scene3d::room::RoomView;
     fn song(art: bool) -> std::sync::Arc<Assets> {
         std::sync::Arc::new(Assets {
             title: "Album display".into(),
@@ -342,8 +365,12 @@ mod tests {
             if outside {
                 assert!(board.is_none());
             } else {
-                assert!((board.unwrap().opacity - opacity).abs() < 1e-6);
+                let board = board.unwrap();
+                assert!((board.opacity - opacity).abs() < 1e-6);
                 assert!((frame.wall_opacity - opacity).abs() < 1e-6);
+                let (_, amount) = frame.protected(rect(0., 0., 1700., 1000.)).unwrap();
+                assert!((amount - opacity).abs() < 1e-6);
+                assert!((board.reading.unwrap().1 - amount).abs() < 1e-6);
             }
             let expected = if outside || mode == Mode::Subtitles {
                 1.
@@ -352,6 +379,17 @@ mod tests {
             };
             assert!((frame.display_alpha() - expected).abs() < 1e-6);
         }
+        // At a grazing angle the projected rectangle can still hide an
+        // entire plate, even though the display has almost disappeared.
+        let style = Style {
+            mode: Mode::Screen,
+            ..Default::default()
+        };
+        let mut frame = Frame::new(song(true), style, Pose::of(style), 1000, 0, 16. / 9.);
+        let (_, board) = place(camera.with_angles(87., 0.), room, Some(&mut frame), 0);
+        let (area, amount) = frame.protected(rect(0., 0., 1920., 1080.)).unwrap();
+        assert!(area.width() > 25. && amount > 0. && amount < 0.05);
+        assert!((board.unwrap().reading.unwrap().1 - amount).abs() < 1e-6);
     }
 
     #[test]
@@ -402,6 +440,108 @@ mod tests {
     }
 
     #[test]
+    fn objects_stay_out_of_the_way_from_line_to_line_and_come_back_in_a_long_rest() {
+        // A line without a translation, short rests, an empty cue, and then
+        // five seconds without a word.
+        let lyrics = "[00:01]one[00:02]\n[00:01]eins\n[00:02.500]two\n[00:03]three[00:04]\n\
+            [00:03]drei\n[00:04.200]\n[00:06]four[00:07]\n[00:06]vier\n\
+            [00:12]five[00:13]\n[00:12]fuenf";
+        let song = |lyrics: &str| {
+            std::sync::Arc::new(Assets {
+                lyrics: LyricsDocument::parse(lyrics.as_bytes()),
+                ..Default::default()
+            })
+        };
+        let (timed, plain) = (song(lyrics), song("one\ntwo\nthree"));
+        for (mode, reading) in [(Mode::Screen, 0.25), (Mode::Wall, 0.09)] {
+            let style = Style {
+                mode,
+                delay: 0,
+                ..Style::default()
+            };
+            let camera = Camera::default().with_angles(0., 0.);
+            let fade = |song: &std::sync::Arc<Assets>, y: f32, ms: i64| {
+                let mut layer = Frame::new(song.clone(), style, Pose::of(style), ms, 0, 1.7);
+                let (view, board) = place(camera, None, Some(&mut layer), 0);
+                board.unwrap().object_fade(&view, [0.5, y, 0.])
+            };
+            let whole = fade(&timed, reading, 1_500);
+            assert!(whole > 180, "{mode:?}: {whole}");
+            // Wherever a cube is, over the current line, the next or between.
+            for step in 0..8_u8 {
+                let y = reading - f32::from(step) * 0.05;
+                let mut previous = 0;
+                for ms in (0..14_000).step_by(5) {
+                    let now = fade(&timed, y, ms);
+                    assert!(
+                        now.abs_diff(previous) < 6,
+                        "{mode:?} {y} {ms}: {previous} {now}"
+                    );
+                    previous = now;
+                    // Nothing changes with the lines themselves.
+                    if (1_000..=7_000).contains(&ms) || (12_000..=13_000).contains(&ms) {
+                        assert_eq!(now, fade(&timed, y, 1_500), "{mode:?} {y} {ms}");
+                    }
+                    if (7_450..=11_550).contains(&ms) || ms <= 550 {
+                        assert_eq!(now, 0, "{mode:?} {y} {ms}");
+                    }
+                }
+            }
+            for ms in [775, 7_225, 11_775] {
+                let half = fade(&timed, reading, ms);
+                assert!(half.abs_diff(whole / 2) < 4, "{mode:?} {ms}: {half}");
+            }
+            // Plain text has no clock and is there to be read all the time.
+            let chosen = fade(&plain, reading, 0);
+            assert!(chosen > 100 && chosen == fade(&plain, reading, 60_000));
+        }
+    }
+
+    #[test]
+    fn the_screen_stays_clear_until_the_delayed_translation_leaves() {
+        use crate::lyrics::Translation;
+        let data = std::sync::Arc::new(Assets {
+            // A short untranslated cue finishes before the translation of "one".
+            lyrics: LyricsDocument::parse(
+                b"[00:01]one\n[00:01]eins\n[00:03]two[00:03.100]\n[00:08]three",
+            ),
+            ..Default::default()
+        });
+        let camera = Camera::default().with_angles(0., 0.);
+        for (mode, translation, delay, end) in [
+            (Mode::Screen, Translation::All, 180, 3_180),
+            (Mode::Screen, Translation::Current, 600, 3_600),
+            (Mode::Screen, Translation::All, 600, 3_600),
+            (Mode::Screen, Translation::None, 600, 3_100),
+            (Mode::Screen, Translation::Only, 600, 3_100),
+            (Mode::Wall, Translation::All, 600, 3_100),
+        ] {
+            let style = Style {
+                mode,
+                delay,
+                translation,
+                ..Default::default()
+            };
+            let sample = |ms| {
+                let mut frame = Frame::new(data.clone(), style, Pose::of(style), ms, 0, 1.7);
+                let (view, board) = place(camera, None, Some(&mut frame), 0);
+                if end > 3_100 && (3_100..end).contains(&ms) {
+                    assert!(frame.rows.iter().any(|r| r.active && r.translated));
+                }
+                let y = if mode == Mode::Wall { 0.09 } else { 0.25 };
+                board.unwrap().object_fade(&view, [0.5, y, 0.])
+            };
+            let whole = sample(2_500);
+            assert!(whole > 180);
+            for ms in (3_100..=end).step_by(10) {
+                assert_eq!(sample(ms), whole, "{mode:?} {translation:?} {ms}");
+            }
+            assert!(sample(end + 225).abs_diff(whole / 2) < 3);
+            assert_eq!(sample(end + 450), 0);
+        }
+    }
+
+    #[test]
     fn album_wall_and_subtitle_card_keep_separate_projection_and_hit_areas() {
         use crate::lyrics::layout::Target;
         let style = Style {
@@ -440,6 +580,86 @@ mod tests {
         let (_, board) = place(camera, None, Some(&mut missing), 0);
         assert!(board.is_none() && !missing.style.hides_objects());
     }
+    #[test]
+    fn the_listener_reads_and_presses_the_wall_wherever_they_look() {
+        use crate::lyrics::layout::Target;
+        use crate::scene3d::camera::Preset;
+        let style = Style {
+            mode: Mode::Wall,
+            ..Style::default()
+        };
+        let canvas = rect(12., 54., 820., 510.);
+        let mut camera = Camera::default();
+        camera.apply_preset(Preset::Listener, canvas.aspect_ratio());
+        camera.advance(9.);
+        let look = |yaw: f32, pitch: f32| {
+            let mut frame = Frame::new(
+                song(true),
+                style,
+                Pose::of(style),
+                1000,
+                0,
+                canvas.aspect_ratio(),
+            );
+            let mut camera = camera;
+            camera.look([yaw, pitch, 0.]);
+            let (camera, board) = place(camera, None, Some(&mut frame), 0);
+            (
+                camera,
+                frame,
+                board.expect("the wall is never cut away from inside"),
+            )
+        };
+
+        // Facing it, the whole display is in the picture and reads left to right.
+        let (camera, frame, board) = look(0., 0.);
+        for corner in [(0., 0.), (1., 0.), (0., 1.), (1., 1.)] {
+            let at = point(frame.plane, corner.into(), canvas);
+            assert!(canvas.contains(at), "{corner:?} is at {at:?}");
+        }
+        let line = point(frame.plane, frame.rows[0].area.center(), canvas);
+        assert_eq!(frame.hit(line, canvas), Some(Target::Line(0)));
+        let cover = point(frame.plane, frame.cover.unwrap().center(), canvas);
+        assert_eq!(frame.hit(cover, canvas), Some(Target::Cover));
+        // A cube between the listener and the line gives way, one behind does not.
+        let over = |z: f32| {
+            let [x, y] = {
+                let at = (line - canvas.center()) / (canvas.height() / 2.);
+                let eye = camera.eye(canvas.aspect_ratio()).unwrap();
+                [at.x * eye.slope, -at.y * eye.slope]
+            };
+            board.object_fade(&camera, [x * z, y * z, -z])
+        };
+        assert!(over(0.7) > 150, "{}", over(0.7));
+        assert_eq!(over(-0.7), 0);
+
+        // To the side it is still where it was, and nothing is pressed or
+        // faded by what has left the picture.
+        for yaw in [35., -35.] {
+            let (_, frame, _) = look(yaw, 10.);
+            let line = point(frame.plane, frame.rows[0].area.center(), canvas);
+            assert_eq!(
+                frame.hit(line, canvas),
+                Some(Target::Line(0)),
+                "{yaw}: {line:?}"
+            );
+        }
+        for yaw in [100., 180., -140.] {
+            let (camera, frame, board) = look(yaw, 0.);
+            for x in 0..=20_u8 {
+                for y in 0..=12_u8 {
+                    let at = canvas.min
+                        + eframe::egui::vec2(f32::from(x) / 20., f32::from(y) / 12.)
+                            * canvas.size();
+                    assert_eq!(frame.hit(at, canvas), None, "{yaw}: {at:?}");
+                    assert!(!frame.can_browse(at, canvas));
+                }
+            }
+            assert_eq!(frame.protected(canvas), None);
+            assert_eq!(board.object_fade(&camera, [0., 0., -0.7]), 0);
+        }
+    }
+
     #[test]
     fn artwork_alone_centers_on_each_display_without_a_caption_card() {
         use crate::lyrics::layout::Target;
@@ -481,7 +701,7 @@ mod tests {
                 assert!((cover.aspect_ratio() * plane.aspect - 8. / 6.).abs() < 0.001);
                 let center = point(plane, cover.center(), canvas);
                 assert_eq!(frame.hit(center, canvas), Some(Target::Cover));
-                assert!(frame.protected(canvas).unwrap().contains(center));
+                assert!(frame.protected(canvas).unwrap().0.contains(center));
             }
         }
     }
@@ -627,6 +847,7 @@ mod tests {
                 direction: camera.direction(),
                 degeneracy: 0.0,
                 world_units_per_point: 0.005,
+                eye: None,
                 ink: Rgb::from_color32(crate::theme::INK),
                 stage: Rgb::from_color32(crate::theme::STAGE),
             };

@@ -49,6 +49,64 @@ fn open_demo_export(path: &Path) -> PlayerApp {
     app
 }
 
+/// The sound of a video is binaural whatever the player's own output is, and
+/// the picture shows what plays it.
+#[test]
+fn an_export_shows_the_virtual_speakers_of_its_own_sound() {
+    use crate::backend::{BinauralRenderer, ObjectInput, SpatialBackendKind};
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    settle(&mut app, &ctx);
+    app.activate_demo(true);
+    until(&mut app, &ctx, |app| {
+        app.decoder.snapshot().metrics().is_some()
+    });
+    let mut settings = app.output.settings().clone();
+    settings.null_output = true;
+    settings.binaural_renderer = BinauralRenderer::Room;
+    settings.room_objects = ObjectInput::Speakers;
+    for (mode, on_stage) in [
+        (SpatialBackendKind::SafBinaural, true),
+        (SpatialBackendKind::SystemSpatial, true),
+        (SpatialBackendKind::SafBinaural, false),
+    ] {
+        settings.mode = mode;
+        app.output.install_settings(settings.clone());
+        app.preferences.speakers_on_stage = on_stage;
+        app.export_window = None;
+        app.open_export();
+        let window = app.export_window.as_ref().unwrap();
+        assert_eq!(window.shows_speakers(), on_stage, "{mode:?}");
+    }
+}
+
+#[cfg(feature = "openjoc")]
+#[test]
+fn opening_on_discrete_channels_keeps_the_export_choice_for_later_objects() {
+    use crate::backend::{BinauralRenderer, ObjectInput, SpatialBackendKind};
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    settle(&mut app, &ctx);
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/openjoc/48000-6ch.ec3");
+    let list = app.library.desired_browse.unwrap();
+    app.library.mutate(Mutation::Add(list, vec![path]));
+    settle(&mut app, &ctx);
+    let entry = app.library.browse.as_ref().unwrap().entries[0].id;
+    let mut settings = app.output.settings().clone();
+    settings.mode = SpatialBackendKind::SafBinaural;
+    settings.null_output = true;
+    settings.binaural_renderer = BinauralRenderer::Room;
+    settings.room_objects = ObjectInput::Speakers;
+    settings.room = crate::backend::TEST_ROOM.into();
+    app.output.install_settings(settings);
+    app.play_browsed_entry(entry);
+    app.playback_intent = false;
+    until(&mut app, &ctx, |app| app.discrete_bed().is_some());
+    assert!(!app.speakers_on_stage());
+    app.open_export();
+    assert!(app.export_window.as_ref().unwrap().shows_speakers());
+}
+
 fn settings_ui(
     app: &mut PlayerApp,
 ) -> impl FnMut(&mut Config, Option<&str>) -> HashSet<String> + '_ {

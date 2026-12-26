@@ -504,7 +504,7 @@ fn a_missing_room_hrir_can_be_reset_during_saf_playback() {
     app.settings_section = SettingsSection::Room;
     let _ = ui_frame(&mut app, &context, 0.0, vec![]);
     let page = ui_frame(&mut app, &context, 0.1, vec![]);
-    let _ = click_widget(&mut app, &context, widget(&page, "Use room default"), 0.6);
+    let _ = click_widget(&mut app, &context, widget(&page, "Room default"), 0.6);
     assert!(app.output.settings().room_hrir.is_empty());
     assert_eq!(
         app.output.settings().binaural_renderer,
@@ -548,7 +548,7 @@ fn room_field_controls_apply_and_reset_on_the_running_demo() {
     let first = ui_frame(&mut app, &context, 0.2, vec![]);
     let (_, title, _) = painted_text(&first)
         .into_iter()
-        .find(|(name, ..)| name == "ROOM PACKAGE & HRIR")
+        .find(|(name, ..)| name == "Room package")
         .unwrap();
     let pointer = title.center();
     let page_clip = egui::Rect::from_min_max(
@@ -571,9 +571,6 @@ fn room_field_controls_apply_and_reset_on_the_running_demo() {
             let position = visible.or_else(|| {
                 let nodes = &page.platform_output.accesskit_update.as_ref()?.nodes;
                 let (_, node) = nodes.iter().find(|(_, node)| node.label() == Some(label))?;
-                if matches!(label, "Enable early reflections" | "Enable late field") {
-                    assert_eq!(node.toggled(), Some(egui::accesskit::Toggled::True));
-                }
                 let b = node.bounds()?;
                 #[allow(clippy::cast_possible_truncation)]
                 let pos = egui::pos2(
@@ -603,8 +600,8 @@ fn room_field_controls_apply_and_reset_on_the_running_demo() {
         }
         panic!("Room control is unreachable: {label}");
     };
-    press(&mut app, "Enable early reflections");
-    press(&mut app, "Enable late field");
+    press(&mut app, "Early field");
+    press(&mut app, "Late field");
     assert_eq!(app.output.settings().room_levels, RoomLevels::default());
     press(&mut app, "Apply levels");
     assert!(app.output.room_switch_pending());
@@ -791,4 +788,227 @@ fn switching_room_rates_rebuilds_at_the_presented_source_position() {
         app.decoder.snapshot().metrics().unwrap().sample_rate(),
         48_000
     );
+}
+
+/// Its readings are in the diagnostics. Only a stage without sound says so.
+#[test]
+#[cfg(all(feature = "decode", any(macinrender_output, not(spatial_output))))]
+fn a_track_that_simply_plays_has_nothing_to_say() {
+    use crate::backend::OutputPhase;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    settle(&mut app, &ctx);
+    start_demo(&mut app, &ctx);
+    let quiet = |app: &PlayerApp| {
+        app.status.kind == StatusKind::Quiet
+            && app.stage_message().map(|m| m.text)
+                == app.output.snapshot().is_preview().then(tr::preview_silent)
+    };
+    let from = app.output.snapshot().playhead_frames();
+    until(&mut app, &ctx, |a| {
+        // A machine that falls behind has something to say.
+        let output = a.output.snapshot();
+        assert!(output.is_buffering() || quiet(a), "{}", a.status.text.get());
+        output.playhead_frames() > from + 24_000
+    });
+    app.output.pause();
+    app.playback_intent = false;
+    until(&mut app, &ctx, |a| {
+        a.output.snapshot().phase() == OutputPhase::Paused
+    });
+    assert!(quiet(&app));
+}
+
+#[test]
+#[cfg(all(feature = "decode", not(spatial_output)))]
+fn silent_preview_survives_decoder_updates_and_seek_notices() {
+    use crate::backend::OutputPhase;
+    use crate::decoder::{DecodeContainer, DecoderSnapshot};
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    settle(&mut app, &ctx);
+    start_demo(&mut app, &ctx);
+    app.playback_intent = false;
+    app.output.pause();
+    for phase in [OutputPhase::Paused, OutputPhase::Ready] {
+        if phase == OutputPhase::Ready {
+            app.seek_to_frame(240_000, 48_000);
+        }
+        until(&mut app, &ctx, |a| a.output.snapshot().phase() == phase);
+        let revision = app.decoder.revision();
+        until(&mut app, &ctx, |a| a.decoder.revision() > revision);
+        assert_eq!(app.output.snapshot().phase(), phase);
+        assert_eq!(app.stage_message().unwrap().text, tr::preview_silent());
+        assert!(app.notice_since.is_none());
+    }
+
+    let mut metrics = app.decoder.snapshot().metrics().unwrap().clone();
+    metrics.container = DecodeContainer::RawAc4;
+    metrics.seekable_from_frame = None;
+    for error in [None, Some("index read error")] {
+        metrics.indexing = error.is_none();
+        metrics.index_error = error.map(str::to_owned);
+        let decoder = DecoderSnapshot::progress(DecodePhase::Ready, None, metrics.clone());
+        app.status = crate::app::output_status_line(app.output.snapshot(), &decoder);
+        app.notice_since = None;
+        app.time_notice(&ctx);
+        assert_eq!(app.stage_message().unwrap().text, tr::preview_silent());
+        app.notice_since = Instant::now().checked_sub(NOTICE_DELAY);
+        let message = app.stage_message().unwrap();
+        assert!(message.text.contains(&tr::preview_silent()));
+        assert!(
+            message
+                .text
+                .contains(&error.map_or_else(tr::seek_indexing, tr::seek_unavailable))
+        );
+        assert!(!message.warning);
+    }
+}
+
+#[test]
+#[cfg(all(feature = "decode", any(macinrender_output, not(spatial_output))))]
+fn an_empty_seek_index_explains_why_the_timeline_is_disabled() {
+    use crate::decoder::{DecodeContainer, DecoderSnapshot};
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    settle(&mut app, &ctx);
+    start_demo(&mut app, &ctx);
+    let mut metrics = app.decoder.snapshot().metrics().unwrap().clone();
+    metrics.container = DecodeContainer::RawAc4;
+    metrics.seekable_from_frame = None;
+    assert!(metrics.can_seek_to(metrics.duration_frames().unwrap()));
+    assert!(!metrics.has_seek_target());
+    for phase in [DecodePhase::Ready, DecodePhase::EndOfStream] {
+        let decoder = DecoderSnapshot::progress(phase, None, metrics.clone());
+        let line = decoder_status_line(&decoder);
+        assert_eq!(line.kind, StatusKind::Notice);
+        assert_eq!(line.text.get(), tr::seek_no_point());
+    }
+
+    // APAC can seek before its background checkpoints are complete.
+    metrics.container = DecodeContainer::ApacCaf;
+    metrics.indexing = true;
+    metrics.seekable_from_frame = Some(0);
+    assert!(metrics.has_seek_target());
+    let decoder = DecoderSnapshot::progress(DecodePhase::Ready, None, metrics);
+    assert_eq!(decoder_status_line(&decoder).kind, StatusKind::Quiet);
+}
+
+#[test]
+#[cfg(all(feature = "decode", any(macinrender_output, not(spatial_output))))]
+fn transport_shortcuts_and_buttons_step_five_seconds_on_the_source_clock() {
+    use crate::backend::OutputPhase;
+    use egui::{Event, Key, Modifiers};
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    ctx.enable_accesskit();
+    settle(&mut app, &ctx);
+    start_demo(&mut app, &ctx);
+
+    let press = |app: &mut PlayerApp, key| {
+        let events = [true, false].map(|pressed| Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        });
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                events: events.into(),
+                ..Default::default()
+            },
+            |ui| {
+                app.read_keys(ui.ctx());
+            },
+        );
+        output.textures_delta.clear();
+    };
+    press(&mut app, Key::Space);
+    until(&mut app, &ctx, |a| {
+        a.output.snapshot().phase() == OutputPhase::Paused
+    });
+    let at = app.output.snapshot().playhead_frames();
+    let metrics = app.decoder.snapshot().metrics().unwrap();
+    let step = u64::from(metrics.sample_rate()) * 5;
+    let end = metrics.duration_frames().unwrap();
+    let target = |a: &PlayerApp| a.decoder.snapshot().metrics().unwrap().target_frame();
+
+    press(&mut app, Key::L);
+    press(&mut app, Key::L);
+    assert_eq!(target(&app), at + 2 * step);
+    press(&mut app, Key::J);
+    assert_eq!(target(&app), at + step);
+    until(&mut app, &ctx, |a| {
+        let output = a.output.snapshot();
+        // After a seek a device waits as Paused, the scene preview as Ready.
+        let waiting = if output.is_preview() {
+            OutputPhase::Ready
+        } else {
+            OutputPhase::Paused
+        };
+        output.phase() == waiting && output.playhead_frames() == at + step
+    });
+    let _ = ui_frame(&mut app, &ctx, 1., vec![]);
+    let output = ui_frame(&mut app, &ctx, 1.1, vec![]);
+    click_widget(
+        &mut app,
+        &ctx,
+        named(&output, &tr::transport_backward()),
+        1.2,
+    );
+    assert_eq!(target(&app), at);
+    press(&mut app, Key::J);
+    assert_eq!(target(&app), 0);
+    let epoch = app.decoder.playback_epoch();
+    press(&mut app, Key::J);
+    assert_eq!(epoch, app.decoder.playback_epoch());
+    seek_demo(&mut app, end - 1);
+    press(&mut app, Key::L);
+    assert_eq!(target(&app), end);
+    assert!(!app.playback_intent);
+    press(&mut app, Key::J);
+    press(&mut app, Key::K);
+    until(&mut app, &ctx, |a| {
+        a.output.snapshot().is_playing() && !a.playback_restore_pending
+    });
+    assert_eq!(target(&app), end - step);
+}
+
+#[cfg(macinrender_output)]
+#[test]
+fn remote_commands_are_idempotent_and_seeking_preserves_a_paused_session() {
+    use crate::backend::OutputPhase;
+    use macindecode_media_controls::Command;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = open(dir.path());
+    settle(&mut app, &ctx);
+    assert!(app.system_playback(false).is_none());
+    start_demo(&mut app, &ctx);
+    let state = app.system_playback(false).unwrap();
+    assert!(state.playing && !state.previous && !state.next);
+    assert_eq!(state.seek_from, Some(Duration::ZERO));
+    app.run_transport(Command::Pause);
+    app.run_transport(Command::Pause);
+    assert!(!app.playback_intent);
+    until(&mut app, &ctx, |a| {
+        a.output.snapshot().phase() == OutputPhase::Paused
+    });
+    assert!(app.system_playback(false).is_none());
+    assert!(!app.system_playback(true).unwrap().playing);
+    let position = Duration::from_millis(12_345);
+    app.run_transport(Command::Seek(position));
+    assert_eq!(app.system_playback(true).unwrap().position, position);
+    until(&mut app, &ctx, |a| {
+        !a.playback_restore_pending && a.output.snapshot().phase() == OutputPhase::Paused
+    });
+    let paused = app.system_playback(true).unwrap();
+    assert_eq!(paused.position, position);
+    assert!(!paused.playing);
+    app.run_transport(Command::Play);
+    app.run_transport(Command::Play);
+    assert!(app.playback_intent);
+    until(&mut app, &ctx, |a| a.output.snapshot().is_playing());
+    app.activate_demo(false);
+    assert!(app.system_playback(true).is_none());
 }

@@ -63,19 +63,51 @@ impl Request {
         (&self.source).into()
     }
 
-    #[allow(
-        clippy::cast_precision_loss,
-        reason = "camera animation uses display time in seconds"
-    )]
     fn composition<'a>(&'a self, index: u64, frame: &'a offline::Picture) -> Composition<'a> {
-        let t = self.timeline;
         Composition {
             settings: &self.settings,
             stage: &self.stage,
             frame,
-            seconds: index as f64 / f64::from(t.fps),
-            source_seconds: t.sample(index) as f64 / f64::from(t.rate),
-            duration: t.motion_duration(),
+            timeline: self.timeline,
+            index,
+        }
+    }
+
+    /// Where the listener faces at a sample of the source. Their own view turns
+    /// their head with the picture, so that what it shows is where it sounds.
+    /// Seen from outside they face the front, however the camera moves.
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "camera animation uses display time in seconds"
+    )]
+    fn facing(&self, sample: u64) -> [f32; 3] {
+        let t = self.timeline;
+        let seconds = sample.saturating_sub(t.start) as f64 / f64::from(t.rate);
+        self.settings
+            .camera(self.stage.camera, seconds, t.motion_duration())
+            .listener_pose()
+            .unwrap_or_default()
+    }
+
+    fn pictures(&self) -> offline::Pictures<'_> {
+        if self.stage.speakers {
+            offline::Pictures::Speakers(&self.audio)
+        } else {
+            offline::Pictures::Scene
+        }
+    }
+
+    fn binaural<'a>(
+        &self,
+        settings: &'a OutputSettings,
+        facing: &'a dyn Fn(u64) -> [f32; 3],
+    ) -> offline::Binaural<'a> {
+        offline::Binaural {
+            settings,
+            facing: self
+                .stage
+                .listener_visible(&self.settings)
+                .then_some(facing),
         }
     }
 }
@@ -363,9 +395,10 @@ fn run_with_cache(
     epoch = Instant::now();
     let mut last = Instant::now();
     progress(&name, 0, epoch);
-    let walk_audio =
-        (job.settings.audio_mode.binaural() && cached_audio.is_none()).then_some(&audio);
-    offline::walk(job.input(), t, walk_audio, true, stop, |event| {
+    let facing = |sample| job.facing(sample);
+    let walk_audio = (job.settings.audio_mode.binaural() && cached_audio.is_none())
+        .then(|| job.binaural(&audio, &facing));
+    offline::walk(job.input(), t, walk_audio, job.pictures(), stop, |event| {
         match event {
             Event::Stereo(pcm) => {
                 writer.audio(pcm)?;

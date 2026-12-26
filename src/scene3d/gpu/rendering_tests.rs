@@ -58,7 +58,7 @@ fn callback(rect: Rect, skin: Option<&crate::scene3d::skin::Skin>) -> SceneCallb
     scene::build(
         &mut mesh,
         &camera,
-        rect.height(),
+        rect.size(),
         SceneInput {
             objects: &objects,
             skin,
@@ -337,7 +337,7 @@ fn room_switch_keeps_footprints_visible_and_opens_the_dashed_edges_smoothly() {
         scene::build(
             &mut mesh,
             camera,
-            rect.height(),
+            rect.size(),
             SceneInput {
                 objects,
                 room: Some(InRoom {
@@ -417,7 +417,7 @@ fn room_surfaces_leave_the_view_without_a_step_during_orbit() {
         scene::build(
             &mut mesh,
             &camera,
-            rect.height(),
+            rect.size(),
             SceneInput {
                 room: Some(InRoom::settled(&room)),
                 ..Default::default()
@@ -507,7 +507,7 @@ fn square_lamp_letters_remain_distinct_at_two_viewing_scales() {
             scene::build(
                 &mut mesh,
                 &camera,
-                rect.height(),
+                rect.size(),
                 SceneInput {
                     has_lfe: true,
                     lfe_count: 1,
@@ -568,6 +568,84 @@ fn square_lamp_letters_remain_distinct_at_two_viewing_scales() {
 }
 
 #[test]
+#[ignore = "requires a GPU to read back the listener's fade over a near source"]
+fn fading_the_body_preserves_clothing_and_reveals_the_source_behind_it() {
+    use crate::scene3d::camera::Preset;
+
+    let (device, queue) = device_and_queue();
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let mut resources = CallbackResources::default();
+    resources.insert(SceneRenderer::new(&device, format));
+    let output = texture(&device, format, 1);
+    let rect = Rect::from_min_max(pos2(4., 10.), pos2(164., 100.));
+    let mut camera = Camera::default();
+    camera.apply_preset(Preset::Listener, rect.aspect_ratio());
+    camera.advance(1.);
+    // The base layer is opaque, with a nearly transparent sleeve over it.
+    let image = image::RgbaImage::from_pixel(64, 64, image::Rgba([20, 240, 20, 16]));
+    let skin = Skin::decode(&png(&image)).unwrap();
+    let cube = SceneObject {
+        position: [-0.145, -0.345, 0.125],
+        active: true,
+        gain: 1.,
+        loudness: 1.,
+        presence: 1.,
+        ..Default::default()
+    };
+    for skin in [None, Some(&skin)] {
+        for yaw in [100.1, 110., 119.9] {
+            camera.look([yaw, -60., 0.]);
+            let mut mesh = MeshBuilder::default();
+            scene::build(
+                &mut mesh,
+                &camera,
+                rect.size(),
+                SceneInput {
+                    skin,
+                    objects: &[cube],
+                    hide_floor_marks: true,
+                    ..Default::default()
+                },
+            );
+            let mut capture = |mesh: &MeshBuilder| {
+                let cb = scene_callback(rect, &camera, mesh);
+                draw(&device, &queue, &mut resources, &output, &cb, false);
+                readback(&device, &queue, &output)
+            };
+            assert!(!mesh.faded.is_empty());
+            assert_eq!(!mesh.transparent.is_empty(), skin.is_some());
+            let mixed = capture(&mesh);
+            let fade = mesh.body_fade.take().unwrap();
+            let full = capture(&mesh);
+            mesh.solid.drain(..fade.solid_vertices);
+            mesh.transparent.clear();
+            let bare = capture(&mesh);
+            // The near cube is itself translucent. At the end of the turn
+            // the arm covers it, so the two views genuinely differ there.
+            if yaw > 119. {
+                mesh.faded.clear();
+                let empty = capture(&mesh);
+                let covered = bare
+                    .iter()
+                    .zip(empty)
+                    .zip(&full)
+                    .filter(|((b, e), f)| b.abs_diff(*e) > 40 && b.abs_diff(**f) > 40)
+                    .count();
+                assert!(covered > 100, "only {covered} covered colour channels");
+            }
+            assert!(bare.iter().zip(&full).any(|(a, b)| a.abs_diff(*b) > 80));
+            for ((a, b), c) in bare.into_iter().zip(full).zip(mixed) {
+                let expected = (1. - fade.opacity) * f32::from(a) + fade.opacity * f32::from(b);
+                assert!(
+                    (expected - f32::from(c)).abs() <= 3.,
+                    "yaw {yaw}: {a} -> {b}, got {c}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 #[ignore = "requires a GPU for the depth-tested embedded display"]
 fn rotating_past_the_embedded_caption_edge_does_not_pop_a_cube() {
     use crate::lyrics::{
@@ -614,7 +692,7 @@ fn rotating_past_the_embedded_caption_edge_does_not_pop_a_cube() {
         scene::build(
             &mut mesh,
             &camera,
-            rect.height(),
+            rect.size(),
             SceneInput {
                 board,
                 objects: &[object],
@@ -711,7 +789,7 @@ fn lyrics_render_timed_text_onto_the_scene() {
                 scene::build(
                     &mut mesh,
                     &camera,
-                    viewport.height(),
+                    viewport.size(),
                     SceneInput {
                         board,
                         ..Default::default()
@@ -738,6 +816,80 @@ fn lyrics_render_timed_text_onto_the_scene() {
 }
 
 #[test]
+#[ignore = "requires a GPU to sample the smaller copies of a cover"]
+fn a_fine_drawing_on_the_front_wall_blends_instead_of_breaking_up() {
+    use crate::lyrics::{
+        Assets, Mode, Style, TrackArtwork,
+        layout::{Frame, Pose},
+    };
+    let (device, queue) = device_and_queue();
+    let rect = Rect::from_min_max(pos2(0., 0.), pos2(168., 124.));
+    // Black and white lines one texel wide, many to a pixel on the wall.
+    let lines = (0..512 * 512)
+        .flat_map(|i| [[0, 0, 0, 255], [255; 4]][i % 2])
+        .collect();
+    let data = std::sync::Arc::new(Assets {
+        art: Some(std::sync::Arc::new(TrackArtwork::new([512; 2], lines))),
+        ..Assets::default()
+    });
+    let style = Style {
+        mode: Mode::Subtitles,
+        wall_cover: true,
+        ..Style::default()
+    };
+    let mut layer = Frame::new(data, style, Pose::of(style), 0, 0, rect.aspect_ratio());
+    let camera = Camera::default().with_angles(0., 12.);
+    let (camera, board) = crate::scene3d::screen::place(camera, None, Some(&mut layer), 0);
+    let viewport = layer.scene_rect(rect);
+    let mut mesh = MeshBuilder::default();
+    scene::build(
+        &mut mesh,
+        &camera,
+        viewport.size(),
+        SceneInput {
+            board,
+            ..Default::default()
+        },
+    );
+    let (cover, plane) = (layer.cover.unwrap(), layer.cover_plane());
+    let mut callback = scene_callback(viewport, &camera, &mesh).with_lyrics(Some(layer));
+    callback.rect = rect;
+    let image = render(
+        &device,
+        &queue,
+        wgpu::TextureFormat::Rgba8Unorm,
+        &callback,
+        false,
+    );
+    let pixel = |uv| {
+        let [x, y, _, w] = plane.map(cover.lerp_inside(uv));
+        let (x, y) = (f32::midpoint(1., x / w), f32::midpoint(1., -y / w));
+        rect.lerp_inside(eframe::egui::vec2(x, y)) * 1.5
+    };
+    // The listener's head hides the lower part from behind.
+    let area = Rect::from_two_pos(
+        pixel(eframe::egui::vec2(0.1, 0.1)),
+        pixel(eframe::egui::vec2(0.9, 0.35)),
+    );
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "pixels of the small target"
+    )]
+    let [left, top, right, bottom] =
+        [area.left(), area.top(), area.right(), area.bottom()].map(|v| v as usize);
+    assert!(right > left + 20 && bottom > top + 8, "{area:?}");
+    let levels = (top..bottom)
+        .flat_map(|y| (left..right).map(move |x| (y * WIDTH as usize + x) * 4))
+        .map(|i| image[i]);
+    let (low, high) = levels.fold((u8::MAX, 0), |(low, high), level| {
+        (low.min(level), high.max(level))
+    });
+    // As much black as white in every pixel makes one even grey.
+    assert!(low >= 112 && high <= 144, "{low}..{high}");
+}
+
+#[test]
 #[ignore = "requires a GPU adapter for alternating SDR preview and thumbnail draws"]
 fn playback_bar_thumbnail_shows_levels_without_replacing_the_preview_target() {
     use crate::scene3d::thumbnail;
@@ -758,7 +910,7 @@ fn playback_bar_thumbnail_shows_levels_without_replacing_the_preview_target() {
         scene::build(
             &mut mesh,
             &camera,
-            rect.height(),
+            rect.size(),
             thumbnail::input(&[object], &[], crate::head_tracking::Quaternion::default()),
         );
         scene_callback(rect, &camera, &mesh).for_thumbnail()
@@ -775,7 +927,8 @@ fn playback_bar_thumbnail_shows_levels_without_replacing_the_preview_target() {
             let target = resources.get::<SceneRenderer>().unwrap().targets[frame.slot as usize]
                 .as_ref()
                 .unwrap()
-                .resolved
+                .scene
+                .view
                 .clone();
             (target, readback(&device, &queue, &output))
         };
@@ -834,7 +987,7 @@ fn the_playback_bar_thumbnail_draws_a_full_scene_cheaply() {
         scene::build(
             &mut mesh,
             &camera,
-            rect.height(),
+            rect.size(),
             thumbnail::input(
                 &objects,
                 &[0.5],

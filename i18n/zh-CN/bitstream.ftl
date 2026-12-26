@@ -24,7 +24,6 @@ bitstream-metadata = 元数据
 bitstream-bit-rate-core = 码率 / 核心
 bitstream-loudness-peak = 响度 / 峰值
     .hint = 整轨响度和真峰值，在响度归一化之前、按当前输出设置测量。
-bitstream-apac-codec = 编解码器 / 采样率
 bitstream-apac-layout = 声道布局
 bitstream-apac-metadata = 元数据处理
 bitstream-eac3-decoder = 解码器
@@ -39,24 +38,25 @@ bitstream-issues-none = ✓ 0 个问题
 bitstream-issues = ! { $count } 个问题
 bitstream-reveal-file = 在文件夹中显示
 bitstream-copy-report = 复制报告
-bitstream-copied = 已复制到剪贴板
-bitstream-tile-bit-rate = 码率 / 核心
-bitstream-tile-content = 内容 / 配置
-bitstream-tile-loudness = 响度 / 峰值
-bitstream-tile-health = 流状态
-bitstream-no-peak = 无峰值元数据
-bitstream-true-peak = 真峰值 { $peak }
-bitstream-frames = { $count } 帧
-bitstream-channel-array = 声道阵列
+
+## 详情窗口摘要。
+
+bitstream-cell-bit-rate = 码率
+bitstream-cell-channels = 声道
+bitstream-cell-core = 核心
+bitstream-cell-frame-rate = 帧率
+bitstream-cell-issues = 检查
+bitstream-cell-loudness = 响度
+bitstream-cell-peak = 真峰值
+bitstream-cell-profile = 配置
+bitstream-cell-sample-rate = 采样率
 
 ## 详情表工具栏。
 
-bitstream-filter-hint = 筛选字段（例如 peak、DRC、CRC）…
 bitstream-collapse-all = 全部折叠
 bitstream-expand-all = 全部展开
 bitstream-field-count = { $count } 个字段
 bitstream-hide-absent = 隐藏缺失项
-bitstream-clear = 清除
 bitstream-no-match = 没有匹配的位流字段。
 bitstream-column-field = 字段
 bitstream-column-value = 值

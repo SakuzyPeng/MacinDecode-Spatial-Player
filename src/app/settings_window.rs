@@ -1,17 +1,21 @@
 //! The settings page: the section column on the left, and on the right a
 //! 57 px band (the section, the current output, the settings search) over the
-//! section's contents, drawn as ruled regions (`ui_kit::ruled`).
+//! section's contents, which [`form`] arranges.
 //!
 //! Keeps `SAF HRTF`, `Room Renderer`, and `Speakers / System` as explicitly
 //! independent, mutually exclusive render engines rather than stacked stages.
 
-use eframe::egui::{self, RichText, Stroke};
+use eframe::egui::{self, Stroke};
 
 use super::{PlayerApp, draw_head_page, pages, theme};
-use crate::backend::{BinauralRenderer, OutputSettings, SpatialBackendKind};
+use crate::backend::{
+    BinauralRenderer, ObjectInput, OutputSettings, SpatialBackendKind, SystemBed,
+};
+use crate::decoder::SceneSignature;
 use crate::i18n::{self, Language, LanguagePreference, tr};
 use crate::ui_kit;
 
+pub(crate) mod form;
 mod output;
 pub(crate) mod rows;
 mod search;
@@ -27,6 +31,7 @@ pub(super) enum SettingsSection {
     Headphones,
     Head,
     Visual,
+    Shortcuts,
     Language,
     /// Library folders and moved files waiting for a decision.
     Library,
@@ -63,15 +68,21 @@ impl ActiveEngine {
         }
     }
 
-    fn detail(self, settings: &OutputSettings, speaker_layout: &str) -> String {
+    fn detail(self, settings: &OutputSettings, scene: Option<&SceneSignature>) -> String {
         match self {
             ActiveEngine::SafHrtf if settings.sofa.is_empty() => "SADIE II D1".to_owned(),
             ActiveEngine::SafHrtf => super::profile_name(&settings.sofa),
+            ActiveEngine::Room if settings.room_objects == ObjectInput::Speakers => {
+                scene.and_then(SystemBed::source_label).map_or_else(
+                    || tr::room_array_detail(settings.room_speakers.label()),
+                    |layout| tr::speakers_discrete(&layout),
+                )
+            }
             ActiveEngine::Room if settings.room.is_empty() => tr::room_builtin_name(),
             ActiveEngine::Room => super::room_settings::package_label(&settings.room)
                 .trim_end_matches("/room.json")
                 .to_owned(),
-            ActiveEngine::Speakers => speaker_layout.to_owned(),
+            ActiveEngine::Speakers => settings.system_layout(scene).label().to_owned(),
             ActiveEngine::WindowsPassthrough => tr::engine_windows_passthrough_format(),
         }
     }
@@ -85,6 +96,25 @@ impl ActiveEngine {
                 tr::engine_windows_passthrough_summary(),
                 tr::engine_windows_passthrough_format(),
             ),
+        }
+    }
+
+    /// What the renderer does, in a few words.
+    fn short(self) -> String {
+        match self {
+            Self::SafHrtf => tr::settings_hrtf_short(),
+            Self::Room => tr::settings_room_short(),
+            Self::Speakers => tr::settings_speakers_short(),
+            Self::WindowsPassthrough => tr::settings_windows_short(),
+        }
+    }
+
+    fn subtitle(self) -> String {
+        match self {
+            Self::SafHrtf => tr::settings_saf_hrtf_subtitle(),
+            Self::Room => tr::settings_room_subtitle(),
+            Self::Speakers => tr::settings_speakers_subtitle(),
+            Self::WindowsPassthrough => tr::settings_windows_subtitle(),
         }
     }
 
@@ -161,66 +191,47 @@ fn draw_settings_band(
                 band.bottom(),
                 theme::RULE,
             );
-            let columns = rows::Columns::new(band);
-            let [title, rest] = rows::at(ui, band, columns.name_end);
-            let name = search::section_label(section);
-            super::shell::text(
-                ui.painter(),
-                egui::pos2(title.left() + pages::FIRST_COLUMN_INSET, title.center().y),
-                title.width() - 24.,
-                &name,
-                egui::FontId::proportional(15.),
-                theme::TEXT,
-            );
-            let [mut status, search] = rows::at(ui, rest, columns.actions_start);
-            ui.painter()
-                .rect_filled(search.shrink(0.5), 0., theme::STAGE);
+            // The band ends in its rule. Its field stands over the controls of
+            // the right half, which are all as wide.
+            let cell = form::Cell::whole(band.with_max_y(band.bottom() - 1.));
+            let field = cell.control();
             let engine = available_engines()
                 .iter()
                 .copied()
                 .find(|e| e.section() == section);
+            let mut end = field.left() - form::GAP;
             if let Some(engine) = engine
                 && Some(engine) != active
                 && query.trim().is_empty()
             {
                 let switch = tr::engine_switch_to(engine.label());
-                let width = pages::button_width(ui, &switch).min(status.width() * 0.68);
-                let [description, button] = rows::tail(ui, status, width);
-                status = description;
-                if rows::action(
-                    ui,
-                    button,
-                    &switch,
-                    rows::Style::Primary,
-                    editable && engine.supported(),
-                )
-                .clicked()
+                let width = pages::button_width(ui, &switch);
+                let button = cell.boxed(end - width, end);
+                let id = ui.id().with("settings-switch-engine");
+                if form::Button::primary(&switch)
+                    .enabled(editable && engine.supported())
+                    .show(ui, button, id)
+                    .clicked()
                 {
                     activate = Some(engine);
                 }
+                end = button.left() - form::GAP;
             }
-            // Keep the editor's id independent of the optional action and live status.
-            let mut editor = ui.new_child(
-                egui::UiBuilder::new()
-                    .id_salt("settings-search")
-                    .max_rect(search),
-            );
-            rows::filter(&mut editor, search, query, &tr::settings_search_hint());
+            let hint = tr::settings_search_hint();
+            form::search(ui, field, "settings-search", query, &hint, None);
+            let title = search::section_label(section);
+            let start = form::title(ui, cell, &title);
+            let status = cell.boxed(start, end);
             if let Some(error) = error {
-                rows::text(
-                    ui,
-                    status,
-                    error.lines().next().unwrap_or_default(),
-                    theme::WARNING,
-                )
-                .on_hover_text(error);
+                let line = error.lines().next().unwrap_or_default();
+                form::state(ui, status, None, line, theme::WARNING).on_hover_text(error);
             } else if waiting || preparing {
                 let message = if waiting {
                     tr::settings_status_room_pending()
                 } else {
                     tr::settings_status_preparing()
                 };
-                rows::text(ui, status, &message, theme::TEXT_SECONDARY);
+                form::state(ui, status, None, &message, theme::TEXT_SECONDARY);
             } else {
                 draw_engine_status(ui, status, engine, active);
             }
@@ -228,129 +239,87 @@ fn draw_settings_band(
     activate
 }
 
+/// What is playing through now or, on the page of another renderer, what that
+/// one does.
 fn draw_engine_status(
     ui: &mut egui::Ui,
-    mut status: egui::Rect,
+    status: egui::Rect,
     engine: Option<ActiveEngine>,
     active: Option<ActiveEngine>,
 ) {
-    let subtitle = match engine {
-        Some(ActiveEngine::SafHrtf) => tr::settings_saf_hrtf_subtitle(),
-        Some(ActiveEngine::Room) => tr::settings_room_subtitle(),
-        Some(ActiveEngine::Speakers) => tr::settings_speakers_subtitle(),
-        Some(ActiveEngine::WindowsPassthrough) => tr::settings_windows_subtitle(),
-        None => active.map_or_else(tr::settings_no_backend, ActiveEngine::label),
+    let current = active.filter(|_| engine.is_none() || engine == active);
+    let (dot, text) = match (current, engine) {
+        (Some(active), _) => (
+            Some(theme::SUCCESS),
+            tr::settings_status_current(active.label()),
+        ),
+        (None, Some(engine)) => (None, engine.short()),
+        (None, None) => (Some(theme::MUTED), tr::settings_no_backend()),
     };
-    if engine.is_none() || engine == active {
-        let current = tr::settings_status_current();
-        let width = pages::button_width(ui, &current) + 10.;
-        let marker = egui::pos2(status.left() + 11., status.center().y);
-        ui.painter().rect_filled(
-            egui::Rect::from_center_size(marker, egui::Vec2::splat(5.)),
-            0.,
-            if active.is_some() {
-                theme::SUCCESS
-            } else {
-                theme::MUTED
-            },
-        );
-        let tag = status
-            .with_min_x(status.left() + 9.)
-            .with_max_x((status.left() + width).min(status.right()));
-        rows::text(ui, tag, &current, theme::LABEL).on_hover_text(&subtitle);
-        status = status.with_min_x(status.left() + width - 9.);
+    // Beside the button that switches to the renderer, its description is the
+    // part that can go.
+    let size = form::text_width(ui, &text, 11.5);
+    if current.is_none() && engine.is_some() && size > status.width() {
+        return;
     }
-    if status.width() > 54. {
-        let short = match engine {
-            Some(ActiveEngine::SafHrtf) => tr::settings_hrtf_short(),
-            Some(ActiveEngine::Room) => tr::settings_room_short(),
-            Some(ActiveEngine::Speakers) => tr::settings_speakers_short(),
-            Some(ActiveEngine::WindowsPassthrough) => tr::settings_windows_short(),
-            None => subtitle.clone(),
-        };
-        rows::text(ui, status, &short, theme::TEXT_SECONDARY).on_hover_text(subtitle);
+    let detail = engine
+        .or(active)
+        .map_or_else(String::new, ActiveEngine::subtitle);
+    let response = form::state(ui, status, dot, &text, theme::TEXT_SECONDARY);
+    if !detail.is_empty() {
+        response.on_hover_text(detail);
     }
 }
 
-/// The search results: a ruled table of the sections that matched, each
-/// with the settings that did. A click opens the section and ends the search.
+/// The sections that matched, each over the settings that did. A click opens
+/// the section and ends the search.
 fn draw_search_results(ui: &mut egui::Ui, query: &str) -> Option<SettingsSection> {
-    use crate::ui_kit::table;
     let hits = search::results(ui.ctx(), query);
     if hits.is_empty() {
-        egui::Frame::NONE
-            .inner_margin(egui::Margin::symmetric(20, 14))
-            .show(ui, |ui| {
-                ui.label(
-                    RichText::new(tr::settings_search_none(query.trim()))
-                        .size(12.0)
-                        .color(theme::LABEL),
-                );
-            });
+        let none = tr::settings_search_none(query.trim());
+        form::remark(ui, &none, theme::LABEL);
         return None;
     }
+    let mut cells = form::many(ui, hits.len());
     let mut clicked = None;
-    ui.spacing_mut().item_spacing.y = 0.0;
-    let width = ui.available_width();
-    let (header, _) =
-        ui.allocate_exact_size(egui::vec2(width, table::HEADER), egui::Sense::hover());
-    ui.painter().rect_filled(header, 0.0, theme::SIDE);
-    let divider = rows::name_divider(header);
-    let cells = |ui: &egui::Ui, row: egui::Rect, name: &str, matches: &str, heading: bool| {
-        for (cell, inset, text, colour) in [
-            (
-                row.with_max_x(divider),
-                super::pages::FIRST_COLUMN_INSET,
-                name,
-                theme::TEXT,
-            ),
-            (row.with_min_x(divider), 10., matches, theme::TEXT_SECONDARY),
-        ] {
-            super::shell::text(
-                ui.painter(),
-                egui::pos2(cell.left() + inset, cell.center().y),
-                cell.width() - inset - 8.,
-                text,
-                egui::FontId::proportional(if heading { 11.5 } else { 12. }),
-                if heading { theme::LABEL } else { colour },
-            );
-        }
-        super::pages::hline(
-            ui.painter(),
-            row.left(),
-            row.right(),
-            row.bottom(),
-            theme::RULE_SOFT,
-        );
-    };
-    cells(
-        ui,
-        header,
-        &tr::settings_search_section(),
-        &tr::settings_search_matches(),
-        true,
-    );
-    let top = header.top();
-    let bottom = ui.clip_rect().bottom();
-    for (index, hit) in hits.iter().enumerate() {
-        let (row, response) = ui.allocate_exact_size(
-            egui::vec2(width, table::height(index)),
-            egui::Sense::click(),
-        );
-        response
-            .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &hit.label));
-        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-        if response.hovered() {
-            ui.painter().rect_filled(row, 0.0, theme::HOVER);
-        }
-        cells(ui, row, &hit.label, &hit.matches.join("   "), false);
+    for hit in &*hits {
+        let matches = hit.matches.join(" · ");
+        let response = form::Setting::new(&hit.label, &matches).pick(ui, cells.next(), false, "");
         if response.clicked() {
             clicked = Some(hit.section);
         }
-        response.on_hover_text(hit.matches.join("\n"));
     }
-    super::pages::vline(ui.painter(), divider, top, bottom, theme::RULE_SOFT);
     clicked
+}
+
+/// One endpoint, with what it offers below it once opened. The default one
+/// starts open.
+#[cfg(any(windows_spatial_output, test))]
+fn draw_endpoint(
+    ui: &mut egui::Ui,
+    id: &str,
+    label: &str,
+    default: bool,
+    readings: &[(String, String)],
+) {
+    let key = egui::Id::new(("spatial-capabilities", id));
+    let mut open = ui.ctx().data(|data| data.get_temp(key)).unwrap_or(default);
+    let note = if default {
+        tr::device_system_default()
+    } else {
+        String::new()
+    };
+    let row = form::row(ui);
+    ui.push_id(key, |ui| {
+        form::Setting::new(label, &note).disclosure(ui, row, &mut open);
+        ui.ctx().data_mut(|data| data.insert_temp(key, open));
+        if open {
+            let mut cells = form::many(ui, readings.len());
+            for (name, value) in readings {
+                form::Setting::reading(name, value).plain(ui, cells.next());
+            }
+        }
+    });
 }
 
 const ENGINES: [ActiveEngine; 4] = [
@@ -369,10 +338,12 @@ fn available_engines() -> &'static [ActiveEngine] {
 }
 
 /// Navigation details outside the audio settings.
-struct NavExtras {
+struct NavExtras<'a> {
     library_folders: usize,
     projection: &'static str,
-    speaker_layout: &'static str,
+    /// How many of them are not the usual ones.
+    changed_shortcuts: usize,
+    scene: Option<&'a SceneSignature>,
 }
 
 #[allow(
@@ -386,7 +357,7 @@ fn draw_sidebar(
     active_engine: Option<ActiveEngine>,
     fixed_bed: bool,
     engines: &[ActiveEngine],
-    extras: &NavExtras,
+    extras: &NavExtras<'_>,
 ) -> Option<SettingsSection> {
     use super::shell::{CELL, TOP_BAND};
     egui::Panel::left("settings-sidebar")
@@ -405,13 +376,9 @@ fn draw_sidebar(
                 Stroke::new(1.0, theme::RULE),
             );
             let band = egui::Rect::from_min_size(area.min, egui::vec2(area.width(), TOP_BAND));
-            painter.text(
-                egui::pos2(band.left() + 20.0, band.center().y),
-                egui::Align2::LEFT_CENTER,
-                tr::nav_settings(),
-                egui::FontId::proportional(16.0),
-                theme::TEXT,
-            );
+            // Level with the section's own name, over the band's rule.
+            let title = egui::pos2(band.left() + form::INSET, band.center().y - 0.5);
+            form::line(ui, title, 160., &tr::nav_settings(), 16., theme::TEXT);
             painter.line_segment(
                 [
                     egui::pos2(area.left(), band.bottom() - 0.5),
@@ -419,21 +386,25 @@ fn draw_sidebar(
                 ],
                 Stroke::new(1.0, theme::RULE),
             );
-            // About is fixed at the bottom with the version in view.
+            // About stays pinned to the bottom. Give it the fractional
+            // remainder so its top rule lands on the navigation grid.
+            let slots = ((area.bottom() - band.bottom() - CELL) / CELL)
+                .floor()
+                .max(0.);
             let about = egui::Rect::from_min_max(
-                egui::pos2(area.left(), area.bottom() - CELL),
+                egui::pos2(area.left(), band.bottom() + slots * CELL),
                 egui::pos2(area.right() - 1.0, area.bottom()),
             );
             painter.line_segment(
                 [
-                    egui::pos2(area.left(), about.top() + 0.5),
-                    egui::pos2(area.right(), about.top() + 0.5),
+                    egui::pos2(area.left(), about.top() - 0.5),
+                    egui::pos2(area.right(), about.top() - 0.5),
                 ],
                 Stroke::new(1.0, theme::RULE),
             );
             let about_clicked = section_cell(
                 ui,
-                about.with_min_y(about.top() + 1.0),
+                about,
                 section == SettingsSection::About,
                 &tr::header_about(),
                 (env!("CARGO_PKG_VERSION"), theme::LABEL),
@@ -500,38 +471,25 @@ fn section_cell(
             theme::ACCENT,
         );
     }
-    let left = rect.left() + 20.0;
+    let left = rect.left() + form::INSET;
+    // On the lines of the settings beside it.
+    let [name, note] = [-0.5, 0.5].map(|half| {
+        let y = rect.center().y + half * (form::SECOND - form::FIRST);
+        egui::pos2(left, y)
+    });
     if let Some(dot) = dot {
-        painter.rect_filled(
-            egui::Rect::from_center_size(
-                egui::pos2(left - 8.0, rect.center().y - 9.5),
-                egui::Vec2::splat(5.0),
-            ),
-            0.0,
-            dot,
-        );
+        let mark = name - egui::vec2(8., 0.);
+        let mark = egui::Rect::from_center_size(mark, egui::Vec2::splat(5.));
+        painter.rect_filled(mark, 0.0, dot);
     }
     let width = rect.right() - left - 10.0;
-    super::shell::text(
-        painter,
-        egui::pos2(left, rect.center().y - 9.5),
-        width,
-        label,
-        egui::FontId::proportional(13.0),
-        if selected {
-            theme::ACCENT_TEXT
-        } else {
-            theme::TEXT
-        },
-    );
-    super::shell::text(
-        painter,
-        egui::pos2(left, rect.center().y + 9.5),
-        width,
-        tag,
-        egui::FontId::proportional(11.0),
-        tag_colour,
-    );
+    let ink = if selected {
+        theme::ACCENT_TEXT
+    } else {
+        theme::TEXT
+    };
+    form::line(ui, name, width, label, 13., ink);
+    form::line(ui, note, width, tag, 11., tag_colour);
     painter.line_segment(
         [
             egui::pos2(rect.left(), rect.bottom() - 0.5),
@@ -556,7 +514,7 @@ fn draw_navigation(
     active_engine: Option<ActiveEngine>,
     fixed_bed: bool,
     engines: &[ActiveEngine],
-    extras: &NavExtras,
+    extras: &NavExtras<'_>,
 ) -> Option<SettingsSection> {
     let (head_tag, head_hint) = if fixed_bed {
         (
@@ -601,7 +559,7 @@ fn draw_navigation(
             ActiveEngine::WindowsPassthrough => tr::settings_nav_windows_passthrough(),
             _ => engine.label(),
         };
-        let detail = engine.detail(settings, extras.speaker_layout);
+        let detail = engine.detail(settings, extras.scene);
         row(
             ui,
             engine.section(),
@@ -650,11 +608,15 @@ fn draw_navigation(
         (extras.projection, theme::LABEL),
         None,
     );
+    let shortcuts = match extras.changed_shortcuts {
+        0 => (tr::shortcuts_usual(), theme::LABEL),
+        changed => (tr::shortcuts_changed(changed), theme::ACCENT_TEXT),
+    };
     row(
         ui,
-        SettingsSection::Language,
-        &tr::language_nav(),
-        (i18n::language().native_name(), theme::LABEL),
+        SettingsSection::Shortcuts,
+        &tr::shortcuts_nav(),
+        (&shortcuts.0, shortcuts.1),
         None,
     );
     row(
@@ -665,6 +627,15 @@ fn draw_navigation(
             &tr::settings_nav_folders(extras.library_folders),
             theme::LABEL,
         ),
+        None,
+    );
+    // Chosen once, if at all: the one that may be below the fold in a window
+    // of the default height.
+    row(
+        ui,
+        SettingsSection::Language,
+        &tr::language_nav(),
+        (i18n::language().native_name(), theme::LABEL),
         None,
     );
     clicked
@@ -678,7 +649,7 @@ impl PlayerApp {
     }
 
     /// The settings page: output, renderers, headphones, head tracking,
-    /// visuals and language, in the main window.
+    /// visuals, shortcuts and language, in the main window.
     pub(super) fn draw_settings_page(&mut self, ui: &mut egui::Ui) {
         let mut settings = self.output.settings().clone();
         let head = self.output.head_snapshot();
@@ -728,9 +699,8 @@ impl PlayerApp {
         let extras = NavExtras {
             library_folders: self.library.roots.len(),
             projection: self.camera.projection_mode().label(),
-            speaker_layout: self
-                .discrete_bed()
-                .map_or_else(|| settings.layout.label(), |bed| bed.label()),
+            changed_shortcuts: self.preferences.shortcuts.changed(),
+            scene: self.scene_signature(),
         };
         if let Some(section) = draw_sidebar(
             root,
@@ -787,13 +757,11 @@ impl PlayerApp {
                         }
                         return;
                     }
-                    ui_kit::ruled(|| match self.settings_section {
+                    match self.settings_section {
                         SettingsSection::Output => {
                             self.draw_output_mode_overview(ui, settings, editable);
                             #[cfg(windows_spatial_output)]
-                            egui::Frame::NONE
-                                .inner_margin(egui::Margin::symmetric(20, 0))
-                                .show(ui, |ui| self.draw_spatial_endpoint_capabilities(ui));
+                            self.draw_spatial_endpoint_capabilities(ui);
                         }
                         SettingsSection::SafHrtf => {
                             ui.add_enabled_ui(editable, |ui| {
@@ -811,27 +779,21 @@ impl PlayerApp {
                             });
                         }
                         SettingsSection::WindowsPassthrough => {
-                            let band = rows::band(ui, 2. * super::shell::CELL);
-                            let body = rows::label(ui, band, &tr::settings_windows_pipeline());
-                            let [info, action] =
-                                rows::at(ui, body, rows::Columns::new(band).actions_start);
-                            rows::text(
-                                ui,
-                                info,
+                            let row = form::row(ui);
+                            let configure = tr::settings_windows_configure_head();
+                            let [head] = form::Setting::new(
+                                &tr::settings_windows_pipeline(),
                                 &tr::settings_windows_pipeline_body(),
-                                theme::LABEL,
-                            );
-                            if rows::action(
-                                ui,
-                                action,
-                                &tr::settings_windows_configure_head(),
-                                rows::Style::Plain,
-                                true,
                             )
-                            .clicked()
-                            {
+                            .buttons(
+                                ui,
+                                row,
+                                [form::Button::new(&configure)],
+                            );
+                            if head.clicked() {
                                 self.select_settings_section(SettingsSection::Head);
                             }
+                            form::end_group(ui);
                         }
                         SettingsSection::Headphones => {
                             // Headphone-only edits can supersede an in-flight filter revision.
@@ -853,6 +815,7 @@ impl PlayerApp {
                                         head,
                                         &mut self.head_camera,
                                         self.skins.active.as_ref(),
+                                        &self.preferences.shortcuts,
                                     );
                                     *manual = m;
                                     *recenter |= r;
@@ -881,6 +844,7 @@ impl PlayerApp {
                         SettingsSection::Visual => {
                             self.draw_visual_settings_contents(ui, context);
                         }
+                        SettingsSection::Shortcuts => self.draw_shortcuts_page(ui),
                         SettingsSection::Language => {
                             self.draw_language_page(ui, context);
                         }
@@ -902,150 +866,104 @@ impl PlayerApp {
                                 self.handle_playlist_action(action);
                             }
                         }
-                    });
+                    }
                 });
             });
     }
 
     #[cfg(windows_spatial_output)]
     fn draw_spatial_endpoint_capabilities(&self, ui: &mut egui::Ui) {
-        ui.add_space(14.0);
-        ui_kit::section_title(ui, &tr::endpoints_title());
-        ui_kit::card(ui, |ui| {
-            let devices = match self.output.spatial_endpoint_catalog() {
-                Ok(Some(devices)) if !devices.is_empty() => devices,
-                Ok(Some(_)) => {
-                    ui.label(tr::endpoints_none());
-                    return;
-                }
-                Ok(None) => {
-                    ui.label(tr::endpoints_checking());
-                    return;
-                }
-                Err(error) => {
-                    ui.label(error);
-                    return;
-                }
-            };
-            for device in devices
-                .iter()
-                .filter(|d| d.is_default())
-                .chain(devices.iter().filter(|d| !d.is_default()))
-            {
-                let title = if device.is_default() {
-                    tr::endpoints_system_default(device.label())
-                } else {
-                    device.label().to_owned()
-                };
-                egui::CollapsingHeader::new(title)
-                    .id_salt(("spatial-capabilities", device.id()))
-                    .default_open(device.is_default())
-                    .show(ui, |ui| {
-                        if let Some(count) = device.max_dynamic_objects() {
-                            ui_kit::key_value(ui, &tr::endpoints_max_dynamic(), &count.to_string());
-                        } else {
-                            ui.label(
-                                device
-                                    .spatial_error()
-                                    .map_or_else(tr::endpoints_dynamic_unavailable, str::to_owned),
-                            );
-                        }
-                        match device.active_format.as_ref() {
-                            Some(Ok(format)) => {
-                                ui_kit::key_value(
-                                    ui,
-                                    &tr::endpoints_active_format(),
-                                    format.label(),
-                                );
-                            }
-                            Some(Err(error)) => {
-                                ui.label(tr::endpoints_active_format_unavailable(error.as_str()));
-                            }
-                            None => {}
-                        }
-                        match device.native_static_mask.as_ref() {
-                            Some(Ok(mask)) => {
-                                ui_kit::key_value(
-                                    ui,
-                                    &tr::endpoints_static_mask(),
-                                    &format!("{:#X}", mask.0),
-                                );
-                                for (name, supported) in [
-                                    (tr::endpoints_static_7_1_4(), mask.supports_7_1_4()),
-                                    (tr::endpoints_static_8_1_4_4(), mask.supports_8_1_4_4()),
-                                ] {
-                                    ui_kit::key_value(
-                                        ui,
-                                        &name,
-                                        &if supported {
-                                            tr::endpoints_supported()
-                                        } else {
-                                            tr::endpoints_not_supported()
-                                        },
-                                    );
-                                }
-                            }
-                            Some(Err(error)) => {
-                                ui.label(error);
-                            }
-                            None => {
-                                ui.label(tr::endpoints_static_not_queried());
-                            }
-                        }
-                    });
+        let title = tr::endpoints_title();
+        let row = form::row(ui);
+        let devices = match self.output.spatial_endpoint_catalog() {
+            Ok(Some(devices)) => devices,
+            Ok(None) => {
+                form::Setting::new(&title, &tr::endpoints_checking()).plain(ui, row);
+                return;
             }
-        });
+            Err(error) => {
+                form::Setting::new(&title, error)
+                    .ink(theme::WARNING)
+                    .plain(ui, row);
+                return;
+            }
+        };
+        let note = if devices.is_empty() {
+            tr::endpoints_none()
+        } else {
+            tr::endpoints_note()
+        };
+        form::Setting::new(&title, &note).plain(ui, row);
+        for device in devices
+            .iter()
+            .filter(|d| d.is_default())
+            .chain(devices.iter().filter(|d| !d.is_default()))
+        {
+            let objects = device.max_dynamic_objects().map_or_else(
+                || {
+                    device
+                        .spatial_error()
+                        .map_or_else(tr::endpoints_dynamic_unavailable, str::to_owned)
+                },
+                |count| count.to_string(),
+            );
+            let mut readings = vec![(tr::endpoints_max_dynamic(), objects)];
+            if let Some(format) = &device.active_format {
+                let format = match format {
+                    Ok(format) => format.label().to_owned(),
+                    Err(error) => tr::endpoints_active_format_unavailable(error.as_str()),
+                };
+                readings.push((tr::endpoints_active_format(), format));
+            }
+            match &device.native_static_mask {
+                Some(Ok(mask)) => {
+                    readings.push((tr::endpoints_static_mask(), format!("{:#X}", mask.0)));
+                    for (name, supported) in [
+                        (tr::endpoints_static_7_1_4(), mask.supports_7_1_4()),
+                        (tr::endpoints_static_8_1_4_4(), mask.supports_8_1_4_4()),
+                    ] {
+                        let supported = if supported {
+                            tr::endpoints_supported()
+                        } else {
+                            tr::endpoints_not_supported()
+                        };
+                        readings.push((name, supported));
+                    }
+                }
+                Some(Err(error)) => readings.push((tr::endpoints_static_mask(), error.clone())),
+                None => readings.push((
+                    tr::endpoints_static_mask(),
+                    tr::endpoints_static_not_queried(),
+                )),
+            }
+            draw_endpoint(
+                ui,
+                device.id(),
+                device.label(),
+                device.is_default(),
+                &readings,
+            );
+        }
+        form::end_group(ui);
     }
 
     fn draw_language_page(&mut self, ui: &mut egui::Ui, context: &egui::Context) {
         let mut chosen = self.preferences.language;
-        let mut table = rows::Rows::default();
-        for (value, name, tag) in std::iter::once((
-            LanguagePreference::System,
-            tr::language_system_current(Language::system().native_name()),
-            "AUTO",
-        ))
-        .chain(Language::ALL.map(|l| {
-            (
-                LanguagePreference::Fixed(l),
-                l.native_name().to_owned(),
-                l.tag(),
-            )
-        })) {
-            let rect = table.full(ui);
-            let selected = chosen == value;
-            let response = rows::list_item(ui, rect, &name, selected, true);
-            let columns = rows::Columns::new(rect);
-            let [code, remaining] = rows::at(ui, rect, columns.name_end);
-            let [body, note] = rows::at(ui, remaining, columns.control_end);
-            rows::reading(ui, code, tag);
-            let description = match value {
-                LanguagePreference::System => tr::language_auto_hint(),
-                LanguagePreference::Fixed(Language::English) => tr::language_en_hint(),
-                LanguagePreference::Fixed(Language::SimplifiedChinese) => tr::language_zh_hint(),
-            };
-            rows::text(ui, note, &description, theme::LABEL);
-            rows::text(
-                ui,
-                body,
-                &name,
-                if selected {
-                    theme::ACCENT_TEXT
-                } else {
-                    theme::TEXT
-                },
-            );
-            if response.clicked() {
-                chosen = value;
-            }
+        let mut options = vec![(LanguagePreference::System, tr::language_system_short())];
+        options.extend(
+            Language::ALL.map(|l| (LanguagePreference::Fixed(l), l.native_name().to_owned())),
+        );
+        let translated = i18n::language() != Language::English;
+        let mut cells = form::many(ui, 1 + usize::from(translated));
+        let system = tr::language_system_current(Language::system().native_name());
+        form::Setting::new(&tr::language_title(), &tr::language_subtitle())
+            .hint(&system)
+            .choice(ui, cells.next(), &mut chosen, &options, true);
+        if translated {
+            let title = tr::language_english_title();
+            form::Setting::new(&title, &tr::language_english_note()).plain(ui, cells.next());
         }
-        let note = if i18n::language() == Language::English {
-            tr::language_subtitle()
-        } else {
-            tr::language_english_note()
-        };
-        let hint = table.full(ui);
-        rows::text(ui, hint, &note, theme::LABEL);
+        form::end_group(ui);
         if chosen != self.preferences.language {
             self.preferences.language = chosen;
             i18n::set_language(chosen.resolve());

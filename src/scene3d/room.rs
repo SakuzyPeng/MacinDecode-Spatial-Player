@@ -25,7 +25,9 @@ use crate::head_tracking::Quaternion;
 use crate::room_package::{RoomGeometry, Surface};
 
 use super::figure::Stance;
+use super::listener::Eye;
 use super::params;
+use super::switch::mix;
 
 /// Width, in metres, of one module of wall treatment: the pitch panels are laid
 /// at, whatever share of it a surface's absorption fills.
@@ -187,6 +189,8 @@ pub struct RoomView {
     /// Metres per Scene unit. Automatic scale maps each axis to its walls.
     metres_per_unit: Option<f64>,
     speakers: &'static [Option<SpeakerDirection>],
+    /// Whether objects the content locks to the head turn with it here.
+    head_locks: bool,
     /// World units per metre.
     scale: f64,
 }
@@ -202,6 +206,7 @@ impl RoomView {
             coverage: Surface::ALL.map(|surface| room.mean_absorption(surface)),
             metres_per_unit,
             speakers: &[],
+            head_locks: true,
             scale: f64::from(params::ROOM_WIDTH) / front.max(side),
         }
     }
@@ -221,6 +226,18 @@ impl RoomView {
             self.speakers = speaker_directions(array);
         }
         self
+    }
+
+    /// Objects are mixed to speakers, which stand in the room. None of them has
+    /// a head to follow.
+    pub fn played_by_speakers(mut self) -> Self {
+        self.head_locks = false;
+        self
+    }
+
+    /// Whether an object turns with the head in this room.
+    pub fn follows_head(&self, locked: bool) -> bool {
+        locked && self.head_locks
     }
 
     /// Fixed APAC elements are numbered in file order starting at one. Only
@@ -301,6 +318,7 @@ impl RoomView {
     /// the session's initial room for head-locked sources, and maps them in
     /// head space before any rotation for display.
     pub fn place(&self, position: [f32; 3], head_locked: bool, screen_reference: bool) -> [f32; 3] {
+        let head_locked = self.follows_head(head_locked);
         let bounds = if head_locked {
             self.head_bounds
         } else {
@@ -345,6 +363,19 @@ impl RoomView {
         let facing = super::mesh::dot(Self::inward(surface), towards_eye);
         let t = (facing / params::ROOM_CUTAWAY_DEGREES.to_radians().sin()).clamp(0., 1.);
         t * t * (3. - 2. * t)
+    }
+
+    /// The same for an eye that may be in the room. Then what counts is which
+    /// side of the surface the eye is on: all six stand once it is inside, and
+    /// the ones it comes in through stay away until it has passed them.
+    pub fn opacity(&self, surface: Surface, towards_eye: [f32; 3], eye: Option<&Eye>) -> f32 {
+        let outside = Self::surface_opacity(surface, towards_eye);
+        let Some(eye) = eye else {
+            return outside;
+        };
+        let passed = super::mesh::dot(eye.from(self.corners(surface)[0]), Self::inward(surface));
+        let t = (passed / params::LISTENER_WALL_SPAN).clamp(0., 1.);
+        mix(outside, t * t * (3. - 2. * t), eye.entered)
     }
 
     /// The surface's absorption averaged over its bands: how much of each
@@ -985,6 +1016,13 @@ mod tests {
         assert!(close(
             scene.place(front, false, false),
             [0.0, 0.0, -1.85 * k()]
+        ));
+        // Speakers stay where they are, and what they play stays with them.
+        let played = scene.played_by_speakers();
+        assert!(!played.follows_head(true));
+        assert!(close(
+            played.place(front, true, false),
+            played.place(front, false, false)
         ));
     }
 

@@ -24,6 +24,10 @@ mode-automatic = 自动
 mode-windows-passthrough = Windows 对象直通
 mode-system-spatial = 系统空间音频
 mode-software-binaural = 软件双耳
+mode-automatic-short = 自动
+mode-windows-passthrough-short = 对象直通
+mode-system-spatial-short = 系统空间
+mode-software-binaural-short = 软件双耳
 
 ## 左侧来源栏。
 
@@ -45,7 +49,7 @@ scene-diagnostics = 播放诊断
 scene-options-warning = 场景选项 · 输出兼容性警告
 scene-options = 场景选项和诊断
 scene-recenter = 回中
-scene-recenter-hint = 重设聆听朝向（R）
+scene-recenter-hint = 重设聆听朝向
 scene-fallback-objects = { $count } 个对象使用场景固定回退 · 见诊断
 scene-head-unsupported = 当前输出无法让单个声音跟随头部。
 scene-use-binaural = 改用软件双耳
@@ -68,25 +72,18 @@ camera-iso = 等轴
 camera-top = 顶视
 camera-back = 后视
 camera-side = 侧视
+camera-listener = 听者
+camera-listener-hint-turns = 拖动画面转头，声音跟着转。松手保持朝向，双击回正
+camera-listener-hint-tracking = 镜头跟随头部。拖动调整视角，声音继续跟随传感器。双击重新对齐头部
+camera-listener-hint-view = 拖动调整视角，松手保持朝向。双击回正
 camera-reset = 重置
+camera-next-hint = 按 { $key } 换到下一个视角
 camera-view = 视角
 camera-to-perspective = 切换到透视投影
 camera-to-orthographic = 切换到正交投影
 
-## 舞台上方的指标条。
+## 解码器状态。
 
-metric-objects = 对象
-metric-presentation = 呈现 { $index }
-metric-lfe = LFE
-metric-lfe-channel = 声道 0
-metric-position = 位置
-metric-position-ready = 就绪
-metric-position-wait = 等待
-metric-oamd-pending = 等待 OAMD
-metric-updates = 帧内更新 { $count } 次
-metric-buffer = 缓冲
-metric-buffer-offline = 场景 FIFO 未运行
-metric-buffer-frames = { $buffered } / { $capacity } 帧
 phase-unavailable = 不可用
 phase-idle = 空闲
 phase-opening = 正在打开
@@ -117,6 +114,8 @@ bank-row-clipped = 已削波：有样本达到满刻度
 
 transport-previous = 上一项
 transport-next = 下一项
+transport-backward = 后退 5 秒
+transport-forward = 前进 5 秒
 transport-play = 播放
 transport-pause = 暂停
 transport-mute = 静音

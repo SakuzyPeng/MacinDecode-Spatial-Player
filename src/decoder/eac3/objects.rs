@@ -210,12 +210,13 @@ impl Objects {
         // A Flat7 frame is reconstructed behind a ten-slot carrier delay, so
         // the timeline's latency follows the frame, fixed for each epoch.
         self.timeline.set_flat7_qmf(frame.uses_flat7_qmf())?;
-        let ready = self.timeline.push_frame(
+        // The player consumes only the reconstructed objects and independent
+        // LFE. The Base channels have already served as decoder input.
+        let ready = self.timeline.push_reconstruction_frame(
             index,
             base.sample_rate,
             range.start_sample,
             range.end_sample,
-            &base.channels,
             &frame.decoded.reconstruction_basis,
             i0_lfe,
             false,

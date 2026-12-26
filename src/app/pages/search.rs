@@ -1,19 +1,18 @@
-//! Live search results are scoped to one immutable catalog. A hit may
-//! belong to an alternate file of a song, so keep the edition with the hit.
+//! Search each file in the immutable catalog and queue exactly the matches.
 use super::{
-    Align2, Arc, CELL, Catalog, CodecFilter, Color32, FontId, Icon, MediaCodec, Page, Picks,
-    PlayerApp, Rect, Request, Sense, SongOrder, Tracks, Version, band_summary, button, clock,
+    Align2, Arc, CELL, Catalog, CodecFilter, Color32, FontId, Icon, MediaCodec, Page, PlayerApp,
+    Rect, Request, SearchFocus, Sense, Song, SongOrder, Tracks, band_summary, button, clock,
     codec_label, codec_name, egui, hline, inset, layout_text, paint_icon, play_tools, pos2, text,
     theme, top_band, tr, vec2, vline,
 };
 use crate::app::settings_rows as rows;
+use crate::ui_kit::menu;
 
 #[derive(Default)]
 pub(super) struct Results {
     key: String,
     pub query: String,
     songs: Vec<usize>,
-    pub editions: Vec<usize>,
     albums: Vec<usize>,
     artist: Option<String>,
     duration: u64,
@@ -23,12 +22,15 @@ fn has(value: Option<&str>, query: &str) -> bool {
     value.is_some_and(|s| s.to_lowercase().contains(query))
 }
 
-fn version_hit(version: &Version, query: &str) -> bool {
+fn version_hit(version: &Song, query: &str) -> bool {
     let format = &version.format;
     version.title.to_lowercase().contains(query)
         || version
-            .files()
-            .any(|file| file.path.to_string_lossy().to_lowercase().contains(query))
+            .file
+            .path
+            .to_string_lossy()
+            .to_lowercase()
+            .contains(query)
         || format
             .data_rate_kbps
             .is_some_and(|rate| format!("{rate} kb/s").contains(query))
@@ -43,14 +45,10 @@ impl Results {
         catalog: &Catalog,
         query: String,
         filter: CodecFilter,
-        preferred: Option<MediaCodec>,
         order: SongOrder,
         descending: bool,
     ) -> Self {
-        let mut found = Self {
-            editions: vec![0; catalog.songs.len()],
-            ..Self::default()
-        };
+        let mut found = Self::default();
         for (a, album) in catalog.albums.iter().enumerate() {
             let album_hit = has(album.title.named(), &query) || has(album.artist.named(), &query);
             let mut related = false;
@@ -58,24 +56,18 @@ impl Results {
                 let song = &catalog.songs[i];
                 let by_artist = has(song.artist.named(), &query);
                 let shared = album_hit || by_artist || song.title.to_lowercase().contains(&query);
-                let Some((index, version)) = song
-                    .versions
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, v)| {
-                        filter.codec().is_none_or(|codec| v.format.codec == codec)
-                            && (shared || version_hit(v, &query))
-                    })
-                    .min_by_key(|(_, v)| (v.file.unavailable, Some(v.format.codec) != preferred))
-                else {
+                if filter
+                    .codec()
+                    .is_some_and(|codec| song.format.codec != codec)
+                    || !(shared || version_hit(song, &query))
+                {
                     continue;
-                };
-                found.editions[i] = index;
+                }
                 found.songs.push(i);
-                found.duration += version.format.duration_ms.unwrap_or_default();
+                found.duration += song.format.duration_ms.unwrap_or_default();
                 related |= album_hit
                     || by_artist
-                    || codec_name(version.format.codec)
+                    || codec_name(song.format.codec)
                         .to_lowercase()
                         .contains(&query);
                 if by_artist && found.artist.is_none() {
@@ -205,8 +197,20 @@ impl PlayerApp {
                 .hint_text(tr::library_search_hint())
                 .vertical_align(egui::Align::Center),
         );
-        if std::mem::take(&mut state.focus_search) || ui.ctx().memory(|m| m.focused().is_none()) {
+        // Escape leaves the field, unless there is a menu for it to close.
+        let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
+        if escape && response.lost_focus() && !menu::has_keys(ui.ctx()) {
+            state.search_focus = SearchFocus::Left;
+        }
+        if match state.search_focus {
+            SearchFocus::Wanted => true,
+            SearchFocus::Held => !escape && ui.memory(|m| m.focused().is_none()),
+            SearchFocus::Left => false,
+        } {
             response.request_focus();
+        }
+        if response.has_focus() {
+            state.search_focus = SearchFocus::Held;
         }
         if !state.query.is_empty() {
             let clear = ui.interact(
@@ -238,28 +242,25 @@ impl PlayerApp {
             .codec()
             .map_or_else(tr::library_all_codecs, |v| codec_name(v).to_owned());
         let filter = rows::menu(ui, inset(codec), "search-codec", &label, true);
-        egui::Popup::menu(&filter).show(|ui| {
-            for format in [
-                None,
-                Some(MediaCodec::Ac4),
-                Some(MediaCodec::Eac3),
-                Some(MediaCodec::Apac),
-            ] {
-                let key = format.map_or(CodecFilter::All, CodecFilter::Codec);
-                let name = format.map_or_else(tr::library_all_codecs, |v| codec_name(v).to_owned());
-                if ui
-                    .selectable_value(&mut state.search_codec, key, name)
-                    .clicked()
-                {
-                    ui.close();
-                }
-            }
+        let formats = [
+            None,
+            Some(MediaCodec::Ac4),
+            Some(MediaCodec::Eac3),
+            Some(MediaCodec::Apac),
+        ]
+        .map(|format| {
+            (
+                format.map_or(CodecFilter::All, CodecFilter::Codec),
+                format.map_or_else(tr::library_all_codecs, |v| codec_name(v).to_owned()),
+            )
+        });
+        menu::show(&filter, |ui| {
+            menu::values(ui, &mut state.search_codec, formats);
         });
         let query = state.query.trim().to_lowercase();
         let key = format!(
-            "{:?}/{:?}/{:?}/{:?}/{:?}/{query}",
+            "{:?}/{:?}/{:?}/{:?}/{query}",
             state.search_codec,
-            state.preferred,
             state.order,
             state.descending,
             crate::i18n::language()
@@ -272,15 +273,13 @@ impl PlayerApp {
                     catalog,
                     query,
                     state.search_codec,
-                    state.preferred,
                     state.order,
                     state.descending,
                 )
             };
             results.key = key;
             state.found = Some(Arc::new(results));
-            state.versions = None;
-            state.song_menu = None;
+            state.selection.clear();
         }
         let found = Arc::clone(state.found.as_ref().expect("search just resolved"));
         let summary = if found.query.is_empty() {
@@ -288,7 +287,7 @@ impl PlayerApp {
         } else {
             format!(
                 "{} · {}",
-                tr::library_song_count(found.songs.len()),
+                tr::library_file_count(found.songs.len()),
                 clock(found.duration)
             )
         };
@@ -304,10 +303,6 @@ impl PlayerApp {
             &tr::library_play_results(),
             catalog,
             &found.songs,
-            Picks {
-                preferred: state.preferred,
-                found: Some(&found),
-            },
             requests,
         );
         if found.songs.is_empty() {
@@ -342,7 +337,7 @@ impl PlayerApp {
                     let r = Rect::from_min_size(pos2(x, body.center().y + 7.), vec2(width, 30.));
                     if button(ui, r, &name, false, true).clicked() {
                         state.query = name;
-                        state.focus_search = true;
+                        state.search_focus = SearchFocus::Wanted;
                     }
                     x += width + 8.;
                 }
@@ -351,7 +346,7 @@ impl PlayerApp {
                 if button(ui, r, &tr::library_clear_search(), false, true).clicked() {
                     state.query.clear();
                     state.search_codec = CodecFilter::All;
-                    state.focus_search = true;
+                    state.search_focus = SearchFocus::Wanted;
                 }
             }
             return;

@@ -8,12 +8,14 @@ use super::config::Config;
 use crate::lyrics::{
     Assets, Mode, Style,
     layout::{Frame, Pose, rect as area},
+    milliseconds,
 };
 use crate::scene3d::screen::{self, Board};
 use crate::{
-    app::{MeterReadout, meter_paint},
-    backend::offline::Picture,
-    scene_view::LFE_METER_SLOT,
+    app::{MeterReadout, listener_view, meter_paint},
+    backend::offline::{Picture, Timeline},
+    head_tracking::Quaternion,
+    scene_view::{LFE_METER_SLOT, SceneViewFrame},
     scene3d::{
         camera::Camera,
         figure::Figure,
@@ -29,10 +31,15 @@ use crate::{
 use eframe::egui::{self, Align2, Color32, FontId, Painter, Rect, pos2, vec2};
 use std::sync::Arc;
 
+/// Master views label objects by original track ID across all preview layers.
+#[derive(Clone)]
+pub struct MasterView {
+    pub compact_palette: Option<std::collections::BTreeMap<u64, Color32>>,
+}
+
 #[derive(Clone, Default)]
 pub struct Stage {
-    pub track_numbers: bool,
-    pub compact_palette: Option<std::collections::BTreeMap<u64, Color32>>,
+    pub master: Option<MasterView>,
     pub assets: Option<Arc<Assets>>,
     pub title: String,
     pub camera: Camera,
@@ -41,6 +48,8 @@ pub struct Stage {
     pub fade_silent: bool,
     pub skin: Option<Arc<Skin>>,
     pub room: Option<RoomView>,
+    /// Show the virtual speakers that play the objects, as the player does.
+    pub speakers: bool,
 }
 impl Stage {
     pub fn has_lyrics(&self) -> bool {
@@ -49,24 +58,43 @@ impl Stage {
     pub fn lyric_style(&self, settings: &Config) -> Style {
         settings.lyrics.for_assets(self.assets.as_deref())
     }
+    /// A full-page lyric or album replaces the camera but keeps its settings.
+    pub(super) fn listener_visible(&self, settings: &Config) -> bool {
+        self.camera.is_listener() && self.lyric_style(settings).mode != Mode::Page
+    }
+}
+
+fn inside(view: &RoomView) -> InRoom<'_> {
+    InRoom {
+        view,
+        progress: 1.0,
+    }
 }
 
 pub struct Composition<'a> {
     pub settings: &'a Config,
     pub stage: &'a Stage,
     pub frame: &'a Picture,
-    pub seconds: f64,
-    pub source_seconds: f64,
-    pub duration: f64,
+    pub timeline: Timeline,
+    pub index: u64,
 }
 impl Composition<'_> {
+    pub(super) fn seconds(&self) -> f64 {
+        self.index as f64 / f64::from(self.timeline.fps)
+    }
+
+    fn source_seconds(&self) -> f64 {
+        self.timeline.sample(self.index) as f64 / f64::from(self.timeline.rate)
+    }
+
     fn page(&self) -> bool {
         self.stage.lyric_style(self.settings).mode == Mode::Page
     }
     /// The source clock includes the trim start. The camera deliberately
     /// uses the separate clip-relative clock.
     fn layers(&self, stage: Rect) -> (Camera, Option<Board>, Option<Frame>) {
-        let camera = self.camera();
+        let room = self.room();
+        let (camera, _) = screen::place(self.camera(), room.as_ref().map(inside), None, 0);
         let Some(assets) = self.stage.assets.as_ref() else {
             return (camera, None, None);
         };
@@ -78,21 +106,29 @@ impl Composition<'_> {
         if !show && !badge {
             return (camera, None, None);
         }
-        let ms = assets.lyrics.as_ref().map_or(0, |doc| {
-            doc.clock(
-                (self.source_seconds * 1000. + 1e-6).floor() as i64,
-                c.lyric_offset,
-            )
+        // Video frames can fall between samples. Use the actual trim sample
+        // for every frame, including when the start is just before a cue.
+        let t = self.timeline;
+        let clock = [t.sample(self.index), t.start].map(|sample| {
+            assets.lyrics.as_ref().map_or(0, |doc| {
+                doc.clock(milliseconds(sample, t.rate), c.lyric_offset)
+            })
         });
-        let mut layer = Frame::new(
+        let mut layer = Frame::sample(
             assets.clone(),
             style,
             Pose::of(style),
-            ms,
+            clock,
             c.lyric_page,
             stage.aspect_ratio(),
+            None,
         );
-        let (camera, board) = screen::place(camera, self.room(), Some(&mut layer), c.lyric_page);
+        let (camera, board) = screen::place(
+            camera,
+            room.as_ref().map(inside),
+            Some(&mut layer),
+            c.lyric_page,
+        );
         if c.hdr {
             layer.lights = c.levels.resolve(c.peak).lyric_lights().0;
         }
@@ -119,18 +155,33 @@ impl Composition<'_> {
         stage
     }
     fn camera(&self) -> Camera {
-        self.settings
-            .camera(self.stage.camera, self.seconds, self.duration)
+        self.settings.camera(
+            self.stage.camera,
+            self.seconds(),
+            self.timeline.motion_duration(),
+        )
     }
-    fn room(&self) -> Option<InRoom<'_>> {
-        self.stage
-            .room
-            .as_ref()
-            .filter(|_| self.settings.room)
-            .map(|view| InRoom {
-                view,
-                progress: 1.0,
-            })
+    fn room(&self) -> Option<RoomView> {
+        let mut room = self.stage.room.clone().filter(|_| self.settings.room)?;
+        if let Some(pose) = self.head() {
+            room.turn_with(pose);
+        }
+        Some(room)
+    }
+    /// The listener's head, in the view that turns it.
+    fn head(&self) -> Option<Quaternion> {
+        self.camera().listener_pose().map(Quaternion::from_euler)
+    }
+    /// The scene with whatever is locked to the head where the head has it. A
+    /// room does that itself, and from outside the head never turns.
+    fn scene(&self, room: bool) -> SceneViewFrame {
+        // On speakers no object follows the head.
+        let locks = |view: &RoomView| view.follows_head(true);
+        let turns = !room && self.stage.room.as_ref().is_none_or(locks);
+        match self.head() {
+            Some(pose) if turns => self.frame.scene.in_world_space(pose),
+            _ => self.frame.scene,
+        }
     }
     fn bank_scale(rect: Rect) -> f32 {
         Self::scale(rect).min(rect.width() * 0.4 / meter_paint::BANK_WIDTH)
@@ -138,16 +189,11 @@ impl Composition<'_> {
     fn levels(&self) -> &[f32] {
         self.frame.meters.levels(self.settings.readout)
     }
-    fn object<'a>(
-        &self,
-        f: &'a crate::scene_view::SceneViewFrame,
-        levels: &[f32],
-        slot: usize,
-    ) -> SceneObject<'a> {
+    fn object<'a>(&self, f: &'a SceneViewFrame, levels: &[f32], slot: usize) -> SceneObject<'a> {
         let o = &f.objects()[slot];
         SceneObject {
             channel_label: o.channel_label,
-            display_number: if self.stage.track_numbers {
+            display_number: if self.stage.master.is_some() {
                 o.element_id
             } else {
                 slot as u64 + 1
@@ -183,7 +229,9 @@ impl Composition<'_> {
             return SceneCallback::new(mesh, camera.view_projection(stage.aspect_ratio()))
                 .with_lyrics(layer);
         }
-        let objects = std::iter::once((&self.frame.scene, &self.frame.meters))
+        let room = self.room();
+        let frame = self.scene(room.is_some());
+        let objects = std::iter::once((&frame, &self.frame.meters))
             .chain(
                 self.frame
                     .additional
@@ -199,16 +247,21 @@ impl Composition<'_> {
         scene::build(
             mesh,
             &camera,
-            scene_rect.height() / Self::scale(rect),
+            scene_rect.size() / Self::scale(rect),
             SceneInput {
                 board,
                 hide_objects: layer.as_ref().is_some_and(|f| f.style.hides_objects()),
                 objects: &objects,
                 show_element_numbers: self.settings.labels,
-                levels: self.stage.compact_palette.as_ref().map_or(
-                    scene::LevelDisplay::Footprints,
-                    scene::LevelDisplay::Compact,
-                ),
+                levels: self
+                    .stage
+                    .master
+                    .as_ref()
+                    .and_then(|master| master.compact_palette.as_ref())
+                    .map_or(
+                        scene::LevelDisplay::Footprints,
+                        scene::LevelDisplay::Compact,
+                    ),
                 hide_floor_marks: !self.settings.trails,
                 has_lfe: lfes > 0,
                 lfe_count: lfes,
@@ -216,7 +269,7 @@ impl Composition<'_> {
                 figure: self.stage.figure,
                 seating: f32::from(self.stage.seated),
                 skin: self.stage.skin.as_deref(),
-                room: self.room(),
+                room: room.as_ref().map(inside),
             },
         );
         SceneCallback::new(mesh, camera.view_projection(scene_rect.aspect_ratio()))
@@ -245,46 +298,9 @@ impl Composition<'_> {
         let mono = FontId::monospace(10.5 * scale);
         let (camera, _, layer) = self.layers(stage);
         let scene_rect = layer.as_ref().map_or(stage, |f| f.scene_rect(stage));
-        if self.settings.labels
-            && self.settings.db
-            && !layer.as_ref().is_some_and(|f| f.style.hides_objects())
-        {
-            let lfes = self.frame.scene.lfes().count();
-            let plates: Vec<_> = (0..self.frame.scene.objects().len())
-                .map(|i| SceneObject {
-                    presence: self.frame.meters.drawn_presence(
-                        i,
-                        self.stage.fade_silent,
-                        self.settings.readout,
-                    ),
-                    ..self.object(&self.frame.scene, self.levels(), i)
-                })
-                .chain(self.frame.scene.lfes().enumerate().map(|(i, lfe)| {
-                    let slot = LFE_METER_SLOT + i;
-                    SceneObject {
-                        lfe_slot: Some((i, lfes)),
-                        active: lfe.active,
-                        gain: lfe.gain,
-                        loudness: self.levels()[slot],
-                        presence: self.frame.meters.drawn_presence(
-                            slot,
-                            self.stage.fade_silent,
-                            self.settings.readout,
-                        ),
-                        ..Default::default()
-                    }
-                }))
-                .collect();
-            meter_paint::nameplates(
-                &stage_painter,
-                &camera,
-                scene_rect,
-                &plates,
-                self.room(),
-                self.settings.readout,
-                scale,
-                layer.as_ref().and_then(|f| f.protected(stage)),
-            );
+        if !layer.as_ref().is_some_and(|f| f.style.hides_objects()) {
+            let protected = layer.as_ref().and_then(|f| f.protected(stage));
+            self.annotate(&stage_painter, &camera, scene_rect, scale, protected);
         }
         if self.settings.hud {
             let left = layer
@@ -302,7 +318,7 @@ impl Composition<'_> {
             stage_painter.text(
                 stage.right_top() + vec2(-12., 10.) * scale,
                 Align2::RIGHT_TOP,
-                timecode(self.source_seconds, self.settings.fps),
+                timecode(self.source_seconds(), self.timeline.fps),
                 mono.clone(),
                 theme::TEXT,
             );
@@ -314,6 +330,67 @@ impl Composition<'_> {
                 self.bottom_meters(painter, rect, scale, &mono, peak);
             }
         }
+    }
+    /// What the picture says about the objects in it: their levels, and in the
+    /// listener's view where the others are.
+    fn annotate(
+        &self,
+        painter: &Painter,
+        camera: &Camera,
+        scene: Rect,
+        scale: f32,
+        protected: Option<(Rect, f32)>,
+    ) {
+        let named = self.settings.labels && self.settings.db;
+        let planned = self.settings.plan && camera.is_listener();
+        if !named && !planned {
+            return;
+        }
+        let room = self.room();
+        let room = room.as_ref().map(inside);
+        let frame = self.scene(room.is_some());
+        let presence = |slot| {
+            self.frame
+                .meters
+                .drawn_presence(slot, self.stage.fade_silent, self.settings.readout)
+        };
+        let mut objects: Vec<_> = (0..frame.objects().len())
+            .map(|i| SceneObject {
+                presence: presence(i),
+                ..self.object(&frame, self.levels(), i)
+            })
+            .collect();
+        let points = Rect::from_min_size(egui::Pos2::ZERO, scene.size() / scale);
+        if planned && let Some(side) = listener_view::plan_side(points) {
+            let corner = scene.shrink(12. * scale);
+            let side = side * scale;
+            listener_view::plan(painter, corner, side, camera, scene, &objects, room, scale);
+        }
+        if !named {
+            return;
+        }
+        let lfes = frame.lfes().count();
+        objects.extend(frame.lfes().enumerate().map(|(i, lfe)| {
+            let slot = LFE_METER_SLOT + i;
+            SceneObject {
+                lfe_slot: Some((i, lfes)),
+                active: lfe.active,
+                gain: lfe.gain,
+                loudness: self.levels()[slot],
+                presence: presence(slot),
+                ..Default::default()
+            }
+        }));
+        meter_paint::nameplates(
+            painter,
+            camera,
+            scene,
+            &objects,
+            room,
+            self.settings.readout,
+            scale,
+            protected,
+        );
     }
     fn right_meters(
         &self,
@@ -491,7 +568,7 @@ pub fn timecode(seconds: f64, fps: u32) -> String {
 #[cfg(test)]
 mod lyric_tests {
     use super::*;
-    use crate::{backend::offline::Timeline, lyrics::LyricsDocument};
+    use crate::lyrics::LyricsDocument;
     #[test]
     fn artwork_without_lyrics_uses_one_display_and_no_highlight_headroom() {
         use crate::lyrics::TrackArtwork;
@@ -534,9 +611,13 @@ mod lyric_tests {
                 settings: &config,
                 stage: &stage,
                 frame: &frame,
-                seconds: 1.,
-                source_seconds: 7.,
-                duration: 10.,
+                timeline: Timeline {
+                    start: 6 * 48_000,
+                    end: 16 * 48_000,
+                    rate: 48_000,
+                    fps: config.fps,
+                },
+                index: u64::from(config.fps),
             };
             let (_, board, layer) = picture.layers(rect);
             let layer = layer.unwrap();
@@ -580,9 +661,8 @@ mod lyric_tests {
                     stage: &stage,
                     settings: &cfg,
                     frame: &raw,
-                    seconds: 0.5,
-                    source_seconds: t.sample(u64::from(fps / 2)) as f64 / f64::from(t.rate),
-                    duration: 4.,
+                    timeline: t,
+                    index: u64::from(fps / 2),
                 };
                 let rect = area(0., 0., 1080., 1920.);
                 let output = picture.stage_rect(rect);
@@ -603,6 +683,279 @@ mod lyric_tests {
                 assert_eq!(board.is_some(), mode.physical());
                 assert_eq!(rect == output, mode == Mode::Page);
             }
+        }
+    }
+
+    #[test]
+    fn a_clip_does_not_open_on_the_highlight_of_the_line_before_it() {
+        let stage = Stage {
+            assets: Some(Arc::new(Assets {
+                lyrics: LyricsDocument::parse(b"[00:00]old\n[00:00]alt\n[00:07]new\n[00:11]next"),
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        let raw = Picture::default();
+        for (rate, mode) in [44_100, 48_000]
+            .into_iter()
+            .flat_map(|rate| [Mode::Wall, Mode::Page].map(|mode| (rate, mode)))
+        {
+            let mut settings = Config::default();
+            settings.lyrics.mode = mode;
+            settings.lyrics.translation = crate::lyrics::Translation::Current;
+            let cue = 7 * u64::from(rate);
+            let old = |start, index| {
+                let t = Timeline {
+                    start,
+                    end: 11 * u64::from(rate),
+                    rate,
+                    fps: 120,
+                };
+                let picture = Composition {
+                    stage: &stage,
+                    settings: &settings,
+                    frame: &raw,
+                    timeline: t,
+                    index,
+                };
+                let (_, _, layer) = picture.layers(area(0., 0., 1920., 1080.));
+                let layer = layer.unwrap();
+                let mut rows = layer.rows.iter().filter(|r| r.index == 0);
+                let lit = rows.next().unwrap().lit;
+                (layer.since, lit, rows.any(|r| r.translated))
+            };
+            for frame in 0..54 {
+                let (since, lit, sub) = old(cue, frame);
+                assert!(since == 7000 && lit <= 0. && !sub, "{mode:?} {frame}");
+                assert!(old(cue - u64::from(rate), frame + 120).1 > 0.);
+                // At 44.1 kHz and 120 fps each frame spans 367.5 samples.
+                // Even two samples of the previous line count on every frame.
+                let (since, lit, sub) = old(cue - 2, frame);
+                assert!(since == 6999 && lit > 0., "{mode:?} {frame}");
+                assert_eq!(sub, frame <= 48, "{mode:?} {frame}");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod listener_tests {
+    use super::*;
+    use crate::export::config::Motion;
+    use crate::scene_view::{ObjectView, SceneViewMirror};
+    use crate::scene3d::camera::Preset;
+
+    fn inside() -> Camera {
+        let mut camera = Camera::default();
+        camera.apply_preset(Preset::Listener, 1.);
+        camera.advance(9.);
+        camera
+    }
+
+    /// Two objects ahead: one that belongs to the room, one to the head.
+    fn frame() -> Picture {
+        let mirror = SceneViewMirror::new();
+        let key = crate::decoder::PlaybackKey::new(1, 1);
+        let ahead = ObjectView {
+            active: true,
+            gain: 1.,
+            position: [0., 0., -0.9],
+            ..Default::default()
+        };
+        mirror.write(
+            key,
+            [
+                ObjectView {
+                    element_id: 1,
+                    ..ahead
+                },
+                ObjectView {
+                    element_id: 2,
+                    tracking: crate::decoder::ContentHeadTracking::HeadRelative,
+                    ..ahead
+                },
+            ],
+            0,
+            48_000,
+        );
+        Picture {
+            scene: mirror.read(key).unwrap(),
+            ..Default::default()
+        }
+    }
+
+    fn picture<'a>(settings: &'a Config, stage: &'a Stage, frame: &'a Picture) -> Composition<'a> {
+        Composition {
+            settings,
+            stage,
+            frame,
+            timeline: Timeline {
+                start: 0,
+                end: 10 * 48_000,
+                rate: 48_000,
+                fps: settings.fps,
+            },
+            index: 0,
+        }
+    }
+
+    #[test]
+    fn what_is_locked_to_the_head_turns_with_the_listeners_view_only() {
+        let settings = Config {
+            motion: Motion::Static,
+            ..Default::default()
+        };
+        let frame = frame();
+        let place = |stage: &Stage, slot| {
+            let picture = picture(&settings, stage, &frame);
+            let scene = picture.scene(false);
+            picture.object(&scene, picture.levels(), slot).position
+        };
+        let near = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-5);
+        let looking_left = Stage {
+            camera: inside().with_angles(90., 0.),
+            ..Default::default()
+        };
+        assert!(near(place(&looking_left, 0), [0., 0., -0.9]));
+        assert!(near(place(&looking_left, 1), [-0.9, 0., 0.]));
+        // Virtual speakers in the room play it from where it is.
+        let manifest = crate::room_package::BUILTIN_MANIFEST;
+        let room = crate::room_package::RoomGeometry::parse(manifest).unwrap();
+        for (view, turned) in [
+            (RoomView::new(&room, None), true),
+            (RoomView::new(&room, None).played_by_speakers(), false),
+        ] {
+            let on_speakers = Stage {
+                room: Some(view),
+                ..looking_left.clone()
+            };
+            let expected = if turned {
+                [-0.9, 0., 0.]
+            } else {
+                [0., 0., -0.9]
+            };
+            assert!(near(place(&on_speakers, 1), expected));
+        }
+        // An orbit round the scene moves nobody's head.
+        let outside = Stage {
+            camera: Camera::default().with_angles(90., 0.),
+            ..Default::default()
+        };
+        for slot in 0..2 {
+            assert_eq!(
+                place(&outside, slot).map(f32::to_bits),
+                [0., 0., -0.9_f32].map(f32::to_bits)
+            );
+        }
+    }
+
+    /// A picture that looks down shows the listener their own body, as the
+    /// stage does, and a large room does not cut into it.
+    #[test]
+    fn looking_down_shows_the_listeners_own_body_in_the_picture_as_well() {
+        use crate::scene3d::{figure::BODY_PART_COUNT, params};
+
+        let settings = Config {
+            motion: Motion::Static,
+            ..Default::default()
+        };
+        let frame = Picture::default();
+        let looking = |pitch, room| {
+            let mut camera = inside();
+            camera.look([0., pitch, 0.]);
+            Stage {
+                camera,
+                room,
+                ..Default::default()
+            }
+        };
+        let portrait = area(0., 0., 1080., 1920.);
+        for rect in [portrait, area(0., 0., 1920., 1080.)] {
+            for pitch in [0., -65.] {
+                let stage = looking(pitch, None);
+                let mut mesh = MeshBuilder::default();
+                let picture = picture(&settings, &stage, &frame);
+                picture.geometry(rect, &mut mesh);
+                let viewport = picture.stage_rect(rect);
+                let (camera, ..) = picture.layers(viewport);
+                let visible = mesh.solid.iter().any(|v| {
+                    camera.faces(v.position, viewport.aspect_ratio())
+                        && viewport.contains(camera.project(v.position, viewport))
+                });
+                assert_eq!(visible, pitch < 0., "{viewport:?}, pitch {pitch}");
+                assert_eq!(
+                    mesh.solid.len(),
+                    if visible { BODY_PART_COUNT * 36 } else { 0 }
+                );
+            }
+        }
+
+        let manifest = crate::room_package::BUILTIN_MANIFEST;
+        let mut room = crate::room_package::RoomGeometry::parse(manifest).unwrap();
+        room.dimensions = [50., 40., 12.];
+        room.listener = [25., 20., 1.2];
+        let stage = looking(-60., Some(RoomView::new(&room, None)));
+        let picture = picture(&settings, &stage, &frame);
+        let rect = picture.stage_rect(portrait);
+        let (camera, ..) = picture.layers(rect);
+        let near = camera.eye(rect.aspect_ratio()).unwrap().near;
+        assert!(near < params::LISTENER_NEAR / 2., "{near}");
+    }
+
+    #[test]
+    fn the_plan_belongs_to_the_listeners_view_and_can_be_left_out() {
+        let frame = frame();
+        let rect = area(0., 0., 1920., 1080.);
+        let marks = |camera, plan| {
+            let settings = Config {
+                motion: Motion::Static,
+                meters: false,
+                hud: false,
+                plan,
+                ..Default::default()
+            };
+            let stage = Stage {
+                camera,
+                ..Default::default()
+            };
+            let ctx = egui::Context::default();
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let painter = Painter::new(ui.ctx().clone(), ui.layer_id(), rect);
+                picture(&settings, &stage, &frame).overlay(&painter, rect, |_, _, _| {});
+            });
+            output.textures_delta.clear();
+            output
+                .shapes
+                .iter()
+                .filter(|shape| matches!(&shape.shape, egui::Shape::Rect(rect) if rect.fill == theme::INK))
+                .count()
+        };
+        assert_eq!(marks(inside(), true), 1, "the listener in the plan");
+        assert_eq!(marks(inside(), false), 0);
+        assert_eq!(marks(Camera::default(), true), 0);
+    }
+
+    #[test]
+    fn every_motion_turns_the_listener_with_their_view_and_nobody_outside_it() {
+        for motion in [Motion::Static, Motion::Sway, Motion::Orbit, Motion::Pan] {
+            let settings = Config {
+                motion,
+                ..Default::default()
+            };
+            let mut furthest = 0_f32;
+            for step in 0..20_u8 {
+                let at = |base| settings.camera(base, f64::from(step) / 2., 10.);
+                let camera = at(inside());
+                let [yaw, pitch, roll] = camera.listener_pose().unwrap();
+                assert!((yaw - camera.azimuth_degrees()).abs() < 1e-4);
+                assert!((pitch - camera.elevation_degrees()).abs() < 1e-4 && roll.abs() < 1e-6);
+                furthest = furthest.max(yaw.abs());
+                assert!(
+                    at(Camera::default()).listener_pose().is_none(),
+                    "{motion:?}"
+                );
+            }
+            assert_eq!(furthest > 1., motion != Motion::Static, "{motion:?}");
         }
     }
 }

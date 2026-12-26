@@ -58,6 +58,12 @@ impl Entry {
         self.status == "unverified"
     }
 
+    /// Whether a filter leaves the file in. `term` is lowercase.
+    pub fn matches(&self, term: &str) -> bool {
+        let name = || self.path.display().to_string().to_lowercase();
+        term.is_empty() || name().contains(term)
+    }
+
     /// What a row says about the file; the page words it. `status` itself is
     /// a stored code, saved in the library's index, so it stays as it is.
     pub fn display_status(&self, active: bool) -> FileStatus<'_> {

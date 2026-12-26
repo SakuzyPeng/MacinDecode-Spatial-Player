@@ -454,7 +454,7 @@ mod tests {
             assert_eq!(Motion::Nod.label(), "点头");
             assert_eq!(Motion::Nod.reads_as(), "俯仰");
             assert_eq!(direction(1), "前");
-            assert_eq!(Unresolved::Incomplete.text(), "请完成全部三个动作。");
+            assert_eq!(Unresolved::Incomplete.text(), "请完成全部三个动作");
         });
     }
 
@@ -471,7 +471,9 @@ mod tests {
         }
         for motion in Motion::ALL {
             assert!(!motion.label().is_empty());
-            assert!(motion.instruction().ends_with('.'));
+            // A note under the motion's name: one sentence, without a stop.
+            let note = motion.instruction();
+            assert!(!note.is_empty() && !note.ends_with('.'), "{note}");
         }
     }
 }

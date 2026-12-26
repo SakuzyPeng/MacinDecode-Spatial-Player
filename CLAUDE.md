@@ -29,10 +29,14 @@ What a platform adds is *playback*, and there are two independent output paths:
 - **Windows object passthrough** — `crates/windows-spatial-audio` (COM/WASAPI). Dynamic objects plus
   one static LFE, submitted per Windows render quantum. APAC channels go as fixed-position dynamic
   objects; a dual-LFE source is folded onto the one LFE slot by `backend::lfe`.
-- **MacinRender** — `crates/macinrender` over the MacinRender C ABI. Either a SAF VBAP bed on fixed
-  Apple geometry handed to the system spatializer ("system spatial audio"), or SAF HRTF binaural to
-  any stereo device. Available on **macOS *and* Windows**; the crate is an optional dependency
-  target-gated to those two, so a Linux build with the feature on simply doesn't compile it.
+- **MacinRender** — `crates/macinrender` over the MacinRender C ABI. Either a speaker bed handed to the
+  system spatializer ("system spatial audio"), or binaural to any stereo device. Objects reach the bed
+  through SAF VBAP (default) or Triple Balance (`SpeakerRenderer`); a channel programme picks its bed
+  from the decoder's speaker identities instead (`backend::system_bed`). Binaural is SAF HRTF (default)
+  or the Room renderer (`BinauralRenderer`). Objects enter the room directly or on virtual speakers (`ObjectInput`,
+  mixed in the binding crate by `speaker_array.rs`, `docs/MACINRENDER.md`). Available on **macOS *and* Windows**; the crate is an
+  optional dependency target-gated to those two, so a Linux build with the feature on simply doesn't
+  compile it.
 
 MacinRender also renders without a device: `backend::offline` drives its own `DecoderController`
 into a MacinRender offline session for **loudness normalization** (per-track loudness measurement, applied
@@ -89,8 +93,8 @@ cargo test decoder::tests::scene_queue_is_bounded_to_two_seconds_and_pop_release
 cargo test -p macindecode-windows-spatial-audio
 ```
 
-`default-members` is `[".", "crates/windows-spatial-audio"]`, so a bare `cargo test` does not run
-`macindecode-macinrender`'s own tests; ask for `-p macindecode-macinrender` (which needs the native
+`default-members` is `[".", "crates/media-controls", "crates/windows-spatial-audio"]`, so a bare `cargo test`
+does not run `macindecode-macinrender`'s own tests; ask for `-p macindecode-macinrender` (which needs the native
 library built, see below).
 
 ### Build inputs the repository does not carry
@@ -187,18 +191,19 @@ storage file, not just the database.
 ### Frame model: `logic` runs when nothing is drawn
 
 eframe runs **no egui pass at all** while the window is minimized or hidden, so `PlayerApp` splits
-`eframe::App`: `logic()` → `app/library_integration.rs::tick()` does all synchronisation and issues
-the repaint requests, and `ui()` only draws. `tick()` order is `poll_library` → the four managed-folder
+`eframe::App`: `logic()` → `app/library_integration.rs::tick()` does all synchronisation and issues the
+repaint requests, and `ui()` only draws. `tick()` order is `poll_library` → the four managed-folder
 pickers (`poll_sofa_picker`, `poll_hptf_picker`, `poll_room_picker`, `poll_skin_picker`) →
-`sync_inspection` → `sync_decoder` → (`restore_session_seek` or `sync_output`) → `tick_leveling` →
-`persist_state`, and the order matters: `sync_output` reads the decoder's phase and current key, and
-calls `sync_leveling` before configuring an output so that Wait can hold playback until the track's
-gain is known. `tick_leveling` keeps batch measurements running with no output device and while the
-window is hidden. Moving synchronisation
-into `ui()` is the regression this split exists to prevent — a backgrounded player reached
-end-of-item and stopped, because nothing polled the output and nothing asked for the pass that would
-have noticed. `stage_drawn` carries "was anything drawn since the last call" into `logic`; a hidden
-window keeps a slower cadence.
+`sync_inspection` → `sync_decoder` → (`restore_session_seek` or `sync_output`) →
+`LibraryController::report_playback` → `tick_leveling` → `sync_lyrics` → `time_notice` →
+`persist_state`. A demo that the current output settings cannot play skips `sync_decoder` and `sync_output` and only polls the
+output. The order matters: `sync_output` reads the decoder's phase and current key, and calls
+`sync_leveling` before configuring an output so that Wait can hold playback until the track's gain is
+known. `tick_leveling` keeps batch measurements running with no output device and while the window is
+hidden. Moving synchronisation into `ui()` is the regression this split exists to prevent — a
+backgrounded player reached end-of-item and stopped, because nothing polled the output and nothing asked
+for the pass that would have noticed. `stage_drawn` carries "was anything drawn since the last call"
+into `logic`; a hidden window keeps a slower cadence.
 
 ### Coordinator and controllers
 
@@ -219,9 +224,10 @@ each frame.
 - `app::leveling::Leveling` — loudness normalization. Analysis runs on its own decoders through
   `backend::offline::measure_many` (one decode fanned out to every requested output profile), under
   `leveling/scheduler.rs`'s thread and Room budgets; results live in the library's loudness cache
-  (`docs/STORAGE.md`). Playback gets only an `Arc<AtomicU32>` gain on the `SceneQueueReader`, applied
-  by `backend::track_gain` after LFE routing and ramped over one second; meters read the original
-  samples. `leveling/batch.rs` runs **Manage playlists → Measure loudness** (the Manage playlists window opens from the playlists page).
+  (`docs/STORAGE.md`). Playback gets only an `Arc<AtomicU32>` gain on the `SceneQueueReader`, applied by
+  `backend::track_gain` after LFE routing and ramped over one second; meters read the original samples.
+  `leveling/batch.rs` runs **Manage playlists → Measure loudness**, whose controls are
+  `playlist_ui/measurements.rs`.
 - `app::export_window::Window` (`video_export`) — the Export Video window: its own sample-accurate
   `export::preview`, then `export::run` on a `video-export` thread, which walks the source through
   `backend::offline::walk` and encodes through `crates/video-export`.
@@ -235,43 +241,125 @@ each frame.
   resources a manifest references) and listener skins (`skin_library`, SHA-256-deduplicated PNGs)
   have importers of their own.
 - `head_tracking::HeadTracker` — its own clock, independent of egui repainting. Whether its pose means
-  anything is `SpatialBackendKind::carries_head_orientation()`; the tracker's own enable, the Head
-  page, the sensor window and the scene header puck all ask that one function, because under every
-  other mode it publishes an identity pose that a control surface must not draw as an orientation.
-  The window-wide listener keys in `app/head_puck.rs` are the program's only keyboard shortcuts:
-  read before the panels and only while `egui_wants_keyboard_input()` is false, so a bare letter
-  never reaches a shortcut and a text field at once.
+  anything is `SpatialBackendKind::carries_head_orientation()`; the tracker's own enable, the Head page,
+  its PoseBridge tools and the scene header puck all ask that one function, because under every other
+  mode it publishes an identity pose that a control surface must not draw as an orientation. OSC `/ypr`
+  (`head_tracking/osc.rs`) is a source of its own, apart from PoseBridge: the tracker's thread owns the UDP
+  socket and binds it only while OSC is selected and the output carries an orientation. It listens on
+  loopback; accepting the network is never saved (`docs/MACINRENDER.md`).
+
+The keys the main window answers to on every page are one table, `shortcuts::Shortcuts`, edited under Settings →
+Shortcuts (`app::shortcuts_page`) and stored in `preferences.shortcuts`. `PlayerApp::read_keys` reads them in `ui()`
+before the panels, for playback, the volume, the stage's view and the pages (`transport_shortcuts` in
+`app/transport.rs`) and for the listener (`app/head_puck.rs`). All give way to menus, modals and other windows. The
+former also give way to timeline drags and, for every chord a text field has a use for (`Chord::belongs_to_text`), to
+text entry, and still work with a focused table row. Listener keys require `egui_wants_keyboard_input()` to be false. A
+new global key is a new `Action` with its usual key, never an `egui::Key` compared on the spot, and text that names a
+key asks `Shortcuts::label` or `hint` instead of spelling it in the catalog. The pages' actions have no usual key; each
+stands beside its page in `shell::RAIL`, the one table of the navigation rail, so a new page gets both there. Other keys
+belong to one place — selection keys in the song and playlist tables, Escape on the stage column, in the search field
+and in Manage playlists, Space and Escape in the export window (`export_window/timeline.rs`) — and check for an open
+popup or modal where they could act underneath one, inside a page with `ui_kit::menu::has_keys`, since a menu drawn
+earlier in the pass has closed on the same press by then. `Chord::reserved` keeps those of the main window, and egui's
+own for zooming and quitting, out of the table; add to it when a list or a dialog gets another key.
+
+Every transport control goes through `app::transport` (`run_transport`): the playback bar, the keys and the
+system's media controls. `app::system_media` holds one system session for the main window. Its native callbacks
+only queue commands and wake the window; `logic()` runs them before `tick()` and publishes track, cover and
+position after it, so they work while minimized. It takes the session only once a real output has played: never
+for a restored paused track, the scene preview or the export preview.
 
 ### Window shell and pages
 
 `ui()` draws one page at a time (`app::shell::Page`). The stage page (`app::stage_page` for its left
 column, plus `draw_meter_bank` and `draw_scene`) takes the whole window. The column's `Pane` switches
-between artwork, the playback queue, bitstream fields and live diagnostics. The library and stage share
-queue rows. The sidebar and separate windows share inspection results and diagnostic readings, with
-independent visibility. Placing artwork on the wall keeps the sidebar cover available for zoom.
-Every other page sits between
-the 84 px navigation rail and the 93 px playback bar (`app::shell`). `app::pages` draws the albums wall,
-an album, songs, artists, an artist, search, favourites and playlists from the immutable `library::catalog::Catalog`,
-which `player-library` rebuilds when it goes quiet (and at least every 2 s during a scan). Playing from
-the library goes through `Mutation::PlayNow`, which fills the system "Now Playing" list in one
-transaction; playback starts on `Notice::Play` after it commits. Edit info (`app::edit_dialog`) and the
-favourite bookmarks send `Mutation::EditMetadata` / `RevertMetadata` / `Favourite*`. The library worker
-stores edits and track or album favourites by content ID and artist favourites by lowercased name. The
-worker marks the catalog for rebuild and leaves the playlist snapshots and audio files untouched.
-The catalog indexes every media ID, including folded copies, for playback and detail navigation. The
-playback bar shows a live thumbnail only while the output is playing. `PlayerApp::draw_stage_thumbnail`
-uses the frame `ui()` already read from the mirror, including LFE-only frames, without touching the FIFO.
-`scene3d::thumbnail` sets the fixed camera and uses colour to show measured levels. The thumbnail shares
-the stage's `SceneRenderer` and has a separate offscreen target so it can alternate with the SDR export
-preview without reallocating either target. The settings page draws the old
-settings window's sections in place; there is no settings viewport any more. Its contents run inside
-`ui_kit::ruled`, a UI-thread scope in which `card` / `card_flush` / `stage_box` / `hairline` draw ruled
-regions rather than boxes, so the same helpers keep their cards in the export and lyrics windows; its
-search matches a hand-written index (`app::settings_window::search`), since a closed section draws nothing. Design A's rules (no
-rounded corners or circles, ruled regions, the 57/93 px bands, boxed controls, `theme` tokens only) are
-in `docs/LIBRARY_PLAN.md`. The test harness draws pages exactly as `ui()` does (`draw_window`), and
-`open()` starts tests on the playlists page; `tests/screens.rs` (ignored) rasterises the pages to PNGs on
-the CPU when a layout needs looking at.
+between artwork, the playback queue, bitstream fields and live diagnostics. The bitstream pane and its
+window share inspection results, with independent visibility. The
+diagnostics are a pane only; `app::diagnostics::Report` is one list, drawn and copied from. Placing
+artwork on the wall keeps the sidebar cover available for zoom. Every
+other page sits between the 84 px navigation rail and the 93 px playback bar (`app::shell`).
+`app::pages` draws the albums wall, an album, songs, artists, an artist, search, favourites and
+playlists from the immutable `library::catalog::Catalog`, which `player-library` rebuilds when it goes
+quiet (and at least every 2 s during a scan). Playing from the library goes through `Mutation::PlayNow`,
+which commits the queue, pending songs and selected cursor together. Playback starts on `Notice::Play` after it
+commits. Edit info (`app::edit_dialog`) and the favourite bookmarks send `Mutation::EditMetadata` /
+`RevertMetadata` / `Favourite*`. The library worker stores edits and track or album favourites by
+content ID and artist favourites by lowercased name. The worker marks the catalog for rebuild and leaves
+the playlist snapshots and audio files untouched. The catalog indexes every media ID, including folded
+copies, for playback and detail navigation. The playback bar shows a live thumbnail only while the
+output is playing. `PlayerApp::draw_stage_thumbnail` uses the frame `ui()` already read from the mirror,
+including LFE-only frames, without touching the FIFO. `scene3d::thumbnail` sets the fixed camera and
+uses colour to show measured levels. The thumbnail shares the stage's `SceneRenderer` and has a separate
+offscreen target so it can alternate with the SDR export preview without reallocating either target.
+
+The queue is a system list (`playlists.kind = 'now-playing'`), drawn by `app::queue` as a panel beside the library pages
+and as the stage's pane, with the same rows. Only the playlists page edits it like an ordinary list. The panel, the pane
+and the menus change it through `Mutation::Queue(QueueEdit)` (`PlayerApp::enqueue` to add): if playback follows a saved
+list, `store::edit_queue` copies that one, mode included, into the queue first and leaves it alone.
+Entry IDs differ in the copy, so `PlaybackCursor::follow` and `PlayerApp::follow_queue` carry the cursor, its anchors and
+the shuffle history over by media ID, without reopening the decoder or the output. The receipt (`Notice::Queue`) counts
+only while playback still follows the list the edit was made from. The first edit while idle sets the paused cursor in
+the transaction. Only an explicit selection replaces the session. A periodic or final checkpoint updates the browsed
+list and the playhead of the same file, leaving the committed queue and cursor intact even before the receipt arrives.
+`SessionState.queued` holds what was queued by hand and has yet to play. Shuffle takes those songs first, and they stay
+when other music is played (`docs/PLAYLISTS.md`, 播放队列).
+
+`Preset::Listener` puts the eye in the listener's head (`scene3d::listener`); every other view stands far outside,
+where one direction and one scale hold for the whole scene. Code under `scene3d` must therefore ask `ViewContext`
+for a point's `toward_eye` and `units_per_point_at` instead of reading `direction` and `world_units_per_point`, and
+ask `Camera::faces` before projecting a point. With no `ViewContext::eye` the output is bit for bit what it was before
+there was such a view. `scene::object_position` gives up the box's low ceiling by `Camera::entered`, and
+`app::listener_view` decides which way the camera looks. Its motion filter averages the tracker's poses over one
+delivery interval for both the camera and head-locked objects. Audio uses the published pose directly. A drag adds
+a view-only offset after filtering until the view is reset, the source changes or POV closes.
+In Manual a drag turns the view and sound together. System spatial audio allows a camera-only
+turn. All three keep the adjustment on release. Looking down shows the listener's own body (`scene3d::own_body`). It goes
+back by half a head, because the eye is at the ears and must not move, and a level view stays clear of it. An exported
+binaural track turns with this camera too (`offline::Binaural::facing`), block by block, except under a full lyrics or
+album page: that replaces the scene, and the listener faces front (`composition::Stage::listener_visible`).
+
+The stage column's large cover is mounted by `app::mount`: a sheet of board under the top band and the picture
+at its own ratio in a window cut out of it. `lyrics::paint` cuts the same window into every display, so
+`Frame::cover` is the picture alone and `Frame::mount` what surrounds it; place text beside the mount, not the
+picture. Black bars inside a picture belong to it and are never trimmed.
+
+A track that simply plays has no status text: `StatusLine` (`app.rs`) is `Quiet`, and its readings are in the
+diagnostics. A `Notice` — work in progress, or something this track or build cannot do — appears once it has stood
+for `NOTICE_DELAY`, a `Warning` at once and on the playback bar too. On the stage a message takes one more row of
+the table under the cover (`draw_stage_message`), and the cover never moves for it. The silent preview
+label comes directly from the output snapshot so a decoder update cannot clear it or restart the notice timer.
+
+Only two things open a separate viewport: Bitstream details (`draw_bitstream_details_window` in `app.rs`, which is
+also how the playlists page looks into a file that isn't playing) and Export Video. Everything
+else is drawn in the main window, whatever its module is called: settings (`app::settings_window`) is a
+page, the PoseBridge tools (`posebridge/ui.rs`) sit in its Head section, Manage playlists
+(`playlist_ui/manager.rs`) replaces the right-hand playlist pane, and the queue and lyrics are side
+panels. Dialogs (`edit_dialog`, `pages/files.rs`, the sensor's operation confirmation and quit guard) go
+through `app::dialog`, an `egui::Modal` laid out on the column and row lines of the page it covers
+(`Over::Library`, `Over::Stage`, `Over::Settings`); only the cover zoom is a modal of its own. Menus go through
+`ui_kit::menu`, whose border lies on the lines around the trigger (`menu::ruled`, `menu::columns`,
+`settings_rows::dropdown`) — don't open an `egui::Popup::menu` or `context_menu` directly. An on/off
+setting is a sliding switch at the end of its row or cell, turned by a press anywhere in it: `Setting::switch`
+on the settings page, `panel::toggle` in the lyric panels and the export inspector (`panel::toggles` for two to
+a row).
+
+The settings page is arranged by `app::settings_window::form` (`settings_form` elsewhere), not by the rows and cells
+of `settings_rows`, which dialogs, the report windows, the side panels and the export inspector keep. A pane from
+`PAIRED` (850 pt) up has two settings to a 58 pt row, a narrower one has one; the line between the halves is the only
+vertical one. A `Setting` puts its name over a one-sentence note without a full stop and its control in a box that has
+the same width and edges in every row, so a new setting goes through `Setting` and `Cell` rather than coordinates of
+its own. A long explanation is the hint, a name or a note is never cut at any supported width, a choice that does not
+fit becomes a menu, and a button with nothing to do is only its name. Dialogs over the page take the place of the
+left half and its button slots.
+
+The export inspector runs inside `ui_kit::ruled`, a UI-thread scope in which `card_flush` / `hairline`
+draw ruled regions rather than boxes. The stage's bitstream and diagnostics panes begin with the same band
+(`stage_page::pane_band`, with `pane_copy` at its end); the bitstream window is laid out on `settings_rows::Readings`.
+Settings search matches a hand-written index (`app::settings_window::search`), since a closed
+section draws nothing. Design A's rules (no rounded corners or circles, ruled regions, the 57/93 px
+bands, boxed controls, `theme` tokens only) are in `docs/LIBRARY_PLAN.md`. The test harness draws pages
+exactly as `ui()` does (`draw_window`), and `open()` starts tests on the playlists page;
+`tests/screens.rs` (ignored) rasterises the pages to PNGs on the CPU when a layout needs looking at.
 
 ### Interface translations
 
@@ -305,6 +393,7 @@ Every one of these is named; keep new ones named too.
 | `library-scan` | `library/probe.rs` (tags, format and cover thumbnails first; then content IDs, which read whole tracks and pause after playback underruns; library-folder walks in `library/walk.rs`) |
 | `cover-textures` | `cover_textures.rs` (reads thumbnails for the rows on screen) |
 | `track-artwork-and-lyrics` | `lyrics/source.rs` |
+| `motion-preference` | `app/lyric_ui.rs` (one query of the OS reduced-motion setting) |
 | `sofa-catalog`, `hptf-catalog` | `file_catalog.rs` |
 | `room-import` | `app/room_settings.rs` |
 | `skin-import` | `skin_library.rs` |
@@ -354,7 +443,7 @@ Session.
 
 ### unsafe boundary
 
-The main crate is `unsafe_code = "forbid"` (both `Cargo.toml` lints and `main.rs`). Three crates hold
+The main crate is `unsafe_code = "forbid"` (both `Cargo.toml` lints and `main.rs`). Four crates hold
 all of it, each `unsafe_op_in_unsafe_fn = "deny"` and each exposing a safe surface:
 
 - `crates/windows-spatial-audio` — COM, WASAPI, raw buffers (`Renderer`, `SpatialSource`,
@@ -363,11 +452,14 @@ all of it, each `unsafe_op_in_unsafe_fn = "deny"` and each exposing a safe surfa
 - `crates/macinrender` — the MacinRender C ABI (`Session`, cloned controls, `Config`), plus the
   Objective-C++ Atmos label assist and CoreMotion bridges. `backend/macinrender.rs` adapts onto it;
   don't leak `raw`/ABI types past that file.
-- `crates/video-export` — the export runtime, loaded at run time with `libloading`: FFmpeg's LGPL
-  shared libraries plus the `writer` shim compiled from `native.c`, found in `video-export/` beside
-  the executable (`Contents/Frameworks/video-export` in the macOS bundle, the Cargo `OUT_DIR` copy in
-  a dev build). `external.rs` drives a user-chosen `ffmpeg` with 10-bit `libx265` as a child process
-  instead. `src/export.rs` is its only caller.
+- `crates/video-export` — the export runtime, loaded at run time with `libloading`: FFmpeg's LGPL shared
+  libraries plus the `writer` shim compiled from `native.c`, found in `video-export/` beside the
+  executable (`Contents/Frameworks/video-export` in the macOS bundle, the Cargo `OUT_DIR` copy in a dev
+  build). `external.rs` drives a user-chosen `ffmpeg` with 10-bit `libx265` as a child process instead.
+  Only `src/export.rs`, `src/export/` and the install check call it.
+- `crates/media-controls` — the system's media session: `MPRemoteCommandCenter` / `MPNowPlayingInfoCenter` on
+  macOS (`now_playing.m`), SMTC on Windows (`Session`, `Command`, `Playback`, `Track`). `Session` exists only on
+  those two. `app/system_media.rs` is its only user; `Command` is also the app's `TransportAction`.
 
 ### Four Scene producers
 
@@ -457,6 +549,8 @@ including LFE, after metadata gain and before master volume. LFE-only publicatio
 LFE exception: fast 30 ms dBFS with ballistics or unballistic 400 ms LUFS-M. These are individual
 channel diagnostics, not a programme loudness sum. Both modes retain their silence timers, peaks
 and trail readings. Keep the header free of range text and separate LFE unit labels.
+The stage reads `dynamic_footprints` (saved as `object_loudness`) for footprint cores and trail sizes.
+`level_nameplates` independently enables numeric plates and defaults to off. Export has its own controls.
 
 Each slot also carries a ring of `LOUDNESS_BINS` (40) × `LOUDNESS_BIN_MILLISECONDS` (10 ms) K-weighted
 energy bins — 400 ms, exactly the BS.1770 momentary window, so summing the ring *is* the standard's
@@ -472,7 +566,7 @@ on wall time, both of which live in `app::ObjectMeters`, and putting a display t
 the audio side builds would push UI state back onto the audio thread. `ObjectMeters::presence` turns
 it into one number — the cube uses it to recede and stops at `SILENT_PRESENCE_FLOOR`, and the
 nameplate multiplies it into `app::plate_alpha`, whose other half is the dim a plate steps back to
-the instant its readout turns to `-∞`. Whether it recedes at all is a third switch,
+the instant its readout turns to `-∞`. Whether it recedes at all is a separate switch,
 `fade_silent_objects`, independent of the loudness readout: `ObjectMeters::drawn_presence` takes
 that one and no other, and the silence clock keeps running while it is off so switching it back on
 finds each object where it is rather than restarting its hold. **The gain ring never fades**: an
@@ -501,15 +595,18 @@ quantity that merely resembled the standard's. Silence detection uses the post-g
 its own, because `app::the_nameplate_strip_and_the_footprint_share_one_decibel_floor` exists to stop
 two readings of one object from contradicting each other.
 
-`ui()` reads the mirror **once per pass** and advances `ObjectMeters` there, before any panel draws.
+`ui()` reads the mirror **once per pass** (`PlayerApp::read_stage`) and advances `ObjectMeters` there, before any
+panel draws. While a room plays the objects on virtual speakers there are two mirrors, one of the objects and one of
+the speakers as channels (`SpatialOutputController::speaker_view`), and `read_stage` picks by `speakers_on_stage`.
 The bank and the stage then share that frame: a second read could catch a different publication, and
 a second `advance` would charge the same wall time to the ballistics twice.
 
 ### Stream reuse vs rebuild
 
-`SceneSignature` (`decoder.rs`) locks sample rate, configuration generation, presentation, dynamic
-object element IDs, and LFE element ID from the first block. `OutputStreamConfig::stream_compatible`
-(`backend.rs`) then decides whether a seek can replace the source on the live stream or needs a full
+`SceneSignature` (`decoder.rs`) locks configuration generation, presentation, dynamic object element
+IDs, LFE element IDs and labels, bed speaker roles and the APAC layout from the first block.
+`OutputStreamConfig::stream_compatible` (`backend.rs`) compares it along with the request, sample rate
+and device, and decides whether a seek can replace the source on the live stream or needs a full
 rebuild. When the signature changes mid-stream the consumer reports a recoverable error that
 `app::is_reconfigurable_scene_error` matches **by message prefix** — those strings are a contract
 between `backend/state.rs` and `app.rs`; changing one requires changing both.
@@ -599,20 +696,19 @@ conjunctions by hand.
   half of `backend::offline`, and the typed `video_export` preferences; without it the preference is
   kept as opaque JSON so a build without export does not discard the settings.
 - **`posebridge_input`** = macOS/Windows + `posebridge`. Device worker and UI; saved preferences remain
-  portable without this gate. `posebridge::consumption`, `posebridge::mounting` and `posebridge::coverage`
-  add `test` to the gate so the consumption policy, the mounting arithmetic and the calibration coverage
-  are checked on every platform — the mounting solver decides what gets written into a device setting
-  and `coverage` which way every calibration instruction points, so neither is allowed to be the half
-  nobody can run. `posebridge::magnetic` (sweeps of a PoseBridge magnetic session) is `posebridge_input`
-  alone, because it reads PoseBridge's own types; the device window's Magnetic page
-  (`posebridge/ui/calibration.rs`) is what draws both.
-  Linux never compiles `posebridge_input`; to check it there, build a *copy* of the repository with
-  `posebridge-core`'s target list extended to Linux and `RUSTFLAGS="--cfg posebridge_input"` (needs
-  `libdbus-1-dev` and `libudev-dev`), never the repository itself.
-  To type-check the Windows side from Linux, including `macinrender_output`, `windows_spatial_output`
-  and `posebridge_input`, check `x86_64-pc-windows-gnu` with MinGW-w64
-  (`g++-mingw-w64-x86-64-posix`) and override the two native build scripts, which assume MSVC.
-  Nothing is linked, so it is a check, not a build; `video_export` stays off because its SDK is
+  portable without this gate. `posebridge::consumption`, `posebridge::mounting` and
+  `posebridge::coverage` add `test` to the gate so the consumption policy, the mounting arithmetic and
+  the calibration coverage are checked on every platform — the mounting solver decides what gets written
+  into a device setting and `coverage` which way every calibration instruction points, so neither is
+  allowed to be the half nobody can run. `posebridge::magnetic` (sweeps of a PoseBridge magnetic
+  session) is `posebridge_input` alone, because it reads PoseBridge's own types; the Magnetic tab of the
+  PoseBridge tools (`posebridge/ui/calibration.rs`) is what draws both. Linux never compiles
+  `posebridge_input`; to check it there, build a *copy* of the repository with `posebridge-core`'s
+  target list extended to Linux and `RUSTFLAGS="--cfg posebridge_input"` (needs `libdbus-1-dev` and
+  `libudev-dev`), never the repository itself. To type-check the Windows side from Linux, including
+  `macinrender_output`, `windows_spatial_output` and `posebridge_input`, check `x86_64-pc-windows-gnu`
+  with MinGW-w64 (`g++-mingw-w64-x86-64-posix`) and override the two native build scripts, which assume
+  MSVC. Nothing is linked, so it is a check, not a build; `video_export` stays off because its SDK is
   MSVC-only:
 
   ```bash
@@ -631,11 +727,12 @@ conjunctions by hand.
   `"--cfg=video_export"` added to that `rustflags` list, and `VIDEO_EXPORT_DEV_RUNTIME` set to any
   path, since `crates/video-export` reads it with `env!` even where its SDK does not exist.
 - **`spatial_output`** = the union, i.e. *some* real output exists. Deliberately rare now (a repaint
-  cadence and one test) — prefer the specific gate that matches the code you are writing.
+  cadence, `app::system_media` and a few test gates) — prefer the specific gate that matches the code you are writing.
 
-Bare `#[cfg(target_os = "windows")]` survives only where the OS itself is the subject: Windows
-share-mode file opening in `media.rs`, the wording of the "no output" arms, and dynamic-object budget
-policy in `backend/controller.rs`.
+Bare Windows checks (`target_os = "windows"` or `windows`) survive only where the OS itself is the
+subject, for example native paths, share-mode file opening in `media.rs`, the 8.1.4.4 entry in
+`SpeakerLayout::ALL`, the reduced-motion query, and PoseBridge's timer resolution and BLE throughput
+setting.
 
 Cross-platform types that only one side consumes carry `#[cfg_attr(not(<gate>), allow(dead_code,
 reason = "..."))]` — keep that idiom on new fields or the other build warns, and `-D warnings` turns
@@ -658,18 +755,20 @@ side of the trade.
 - Rust 2024 edition, resolver 3. `clippy::pedantic` is `warn` in `Cargo.toml` but the project lint
   command uses `-D warnings`, so pedantic findings are hard errors. Silence them narrowly with
   `#[allow(..., reason = "...")]` — the existing code always supplies a `reason`.
-- The four `MacinDecode-AC4-Core` crates are pinned to one git `rev`; bump all of them together and
-  regenerate the spec tables from a matching Core checkout. `apac-core` / `apac-container` share
-  their own `rev`. The six OpenJOC git crates share one `rev` too, and `vendor/openjoc-api` (the
-  copied binding classifier) and `vendor/openjoc-joc` (the patched reconstruction, with
-  `UPSTREAM.md`) are copies from that same commit — re-copy both, and re-check the player's object
-  PCM changes, whenever the `rev` moves.
+- The six `MacinDecode-AC4-Core` crates (`inspect`, `bitstream`, `decode`, `metadata`, `mp4`, `scene`)
+  are pinned to one git `rev`; bump all of them together and regenerate the spec tables from a matching
+  Core checkout. `apac-core` / `apac-container` share their own `rev`. The six OpenJOC git crates share
+  one `rev` too, and `vendor/openjoc-api` (the copied binding classifier) and `vendor/openjoc-joc` (the
+  patched reconstruction, with `UPSTREAM.md`) are copies from that same commit — re-copy both, and
+  re-check the player's object PCM changes, whenever the `rev` moves.
 - MacinRender-ADM-Core is pinned in **two** places that must name the same commit:
   `crates/macinrender/Cargo.toml` (`mradm-capi`, the Rust crate implementing the C ABI, linked as an
-  rlib so ThinLTO sees one std, and `mradm-islands-sys`, named only for its link manifest) and the
-  root `[patch.crates-io]`, which repeats all six of Core's own patches (`sofar` / `rubato` /
-  `rustfft` / `realfft` / `ebur128` / `rayon-core`) because Cargo applies patches only from the root
-  workspace. `docs/MACINRENDER.md` records the pinned commit and C ABI version.
+  rlib so ThinLTO sees one std, `mradm-dsp` and `mradm-scene` for room packages and the room's nominal
+  speakers, `mradm-render` for the Triple Balance mix to a room's virtual speakers, and `mradm-islands-sys`,
+  named only for its link manifest) and the root `[patch.crates-io]`,
+  which repeats all six of Core's own patches (`sofar` / `rubato` / `rustfft` / `realfft` / `ebur128` /
+  `rayon-core`) because Cargo applies patches only from the root workspace. `docs/MACINRENDER.md`
+  records the pinned commit and C ABI version.
 - Core gates its rendering as bit-identical across macOS arm64 / Linux x64 / Windows x64; the
   user-facing docs deliberately don't claim it for the player yet. It holds in the player only
   while the linked graph keeps Core's conditions:

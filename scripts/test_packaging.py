@@ -127,6 +127,10 @@ class RuntimeAuditTests(unittest.TestCase):
     def test_accepts_system_imports(self):
         result = self.check_image(pe_fixture(), lambda binary: verify_binary(binary, "x86_64-pc-windows-msvc"))
         self.assertEqual(result["direct"], ["kernel32.dll"])
+        # SMTC wraps the in-memory cover stream with this system API set.
+        stream = "api-ms-win-shcore-stream-winrt-l1-1-0.dll"
+        result = self.check_image(pe_fixture(direct=stream), lambda binary: verify_binary(binary, "x86_64-pc-windows-msvc"))
+        self.assertEqual(result["direct"], [stream])
 
     def test_rejects_dynamic_crt_and_sqlite(self):
         for library in ["VCRUNTIME140.dll", "MSVCP140.dll", "sqlite3.dll", "api-ms-win-crt-runtime-l1-1-0.dll", "mradm_capi.dll", "libopenblas.dll", "libgfortran-5.dll", "dxcompiler.dll"]:

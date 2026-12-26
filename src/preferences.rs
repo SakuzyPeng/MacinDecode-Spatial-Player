@@ -97,15 +97,22 @@ pub struct AppPreferences {
     pub volume_leveling: LevelingMode,
     pub camera: CameraState,
     pub object_numbers: bool,
-    pub object_loudness: bool,
+    /// Keep the saved LVL choice for measured footprint cores and trail sizes.
+    #[serde(rename = "object_loudness")]
+    pub dynamic_footprints: bool,
+    /// Numeric readings above the stage objects and LFE cabinets.
+    pub level_nameplates: bool,
     pub fade_silent_objects: bool,
     pub meter_bank: bool,
     /// Draw the room renderer's room when it forms the headphone feed.
     pub room_view: bool,
+    /// Show the room's virtual speakers instead of the objects mixed to them.
+    pub speakers_on_stage: bool,
     pub(crate) room_matrix: RoomMatrixUiState,
     pub meter_readout: MeterReadout,
     pub skins: crate::skin_library::Preferences,
     pub manual_head: [f32; 3],
+    pub shortcuts: crate::shortcuts::Shortcuts,
     #[serde(with = "crate::playlist::native_path")]
     pub last_directory: PathBuf,
 }
@@ -124,16 +131,17 @@ impl Default for AppPreferences {
             volume_leveling: LevelingMode::Off,
             camera: Camera::default().state(),
             object_numbers: true,
-            object_loudness: true,
+            dynamic_footprints: true,
+            level_nameplates: false,
             fade_silent_objects: true,
-            // The one object visual that is off by default: it is the only one
-            // that takes width away from the scene.
             meter_bank: false,
             room_view: true,
+            speakers_on_stage: true,
             room_matrix: RoomMatrixUiState::default(),
             meter_readout: MeterReadout::Fast,
             skins: crate::skin_library::Preferences::default(),
             manual_head: [0.0; 3],
+            shortcuts: crate::shortcuts::Shortcuts::default(),
             last_directory: PathBuf::new(),
         }
     }
@@ -270,20 +278,20 @@ impl PreferencesStore {
     }
 }
 
-/// The interface language saved in `directory`, read ahead of the full load
-/// so the window opens in it. Anything unreadable follows the system; the
-/// full load reports the problem.
-pub fn saved_language(directory: &Path) -> crate::i18n::LanguagePreference {
-    fs::read(directory.join("settings.json"))
+/// The first frame already displays labels and accepts keys. Read these
+/// fields independently and leave error reporting and recovery to the worker.
+pub fn startup_controls(
+    directory: &Path,
+) -> (crate::i18n::LanguagePreference, crate::shortcuts::Shortcuts) {
+    let document = fs::read(directory.join("settings.json"))
         .ok()
         .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-        .and_then(|mut value| {
-            value
-                .pointer_mut("/preferences/language")
-                .map(serde_json::Value::take)
-        })
-        .and_then(|language| serde_json::from_value(language).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    let prefs = &document["preferences"];
+    (
+        crate::i18n::LanguagePreference::deserialize(&prefs["language"]).unwrap_or_default(),
+        crate::shortcuts::Shortcuts::deserialize(&prefs["shortcuts"]).unwrap_or_default(),
+    )
 }
 
 pub(crate) fn read_document(path: &Path) -> Result<AppPreferences, String> {
@@ -338,6 +346,24 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn older_stage_settings_keep_their_footprints_and_start_without_nameplates() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.json");
+        for enabled in [true, false] {
+            let old = serde_json::json!({
+                "version": 3,
+                "preferences": {"object_loudness": enabled, "meter_bank": true}
+            });
+            fs::write(&file, old.to_string()).unwrap();
+            let prefs = read_document(&file).unwrap();
+            assert_eq!(prefs.dynamic_footprints, enabled);
+            assert!(!prefs.level_nameplates);
+            assert!(prefs.meter_bank);
+        }
+    }
+
     #[test]
     fn future_version_with_unknown_settings_never_rolls_back_to_an_old_backup() {
         let dir = tempfile::tempdir().unwrap();
@@ -362,13 +388,13 @@ mod tests {
     fn the_language_is_saved_and_read_ahead_of_the_full_load() {
         use crate::i18n::{Language, LanguagePreference};
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(saved_language(dir.path()), LanguagePreference::System);
+        assert_eq!(startup_controls(dir.path()).0, LanguagePreference::System);
         let (mut store, mut prefs, _) =
             PreferencesStore::load(dir.path(), AppPreferences::default());
         assert_eq!(prefs.language, LanguagePreference::System);
         prefs.language = LanguagePreference::Fixed(Language::SimplifiedChinese);
         store.save(&prefs).unwrap();
-        assert_eq!(saved_language(dir.path()), prefs.language);
+        assert_eq!(startup_controls(dir.path()).0, prefs.language);
         assert_eq!(
             read_document(&dir.path().join("settings.json"))
                 .unwrap()
@@ -383,10 +409,10 @@ mod tests {
             r#"{"version":3,"preferences":{"language":"tlh","muted":true}}"#,
         )
         .unwrap();
-        assert_eq!(saved_language(dir.path()), LanguagePreference::System);
+        assert_eq!(startup_controls(dir.path()).0, LanguagePreference::System);
         assert!(read_document(&file).unwrap().muted);
         fs::write(&file, b"{").unwrap();
-        assert_eq!(saved_language(dir.path()), LanguagePreference::System);
+        assert_eq!(startup_controls(dir.path()).0, LanguagePreference::System);
     }
 
     #[test]

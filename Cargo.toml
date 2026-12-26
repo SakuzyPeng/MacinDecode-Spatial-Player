@@ -1,14 +1,14 @@
 [package]
 name = "macindecode-spatial-player"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.98"
 license = "MIT"
 publish = false
 
 [workspace]
-members = ["crates/windows-spatial-audio", "crates/macinrender", "crates/video-export", "vendor/openjoc-api", "vendor/openjoc-joc"]
-default-members = [".", "crates/windows-spatial-audio"]
+members = ["crates/media-controls", "crates/windows-spatial-audio", "crates/macinrender", "crates/video-export", "vendor/openjoc-api", "vendor/openjoc-joc"]
+default-members = [".", "crates/media-controls", "crates/windows-spatial-audio"]
 # Patched in, not developed here: keep its upstream lints out of the workspace gate.
 exclude = ["vendor/egui-wgpu"]
 resolver = "3"
@@ -35,15 +35,16 @@ openjoc-joc = { path = "vendor/openjoc-joc" }
 [dependencies]
 macin-atmos = { git = "https://github.com/SakuzyPeng/MacinFormat-ADM-Core", rev = "54eb6a27257667ec3db37ee651eb97a946d46ca5", features = ["read"], optional = true }
 pollster = { version = "0.4", optional = true }
+macindecode-media-controls = { path = "crates/media-controls" }
 # Only the binding classifier is needed. The upstream session
 # API also pulls in openjoc-render, which enables RustFFT's default features.
 openjoc-api = { path = "vendor/openjoc-api", optional = true }
-openjoc-eac3 = { git = "https://github.com/SakuzyPeng/OpenJOC.git", rev = "9b4ec626256e2f797bb4f167c2157e1b5b27c34f", default-features = false, optional = true }
-openjoc-joc = { git = "https://github.com/SakuzyPeng/OpenJOC.git", rev = "9b4ec626256e2f797bb4f167c2157e1b5b27c34f", default-features = false, features = ["object-pcm"], optional = true }
-openjoc-scene = { git = "https://github.com/SakuzyPeng/OpenJOC.git", rev = "9b4ec626256e2f797bb4f167c2157e1b5b27c34f", default-features = false, optional = true }
-openjoc-oamd = { git = "https://github.com/SakuzyPeng/OpenJOC.git", rev = "9b4ec626256e2f797bb4f167c2157e1b5b27c34f", default-features = false, optional = true }
-openjoc-emdf = { git = "https://github.com/SakuzyPeng/OpenJOC.git", rev = "9b4ec626256e2f797bb4f167c2157e1b5b27c34f", default-features = false, optional = true }
-openjoc-container = { git = "https://github.com/SakuzyPeng/OpenJOC.git", rev = "9b4ec626256e2f797bb4f167c2157e1b5b27c34f", default-features = false, optional = true }
+openjoc-eac3 = { git = "https://github.com/SakuzyPeng/OpenJOC.git", rev = "ae8edb718308513eb520af114bfccf0ee23f2597", default-features = false, optional = true }
+openjoc-joc = { git = "https://github.com/SakuzyPeng/OpenJOC.git", rev = "ae8edb718308513eb520af114bfccf0ee23f2597", default-features = false, features = ["object-pcm"], optional = true }
+openjoc-scene = { git = "https://github.com/SakuzyPeng/OpenJOC.git", rev = "ae8edb718308513eb520af114bfccf0ee23f2597", default-features = false, optional = true }
+openjoc-oamd = { git = "https://github.com/SakuzyPeng/OpenJOC.git", rev = "ae8edb718308513eb520af114bfccf0ee23f2597", default-features = false, optional = true }
+openjoc-emdf = { git = "https://github.com/SakuzyPeng/OpenJOC.git", rev = "ae8edb718308513eb520af114bfccf0ee23f2597", default-features = false, optional = true }
+openjoc-container = { git = "https://github.com/SakuzyPeng/OpenJOC.git", rev = "ae8edb718308513eb520af114bfccf0ee23f2597", default-features = false, optional = true }
 eframe = { version = "=0.36.1", default-features = false, features = [
     "accesskit",
     "default_fonts",
@@ -83,6 +84,7 @@ serde = { version = "1", features = ["derive"] }
 fluent-bundle = "0.16"
 sys-locale = "0.3"
 unic-langid = "0.9"
+unicode-segmentation = "1"
 
 rusqlite = { version = "0.39", features = ["bundled", "backup"] }
 tempfile = "3"

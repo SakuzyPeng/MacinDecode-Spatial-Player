@@ -23,9 +23,9 @@ pub use controller::SpatialOutputController;
 pub(crate) use screen::ScreenMapping;
 pub use screen::{ScreenCoordinates, ScreenGeometry, ScreenSettings};
 pub use settings::{
-    BinauralRenderer, OutputSettings, ROOM_METRES_PER_UNIT_DEFAULT, ROOM_METRES_PER_UNIT_RANGE,
-    RoomChannelOverride, RoomFieldLevel, RoomLevels, RoomQuality, RoomScale, SpeakerLayout,
-    SpeakerRenderer,
+    BinauralRenderer, ObjectInput, OutputSettings, ROOM_METRES_PER_UNIT_DEFAULT,
+    ROOM_METRES_PER_UNIT_RANGE, RoomChannelOverride, RoomFieldLevel, RoomLevels, RoomQuality,
+    RoomScale, SpeakerLayout, SpeakerRenderer,
 };
 pub(crate) use system_bed::SystemBed;
 
@@ -496,7 +496,7 @@ impl OutputSnapshot {
         self.atmos_assist.as_deref()
     }
 
-    fn idle() -> Self {
+    pub(crate) fn idle() -> Self {
         Self {
             #[cfg(all(target_os = "macos", macinrender_output))]
             atmos_assist: None,

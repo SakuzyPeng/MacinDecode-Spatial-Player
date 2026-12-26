@@ -1,0 +1,589 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>房间渲染器 · MacinDecode Spatial Player</title>
+<style>
+*{box-sizing:border-box}
+:root{
+  --paper:#fbf7f0;--stage:#f8f3ea;--white:#fffefa;--side:#f6f0e6;--panel:#f4ede2;
+  --line:#d9ccba;--hair:#e4d8c4;--text:#372c20;--sub:#5c4e3c;--label:#776852;
+  --accent:#ce7a3b;--ink:#9c521d;--wash:#f4e2d1;--green:#496e53;--hover:#f1e9dc;
+  --nav:200px;--name:160px;--controls:300px;--bar:57px;--cell:39px;--dock:93px;
+}
+body{margin:0;color:var(--text);background:var(--paper);font:13px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+button,input{font:inherit;color:inherit}
+button{border:0;border-radius:0;background:transparent;cursor:pointer;text-align:center;padding:0 10px}
+button:hover:enabled{background:var(--hover);color:var(--ink)}
+button:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:-3px}
+button:disabled{cursor:default;color:var(--label)}
+button[aria-pressed=true],button[aria-current=page]{background:var(--wash);color:var(--ink);box-shadow:inset 0 -2px var(--accent);font-weight:600}
+[hidden]{display:none!important}
+button,summary{touch-action:manipulation}
+h1,h2,p{margin:0}h1{font-weight:600;font-size:16px}h2{font-weight:600;font-size:14px}
+small,.note{color:var(--label);font-size:12px;font-weight:400}
+.mono,time{font:12px/1.4 ui-monospace,"SFMono-Regular",Consolas,monospace}
+strong{font-weight:600} .ink{color:var(--ink)}
+svg{display:block}
+.inline{display:flex;align-items:center;gap:8px}
+#app{max-width:1500px;margin:auto;height:100vh;height:100dvh;display:grid;grid-template-columns:var(--nav) minmax(0,1fr);grid-template-rows:minmax(0,1fr) var(--dock);border-inline:1px solid var(--line)}
+aside,main{min-width:0;overflow:auto;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+aside{background:var(--side);border-right:1px solid var(--line);display:flex;flex-direction:column}
+aside>*{flex-shrink:0}
+header,.sideHead{height:var(--bar);border-bottom:1px solid var(--line);display:flex;align-items:center}
+.sideHead{font-size:15px;padding:0 16px;justify-content:space-between;font-weight:600}
+.sideHead small{font-size:11px;letter-spacing:1px}
+nav button,.source button{width:100%;position:relative;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;min-height:58px;padding:7px 14px 7px 18px;gap:1px;border-bottom:1px solid var(--hair);text-align:left}
+nav button[aria-current=page],.source button[aria-pressed=true]{box-shadow:inset 3px 0 var(--accent)}
+nav small,.source small{font-size:11.5px}
+.live::after,.active::before{content:"";height:7px;width:7px;display:inline-block;background:#668969}
+.live::after{position:absolute;right:16px;top:17px}
+aside .group{margin-top:26px;padding:0 16px 9px;border-bottom:1px solid var(--line);font-size:11.5px;color:var(--label)}
+.sideFoot{padding:16px;margin-top:auto;font-size:11.5px;color:var(--label);line-height:1.75}
+.sideFoot p+p{margin-top:12px}
+header{position:sticky;top:0;z-index:2;background:var(--paper)}
+header h1{flex:0 0 var(--name);padding-left:16px}
+header .active{flex:1;color:var(--green);border-left:1px solid var(--hair);height:100%;padding:0 14px;font-size:12px}
+header button{height:100%;border-left:1px solid var(--hair);padding:0 16px;background:var(--stage);color:var(--sub);font-size:12px}
+.row{display:grid;grid-template-columns:var(--name) var(--controls) minmax(0,1fr);min-height:var(--cell);border-bottom:1px solid var(--hair)}
+.row>*{display:flex;align-items:center;min-width:0;padding:7px 14px;border-right:1px solid var(--hair)}
+.row>:last-child{border-right:0}
+.row>.key{padding:7px 8px 7px 16px;color:var(--label);font-size:12px}
+.row .merge{grid-column:2/-1}
+.row>.pair{padding:0;display:grid;grid-template-columns:1fr 1fr;align-items:stretch}
+.pair button+button{border-left:1px solid var(--line)}
+.pair button{padding:7px 4px;font-size:12.5px}
+.keycap{font:11px ui-monospace,monospace;margin-right:8px;color:var(--label)}
+.emph{border-bottom-color:var(--line)}
+.row .value{justify-content:space-between;gap:6px;font-size:12.5px}
+.value .mono{color:var(--ink)}
+.row .chain{padding:0;display:flex;align-items:stretch;min-height:46px;background:var(--stage)}
+.chain span{flex:auto;position:relative;display:grid;place-content:center;text-align:center;line-height:1.4;padding:6px 5px 6px 12px;font-size:12px;color:var(--sub);background:var(--stage)}
+.chain .highlight{color:var(--ink);background:var(--wash);font-weight:600}
+.chain span:not(:last-child)::after,.chain span:not(:last-child)::before{position:absolute;content:"";left:100%;top:0;height:100%;width:9px;clip-path:polygon(0 0,100% 50%,0 100%);background:var(--line);z-index:1}
+.chain span:not(:last-child)::after{margin-left:-1px;background:inherit}
+.chain span small{font-size:11px;display:block}
+#diagramButton{gap:8px;color:var(--text);justify-content:flex-start}
+#diagramButton svg{width:9px;height:10px}
+#diagramButton[aria-expanded=true] svg{transform:rotate(90deg)}
+#diagram{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(252px,1fr);background:var(--stage);border-bottom:1px solid var(--line)}
+.plot{background:var(--white);display:grid;place-items:center;position:relative;border-right:1px solid var(--line)}
+.plot>svg{display:block;width:100%;height:clamp(238px,31vh,330px)}
+.plot time{position:absolute;left:14px;top:11px;color:var(--label);font-size:11px}
+.grid{stroke:#e7ddcc;stroke-width:.85;fill:none}
+.axis{stroke:#c5b299;stroke-dasharray:4 4;fill:none}
+.frame{stroke:#c4af92;stroke-width:1;fill:none}
+.spot rect{stroke:currentColor;stroke-width:1.2;fill:var(--white)}
+.spot text{fill:currentColor;font-size:11px;font-weight:600;paint-order:stroke;stroke:var(--white);stroke-width:3px}
+.spot{color:var(--ink);cursor:pointer}
+.spot.high{color:var(--green)}
+.spot.selected rect{fill:currentColor}
+.spot.selected text{font-size:13px}
+.spot .hit{stroke:none;fill:transparent}
+#beam{stroke:var(--accent);stroke-dasharray:4 3;stroke-width:1.3}
+.legend{display:flex;flex-direction:column;justify-content:center;padding:14px clamp(12px,1.7vw,26px);gap:10px}
+.legend .inline{justify-content:space-between;flex-wrap:wrap;gap:3px 10px}
+#channels{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-top:1px solid var(--line);border-left:1px solid var(--line)}
+#channels.objects{grid-template-columns:repeat(5,minmax(0,1fr))}
+#channels button{background:var(--white);height:32px;font:12px ui-monospace,monospace;color:var(--ink);border-right:1px solid var(--line);border-bottom:1px solid var(--line);padding:0}
+#channels .high{color:var(--green)}
+#channels button:hover{background:var(--hover)}
+#channels button[aria-pressed=true]{color:white;background:var(--ink);box-shadow:none}
+#channels .high[aria-pressed=true]{background:var(--green)}
+#detail{color:var(--sub);font-size:12px;min-height:20px}
+.legend p{font-size:12px;color:var(--label)}
+.summary{display:grid;grid-template-columns:var(--name) 1fr;min-height:var(--cell);border-bottom:1px solid var(--line)}
+.summary :first-child{padding:9px 16px;border-right:1px solid var(--hair);color:var(--label);font-size:12px}
+.summary :last-child{padding:9px 14px}
+#info{font-size:12px;padding:12px 16px;color:var(--label);max-width:800px}
+#overview .go{justify-content:space-between;text-align:left;color:var(--ink)}
+footer{grid-column:1/-1;border-top:1px solid var(--line);background:var(--panel);display:grid;grid-template-columns:var(--nav) 58px minmax(0,1fr) 102px;align-items:stretch}
+.identity{display:flex;justify-content:center;flex-direction:column;gap:4px;padding:0 15px;border-right:1px solid var(--line)}
+.identity span{font-size:14px;font-weight:600}
+.identity small{font-size:11.5px}
+#play{display:grid;place-content:center;border-right:1px solid var(--line);color:var(--ink);padding:0}
+#play svg{width:21px;height:21px}
+.timeline{min-width:0;display:flex;justify-content:center;flex-direction:column;padding:10px 18px;gap:5px}
+.timeline .inline{justify-content:space-between;line-height:1.3}
+#wave{height:36px;position:relative;background:linear-gradient(to bottom,transparent 49%,var(--line) 49% 51%, transparent 51%)}
+#wave canvas,#wave input{position:absolute;inset:0;width:100%;height:100%;margin:0}
+#wave input{cursor:ew-resize;opacity:0}
+#focus{position:absolute;inset:0 37.5%;background:var(--wash);border-inline:1px solid #dca579}
+#wave:focus-within{outline:1px solid var(--ink)}
+#cursor{position:absolute;left:0;top:0;bottom:0;width:2px;background:var(--accent);pointer-events:none}
+#actions{display:grid;grid-template-rows:1fr 1fr;border-left:1px solid var(--line)}
+#actions button{font-size:12px;padding:0 4px}
+#actions button+button{border-top:1px solid var(--line)}
+#choose{color:var(--ink);text-decoration:underline;padding:0 4px}
+#notice{font-size:11.5px}
+.auditionNote{color:var(--label);font-size:11.5px}
+@media(max-width:1100px){:root{--nav:183px;--controls:255px;--name:140px}.row>.note{padding:6px 11px}.keycap{display:none}}
+@media(max-width:880px){:root{--nav:160px;--name:114px;--controls:222px}.row>.key{padding-left:10px}.sideFoot{padding:12px}.row .chain span{font-size:11px}#diagram{grid-template-columns:minmax(0,1fr) 225px}.plot>svg{height:220px}.legend{padding:10px;gap:7px}header button{padding:0 9px}.timeline{padding:10px}.identity{padding:0 10px}.row>.note{font-size:11.5px}}
+@media(max-width:740px){
+  :root{--nav:0px;--name:102px;--dock:106px;--bar:48px}
+  #app{display:flex;height:auto;min-height:100dvh;flex-direction:column;padding-bottom:var(--dock)}
+  aside{display:block;border:0;overflow:visible}
+  nav,.sideHead,.sideFoot,aside .group{display:none}
+  .source{display:flex}
+  .source button{padding:6px 12px;min-height:50px}
+  .source button+button{border-left:1px solid var(--line)}
+  main{overflow:visible}
+  header .active{padding:0 8px;font-size:11.5px;gap:5px}
+  header h1{font-size:14px;padding-left:10px}
+  header button{font-size:11.5px}
+  .row{grid-template-columns:var(--name) minmax(0,1fr)}
+  .row>:nth-child(2){border:0}
+  .row>.note:not(.merge){grid-column:2/-1;padding:0 10px 7px}
+  .row .key{grid-row:1/span 2}
+  .row .value{padding:7px 10px}
+  .row>.pair{min-height:37px}
+  .row>.pair+.note{padding-top:6px}
+  .row:has(.chain)>.key{display:none}
+  .row .chain{grid-column:1/-1}
+  #diagram{grid-template-columns:1fr}
+  .legend{padding:14px 16px}
+  .plot{border:0;border-bottom:1px solid var(--hair)}
+  .plot>svg{height:clamp(185px,53vw,255px)}
+  .plot time{font-size:10px;top:5px;left:8px}
+  #detail{min-height:auto}
+  footer{position:fixed;bottom:0;left:0;right:0;z-index:4;height:var(--dock);grid-template-columns:46px minmax(0,1fr) 73px;grid-template-rows:30px 1fr}
+  .identity{grid-column:1/-1;flex-direction:row;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line)}
+  .identity span{font-size:12px}
+  .timeline{padding:6px 10px}
+  #notice{font-size:10px}
+  .auditionNote{display:none}
+  #actions button{font-size:11px}
+}
+</style>
+</head>
+<body>
+<div id="app">
+  <aside>
+    <div class="sideHead">设置 <small>交互原型</small></div>
+    <nav aria-label="设置分区">
+      <button data-page="overview">输出与模式<small>软件双耳</small></button>
+      <button data-page="room" class="live" aria-current="page">房间渲染器<small id="navMode"></small></button>
+    </nav>
+    <div class="group">试听音源</div>
+    <div class="source" role="group" aria-label="试听音源">
+      <button data-src="joc" aria-pressed="true">E-AC-3 JOC<small>15 个对象 + LFE</small></button>
+      <button data-src="apac" aria-pressed="false">APAC<small>7.1.4 离散声道</small></button>
+    </div>
+    <div class="sideFoot">
+      <p>对象输入适用于 JOC 和 A-JOC。离散声道沿用音源布局。</p>
+      <p>原型使用预渲染片段，不改动播放器设置。<br>空格播放，1 / 2 切换对象输入。</p>
+    </div>
+  </aside>
+  <main>
+    <header>
+      <h1 id="title">房间渲染器</h1>
+      <div class="inline active">软件双耳<span class="auditionNote">· 48 kHz</span></div>
+      <button id="jump">输出与模式 →</button>
+    </header>
+    <section id="overview" hidden>
+      <div class="row"><div class="key">播放模式</div><div class="value">软件双耳</div><div class="note">立体声耳机输出</div></div>
+      <div class="row"><div class="key">渲染引擎</div><div class="value">房间渲染器</div><button class="go" data-page="room">配置房间 →</button></div>
+      <div class="row"><div class="key">Room 输入</div><div class="value" id="overviewMode"></div><button class="go" data-page="room" id="overviewDetail"></button></div>
+      <div class="row"><div class="key">耳机补偿</div><div class="value">HpTF · 左右分开</div><div class="note">自动衰减已开启</div></div>
+      <div class="row"><div class="key">当前信号链</div><div class="merge chain"></div></div>
+      <p id="info">虚拟扬声器只用于房间内的双耳渲染。「扬声器 / 系统」的设备、渲染器和布局独立保存。</p>
+    </section>
+    <section id="room">
+      <div class="row" id="objectRow">
+        <div class="key">对象输入</div>
+        <div class="pair" role="group" aria-label="对象输入">
+          <button data-mode="direct"><span class="keycap" aria-hidden="true">1</span>直接渲染</button>
+          <button data-mode="speakers"><span class="keycap" aria-hidden="true">2</span>虚拟扬声器</button>
+        </div>
+        <div class="note" id="modeNote"></div>
+      </div>
+      <div class="row" id="discreteRow" hidden>
+        <div class="key">离散声道</div><div class="value">跟随音源 <span class="mono">7.1.4</span></div>
+        <div class="note" id="discreteNote"></div>
+      </div>
+      <div class="row emph" id="specRow">
+        <div class="key" id="specName"></div><div class="value" id="specValue"></div><div class="note" id="specNote"></div>
+      </div>
+      <div class="row emph">
+        <div class="key">当前信号链</div><div class="merge chain" aria-live="polite"></div>
+      </div>
+      <div class="row">
+        <button class="key" id="diagramButton" aria-controls="diagram" aria-expanded="true"><svg viewBox="0 0 10 12" aria-hidden="true"><path d="M2 1l5 5-5 5" stroke="currentColor" stroke-width="1.6" fill="none"/></svg>舞台预览</button>
+        <div id="views" class="pair" role="group" aria-label="舞台显示内容">
+          <button data-view="source">原始对象</button><button data-view="room">Room 输入</button>
+        </div>
+        <div id="fixedView" class="value" hidden></div>
+        <div class="note" id="viewNote"></div>
+      </div>
+      <div id="diagram">
+        <div class="plot">
+          <time id="clock"></time>
+          <svg viewBox="0 0 460 266" role="img" aria-labelledby="plotName">
+            <title id="plotName">房间中的虚拟扬声器</title>
+            <g id="grid"></g>
+            <path d="M199 78H261" stroke="#c9baa2" stroke-width="2"/>
+            <text x="230" y="68" fill="#776852" text-anchor="middle" font-size="10" letter-spacing="3">前方</text>
+            <path id="beam"/>
+            <g transform="translate(230 151)">
+              <path d="M-17 5V-4Q-17-20 0-20Q17-20 17-4V5M-16 3H-20V-4H-16M16 3H20V-4H16" fill="none" stroke="#67553e" stroke-width="2"/>
+              <path d="M-12-3L-9-10L-3-12L0-16L3-12L9-10L12-3L11 6L7 11L0 13L-7 11L-11 6Z" stroke="#67553e" fill="#f4ede2"/>
+              <path d="M-5-24L0-30L5-24Z" fill="#b96a2d"/>
+            </g>
+            <g id="spots"></g>
+          </svg>
+        </div>
+        <div class="legend">
+          <div class="inline"><h2 id="legendTitle"></h2><small id="count"></small></div>
+          <div id="channels" role="group" aria-label="选中声源查看位置"></div>
+          <div id="detail"></div>
+          <p id="legendText"></p>
+        </div>
+      </div>
+      <div class="row"><div class="key">房间包与 HRIR</div><div class="value">均衡参考聆听室 v1</div><div class="note">个人多距离 HRIR · 48 kHz</div></div>
+      <div class="row"><div class="key">房间质量</div><div class="value">轻量</div><div class="note">早期反射 0 dB · 后期声场 0 dB</div></div>
+      <div class="row"><div class="key">头部追踪</div><div class="value">监听者</div><div class="note">试听片段使用正前方固定姿态</div></div>
+      <div class="row emph"><div class="key">耳机补偿</div><div class="value">HpTF · 左右分开</div><div class="note">自动衰减已开启</div></div>
+    </section>
+  </main>
+  <footer aria-label="片段试听">
+    <div class="identity"><span id="track"></span><small id="trackMode"></small></div>
+    <button id="play" aria-label="播放" title="播放或暂停 · 空格" disabled>
+      <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path id="playIcon" d="M5 2L21 12L5 22Z"/></svg>
+    </button>
+    <div class="timeline">
+      <div class="inline"><time id="elapsed">6.50 s</time><span id="notice" role="status"></span><time id="end">10.50 s</time></div>
+      <div id="wave"><div id="focus" hidden></div><canvas aria-hidden="true"></canvas><div id="cursor"></div><input type="range" aria-label="片段播放位置" min="0" max="4" step=".005" value="0"></div>
+    </div>
+    <div id="actions"><button id="repeat" aria-pressed="true">循环试听</button><button id="again">从头播放</button></div>
+  </footer>
+</div>
+<!-- Optional local fixtures. Keep source media out of the repository.
+     ab is one FLAC with two 4 s renders separated by 0.5 s. apac is 4 s.
+     positions[frame][object] holds normalized room XYZ, excluding LFE. -->
+<script type="application/json" id="fixtures">{}</script>
+<script>
+'use strict';
+const $ = s => document.querySelector(s);
+const all = s => [...document.querySelectorAll(s)];
+const fixtures = JSON.parse($('#fixtures').textContent);
+const state = { source: 'joc', mode: 'speakers', view: 'room', page: 'room',
+                speaker: 0, object: 9, playing: false, repeat: true, position: 0 };
+const labels = {direct:'直接渲染', speakers:'虚拟扬声器'};
+const isBed = () => state.source === 'apac';
+const isVirtual = () => !isBed() && state.mode === 'speakers';
+const showObjects = () => !isBed() && (state.view === 'source' || !isVirtual());
+const route = () => isBed() ? 'apac' : state.mode;
+const sourceName = () => isBed() ? 'APAC' : 'E-AC-3 JOC';
+const offset = fixtures.start ?? 0;
+const duration = 4;
+const auditionStart = offset===6.5 ? 1.5 : 0;
+$('#focus').hidden=!auditionStart;
+const stamp = t => (offset + t).toFixed(2) + ' s';
+const press = (sel, key, v) => all(sel).forEach(b=>b.setAttribute('aria-pressed', b.dataset[key]===v));
+const set = (sel,s) => { $(sel).textContent=s; };
+function page(name) {
+  state.page=name;
+  $('#overview').hidden=name!=='overview';
+  $('#room').hidden=name!=='room';
+  all('nav button').forEach(b=>b.dataset.page===name ? b.setAttribute('aria-current','page') : b.removeAttribute('aria-current'));
+  set('#title',name==='room' ? '房间渲染器' : '输出与模式');
+  set('#jump',name==='room' ? '输出与模式 →' : '房间渲染器 →');
+  $('main').scrollTop=0;
+}
+function paintSettings(){
+  const bed=isBed(), virtual=isVirtual();
+  press('[data-src]','src',state.source);
+  press('[data-mode]','mode',state.mode);
+  press('[data-view]','view',state.view);
+  $('#objectRow').hidden=bed;
+  $('#discreteRow').hidden=!bed;
+  const mode=bed ? '跟随音源 · 7.1.4' : labels[state.mode];
+  set('#navMode',virtual?'虚拟扬声器 · 7.1.4':mode);
+  set('#overviewMode',mode);
+  set('#overviewDetail',bed?'查看源布局 →':virtual?'Triple Balance · 7.1.4 →':'查看对象输入 →');
+  set('#modeNote',virtual?'先把对象混到固定扬声器，再由房间生成双耳声。':'每个对象的位置和距离直接参与房间声学计算。');
+  set('#discreteNote','已保留对象节目的「'+labels[state.mode]+'」偏好。');
+  set('#specName',bed?'房间输入':virtual?'虚拟扬声器':'场景单位');
+  $('#specValue').innerHTML=bed?'源声道直入 <span class="mono">12 ch</span>':virtual?'Triple Balance <span class="mono">7.1.4</span>':'自动 <span class="mono">15 + LFE</span>';
+  set('#specNote',bed?'直接使用源布局，跳过对象混音。':virtual?'仅用于当前房间，不改变系统扬声器设置。':'按每个方向到墙面的距离映射对象位置。');
+  const stages=[bed?'APAC<small>7.1.4</small>':'JOC<small>15 对象 + LFE</small>',
+    ...(virtual?['Triple Balance<small>7.1.4</small>']:[]),'Room','HpTF','耳机<small>2 声道</small>'];
+  all('.chain').forEach(el=>el.innerHTML=stages.map((s,i)=>'<span class="'+(i===1?'highlight':'')+'">'+s+'</span>').join(''));
+  $('#views').hidden=!virtual;
+  $('#fixedView').hidden=virtual;
+  set('#fixedView',bed?'源扬声器布局':'原始对象');
+  set('#viewNote',virtual?'切换视图不改变声音。':bed?'使用音源自带的 12 路声道。':'Room 直接使用原始对象位置。');
+  set('#track',fixtures.title || '片段试听');
+  set('#trackMode',sourceName()+' · '+(bed?'7.1.4':mode));
+  drawPlan();
+  paintTransport();
+}
+// Schematic perspective. The LFE feed has no authored point position.
+const speakers=[
+ ['L','左前',-0.55,0.88,0],['R','右前',0.55,0.88,0],['C','中置',0,1,0],['LFE','低频效果',0,0,0],
+ ['Ls','左侧环绕',-1,0,0],['Rs','右侧环绕',1,0,0],['Lrs','左后环绕',-.78,-.82,0],['Rrs','右后环绕',.78,-.82,0],
+ ['Ltf','左前上方',-.8,.75,1],['Rtf','右前上方',.8,.75,1],['Ltr','左后上方',-.8,-.75,1],['Rtr','右后上方',.8,-.75,1]
+];
+const project=(x,y,z=0)=> [230+x*(153-28*y),151-y*62-z*68];
+const line=(a,b,kind='grid')=>'<path d="M'+project(...a)+' L'+project(...b)+'" class="'+kind+'"/>';
+function drawGrid(){
+  let g='';
+  for(let i=-4;i<=4;++i){
+    const c=i/4, kind=i===0?'axis':Math.abs(i)===4?'frame':'grid';
+    g+=line([c,1],[c,-1],kind)+line([1,c],[-1,c],kind);
+  }
+  for(const x of [-1,1]){
+    g+=line([x,1,1],[x,-1,1],'frame')+line([-1,x,1],[1,x,1],'frame');
+    for(const y of [-1,1])g+=line([x,y],[x,y,1],'axis');
+  }
+  $('#grid').innerHTML=g;
+}
+drawGrid();
+function objectPositions(t){
+  const frames=fixtures.positions;
+  if(!frames) return Array.from({length:15},(_,i)=>speakers[[1,0,7,8,9,5,9,1,0,2,8,11,10,6,4][i]].slice(2)
+    .map((v,k)=>k===2?v:v*(i<2?.7:i===8?.8:i===7?.5:1)));
+  const f=Math.max(0,Math.min(frames.length-1,(t+fixtures.timelineStart)/fixtures.interval));
+  const i=Math.floor(f), a=frames[i], b=frames[Math.min(i+1,frames.length-1)];
+  return a.map((p,j)=>p.map((v,k)=>v+(b[j][k]-v)*(f-i)));
+}
+let points=[], channelKeys=[];
+function drawPlan(){
+  const obj=showObjects();
+  set('#legendTitle',obj?'原始对象':'7.1.4 扬声器布局');
+  set('#count',obj?'15 + LFE':'7 平面 · 4 上方 · 1 LFE');
+  set('#plotName',obj?'对象位置示意图':'固定扬声器布局示意图');
+  set('#legendText',obj?(fixtures.positions?'选择编号查看对象的场景坐标。LFE 单独送入房间。':'对象位置仅作示意。LFE 单独送入房间。'):'选择声道查看方向。绿色表示上方声道，LFE 单独路由。');
+  const names=obj ? Array.from({length:15},(_,i)=>String(i+1).padStart(2,'0')) : speakers.map(s=>s[0]);
+  $('#channels').classList.toggle('objects',obj);
+  $('#channels').innerHTML=names.map((n,i)=>'<button class="'+(!obj&&i>=8?'high':'')+'" aria-label="'+(obj?'对象 '+n:speakers[i][1])+'">'+n+'</button>').join('');
+  $('#spots').innerHTML=names.map((n,i)=>'<g class="spot '+(!obj&&i>=8?'high':'')+'"><rect class="hit" x="-12" y="-12" width="24" height="24"/><rect x="-5" y="-5" width="10" height="10"/><text text-anchor="middle" y="'+(obj||i>=8?-11:20)+'">'+n+'</text></g>').join('');
+  points=all('#spots g');
+  channelKeys=all('#channels button');
+  channelKeys.forEach((button,i)=>{
+    const select=()=>{
+      state[obj?'object':'speaker']=i;
+      updatePoints();
+    };
+    button.onclick=points[i].onclick=select;
+  });
+  updatePoints();
+}
+function updatePoints(){
+  if($('#diagram').hidden||state.page!=='room')return;
+  const obj=showObjects(),selected=obj?state.object:state.speaker;
+  const xyz=obj?objectPositions(state.position):speakers.map(s=>s.slice(2));
+  const label=i=>String(i+1).padStart(2,'0');
+  for(let i=0;i<xyz.length;i++){
+    const node=points[i], p=xyz[i], chosen=i===selected;
+    const [x,y]=!obj&&i===3?[230,233]:project(...p);
+    node.setAttribute('transform','translate('+x+' '+y+')');
+    node.classList.toggle('selected',chosen);
+    node.querySelector('text').style.display=obj&&!chosen?'none':'';
+    channelKeys[i].setAttribute('aria-pressed',String(chosen));
+    if(!chosen) continue;
+    $('#beam').setAttribute('d', !obj&&i===3?'':'M230,151 L'+x+','+y);
+    set('#detail',obj?('对象 '+label(i)+'　'+p.map((v,k)=>'XYZ'[k]+' '+v.toFixed(2)).join('　')):speakers[i][0]+'　'+speakers[i][1]+(i===3?' · 独立低频通道':i>=8?' · 上方声道':' · 平面声道'));
+  }
+  const top=points[selected];
+  if(top.nextElementSibling)$('#spots').append(top);
+}
+function expand(open){
+  $('#diagram').hidden=!open;
+  $('#diagramButton').setAttribute('aria-expanded',String(open));
+  updatePoints();
+}
+$('#diagramButton').onclick=()=>expand($('#diagram').hidden);
+all('[data-page]').forEach(el=>el.onclick=()=>{page(el.dataset.page);updatePoints()});
+$('#jump').onclick=()=>{page(state.page==='room'?'overview':'room');updatePoints()};
+all('[data-view]').forEach(el=>el.onclick=()=>{
+  state.view=el.dataset.view;
+  press('[data-view]','view',state.view);
+  drawPlan();
+  expand(true);
+});
+</script>
+<script>
+// Loop the two pre-rendered takes on one clock. Changing input only moves
+// their gain faders, so comparing them never starts a new audio traversal.
+const takes={}, wave=$('canvas'), seek=$('#wave input');
+const play=$('#play'), repeat=$('#repeat');
+let ctx, voices=[], origin=0, animation=0, loading=false, failure='';
+function drawWave(){
+  const box=wave.getBoundingClientRect(), scale=window.devicePixelRatio||1;
+  wave.width=box.width*scale;wave.height=box.height*scale;
+  const c=wave.getContext('2d'),buf=takes[route()];
+  if(!buf)return;
+  c.scale(scale,scale);
+  const left=buf.getChannelData(0),right=buf.getChannelData(1);
+  const n=Math.floor(box.width/3), mid=box.height/2;
+  for(let i=0;i<n;i++){
+    let peak=0;
+    for(let j=Math.floor(i*buf.length/n);j<(i+1)*buf.length/n;j++){
+      peak=Math.max(peak,Math.abs(left[j]),Math.abs(right[j]));
+    }
+    const h=Math.max(1,Math.sqrt(peak)*mid);
+    c.fillStyle='#947756';
+    c.fillRect(i*3,mid-h,2,h*2);
+  }
+}
+new ResizeObserver(drawWave).observe($('#wave'));
+function paintClock(){
+  const value=stamp(state.position);
+  set('#clock',value);set('#elapsed',value);set('#end',stamp(duration));
+  seek.value=state.position;
+  seek.setAttribute('aria-valuetext',value);
+  $('#cursor').style.left=state.position/duration*100+'%';
+}
+function paintTransport(){
+  const ready=!!takes[route()];
+  play.disabled=$('#again').disabled=seek.disabled=!ready;
+  repeat.disabled=!ready;
+  repeat.setAttribute('aria-pressed', String(state.repeat));
+  set('#repeat',state.repeat?'循环已开':'循环已关');
+  set('#again',auditionStart?'从 8 秒听':'从头播放');
+  play.setAttribute('aria-label',state.playing?'暂停':'播放');
+  $('#playIcon').setAttribute('d',state.playing?'M5 3H10V21H5Z M14 3H19V21H14Z':'M5 2L21 12L5 22Z');
+  set('#notice',failure || (loading?'正在准备试听…':!ready?'未载入试听片段':fixtures.title?'等响度试听 · −19 LUFS':'本地片段试听'));
+  if(!fixtures.ab&&!isBed()){
+    const choose=document.createElement('button');
+    choose.id='choose';
+    choose.textContent='载入 A/B';
+    choose.title='选择前后各 4 秒、中间间隔 0.5 秒的双声道音频';
+    choose.onclick=()=>$('#file').click();
+    $('#notice').append(choose);
+  }
+  drawWave();paintClock();
+}
+function playhead(){
+  if(!state.playing)return state.position;
+  const t=Math.max(0,ctx.currentTime-origin);
+  return state.repeat?t%duration:Math.min(t,duration);
+}
+function hold(gain,t){
+  if(gain.cancelAndHoldAtTime)gain.cancelAndHoldAtTime(t);
+  else {
+    const v=gain.value;
+    gain.cancelScheduledValues(t);
+    gain.setValueAtTime(v,t);
+  }
+}
+function fade(){
+  if(!voices.length)return;
+  const t=ctx.currentTime;
+  for(const {name,gain} of voices){
+    hold(gain,t);
+    gain.linearRampToValueAtTime(name===route()?1:0,t+.016);
+  }
+}
+function stop(){
+  state.position=playhead();state.playing=false;
+  cancelAnimationFrame(animation);
+  for(const {source,gain} of voices){
+    hold(gain,ctx.currentTime);
+    gain.linearRampToValueAtTime(0,ctx.currentTime+.008);
+    source.stop(ctx.currentTime+.01);
+  }
+  voices=[];
+}
+function tick(){
+  state.position=playhead();
+  if(state.position>=duration){
+    stop();state.position=0;paintTransport();updatePoints();return;
+  }
+  paintClock();
+  if(!matchMedia('(prefers-reduced-motion: reduce)').matches)updatePoints();
+  animation=requestAnimationFrame(tick);
+}
+function startAt(t){
+  if(!takes[route()])return;
+  stop();failure='';
+  ctx??=new AudioContext();
+  ctx.resume().catch(()=>{stop(); failure='无法启动音频播放';paintTransport()});
+  state.position=t>=duration?0:t;
+  const when=ctx.currentTime+.015;
+  origin=when-state.position;
+  for(const [name,buf] of Object.entries(takes)){
+    const source=ctx.createBufferSource(), node=ctx.createGain();
+    source.buffer=buf;source.loop=state.repeat;
+    source.connect(node).connect(ctx.destination);
+    node.gain.setValueAtTime(0,when);
+    node.gain.linearRampToValueAtTime(name===route()?1:0,when+.008);
+    source.start(when,state.position);
+    voices.push({source,gain:node.gain,name});
+  }
+  state.playing=true;paintTransport();tick();
+}
+play.onclick=()=>{if(state.playing){stop();paintTransport();updatePoints()}else startAt(state.position)};
+$('#again').onclick=()=>startAt(auditionStart);
+repeat.onclick=()=>{
+  state.position=playhead();state.repeat=!state.repeat;
+  if(state.playing)startAt(state.position);else paintTransport();
+};
+let dragging=false;
+seek.oninput=()=>{
+  if(state.playing){dragging=true;stop()}
+  state.position=Number(seek.value);paintClock();updatePoints();
+};
+seek.onchange=()=>{
+  if(dragging)startAt(state.position);
+  dragging=false;
+};
+function changeSource(name){
+  if(name===state.source)return;
+  state.source=name;
+  if(!takes[route()])stop();
+  fade();paintSettings();
+}
+function changeMode(name){
+  if(isBed()||state.mode===name)return;
+  state.mode=name;
+  fade();paintSettings();
+}
+all('[data-src]').forEach(el=>el.onclick=()=>changeSource(el.dataset.src));
+all('[data-mode]').forEach(el=>el.onclick=()=>changeMode(el.dataset.mode));
+document.addEventListener('keydown',e=>{
+  if(e.ctrlKey||e.metaKey||e.altKey||e.repeat)return;
+  if(e.code==='Space'&&!e.target.matches('button,input')){
+    e.preventDefault();play.click();
+  }
+  if(e.key==='1'||e.key==='2')changeMode(e.key==='1'?'direct':'speakers');
+});
+window.addEventListener('pagehide',()=>{stop();paintTransport()});
+async function importAudio(data,name){
+  const decoder=new OfflineAudioContext(2,1,48000);
+  const buffer=await decoder.decodeAudioData(data);
+  const length=duration*buffer.sampleRate;
+  if(buffer.numberOfChannels!==2||Math.abs(buffer.duration-(name==='ab'?8.5:4))>.002)
+    throw new Error('请使用 8.5 秒的双声道 A/B 片段');
+  function take(at){
+    const out=decoder.createBuffer(2,length,buffer.sampleRate);
+    for(let i=0;i<2;i++)out.copyToChannel(buffer.getChannelData(i).subarray(at,at+length),i);
+    return out;
+  }
+  if(name==='ab'){
+    takes.direct=take(0);
+    takes.speakers=take(4.5*buffer.sampleRate);
+  }else takes.apac=take(0);
+}
+async function loadAudio(file){
+  stop();loading=true;failure='';paintTransport();
+  try{
+    if(file)await importAudio(await file.arrayBuffer(),'ab');
+    else for(const key of ['ab','apac']){
+      if(fixtures[key])await importAudio(Uint8Array.from(atob(fixtures[key]),ch=>ch.charCodeAt(0)).buffer,key);
+    }
+  }catch(err){
+    failure=err.message.includes('双声道')?err.message:'当前浏览器无法解码试听音频';
+  }finally{loading=false;paintTransport()}
+}
+</script>
+<input id="file" type="file" hidden accept="audio/*">
+<script>
+$('#file').onchange=e=>{if(e.target.files.length)loadAudio(e.target.files[0])};
+paintSettings();
+if(fixtures.ab)loadAudio();
+</script>
+</body>
+</html>

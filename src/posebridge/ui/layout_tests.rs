@@ -15,6 +15,17 @@ pub(super) fn assert_text_fits(output: &egui::FullOutput) {
     }
 }
 
+/// The places the head page leaves to the sensor.
+pub(super) fn console(ui: &mut egui::Ui) -> HeadConsole {
+    let [_, _, _, sensor] = form::cells(ui);
+    let (preview, rows) = form::beside(ui, 4, form::Beside::Left(232.));
+    HeadConsole {
+        sensor,
+        rows,
+        preview,
+    }
+}
+
 fn text_rect(output: &egui::FullOutput, label: &str) -> Option<egui::Rect> {
     output.shapes.iter().find_map(|shape| {
         if let egui::Shape::Text(text) = &shape.shape
@@ -82,58 +93,94 @@ fn prepared_stream_waits_for_its_apply_even_if_readback_was_already_drawn() {
 
 #[test]
 fn device_actions_and_sensor_controls_share_columns() {
-    for (width, height) in [(636., 900.), (740., 900.), (1120., 900.)] {
-        let ctx = egui::Context::default();
-        crate::theme::install(&ctx);
-        let service = Service::new();
-        let mut prefs = Preferences {
-            device: Device {
-                transport: Transport::Usb,
-                id: "test-port".into(),
-                name: "Test sensor".into(),
-                mounting: [-2, 1, 3],
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let mut panel = Panel {
-            tab: Tab::Device,
-            settings_device: Some((Transport::Usb, "test-port".into())),
-            baseline: Some(Settings::default()),
-            draft: Settings {
-                six_axis: true,
-                ..Settings::default()
-            },
-            ..Default::default()
-        };
-        let mut output = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(width, height),
-                )),
-                ..Default::default()
-            },
-            |ui| {
-                let rect = rows::band(ui, 232.).with_min_x(232.);
-                panel.draw_inline(
-                    ui,
-                    &mut prefs,
-                    &HeadSnapshot::default(),
-                    &service,
-                    Some(rect),
-                );
-            },
-        );
-        output.textures_delta.clear();
-        assert_text_fits(&output);
-        let connect = text_rect(&output, "Connect").unwrap();
-        let apply = text_rect(&output, "Apply changes").unwrap();
-        assert!((connect.center().x - apply.center().x).abs() < 1.);
-        assert!((connect.center().y - 19.5).abs() < 5.);
-        assert!(text_rect(&output, "Device setup").is_some());
-        assert!(text_rect(&output, "Nine-axis").is_some());
-        assert!(text_rect(&output, "Prepare enhanced data").is_some());
-        assert_eq!(service.view().request, 0);
+    // The smallest window, and from the narrowest one with two halves up.
+    for (width, height) in [
+        (636., 1100.),
+        (740., 1100.),
+        (850., 900.),
+        (896., 900.),
+        (1120., 900.),
+    ] {
+        for lang in crate::i18n::Language::ALL {
+            crate::i18n::with_language(lang, || check_device_tab(width, height));
+        }
     }
+}
+
+fn check_device_tab(width: f32, height: f32) {
+    let ctx = egui::Context::default();
+    crate::theme::install(&ctx);
+    let service = Service::new();
+    let mut prefs = Preferences {
+        device: Device {
+            transport: Transport::Usb,
+            id: "test-port".into(),
+            name: "Test sensor".into(),
+            mounting: [-2, 1, 3],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut panel = Panel {
+        tab: Tab::Device,
+        settings_device: Some((Transport::Usb, "test-port".into())),
+        baseline: Some(Settings::default()),
+        draft: Settings {
+            six_axis: true,
+            ..Settings::default()
+        },
+        ..Default::default()
+    };
+    let mut output = ctx.run_ui(
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(width, height),
+            )),
+            ..Default::default()
+        },
+        |ui| {
+            let console = console(ui);
+            panel.draw_inline(
+                ui,
+                &mut prefs,
+                &HeadSnapshot::default(),
+                &service,
+                Some(console),
+            );
+        },
+    );
+    output.textures_delta.clear();
+    assert_text_fits(&output);
+    let find = |label: String| text_rect(&output, &label).unwrap_or_else(|| panic!("{label}"));
+    // Connecting and applying are the last button of their rows, so they
+    // stand one under the other.
+    let connect = find(tr::pb_connect());
+    let apply = find(tr::pb_apply_changes());
+    assert!((connect.center().x - apply.center().x).abs() < 1.);
+    // The names of the left half start where the page's do, and those of the
+    // right half where it does.
+    let half = if form::paired(egui::Rect::from_min_size(
+        egui::Pos2::ZERO,
+        egui::vec2(width, height),
+    )) {
+        (width / 2.).round()
+    } else {
+        0.
+    };
+    for (name, left) in [
+        (tr::pb_connection(), 0.),
+        (tr::pb_mounting(), half),
+        (tr::pb_sample_rate(), 0.),
+        (tr::pb_output_format(), half),
+        (tr::pb_enhanced_data(), half),
+        (
+            tr::pb_smoothing_short(),
+            if half > 0. { half } else { 232. },
+        ),
+    ] {
+        let at = find(name.clone()).left();
+        assert!((at - left - form::INSET).abs() < 1., "{name} at {at}");
+    }
+    assert_eq!(service.view().request, 0);
 }

@@ -5,6 +5,13 @@ use std::{process::Command, sync::atomic::Ordering};
 mod hdr_preview;
 mod original_audio;
 
+const STILL: Timeline = Timeline {
+    start: 0,
+    end: 48_000,
+    rate: 48_000,
+    fps: 60,
+};
+
 fn gpu() -> Gpu {
     Gpu::headless().unwrap()
 }
@@ -285,7 +292,7 @@ fn normalized_export_recovers_from_audio_cache_failures() {
 
 #[test]
 fn preview_seek_and_export_read_the_same_scene_and_meters() {
-    use crate::backend::offline::{self, Event};
+    use crate::backend::offline::{self, Event, Pictures};
     use std::{thread, time::Duration};
     let t = Timeline {
         rate: 48_000,
@@ -293,13 +300,13 @@ fn preview_seek_and_export_read_the_same_scene_and_meters() {
         start: 14400,
         end: 26400,
     };
-    let preview = super::preview::Preview::new(PlaybackSource::Demo, t).unwrap();
+    let preview = super::preview::Preview::new(PlaybackSource::Demo, t, None).unwrap();
     let mut expected = Vec::new();
     offline::walk(
         &PlaybackSource::Demo,
         t,
         None,
-        true,
+        Pictures::Scene,
         &false.into(),
         |event| {
             if let Event::Picture(_, p) = event {
@@ -357,7 +364,7 @@ fn two_point_camera_crosses_the_seam_on_the_short_arc() {
 
 #[test]
 fn selected_headphone_compensation_changes_offline_samples() {
-    use crate::backend::offline::{self, Event};
+    use crate::backend::offline::{self, Event, Pictures};
     let folder = tempfile::tempdir().unwrap();
     let file = folder.path().join("export-headphones.txt");
     std::fs::write(
@@ -382,8 +389,8 @@ fn selected_headphone_compensation_changes_offline_samples() {
         offline::walk(
             &PlaybackSource::Demo,
             time,
-            Some(settings),
-            false,
+            Some(settings.into()),
+            Pictures::Off,
             &false.into(),
             |event| {
                 if let Event::Stereo(pcm) = event {
@@ -529,9 +536,8 @@ fn object_ids_only_appear_on_the_cube_faces() {
             settings: &settings,
             stage: &stage,
             frame: &frame,
-            seconds: 0.,
-            source_seconds: 0.,
-            duration: 1.,
+            timeline: STILL,
+            index: 0,
         };
         let ctx = egui::Context::default();
         let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(960., 540.));
@@ -637,9 +643,8 @@ fn exported_right_bank_fits_all_channels_and_draws_live_meter_markers() {
         settings: &settings,
         stage: &stage,
         frame: &frame,
-        seconds: 0.,
-        source_seconds: 0.,
-        duration: 1.,
+        timeline: STILL,
+        index: 0,
     };
     for size in [egui::vec2(960., 540.), egui::vec2(540., 960.)] {
         let ctx = egui::Context::default();
@@ -724,9 +729,8 @@ fn channel_meter_labels_match_source_order_in_both_export_layouts() {
             frame: &frame,
             settings: &settings,
             stage: &stage,
-            seconds: 0.,
-            source_seconds: 0.,
-            duration: 1.,
+            timeline: STILL,
+            index: 0,
         };
         for size in [egui::vec2(960., 540.), egui::vec2(540., 960.)] {
             let ctx = egui::Context::default();
@@ -794,6 +798,37 @@ fn album_fixture(lyrics: Option<crate::lyrics::LyricsDocument>) -> Arc<crate::ly
         })),
         ..Default::default()
     })
+}
+
+#[test]
+fn a_full_page_suspends_the_binaural_camera_only_while_it_is_shown() {
+    use crate::lyrics::{Mode, Style};
+    use crate::scene3d::camera::Preset;
+    let mut stage = Stage::default();
+    let mut settings = Config {
+        lyrics: Style {
+            mode: Mode::Page,
+            cover: true,
+            ..Default::default()
+        },
+        motion: config::Motion::Orbit,
+        ..Default::default()
+    };
+    stage.camera.apply_preset(Preset::Listener, 1.);
+    stage.camera.advance(1.);
+    // No artwork or lyrics: the requested Page falls back to the scene.
+    assert!(stage.listener_visible(&settings));
+    stage.assets = Some(album_fixture(None));
+    assert!(!stage.listener_visible(&settings));
+    settings.lyrics.cover = false;
+    stage.assets = Some(album_fixture(crate::lyrics::LyricsDocument::parse(
+        b"[00:00]line",
+    )));
+    assert!(!stage.listener_visible(&settings));
+    settings.lyrics.mode = Mode::Wall;
+    assert!(stage.listener_visible(&settings));
+    stage.camera.apply_preset(Preset::Iso, 1.);
+    assert!(!stage.listener_visible(&settings));
 }
 
 #[test]
