@@ -586,6 +586,8 @@ with up to two lines each. In **Screen** mode with lyrics, wide displays center 
 right of the cover and allow up to three lines for the title. The artist's size follows the
 title. Long text wraps first, then ends with an ellipsis if it still doesn't fit.
 When artwork is missing or hidden, each line and its translation are centered across the page.
+**Page** centers the cover, title and artist together vertically. They fill the middle of the page when there are no lyrics.
+With lyrics, the group is centered in the left column or, on a narrow page, in the space above the lyrics.
 
 Choose where to show artwork on stage in the layout menu or **Panel**. The sidebar keeps its copy.
 Click either cover to enlarge it. **Page** remembers its own **Album cover** setting.

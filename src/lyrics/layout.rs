@@ -121,6 +121,8 @@ const ARRIVE: f32 = 320.;
 const EDGE: f32 = 0.006;
 const FADE_TOP: f32 = 0.060;
 const FADE_BOTTOM: f32 = 0.042;
+/// The album's share of a portrait page once the list has opened.
+pub(super) const ALBUM_HEADER: f32 = 0.345;
 /// Objects that made way for the lyrics stay away through a rest shorter than
 /// this, in which they would be back for only a moment.
 const REST: i64 = 3_000;
@@ -215,6 +217,9 @@ pub struct Frame {
     pub browse: Option<usize>,
     pub hovered: Option<usize>,
     pub cover: Option<Rect>,
+    /// The live player positions the album before hit testing. Reuse the
+    /// resulting credit scale when the GPU paints that same frame.
+    pub(super) page_credit_fit: Option<f32>,
     /// Subtitle cards keep their own plane and clock when album details
     /// are projected on the front wall above them.
     pub album_plane: Option<Plane>,
@@ -395,6 +400,7 @@ impl Frame {
             browse,
             hovered: None,
             cover: None,
+            page_credit_fit: None,
             album_plane: None,
             wall_opacity: 1.,
             fade_strength: 1.,
@@ -601,6 +607,7 @@ impl Frame {
     }
     fn reserve_cover(&mut self) -> (f32, f32) {
         self.cover = None;
+        self.page_credit_fit = None;
         let full = self.pose.full;
         let aspect = self.plane.aspect;
         let compact = self.compact_album();
@@ -642,7 +649,7 @@ impl Frame {
             cover = cover.lerp_towards(&header, above);
         }
         self.cover = Some(cover);
-        (margin * (1. - above), 0.345 * full * above)
+        (margin * (1. - above), ALBUM_HEADER * full * above)
     }
     /// What is left at `now` of a step the list began at some time. It sets
     /// off quickly and settles.

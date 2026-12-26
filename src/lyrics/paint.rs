@@ -6,7 +6,7 @@
 )]
 use super::{
     Effect, Lift, Translation, fonts,
-    layout::{FloatingShell, Frame, Plane, Row, contain, ease, mix, rect},
+    layout::{ALBUM_HEADER, FloatingShell, Frame, Plane, Row, contain, ease, mix, rect},
 };
 use crate::theme;
 use eframe::egui::{
@@ -117,6 +117,115 @@ impl Credit {
     }
     fn height(&self) -> f32 {
         self.galley.mesh_bounds.height().max(0.) * self.scale
+    }
+}
+
+/// Resolve line wrapping and the artist size before positioning the group.
+/// The picture includes its mount when computing the two outer margins.
+struct CreditBlock {
+    title: Credit,
+    artist: Credit,
+    gap: f32,
+    axis: f32,
+    fit: f32,
+    y: f32,
+    shift: f32,
+}
+
+impl CreditBlock {
+    fn layout(frame: &Frame, picture: Rect, units: Vec2, fonts: &mut Fonts, beside: bool) -> Self {
+        let cover = frame.mount(picture)[0];
+        let pixel = frame.style.pixel;
+        let (axis, column, limit, top, bottom) = if beside {
+            let left = cover.right() + 0.014;
+            let right = frame
+                .rows
+                .first()
+                .map_or(0.376, |r| (r.area.left() - 0.014).min(0.376));
+            (
+                f32::midpoint(left, right),
+                (right - left).max(0.01),
+                0.145,
+                cover.top(),
+                cover.bottom(),
+            )
+        } else if frame.assets.lyrics.is_none() {
+            (cover.center().x, 0.84, 0.09, cover.bottom() + 0.025, 0.96)
+        } else if frame.album_plane.is_some() {
+            (cover.center().x, 0.64, 0.062, cover.bottom() + 0.025, 0.96)
+        } else {
+            let full = if frame.compact_album() {
+                frame.pose.full
+            } else {
+                1.
+            };
+            let above = frame.cover_above();
+            let column = mix(mix(0.28, 0.305, full), 0.90, above);
+            (
+                cover.center().x,
+                column.min(2. * (cover.center().x - 0.01)),
+                mix(mix(0.091, 0.041, full), 0.028, above),
+                cover.bottom() + mix(0.025, 0.012, above),
+                mix(0.97, 0.326, above),
+            )
+        };
+        let width = units.x * column;
+        let width_ratio = if beside { 0.105 } else { 0.078 };
+        let nominal = (width * width_ratio).min(units.y * limit);
+        let title_rows = if beside { 3 } else { 2 };
+        let title = Credit::layout_rows(
+            fonts,
+            &frame.assets.title,
+            pixel,
+            nominal,
+            width,
+            title_rows,
+        );
+        let artist_em = (title.em * 0.70).max(title.em.min(12.));
+        let artist = Credit::layout(fonts, &frame.assets.artist, pixel, artist_em, width);
+        let gap = if title.height() > 0. && artist.height() > 0. {
+            title.em * 0.38
+        } else {
+            0.
+        };
+        let total = title.height() + gap + artist.height();
+        // The album owns a column on a wide page, or the band above the
+        // list on a narrow page. Without lyrics it owns the entire page.
+        let page = if beside || frame.album_plane.is_some() {
+            0.
+        } else {
+            frame.pose.page * (1. - frame.side_credit_amount())
+        };
+        let region = if frame.assets.lyrics.is_some() {
+            mix(1., ALBUM_HEADER, frame.cover_above())
+        } else {
+            1.
+        };
+        let separation = if total > 0. { top - cover.bottom() } else { 0. };
+        let room = region - cover.height() - separation - 0.04;
+        let available = mix(bottom - top, room, page).max(0.) * units.y;
+        let prepared = frame.page_credit_fit.filter(|_| !beside);
+        let fit = prepared.unwrap_or_else(|| (available / total.max(1.)).min(1.));
+        let group = cover.height() + separation + total * fit / units.y;
+        let shift = if prepared.is_some() {
+            0.
+        } else {
+            ((region - group) * 0.5 - cover.top()) * page
+        };
+        let y = if beside {
+            cover.center().y * units.y - total * fit * 0.5
+        } else {
+            (top + shift) * units.y
+        };
+        Self {
+            title,
+            artist,
+            gap,
+            axis,
+            fit,
+            y,
+            shift,
+        }
     }
 }
 
@@ -240,99 +349,52 @@ impl Batch<'_> {
             dark,
             1.0,
         );
-        wall.mount(frame, cover, dark);
-        wall.light = frame.lights[1];
-        wall.cover(cover);
         let (primary, secondary) = if dark {
             (WHITE, SUB)
         } else {
             (DARK, SECONDARY)
         };
-        wall.credits(frame, cover, primary, secondary);
+        wall.album(frame, cover, dark, primary, secondary);
     }
-    fn credits(&mut self, frame: &Frame, cover: Rect, base: [f32; 3], sub: [f32; 3]) {
-        // Moving the text along a straight line would drag it over the art.
-        // Crossfade in the two separate slots and shape only visible blocks.
-        let cover = frame.mount(cover)[0];
-        let alpha = self.alpha;
+
+    fn album(&mut self, frame: &Frame, picture: Rect, dark: bool, base: [f32; 3], sub: [f32; 3]) {
         let side = frame.side_credit_amount();
-        for (beside, weight) in [(false, 1. - side), (true, side)] {
-            self.alpha = alpha * weight;
-            if self.alpha > 0. {
-                self.credit_block(frame, cover, base, sub, beside);
-            }
+        let below =
+            (side < 1.).then(|| CreditBlock::layout(frame, picture, self.units, self.fonts, false));
+        let shift = below.as_ref().map_or(0., |block| block.shift);
+        let picture = picture.translate(vec2(0., shift));
+        self.light = frame.lights[0];
+        self.mount(frame, picture, dark);
+        if frame.album_plane.is_none() {
+            self.album_divider(frame, dark);
+        }
+        self.light = frame.lights[1];
+        self.cover(picture);
+        // Crossfade in the two separate slots instead of moving the text
+        // across the artwork during a change of display.
+        let alpha = self.alpha;
+        if let Some(block) = below {
+            self.alpha = alpha * (1. - side);
+            self.credit_block(frame, block, base, sub);
+        }
+        if side > 0. {
+            self.alpha = alpha * side;
+            let beside = CreditBlock::layout(frame, picture, self.units, self.fonts, true);
+            self.credit_block(frame, beside, base, sub);
         }
         self.alpha = alpha;
     }
-    fn credit_block(
-        &mut self,
-        frame: &Frame,
-        cover: Rect,
-        base: [f32; 3],
-        sub: [f32; 3],
-        beside: bool,
-    ) {
+    fn credit_block(&mut self, frame: &Frame, block: CreditBlock, base: [f32; 3], sub: [f32; 3]) {
+        let CreditBlock {
+            title,
+            artist,
+            gap,
+            axis,
+            fit,
+            mut y,
+            ..
+        } = block;
         let pixel = frame.style.pixel;
-        let (axis, column, limit, top, bottom) = if beside {
-            let left = cover.right() + 0.014;
-            let right = frame
-                .rows
-                .first()
-                .map_or(0.376, |r| (r.area.left() - 0.014).min(0.376));
-            (
-                f32::midpoint(left, right),
-                (right - left).max(0.01),
-                0.145,
-                cover.top(),
-                cover.bottom(),
-            )
-        } else if frame.assets.lyrics.is_none() {
-            (cover.center().x, 0.84, 0.09, cover.bottom() + 0.025, 0.96)
-        } else if frame.album_plane.is_some() {
-            (cover.center().x, 0.64, 0.062, cover.bottom() + 0.025, 0.96)
-        } else {
-            let full = if frame.compact_album() {
-                frame.pose.full
-            } else {
-                1.
-            };
-            let above = frame.cover_above();
-            let column = mix(mix(0.28, 0.305, full), 0.90, above);
-            (
-                cover.center().x,
-                column.min(2. * (cover.center().x - 0.01)),
-                mix(mix(0.091, 0.041, full), 0.028, above),
-                cover.bottom() + mix(0.025, 0.012, above),
-                mix(0.97, 0.326, above),
-            )
-        };
-        let width = self.units.x * column;
-        let available = (bottom - top).max(0.) * self.units.y;
-        let width_ratio = if beside { 0.105 } else { 0.078 };
-        let nominal = (width * width_ratio).min(self.units.y * limit);
-        let title_rows = if beside { 3 } else { 2 };
-        let title = Credit::layout_rows(
-            self.fonts,
-            &frame.assets.title,
-            pixel,
-            nominal,
-            width,
-            title_rows,
-        );
-        let artist_em = (title.em * 0.70).max(title.em.min(12.));
-        let artist = Credit::layout(self.fonts, &frame.assets.artist, pixel, artist_em, width);
-        let gap = if title.height() > 0. && artist.height() > 0. {
-            title.em * 0.38
-        } else {
-            0.
-        };
-        let total = title.height() + gap + artist.height();
-        let fit = (available / total.max(1.)).min(1.);
-        let mut y = if beside {
-            cover.center().y * self.units.y - total * fit * 0.5
-        } else {
-            top * self.units.y
-        };
         self.light = frame.lights[0];
         for (credit, colour) in [(title, base), (artist, sub)] {
             let scale = credit.scale * fit;
@@ -719,20 +781,40 @@ impl Batch<'_> {
     }
 }
 
+fn display_units(frame: &Frame, viewport_height: f32) -> Vec2 {
+    let plane = frame.plane;
+    let top = plane.corners[0];
+    let bottom = plane.corners[2];
+    let h = ((bottom[1] / bottom[3] - top[1] / top[3]).abs() * viewport_height * 0.5).max(1.);
+    let h = mix(h, (1440. / plane.aspect).max(240.), frame.pose.inset());
+    vec2(h * plane.aspect, h)
+}
+
+/// Use the same type, wrapping and physical pixels for the zoom target
+/// as for the rendered page. Export can do this directly in the paint pass.
+pub fn place_page_album(frame: &mut Frame, viewport_height: f32, fonts: &mut Option<Fonts>) {
+    let Some(picture) = frame.cover else { return };
+    if frame.pose.page <= 0. || frame.album_plane.is_some() || frame.side_credit_amount() >= 1. {
+        return;
+    }
+    let fonts = fonts.get_or_insert_with(fonts::atlas);
+    fonts.begin_pass(fonts::options());
+    let units = display_units(frame, viewport_height);
+    let block = CreditBlock::layout(frame, picture, units, fonts, false);
+    frame.cover = Some(picture.translate(vec2(0., block.shift)));
+    frame.page_credit_fit = Some(block.fit);
+}
+
 pub fn paint(frame: &Frame, viewport: [f32; 2], fonts: &mut Fonts, vertices: &mut Vec<Vertex>) {
     vertices.clear();
     fonts.begin_pass(fonts::options());
     let plane = frame.plane;
     let viewport_height = viewport[1];
-    let top = plane.corners[0];
-    let bottom = plane.corners[2];
-    let h = ((bottom[1] / bottom[3] - top[1] / top[3]).abs() * viewport_height * 0.5).max(1.);
-    let h = mix(h, (1440. / plane.aspect).max(240.), frame.pose.inset());
     let mut batch = Batch {
         plane,
         vertices,
         fonts,
-        units: vec2(h * plane.aspect, h),
+        units: display_units(frame, viewport_height),
         alpha: frame.display_alpha(),
         clip_bottom: 0.,
         light: frame.lights[0],
@@ -766,13 +848,8 @@ pub fn paint(frame: &Frame, viewport: [f32; 2], fonts: &mut Fonts, vertices: &mu
         if let Some(r) = frame.cover
             && frame.album_plane.is_none()
         {
-            batch.light = frame.lights[0];
             batch.alpha = frame.cover_amount() * frame.display_alpha();
-            batch.mount(frame, r, dark);
-            batch.album_divider(frame, dark);
-            batch.light = frame.lights[1];
-            batch.cover(r);
-            batch.credits(frame, r, base, sub);
+            batch.album(frame, r, dark, base, sub);
         }
         if let Some(index) = frame.hovered
             && let Some(bounds) = frame
@@ -1430,6 +1507,96 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn page_centres_the_entire_album_and_uses_the_painted_cover_for_clicks() {
+        use crate::lyrics::{Mode, TrackArtwork, layout::Target};
+        let mut atlas = fonts::atlas();
+        let mut hit_fonts = None;
+        let (mut live, mut video) = (Vec::new(), Vec::new());
+        for (width, height) in [(1896., 1554.), (960., 600.), (600., 960.)] {
+            for (title, artist, size) in [
+                ("Short title", "Artist", [300, 300]),
+                (
+                    "Long title · 長い曲名 〜 Night Version 〜",
+                    "歌手名",
+                    [300, 400],
+                ),
+                ("Song without an artist", "", [400, 220]),
+                ("", "", [300, 300]),
+            ] {
+                for lyrics in [None, LyricsDocument::parse(b"[00:00]song")] {
+                    let data = Arc::new(Assets {
+                        title: title.into(),
+                        artist: artist.into(),
+                        lyrics,
+                        art: Some(Arc::new(TrackArtwork {
+                            size,
+                            rgba: Vec::new(),
+                        })),
+                        ..Default::default()
+                    });
+                    for pixel in [false, true] {
+                        let style = Style {
+                            mode: Mode::Page,
+                            pixel,
+                            ..Style::default()
+                        };
+                        let mut frame = Frame::new(
+                            data.clone(),
+                            style,
+                            Pose::of(style),
+                            1000,
+                            0,
+                            width / height,
+                        );
+                        paint(&frame, [width, height], &mut atlas, &mut video);
+                        place_page_album(&mut frame, height, &mut hit_fonts);
+                        paint(&frame, [width, height], &mut atlas, &mut live);
+                        assert_eq!(video.len(), live.len());
+                        let mut picture = Rect::NOTHING;
+                        let mut credits = Rect::NOTHING;
+                        for (rendered, drawn) in video.iter().zip(&live) {
+                            let point = |v: &Vertex| {
+                                pos2(f32::midpoint(1., v.clip[0]), 0.5 * (1. - v.clip[1]))
+                            };
+                            let p = point(drawn);
+                            assert!((p - point(rendered)).length() * height < 0.01);
+                            if drawn.material[0] > 2.5 {
+                                picture.extend_with(p);
+                            } else if drawn.material[0] > 0.5
+                                && (drawn.tint[..3] == DARK || drawn.tint[..3] == SECONDARY)
+                            {
+                                credits.extend_with(p);
+                            }
+                        }
+                        let area = rect(0., 0., 1., 1.);
+                        for p in [picture.center_top(), picture.center_bottom()] {
+                            assert_eq!(
+                                frame.hit(p.lerp(picture.center(), 0.001), area),
+                                Some(Target::Cover)
+                            );
+                        }
+                        let mount = frame.mount(picture)[0];
+                        let region = if frame.list_clip().top() > 0. {
+                            frame.list_clip().top()
+                        } else {
+                            1.
+                        };
+                        let group = mount.union(credits);
+                        assert!(
+                            (group.top() - (region - group.bottom())).abs() * height <= 1.,
+                            "{width}x{height} {pixel} {title} {group:?} region={region}"
+                        );
+                        assert!(group.top() > 0. && group.bottom() < region);
+                        if !title.is_empty() {
+                            assert!(credits.is_positive() && credits.top() > mount.bottom());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn both_credit_lines_share_the_cover_axis_in_wide_and_tall_frames() {
         let mut atlas = fonts::atlas();

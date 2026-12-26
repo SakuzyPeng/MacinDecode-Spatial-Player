@@ -44,6 +44,7 @@ pub(super) struct PlayerLyrics {
     scroll: f32,
     browse: Option<stage::Browse>,
     shown: Option<Shown>,
+    page_fonts: Option<egui::epaint::text::Fonts>,
     zoom: bool,
     /// Freeze the clicked copy's bounds for the entire zoom, including close.
     origin: Option<[egui::Pos2; 4]>,
@@ -494,6 +495,9 @@ impl PlayerApp {
         if !frame.visible {
             return;
         }
+        let scale = ctx.pixels_per_point();
+        let height = (stage.bottom() * scale).round() - (stage.top() * scale).round();
+        crate::lyrics::paint::place_page_album(frame, height, &mut self.lyrics.page_fonts);
         let Some(cover) = frame.cover else {
             return;
         };
