@@ -592,7 +592,8 @@ together, or a single line on its own. Each row keeps its place from the moment 
 the translation comes and goes a little later. The lyric highlights and pixel arrow use the same orange as the scene counters.
 The title and artist normally sit centered beneath the cover in the selected lyric typeface,
 with up to two lines each. In **Screen** mode with lyrics, wide displays center them to the
-right of the cover and allow up to three lines for the title. The artist's size follows the
+right of the cover, in letters as large as that column allows. A long title takes more lines before
+its letters get smaller. The artist's size follows the
 title. Long text wraps first, then ends with an ellipsis if it still doesn't fit.
 When artwork is missing or hidden, each line and its translation are centered across the page.
 **Page** centers the cover, title and artist together vertically. They fill the middle of the page when there are no lyrics.

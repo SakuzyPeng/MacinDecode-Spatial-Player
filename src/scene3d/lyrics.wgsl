@@ -9,9 +9,40 @@ struct Out {
     @location(1) tint:vec4f,
     @location(2) @interpolate(flat) material:vec4f,
     @location(3) pattern:vec2f,
+    @location(4) @interpolate(flat) letter:vec4f,
 }
-@vertex fn vertex(@location(0) p:vec4f,@location(1) uv:vec2f,@location(2) tint:vec4f,@location(3) material:vec4f,@location(4) pattern:vec2f)->Out{
-    return Out(p,uv,tint,material,pattern);
+@vertex fn vertex(@location(0) p:vec4f,@location(1) uv:vec2f,@location(2) tint:vec4f,@location(3) material:vec4f,@location(4) pattern:vec2f,@location(5) letter:vec4f)->Out{
+    return Out(p,uv,tint,material,pattern,letter);
+}
+/// The dots of the pixel face. On a flat display each fills whole pixels and is
+/// taken as it is. On a wall none does: there every pixel gets as much ink as
+/// the dots cover of it, or strokes would be uneven and the thin ones break.
+/// Beyond the letter's own part of the atlas others begin.
+fn dots(uv:vec2f,dx:vec2f,dy:vec2f,letter:vec4f)->f32{
+    let size=vec2f(1.)/max(abs(vec2f(dx.x,dy.y)),vec2f(0.0001));
+    let turned=max(abs(dx.y),abs(dy.x));
+    if turned<0.0005 && all(abs(size-round(size))<vec2f(0.01)) && all(size>vec2f(0.5)) {
+        let dot=floor(uv);
+        let inside=all(dot>=letter.xy) && all(dot<letter.zw);
+        return select(0.,textureLoad(glyphs,vec2u(max(dot,vec2f(0.))),0).a,inside);
+    }
+    // The pixel as a box over the dots, and how much of it lies in each. Where
+    // it holds more than three either way, some are left out.
+    let box=max(abs(dx)+abs(dy),vec2f(0.0001));
+    let low=uv-0.5*box;
+    let high=uv+0.5*box;
+    let cell=max(vec2f(1.),ceil(box/3.));
+    let first=floor(low/cell);
+    var ink=0.;
+    for(var i=0u;i<16u;i++){
+        let corner=(first+vec2f(f32(i&3u),f32(i>>2u)))*cell;
+        let part=max(min(high,corner+cell)-max(low,corner),vec2f(0.));
+        let dot=floor(corner+0.5*cell);
+        if part.x*part.y>0. && all(dot>=letter.xy) && all(dot<letter.zw) {
+            ink+=textureLoad(glyphs,vec2u(dot),0).a*part.x*part.y;
+        }
+    }
+    return ink/(box.x*box.y);
 }
 fn pixel(in:Out)->vec4f{
     // Derivatives have to come before any pixel goes a way of its own.
@@ -65,9 +96,8 @@ fn pixel(in:Out)->vec4f{
         let rim_mix=select(0.28,0.16,dark);
         ink=vec4f(clamp(mix(rgb,rim_col,hairline*rim_mix),vec3f(0.0),vec3f(1.0)),ink.a);
     } else if kind!=0.0 {
-        let pos=vec2u(floor(in.uv));
         if kind==1.0 {
-            ink.a*=textureLoad(glyphs,pos,0).a;
+            ink.a*=dots(in.uv,dx,dy,in.letter);
         }else{
             ink.a*=textureSampleLevel(glyphs,filtering,in.uv/vec2f(textureDimensions(glyphs)),0.).a;
         }

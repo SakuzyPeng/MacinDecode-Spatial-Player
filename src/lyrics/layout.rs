@@ -121,6 +121,14 @@ const ARRIVE: f32 = 320.;
 const EDGE: f32 = 0.006;
 const FADE_TOP: f32 = 0.060;
 const FADE_BOTTOM: f32 = 0.042;
+/// The slot of the cover on a screen that also has the lyrics, the space on
+/// either side of the names beside it, and where their column ends.
+const BESIDE: Rect = Rect {
+    min: pos2(0.022, 0.10),
+    max: pos2(0.207, 0.90),
+};
+pub(super) const BESIDE_GAP: f32 = 0.014;
+pub(super) const BESIDE_END: f32 = 0.376;
 /// The album's share of a portrait page once the list has opened.
 pub(super) const ALBUM_HEADER: f32 = 0.345;
 /// Objects that made way for the lyrics stay away through a rest shorter than
@@ -646,11 +654,10 @@ impl Frame {
         if compact {
             let side = self.compact_side();
             let stacked = fit(rect(0.02, 0.065, 0.26, 0.50));
-            let slot = rect(0.022, 0.10, 0.185, 0.80);
-            let fitted = fit(slot);
+            let fitted = fit(BESIDE);
             // Its mount stands against the left end of the slot.
             let left = self.mount(fitted)[0].left();
-            let beside = fitted.translate(vec2(slot.left() - left, 0.));
+            let beside = fitted.translate(vec2(BESIDE.left() - left, 0.));
             cover = stacked
                 .lerp_towards(&beside, side)
                 .lerp_towards(&cover, full);
@@ -664,6 +671,24 @@ impl Frame {
         self.cover = Some(cover);
         (margin * (1. - above), ALBUM_HEADER * full * above)
     }
+    /// The column that a cover leaves for the names beside it on a screen of
+    /// the usual shape, and the height of the cover with its mount, both in
+    /// parts of the screen's width.
+    pub(super) fn usual_column(&self) -> Vec2 {
+        const ASPECT: f32 = 5.;
+        let picture = self.assets.art.as_ref().map_or([1; 2], |art| art.size);
+        let reach = Pose {
+            page: 0.,
+            ..self.pose
+        }
+        .mount()[2];
+        let cover = mounted(picture, BESIDE, ASPECT, reach);
+        let longer = cover.height().max(cover.width() * ASPECT);
+        let whole = cover.size() + vec2(1. / ASPECT, 1.) * 2. * longer * reach;
+        let left = BESIDE.left() + whole.x + BESIDE_GAP;
+        vec2(BESIDE_END - left, whole.y / ASPECT)
+    }
+
     /// What is left at `now` of a step the list began at some time. It sets
     /// off quickly and settles.
     fn ahead(&self, began: i64, now: i64) -> f32 {

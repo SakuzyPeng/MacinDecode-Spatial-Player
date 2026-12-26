@@ -891,6 +891,88 @@ fn a_fine_drawing_on_the_front_wall_blends_instead_of_breaking_up() {
     assert!(low >= 112 && high <= 144, "{low}..{high}");
 }
 
+/// The dots of the pixel face hardly ever fill whole pixels on a wall. Equal
+/// strokes still have to come out equal, or the letters break up.
+#[test]
+#[ignore = "requires a GPU adapter to draw letters on a wall"]
+fn equal_strokes_on_the_front_wall_get_the_same_ink() {
+    use crate::lyrics::{
+        Assets, LyricsDocument, Mode, Style, fonts,
+        layout::{Frame, Pose},
+        paint,
+    };
+    let (device, queue) = device_and_queue();
+    let style = Style {
+        mode: Mode::Screen,
+        ..Style::default()
+    };
+    // The letters are large enough for a dot to be more than a pixel, and then
+    // so small that it is less.
+    for (count, width, slack) in [(13, 168., 0.04), (13, 149., 0.04), (30, 140., 0.25)] {
+        // None reaches into the place of another.
+        let line = format!("[00:00]l{}", " l".repeat(count - 1));
+        let data = std::sync::Arc::new(Assets {
+            lyrics: LyricsDocument::parse(line.as_bytes()),
+            ..Assets::default()
+        });
+        let rect = Rect::from_min_max(pos2(0., 0.), pos2(width, 124.));
+        // One picture of the wall with its letters, and one without.
+        let shown = |lit: bool| {
+            let aspect = rect.aspect_ratio();
+            let mut layer = Frame::new(data.clone(), style, Pose::of(style), 2_000, 0, aspect);
+            let camera = Camera::default().with_angles(0., 0.);
+            let (camera, board) = crate::scene3d::screen::place(camera, None, Some(&mut layer), 0);
+            if !lit {
+                layer.rows.clear();
+            }
+            let mut quads = Vec::new();
+            let pixels = [width * 1.5, 186.];
+            paint::paint(&layer, pixels, &mut fonts::atlas(), &mut quads);
+            let mut mesh = MeshBuilder::default();
+            let input = SceneInput {
+                board,
+                ..Default::default()
+            };
+            scene::build(&mut mesh, &camera, rect.size(), input);
+            let mut callback = scene_callback(rect, &camera, &mesh).with_lyrics(Some(layer));
+            callback.rect = rect;
+            let format = wgpu::TextureFormat::Rgba8Unorm;
+            (quads, render(&device, &queue, format, &callback, false))
+        };
+        let ((quads, with), (_, without)) = (shown(true), shown(false));
+        // The ink that each letter has got, around where it stands.
+        let strokes: Vec<f32> = quads
+            .chunks(6)
+            .filter(|quad| quad[0].is_dotted())
+            .map(|quad| {
+                let mut area = Rect::NOTHING;
+                for [x, y, _, w] in quad.iter().map(|vertex| vertex.clip) {
+                    area.extend_with(pos2((1. + x / w) * width * 0.75, (1. - y / w) * 93.));
+                }
+                let mut ink = 0.;
+                for y in 0..186_u16 {
+                    for x in 0..252_u16 {
+                        if area.contains(pos2(f32::from(x) + 0.5, f32::from(y) + 0.5)) {
+                            let at = (usize::from(y) * WIDTH as usize + usize::from(x)) * 4;
+                            ink += f32::from(with[at].saturating_sub(without[at]));
+                        }
+                    }
+                }
+                ink
+            })
+            .collect();
+        assert_eq!(strokes.len(), count);
+        let total: f32 = strokes.iter().sum();
+        for ink in &strokes {
+            let share = ink / total * f32::from(u8::try_from(count).unwrap());
+            assert!(
+                (share - 1.).abs() < slack,
+                "{count} in {width}: {strokes:?}"
+            );
+        }
+    }
+}
+
 #[test]
 #[ignore = "requires a GPU adapter for alternating SDR preview and thumbnail draws"]
 fn playback_bar_thumbnail_shows_levels_without_replacing_the_preview_target() {
