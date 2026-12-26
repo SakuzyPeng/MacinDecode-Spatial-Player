@@ -273,7 +273,8 @@ for a restored paused track, the scene preview or the export preview.
 
 `ui()` draws one page at a time (`app::shell::Page`). The stage page (`app::stage_page` for its left
 column, plus `draw_meter_bank` and `draw_scene`) takes the whole window. The column's `Pane` switches
-between artwork, the playback queue, bitstream fields and live diagnostics. The bitstream pane and its
+between artwork, the playback queue, bitstream fields and live diagnostics. The column can be folded, and gives
+way to the lyrics panel in a narrow window: `stage_column_hidden` covers both. The bitstream pane and its
 window share inspection results, with independent visibility. The
 diagnostics are a pane only; `app::diagnostics::Report` is one list, drawn and copied from. Placing
 artwork on the wall keeps the sidebar cover available for zoom. Every
@@ -326,7 +327,8 @@ picture. Black bars inside a picture belong to it and are never trimmed.
 A track that simply plays has no status text: `StatusLine` (`app.rs`) is `Quiet`, and its readings are in the
 diagnostics. A `Notice` — work in progress, or something this track or build cannot do — appears once it has stood
 for `NOTICE_DELAY`, a `Warning` at once and on the playback bar too. On the stage a message takes one more row of
-the table under the cover (`draw_stage_message`), and the cover never moves for it. The silent preview
+the table under the cover (`draw_stage_message`), and the cover never moves for it. With the column hidden it takes
+the place of the artist in the band along the bottom (`draw_band_track`). The silent preview
 label comes directly from the output snapshot so a decoder update cannot clear it or restart the notice timer.
 
 Only two things open a separate viewport: Bitstream details (`draw_bitstream_details_window` in `app.rs`, which is

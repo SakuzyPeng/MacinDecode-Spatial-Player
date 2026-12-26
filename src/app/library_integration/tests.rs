@@ -223,8 +223,13 @@ fn viewport_frame(
 }
 
 /// A button by its accessible name, for buttons drawn as icons.
-#[allow(clippy::cast_possible_truncation, reason = "screen coordinates")]
 fn named(output: &egui::FullOutput, label: &str) -> egui::Pos2 {
+    named_area(output, label).center()
+}
+
+/// The area in which it answers.
+#[allow(clippy::cast_possible_truncation, reason = "screen coordinates")]
+fn named_area(output: &egui::FullOutput, label: &str) -> egui::Rect {
     let bounds = output
         .platform_output
         .accesskit_update
@@ -238,10 +243,8 @@ fn named(output: &egui::FullOutput, label: &str) -> egui::Pos2 {
         .1
         .bounds()
         .unwrap();
-    egui::pos2(
-        bounds.x0.midpoint(bounds.x1) as f32,
-        bounds.y0.midpoint(bounds.y1) as f32,
-    )
+    let corner = |x: f64, y: f64| egui::pos2(x as f32, y as f32);
+    egui::Rect::from_min_max(corner(bounds.x0, bounds.y0), corner(bounds.x1, bounds.y1))
 }
 
 fn click_widget(

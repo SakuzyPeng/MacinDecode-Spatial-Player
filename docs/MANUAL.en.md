@@ -224,7 +224,7 @@ file manager. The line under the list is the library's status, with **Retry** wh
 ### The stage
 
 The stage sidebar starts with Back, **Track**, **Queue**, **Stream**, **Status** and the bookmark for the current track.
-Click the arrow on the sidebar’s right edge to collapse it. Back and the playback controls move to the bottom.
+Click the arrow on the sidebar’s right edge to collapse it. Back, the title and the playback controls move to the bottom.
 Click the arrow at the left edge of the stage to restore the same tab. Opening the queue or diagnostics also brings the sidebar back.
 Queue, Stream and Status scroll by whole rows. Visible rows share the spare height so the last row meets the table or message below.
 A queue of a few songs, or a stream report with a few rows left, keeps the same row height and leaves the rest empty.
@@ -238,7 +238,8 @@ The title, artist, album and year wrap into centred lines. The whole block sits 
 the board and the table. If the text exceeds the available height, scroll over it to read the rest.
 There is no status text while a track simply plays. A message takes one more row above the table when something
 takes longer than a second, when seeking is not possible yet, or when something went wrong. It leaves when that is
-over. A red one is a warning: click it to read all of it under **Status**.
+over. A red one is a warning: click it to read all of it under **Status**. While the sidebar is collapsed, the message
+stands below the title at the bottom, in place of the artist and album.
 On builds with silent scene preview, the stage indicates that there is no audio output even while paused or indexing.
 Click the current value in the table to change the device, head tracking source or normalization mode.
 System spatial audio controls the default device and head orientation. The head source is also read-only
@@ -265,8 +266,8 @@ Opening the **meter bank** adds a 196 px column on the right: the title and both
 units on top, one row per object sharing the height (scrolling when there are many), and a fixed 93 px block
 for two LFE channels at the bottom, "—" where a channel is absent. See [the meter bank](#the-meter-bank).
 In a narrow window with the
-lyrics panel open, the column gives way to the scene and the way back and the controls move to a band along
-the bottom. Pressing the queue button then closes the lyrics panel and restores the sidebar.
+lyrics panel open, the column gives way to the scene. Back, the title and the controls move to a band along
+the bottom. Without room for text only the mark of a message remains; hover over it to read the message. Pressing the queue button then closes the lyrics panel and restores the sidebar.
 
 ### Settings
 
