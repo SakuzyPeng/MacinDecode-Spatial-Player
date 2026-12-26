@@ -36,6 +36,9 @@ impl Program {
     pub(super) fn head(&self, sample: u64) -> crate::head_tracking::Quaternion {
         crate::head_tracking::Quaternion::from_euler(self.controls.head(sample))
     }
+    pub(super) fn facing(&self, sample: u64) -> [f32; 3] {
+        self.controls.facing(sample)
+    }
     pub(super) fn labels(&self, sample: u64) -> bool {
         self.controls.labels.value(sample)
     }

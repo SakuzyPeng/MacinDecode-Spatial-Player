@@ -360,3 +360,165 @@ fn display_changes_preserve_independent_cue_progress_and_resume_midway() {
     assert!(p.shown < 0.001 && art.badge + art.wall + art.layout < 0.001);
     assert!((path.display(5 * 48000).1.page - 0.5).abs() < 1e-5);
 }
+
+fn demo_program(events: Value) -> Program {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut doc = example(tmp.path());
+    doc["timeline"] = events;
+    let job = read(tmp.path(), &doc).unwrap();
+    let assets = crate::lyrics::Assets {
+        lyrics: crate::lyrics::LyricsDocument::parse(b"[00:00]one\n[00:01]two"),
+        ..Default::default()
+    };
+    Program {
+        camera: camera::CameraPath::compile(&job, 48000, 144000, None).unwrap(),
+        controls: timeline::Controls::compile(&job.video, 48000, &job.cues),
+        scene: scene::ScenePath::compile(&job, 48000, &assets),
+    }
+}
+
+fn hear(program: &Program, start: u64, fps: u32) -> Vec<f32> {
+    use crate::backend::offline::{self, Binaural, Event, Pictures, Timeline};
+    let settings = OutputSettings {
+        sofa: crate::backend::TEST_SOFA.into(),
+        ..Default::default()
+    };
+    let mut pcm = Vec::new();
+    offline::walk(
+        &crate::decoder::PlaybackSource::Demo,
+        Timeline {
+            start,
+            end: 28800,
+            rate: 48000,
+            fps,
+        },
+        Some(Binaural {
+            settings: &settings,
+            facing: Some(&|sample| program.facing(sample)),
+        }),
+        Pictures::Off,
+        &std::sync::atomic::AtomicBool::new(false),
+        |event| {
+            if let Event::Stereo(block) = event {
+                pcm.extend_from_slice(block);
+            }
+            Ok(())
+        },
+    )
+    .unwrap();
+    pcm
+}
+
+#[test]
+fn only_physical_head_and_follow_affect_the_audio_even_across_clips_and_pages() {
+    let mut events = json!([
+        {"at":"00:00","head":{"yaw":60,"pitch":-14,"roll":10}},
+        {"at":"00:00.050","binaural":{"follow":1.0,"duration":0.30,"easing":"linear"}},
+        {"at":"00:00.450","binaural":{"follow":0.0,"duration":0.10,"easing":"linear"}}
+    ]);
+    let base = demo_program(events.clone());
+    let whole = hear(&base, 0, 30);
+    events[0]["camera"] = json!({"view":"listener","yaw":-90,"pitch":34,"roll":15});
+    events[1]["scene"] = json!({"lyrics":"page","room":false});
+    events[2]["camera"] = json!({"view":"top","duration":0.1});
+    let altered = demo_program(events);
+    let clip = hear(&altered, 9600, 120);
+    let neutral = hear(&demo_program(json!([])), 9600, 60);
+    assert_eq!(clip.len(), (28800 - 9600) * 2);
+    assert!(
+        clip.iter()
+            .zip(&whole[19200..])
+            .all(|(a, b)| (a - b).abs() < 1e-6)
+    );
+    assert!(clip.iter().zip(neutral).any(|(a, b)| (a - b).abs() > 1e-5));
+    let target = altered.facing(9600);
+    for (a, b) in target.into_iter().zip([30., -7., 5.]) {
+        assert!((a - b).abs() < 1e-5);
+    }
+    assert_eq!(altered.facing(26400).map(f32::to_bits), [0; 3]);
+}
+
+#[test]
+#[ignore = "requires a compute GPU, HEVC Main 10 encoding and ffmpeg"]
+fn normalized_project_cache_and_rescan_follow_the_same_head_track() {
+    use crate::backend::offline::Timeline;
+    use crate::export::{Gpu, Request, run_with_cache};
+    use std::{
+        process::Command,
+        sync::{Arc, atomic::AtomicBool},
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let program = demo_program(json!([
+        {"at":"00:00","head":{"yaw":60},"binaural":{"follow":0.25}},
+        {"at":"00:00.500","camera":{"view":"listener","yaw":-45},"binaural":{"follow":1.,"duration":0.75}}
+    ]));
+    let mut job = Request {
+        full_length: None,
+        source: crate::decoder::PlaybackSource::Demo.into(),
+        timeline: Timeline {
+            start: 24000,
+            end: 72000,
+            rate: 48000,
+            fps: 30,
+        },
+        stage: super::super::Stage {
+            program: Some(Arc::new(program)),
+            ..Default::default()
+        },
+        settings: Config {
+            size: [256, 144],
+            fps: 30,
+            hdr: true,
+            normalize: true,
+            mp4_audio: config::Sound::Flac,
+            ..Default::default()
+        },
+        audio: OutputSettings {
+            sofa: crate::backend::TEST_SOFA.into(),
+            ..Default::default()
+        },
+        output: temp.path().join("cache.mp4"),
+        replace: false,
+        gpu: Gpu::headless().unwrap(),
+    };
+    let read = |job: &Request| {
+        let output = Command::new("ffmpeg")
+            .args(["-v", "error", "-i"])
+            .arg(&job.output)
+            .args(["-map", "0:a:0", "-f", "f32le", "-"])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        assert_eq!(output.stdout.len(), 48000 * 2 * 4);
+        output.stdout
+    };
+    let stop = Arc::new(AtomicBool::new(false));
+    let f = |n| job.facing(n);
+    let b = job.binaural(&job.audio, &f);
+    assert!((b.facing.unwrap()(0)[0] - 15.).abs() < 1e-6);
+    assert!((b.facing.unwrap()(60000)[0] - 60.).abs() < 1e-6);
+    run_with_cache(&job, &stop, |_| {}, |dir| tempfile::tempfile_in(dir)).unwrap();
+    let a = read(&job);
+    job.output = temp.path().join("rescan.mp4");
+    run_with_cache(
+        &job,
+        &stop,
+        |_| {},
+        |_| Err(std::io::ErrorKind::PermissionDenied.into()),
+    )
+    .unwrap();
+    let b = read(&job);
+    let floats = |data: &[u8]| {
+        data.as_chunks::<4>()
+            .0
+            .iter()
+            .map(|s| f32::from_le_bytes(*s))
+            .collect::<Vec<_>>()
+    };
+    let max = floats(&a)
+        .into_iter()
+        .zip(floats(&b))
+        .map(|(x, y)| (x - y).abs())
+        .fold(0f32, f32::max);
+    assert!(max < 1e-6, "cache and rescan differ by {max}");
+}

@@ -200,7 +200,13 @@ impl Controls {
     }
     pub fn facing(&self, sample: u64) -> [f32; 3] {
         let weight = self.follow.value(sample);
-        self.head(sample).map(|angle| angle * weight)
+        if weight <= 0. {
+            // Always send a neutral pose on release, even if the last
+            // submitted block was turned or the visual head still moves.
+            return [0.; 3];
+        }
+        self.head(sample)
+            .map(|angle| angle_delta(0., angle * weight))
     }
 }
 

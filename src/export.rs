@@ -106,14 +106,17 @@ impl Request {
         }
     }
 
-    /// Where the listener faces at a sample of the source. Their own view turns
-    /// their head with the picture, so that what it shows is where it sounds.
-    /// Seen from outside they face the front, however the camera moves.
+    /// Sample the head on the source clock, including the lead-in before
+    /// a clip. Only traditional exports use camera direction as head pose.
     #[allow(
         clippy::cast_precision_loss,
         reason = "camera animation uses display time in seconds"
     )]
     fn facing(&self, sample: u64) -> [f32; 3] {
+        #[cfg(feature = "master-export")]
+        if let Some(program) = &self.stage.program {
+            return program.facing(sample);
+        }
         let t = self.timeline;
         let seconds = sample.saturating_sub(t.start) as f64 / f64::from(t.rate);
         self.settings
@@ -135,12 +138,14 @@ impl Request {
         settings: &'a OutputSettings,
         facing: &'a dyn Fn(u64) -> [f32; 3],
     ) -> offline::Binaural<'a> {
+        let track = self.stage.listener_visible(&self.settings);
+        // Even if frame zero is an exterior shot or a lyric page, later
+        // project cues can turn the listener independently of the camera.
+        #[cfg(feature = "master-export")]
+        let track = self.stage.program.is_some() || track;
         offline::Binaural {
             settings,
-            facing: self
-                .stage
-                .listener_visible(&self.settings)
-                .then_some(facing),
+            facing: track.then_some(facing),
         }
     }
 }
