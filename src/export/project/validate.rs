@@ -46,12 +46,17 @@ pub(super) fn timeline(events: &[Cue]) -> Result<(), String> {
                 c.duration,
                 &[
                     (
-                        "view / motion",
+                        "camera.azimuth / yaw",
                         c.view.is_some()
                             || c.motion.is_some()
                             || c.azimuth.is_some()
+                            || c.yaw.is_some(),
+                    ),
+                    (
+                        "camera.elevation / pitch",
+                        c.view.is_some()
+                            || c.motion.is_some()
                             || c.elevation.is_some()
-                            || c.yaw.is_some()
                             || c.pitch.is_some(),
                     ),
                     ("camera.roll", c.roll.is_some()),

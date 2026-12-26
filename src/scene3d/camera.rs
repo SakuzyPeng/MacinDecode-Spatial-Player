@@ -351,6 +351,16 @@ impl Camera {
         if entered >= 1.0 {
             return listener::axes(azimuth, elevation, self.listener.roll_degrees);
         }
+        #[cfg(all(video_export, feature = "master-export"))]
+        if self.listener.sampled.is_some() {
+            // The project aligned the moving endpoints at the cue. Taking
+            // the shortest arc again here could reverse the flight mid-shot.
+            return listener::axes(
+                azimuth,
+                self.elevation_degrees + (elevation - self.elevation_degrees) * entered,
+                self.listener.roll_degrees,
+            );
+        }
         // Near either pole the outside view takes its up from -Z. Resolve
         // that vector in the orbit's tangent plane so the first step keeps
         // the same horizon, even when the eye is directly over the back wall.
@@ -448,6 +458,13 @@ impl Camera {
             }
             ProjectionMode::Perspective => perspective(self.ortho_height, aspect, near, far),
         };
+        #[cfg(all(video_export, feature = "master-export"))]
+        if self.listener.sampled.is_some() {
+            // Scripted elevations stop at ±89°. Keep the moving horizon
+            // attached to the azimuth even as we approach a top view.
+            let axes = listener::axes(self.azimuth_degrees, self.elevation_degrees, 0.);
+            return multiply(projection, view_matrix(axes, eye));
+        }
         multiply(projection, look_at(eye, self.target, up))
     }
 
@@ -653,7 +670,10 @@ impl Camera {
     /// last interactive export used the listener's point of view.
     #[cfg(all(video_export, feature = "master-export"))]
     pub(crate) fn exterior(mut self) -> Self {
-        self.listener = Listener::default();
+        self.listener = Listener {
+            sampled: self.listener.sampled.map(|_| 0.),
+            ..Listener::default()
+        };
         self
     }
 

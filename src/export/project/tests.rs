@@ -257,6 +257,60 @@ fn orbit_uses_the_segment_clock_and_lens_keys_leave_its_phase_alone() {
     }
 }
 #[test]
+fn camera_axes_can_change_at_separate_speeds_during_an_orbit() {
+    let path = path_for(json!([
+        {"at":"00:00","camera":{"view":"back","motion":"orbit","period":8,"orbit_pitch":0}},
+        {"at":"00:01","camera":{"elevation":30,"duration":3,"easing":"linear"}},
+        {"at":"00:04","camera":{"azimuth":220,"duration":4,"easing":"linear"}},
+        {"at":"00:04","camera":{"elevation":0,"duration":2,"easing":"linear"}}
+    ]));
+    for (sec, az, el) in [
+        (2, 90., 10.),
+        (4, 180., 30.),
+        (5, 190., 15.),
+        (6, 200., 0.),
+        (8, 220., 0.),
+    ] {
+        let view = path.value(48000 * sec);
+        assert!((view.azimuth_degrees() - az).abs() < 0.001);
+        assert!((view.elevation_degrees() - el).abs() < 0.001);
+    }
+}
+
+#[test]
+fn entering_a_moving_pov_does_not_change_arcs_at_the_rear_or_flip_near_the_pole() {
+    let path = path_for(json!([
+        {"at":"00:00","camera":{"view":"back"}},
+        {"at":"00:01","camera":{"view":"listener","yaw":170,"motion":"orbit","period":36,
+           "orbit_pitch":0,"duration":2,"easing":"linear"}},
+        {"at":"00:04","camera":{"view":"side","azimuth":80,"elevation":85,"duration":2}},
+        {"at":"00:06","camera":{"elevation":89,"duration":1,"easing":"linear"}}
+    ]));
+    // The moving target passes 180° halfway through this two-second flight.
+    let middle = path.value(2 * 48000);
+    assert!((middle.direction()[0] - 1.).abs() < 0.001);
+    for frame in 120..360 {
+        let a = path.value(frame * 400).direction();
+        let b = path.value((frame + 1) * 400).direction();
+        assert!(
+            a.into_iter().zip(b).all(|(x, y)| (x - y).abs() < 0.02),
+            "frame {frame}"
+        );
+    }
+    let viewport = eframe::egui::Rect::from_min_size(
+        eframe::egui::Pos2::ZERO,
+        eframe::egui::vec2(1920., 1080.),
+    );
+    let point = |frame: u64| path.value(frame * 400).project([0.6, 0., 0.], viewport);
+    for frame in 720..840 {
+        assert!(
+            point(frame).distance(point(frame + 1)) < 1.,
+            "frame {frame}"
+        );
+    }
+}
+
+#[test]
 fn camera_pans_by_the_short_arc_then_continues_from_the_interruption() {
     let path = path_for(json!([
         {"at":"00:00","camera":{"azimuth":350,"elevation":20}},

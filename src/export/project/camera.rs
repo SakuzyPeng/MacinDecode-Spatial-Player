@@ -4,7 +4,7 @@
 use super::{
     Resolved,
     model::{CameraAction, Easing, Motion, Palette, View},
-    timeline::{Blend, Track, Transition},
+    timeline::{Switch, Track, Transition},
 };
 use crate::{
     export::config::{self, Config},
@@ -50,11 +50,7 @@ impl Movement {
             },
         }
     }
-    #[allow(
-        clippy::cast_possible_truncation,
-        reason = "bounded phases become display angles"
-    )]
-    fn offset(self, sec: f64) -> [f32; 2] {
+    fn offset(self, sec: f64) -> [f64; 2] {
         let tau = std::f64::consts::TAU;
         match self {
             Self::Hold => [0.; 2],
@@ -63,10 +59,10 @@ impl Movement {
                 direction,
                 pitch,
             } => {
-                let cycle = (sec / period).fract();
+                let cycle = sec / period;
                 [
-                    (direction * cycle * 360.) as f32,
-                    pitch * (cycle * tau).sin() as f32,
+                    direction * cycle * 360.,
+                    f64::from(pitch) * (cycle.fract() * tau).sin(),
                 ]
             }
             Self::Sway {
@@ -82,60 +78,89 @@ impl Movement {
                     config::Curve::Linear => sine.asin() * 2. / std::f64::consts::PI,
                 };
                 [
-                    amplitude[0] * x as f32,
-                    amplitude[1] * (phase * 0.5).sin() as f32,
+                    f64::from(amplitude[0]) * x,
+                    f64::from(amplitude[1]) * (phase * 0.5).sin(),
                 ]
             }
         }
     }
 }
 
+/// A multiple of 360 that puts the destination nearest to its origin.
+/// Choose it once on entry, not again as a moving endpoint passes 180°.
+fn align_turn(delta: f64) -> f64 {
+    let mut short = delta % 360.;
+    if short > 180. {
+        short -= 360.;
+    } else if short < -180. {
+        short += 360.;
+    }
+    short - delta
+}
+
 struct Flight {
     time: Transition,
-    from: [f32; 2],
-    to: [f32; 2],
+    from: f64,
+    to: f64,
     motion: Movement,
 }
 struct Angles {
     initial: [f32; 2],
     limit: f32,
-    flights: Vec<Flight>,
+    flights: [Vec<Flight>; 2],
 }
 impl Angles {
     fn new(initial: [f32; 2], limit: f32) -> Self {
         Self {
             initial,
             limit,
-            flights: Vec::new(),
+            flights: [vec![], vec![]],
         }
     }
     #[allow(
         clippy::cast_precision_loss,
         reason = "cycle times are relative to the source sample at the cue"
     )]
-    fn value(&self, sample: u64, rate: u32) -> [f32; 2] {
-        let n = self.flights.partition_point(|f| f.time.at <= sample);
-        if n == 0 {
-            return self.initial;
-        }
-        let f = &self.flights[n - 1];
-        let [yaw, pitch] = f.from.blend(f.to, f.time.amount(sample));
-        let seconds = (sample - f.time.at) as f64 / f64::from(rate);
-        let [x, y] = f.motion.offset(seconds);
-        [
-            (yaw + x).rem_euclid(360.),
-            (pitch + y).clamp(-self.limit, self.limit),
-        ]
-    }
-    fn fly(&mut self, time: Transition, rate: u32, mut to: [f32; 2], motion: Movement) {
-        let from = self.value(time.at, rate);
-        to[0] = from[0] + angle_delta(from[0], to[0]);
-        self.flights.push(Flight {
-            time,
-            from,
-            to,
-            motion,
+    fn value(&self, sample: u64, rate: u32) -> [f64; 2] {
+        let [x, y] = std::array::from_fn(|axis| {
+            let lane = &self.flights[axis];
+            let n = lane.partition_point(|f| f.time.at <= sample);
+            if n == 0 {
+                return f64::from(self.initial[axis]);
+            }
+            let f = &lane[n - 1];
+            let seconds = (sample - f.time.at) as f64 / f64::from(rate);
+            let part = f64::from(f.time.amount(sample));
+            (f.to - f.from).mul_add(part, f.from) + f.motion.offset(seconds)[axis]
         });
+        let limit = f64::from(self.limit);
+        [x, y.clamp(-limit, limit)]
+    }
+
+    fn fly(
+        &mut self,
+        time: Transition,
+        rate: u32,
+        targets: [Option<f32>; 2],
+        motion: Option<Movement>,
+    ) {
+        let current = self.value(time.at, rate);
+        for (axis, target) in targets.into_iter().enumerate() {
+            if target.is_none() && motion.is_none() {
+                continue;
+            }
+            let from = current[axis];
+            let mut to = target.map_or(from, f64::from);
+            if axis == 0 {
+                to += align_turn(to - from);
+            }
+            self.flights[axis].push(Flight {
+                time,
+                from,
+                to,
+                motion: motion.unwrap_or(Movement::Hold),
+            });
+        }
     }
 }
 
@@ -145,6 +170,7 @@ pub(super) struct CameraPath {
     outer: Angles,
     inner: Angles,
     enter: Track<f32>,
+    alignment: Switch<[f64; 2]>,
     roll: Track<f32>,
     fov: Track<f32>,
     height: Track<f32>,
@@ -207,6 +233,7 @@ impl CameraPath {
             ),
             inner: Angles::new([yaw, pitch], params::MAX_LISTENER_PITCH_DEGREES),
             enter: Track::new(camera.entered()),
+            alignment: Switch::new([0.; 2]),
             roll: Track::new(roll),
             fov: Track::new(camera.listener_field_degrees()),
             height: Track::new(camera.ortho_height()),
@@ -226,7 +253,7 @@ impl CameraPath {
             config::Motion::Pan => {
                 lane.initial = c.pan[0];
                 t.length = frames.saturating_sub(1);
-                lane.fly(t, rate, c.pan[1], Movement::Hold);
+                lane.fly(t, rate, c.pan[1].map(Some), Some(Movement::Hold));
                 return path;
             }
         };
@@ -234,7 +261,7 @@ impl CameraPath {
             motion: Some(motion),
             ..Default::default()
         };
-        lane.fly(t, rate, lane.initial, Movement::for_action(action, c));
+        lane.fly(t, rate, [None; 2], Some(Movement::for_action(action, c)));
         path
     }
 
@@ -274,7 +301,7 @@ impl CameraPath {
             } else {
                 &mut self.inner
             };
-            leaving.fly(cut, self.rate, leaving.value(at, self.rate), Movement::Hold);
+            leaving.fly(cut, self.rate, [None; 2], Some(Movement::Hold));
             self.enter.set(t, f32::from(inside));
         }
         let lane = if inside {
@@ -291,21 +318,31 @@ impl CameraPath {
         } else {
             [c.azimuth, c.elevation]
         };
-        if c.view.is_some() || c.motion.is_some() || x.is_some() || y.is_some() {
-            let [az, el] = c
-                .view
-                .and_then(preset)
-                .unwrap_or_else(|| lane.value(at, self.rate));
-            lane.fly(
-                travel,
-                self.rate,
-                [x.unwrap_or(az), y.unwrap_or(el)],
-                Movement::for_action(c, config),
-            );
-        }
+        let angles = c.view.and_then(preset);
+        let motion =
+            (c.view.is_some() || c.motion.is_some()).then(|| Movement::for_action(c, config));
+        lane.fly(
+            travel,
+            self.rate,
+            [
+                x.or_else(|| angles.map(|a| a[0])),
+                y.or_else(|| angles.map(|a| a[1])),
+            ],
+            motion,
+        );
         if let Some(roll) = c.roll {
             let current = self.roll.value(at);
             self.roll.set(travel, current + angle_delta(current, roll));
+        }
+        if hidden {
+            let delta = self.inner.value(at, self.rate)[0] - self.outer.value(at, self.rate)[0];
+            self.alignment.set(
+                at,
+                [
+                    align_turn(delta),
+                    align_turn(f64::from(self.roll.value(at))),
+                ],
+            );
         }
         if let Some(field) = c.fov {
             self.fov.set(travel, field);
@@ -345,15 +382,29 @@ impl CameraPath {
             / self.base.ortho_height();
     }
 
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "bounded display angles are rounded after aligning whole revolutions"
+    )]
     pub fn value(&self, sample: u64) -> Camera {
+        let [az, el] = self.outer.value(sample, self.rate);
         let [yaw, pitch] = self.inner.value(sample, self.rate);
+        let roll = f64::from(self.roll.value(sample));
+        let entered = self.enter.value(sample);
+        let [turn, tilt] = self.alignment.value(sample);
+        let heading = (yaw + turn - az).mul_add(f64::from(entered), az);
+        let bank = (roll + tilt) * f64::from(entered);
         self.base.sampled_view(
-            self.outer.value(sample, self.rate),
+            [az.rem_euclid(360.) as f32, el as f32],
             self.height.value(sample) * self.scale,
             self.target.value(sample),
-            [yaw, pitch, self.roll.value(sample)],
+            [
+                heading.rem_euclid(360.) as f32,
+                pitch as f32,
+                (bank % 360.) as f32,
+            ],
             self.fov.value(sample),
-            self.enter.value(sample),
+            entered,
         )
     }
 }
