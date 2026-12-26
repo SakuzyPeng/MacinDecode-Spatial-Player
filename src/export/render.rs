@@ -193,7 +193,7 @@ impl Compositor {
         let mut out = self.ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(rect),
-                time: Some(picture.seconds),
+                time: Some(picture.seconds()),
                 ..Default::default()
             },
             |ui| {

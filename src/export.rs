@@ -49,19 +49,13 @@ pub struct Request {
     pub gpu: Gpu,
 }
 impl Request {
-    #[allow(
-        clippy::cast_precision_loss,
-        reason = "camera animation uses display time in seconds"
-    )]
     fn composition<'a>(&'a self, index: u64, frame: &'a offline::Picture) -> Composition<'a> {
-        let t = self.timeline;
         Composition {
             settings: &self.settings,
             stage: &self.stage,
             frame,
-            seconds: index as f64 / f64::from(t.fps),
-            source_seconds: t.sample(index) as f64 / f64::from(t.rate),
-            duration: t.motion_duration(),
+            timeline: self.timeline,
+            index,
         }
     }
 

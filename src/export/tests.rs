@@ -5,6 +5,13 @@ use std::{process::Command, sync::atomic::Ordering};
 mod hdr_preview;
 mod original_audio;
 
+const STILL: Timeline = Timeline {
+    start: 0,
+    end: 48_000,
+    rate: 48_000,
+    fps: 60,
+};
+
 fn gpu() -> Gpu {
     let mut setup = eframe::egui_wgpu::WgpuSetupCreateNew::without_display_handle();
     setup
@@ -543,9 +550,8 @@ fn object_ids_only_appear_on_the_cube_faces() {
             settings: &settings,
             stage: &stage,
             frame: &frame,
-            seconds: 0.,
-            source_seconds: 0.,
-            duration: 1.,
+            timeline: STILL,
+            index: 0,
         };
         let ctx = egui::Context::default();
         let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(960., 540.));
@@ -651,9 +657,8 @@ fn exported_right_bank_fits_all_channels_and_draws_live_meter_markers() {
         settings: &settings,
         stage: &stage,
         frame: &frame,
-        seconds: 0.,
-        source_seconds: 0.,
-        duration: 1.,
+        timeline: STILL,
+        index: 0,
     };
     for size in [egui::vec2(960., 540.), egui::vec2(540., 960.)] {
         let ctx = egui::Context::default();
@@ -738,9 +743,8 @@ fn channel_meter_labels_match_source_order_in_both_export_layouts() {
             frame: &frame,
             settings: &settings,
             stage: &stage,
-            seconds: 0.,
-            source_seconds: 0.,
-            duration: 1.,
+            timeline: STILL,
+            index: 0,
         };
         for size in [egui::vec2(960., 540.), egui::vec2(540., 960.)] {
             let ctx = egui::Context::default();

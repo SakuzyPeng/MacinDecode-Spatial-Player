@@ -8,11 +8,12 @@ use super::config::Config;
 use crate::lyrics::{
     Assets, Mode, Style,
     layout::{Frame, Pose, rect as area},
+    milliseconds,
 };
 use crate::scene3d::screen::{self, Board};
 use crate::{
     app::{MeterReadout, listener_view, meter_paint},
-    backend::offline::Picture,
+    backend::offline::{Picture, Timeline},
     head_tracking::Quaternion,
     scene_view::{LFE_METER_SLOT, SceneViewFrame},
     scene3d::{
@@ -67,11 +68,18 @@ pub struct Composition<'a> {
     pub settings: &'a Config,
     pub stage: &'a Stage,
     pub frame: &'a Picture,
-    pub seconds: f64,
-    pub source_seconds: f64,
-    pub duration: f64,
+    pub timeline: Timeline,
+    pub index: u64,
 }
 impl Composition<'_> {
+    pub(super) fn seconds(&self) -> f64 {
+        self.index as f64 / f64::from(self.timeline.fps)
+    }
+
+    fn source_seconds(&self) -> f64 {
+        self.timeline.sample(self.index) as f64 / f64::from(self.timeline.rate)
+    }
+
     fn page(&self) -> bool {
         self.stage.lyric_style(self.settings).mode == Mode::Page
     }
@@ -91,14 +99,14 @@ impl Composition<'_> {
         if !show && !badge {
             return (camera, None, None);
         }
-        let clock = |media: f64| {
-            let ms = media.floor() as i64;
-            let doc = assets.lyrics.as_ref();
-            doc.map_or(0, |doc| doc.clock(ms, c.lyric_offset))
-        };
-        let ms = clock(self.source_seconds * 1000. + 1e-6);
-        // Up to a sample is lost between the two clocks.
-        let began = clock((self.source_seconds - self.seconds) * 1000. + 0.05);
+        // Video frames can fall between samples. Use the actual trim sample
+        // for every frame, including when the start is just before a cue.
+        let t = self.timeline;
+        let [ms, began] = [t.sample(self.index), t.start].map(|sample| {
+            assets.lyrics.as_ref().map_or(0, |doc| {
+                doc.clock(milliseconds(sample, t.rate), c.lyric_offset)
+            })
+        });
         let mut layer = Frame::new(
             assets.clone(),
             style,
@@ -141,8 +149,11 @@ impl Composition<'_> {
         stage
     }
     fn camera(&self) -> Camera {
-        self.settings
-            .camera(self.stage.camera, self.seconds, self.duration)
+        self.settings.camera(
+            self.stage.camera,
+            self.seconds(),
+            self.timeline.motion_duration(),
+        )
     }
     fn room(&self) -> Option<RoomView> {
         let mut room = self.stage.room.clone().filter(|_| self.settings.room)?;
@@ -280,7 +291,7 @@ impl Composition<'_> {
             stage_painter.text(
                 stage.right_top() + vec2(-12., 10.) * scale,
                 Align2::RIGHT_TOP,
-                timecode(self.source_seconds, self.settings.fps),
+                timecode(self.source_seconds(), self.timeline.fps),
                 mono.clone(),
                 theme::TEXT,
             );
@@ -530,7 +541,7 @@ pub fn timecode(seconds: f64, fps: u32) -> String {
 #[cfg(test)]
 mod lyric_tests {
     use super::*;
-    use crate::{backend::offline::Timeline, lyrics::LyricsDocument};
+    use crate::lyrics::LyricsDocument;
     #[test]
     fn artwork_without_lyrics_uses_one_display_and_no_highlight_headroom() {
         use crate::lyrics::TrackArtwork;
@@ -573,9 +584,13 @@ mod lyric_tests {
                 settings: &config,
                 stage: &stage,
                 frame: &frame,
-                seconds: 1.,
-                source_seconds: 7.,
-                duration: 10.,
+                timeline: Timeline {
+                    start: 6 * 48_000,
+                    end: 16 * 48_000,
+                    rate: 48_000,
+                    fps: config.fps,
+                },
+                index: u64::from(config.fps),
             };
             let (_, board, layer) = picture.layers(rect);
             let layer = layer.unwrap();
@@ -619,9 +634,8 @@ mod lyric_tests {
                     stage: &stage,
                     settings: &cfg,
                     frame: &raw,
-                    seconds: 0.5,
-                    source_seconds: t.sample(u64::from(fps / 2)) as f64 / f64::from(t.rate),
-                    duration: 4.,
+                    timeline: t,
+                    index: u64::from(fps / 2),
                 };
                 let rect = area(0., 0., 1080., 1920.);
                 let output = picture.stage_rect(rect);
@@ -649,7 +663,7 @@ mod lyric_tests {
     fn a_clip_does_not_open_on_the_highlight_of_the_line_before_it() {
         let stage = Stage {
             assets: Some(Arc::new(Assets {
-                lyrics: LyricsDocument::parse(b"[00:00]old\n[00:07]new\n[00:11]next"),
+                lyrics: LyricsDocument::parse(b"[00:00]old\n[00:00]alt\n[00:07]new\n[00:11]next"),
                 ..Default::default()
             })),
             ..Default::default()
@@ -661,31 +675,37 @@ mod lyric_tests {
         {
             let mut settings = Config::default();
             settings.lyrics.mode = mode;
-            // The same moments of a clip that starts with "new" at 7 s and of
-            // one that has been going on for a second by then.
-            let old = |start: u64, frame: u64| {
+            settings.lyrics.translation = crate::lyrics::Translation::Current;
+            let cue = 7 * u64::from(rate);
+            let old = |start, index| {
                 let t = Timeline {
-                    start: start * u64::from(rate),
+                    start,
                     end: 11 * u64::from(rate),
                     rate,
                     fps: 120,
                 };
-                let index = (7 - start) * 120 + frame;
                 let picture = Composition {
                     stage: &stage,
                     settings: &settings,
                     frame: &raw,
-                    seconds: index as f64 / 120.,
-                    source_seconds: t.sample(index) as f64 / f64::from(rate),
-                    duration: 4.,
+                    timeline: t,
+                    index,
                 };
                 let (_, _, layer) = picture.layers(area(0., 0., 1920., 1080.));
                 let layer = layer.unwrap();
-                layer.rows.iter().find(|r| r.index == 0).unwrap().lit
+                let mut rows = layer.rows.iter().filter(|r| r.index == 0);
+                let lit = rows.next().unwrap().lit;
+                (layer.since, lit, rows.any(|r| r.translated))
             };
             for frame in 0..54 {
-                assert!(old(7, frame) <= 0., "{mode:?} {frame}");
-                assert!(old(6, frame) > 0., "{mode:?} {frame}");
+                let (since, lit, sub) = old(cue, frame);
+                assert!(since == 7000 && lit <= 0. && !sub, "{mode:?} {frame}");
+                assert!(old(cue - u64::from(rate), frame + 120).1 > 0.);
+                // At 44.1 kHz and 120 fps each frame spans 367.5 samples.
+                // Even two samples of the previous line count on every frame.
+                let (since, lit, sub) = old(cue - 2, frame);
+                assert!(since == 6999 && lit > 0., "{mode:?} {frame}");
+                assert_eq!(sub, frame <= 48, "{mode:?} {frame}");
             }
         }
     }
@@ -742,9 +762,13 @@ mod listener_tests {
             settings,
             stage,
             frame,
-            seconds: 0.,
-            source_seconds: 0.,
-            duration: 10.,
+            timeline: Timeline {
+                start: 0,
+                end: 10 * 48_000,
+                rate: 48_000,
+                fps: settings.fps,
+            },
+            index: 0,
         }
     }
 

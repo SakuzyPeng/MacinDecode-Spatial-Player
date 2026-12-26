@@ -1125,9 +1125,8 @@ impl Window {
                 settings: c,
                 stage: &self.stage,
                 frame: &pic,
-                seconds: index as f64 / f64::from(preview.timeline.fps),
-                source_seconds: preview.timeline.sample(index) as f64 / f64::from(t.rate),
-                duration: preview.timeline.motion_duration(),
+                timeline: preview.timeline,
+                index,
             };
             self.preview_renderer
                 .paint(&painter, rect, &picture, gpu, surface, samples);
