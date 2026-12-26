@@ -1,11 +1,30 @@
 //! File-driven, device-independent video export. The project owns the
 //! timeline and resolves all paths before the first frame is rendered.
+mod camera;
 mod input;
 mod model;
 mod settings;
 mod timeline;
 mod validate;
-pub(crate) use timeline::Program;
+pub(crate) struct Program {
+    camera: camera::CameraPath,
+    controls: timeline::Controls,
+}
+
+impl Program {
+    pub(super) fn camera(&self, sample: u64) -> Camera {
+        self.camera.value(sample)
+    }
+    pub(super) fn head(&self, sample: u64) -> crate::head_tracking::Quaternion {
+        crate::head_tracking::Quaternion::from_euler(self.controls.head(sample))
+    }
+    pub(super) fn labels(&self, sample: u64) -> bool {
+        self.controls.labels.value(sample)
+    }
+    pub(super) fn trails(&self, sample: u64) -> bool {
+        self.controls.trails.value(sample)
+    }
+}
 
 use super::Config;
 use crate::{backend::OutputSettings, preferences, scene3d::camera::Camera};
@@ -124,7 +143,7 @@ fn resolve(file: &Path) -> Result<Resolved, String> {
     let clip = output.start.is_some() || output.end.is_some();
     let mut config = prefs.video_export;
     let mut sound = prefs.output;
-    let mut camera = Camera::from_state(config.base_camera.unwrap_or(prefs.camera)).exterior();
+    let mut camera = Camera::from_state(config.base_camera.unwrap_or(prefs.camera));
     let scene = scene.unwrap_or_default();
     settings::video(&mut config, &output.path, video.unwrap_or_default())?;
     settings::audio(
@@ -202,9 +221,6 @@ pub fn command() -> Result<(), String> {
             );
             if key == "--check-project" {
                 return Ok(());
-            }
-            if !job.cues.is_empty() {
-                return Err("Timeline actions require the animation engine".into());
             }
             let gpu = super::Gpu::headless()?;
             if !gpu.supports(job.video.samples) {

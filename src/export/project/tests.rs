@@ -205,3 +205,100 @@ fn media_probe_reports_the_real_decoder_mode() {
         assert!(metrics.openjoc_mode().unwrap().starts_with(mode));
     }
 }
+
+fn path_for(events: Value) -> super::camera::CameraPath {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut doc = example(tmp.path());
+    doc["timeline"] = events;
+    let job = read(tmp.path(), &doc).unwrap();
+    super::camera::CameraPath::compile(&job, 48000, 48000 * 60, None).unwrap()
+}
+
+#[test]
+fn orbit_uses_the_segment_clock_and_lens_keys_leave_its_phase_alone() {
+    let path = path_for(json!([
+        {"at":"00:00","camera":{"view":"back","height":3.,"motion":"static"}},
+        {"at":"00:03","camera":{"motion":"orbit","period":8,"orbit_pitch":0}},
+        {"at":"00:04","camera":{"height":2.,"target":[0.5,0.,0.],"duration":4,"easing":"linear"}},
+        {"at":"00:06","scene":{"trails":true}}
+    ]));
+    for (time, angle) in [(11, 0.), (5, 90.), (7, 180.), (9, 270.), (3, 0.)] {
+        let view = path.value(time * 48000);
+        assert!((view.azimuth_degrees() - angle).abs() < 1e-4);
+        if time == 7 {
+            assert!((view.ortho_height() - 2.25).abs() < 1e-5);
+            assert!((view.target()[0] - 0.375).abs() < 1e-5);
+        }
+    }
+}
+#[test]
+fn camera_pans_by_the_short_arc_then_continues_from_the_interruption() {
+    let path = path_for(json!([
+        {"at":"00:00","camera":{"azimuth":350,"elevation":20}},
+        {"at":"00:01","camera":{"azimuth":10,"duration":4,"motion":"pan","easing":"linear"}},
+        {"at":"00:03","camera":{"view":"side","duration":2,"easing":"linear"}},
+        {"at":"00:06","camera":{"view":"top","duration":0}}
+    ]));
+    for (time, angle) in [(1, 350.), (2, 355.), (3, 0.), (4, 45.), (5, 90.), (6, 0.)] {
+        assert!((path.value(time * 48000).azimuth_degrees() - angle).abs() < 1e-4);
+    }
+    assert!((path.value(6 * 48000).elevation_degrees() - 89.).abs() < 1e-5);
+}
+
+#[test]
+fn point_of_view_and_physical_head_can_face_opposite_directions() {
+    let cues = json!([
+        {"at":"00:00","camera":{"view":"back"},"head":{"yaw":60,"pitch":15,"roll":-10}},
+        {"at":"00:10","camera":{"view":"listener","yaw":-60,"pitch":-12,"roll":15,"duration":2,"easing":"linear"}},
+        {"at":"00:13","camera":{"fov":60,"duration":1}},
+        {"at":"00:14","camera":{"view":"iso","duration":2,"easing":"linear"}}
+    ]);
+    let path = path_for(cues.clone());
+    let controls = super::timeline::Controls::compile(
+        &config::Config::default(),
+        48000,
+        &serde_json::from_value::<Vec<Cue>>(cues).unwrap(),
+    );
+    for (millis, t) in [
+        (10000, 0.),
+        (10500, 0.25),
+        (11000, 0.5),
+        (12000, 1.),
+        (15000, 0.5),
+        (16000, 0.),
+    ] {
+        let view = path.value(millis * 48);
+        assert!((view.entered() - t).abs() < 1e-6);
+        let [yaw, pitch, roll] = controls.head(millis * 48);
+        assert!(
+            (yaw - 60.).abs() < 1e-6 && (pitch - 15.).abs() < 1e-6 && (roll + 10.).abs() < 1e-6
+        );
+    }
+    let inside = path.value(14 * 48000);
+    assert!((inside.listener_field_degrees() - 60.).abs() < 1e-5);
+    assert_eq!(
+        inside.listener_pose().unwrap().map(f32::to_bits),
+        [-60f32, -12., 15.].map(f32::to_bits)
+    );
+    assert!(!path.value(16 * 48000).is_listener());
+}
+
+#[test]
+fn a_reversed_pov_transition_starts_where_the_previous_flight_reached() {
+    let path = path_for(json!([
+        {"at":"00:00","camera":{"view":"iso"}},
+        {"at":"00:01","camera":{"view":"listener","yaw":45,"duration":4,"easing":"linear"}},
+        {"at":"00:02","camera":{"view":"side","duration":2,"easing":"linear"}}
+    ]));
+    for (time, amount) in [(2, 0.25), (3, 0.125), (4, 0.)] {
+        assert!((path.value(time * 48000).entered() - amount).abs() < 1e-6);
+    }
+    for (a, b) in path
+        .value(95999)
+        .view_projection(1.)
+        .into_iter()
+        .zip(path.value(96000).view_projection(1.))
+    {
+        assert!((a - b).abs() < 0.001);
+    }
+}

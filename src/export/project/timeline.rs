@@ -143,14 +143,14 @@ impl<T: Copy> Switch<T> {
 }
 
 #[derive(Debug)]
-pub(crate) struct Program {
+pub(super) struct Controls {
     head: [Track<f32>; 3],
     follow: Track<f32>,
     pub(super) labels: Switch<bool>,
     pub(super) trails: Switch<bool>,
 }
 
-impl Program {
+impl Controls {
     pub(super) fn compile(config: &Config, rate: u32, cues: &[Cue]) -> Self {
         let mut p = Self {
             head: std::array::from_fn(|_| Track::new(0.)),
@@ -209,10 +209,10 @@ mod tests {
     use super::*;
     use crate::backend::offline::Timeline;
     use serde_json::{Value, json};
-    fn make(events: Value, rate: u32) -> Program {
+    fn make(events: Value, rate: u32) -> Controls {
         let cues: Vec<Cue> = serde_json::from_value(events).unwrap();
         super::super::validate::timeline(&cues).unwrap();
-        Program::compile(&Config::default(), rate, &cues)
+        Controls::compile(&Config::default(), rate, &cues)
     }
 
     #[test]

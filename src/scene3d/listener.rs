@@ -26,6 +26,9 @@ pub(super) struct Listener {
     pub active: bool,
     /// The time gone on the way in, from `0.0` outside to `1.0`.
     pub progress: f32,
+    /// A project has already applied its chosen curve to this sample.
+    #[cfg(all(video_export, feature = "master-export"))]
+    pub sampled: Option<f32>,
     pub azimuth_degrees: f32,
     pub elevation_degrees: f32,
     /// Toward the right shoulder.
@@ -41,6 +44,8 @@ impl Default for Listener {
         Self {
             active: false,
             progress: 0.0,
+            #[cfg(all(video_export, feature = "master-export"))]
+            sampled: None,
             azimuth_degrees: 0.0,
             elevation_degrees: 0.0,
             roll_degrees: 0.0,
@@ -112,6 +117,10 @@ impl Listener {
     /// `0.0` outside and `1.0` once arrived, so a settled view is drawn from
     /// numbers no transition has touched.
     pub fn entered(&self) -> f32 {
+        #[cfg(all(video_export, feature = "master-export"))]
+        if let Some(entered) = self.sampled {
+            return entered;
+        }
         let t = self.progress;
         if t <= 0.0 {
             0.0

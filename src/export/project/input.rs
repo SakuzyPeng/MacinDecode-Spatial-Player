@@ -235,7 +235,11 @@ pub(super) fn prepare(job: &Resolved) -> Result<Prepared, String> {
     }
     let full_length =
         (job.output.start.is_none() && job.output.end.is_none()).then_some(input.frames);
-    let program = super::Program::compile(&job.video, input.rate, &job.cues);
+    let room = room(job, input.array)?;
+    let program = super::Program {
+        camera: super::camera::CameraPath::compile(job, input.rate, input.frames, room.as_ref())?,
+        controls: super::timeline::Controls::compile(&job.video, input.rate, &job.cues),
+    };
     let stage = Stage {
         program: Some(Arc::new(program)),
         master: input.master,
@@ -243,7 +247,7 @@ pub(super) fn prepare(job: &Resolved) -> Result<Prepared, String> {
         assets: Some(Arc::new(assets)),
         camera: job.camera,
         seated: job.scene.posture == Some(Posture::Seated),
-        room: room(job, input.array)?,
+        room,
         ..Stage::default()
     };
     Ok(Prepared {

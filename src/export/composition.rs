@@ -92,8 +92,8 @@ impl Composition<'_> {
     fn page(&self) -> bool {
         self.stage.lyric_style(self.settings).mode == Mode::Page
     }
-    /// The source clock includes the trim start. The camera deliberately
-    /// uses the separate clip-relative clock.
+    /// Project animations and lyrics share the source clock. The GUI and
+    /// legacy master commands keep their original clip-relative motion.
     fn layers(&self, stage: Rect) -> (Camera, Option<Board>, Option<Frame>) {
         let room = self.room();
         let (camera, _) = screen::place(self.camera(), room.as_ref().map(inside), None, 0);
@@ -156,7 +156,39 @@ impl Composition<'_> {
         }
         stage
     }
+    #[cfg(feature = "master-export")]
+    fn program(&self) -> Option<(&super::project::Program, u64)> {
+        self.stage
+            .program
+            .as_deref()
+            .map(|p| (p, self.timeline.sample(self.index)))
+    }
+    fn labels(&self) -> bool {
+        #[cfg(feature = "master-export")]
+        if let Some((p, at)) = self.program() {
+            return p.labels(at);
+        }
+        self.settings.labels
+    }
+    fn trails(&self) -> bool {
+        #[cfg(feature = "master-export")]
+        if let Some((p, at)) = self.program() {
+            return p.trails(at);
+        }
+        self.settings.trails
+    }
+    fn figure(&self) -> Figure {
+        #[cfg(feature = "master-export")]
+        if let Some((p, at)) = self.program() {
+            return Figure::from_pose(p.head(at));
+        }
+        self.stage.figure
+    }
     fn camera(&self) -> Camera {
+        #[cfg(feature = "master-export")]
+        if let Some((p, at)) = self.program() {
+            return p.camera(at);
+        }
         self.settings.camera(
             self.stage.camera,
             self.seconds(),
@@ -170,19 +202,26 @@ impl Composition<'_> {
         }
         Some(room)
     }
-    /// The listener's head, in the view that turns it.
+    /// Projects give the physical listener a separate orientation track.
     fn head(&self) -> Option<Quaternion> {
+        #[cfg(feature = "master-export")]
+        if let Some((p, at)) = self.program() {
+            return Some(p.head(at));
+        }
         self.camera().listener_pose().map(Quaternion::from_euler)
     }
     /// The scene with whatever is locked to the head where the head has it. A
-    /// room does that itself, and from outside the head never turns.
+    /// room does that itself via its placement transform.
     fn scene(&self, room: bool) -> SceneViewFrame {
+        self.scene_in_world(&self.frame.scene, room)
+    }
+    fn scene_in_world(&self, frame: &SceneViewFrame, room: bool) -> SceneViewFrame {
         // On speakers no object follows the head.
         let locks = |view: &RoomView| view.follows_head(true);
         let turns = !room && self.stage.room.as_ref().is_none_or(locks);
         match self.head() {
-            Some(pose) if turns => self.frame.scene.in_world_space(pose),
-            _ => self.frame.scene,
+            Some(pose) if turns => frame.in_world_space(pose),
+            _ => *frame,
         }
     }
     fn bank_scale(rect: Rect) -> f32 {
@@ -208,11 +247,7 @@ impl Composition<'_> {
             presence: 1.0,
             head_locked: o.tracking.head_locked(),
             screen_reference: o.screen_reference,
-            trail: if self.settings.trails {
-                f.trail(slot)
-            } else {
-                &[]
-            },
+            trail: if self.trails() { f.trail(slot) } else { &[] },
             trail_jumps: f.trail_jumps(slot),
             trail_loudness: if self.settings.readout == MeterReadout::Momentary {
                 f.trail_momentary(slot)
@@ -233,13 +268,16 @@ impl Composition<'_> {
         }
         let room = self.room();
         let frame = self.scene(room.is_some());
+        // Additional master groups need the same head transform as group
+        // zero, including their trails when there is no visible room.
+        let extra: Vec<_> = self
+            .frame
+            .additional
+            .iter()
+            .map(|(group, meters)| (self.scene_in_world(group, room.is_some()), meters))
+            .collect();
         let objects = std::iter::once((&frame, &self.frame.meters))
-            .chain(
-                self.frame
-                    .additional
-                    .iter()
-                    .map(|(scene, meters)| (scene, meters)),
-            )
+            .chain(extra.iter().map(|(scene, meters)| (scene, *meters)))
             .flat_map(|(scene, meters)| {
                 let levels = meters.levels(self.settings.readout);
                 (0..scene.objects().len()).map(move |i| self.object(scene, levels, i))
@@ -254,7 +292,7 @@ impl Composition<'_> {
                 board,
                 hide_objects: layer.as_ref().is_some_and(|f| f.style.hides_objects()),
                 objects: &objects,
-                show_element_numbers: self.settings.labels,
+                show_element_numbers: self.labels(),
                 levels: self
                     .stage
                     .master
@@ -264,11 +302,11 @@ impl Composition<'_> {
                         scene::LevelDisplay::Footprints,
                         scene::LevelDisplay::Compact,
                     ),
-                hide_floor_marks: !self.settings.trails,
+                hide_floor_marks: !self.trails(),
                 has_lfe: lfes > 0,
                 lfe_count: lfes,
                 lfe_channel_labels: self.frame.lfe_channel_labels,
-                figure: self.stage.figure,
+                figure: self.figure(),
                 seating: f32::from(self.stage.seated),
                 skin: self.stage.skin.as_deref(),
                 room: room.as_ref().map(inside),
@@ -343,7 +381,7 @@ impl Composition<'_> {
         scale: f32,
         protected: Option<(Rect, f32)>,
     ) {
-        let named = self.settings.labels && self.settings.db;
+        let named = self.labels() && self.settings.db;
         let planned = self.settings.plan && camera.is_listener();
         if !named && !planned {
             return;

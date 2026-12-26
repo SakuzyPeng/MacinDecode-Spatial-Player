@@ -64,7 +64,7 @@ impl Preset {
     pub const ALL: [Self; 5] = [Self::Iso, Self::Top, Self::Back, Self::Side, Self::Listener];
 
     /// The angles to look in from, for a view that does.
-    fn angles(self) -> Option<(f32, f32)> {
+    pub(crate) fn angles(self) -> Option<(f32, f32)> {
         Some(match self {
             Self::Iso => (params::ISO_AZIMUTH_DEGREES, params::ISO_ELEVATION_DEGREES),
             Self::Top => (0.0, params::MAX_ELEVATION_DEGREES),
@@ -654,6 +654,37 @@ impl Camera {
     #[cfg(all(video_export, feature = "master-export"))]
     pub(crate) fn exterior(mut self) -> Self {
         self.listener = Listener::default();
+        self
+    }
+
+    #[cfg(all(video_export, feature = "master-export"))]
+    pub(crate) fn target(&self) -> [f32; 3] {
+        self.target
+    }
+
+    /// Apply an absolute project sample. No animation timer survives here.
+    #[cfg(all(video_export, feature = "master-export"))]
+    pub(crate) fn sampled_view(
+        mut self,
+        [az, el]: [f32; 2],
+        height: f32,
+        target: [f32; 3],
+        look: [f32; 3],
+        field: f32,
+        entered: f32,
+    ) -> Self {
+        self.animation = None;
+        self.azimuth_degrees = wrap_degrees(az);
+        self.elevation_degrees = el.clamp(
+            -params::MAX_ELEVATION_DEGREES,
+            params::MAX_ELEVATION_DEGREES,
+        );
+        self.target = target;
+        self.ortho_height = height.clamp(params::MIN_ORTHO_HEIGHT, params::MAX_ORTHO_HEIGHT);
+        self.listener.look(look);
+        self.listener.field_degrees = field;
+        self.listener.active = entered >= 1.;
+        self.listener.sampled = Some(entered);
         self
     }
 
