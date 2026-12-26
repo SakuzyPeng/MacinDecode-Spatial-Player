@@ -96,6 +96,7 @@ lyrics-word-timing = 逐字时间 · { $lines }
 lyrics-line-timing = 逐行时间 · { $lines }
 lyrics-album-only = 仅专辑
 lyrics-none-found = 未找到歌词
+lyrics-none-hint = 这首曲目没有歌词，可关联文件或把文件拖到这里
 lyrics-origin-failed = 关联失败 · 已回退 · { $name }
 lyrics-origin-linked = 已关联 · { $name }
 lyrics-origin-file = 文件 · { $name }

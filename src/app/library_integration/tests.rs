@@ -4885,10 +4885,43 @@ fn lyrics_dock_stays_on_the_bottom_band_across_tabs_and_source_types() {
     let empty = frame(&mut app, 0.1);
     let y = 760. - shell::BOTTOM_BAND;
     assert!(visible_label(&empty, &tr::lyrics_link()).top() > y);
+    // Without lyrics a sentence stands over the actions, in line with the
+    // texts above it. Nothing in either tab is boxed inside its row.
+    let boxed = |frame: &egui::FullOutput, row: egui::Rect| {
+        frame.shapes.iter().any(|s| match &s.shape {
+            egui::Shape::Rect(r) => r.stroke.width > 0. && r.rect.intersects(row),
+            _ => false,
+        })
+    };
+    let hint = visible_label(&empty, &tr::lyrics_none_hint());
+    let section = visible_label(&empty, &tr::lyrics_quick_presets().to_uppercase());
+    assert!((hint.left() - section.left()).abs() < 1.5);
+    assert!(hint.top() > y + 10. && hint.bottom() < y + 37. && !boxed(&empty, hint));
+    // The stage's own column has texts of the same names.
+    let in_panel = |frame: &egui::FullOutput, label: &str| {
+        let mut texts = painted_text(frame).into_iter();
+        let text = texts.find(|(said, place, _)| said == label && place.left() > 812.);
+        text.unwrap_or_else(|| panic!("no {label} in the panel")).1
+    };
+    let in_line = |frame: &egui::FullOutput, status: &str, origin: &str| {
+        let song = in_panel(frame, "header");
+        for (value, name) in [
+            (status, tr::lyrics_source_kind()),
+            ("header", tr::lyrics_source_title()),
+            (origin, tr::lyrics_source_file()),
+        ] {
+            let [value, name] = [value, &name].map(|text| in_panel(frame, text));
+            assert!((value.left() - song.left()).abs() < 1.5);
+            assert!((value.center().y - name.center().y).abs() < 1.1);
+            assert!((value.height() - name.height()).abs() < 4. && !boxed(frame, value));
+        }
+    };
     let src = visible_label(&empty, &tr::lyrics_tab_source()).center();
     click_widget(&mut app, &ctx, src, 0.25);
     let sources = frame(&mut app, 0.4);
     assert!(visible_label(&sources, &tr::lyrics_reveal()).bottom() < y);
+    let track = tr::lyrics_origin_track("header.ac4");
+    in_line(&sources, &tr::lyrics_album_only(), &track);
     let path = dir.path().join("header.lrc");
     for (i, content) in [
         (1, "First line\nSecond line"),
@@ -4899,11 +4932,12 @@ fn lyrics_dock_stays_on_the_bottom_band_across_tabs_and_source_types() {
         app.sync_lyrics(&ctx);
         until(&mut app, &ctx, |app| !app.lyrics.load.pending());
         let loaded = frame(&mut app, f64::from(i));
-        let target = if i == 1 {
-            tr::lyrics_next_line()
+        let (status, target) = if i == 1 {
+            (tr::lyrics_plain_text(2), tr::lyrics_next_line())
         } else {
-            "+500".to_owned()
+            (tr::lyrics_line_timing(2), "+500".to_owned())
         };
+        in_line(&loaded, &status, &tr::lyrics_origin_file("header.lrc"));
         let button = visible_label(&loaded, &target);
         assert!(button.top() > y + 46.);
         click_widget(&mut app, &ctx, button.center(), f64::from(i) + 0.2);
