@@ -6,6 +6,7 @@ pub mod motion;
 pub mod paint;
 mod source;
 mod style;
+mod ttml;
 use serde::{Deserialize, Serialize};
 pub use source::{Assets, Loader, TrackArtwork};
 use std::ops::Range;
@@ -15,6 +16,8 @@ pub use style::{Effect, Lift, Mode, Style, Translation};
 // Applies to each rendered line as well as each input line. Translations at
 // the same timestamp are joined before shaping.
 const MAX_LINE_BYTES: usize = 16_384;
+const MAX_LINES: usize = 50_000;
+const MAX_DOCUMENT_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Link {
@@ -194,20 +197,37 @@ fn translation_prefix(s: &str) -> (bool, &str) {
 
 impl LyricsDocument {
     pub fn parse(bytes: &[u8]) -> Option<Self> {
-        if bytes.len() > 4 * 1024 * 1024 {
-            return None;
+        Self::read(bytes, false).ok()
+    }
+
+    /// Sniff XML in embedded lyrics too. A named TTML file must parse as
+    /// TTML, even if it is damaged before the opening tag.
+    fn read(bytes: &[u8], require_ttml: bool) -> Result<Self, String> {
+        if bytes.len() > MAX_DOCUMENT_BYTES {
+            return Err("lyrics exceed 4 MiB".into());
         }
         let text = if let Some((codec, skip)) = encoding_rs::Encoding::for_bom(bytes) {
-            codec.decode_without_bom_handling_and_without_replacement(&bytes[skip..])?
+            codec
+                .decode_without_bom_handling_and_without_replacement(&bytes[skip..])
+                .ok_or("invalid Unicode lyrics")?
         } else if let Ok(utf) = std::str::from_utf8(bytes) {
             std::borrow::Cow::Borrowed(utf)
         } else {
-            encoding_rs::GBK.decode_without_bom_handling_and_without_replacement(bytes)?
+            encoding_rs::GBK
+                .decode_without_bom_handling_and_without_replacement(bytes)
+                .ok_or("cannot decode lyrics")?
         };
         let text = text.trim_end_matches('\0');
         if text.contains('\0') {
-            return None;
+            return Err("unexpected NUL in lyrics".into());
         }
+        if require_ttml || ttml::looks_like(text) {
+            return ttml::parse(text);
+        }
+        Self::lrc_or_plain(text).ok_or_else(|| "no usable lyrics or line limit exceeded".into())
+    }
+
+    fn lrc_or_plain(text: &str) -> Option<Self> {
         let mut plain = Vec::new();
         let mut parsed = Vec::new();
         let mut offset = 0;
@@ -217,7 +237,7 @@ impl LyricsDocument {
             .map(str::trim)
             .filter(|s| !s.is_empty())
         {
-            if raw.len() > MAX_LINE_BYTES || plain.len() >= 50_000 {
+            if raw.len() > MAX_LINE_BYTES || plain.len() >= MAX_LINES {
                 return None;
             }
             let mut s = raw;
@@ -264,7 +284,7 @@ impl LyricsDocument {
             }
             budget -= starts.len() * body.len();
             for time in starts {
-                if parsed.len() >= 50_000 {
+                if parsed.len() >= MAX_LINES {
                     return None;
                 }
                 parsed.push((translation, content(body, time, first_word.unwrap_or(time))));
